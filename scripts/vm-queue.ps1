@@ -35,11 +35,15 @@
 # do not run). The log is output\vm-queue\stick.log. It comes off before a vm-storage-check.ps1 entry (that check attaches
 # sticks of its own) and at the end of the queue, also after a failed check. A check that prints `SKIP: ...` inside a passing
 # run (exit 0) adds a `SKIP-INSIDE` line to the summary: the exit code still says PASS, the summary says what did not run.
+# `vm-session-check.sh display` leaves its app open for a screenshot, so the queue refuses a list that does not have
+# `vm-session-check.sh display-clean` right after it (RUY-2308: the app took the focus and the pads of the checks that
+# followed). -KeepDisplay lets it stand, for the checks that need its Wayland test app installed (vm-input-check.sh
+# shell|close, and the -PadShutdown recipe below).
 # Never queued, because they need a person or a machine the queue lacks (SKIPPED with the reason): `vm-session-check.sh
 # steam-pause` (a signed-in profile with Steam and a running game: the Dell, by hand) and `vm-update-check.sh check|download|settings|reboot`
 # (a VM that tracks the dev registry after a bootc switch and reboot, a newer image there, no profile: docs/dev-setup.md,
 # "Update check"; RUY-1373). `vm-reboot-check.ps1 -PadShutdown`
-# is a reboot, not a queue entry: run `vm-session-check.sh display` first and NOT display-clean (it removes the Wayland
+# is a reboot, not a queue entry: run `vm-session-check.sh display` first (-KeepDisplay) and NOT display-clean (it removes the Wayland
 # test app the pad half launches); the script checks the app is installed and says so before it reboots anything.
 param(
     [string[]]$Checks = @(
@@ -57,12 +61,17 @@ param(
         "vm-reboot-check.ps1 -SavedOutput"
     ),
     [switch]$NoFresh,
+    [switch]$KeepDisplay,
     [int]$TimeoutSec = 600,
     [string]$Key = (Join-Path $env:USERPROFILE ".ssh\ruyaos_dev")
 )
 $ErrorActionPreference = "Continue"
 . (Join-Path $PSScriptRoot "vm-queue-lib.ps1")
 $Repo = Split-Path -Parent $PSScriptRoot
+# ---- order: the checks that need an empty profile store first, the rest after the sign-in (see the header, RUY-1667)
+$Checks = @(Get-QueueOrder $Checks $PSScriptRoot)
+$displayProblem = Get-QueueDisplayProblem $Checks
+if ($displayProblem -and -not $KeepDisplay) { Write-Host "REFUSED $displayProblem" -ForegroundColor Red; exit 1 }
 Set-Location $Repo
 $outDir = Join-Path $Repo "output\vm-queue"
 # Refuse before touching anything: a second queue started while one runs must not delete its logs (lead-41).
@@ -137,9 +146,6 @@ if ($LASTEXITCODE -ne 0) { $lines.Add("FAIL copy lib/vm-*.sh to the guest (scp e
 # ---- the C samples are built into the checkout the queue runs in: say which command builds them there (RUY-1667)
 $sampleMissing = @("rom-reader", "chip8") | Where-Object { $_ -notin @($sampleBins | ForEach-Object { Split-Path $_ -Leaf }) }
 if ($sampleMissing) { Write-Host "NOTE no output\sample-vm\$($sampleMissing -join ', ') in this checkout (its platform checks SKIP): $(Get-SampleCommand $Repo)" -ForegroundColor Yellow }
-
-# ---- order: the checks that need an empty profile store first, the rest after the sign-in (see the header, RUY-1667)
-$Checks = @(Get-QueueOrder $Checks $PSScriptRoot)
 
 # ---- order: a check that needs a profile after one that signs out (see the header)
 foreach ($w in @(Get-QueueOrderWarnings $Checks $PSScriptRoot)) {

@@ -19,7 +19,7 @@
 set -u
 HOST="${1:-192.168.178.109}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-. "$HERE/lib/dell-common.sh"   # SSHO, r, BUS, stop_apps, shell_cost
+. "$HERE/lib/dell-common.sh"   # r, stop_apps, apps_running, shell_cost
 ORDER="${RUYA_BENCH_ORDER:-balance_performance performance performance balance_performance}"
 GAME_SECS="${RUYA_BENCH_GAME_SECS:-30}"
 D=/var/tmp/epp-bench
@@ -27,6 +27,8 @@ D=/var/tmp/epp-bench
 r 'pgrep -x ruya-shell >/dev/null' || { echo "DELL EPP BENCH NOT RUN: the Dell is not reachable or ruya-shell is not running"; exit 2; }
 r 'ls /sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference /sys/class/powercap/intel-rapl:0/energy_uj >/dev/null' \
     || { echo "DELL EPP BENCH NOT RUN: no EPP file or no RAPL package counter on this machine"; exit 2; }
+
+! apps_running || { echo "DELL EPP BENCH NOT RUN: an app is running, and this bench would stop it: close it first"; exit 2; }
 
 # The restore script lives on the Dell: it needs nothing from this host.
 r "mkdir -p $D && cat > $D/restore.sh && chmod +x $D/restore.sh" <<'EOF'

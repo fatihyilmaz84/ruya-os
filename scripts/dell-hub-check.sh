@@ -4,9 +4,10 @@
 #   [RUYA_PIN=<digits>] scripts/dell-hub-check.sh [host]
 # Needs the key ~/.ssh/ruyaos_dev and a shell image with the "page-open hub" journal line (T-455) and,
 # for steps 1 and 4, RUYA_PERF_LOG (T-455) and the "hub-resume" and "perf-own" lines (RUY-405). The Dell is a test machine (CLAUDE.md): the script signs in
-# a profile if none is (a profile with no PIN, or RUYA_PIN for the first one), stops every running app,
-# starts SuperTuxKart as the active profile and leaves it running. Keys are typed through a throw-away
-# uinput keyboard (as dell-glass-check.sh). "Render" is the shell's drm fdinfo over 10 s (1000 ms in
+# a profile if none is (a profile with no PIN, or RUYA_PIN for the first one) and starts SuperTuxKart as the active
+# profile. With an app running it stops with NOT RUN: it would have to end it. It leaves the console as it found it
+# (check_begin of lib/dell-common.sh). Keys are typed through a throw-away uinput keyboard, and Accept only while the
+# focus is on Resume (vm_walk.py). "Render" is the shell's drm fdinfo over 10 s (1000 ms in
 # 10 s is 10 % of the GPU); CPU is the shell's utime+stime over 10 s (100 ticks is one core).
 #   1. Hidden: SuperTuxKart in front, the Hub closed, 10 s. The shell draws the game's frames and
 #      nothing of its own, so this is the cost of showing a game at 60 FPS. PASS: GPU under 20 % and
@@ -19,7 +20,7 @@
 #   2. Open time: Guide, 2 s, Back, 2 s, ten times. The shell writes "page-open hub create= firstSwap=
 #      afterAnim=" (ms from the Guide key reaching the shell: firstSwap is the first frame presented
 #      after it, afterAnim the end of the slide). PASS: median firstSwap under 100 ms (budget).
-#   2b. Resume: Guide, 2 s, Accept on the game card (Resume has the focus), 2 s, ten times. The shell
+#   2b. Resume: Guide, 2 s, Accept on the game card (NOT RUN when Resume has not the focus), 2 s, ten times. The shell
 #      writes "hub-resume thawReply=<ms> firstFrame=<ms> status=<s>" (ms from the Hub's close: the
 #      Thaw's answer, and the game's next presented frame). Reports the median and the worst firstFrame
 #      and thawReply with no PASS line: no budget is written in ADR-033 or 02 section 1.6 yet. FAIL only
@@ -34,12 +35,13 @@
 #      end to take the drop-in and the setting back, and the profile is signed in again. It also prints
 #      the closed-Hub frame-time p99 and the package temperature (RUYA_HUB_FPS_SECS sets the closed
 #      window, default 10 s). RUYA_HUB_ONLY_FPS=1 skips steps 1 to 3 (dell-epp-bench.sh uses it).
-# The shell restarts once more at the end (restore): it copies the shell.conf backup back and removes the
-# drop-in whether or not step 4 ran (RUYA_HUB_NOFPS=1 too), and the profile is signed in again.
+# The shell restarts once more at every end (undo): it copies the shell.conf backup back and removes the
+# drop-in whether or not step 4 ran (RUYA_HUB_NOFPS=1 too).
 # Exit 0 PASS, 1 a FAIL, 2 NOT RUN.
 set -u
 HOST="${1:-192.168.178.109}"
-. "$(dirname "$0")/lib/dell-common.sh"   # SSHO, r, BUS, now, active, signin, stop_apps, shell_cost
+. "$(dirname "$0")/lib/dell-common.sh"   # r, BUS, now, active, signin, stop_apps, shell_cost, check_begin, walk, not_run
+CHECK_NAME="DELL HUB CHECK"
 APP=net.supertuxkart.SuperTuxKart
 fails=0
 ok() { echo "PASS: $*"; }
@@ -50,47 +52,23 @@ BUDGET_OPEN_MS=100        # median first frame after Guide
 BUDGET_STILL_MS=300       # render ms in 10 s of an open Hub over a frozen game
 BUDGET_FPS_DROP=10        # percent
 
-# Root vouches for its keyboard (vm_uinput_trust.py, RUY-1063): an unvouched uinput device is foreign
-# and the shell never reads it.
-r 'mkdir -p /var/tmp/dell-hub && cat > /var/tmp/dell-hub/vm_uinput_trust.py' < "$(dirname "$0")/vm_uinput_trust.py"
-r 'cat > /var/tmp/dell-hub/keys.py' <<'EOF'
-import fcntl, os, struct, sys, time
-import vm_uinput_trust
-KEYS = {"esc": 1, "guide": 172, "ret": 28}
-def emit(fd, t, c, v):
-    os.write(fd, struct.pack("llHHi", 0, 0, t, c, v))
-fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
-fcntl.ioctl(fd, 0x40045564, 1)
-for code in KEYS.values():
-    fcntl.ioctl(fd, 0x40045565, code)
-fcntl.ioctl(fd, 0x405C5503, struct.pack("HHHH80sI", 3, 0x1209, 1, 1, b"dell-hub-keys".ljust(80, b"\0"), 0))
-fcntl.ioctl(fd, 0x5501)
-trusted = vm_uinput_trust.trust(fd)
-try:
-    time.sleep(1.5)
-    for k in sys.argv[1:]:
-        if k.startswith("w"):           # w<seconds>: wait
-            time.sleep(float(k[1:]))
-            continue
-        for v in (1, 0):
-            emit(fd, 1, KEYS[k], v)
-            emit(fd, 0, 0, 0)
-            time.sleep(0.1)
-finally:
-    vm_uinput_trust.untrust(trusted)
-    fcntl.ioctl(fd, 0x5502)
-    os.close(fd)
-EOF
-keys() { r "python3 /var/tmp/dell-hub/keys.py $*"; }
 cost() { shell_cost 10; }
 
-r 'pgrep -x ruya-shell >/dev/null' || { echo "DELL HUB CHECK NOT RUN: ruya-shell is not running"; exit 2; }
+r 'pgrep -x ruya-shell >/dev/null' || not_run "ruya-shell is not running"
+
+conf=/var/lib/ruya-shell/.config/ruyaos/shell.conf
+undo() {   # at every end: SuperTuxKart, the drop-in and shell.conf
+    stop_apps
+    perflog_dropin_rm hub-check.conf
+    r "systemctl stop ruya-compositor@tty1; [ -f /var/tmp/dell-hub/shell.conf.bak ] && cp -p /var/tmp/dell-hub/shell.conf.bak $conf; systemctl start ruya-compositor@tty1; rm -rf /var/tmp/dell-hub"
+}
+check_begin undo
 
 # The shell must be signed in; with nobody signed in a profile without a PIN (or RUYA_PIN for the
 # first one) is signed in over D-Bus (signin).
 profile="$(active)"
 if [ -z "$profile" ]; then
-    signin || { echo "DELL HUB CHECK NOT RUN: nobody is signed in and no profile can be signed in (a PIN: set RUYA_PIN)"; exit 2; }
+    signin || not_run "nobody is signed in and no profile can be signed in (a PIN: set RUYA_PIN)"
     profile="$(active)"
 fi
 echo "profile: $profile; image: $(image_version)"
@@ -98,27 +76,18 @@ echo "profile: $profile; image: $(image_version)"
 stk() {   # stop every app, start SuperTuxKart as the profile, let it reach its menu
     stop_apps
     sleep 4
-    r "$BUS call org.ruyaos.Session1 /org/ruyaos/Session1 org.ruyaos.Session1 Launch ss $APP $profile" | grep -q '"ok"' || { echo "DELL HUB CHECK NOT RUN: SuperTuxKart did not start"; exit 2; }
+    r "$BUS call org.ruyaos.Session1 /org/ruyaos/Session1 org.ruyaos.Session1 Launch ss $APP $profile" | grep -q '"ok"' || not_run "SuperTuxKart did not start"
     sleep 30
 }
 frozen() { r "$BUS --json=short call org.ruyaos.Session1 /org/ruyaos/Session1 org.ruyaos.Session1 ListRunning" | grep -o '"frozen":{"type":"b","data":true}' | wc -l; }
 
-conf=/var/lib/ruya-shell/.config/ruyaos/shell.conf
-# Put shell.conf and the drop-in back however the script ends (exit 2 in stk(), a lost ssh, Ctrl-C).
-restore() {
-    trap - EXIT INT TERM
-    perflog_dropin_rm hub-check.conf
-    r "systemctl stop ruya-compositor@tty1; [ -f /var/tmp/dell-hub/shell.conf.bak ] && cp -p /var/tmp/dell-hub/shell.conf.bak $conf; systemctl start ruya-compositor@tty1; rm -rf /var/tmp/dell-hub"
-}
-trap restore EXIT
-trap 'exit 130' INT TERM
 # RUYA_PERF_LOG=1 from the start (a volatile drop-in): the shell-own frame count of step 1 needs it, and
 # step 4's frame meter too.
-r "cp -p $conf /var/tmp/dell-hub/shell.conf.bak"
+r "mkdir -p /var/tmp/dell-hub && cp -p $conf /var/tmp/dell-hub/shell.conf.bak"
 perflog_dropin_add hub-check.conf
 r "systemctl restart ruya-compositor@tty1"
 sleep 12
-[ -n "$(active)" ] || signin || { echo "DELL HUB CHECK NOT RUN: could not sign in after the restart"; exit 2; }
+[ -n "$(active)" ] || signin || not_run "could not sign in after the restart"
 profile="$(active)"
 
 if [ -z "${RUYA_HUB_ONLY_FPS:-}" ]; then
@@ -147,7 +116,7 @@ fi
 
 echo "== 2. Open time (ten Guide presses)"
 t0=$(now)
-keys guide w2 esc w2 guide w2 esc w2 guide w2 esc w2 guide w2 esc w2 guide w2 esc w2 guide w2 esc w2 guide w2 esc w2 guide w2 esc w2 guide w2 esc w2 guide w2 esc w2
+walk $(printf 'guide w2 back w2 %.0s' 1 2 3 4 5 6 7 8 9 10)
 lines=$(r "journalctl -b -o cat --since @$t0 --no-pager | grep -a 'page-open hub '")
 n=$(echo "$lines" | grep -c 'page-open hub')
 echo "$lines" | sed 's/^ruya-shell: /  /' | head -12
@@ -163,7 +132,7 @@ fi
 
 echo "== 2b. Resume (ten times: Guide, Accept on Resume)"
 t0=$(now)
-keys guide w2 ret w2 guide w2 ret w2 guide w2 ret w2 guide w2 ret w2 guide w2 ret w2 guide w2 ret w2 guide w2 ret w2 guide w2 ret w2 guide w2 ret w2 guide w2 ret w2
+walk $(printf 'guide w2 return@quickMenuItem_resume w2 %.0s' 1 2 3 4 5 6 7 8 9 10) || not_run "step 2b: the Hub's focus is not on Resume"
 lines=$(r "journalctl -b -o cat --since @$t0 --no-pager | grep -a 'hub-resume '")
 n=$(echo "$lines" | grep -c 'hub-resume ')
 echo "$lines" | sed 's/^ruya-shell: /  /' | head -12
@@ -183,12 +152,12 @@ else
 fi
 
 echo "== 3. Open and still, the game frozen"
-keys guide w8
+walk guide w8
 echo "frozen games while open: $(frozen)"
 set -- $(cost)
 echo "Hub open, still: render $1 ms in 10 s ($(( $1 / 100 )) % of the GPU), shell CPU $2 ticks in 10 s"
 [ "$1" -lt "$BUDGET_STILL_MS" ] && ok "an open Hub over a frozen game draws (almost) nothing ($1 ms in 10 s)" || bad "an open Hub keeps the GPU busy: $1 ms in 10 s (budget $BUDGET_STILL_MS)"
-keys esc w2
+walk back w2
 fi   # RUYA_HUB_ONLY_FPS
 
 if [ -z "${RUYA_HUB_NOFPS:-}" ]; then
@@ -203,11 +172,11 @@ if [ -z "${RUYA_HUB_NOFPS:-}" ]; then
     sleep "${RUYA_HUB_FPS_SECS:-10}"
     t2=$(now)
     pkgtemp=$(r 'for z in /sys/class/thermal/thermal_zone*; do [ "$(cat $z/type)" = x86_pkg_temp ] && echo $(( $(cat $z/temp) / 1000 )); done | head -1')
-    keys guide w4
+    walk guide w4
     t3=$(now)
     sleep 10
     t4=$(now)
-    keys esc
+    walk back
     fps() {   # mean fps of the "full" perf-frames lines between two epochs
         r "journalctl -b -o cat --since @$1 --until @$2 --no-pager | grep -a 'perf-frames' | grep -a 'full=1' | sed -n 's/.*fps=\([0-9]*\).*/\1/p' | awk '{s+=\$1; n++} END{if (n) printf \"%.1f %d\", s/n, n; else print \"0 0\"}'"
     }
@@ -224,9 +193,4 @@ if [ -z "${RUYA_HUB_NOFPS:-}" ]; then
         [ "$drop" -lt "$BUDGET_FPS_DROP" ] && ok "the game's FPS drops $drop % with the Hub open (budget $BUDGET_FPS_DROP %)" || bad "the game's FPS drops $drop % with the Hub open (budget $BUDGET_FPS_DROP %)"
     fi
 fi
-# The shell is restarted once more to take the drop-in (and the setting) back.
-restore
-sleep 12
-[ -n "$(active)" ] || signin || echo "note: could not sign in again"
-echo "note: SuperTuxKart is still running as $profile"
-[ "$fails" -eq 0 ] && echo "DELL HUB CHECK PASS" || { echo "DELL HUB CHECK FAIL ($fails)"; exit 1; }
+exit "$((fails > 0))"   # check_end: undo, the console as it was found, the verdict

@@ -1050,24 +1050,6 @@ runner_lib_checks() {
     done
 }
 
-# pad_event_fd <winebus winedevice pid>... : prints "<pid> <node>" of the first of these processes that
-# holds an event node of a virtual pad (its phys is ruya-input/pad<n>); status 1 when none does.
-pad_event_fd() {
-    local pid fd node
-    for pid in "$@"; do
-        for fd in "/proc/$pid/fd/"*; do
-            node="$(readlink "$fd" 2>/dev/null)"
-            case "$node" in
-                /dev/input/event*)
-                    case "$(cat "/sys/class/input/${node##*/}/device/phys" 2>/dev/null)" in
-                        ruya-input/pad*) echo "$pid $node"; return 0 ;;
-                    esac ;;
-            esac
-        done
-    done
-    return 1
-}
-
 # pad_diagnostics <since>: what a "no winebus winedevice held a virtual pad" failure needs to be read (RUY-1373): the
 # virtual pads that exist now (phys ruya-input/pad<n> under $sysinput) with their node's mode and ACL, and
 # ruya-inputd's journal since <since> ("YYYY-MM-DD HH:MM:SS", taken before the launch).
@@ -1090,27 +1072,61 @@ pad_diagnostics() {
     journalctl -u ruya-inputd --since "$1" --no-pager 2>&1 | tail -n 60
 }
 
-# winebus_pids: the processes that have Wine's winebus mapped (the winedevice that hosts it).
-winebus_pids() {
-    local m
-    for m in /proc/[0-9]*/maps; do
-        grep -q 'winebus' "$m" 2>/dev/null && { m="${m#/proc/}"; echo "${m%/maps}"; }
-    done
-}
-
-# watch_winebus <result file> <seconds>: in the background, until a winebus process holds a virtual pad's
-# event node: writes "<pid> <node>" to the file. The winedevice lives only while the game does, so the
-# check polls through the first launch instead of looking once after it.
+# watch_winebus <result file> <seconds> [<proc> <sysinput>]: in the background, until the winedevice that hosts Wine's
+# winebus holds a virtual pad's event node (phys ruya-input/pad<n>): writes "<pid> <node>" to the file. The winedevice
+# lives only while Wine does, a few seconds of a launch of 19 s, so this is one process that looks ten times a second:
+# the loop it replaces started a grep for every process and a readlink for every descriptor, and came round too rarely
+# to be sure to see it (RUY-2308). <result file>.others gets the other holders, for the failure's line.
+# --- watch_winebus begin (test-vm-checks.sh sources these lines)
 watch_winebus() {
-    local out="$1" i=0 got
-    : > "$out"
-    while [ "$i" -lt "$2" ]; do   # vmt-wait: RUY-2050 a counted poll
-        # shellcheck disable=SC2046 # the pids are numbers
-        got="$(pad_event_fd $(winebus_pids))" && { echo "$got" > "$out"; return 0; }
-        sleep 1; i=$((i + 1))
-    done
-}
+    : > "$1"; : > "$1.others"
+    exec python3 -I - "$1" "$2" "${3:-/proc}" "${4:-/sys/class/input}" <<'WATCHEOF'
+import glob, os, sys, time
 
+out, seconds, proc, sysinput = sys.argv[1], float(sys.argv[2]), sys.argv[3], sys.argv[4]
+
+
+def text(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError:                 # gone since it was listed
+        return ""
+
+
+def pad_nodes():
+    return {"/dev/input/" + os.path.basename(d) for d in glob.glob(sysinput + "/event*")
+            if text(d + "/device/phys").startswith("ruya-input/pad")}
+
+
+def holders(nodes):
+    for pid in filter(str.isdigit, os.listdir(proc)):
+        try:
+            for fd in os.scandir("%s/%s/fd" % (proc, pid)):
+                node = os.readlink(fd.path)
+                if node in nodes:
+                    yield pid, node
+        except OSError:
+            continue
+
+
+others, end = set(), time.monotonic() + seconds
+while time.monotonic() < end:
+    nodes = pad_nodes()
+    for pid, node in holders(nodes) if nodes else ():
+        if "winebus" in text("%s/%s/maps" % (proc, pid)):
+            with open(out, "w") as f:
+                f.write("%s %s\n" % (pid, node))
+            sys.exit(0)
+        name = "%s (%s)" % (text("%s/%s/comm" % (proc, pid)).strip(), pid)
+        if name not in others:
+            others.add(name)
+            with open(out + ".others", "a") as f:
+                f.write(name + "\n")
+    time.sleep(0.1)
+WATCHEOF
+}
+# --- watch_winebus end
 
 # offline <on|off> <dir>: on takes the default routes away (IPv4 and IPv6) and keeps them in <dir>; off puts
 # them back. The guest stays reachable on its own subnet, so the ssh session lives. Prints nothing. Both
@@ -1965,7 +1981,7 @@ launch_windows_checks() {
         if [ -n "$got" ]; then
             ok "the winebus winedevice (pid ${got% *}) holds the virtual pad's ${got#* }"
         else
-            bad "no winebus winedevice held a virtual pad's /dev/input/event* during the launch ($(cat "$work/pad.log" 2>&1 | head -2 | tr '\n' ' '))"
+            bad "no winebus winedevice held a virtual pad's /dev/input/event* during the launch (held by $(paste -sd, "$work/winebus.txt.others" 2>/dev/null | grep . || echo nobody); $(cat "$work/pad.log" 2>&1 | head -2 | tr '\n' ' '))"
             pad_diagnostics "$lsince"
         fi
     fi
