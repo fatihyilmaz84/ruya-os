@@ -311,8 +311,10 @@ Item {
         function test_with_nobody_signed_in_a_change_goes_back() {
             Profiles.lock()
             tryVerify(() => find("profileList").activeFocus)
+            const back = createTemporaryObject(spyComponent, host, { target: Audio, signalName: "outputWentBack" })
             Audio.setOutput("analog-0")
-            tryCompare(Audio, "output", "analog-0")
+            tryCompare(back, "count", 1)
+            tryCompare(Audio, "outputPending", false)
             tryCompare(Audio, "output", "hdmi-0")
             verify(!find("outputConfirm").shown && find("profileList").activeFocus)
         }
@@ -424,6 +426,24 @@ Item {
             verify(glyph.visible, "on a page too")
             Audio.setVolume(5)
             tryVerify(() => !glyph.visible)
+        }
+
+        // No sound card, or one that is starting again: no stale name, and no test on nothing.
+        function test_no_output_is_said_and_the_list_closes() {
+            openAudioPane()
+            const row = find("rowOutput")
+            verify(row.activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("outputPicker")?.shown === true)
+            Audio.mockUnplug("hdmi-0")
+            Audio.mockUnplug("analog-0")
+            tryCompare(row, "value", "No sound output")
+            tryVerify(() => !find("outputPicker").shown && row.activeFocus)
+            verify(!find("rowTestSound").visible)
+            verify(find("traySilent").visible)
+            compare(find("traySilent").Accessible.name, "No sound output")
+            keyClick(Qt.Key_Return)
+            verify(!find("outputPicker").shown, "nothing to open")
         }
 
         function test_sliders_and_mute_in_pane() {
@@ -656,6 +676,14 @@ Item {
                 }
             }
             Display.setUiScale(0)
+            Audio.setMuted(false)
+            Audio.mockUnplug("hdmi-0")
+            Audio.mockUnplug("analog-0")
+            tryCompare(Audio, "noOutput", true)
+            clearToasts()
+            tryCompare(find("volumeOsd"), "shown", false, 5000)
+            wait(600)
+            grabImage(shell).save(shotsDir + "/audio-no-output-tr.png")
         }
 
         function test_zz_screenshots_tr() {

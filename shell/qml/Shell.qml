@@ -3548,7 +3548,7 @@ FocusScope {
             anchors.verticalCenter: parent.verticalCenter
             spacing: Theme.spaceL * root.u
 
-            // Muted, or the volume is 0: on every page and over the Hub for as long as it lasts (RUY-1626).
+            // No output, muted, or the volume is 0: on every page and over the Hub for as long as it lasts (RUY-1626).
             Icon {
                 id: silentGlyph
                 objectName: "traySilent"
@@ -3563,7 +3563,7 @@ FocusScope {
                 name: "volume_off"
                 color: silentInk.color
                 Accessible.role: Accessible.StaticText
-                Accessible.name: Audio.muted ? qsTr("Muted") : qsTr("The volume is 0")
+                Accessible.name: Audio.noOutput ? qsTr("No sound output") : Audio.muted ? qsTr("Muted") : qsTr("The volume is 0")
             }
 
             // The battery of each wireless device (Batteries, UPower behind it), lowest first: up to

@@ -12,4 +12,8 @@ ModePicker {
         note: o.isDefault ? qsTr("Current") : o.noSound ? qsTr("No sound heard", "Beside a sound output: the player said so") : ""
     }))
     onChosen: key => Audio.setOutput(key)
+
+    // The last output went: nothing is left to choose.
+    readonly property bool none: Audio.noOutput
+    onNoneChanged: if (none && shown) close()
 }

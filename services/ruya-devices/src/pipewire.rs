@@ -9,6 +9,9 @@ use crate::audio::{Kind, Sink, Snapshot, Source, SourceKind};
 use crate::output_policy::{Avail, OutKind, Output};
 use crate::park::{PARKED_KEY, PARKED_SINK, TARGET_KEY};
 
+/// The sink PipeWire makes when there is no other ("Dummy Output"): what plays there is lost.
+const NULL_SINK: &str = "auto_null";
+
 /// The outputs and the default node name from a `pw-dump` document. `node.name` is the id (it
 /// survives reboots), `node.description` the display name.
 pub fn parse_dump(json: &str) -> Result<(Vec<Sink>, Option<String>), String> {
@@ -28,8 +31,9 @@ pub fn parse_dump(json: &str) -> Result<(Vec<Sink>, Option<String>), String> {
                 let Some(id) = props["node.name"].as_str() else {
                     continue;
                 };
-                // Where a frozen game's sound is parked (T-466): never an output to choose.
-                if id == PARKED_SINK {
+                // Where a frozen game's sound is parked (T-466), and where sound goes to be lost with no
+                // card (RUY-1626): never an output to choose.
+                if id == PARKED_SINK || id == NULL_SINK {
                     continue;
                 }
                 let name = props["node.description"]
@@ -58,7 +62,10 @@ pub fn parse_dump(json: &str) -> Result<(Vec<Sink>, Option<String>), String> {
             _ => {}
         }
     }
-    let default = default.or(configured).filter(|d| d != PARKED_SINK);
+    // While a card starts again the metadata still names its sink: a name without a sink is no default.
+    let default = default
+        .or(configured)
+        .filter(|d| sinks.iter().any(|s| s.id == *d));
     Ok((sinks, default))
 }
 
@@ -906,6 +913,32 @@ mod tests {
     }
 
     #[test]
+    fn pipewires_null_sink_is_no_output() {
+        // RUY-1626: with no sound card the default is `auto_null`, "Dummy Output".
+        let dump = r#"[
+          {"id":40,"type":"PipeWire:Interface:Node","info":{
+             "props":{"media.class":"Audio/Sink","node.name":"auto_null","node.description":"Dummy Output"},
+             "params":{"Props":[{"mute":false,"channelVolumes":[1.0,1.0]}]}}},
+          {"id":30,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},
+           "metadata":[{"subject":0,"key":"default.audio.sink","type":"Spa:String:JSON","value":{"name":"auto_null"}}]}
+        ]"#;
+        let snap = parse_snapshot(dump).unwrap();
+        assert!(snap.sinks.is_empty() && snap.outputs.is_empty(), "{snap:?}");
+        assert_eq!(snap.default, None);
+    }
+
+    #[test]
+    fn a_default_whose_sink_is_gone_is_no_default_and_no_failed_read() {
+        // RUY-1626: a failed read would leave the output of before on the screen.
+        let dump = r#"[
+          {"id":30,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},
+           "metadata":[{"subject":0,"key":"default.audio.sink","type":"Spa:String:JSON","value":{"name":"alsa_output.gone"}}]}
+        ]"#;
+        let snap = parse_snapshot(dump).unwrap();
+        assert_eq!((snap.default, snap.sinks.len()), (None, 0));
+    }
+
+    #[test]
     fn the_parked_sink_is_never_an_output_nor_the_default() {
         // T-466: the null sink a frozen game's stream is parked in, made the default by
         // WirePlumber when it is the only sink (a console with no sound card).
@@ -1096,7 +1129,9 @@ mod tests {
 
     #[test]
     fn configured_default_is_the_fallback() {
-        let json = r#"[{"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},
+        let json = r#"[{"type":"PipeWire:Interface:Node","info":{"props":{
+            "media.class":"Audio/Sink","node.name":"cfg"}}},
+          {"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},
           "metadata":[{"key":"default.configured.audio.sink","value":{"name":"cfg"}}]}]"#;
         assert_eq!(parse_dump(json).unwrap().1.as_deref(), Some("cfg"));
     }

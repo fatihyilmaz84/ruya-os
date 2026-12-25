@@ -2,7 +2,7 @@ import QtQuick
 import RuyaShell
 
 // The Audio tab's rows (T-450, 02 §1.6): the output (its list opens over the Hub, RUY-1626), a line while the volume is 0, Mute,
-// Test sound, and with a microphone which one and its mute. No volume to set (RUY-2032).
+// Test sound (one line instead of all of these while there is no output), and with a microphone which one and its mute. No volume to set (RUY-2032).
 HubTab {
     id: tab
     signal outputListRequested()
@@ -11,6 +11,9 @@ HubTab {
     Component.onCompleted: Audio.refresh()
 
     rows: [
+        ...(Audio.noOutput ? [
+            { key: "audio:none", label: qsTr("No sound output"), kind: "info", icon: "volume_off" }
+        ] : [
         { key: "audio:output", label: qsTr("Output"), kind: "toggle", verb: qsTr("Change"),
           value: () => Audio.outputName,
           activate: () => tab.outputListRequested() },
@@ -20,10 +23,9 @@ HubTab {
         { key: "audio:mute", label: qsTr("Mute"), kind: "toggle",
           value: () => Audio.muted ? qsTr("On") : qsTr("Off"),
           activate: () => Audio.toggleMute() },
-        ...(Audio.output !== "" ? [
-            { key: "audio:test", label: qsTr("Test sound"), kind: "toggle", verb: qsTr("Play", "Hint: A plays the test sound"),
-              activate: () => Audio.testOutput(Audio.output) }
-        ] : []),
+        { key: "audio:test", label: qsTr("Test sound"), kind: "toggle", verb: qsTr("Play", "Hint: A plays the test sound"),
+          activate: () => Audio.testOutput(Audio.output) }
+        ]),
         ...(Audio.inputs.length > 0 ? [
             { key: "audio:mic", label: qsTr("Microphone"), kind: "choice", async: true,
               choices: () => Audio.inputs.map(i => ({ id: i.id, name: i.name, current: i.isDefault })),

@@ -121,6 +121,13 @@ def read():
     }
 
 
+def choose_output(output):
+    """An output chosen for good: without the KeepOutput the service goes back by itself (RUY-1626)."""
+    audio = DEVICES + (AUDIO,)
+    call(audio, "SetOutput", "s", output)
+    call(audio, "KeepOutput")                                # "no-pending" when it was in use already
+
+
 def put_back(key, was, now):
     """One difference put back; what comes of it is read again by the caller."""
     audio = DEVICES + (AUDIO,)
@@ -148,10 +155,10 @@ def put_back(key, was, now):
             return
         call(PROFILES, "SwitchTo", "ss", was, pin)
     elif key == "saved_output":
-        call(audio, "SetOutput", "s", was) if was else call(audio, "ResetOutputChoice")
+        choose_output(was) if was else call(audio, "ResetOutputChoice")
     elif key == "output":
         if was:
-            call(audio, "SetOutput", "s", was)
+            choose_output(was)
     elif key == "volume":
         bus("set-property", *audio, "MasterVolume", "u", was)
     elif key == "muted":

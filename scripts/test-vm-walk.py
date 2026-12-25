@@ -164,6 +164,7 @@ FOUND = {"output": "pci:speaker", "saved_output": "pci:speaker", "volume": 40, "
 class Console:
     def __init__(self, pin="", deaf=()):
         self.now, self.pin, self.deaf, self.log = copy.deepcopy(FOUND), pin, deaf, []
+        self.trial = None                                    # the output before a change nobody has kept
 
     def bus(self, verb, service, path, iface, *args):
         name, rest = args[0], args[2:]
@@ -172,8 +173,13 @@ class Console:
         if name in self.deaf:
             return ["failed"]
         if name == "SetOutput":
-            n["output"] = n["saved_output"] = rest[0]
+            if rest[0] == n["output"]:
+                n["saved_output"] = rest[0]
+            else:
+                self.trial, n["output"] = n["output"], rest[0]
             n["volume"], n["muted"] = 40, False
+        elif name == "KeepOutput" and self.trial:
+            self.trial, n["saved_output"] = None, n["output"]
         elif name == "ResetOutputChoice":
             n["saved_output"], n["output"] = "", "pci:speaker"
         elif name == "MasterVolume":
@@ -205,6 +211,8 @@ def restored(change, console=None, was=FOUND, ignore=(), pin=""):
     try:
         with contextlib.redirect_stdout(out):
             ok = state.restore(was, ignore, wait=0)
+        if console.trial:                                    # its time runs out after the restore
+            console.now["output"] = console.trial
     finally:
         state.bus, state.read = keep
         del os.environ["RUYA_PIN"]

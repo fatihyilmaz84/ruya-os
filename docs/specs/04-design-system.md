@@ -936,7 +936,7 @@ What each tab does, the keys and the navigation map are in `02` §1.6. Existing 
 | Output question (RUY-1626) | Do you hear the sound? / If you do nothing, the sound goes back to %1 in %n seconds. | Sesi duyuyor musunuz? / Bir şey yapmazsanız ses %n saniye içinde %1 çıkışına döner. |
 | Its buttons; the toast after | Go back; Keep; Sound back on %1 | Geri dön; Koru; Ses döndü: %1 |
 | Output list | Current; No sound heard | Geçerli; Ses duyulmadı |
-| Volume at 0 | The volume is 0 | Ses düzeyi 0 |
+| Volume at 0; no output | The volume is 0; No sound output | Ses düzeyi 0; Ses çıkışı yok |
 | Hints | Tabs; Ruya Hub | Sekmeler; Ruya Hub |
 
 **Empty and error states.** Nothing runs (built): `apps` at `iconL` in `textDim`, the heading `typeBody` and the line `typeCaption`, `spaceM` apart, centred in the region, not focusable (focus on the tab bar). No pads: the row "No controllers connected." (focus), then Controller settings. The output could not be switched: a compact toast (480 wide, icon `warning`), the row keeps the old value and the focus.

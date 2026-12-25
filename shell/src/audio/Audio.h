@@ -40,6 +40,8 @@ class Audio : public QObject
     Q_PROPERTY(QString outputName READ outputName NOTIFY outputsChanged)
     // Nothing can be heard: muted, or the volume is 0. False until the first report.
     Q_PROPERTY(bool silent READ isSilent NOTIFY silentChanged)
+    // The list was read and none is in use: no sound card, or one that is starting again.
+    Q_PROPERTY(bool noOutput READ hasNoOutput NOTIFY outputsChanged)
     // A change of output that waits for "Do you hear the sound?" (RUY-1626): the names of the output on
     // trial and of the one that comes back ("" when the automatic choice decides), and the seconds left when it
     // was last reported.
@@ -70,6 +72,7 @@ public:
     QString output() const { return m_output; }
     QString outputName() const { return m_outputName; }
     bool isSilent() const { return m_silent; }
+    bool hasNoOutput() const { return m_noOutput; }
     bool isOutputPending() const { return !m_pending.output.isEmpty(); }
     QString pendingOutputName() const { return m_pending.name; }
     QString pendingBeforeName() const { return m_pending.beforeName; }
@@ -155,6 +158,7 @@ signals:
     void setInputFinished(const QString &id, const QString &status);
 
 private:
+    void updateSilent();
     void takeOutputs(const QList<OutputInfo> &list);
     void setPending(const PendingOutput &pending);
 
@@ -176,6 +180,7 @@ private:
     QString m_output;
     QString m_outputName;
     QString m_lastOutput; // the last one that was not "none": a card reset is no move
+    bool m_noOutput = false;
     bool m_silent = false;
     PendingOutput m_pending;
     bool m_wentBack = false; // the next lists show a return the player already knows of

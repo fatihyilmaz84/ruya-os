@@ -250,7 +250,8 @@ Item {
     function takeFocus() {
         if (!onBar && !tab.hasRows)
             focusRows()
-        (outputList?.shown ? outputList : frame).forceActiveFocus()
+        const holder = outputList?.shown ? outputList : frame
+        holder.forceActiveFocus()
     }
     readonly property OutputPicker outputList: outputSlot.item as OutputPicker
 

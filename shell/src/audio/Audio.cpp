@@ -45,11 +45,7 @@ Audio::Audio(std::unique_ptr<AudioBackend> backend, QObject *parent)
                     m_channels = channels;
                     emit channelVolumesChanged();
                 }
-                const bool silent = muted || volume == 0;
-                if (silent != m_silent) {
-                    m_silent = silent;
-                    emit silentChanged();
-                }
+                updateSilent();
                 if (m_ready && masterReport)
                     emit adjusted();
                 m_ready = true; // the first report is the initial read, not a change
@@ -120,6 +116,15 @@ Audio::Audio(std::unique_ptr<AudioBackend> backend, QObject *parent)
 
 Audio::~Audio() = default;
 
+void Audio::updateSilent()
+{
+    const bool silent = m_noOutput || m_muted || m_volume == 0;
+    if (silent != m_silent) {
+        m_silent = silent;
+        emit silentChanged();
+    }
+}
+
 void Audio::takeOutputs(const QList<OutputInfo> &list)
 {
     QVariantList out;
@@ -146,6 +151,7 @@ void Audio::takeOutputs(const QList<OutputInfo> &list)
     m_outputs = out;
     m_output = id;
     m_outputName = name;
+    m_noOutput = id.isEmpty();
     // The first output is the initial read. A trial has its question, its return its own toast.
     const bool moved = !id.isEmpty() && !m_lastOutput.isEmpty() && id != m_lastOutput;
     const bool tell = moved && !isOutputPending() && !m_wentBack;
@@ -154,6 +160,7 @@ void Audio::takeOutputs(const QList<OutputInfo> &list)
         m_wentBack = false;
     }
     emit outputsChanged();
+    updateSilent();
     if (tell)
         emit outputSwitched();
 }
