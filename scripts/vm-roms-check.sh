@@ -1924,9 +1924,9 @@ for line in sys.stdin:
     elif get("phase") == "copy":
         print(*(get(k) for k in ("bytes_done", "bytes_total", "percent", "rate_bps", "eta_s")))
 '
-# slow_disk: every command of the scsi_debug disk takes 30 ms from now on. The module refuses it (EBUSY) while a command
+# slow_disk [ns]: every command of the scsi_debug disk takes that long (30 ms) from now on. The module refuses it (EBUSY) while a command
 # is under way, so it is tried until it is taken.
-slow_disk() { { echo 30000000 > "$scsi_debug_dir/ndelay"; } 2>/dev/null; }
+slow_disk() { { echo "${1:-30000000}" > "$scsi_debug_dir/ndelay"; } 2>/dev/null; }
 check_progress() {
     # The service refuses what would leave less than its reserve (ruya_ids::ROM_RESERVE_BYTES, 2 GiB); 128 MiB for the
     # clone and the index.
@@ -2931,11 +2931,14 @@ PY
     done
 }
 # move_plant: the three games in the console's collection, and the location in the index.
+# move_plant: a big game, a set of two files as an import knows one (its real helper reads it in drive-check), one of 4 GiB.
 move_plant() {
     local id
     for id in "$dr_one" "$dr_two" "$dr_other"; do entry "$coll" "$id"; done
     head -c "$((mv_mib * 1048576))" /dev/urandom > "$coll/$sys/$dr_one/drive.nes" && chown "$gd_user:$gd_user" "$coll/$sys/$dr_one/drive.nes" \
         && file "$coll" "$dr_two" disc.cue && file "$coll" "$dr_two" track.bin && file "$coll" "$dr_other" large.nes \
+        && printf 'FILE "track.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n' > "$coll/$sys/$dr_two/disc.cue" \
+        && head -c 2352 /dev/urandom > "$coll/$sys/$dr_two/track.bin" \
         && write_index "$coll" "$dr_one:drive.nes" "$dr_two:disc.cue,track.bin" "$dr_other:large.nes" && drive_index internal \
         && truncate -s 4G "$coll/$sys/$dr_other/large.nes" \
         && python3 -I - "$index" "$dr_other" <<'PY' && chown "$gd_user:$gd_user" "$index" && chmod 0600 "$index" && restart_unit
@@ -3063,7 +3066,8 @@ check_whole() {
 # check_running <when>: the location forgotten, and its check begun on the slowed drive.
 check_running() {
     drive_forgotten "$1"
-    wait_for "$roms_wait" slow_disk || { bad "$1, the drive is not slowed"; return 1; }
+    # Slower than for a move: the check reads the 64 MiB once, and it is cut short in the middle of that.
+    wait_for "$roms_wait" slow_disk 150000000 || { bad "$1, the drive is not slowed"; return 1; }
     echo 3 > "$drop_caches"
     check_start "$1" || return 1
     wait_for "$imp_wait" move_begun 0

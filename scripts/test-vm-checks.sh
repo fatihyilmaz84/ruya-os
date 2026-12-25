@@ -6794,7 +6794,7 @@ if tool == "busctl":
             sys.exit(0)
         job = {"id": "job-1", "state": "finished", "status": "ok", "moved": 0, "bytes": 0, "done": 0, "problems": [], "part": "",
                "location": "internal" if "mv_place" in bugs else to}
-        slowed = open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() == "30000000"
+        slowed = open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() not in ("", "0")
         slowed = slowed or os.path.exists(os.path.join(rt, "pull-wait")) and "mv_unread" not in bugs
         if os.path.exists(os.path.join(rt, "drive-ro")) and "mv_ro_takes" not in bugs:
             job.update(status="failed", reason="drive-read-only")
@@ -6917,7 +6917,7 @@ if tool == "busctl":
             if (sets or found) and "ck_no_job" not in bugs:
                 job = {"id": "job-1", "kind": "rom-check", "state": "finished", "status": "ok", "moved": 0, "bytes": 0, "done": 0, "added": 0,
                        "problems": found, "part": "", "location": eid}
-                if open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() == "30000000":
+                if open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() not in ("", "0"):
                     job.update(state="running", status="", done=7)
                     if "ck_unread" in bugs:
                         found.extend([("RuyaOS/ROMs/nes/x", "unreadable", "unreadable")] * 2)
@@ -8639,7 +8639,7 @@ for name in exFAT FAT "clean NTFS"; do
 done
 for want in "PASS: exFAT, a file of 4 GiB, the move is refused with no-space" "PASS: clean NTFS, a file of 4 GiB, the move is refused with no-space" \
     "PASS: FAT, a file of 4 GiB stays and is a problem" "PASS: FAT, its reason is too-big" "PASS: exFAT, the copy was read back from the drive itself" \
-    "PASS: FAT, the copy was read back from the drive itself" "measured: clean NTFS, the move read 1024 KiB from the drive itself; the big game has 1024 KiB" \
+    "PASS: FAT, the copy was read back from the drive itself" "measured: clean NTFS, the move read 1026 KiB from the drive itself; the big game has 1024 KiB" \
     "measured: clean NTFS, a rename, then fsync of its folder, then the drive pulled out: it has ruya-check-new-fsync" \
     "measured: clean NTFS, a rename, then nothing of its folder, then the drive pulled out: it has ruya-check-new-nothing" "ALL CHECKS PASSED"; do
     expect_contains "roms drive-move: $want" "$out" "$want"
