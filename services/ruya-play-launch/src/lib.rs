@@ -11,7 +11,9 @@
 //! 4. decides the command ([`plan::plan`], pure, through `resolve::resolve`),
 //! 5. makes or updates the game tree of `run.writable` ([`game`], ADR-040), prepares the prefix
 //!    and runs the setup steps ([`prepare`]), keeping the status file ([`state`]) up to date,
-//! 6. and `exec`s the game (the binary; no shell).
+//! 6. and starts the game, never through a shell: a native game, an emulator or an engine
+//!    replaces the launcher (`exec`), one under Wine or Proton is run and waited for
+//!    (`supervise`, [`windows`]).
 //!
 //! Every effect goes through [`os::LaunchOs`]; a failure is one sentence ([`Failure`]) the shell
 //! shows.
@@ -26,6 +28,9 @@ pub mod plan;
 pub mod rom;
 pub mod runners;
 pub mod state;
+#[cfg(target_os = "linux")]
+pub mod supervise;
+pub mod windows;
 
 use door::DoorClient;
 use os::{join, AppSource, Command, Exit, LaunchOs, NotFollowed};
@@ -45,13 +50,24 @@ use std::time::Duration;
 /// How long the setup steps of one launch may take, each (05 §6.3).
 pub const SETUP_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-/// Run the launcher's work, which comes back only when the game could not be started (a started
-/// game replaces this process), and give the exit status of that: [`EXIT_LAUNCHER_FAILED`], also
-/// for a panic, whose own status (101) a package may declare a normal end of its game.
-pub fn failure_status(work: impl FnOnce() + std::panic::UnwindSafe) -> u8 {
+/// The exit status of the launcher's `work`: the status of the game it ran, or, when the game could
+/// not be started (none), [`EXIT_LAUNCHER_FAILED`], also for a panic, whose own status (101) a
+/// package may declare a normal end of its game.
+pub fn launcher_status(work: impl FnOnce() -> Option<u8> + std::panic::UnwindSafe) -> u8 {
     // The panic hook has said what happened on stderr.
-    let _ = std::panic::catch_unwind(work);
-    EXIT_LAUNCHER_FAILED
+    std::panic::catch_unwind(work)
+        .ok()
+        .flatten()
+        .unwrap_or(EXIT_LAUNCHER_FAILED)
+}
+
+/// The game, ready to start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Game {
+    /// What starts it.
+    pub command: Command,
+    /// It runs under Wine or Proton ([`windows`]).
+    pub windows: bool,
 }
 
 /// Why the game does not start: a stable code and one sentence for the player.
@@ -273,16 +289,16 @@ pub fn dry_run_loaded(
     Ok(DryRun { runner })
 }
 
-/// Everything before the `exec`: load, find runners, get the player's ROM through `door` when the
+/// Everything before the game starts: load, find runners, get the player's ROM through `door` when the
 /// launch needs it, plan, prepare the prefix, run the setup steps, write the status file. Returns
-/// the game's command. A failure the player can act on leaves its code in the status file: here,
+/// the game. A failure the player can act on leaves its code in the status file: here,
 /// and nowhere else (ADR-060 amendment 2).
 pub fn prepare(
     os: &mut dyn LaunchOs,
     door: &mut dyn DoorClient,
     args: &[String],
     base_env: &BTreeMap<String, String>,
-) -> Result<Command, Failure> {
+) -> Result<Game, Failure> {
     steps(os, door, args, base_env).inspect_err(|f| {
         if let Some(code) = f.player_code {
             leave_code(os, base_env, code);
@@ -313,7 +329,7 @@ fn steps(
     door: &mut dyn DoorClient,
     args: &[String],
     base_env: &BTreeMap<String, String>,
-) -> Result<Command, Failure> {
+) -> Result<Game, Failure> {
     let over = parse_args(args)?;
     // Whatever stops the package from being read, the player's way out is to reinstall it.
     let loaded = load(os).map_err(|f| Failure {
@@ -330,7 +346,7 @@ fn steps(
         )
     })?;
     // The last launch's codes, so that no save of this one carries them (ADR-060): the save before
-    // the exec names this game's normal ends, `leave_code` this launch's failure.
+    // the start names this game's normal ends, `leave_code` this launch's failure.
     state.exit_ok.clear();
     state.launch_failed = None;
     let prefix_exists = match ruya_play_format::runner::prefix_rel(&loaded.manifest.run.runner) {
@@ -379,7 +395,10 @@ fn steps(
     state.runner = plan.runner.clone();
     state.exit_ok = loaded.manifest.run.exit_ok.clone();
     save(os, &plan.data, &state)?;
-    Ok(plan.command)
+    Ok(Game {
+        command: plan.command,
+        windows: plan.prefix.is_some(),
+    })
 }
 
 pub(crate) fn save(os: &mut dyn LaunchOs, data: &str, state: &State) -> Result<(), Failure> {

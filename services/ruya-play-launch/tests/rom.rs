@@ -87,7 +87,7 @@ fn env() -> BTreeMap<String, String> {
 }
 
 fn start(os: &mut FakeOs, door: &mut FakeDoor) -> Result<Command, Failure> {
-    ruya_play_launch::prepare(os, door, &[], &env())
+    ruya_play_launch::prepare(os, door, &[], &env()).map(|g| g.command)
 }
 
 fn installed(g: &Game) -> FakeOs {

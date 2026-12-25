@@ -146,14 +146,7 @@ impl LaunchOs for LinuxOs {
         let mut groups: Vec<libc::pid_t> = Vec::new();
         let mut last = Exit::Code(0);
         for cmd in cmds {
-            let Some((program, args)) = cmd.argv.split_first() else {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty command"));
-            };
-            let mut child = std::process::Command::new(program)
-                .args(args)
-                .env_clear()
-                .envs(&cmd.env)
-                .current_dir(&cmd.cwd)
+            let mut child = program(cmd)?
                 .stdin(Stdio::null())
                 .process_group(0)
                 .spawn()?;
@@ -203,17 +196,26 @@ impl LaunchOs for LinuxOs {
     }
 }
 
-/// Replace this process with `cmd` (no shell). Returns only when that fails.
-pub fn exec(cmd: &Command) -> io::Error {
+/// `cmd` ready to start: its argv (no shell), exactly its environment, its working folder.
+pub(crate) fn program(cmd: &Command) -> io::Result<std::process::Command> {
     let Some((program, args)) = cmd.argv.split_first() else {
-        return io::Error::new(io::ErrorKind::InvalidInput, "empty command");
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty command"));
     };
-    std::process::Command::new(program)
+    let mut program = std::process::Command::new(program);
+    program
         .args(args)
         .env_clear()
         .envs(&cmd.env)
-        .current_dir(&cmd.cwd)
-        .exec()
+        .current_dir(&cmd.cwd);
+    Ok(program)
+}
+
+/// Replace this process with `cmd`. Returns only when that fails.
+pub fn exec(cmd: &Command) -> io::Error {
+    match program(cmd) {
+        Ok(mut program) => program.exec(),
+        Err(e) => e,
+    }
 }
 
 // ---- the ROM door (ADR-039 amendment 2) ----
@@ -278,7 +280,7 @@ fn bounded<T>(limit: Duration, work: impl Future<Output = T>) -> Option<T> {
 
 /// The real [`DoorClient`]: one zbus connection to the system bus (blocking on zbus's own
 /// executor), opened by [`DoorClient::open`] and closed by [`DoorClient::close`]. The fds of
-/// `OpenRom` are kept here until the process `exec`s or ends.
+/// `OpenRom` are kept here until the process `exec`s or ends (a Windows game, its child, has its own copies).
 pub struct LinuxDoor {
     address: String,
     limit: Duration,

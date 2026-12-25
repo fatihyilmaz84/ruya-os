@@ -22,7 +22,7 @@ ruya-fs = { path = "../ruya-fs" }  # every copy, removal and write in the game's
 ruya-ids = { path = "../ruya-ids" }  # the ROM door's ids and member order (ADR-048 A11 point 7); no dependencies
 
 [target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2"  # kill(-pgid) for a setup step that ran out of time, fcntl for the ROM's fds (already in the tree)
+libc = "0.2"  # kill(-pgid) for a setup step that ran out of time, fcntl for the ROM's fds, a Windows game's parent and reaper (already in the tree)
 # The ROM door's client (ADR-039 amendment 2): a unix-socket bus connection only (`connect_bus`),
 # EXTERNAL auth by geteuid, no NSS lookup on a client connection (already in the tree, as every
 # service's).

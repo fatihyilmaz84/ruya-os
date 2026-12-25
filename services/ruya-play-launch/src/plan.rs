@@ -502,7 +502,7 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
     }
 
     let cwd = substitute(run.cwd.as_deref().unwrap_or("${payload}"), &places)?;
-    // The shell that would set PWD is not here (the launcher execs the game directly), and
+    // The shell that would set PWD is not here (the launcher starts the game directly), and
     // protonfixes reads it unguarded: it is the working folder every command below gets.
     env.insert("PWD".into(), cwd.clone());
     let command_of = |head: &[String], args: &[String]| -> Result<Command, Failure> {

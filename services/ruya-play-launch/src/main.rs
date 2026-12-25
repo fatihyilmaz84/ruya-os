@@ -1,17 +1,19 @@
-//! `ruya-play-launch [--runner=package|bundled|system]`: prepare the game and `exec` it (ADR-037).
+//! `ruya-play-launch [--runner=package|bundled|system]`: prepare the game and start it (ADR-037).
 //! A failure is one sentence on stderr and exit status 125 (`EXIT_LAUNCHER_FAILED`, ADR-060).
 
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    ExitCode::from(ruya_play_launch::failure_status(launch))
+    ExitCode::from(ruya_play_launch::launcher_status(launch))
 }
 
-/// Prepare the game and `exec` it: returns only when that failed, the reason said on stderr.
+/// Prepare the game and start it: the exit status of a game under Wine or Proton, which is run here;
+/// any other replaces this process. None when that failed, the reason said on stderr.
 #[cfg(target_os = "linux")]
-fn launch() {
+fn launch() -> Option<u8> {
     use ruya_play_launch::linux::{exec, LinuxDoor, LinuxOs};
     use ruya_play_launch::os::LaunchOs;
+    use ruya_play_launch::supervise::Supervisor;
     use std::collections::BTreeMap;
 
     let mut os = LinuxOs;
@@ -23,7 +25,7 @@ fn launch() {
         Ok(a) => a,
         Err(_) => {
             os.log("The launcher was started with an argument it does not know.");
-            return;
+            return None;
         }
     };
     let mut base_env = BTreeMap::new();
@@ -36,18 +38,28 @@ fn launch() {
             _ => os.log("a variable whose name is not UTF-8 text is left out"),
         }
     }
-    // Holds the fds of the player's ROM (when the game needs it) until the exec.
+    // Holds the fds of the player's ROM (when the game needs it) until the game has started.
     let mut door = LinuxDoor::new();
     match ruya_play_launch::prepare(&mut os, &mut door, &args, &base_env) {
-        Ok(cmd) => {
-            let err = exec(&cmd);
-            os.log(&format!("The game could not be started ({err})."));
+        Ok(game) => {
+            let started = if game.windows {
+                Supervisor::new().and_then(|s| s.run(&os, &game.command))
+            } else {
+                Err(exec(&game.command))
+            };
+            started
+                .inspect_err(|e| os.log(&format!("The game could not be started ({e}).")))
+                .ok()
         }
-        Err(f) => os.log(&format!("{} [{}]", f.message, f.code)),
+        Err(f) => {
+            os.log(&format!("{} [{}]", f.message, f.code));
+            None
+        }
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-fn launch() {
+fn launch() -> Option<u8> {
     eprintln!("ruya-play-launch: the launcher runs inside a game's sandbox on RuyaOS (Linux).");
+    None
 }
