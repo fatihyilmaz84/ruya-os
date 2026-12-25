@@ -1199,15 +1199,27 @@ mod tests {
                 assert!(b.filed().is_empty(), "{how} {late}");
             }
         }
-        // A set the helper ended at says nothing of the set either when the drive is gone.
-        let mut b = Bench::three();
-        let did = b.run_with(&mut |with, _, heard| {
-            heard.answers.clear();
-            heard.ending = Ending::Broken("it died".into());
-            with.drives.mounts.borrow_mut().clear();
-        });
-        assert_eq!(did.ended(), (STATUS_FAILED, "drive-gone"));
-        assert!(did.named().is_empty());
+        // A request that ends at a set, asked for alone or not, says nothing of it when the drive is gone,
+        // nor when it was cancelled.
+        for sets in [1, 256] {
+            for (is_pull, ended) in [
+                (true, (STATUS_FAILED, "drive-gone")),
+                (false, (STATUS_CANCELLED, "")),
+            ] {
+                let mut b = Bench::three();
+                b.limits.sets = sets;
+                let did = b.run_with(&mut |with, _, heard| {
+                    heard.answers.clear();
+                    heard.ending = Ending::Broken("it died".into());
+                    match is_pull {
+                        true => with.drives.mounts.borrow_mut().clear(),
+                        false => with.control.cancel(),
+                    }
+                });
+                assert_eq!((did.ended(), did.requests.len()), (ended, 1));
+                assert!(did.named().is_empty(), "{sets}: {:?}", did.named());
+            }
+        }
     }
 
     /// Criterion 3: after a cancel, a pull or a crash the next check goes on with what is not filed, and all
