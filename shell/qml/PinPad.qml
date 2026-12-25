@@ -17,6 +17,9 @@ import RuyaShell
 //                      (the same service lockout as a sign-in) and answers verified(); a wrong PIN
 //                      shows the attempts message, a lockout dims the pad and counts down, as in
 //                      "verify" (RUY-499).
+//                      approve() is the one way to have an admin's word for what the active profile asks: an admin's
+//                      own profile gives it at once (verified(), no pad), anyone else enters an admin's PIN, and with no
+//                      admin on the console it says so and answers cancelled().
 //   "player"           verifyPlayer(profile, deviceId): checks a joining player's PIN with
 //                      Profiles.verifyPin (never a sign-in; the lockout is the profile's, shared with
 //                      sign-in) and answers verified(pin), for "Who's playing?" (RUY-628). Wrong PIN and
@@ -112,6 +115,21 @@ FocusScope {
         shown = true
         keys.currentIndex = 0
         keys.forceActiveFocus()
+    }
+
+    function approve() {
+        if ((Profiles.active.role ?? "") === "admin") {
+            verified("")
+            return
+        }
+        const admin = Profiles.profiles.find(p => p.role === "admin")
+        if (!admin) {
+            Sfx.error()
+            Notifications.show(ProfileStatus.describe("not-allowed", 0, 0), "error")
+            cancelled()
+            return
+        }
+        verifyAdmin(qsTr("Enter an admin's PIN"), admin.id)
     }
 
     function verifyAdmin(promptText, id) {

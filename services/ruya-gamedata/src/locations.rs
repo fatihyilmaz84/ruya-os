@@ -58,6 +58,7 @@ use crate::fsio::{SetFolders, StateStore};
 use crate::index::{Entry, Index, Place};
 use crate::layout;
 use crate::pending;
+use crate::room::Disk;
 use crate::volume::Volume;
 
 /// The console's folder on a drive: the one folder of it the console writes in. The import helper leaves
@@ -156,6 +157,8 @@ pub struct Attached {
     pub seen: Seen,
     pub mount: u64,
     pub read_only: bool,
+    /// Its file system, for the room games need there.
+    pub disk: Disk,
     /// The entries at the location whose folder was not on the drive.
     pub gone: HashSet<String>,
     /// It was listed while a change of the drives was at work, which may have had a set of `gone` aside
@@ -295,8 +298,7 @@ pub struct OpenDrive {
     /// The unique id of the mount `root` is on.
     pub mount: u64,
     pub read_only: bool,
-    /// The most bytes one file can have there (`volume::largest_file`).
-    pub largest_file: u64,
+    pub disk: Disk,
 }
 
 impl OpenDrive {
@@ -396,10 +398,14 @@ impl DriveSource for MediaDrives {
             let why = "its file system keeps no location";
             return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
         }
+        let says = fstatvfs(&root)?;
         Ok(OpenDrive {
             mount: root.unique_mount_id()?,
-            read_only: fstatvfs(&root)?.f_flag.contains(StatVfsMountFlags::RDONLY),
-            largest_file: volume::largest_file(magic),
+            read_only: says.f_flag.contains(StatVfsMountFlags::RDONLY),
+            disk: Disk {
+                block: says.f_frsize,
+                largest_file: volume::largest_file(magic),
+            },
             root,
         })
     }
@@ -456,7 +462,7 @@ pub fn free_on(drives: &impl DriveSource, at: &Mounted) -> Option<u64> {
             space.map_err(|e| plain(&e.to_string()))
         })
         .map(|space| space.free);
-    free.map_err(|why| eprintln!("ruya-gamedata: ListLocations: no free space is known: {why}"))
+    free.map_err(|why| eprintln!("ruya-gamedata: no free space of a drive is known: {why}"))
         .ok()
 }
 
@@ -640,6 +646,7 @@ fn attach_on<'a>(
             seen: seen.clone(),
             mount: drive.mount,
             read_only: drive.read_only,
+            disk: drive.disk,
             gone: HashSet::new(),
             in_doubt: false,
         },
@@ -810,6 +817,11 @@ pub(crate) mod tests {
 
     /// The cluster of a drive whose free space a test says.
     pub(crate) const BLOCK: u64 = 4096;
+    /// A drive that takes files of any size.
+    pub(crate) const DISK: Disk = Disk {
+        block: BLOCK,
+        largest_file: u64::MAX,
+    };
 
     /// The media folder: a folder of a temporary one for each mounted drive, and its mount's id.
     pub(crate) struct Drives {
@@ -898,7 +910,10 @@ pub(crate) mod tests {
                 mount: mount.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?,
                 root: Dir::open(&self.dir.path().join(folder))?,
                 read_only: self.read_only.get() || self.locked.borrow().contains(folder),
-                largest_file: self.largest_file.get(),
+                disk: Disk {
+                    block: BLOCK,
+                    largest_file: self.largest_file.get(),
+                },
             })
         }
 
@@ -1205,6 +1220,7 @@ pub(crate) mod tests {
             seen: Seen::of(&stick, Path::new(MEDIA)).unwrap(),
             mount,
             read_only: false,
+            disk: DISK,
             gone: gone.iter().cloned().collect(),
             in_doubt: false,
         };
@@ -1242,6 +1258,7 @@ pub(crate) mod tests {
             seen: Seen::of(&stick, Path::new(MEDIA)).unwrap(),
             mount: 7,
             read_only: false,
+            disk: DISK,
             gone: HashSet::from([id(2)]),
             in_doubt: true,
         };
@@ -1333,8 +1350,11 @@ pub(crate) mod tests {
         });
         c.look_again();
         opens.recv().unwrap();
-        assert_eq!(c.open_entry(&Inside, &id(1)).map(|m| m.len()), Ok(1));
-        assert_eq!(c.open_entry(&Inside, &id(2)), Err(Status::Unavailable));
+        assert_eq!(c.open_entry(&Inside, &id(1), None).map(|m| m.len()), Ok(1));
+        assert_eq!(
+            c.open_entry(&Inside, &id(2), None),
+            Err(Status::Unavailable)
+        );
         assert_eq!(reach(&c, 2), Reach::Away);
         assert_eq!(see(&c, &[]), News::default());
         go.send(()).unwrap();

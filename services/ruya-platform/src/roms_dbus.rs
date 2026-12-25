@@ -204,8 +204,12 @@ impl GameData for GameDataClient {
     }
 
     #[cfg(target_os = "linux")]
-    async fn open_entry(&self, id: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
-        let reply = self.call("OpenEntry", &(id,)).await?;
+    async fn open_entry(
+        &self,
+        id: &str,
+        holder: &str,
+    ) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
+        let reply = self.call("OpenEntry", &(id, holder)).await?;
         // Each OwnedFd read is a copy of the message's own fd: the message is dropped right
         // here, so only the copies the reply forwards stay open.
         let read: Result<(String, Vec<(String, BusFd)>), _> = reply.body().deserialize();
@@ -219,8 +223,21 @@ impl GameData for GameDataClient {
     }
 
     #[cfg(not(target_os = "linux"))]
-    async fn open_entry(&self, _id: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
+    async fn open_entry(
+        &self,
+        _id: &str,
+        _holder: &str,
+    ) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
         Err(GameDataStatus::Failed)
+    }
+
+    async fn set_held(&self, holder: &str, ids: &[String]) -> Result<(), GameDataStatus> {
+        let reply = self.call("SetHeld", &(holder, ids)).await?;
+        let status: String = reply.body().deserialize().map_err(|err| {
+            eprintln!("ruya-platform: GameData1.SetHeld: not its shape: {err}");
+            GameDataStatus::Failed
+        })?;
+        answered("SetHeld", &status)
     }
 
     #[cfg(target_os = "linux")]
@@ -819,7 +836,14 @@ mod tests {
             ) -> Result<Vec<Entry<Dict>>, GameDataStatus> {
                 Ok(Vec::new())
             }
-            async fn open_entry(&self, _: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
+            async fn set_held(&self, _: &str, _: &[String]) -> Result<(), GameDataStatus> {
+                Ok(())
+            }
+            async fn open_entry(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
                 let opened: Vec<(String, BusFd)> = ["a.cue", "a (1).bin", "a (2).bin"]
                     .iter()
                     .map(|name| {

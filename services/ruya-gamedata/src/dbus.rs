@@ -41,6 +41,7 @@ use crate::location_changes::{self, Added, DriveRow, Found};
 use crate::locations::EntryDoors;
 use crate::locations::{self, DriveSource, MediaDrives, Mounted, News, Reach};
 use crate::manage::{self, Fix};
+use crate::marks::Holder;
 use crate::missed::Missed;
 use crate::move_job::{self, Asked, Counted, MoveJob};
 use crate::refusals::NamedProblem;
@@ -257,7 +258,9 @@ impl GameDataIface {
     }
 
     /// Move's checks, and what it moves (`move_job::asked`), all in memory; `None` when every entry of the
-    /// filter is at `location` already. An empty owner is `NotAllowed`; an owner that is not a profile id, a key
+    /// filter is at `location` already, `Unavailable` when none of them can be moved now and `InUse` when one is
+    /// open. Whether there is room for them is asked right before the job (`launch_move`). An empty owner is
+    /// `NotAllowed`; an owner that is not a profile id, a key
     /// in `args`, a filter off ManageList's rules and a location of neither form `InvalidArgument`; a job
     /// that runs `Busy`.
     pub fn move_check(
@@ -271,19 +274,22 @@ impl GameDataIface {
         no_args_yet(args)?;
         let filter = manage_filter_of(filter)?;
         let asked = move_job::asked(&*self.read()?, &filter, location)?;
+        if let Some(asked) = &asked {
+            asked.check_closed(self.collection.marks())?;
+        }
         if self.jobs.busy()? {
             return Err(Status::Busy);
         }
         Ok(asked)
     }
 
-    /// CountMove: (status, entries, bytes, away, readonly, from), `move_job::counted` of ManageList's filter; the
-    /// numbers are 0 and `from` "" with another status than "ok". In memory, as `move_check`.
+    /// CountMove: (status, entries, bytes, need, away, readonly, from), `move_job::counted` of ManageList's filter;
+    /// the numbers are 0 and `from` "" with another status than "ok". In memory, as `move_check`.
     pub fn count_move_reply(
         &self,
         filter: &HashMap<String, OwnedValue>,
         location: &str,
-    ) -> (String, u32, u64, u32, u32, String) {
+    ) -> (String, u32, u64, u64, u32, u32, String) {
         let counted = manage_filter_of(filter)
             .and_then(|filter| move_job::counted(&*self.read()?, &filter, location));
         let (status, c) = match counted {
@@ -291,7 +297,9 @@ impl GameDataIface {
             Err(status) => (status, Counted::default()),
         };
         let status = status.as_str().to_owned();
-        (status, c.entries, c.bytes, c.away, c.readonly, c.from)
+        (
+            status, c.entries, c.bytes, c.need, c.away, c.readonly, c.from,
+        )
     }
 
     /// Move, after its checks: what starts its job, blocking for the job table's write.
@@ -988,7 +996,7 @@ struct MoveStart {
     free_bytes: Arc<FreeBytes>,
 }
 
-/// Start the move `asked` for `owner` as a job on its own thread ([`MoveJob`]); `announce` is told the ids
+/// Start the move `asked` for `owner`, when the target has the room for it, as a job on its own thread ([`MoveJob`]); `announce` is told the ids
 /// of each batch. The job's id, and the thread's handle (tests wait on it). Blocking for the job table's write
 /// (the bus method runs it off the executor).
 fn launch_move(
@@ -997,6 +1005,7 @@ fn launch_move(
     asked: Asked,
     announce: impl Fn(Vec<String>) + Send + 'static,
 ) -> Result<(String, std::thread::JoinHandle<()>), Status> {
+    asked.check_room(&start.drives, &*start.free_bytes)?;
     let (shared, jobs) = (Arc::clone(&start.shared), Arc::clone(&start.jobs));
     let (job, control) = jobs.start(ROM_MOVE, owner, asked.goes(), asked.bytes(), now_secs())?;
     let id = job.clone();
@@ -1410,6 +1419,20 @@ fn strings(value: &Value) -> Result<Vec<String>, Status> {
     Vec::<String>::try_from(owned).map_err(|_| Status::InvalidArgument)
 }
 
+/// The unique bus name of the caller.
+fn caller_of<'h>(header: &'h zbus::message::Header<'_>) -> &'h str {
+    header.sender().map_or("", |name| name.as_str())
+}
+
+/// For whom OpenEntry opens: `None` for "".
+#[cfg(target_os = "linux")]
+fn holder_of(header: &zbus::message::Header<'_>, token: &str) -> Result<Option<Holder>, Status> {
+    match token {
+        "" => Ok(None),
+        token => Holder::new(caller_of(header), token).map(Some),
+    }
+}
+
 /// The interface. zvariant has no fd type off Unix, so the host build (development on the session
 /// bus, the Windows tests) serves every method but OpenEntry and OpenArt; the contract test lists
 /// them as not built there. One macro holds the shared methods, so both builds serve the same
@@ -1439,8 +1462,20 @@ macro_rules! gamedata_interface {
                 &self,
                 filter: HashMap<String, OwnedValue>,
                 location: String,
-            ) -> (String, u32, u64, u32, u32, String) {
+            ) -> (String, u32, u64, u64, u32, u32, String) {
                 self.count_move_reply(&filter, &location)
+            }
+
+            /// In memory alone.
+            fn set_held(
+                &self,
+                #[zbus(header)] header: zbus::message::Header<'_>,
+                holder: String,
+                ids: Vec<String>,
+            ) -> String {
+                let set = Holder::new(caller_of(&header), &holder)
+                    .and_then(|holder| self.collection.set_held(holder, ids));
+                reply(set).0
             }
 
             fn entries_on(&self, volume: String, ids: Vec<String>) -> (String, Vec<String>) {
@@ -1764,13 +1799,22 @@ macro_rules! gamedata_interface {
 gamedata_interface! {
     /// The fds are dropped (closed) once the reply is sent: the service keeps none. Off the executor
     /// (`blocking::unblock`): a drive can be slow.
-    async fn open_entry(&self, id: String) -> (String, Vec<(String, zbus::zvariant::OwnedFd)>) {
+    async fn open_entry(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        id: String,
+        holder: String,
+    ) -> (String, Vec<(String, zbus::zvariant::OwnedFd)>) {
+        let holder = match holder_of(&header, &holder) {
+            Ok(holder) => holder,
+            Err(status) => return (status.as_str().to_owned(), Vec::new()),
+        };
         let doors = EntryDoors {
             view: Arc::clone(&self.opener),
             drives: self.drives(),
         };
         let shared = self.shared();
-        match blocking::unblock(move || shared.open_entry(&doors, &id)).await {
+        match blocking::unblock(move || shared.open_entry(&doors, &id, holder.as_ref())).await {
             Ok(members) => (
                 Status::Ok.as_str().to_owned(),
                 members
@@ -2021,6 +2065,8 @@ mod tests {
                 entries: index.unwrap().0.all().to_vec(),
                 target: Some(PLACE.to_owned()),
                 title: "STICK".to_owned(),
+                need: 0,
+                on: None,
             };
             let announce = |_: Vec<String>| panic!("nothing moved");
             let start = launch_move(iface.move_start(), "p1", asked, announce);
@@ -2030,6 +2076,72 @@ mod tests {
                 ["kind", "title", "state", "status", "reason"],
             );
             assert_eq!(words, ["rom-move", "STICK", "finished", "failed", reason]);
+        }
+    }
+
+    /// Move's checks see what is open: SetHeld of the game a move would take, and of none.
+    #[test]
+    fn a_move_of_an_open_game_is_refused_by_the_call() {
+        use crate::testsupport::{id, PLACE};
+        let state = tempfile::tempdir().unwrap();
+        let iface = iface_in(state.path());
+        let doc = crate::index::tests::doc(&[crate::index::tests::entry_json(1, "nes", "A", 2)])
+            .replacen(
+                '{',
+                &format!(
+                    r#"{{"locations": [{{"id": "{PLACE}", "name": "STICK", "fs_uuid": "{}"}}], "#,
+                    crate::testsupport::PLACE_UUID
+                ),
+                1,
+            );
+        let index = crate::index::Index::parse(&doc, &crate::testsupport::systems());
+        let collection = Collection::new(crate::testsupport::systems(), Ok(index.unwrap().0));
+        let iface = GameDataIface {
+            collection: Arc::new(Shared::new(collection)),
+            ..iface
+        };
+        crate::testsupport::plug_into(&iface.collection);
+        let none = HashMap::new();
+        let check = || {
+            iface
+                .move_check(&none, PLACE, "p1", &none)
+                .map(|a| a.is_some())
+        };
+        assert_eq!(check(), Ok(true));
+        // The same game's CountMove: the bytes to show, then the room it needs.
+        let (status, entries, bytes, need, ..) = iface.count_move_reply(&none, PLACE);
+        assert_eq!((status.as_str(), entries, bytes), ("ok", 1, 10));
+        let block = crate::locations::tests::DISK.block;
+        // One of its two files is empty; the names of the two take two blocks.
+        assert_eq!(need, (1 + 2 + 1 + 16) * block);
+        let hold = |ids: Vec<String>| {
+            let holder = Holder::new(":1.5", "one").unwrap();
+            iface.collection.set_held(holder, ids).unwrap();
+        };
+        hold(vec![id(1)]);
+        assert_eq!(check(), Err(Status::InUse));
+        hold(vec![]);
+        assert_eq!(check(), Ok(true));
+    }
+
+    /// A move that has no room where it goes (RUY-2307) is refused before there is a job.
+    #[test]
+    fn a_move_without_room_makes_no_job() {
+        let state = tempfile::tempdir().unwrap();
+        let iface = iface_in(state.path());
+        let free = (5 << 30) - ruya_ids::ROM_RESERVE_BYTES;
+        for (need, want, jobs) in [(free + 1, Err(Status::NoSpace), 0), (free, Ok(()), 1)] {
+            let asked = Asked {
+                entries: Vec::new(),
+                target: None,
+                title: String::new(),
+                need,
+                on: None,
+            };
+            let started = launch_move(iface.move_start(), "p1", asked, |_| ());
+            let got = started.map(|(_, thread)| thread.join().unwrap());
+            assert_eq!(got, want);
+            assert_eq!(iface.jobs().list().unwrap().len(), jobs);
         }
     }
 

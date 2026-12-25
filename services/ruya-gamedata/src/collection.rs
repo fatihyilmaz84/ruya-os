@@ -20,7 +20,7 @@
 //! writer while they write the index (`ArtStore::write_index_without`, ADR-048 A36 point 10); the
 //! cover fetch (`covers.rs`) never takes the job lock and reads the collection under the art
 //! writer, in the store's precondition. Every other lock (the missed covers' set, the sets a move
-//! copies, `Tables`, `SettingsStore`, `Jobs`, `Scans`) is a leaf: nothing else is taken while it is
+//! copies, the open games (`marks.rs`), `Tables`, `SettingsStore`, `Jobs`, `Scans`) is a leaf: nothing else is taken while it is
 //! held; `Shared::look_is_owed` alone tries `job` under it, and never waits there. No lock is held across a helper connection (a table's or a cover's fetch). The wake
 //! ([`Shared::on_wake`]) is sent with locks held: it only queues work for a thread that takes its
 //! own locks. A panic with `placing` or `job` held does not end the changes: the next one takes the
@@ -41,6 +41,7 @@ use crate::index::{
 };
 use crate::layout;
 use crate::locations::{Doors, DriveFault, Mounted, News, Presence, Reach};
+use crate::marks::{Holder, Marks};
 use crate::status::Status;
 use ruya_systems::{System, Systems};
 
@@ -84,6 +85,8 @@ pub struct Shared {
     /// Sends what a look, or the end of a change on a drive, changed of the presence; none until the
     /// service sets it ([`Shared::on_news`]).
     news: OnceLock<Box<dyn Fn(News) + Send + Sync>>,
+    /// The games that are open.
+    marks: Marks,
 }
 
 /// `Shared::job`, held by a change of the collection. When what a look or the end of a change settled could
@@ -199,6 +202,7 @@ impl Shared {
             look: OnceLock::new(),
             copying: Mutex::new(None),
             news: OnceLock::new(),
+            marks: Marks::default(),
         }
     }
 
@@ -274,22 +278,48 @@ impl Shared {
     /// not hold up the index: a change of the entry in between can make the open fail, and never opens
     /// anything but the members the index named, on the mount that was attached. A drive that is not
     /// the attached one is looked at again.
+    ///
+    /// From the lookup on the entry is open for `holder`, unless it does not open after all; `Busy` while a move
+    /// writes its new place (`marks.rs`).
     pub fn open_entry<D: Doors>(
         &self,
         doors: &D,
         id: &str,
+        holder: Option<&Holder>,
     ) -> Result<Vec<(String, D::Fd)>, Status> {
         let collection = self.read()?;
         let set = collection.to_open(id)?;
-        if set.on.is_none() {
-            return set.open(doors);
+        let is_first = self.marks.open(holder, id)?;
+        let opened = match set.on.is_none() {
+            true => set.open(doors),
+            false => {
+                drop(collection);
+                set.open(doors)
+            }
+        };
+        if let (Err(_), true, Some(holder)) = (&opened, is_first, holder) {
+            self.marks.not_opened(holder, id);
         }
-        drop(collection);
-        let opened = set.open(doors);
         if matches!(opened, Err(Status::Unavailable)) {
             self.look_again();
         }
         opened
+    }
+
+    /// Which entries are open.
+    pub fn marks(&self) -> &Marks {
+        &self.marks
+    }
+
+    /// SetHeld: `ids` is all that `holder` has open; `InvalidArgument` for one that is not an entry id. The index is
+    /// not asked: a mark of an entry it does not have holds nothing, and one that could not be read is no reason for
+    /// ruya-platform to say it again and again.
+    pub fn set_held(&self, holder: Holder, ids: Vec<String>) -> Result<(), Status> {
+        if !ids.iter().all(|id| ruya_ids::valid_entry_id(id)) {
+            return Err(Status::InvalidArgument);
+        }
+        self.marks.set(holder, ids.into_iter().collect());
+        Ok(())
     }
 
     /// From now on the identification thread's work goes to `wake`, which queues it and takes no lock
@@ -1142,6 +1172,7 @@ mod tests {
                     seen,
                     mount: 7,
                     read_only,
+                    disk: crate::locations::tests::DISK,
                     gone: gone.iter().cloned().collect(),
                     in_doubt: false,
                 };
@@ -1189,11 +1220,14 @@ mod tests {
         let look = std::sync::Arc::clone(&looks);
         c.on_look(Box::new(move || *look.lock().unwrap() += 1));
         let opener = FakeOpener::default();
-        assert_eq!(c.open_entry(&opener, &id(2)), Err(Status::Unavailable));
+        assert_eq!(
+            c.open_entry(&opener, &id(2), None),
+            Err(Status::Unavailable)
+        );
         plug_in(&c, false, &[]);
         let dir = format!("STICK#7/psx/{}", id(2));
         assert_eq!(
-            c.open_entry(&opener, &id(2)),
+            c.open_entry(&opener, &id(2), None),
             Ok(vec![
                 ("m0.cue".into(), format!("{dir}/m0.cue 0")),
                 ("m1.bin".into(), format!("{dir}/m1.bin 10")),
@@ -1204,16 +1238,25 @@ mod tests {
             refuse: vec!["STICK".into()],
             ..FakeOpener::default()
         };
-        assert_eq!(c.open_entry(&swapped, &id(2)), Err(Status::Unavailable));
+        assert_eq!(
+            c.open_entry(&swapped, &id(2), None),
+            Err(Status::Unavailable)
+        );
         assert_eq!(*looks.lock().unwrap(), 1);
-        assert!(c.open_entry(&swapped, &id(1)).is_ok(), "the internal one");
+        assert!(
+            c.open_entry(&swapped, &id(1), None).is_ok(),
+            "the internal one"
+        );
         let changed = FakeOpener {
             refuse: vec![format!("psx/{}/m1.bin", id(2))],
             ..FakeOpener::default()
         };
-        assert_eq!(c.open_entry(&changed, &id(2)), Err(Status::Failed));
+        assert_eq!(c.open_entry(&changed, &id(2), None), Err(Status::Failed));
         plug_in(&c, false, &[id(2)]);
-        assert_eq!(c.open_entry(&opener, &id(2)), Err(Status::Unavailable));
+        assert_eq!(
+            c.open_entry(&opener, &id(2), None),
+            Err(Status::Unavailable)
+        );
         assert_eq!(*looks.lock().unwrap(), 1, "nothing was opened: no new look");
     }
 
@@ -1237,9 +1280,104 @@ mod tests {
         let inside = [entry_json(1, "nes", "A", 1)];
         let c = Shared::new(on_drive(&inside, &[entry_json(2, "nes", "B", 1)]));
         plug_in(&c, false, &[]);
-        let writable = |n| c.open_entry(&LockSeen(&c), &id(n)).unwrap()[0].1;
+        let writable = |n| c.open_entry(&LockSeen(&c), &id(n), None).unwrap()[0].1;
         assert!(!writable(1), "internal");
         assert!(writable(2), "on a drive");
+    }
+
+    /// Says for each open whether the entry is marked as open meanwhile; `true`: none opens.
+    struct MarkSeen<'a>(&'a Shared, String, bool);
+
+    impl MarkSeen<'_> {
+        fn seen(&self, n: usize) -> Result<Vec<bool>, String> {
+            match self.2 {
+                true => Err("refused".into()),
+                false => Ok(vec![self.0.marks.is_any_open([&self.1].into_iter()); n]),
+            }
+        }
+    }
+
+    impl Doors for MarkSeen<'_> {
+        type Fd = bool;
+        fn inside(&self, paths: &[PathBuf]) -> Result<Vec<bool>, String> {
+            self.seen(paths.len())
+        }
+        fn on_drive(&self, _: &Mounted, members: &[Below]) -> Result<Vec<bool>, DriveFault> {
+            self.seen(members.len()).map_err(DriveFault::Member)
+        }
+    }
+
+    /// RUY-2307: a game is open from before its files are, in the console and on a drive, until SetHeld leaves it
+    /// out; one that did not open is not, unless it was open before; without a holder nothing is marked. SetHeld takes
+    /// entry ids alone.
+    #[test]
+    fn a_game_that_is_opened_is_marked_until_its_holder_lets_go() {
+        let inside = [entry_json(1, "nes", "A", 1)];
+        let c = Shared::new(on_drive(&inside, &[entry_json(2, "nes", "B", 1)]));
+        plug_in(&c, false, &[]);
+        let one = || Holder::new(":1.5", "one").unwrap();
+        for n in [1, 2] {
+            let is_open = || c.marks.is_any_open([&id(n)].into_iter());
+            let open = |holder: Option<&Holder>, fails| {
+                let opened = c.open_entry(&MarkSeen(&c, id(n), fails), &id(n), holder);
+                opened.map(|fds| fds[0].1)
+            };
+            assert_eq!(open(None, false), Ok(false));
+            assert_eq!(open(Some(&one()), true), Err(Status::Failed));
+            assert!(!is_open(), "it did not open");
+            assert_eq!(open(Some(&one()), false), Ok(true), "before its files");
+            assert_eq!(open(Some(&one()), true), Err(Status::Failed));
+            assert!(is_open(), "the first one is");
+            assert_eq!(c.set_held(one(), vec![]), Ok(()));
+            assert!(!is_open());
+        }
+        assert_eq!(c.set_held(one(), vec![id(2)]), Ok(()));
+        assert!(c.marks.is_any_open([&id(2)].into_iter()));
+        let bad = c.set_held(one(), vec!["2".into()]);
+        assert_eq!(bad, Err(Status::InvalidArgument));
+        assert!(c.marks.is_any_open([&id(2)].into_iter()), "as it was");
+    }
+
+    /// With an index that could not be read ruya-platform's SetHeld arrives all the same, else it would send it
+    /// for ever.
+    #[test]
+    fn set_held_needs_no_index() {
+        let c = Shared::new(Collection::new(systems(), Err("not JSON".into())));
+        let one = || Holder::new(":1.5", "one").unwrap();
+        assert_eq!(c.set_held(one(), vec![id(2)]), Ok(()));
+        assert_eq!(c.set_held(one(), vec![]), Ok(()));
+        assert!(!c.marks.is_any_open([&id(2)].into_iter()));
+    }
+
+    /// An open marks the entry while it still has the lock it found it with, also on a drive, whose files it opens
+    /// without: else a move could write the new place in between, and remove the files that are opened. The mark
+    /// waits here, for as long as this test has the marks; the index cannot change meanwhile.
+    #[test]
+    fn an_entry_is_marked_before_the_index_can_change() {
+        use std::time::{Duration, Instant};
+        let inside = [entry_json(1, "nes", "A", 1)];
+        let c = Shared::new(on_drive(&inside, &[entry_json(2, "nes", "B", 1)]));
+        plug_in(&c, false, &[]);
+        let one = Holder::new(":1.5", "one").unwrap();
+        let is_locked = || c.collection.try_write().is_err();
+        for n in [1, 2] {
+            std::thread::scope(|s| {
+                let marks = c.marks.hold();
+                let open = s.spawn(|| c.open_entry(&LockSeen(&c), &id(n), Some(&one)));
+                let end = Instant::now() + Duration::from_secs(20);
+                while !is_locked() && Instant::now() < end {
+                    std::thread::yield_now();
+                }
+                // An open that lets go before it marks does so right after it was seen.
+                let stays = (0..200).all(|_| {
+                    std::thread::sleep(Duration::from_millis(1));
+                    is_locked()
+                });
+                drop(marks);
+                assert!(open.join().unwrap().is_ok());
+                assert!(stays, "{n}: it was marked without the lock");
+            });
+        }
     }
 
     /// ADR-048 A42 point 6, RUY-1990: whatever changes `available` names each entry it changed for,

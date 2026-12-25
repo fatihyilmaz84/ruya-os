@@ -3,6 +3,8 @@
 #include <QDateTime>
 #include <QTimer>
 
+#include <utility>
+
 namespace {
 const QString Crashy = QStringLiteral("crashy");
 const QString NoLaunch = QStringLiteral("nolaunch");
@@ -102,6 +104,7 @@ void MockSessionBackend::reset()
     m_failFreeze = false;
     m_failThaw = false;
     m_pidDelayMs = 0;
+    m_heldPidAnswers.clear();
     m_stopDelayMs = -1;
     m_listTimeoutMs = -1;
     m_stubbornStop = false;
@@ -656,5 +659,19 @@ void MockSessionBackend::instanceOfPid(int pid)
             instance = r.instance;
         }
     }
+    if (m_pidDelayMs < 0) {
+        m_heldPidAnswers.append({ pid, status, instance });
+        return;
+    }
     QTimer::singleShot(m_pidDelayMs, this, [this, pid, status, instance] { emit instanceOfPidFinished(pid, status, instance); });
+}
+
+void MockSessionBackend::setPidAnswerDelay(int ms)
+{
+    m_pidDelayMs = ms;
+    if (ms < 0)
+        return;
+    const QList<PidAnswer> held = std::exchange(m_heldPidAnswers, {});
+    for (const PidAnswer &a : held)
+        emit instanceOfPidFinished(a.pid, a.status, a.instance);
 }

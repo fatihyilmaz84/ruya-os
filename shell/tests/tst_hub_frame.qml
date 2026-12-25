@@ -690,11 +690,12 @@ Item {
             hub().currentTabChanged.connect(() => tabs.push(hub().currentTab))
             Session.launch("org.example.Racer", "p2")
             tryVerify(() => Session.running.some(r => r.appId === "org.example.Racer"), 2000)
-            Session.mockDelayPidAnswers(200)
+            Session.mockDelayPidAnswers(-1)
             const app = createTemporaryObject(appComponent, host, { appId: "", pid: Session.mockPidOf(Session.running[0].instance) })
             tc.shell.addApp(app, "p2")
             tryVerify(() => hub().hasApp, 2000)
             verify(tc.shell.frontLookupPending && !tc.shell.frontIsGame, "not named yet")
+            Session.mockDelayPidAnswers(0)
             tryVerify(() => tc.shell.frontIsGame, 2000, "it is a game")
             compare(tabs, [], "the tab never went")
             compare(hub().currentKey, "performance:interval")
@@ -751,7 +752,7 @@ Item {
             openHub()
             const tail = ["back Resume", "tabPrev_tabNext Tabs"]
             const verbs = { apps: ["accept Resume", "options Options", "tabPrev_tabNext Tabs"], notifications: ["accept Toggle", ...tail],
-                            performance: ["accept Toggle", ...tail], audio: ["accept Next", "left_right Change", ...tail],
+                            performance: ["accept Toggle", ...tail], audio: ["accept Change", ...tail],
                             controllers: tail, power: ["accept Open", ...tail] }
             for (const tab of host.six) {
                 HubKeys.openTab(tc, tab)

@@ -1737,7 +1737,11 @@ impl GameData for MockGameData {
     }
 
     #[cfg(target_os = "linux")]
-    async fn open_entry(&self, id: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
+    async fn open_entry(
+        &self,
+        id: &str,
+        _holder: &str,
+    ) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let names = self.served_members(id)?;
         let folder = self.dir.join(id);
@@ -1755,9 +1759,18 @@ impl GameData for MockGameData {
 
     /// No fd type off Linux: nothing is opened.
     #[cfg(not(target_os = "linux"))]
-    async fn open_entry(&self, _id: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
+    async fn open_entry(
+        &self,
+        _id: &str,
+        _holder: &str,
+    ) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Err(GameDataStatus::Failed)
+    }
+
+    /// No move runs here, so nothing asks what is open.
+    async fn set_held(&self, _holder: &str, _ids: &[String]) -> Result<(), GameDataStatus> {
+        Ok(())
     }
 
     /// As GameData1's OpenArt: every entry of the collection is asked about, those that need a

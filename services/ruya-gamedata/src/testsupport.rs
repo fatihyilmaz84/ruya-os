@@ -335,6 +335,8 @@ pub(crate) struct Store {
     pub(crate) index_fails: bool,
     /// How often index.json was to be written.
     pub(crate) index_writes: usize,
+    /// Called when index.json is to be written, before it is.
+    pub(crate) at_index_write: Option<Box<dyn FnMut() + Send>>,
     pub(crate) index_dies: bool,
     /// The process dies when the index is written.
     pub(crate) index_dies_after: bool,
@@ -365,6 +367,9 @@ impl Store {
 impl StateStore for Store {
     fn write_index(&mut self, text: &str) -> io::Result<()> {
         self.index_writes += 1;
+        if let Some(at) = &mut self.at_index_write {
+            at();
+        }
         if self.index_dies {
             panic!("the process dies before the index is written");
         }
@@ -454,6 +459,7 @@ impl World {
             inner: StateDir::open(state.path()).unwrap(),
             index_fails: false,
             index_writes: 0,
+            at_index_write: None,
             index_dies: false,
             index_dies_after: false,
             index_flush_fails: false,
@@ -711,6 +717,7 @@ pub(crate) fn plug_into(shared: &Shared) -> crate::locations::News {
             },
             mount: 7,
             read_only: false,
+            disk: crate::locations::tests::DISK,
             gone: Default::default(),
             in_doubt: false,
         };

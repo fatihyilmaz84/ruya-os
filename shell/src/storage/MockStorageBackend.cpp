@@ -8,6 +8,7 @@
 
 namespace {
 const QString StickId = QStringLiteral("vol-stick");
+constexpr const char *CardDrive = "drive-card"; // an SD card in the console's own reader
 constexpr qint64 GB = 1000LL * 1000 * 1000;
 
 SystemUsage usageOf(qint64 total, qint64 free, qint64 apps, qint64 data)
@@ -214,11 +215,18 @@ void MockStorageBackend::doEject(const QString &id)
     } else if (m_entries.at(at).busy) {
         status = QStringLiteral("busy");
     } else {
-        // Ejecting powers the drive off: all its partitions go.
+        // Ejecting powers the drive off: all its partitions go. A card's reader has no power to cut: it stays, unmounted.
         const QString drive = m_entries.at(at).vol.drive;
         for (Entry &e : m_entries) {
-            if (e.vol.drive == drive)
+            if (e.vol.drive != drive)
+                continue;
+            if (drive == QLatin1String(CardDrive)) {
+                e.vol.mounted = false;
+                e.vol.mountPoint.clear();
+                e.vol.freeBytes = 0;
+            } else {
                 e.present = false;
+            }
         }
         dropScans(drive);
         publish();
@@ -266,6 +274,18 @@ void MockStorageBackend::setLabel(const QString &id, const QString &label)
     if (at < 0)
         return;
     m_entries[at].vol.label = label;
+    publish();
+}
+
+void MockStorageBackend::swapVolume(const QString &id, const QString &label)
+{
+    const int at = indexOf(id);
+    if (at < 0)
+        return;
+    StorageVolume &vol = m_entries[at].vol;
+    vol.label = label;
+    vol.drive = QStringLiteral("drive-") + label;
+    vol.fsUuid = QStringLiteral("uuid-") + label;
     publish();
 }
 
@@ -317,6 +337,7 @@ void MockStorageBackend::initState()
         Entry e;
         e.vol.id = QString::fromLatin1(id);
         e.vol.drive = QString::fromLatin1(drive);
+        e.vol.fsUuid = QStringLiteral("uuid-") + e.vol.id;
         e.vol.label = QString::fromLatin1(label);
         e.vol.filesystem = QString::fromLatin1(fs);
         e.vol.sizeBytes = size;
@@ -333,7 +354,7 @@ void MockStorageBackend::initState()
         entry("vol-stick", "drive-stick", "Ruya Stick", "exfat", 64 * GB, 44 * GB + GB / 2, true, true, "/run/media/mock/Ruya Stick", false),
         entry("vol-stick-2", "drive-stick", "Ruya Photos", "exfat", 16 * GB, 9 * GB, true, true, "/run/media/mock/Ruya Photos", false),
         entry("vol-stick-raw", "drive-stick", "Ruya Raw", "unknown", 8 * GB, 0, true, false, "", false),
-        entry("vol-card", "drive-card", "Camera Card", "vfat", 64 * GB, 40 * GB, true, true, "/run/media/mock/Camera Card", false),
+        entry("vol-card", CardDrive, "Camera Card", "vfat", 64 * GB, 40 * GB, true, true, "/run/media/mock/Camera Card", false),
         entry("vol-odd", "drive-odd", "Odd Drive", "unknown", 4 * GB, 0, true, false, "", false),
     };
 }

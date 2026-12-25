@@ -1,7 +1,7 @@
 import QtQuick
 import RuyaShell
 
-// What the ROM door's two Dialog cards (ManageConfirm, AccessCard) share with RomDoorHost (RUY-1770): the request the
+// What the ROM door's Dialog cards (ManageConfirm, AccessCard, GameDriveCard) share with RomDoorHost (RUY-1770): the request the
 // host hands the card, read from nothing else, and the members the host reads of every card. AccessPicker, a sheet
 // and no Dialog card, declares the same members itself.
 //
@@ -17,5 +17,5 @@ DialogCard {
     readonly property string appId: request.app ?? ""
     property string appName: ""
 
-    readonly property var modalHints: [{ action: "accept", text: qsTr("Select") }, { action: "back", text: qsTr("Cancel") }]
+    property var modalHints: [{ action: "accept", text: qsTr("Select") }, { action: "back", text: qsTr("Cancel") }]
 }

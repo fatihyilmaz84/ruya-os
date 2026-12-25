@@ -319,12 +319,12 @@ Item {
             SettingsNav.select(tc, "audio")
             keyClick(Qt.Key_Right)
             tryVerify(() => find("paneAudio").visible)
-            tryVerify(() => find("sink_hdmi-0").activeFocus, 2000, "the first output takes focus")
+            tryVerify(() => find("rowOutput").activeFocus, 2000, "the first output takes focus")
         }
 
         function test_the_rows_work_with_a_controller() {
             openAudioPane()
-            for (let i = 0; i < 7; ++i)                  // analog, the jack, Test sound, master, UI sounds, Ambient, Ambient sound
+            for (let i = 0; i < 5; ++i)                  // Test sound, master, UI sounds, Ambient, Ambient sound
                 keyClick(Qt.Key_Down)
             tryVerify(() => find("rowAmbientSound").activeFocus, 2000, "the switch sits under the Ambient slider")
             verify(find("rowAmbientSound").checked, "on by default")

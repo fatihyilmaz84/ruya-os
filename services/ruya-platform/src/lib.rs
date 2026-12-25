@@ -16,6 +16,7 @@ pub mod door;
 mod follow;
 pub mod gamedata;
 pub mod grants;
+pub mod held;
 pub mod identity;
 pub mod library1;
 pub mod lifecycle;

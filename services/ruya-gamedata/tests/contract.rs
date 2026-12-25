@@ -373,11 +373,11 @@ fn no_method_caller_may_call_a_shell_only_method() {
             );
         }
     }
-    // Control: the library's ListEntries (RUY-144), the ROM door's two, the manager door's six
+    // Control: the library's ListEntries (RUY-144), the ROM door's two and its SetHeld (RUY-2307), the manager door's six
     // forwarded reads (RUY-1366), its FixMatch (RUY-1399) and SetSystem (ADR-048 A36), its ListJobs, CancelJob and
     // ImportAvailable (RUY-1677) and the box art's OpenArt and DeleteArtwork (RUY-1796) are there,
     // so the loop did look at the table.
-    assert_eq!(listed_gamedata, 16);
+    assert_eq!(listed_gamedata, 17);
 }
 
 fn signatures(records: &[Dict]) -> Vec<BTreeMap<String, String>> {
@@ -1416,7 +1416,7 @@ fn count_move_takes_moves_filter_and_refuses_as_move_does() {
     let iface = iface(state.path());
     let none = dict(&[]);
     let from = |place: &str| dict(&[("location", Value::from(place.to_owned()))]);
-    let refused = |status: &str| (status.to_owned(), 0, 0, 0, 0, String::new());
+    let refused = |status: &str| (status.to_owned(), 0, 0, 0, 0, 0, String::new());
     let nothing = refused("ok");
     assert_eq!(iface.count_move_reply(&none, "internal"), nothing);
     let sha1s = dict(&[("sha1s", Value::from(vec!["a".repeat(40)]))]);

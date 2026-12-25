@@ -18,7 +18,7 @@
 #            systems.toml is 0644 root, the view /run/ruya-gamedata/ro is read-only in its namespace,
 #            ListSystems answers ok with at least 10 systems; prints its exposure (vm-security-check.sh
 #            holds it to the baseline)
-#   policy   root and ruya-shell may call ListSystems; ruya-platform may call ListEntries and OpenEntry
+#   policy   root and ruya-shell may call ListSystems; ruya-platform may call ListEntries, OpenEntry and SetHeld
 #            (an answer from the service, not AccessDenied), ListJobs, CancelJob and ImportAvailable (the
 #            manager door's, RUY-1677) and not ListSystems, CountEntries, EntriesOn, Import or Delete
 #            (the shell's, RUY-1313; root and ruya-shell get an answer); ruya-library may call
@@ -180,9 +180,12 @@
 #   drive-move  games move between the console and a drive (ADR-048 A42 point 8, RUY-2277): an exFAT, a FAT and an NTFS volume
 #            in turn, with a player's own files, a game of $mv_mib MiB and a set of two files. To the drive and back their
 #            sha1 are the same. The drive is slowed (as progress does) and pulled out (its scsi device is deleted: nothing is
-#            unmounted or flushed) while the big game is copied from it, to it, and while the copy is read back, and in the
+#            unmounted or flushed) while the big game is copied from it, to it, and while the copy is read back (its third read waits for
+#            that: vm-roms-probe.py pull-at-read), and in the
 #            moment the index names the new place; the service is killed (SIGKILL) while it copies either way; a move is
-#            cancelled; a file of 4 GiB that is all hole is refused (FAT: too-big) and the drive is made read-only. Then the drive
+#            cancelled; a file of 4 GiB that is all hole is refused (FAT: too-big by the job; else no-space, no job) and the drive
+#            is made read-only. A Move with an open game is in-use and one the drive has no room for is no-space, both without a
+#            job (RUY-2307). Then the drive
 #            is pulled out while $many_n small games are copied from it: the job ends drive-gone and blames no game. After each,
 #            with the drive in: the index has the game once, that copy is whole and opens, nothing of it is anywhere else, the
 #            plan is empty and the player's files are the same. A killed job is known as interrupted. The copy's read-back is
@@ -207,7 +210,8 @@
 #            false, and OpenRom is unavailable; with the drive back it opens again. Its record has the ROM record's keys and
 #            no other at each step. The app without a grant is not-allowed at each step, for the game and for an id no entry
 #            has, and an id no entry has is not-allowed to the first app too. Neither app was sent a signal of Platform1
-#            but Lifecycle's by the time it heard a Resume the door sent after all that (the fence). CountMove, the numbers
+#            but Lifecycle's by the time it heard a Resume the door sent after all that (the fence). While A has the game open the
+#            shell's Move of it is in-use, also after a restart of the service; once A ended it can go to the console (RUY-2307). CountMove, the numbers
 #            of the shell's card (RUY-2290), has the game while its drive is in and counts it as away when it is out. Then the
 #            ROM Manager, launched for the signed-in admin, asks for a Move of the game to the console, twice, and root plays
 #            the shell: refused, it hears cancelled and nothing moved; confirmed, it hears ok with the job, and the game is
@@ -585,8 +589,10 @@ check_policy() {
     expect "ruya-shell may call ListSystems" "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" ListSystems)" '^sa\(sss\) "ok"'
     out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ListEntries 'a{sv}uu' 0 0 1)"
     expect "ruya-platform may call ListEntries (its allow-list)" "$out" '^saa\{sv\} "ok"'
-    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" OpenEntry s not-an-id)"
+    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" OpenEntry ss not-an-id "")"
     expect "ruya-platform may call OpenEntry (the service answers it)" "$out" '^sa\(sh\) "invalid-argument"'
+    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" SetHeld sas "" 0)"
+    expect "ruya-platform may call SetHeld (no holder is refused)" "$out" '^s "invalid-argument"$'
     out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ListSystems)"
     expect "ruya-platform may not call ListSystems (not on its list)" "$out" 'Access denied|AccessDenied'
     expect "ruya-shell may call CountEntries (an empty filter)" "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" CountEntries 'a{sv}' 0)" '^sut "ok" [0-9]+ [0-9]+$'
@@ -613,7 +619,7 @@ check_policy() {
     expect "ruya-library may not call CountEntries (the shell's)" "$out" 'Access denied|AccessDenied'
     out="$(as ruya-library busctl --system call "$dest" "$opath" "$dest" EntriesOn sas internal 0)"
     expect "ruya-library may not call EntriesOn (the shell's)" "$out" 'Access denied|AccessDenied'
-    out="$(as ruya-library busctl --system call "$dest" "$opath" "$dest" OpenEntry s not-an-id)"
+    out="$(as ruya-library busctl --system call "$dest" "$opath" "$dest" OpenEntry ss not-an-id "")"
     expect "ruya-library may not call OpenEntry (no ROM fd reaches it)" "$out" 'Access denied|AccessDenied'
     out="$(as ruya-library busctl --system call "$dest" "$opath" "$dest" ListSystems)"
     expect "ruya-library may not call ListSystems (not on its list)" "$out" 'Access denied|AccessDenied'
@@ -852,7 +858,7 @@ check_manage() {
         "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Delete as 1 "$ghost")" '^sas "ok" 0$'
     # No location has that form: with a real one an empty filter would move the player's games.
     expect "ruya-shell may call Move (no such form of a location)" "$(shell_call Move 'a{sv}ssa{sv}' 0 nowhere p1 0)" '^ss "invalid-argument" ""$'
-    expect "ruya-shell may call CountMove (no such form of a location)" "$(shell_call CountMove 'a{sv}s' 0 nowhere)" '^sutuus "invalid-argument" 0 0 0 0 ""$'
+    expect "ruya-shell may call CountMove (no such form of a location)" "$(shell_call CountMove 'a{sv}s' 0 nowhere)" '^suttuus "invalid-argument" 0 0 0 0 0 ""$'
     expect "ruya-shell may call LocationDrives" "$(shell_call LocationDrives)" '^saa\{sv\} "ok"'
     expect "ruya-shell may call AddLocation (no such volume)" "$(shell_call AddLocation 'ssa{sv}' vol p1 0)" '^sss "not-found" "" ""$'
     expect "ruya-shell may call RemoveLocation (no such location)" "$(shell_call RemoveLocation 'sa{sv}' "$ghost" 0)" '^s "not-found"$'
@@ -2785,11 +2791,31 @@ PY
 move_cut() {
     move_running "$1" "$3" "$4" || { fast_disk; return 1; }
     ram_pull || { bad "$1, the drive is still listed"; return 1; }
+    move_after_pull "$1" "$2"
+}
+# move_after_pull <when> <from>: the drive went during the big game's move: it is where it was.
+move_after_pull() {
+    wait_for "$roms_wait" ram_unlisted
     wait_for "$imp_wait" move_ended
     expect "$1, the job ends and nothing moved" "$mv_said" '^rom-move finished (failed [a-z-]+|ok -) copy moved=0 bytes_moved=0 '
     wait_for "$roms_wait" fast_disk
     ram_back "$mv_kind" || return 1
     move_one "$1" "$2" "$dr_one"
+}
+# move_reread_cut <when> <from> <to>: the drive is pulled out while the copy on it is read back, at the third read of it: the
+# read waits until the drive is gone. No clock could hit that on NTFS, where ntfs-3g reads the copy from memory (RUY-2307).
+move_reread_cut() {
+    local said="$work/pull-said" puller
+    ram_slot_find || { bad "$1, the drive's slot is not known"; return 1; }
+    probe pull-at-read "$ram_mp" "/.$dr_one/" 3 "$ram_out" > "$said" &
+    puller=$!
+    wait_for "$roms_wait" grep -q '^PULL ' "$said"
+    grep -q '^PULL ready$' "$said" && move_start "$1" "$3" "$dr_one" || { bad "$1, nothing is cut short: $(cat "$said")"; kill "$puller" 2>/dev/null; return 1; }
+    wait "$puller"
+    expect "$1, that is when the drive went" "$(tail -n 1 "$said")" '^PULL done at read 3, gone$'
+    grep -q '^PULL done ' "$said" || return 1
+    rm -f "$said"
+    move_after_pull "$1" "$2"
 }
 # move_killed <when> <from> <to>: the service is killed meanwhile.
 move_killed() {
@@ -2808,6 +2834,23 @@ move_listed_cut() {
     echo "info: $1, the job: $mv_said"
     ram_back "$mv_kind" || return 1
     move_one "$1" "$3" "$dr_two"
+}
+# move_refused <when> <status> <id>...: the Move to the drive is refused with that status and makes no job.
+move_refused() { expect "$1, the move is refused with $2" "$(shell_call Move 'a{sv}ssa{sv}' 1 ids as "$(($# - 2))" "${@:3}" "$dr_place" check 0)" "^ss \"$2\" \"\"\$"; }
+# move_rules <name>: RUY-2307, all of the games or none: both are in the console, one of them is open, then the drive is too full.
+move_rules() {
+    local when="$1, one game is open" free fill="$ram_mp/ruya-check-full"
+    expect "$when, OpenEntry answers ok" "$(call OpenEntry ss "$dr_two" ruya-check)" '^sa\(sh\) "ok" 2 '
+    move_refused "$when" in-use "$dr_one" "$dr_two"
+    expect "$when, SetHeld closes it" "$(call SetHeld sas ruya-check 0)" '^s "ok"$'
+    when="$1, the drive is nearly full"
+    free="$(df -B1 --output=avail "$ram_mp" | tail -1 | tr -dc '0-9')"
+    # Room for the set of two files, and for half of the big game.
+    head -c "$((free - big / 2))" /dev/zero > "$fill" || { bad "$when, it cannot be filled"; rm -f "$fill"; return 1; }
+    expect "$when, CountMove needs more than the files have" "$(shell_call CountMove 'a{sv}s' 1 ids as 1 "$dr_one" "$dr_place" | awk '{ print $2, $3, ($4 == '"$big"'), ($5 > $4) }')" '^"ok" 1 1 1$'
+    move_refused "$when" no-space "$dr_one" "$dr_two"
+    rm -f "$fill"
+    move_one "$when" internal "$dr_one" "$dr_two"
 }
 # many_plant: the small games on the drive, one file each that says which it is.
 many_plant() {
@@ -2929,6 +2972,7 @@ move_steps() {
     move_listed_cut "$1, pulled out when the console's copy is listed" "$dr_place" internal || return
     move_whole "$1, back to the console" internal 1 "$dr_one" || return
     move_one "$1, back to the console" internal "$dr_one" "$dr_two"
+    move_rules "$1" || return
 
     move_running "$1, cancelled" "$dr_place" 0 || { fast_disk; return; }
     expect "$1, CancelJob answers ok" "$(shell_call CancelJob ssb "$mv_job" check true)" '^s "ok"$'
@@ -2937,17 +2981,18 @@ move_steps() {
     wait_for "$roms_wait" fast_disk
     move_one "$1, cancelled" internal "$dr_one"
 
-    # Half of a move's bytes are the copy, the other half its read-back.
     move_cut "$1, pulled out while it is copied to the drive" internal "$dr_place" 0 || return
-    move_cut "$1, pulled out while the copy is read back" internal "$dr_place" $((big / 2 + big / 16)) || return
+    move_reread_cut "$1, pulled out while the copy is read back" internal "$dr_place" || return
     move_killed "$1, killed while it is copied to the drive" internal "$dr_place" || return
     move_listed_cut "$1, pulled out when the drive's copy is listed" internal "$dr_place" || return
 
-    move_start "$1, a file of 4 GiB" "$dr_place" "$dr_other" || return
-    wait_for "$imp_wait" move_ended
-    expect "$1, a file of 4 GiB stays and is a problem" "$mv_said" '^rom-move finished ok - copy moved=0 bytes_moved=0 problems=1 '
-    code=no-space; [ "$mv_kind" != vfat ] || code=too-big
-    expect "$1, its reason is $code" "$(job_problems "$mv_job")" "\\|$code\$"
+    # FAT cannot have it, so it needs no room and the job names it; on the others it has none.
+    if [ "$mv_kind" = vfat ]; then
+        move_start "$1, a file of 4 GiB" "$dr_place" "$dr_other" || return
+        wait_for "$imp_wait" move_ended
+        expect "$1, a file of 4 GiB stays and is a problem" "$mv_said" '^rom-move finished ok - copy moved=0 bytes_moved=0 problems=1 '
+        expect "$1, its reason is too-big" "$(job_problems "$mv_job")" '\|too-big$'
+    else move_refused "$1, a file of 4 GiB" no-space "$dr_other"; fi
     expect "$1, nothing of it was copied" "$(change_folders "$dr_other")" '^$'
     expect "$1, it is where it was" "$(move_places "$dr_other")" '^internal$'
 
@@ -3228,39 +3273,61 @@ dd_answer() {
     out="$(grep '^response ' "$dd_said")"
     [ "$out" = "$want" ] && ok "$1, the ROM Manager hears $2${3:+ and the job}" || bad "$1, the ROM Manager heard '$out', want '$want'"
 }
-# dd_counts <when> <entries, bytes, away, readonly and from>: the shell's CountMove of the game to the console.
-dd_counts() { expect "$1, CountMove says so" "$(shell_call CountMove 'a{sv}s' 1 ids as 1 "$dr_one" internal)" "^sutuus \"ok\" $2\$"; }
+# dd_counts <when> <entries, bytes, need, away, readonly and from>: the shell's CountMove of the game to the console. The game
+# of 16 bytes needs a block of the console's XFS for its file, one for its folder, one for the system's and 16 more (RUY-2307).
+dd_counts() { expect "$1, CountMove says so" "$(shell_call CountMove 'a{sv}s' 1 ids as 1 "$dr_one" internal)" "^suttuus \"ok\" $2\$"; }
+dd_moves() { shell_call Move 'a{sv}ssa{sv}' 1 ids as 1 "$dr_one" internal check 0; }
+dd_closed() { mv_said="$(dd_moves)"; [[ "$mv_said" != 'ss "in-use" '* || "$mv_said" == *'withheld: '* ]]; }
+# dd_home <when>: the game goes to the console, as soon as the service knows that A, which had it open, ended.
+dd_home() {
+    wait_for "$roms_wait" dd_closed
+    mv_job="$(echo "$mv_said" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
+    [ -n "$mv_job" ] || { bad "$1, Move answers '$(echo "$mv_said" | head -n 1)', want ok and a job"; return 1; }
+    wait_for "$imp_wait" move_ended
+    expect "$1, the job ends ok" "$mv_said" '^rom-move finished ok - copy moved=1 bytes_moved=[0-9]+ problems=0 location=internal '
+}
 drive_door_requests() {
     local sum
     dd_side dd_manager || return
-    if [ "$(cat "$dd_serves")" = no ]; then echo "SKIP: a Move the ROM Manager asks for, refused and confirmed: the door does not serve it yet (RUY-2290)"; return; fi
+    if [ "$(cat "$dd_serves")" = no ]; then echo "SKIP: a Move the ROM Manager asks for, refused and confirmed: the door does not serve it yet (RUY-2290)"; dd_home "A ended"; return; fi
     sum="$(move_sums "$(move_root "$dr_place")" "$dr_one")"
     dd_side dd_ask "refused" || return
     dd_side dd_answer "refused" cancelled || return
     expect "refused, the game is where it was" "$(move_places "$dr_one")" "^$dr_place\$"
     dd_side dd_ask "confirmed" || return
-    move_whole "confirmed" internal 1 "$dr_one" || return
+    dd_home "confirmed" || return
     dd_side dd_answer "confirmed" ok "$mv_job" || return
     expect "confirmed, the index has the game in the console" "$(move_places "$dr_one")" '^internal$'
     if [ -n "$sum" ] && [ "$(move_sums "$coll" "$dr_one")" = "$sum" ]; then pass "confirmed, the game in the console is whole"; else bad "confirmed, the game in the console is not what it was"; fi
     expect "confirmed, nothing of it is left on the drive" "$(move_sums "$(move_root "$dr_place")" "$dr_one")" '^$'
+}
+# dd_open_rule: RUY-2307: A runs and has opened the game: the shell's Move is refused, also right after a restart of the service,
+# which ruya-platform tells again. Then A ends.
+dd_end_a() { stop_app "$(head -n 1 "$dd_insts")" && ok "A is stopped" || bad "A is still in ListRunning 15 s after Stop"; }
+dd_open_rule() {
+    expect "A has the game open, the move is refused with in-use" "$(dd_moves)" '^ss "in-use" ""$'
+    restart_unit || { bad "$unit did not answer after the restart"; return 1; }
+    drive_is_there "after the service's restart" || return 1
+    expect "after the service's restart, the move is refused with in-use" "$(dd_moves)" '^ss "in-use" ""$'
+    dd_side dd_end_a
 }
 drive_door_steps() {
     local want
     want="ok 1 drive.nes=$(printf ruya-check-drive | sha1sum | cut -d' ' -f1)"
     dd_side dd_launch || return
     dd_side dd_step 1 "with the drive in" true "$want" || return
-    dd_counts "with the drive in" "1 16 0 0 \"$dr_place\""
+    dd_counts "with the drive in" "1 16 $((19 * 4096)) 0 0 \"$dr_place\""
     # A pull flushes nothing: what drive_home wrote has to be on the disk.
     sync -f "$ram_mp"
     ram_pull || { bad "the drive that was pulled out is still listed"; return; }
     drive_is_away "pulled out"
     dd_side dd_step 2 "pulled out" false "unavailable 0"
-    dd_counts "pulled out" '0 0 1 0 ""'
+    dd_counts "pulled out" '0 0 0 1 0 ""'
     ram_back exfat || return
     drive_is_there "plugged in again" || return
     dd_side dd_step 3 "plugged in again" true "$want"
     dd_side dd_silent
+    dd_open_rule || return
     drive_door_requests
 }
 check_drive_door() {

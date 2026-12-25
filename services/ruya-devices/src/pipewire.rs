@@ -9,6 +9,9 @@ use crate::audio::{Kind, Sink, Snapshot, Source, SourceKind};
 use crate::output_policy::{Avail, OutKind, Output};
 use crate::park::{PARKED_KEY, PARKED_SINK, TARGET_KEY};
 
+/// The sink PipeWire makes when there is no other ("Dummy Output"): what plays there is lost.
+const NULL_SINK: &str = "auto_null";
+
 /// The outputs and the default node name from a `pw-dump` document. `node.name` is the id (it
 /// survives reboots), `node.description` the display name.
 pub fn parse_dump(json: &str) -> Result<(Vec<Sink>, Option<String>), String> {
@@ -28,8 +31,9 @@ pub fn parse_dump(json: &str) -> Result<(Vec<Sink>, Option<String>), String> {
                 let Some(id) = props["node.name"].as_str() else {
                     continue;
                 };
-                // Where a frozen game's sound is parked (T-466): never an output to choose.
-                if id == PARKED_SINK {
+                // Where a frozen game's sound is parked (T-466), and where sound goes to be lost with no
+                // card (RUY-1626): never an output to choose.
+                if id == PARKED_SINK || id == NULL_SINK {
                     continue;
                 }
                 let name = props["node.description"]
@@ -58,7 +62,10 @@ pub fn parse_dump(json: &str) -> Result<(Vec<Sink>, Option<String>), String> {
             _ => {}
         }
     }
-    let default = default.or(configured).filter(|d| d != PARKED_SINK);
+    // While a card starts again the metadata still names its sink: a name without a sink is no default.
+    let default = default
+        .or(configured)
+        .filter(|d| sinks.iter().any(|s| s.id == *d));
     Ok((sinks, default))
 }
 
@@ -185,6 +192,11 @@ pub fn parse_outputs(json: &str, sinks: &[Sink]) -> Vec<Output> {
             .map(str::to_owned)
     };
 
+    let cards: Vec<&str> = objects
+        .iter()
+        .filter(|o| is(o, "PipeWire:Interface:Device"))
+        .filter_map(|o| o["info"]["props"]["device.name"].as_str())
+        .collect();
     let mut outputs: Vec<Output> = Vec::new();
     for dev in objects
         .iter()
@@ -215,7 +227,7 @@ pub fn parse_outputs(json: &str, sinks: &[Sink]) -> Vec<Output> {
                 .and_then(|r| r["device"].as_u64())
                 .and_then(|d| node_of(device_id, d));
             outputs.push(Output {
-                id: format!("{card}:{port}"),
+                id: format!("{}:{port}", stable_card(&cards, props, card)),
                 name: route["description"].as_str().unwrap_or(port).to_owned(),
                 kind: route_kind(port, bus, api),
                 card: card.to_owned(),
@@ -250,6 +262,34 @@ pub fn parse_outputs(json: &str, sinks: &[Sink]) -> Vec<Output> {
         });
     }
     outputs
+}
+
+/// The name of a card that is the same after every reset. WirePlumber calls a card
+/// `alsa_card.<bus id or path>` and, while that name is still taken, `<name>.2`, `.3` and so on:
+/// a card that comes back before its old self is forgotten gets a counter (RUY-1626), and an
+/// output id made of it would be one the player never chose or rejected. The counter goes when the
+/// rest is the card's own bus id or path (a PCI function ends in `.3` too) and no other card has
+/// that name.
+fn stable_card<'a>(cards: &[&str], props: &Value, name: &'a str) -> &'a str {
+    let Some((base, counter)) = name.rsplit_once('.') else {
+        return name;
+    };
+    let own = ["device.bus-id", "device.bus-path"].iter().any(|key| {
+        props[*key].as_str().is_some_and(|bus| {
+            let clean = |c: char| match c {
+                '_' | '-' | '.' => c,
+                c if c.is_ascii_alphanumeric() => c,
+                _ => '_',
+            };
+            base.strip_prefix("alsa_card.") == Some(&bus.chars().map(clean).collect::<String>())
+        })
+    });
+    let counted = counter.parse::<u32>().is_ok_and(|n| n >= 2);
+    if own && counted && !cards.contains(&base) {
+        base
+    } else {
+        name
+    }
 }
 
 /// What it takes to make a card's output the one in use (T-347): found in a `pw-dump`.
@@ -631,7 +671,7 @@ mod linux {
     use std::process::{Child, Command};
     use std::time::{Duration, Instant};
 
-    use super::{card_state, find_sink, parse_snapshot, parse_state, plan_switch};
+    use super::{card_state, find_sink, parse_dump, parse_snapshot, parse_state, plan_switch};
     use crate::audio::{PipeWire, Snapshot};
     use crate::output_policy::{tone_wav, Output};
 
@@ -651,6 +691,14 @@ mod linux {
     impl WpCtl {
         fn wait_tone(&mut self) {
             if let Some(mut child) = self.tone.take() {
+                let _ = child.wait();
+            }
+        }
+
+        /// The sound moves on: what is left of the tone must not come out of the next output.
+        fn stop_tone(&mut self) {
+            if let Some(mut child) = self.tone.take() {
+                let _ = child.kill();
                 let _ = child.wait();
             }
         }
@@ -728,8 +776,11 @@ mod linux {
         }
 
         fn set_default(&mut self, id: &str) -> Result<(), String> {
+            self.stop_tone();
             let object = object_id(id)?;
-            run("wpctl", &["set-default", &object.to_string()]).map(drop)
+            run("wpctl", &["set-default", &object.to_string()])?;
+            // `wpctl` only asks; the volume, the mute and the tone that follow are for the new one.
+            self.poll(|dump| (parse_dump(dump).ok()?.1.as_deref() == Some(id)).then_some(()))
         }
 
         fn play_tone(&mut self, node: &str) -> Result<(), String> {
@@ -742,7 +793,7 @@ mod linux {
                 .arg(&file)
                 .spawn()
                 .map_err(|e| format!("pw-play: {e}"))?;
-            // Kept so the next call (or a profile restore) waits for it: under half a second.
+            // Kept so the next call (or a profile restore) waits for it: 2 s at the most.
             self.tone = Some(child);
             Ok(())
         }
@@ -752,6 +803,7 @@ mod linux {
         }
 
         fn switch_to(&mut self, output: &Output) -> Result<String, String> {
+            self.stop_tone();
             let (card, port) = (output.card.as_str(), output.port.as_str());
             let plan = plan_switch(&run("pw-dump", &[])?, card, port)?;
             if let Some(profile) = plan.profile {
@@ -871,6 +923,32 @@ mod tests {
     }
 
     #[test]
+    fn pipewires_null_sink_is_no_output() {
+        // RUY-1626: with no sound card the default is `auto_null`, "Dummy Output".
+        let dump = r#"[
+          {"id":40,"type":"PipeWire:Interface:Node","info":{
+             "props":{"media.class":"Audio/Sink","node.name":"auto_null","node.description":"Dummy Output"},
+             "params":{"Props":[{"mute":false,"channelVolumes":[1.0,1.0]}]}}},
+          {"id":30,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},
+           "metadata":[{"subject":0,"key":"default.audio.sink","type":"Spa:String:JSON","value":{"name":"auto_null"}}]}
+        ]"#;
+        let snap = parse_snapshot(dump).unwrap();
+        assert!(snap.sinks.is_empty() && snap.outputs.is_empty(), "{snap:?}");
+        assert_eq!(snap.default, None);
+    }
+
+    #[test]
+    fn a_default_whose_sink_is_gone_is_no_default_and_no_failed_read() {
+        // RUY-1626: a failed read would leave the output of before on the screen.
+        let dump = r#"[
+          {"id":30,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},
+           "metadata":[{"subject":0,"key":"default.audio.sink","type":"Spa:String:JSON","value":{"name":"alsa_output.gone"}}]}
+        ]"#;
+        let snap = parse_snapshot(dump).unwrap();
+        assert_eq!((snap.default, snap.sinks.len()), (None, 0));
+    }
+
+    #[test]
     fn the_parked_sink_is_never_an_output_nor_the_default() {
         // T-466: the null sink a frozen game's stream is parked in, made the default by
         // WirePlumber when it is the only sink (a console with no sound card).
@@ -945,6 +1023,44 @@ mod tests {
         assert_eq!(outputs[2].name, "HDMI / DisplayPort");
         assert_eq!(outputs[2].card, "alsa_card.pci-0000_00_1f.3");
         assert_eq!(outputs[2].port, "hdmi-output-0");
+    }
+
+    /// WirePlumber names a card that came back too early `<name>.2`: its outputs keep their ids.
+    #[test]
+    fn a_card_that_came_back_under_a_counter_keeps_its_output_ids() {
+        let card = |name: &str, bus: &str| {
+            format!(
+                r#"{{"id":50,"type":"PipeWire:Interface:Device","info":{{"props":{{
+                   "device.name":"{name}",{bus}}},"params":{{"EnumRoute":[
+                   {{"index":0,"direction":"Output","name":"spk","profiles":[1],"devices":[2]}}]}}}}}}"#
+            )
+        };
+        let ids = |cards: &[String]| -> Vec<String> {
+            let dump = format!("[{}]", cards.join(","));
+            let outputs = parse_outputs(&dump, &[]);
+            outputs.into_iter().map(|o| o.id).collect()
+        };
+        let pci = r#""device.bus-path":"pci-0000:00:1f.3""#;
+        let plain = "alsa_card.pci-0000_00_1f.3";
+        assert_eq!(ids(&[card(plain, pci)]), [format!("{plain}:spk")]);
+        let counted = card(&format!("{plain}.2"), pci);
+        assert_eq!(
+            ids(std::slice::from_ref(&counted)),
+            [format!("{plain}:spk")]
+        );
+        // Two cards at once: they stay apart.
+        assert_eq!(
+            ids(&[card(plain, pci), counted.clone()]),
+            [format!("{plain}:spk"), format!("{plain}.2:spk")]
+        );
+        let usb = r#""device.bus-id":"usb-Acme DAC-00","device.bus-path":"pci-0""#;
+        assert_eq!(
+            ids(&[card("alsa_card.usb-Acme_DAC-00.3", usb)]),
+            ["alsa_card.usb-Acme_DAC-00:spk"]
+        );
+        // The card's switch still goes to the object by its present name.
+        let dump = format!("[{counted}]");
+        assert_eq!(parse_outputs(&dump, &[])[0].card, format!("{plain}.2"));
     }
 
     /// The Dell card on its analog profile (index 1); the HDMI port belongs to profile 2.
@@ -1023,7 +1139,9 @@ mod tests {
 
     #[test]
     fn configured_default_is_the_fallback() {
-        let json = r#"[{"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},
+        let json = r#"[{"type":"PipeWire:Interface:Node","info":{"props":{
+            "media.class":"Audio/Sink","node.name":"cfg"}}},
+          {"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},
           "metadata":[{"key":"default.configured.audio.sink","value":{"name":"cfg"}}]}]"#;
         assert_eq!(parse_dump(json).unwrap().1.as_deref(), Some("cfg"));
     }

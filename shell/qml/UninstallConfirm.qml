@@ -159,21 +159,9 @@ DialogCard {
 
     // The danger pill: an admin goes straight on, anyone else enters an admin's PIN first.
     function confirm() {
-        const wipe = deleteData.checked
-        if ((Profiles.active.role ?? "") === "admin") {
-            start(wipe)
-            return
-        }
-        const admin = Profiles.profiles.find(p => p.role === "admin")
-        if (!admin) {
-            Sfx.error()
-            close()
-            Notifications.show(ProfileStatus.describe("not-allowed", 0, 0), "error")
-            return
-        }
-        pendingWipe = wipe
+        pendingWipe = deleteData.checked
         step = "pin"
-        pad.verifyAdmin(qsTr("Enter an admin's PIN"), admin.id)
+        pad.approve()
     }
 
     function start(wipe) {

@@ -926,6 +926,7 @@ mod tests {
                 },
                 mount,
                 read_only: false,
+                disk: crate::locations::tests::DISK,
                 gone: Default::default(),
                 in_doubt: false,
             }

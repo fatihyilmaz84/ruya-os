@@ -141,7 +141,9 @@
                         lowercase hex digits; AddLocation: an owner or a volume id as Import's, a key
                         in `args`; RemoveLocation: "internal", a location that is not 32 lowercase
                         hex digits, a key in `args`; Move: a filter as ManageList's, a location that is
-                        not "internal" or 32 lowercase hex digits, an owner as Import's, a key in `args`
+                        not "internal" or 32 lowercase hex digits, an owner as Import's, a key in `args`;
+                        OpenEntry, SetHeld: a holder longer than 64 bytes or not plain text; SetHeld: an
+                        empty holder, an id that is not 32 lowercase hex digits
     "not-found"         OpenEntry, Candidates, FixMatch: no entry has that id; FixMatch: the match
                         is no row of the entry's system's identification table (none is kept, or the
                         entry needs a system); Import: the volume cannot be imported from, one answer
@@ -167,16 +169,19 @@
                         at a time); Scan: a job runs; AddLocation, RemoveLocation: a job, another
                         of the two or another change of the collection runs; RemoveLocation: an
                         earlier change of one of its games in another place is not finished (the
-                        service does that by itself, at its next start at the latest)
+                        service does that by itself, at its next start at the latest); OpenEntry: a move
+                        writes the entry's new place in this moment (one write of the index): ask again
+    "in-use"            Move: a game it would move is open (OpenEntry's and SetHeld's marks)
     "unavailable"       (ADR-048 A42 point 7) OpenEntry: the entry is on a drive that is not there now, or
                         its folder is gone from it (its record says `available` false), or a member's
                         file is; Delete: the drive
                         of one of the ids is not there, or left meanwhile, and nothing was deleted; Move,
-                        CountMove: the drive of the target is not there
+                        CountMove: the drive of the target is not there; Move: none of the games can
+                        be moved now, as no connected drive has them or nothing can be written to theirs
     "unsupported"       AddLocation: the volume is not vfat, exfat or ntfs, or its file system has no UUID
     "read-only"         AddLocation, Move, CountMove: nothing can be written to the (target's) drive
     "twin"              AddLocation: the drive is a copy of a location's, and that one is plugged in
-    "no-space"          AddLocation: the drive is full
+    "no-space"          AddLocation: the drive is full; Move: the target has not the room for all the games
     "limit-reached"     AddLocation: there are 16 locations, the absent ones included
     "failed"            internal error: the index could not be read (a corrupt index is never
                         overwritten); OpenEntry: a member could not be opened, or is not one the
@@ -329,12 +334,32 @@
          name, or one that no longer has a member or its folder is "unavailable", and the service
          looks at the drive again (its record can still say `available` true: the look lists the
          folders, not the files). The service keeps
-         no fd after its reply. Statuses: "ok", "invalid-argument", "not-found", "unavailable",
-         "failed". -->
+         no fd after its reply.
+         `holder` says for whom it is opened: a token the caller makes up for each app instance (at most 64
+         bytes of plain text). With "ok" the entry counts as open for that holder from the moment it was
+         found, and no Move takes it, until SetHeld leaves it out or the caller is ruya-platform and leaves
+         the bus. "" marks nothing (root's checks). An open that began before a move writes the entry's new place
+         keeps the game where it is, one after it gets the new copy, and one in between is "busy".
+         Statuses: "ok", "invalid-argument", "not-found", "unavailable", "busy", "failed". -->
     <method name="OpenEntry">
       <arg name="id" type="s" direction="in"/>
+      <arg name="holder" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="members" type="a(sh)" direction="out"/>
+    </method>
+
+    <!-- The entries the holder `holder` (OpenEntry) has open, all of them: they replace what was marked for it, and
+         none ends it. For ruya-platform, which knows when an app instance ends; root and the shell reach it
+         by their whole-service allow and do not call it. ruya-platform sends it when an instance that opened a
+         game ended, when an open came to nothing, and for every instance when this service has a new owner on the
+         bus. The marks are in memory alone. This service forgets all that a ruya-platform marked when that one leaves
+         the bus, as its own records (HeldOpen) go with it: a game that runs on is open to nobody until its app
+         opens it again. The index is not asked, so an id no entry has marks nothing that
+         exists, and an index that cannot be read is no failure. Statuses: "ok", "invalid-argument". -->
+    <method name="SetHeld">
+      <arg name="holder" type="s" direction="in"/>
+      <arg name="ids" type="as" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
     </method>
 
     <!-- Read-only fds of the box art (BOX ART above) of up to 32 entries (ADR-048 A33), for the ROM
@@ -865,8 +890,14 @@
          is (the shell gates who may, as for Import). `args`: no key exists yet, any is
          "invalid-argument". The filter is resolved once, in this call, from the index in memory: what is
          added later is not moved. An entry that is at `location` already is left out, and when
-         nothing is left the answer is "ok" with `job` "". No drive is asked for the answer: a drive that is
-         lost later ends the job.
+         nothing is left the answer is "ok" with `job` "".
+
+         All or nothing (the owner's rules, 2026-12-25). While one of the games is open the answer is
+         "in-use", and when the target has not the room for all of them (CountMove's `need`, against what is
+         free there now) "no-space"; when none of them can be moved now (CountMove's `entries` is 0) it is
+         "unavailable". There is no job then, and nothing moves. The target's drive is asked for its free space;
+         a drive that is lost later ends the job. An app that asked for the move is told neither of the two rules: the
+         shell answers its request with "cancelled".
 
          The job (ADR-048 A42 points 8 to 10) copies each game whole, checks the copy against the
          index's hashes and by reading it back, and only then the index names the new place; at every
@@ -875,7 +906,10 @@
          other calls go on while it copies; a game that was deleted, filed elsewhere or moved
          meanwhile is refused as "changed". A game that is refused stays where it was and does not
          fail the job; JobProblems has its `code`:
-           no-space          the target has no room for it (smaller games go on)
+           no-space          the target has no room for it any more: something else filled it (smaller games
+                             go on)
+           in-use            it was opened since the job began, and is open at the moment its new place would
+                             be written
            too-big           a file is larger than the drive's file system can hold (FAT: 4 GiB)
            name-not-allowed  a file's name cannot be on a drive (no file is ever renamed)
            source-changed    its files are not what the index has, or something else is in its folder
@@ -884,8 +918,9 @@
            drive-gone, drive-read-only  the drive it is on is not there, or cannot be written to
 
          Statuses: "ok", "invalid-argument", "not-allowed" (an empty owner), "not-found" (no such
-         location), "unavailable" (its drive is not there), "read-only" (nothing can be written to
-         it), "busy" (a job runs), "failed" (the index could not be read, or the job not started). -->
+         location), "unavailable" (its drive is not there, or none of the games can be moved now),
+         "read-only" (nothing can be written to it), "in-use", "no-space", "busy" (a job runs), "failed" (the
+         index or the console's free space could not be read, or the job not started). -->
     <method name="Move">
       <annotation name="org.ruyaos.Caller" value="shell"/>
       <arg name="filter" type="a{sv}" direction="in"/>
@@ -901,8 +936,11 @@
          is in none of the numbers. The job of a Move also takes the `away` and `readonly` entries, which only
          become its problems, or go after all when their drive can be used again by then.
            entries  the entries that would be moved, those that need a system too
-           bytes    the bytes of their files. Not what they need on a drive, which is more (whole clusters,
-                    and folders): never compare it with a location's `free`
+           bytes    the bytes of their files, for showing. They need more: never compare it with a
+                    location's `free`
+           need     the room they need at `location`, what Move compares with the `free` of ListLocations, in
+                    the console and on a drive alike: each file by whole blocks, the folders and a small margin; on
+                    a drive without the games it cannot take (too-big, name-not-allowed)
            away     the entries that stay where they are, because no connected drive has them (their
                     drive is away, or their folder is gone from it); not in `entries` or `bytes`
            readonly the entries that stay where they are, because nothing can be written to the drive they
@@ -912,13 +950,10 @@
          From the index in memory: no drive is asked and a job that runs does not matter.
          With `entries` 0 there is nothing to ask the player. When `away` and `readonly` are 0 too, everything is
          there already or the filter takes nothing: Move answers "ok" without a job. Else none of the games can be
-         moved now: the shell opens no card, does not call Move and answers a manager's request with
-         "unavailable".
-         The owner's two rules (2026-12-25), no move of a selection with an open game and none that
-         has no room for all of it, will be Move's own (*planned*, RUY-2307). Until then Move refuses neither: a
-         game without room is one of its job's problems. Whether a game of the selection is open is told by
-         CountMove of the filter with `ids` the ones Platform1's HeldOpen has open (those of the
-         filter's own `ids`, when it has them); when there is none, nothing is open: do not call.
+         moved now: the shell opens no card and answers a manager's request with "unavailable", as Move would.
+         Whether a game of the selection is open is told by CountMove of the filter with `ids` the ones
+         Platform1's HeldOpen has open (those of the filter's own `ids`, when it has them); when there is none,
+         nothing is open: do not call. That is for the card's words: Move looks again itself.
 
          Statuses: "ok", "invalid-argument", "not-found" (no such location), "unavailable" (its drive is
          not there), "read-only" (nothing can be written to it), "failed" (the index could not be
@@ -930,6 +965,7 @@
       <arg name="status" type="s" direction="out"/>
       <arg name="entries" type="u" direction="out"/>
       <arg name="bytes" type="t" direction="out"/>
+      <arg name="need" type="t" direction="out"/>
       <arg name="away" type="u" direction="out"/>
       <arg name="readonly" type="u" direction="out"/>
       <arg name="from" type="s" direction="out"/>

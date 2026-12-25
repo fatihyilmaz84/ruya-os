@@ -1,5 +1,5 @@
-//! The ROM door's view of `org.ruyaos.GameData1` (ADR-048 A10 point 9, internal): the three methods
-//! ruya-platform may call for it (`ListEntries`, `OpenEntry`, `OpenArt`; its `method_callers`
+//! The ROM door's view of `org.ruyaos.GameData1` (ADR-048 A10 point 9, internal): the four methods
+//! ruya-platform may call for it (`ListEntries`, `OpenEntry`, `SetHeld`, `OpenArt`; its `method_callers`
 //! allow-list), as a
 //! trait the door's flows (`roms.rs`) take, so the pure tests use a fake and the adapter (RUY-1357)
 //! the bus. The records and the fds are opaque to the door: it reads an entry's id, system and
@@ -21,11 +21,14 @@ pub enum GameDataStatus {
     NotFound,
     /// CancelJob's actor may not cancel that job (ADR-048 A12.2 point 1).
     NotAllowed,
-    /// FixMatch, SetSystem: an import or another change of the collection runs (RUY-1399).
+    /// FixMatch, SetSystem: an import or another change of the collection runs (RUY-1399). OpenEntry: a move writes
+    /// the entry's new place in this moment.
     Busy,
+    /// Move's, which the shell alone calls: one of the games is open.
+    InUse,
     /// OpenEntry: the entry is on a drive that is not there (ADR-048 A42 point 7).
     Unavailable,
-    /// The next five are AddLocation's, `read-only` Move's and CountMove's too; the shell alone calls
+    /// The next five are AddLocation's, `read-only` and `no-space` Move's too; the shell alone calls
     /// them (A42.1).
     Unsupported,
     ReadOnly,
@@ -37,12 +40,13 @@ pub enum GameDataStatus {
 
 impl GameDataStatus {
     /// Every status, in the order of GameData1's header.
-    pub const ALL: [GameDataStatus; 12] = [
+    pub const ALL: [GameDataStatus; 13] = [
         GameDataStatus::Ok,
         GameDataStatus::InvalidArgument,
         GameDataStatus::NotFound,
         GameDataStatus::NotAllowed,
         GameDataStatus::Busy,
+        GameDataStatus::InUse,
         GameDataStatus::Unavailable,
         GameDataStatus::Unsupported,
         GameDataStatus::ReadOnly,
@@ -59,6 +63,7 @@ impl GameDataStatus {
             GameDataStatus::NotFound => "not-found",
             GameDataStatus::NotAllowed => "not-allowed",
             GameDataStatus::Busy => "busy",
+            GameDataStatus::InUse => "in-use",
             GameDataStatus::Unavailable => "unavailable",
             GameDataStatus::Unsupported => "unsupported",
             GameDataStatus::ReadOnly => "read-only",
@@ -126,11 +131,20 @@ pub trait GameData: Sync {
         limit: u32,
     ) -> impl Future<Output = Result<Vec<Entry<Self::Record>>, GameDataStatus>> + Send;
 
-    /// Every member of the entry `id` in the record's order: (file name, fd).
+    /// Every member of the entry `id` in the record's order: (file name, fd). The entry is open for `holder`
+    /// (`held.rs`) from then on.
     fn open_entry(
         &self,
         id: &str,
+        holder: &str,
     ) -> impl Future<Output = Result<Vec<(String, Self::Fd)>, GameDataStatus>> + Send;
+
+    /// `ids` is all that `holder` has open.
+    fn set_held(
+        &self,
+        holder: &str,
+        ids: &[String],
+    ) -> impl Future<Output = Result<(), GameDataStatus>> + Send;
 
     /// The box art of the entries `ids` (`OpenArt`, RUY-1796, ADR-048 A33): an entry the index does
     /// not have, one without art and one whose file does not open are left out. GameData1 looks in
@@ -266,6 +280,7 @@ pub(crate) mod fake {
     //! count themselves, so a test sees what the door asked and whether it kept an fd.
 
     use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
@@ -344,6 +359,16 @@ pub(crate) mod fake {
         /// Runs once inside the next `open_entry` or `open_art`, while the door waits for it (a withdrawal, an
         /// instance's end): it can take the core's lock only because the door does not hold it.
         pub on_open: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        /// The next so many `open_entry` calls answer `Busy`: a move writes the index.
+        pub busy: AtomicUsize,
+        /// The marks, as GameData1 keeps them: by holder, what is open. An `open_entry` that fails leaves its own, as
+        /// one does whose answer was lost.
+        pub marks: Mutex<BTreeMap<String, BTreeSet<String>>>,
+        /// How often `set_held` was called, and how many of the next calls do not arrive.
+        pub held_calls: AtomicUsize,
+        pub held_fails: AtomicUsize,
+        /// Runs once inside the next `set_held`, before it takes effect.
+        pub on_held: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     }
 
     /// The entry id of `n` (32 hex digits).
@@ -424,6 +449,31 @@ pub(crate) mod fake {
         }
     }
 
+    /// One of `n` is used up; whether there was one.
+    fn one_less(n: &AtomicUsize) -> bool {
+        let less = n.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+        less.is_ok()
+    }
+
+    impl FakeGameData {
+        pub fn mark(&self, holder: &str, id: &str) {
+            let mut marks = self.marks.lock().expect("fake");
+            marks
+                .entry(holder.to_owned())
+                .or_default()
+                .insert(id.to_owned());
+        }
+
+        /// What each holder has open.
+        pub fn marked(&self) -> Vec<Vec<String>> {
+            let marks = self.marks.lock().expect("fake");
+            marks
+                .values()
+                .map(|ids| ids.iter().cloned().collect())
+                .collect()
+        }
+    }
+
     impl GameData for FakeGameData {
         type Value = FakeValue;
         type Record = Record<FakeValue>;
@@ -470,8 +520,33 @@ pub(crate) mod fake {
                 .collect())
         }
 
-        async fn open_entry(&self, id: &str) -> Result<Vec<(String, FakeFd)>, GameDataStatus> {
+        async fn set_held(&self, holder: &str, ids: &[String]) -> Result<(), GameDataStatus> {
+            self.held_calls.fetch_add(1, Ordering::SeqCst);
+            if one_less(&self.held_fails) {
+                return Err(GameDataStatus::Failed);
+            }
+            let meanwhile = self.on_held.lock().expect("fake").take();
+            if let Some(meanwhile) = meanwhile {
+                meanwhile();
+            }
+            let mut marks = self.marks.lock().expect("fake");
+            match ids {
+                [] => marks.remove(holder),
+                ids => marks.insert(holder.to_owned(), ids.iter().cloned().collect()),
+            };
+            Ok(())
+        }
+
+        async fn open_entry(
+            &self,
+            id: &str,
+            holder: &str,
+        ) -> Result<Vec<(String, FakeFd)>, GameDataStatus> {
             self.opens.fetch_add(1, Ordering::SeqCst);
+            if one_less(&self.busy) {
+                return Err(GameDataStatus::Busy);
+            }
+            self.mark(holder, id);
             let meanwhile = self.on_open.lock().expect("fake").take();
             if let Some(meanwhile) = meanwhile {
                 meanwhile();

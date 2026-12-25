@@ -8,9 +8,11 @@ pub enum Status {
     /// Planned with CancelJob (ADR-048 A12.2 point 1, RUY-1384); in the header already, because
     /// ruya-platform's manager door forwards it.
     NotAllowed,
-    /// Delete, FixMatch, SetSystem, AddLocation, RemoveLocation: an import job or another change holds the collection (`Shared::try_job`).
+    /// Delete, FixMatch, SetSystem, AddLocation, RemoveLocation: an import job or another change holds the collection (`Shared::try_job`). OpenEntry: a move writes its new place.
     Busy,
-    /// OpenEntry, Delete: the entry is on a drive that is not there (ADR-048 A42 point 7), or left meanwhile.
+    /// Move: a game it would move is open (`marks.rs`).
+    InUse,
+    /// OpenEntry, Delete: the entry is on a drive that is not there (ADR-048 A42 point 7), or left meanwhile. Move: none of the games can be moved now.
     Unavailable,
     /// AddLocation: the drive's file system keeps no location.
     Unsupported,
@@ -18,7 +20,7 @@ pub enum Status {
     ReadOnly,
     /// AddLocation: another drive that is plugged in has the location.
     Twin,
-    /// AddLocation: the drive is full.
+    /// AddLocation: the drive is full. Move: the target has not the room for all the games.
     NoSpace,
     /// AddLocation: the index holds as many locations as it may (`index::MAX_PLACES`).
     LimitReached,
@@ -27,12 +29,13 @@ pub enum Status {
 
 impl Status {
     /// Every status, in the order of the XML header.
-    pub const ALL: [Status; 12] = [
+    pub const ALL: [Status; 13] = [
         Status::Ok,
         Status::InvalidArgument,
         Status::NotFound,
         Status::NotAllowed,
         Status::Busy,
+        Status::InUse,
         Status::Unavailable,
         Status::Unsupported,
         Status::ReadOnly,
@@ -49,6 +52,7 @@ impl Status {
             Status::NotFound => "not-found",
             Status::NotAllowed => "not-allowed",
             Status::Busy => "busy",
+            Status::InUse => "in-use",
             Status::Unavailable => "unavailable",
             Status::Unsupported => "unsupported",
             Status::ReadOnly => "read-only",

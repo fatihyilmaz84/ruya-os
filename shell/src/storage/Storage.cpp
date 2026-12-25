@@ -8,6 +8,15 @@
 #include <algorithm>
 #include <utility>
 
+namespace {
+// The same drive at the same place; what one of the two does not say does not tell them apart.
+bool sameVolume(const StorageVolume &a, const StorageVolume &b)
+{
+    const auto differ = [](const QString &x, const QString &y) { return !x.isEmpty() && !y.isEmpty() && x != y; };
+    return a.id == b.id && !differ(a.drive, b.drive) && !differ(a.fsUuid, b.fsUuid);
+}
+} // namespace
+
 Storage::Storage(std::unique_ptr<StorageBackend> backend, QObject *parent)
     : QObject(parent)
     , m_backend(std::move(backend))
@@ -19,6 +28,14 @@ Storage::Storage(std::unique_ptr<StorageBackend> backend, QObject *parent)
     connect(m_backend.get(), &StorageBackend::fileRead, this, &Storage::fileRead);
     connect(m_backend.get(), &StorageBackend::volumeAdded, this, [this](const QString &id) { m_pendingAdded.insert(id); });
     connect(m_backend.get(), &StorageBackend::volumesListed, this, [this](const QList<StorageVolume> &list) {
+        // An id is a place (udisks' path of the partition): the next drive can get it, also within one list.
+        QStringList gone;
+        for (const StorageVolume &before : std::as_const(m_listed)) {
+            const bool stays = std::any_of(list.cbegin(), list.cend(), [&](const StorageVolume &v) { return sameVolume(before, v); });
+            if (!stays)
+                gone.append(before.id);
+        }
+        m_listed = list;
         QVariantList out;
         for (const StorageVolume &v : list) {
             out.append(QVariantMap{
@@ -39,7 +56,7 @@ Storage::Storage(std::unique_ptr<StorageBackend> backend, QObject *parent)
         bool scansDropped = false;
         for (auto it = m_scans.begin(); it != m_scans.end();) {
             const auto now = std::find_if(list.cbegin(), list.cend(), [&](const StorageVolume &v) { return v.id == it.key(); });
-            const bool same = now != list.cend()
+            const bool same = now != list.cend() && !gone.contains(it.key())
                 && m_scanned.value(it.key()) == QVariantList{now->mountPoint, now->sizeBytes, now->freeBytes, now->readOnly};
             if (same) {
                 ++it;
@@ -50,6 +67,8 @@ Storage::Storage(std::unique_ptr<StorageBackend> backend, QObject *parent)
             }
         }
         m_volumes = out;
+        for (const QString &id : std::as_const(gone))
+            emit volumeGone(id); // before the list's own signal: nobody takes the next drive for this one
         emit volumesChanged();
         if (scansDropped)
             emit scansChanged(); // after the list: a client has the new rows by then
@@ -426,6 +445,12 @@ void Storage::mockSetLabel(const QString &id, const QString &label)
 {
     if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
         mock->setLabel(id, label);
+}
+
+void Storage::mockSwapVolume(const QString &id, const QString &label)
+{
+    if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
+        mock->swapVolume(id, label);
 }
 
 void Storage::mockSetFree(const QString &id, double freeBytes)

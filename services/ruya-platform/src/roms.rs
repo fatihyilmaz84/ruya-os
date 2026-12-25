@@ -35,7 +35,8 @@
 //!   per instance (`busy`), at most [`MAX_FDS_IN_FLIGHT`] fds in flight in all (`rate-limited`,
 //!   and every fd of that call closed: a set is never split). A successful `OpenRom` leaves a
 //!   held-open record (instance, entry id) that ends with the instance or the profile, never with
-//!   a withdrawn grant (the fds stay valid) or a connection that left.
+//!   a withdrawn grant (the fds stay valid) or a connection that left. GameData1 is told what each instance
+//!   has open, so that no move takes it (`held.rs`).
 //! - **OpenRomArt** answers up to 32 covers (A33): one art call in flight per instance, beside its
 //!   `OpenRom`; at most [`MAX_ART_FDS`] of the fds in flight are covers, reserved whole before
 //!   GameData1 is asked ([`fetch_art`], the manager's `OpenArt` too). An entry the instance may
@@ -51,7 +52,7 @@ use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ruya_ids::{
     art_ids, valid_art_token, valid_entry_id, valid_sha1, valid_system_id, MAX_ENTRY_MEMBERS,
@@ -63,6 +64,7 @@ use crate::capabilities::{known_system, rom_key, State};
 use crate::door::{arg, with, Gate, Manager, Platform, Refusal};
 use crate::gamedata::{Cover, Entry, Filter, GameData, GameDataStatus, RecordValue};
 use crate::grants::MAX_PER_INSTANCE;
+use crate::held::{self, Holders};
 use crate::identity::{Caller, Identity};
 use crate::limits::{
     MAX_ART_FDS, MAX_FDS_IN_FLIGHT, MAX_PAGE, MAX_REFUSALS, MAX_REQUEST, MAX_ROM_ID, MAX_ROM_SCOPE,
@@ -100,6 +102,10 @@ pub const REQUEST_KEYS: &[&str] = &["request", "profile", "app", "scope", "args"
 
 /// (profile, scope): one app instance, as `grants.rs` keys it.
 pub(crate) type Instance = (String, String);
+
+/// How long an OpenRom waits for a move that writes the entry's new place, and how often it asks.
+const INDEX_WRITE_FOR: Duration = Duration::from_secs(5);
+const ASK_AGAIN: Duration = Duration::from_millis(100);
 
 pub(crate) fn instance(id: &Identity) -> Instance {
     (id.profile.clone(), id.scope.clone())
@@ -821,7 +827,9 @@ pub struct Roms {
     /// The player's cancels and denies per instance.
     refusals: BTreeMap<Instance, u32>,
     /// (app id, entry ids) per instance.
-    held_open: BTreeMap<Instance, (String, BTreeSet<String>)>,
+    pub(crate) held_open: BTreeMap<Instance, (String, BTreeSet<String>)>,
+    /// As whom GameData1 has marked those.
+    pub(crate) holders: Holders,
     /// The instances with a `hash` that ended `ok` ([`late_record`]).
     answered: BTreeSet<Instance>,
     flights: Flights,
@@ -1029,6 +1037,7 @@ impl Roms {
         self.close_where(&gone, by);
         self.refusals.retain(|i, _| !gone(i));
         self.held_open.retain(|i, _| !gone(i));
+        self.holders.end_where(&gone);
         self.answered.retain(|i| !gone(i));
         self.flights.end_where(&gone);
     }
@@ -1071,7 +1080,7 @@ impl Handler for Roms {
     }
 }
 
-fn handler(door: &mut Platform) -> Result<&mut Roms, Status> {
+pub(crate) fn handler(door: &mut Platform) -> Result<&mut Roms, Status> {
     door.registry_mut()
         .handler_mut::<Roms>(INTERFACE)
         .ok_or(Status::Failed)
@@ -2009,9 +2018,69 @@ pub async fn open_rom<G: GameData>(
         );
         return Err(Status::RateLimited);
     }
-    let members = match gd.open_entry(rom).await {
+    let holder = with(core, |door| open_asked(door, who, rom, &seat)).ok_or(Status::Failed)??;
+    let opened = opened_set(core, gd, (who, rom, &holder), &basis, max_fds, &mut seat).await;
+    let over = |door: &mut Platform| {
+        let (roms, instance) = (handler(door)?, instance(who));
+        let has = roms.held_open.contains_key(&instance);
+        roms.holders.end(&instance, &holder, has);
+        Ok::<(), Status>(())
+    };
+    with(core, over).ok_or(Status::Failed)??;
+    match opened {
+        Ok(members) => Ok(OpenedSet { members, seat }),
+        Err(status) => {
+            // It is not open after all. The instance opens nothing else until GameData1 knows: the seat is taken.
+            seat.settle(0);
+            held::tell(core, gd, &holder).await;
+            Err(status)
+        }
+    }
+}
+
+/// The token the instance has as a holder (`held.rs`), which opens `rom` from now on. `failed` when it ended.
+fn open_asked(
+    door: &mut Platform,
+    who: &Identity,
+    rom: &str,
+    seat: &Seat,
+) -> Result<String, Status> {
+    if !seat.current() {
+        return Err(Status::Failed);
+    }
+    Ok(handler(door)?.holders.begin(&instance(who), rom))
+}
+
+/// GameData1's OpenEntry, asked again while a move writes the entry's new place: that is one write of the index, so
+/// the game starts a moment later and not at all only after [`INDEX_WRITE_FOR`].
+async fn open_entry<G: GameData>(
+    gd: &G,
+    rom: &str,
+    holder: &str,
+) -> Result<Vec<(String, G::Fd)>, GameDataStatus> {
+    let until = Instant::now() + INDEX_WRITE_FOR;
+    loop {
+        match gd.open_entry(rom, holder).await {
+            Err(GameDataStatus::Busy) if Instant::now() < until => {
+                async_io::Timer::after(ASK_AGAIN).await;
+            }
+            answer => return answer,
+        }
+    }
+}
+
+/// [`open_rom`] from GameData1's OpenEntry of `rom` for `holder` on.
+async fn opened_set<G: GameData>(
+    core: &Mutex<Platform>,
+    gd: &G,
+    (who, rom, holder): (&Identity, &str, &str),
+    basis: &Basis,
+    max_fds: u32,
+    seat: &mut Seat,
+) -> Result<Vec<(String, G::Fd)>, Status> {
+    let members = match open_entry(gd, rom, holder).await {
         Ok(members) => members,
-        Err(GameDataStatus::NotFound) if basis == Basis::Held => return Err(Status::NotFound),
+        Err(GameDataStatus::NotFound) if *basis == Basis::Held => return Err(Status::NotFound),
         Err(GameDataStatus::NotFound) => return Err(Status::NotAllowed),
         // Said only while the grant holds, as the fds are handed out (`open_end`).
         Err(GameDataStatus::Unavailable) => {
@@ -2033,8 +2102,8 @@ pub async fn open_rom<G: GameData>(
     }
     seat.settle(members.len());
     let fits = members.len() <= max_fds as usize;
-    with(core, |door| open_end(door, who, rom, &basis, &seat, fits)).ok_or(Status::Failed)??;
-    Ok(OpenedSet { members, seat })
+    with(core, |door| open_end(door, who, rom, basis, seat, fits)).ok_or(Status::Failed)??;
+    Ok(members)
 }
 
 /// The checked entry id `id`, its seat (`busy` when it has one) and the basis of its
@@ -2272,6 +2341,7 @@ pub(crate) mod tests {
     use crate::manager::IMAGE_LAUNCH_COMMIT;
     use crate::store::MAX_COVERS;
     use futures_lite::future::block_on;
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     /// The door with the ROM door registered, p1 active, over a fake collection: entry 1 (snes,
@@ -4590,6 +4660,148 @@ pub(crate) mod tests {
         t.door()
             .follow_profiles(directory(&["p2"], &[], &[]), "p2", t.now);
         assert!(t.held_open().is_empty(), "the profile is gone");
+    }
+
+    /// Every SetHeld that is due arrives.
+    fn told(t: &T) {
+        assert!(block_on(held::tell_due(&t.core, &t.gd)));
+    }
+
+    /// RUY-2307: GameData1 has a mark of each game for each instance that opened it, from the open on without another
+    /// call, until the instance or its profile ends.
+    #[test]
+    fn gamedata1_knows_what_each_instance_has_open() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
+        t.set("p1", APP, "roms.all", true);
+        for (a, n) in [(0, 2), (0, 1), (1, 2)] {
+            drop(t.open(&apps[a], &entry(n)).expect("opens"));
+        }
+        told(&t);
+        assert_eq!(t.gd.held_calls.load(Ordering::SeqCst), 0);
+        let mut marked = t.gd.marked();
+        marked.sort();
+        assert_eq!(marked, [vec![entry(1), entry(2)], vec![entry(2)]]);
+        t.door().instance_ended(
+            "p1",
+            &ruya_flatpak::scope::instance_scope(APP, "1").unwrap(),
+        );
+        told(&t);
+        assert_eq!(t.gd.marked(), [[entry(2)]], "the other one has it still");
+        t.door()
+            .follow_profiles(directory(&["p2"], &[], &[]), "p2", t.now);
+        told(&t);
+        assert!(t.gd.marked().is_empty(), "the profile is gone");
+        assert_eq!(t.gd.held_calls.load(Ordering::SeqCst), 2);
+    }
+
+    /// An open that came to nothing after GameData1 was asked is no open game: too many fds, a grant that was
+    /// withdrawn, an answer that failed, an instance that ended meanwhile. What the instance opened before stays.
+    #[test]
+    fn an_open_that_came_to_nothing_leaves_no_mark() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        t.set("p1", APP, "roms.all", true);
+        let scope = ruya_flatpak::scope::instance_scope(APP, "1").unwrap();
+        drop(t.open(&apps[0], &entry(1)).expect("opens"));
+        let before = vec![vec![entry(1)]];
+        let too_many = t.open_max(&apps[0], &entry(2), 1, 1).err();
+        assert_eq!(too_many, Some(Status::TooManyFds));
+        assert_eq!(t.gd.marked(), before);
+        *t.gd.fail.lock().unwrap() = Some(GameDataStatus::Failed);
+        assert!(t.open_max(&apps[0], &entry(2), 128, 2).is_err());
+        *t.gd.fail.lock().unwrap() = None;
+        assert_eq!(t.gd.marked(), before);
+        let core = t.core.clone();
+        *t.gd.on_open.lock().unwrap() = Some(Box::new(move || {
+            let mut door = core.lock().unwrap();
+            door.set_permission("p1", APP, "roms.all", false, Manager::Root);
+        }));
+        let withdrawn = t.open_max(&apps[0], &entry(2), 128, 3).err();
+        assert_eq!(withdrawn, Some(Status::NotAllowed));
+        assert_eq!(t.gd.marked(), before);
+
+        t.set("p1", APP, "roms.all", true);
+        let core = t.core.clone();
+        *t.gd.on_open.lock().unwrap() = Some(Box::new(move || {
+            core.lock().unwrap().instance_ended("p1", &scope);
+        }));
+        assert!(t.open_max(&apps[0], &entry(2), 128, 4).is_err());
+        assert!(t.gd.marked().is_empty(), "it ended while the game opened");
+        let roms = &mut t.door();
+        assert!(handler(roms).unwrap().holders.is_empty(), "nothing is kept");
+    }
+
+    /// After a restart of GameData1, which knows nothing, it is told of every instance again, with the game one is
+    /// opening in that moment; a SetHeld that was on its way when a game was opened does not take its mark.
+    #[test]
+    fn a_new_gamedata1_is_told_again() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        let t = Arc::new(t);
+        t.set("p1", APP, "roms.all", true);
+        drop(t.open(&apps[0], &entry(1)).expect("opens"));
+        let restart = |t: &T| {
+            t.gd.marks.lock().unwrap().clear();
+            held::gamedata_restarted(&mut t.door());
+        };
+        let within = Arc::clone(&t);
+        *t.gd.on_open.lock().unwrap() = Some(Box::new(move || {
+            restart(&within);
+            told(&within);
+        }));
+        drop(t.open(&apps[0], &entry(2)).expect("opens"));
+        assert_eq!(t.gd.marked(), [[entry(1), entry(2)]]);
+
+        restart(&t);
+        let within = Arc::clone(&t);
+        let app = apps.into_iter().next().unwrap();
+        *t.gd.on_held.lock().unwrap() = Some(Box::new(move || {
+            drop(within.open(&app, &entry(3)).expect("opens"));
+        }));
+        told(&t);
+        assert_eq!(t.gd.marked(), [[entry(1), entry(2), entry(3)]]);
+        t.gd.on_open.lock().unwrap().take();
+    }
+
+    /// The task sends what is due as soon as an instance ended, and again after a SetHeld that did not arrive.
+    #[test]
+    fn an_instance_that_ended_is_told_until_it_arrives() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        t.set("p1", APP, "roms.all", true);
+        drop(t.open(&apps[0], &entry(1)).expect("opens"));
+        t.gd.held_fails.store(1, Ordering::SeqCst);
+        let scope = ruya_flatpak::scope::instance_scope(APP, "1").unwrap();
+        t.door().instance_ended("p1", &scope);
+        assert!(!block_on(held::tell_due(&t.core, &t.gd)));
+        assert_eq!(t.gd.marked(), [[entry(1)]]);
+        told(&t);
+        assert!(t.gd.marked().is_empty());
+
+        drop(t.open_max(&apps[0], &entry(1), 128, 1).expect("opens"));
+        let ended = async {
+            t.door().instance_ended("p1", &scope);
+            while !t.gd.marked().is_empty() {
+                futures_lite::future::yield_now().await;
+            }
+        };
+        let too_long = async {
+            async_io::Timer::after(Duration::from_secs(20)).await;
+            panic!("nobody told GameData1");
+        };
+        let run = held::run(&t.core, &t.gd);
+        block_on(futures_lite::future::or(
+            ended,
+            futures_lite::future::or(run, too_long),
+        ));
+    }
+
+    /// A game that is opened in the moment a move writes its new place starts: GameData1 is asked again.
+    #[test]
+    fn an_open_waits_for_a_move_that_writes_the_index() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        t.set("p1", APP, "roms.all", true);
+        t.gd.busy.store(2, Ordering::SeqCst);
+        drop(t.open(&apps[0], &entry(2)).expect("opens"));
+        assert_eq!(t.gd.opens.load(Ordering::SeqCst), 3);
+        assert_eq!(t.gd.marked(), [[entry(2)]]);
     }
 
     #[test]

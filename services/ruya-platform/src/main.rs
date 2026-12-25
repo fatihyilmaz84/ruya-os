@@ -32,6 +32,7 @@ use ruya_platform::dbus::{
     watch_names, watch_profiles, Checks, LifecycleIface, ManageIface, Shared, BUS_NAME,
     OBJECT_PATH, PROFILES_FIRST_WAIT,
 };
+use ruya_platform::held;
 use ruya_platform::identity::{Procfs, Users};
 use ruya_platform::library1::{app_list, follow_library, LibraryClient};
 use ruya_platform::manager::{check_instance, ManagerApps, MANAGER_APPS_FILE};
@@ -232,6 +233,11 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
                 gd.clone(),
                 announced,
             ))
+            .detach();
+        // What GameData1 is told of the games that are open (RUY-2307).
+        let (door, client) = (core.clone(), gd.clone());
+        after
+            .spawn(async move { held::run(&door, &*client).await })
             .detach();
         after
             .spawn(follow_library(connection.clone(), core.clone(), apps))

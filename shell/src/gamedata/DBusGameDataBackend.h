@@ -39,6 +39,8 @@ public:
 
 private slots:
     void onJobChanged(const QString &owner, const QVariantMap &job);
+    void onEntriesChanged(const QStringList &added, const QStringList &removed, const QStringList &changed,
+                          const QStringList &behind);
 
 private:
     void listFrom(const QString &method, quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit);

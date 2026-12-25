@@ -58,7 +58,7 @@ drive name is "the drive". In Turkish a drive name never takes a suffix: "SANDIS
 | `unsupported` | Can't be used for games: its format is not supported. Formatting it as exFAT on a computer erases it. | Oyunlar için kullanılamaz: biçimi desteklenmiyor. Bilgisayarda exFAT olarak biçimlendirmek içindekileri siler. |
 | `read-only` | Can't be used for games: it is read-only. Turn off its lock switch, then plug it in again. | Oyunlar için kullanılamaz: salt okunur. Kilit düğmesini kapatıp yeniden takın. |
 | `twin` | This is a copy of a drive you already use for games. Unplug one of the two. | Bu, oyunlar için kullandığınız bir sürücünün kopyası. İkisinden birini çıkarın. |
-| the call `failed` | Games can't be set up on drives right now. | Şu anda sürücülerde oyun kurulamıyor. |
+| the call `failed` | Games can't be set up on drives right now. | Sürücüler şu anda oyunlar için ayarlanamıyor. |
 
 **Add** (`AddLocation`; on the card, title "SANDISK can't be used for games". Try again only where marked)
 
@@ -76,8 +76,8 @@ drive name is "the drive". In Turkish a drive name never takes a suffix: "SANDIS
 
 | Code | EN | TR |
 |---|---|---|
-| `ok`, `not-found` | the card closes; toast "SANDISK is no longer used for games" | "SANDISK artık oyunlar için kullanılmıyor" |
-| `busy` | Games on it are being moved or checked. Wait until that is done, or stop it. (Try again) | Üzerindeki oyunlar taşınıyor ya da denetleniyor. Bitmesini bekleyin ya da durdurun. |
+| `ok`, `not-found` | the card closes; toast "SANDISK no longer used", with games "Its games are still on the drive." | "SANDISK kullanılmıyor", "Oyunları hâlâ sürücüde." |
+| `busy` | It is being searched for games. Wait until that is done, or stop it. (Try again) | Bu sürücüde oyun aranıyor. Bitmesini bekleyin ya da durdurun. |
 | `invalid-argument`, `failed` | This could not be saved. Try again. (Try again) | Bu kaydedilemedi. Yeniden deneyin. |
 
 **Move** (`Move`; the card closes and the app shows the sentence in its own place for refusals)
@@ -101,6 +101,7 @@ drive name is "the drive". In Turkish a drive name never takes a suffix: "SANDIS
 | `name-not-allowed` | A file name can't be used on a drive. | Dosya adı bir sürücüde kullanılamaz. |
 | `source-changed` | Its files changed since it was added. Delete it, then import it again. | Eklendiğinden beri dosyaları değişmiş. Silip yeniden içe aktarın. |
 | `changed` | This game was changed meanwhile. Try again. | Bu oyun bu sırada değişti. Yeniden deneyin. |
+| `in-use` | *No words yet* (RUY-2307): it was opened while the others moved, so it stayed. | |
 | `copy-failed` | It could not be copied. Try again. | Kopyalanamadı. Yeniden deneyin. |
 | `drive-gone` | The drive was unplugged. | Sürücünün bağlantısı kesildi. |
 | `drive-read-only` | The drive can't be written to. | Sürücüye yazılamıyor. |
@@ -129,10 +130,15 @@ drive name is "the drive". In Turkish a drive name never takes a suffix: "SANDIS
 | `interrupted` | The console was turned off before it was done. | Bitmeden konsol kapandı. |
 | `drive-gone` | The drive was unplugged. 40 games were moved. | Sürücünün bağlantısı kesildi. 40 oyun taşındı. |
 | `drive-read-only` | The drive can't be written to any more. | Sürücüye artık yazılamıyor. |
-| `helper-failed` | The check stopped unexpectedly. Try again. | Denetim beklenmedik şekilde durdu. Yeniden deneyin. |
+| `helper-failed` | The search stopped unexpectedly. Try again. | Arama beklenmedik şekilde durdu. Yeniden deneyin. |
 | `collection-failed` | The game library couldn't be saved. Restart the console, then try again. | Oyun kitaplığı kaydedilemedi. Konsolu yeniden başlatıp deneyin. |
 
-**Words of states without a board:** menu "Stop looking" / "Aramayı durdur"; ejecting during a check "SANDISK is being
+**Words of states without a board:** menu "Stop looking" / "Aramayı durdur"; after it the toast "Stopped. 3 games were
+added." / "Durduruldu. 3 oyun eklendi."; a search that did not end "The search did not finish" / "Oyun araması tamamlanmadı"; a
+drive that is away "Plug it in to play them" / "Oynamak için takın"; while a drive is set up "This can take a few minutes. Keep
+the drive connected." / "Bu birkaç dakika sürebilir. Sürücüyü çıkarmayın."; on the remove card "Use the drive for games again to
+add them back." / "Yeniden eklemek için sürücüyü tekrar oyunlar için kullanın."; the menu's row to stop, in Turkish "Kullanmayı
+bırak…"; ejecting during a check "SANDISK is being
 searched for games" / "SANDISK sürücüsünde oyun aranıyor", "Keep looking" / "Aramaya devam et"; several open games
 "3 games are open" / "3 oyun açık"; no drive for an app's add request "No drive to use. Connect a USB drive." /
 "Kullanılacak sürücü yok. Bir USB sürücü takın."; toast after Stop moving "SANDISK: move stopped" / "SANDISK: taşıma
@@ -153,7 +159,7 @@ SANDISK sürücüsünde değil." (Delete works then).
 
 Contract:
 
-- `CountMove` (RUY-2290, built) has `from` (one location, or several) for "from this console", and its `entries` and
+- `CountMove` (RUY-2290, RUY-2307, built) has `need`, the room to compare with a location's `free`, and `from` (one location, or several) for "from this console", and its `entries` and
   `bytes` leave out the games counted in `away`, as the boards assume. It also counts `readonly`, the games on a drive
   that cannot be written to, and `away` has those whose folder is gone from a connected drive: no board has words for either.
 - `ShowImport` (RUY-2058) must also open the result of a move or a check: an app never gets `JobProblems`.

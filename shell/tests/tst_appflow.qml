@@ -453,7 +453,7 @@ Item {
             Session.launch("org.example.Puzzle", "p2")
             tryVerify(() => Session.running.length === 2)
             const other = Session.running.find(r => r.appId === "org.example.Puzzle").instance
-            Session.mockDelayPidAnswers(400)
+            Session.mockDelayPidAnswers(-1)
             const front = createTemporaryObject(appComponent, host, { pid: Session.mockPidOf(other) })
             tc.shell.addApp(front, "p2")
             tryVerify(() => front.activeFocus, 2000)
@@ -462,6 +462,7 @@ Item {
             tryVerify(() => Session.running.length === 1)
             verify(tc.shell.frontLookupPending)
             verify(tc.shell.gameReturn, "it may be the game's own next window")
+            Session.mockDelayPidAnswers(0)
             tryCompare(tc.shell, "frontLookupPending", false)
             compare(tc.shell.gameReturn, null)
         }

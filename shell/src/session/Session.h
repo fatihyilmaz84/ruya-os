@@ -74,7 +74,8 @@ public:
     Q_INVOKABLE void mockFailFreeze(bool fail);
     // Thaw answers "failed" from now on and changes nothing (T-457).
     Q_INVOKABLE void mockFailThaw(bool fail);
-    // InstanceOfPid answers after `ms` from now on (0 again after mockReset), T-459.
+    // InstanceOfPid answers after `ms` from now on (0 again after mockReset), T-459. Negative: it answers when this is called
+    // again, for a test that does something before the answer.
     Q_INVOKABLE void mockDelayPidAnswers(int ms);
     // Stop ends the app after `ms` from now on (a negative number: the default, 0 again after mockReset), T-458.
     Q_INVOKABLE void mockStopDelay(int ms);

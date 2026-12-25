@@ -88,6 +88,16 @@ public:
     // answers that). A location's drive keeps its volume id here; one that is not named is away. The games of a location
     // that is removed stay on its drive: AddLocation of it again starts a check that files them.
     void setDrives(const QVariantMap &drives);
+    // Another drive has the volume id `volume` now: a location on it, its facts and what was left on that drive go away with
+    // the first one.
+    void swapDrive(const QString &volume);
+    // What ListLocations says of a location on `volume`, each only when given: `name` (default "Mock drive"), `entries`
+    // and `bytes` in place of what the collection holds there.
+    void setDriveFacts(const QString &volume, const QVariantMap &facts) { m_driveFacts.insert(volume, facts); }
+    // The next checks also find this, on any location's drive, and so there is one for a drive with nothing left on it:
+    // `problems` (JobProblems' records), `total` (how many there are, when more than those), `duplicates`, and `added`
+    // and `bytes` for games the collection does not hold. An empty map ends it.
+    void setCheck(const QVariantMap &check) { m_check = check; }
     // The free bytes of "internal" that ListLocations reports, and that a move to it has.
     void setFree(quint64 bytes) { m_free = bytes; }
     void setImportAvailable(bool available);
@@ -153,6 +163,9 @@ private:
     // What AddLocation answers, "ok" also for a drive that is a location already.
     QString addStatus(const QString &volume, const QString &owner) const;
     void announceLocations();
+    void announceEntries();
+    // A location's name: its drive's label.
+    QString nameOf(const DriveLocation &location) const;
     // What the old owner of the name leaves behind: no scan, and its running job interrupted.
     void endOwner();
     // The running job of `m_stepJob` ends as it is; a move and a check keep what they did.
@@ -188,6 +201,8 @@ private:
     QStringList m_unplugged;
     quint64 m_free = 0;
     QVariantMap m_drives;
+    QHash<QString, QVariantMap> m_driveFacts;
+    QVariantMap m_check;
     QList<DriveLocation> m_locations;
     int m_locationCount = 0;
     bool m_available = false;

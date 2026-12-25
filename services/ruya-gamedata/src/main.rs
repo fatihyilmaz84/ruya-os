@@ -14,7 +14,8 @@
 //! entries (`covers::Covers`, RUY-1797), starting with every one that has none. An import (RUY-1384) reads a drive
 //! mounted in `RUYA_GAMEDATA_MEDIA` (else /run/media/ruya-shell) through the import helper's socket
 //! `RUYA_GAMEDATA_ROMIMPORT` (else /run/ruya-romimport.sock); its jobs' table is `jobs` in the state
-//! folder. Two more threads: the announcer of `JobChanged` (`jobs::announcer`) and the follow of
+//! folder. Three more threads: the follow of ruya-platform's restarts (`marks.rs`), the announcer of
+//! `JobChanged` (`jobs::announcer`) and the follow of
 //! Devices1 (`devices::follow`), which sends `ImportAvailableChanged` and drops a held scan whose
 //! volume left (`scan.rs`), and tells the identification thread when the console is connected
 //! (`devices::follow_connected`); each scan runs on a thread of its own, as each import job does.
@@ -24,6 +25,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use futures_lite::future::block_on;
+use futures_lite::StreamExt as _;
 use ruya_bus::args::session_or_end;
 use ruya_bus::Instance;
 use ruya_fd_door::open::ViewOpener;
@@ -38,6 +40,7 @@ use ruya_gamedata::index::{self, Index};
 use ruya_gamedata::jobs::{self, Change};
 use ruya_gamedata::layout;
 use ruya_gamedata::locations::{self, MediaDrives, News};
+use ruya_gamedata::marks::{follow_owner, PLATFORM_NAME};
 use ruya_gamedata::open;
 use ruya_gamedata::pending;
 use ruya_gamedata::scan::Scans;
@@ -337,10 +340,25 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
         iface.places().media.clone(),
     );
 
-    block_on(async {
+    let platforms = block_on(async {
         instance.serve_at(OBJECT_PATH, iface).await?;
-        instance.take_name().await
+        // Before the name is taken: nobody can mark a game before that, so no mark outlives who made it.
+        let platforms = follow_owner(instance.connection(), PLATFORM_NAME).await;
+        instance.take_name().await?;
+        Ok::<_, ruya_bus::Error>(platforms)
     })?;
+    if let Some(mut platforms) = platforms {
+        let shared = shared.clone();
+        std::thread::Builder::new()
+            .name("marks".into())
+            .spawn(move || {
+                block_on(async {
+                    while let Some(left) = platforms.next().await {
+                        shared.marks().left(&left);
+                    }
+                });
+            })?;
+    }
     let connection = instance.connection();
     announce_jobs(connection, &jobs)?;
     look_for_locations(connection, shared.clone(), drives, &state_folder)?;

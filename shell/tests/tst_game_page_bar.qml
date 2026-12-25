@@ -647,8 +647,10 @@ Item {
             tryVerify(() => line.visible && !line.truncated, 1000, "step " + header.roomStep)
             tryVerify(() => titleStands() && wordsUnderTheBar(page()).length === 0, 1000, wordsUnderTheBar(page()).join("; "))
             // What gives way is the space under the buttons, only where nothing else is left, and never more than the shade's clear top.
-            const gear = part("detail_options"), under = (find("hintShade").y - at(gear).y - gear.height) / page().u
-            verify(data.ui === 200 && data.overscan === 0.1 ? under >= -20 && under < 0 : under >= 27.5, "the buttons end " + under + " over the shade")
+            // Waited for: the last step of the room comes some frames after the words stand, more on a busy machine.
+            const gear = part("detail_options"), under = () => (find("hintShade").y - at(gear).y - gear.height) / page().u
+            tryVerify(() => data.ui === 200 && data.overscan === 0.1 ? under() >= -20 && under() < 0 : under() >= 27.5, 2000,
+                      "the buttons end " + under() + " over the shade")
         }
 
         // ---- its inks ----
@@ -765,7 +767,7 @@ Item {
         // A minute that turns during the glide, with dropped frames (RUY-2292): the clock gets another width, then its new place,
         // and both are measured, as the light is that of the part it stands on. Its ink still changes once each way.
         function test_a_minute_that_turns_in_the_glide_changes_no_ink() {
-            Theme.motionFactor = 1.0            // the subject is what happens while things move
+            Theme.motionFactor = 3.0            // the subject is what happens while things move: long enough for a busy machine to see it
             start("play")
             open({ id: tc.hopper })
             behind("snapwhite")         // not "white": the next test counts that one's measurement

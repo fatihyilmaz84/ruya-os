@@ -277,7 +277,7 @@ impl DriveSource for Stick<'_> {
             root: Dir::open(&self.bench.media.join("STICK"))?,
             mount: 7,
             read_only: false,
-            largest_file: u64::MAX,
+            disk: crate::locations::tests::DISK,
         })
     }
     fn space(&self, _: &OpenDrive) -> io::Result<Space> {

@@ -133,6 +133,10 @@ Item {
             heading: menu.regionHeading
             overhang: menu.regionOverhang
             onBar: menu.onBar
+            onOutputListRequested: {
+                outputSlot.active = true
+                menu.outputList.open()
+            }
         }
     }
     Component {
@@ -241,8 +245,10 @@ Item {
     function takeFocus() {
         if (!onBar && !tab.hasRows)
             focusRows()
-        frame.forceActiveFocus()
+        const holder = outputList?.shown ? outputList : frame
+        holder.forceActiveFocus()
     }
+    readonly property OutputPicker outputList: outputSlot.item as OutputPicker
 
     // What the buttons do on the focused row: the hint bar's list (02 §1.6). B resumes on the row of the app in front too, but the
     // verb is shown once (RUY-401). The tabs' hint is the one that goes where the others need the room.
@@ -250,7 +256,7 @@ Item {
         ...(!onBar ? (tab?.hints ?? []) : tab?.hasRows ? [{ action: "accept", text: qsTr("Select") }] : []),
         ...(!onBar && tab?.list.current?.resumes ? [] : [{ action: "back", text: hasApp ? qsTr("Resume") : qsTr("Close") }])
     ]
-    readonly property var hints: hintProbe.implicitWidth <= width - 2 * marginX ? hintProbe.hints : ownHints
+    readonly property var hints: outputList?.shown ? outputList.modalHints : hintProbe.implicitWidth <= width - 2 * marginX ? hintProbe.hints : ownHints
     HintBar {
         id: hintProbe
         visible: false
@@ -281,10 +287,13 @@ Item {
             closeRequested()
     }
     onOpenChanged: {
-        if (open)
+        if (open) {
             Sfx.open()
-        else
+        } else {
             Sfx.close()
+            if (outputList)
+                outputList.shown = false        // the shell gives the focus on
+        }
     }
 
     Rectangle {
@@ -405,4 +414,17 @@ Item {
     }
     readonly property string regionHeading: tabName.fits ? "" : tabName.text
     readonly property real regionOverhang: tabName.fits ? 0 : panel.pad - Theme.spaceXxs * u
+
+    // The Audio tab's list of outputs, over the whole Hub; built when it first opens.
+    Loader {
+        id: outputSlot
+        anchors.fill: parent
+        active: false
+        sourceComponent: Component {
+            OutputPicker {
+                objectName: "hubOutputPicker"
+                u: menu.u
+            }
+        }
+    }
 }

@@ -68,11 +68,22 @@ DBusGameDataBackend::DBusGameDataBackend(QObject *parent)
     m_bus.connect(Service, Path, Interface, QStringLiteral("ImportAvailableChanged"), this,
                   SIGNAL(importAvailableChanged(bool)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("LocationsChanged"), this, SIGNAL(locationsChanged()));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("EntriesChanged"), this,
+                  SLOT(onEntriesChanged(QStringList, QStringList, QStringList, QStringList)));
 }
 
 void DBusGameDataBackend::onJobChanged(const QString &owner, const QVariantMap &job)
 {
     emit jobChanged({owner, ruya::dbus::plainDict(job)});
+}
+
+void DBusGameDataBackend::onEntriesChanged(const QStringList &added, const QStringList &removed,
+                                           const QStringList &changed, const QStringList &behind)
+{
+    // Only the pictures behind some games changed: no list and no count is another.
+    if (added.isEmpty() && removed.isEmpty() && changed.isEmpty() && !behind.isEmpty())
+        return;
+    emit entriesChanged();
 }
 
 void DBusGameDataBackend::deleteEntries(quint64 call, const QStringList &ids)

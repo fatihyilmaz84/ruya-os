@@ -1662,7 +1662,8 @@
          scope unit name, entry ids). A record ends with the instance (NotifyLifecycle "ended") or
          its profile, not when a permission is taken back or the launch ends (EndLaunch): the fds
          stay valid. The shell's unplug
-         warning asks GameData1 which of these ids are on a drive. "ok", "not-allowed",
+         warning asks GameData1 which of these ids are on a drive. GameData1 is told of them too and moves none
+         of them (its SetHeld, RUY-2307). "ok", "not-allowed",
          "failed". -->
     <method name="HeldOpen">
       <arg name="status" type="s" direction="out"/>

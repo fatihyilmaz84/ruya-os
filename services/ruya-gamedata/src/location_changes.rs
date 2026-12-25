@@ -472,9 +472,9 @@ fn add_by_steps(
         mount: drive.mount,
     };
     on_drive("the drive left", before(Step::OpenAgain))?;
-    let read_only = open_attached(drives, &at)
-        .or_else(|why| refuse(Status::Failed, &why))?
-        .read_only;
+    let again = open_attached(drives, &at).or_else(|why| refuse(Status::Failed, &why))?;
+    let (read_only, disk) = (again.read_only, again.disk);
+    drop(again);
     on_drive("the drive left", before(Step::Record))?;
 
     let _job = shared.try_job()?;
@@ -504,6 +504,7 @@ fn add_by_steps(
         seen: seen.clone(),
         mount: drive.mount,
         read_only,
+        disk,
         gone,
         in_doubt: false,
     };

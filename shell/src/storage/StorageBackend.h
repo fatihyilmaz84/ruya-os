@@ -13,6 +13,7 @@ struct StorageVolume
 {
     QString id;
     QString drive; // the drive it lives on; partitions of one stick share it (may be empty)
+    QString fsUuid; // the filesystem's own id, "" when unknown; anyone can set it: it tells drives apart, never who one is
     QString label;
     QString filesystem = QStringLiteral("unknown"); // "ext4" | "btrfs" | "exfat" | "vfat" | "ntfs" | "unknown"
     qint64 sizeBytes = 0;
