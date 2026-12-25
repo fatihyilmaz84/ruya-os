@@ -485,15 +485,21 @@ FocusScope {
         return systemPanel.open || powerCard.shown || whosPlaying.pausing || guideHold.active
     }
 
+    // The dialogs that come by themselves and lie over everything: the heat notice, "Keep this resolution?" and "Do you
+    // hear the sound?".
+    readonly property var notices: [thermalPolicy.notice, modeConfirm, outputConfirm]
+    // A change on trial asks (TrialConfirm). A function for the reason `overlayUp` is one.
+    function trialAsks() { return modeConfirm.shown || outputConfirm.shown }
+
     // What keeps the focus over the player's place and gives it back there (its `returnTo`): the power card, "Who's playing?",
-    // "Keep this resolution?" or the heat notice; null when none is up. With two up it is the one that opened first: the other
+    // or one of the `notices`; null when none is up. With two up it is the one that opened first: the other
     // one gives the focus back to that dialog.
     function focusKeeper() {
         if (powerCard.shown)
             return powerCard
         if (whosPlaying.pausing)
             return whosPlaying
-        const up = [thermalPolicy.notice, modeConfirm].filter(d => d.shown)
+        const up = notices.filter(d => d.shown)
         return up.find(d => !up.some(o => o !== d && hasAncestor(d.returnTo, o))) ?? null
     }
 
@@ -537,10 +543,10 @@ FocusScope {
     // meanwhile). A dialog that closed under another one leaves the keys there and hands its `target` on.
     function giveBack(target) {
         const usable = target && target.visible && target.enabled
-        const under = [whosPlaying, modeConfirm, thermalPolicy.notice].find(d => d.shown && hasAncestor(target, d))
+        const under = [whosPlaying, ...notices].find(d => d.shown && hasAncestor(target, d))
         if (under) {                                        // it lay over that dialog
             const back = usable ? target : under
-            const above = [thermalPolicy.notice, modeConfirm].find(d => d.shown && hasAncestor(Window.activeFocusItem, d))
+            const above = notices.find(d => d.shown && hasAncestor(Window.activeFocusItem, d))
             if (above)
                 above.returnTo = back
             else
@@ -591,9 +597,9 @@ FocusScope {
         return place !== null && place.visible && place.enabled && inDialog(place) && !inDialog(next)
     }
 
-    // The heat notice or "Keep this resolution?", the one that opened last when both are up, or null.
+    // The one of the `notices` that opened last, or null.
     function topNotice() {
-        const up = [thermalPolicy.notice, modeConfirm].filter(d => d.shown)
+        const up = notices.filter(d => d.shown)
         return up.find(d => !up.some(o => o !== d && hasAncestor(o.returnTo, d))) ?? null
     }
     // What has the keys while the power card is up: a notice over it, else its question, else the card.
@@ -612,7 +618,7 @@ FocusScope {
         const top = topOverCard()
         if (hasAncestor(f, top))
             return
-        const stack = [thermalPolicy.notice, modeConfirm, powerConfirm, powerCard]
+        const stack = [...notices, powerConfirm, powerCard]
         if (!stack.some(o => hasAncestor(f, o)) && f !== null && f !== root && f !== Window.contentItem && !cardOverDialog(f))
             powerCard.returnTo = f
         top.forceActiveFocus()
@@ -747,8 +753,8 @@ FocusScope {
             romDoor.hubOpened()
     }
     // Guide acts on what is on the screen, but where something keeps it for itself: "Who's playing?" (it means Not now), the
-    // heat notice and "Keep this resolution?" (nothing may open over them).
-    readonly property bool guideFree: !whosPlaying.shown && !thermalPolicy.noticeShown && !modeConfirm.shown
+    // `notices` (nothing may open over them).
+    readonly property bool guideFree: !whosPlaying.shown && !thermalPolicy.noticeShown && !trialAsks()
     // A ROM door card was up when Guide went down. The card is held from there on, so its own state no longer says so.
     property bool guideOverRomDoor: false
 
@@ -916,7 +922,7 @@ FocusScope {
         frozen: root.quickMenuApp ? root.quickMenuApp.frozen : false
         // A ROM door card over the app (RUY-1736) holds its pads too: the app is not frozen, but the card has the input.
         // The heat notice has the input too: when the Stop is refused the game stays in front and only a pad can answer it.
-        overlay: root.overlayUp() || modeConfirm.shown || thermalPolicy.noticeShown || IdleClock.covered || romDoor.shown
+        overlay: root.overlayUp() || root.trialAsks() || thermalPolicy.noticeShown || IdleClock.covered || romDoor.shown
         heldInstance: root.heldGame ? root.heldGame.instance : ""
         heldAppId: root.heldGame ? root.heldGame.appId : ""
         heldInFront: root.stopHeldInFront
@@ -1121,7 +1127,31 @@ FocusScope {
     Connections {
         target: Audio
         function onOutputSwitched() {
-            Notifications.showNamed(NamedToasts.soundMovedTo, Audio.defaultSinkName, "info")
+            Notifications.showNamed(NamedToasts.soundMovedTo, Audio.outputName, "info")
+        }
+        function onOutputWentBack(name) {
+            Notifications.showNamed(NamedToasts.soundBackOn, name, "info")
+        }
+        function onSetOutputFinished(id, status) {
+            if (status !== "ok" && status !== "busy")       // busy: the question is already up
+                Notifications.show(qsTr("Could not switch the audio output"), "warning")
+        }
+        function onPendingOutputChanged() { root.askAboutOutput() }
+    }
+
+    // A new output that waits for its answer (RUY-1626) is asked about over whatever is on the screen. Only who picked it
+    // can answer: with nobody signed in, or somebody else, it goes back.
+    function askAboutOutput() {
+        if (Audio.outputPending && !signedIn)
+            Audio.revertOutput(false)
+        else
+            outputConfirm.shown = Audio.outputPending
+    }
+    Connections {
+        target: Profiles
+        function onActiveProfileChanged() {
+            if (Audio.outputPending)
+                Audio.revertOutput(false)
         }
     }
 
@@ -2316,6 +2346,13 @@ FocusScope {
     // The tray's inks (RUY-1136, 04 §5.5): one per item, light or dark from the light under that item, each with its own
     // glyph halo over busy art. The tray lies flat on the art; the nav's words and its bell take theirs in SectionNav.
     TopBarInk {
+        id: silentInk
+        objectName: "silentInk"
+        light: barLight
+        overScrim: statusTray.overHub
+        under: silentGlyph
+    }
+    TopBarInk {
         id: batteryInk
         objectName: "batteryInk"
         light: barLight
@@ -3273,6 +3310,7 @@ FocusScope {
         // their place while every section shows beside them; else those give way (`fit`), and what is still short scrolls.
         readonly property real playersWidth: otherPlayers.length * (Theme.statusAvatarSize + Theme.spaceS) * root.u
         readonly property real leastWidth: (Theme.statusAvatarSize + 2 * Theme.spaceL) * root.u + probeClock.implicitWidth + probeCompact2.implicitWidth
+                                           + silentWidth
         readonly property real navRoom: {
             const most = root.width - 2 * root.marginX - sectionNav.bellWidth - 2 * Theme.spaceM * root.u - leastWidth
             const beside = most - playersWidth - Theme.spaceS * root.u - nameMin
@@ -3303,8 +3341,10 @@ FocusScope {
         readonly property var firstSeat: seated.find(p => p.slot === 1) ?? null
         readonly property var otherPlayers: seated.filter(p => p.slot !== 1).slice(0, 3)
         readonly property bool manyPlayers: seated.length >= 2
-        // Avatar, clock and the gap between them, and the other players' chips while they show.
-        readonly property real fixedWidth: (Theme.statusAvatarSize + Theme.spaceL) * root.u + probeClock.implicitWidth + (showsPlayers ? playersWidth : 0)
+        // The glyph that says that nothing can be heard, with its gap: while it lasts it is always there (RUY-1626).
+        readonly property real silentWidth: Audio.silent ? silentGlyph.width + Theme.spaceL * root.u : 0
+        // That glyph, the avatar, clock and the gap between them, and the other players' chips while they show.
+        readonly property real fixedWidth: silentWidth + (Theme.statusAvatarSize + Theme.spaceL) * root.u + probeClock.implicitWidth + (showsPlayers ? playersWidth : 0)
         // How many chips fit, whether the "N more" chip has to drop its words to fit (T-301), and whether the name and the
         // other players have a place.
         readonly property var fit: overHub ? fitOverHub(fitTray(), hubRoom) : fitTray()
@@ -3390,7 +3430,7 @@ FocusScope {
         }
         // How wide the tray is with what `form` shows (`network` and `mic` only over the Hub), the name at its shortest.
         function trayWidth(form) {
-            return probeClock.implicitWidth + (form.avatar ? (Theme.statusAvatarSize + Theme.spaceL) * root.u : 0)
+            return silentWidth + probeClock.implicitWidth + (form.avatar ? (Theme.statusAvatarSize + Theme.spaceL) * root.u : 0)
                    + (form.name ? Theme.spaceS * root.u + nameMin : 0) + (form.players ? playersWidth : 0)
                    + (form.battery ? batteryWidth(form.chips, form.compact) : 0) + hubGlyphs.widthOf(form.network, form.mic)
         }
@@ -3411,6 +3451,24 @@ FocusScope {
             objectName: "statusRow"
             anchors.verticalCenter: parent.verticalCenter
             spacing: Theme.spaceL * root.u
+
+            // Muted, or the volume is 0: on every page and over the Hub for as long as it lasts (RUY-1626).
+            Icon {
+                id: silentGlyph
+                objectName: "traySilent"
+                visible: Audio.silent
+                anchors.verticalCenter: parent.verticalCenter
+                layer.enabled: silentInk.halo
+                layer.effect: GlyphHalo {
+                    u: root.u
+                    haloColor: silentInk.haloColor
+                }
+                u: root.u
+                name: "volume_off"
+                color: silentInk.color
+                Accessible.role: Accessible.StaticText
+                Accessible.name: Audio.muted ? qsTr("Muted") : qsTr("The volume is 0")
+            }
 
             // The battery of each wireless device (Batteries, UPower behind it), lowest first: up to
             // three chips and a "+N" for the rest; nothing without a device that needs one (T-223).
@@ -3805,7 +3863,7 @@ FocusScope {
     }
     // No Hub, "Who's playing?", resolution or power question, screen saver or close screen is over what is in front.
     function frontUncovered() {
-        return !overlayUp() && !IdleClock.covered && !modeConfirm.shown && !powerConfirm.shown && !closingScreen
+        return !overlayUp() && !IdleClock.covered && !trialAsks() && !powerConfirm.shown && !closingScreen
     }
     // A manager app's RomsManage.Play (RUY-1416): no card; the one Play decision (playGame) starts the game, and with
     // nothing chosen its Play with picker opens over the shell (the app goes behind Home; Back gives it the front again).
@@ -3897,7 +3955,7 @@ FocusScope {
         marginX: root.marginX
         marginY: root.marginY
         allowed: root.signedIn && !root.setupActive
-        blocked: guideHold.active || powerCard.shown || IdleClock.covered || modeConfirm.shown || thermalPolicy.noticeShown || powerConfirm.shown || root.launching || root.closingScreen
+        blocked: guideHold.active || powerCard.shown || IdleClock.covered || root.trialAsks() || thermalPolicy.noticeShown || powerConfirm.shown || root.launching || root.closingScreen
                  || root.modalShown(whosPlaying)
         overGame: root.appOpen && root.focusedApp !== null
         gameName: root.quickMenuApp ? root.quickMenuApp.title : ""
@@ -3919,6 +3977,16 @@ FocusScope {
     ModeConfirm {
         id: modeConfirm
         objectName: "modeConfirm"
+        anchors.fill: parent
+        z: 40
+        u: root.u
+        onClosed: target => root.giveBack(target)
+    }
+
+    // "Do you hear the sound?" (RUY-1626), at the same place.
+    OutputConfirm {
+        id: outputConfirm
+        objectName: "outputConfirm"
         anchors.fill: parent
         z: 40
         u: root.u
@@ -3980,6 +4048,8 @@ FocusScope {
     readonly property var declaredHints: {
         if (modeConfirm.shown)
             return modeConfirm.modalHints
+        if (outputConfirm.shown)
+            return outputConfirm.modalHints
         if (whosPlaying.shown)              // over the Hub and over a game too (RUY-122)
             return whosPlaying.modalHints
         if (powerCard.shown)

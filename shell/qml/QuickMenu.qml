@@ -121,6 +121,10 @@ Item {
             active: menu.open
             heading: menu.regionHeading
             onBar: menu.onBar
+            onOutputListRequested: {
+                outputSlot.active = true
+                menu.outputList.open()
+            }
         }
     }
     Component {
@@ -230,7 +234,8 @@ Item {
         takeFocus()
     }
     // The focus back where the Hub had it.
-    function takeFocus() { frame.forceActiveFocus() }
+    function takeFocus() { (outputList?.shown ? outputList : frame).forceActiveFocus() }
+    readonly property OutputPicker outputList: outputSlot.item as OutputPicker
 
     // What the buttons do on the focused control: the hint bar's list (02 §1.6). B resumes on the game card too, but the verb is
     // shown once (RUY-401). The tabs' hint is the one that goes where the others need the room.
@@ -238,7 +243,7 @@ Item {
         ...(!onBar ? (tab?.hints ?? []) : tab?.hasRows ? [{ action: "accept", text: qsTr("Select") }] : []),
         ...(currentKey === "resume" ? [] : [{ action: "back", text: hasApp ? qsTr("Resume") : qsTr("Close") }])
     ]
-    readonly property var hints: hintProbe.implicitWidth <= width - 2 * marginX ? hintProbe.hints : ownHints
+    readonly property var hints: outputList?.shown ? outputList.modalHints : hintProbe.implicitWidth <= width - 2 * marginX ? hintProbe.hints : ownHints
     HintBar {
         id: hintProbe
         visible: false
@@ -268,10 +273,13 @@ Item {
             closeRequested()
     }
     onOpenChanged: {
-        if (open)
+        if (open) {
             Sfx.open()
-        else
+        } else {
             Sfx.close()
+            if (outputList)
+                outputList.shown = false        // the shell gives the focus on
+        }
     }
 
     Rectangle {
@@ -391,4 +399,17 @@ Item {
         }
     }
     readonly property string regionHeading: tabName.fits ? "" : tabName.text
+
+    // The Audio tab's list of outputs, over the whole Hub; built when it first opens.
+    Loader {
+        id: outputSlot
+        anchors.fill: parent
+        active: false
+        sourceComponent: Component {
+            OutputPicker {
+                objectName: "hubOutputPicker"
+                u: menu.u
+            }
+        }
+    }
 }

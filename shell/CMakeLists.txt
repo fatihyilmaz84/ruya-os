@@ -179,6 +179,9 @@ qt_add_qml_module(ruyashell
         qml/SoundThemeText.qml
         qml/DisplayText.qml
         qml/ModeConfirm.qml
+        qml/OutputConfirm.qml
+        qml/OutputPicker.qml
+        qml/TrialConfirm.qml
         qml/ModePicker.qml
         qml/Setup.qml
         qml/PerformanceReadout.qml

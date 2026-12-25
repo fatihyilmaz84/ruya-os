@@ -5,7 +5,7 @@
 # after the guest reboots and starts it again on the same disk: a cold restart, which is
 # equivalent for bootc because the deployment choice is stored on disk.
 #   .\scripts\vm-reboot-check.ps1 [-Disk output\qcow2\drill.qcow2] [-TimeoutSec 600] [-SavedOutput]
-# -SavedOutput (T-360): before the reboot choose a sound output (SetOutput), after it check that
+# -SavedOutput (T-360): before the reboot choose a sound output (SetOutput, KeepOutput), after it check that
 # output is the default again (scripts/vm-saved-output-check.sh, AUDIO_REBOOT_SAVED_OUTPUT_OK).
 # -Audio restarts the VM with a sound card (implied by -SavedOutput: without one the saved output
 # cannot come back and the default is auto_null).

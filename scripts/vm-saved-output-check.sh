@@ -3,7 +3,7 @@
 # The saved output survives a reboot (T-360). Two steps around a reboot, run as root in the VM
 # (vm-reboot-check.ps1 -SavedOutput copies and runs this file):
 #   vm-saved-output-check.sh choose   picks an output (a non-default usable one when there is one,
-#                                     else the default), calls SetOutput, remembers its id
+#                                     else the default), calls SetOutput and KeepOutput, remembers its id
 #   vm-saved-output-check.sh verify   after the reboot: that output must be the default again
 # Prints AUDIO_REBOOT_SAVED_OUTPUT_OK or AUDIO_REBOOT_SAVED_OUTPUT_FAIL (reason); exit 0 / 1.
 set -u
@@ -28,7 +28,10 @@ choose)
     [ -n "$pick" ] || pick="$(rows | awk '$2 == "true" {print $1; exit}')"
     if [ -z "$pick" ]; then echo "AUDIO_REBOOT_SAVED_OUTPUT_FAIL (no output listed)"; exit 1; fi
     status="$(busctl --system call org.ruyaos.Devices1 /org/ruyaos/Devices1 org.ruyaos.Devices1.Audio SetOutput s "$pick" 2>&1)"
-    echo "SetOutput $pick -> $status"
+    # Kept, or it goes back after 15 s (RUY-1626); "no-pending" when it was in use already.
+    kept="$(busctl --system call org.ruyaos.Devices1 /org/ruyaos/Devices1 org.ruyaos.Devices1.Audio KeepOutput 2>&1)"
+    echo "SetOutput $pick -> $status, KeepOutput -> $kept"
+    case "$kept" in *'"ok"'* | *'"no-pending"'*) ;; *) echo "AUDIO_REBOOT_SAVED_OUTPUT_FAIL (KeepOutput refused)"; exit 1 ;; esac
     case "$status" in
     *'"ok"'*) echo "$pick" > "$keep"; echo "chosen $pick (waiting 12 s for WirePlumber to save its state)"; sleep 12 ;;
     *) echo "AUDIO_REBOOT_SAVED_OUTPUT_FAIL (SetOutput refused)"; exit 1 ;;

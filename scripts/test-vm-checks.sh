@@ -3133,6 +3133,37 @@ expect_contains "only the mute lost: FAIL" "$out" "FAIL: Devices1 says '45 false
 out="$(muterun lost)"
 expect_contains "WirePlumber lost it: FAIL" "$out" "FAIL: WirePlumber restored '40 false', set was '45 true'"
 
+# --- vm-audio-check.sh audible_check (RUY-1626): a sink that is not muted, and a card that really plays ----------
+echo "vm-audio-check.sh: audible_check, the mute and the kernel's playback streams"
+aud="$tmp/audible"; mkdir -p "$aud/card0/pcm0p/sub0" "$aud/card0/pcm0c/sub0" "$aud/card1/pcm3p/sub0"
+# $1 = the answer of wpctl get-volume, $2 = pcm0p (the speaker), $3 = pcm3p (HDMI), $4 = the capture stream.
+audiblerun() {
+    (
+        export VM_CHECK_LIB_ONLY=1
+        id() { echo 972; }
+        # shellcheck disable=SC1090
+        . "$here/vm-audio-check.sh"
+        printf '%s\n' "$2" > "$aud/card0/pcm0p/sub0/status"
+        printf '%s\n' "$3" > "$aud/card1/pcm3p/sub0/status"
+        printf '%s\n' "$4" > "$aud/card0/pcm0c/sub0/status"
+        sleep() { :; }
+        as_shell() { case "$1" in wpctl) echo "$answer" ;; esac; }
+        answer="$1"
+        audible_check "$aud"
+    ) 2>&1
+}
+runs=$'state: RUNNING\nowner_pid   : 812\ntrigger_time: 85.1'
+out="$(audiblerun "Volume: 0.60" "$runs" closed closed)"
+expect_contains "not muted, the speaker runs: OK" "$out" "AUDIO_AUDIBLE_OK (Volume: 0.60; card0/pcm0p/sub0 ran during the tone)"
+out="$(audiblerun "Volume: 0.60" closed "$runs" closed)"
+expect_contains "HDMI runs: named" "$out" "card1/pcm3p/sub0 ran"
+out="$(audiblerun "Volume: 0.60 [MUTED]" "$runs" closed closed)"
+expect_contains "muted: FAIL" "$out" "AUDIO_AUDIBLE_FAIL (the default sink: Volume: 0.60 [MUTED])"
+out="$(audiblerun "Volume: 0.60" $'state: PREPARED\nowner_pid   : 812' closed "$runs")"
+expect_contains "only a microphone runs: FAIL" "$out" "AUDIO_AUDIBLE_FAIL (no playback stream"
+out="$(audiblerun "Translate ID error" "$runs" closed closed)"
+expect_contains "no default sink: FAIL" "$out" "AUDIO_AUDIBLE_FAIL (the default sink: Translate ID error)"
+
 # --- vm-devices-check.sh smart_check (RUY-737): the virtio disk is "unsupported" and has no numbers --------------
 echo "vm-devices-check.sh: smart_check, the virtio disk and a failing drive"
 smd="$tmp/smart/bin"; mkdir -p "$smd"

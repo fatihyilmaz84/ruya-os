@@ -6,6 +6,8 @@
 #include <QDBusPendingReply>
 #include <QDBusVariant>
 
+#include <utility>
+
 namespace {
 const QString Service = QStringLiteral("org.ruyaos.Devices1");
 const QString Path = QStringLiteral("/org/ruyaos/Devices1");
@@ -87,6 +89,7 @@ QList<OutputInfo> parseOutputs(const QDBusArgument &arg)
         o.active = dict.value(QStringLiteral("active")).toBool();
         o.isDefault = dict.value(QStringLiteral("is_default")).toBool();
         o.isSaved = dict.value(QStringLiteral("is_saved")).toBool();
+        o.noSound = dict.value(QStringLiteral("no_sound")).toBool();
         out.append(o);
     }
     arg.endArray();
@@ -112,6 +115,20 @@ QList<InputInfo> parseInputs(const QDBusArgument &arg)
     return out;
 }
 
+// PendingOutput's a{sv}
+PendingOutput parsePending(const QVariant &raw)
+{
+    PendingOutput p;
+    if (!raw.canConvert<QDBusArgument>())
+        return p;
+    const QVariantMap dict = parseDict(raw.value<QDBusArgument>());
+    p.output = dict.value(QStringLiteral("output")).toString();
+    p.name = dict.value(QStringLiteral("name")).toString();
+    p.beforeName = dict.value(QStringLiteral("before_name")).toString();
+    p.secondsLeft = int(dict.value(QStringLiteral("seconds_left")).toUInt());
+    return p;
+}
+
 // The properties of the Audio interface as the shell wants them. Missing or malformed values
 // fall back to silence-safe defaults (channels full, master 0, unmuted).
 void parseState(const QVariantMap &props, int *volume, bool *muted, QVariantMap *channels)
@@ -135,9 +152,9 @@ DBusAudioBackend::DBusAudioBackend(QObject *parent)
     , m_watcher(Service, m_bus, QDBusServiceWatcher::WatchForRegistration, this)
 {
     connect(&m_watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] { refresh(); });
-    m_bus.connect(Service, Path, Interface, QStringLiteral("SinksChanged"), this, SLOT(onSinksChanged()));
-    m_bus.connect(Service, Path, Interface, QStringLiteral("DefaultSinkChanged"), this, SLOT(onSinksChanged()));
-    m_bus.connect(Service, Path, Interface, QStringLiteral("OutputsChanged"), this, SLOT(onSinksChanged()));
+    // The lists follow OutputsRevision, which comes with the state (AudioBackend::reportRevision).
+    m_bus.connect(Service, Path, Interface, QStringLiteral("OutputChangeEnded"), this,
+                  SLOT(onOutputChangeEnded(QString, QString)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("InputsChanged"), this, SLOT(onInputsChanged()));
     m_bus.connect(Service, Path, PropertiesInterface, QStringLiteral("PropertiesChanged"), this,
                   SLOT(onPropertiesChanged(QString, QVariantMap, QStringList)));
@@ -145,20 +162,35 @@ DBusAudioBackend::DBusAudioBackend(QObject *parent)
 
 void DBusAudioBackend::refresh()
 {
+    forgetLists();
     refreshState();
-    refreshSinks();
-    refreshOutputs();
     refreshInputs();
 }
 
+void DBusAudioBackend::requestLists()
+{
+    refreshSinks();
+    refreshOutputs();
+}
+
+// One change of output is several PropertiesChanged signals: while a read is on its way one more is
+// kept for when it is back, whatever the number of signals.
 void DBusAudioBackend::refreshState()
 {
+    if (m_stateAsked) {
+        m_stateAgain = true;
+        return;
+    }
+    m_stateAsked = true;
     auto msg = QDBusMessage::createMethodCall(Service, Path, PropertiesInterface, QStringLiteral("GetAll"));
     msg << Interface;
     const quint64 request = beginStateRequest();
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
         w->deleteLater();
+        m_stateAsked = false;
+        if (std::exchange(m_stateAgain, false))
+            refreshState();
         const QDBusMessage reply = w->reply();
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
             qWarning("ruya-shell: Devices1.Audio GetAll failed: %s", qPrintable(reply.errorMessage()));
@@ -172,6 +204,8 @@ void DBusAudioBackend::refreshState()
         if (deliverState(request, volume, muted, channels)) {
             emit playingReported(props.value(QStringLiteral("Playing")).toBool());
             emit inputMutedReported(props.value(QStringLiteral("InputMuted")).toBool());
+            emit pendingReported(parsePending(props.value(QStringLiteral("PendingOutput"))));
+            reportRevision(props.value(QStringLiteral("OutputsRevision")).toUInt());
         }
     });
 }
@@ -186,6 +220,7 @@ void DBusAudioBackend::refreshSinks()
         const QDBusMessage reply = w->reply();
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
             qWarning("ruya-shell: Devices1.Audio ListSinks failed: %s", qPrintable(reply.errorMessage()));
+            forgetLists();
             return;
         }
         deliverSinks(request, parseSinks(reply.arguments().constFirst().value<QDBusArgument>()));
@@ -202,6 +237,7 @@ void DBusAudioBackend::refreshOutputs()
         const QDBusMessage reply = w->reply();
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
             qWarning("ruya-shell: Devices1.Audio ListOutputs failed: %s", qPrintable(reply.errorMessage()));
+            forgetLists();
             return;
         }
         deliverOutputs(request, parseOutputs(reply.arguments().constFirst().value<QDBusArgument>()));
@@ -269,66 +305,54 @@ void DBusAudioBackend::setChannelVolume(const QString &channel, int value)
     });
 }
 
-void DBusAudioBackend::setDefaultSink(const QString &id)
-{
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("SetDefaultSink"));
-    msg << id;
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        QDBusPendingReply<QString> reply = *w;
-        // The new default arrives with DefaultSinkChanged.
-        emit setDefaultSinkFinished(id, reply.isValid() ? reply.value() : QStringLiteral("failed"));
-    });
-}
-
-void DBusAudioBackend::callOutput(const QString &method, const QString &id)
+void DBusAudioBackend::callStatus(const QString &method, const QVariantList &args,
+                                  const std::function<void(const QString &)> &done)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, method);
-    msg << id;
+    msg.setArguments(args);
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, method, id](QDBusPendingCallWatcher *w) {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [done](QDBusPendingCallWatcher *w) {
         w->deleteLater();
-        QDBusPendingReply<QString> reply = *w;
-        const QString status = reply.isValid() ? reply.value() : QStringLiteral("failed");
-        if (method == QLatin1String("SetOutput")) {
-            emit setOutputFinished(id, status);
-            refreshOutputs(); // the list shows the new choice; the signal may have been missed
-        } else {
-            emit testOutputFinished(id, status);
-        }
+        const QDBusPendingReply<QString> reply = *w;
+        done(reply.isValid() ? reply.value() : QStringLiteral("failed"));
     });
 }
 
+// What a call changed arrives with the state it announces.
 void DBusAudioBackend::setOutput(const QString &id)
 {
-    callOutput(QStringLiteral("SetOutput"), id);
+    callStatus(QStringLiteral("SetOutput"), {id}, [this, id](const QString &status) {
+        emit setOutputFinished(id, status);
+    });
+}
+
+void DBusAudioBackend::keepOutput()
+{
+    callStatus(QStringLiteral("KeepOutput"), {}, [this](const QString &status) { emit keepOutputFinished(status); });
+}
+
+void DBusAudioBackend::revertOutput(bool noSound)
+{
+    callStatus(QStringLiteral("RevertOutput"), {noSound},
+               [this](const QString &status) { emit revertOutputFinished(status); });
 }
 
 void DBusAudioBackend::testOutput(const QString &id)
 {
-    callOutput(QStringLiteral("TestOutput"), id);
+    callStatus(QStringLiteral("TestOutput"), {id}, [this, id](const QString &status) {
+        emit testOutputFinished(id, status);
+    });
 }
 
 void DBusAudioBackend::resetOutputChoice()
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ResetOutputChoice"));
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        refreshOutputs();
-    });
+    callStatus(QStringLiteral("ResetOutputChoice"), {}, [](const QString &) {});
 }
 
 void DBusAudioBackend::setInput(const QString &id)
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("SetInput"));
-    msg << id;
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        QDBusPendingReply<QString> reply = *w;
-        emit setInputFinished(id, reply.isValid() ? reply.value() : QStringLiteral("failed"));
+    callStatus(QStringLiteral("SetInput"), {id}, [this, id](const QString &status) {
+        emit setInputFinished(id, status);
         refreshInputs(); // the list shows the new default; the signal may have been missed
         refreshState();  // the mute is the new default microphone's
     });
@@ -339,10 +363,9 @@ void DBusAudioBackend::setInputMuted(bool muted)
     setProperty(QStringLiteral("InputMuted"), muted);
 }
 
-void DBusAudioBackend::onSinksChanged()
+void DBusAudioBackend::onOutputChangeEnded(const QString &result, const QString &name)
 {
-    refreshSinks();
-    refreshOutputs();
+    emit outputChangeEnded(result, name);
 }
 
 void DBusAudioBackend::onInputsChanged()

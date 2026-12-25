@@ -72,7 +72,7 @@ Item {
             Library.resetMockForTests("")
             Session.mockReset()
             Audio.mockReset()
-            tryCompare(Audio, "defaultSink", "hdmi-0")
+            tryCompare(Audio, "output", "hdmi-0")
             tryCompare(Audio, "defaultInput", "mic-0")
             launchedSpy.clear()
             while (Notifications.model.count > 0)
@@ -123,6 +123,14 @@ Item {
             return parts.join("|")
         }
 
+        function entry(id) { return find("hubOutputPickerEntry_" + id) }
+        // Accept on the Output row: the list opens over the Hub, on the output in use.
+        function openOutputList() {
+            HubKeys.goTo(tc, "audio:output")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => entry(Audio.output)?.activeFocus === true, 2000, "the list stands on the output in use")
+        }
+
         function rowValue(key) { return find("quickMenuItem_" + key).Accessible.name }
 
         // ---- the entry and Back -----------------------------------------------------------------------
@@ -136,7 +144,7 @@ Item {
             verify(title.visible)
             compare(title.text, "Audio")
             verify(!find("hubGameCard"), "the tab replaces the game card")
-            compare(find("systemPanel").itemKeys, ["audio:output", "audio:mute", "audio:mic", "audio:micmute"])
+            compare(find("systemPanel").itemKeys, ["audio:output", "audio:mute", "audio:test", "audio:mic", "audio:micmute"])
             compare(focusedKey(), "audio:output", "the focus lands on the first row")
             tryVerify(() => find("quickMenuItem_audio:output")?.focused === true)
             verify(find("systemActions").activeFocus)
@@ -162,7 +170,7 @@ Item {
         // ---- the controls ---------------------------------------------------------------------------
 
         // The Hub sets no volume (owner, 2026-12-21, RUY-2032): no Volume row, no slider, and Left/Right on the first row
-        // are the output's.
+        // change nothing: the sound moves only from the list (RUY-1626).
         function test_the_panel_has_no_volume_row_and_no_slider() {
             start()
             openAudio()
@@ -176,7 +184,9 @@ Item {
                 verify(!row.isSlider && !findChild(row, "quickMenuSliderTrack").visible, menu.itemKeys[i] + " is no slider")
             }
             keyClick(Qt.Key_Right)
-            tryCompare(Audio, "defaultSink", "analog-0")
+            keyClick(Qt.Key_Left)
+            wait(50)
+            compare(Audio.output, "hdmi-0")
             compare(Audio.volume, 50, "the volume is untouched")
             compare(Audio.muted, false)
         }
@@ -185,7 +195,7 @@ Item {
             start()
             openAudio()
             const menu = find("systemPanel")
-            compare(hintVerbs(), "accept Next|left_right Change|back Close", "the first row is the output")
+            compare(hintVerbs(), "accept Change|back Close", "the first row is the output")
             for (const key of menu.itemKeys) {
                 HubKeys.goTo(tc, key)
                 verify(hintVerbs().indexOf("Adjust") < 0, key + ": " + hintVerbs())
@@ -208,64 +218,148 @@ Item {
             tryVerify(() => rowValue("audio:mute") === "Mute, Off")
         }
 
-        function test_the_output_row_steps_through_the_usable_outputs() {
+        // Over the paused game: the list, the question, Keep, and back on the row.
+        function test_the_output_row_opens_the_list_and_keep_makes_it_the_choice() {
             start()
+            playRacer()
             openAudio()
-            HubKeys.goTo(tc, "audio:output")
-            compare(hintVerbs(), "accept Next|left_right Change|back Close")
-            compare(rowValue("audio:output"), "Output, " + Audio.outputs.find(o => o.isDefault).name)
-            const first = Audio.defaultSink
-            // The headphone jack is empty: not offered. Right goes to the analog output, and the row follows.
-            keyClick(Qt.Key_Right)
-            tryVerify(() => Audio.defaultSink !== first, 2000, "the output changed")
-            compare(Audio.defaultSink, "analog-0")
-            tryVerify(() => rowValue("audio:output") === "Output, " + Audio.outputs.find(o => o.id === "analog-0").name)
-            verify(find("systemActions").activeFocus && focusedKey() === "audio:output", "the focus stays on the row")
-            // Right again wraps past the end (the jack is skipped) to the first one; Left goes back.
-            keyClick(Qt.Key_Right)
-            tryCompare(Audio, "defaultSink", "hdmi-0")
-            keyClick(Qt.Key_Left)
-            tryCompare(Audio, "defaultSink", "analog-0")
-            // Accept steps forward as Right does.
+            compare(rowValue("audio:output"), "Output, TV (HDMI)")
+            const row = find("quickMenuItem_audio:output")
+            verify(!findChild(row, "hubArrowLeft").visible && !findChild(row, "hubArrowRight").visible, "nothing to step through")
+            openOutputList()
+            compare(hintVerbs(), "accept Select|back Cancel")
+            compare(find("hubOutputPicker").entries.map(e => e.key), ["hdmi-0", "analog-0"], "the empty jack is not offered")
+            compare(Audio.output, "hdmi-0", "opening the list moves nothing")
+            keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
-            tryCompare(Audio, "defaultSink", "hdmi-0")
+            const ask = find("outputConfirm")
+            tryCompare(ask, "shown", true)
+            compare(hintVerbs(), "accept Go back|back Go back")
+            verify(find("systemPanel").open, "over the Hub: the game stays paused")
+            tryCompare(ask, "acceptReady", true)
+            keyClick(Qt.Key_Right)
+            compare(hintVerbs(), "accept Keep|back Go back")
+            keyClick(Qt.Key_Return)
+            tryCompare(ask, "shown", false)
+            tryVerify(() => find("systemActions").activeFocus && focusedKey() === "audio:output", 2000, "back on the row")
+            tryVerify(() => rowValue("audio:output") === "Output, Analog output")
+            verify(Audio.outputs.find(o => o.id === "analog-0").isSaved)
         }
 
-        // RUY-693: a choice row with a neighbour draws Settings' round arrow circles, not text; a long name elides, not the label.
-        function test_the_output_row_draws_round_arrows_and_a_long_name_elides_the_value() {
+        function test_going_back_returns_to_the_row_and_marks_the_output() {
+            start()
+            playRacer()
+            Audio.setOutput("analog-0")
+            tryCompare(Audio, "outputPending", true)
+            Audio.keepOutput()
+            tryCompare(find("outputConfirm"), "shown", false)
+            openAudio()
+            openOutputList()
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Return)
+            tryCompare(find("outputConfirm"), "shown", true)
+            keyClick(Qt.Key_Escape)
+            tryCompare(find("outputConfirm"), "shown", false)
+            tryVerify(() => find("systemActions").activeFocus && focusedKey() === "audio:output")
+            tryVerify(() => rowValue("audio:output") === "Output, Analog output")
+            openOutputList()
+            compare(entry("hdmi-0").value, "No sound heard")
+        }
+
+        // The question comes from the list alone; when nobody answers it the player is where he was.
+        function test_no_answer_over_a_game_without_the_hub_gives_the_game_its_keys_back() {
+            start()
+            const app = playRacer()
+            Audio.setOutput("analog-0")
+            tryCompare(find("outputConfirm"), "shown", true)
+            tryVerify(() => find("outputRevert").activeFocus, 2000, "the question has the keys, not the game")
+            verify(find("inputRoute").overlay, "the game's pads are held")
+            Audio.mockExpireOutput()
+            tryCompare(find("outputConfirm"), "shown", false)
+            tryVerify(() => app.activeFocus)
+        }
+
+        function test_back_and_guide_leave_the_list() {
+            start()
+            const app = playRacer()
+            openAudio()
+            openOutputList()
+            keyClick(Qt.Key_PageDown)
+            compare(find("systemPanel").currentTab, "audio", "the tabs stand still under the list")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("systemActions").activeFocus && focusedKey() === "audio:output")
+            verify(find("systemPanel").open, "Back closes the list alone")
+            openOutputList()
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => app.activeFocus && !find("systemPanel").open, 2000, "Guide closes the Hub with its list")
+            verify(!find("hubOutputPicker").shown)
+        }
+
+        // RUY-693: a long name elides, not the label.
+        function test_a_long_name_elides_the_value() {
             start()
             openAudio()
-            HubKeys.goTo(tc, "audio:output")
             const row = find("quickMenuItem_audio:output")
+            verify(Audio.mockPlug("long-device"))
+            tryCompare(Audio, "output", "long-device")
+            const value = findChild(row, "hubValueText")
+            tryVerify(() => value.text === Audio.outputName && value.truncated)
+            const label = findLabel(row)
+            verify(!label.truncated, "the label does not elide")
+            compare(label.width, label.implicitWidth)
+            verify(label.mapToItem(row, label.width, 0).x + Theme.spaceM * find("systemPanel").u <= value.mapToItem(row, 0, 0).x,
+                   "the value stays clear of the label")
+        }
+
+        // RUY-693: a choice row with a neighbour draws Settings' round arrow circles, not text.
+        function test_a_choice_row_draws_round_arrows() {
+            start()
+            Audio.mockPlugInput("usb-mic")
+            tryVerify(() => Audio.inputs.length === 2)
+            openAudio()
+            HubKeys.goTo(tc, "audio:mic")
+            const row = find("quickMenuItem_audio:mic")
             const left = findChild(row, "hubArrowLeft")
             const right = findChild(row, "hubArrowRight")
-            verify(left && right && left.visible && right.visible, "two or more outputs: both arrows")
+            verify(left && right && left.visible && right.visible, "two microphones: both arrows")
             compare(left.width, 48 * find("systemPanel").u)
             compare(right.width, left.width)
             compare(left.color, Theme.selectedFill)
             compare(right.color, Theme.selectedFill)
             verify(!findText(row, "‹") && !findText(row, "›"), "no text arrows")
-            verify(Audio.mockPlug("long-device"))
-            tryCompare(Audio, "defaultSink", "long-device")
-            tryVerify(() => findChild(row, "hubValueText").text === Audio.outputs.find(o => o.id === "long-device").name)
-            const value = findChild(row, "hubValueText")
-            const rowValue = findChild(row, "hubRowValue")
-            const label = findLabel(row)
-            // Wait for the layout: the Row is as wide as its three parts and the circles sit at its ends.
-            tryVerify(() => Math.abs(rowValue.width - (left.width + value.width + right.width + 2 * rowValue.spacing)) < 0.5 && value.truncated, 2000,
-                      "the row has laid out: " + rowValue.width + " vs " + (left.width + value.width + right.width + 2 * rowValue.spacing) + " truncated " + value.truncated)
-            verify(!label.truncated, "the label does not elide")
-            compare(label.width, label.implicitWidth)
-            const u = find("systemPanel").u
-            verify(label.mapToItem(row, label.width, 0).x + Theme.spaceM * u <= left.mapToItem(row, 0, 0).x,
-                   "the value and its circles stay clear of the label")
-            keyClick(Qt.Key_Right)
-            tryVerify(() => Audio.defaultSink !== "long-device", 2000)
-            verify(find("systemActions").activeFocus && focusedKey() === "audio:output", "Right steps and the focus stays")
-            const after = Audio.defaultSink
-            keyClick(Qt.Key_Left)
-            tryVerify(() => Audio.defaultSink !== after, 2000)
-            verify(find("systemActions").activeFocus && focusedKey() === "audio:output", "Left steps and the focus stays")
+        }
+
+        function test_test_sound_plays_on_the_output_in_use() {
+            start()
+            openAudio()
+            const spy = createTemporaryObject(spyComponent, host, { target: Audio, signalName: "testOutputFinished" })
+            HubKeys.goTo(tc, "audio:test")
+            compare(hintVerbs(), "accept Play|back Close")
+            keyClick(Qt.Key_Return)
+            tryCompare(spy, "count", 1)
+            compare(spy.signalArguments[0][0], "hdmi-0")
+            compare(spy.signalArguments[0][1], "ok")
+            verify(!Audio.outputPending)
+        }
+        Component { id: spyComponent; SignalSpy {} }
+
+        function test_a_volume_of_zero_has_a_row() {
+            start()
+            openAudio()
+            compare(find("quickMenuItem_audio:silent"), null)
+            Audio.setVolume(0)
+            tryVerify(() => find("quickMenuItem_audio:silent") !== null)
+            compare(rowValue("audio:silent"), "The volume is 0")
+            Audio.setVolume(20)
+            tryVerify(() => find("quickMenuItem_audio:silent") === null)
+        }
+
+        // RUY-1626: what the tab shows is asked for when it opens.
+        function test_the_tab_reads_the_output_when_it_opens() {
+            start()
+            Audio.mockMoveUnseen("analog-0")
+            openAudio()
+            tryVerify(() => rowValue("audio:output") === "Output, Analog output")
         }
 
         function findText(item, ch) {
@@ -298,51 +392,46 @@ Item {
             verify(!findChild(row, "hubArrowLeft").visible && !findChild(row, "hubArrowRight").visible)
         }
 
-        function test_a_plugged_headset_is_offered_and_chosen_from_the_row() {
+        function test_a_plugged_headset_shows_on_the_row_and_in_the_list() {
             start()
             openAudio()
-            HubKeys.goTo(tc, "audio:output")
             verify(Audio.mockPlug("usb-headset"))
-            tryCompare(Audio, "defaultSink", "usb-headset")      // the policy makes a new headset the default
+            tryCompare(Audio, "output", "usb-headset")      // the policy makes a new headset the default
             tryVerify(() => rowValue("audio:output") === "Output, USB headset")
-            keyClick(Qt.Key_Left)
-            tryVerify(() => Audio.defaultSink !== "usb-headset", 2000)
-            keyClick(Qt.Key_Right)
-            tryCompare(Audio, "defaultSink", "usb-headset")
+            verify(!find("outputConfirm").shown, "an automatic change is not asked about")
+            openOutputList()
+            compare(entry("usb-headset").value, "Current")
         }
 
         // Presses that come before the service has answered step on from the last target, not from the
         // old default (T-450 review, T-452).
         function test_presses_before_the_answer_step_from_the_pending_target() {
             start()
+            Audio.mockPlugInput("usb-mic")
+            Audio.mockPlugInput("bt-mic")
+            tryVerify(() => Audio.inputs.length === 3)
             openAudio()
-            HubKeys.goTo(tc, "audio:output")
-            verify(Audio.mockPlug("usb-headset"))
-            tryCompare(Audio, "defaultSink", "usb-headset")
-            tryVerify(() => rowValue("audio:output") === "Output, USB headset")
+            HubKeys.goTo(tc, "audio:mic")
             const list = find("hubListBox")
-            const ids = Audio.outputs.filter(o => o.available !== "no").map(o => o.id)
-            compare(ids.length, 3)
-            const at = ids.indexOf("usb-headset")
+            const ids = Audio.inputs.map(i => i.id)
             // Two steps in one go (no turn of the event loop between them).
-            list.stepChoice("audio:output", 1)
-            list.stepChoice("audio:output", 1)
-            tryCompare(Audio, "defaultSink", ids[(at + 2) % 3], 2000, "the second press went on from the first target")
-            tryVerify(() => rowValue("audio:output") === "Output, " + Audio.outputs.find(o => o.id === ids[(at + 2) % 3]).name)
+            list.stepChoice("audio:mic", 1)
+            list.stepChoice("audio:mic", 1)
+            tryCompare(Audio, "defaultInput", ids[2], 2000, "the second press went on from the first target")
             // The answers have landed: the next press steps from what the row shows.
             tryVerify(() => Object.keys(list.pendingChoice).length === 0, 2000, "nothing is pending any more")
-            list.stepChoice("audio:output", -1)
-            tryCompare(Audio, "defaultSink", ids[(at + 1) % 3])
+            list.stepChoice("audio:mic", -1)
+            tryCompare(Audio, "defaultInput", ids[1])
         }
 
         function test_a_refused_output_change_toasts_and_keeps_the_row() {
             start()
             openAudio()
             HubKeys.goTo(tc, "audio:output")
-            const before = Audio.defaultSink
+            const before = Audio.output
             Audio.setOutput("no-such-output")          // the service refuses it
             tryVerify(() => toastTexts().indexOf("Could not switch the audio output") >= 0, 2000)
-            compare(Audio.defaultSink, before)
+            compare(Audio.output, before)
             verify(find("systemActions").activeFocus && focusedKey() === "audio:output")
         }
 
@@ -425,7 +514,7 @@ Item {
             openHub()
             verify(!find("hubTrayMicMuted").visible, "no microphone: no muted glyph in the tray")
             HubKeys.goTo(tc, "audio:output")
-            compare(find("systemPanel").itemKeys, ["audio:output", "audio:mute"])
+            compare(find("systemPanel").itemKeys, ["audio:output", "audio:mute", "audio:test"])
             compare(find("quickMenuItem_audio:mic"), null)
             compare(find("quickMenuItem_audio:micmute"), null)
             keyClick(Qt.Key_Escape)
@@ -542,11 +631,22 @@ Item {
             HubKeys.goTo(tc, "audio:output")
             wait(500)
             grabImage(tc.shell).save(shotsDir + "/hub-audio-2-panel.png")
-            HubKeys.goTo(tc, "audio:output")
-            keyClick(Qt.Key_Right)
-            tryCompare(Audio, "defaultSink", "analog-0")
+            openOutputList()
             wait(500)
-            grabImage(tc.shell).save(shotsDir + "/hub-audio-3-output.png")
+            grabImage(tc.shell).save(shotsDir + "/hub-audio-3-output-list.png")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            tryCompare(find("outputConfirm"), "shown", true)
+            wait(500)
+            grabImage(tc.shell).save(shotsDir + "/hub-audio-3-question.png")
+            keyClick(Qt.Key_Escape)
+            tryCompare(find("outputConfirm"), "shown", false)
+            Audio.setVolume(0)
+            tryVerify(() => find("quickMenuItem_audio:silent") !== null)
+            tryCompare(find("volumeOsd"), "shown", false, 5000)
+            wait(500)
+            grabImage(tc.shell).save(shotsDir + "/hub-audio-3-volume-0.png")
+            Audio.setVolume(50)
             HubKeys.goTo(tc, "audio:micmute")
             keyClick(Qt.Key_Return)
             tryCompare(Audio, "inputMuted", true)
@@ -554,7 +654,7 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/hub-audio-4-mic-muted.png")
         }
 
-        // RUY-693: the Output choice row with Settings' round arrows, focused and not, over a game.
+        // RUY-693: a choice row with Settings' round arrows, focused and not, over a game.
         function test_zz_screenshots_hub_arrows() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
@@ -571,9 +671,10 @@ Item {
                     launchedSpy.clear()
                     start()
                     playRacer()
+                    Audio.mockPlugInput("usb-mic")
+                    tryVerify(() => Audio.inputs.length === 2)
                     openHub()
-                    HubKeys.goTo(tc, "audio:output")
-                    HubKeys.goTo(tc, "audio:output")
+                    HubKeys.goTo(tc, "audio:mic")
                     wait(500)
                     grabImage(tc.shell).save(shotsDir + "/hub-arrows-focused-" + tag + ".png")
                     HubKeys.goTo(tc, "audio:mute")

@@ -438,7 +438,7 @@ Item {
             tryCompare(dialog, "shown", true)
             tryVerify(() => dialog.visible)
             compare(find("modeConfirmTitle").text, "Keep this resolution?")
-            compare(find("modeConfirmMode").text, "1920 × 1080, 60 Hz")
+            compare(find("modeConfirmLine").text, "1920 × 1080, 60 Hz")
             verify(find("modeConfirmDetail").text.indexOf("15 seconds") > 0, find("modeConfirmDetail").text)
             // Focus lands on Revert: a blind Accept on a screen that shows nothing goes back.
             tryVerify(() => find("modeRevert").activeFocus, 2000, "focus lands on Revert")
@@ -685,7 +685,7 @@ Item {
             tryCompare(Display, "confirming", true)
             compare(Display.pendingWidth, 3840)
             compare(Display.pendingRefreshMhz, 30000)
-            compare(find("modeConfirmMode").text, "3840 × 2160, 30 Hz")
+            compare(find("modeConfirmLine").text, "3840 × 2160, 30 Hz")
             tryVerify(() => find("modeRevert").activeFocus)
             answerKeep()
             tryCompare(Display, "currentRefreshMhz", 30000)
@@ -777,7 +777,7 @@ Item {
                 const panel = find("modeConfirmPanel")
                 tryVerify(() => find("modeConfirm").visible)
                 verify(panel.x >= 0 && panel.x + panel.width <= tc.shell.width, language + ": the card is inside the screen: " + panel.x + " " + panel.width)
-                for (const name of ["modeConfirmTitle", "modeConfirmMode", "modeConfirmDetail"]) {
+                for (const name of ["modeConfirmTitle", "modeConfirmLine", "modeConfirmDetail"]) {
                     const text = find(name)
                     verify(text.width <= panel.width, language + " " + name + " fits the card")
                     verify(text.contentWidth <= text.width + 1, language + " " + name + " wraps instead of overflowing")

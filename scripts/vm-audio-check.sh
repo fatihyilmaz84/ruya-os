@@ -6,6 +6,8 @@
 # Prints: the kernel's sound card, the shell user's PipeWire / WirePlumber / pipewire-pulse
 # (the compositor session is started through pam_systemd, so ruya-shell has a user manager),
 # `wpctl status` (the sink and the shell's streams), and the shell's audio-related log lines.
+# Then AUDIO_AUDIBLE_OK/FAIL (RUY-1626): the default sink is not muted and, while pw-play plays a tone, a playback stream
+# of a card is RUNNING in /proc/asound; and AUDIO_TRIAL_OK/FAIL: an output nobody keeps goes back after 15 s.
 # Whether the cues are really played is checked on the host: boot with
 # `smoke-test.ps1 -Audio -AudioBackend wav`, press keys with vm-keys.ps1, power the VM off, then
 # `python scripts/vm-audio-bursts.py` lists the sounds QEMU recorded.
@@ -15,6 +17,50 @@ rt="/run/user/$uid"
 as_shell() {
     runuser -u ruya-shell -- env XDG_RUNTIME_DIR="$rt" DBUS_SESSION_BUS_ADDRESS="unix:path=$rt/bus" "$@"
 }
+
+# --- RUY-1626: what the speakers get, not what the service says
+# $1 = what `wpctl get-volume` printed. True when it names a volume and no mute.
+not_muted() {
+    case "$1" in *MUTED*) return 1 ;; "Volume: "*) return 0 ;; esac
+    return 1
+}
+# The kernel's playback streams that run, one "card0/pcm3p/sub0" per line. $1 = the folder (/proc/asound).
+running_pcms() {
+    for f in "$1"/card*/pcm*p/sub*/status; do
+        [ -r "$f" ] && grep -q '^state: RUNNING' "$f" || continue
+        f="${f#"$1"/}"; echo "${f%/status}"
+    done
+}
+# Plays a tone on the default sink; the sink must not be muted and a card must play it meanwhile.
+audible_check() {
+    local asound="${1:-/proc/asound}" tone=/tmp/ruya-audible-tone.wav vol running="" pid
+    python3 -c '
+import math, struct, sys, wave
+w = wave.open(sys.argv[1], "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
+w.writeframes(b"".join(struct.pack("<hh", *(2 * [int(9000 * math.sin(i * 0.0576))])) for i in range(48000 * 4)))
+' "$tone"
+    chmod 644 "$tone"
+    vol="$(as_shell wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>&1)"
+    as_shell pw-play "$tone" &
+    pid=$!
+    for _ in $(seq 1 30); do
+        running="$(running_pcms "$asound")"
+        [ -z "$running" ] || break
+        sleep 0.1
+    done
+    wait "$pid"
+    rm -f "$tone"
+    if ! not_muted "$vol"; then
+        echo "AUDIO_AUDIBLE_FAIL (the default sink: ${vol:-no answer})"
+    elif [ -z "$running" ]; then
+        echo "AUDIO_AUDIBLE_FAIL (no playback stream of a card ran during the tone)"
+    else
+        echo "AUDIO_AUDIBLE_OK ($vol; ${running//$'\n'/ } ran during the tone)"
+    fi
+}
+
+# scripts/test-vm-checks.sh sources this file with the variable set to run its helpers on canned data.
+if [ "${VM_CHECK_LIB_ONLY:-0}" = 1 ]; then return 0 2>/dev/null || exit 0; fi
 
 echo "--- sound cards (kernel)"
 cat /proc/asound/cards 2>&1
@@ -64,7 +110,8 @@ if [ -z "$out_id" ]; then
 else
     echo "--- the speaker/first active output $out_id: is_default=$was_default (the policy table's pick before any choice; must be true for the speaker)"
     status="$(dev_call SetOutput s "$out_id")"
-    echo "--- SetOutput $out_id -> $status"
+    # In use already it is saved at once; else it waits for KeepOutput (RUY-1626).
+    echo "--- SetOutput $out_id -> $status, KeepOutput -> $(dev_call KeepOutput)"
     echo "--- restarting pipewire and wireplumber"
     as_shell systemctl --user restart pipewire.service wireplumber.service 2>&1
     sleep 8
@@ -82,6 +129,29 @@ for o in json.load(sys.stdin)["data"][0]:
         echo "AUDIO_SAVED_OUTPUT_OK"
     else
         echo "AUDIO_SAVED_OUTPUT_FAIL"
+    fi
+    audible_check
+    # Another usable output, chosen and not kept: it is in use at once and the first one is back by itself.
+    other="$(busctl --system --json=short call org.ruyaos.Devices1 /org/ruyaos/Devices1 org.ruyaos.Devices1.Audio ListOutputs 2>/dev/null \
+        | python3 -c '
+import json, sys
+rows = [{k: v["data"] for k, v in o.items()} for o in json.load(sys.stdin)["data"][0]]
+print(next((o["id"] for o in rows if o["available"] != "no" and not o["is_default"]), ""))
+')"
+    if [ -z "$other" ]; then
+        echo "AUDIO_TRIAL_SKIP (one usable output)"
+    else
+        node="$(default_node)"
+        tried="$(dev_call SetOutput s "$other")"
+        moved="$(default_node)"
+        waits="$(busctl --system get-property org.ruyaos.Devices1 /org/ruyaos/Devices1 org.ruyaos.Devices1.Audio PendingOutput 2>&1)"
+        sleep 20
+        back="$(default_node)"
+        if [ "$tried" = 's "ok"' ] && [ "$moved" != "$node" ] && [ "${waits#*seconds_left}" != "$waits" ] && [ "$back" = "$node" ]; then
+            echo "AUDIO_TRIAL_OK ($moved for 15 s, then $back)"
+        else
+            echo "AUDIO_TRIAL_FAIL (SetOutput $other -> $tried; default $node -> $moved -> $back; PendingOutput $waits)"
+        fi
     fi
     echo "--- ResetOutputChoice -> $(dev_call ResetOutputChoice)"
 fi

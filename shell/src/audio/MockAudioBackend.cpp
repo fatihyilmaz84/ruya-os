@@ -1,10 +1,10 @@
 #include "MockAudioBackend.h"
 
-#include <QTimer>
-
 #include <algorithm>
 
 namespace {
+constexpr int ConfirmMs = 15000;   // Devices1's CONFIRM
+constexpr int AudibleVolume = 30;  // Devices1's AUDIBLE_VOLUME
 SinkInfo hdmi()
 {
     return {QStringLiteral("hdmi-0"), QStringLiteral("TV (HDMI)"), QStringLiteral("hdmi"), true};
@@ -51,15 +51,36 @@ bool pluggableInput(const QString &id, InputInfo *out)
 MockAudioBackend::MockAudioBackend(QObject *parent)
     : AudioBackend(parent)
 {
+    m_trialTimer.setSingleShot(true);
+    m_trialTimer.setInterval(ConfirmMs);
+    connect(&m_trialTimer, &QTimer::timeout, this, &MockAudioBackend::expireOutput);
     initState();
 }
 
 void MockAudioBackend::refresh()
 {
+    forgetLists();
     publishState(m_delay);
-    publishSinks(m_delay);
-    publishOutputs(m_delay);
+    if (m_delay > 0)
+        publishLists(m_delay); // answers of an older read: they arrive after what changes meanwhile
     publishInputs(m_delay);
+}
+
+void MockAudioBackend::publishLists(int delayMs)
+{
+    if (m_failingLists > 0) {
+        --m_failingLists;
+        forgetLists();
+        return;
+    }
+    publishSinks(delayMs);
+    publishOutputs(delayMs);
+}
+
+void MockAudioBackend::listsChanged()
+{
+    ++m_revision;
+    publishState();
 }
 
 void MockAudioBackend::setVolume(int volume)
@@ -81,20 +102,6 @@ void MockAudioBackend::setChannelVolume(const QString &channel, int value)
     publishState();
 }
 
-void MockAudioBackend::setDefaultSink(const QString &id)
-{
-    const bool known = indexOf(id) >= 0;
-    if (known && !m_sinks.at(indexOf(id)).isDefault)
-        makeDefault(id);
-    QTimer::singleShot(0, this, [this, id, known] {
-        emit setDefaultSinkFinished(id, known ? QStringLiteral("ok") : QStringLiteral("unknown-sink"));
-    });
-    if (known) {
-        publishSinks();
-        publishOutputs();
-    }
-}
-
 // The mock's outputs: one per connected sink (the analog one is the speaker), plus the headphones
 // jack of the card, which is empty and has no sink.
 QList<OutputInfo> MockAudioBackend::outputs() const
@@ -109,6 +116,7 @@ QList<OutputInfo> MockAudioBackend::outputs() const
         o.active = true;
         o.isDefault = s.isDefault;
         o.isSaved = s.id == m_saved;
+        o.noSound = m_silent.contains(s.id);
         out.append(o);
     }
     OutputInfo jack;
@@ -123,22 +131,105 @@ QList<OutputInfo> MockAudioBackend::outputs() const
 
 void MockAudioBackend::setOutput(const QString &id)
 {
-    QString status = QStringLiteral("unknown-output");
-    for (const OutputInfo &o : outputs()) {
-        if (o.id != id)
-            continue;
-        status = o.active ? QStringLiteral("ok") : QStringLiteral("inactive");
-        if (o.active) {
-            m_saved = id;
-            if (!o.isDefault)
+    QString status = m_trial.isEmpty() ? QStringLiteral("unknown-output") : QStringLiteral("busy");
+    if (m_trial.isEmpty()) {
+        for (const OutputInfo &o : outputs()) {
+            if (o.id != id)
+                continue;
+            status = o.active ? QStringLiteral("ok") : QStringLiteral("inactive");
+            if (o.active && o.isDefault) {
+                m_saved = id;
+                m_silent.remove(id);
+            } else if (o.active) {
+                m_before = currentSink();
+                m_trial = id;
                 makeDefault(id);
+                m_muted = false;
+                m_volume = std::max(m_volume, AudibleVolume);
+                m_tested.append(id);
+                m_trialTimer.start();
+            }
         }
     }
     QTimer::singleShot(0, this, [this, id, status] { emit setOutputFinished(id, status); });
-    if (status == QLatin1String("ok")) {
-        publishSinks();
-        publishOutputs();
+    if (status == QLatin1String("ok"))
+        listsChanged();
+}
+
+void MockAudioBackend::keepOutput()
+{
+    const bool waits = !m_trial.isEmpty();
+    if (waits) {
+        m_saved = m_trial;
+        m_silent.remove(m_trial);
+        m_trial.clear();
+        m_trialTimer.stop();
     }
+    QTimer::singleShot(0, this, [this, waits] {
+        emit keepOutputFinished(waits ? QStringLiteral("ok") : QStringLiteral("no-pending"));
+    });
+    if (waits) {
+        emit outputChangeEnded(QStringLiteral("kept"), pendingOutput().name);
+        listsChanged();
+    }
+}
+
+void MockAudioBackend::revertOutput(bool noSound)
+{
+    const bool waits = !m_trial.isEmpty();
+    QTimer::singleShot(0, this, [this, waits] {
+        emit revertOutputFinished(waits ? QStringLiteral("ok") : QStringLiteral("no-pending"));
+    });
+    endTrial(QStringLiteral("reverted"), noSound);
+}
+
+void MockAudioBackend::endTrial(const QString &result, bool noSound)
+{
+    if (m_trial.isEmpty())
+        return;
+    const QString trial = std::exchange(m_trial, QString());
+    m_trialTimer.stop();
+    const int at = indexOf(trial);
+    if (noSound && at >= 0 && m_sinks.at(at).kind == QLatin1String("hdmi")) {
+        m_silent.insert(trial);
+        if (m_saved == trial)
+            m_saved.clear();
+    }
+    // The output before; when it went meanwhile, the first one there is.
+    makeDefault(indexOf(m_before) >= 0 ? m_before : m_sinks.constFirst().id);
+    m_previous.removeAll(trial);
+    emit outputChangeEnded(result, m_sinks.at(indexOf(currentSink())).name);
+    listsChanged();
+}
+
+void MockAudioBackend::moveUnseen(const QString &id)
+{
+    if (indexOf(id) < 0)
+        return;
+    makeDefault(id);
+    ++m_revision;
+}
+
+QString MockAudioBackend::currentSink() const
+{
+    for (const SinkInfo &s : m_sinks) {
+        if (s.isDefault)
+            return s.id;
+    }
+    return {};
+}
+
+PendingOutput MockAudioBackend::pendingOutput() const
+{
+    PendingOutput p;
+    if (m_trial.isEmpty())
+        return p;
+    p.output = m_trial;
+    p.name = m_sinks.at(indexOf(m_trial)).name;
+    if (const int at = indexOf(m_before); at >= 0)
+        p.beforeName = m_sinks.at(at).name;
+    p.secondsLeft = (m_trialTimer.remainingTime() + 999) / 1000;
+    return p;
 }
 
 void MockAudioBackend::testOutput(const QString &id)
@@ -157,7 +248,8 @@ void MockAudioBackend::testOutput(const QString &id)
 void MockAudioBackend::resetOutputChoice()
 {
     m_saved.clear();
-    publishOutputs();
+    m_silent.clear();
+    listsChanged();
 }
 
 QString MockAudioBackend::defaultInput() const
@@ -235,8 +327,8 @@ bool MockAudioBackend::plug(const QString &id)
     if (indexOf(id) < 0) {
         m_sinks.append(sink);
         makeDefault(id); // a new headset becomes the default
-        publishSinks();
-        publishOutputs();
+        dropTrial();
+        listsChanged();
     }
     return true;
 }
@@ -250,6 +342,7 @@ void MockAudioBackend::unplug(const QString &id)
     m_sinks.removeAt(at);
     m_previous.removeAll(id);
     if (wasDefault) {
+        dropTrial();
         // Back to the most recent earlier default that is still connected, else the first output.
         QString next;
         while (!m_previous.isEmpty() && next.isEmpty()) {
@@ -262,16 +355,24 @@ void MockAudioBackend::unplug(const QString &id)
         for (SinkInfo &s : m_sinks)
             s.isDefault = s.id == next;
     }
-    publishSinks();
-    publishOutputs();
+    listsChanged();
+}
+
+// The sound left the output on trial by itself: nothing to ask any more.
+void MockAudioBackend::dropTrial()
+{
+    if (m_trial.isEmpty())
+        return;
+    m_previous.removeAll(m_trial);
+    m_trial.clear();
+    m_trialTimer.stop();
+    emit outputChangeEnded(QStringLiteral("replaced"), QString());
 }
 
 void MockAudioBackend::reset()
 {
     initState();
-    publishState();
-    publishSinks();
-    publishOutputs();
+    listsChanged();
     publishInputs();
 }
 
@@ -289,6 +390,12 @@ void MockAudioBackend::initState()
     m_saved.clear();
     m_tested.clear();
     m_jackPlugged = false;
+    m_trial.clear();
+    m_before.clear();
+    m_trialTimer.stop();
+    m_silent.clear();
+    m_levels.clear();
+    m_failingLists = 0;
     m_inputs.clear();
     m_inputMuted.clear();
     InputInfo mic;
@@ -318,6 +425,10 @@ void MockAudioBackend::makeDefault(const QString &id)
     m_previous.removeAll(id);
     for (SinkInfo &s : m_sinks)
         s.isDefault = s.id == id;
+    if (m_levels.contains(id)) {
+        m_muted = m_levels.value(id).muted;
+        m_volume = m_levels.value(id).volume;
+    }
 }
 
 // Asynchronous like the real service, so QML behaves the same with either backend.
@@ -328,15 +439,19 @@ void MockAudioBackend::publishState(int delayMs)
     const bool playing = m_playing;
     const QVariantMap channels = m_channels;
     const bool inputMuted = m_inputMuted.value(defaultInput(), false);
+    const PendingOutput pending = pendingOutput();
+    const uint revision = m_revision;
     const quint64 request = beginStateRequest();
     if (delayMs > 0)
         ++m_pending;
-    QTimer::singleShot(delayMs, this, [this, request, volume, muted, playing, channels, inputMuted, delayMs] {
+    QTimer::singleShot(delayMs, this, [this, request, volume, muted, playing, channels, inputMuted, pending, revision, delayMs] {
         if (delayMs > 0)
             --m_pending;
         if (deliverState(request, volume, muted, channels)) {
             emit playingReported(playing);
             emit inputMutedReported(inputMuted);
+            emit pendingReported(pending);
+            reportRevision(revision);
         }
     });
 }

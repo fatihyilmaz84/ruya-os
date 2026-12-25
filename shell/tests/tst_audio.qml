@@ -28,7 +28,7 @@ Item {
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             Audio.mockReset()
-            tryCompare(Audio, "defaultSink", "hdmi-0")
+            tryCompare(Audio, "output", "hdmi-0")
             tryCompare(Audio, "volume", 50)
             tryCompare(Audio, "muted", false)
             tryVerify(() => Audio.channelVolumes.ui === 100)
@@ -76,7 +76,7 @@ Item {
             SettingsNav.select(tc, "audio")
             keyClick(Qt.Key_Right)
             tryVerify(() => find("paneAudio").visible)
-            tryVerify(() => find("sink_hdmi-0").activeFocus, 2000, "the first output takes focus")
+            tryVerify(() => find("rowOutput").activeFocus, 2000, "the output takes focus")
         }
 
         function test_initial_state() {
@@ -95,41 +95,40 @@ Item {
 
         function test_hotplug_policy() {
             verify(Audio.mockPlug("usb-headset"))
-            tryCompare(Audio, "defaultSink", "usb-headset")
-            compare(Audio.defaultSinkName, "USB headset")
+            tryCompare(Audio, "output", "usb-headset")
+            compare(Audio.outputName, "USB headset")
             tryVerify(() => tc.toastTexts().includes("Sound moved to USB headset"), 2000, "a toast names the output")
             compare(Audio.sinks.length, 3)
 
             verify(Audio.mockPlug("bt-headphones"))     // the most recent headset wins
-            tryCompare(Audio, "defaultSink", "bt-headphones")
+            tryCompare(Audio, "output", "bt-headphones")
             tryVerify(() => tc.toastTexts().includes("Sound moved to BT headphones"))
 
             Audio.mockUnplug("usb-headset")             // not the default: nothing changes
             tryVerify(() => Audio.sinks.length === 3)
-            compare(Audio.defaultSink, "bt-headphones")
+            compare(Audio.output, "bt-headphones")
 
             Audio.mockUnplug("bt-headphones")           // the default left: back to HDMI
-            tryCompare(Audio, "defaultSink", "hdmi-0")
+            tryCompare(Audio, "output", "hdmi-0")
             tryVerify(() => tc.toastTexts().includes("Sound moved to TV (HDMI)"))
             compare(Audio.sinks.length, 2)
             verify(!Audio.mockPlug("no-such-device"))
         }
 
         function test_unplug_returns_to_previous_default() {
-            Audio.setDefaultSink("analog-0")
-            tryCompare(Audio, "defaultSink", "analog-0")
+            choose("analog-0")
             Audio.mockPlug("usb-headset")
-            tryCompare(Audio, "defaultSink", "usb-headset")
+            tryCompare(Audio, "output", "usb-headset")
             Audio.mockUnplug("usb-headset")
-            tryCompare(Audio, "defaultSink", "analog-0", 2000, "the previous default, not the first output")
+            tryCompare(Audio, "output", "analog-0", 2000, "the previous default, not the first output")
         }
 
         function test_unknown_sink_is_refused() {
-            const spy = createTemporaryObject(spyComponent, host, { target: Audio, signalName: "setDefaultSinkFinished" })
-            Audio.setDefaultSink("nope")
+            const spy = createTemporaryObject(spyComponent, host, { target: Audio, signalName: "setOutputFinished" })
+            Audio.setOutput("nope")
             tryCompare(spy, "count", 1)
-            compare(spy.signalArguments[0][1], "unknown-sink")
-            compare(Audio.defaultSink, "hdmi-0")
+            compare(spy.signalArguments[0][1], "unknown-output")
+            compare(Audio.output, "hdmi-0")
         }
 
         // T-322: the outputs of the cards, the player's choice and the test sound, over the same
@@ -150,7 +149,10 @@ Item {
             Audio.setOutput("analog-0")
             tryCompare(choose, "count", 1)
             compare(choose.signalArguments[0][1], "ok")
-            tryCompare(Audio, "defaultSink", "analog-0")
+            tryCompare(Audio, "output", "analog-0")
+            tryCompare(Audio, "outputPending", true)
+            verify(Audio.outputs.every(o => !o.isSaved), "on trial, not chosen")
+            Audio.keepOutput()
             tryVerify(() => Audio.outputs.find(o => o.id === "analog-0").isSaved)
             verify(Audio.outputs.find(o => o.id === "analog-0").isDefault)
 
@@ -159,7 +161,7 @@ Item {
             Audio.testOutput("hdmi-0")
             tryCompare(test, "count", 1)
             compare(test.signalArguments[0][1], "ok")
-            compare(Audio.defaultSink, "analog-0")
+            compare(Audio.output, "analog-0")
             verify(!Audio.outputs.find(o => o.id === "hdmi-0").isSaved)
 
             // The empty jack has no sink yet; an unknown id is refused.
@@ -176,148 +178,258 @@ Item {
 
         Component { id: spyComponent; SignalSpy {} }
 
-        function focusedOutputRow(id) {
-            for (let i = 0; i < 6 && !find("sink_" + id).activeFocus; ++i)
-                keyClick(Qt.Key_Down)
-            verify(find("sink_" + id).activeFocus, "focus reached " + id)
+        // The player's choice in one step: the switch, and Keep.
+        function choose(id) {
+            Audio.setOutput(id)
+            tryCompare(Audio, "output", id)
+            tryCompare(Audio, "outputPending", true)
+            Audio.keepOutput()
+            tryCompare(Audio, "outputPending", false)
         }
 
-        function test_output_list_marks_the_current_one() {
+        function entry(id) { return find("outputPickerEntry_" + id) }
+        // Settings > Audio > Output: the list is open and stands on the output in use.
+        function openOutputList() {
             openAudioPane()
-            compare(find("sink_hdmi-0").value, "Current")
-            compare(find("sink_analog-0").value, "")
-            compare(find("sink_hdmi-0").iconName, "volume_up")
-            compare(find("sink_analog-0").iconName, "speaker")
-            compare(find("sink_headphones-0").iconName, "headphones")
-            verify(!find("sink_hdmi-0").dimmed)
-            Audio.setOutput("analog-0")
-            tryCompare(find("sink_analog-0"), "value", "Current")
-            compare(find("sink_hdmi-0").value, "")
-        }
-
-        // RUY-513: the default output is the one `current` item, and the mark follows a change.
-        function test_the_default_output_is_the_current_item() {
-            openAudioPane()
-            const sinks = Audio.sinks.map(k => find("sink_" + k.id))
-            verify(sinks.length >= 2 && sinks.every(r => r.kind === "item"), "outputs are items")
-            compare(sinks.filter(r => r.current).length, 1, "exactly one output is current")
-            verify(find("sink_hdmi-0").current)
-            Audio.setOutput("analog-0")
-            tryVerify(() => find("sink_analog-0").current, 2000, "the mark follows")
-            verify(!find("sink_hdmi-0").current)
-            compare(Audio.sinks.map(k => find("sink_" + k.id)).filter(r => r.current).length, 1)
-            compare(find("rowTestSound").kind, "action")
-        }
-
-        function test_unavailable_output_is_greyed_with_its_reason_and_cannot_be_chosen() {
-            openAudioPane()
-            const row = find("sink_headphones-0")
-            verify(row.dimmed, "greyed")
-            compare(row.value, "Not connected")
-            verify(!find("sink_analog-0").dimmed)
-            const spy = createTemporaryObject(spyComponent, host, { target: Audio, signalName: "setOutputFinished" })
-            focusedOutputRow("headphones-0")
             keyClick(Qt.Key_Return)
-            tryVerify(() => tc.toastTexts().includes("Headphones not connected"), 2000, "the reason is said")
-            compare(spy.count, 0, "no SetOutput call")
-            compare(Audio.defaultSink, "hdmi-0")
-            verify(find("sink_headphones-0").activeFocus, "focus stays")
+            tryVerify(() => entry(Audio.output)?.activeFocus === true, 2000, "the list stands on the output in use")
         }
-
-        function test_choosing_an_output_calls_set_output_and_refreshes() {
-            openAudioPane()
-            const spy = createTemporaryObject(spyComponent, host, { target: Audio, signalName: "setOutputFinished" })
+        // Down to the speaker, Accept, and the question is up.
+        function pickSpeaker() {
+            openOutputList()
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("sink_analog-0").activeFocus)
+            tryVerify(() => entry("analog-0").activeFocus)
             keyClick(Qt.Key_Return)
+            tryCompare(find("outputConfirm"), "shown", true)
+        }
+
+        // Only what can be used, the one in use marked; both follow a change while the list is open.
+        function test_output_list_marks_the_current_one() {
+            openOutputList()
+            compare(find("outputPicker").entries.map(e => e.key), ["hdmi-0", "analog-0"], "the empty jack is not offered")
+            compare(entry("hdmi-0").value, "Current")
+            verify(entry("hdmi-0").current && entry("hdmi-0").kind === "item")
+            compare(entry("analog-0").value, "")
+            verify(!entry("analog-0").current)
+            Audio.mockPlug("usb-headset")
+            tryVerify(() => entry("usb-headset")?.current === true, 2000, "a headset comes into the open list")
+            verify(!entry("hdmi-0").current)
+            tryVerify(() => entry("hdmi-0").activeFocus, 2000, "the place stays")
+            Audio.mockUnplug("usb-headset")
+            tryVerify(() => entry("usb-headset") === null && entry("hdmi-0").current)
+            tryVerify(() => entry("hdmi-0").activeFocus)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("rowOutput").activeFocus, 2000, "Back closes the list, on its row")
+            compare(find("rowOutput").value, "TV (HDMI)")
+        }
+
+        function test_an_entry_that_goes_while_the_list_stands_on_it() {
+            Audio.mockPlug("usb-headset")
+            tryCompare(Audio, "output", "usb-headset")
+            openOutputList()
+            Audio.mockUnplug("usb-headset")
+            tryVerify(() => entry("hdmi-0").activeFocus, 2000, "the list goes to the output in use")
+        }
+
+        function test_choosing_an_output_asks_and_keep_makes_it_the_choice() {
+            const spy = createTemporaryObject(spyComponent, host, { target: Audio, signalName: "setOutputFinished" })
+            pickSpeaker()
             tryCompare(spy, "count", 1)
             compare(spy.signalArguments[0][0], "analog-0")
             compare(spy.signalArguments[0][1], "ok")
-            tryCompare(find("sink_analog-0"), "value", "Current")
-            tryVerify(() => Audio.outputs.find(o => o.id === "analog-0").isSaved)
-            verify(find("sink_analog-0").activeFocus, "focus stays on the chosen output")
+            compare(Audio.output, "analog-0", "the sound is there already")
+            compare(find("outputConfirmTitle").text, "Do you hear the sound?")
+            compare(find("outputConfirmLine").text, "Analog output")
+            verify(/goes back to TV \(HDMI\) in 1[45] seconds/.test(find("outputConfirmDetail").text), find("outputConfirmDetail").text)
+            verify(find("outputRevert").activeFocus, "a blind Accept goes back")
+            verify(!toastTexts().some(t => t.startsWith("Sound moved")), "the question says it, no toast")
+            tryCompare(find("outputConfirm"), "acceptReady", true)
+            keyClick(Qt.Key_Right)
+            verify(find("outputKeep").activeFocus)
+            keyClick(Qt.Key_Return)
+            tryCompare(find("outputConfirm"), "shown", false)
+            tryVerify(() => find("rowOutput").activeFocus, 2000, "back on the row")
+            compare(find("rowOutput").value, "Analog output")
+            verify(Audio.outputs.find(o => o.id === "analog-0").isSaved)
+            compare(toastTexts().length, 0)
         }
 
-        function test_test_sound_row_plays_on_the_focused_output_without_choosing_it() {
+        function test_accept_right_after_the_list_answers_nothing() {
+            pickSpeaker()
+            keyClick(Qt.Key_Return)
+            verify(find("outputConfirm").shown && Audio.outputPending, "inside the grace time")
+        }
+
+        function test_go_back_marks_an_hdmi_output_and_keep_lifts_it() {
+            choose("analog-0")
+            openOutputList()
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Return)
+            tryCompare(find("outputConfirm"), "shown", true)
+            compare(Audio.output, "hdmi-0")
+            keyClick(Qt.Key_Escape)                      // Back is Go back, at once
+            tryCompare(find("outputConfirm"), "shown", false)
+            tryCompare(Audio, "output", "analog-0")
+            tryVerify(() => toastTexts().includes("Sound back on Analog output"))
+            verify(!toastTexts().some(t => t.startsWith("Sound moved")), "said once")
+            tryVerify(() => find("rowOutput").activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => entry("hdmi-0")?.value === "No sound heard", 2000, "the list remembers")
+            keyClick(Qt.Key_Escape)
+            choose("hdmi-0")
+            tryVerify(() => Audio.outputs.every(o => !o.noSound), 2000, "kept: it has sound")
+        }
+
+        function test_no_answer_goes_back_with_a_toast() {
+            pickSpeaker()
+            Audio.mockExpireOutput()
+            tryCompare(find("outputConfirm"), "shown", false)
+            tryCompare(Audio, "output", "hdmi-0")
+            tryVerify(() => toastTexts().includes("Sound back on TV (HDMI)"))
+            verify(Audio.outputs.every(o => !o.isSaved && !o.noSound), "no answer records nothing")
+        }
+
+        function test_a_headset_is_not_asked_about_and_ends_the_question() {
+            pickSpeaker()
+            Audio.mockPlug("usb-headset")
+            tryCompare(find("outputConfirm"), "shown", false)
+            tryCompare(Audio, "output", "usb-headset")
+            tryVerify(() => toastTexts().includes("Sound moved to USB headset"))
+            verify(!Audio.outputPending)
+        }
+
+        function test_another_profile_does_not_get_the_question() {
+            pickSpeaker()
+            Profiles.lock()
+            tryCompare(Audio, "output", "hdmi-0", 2000, "the sound goes back")
+            tryCompare(find("outputConfirm"), "shown", false)
+            tryVerify(() => find("profileList").activeFocus)
+            verify(Audio.outputs.every(o => !o.noSound), "nobody said that nothing was heard")
+        }
+
+        // A shell that starts again during the question, or a change made with nobody signed in.
+        function test_with_nobody_signed_in_a_change_goes_back() {
+            Profiles.lock()
+            tryVerify(() => find("profileList").activeFocus)
+            Audio.setOutput("analog-0")
+            tryCompare(Audio, "output", "analog-0")
+            tryCompare(Audio, "output", "hdmi-0")
+            verify(!find("outputConfirm").shown && find("profileList").activeFocus)
+        }
+
+        function test_guide_does_nothing_over_the_question() {
+            pickSpeaker()
+            keyClick(Qt.Key_HomePage)
+            wait(50)
+            verify(!find("systemPanel").open && find("outputConfirm").shown)
+        }
+
+        // The output in use, picked again, is only remembered.
+        function test_the_output_in_use_is_kept_without_a_question() {
+            openOutputList()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => Audio.outputs.find(o => o.id === "hdmi-0").isSaved)
+            verify(!Audio.outputPending && !find("outputConfirm").shown)
+        }
+
+        function test_a_chosen_output_is_audible() {
+            Audio.mockSilenceOutput("analog-0", true, 3)
+            Audio.setOutput("analog-0")
+            tryCompare(Audio, "output", "analog-0")
+            compare(Audio.muted, false)
+            compare(Audio.volume, 30)
+        }
+
+        // RUY-1626: the shell showed "Speakers" for 12 minutes while the sound went to the TV: a change it was not
+        // told of. Any later report puts that right.
+        function test_a_missed_change_of_output_shows_with_the_next_report() {
+            Audio.mockMoveUnseen("analog-0")
+            wait(50)
+            compare(Audio.output, "hdmi-0", "set up: the shell does not know")
+            Audio.mockSetPlaying(true)
+            tryCompare(Audio, "output", "analog-0")
+            verify(Audio.sinks.find(k => k.id === "analog-0").isDefault)
+        }
+
+        function test_a_failed_list_is_read_again_with_the_next_report() {
+            Audio.mockFailLists(1)
+            Audio.mockPlug("usb-headset")
+            wait(50)
+            compare(Audio.output, "hdmi-0", "set up: the read failed")
+            Audio.mockSetPlaying(true)
+            tryCompare(Audio, "output", "usb-headset")
+        }
+
+        function test_opening_the_pane_reads_the_output_again() {
+            Audio.mockMoveUnseen("analog-0")
+            openAudioPane()
+            tryCompare(find("rowOutput"), "value", "Analog output")
+        }
+
+        function test_test_sound_row_plays_on_the_output_in_use() {
             openAudioPane()
             const spy = createTemporaryObject(spyComponent, host, { target: Audio, signalName: "testOutputFinished" })
-            const choose = createTemporaryObject(spyComponent, host, { target: Audio, signalName: "setOutputFinished" })
-            keyClick(Qt.Key_Down)                        // the speaker
-            tryVerify(() => find("sink_analog-0").activeFocus)
-            keyClick(Qt.Key_Down)                        // the empty jack
-            keyClick(Qt.Key_Down)                        // Test sound
+            keyClick(Qt.Key_Down)
             tryVerify(() => find("rowTestSound").activeFocus)
-            tryCompare(find("rowTestSound"), "value", "Analog output")
+            compare(find("rowTestSound").kind, "action")
             keyClick(Qt.Key_Return)
             tryCompare(spy, "count", 1)
-            compare(spy.signalArguments[0][0], "analog-0", "the empty jack on the way down is not the target")
-            compare(Audio.defaultSink, "hdmi-0", "the default is untouched")
-            compare(choose.count, 0)
+            compare(spy.signalArguments[0][0], "hdmi-0")
+            verify(!Audio.outputPending, "a test sound asks nothing")
         }
 
         function test_an_inactive_but_available_output_can_be_chosen() {
             Audio.mockSetJackPlugged(true)
-            openAudioPane()
-            tryVerify(() => find("sink_headphones-0").value === "")
-            verify(!find("sink_headphones-0").dimmed, "not greyed: a plug is in, only its profile is not active")
             const spy = createTemporaryObject(spyComponent, host, { target: Audio, signalName: "setOutputFinished" })
-            focusedOutputRow("headphones-0")
+            openOutputList()
+            tryVerify(() => entry("headphones-0") !== null, 2000, "a plug is in: offered")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            tryVerify(() => entry("headphones-0").activeFocus)
             keyClick(Qt.Key_Return)
             tryCompare(spy, "count", 1)
-            compare(spy.signalArguments[0][0], "headphones-0", "setOutput was called")
+            compare(spy.signalArguments[0][0], "headphones-0")
             compare(spy.signalArguments[0][1], "inactive")
             tryVerify(() => tc.toastTexts().includes("Could not switch the audio output"))
-            verify(!tc.toastTexts().includes("Headphones not connected"))
-        }
-
-        function test_moved_toast_when_the_default_changes() {
-            openAudioPane()
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Return)
-            tryCompare(Audio, "defaultSink", "analog-0")
-            tryVerify(() => tc.toastTexts().includes("Sound moved to Analog output"), 2000, "the toast names the output")
-        }
-
-        function test_select_output() {
-            openAudioPane()
-            compare(find("sink_hdmi-0").value, "Current")
-            compare(find("sink_analog-0").value, "")
-
-            keyClick(Qt.Key_Down)
-            tryVerify(() => find("sink_analog-0").activeFocus)
-            keyClick(Qt.Key_Return)
-            tryCompare(Audio, "defaultSink", "analog-0")
-            tryCompare(find("sink_analog-0"), "value", "Current")
-            compare(find("sink_hdmi-0").value, "")
-            verify(find("sink_analog-0").activeFocus, "focus stays on the chosen output")
-            tryVerify(() => tc.toastTexts().includes("Sound moved to Analog output"))
+            verify(!find("outputConfirm").shown)
         }
 
         function test_pane_follows_hotplug() {
             openAudioPane()
-            verify(find("sink_usb-headset") === null)
-            Audio.mockPlug("usb-headset")
-            tryVerify(() => find("sink_usb-headset") !== null, 2000, "a row appears")
-            compare(find("sink_usb-headset").value, "Current")
-            compare(find("sink_hdmi-0").value, "")
+            compare(find("rowOutput").iconName, "volume_up")
+            Audio.mockPlug("bt-headphones")
+            tryCompare(find("rowOutput"), "value", "BT headphones")
+            compare(find("rowOutput").iconName, "bluetooth")
+            Audio.mockUnplug("bt-headphones")
+            tryCompare(find("rowOutput"), "value", "TV (HDMI)")
+            verify(find("rowOutput").activeFocus)
+        }
 
-            keyClick(Qt.Key_Down)                       // rows: hdmi, analog, usb
-            keyClick(Qt.Key_Down)
-            tryVerify(() => find("sink_usb-headset").activeFocus)
-            Audio.mockUnplug("usb-headset")             // the focused row goes away
-            tryVerify(() => find("sink_usb-headset") === null, 2000, "the row disappears")
-            tryVerify(() => find("sink_hdmi-0").value === "Current")
-            tryVerify(() => find("paneAudio").activeFocus, 2000, "focus stays in the pane")
-            keyClick(Qt.Key_Down)                       // and the pane still navigates
-            tryVerify(() => find("sink_analog-0").activeFocus || find("sink_hdmi-0").activeFocus)
+        // Muted or at 0, the tray says so on every page for as long as it lasts.
+        function test_the_tray_shows_that_nothing_can_be_heard() {
+            const glyph = find("traySilent")
+            const width = find("statusTray").width
+            verify(!glyph.visible)
+            Audio.setMuted(true)
+            tryVerify(() => glyph.visible)
+            compare(glyph.name, "volume_off")
+            compare(glyph.Accessible.name, "Muted")
+            tryVerify(() => find("statusTray").width > width)
+            Audio.setMuted(false)
+            tryVerify(() => !glyph.visible)
+            Audio.setVolume(0)
+            tryVerify(() => glyph.visible)
+            compare(glyph.Accessible.name, "The volume is 0")
+            openAudioPane()
+            verify(glyph.visible, "on a page too")
+            Audio.setVolume(5)
+            tryVerify(() => !glyph.visible)
         }
 
         function test_sliders_and_mute_in_pane() {
             openAudioPane()
             keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Down)                       // master (after analog, the jack, Test sound)
+            keyClick(Qt.Key_Down)                       // master (after Test sound)
             tryVerify(() => find("rowMaster").activeFocus)
             compare(find("rowMaster").value, 50)
             keyClick(Qt.Key_Right)
@@ -378,7 +490,7 @@ Item {
             Audio.setChannelVolume("ui", 100)
             tryCompare(SoundPlayer.selectEffect, "volume", 1)
             openAudioPane()
-            for (let i = 0; i < 5; ++i)
+            for (let i = 0; i < 3; ++i)
                 keyClick(Qt.Key_Down)
             tryVerify(() => find("rowUiSounds").activeFocus)
             keyClick(Qt.Key_Left)
@@ -476,10 +588,10 @@ Item {
             Audio.setVolume(70)
             verify(Audio.mockPlug("usb-headset"))
             tryCompare(Audio, "volume", 70)
-            tryCompare(Audio, "defaultSink", "usb-headset")
+            tryCompare(Audio, "output", "usb-headset")
             tryVerify(() => Audio.mockPendingReplies() === 0)
             compare(Audio.volume, 70, "the late state was dropped")
-            compare(Audio.defaultSink, "usb-headset", "the late output list was dropped")
+            compare(Audio.output, "usb-headset", "the late output list was dropped")
             compare(Audio.sinks.length, 3)
             compare(Audio.outputs.length, 4, "the late output list was dropped too")
         }
@@ -488,15 +600,12 @@ Item {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             Audio.mockPlug("usb-headset")
-            tryCompare(Audio, "defaultSink", "usb-headset")
+            tryCompare(Audio, "output", "usb-headset")
             Audio.setChannelVolume("ambient", 60)
             Audio.setChannelVolume("media", 85)
             clearToasts()
             openAudioPane()
             tryCompare(find("volumeOsd"), "shown", false, 5000, "the OSD is not in the shot")
-            for (let i = 0; i < 3; ++i)                  // usb headset (current), the jack (greyed)
-                keyClick(Qt.Key_Down)
-            tryVerify(() => find("sink_headphones-0").activeFocus)
             wait(800)
             grabImage(tc.shell).save(shotsDir + "/22-settings-audio.png")
             keyClick(Qt.Key_Down)                        // Test sound
@@ -505,14 +614,55 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/22-settings-audio-test.png")
         }
 
+        // The list with an output marked, the question and the glyph, in both languages, at 100 and 200 %.
+        function test_zz_screenshots_output_list_and_question() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const shell = tc.shell
+            openAudioPane()
+            Audio.setOutput("analog-0")
+            tryCompare(Audio, "outputPending", true)
+            Audio.keepOutput()
+            tryCompare(Audio, "outputPending", false)
+            Audio.setOutput("hdmi-0")
+            tryCompare(Audio, "outputPending", true)
+            Audio.revertOutput(true)
+            tryVerify(() => Audio.outputs.some(o => o.noSound))
+            for (const lang of ["en", "tr"]) {
+                for (const scale of [100, 200]) {
+                    DeviceSettings.language = lang
+                    Display.setUiScale(scale)
+                    tryCompare(Theme, "uiScale", scale / 100)
+                    const tag = lang + "-" + scale
+                    clearToasts()
+                    Audio.setMuted(true)
+                    tryVerify(() => find("rowOutput").visible)
+                    find("rowOutput").forceActiveFocus()
+                    tryCompare(find("volumeOsd"), "shown", false, 5000)
+                    keyClick(Qt.Key_Return)
+                    tryVerify(() => entry("analog-0")?.activeFocus === true)
+                    wait(800)
+                    grabImage(shell).save(shotsDir + "/audio-output-list-" + tag + ".png")
+                    keyClick(Qt.Key_Up)
+                    keyClick(Qt.Key_Return)
+                    tryCompare(find("outputConfirm"), "shown", true)
+                    tryCompare(find("volumeOsd"), "shown", false, 5000)
+                    wait(600)
+                    grabImage(shell).save(shotsDir + "/audio-output-question-" + tag + ".png")
+                    keyClick(Qt.Key_Escape)
+                    tryCompare(find("outputConfirm"), "shown", false)
+                    wait(600)
+                    grabImage(shell).save(shotsDir + "/audio-output-back-" + tag + ".png")
+                }
+            }
+            Display.setUiScale(0)
+        }
+
         function test_zz_screenshots_tr() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             DeviceSettings.language = "tr"
             openAudioPane()
-            tryCompare(find("sink_headphones-0"), "value", "Bağlı değil")
-            tryCompare(find("sink_hdmi-0"), "value", "Geçerli")
-            focusedOutputRow("headphones-0")
             keyClick(Qt.Key_Down)
             tryVerify(() => find("rowTestSound").activeFocus)
             tryCompare(find("volumeOsd"), "shown", false, 5000)

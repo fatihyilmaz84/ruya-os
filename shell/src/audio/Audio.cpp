@@ -45,6 +45,11 @@ Audio::Audio(std::unique_ptr<AudioBackend> backend, QObject *parent)
                     m_channels = channels;
                     emit channelVolumesChanged();
                 }
+                const bool silent = muted || volume == 0;
+                if (silent != m_silent) {
+                    m_silent = silent;
+                    emit silentChanged();
+                }
                 if (m_ready && masterReport)
                     emit adjusted();
                 m_ready = true; // the first report is the initial read, not a change
@@ -57,8 +62,6 @@ Audio::Audio(std::unique_ptr<AudioBackend> backend, QObject *parent)
     });
     connect(m_backend.get(), &AudioBackend::sinksListed, this, [this](const QList<SinkInfo> &list) {
         QVariantList out;
-        QString defaultId;
-        QString defaultName;
         for (const SinkInfo &s : list) {
             out.append(QVariantMap{
                 {QStringLiteral("id"), s.id},
@@ -66,41 +69,23 @@ Audio::Audio(std::unique_ptr<AudioBackend> backend, QObject *parent)
                 {QStringLiteral("kind"), s.kind},
                 {QStringLiteral("isDefault"), s.isDefault},
             });
-            if (s.isDefault) {
-                defaultId = s.id;
-                defaultName = s.name;
-            }
         }
-        const bool switched = defaultId != m_defaultSink;
-        const bool changed = switched || defaultName != m_defaultSinkName;
         m_sinks = out;
-        m_defaultSink = defaultId;
-        m_defaultSinkName = defaultName;
         emit sinksChanged();
-        if (changed)
-            emit defaultSinkChanged();
-        if (m_sinksReady && switched && !defaultId.isEmpty())
-            emit outputSwitched();
-        m_sinksReady = true; // the first list is the initial read
     });
-    connect(m_backend.get(), &AudioBackend::setDefaultSinkFinished, this, &Audio::setDefaultSinkFinished);
-    connect(m_backend.get(), &AudioBackend::outputsListed, this, [this](const QList<OutputInfo> &list) {
-        QVariantList out;
-        for (const OutputInfo &o : list) {
-            out.append(QVariantMap{
-                {QStringLiteral("id"), o.id},
-                {QStringLiteral("name"), o.name},
-                {QStringLiteral("kind"), o.kind},
-                {QStringLiteral("card"), o.card},
-                {QStringLiteral("port"), o.port},
-                {QStringLiteral("available"), o.available},
-                {QStringLiteral("active"), o.active},
-                {QStringLiteral("isDefault"), o.isDefault},
-                {QStringLiteral("isSaved"), o.isSaved},
+    connect(m_backend.get(), &AudioBackend::outputsListed, this, &Audio::takeOutputs);
+    connect(m_backend.get(), &AudioBackend::pendingReported, this, &Audio::setPending);
+    connect(m_backend.get(), &AudioBackend::outputChangeEnded, this,
+            [this](const QString &result, const QString &name) {
+                m_wentBack = result == QLatin1String("reverted") || result == QLatin1String("timeout");
+                if (m_wentBack)
+                    emit outputWentBack(name);
             });
-        }
-        m_outputs = out;
-        emit outputsChanged();
+    connect(m_backend.get(), &AudioBackend::keepOutputFinished, this, &Audio::keepOutputFinished);
+    connect(m_backend.get(), &AudioBackend::revertOutputFinished, this, [this](const QString &status) {
+        // Nothing waits there any more, or nobody answers: the question must not stay on the screen.
+        if (status != QLatin1String("ok"))
+            setPending({});
     });
     connect(m_backend.get(), &AudioBackend::inputsListed, this, [this](const QList<InputInfo> &list) {
         QVariantList out;
@@ -134,6 +119,54 @@ Audio::Audio(std::unique_ptr<AudioBackend> backend, QObject *parent)
 }
 
 Audio::~Audio() = default;
+
+void Audio::takeOutputs(const QList<OutputInfo> &list)
+{
+    QVariantList out;
+    QString id;
+    QString name;
+    for (const OutputInfo &o : list) {
+        out.append(QVariantMap{
+            {QStringLiteral("id"), o.id},
+            {QStringLiteral("name"), o.name},
+            {QStringLiteral("kind"), o.kind},
+            {QStringLiteral("card"), o.card},
+            {QStringLiteral("port"), o.port},
+            {QStringLiteral("available"), o.available},
+            {QStringLiteral("active"), o.active},
+            {QStringLiteral("isDefault"), o.isDefault},
+            {QStringLiteral("isSaved"), o.isSaved},
+            {QStringLiteral("noSound"), o.noSound},
+        });
+        if (o.isDefault) {
+            id = o.id;
+            name = o.name;
+        }
+    }
+    m_outputs = out;
+    m_output = id;
+    m_outputName = name;
+    // The first output is the initial read. A trial has its question, its return its own toast.
+    const bool moved = !id.isEmpty() && !m_lastOutput.isEmpty() && id != m_lastOutput;
+    const bool tell = moved && !isOutputPending() && !m_wentBack;
+    if (!id.isEmpty()) {
+        m_lastOutput = id;
+        m_wentBack = false;
+    }
+    emit outputsChanged();
+    if (tell)
+        emit outputSwitched();
+}
+
+void Audio::setPending(const PendingOutput &pending)
+{
+    const bool same = pending.output == m_pending.output && pending.name == m_pending.name
+        && pending.beforeName == m_pending.beforeName && pending.secondsLeft == m_pending.secondsLeft;
+    if (same)
+        return;
+    m_pending = pending;
+    emit pendingOutputChanged();
+}
 
 Audio *Audio::create(QQmlEngine *, QJSEngine *)
 {
@@ -186,14 +219,24 @@ void Audio::setChannelVolume(const QString &channel, int value)
     m_backend->setChannelVolume(channel, std::clamp(value, 0, 100));
 }
 
-void Audio::setDefaultSink(const QString &id)
+void Audio::refresh()
 {
-    m_backend->setDefaultSink(id);
+    m_backend->refresh();
 }
 
 void Audio::setOutput(const QString &id)
 {
     m_backend->setOutput(id);
+}
+
+void Audio::keepOutput()
+{
+    m_backend->keepOutput();
+}
+
+void Audio::revertOutput(bool noSound)
+{
+    m_backend->revertOutput(noSound);
 }
 
 void Audio::testOutput(const QString &id)
@@ -262,6 +305,30 @@ void Audio::mockSetJackPlugged(bool plugged)
 {
     if (auto *mock = qobject_cast<MockAudioBackend *>(m_backend.get()))
         mock->setJackPlugged(plugged);
+}
+
+void Audio::mockExpireOutput()
+{
+    if (auto *mock = qobject_cast<MockAudioBackend *>(m_backend.get()))
+        mock->expireOutput();
+}
+
+void Audio::mockMoveUnseen(const QString &id)
+{
+    if (auto *mock = qobject_cast<MockAudioBackend *>(m_backend.get()))
+        mock->moveUnseen(id);
+}
+
+void Audio::mockFailLists(int calls)
+{
+    if (auto *mock = qobject_cast<MockAudioBackend *>(m_backend.get()))
+        mock->failLists(calls);
+}
+
+void Audio::mockSilenceOutput(const QString &id, bool muted, int volume)
+{
+    if (auto *mock = qobject_cast<MockAudioBackend *>(m_backend.get()))
+        mock->silenceOutput(id, muted, volume);
 }
 
 void Audio::mockRefreshDelayed(int ms)

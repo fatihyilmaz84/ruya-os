@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// Settings -> Audio: pick the output (Accept makes it the default), the master level, the
+// Settings -> Audio: the output (a list, RUY-1626) and a test sound, the master level, the
 // three channel levels (UI sounds, Ambient, Media), the Ambient switch, Mute and the sound theme
 // (T-227: the bundled one or a copy, and the themes found on a USB drive; T-294: a copy can be deleted, and
 // a drive theme the checker refused says why). Everything goes through the
@@ -13,38 +13,6 @@ SettingsPane {
 
     property Item overlay      // where the confirmation of "Delete" is parented
 
-    // The output rows follow Audio.outputs by id (updated in place), so focus stays on a row
-    // when the list is re-published, e.g. after choosing an output (T-348).
-    ListModel { id: sinkModel }
-
-    function syncSinks() {
-        const list = Audio.outputs
-        for (let i = sinkModel.count - 1; i >= 0; --i) {
-            const id = sinkModel.get(i).sinkId
-            if (!list.some(s => s.id === id))
-                sinkModel.remove(i)
-        }
-        for (let i = 0; i < list.length; ++i) {
-            const s = list[i]
-            const entry = { sinkId: s.id, sinkName: s.name, sinkKind: s.kind, sinkAvailable: s.available,
-                            sinkActive: s.active, sinkDefault: s.isDefault }
-            let at = -1
-            for (let j = 0; j < sinkModel.count; ++j) {
-                if (sinkModel.get(j).sinkId === s.id) {
-                    at = j
-                    break
-                }
-            }
-            if (at < 0) {
-                sinkModel.insert(i, entry)
-            } else {
-                sinkModel.set(at, entry)
-                if (at !== i)
-                    sinkModel.move(at, i, 1)
-            }
-        }
-        Qt.callLater(pane.settleFocus)   // the focused row may have been removed
-    }
     // The icon of an output: a name from the bundled set (the kinds without a glyph of their own share the speaker's).
     function outputIcon(kind) {
         switch (kind) {
@@ -54,29 +22,8 @@ SettingsPane {
         }
         return "volume_up"
     }
-    // What the value of an output row says: "Not connected" when its route says so (the row is greyed and cannot be
-    // chosen), else "Current" for the default. An output on another card profile (no sink yet) is listed like any
-    // other: choosing it makes the service switch the profile (03 section 2.3).
-    function outputValue(available, isDefault) {
-        if (available === "no")
-            return qsTr("Not connected")
-        return isDefault ? qsTr("Current") : ""
-    }
-    // The output the Test sound row plays on: the last usable one (route not "no") whose row had focus, else the default.
-    property string focusedOutputId: ""
-    readonly property string testOutputId: pane.focusedOutputId.length > 0 && Audio.outputs.some(o => o.id === pane.focusedOutputId)
-                                           ? pane.focusedOutputId : Audio.defaultSink
-    readonly property string testOutputName: {
-        const o = Audio.outputs.find(e => e.id === pane.testOutputId)
-        return o ? o.name : ""
-    }
-    // The first output is where focus lands when the pane is first entered (the base pane
-    // picks the first row it finds, which is a slider while the list is still empty).
     Component.onCompleted: {
-        syncSinks()
-        const first = sinkRepeater.itemAt(0)
-        if (first)
-            first.focus = true
+        Audio.refresh()                      // what is in use now, not what was reported last
         Qt.callLater(pane.refreshThemes)     // off the frame that builds the pane (T-349)
     }
 
@@ -190,56 +137,49 @@ SettingsPane {
     }
     Connections {
         target: Audio
-        function onOutputsChanged() { pane.syncSinks() }
-        function onSetOutputFinished(id, status) {
-            if (status !== "ok")
-                Notifications.show(qsTr("Could not switch the audio output"), "warning")
-        }
         function onTestOutputFinished(id, status) {
             if (status !== "ok")
                 Notifications.show(qsTr("Could not play the test sound"), "warning")
         }
     }
 
-    Repeater {
-        id: sinkRepeater
-        model: sinkModel
-        SettingRow {
-            required property string sinkId
-            required property string sinkName
-            required property string sinkKind
-            required property string sinkAvailable
-            required property bool sinkActive
-            required property bool sinkDefault
-            objectName: "sink_" + sinkId
-            kind: "item"
-            current: sinkDefault
-            u: pane.u
-            label: sinkName
-            iconName: pane.outputIcon(sinkKind)
-            dimmed: sinkAvailable === "no"
-            value: pane.outputValue(sinkAvailable, sinkDefault)
-            onActiveFocusChanged: if (activeFocus && sinkAvailable !== "no") pane.focusedOutputId = sinkId
-            onActivated: {
-                if (sinkAvailable === "no")
-                    Notifications.showNamed(NamedToasts.notConnected, sinkName, "warning")
-                else
-                    Audio.setOutput(sinkId)
+    // The output in use; Accept opens the list (OutputPicker).
+    SettingRow {
+        objectName: "rowOutput"
+        kind: "action"
+        u: pane.u
+        label: qsTr("Output")
+        iconName: pane.outputIcon(Audio.outputs.find(o => o.id === Audio.output)?.kind ?? "")
+        value: Audio.outputName
+        onActivated: {
+            outputSlot.active = true
+            pane.outputList.open()
+        }
+    }
+    Loader {
+        id: outputSlot
+        parent: pane.overlay
+        width: parent ? parent.width : 0
+        height: parent ? parent.height : 0
+        active: false
+        sourceComponent: Component {
+            OutputPicker {
+                objectName: "outputPicker"
+                u: pane.u
             }
         }
     }
+    readonly property OutputPicker outputList: outputSlot.item as OutputPicker
 
-    // Plays a short tone on the output whose row was focused last, without choosing it.
+    // Plays a short tone on the output in use.
     SettingRow {
-        id: testSound
         objectName: "rowTestSound"
         kind: "action"
         u: pane.u
-        visible: Audio.outputs.length > 0
+        visible: Audio.output !== ""
         label: qsTr("Test sound")
         iconName: "volume_up"
-        value: pane.testOutputName
-        onActivated: Audio.testOutput(pane.testOutputId)
+        onActivated: Audio.testOutput(Audio.output)
     }
 
     SliderRow {

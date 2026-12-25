@@ -7,6 +7,8 @@
 #include <QString>
 #include <QVariantMap>
 
+#include <optional>
+
 struct SinkInfo
 {
     QString id;
@@ -26,7 +28,17 @@ struct OutputInfo
     QString available; // "yes" | "no" | "unknown"
     bool active = false; // a sink exists for it (its card profile is the active one)
     bool isDefault = false;
-    bool isSaved = false; // the player's choice (SetOutput)
+    bool isSaved = false; // the player's choice (KeepOutput)
+    bool noSound = false; // the player said that nothing is heard there
+};
+
+// A change of output that waits for the player's answer (Devices1.Audio PendingOutput, RUY-1626).
+struct PendingOutput
+{
+    QString output; // empty: nothing waits
+    QString name;
+    QString beforeName; // what comes back; empty when the automatic choice decides
+    int secondsLeft = 0;
 };
 
 // One microphone (Devices1.Audio ListInputs, T-449).
@@ -54,15 +66,16 @@ public:
     static QStringList channelNames() { return {QStringLiteral("ui"), QStringLiteral("ambient"), QStringLiteral("media")}; }
 
     virtual bool isMock() const = 0;
-    virtual void refresh() = 0;                      // reports the state and the outputs
+    virtual void refresh() = 0;                      // reads everything again
     virtual void setVolume(int volume) = 0;          // 0-100, clamped by the backend
     virtual void setMuted(bool muted) = 0;
     virtual void setChannelVolume(const QString &channel, int value) = 0; // 0-100, clamped
-    virtual void setDefaultSink(const QString &id) = 0;
-    // The player's choice (kept by the service over reboots), a short tone on one output without
-    // changing the default, and forgetting the choice. Results: setOutputFinished,
-    // testOutputFinished, and a new outputsListed.
+    // Moves the sound to an output on trial: it plays a tone there and goes back by itself unless
+    // keepOutput comes in time (pendingReported, outputChangeEnded). A short tone on one output
+    // without changing the default, and forgetting the choice. Results: ...Finished.
     virtual void setOutput(const QString &id) = 0;
+    virtual void keepOutput() = 0;
+    virtual void revertOutput(bool noSound) = 0; // noSound: the player heard nothing
     virtual void testOutput(const QString &id) = 0;
     virtual void resetOutputChoice() = 0;
     // Microphones (T-449): make a listed one the default; mute the default one. Results:
@@ -77,11 +90,16 @@ signals:
     // state report that carries it.
     void playingReported(bool playing);
     void sinksListed(const QList<SinkInfo> &sinks);
-    // status: see the XML ("ok", "unknown-sink", "failed").
-    void setDefaultSinkFinished(const QString &id, const QString &status);
     void outputsListed(const QList<OutputInfo> &outputs);
-    // status: "ok", "unknown-output", "inactive", "failed" (see the XML).
+    // Sent with every accepted state report, before the lists that belong to it.
+    void pendingReported(const PendingOutput &pending);
+    // result: "kept", "reverted", "timeout", "replaced"; name: the output in use now.
+    void outputChangeEnded(const QString &result, const QString &name);
+    // status: "ok", "unknown-output", "inactive", "busy", "failed" (see the XML).
     void setOutputFinished(const QString &id, const QString &status);
+    // status: "ok", "no-pending", "failed".
+    void keepOutputFinished(const QString &status);
+    void revertOutputFinished(const QString &status);
     void testOutputFinished(const QString &id, const QString &status);
     void inputsListed(const QList<InputInfo> &inputs);
     // Mute of the default microphone (Devices1.Audio InputMuted); sent with every accepted state report.
@@ -101,6 +119,21 @@ protected:
         emit stateChanged(volume, muted, channels);
         return true;
     }
+
+    // The sinks and outputs belong to a revision that every state report carries (Devices1.Audio
+    // OutputsRevision). They are asked for whenever it is not the one they were last asked for, so
+    // a missed signal or a failed call lasts until the next report, not for ever (RUY-1626).
+    virtual void requestLists() = 0;
+    void reportRevision(uint revision)
+    {
+        if (m_listsRevision == revision)
+            return;
+        m_listsRevision = revision;
+        requestLists();
+    }
+    // A list could not be read, or the service is a new one: the next report asks again.
+    void forgetLists() { m_listsRevision.reset(); }
+
     quint64 beginSinksRequest() { return m_sinksSeq.begin(); }
     void deliverSinks(quint64 request, const QList<SinkInfo> &sinks)
     {
@@ -123,6 +156,7 @@ protected:
     }
 
 private:
+    std::optional<uint> m_listsRevision;
     RequestSequence m_inputsSeq;
     RequestSequence m_outputsSeq;
     RequestSequence m_stateSeq;

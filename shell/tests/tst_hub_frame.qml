@@ -747,7 +747,7 @@ Item {
             openHub()
             const tail = ["back Resume", "tabPrev_tabNext Tabs"]
             const verbs = { apps: ["accept Resume", "tabPrev_tabNext Tabs"], notifications: ["accept Toggle", ...tail],
-                            performance: ["accept Toggle", ...tail], audio: ["accept Next", "left_right Change", ...tail],
+                            performance: ["accept Toggle", ...tail], audio: ["accept Change", ...tail],
                             controllers: tail, power: ["accept Open", ...tail] }
             for (const tab of host.six) {
                 HubKeys.openTab(tc, tab)
