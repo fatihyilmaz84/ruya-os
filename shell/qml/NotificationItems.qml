@@ -24,6 +24,8 @@ QtObject {
     // Pinned ones first; each part is newest first already (Notifications1).
     readonly property var ordered: items.filter(i => i.pinned).concat(items.filter(i => !i.pinned))
     readonly property var ids: ordered.map(i => String(i.id))
+    // Clear all has something to clear.
+    readonly property bool clearable: items.some(i => !i.pinned)
 
     property var freshIds: []
     property bool seen: false
@@ -89,15 +91,18 @@ QtObject {
         else
             actionRequested(item, action.id)
     }
-    // The rows of its Options menu; [] when it has none.
+    // The rows of its Options menu; [] when it has none. Clear all is on a pinned item too, which is often the first one, while
+    // there is another to clear.
     function menuRows(item) {
         if (!item)
             return []
         const rows = actionsOf(item).map((a, i) => ({ id: "action:" + i, label: a.label, icon: a.icon }))
-        if (item.pinned)
+        if (item.pinned && !clearable)
             return rows.length > 1 ? rows : []
-        rows.push({ id: "clear", label: qsTr("Clear"), icon: "close", divider: rows.length > 0 },
-                  { id: "clearAll", label: qsTr("Clear all"), icon: "clear_all" })
+        const divider = rows.length > 0
+        if (!item.pinned)
+            rows.push({ id: "clear", label: qsTr("Clear"), icon: "close", divider: divider })
+        rows.push({ id: "clearAll", label: qsTr("Clear all"), icon: "clear_all", divider: divider && item.pinned })
         return rows
     }
     // The contract of `Page.surfaceOptions`; the id is the item's, as a string.

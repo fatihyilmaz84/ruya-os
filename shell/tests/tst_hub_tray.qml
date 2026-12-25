@@ -140,7 +140,7 @@ Item {
             verify(tray().visible)
             compare([tray().x, tray().y, tray().width], place, "where it is on a page")
             compare(find("statusClock").text, TimeZone.clockText)
-            verify(tray().z > hub().z && tray().z < 20.5, "above the Hub, under the notification sheet")
+            verify(tray().z > hub().z && tray().z < 20.5, "above the Hub")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !hub().open && hub().opacity < 0.95, 2000)
             verify(hub().visible)

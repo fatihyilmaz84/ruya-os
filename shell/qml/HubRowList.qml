@@ -77,18 +77,21 @@ FocusScope {
         const inList = footFixed ? own : next
         if (JSON.stringify([next, inList]) === JSON.stringify([itemKeys, listKeys]))
             return
-        const was = atFoot ? itemKeys.length - 1 : actions.currentIndex             // read before the model moves it
-        const current = itemKeys[was] ?? ""
+        const before = itemKeys
+        const was = atFoot ? before.length - 1 : actions.currentIndex               // read before the model moves it
+        const current = before[was] ?? ""
         rowIds.sync(inList)
         listKeys = inList
         itemKeys = next
-        // A row that vanished (a pad unplugged, an app that ended) hands the focus to the row that took its place, else to the
-        // last one, unless its tab names another. The foot never takes it over: it does something else than the rows.
+        // A row that vanished (a pad unplugged, an app that ended) hands the focus to the row that took its place, which follows
+        // the nearest row above it that is still there (others may go with it); else to the last one, unless its tab names
+        // another. The foot never takes it over: it does something else than the rows.
         const kept = current === "" ? -1 : next.indexOf(current)
         if (kept < 0 && current !== "")
             acceptGuard.restart()
         const at = kept < 0 && current !== "" && focusAfter ? next.indexOf(focusAfter(current, was)) : kept
-        select(at >= 0 ? at : Math.min(Math.max(0, was), Math.max(0, own.length - 1)))
+        const above = before.slice(0, Math.max(0, was)).reverse().find(key => own.includes(key))
+        select(at >= 0 ? at : Math.max(0, Math.min(own.indexOf(above) + 1, own.length - 1)))
     }
     function select(at) {
         atFoot = footFixed && at === itemKeys.length - 1
@@ -102,11 +105,13 @@ FocusScope {
         actions.positionViewAtBeginning()
         actions.reveal()
     }
-    // To the row `key`, where there is one.
+    // To the row `key`, where there is one: the rows are about to go, and it stays (Clear all).
     function toRow(key) {
         const at = itemKeys.indexOf(key)
-        if (at >= 0)
-            select(at)
+        if (at < 0)
+            return
+        acceptGuard.restart()
+        select(at)
     }
 
     // ---- what a row does -----------------------------------------------------------------------------------------------
@@ -141,13 +146,9 @@ FocusScope {
             ControlState.once(event, () => activate(currentKey))
     }
 
-    // A row went, by the player's own press or by itself, and handed the focus on: an A of that moment is not meant for the row
-    // that has it now. Up or Down ends that: the player has chosen a row.
-    readonly property int acceptGuardMs: 500
-    Timer {
+    AcceptGuard {
         id: acceptGuard
         objectName: "hubAcceptGuard"
-        interval: box.acceptGuardMs
     }
 
     // What the buttons do on the focused row (Back is the owner's). Left/Right is named where it changes a value.

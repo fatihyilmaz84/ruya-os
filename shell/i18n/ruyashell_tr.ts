@@ -4203,7 +4203,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HubRowList</name>
     <message>
-        <location filename="../qml/HubRowList.qml" line="+160"/>
+        <location filename="../qml/HubRowList.qml" line="+161"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -5858,7 +5858,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>NotificationCentreView</name>
     <message>
-        <location filename="../qml/NotificationCentreView.qml" line="+68"/>
+        <location filename="../qml/NotificationCentreView.qml" line="+70"/>
         <source>Toggle</source>
         <translation>Aç/Kapat</translation>
     </message>
@@ -5873,7 +5873,7 @@ Bu geri alınamaz.</translation>
         <translation>Seçenekler</translation>
     </message>
     <message>
-        <location line="+113"/>
+        <location line="+125"/>
         <source>Notifications</source>
         <translation>Bildirimler</translation>
     </message>
@@ -5883,7 +5883,7 @@ Bu geri alınamaz.</translation>
         <translation>Sessiz mod</translation>
     </message>
     <message>
-        <location line="+134"/>
+        <location line="+136"/>
         <source>No notifications</source>
         <translation>Bildirim yok</translation>
     </message>
@@ -5896,12 +5896,12 @@ Bu geri alınamaz.</translation>
 <context>
     <name>NotificationItems</name>
     <message>
-        <location filename="../qml/NotificationItems.qml" line="+78"/>
+        <location filename="../qml/NotificationItems.qml" line="+80"/>
         <source>Open</source>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+24"/>
         <source>Clear</source>
         <translation>Temizle</translation>
     </message>
@@ -8488,7 +8488,7 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+606"/>
+        <location line="+618"/>
         <source>Could not close the running app</source>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
@@ -8498,7 +8498,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyun zorla kapatılamadı</translation>
     </message>
     <message>
-        <location line="+324"/>
+        <location line="+340"/>
         <source>The screen did not answer, so the previous resolution is back</source>
         <translation>Ekran yanıt vermedi, bu yüzden önceki çözünürlük geri geldi</translation>
     </message>
@@ -8524,15 +8524,15 @@ Bu geri alınamaz.</translation>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-1159"/>
-        <location line="+903"/>
+        <location line="-1175"/>
+        <location line="+919"/>
         <location line="+261"/>
         <location line="+1346"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-3061"/>
+        <location line="-3089"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -8552,7 +8552,7 @@ Bu geri alınamaz.</translation>
         <translation>Bitirmek için yeniden başlatın.</translation>
     </message>
     <message>
-        <location line="+351"/>
+        <location line="+363"/>
         <source>The game could not be closed</source>
         <translation>Oyun kapatılamadı</translation>
     </message>
@@ -8563,7 +8563,7 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+1169"/>
+        <location line="+1185"/>
         <source>App options</source>
         <translation>Uygulama seçenekleri</translation>
     </message>
@@ -8596,20 +8596,20 @@ Bu geri alınamaz.</translation>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-1157"/>
-        <location line="+910"/>
+        <location line="-1173"/>
+        <location line="+926"/>
         <location line="+250"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="-1696"/>
+        <location line="-1724"/>
         <source>Could not switch the audio output</source>
         <translation>Ses çıkışı değiştirilemedi</translation>
     </message>
     <message>
-        <location line="+535"/>
-        <location line="+1165"/>
+        <location line="+547"/>
+        <location line="+1181"/>
         <source>Close app</source>
         <translation>Uygulamayı kapat</translation>
     </message>
@@ -8728,7 +8728,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2948"/>
+        <location line="-2976"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -8743,14 +8743,14 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+418"/>
+        <location line="+430"/>
         <location line="+27"/>
         <location line="+160"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1098"/>
+        <location line="+1114"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>

@@ -54,7 +54,7 @@ Item {
     signal powerRequested(string action)    // suspend | restart | poweroff | switch (PowerChoices)
     signal settingsRequested(string category) // a tab's link to Settings: the shell leaves the Hub and opens it ("" its first)
     // An action of a notification was picked (Shell.runNotificationAction), or Open on one that only has an app
-    // (Shell.openNotificationSource).
+    // (Shell.goToAppOfNotification).
     signal notificationActionRequested(var item, string action)
     signal notificationOpenRequested(var item)
 

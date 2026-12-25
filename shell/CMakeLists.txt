@@ -304,6 +304,7 @@ qt_add_qml_module(ruyashell
         qml/HubAudioTab.qml
         qml/HubControllersTab.qml
         qml/HubAppRow.qml
+        qml/AcceptGuard.qml
         qml/HubEmpty.qml
         qml/RunningWork.qml
         qml/HubNotificationsTab.qml

@@ -4222,7 +4222,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HubRowList</name>
     <message>
-        <location filename="../qml/HubRowList.qml" line="+160"/>
+        <location filename="../qml/HubRowList.qml" line="+161"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -5900,7 +5900,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>NotificationCentreView</name>
     <message>
-        <location filename="../qml/NotificationCentreView.qml" line="+68"/>
+        <location filename="../qml/NotificationCentreView.qml" line="+70"/>
         <source>Toggle</source>
         <translation>Toggle</translation>
     </message>
@@ -5915,7 +5915,7 @@ This can&apos;t be undone.</translation>
         <translation>Options</translation>
     </message>
     <message>
-        <location line="+113"/>
+        <location line="+125"/>
         <source>Notifications</source>
         <translation>Notifications</translation>
     </message>
@@ -5925,7 +5925,7 @@ This can&apos;t be undone.</translation>
         <translation>Quiet mode</translation>
     </message>
     <message>
-        <location line="+134"/>
+        <location line="+136"/>
         <source>No notifications</source>
         <translation>No notifications</translation>
     </message>
@@ -5938,12 +5938,12 @@ This can&apos;t be undone.</translation>
 <context>
     <name>NotificationItems</name>
     <message>
-        <location filename="../qml/NotificationItems.qml" line="+78"/>
+        <location filename="../qml/NotificationItems.qml" line="+80"/>
         <source>Open</source>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+24"/>
         <source>Clear</source>
         <translation>Clear</translation>
     </message>
@@ -8547,7 +8547,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+606"/>
+        <location line="+618"/>
         <source>Could not close the running app</source>
         <translation>Could not close the running app</translation>
     </message>
@@ -8557,7 +8557,7 @@ This can&apos;t be undone.</translation>
         <translation>Could not force quit the game</translation>
     </message>
     <message>
-        <location line="+324"/>
+        <location line="+340"/>
         <source>The screen did not answer, so the previous resolution is back</source>
         <translation>The screen did not answer, so the previous resolution is back</translation>
     </message>
@@ -8583,15 +8583,15 @@ This can&apos;t be undone.</translation>
         <translation>Play</translation>
     </message>
     <message>
-        <location line="-1159"/>
-        <location line="+903"/>
+        <location line="-1175"/>
+        <location line="+919"/>
         <location line="+261"/>
         <location line="+1346"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-3061"/>
+        <location line="-3089"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -8611,7 +8611,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart to finish.</translation>
     </message>
     <message>
-        <location line="+351"/>
+        <location line="+363"/>
         <source>The game could not be closed</source>
         <translation>The game could not be closed</translation>
     </message>
@@ -8622,7 +8622,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+1169"/>
+        <location line="+1185"/>
         <source>App options</source>
         <translation>App options</translation>
     </message>
@@ -8655,20 +8655,20 @@ This can&apos;t be undone.</translation>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="-1157"/>
-        <location line="+910"/>
+        <location line="-1173"/>
+        <location line="+926"/>
         <location line="+250"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="-1696"/>
+        <location line="-1724"/>
         <source>Could not switch the audio output</source>
         <translation>Could not switch the audio output</translation>
     </message>
     <message>
-        <location line="+535"/>
-        <location line="+1165"/>
+        <location line="+547"/>
+        <location line="+1181"/>
         <source>Close app</source>
         <translation>Close app</translation>
     </message>
@@ -8787,7 +8787,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2948"/>
+        <location line="-2976"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -8802,14 +8802,14 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+418"/>
+        <location line="+430"/>
         <location line="+27"/>
         <location line="+160"/>
         <source>Running app</source>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1098"/>
+        <location line="+1114"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>

@@ -98,11 +98,12 @@ Item {
         rim: !row.ringed        // the ring stands in for it
     }
 
-    // The slot: the cover or the badge.
+    // The slot: the cover or the badge. It stands where it does in a row of two lines: a row that grows leaves it there, in view
+    // at the row's first stop.
     Item {
         id: lead
         x: row.pad
-        anchors.verticalCenter: parent.verticalCenter
+        y: (row.restHeight - row.slot) / 2
         width: row.slot
         height: row.slot
 

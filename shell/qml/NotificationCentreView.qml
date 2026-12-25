@@ -11,7 +11,8 @@ import RuyaShell
 //
 // On an item A does its first action, named in the hint bar; one without an action has no A. The options button, or holding A,
 // asks the page for its Options menu (`optionsRequested`, whose rows are `surfaceOptions`). When the focused item goes, the
-// focus goes to the one now at its place, else the one before, else Quiet mode. Back is the page's.
+// focus goes to the one now at its place, else the one before, else Quiet mode, and an A of that moment does nothing
+// (AcceptGuard). Back is the page's.
 //
 // It scrolls by whole rows: one that does not fit is not drawn, and while more lies beyond the first or last row in view, that
 // row (never the focused one) is drawn at `peekOpacity`. The focused row is always drawn; one taller than the list is read with
@@ -51,6 +52,7 @@ FocusScope {
         onOpenRequested: item => view.openRequested(item)
         // To the first pinned item, else to Quiet mode.
         onClearingAll: {
+            acceptGuard.restart()
             if (items.some(i => i.pinned))
                 view.focusItem(0)
             else
@@ -123,6 +125,8 @@ FocusScope {
         const was = old.indexOf(focusId)
         const stays = id => ids.indexOf(id) >= 0
         const next = old.slice(was).find(stays) ?? old.slice(0, was).reverse().find(stays)
+        if (next !== focusId)
+            acceptGuard.restart()
         if (next === undefined)
             focusQuiet()
         else
@@ -132,6 +136,7 @@ FocusScope {
 
     // One row up or down, Quiet mode above the first item; through a row taller than the list first. False when there is none.
     function move(step) {
+        acceptGuard.stop()
         if (list.readOn(step)) {
             Sfx.navigate()
             return true
@@ -159,6 +164,10 @@ FocusScope {
             optionsRequested(focusId, currentRow)
     }
 
+    AcceptGuard {
+        id: acceptGuard
+        objectName: "centreAcceptGuard"
+    }
     // A acts on release, so that holding it can open the menu; on a row without one it acts at once. A hold belongs to one item.
     AcceptHold {
         id: hold
@@ -166,6 +175,11 @@ FocusScope {
         active: view.currentRow !== null && view.currentRow.hasOptions
         onTapped: view.activate()
         onLongPressed: view.askOptions()
+    }
+    // What takes A before Quiet mode's own keys do.
+    Item {
+        id: guarded
+        Keys.onPressed: event => event.accepted = hold.isAcceptKey(event.key)
     }
     onFocusIdChanged: hold.cancel()
     onActiveFocusChanged: if (!activeFocus) hold.cancel()
@@ -213,6 +227,8 @@ FocusScope {
                     label: qsTr("Quiet mode")
                     iconName: "notifications_paused"
                     onToggled: on => NotificationCentre.setQuiet(on)
+                    // Before the row's own: an A the guard takes is not its.
+                    Keys.forwardTo: acceptGuard.running ? [guarded] : []
                 }
                 Binding { target: quietRow; property: "checked"; value: NotificationCentre.quiet }
             }
@@ -375,6 +391,8 @@ FocusScope {
             event.accepted = true
         } else if (k === Qt.Key_Left || k === Qt.Key_Right) {
             event.accepted = true           // nothing to the sides of a list
+        } else if (hold.isAcceptKey(k) && acceptGuard.running) {
+            event.accepted = true
         } else if (hold.isAcceptKey(k)) {
             if (!hold.press(event))
                 ControlState.once(event, view.activate)

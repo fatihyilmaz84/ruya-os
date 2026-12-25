@@ -41,6 +41,17 @@ Item {
         }
     }
 
+    // The Hub's list alone, with rows that do nothing.
+    Component {
+        id: listComponent
+        HubRowList {
+            property var names: []
+            width: 688
+            height: 700
+            rows: names.map(n => ({ key: n, label: n, kind: "action", activate: () => {} }))
+        }
+    }
+
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
     SignalSpy { id: settingSpy; target: NotificationCentre; signalName: "settingFinished" }
 
@@ -461,6 +472,70 @@ Item {
             compare(tc.shell.focusRepairs, 0)
         }
 
+        // An A straight after Clear all is not meant for the row that has the focus then, whichever that is; Up or Down ends it.
+        function test_a_second_a_after_clear_all_does_nothing_data() { return [{ tag: "Quiet mode next" }, { tag: "a pinned update next", pinned: true }] }
+        function test_a_second_a_after_clear_all_does_nothing(data) {
+            start()
+            post("One", tc.t0)
+            post("Two", tc.t0 + 1000)
+            if (data.pinned)
+                pin("Update ready", "", { actions: [{ id: "restart", label: "Restart now" }] })
+            dropToasts()
+            openTab()
+            HubKeys.goTo(tc, keyOf(idOf("Two")))
+            const next = data.pinned ? keyOf(idOf("Update ready")) : "notifications:quiet"
+            choose("clearAll")
+            keyClick(Qt.Key_Return)
+            verify(find("hubAcceptGuard").running, "that A was within its time")
+            compare(focusedKey(), next)
+            tryCompare(NotificationCentre, "count", data.pinned ? 1 : 0)
+            keyClick(Qt.Key_Return)
+            verify(find("hubAcceptGuard").running)
+            wait(50)
+            verify(!NotificationCentre.quiet && !find("overlayPowerConfirm").shown)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => data.pinned ? find("overlayPowerConfirm").shown : NotificationCentre.quiet, 2000, "a wanted one acts")
+        }
+        // The pinned item is often the first one, and Clear all is there too, while there is something to clear.
+        function test_clear_all_from_a_pinned_item() {
+            start()
+            pin("Update ready", "", { actions: [{ id: "restart", label: "Restart now" }] })
+            post("One", tc.t0)
+            dropToasts()
+            openTab()
+            verify(rowFocused(idOf("Update ready")))
+            compare(hintText(), "accept Restart now, options Options, back Close, tabPrev_tabNext Tabs")
+            keyClick(Qt.Key_Menu)
+            tryVerify(() => options().shown, 2000)
+            compare(options().rows.map(r => r.label), ["Restart now", "Clear all"], "no Clear: it is pinned")
+            verify(options().rows[1].divider)
+            keyClick(Qt.Key_Escape)
+            choose("clearAll")
+            keyClick(Qt.Key_Return)
+            verify(find("hubAcceptGuard").running && rowFocused(idOf("Update ready")))
+            tryCompare(NotificationCentre, "count", 1)
+            compare(hintText(), "accept Restart now, back Close, tabPrev_tabNext Tabs", "nothing more to clear: no menu")
+            wait(50)
+            verify(!find("overlayPowerConfirm").shown, "the A after it did not ask to restart")
+        }
+        // Several rows go in one change, the focused one among them: the focus is on the next one that is still there.
+        function test_the_focus_when_rows_go_together_data() {
+            return [{ tag: "with those above", at: 2, left: ["D", "E"], next: "D" }, { tag: "with those below", at: 2, left: ["A", "B"], next: "B" },
+                    { tag: "with one above", at: 2, left: ["A", "D", "E"], next: "D" }, { tag: "with a new one on top", at: 2, left: ["N", "A", "B", "D", "E"], next: "D" },
+                    { tag: "another in its place", at: 2, left: ["A", "B", "X", "D", "E"], next: "X" }, { tag: "all but one", at: 4, left: ["A"], next: "A" },
+                    { tag: "itself stays", at: 2, left: ["C", "E"], next: "C" }]
+        }
+        function test_the_focus_when_rows_go_together(data) {
+            const list = createTemporaryObject(listComponent, host, { names: ["A", "B", "C", "D", "E"] })
+            list.forceActiveFocus()
+            for (let i = 0; i < data.at; ++i)
+                keyClick(Qt.Key_Down)
+            compare(list.currentKey, "ABCDE"[data.at])
+            list.names = data.left
+            compare(list.currentKey, data.next)
+        }
+
         // The list changes under an item's menu: an arrival leaves it on its row, and it goes with its item.
         function test_the_list_changes_under_the_menu() {
             start()
@@ -503,7 +578,7 @@ Item {
             post("Long", tc.t0, {}, Array(data.words).fill("notice").join(" "))
             dropToasts()
             openTab()
-            const note = noteOf("Long"), body = findChild(note, "notificationBody"), list = find("hubRows")
+            const note = noteOf("Long"), body = findChild(note, "notificationBody"), list = find("hubRows"), badge = findChild(note, "notificationBadge")
             verify(body.truncated, "one line at rest")
             compare(body.lineCount, 1)
             HubKeys.goTo(tc, keyOf(idOf("Long")))
@@ -517,6 +592,8 @@ Item {
             waitForRendering(tc.shell)
             let read = readableLines(note)
             compare(read[0], 0, "its first line is in view")
+            const top = badge.mapToItem(list, 0, 0).y
+            verify(top >= 0 && top + badge.height <= list.height, "and so is its badge")
             for (let i = 0; i < 40 && rowFocused(idOf("Long")); ++i) {
                 keyClick(Qt.Key_Down)
                 if (rowFocused(idOf("Long")))
@@ -571,29 +648,128 @@ Item {
             verify(frozen("org.example.Puzzle") && !frozen("org.example.Racer"))
             compare(NotificationCentre.mockCalls("invoke"), 1)
         }
-        // One that does not run starts, as by any start from the Hub.
-        function test_an_apps_action_starts_an_app_that_does_not_run() {
-            start()
-            join("org.example.Racer")
-            openTab()
-            keyClick(Qt.Key_Return)
-            tryCompare(menu(), "open", false)
-            tryCompare(launchedSpy, "count", 1)
-            compare(NotificationCentre.mockCalls("invoke"), 1)
-            tryCompare(NotificationCentre, "count", 0)
+        function openWindow(appId) {
+            const app = createTemporaryObject(appComponent, host, { appId: appId })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000, appId + " is in front")
+            return app
         }
-
-        function test_open_opens_the_app_and_clears_the_item() {
-            start()
-            NotificationCentre.mockAppNotify({ appId: "org.example.Racer", title: "Race starts", kind: "info" })
+        // The item with an action of its own, or one that Open opens.
+        function item(data, appId) {
+            if (data.action)
+                join(appId, "Race starts")
+            else
+                NotificationCentre.mockAppNotify({ appId: appId, title: "Race starts", kind: "info" })
             tryCompare(NotificationCentre, "count", 1)
             dropToasts()
+        }
+        // The item was not answered: it is there, and nothing asked for it to go.
+        function itemStays() {
+            wait(50)
+            return itemTitled("Race starts") !== undefined && NotificationCentre.mockCalls("invoke") === 0 && NotificationCentre.mockCalls("dismiss") === 0
+        }
+
+        // One that does not run starts, and is answered when it is there.
+        function test_an_app_that_does_not_run_starts_data() { return [{ tag: "Open", action: false }, { tag: "an action", action: true }] }
+        function test_an_app_that_does_not_run_starts(data) {
+            start()
+            item(data, "org.example.Racer")
             openTab()
-            compare(hintText(), "accept Open, options Options, back Close, tabPrev_tabNext Tabs")
+            compare(hintText(), "accept " + (data.action ? "Join" : "Open") + ", options Options, back Close, tabPrev_tabNext Tabs")
             keyClick(Qt.Key_Return)
-            tryCompare(launchedSpy, "count", 1)
             tryCompare(menu(), "open", false)
+            tryCompare(launchedSpy, "count", 1)
+            verify(itemStays(), "its window is not there yet")
+            openWindow("org.example.Racer")
             tryCompare(NotificationCentre, "count", 0)
+            compare(NotificationCentre.mockCalls("invoke"), data.action ? 1 : 0)
+        }
+
+        // Over a paused game: it stays paused behind the app, or behind Home when the start fails.
+        function test_a_start_over_a_game_leaves_it_paused_data() {
+            return [{ tag: "Open", action: false }, { tag: "an action", action: true }, { tag: "it fails", action: true, fails: true },
+                    { tag: "Open, it fails", action: false, fails: true }]
+        }
+        function test_a_start_over_a_game_leaves_it_paused(data) {
+            start()
+            const racer = playRacer(), instance = Session.running[0].instance
+            const paused = () => Session.running.find(r => r.instance === instance).frozen === true && !Session.mockCalls().includes("thaw " + instance)
+            item(data, "org.example.Puzzle")
+            openTab()
+            tryVerify(() => paused(), 2000)
+            keyClick(Qt.Key_Return)
+            tryCompare(menu(), "open", false)
+            verify(tc.shell.launching && !racer.activeFocus)
+            if (data.fails) {
+                failLaunch()
+                tryVerify(() => find("home").shown && hasFocusIn(find("home")), 2000, "Home is in front")
+                verify(itemStays(), "the item is there for another try")
+            } else {
+                openWindow("org.example.Puzzle")
+                tryCompare(NotificationCentre, "count", 0)
+            }
+            wait(100)
+            verify(paused(), "it never ran without its player")
+            // It comes back as from Home.
+            tc.shell.launchApp("org.example.Racer", "Racer", null)
+            tryVerify(() => racer.activeFocus && Session.running.find(r => r.instance === instance).frozen === false, 2000)
+        }
+        function hasFocusIn(item) {
+            for (let i = tc.shell.Window.activeFocusItem; i; i = i.parent) {
+                if (i === item)
+                    return true
+            }
+            return false
+        }
+        // One that may not start now, as it is closing: the Hub stays over the paused game, and says why.
+        function test_a_refused_start_over_a_game_leaves_the_hub_open() {
+            start()
+            const racer = playRacer(), instance = Session.running[0].instance
+            Session.launch("org.example.Puzzle", "p2")
+            tryVerify(() => Session.running.some(r => r.appId === "org.example.Puzzle" && r.state === "running"), 2000)
+            item({ action: true }, "org.example.Puzzle")
+            Session.mockStopDelay(3000)
+            tc.shell.askToClose(Session.running.find(r => r.appId === "org.example.Puzzle").instance)
+            openTab()
+            tryVerify(() => Session.running.find(r => r.instance === instance).frozen === true, 2000)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => Notifications.model.count === 1, 2000)
+            compare(Notifications.model.get(0).text, "Block Puzzle is closing")
+            verify(menu().open && rowFocused(idOf("Race starts")) && itemStays())
+            verify(!Session.mockCalls().includes("thaw " + instance) && tc.shell.focusedApp === racer)
+        }
+        // One that runs without a window yet: as with Switch to, the Hub stays and says so; nothing is handed over.
+        function test_an_app_without_a_window_is_not_ready() {
+            start()
+            playRacer()
+            Session.launch("org.example.Puzzle", "p2")
+            tryVerify(() => Session.running.some(r => r.appId === "org.example.Puzzle" && r.state === "running"), 2000)
+            item({ action: true }, "org.example.Puzzle")
+            openTab()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => Notifications.model.count === 1, 2000)
+            compare(Notifications.model.get(0).text, "Block Puzzle is not ready")
+            verify(menu().open && !tc.shell.launching && itemStays())
+            // Its window comes under the Hub: now the action goes to it.
+            const puzzle = createTemporaryObject(appComponent, host, { appId: "org.example.Puzzle" })
+            tc.shell.addApp(puzzle, "p2")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !menu().open && puzzle.activeFocus, 2000)
+            compare(NotificationCentre.mockCalls("invoke"), 1)
+        }
+
+        // The profile leaves while the tab shows: the Hub closes, the items are gone, and nothing of theirs is read.
+        function test_a_lock_with_the_tab_open() {
+            start()
+            post("Ada's", tc.t0)
+            dropToasts()
+            openTab()
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tryVerify(() => !menu().open && find("profileList").activeFocus, 2000, "the picker has the focus")
+            compare(NotificationCentre.count, 0)
+            wait(50)
+            compare(NotificationCentre.mockCalls("markRead"), 0)
         }
 
         // The launch the splash is for fails in its launcher (Session1 LaunchFailed, then the app's end).
@@ -607,18 +783,15 @@ Item {
         function test_a_refused_start_keeps_the_item_data() { return [{ tag: "Open", action: false }, { tag: "an action", action: true }] }
         function test_a_refused_start_keeps_the_item(data) {
             start()
-            if (data.action)
-                join("org.example.Racer", "Race starts")
-            else
-                NotificationCentre.mockAppNotify({ appId: "org.example.Racer", title: "Race starts", kind: "info" })
-            tryCompare(NotificationCentre, "count", 1)
-            dropToasts()
+            item(data, "org.example.Racer")
             openTab()
             verify(tc.shell.launchApp("org.example.Other", "Other", null))
-            menu().tab.list.activate(keyOf(idOf("Race starts")))
+            keyClick(Qt.Key_Return)
+            tryVerify(() => Notifications.model.count === 1, 2000)
+            compare(Notifications.model.get(0).text, "Other is not ready", "it says what it waits for")
+            verify(menu().open)
             failLaunch()
-            compare(NotificationCentre.count, 1)
-            compare(NotificationCentre.mockCalls("invoke"), 0)
+            verify(itemStays())
         }
 
         function test_a_settings_action_from_the_hub_leaves_the_hub_for_settings() {
@@ -640,7 +813,7 @@ Item {
             pin("Restarting soon", "", { actions: [{ id: "restart", label: "Restart now" }] })
             dropToasts()
             openTab()
-            compare(hintText(), "accept Restart now, back Close, tabPrev_tabNext Tabs", "one action: no menu")
+            compare(hintText(), "accept Restart now, options Options, back Close, tabPrev_tabNext Tabs")
             keyClick(Qt.Key_Return)
             tryVerify(() => find("overlayPowerConfirm").shown, 2000)
             verify(menu().open)
@@ -955,8 +1128,9 @@ Item {
             NotificationCentre.setSetting("QuietHours", ({ enabled: false, from: "22:00", to: "07:00" }))
         }
 
-        // The tab over a game: the list, scrolled, a long text, an item's menu, quiet mode, empty.
-        function tabShots(path, end, t, percent, overscan) {
+        // The tab over a game, on a screen `lines` high: the list, the pinned item's menu, scrolled, a long text, an item's menu,
+        // quiet mode, empty.
+        function tabShots(path, end, t, percent, overscan, lines) {
             if (tc.shell)
                 tc.shell.destroy()
             wait(50)
@@ -965,8 +1139,8 @@ Item {
             DeviceSettings.overscan = overscan
             Display.setUiScale(percent)
             tryCompare(Theme, "uiScale", percent / 100)
-            host.width = 1920
-            host.height = 1080
+            host.width = lines * 16 / 9
+            host.height = lines
             start()
             fill(t)
             NotificationCentre.mockSetNow(tc.t0 - 240000)
@@ -984,6 +1158,10 @@ Item {
             save("1-dot")
             HubKeys.openTab(tc, "notifications")
             save("2-list")
+            keyClick(Qt.Key_Menu)
+            tryVerify(() => options().shown, 2000)
+            save("2b-menu-pinned")
+            keyClick(Qt.Key_Escape)
             HubKeys.goTo(tc, keyOf(idOf(t.longTitle)))
             save("3-long")
             keyClick(Qt.Key_Menu)
@@ -1022,8 +1200,9 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             const to = shotsDir + "/hub-notifications-"
             for (const t of [wordsEn, wordsTr]) {
-                tabShots(to, "-" + t.language, t, 100, 0.05)
-                tabShots(to, "-200-edge-10-" + t.language, t, 200, 0.1)
+                tabShots(to, "-" + t.language, t, 100, 0.05, 1080)
+                tabShots(to, "-200-edge-10-" + t.language, t, 200, 0.1, 1080)
+                tabShots(to, "-720-" + t.language, t, 100, 0.05, 720)
             }
             host.width = 1280
             host.height = 720
