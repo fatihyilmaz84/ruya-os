@@ -537,7 +537,7 @@ Item {
             return out
         }
         function test_the_firsts_answer_is_not_the_nexts(data) {
-            const told = () => toasts().filter(t => !t.startsWith("Drive inserted")).join()
+            const told = () => toasts().filter(t => t.includes(" not ")).join()     // the rest is of the drives that come and go
             plug("free")
             start("admin")
             tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
@@ -565,6 +565,19 @@ Item {
             compare(text("gameDriveTitle"), "KINGSTON can't be used for games")
             compare(text("gameDriveFacts"), "There is no room left on the drive. Delete something on it first.")
             compare(told(), data.toast, "its card says it")
+        }
+        // The drive was pulled while it was searched and is in another port by now: the answer does not say that it is away.
+        function test_a_late_ok_moves_no_drive() {
+            plug("added")
+            start("admin")
+            used()
+            const id = location()
+            GameData.mockReplyDelay(300)
+            GameDrives.add("vol-stick", "Ruya Stick", "look", false)
+            GameDrives.forget("vol-stick")
+            GameDrives.volumeOf = { [id]: "vol-old" }
+            tryVerify(() => GameDrives.asks.length === 0, 3000)
+            compare(GameDrives.holder("vol-old"), id)
         }
         // The one call for a drive is somebody else's (an app's card, RUY-2290): this card says so and takes no answer of it.
         function test_a_call_that_is_on_its_way_already() {
