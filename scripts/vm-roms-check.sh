@@ -440,7 +440,8 @@ move_plan() { [ ! -e "$1/pending.json" ] || { [ ! -e "$2/pending.json" ] && mv "
 backup_index() {
     planted=1
     index_kept && return
-    # The service is stopped before anything: a plan or an index it wrote in between would not be in the backup.
+    # The service is stopped before anything: a plan or an index it wrote in between would not be in the backup. The
+    # caller's restart_unit starts it.
     # Its plan (what a change left to do) goes first: carried out by a planted index it would remove real games. What
     # makes the backup whole comes last, at once.
     systemctl stop "$unit" && private_dir "$index_backup" && move_plan "$state" "$index_backup" \
@@ -2537,6 +2538,8 @@ check_drive_location() {
     local kind
     echo "--- drive-location: a location is added on a drive and removed (ADR-048 A42.1, RUY-2235)"
     backup_index
+    # Nothing is planted: the service goes on with its own index.
+    restart_unit || { bad "$unit did not answer after the restart"; unplant; return; }
     for kind in exfat vfat clean; do
         ram_ready "$kind" || continue
         location_steps "$(ram_name "$kind")"
