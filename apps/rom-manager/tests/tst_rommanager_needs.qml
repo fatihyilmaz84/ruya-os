@@ -690,6 +690,17 @@ Item {
             tryVerify(() => child(app.page, "needsSystem").activeFocus)
         }
 
+        // PlayStation for the chosen files, answered with `kept`: the mock keeps those files, but knows no reason except "failed".
+        function answerKept(app, kept) {
+            RomsManage.mockKeep(kept.map(k => k.id))
+            RomsManage.mockHold("SetSystem", true)
+            fileUnder(app, "PlayStation")
+            RomsManage.setSystemFinished(app.page.filing.call, "ok", kept)
+            RomsManage.mockHold("SetSystem", false)
+            tryVerify(() => app.page.result !== null)
+            tryCompare(child(app, "needsSheet"), "visible", false)
+        }
+
         // One answer with every reason (RUY-2239): a file on a drive that is not there is no copy and did not fail. Each row says its
         // own, and the focus goes to Choose a system, also when nothing failed.
         function test_a_drive_that_is_away_is_no_copy() {
@@ -700,11 +711,7 @@ Item {
                 app.page.focusRow(0)
                 if (app.page.chosenCount < app.page.files)
                     press(Qt.Key_Return)
-                RomsManage.mockHold("SetSystem", true)
-                fileUnder(app, "PlayStation")
-                RomsManage.setSystemFinished(app.page.filing.call, "ok", kept)
-                RomsManage.mockHold("SetSystem", false)
-                tryVerify(() => app.page.result !== null)
+                answerKept(app, kept)
             }
             answer([{ id: ids[0], reason: "failed" }, { id: ids[1], reason: "duplicate", twin: beta, twin_title: "Beta" }, { id: ids[2], reason: "unavailable" }])
             const r = app.page.result
@@ -719,6 +726,9 @@ Item {
             compare(at(ids[1]).detail, "You already have this game: “Beta”.")
             compare(at(ids[0]).detailColor, Theme.errorText)
             tryVerify(() => child(app.page, "needsSystem").activeFocus)
+            wait(150)                                      // the list was read again (EntriesChanged)
+            compare([app.page.files, app.page.chosenCount], [3, 3], "the kept files stay, chosen")
+            compare(at(ids[2]).detail, "The drive is not connected.")
 
             answer([{ id: ids[0], reason: "unavailable" }, { id: ids[1], reason: "duplicate", twin: beta, twin_title: "Beta" }, { id: ids[2], reason: "unavailable" }])
             compare(line(app), "2 files are on a drive that is not connected. This file is a copy of a game you have.")
@@ -1319,10 +1329,8 @@ Item {
                 { name: "copies", n: 22, sizes: small, prepare: () => twins([0, 1]), finish: app => shotAnswered(app, true) },
                 { name: "copy", n: 1, prepare: () => twins([0]), finish: app => shotAnswered(app, true) },
                 { name: "mixed", n: 22, prepare: () => { twins([0]); RomsManage.mockKeep([idOf(1)]) }, finish: app => shotAnswered(app, true) },
-                { name: "away", n: 22, sizes: small, prepare: () => RomsManage.mockHold("SetSystem", true), finish: app => {
-                      choose(app, 22, true); fileUnder(app, "PlayStation")
-                      RomsManage.setSystemFinished(app.page.filing.call, "ok", [0, 1, 2].map(i => ({ id: idOf(i), reason: "unavailable" })))
-                      tryVerify(() => app.page.result !== null) } },
+                { name: "away", n: 22, sizes: small, finish: app => {
+                      choose(app, 22, true); answerKept(app, [0, 1, 2].map(i => ({ id: idOf(i), reason: "unavailable" }))) } },
                 { name: "busy", n: 22, sizes: small, prepare: () => RomsManage.mockFail("SetSystem", "busy"), finish: app => shotAnswered(app) },
                 { name: "deleted", n: 22, sizes: small, finish: app => {
                       choose(app, 3); press(Qt.Key_Right); press(Qt.Key_Left); press(Qt.Key_Return)
