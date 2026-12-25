@@ -511,6 +511,17 @@ Item {
             compare(Format.bytes(32000000000), "32 GB", "a trailing ,0 is dropped")
         }
 
+        // The order of the UI language: ç is a letter of its own in Turkish, after c.
+        function test_collator_in_english_and_turkish() {
+            const names = ["Dama", "Çay", "cep", "Cep"]
+            compare(Collator.ranks(names).join(), "2,0,1,1", "upper and lower case have one place")
+            verify(Collator.compare("Çay", "Cep") < 0)
+            hooks.setLanguage("tr")
+            compare(Collator.ranks(names).join(), "2,1,0,0")
+            verify(Collator.compare("Çay", "Cep") > 0)
+            compare(Collator.compare("cep", "Cep"), 0)
+        }
+
         // HintShade at 720p and 1080p: full width along the bottom, from spaceXxl above the content's bottom
         // edge (safe area + glyphSize + spaceM), clear through hintShadeMid to the opaque background at the hint
         // bar's top, opaque below; it shows while the bar has hints.

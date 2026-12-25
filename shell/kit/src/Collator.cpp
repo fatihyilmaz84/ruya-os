@@ -43,8 +43,10 @@ QList<int> Collator::ranks(const QStringList &texts)
 
     QList<int> out(texts.size());
     int rank = 0;
+    // The texts say which neighbours are one place, not their keys: on Windows Qt's keys of one text differ (their buffer is
+    // longer than what the system writes into it).
     for (size_t i = 0; i < order.size(); ++i) {
-        if (i > 0 && keys[order[i - 1]].compare(keys[order[i]]) != 0)
+        if (i > 0 && collator.compare(texts[order[i - 1]], texts[order[i]]) != 0)
             ++rank;
         out[order[i]] = rank;
     }
