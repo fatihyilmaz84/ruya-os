@@ -4756,10 +4756,55 @@ expect_contains "launch-windows: a refused PreparePads returns 1" "$got" "rc=1"
 got="$(PP_REPLY='s "ok"' pp_run "pad ready /dev/input/event9")"
 expect_contains "launch-windows: a pad that was never seated FAILs, quoting the probe's log" "$got" "FAIL: the held pad was not seated within 15 s (pad ready /dev/input/event9 )"
 expect_lacks "launch-windows: nothing asks Input before the pad is seated" "$got" "PreparePads ss"
+got="$(PP_REPLY='s "ok"' pp_run "$(printf 'pad id usb-1\njoined not-allowed 0')")"
+expect_contains "launch-windows: a refused join FAILs, quoting the answer" "$got" "FAIL: the held pad was not seated within 15 s (pad id usb-1 joined not-allowed 0 )"
 got="$(PP_REPLY='s "ok"' pp_run -)"
 expect_contains "launch-windows: without the pad probe PreparePads is still asked" "$got" "PASS: Input1.PreparePads of play.x answered ok"
+# RUY-2285: the pad is there before the sign-in, so the shell never asks "Who's playing?" over the game's start.
+hp_run() { # <the probe's lines> <Ruya Input's journal>: hold_pad, the sign-in, seat_pad and prompt_absent, then the calls
+    local w="$tmp/hp"; rm -rf "$w"; mkdir -p "$w/bin"
+    printf '%s\n' "$1" > "$w/probe"; printf '%s\n' "$2" > "$w/journal"; : > "$w/calls"
+    [ "$1" = - ] || : > "$w/bin/vm-input-probe.py"
+    (
+        work="$w"; lprof=p7; lpad=""; psvc=P; ppath=/P
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }
+        sleep() { :; }
+        dirname() { echo "$w/bin"; }
+        busctl() { echo "busctl $*" >> "$w/calls"; }
+        python3() { shift; echo "probe $*" >> "$w/calls"; cat "$w/probe"; }
+        journalctl() { cat "$w/journal"; }
+        as_shell() { # the profile's seat is there at the second look, or never (HP_SEAT=never)
+            echo look >> "$w/looks"
+            [ "${HP_SEAT:-}" = never ] || [ "$(wc -l < "$w/looks")" -lt 2 ] || echo 'aa{sv} 1 5 "slot" u 1 "device_id" s "" "profile" s "p7"'
+        }
+        insvc=I; inpath=/I
+        eval "$(sed -n '/^# --- hold_pad begin/,/^# --- hold_pad end/p' "$here/vm-play-check.sh")"
+        hold_pad; echo "rc=$?"; wait
+        seat_pad; echo "looks=$(wc -l < "$w/looks" 2>/dev/null)"; prompt_absent
+    ) 2>&1
+    echo "calls: $(tr '\n' ';' < "$w/calls")"
+    echo "cmd: $(cat "$w/pad.cmd" 2>/dev/null)"
+}
+got="$(hp_run "$(printf 'pad ready /dev/input/event9\npad id usb-1')" "ruya-inputd: navigator usb-10")"
+expect_contains "launch-windows: nobody is signed in when the pad comes" "$got" "calls: busctl --system call P /P P Lock;probe pad 3600 --commands $tmp/hp/pad.cmd;"
+expect_contains "launch-windows: hold_pad returns 0 for a listed pad" "$got" "rc=0"
+expect_contains "launch-windows: seat_pad seats it as the profile's player" "$got" "cmd: join p7"
+expect_contains "launch-windows: seat_pad waits until Ruya Input has the profile's seat" "$got" "looks=2"
+expect_contains "launch-windows: another pad's navigator line is no prompt" "$got" "PASS: no Who's playing? is open over the start"
+got="$(hp_run "$(printf 'pad ready /dev/input/event9\npad id usb-1')" "ruya-inputd: navigator usb-1")"
+expect_contains "launch-windows: a prompt for the held pad FAILs" "$got" "FAIL: the shell asks Who's playing? for the held pad"
+got="$(HP_SEAT=never hp_run "$(printf 'pad ready /dev/input/event9\npad id usb-1')" "")"
+expect_contains "launch-windows: a profile without a seat FAILs" "$got" "FAIL: Ruya Input has no seat for p7 15 s after the sign-in"
+expect_lacks "launch-windows: no join without a seat" "$got" "cmd: join"
+got="$(hp_run "$(printf 'pad ready /dev/input/event9\npad not listed')" "")"
+expect_contains "launch-windows: a pad Input1 does not list FAILs" "$got" "FAIL: the held pad is not in Input1's device list"
+got="$(hp_run - "")"
+expect_contains "launch-windows: without the probe hold_pad FAILs" "$got" "vm-input-probe.py: copy it next to this script"
+expect_lacks "launch-windows: without the probe nobody is signed out" "$got" "Lock"
 lwc="$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh")"
-[ "$(echo "$lwc" | grep -A1 '^    prepare_pads "\$app"$' | tail -1 | sed 's/^ *//')" = 'start_app "$app" 1 || return' ] \
+[ "$(echo "$lwc" | sed 's/^ *//' | grep -oE '^(hold_pad|sign_in|seat_pad|prepare_pads|prompt_absent|start_app "\$app" 1)' | tr '\n' ' ')" = 'hold_pad sign_in seat_pad prepare_pads prompt_absent start_app "$app" 1 ' ] \
+    && pass "vm-play-check.sh launch-windows: the pad comes before the sign-in and is seated after it" || fail "vm-play-check.sh launch-windows: hold_pad, sign_in, seat_pad, prepare_pads, prompt_absent, start_app are not in this order"
+[ "$(echo "$lwc" | grep -A1 '^    prompt_absent$' | tail -1 | sed 's/^ *//')" = 'start_app "$app" 1 || return' ] \
     && pass "vm-play-check.sh launch-windows prepares the pads right before its first launch (the 60 s of the prepared pads)" || fail "vm-play-check.sh launch-windows: PreparePads is not the call right before the first start_app"
 grep -A3 'name="PreparePads"' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep -q 'name="app_id" type="s"' && grep -A3 'name="PreparePads"' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep -q 'name="profile" type="s"' \
     && pass "vm-play-check.sh calls Input1.PreparePads as (s, s), the signature of Input1.xml" || fail "vm-play-check.sh: PreparePads does not match Input1.xml"
