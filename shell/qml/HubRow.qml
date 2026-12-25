@@ -20,20 +20,22 @@ Rectangle {
     readonly property bool isInfo: row !== null && row.kind === "info"
     readonly property bool isSlider: row !== null && row.kind === "slider"
     readonly property bool isAction: row !== null && row.kind === "action"
-    readonly property bool isItem: row !== null && row.kind === "item"
+    // Its component draws the ground, the ring and the marks itself, and has the accessible name.
+    readonly property bool bare: row !== null && row.bare === true
     // (each reads `row` itself: the flags above may not have followed a changed `row` yet)
     readonly property string rowText: row !== null && row.kind !== "slider" && row.value ? row.value() : ""
     readonly property string sliderText: row !== null && row.kind === "slider" && row.value ? row.value() : ""
     readonly property string label: row === null ? "" : row.label
 
     Accessible.role: row !== null && row.button === true ? Accessible.Button : Accessible.MenuItem
-    Accessible.name: row !== null && row.spoken ? row.spoken()
+    Accessible.name: bare ? ((content.item as Item)?.Accessible.name ?? "")
+                     : row !== null && row.spoken ? row.spoken()
                      : isSlider ? qsTr("%1, %2").arg(label).arg(sliderText)
                      : rowText !== "" ? qsTr("%1, %2").arg(label).arg(rowText) : label
     height: special ? (content.item ? (content.item as Item).height : 0) : Theme.buttonHeight * u
     radius: special ? Theme.radiusL * u : height / 2
-    color: anchored ? Theme.selectedFill : focused ? Theme.focusFill : Theme.glass
-    border.width: ringed ? Theme.focusRingWidth * u : 1
+    color: bare ? "transparent" : anchored ? Theme.selectedFill : focused ? Theme.focusFill : Theme.glass
+    border.width: bare ? 0 : ringed ? Theme.focusRingWidth * u : 1
     border.color: ringed ? Theme.focusRing : Theme.glassBorder
 
     HubRowContent {
@@ -41,20 +43,24 @@ Rectangle {
         width: parent.width
         row: action.row
         active: action.special
+        focused: action.focused
+        anchored: action.anchored
+        holdShown: action.holdShown
+        holdProgress: action.holdProgress
         sourceComponent: action.special ? action.row.component : null
     }
     OptionsMark {
         objectName: "hubOptionsMark"
         anchors { right: parent.right; rightMargin: 26 * action.u; verticalCenter: parent.verticalCenter }    // token-ok: 04 §5.11
         u: action.u
-        shown: action.ringed && !!action.row?.options && !holdRing.shown
+        shown: action.ringed && !action.bare && !!action.row?.options && !holdRing.shown
     }
     HoldRing {
         id: holdRing
         objectName: "hubHoldRing"
         anchors { right: parent.right; rightMargin: Theme.spaceXs * action.u; verticalCenter: parent.verticalCenter }
         u: action.u
-        shown: action.holdShown
+        shown: action.holdShown && !action.bare
         progress: action.holdProgress
     }
 
@@ -72,7 +78,7 @@ Rectangle {
 
     Text {
         id: itemLabel
-        visible: !action.special && !action.isInfo && !action.isItem
+        visible: !action.special && !action.isInfo
         readonly property real leftEdge: Theme.spaceL * action.u
         // An action's words are centred; every other row starts at the left edge.
         x: !action.isAction ? leftEdge : (action.width - width + iconRoom) / 2
@@ -120,7 +126,7 @@ Rectangle {
     Row {
         id: panelValue
         objectName: "hubRowValue"
-        visible: !action.special && !action.isInfo && !action.isSlider && !action.isItem
+        visible: !action.special && !action.isInfo && !action.isSlider
         anchors { right: parent.right; rightMargin: Theme.spaceL * action.u; verticalCenter: parent.verticalCenter }
         spacing: Theme.spaceXs * action.u
         readonly property bool arrows: action.isChoice && action.row.choices().length > 1
@@ -159,70 +165,6 @@ Rectangle {
             radius: width / 2
             color: Theme.selectedFill
             Icon { anchors.centerIn: parent; u: action.u; name: "chevron_right"; color: Theme.text }
-        }
-    }
-    // A notification (an item row, RUY-414): the kind's 48 u badge, the title and under it the age and
-    // the detail, compact enough for four of them without a scroll.
-    Rectangle {
-        id: itemBadge
-        objectName: "hubItemBadge"
-        visible: action.isItem
-        x: (action.height - width) / 2
-        anchors.verticalCenter: parent.verticalCenter
-        width: 48 * action.u              // token-ok: compact notification badge, 04 §5
-        height: width
-        radius: width / 2
-        color: Theme.toastBadgeFill(action.isItem ? (action.row.item.kind ?? "info") : "info")
-        Icon {
-            anchors.centerIn: parent
-            u: action.u
-            size: 28            // token-ok: glyph of the compact badge
-            color: Theme.toastColor(action.isItem ? (action.row.item.kind ?? "info") : "info")
-            name: {
-                if (!action.isItem)
-                    return ""
-                const it = action.row.item
-                return (it.icon ?? "") !== "" ? it.icon : Notifications.kindGlyph(it.kind)
-            }
-        }
-    }
-    // A pinned item wears the pin, as in the centre sheet (RUY-638).
-    Icon {
-        id: hubItemPin
-        objectName: "hubItemPin"
-        visible: action.isItem && action.row.item.pinned === true
-        anchors.verticalCenter: parent.verticalCenter
-        x: action.width - width - Theme.spaceL * action.u
-        u: action.u
-        size: 32            // token-ok: as the sheet's pin
-        name: "push_pin"
-        filled: true
-        color: Theme.toastWarning
-    }
-    Column {
-        id: itemTexts
-        visible: action.isItem
-        x: itemBadge.x + itemBadge.width + Theme.spaceS * action.u
-        anchors.verticalCenter: parent.verticalCenter
-        width: action.width - x - Theme.spaceL * action.u - (hubItemPin.visible ? hubItemPin.width + Theme.spaceS * action.u : 0)
-        Text {
-            objectName: "hubItemTitle"
-            width: parent.width
-            textFormat: Text.PlainText      // an app's words: never markup (T-286)
-            text: action.label
-            color: Theme.text
-            font.pixelSize: Theme.typeBody * action.u
-            font.weight: Theme.weightDemiBold
-            elide: Text.ElideRight
-        }
-        Text {
-            objectName: "hubItemDetail"
-            width: parent.width
-            textFormat: Text.PlainText
-            text: action.rowText
-            color: Theme.text
-            font.pixelSize: Theme.typeCaption * action.u
-            elide: Text.ElideRight
         }
     }
     // A reading (an info row, T-452): the label small above, the value under it at the full width, so

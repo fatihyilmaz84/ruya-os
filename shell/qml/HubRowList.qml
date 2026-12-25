@@ -9,17 +9,16 @@ import RuyaShell
 // and never has the focus (the tab's name at large UI sizes, "" for none).
 //
 // A row is a descriptor, the one place its behaviour is written:
-//   { key, label, kind: "toggle" | "choice" | "slider" | "info" | "action" | "item" | "custom",
-//     value(): the text at the right (toggle, choice, slider) or under the label (info; none: the label alone; item: the detail
-//       line under the title),
-//     item (item, a notification): the centre's item; clear() clears it (Start; absent on a pinned one),
+//   { key, label, kind: "toggle" | "choice" | "slider" | "info" | "action" | "custom",
+//     value(): the text at the right (toggle, choice, slider) or under the label (info; none: the label alone),
 //     icon: an icon name before an info row's text (optional),
 //     fraction(): 0..1, how far a slider's bar is full (slider),
 //     activate(): Accept (absent: Accept does nothing), verb: its hint,
 //     adjust(delta): Left/Right, delta -1 or +1 (slider),
 //     choices(): [{ id, name, current }] and select(id) (choice; `async` when the answer comes later),
 //     options(item): the row has an Options menu (Menu, or A held; A then acts on its release); `item` is what it is placed at,
-//     component (custom): what stands in the row's pill (HubRowContent), `button` and spoken() its accessible role and name,
+//     component (custom): what stands in the row's pill (HubRowContent), `button` and spoken() its accessible role and name; `bare`: the component
+//       draws the ground, the ring and the marks itself,
 //     resumes: Accept does what B does, so B's hint is left out }
 // The hints, the delegate, Accept and Left/Right all derive from `kind`. Descriptors hold no texts that move: the delegate reads
 // `value()` in a binding. No row is a slider today: the kind waits for a game's own settings (RUY-407).
@@ -31,6 +30,8 @@ FocusScope {
     property var rows: []
     // HubTab.focusAfter of the tab whose rows these are.
     property var focusAfter: null
+    // HubTab.firstKey.
+    property string firstKey: ""
     property string heading: ""
     // How far the list goes on under this item (a fixed foot stands at its bottom, and there it does not).
     property real overhang: 0
@@ -53,6 +54,8 @@ FocusScope {
     readonly property real headingHeight: actions.headerItem ? (actions.headerItem as Item).height : 0
 
     signal upRequested()
+    // HubTab.keyUsed.
+    signal keyUsed()
 
     readonly property alias contentHeight: actions.contentHeight
 
@@ -91,9 +94,11 @@ FocusScope {
         atFoot = footFixed && at === itemKeys.length - 1
         actions.currentIndex = Math.min(at, listKeys.length - 1)
     }
+    // The row the player comes to: `firstKey`'s, else the first.
+    readonly property int firstAt: Math.max(0, itemKeys.indexOf(firstKey))
     function toFirst() {
         acceptGuard.stop()
-        select(0)
+        select(firstAt)
         actions.positionViewAtBeginning()
         actions.reveal()
     }
@@ -127,6 +132,7 @@ FocusScope {
     }
     // Elsewhere a held A acts once: what it opened may have put another row under it (Power: Sleep).
     function accept(event) {
+        keyUsed()
         if (acceptGuard.running)
             event.accepted = true
         else if (current?.options)
@@ -155,7 +161,6 @@ FocusScope {
         case "choice": return row.choices().length < 2 ? []
                               : [{ action: "accept", text: qsTr("Next") }, { actions: ["left", "right"], text: qsTr("Change") }]
         case "toggle": return accept(qsTr("Toggle"))
-        case "item": return [...accept(qsTr("Open")), ...(row.clear ? [{ action: "options", text: qsTr("Clear") }] : [])]
         }
         return [...accept(qsTr("Open")), ...(row.options ? [{ action: "options", text: qsTr("Options") }] : [])]
     }
@@ -237,19 +242,22 @@ FocusScope {
         }
 
         // Brings the current row into view and keeps it clear of the fade at the edge that hides
-        // rows (`spaceL` high, T-450): it is never drawn under a fade it could have been moved from. The first row
-        // shows what stands over it when both have room; a row too high to clear both fades stands `spaceXs` under the
-        // top, where the content goes on that far, so that the top of the next one shows.
+        // rows (`spaceL` high, T-450): it is never drawn under a fade it could have been moved from. The first row, or the one
+        // the player comes to, shows what stands over it when both have room; a row too high to clear both fades stands
+        // `spaceXs` under the top, where the content goes on that far, so that the top of the next one shows. One that is
+        // being read (`readOn`) stays where it is.
         function reveal() {
             const item = currentItem
             if (!item)
                 return
-            const fade = Theme.spaceL * box.u
+            const fade = Theme.spaceL * box.u, span = readSpan(item)
             let y = contentY
             if (box.onBar)
                 y = originY
-            else if (currentIndex === 0 && item.y + item.height - originY <= height)
+            else if (currentIndex <= box.firstAt && item.y + item.height - originY <= height)
                 y = originY
+            else if (span)
+                y = y < span.from - 0.5 || y > span.to + 0.5 ? span.from : y
             else if (item.height + 2 * fade > height)
                 y = item.y - Theme.spaceXs * box.u
             else if (item.y - y < fade)
@@ -257,6 +265,25 @@ FocusScope {
             else if (item.y + item.height - y > height - fade)
                 y = item.y + item.height + fade - height
             contentY = Math.max(originY, Math.min(originY + contentHeight - height, y))
+        }
+        // A row higher than the list (a long notification) is read from its top to its end with Down and Up before they leave
+        // it: where that starts and ends, as `contentY`; null for a row that fits.
+        function readSpan(row) {
+            const gap = Theme.spaceXs * box.u, end = Math.min(row.y + row.height + gap, originY + contentHeight)
+            return row.height + gap <= height ? null : { from: row.y - gap, to: end - height }
+        }
+        // One step through it, a line less than what the two fades leave, so that no line is missed. False at its end.
+        function readOn(step) {
+            const span = currentItem ? readSpan(currentItem) : null
+            if (!span)
+                return false
+            const line = Math.round(Theme.typeBody * Theme.lineFactor * box.u)
+            const y = Math.max(span.from, Math.min(span.to, contentY + step * Math.max(line, height - 2 * Theme.spaceL * box.u - line)))
+            if (Math.abs(y - contentY) < 1)
+                return false
+            contentY = y
+            Sfx.navigate()
+            return true
         }
         // The current row's place decides. A row is current before the view has laid it out, at 0 or at an estimate: its real
         // place comes with the layout, as a change of its y.
@@ -279,10 +306,13 @@ FocusScope {
             const row = box.current
             const sideways = event.key === Qt.Key_Left || event.key === Qt.Key_Right
             const delta = event.key === (actions.LayoutMirroring.enabled ? Qt.Key_Left : Qt.Key_Right) ? 1 : -1
+            const step = event.key === Qt.Key_Down ? 1 : event.key === Qt.Key_Up ? -1 : 0
             event.accepted = true
-            if (event.key === Qt.Key_Down || event.key === Qt.Key_Up)
+            if (step !== 0)
                 acceptGuard.stop()
-            if (event.key === Qt.Key_Down && box.footFixed && currentIndex === count - 1) {
+            if (step !== 0 && readOn(step)) {
+                // it is still the current row
+            } else if (event.key === Qt.Key_Down && box.footFixed && currentIndex === count - 1) {
                 box.atFoot = true
                 Sfx.navigate()
             } else if (event.key === Qt.Key_Down) {
@@ -299,15 +329,11 @@ FocusScope {
             } else if (event.key === Qt.Key_Menu && row?.options) {
                 if (!event.isAutoRepeat)
                     box.openOptions()
-            } else if ((event.key === Qt.Key_Menu || event.key === Qt.Key_Delete) && row?.kind === "item") {
-                // Start clears the item, as in the centre sheet; a pinned one has no clear().
-                if (row.clear && !event.isAutoRepeat) {
-                    Sfx.select()
-                    row.clear()
-                }
             } else {
                 event.accepted = false
             }
+            if (event.accepted || event.key === Qt.Key_Menu)
+                box.keyUsed()
         }
 
         delegate: HubRow {
@@ -352,12 +378,13 @@ FocusScope {
         }
     }
 
-    // A fade's height: no more than the gap between the region's edge and the focused row, so that its ring is whole.
+    // A fade's height: no more than the gap between the region's edge and the focused row, so that its ring is whole. Over a row
+    // that goes on past that edge it is the whole fade.
     readonly property real gapAbove: (actions.currentItem?.y ?? 0) - actions.contentY
     readonly property real gapBelow: actions.height - gapAbove - (actions.currentItem?.height ?? 0)
     function fadeHeight(gap) {
         const full = Theme.spaceL * u
-        return onBar || atFoot ? full : Math.max(0, Math.min(full, gap))
+        return onBar || atFoot || gap < -1 ? full : Math.max(0, Math.min(full, gap))
     }
     Rectangle {
         objectName: "hubMoreAbove"

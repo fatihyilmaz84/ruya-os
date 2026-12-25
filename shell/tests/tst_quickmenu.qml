@@ -219,39 +219,27 @@ Item {
             keyClick(Qt.Key_Escape)
         }
 
-        // The Notifications panel (RUY-414) at its fullest: Quiet mode, four items (one pinned, long words), Clear all
-        // and See all, seven rows, never a scroll at 100 % UI size.
-        function test_the_notifications_panel_fits_data() {
+        // The Notifications tab (04 §5.11): Quiet mode, four items and the top of a fifth, at rest and with short texts.
+        function test_the_notifications_tab_shows_four_and_the_next_data() {
             return [{ tag: "720p", parentItem: host }, { tag: "1080p", parentItem: bigHost }]
         }
-        function test_the_notifications_panel_fits(data) {
+        function test_the_notifications_tab_shows_four_and_the_next(data) {
             start(data.parentItem)
-            const words = "A rather long notification title that has to be cut off at the end of the row"
             for (let i = 0; i < 5; ++i)
-                Notifications.show(words + " " + i, "info", "", "", "And a detail that is long as well, to be cut", { source: "devices" })
-            Notifications.showSticky("fit-pinned", words, "warning", "", "Pinned", "", "", { source: "updates", pinned: true })
+                Notifications.show("Item " + i, "info", "", "", "Detail", { source: "devices" })
+            Notifications.showSticky("fit-pinned", "Pinned", "warning", "", "Detail", "", "", { source: "updates", pinned: true })
             tryVerify(() => NotificationCentre.count === 6, 2000)
             openHub()
             const menu = find("systemPanel")
-            HubKeys.goTo(tc, "notifications:quiet")
+            HubKeys.openTab(tc, "notifications")
             tryCompare(menu, "settled", true)
-            const list = find("hubRows")
-            compare(menu.itemKeys.length, 7, "Quiet mode, four items, Clear all, See all")
-            compare(list.count, 7)
-            allRowsBuilt(list)
-            verify(list.contentHeight <= list.height + 0.5, "the rows fit: " + list.contentHeight + " in " + list.height)
-            verify(!find("hubMoreBelow").needed && !find("hubMoreAbove").needed, "no scroll cue")
-            const panel = find("guidePanel")
-            const top = panel.mapToItem(tc.shell, 0, 0).y
-            verify(top >= menu.marginY - 0.5, "the panel starts inside the safe area: " + top)
-            verify(top + panel.height <= menu.height - menu.marginY - menu.bottomReserve + 0.5,
-                   "and ends above the hint bar: " + (top + panel.height))
-            for (let i = 0; i < list.count; ++i) {
-                const row = list.itemAtIndex(i)
-                verify(row, "row " + i + " is built")
-                const y = row.mapToItem(list, 0, 0).y
-                verify(y >= -0.5 && y + row.height <= list.height + 0.5, menu.itemKeys[i] + " lies inside the list")
-            }
+            const list = find("hubRows"), u = tc.shell.u
+            compare(menu.itemKeys.length, 7, "Quiet mode and every item")
+            const bottom = i => list.itemAtIndex(i).mapToItem(list, 0, list.itemAtIndex(i).height).y
+            verify(bottom(4) <= list.height - Theme.spaceL * u, "four items clear of the fade: " + bottom(4) + " of " + list.height)
+            const next = list.itemAtIndex(5).mapToItem(list, 0, 0).y
+            verify(next < list.height - 12 * u, "the top of the fifth shows: " + next)
+            verify(find("hubMoreBelow").needed && !find("hubMoreAbove").needed, "and the fade says there are more")
             keyClick(Qt.Key_Escape)
             Notifications.remove("fit-pinned")
             NotificationCentre.mockReset()

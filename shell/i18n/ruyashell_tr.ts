@@ -2613,7 +2613,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 sa %2 dk</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+11"/>
         <source>Today</source>
         <translation>Bugün</translation>
     </message>
@@ -3683,17 +3683,17 @@ Bu geri alınamaz.</translation>
         <translation>%1 süredir açık · %2 kullanıldı</translation>
     </message>
     <message>
-        <location line="+64"/>
+        <location line="+49"/>
         <source>No app running</source>
         <translation>Çalışan uygulama yok</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+1"/>
         <source>An app you start shows up here.</source>
         <translation>Başlattığınız uygulama burada görünür.</translation>
     </message>
     <message>
-        <location line="-88"/>
+        <location line="-64"/>
         <source>Home</source>
         <translation>Ana ekran</translation>
     </message>
@@ -3790,7 +3790,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HubNotificationsTab</name>
     <message>
-        <location filename="../qml/HubNotificationsTab.qml" line="+15"/>
+        <location filename="../qml/HubNotificationsTab.qml" line="+30"/>
         <source>Quiet mode</source>
         <translation>Sessiz mod</translation>
     </message>
@@ -3810,36 +3810,14 @@ Bu geri alınamaz.</translation>
         <translation>Kapalı</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+64"/>
         <source>No notifications</source>
         <translation>Bildirim yok</translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>Clear all</source>
-        <translation>Tümünü temizle</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+4"/>
-        <source>See all (%n)</source>
-        <translation>
-            <numerusform>Tümünü gör (%n)</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>Open</source>
-        <translation>Aç</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Clear</source>
-        <translation>Temizle</translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>%1 · %2</source>
-        <translation>%1 · %2</translation>
+        <location line="+1"/>
+        <source>New ones show up here.</source>
+        <translation>Yenileri burada görünür.</translation>
     </message>
 </context>
 <context>
@@ -3904,7 +3882,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HubRow</name>
     <message>
-        <location filename="../qml/HubRow.qml" line="+31"/>
+        <location filename="../qml/HubRow.qml" line="+33"/>
         <location line="+1"/>
         <source>%1, %2</source>
         <translation>%1, %2</translation>
@@ -3913,7 +3891,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HubRowList</name>
     <message>
-        <location filename="../qml/HubRowList.qml" line="+151"/>
+        <location filename="../qml/HubRowList.qml" line="+160"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -3938,18 +3916,12 @@ Bu geri alınamaz.</translation>
         <translation>Aç/Kapat</translation>
     </message>
     <message>
-        <location line="+1"/>
         <location line="+2"/>
         <source>Open</source>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-2"/>
-        <source>Clear</source>
-        <translation>Temizle</translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location line="+0"/>
         <source>Options</source>
         <translation>Seçenekler</translation>
     </message>
@@ -5481,33 +5453,22 @@ Bu geri alınamaz.</translation>
 <context>
     <name>NotificationCentreView</name>
     <message>
-        <location filename="../qml/NotificationCentreView.qml" line="+97"/>
-        <source>Clear all</source>
-        <translation>Tümünü temizle</translation>
-    </message>
-    <message>
-        <location line="+34"/>
+        <location filename="../qml/NotificationCentreView.qml" line="+68"/>
         <source>Toggle</source>
         <translation>Aç/Kapat</translation>
     </message>
     <message>
-        <location line="-56"/>
-        <source>Open</source>
-        <translation>Aç</translation>
+        <location line="-2"/>
+        <source>Back</source>
+        <translation>Geri</translation>
     </message>
     <message>
-        <location line="+21"/>
-        <source>Clear</source>
-        <translation>Temizle</translation>
-    </message>
-    <message>
-        <location line="+41"/>
+        <location line="+8"/>
         <source>Options</source>
         <translation>Seçenekler</translation>
     </message>
     <message>
-        <location line="+125"/>
-        <location line="+17"/>
+        <location line="+113"/>
         <source>Notifications</source>
         <translation>Bildirimler</translation>
     </message>
@@ -5517,7 +5478,7 @@ Bu geri alınamaz.</translation>
         <translation>Sessiz mod</translation>
     </message>
     <message>
-        <location line="+165"/>
+        <location line="+134"/>
         <source>No notifications</source>
         <translation>Bildirim yok</translation>
     </message>
@@ -5528,9 +5489,27 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>NotificationItems</name>
+    <message>
+        <location filename="../qml/NotificationItems.qml" line="+78"/>
+        <source>Open</source>
+        <translation>Aç</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Clear</source>
+        <translation>Temizle</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Clear all</source>
+        <translation>Tümünü temizle</translation>
+    </message>
+</context>
+<context>
     <name>NotificationRow</name>
     <message>
-        <location filename="../qml/NotificationRow.qml" line="+72"/>
+        <location filename="../qml/NotificationRow.qml" line="+76"/>
         <source>Pinned</source>
         <translation>Sabitlendi</translation>
     </message>
@@ -5538,14 +5517,6 @@ Bu geri alınamaz.</translation>
         <location line="+0"/>
         <source>New</source>
         <translation>Yeni</translation>
-    </message>
-</context>
-<context>
-    <name>NotificationSheet</name>
-    <message>
-        <location filename="../qml/NotificationSheet.qml" line="+112"/>
-        <source>Close</source>
-        <translation>Kapat</translation>
     </message>
 </context>
 <context>
@@ -5591,11 +5562,6 @@ Bu geri alınamaz.</translation>
         <location line="+2"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
-    </message>
-    <message>
-        <location line="+31"/>
-        <source>Back</source>
-        <translation>Geri</translation>
     </message>
 </context>
 <context>
@@ -7207,7 +7173,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>QuickMenu</name>
     <message>
-        <location filename="../qml/QuickMenu.qml" line="+259"/>
+        <location filename="../qml/QuickMenu.qml" line="+251"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
@@ -7999,7 +7965,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1117"/>
+        <location filename="../qml/Shell.qml" line="+1113"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -8015,7 +7981,7 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+601"/>
+        <location line="+606"/>
         <source>Could not close the running app</source>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
@@ -8025,7 +7991,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyun zorla kapatılamadı</translation>
     </message>
     <message>
-        <location line="+317"/>
+        <location line="+324"/>
         <source>The screen did not answer, so the previous resolution is back</source>
         <translation>Ekran yanıt vermedi, bu yüzden önceki çözünürlük geri geldi</translation>
     </message>
@@ -8051,15 +8017,15 @@ Bu geri alınamaz.</translation>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-1147"/>
-        <location line="+891"/>
+        <location line="-1152"/>
+        <location line="+896"/>
         <location line="+261"/>
-        <location line="+1332"/>
+        <location line="+1312"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-3007"/>
+        <location line="-2999"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -8084,13 +8050,13 @@ Bu geri alınamaz.</translation>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+154"/>
+        <location line="+161"/>
         <source>Switch to</source>
         <translation>Geçiş yap</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+1157"/>
+        <location line="+1162"/>
         <source>App options</source>
         <translation>Uygulama seçenekleri</translation>
     </message>
@@ -8123,15 +8089,15 @@ Bu geri alınamaz.</translation>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-1145"/>
-        <location line="+898"/>
+        <location line="-1150"/>
+        <location line="+903"/>
         <location line="+250"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="-1149"/>
-        <location line="+1153"/>
+        <location line="-1154"/>
+        <location line="+1158"/>
         <source>Close app</source>
         <translation>Uygulamayı kapat</translation>
     </message>
@@ -8203,7 +8169,7 @@ Bu geri alınamaz.</translation>
         <translation>Son güncelleme geri alındı</translation>
     </message>
     <message>
-        <location line="+995"/>
+        <location line="+975"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -8220,7 +8186,7 @@ Bu geri alınamaz.</translation>
         <translation>Seçenekler</translation>
     </message>
     <message>
-        <location line="+271"/>
+        <location line="+270"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>Seçilen ses teması kullanılamıyor</translation>
     </message>
@@ -8230,12 +8196,12 @@ Bu geri alınamaz.</translation>
         <translation>Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
-        <location line="-337"/>
+        <location line="-334"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2915"/>
+        <location line="-2909"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -8252,18 +8218,18 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+418"/>
         <location line="+27"/>
-        <location line="+155"/>
+        <location line="+160"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1084"/>
+        <location line="+1091"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+1274"/>
+        <location line="+1254"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
@@ -8275,7 +8241,7 @@ Bu geri alınamaz.</translation>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+258"/>
+        <location line="+257"/>
         <source>mock services</source>
         <translation>sahte hizmetler</translation>
     </message>

@@ -4,11 +4,10 @@ import RuyaShell
 import "SettingsNav.js" as SettingsNav
 import "HubKeys.js" as HubKeys
 
-// The Hub's Notifications panel and Settings > Notifications (RUY-414, 02 §1.2/§1.6, T-245): the panel's
-// rows and keys (focus lands on Quiet mode, A and Start on items, Clear all, See all opens the centre above
-// the Hub over the frozen game, Back returns), quiet hours on a fake clock, the per-source switches, the
-// settings rows (Show each for drives the toast time, Clear history asks first). Mock backends; signs in as
-// Ada (p2); controller keys only. The fit of the panel at 720p and 1080p is in tst_quickmenu.
+// The Hub's Notifications tab and Settings > Notifications (RUY-2035, RUY-414, 02 §1.2/§1.6): the tab's rows, focus and keys
+// (every item in the page's order, the first one focused; A, the Options menu, clearing), what makes the items read, the whole
+// text, an app's action going back to the app, quiet hours on a fake clock, the per-source switches, the settings rows (Show each
+// for drives the toast time, Clear history asks first). Mock backends; signs in as Ada (p2); controller keys only.
 Item {
     id: host
     width: 1280
@@ -56,7 +55,6 @@ Item {
 
         function find(name) { return findChild(tc.shell, name) }
         function menu() { return find("systemPanel") }
-        function sheet() { return find("notificationSheet") }
         function focusedKey() { return menu().currentKey }
 
         function start() {
@@ -96,6 +94,8 @@ Item {
             Notifications.front = ""
             Notifications.overlayOpen = false
             DeviceSettings.language = "en"
+            DeviceSettings.overscan = 0.05
+            Display.setUiScale(0)
             NotificationCentre.mockReset()
             NotificationCentre.mockSetNow(-1)
             TimeZone.mockSetNow(-1)
@@ -135,11 +135,6 @@ Item {
             tryCompare(menu(), "settled", true)
         }
 
-        function openPanel() {
-            HubKeys.goTo(tc, "notifications:quiet")
-            compare(menu().itemKeys[0], "notifications:quiet", "the first row")
-        }
-
         function itemTitled(title) { return NotificationCentre.items.find(i => i.title === title) }
         function post(title, at, options, detail) {
             NotificationCentre.mockSetNow(at)
@@ -171,204 +166,430 @@ Item {
             tryVerify(() => NotificationCentre.quietHours.enabled === on && NotificationCentre.quietHours.from === from, 2000)
         }
 
-        // ---- the panel ----------------------------------------------------------------------------------
+        // ---- the tab ------------------------------------------------------------------------------------
 
-        function test_hub_panel_focus() {
+        function rowFocused(id) { return HubKeys.rowOf(tc, keyOf(id))?.focused === true && focusedKey() === keyOf(id) }
+        function keyOf(id) { return "notifications:n:" + id }
+        function idOf(title) { return itemTitled(title).id }
+        // The NotificationRow of the item with that title.
+        function noteOf(title) { return findChild(HubKeys.rowOf(tc, keyOf(idOf(title))), "hubNotification") }
+        function titles() { return menu().itemKeys.slice(1).map(k => NotificationCentre.items.find(i => keyOf(i.id) === k).title) }
+        function options() { return find("optionsMenu") }
+        function dot() { return findChild(find("hubTabBar"), "navDot_notifications").visible }
+        function openTab() {
+            openHub()
+            HubKeys.openTab(tc, "notifications")
+        }
+        function pin(title, body, extra) {
+            Notifications.keep("pin", title, "warning", "", body ?? "", Object.assign({ pinned: true, source: "updates" }, extra ?? {}))
+            tryVerify(() => itemTitled(title) !== undefined, 2000)
+        }
+        // Chooses `id` in the Options menu of the focused item.
+        function choose(id) {
+            keyClick(Qt.Key_Menu)
+            tryVerify(() => options().shown && options().activeFocus, 2000, "its menu is open")
+            const at = options().rows.findIndex(r => r.id === id)
+            verify(at >= 0, id)
+            for (let i = 0; i < at; ++i)
+                keyClick(Qt.Key_Down)
+            compare(options().currentId, id)
+            keyClick(Qt.Key_Return)
+            verify(!options().shown)
+        }
+
+        // The focused row is whole in the list.
+        function rowInView() {
+            const list = find("hubRows"), item = list.currentItem, y = item.y - list.contentY
+            return item.focused && y >= -0.5 && y + item.height <= list.height + 0.5
+        }
+        // The lines of the item's detail that stand clear of the list's edges and their fades now.
+        function readableLines(note) {
+            const body = findChild(note, "notificationBody"), list = find("hubRows"), above = find("hubMoreAbove"), below = find("hubMoreBelow")
+            const from = above.visible ? above.height : 0, to = list.height - (below.visible ? below.height : 0), lines = []
+            for (let i = 0; i < body.lineCount; ++i) {
+                if (body.mapToItem(list, 0, i * note.detailLine).y >= from - 0.5 && body.mapToItem(list, 0, (i + 1) * note.detailLine).y <= to + 0.5)
+                    lines.push(i)
+            }
+            return lines
+        }
+
+        function test_the_whole_list_in_the_pages_order() {
             start()
-            // Four items: a pinned one first, then the newest; one with an action (an app's), one plain.
-            post("Old plain", tc.t0 - 3 * 60000)
-            NotificationCentre.mockSetNow(tc.t0 - 2 * 60000)
-            Notifications.showSticky("update-restart", "Restarting soon", "warning", "", "To finish the update", "", "",
-                                     { source: "updates", pinned: true })
-            NotificationCentre.mockSetNow(tc.t0 - 60000)
-            NotificationCentre.mockAppNotify({ appId: "org.example.Game", title: "Match found", body: "Ready in 30 s", kind: "success",
-                                               actions: [{ id: "accept", label: "Join" }, { id: "later", label: "Later" }] })
-            post("Newest plain", tc.t0)
-            tryCompare(NotificationCentre, "count", 4)
+            for (let i = 0; i < 6; ++i)
+                post("Item " + i, tc.t0 - (10 - i) * 60000, {}, "Detail")
+            pin("Restarting soon", "To finish the update")
             dropToasts()
             playRacer()
             openHub()
-            // Every Hub open shows the game as paused (the panel is opened over the frozen game).
-            tryVerify(() => Session.running.length === 1 && Session.running[0].frozen === true, 2000, "the game is frozen")
-            verify(findChild(find("hubTabBar"), "navDot_notifications").visible, "unread items: the tab carries a dot")
-            // RB: the tab, the focus lands on Quiet mode.
-            openPanel()
-            compare(focusedKey(), "notifications:quiet", "focus lands on Quiet mode")
-            verify(find("quickMenuItem_notifications:quiet").focused)
-            compare(find("hubPanelTitle").text, "Notifications")
-            const order = NotificationCentre.items.map(i => "notifications:n:" + i.id)
-            compare(menu().itemKeys, ["notifications:quiet", ...order, "notifications:clear", "notifications:all"],
-                    "Quiet mode, the items (pinned first), Clear all, See all")
-            compare(NotificationCentre.items[0].title, "Restarting soon", "pinned first")
+            verify(dot(), "unread items: the tab carries a dot")
+            HubKeys.openTab(tc, "notifications")
+            compare(menu().itemKeys[0], "notifications:quiet")
+            compare(titles(), ["Restarting soon", "Item 5", "Item 4", "Item 3", "Item 2", "Item 1", "Item 0"], "pinned first, then the newest; all of them")
+            verify(rowFocused(idOf("Restarting soon")), "the focus comes to the first item, not to Quiet mode")
+            compare(find("hubRows").contentY, find("hubRows").originY, "with Quiet mode over it")
+            const u = tc.shell.u, row = HubKeys.rowOf(tc, focusedKey()), note = noteOf("Item 5")
+            fuzzyCompare(row.height, 112 * u, 0.5)
+            fuzzyCompare(HubKeys.rowOf(tc, "notifications:quiet").height, 76 * u, 0.5)
+            fuzzyCompare(row.width, 688 * u, 0.5)
+            fuzzyCompare(HubKeys.rowOf(tc, keyOf(idOf("Item 5"))).y - row.y - row.height, 16 * u, 0.5, "16 apart")
+            fuzzyCompare(findChild(note, "notificationCard").radius, Theme.radiusL * u, 0.01)
+            const title = findChild(note, "notificationTitle"), detail = findChild(note, "notificationBody")
+            const above = title.mapToItem(note, 0, 0).y, below = note.height - detail.mapToItem(note, 0, detail.height).y
+            verify(above >= 20 * u && Math.abs(above - below) <= 2, "free space above and below: " + above + ", " + below)
+            // Every one is reached with Down, whole, and Up leads back over Quiet mode to the bar.
+            for (let i = 1; i < menu().itemKeys.length; ++i) {
+                compare(focusedKey(), menu().itemKeys[i])
+                tryVerify(() => rowInView(), 2000, focusedKey() + " is in view")
+                keyClick(Qt.Key_Down)
+            }
+            compare(focusedKey(), keyOf(idOf("Item 0")), "the last one")
+            for (let i = 0; i < 7; ++i)
+                keyClick(Qt.Key_Up)
+            compare(focusedKey(), "notifications:quiet")
             compare(hintText(), "accept Toggle, back Resume, tabPrev_tabNext Tabs")
-            // Quiet mode toggles by A.
+            keyClick(Qt.Key_Up)
+            verify(find("hubTabBar").activeFocus)
+            keyClick(Qt.Key_Return)
+            verify(rowFocused(idOf("Restarting soon")), "from the bar too: the first item")
+            compare(tc.shell.focusRepairs, 0)
+        }
+
+        // As many as the centre keeps: the last one is reached.
+        function test_fifty_items() {
+            start()
+            for (let i = 0; i < 50; ++i)
+                NotificationCentre.mockAppNotify({ appId: "org.example.Game", title: "Item " + i, body: "Detail", kind: "info" })
+            tryCompare(NotificationCentre, "count", 50)
+            dropToasts()
+            openHub()
+            keyClick(Qt.Key_PageDown)
+            compare(menu().itemKeys.length, 51)
+            for (let i = 0; i < 60; ++i)
+                keyClick(Qt.Key_Down)
+            compare(focusedKey(), menu().itemKeys[50])
+            tryVerify(() => rowInView(), 2000, "in view")
+        }
+
+        function test_quiet_mode_in_the_tab() {
+            start()
+            openTab()
+            const row = HubKeys.rowOf(tc, "notifications:quiet")
+            compare(findChild(row, "hubValueText").text, "Off")
             keyClick(Qt.Key_Return)
             tryCompare(NotificationCentre, "quiet", true)
-            compare(findChild(find("quickMenuItem_notifications:quiet"), "hubValueText").text, "On")
+            compare(findChild(row, "hubValueText").text, "On")
             keyClick(Qt.Key_Return)
             tryCompare(NotificationCentre, "quiet", false)
-            // Down to the pinned item: no Start (it cannot be cleared), A has nothing to run: the hint says only Back.
-            keyClick(Qt.Key_Down)
-            compare(focusedKey(), order[0])
-            verify(find("quickMenuItem_" + order[0]).focused)
-            compare(hintText(), "back Resume, tabPrev_tabNext Tabs", "a pinned item without an action: nothing to press")
-            keyClick(Qt.Key_Menu)
-            wait(50)
-            compare(NotificationCentre.count, 4, "Start does not clear a pinned item")
-            // The next item is the newest plain one: its detail carries the age; Start (the options button) clears it.
-            keyClick(Qt.Key_Down)
-            compare(focusedKey(), order[1])
-            compare(find("quickMenuItem_" + order[1]).Accessible.name, "Newest plain, Just now")
-            compare(hintText(), "accept Clear, options Clear, back Resume, tabPrev_tabNext Tabs")
-            keyClick(Qt.Key_Menu)
-            tryCompare(NotificationCentre, "count", 3)
-            tryVerify(() => itemTitled("Newest plain") === undefined)
-            compare(focusedKey(), order[2], "the focus stays in place: the next row took the cleared row's place")
-            verify(find("quickMenuItem_" + order[2]).focused)
-            // The app's item: A runs its first action (the item goes: Invoke), the age reads "1 min ago".
-            compare(find("quickMenuItem_" + order[2]).Accessible.name, "Match found, 1 min ago · Ready in 30 s")
-            compare(hintText(), "accept Join, options Clear, back Resume, tabPrev_tabNext Tabs")
-            keyClick(Qt.Key_Return)
-            tryCompare(NotificationCentre, "count", 2)
-            compare(NotificationCentre.mockCalls("invoke"), 1)
-            tryVerify(() => itemTitled("Match found") === undefined)
-            // The plain old one: A (no action, no app) clears it.
-            tryVerify(() => focusedKey() === order[3], 2000, "the focus moves on to the old item")
-            keyClick(Qt.Key_Return)
-            tryCompare(NotificationCentre, "count", 1)
-            // Only the pinned one is left: Clear all is gone, the focus is on the row that took its place.
-            tryVerify(() => menu().itemKeys.indexOf("notifications:clear") < 0, 2000, "nothing to clear: no Clear all")
-            compare(focusedKey(), "notifications:all", "the last row takes the focus")
-            compare(find("quickMenuItem_notifications:all").Accessible.name, "See all (1)")
-            // See all: the centre opens above the Hub, the game stays frozen, the Hub stays open.
-            keyClick(Qt.Key_Return)
-            tryVerify(() => sheet().shown, 2000, "See all opens the centre")
-            tryVerify(() => sheet().opacity >= 1, 2000)
-            verify(menu().open, "the Hub stays open under the sheet")
-            compare(find("modalLayer").z, 15, "the modal layer is not raised (RUY-638)")
-            verify(sheet().z > menu().z, "the sheet is above the Hub: " + sheet().z + " over " + menu().z)
-            verify(sheet().parent !== find("modalLayer"), "the sheet is not in the modal layer")
-            verify(Session.running[0].frozen === true, "the game stays frozen")
-            tryVerify(() => find("centreList").activeFocus, 2000, "the sheet has the focus")
-            compare(hintText(), "back Close", "the sheet says its own buttons (a pinned row without an action)")
-            // Back closes the sheet only; the focus is on See all again.
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => !sheet().shown, 2000, "Back closes the sheet")
-            verify(menu().open, "the Hub is still open")
-            tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub has the focus back")
-            compare(focusedKey(), "notifications:all", "on See all")
-            verify(find("quickMenuItem_notifications:all").focused)
-            compare(menu().currentTab, "notifications")
-            verify(Session.running[0].frozen === true)
-            // Back: the Hub closes and the game is thawed.
-            keyClick(Qt.Key_Escape)
-            tryCompare(menu(), "open", false)
-            tryVerify(() => Session.running[0].frozen === false, 2000, "the game thaws")
-            compare(tc.shell.focusRepairs, 0)
         }
 
-        function test_clear_all_keeps_pinned_and_hides_when_nothing_to_clear() {
-            start()
-            post("One", tc.t0 - 60000)
-            post("Two", tc.t0)
-            Notifications.showSticky("update-restart", "Restarting soon", "warning", "", "", "", "", { source: "updates", pinned: true })
-            tryCompare(NotificationCentre, "count", 3)
-            openHub()
-            openPanel()
-            HubKeys.goTo(tc, "notifications:clear")
-            compare(hintText(), "accept Clear all, back Close, tabPrev_tabNext Tabs")
-            keyClick(Qt.Key_Return)
-            tryCompare(NotificationCentre, "count", 1)
-            compare(NotificationCentre.items[0].pinned, true)
-            tryVerify(() => menu().itemKeys.indexOf("notifications:clear") < 0)
-            compare(focusedKey(), "notifications:all")
-            compare(tc.shell.focusRepairs, 0)
+        function test_the_empty_tab_data() {
+            return [{ tag: "100 %", percent: 100 }, { tag: "150 %", percent: 150 }, { tag: "200 %, edge 10 %", percent: 200, overscan: 0.1 }]
         }
-
-        function test_empty_panel_has_no_see_all() {
+        function test_the_empty_tab(data) {
+            DeviceSettings.language = "tr"
+            DeviceSettings.overscan = data.overscan ?? 0.05
+            Display.setUiScale(data.percent)
+            tryCompare(Theme, "uiScale", data.percent / 100)
             start()
             openHub()
-            verify(!findChild(find("hubTabBar"), "navDot_notifications").visible, "nothing unread: no dot")
-            openPanel()
-            compare(menu().itemKeys, ["notifications:quiet", "notifications:none"], "No notifications, and no See all (0)")
-            tryVerify(() => find("quickMenuItem_notifications:none") !== null, 2000)
-            compare(find("quickMenuItem_notifications:all"), null)
+            verify(!dot(), "nothing unread: no dot")
+            HubKeys.openTab(tc, "notifications")
+            compare(menu().itemKeys, ["notifications:quiet"])
             compare(focusedKey(), "notifications:quiet")
+            const words = find("hubNotificationsEmpty"), title = findChild(words, "hubEmptyTitle"), quiet = HubKeys.rowOf(tc, "notifications:quiet")
+            compare(title.text, "Bildirim yok")
+            verify(words.visible && title.visible)
+            tryVerify(() => quiet.focused, 2000)
+            const panel = find("guidePanel")
+            verify(words.mapToItem(panel, 0, 0).y >= quiet.mapToItem(panel, 0, quiet.height).y - 0.5, "under Quiet mode")
+            verify(words.mapToItem(panel, 0, words.height).y <= panel.height + 0.5, "inside the panel")
+            compare(findChild(words, "hubEmptyLine").visible && findChild(words, "hubEmptyIcon").visible, data.percent < 200, "without the glyph and the second line where they have no room")
             keyClick(Qt.Key_Down)
-            compare(focusedKey(), "notifications:none", "the reading can be reached")
+            compare(focusedKey(), "notifications:quiet", "the words are no stop")
+            post("Late", tc.t0)
+            tryVerify(() => !words.visible && menu().itemKeys.length === 2, 2000)
+            compare(focusedKey(), "notifications:quiet", "an arrival leaves the focus where it is")
             keyClick(Qt.Key_Escape)
             tryCompare(menu(), "open", false)
         }
 
-        // Down to Clear in the menu of the sheet's focused item, an app-less one without an action: its first row.
-        function clearInSheet() {
-            keyClick(Qt.Key_Menu)
-            const options = find("centreOptions")
-            tryVerify(() => options.shown && options.activeFocus, 2000, "the item's menu, over the sheet")
-            compare(hintText(), "accept Select, back Close")
-            compare(options.currentId, "clear")
-            keyClick(Qt.Key_Return)
-            verify(!options.shown)
-        }
+        // ---- read or not --------------------------------------------------------------------------------
 
-        function test_back_from_the_sheet_returns_to_see_all() {
+        // LB and RB through the tab: nothing is read, whatever way he goes.
+        function test_passing_the_tab_reads_nothing() {
             start()
-            post("One", tc.t0 - 60000)
-            post("Two", tc.t0)
+            post("One", tc.t0)
             dropToasts()
             openHub()
-            openPanel()
-            HubKeys.goTo(tc, "notifications:all")
-            keyClick(Qt.Key_Return)
-            tryVerify(() => sheet().shown && find("centreList").activeFocus, 2000)
-            // Clear the focused item from its menu, the sheet's own: the Hub's rows are rebuilt under it.
-            clearInSheet()
-            tryCompare(NotificationCentre, "count", 1)
+            for (const key of [Qt.Key_PageDown, Qt.Key_PageDown, Qt.Key_PageUp, Qt.Key_PageUp]) {
+                keyClick(key)
+                if (menu().currentTab === "notifications")
+                    verify(find("hubNotificationsLook").running, "it has not been looked at yet")
+            }
+            compare(menu().currentTab, "apps")
+            compare(NotificationCentre.unreadCount, 1)
+            verify(dot())
+            compare(NotificationCentre.mockCalls("markRead"), 0)
             keyClick(Qt.Key_Escape)
-            tryVerify(() => !sheet().shown, 2000)
-            tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub has the focus back")
-            compare(focusedKey(), "notifications:all", "Back lands on See all")
-            verify(find("quickMenuItem_notifications:all").focused)
-            // Clear the rest in the sheet: See all itself goes, the focus lands on a row that exists.
-            keyClick(Qt.Key_Return)
-            tryVerify(() => sheet().shown && find("centreList").activeFocus, 2000)
-            clearInSheet()
-            tryCompare(NotificationCentre, "count", 0)
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => !sheet().shown, 2000)
-            tryVerify(() => find("systemActions").activeFocus, 2000)
-            verify(menu().itemKeys.includes(focusedKey()), "the focus is on a row")
-            compare(menu().itemKeys.indexOf("notifications:all"), -1)
-            compare(tc.shell.focusRepairs, 0)
+            tryCompare(menu(), "visible", false)
+            compare(NotificationCentre.unreadCount, 1, "nor by closing the Hub on another tab")
         }
 
-        function test_a_on_a_pinned_item_with_nothing_to_run_is_silent() {
+        function test_what_reads_the_items_data() {
+            return [{ tag: "Down", key: Qt.Key_Down }, { tag: "Up", key: Qt.Key_Up }, { tag: "A", key: Qt.Key_Return }, { tag: "Menu", key: Qt.Key_Menu, menu: true },
+                    { tag: "B", key: Qt.Key_Escape, closes: true }, { tag: "Guide", key: Qt.Key_HomePage, closes: true }, { tag: "a look", key: 0 }]
+        }
+        function test_what_reads_the_items(data) {
             start()
-            Notifications.showSticky("update-restart", "Restarting soon", "warning", "", "To finish", "", "", { source: "updates", pinned: true })
-            tryCompare(NotificationCentre, "count", 1)
+            post("Two", tc.t0 - 1000)
+            post("One", tc.t0)
             dropToasts()
             openHub()
-            openPanel()
-            keyClick(Qt.Key_Down)
-            compare(focusedKey(), "notifications:n:" + NotificationCentre.items[0].id)
-            compare(hintText(), "back Close, tabPrev_tabNext Tabs", "no A hint")
+            keyClick(Qt.Key_PageDown)
+            const look = find("hubNotificationsLook")
+            compare(look.interval, 1500)
+            verify(noteOf("One").fresh && noteOf("Two").fresh)
+            if (data.key !== 0) {
+                look.interval = 60000                   // the key alone is the subject
+                compare(NotificationCentre.unreadCount, 2)
+                keyClick(data.key)
+            }
+            tryCompare(NotificationCentre, "unreadCount", 0, data.key === 0 ? 4000 : 1000)
+            compare(NotificationCentre.count, 2, "nothing went")
+            if (data.closes) {
+                tryCompare(menu(), "open", false)
+                return
+            }
+            verify(noteOf("One").fresh && noteOf("Two").fresh, "what was new keeps its dot while the tab shows")
+            if (data.menu)
+                keyClick(Qt.Key_Escape)
+            // From then on what arrives is new, and read.
+            post("Three", tc.t0 + 1000)
+            tryVerify(() => noteOf("Three")?.fresh === true, 2000)
+            tryCompare(NotificationCentre, "unreadCount", 0)
+            keyClick(Qt.Key_PageUp)
+            verify(!dot(), "the dot does not come back")
+            keyClick(Qt.Key_PageDown)
+            tryVerify(() => noteOf("One") !== null && !noteOf("One").fresh, 2000, "and the next visit has no new ones")
+        }
+
+        // ---- A, Menu and clearing -------------------------------------------------------------------------
+
+        // "Read it" does not lose it: A on an item without an action does nothing, and Menu asks.
+        function test_a_never_clears() {
+            start()
+            post("Plain", tc.t0)
+            dropToasts()
+            openTab()
+            compare(hintText(), "options Options, back Close, tabPrev_tabNext Tabs")
             const selects = SoundPlayer.selectCount
             keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Delete)
+            wait(100)
+            compare(SoundPlayer.selectCount, selects, "silent")
+            compare(NotificationCentre.count, 1)
+            verify(menu().open && rowFocused(idOf("Plain")))
+            keyClick(Qt.Key_Menu)
+            tryVerify(() => options().shown && options().activeFocus, 2000)
+            compare(options().rows.map(r => r.label), ["Clear", "Clear all"])
+            compare(NotificationCentre.count, 1, "the menu asks")
+            const row = HubKeys.rowOf(tc, keyOf(idOf("Plain")))
+            verify(row.anchored && noteOf("Plain").anchored && !row.focused, "the row keeps its look without the ring")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !options().shown && rowFocused(idOf("Plain")), 2000, "B closes the menu alone")
+            verify(menu().open)
+            // Holding A opens it too, and its release does nothing.
+            keyPress(Qt.Key_Return)
+            tryVerify(() => options().shown, 3000)
+            keyRelease(Qt.Key_Return)
+            verify(options().shown && NotificationCentre.count === 1)
+        }
+
+        function test_a_pinned_item_with_nothing_to_run_is_silent() {
+            start()
+            pin("Restarting soon", "To finish")
+            dropToasts()
+            openTab()
+            verify(rowFocused(idOf("Restarting soon")))
+            compare(hintText(), "back Close, tabPrev_tabNext Tabs", "no A and no menu")
+            const selects = SoundPlayer.selectCount
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Menu)
             wait(100)
             compare(SoundPlayer.selectCount, selects, "no select cue")
             compare(NotificationCentre.count, 1)
-            verify(menu().open)
+            verify(menu().open && !options().shown)
         }
 
-        function test_a_on_an_item_with_an_app_and_no_action_opens_the_app() {
+        function test_the_focus_after_clearing_data() {
+            return [{ tag: "the first", clear: "Three", next: "Two" }, { tag: "a middle one", clear: "Two", next: "One" },
+                    { tag: "the last", clear: "One", next: "Two" }]
+        }
+        function test_the_focus_after_clearing(data) {
+            start()
+            post("One", tc.t0 - 2000)
+            post("Two", tc.t0 - 1000)
+            post("Three", tc.t0)
+            dropToasts()
+            openTab()
+            HubKeys.goTo(tc, keyOf(idOf(data.clear)))
+            choose("clear")
+            tryCompare(NotificationCentre, "count", 2)
+            tryVerify(() => rowFocused(idOf(data.next)), 2000, "on " + data.next + ", not " + focusedKey())
+            compare(tc.shell.focusRepairs, 0)
+        }
+        function test_the_focus_after_the_only_one_and_after_clear_all_data() {
+            return [{ tag: "the only one", ids: ["One"], choice: "clear" }, { tag: "Clear all", ids: ["One", "Two", "Three"], choice: "clearAll" },
+                    { tag: "Clear all with pinned ones", ids: ["One", "Two", "Three"], choice: "clearAll", pinned: true }]
+        }
+        function test_the_focus_after_the_only_one_and_after_clear_all(data) {
+            start()
+            data.ids.forEach((title, i) => post(title, tc.t0 + i * 1000))
+            if (data.pinned) {
+                pin("Pinned 1", "")
+                Notifications.keep("pin2", "Pinned 2", "warning", "", "", { pinned: true, source: "updates" })
+                tryVerify(() => itemTitled("Pinned 2") !== undefined, 2000)
+            }
+            dropToasts()
+            openTab()
+            HubKeys.goTo(tc, keyOf(idOf(data.ids[data.ids.length >> 1])))
+            choose(data.choice)
+            tryCompare(NotificationCentre, "count", data.pinned ? 2 : 0)
+            tryVerify(() => HubKeys.rowOf(tc, focusedKey())?.focused === true, 2000)
+            compare(focusedKey(), data.pinned ? menu().itemKeys[1] : "notifications:quiet")
+            compare(find("hubNotificationsEmpty").visible, !data.pinned)
+            compare(tc.shell.focusRepairs, 0)
+        }
+
+        // The list changes under an item's menu: an arrival leaves it on its row, and it goes with its item.
+        function test_the_list_changes_under_the_menu() {
+            start()
+            post("One", tc.t0 - 60000)
+            post("Two", tc.t0)
+            dropToasts()
+            openTab()
+            const two = idOf("Two"), one = idOf("One")
+            keyClick(Qt.Key_Menu)
+            tryVerify(() => options().shown && options().activeFocus, 2000)
+            const row = HubKeys.rowOf(tc, keyOf(two))
+            post("Three", tc.t0 + 1000)
+            dropToasts()
+            tryVerify(() => menu().itemKeys.length === 4, 2000)
+            verify(options().shown && options().activeFocus, "an arrival leaves the menu open")
+            verify(row.anchored && options().anchor === row, "on its row")
+            NotificationCentre.dismiss(two)
+            tryVerify(() => !options().shown, 2000, "the item went, and its menu with it")
+            tryVerify(() => rowFocused(one), 2000, "the focus is on the next item")
+            // An A of that moment is not meant for the row that is there now; Up or Down chooses a row.
+            verify(find("hubAcceptGuard").running)
+            keyClick(Qt.Key_Up)
+            verify(!find("hubAcceptGuard").running)
+            compare(tc.shell.focusRepairs, 0)
+        }
+
+        // ---- the texts ----------------------------------------------------------------------------------
+
+        // The focused item shows every line it has; one higher than the list is read with Down and Up before they leave it.
+        function test_the_whole_text_can_be_read_data() {
+            return [{ tag: "a long one", words: 60, percent: 100, tall: false }, { tag: "higher than the list", words: 260, percent: 100, tall: true },
+                    { tag: "200 %", words: 40, percent: 200, tall: true }]
+        }
+        function test_the_whole_text_can_be_read(data) {
+            Display.setUiScale(data.percent)
+            tryCompare(Theme, "uiScale", data.percent / 100)
+            start()
+            post("Before", tc.t0 + 1000)
+            post("After", tc.t0 - 1000)
+            post("Long", tc.t0, {}, Array(data.words).fill("notice").join(" "))
+            dropToasts()
+            openTab()
+            const note = noteOf("Long"), body = findChild(note, "notificationBody"), list = find("hubRows")
+            verify(body.truncated, "one line at rest")
+            compare(body.lineCount, 1)
+            HubKeys.goTo(tc, keyOf(idOf("Long")))
+            verify(!body.truncated && body.lineCount > 3, "whole: " + body.lineCount + " lines")
+            tryCompare(note, "height", note.wholeHeight)
+            compare(note.height > list.height, data.tall)
+            fuzzyCompare(note.height - body.mapToItem(note, 0, body.lineCount * note.detailLine).y, findChild(note, "notificationTitle").mapToItem(note, 0, 0).y, 2,
+                         "as much space under the last line as over the first")
+            // Every line stands clear of the edges and their fades at one of the stops.
+            const lines = body.lineCount
+            waitForRendering(tc.shell)
+            let read = readableLines(note)
+            compare(read[0], 0, "its first line is in view")
+            for (let i = 0; i < 40 && rowFocused(idOf("Long")); ++i) {
+                keyClick(Qt.Key_Down)
+                if (rowFocused(idOf("Long")))
+                    read = read.concat(readableLines(note))
+            }
+            verify(rowFocused(idOf("After")), "and then the next item")
+            compare(new Set(read).size, lines, "every line was in view, clear of the fades")
+            keyClick(Qt.Key_Up)
+            verify(rowFocused(idOf("Long")))
+            tryVerify(() => readableLines(note)[0] === 0, 2000, "from its first line again")
+        }
+
+        // ---- the actions ----------------------------------------------------------------------------------
+
+        function join(appId, title) {
+            NotificationCentre.mockAppNotify({ appId: appId, title: title ?? "Match found", body: "Ready in 30 s", kind: "success",
+                                               actions: [{ id: "accept", label: "Join" }, { id: "later", label: "Later" }] })
+            tryVerify(() => itemTitled(title ?? "Match found") !== undefined, 2000)
+            dropToasts()
+        }
+        // The app in front asked: its action resumes it.
+        function test_an_apps_action_returns_to_the_app_in_front() {
+            start()
+            const app = playRacer()
+            join("org.example.Racer")
+            openTab()
+            tryVerify(() => Session.running[0].frozen === true, 2000, "the game is paused under the Hub")
+            compare(hintText(), "accept Join, options Options, back Resume, tabPrev_tabNext Tabs")
+            keyClick(Qt.Key_Return)
+            tryCompare(menu(), "open", false)
+            tryVerify(() => app.activeFocus && Session.running[0].frozen === false, 2000, "back in the game")
+            compare(NotificationCentre.mockCalls("invoke"), 1)
+            tryCompare(NotificationCentre, "count", 0)
+        }
+        // Another running one: it comes to the front, and the one that was there stays paused.
+        function test_an_apps_action_switches_to_the_app() {
+            start()
+            const racer = playRacer()
+            Session.launch("org.example.Puzzle", "p2")
+            tryVerify(() => Session.running.some(r => r.appId === "org.example.Puzzle" && r.state === "running"), 2000)
+            const puzzle = createTemporaryObject(appComponent, host, { appId: "org.example.Puzzle" })
+            tc.shell.addApp(puzzle, "p2")
+            tryVerify(() => puzzle.activeFocus, 2000)
+            const frozen = appId => Session.running.find(r => r.appId === appId).frozen === true
+            join("org.example.Racer")
+            openTab()
+            tryVerify(() => frozen("org.example.Puzzle"), 2000)
+            choose("action:1")
+            tryCompare(menu(), "open", false)
+            tryVerify(() => racer.activeFocus, 2000)
+            wait(100)
+            verify(frozen("org.example.Puzzle") && !frozen("org.example.Racer"))
+            compare(NotificationCentre.mockCalls("invoke"), 1)
+        }
+        // One that does not run starts, as by any start from the Hub.
+        function test_an_apps_action_starts_an_app_that_does_not_run() {
+            start()
+            join("org.example.Racer")
+            openTab()
+            keyClick(Qt.Key_Return)
+            tryCompare(menu(), "open", false)
+            tryCompare(launchedSpy, "count", 1)
+            compare(NotificationCentre.mockCalls("invoke"), 1)
+            tryCompare(NotificationCentre, "count", 0)
+        }
+
+        function test_open_opens_the_app_and_clears_the_item() {
             start()
             NotificationCentre.mockAppNotify({ appId: "org.example.Racer", title: "Race starts", kind: "info" })
             tryCompare(NotificationCentre, "count", 1)
             dropToasts()
-            openHub()
-            openPanel()
-            keyClick(Qt.Key_Down)
-            compare(hintText(), "accept Open, options Clear, back Close, tabPrev_tabNext Tabs")
+            openTab()
+            compare(hintText(), "accept Open, options Options, back Close, tabPrev_tabNext Tabs")
             keyClick(Qt.Key_Return)
             tryCompare(launchedSpy, "count", 1)
             tryCompare(menu(), "open", false)
@@ -382,98 +603,50 @@ Item {
             tryVerify(() => tc.shell.launchState === null, 5000, "and it failed")
         }
 
-        // The Hub's panel asks; the shell clears the item, and not when the app may not open now.
-        function test_a_refused_open_from_the_hub_keeps_the_item() {
+        // An app that may not open now (another one is starting) leaves the item, with Open and with an action of its own.
+        function test_a_refused_start_keeps_the_item_data() { return [{ tag: "Open", action: false }, { tag: "an action", action: true }] }
+        function test_a_refused_start_keeps_the_item(data) {
             start()
-            NotificationCentre.mockAppNotify({ appId: "org.example.Racer", title: "Race starts", kind: "info" })
+            if (data.action)
+                join("org.example.Racer", "Race starts")
+            else
+                NotificationCentre.mockAppNotify({ appId: "org.example.Racer", title: "Race starts", kind: "info" })
             tryCompare(NotificationCentre, "count", 1)
             dropToasts()
-            openHub()
-            openPanel()
+            openTab()
             verify(tc.shell.launchApp("org.example.Other", "Other", null))
-            menu().tab.list.activate("notifications:n:" + NotificationCentre.items[0].id)
+            menu().tab.list.activate(keyOf(idOf("Race starts")))
             failLaunch()
             compare(NotificationCentre.count, 1)
-        }
-
-        // The sheet over the Hub, on its first item.
-        function openSheet() {
-            openHub()
-            openPanel()
-            HubKeys.goTo(tc, "notifications:all")
-            keyClick(Qt.Key_Return)
-            tryVerify(() => sheet().shown && find("centreList").activeFocus, 2000)
-        }
-
-        function test_open_from_the_sheet_clears_the_item() {
-            start()
-            NotificationCentre.mockAppNotify({ appId: "org.example.Racer", title: "Race starts", kind: "info" })
-            tryCompare(NotificationCentre, "count", 1)
-            dropToasts()
-            openSheet()
-            compare(hintText(), "accept Open, options Options, back Close")
-            keyClick(Qt.Key_Return)
-            tryCompare(launchedSpy, "count", 1)
-            verify(!sheet().shown && !menu().open)
-            tryCompare(NotificationCentre, "count", 0)
-        }
-
-        // The list changes under the sheet's own menu: an arrival leaves it on its row, and it goes with its item.
-        function test_the_list_changes_under_the_sheets_menu() {
-            start()
-            post("One", tc.t0 - 60000)
-            post("Two", tc.t0)
-            dropToasts()
-            openSheet()
-            const options = find("centreOptions"), view = findChild(sheet(), "centreList")
-            const idOf = title => String(NotificationCentre.items.find(i => i.title === title).id)
-            const row = id => findChild(sheet(), "centreRow_" + id)
-            const two = idOf("Two"), one = idOf("One")
-            keyClick(Qt.Key_Menu)
-            tryVerify(() => options.shown && options.activeFocus, 2000)
-            post("Three", tc.t0 + 1000)
-            dropToasts()
-            tryCompare(view, "count", 3)
-            verify(options.shown && options.activeFocus, "an arrival leaves the menu open")
-            verify(row(two).anchored && options.anchor === row(two), "on its row")
-            NotificationCentre.dismiss(Number(two))
-            tryVerify(() => !options.shown, 2000, "the item went, and its menu with it")
-            tryVerify(() => view.activeFocus && row(one).focused, 2000, "the focus is on the next item")
-            compare(tc.shell.focusRepairs, 0)
-        }
-
-        // In the sheet too a pinned item taller than the list is read through with Down.
-        function test_a_row_taller_than_the_sheet() {
-            start()
-            post("One", tc.t0)
-            Notifications.keep("tall", "Tall", "warning", "", Array(260).fill("notice").join(" "), { pinned: true })
-            tryCompare(NotificationCentre, "count", 2)
-            dropToasts()
-            openSheet()
-            const list = findChild(sheet(), "centreList"), row = list.itemAtIndex(0)
-            tryVerify(() => row.height > list.height, 2000)
-            tryVerify(() => row.y >= list.contentY && row.y < list.contentY + list.height / 2, 2000, "its first line is in view")
-            const endShown = () => row.y + row.height <= list.contentY + list.height - Theme.spaceL * tc.shell.u + 1
-            verify(!endShown())
-            for (let i = 0; i < 20 && row.focused && !endShown(); ++i)
-                keyClick(Qt.Key_Down)
-            verify(row.focused && endShown(), "its end is in view, clear of the fade, before Down leaves it")
-            keyClick(Qt.Key_Down)
-            verify(!row.focused)
+            compare(NotificationCentre.mockCalls("invoke"), 0)
         }
 
         function test_a_settings_action_from_the_hub_leaves_the_hub_for_settings() {
             start()
             post("Drive inserted", tc.t0, { source: "devices", actions: [{ id: "settings:storage", label: "Open Settings" }] }, "STICK")
             dropToasts()
-            openHub()
-            openPanel()
-            keyClick(Qt.Key_Down)
-            compare(hintText(), "accept Open Settings, options Clear, back Close, tabPrev_tabNext Tabs")
+            openTab()
+            compare(hintText(), "accept Open Settings, options Options, back Close, tabPrev_tabNext Tabs")
             keyClick(Qt.Key_Return)
             tryCompare(menu(), "open", false)
             tryCompare(tc.shell, "currentPage", "settings")
             tryCompare(NotificationCentre, "count", 0)
+        }
+
+        // "Restart now" asks over the Hub; B gives the focus back to its row, and the item stays.
+        function test_restart_now_asks_over_the_hub() {
+            start()
+            post("Other", tc.t0)
+            pin("Restarting soon", "", { actions: [{ id: "restart", label: "Restart now" }] })
+            dropToasts()
+            openTab()
+            compare(hintText(), "accept Restart now, back Close, tabPrev_tabNext Tabs", "one action: no menu")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("overlayPowerConfirm").shown, 2000)
+            verify(menu().open)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !find("overlayPowerConfirm").shown && rowFocused(idOf("Restarting soon")), 2000)
+            compare(NotificationCentre.count, 2)
         }
 
         function test_the_minute_timer_runs_only_with_quiet_hours_on() {
@@ -483,17 +656,6 @@ Item {
             tryCompare(Notifications.clockTimer, "running", true)
             setQuietHours(false, "22:00", "07:00")
             tryCompare(Notifications.clockTimer, "running", false)
-        }
-
-        function test_an_item_arriving_while_the_panel_is_open() {
-            start()
-            openHub()
-            openPanel()
-            compare(menu().itemKeys.length, 2)
-            post("Late", tc.t0)
-            tryVerify(() => menu().itemKeys.length === 4, 2000, "the item replaced \"No notifications\"; Clear all and See all came")
-            compare(focusedKey(), "notifications:quiet", "the focus stays where it was")
-            compare(tc.shell.focusRepairs, 0)
         }
 
         // ---- quiet hours (a fake clock) -----------------------------------------------------------------
@@ -567,7 +729,7 @@ Item {
             setQuietHours(true, "22:00", "07:00")
             tryCompare(Notifications, "inQuietHours", true)
             openHub()
-            openPanel()
+            HubKeys.goTo(tc, "notifications:quiet")
             compare(findChild(find("quickMenuItem_notifications:quiet"), "hubValueText").text, "Quiet hours until 07:00",
                     "the manual flag is off; the row says the schedule holds")
             compare(NotificationCentre.quiet, false)
@@ -791,67 +953,93 @@ Item {
             tryCompare(tc.shell, "currentPage", "")
             tryVerify(() => find("homePlay").activeFocus, 3000, "Home has the focus again")
             NotificationCentre.setSetting("QuietHours", ({ enabled: false, from: "22:00", to: "07:00" }))
-            // The Hub over a game.
+        }
+
+        // The tab over a game: the list, scrolled, a long text, an item's menu, quiet mode, empty.
+        function tabShots(path, end, t, percent, overscan) {
+            if (tc.shell)
+                tc.shell.destroy()
+            wait(50)
+            init()
+            DeviceSettings.language = t.language
+            DeviceSettings.overscan = overscan
+            Display.setUiScale(percent)
+            tryCompare(Theme, "uiScale", percent / 100)
+            host.width = 1920
+            host.height = 1080
+            start()
+            fill(t)
+            NotificationCentre.mockSetNow(tc.t0 - 240000)
+            Notifications.show(t.longTitle, "error", "", "", t.longDetail, { source: "store" })
+            tryCompare(NotificationCentre, "count", 6)
+            dropToasts()
+            NotificationCentre.mockSetNow(tc.t0)
+            const save = name => {
+                wait(500)
+                waitForRendering(tc.shell)
+                grabImage(tc.shell).save(path + name + end + ".png")
+            }
             playRacer(pictureAppComponent)
             openHub()
-            tryVerify(() => Session.running.length === 1 && Session.running[0].frozen === true, 2000)
-            wait(300)
-            waitForRendering(tc.shell)
-            grabImage(tc.shell).save(dir + "hub-notifications-1-dot" + suffix + ".png")
-            openPanel()
-            wait(500)
-            waitForRendering(tc.shell)
-            grabImage(tc.shell).save(dir + "hub-notifications-2-panel" + suffix + ".png")
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Down)
-            wait(300)
-            waitForRendering(tc.shell)
-            grabImage(tc.shell).save(dir + "hub-notifications-3-item" + suffix + ".png")
-            HubKeys.goTo(tc, "notifications:all")
-            keyClick(Qt.Key_Return)
-            tryVerify(() => sheet().shown && sheet().opacity >= 1, 3000)
-            tryVerify(() => find("centreSlide").x === tc.shell.width - sheet().sheetWidth, 3000)
-            waitForRendering(tc.shell)
-            grabImage(tc.shell).save(dir + "hub-notifications-4-sheet" + suffix + ".png")
-            // The second item's menu, beside its row.
-            keyClick(Qt.Key_Down)
+            save("1-dot")
+            HubKeys.openTab(tc, "notifications")
+            save("2-list")
+            HubKeys.goTo(tc, keyOf(idOf(t.longTitle)))
+            save("3-long")
             keyClick(Qt.Key_Menu)
-            tryVerify(() => find("centreOptions").shown, 2000)
-            wait(400)
-            grabImage(tc.shell).save(dir + "hub-notifications-4b-sheet-menu" + suffix + ".png")
+            tryVerify(() => options().shown, 2000)
+            save("4-menu")
             keyClick(Qt.Key_Escape)
-            tryVerify(() => !find("centreOptions").shown, 2000)
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => !sheet().shown, 2000)
-            keyClick(Qt.Key_Escape)
-            tryCompare(menu(), "open", false)
-            // The empty panel: "No notifications", no See all (RUY-638).
+            for (let i = 0; i < 12; ++i)
+                keyClick(Qt.Key_Down)
+            save("5-scrolled")
+            HubKeys.goTo(tc, "notifications:quiet")
+            keyClick(Qt.Key_Return)
+            tryCompare(NotificationCentre, "quiet", true)
+            save("6-quiet")
+            NotificationCentre.setQuiet(false)
+            tryCompare(NotificationCentre, "quiet", false)
             NotificationCentre.dismissAll()
-            tryVerify(() => NotificationCentre.items.every(i => i.pinned), 2000)
             Notifications.remove("update-restart")
             tryCompare(NotificationCentre, "count", 0, 3000)
-            openHub()
-            openPanel()
-            wait(400)
-            waitForRendering(tc.shell)
-            grabImage(tc.shell).save(dir + "hub-notifications-5-empty" + suffix + ".png")
+            save("7-empty")
+        }
+        readonly property var wordsEn: ({ language: "en", wallpaper: "Wallpaper added", battery: "Controller battery low", restart: "Restarting in 2 minutes",
+                        restartDetail: "To finish the update", restartNow: "Restart now", drive: "Drive inserted",
+                        match: "Match found", matchDetail: "Ready in 30 s", join: "Join", later: "Later",
+                        longTitle: "Harbour of the Long Winter Nights could not be installed",
+                        longDetail: "The download was damaged on its way here and has been removed. Check the connection of the console, "
+                                    + "then start the download again from the Store. What you had saved in the game before is still there and was not touched." })
+        readonly property var wordsTr: ({ language: "tr", wallpaper: "Duvar kağıdı eklendi", battery: "Kumanda pili zayıf", restart: "2 dakikada yeniden başlıyor",
+                        restartDetail: "Güncellemeyi bitirmek için", restartNow: "Şimdi yeniden başlat", drive: "Sürücü takıldı",
+                        match: "Maç bulundu", matchDetail: "30 sn içinde hazır", join: "Katıl", later: "Sonra",
+                        longTitle: "Uzun Kış Gecelerinin Limanı yüklenemedi",
+                        longDetail: "İndirme buraya gelirken bozuldu ve kaldırıldı. Konsolun bağlantısını denetleyin, ardından indirmeyi "
+                                    + "Mağaza'dan yeniden başlatın. Oyunda daha önce kaydettikleriniz duruyor, onlara dokunulmadı." })
+
+        function test_zz_screenshots_tab() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const to = shotsDir + "/hub-notifications-"
+            for (const t of [wordsEn, wordsTr]) {
+                tabShots(to, "-" + t.language, t, 100, 0.05)
+                tabShots(to, "-200-edge-10-" + t.language, t, 200, 0.1)
+            }
+            host.width = 1280
+            host.height = 720
         }
 
         function test_zz_screenshots() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            shots(shotsDir + "/", "", { wallpaper: "Wallpaper added", battery: "Controller battery low", restart: "Restarting in 2 minutes",
-                        restartDetail: "To finish the update", restartNow: "Restart now", drive: "Drive inserted",
-                        match: "Match found", matchDetail: "Ready in 30 s", join: "Join", later: "Later" })
+            shots(shotsDir + "/", "", wordsEn)
         }
 
         function test_zz_screenshots_tr() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             DeviceSettings.language = "tr"
-            shots(shotsDir + "/", "-tr", { wallpaper: "Duvar kağıdı eklendi", battery: "Kumanda pili zayıf", restart: "2 dakikada yeniden başlıyor",
-                           restartDetail: "Güncellemeyi bitirmek için", restartNow: "Şimdi yeniden başlat", drive: "Sürücü takıldı",
-                           match: "Maç bulundu", matchDetail: "30 sn içinde hazır", join: "Katıl", later: "Sonra" })
+            shots(shotsDir + "/", "-tr", wordsTr)
             DeviceSettings.language = "en"
         }
     }

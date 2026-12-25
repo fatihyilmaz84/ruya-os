@@ -151,14 +151,6 @@ Item {
             verify(app.activeFocus)
         }
 
-        function test_under_the_notification_sheet() {
-            openShell()
-            openHub()
-            hub().notificationsRequested()
-            tryVerify(() => find("notificationSheet").shown, 2000)
-            verify(tray().z < find("notificationSheet").z)
-        }
-
         function test_the_network_and_the_muted_microphone_lead_it_and_the_bell_stays() {
             openShell()
             waitForRendering(tc.shell)

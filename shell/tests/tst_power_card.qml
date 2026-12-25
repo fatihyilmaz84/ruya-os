@@ -589,10 +589,14 @@ Item {
         function test_over_the_notifications_of_the_hub() {
             start()
             openHub()
-            hub().notificationsRequested()
-            tryVerify(() => find("notificationSheet").shown, 2000)
+            Notifications.show("One", "info")
+            tryVerify(() => NotificationCentre.count === 1, 2000)
+            keyClick(Qt.Key_PageDown)
+            compare(hub().currentTab, "notifications")
+            keyClick(Qt.Key_Menu)
+            tryVerify(() => find("optionsMenu").shown, 2000)
             holdGuide()
-            verify(!hub().open && !find("notificationSheet").shown, "the sheet goes with the Hub")
+            verify(!hub().open && !find("optionsMenu").shown, "an item's menu goes with the Hub")
             keyClick(Qt.Key_Escape)
             tryVerify(() => find("homePlay").activeFocus, 2000)
         }

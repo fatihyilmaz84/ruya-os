@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// One item of the notification centre (RUY-2137, 04 §5.5 "Notification row"): one row for the bell's page and the Hub's sheet.
+// One item of the notification centre (RUY-2137, 04 §5.5 "Notification row"): one row for the bell's page and the Hub's tab.
 //
 // Left, in a 64 u slot, the cover of the item's game or app (`appId` through the Library), else a round badge with the item's
 // icon or its kind's glyph. Line 1: the title (DemiBold while new) and the time. Line 2: the detail and, at its right end, the
@@ -11,7 +11,8 @@ import RuyaShell
 // `text`: no red reads on the focus fill over the backdrop's blobs (04 §5.5).
 //
 // 112 u high with one line each. The focused row shows its whole text, up to two lines of the title and three of the detail,
-// and a pinned one is never cut; the row grows by `lineStep` for each line more. The first line stays where it was.
+// and all of it where the list says so (`uncut`); a pinned one is never cut. The row grows by `lineStep` for each line more (an
+// uncut one by the line's own height). The first line stays where it was.
 //
 // Display only: the owner has the keys and says what the item's menu is (`hasOptions`).
 Item {
@@ -26,6 +27,8 @@ Item {
     property bool onPanel: false
     // The item has an Options menu, and it is open: the row keeps `selectedFill` without the ring.
     property bool hasOptions: false
+    // Focused it shows every line it has, however many: its list scrolls through a row that is higher than itself.
+    property bool uncut: false
     property bool anchored: false
     // A is held for that menu: the Hold ring at the right end, as on a Setting row (04 §5 "Hold ring").
     property bool holdShown: false
@@ -33,6 +36,7 @@ Item {
 
     readonly property string kind: item.kind ?? "info"
     readonly property bool pinned: item.pinned === true
+    readonly property bool whole: pinned || (uncut && focused)
     readonly property bool hasBody: (item.body ?? "") !== ""
     readonly property bool failed: kind === "error" && hasBody
     // The Library's item of the game or app, {} for none: any installation of a game (RUY-137).
@@ -52,9 +56,11 @@ Item {
     readonly property real lineStep: Math.round(Theme.typeBody * Theme.lineFactor * u)
     readonly property real detailLine: Math.round(Theme.typeCaption * Theme.lineFactor * u)
     readonly property real restHeight: 112 * u      // token-ok: a row of two lines, 04 §5.5
-    // How many lines there are beyond the two every row has room for.
-    readonly property int moreLines: Math.max(0, titleText.lineCount + (hasBody ? bodyText.lineCount : 0) - 2)
-    readonly property real wholeHeight: restHeight + moreLines * lineStep
+    // What a line more of the detail adds. An uncut row may have many: there each has its own height, so that the space under the
+    // last one stays what it is over the first.
+    readonly property real detailStep: uncut ? detailLine : lineStep
+    readonly property real moreHeight: (titleText.lineCount - 1) * lineStep + (hasBody ? (bodyText.lineCount - 1) * detailStep : 0)
+    readonly property real wholeHeight: restHeight + moreHeight
     // Where the first line starts with a detail under it; the title of an item without one stands in the middle.
     readonly property real textTop: (restHeight - lineStep - Theme.spaceXxs * u - detailLine) / 2
 
@@ -149,7 +155,7 @@ Item {
         LineBox {
             id: titleBox
             line: titleText
-            y: row.hasBody ? row.textTop : (row.restHeight + row.moreLines * row.lineStep - implicitHeight) / 2
+            y: row.hasBody ? row.textTop : (row.restHeight + row.moreHeight - implicitHeight) / 2
             width: timeLabel.x - Theme.spaceM * row.u
             Text {
                 id: titleText
@@ -163,8 +169,8 @@ Item {
                 lineHeightMode: Text.FixedHeight
                 lineHeight: row.lineStep
                 wrapMode: Text.Wrap
-                elide: row.pinned ? Text.ElideNone : Text.ElideRight
-                maximumLineCount: row.pinned ? undefined : row.focused ? 2 : 1
+                elide: row.whole ? Text.ElideNone : Text.ElideRight
+                maximumLineCount: row.whole ? undefined : row.focused ? 2 : 1
             }
         }
         Text {
@@ -207,8 +213,8 @@ Item {
                 lineHeightMode: Text.FixedHeight
                 lineHeight: row.detailLine
                 wrapMode: Text.Wrap
-                elide: row.pinned ? Text.ElideNone : Text.ElideRight
-                maximumLineCount: row.pinned ? undefined : row.focused ? 3 : 1
+                elide: row.whole ? Text.ElideNone : Text.ElideRight
+                maximumLineCount: row.whole ? undefined : row.focused ? 3 : 1
             }
         }
 
@@ -219,7 +225,7 @@ Item {
             // What the detail leaves free for them.
             readonly property real room: width > 0 ? width + Theme.spaceS * row.u : 0
             readonly property real lineCentre: row.textTop + row.detailLine / 2
-                                               + (row.hasBody ? (bodyText.lineCount - 1) * (row.lineStep - row.detailLine) : 0)
+                                               + (row.hasBody ? (bodyText.lineCount - 1) * (row.detailStep - row.detailLine) : 0)
             anchors { right: parent.right; verticalCenter: parent.bottom; verticalCenterOffset: -lineCentre }
             opacity: timeLabel.opacity
             spacing: 12 * row.u         // token-ok: component-local, 04 §5.5

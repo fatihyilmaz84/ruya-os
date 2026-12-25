@@ -9,8 +9,8 @@ import RuyaShell
 // status tray stands beside the panel.
 //
 // Focus: one FocusScope with two places, the bar and the region (whose tab has the list). LB/RB step the tabs from both; the
-// focus goes to the new tab's first row, or stays on the bar when the player went up to it; a tab without a row leaves it on the
-// bar. From the bar the way down is always to the first row. Back closes the Hub from everywhere, as Guide does. Modal: every
+// focus goes to the new tab's first row (`HubTab.firstKey`), or stays on the bar when the player went up to it; a tab without a
+// row leaves it on the bar. From the bar the way down is always to that same row. Back closes the Hub from everywhere, as Guide does. Modal: every
 // key is taken here. A power choice asks the shell to do it (`powerRequested`). The fill is `glassOpaque` on every tier until the blurred glass of the Hub is built (B-003, 04 §3.6).
 Item {
     id: menu
@@ -40,7 +40,7 @@ Item {
     onAppsChanged: if (open) appOrder = listedApps.map(a => a.key)
     // The Apps tab has a Home button: an app or a page lies under the Hub.
     property bool homeOffered: false
-    // The app whose Options menu is open over the Hub ("" for none).
+    // What the Options menu that is open over the Hub was opened for, an app's key or a notification's id ("" for none).
     property string optionsKey: ""
     // What the app in front is (the shell's `frontKind`, RUY-1856): "game", "app", or "" while that cannot be said yet; until
     // then no tab goes for it. Read only while `hasApp`.
@@ -49,13 +49,12 @@ Item {
 
     signal closeRequested()           // Back, or A on the app in front (Resume)
     signal homeRequested()
-    signal appOptionsRequested(string key, Item item)    // the Options menu of the app `key`, placed at its row
+    signal optionsRequested(string id, Item item)       // the Options menu of an app (its key) or a notification (its id), at its row
     signal switchToRequested(string appId)
     signal powerRequested(string action)    // suspend | restart | poweroff | switch (PowerChoices)
     signal settingsRequested(string category) // a tab's link to Settings: the shell leaves the Hub and opens it ("" its first)
-    // The Notifications tab (RUY-414): "See all" opens the centre sheet above the Hub; A on an item runs its
-    // first action (Shell.runNotificationAction) or opens its source (Shell.openNotificationSource).
-    signal notificationsRequested()
+    // An action of a notification was picked (Shell.runNotificationAction), or Open on one that only has an app
+    // (Shell.openNotificationSource).
     signal notificationActionRequested(var item, string action)
     signal notificationOpenRequested(var item)
 
@@ -98,7 +97,7 @@ Item {
             optionsKey: menu.optionsKey
             onResumeRequested: menu.closeRequested()
             onHomeRequested: menu.homeRequested()
-            onOptionsRequested: (key, item) => menu.appOptionsRequested(key, item)
+            onOptionsRequested: (key, item) => menu.optionsRequested(key, item)
             onSwitchToRequested: appId => menu.switchToRequested(appId)
         }
     }
@@ -110,7 +109,8 @@ Item {
             heading: menu.regionHeading
             overhang: menu.regionOverhang
             onBar: menu.onBar
-            onNotificationsRequested: menu.notificationsRequested()
+            optionsId: menu.optionsKey
+            onOptionsRequested: (id, item) => menu.optionsRequested(id, item)
             onNotificationActionRequested: (item, action) => menu.notificationActionRequested(item, action)
             onNotificationOpenRequested: item => menu.notificationOpenRequested(item)
         }
@@ -166,6 +166,7 @@ Item {
         if (inRegion)
             keeper.focus = true
         region.sourceComponent = tabComponents[tabs.current]
+        tab.list.toFirst()
         if (inRegion)
             focusRows()
         if (tabs.direction === 0)
@@ -181,7 +182,7 @@ Item {
         else
             bar.focus = true
     }
-    // From the bar into the rows: the first one, wherever the list stood (rows may have come over it meanwhile).
+    // From the bar into the rows: the one every visit starts on, wherever the list stood (rows may have come over it meanwhile).
     function enterRows() {
         tab.list.toFirst()
         focusRows()
@@ -236,12 +237,6 @@ Item {
     readonly property string currentRow: tab?.currentKey ?? ""
     readonly property string currentKey: onBar ? "" : currentRow
 
-    // The focus on the row with this key (the sheet over the Hub closed; a row that has gone leaves it where it is).
-    function focusRowKey(key) {
-        tab.list.toRow(key)
-        focusRows()
-        takeFocus()
-    }
     // The focus back where the Hub had it; on the bar where the tab has no row left (the last app ended under its menu).
     function takeFocus() {
         if (!onBar && !tab.hasRows)

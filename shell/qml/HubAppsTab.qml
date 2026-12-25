@@ -81,43 +81,16 @@ HubTab {
         }
     }
 
-    // Nothing runs: words in the middle of what the tab's name leaves, no focus stop. The glyph goes where they have no room.
-    Column {
-        id: nothing
+    // Nothing runs.
+    HubEmpty {
         objectName: "hubAppsEmpty"
-        readonly property real room: tab.height - tab.list.headingHeight
-        readonly property real words: title.implicitHeight + spacing + line.implicitHeight
         visible: !tab.hasRows
-        y: tab.list.headingHeight + Math.max(0, (room - height) / 2)
         width: parent.width
-        spacing: Theme.spaceM * tab.u
-        Icon {
-            objectName: "hubAppsEmptyIcon"
-            visible: nothing.words + nothing.spacing + Theme.iconL * tab.u <= nothing.room
-            anchors.horizontalCenter: parent.horizontalCenter
-            u: tab.u
-            name: "apps"
-            size: Theme.iconL
-            color: Theme.textDim
-        }
-        Text {
-            id: title
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            text: qsTr("No app running")
-            color: Theme.text
-            font.pixelSize: Theme.typeBody * tab.u
-            font.weight: Theme.weightDemiBold
-        }
-        Text {
-            id: line
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            text: qsTr("An app you start shows up here.")
-            color: Theme.text
-            font.pixelSize: Theme.typeCaption * tab.u
-        }
+        u: tab.u
+        from: tab.list.headingHeight
+        room: tab.height - from
+        icon: "apps"
+        title: qsTr("No app running")
+        line: qsTr("An app you start shows up here.")
     }
 }

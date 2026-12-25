@@ -561,8 +561,8 @@ FocusScope {
             focusCurrent(target)
             return
         }
-        const inHub = target !== systemPanel && [systemPanel, powerConfirm, notificationSheet, ...(hubOptionsOn ? [optionsMenu] : [])].some(o => hasAncestor(target, o))
-        const to = usable && inHub ? target : [powerConfirm, notificationSheet].find(o => o.shown) ?? systemPanel
+        const inHub = target !== systemPanel && [systemPanel, powerConfirm, ...(hubOptionsOn ? [optionsMenu] : [])].some(o => hasAncestor(target, o))
+        const to = usable && inHub ? target : powerConfirm.shown ? powerConfirm : systemPanel
         const keeper = focusKeeper()
         if (keeper)
             keeper.returnTo = to
@@ -757,7 +757,7 @@ FocusScope {
     // `item` belongs to a dialog, the PIN pad or the keyboard: a short press of Guide does nothing there, and Back on the power
     // card returns to it. Not the Options menu nor a ROM door card: the Hub opens over those.
     function inDialog(item) {
-        return hasAncestor(item, powerConfirm) || hasAncestor(item, notificationSheet)
+        return hasAncestor(item, powerConfirm)
             || (hasAncestor(item, modalLayer) && !hasAncestor(item, optionsMenu) && !hasAncestor(item, romDoor))
     }
     function dialogHasKeys() {
@@ -785,8 +785,6 @@ FocusScope {
         optionsMenu.dismiss()
         if (powerCard.shown)
             return                          // the question was the card's: it is back on its row
-        if (systemPanel.open && notificationSheet.shown)
-            notificationSheet.close()       // it lies over the Hub and goes with it
         powerCard.open()
         systemPanel.open = false
     }
@@ -1049,8 +1047,6 @@ FocusScope {
     // of a flow), the focus is that modal's business: the net stays out. It never acts on keys.
     property int focusRepairs: 0            // how often refocusIfLost() acted (tests: a page's own focus never needs it)
     function modalShown(except) {
-        if (notificationSheet.shown && notificationSheet !== except)
-            return true
         for (let i = 0; i < modalLayer.children.length; ++i) {
             const c = modalLayer.children[i]
             if (!c || c === except || !c.visible)       // `except` first: its own coming and going is nobody's dependency here
@@ -1239,7 +1235,7 @@ FocusScope {
     function stillAt(place) {
         const now = playersPlace()
         return now.profile === place.profile && now.page === place.page && !appOpen && frontUncovered()
-            && !notificationSheet.shown && !hasAncestor(Window.activeFocusItem, modalLayer)
+            && !hasAncestor(Window.activeFocusItem, modalLayer)
     }
 
     // The one place that says a game cannot start yet (launchApp, and the hero's dimmed "Closing…" button).
@@ -2110,24 +2106,23 @@ FocusScope {
         value: Profiles.activeProfile
     }
 
-    // An action of a notification, picked in the centre (RUY-413; its section page or the Hub's sheet,
-    // RUY-1136). An app's action (source "app") only goes back to the app through the service (Invoke;
-    // the bridge of RUY-88 hands it over), whatever its id says: an app never runs a console action.
-    // The console's own actions run here: "restart" asks first (the sheet closes, then the power
-    // confirmation with Cancel focused, like every other restart path; over the page the page stays) and
-    // is recorded only when confirmed; "settings:<category>" opens that Settings pane. Running an action
-    // clears the item (Invoke), a pinned one stays.
+    // An action of a notification, picked in the centre (RUY-413; its section page or the Hub's tab). An app's action
+    // (source "app") only goes back to the app through the service (Invoke; the bridge of RUY-88 hands it over), whatever its
+    // id says: an app never runs a console action. In the Hub the player goes to the app with it (RUY-2035); an app that may
+    // not open now leaves the item.
+    // The console's own actions run here: "restart" asks first (the power confirmation with Cancel focused, like every other
+    // restart path; the Hub or the page stays) and is recorded only when confirmed; "settings:<category>" opens that Settings
+    // pane. Running an action clears the item (Invoke), a pinned one stays.
     property int pendingRestartItem: 0      // the item whose "Restart now" waits for the confirmation
     function runNotificationAction(item, action) {
         if (item.source === "app") {
-            NotificationCentre.invoke(item.id, action)
+            if (!systemPanel.open || openAppOfNotification(item.appId))
+                NotificationCentre.invoke(item.id, action)
         } else if (action === "restart") {
-            notificationSheet.close()
             pendingRestartItem = item.id
             powerConfirm.open("restart")
         } else if (action.startsWith("settings:")) {
             NotificationCentre.invoke(item.id, action)
-            notificationSheet.close()
             if (systemPanel.open) {         // from the Hub (RUY-414): it leaves the Hub like its own Settings links
                 leaveHubTo("settings", { category: action.slice(9) })
                 return
@@ -2140,15 +2135,23 @@ FocusScope {
             NotificationCentre.invoke(item.id, action)
         }
     }
-    // A at an item without actions, on the page, in the sheet or in the Hub's panel: its app comes to the front, or starts,
+    // A at an item without actions, on the page or in the Hub's tab: its app comes to the front, or starts,
     // and the item is cleared, as by any action (a pinned one stays). An app that may not open now leaves it.
     function openNotificationSource(item) {
         if ((item.appId ?? "") === "")
             return
-        notificationSheet.close()
-        systemPanel.open = false            // an app opens: the Hub leaves too (RUY-414), as its own launches do
-        if (launchApp(item.appId, titleOfApp(item.appId), null) && !item.pinned)
+        if (openAppOfNotification(item.appId) && !item.pinned)
             NotificationCentre.dismiss(item.id)
+    }
+    // The app comes to the front, or starts, and the Hub closes. From the Hub a running app is switched to as from its row there:
+    // the one in front stays paused. False when it may not open now.
+    function openAppOfNotification(appId) {
+        if (systemPanel.open && windowOf(appId) !== undefined && !closingAppIds.includes(appId)) {
+            switchToApp(appId)
+            return true
+        }
+        systemPanel.open = false            // before the start, as with the Hub's own launches
+        return launchApp(appId, titleOfApp(appId), null)
     }
 
     // A screen mode waiting for the owner (T-198): after the restart on a new mode the shell finds
@@ -2872,7 +2875,7 @@ FocusScope {
     // Who owns the rows of the menu that was opened last (`Page.surfaceOptions` or a row's title), else null: the Library's
     // items. While no menu is open the pages ask `optionRows` for their hints, and that is the Library's alone.
     readonly property var optionsOwner: optionsSurface === "homeRow" ? homeRowOptions
-        : optionsSurface === "hub" ? hubAppOptions : (optionsPage?.surfaceOptions ?? null)
+        : optionsSurface === "hub" ? (systemPanel.tab?.surfaceOptions ?? hubAppOptions) : (optionsPage?.surfaceOptions ?? null)
     readonly property var ownedOptions: optionsOn ? optionsOwner : null
 
     function optionRows(surface, id) {
@@ -3212,7 +3215,7 @@ FocusScope {
     // The "N more" chip lost the focus because it went away: if nothing took it, the nav does.
     function rescueFocus() {
         const item = root.Window.window ? root.Window.window.activeFocusItem : null
-        if (navShown && !systemPanel.open && !batteryList.shown && !notificationSheet.shown && !powerConfirm.shown && (item === null || item === root || !item.visible || !item.enabled)) {
+        if (navShown && !systemPanel.open && !batteryList.shown && !powerConfirm.shown && (item === null || item === root || !item.visible || !item.enabled)) {
             sectionNav.currentIndex = sectionNav.keys.indexOf(navSection) >= 0 ? sectionNav.keys.indexOf(navSection) : 0
             sectionNav.forceActiveFocus()
         }
@@ -3343,8 +3346,8 @@ FocusScope {
         objectName: "statusTray"
         // Fades out when an app takes the screen, and is not drawn once settled (T-376).
         readonly property bool away: root.appOpen
-        // While the Hub shows, over an app too, the tray stands on its scrim, at the same place: above the Hub (z 20), under the
-        // notification sheet (20.5). Over an app and a splash it comes and goes with the Hub.
+        // While the Hub shows, over an app too, the tray stands on its scrim, at the same place, above the Hub (z 20).
+        // Over an app and a splash it comes and goes with the Hub.
         readonly property bool overHub: systemPanel.visible
         z: overHub ? 20.2 : 0
         opacity: overHub && (away || launchSplash.visible) ? systemPanel.opacity : away ? 0 : 1
@@ -3541,7 +3544,7 @@ FocusScope {
                     id: batteryMore
                     objectName: "batteryMore"
                     visible: batteryStatus.overflow.length > 0
-                    enabled: root.navShown && !systemPanel.open && !batteryList.shown && !notificationSheet.shown
+                    enabled: root.navShown && !systemPanel.open && !batteryList.shown
                     anchors.verticalCenter: parent.verticalCenter
                     u: root.u
                     count: batteryStatus.overflow.length
@@ -3963,24 +3966,6 @@ FocusScope {
         onClosed: Qt.callLater(root.rescueFocus)      // its return target may be gone (nothing is hidden any more)
     }
 
-    // The notification centre as a sheet (RUY-413), opened from the Hub's Notifications tab (RUY-414), raised above
-    // the Hub (z 20) while it shows. The bell opens the centre as its section page instead (RUY-1136).
-    NotificationSheet {
-        id: notificationSheet
-        objectName: "notificationSheet"
-        parent: root
-        z: systemPanel.open ? 20.5 : 15       // over the Hub (z 20), under "Who's playing?" (21); the modal layer stays put
-        onReturnToKey: key => systemPanel.focusRowKey(key)
-        width: parent ? parent.width : 0
-        height: parent ? parent.height : 0
-        u: root.u
-        marginX: root.marginX
-        marginY: root.marginY
-        onActionRequested: (item, action) => root.runNotificationAction(item, action)
-        onOpenRequested: item => root.openNotificationSource(item)
-        onClosed: Qt.callLater(root.rescueFocus)      // its return target may be gone
-    }
-
     // "Who's playing?" for a new controller (RUY-122, 02 §1.9): it opens on a pad with no player (one that
     // connects, presses or presses Guide) while a profile is signed in, and waits for the screen saver
     // and any other modal. A game behind it is paused (HubPause) and its route is "overlay". It closes
@@ -4082,8 +4067,6 @@ FocusScope {
             return whosPlaying.modalHints
         if (powerCard.shown)
             return powerConfirm.shown ? powerConfirm.modalHints : powerCard.modalHints
-        if (notificationSheet.shown)        // the sheet over the Hub says its own buttons (RUY-414)
-            return notificationSheet.modalHints
         if (hubOptionsOn)
             return optionsMenu.modalHints
         if (systemPanel.open)
@@ -4278,10 +4261,9 @@ FocusScope {
         }
         onCloseRequested: open = false
         onHomeRequested: root.sendAppsHome()
-        onAppOptionsRequested: (key, item) => root.openOptions("hub", key, item, "listRow", null)
+        onOptionsRequested: (id, item) => root.openOptions("hub", id, item, "listRow", null)
         onSwitchToRequested: appId => root.switchToApp(appId)
         onSettingsRequested: category => root.leaveHubTo("settings", { category: category })
-        onNotificationsRequested: notificationSheet.open("notifications:all")
         onNotificationActionRequested: (item, action) => root.runNotificationAction(item, action)
         onNotificationOpenRequested: item => root.openNotificationSource(item)
         onPowerRequested: action => root.choosePower(action)

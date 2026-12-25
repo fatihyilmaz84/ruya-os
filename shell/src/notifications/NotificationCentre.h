@@ -10,7 +10,7 @@
 #include <memory>
 
 // QML face of org.ruyaos.Notifications1 (api/dbus/org.ruyaos.Notifications1.xml, RUY-413): the
-// signed-in profile's notification history (the bell's badge, the centre sheet) and the quiet
+// signed-in profile's notification history (the bell's badge and page, the Hub's tab) and the quiet
 // settings the toasts obey. `Notifications.show` (QML) posts every toast here, so the centre is the
 // one list (T-245 scope 4). Backend: RUYA_SERVICES picks it (ServicesChoice.h).
 // Until RUY-88 builds the service the image has no Notifications1 on the bus: the
