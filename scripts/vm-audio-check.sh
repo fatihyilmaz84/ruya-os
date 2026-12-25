@@ -7,8 +7,8 @@
 # (the compositor session is started through pam_systemd, so ruya-shell has a user manager),
 # `wpctl status` (the sink and the shell's streams), and the shell's audio-related log lines.
 # Then AUDIO_AUDIBLE_OK/FAIL (RUY-1626): the default sink is not muted and, while pw-play plays a tone, a playback stream
-# of a card is RUNNING in /proc/asound; and AUDIO_TRIAL_OK/FAIL: an output nobody keeps goes back after 15 s. AUDIO_SESSION_OK/FAIL
-# (RUY-2325): the compositor starts again and the card stays.
+# of a card is RUNNING in /proc/asound; and AUDIO_TRIAL_OK/FAIL: an output nobody keeps goes back after 15 s. AUDIO_NODES_OK/FAIL and
+# AUDIO_SESSION_OK/FAIL (RUY-2325): whose the card is, and it stays when the compositor starts again.
 # Whether the cues are really played is checked on the host: boot with
 # `smoke-test.ps1 -Audio -AudioBackend wav`, press keys with vm-keys.ps1, power the VM off, then
 # `python scripts/vm-audio-bursts.py` lists the sounds QEMU recorded.
@@ -60,15 +60,26 @@ w.writeframes(b"".join(struct.pack("<hh", *(2 * [int(9000 * math.sin(i * 0.0576)
     fi
 }
 
-# Starts the compositor (its logind session) again $1 times: each time the console lists an output in use, and WirePlumber
-# was never refused the card, which it would then have only by luck (RUY-2325).
+# Every node of the sound cards belongs to ruya-sound, whose one member is ruya-shell (RUY-2325). $1 = the folder (/dev/snd).
+nodes_check() {
+    local wrong members
+    wrong="$(find "$1" -type c ! -group ruya-sound -printf '%f(%g) ' 2>&1)"
+    members="$(getent group ruya-sound | cut -d: -f4)"
+    if [ -z "$(find "$1" -type c -name 'controlC*' 2>/dev/null)" ]; then echo "AUDIO_NODES_FAIL (no card in $1)"
+    elif [ -n "$wrong" ] || [ "$members" != ruya-shell ]; then echo "AUDIO_NODES_FAIL (not ruya-sound's: ${wrong:-none}; its members: ${members:-none})"
+    else echo "AUDIO_NODES_OK"; fi
+}
+seat_session() { loginctl show-seat seat0 -p ActiveSession --value 2>/dev/null; }
+# Starts the compositor again $1 times: each time in a new session of the seat, the console lists an output in use, and
+# WirePlumber was never refused the card, which it would then have only by luck (RUY-2325).
 session_check() {
-    local i since refused bad=""
+    local i since refused session bad=""
     for i in $(seq 1 "$1"); do
-        since="$(date +%s)"
-        systemctl restart ruya-compositor@tty1.service
+        since="$(date +%s)"; session="$(seat_session)"
+        systemctl restart ruya-compositor@tty1.service || bad="$bad start $i: the compositor did not start;"
         for _ in $(seq 1 30); do [ -z "$(pick_output any)" ] || break; sleep 1; done
         sleep 3
+        case "$(seat_session)" in ""|"$session") bad="$bad start $i: the seat has no new session;" ;; esac
         [ -n "$(pick_output any)" ] || bad="$bad start $i: no output is listed as in use;"
         refused="$(journalctl -b -q -o cat --since "@$since" "_UID=$uid" | grep -c 'spa\.alsa.*Permission denied')"
         [ "$refused" = 0 ] || bad="$bad start $i: the card was refused $refused times;"
@@ -175,6 +186,7 @@ print(next((o["id"] for o in rows if o["available"] != "no" and not o["is_defaul
 fi
 
 echo "--- the sound card over new sessions of the compositor (RUY-2325)"
+nodes_check /dev/snd
 session_check 5
 
 # --- T-347: the first-start volume is high, set once (marker), and a volume set by hand survives restarts

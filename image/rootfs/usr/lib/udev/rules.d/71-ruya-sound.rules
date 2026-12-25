@@ -1,5 +1,6 @@
-# The sound cards belong to the group ruya-sound (RUY-2325, docs/specs/01-platform.md 1.5). Its one member is
+# The sound cards belong to the group ruya-sound (RUY-2325, docs/specs/01-platform.md 2.1). Its one member is
 # ruya-shell: PipeWire and WirePlumber run in its user manager, outlive the compositor's session, and must
 # open a card also in the moment between two sessions, when logind has taken the uaccess ACL away. This
-# file sorts after systemd's 50-udev-default.rules, which gives the nodes the group audio.
-SUBSYSTEM=="sound", GROUP="ruya-sound"
+# file sorts after systemd's 50-udev-default.rules, which gives the nodes the group audio; the two nodes that are there
+# before their module are named, for a rule sets the permissions of only its own static nodes.
+SUBSYSTEM=="sound", GROUP="ruya-sound", OPTIONS+="static_node=snd/seq", OPTIONS+="static_node=snd/timer"
