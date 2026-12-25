@@ -519,6 +519,19 @@ Item {
             wait(50)
             verify(!find("overlayPowerConfirm").shown, "the A after it did not ask to restart")
         }
+        // Its menu goes when it has nothing left to offer: the last item that could be cleared went while it was open.
+        function test_the_menu_of_a_pinned_item_goes_with_its_last_row() {
+            start()
+            pin("Update ready", "", { actions: [{ id: "restart", label: "Restart now" }] })
+            post("One", tc.t0)
+            dropToasts()
+            openTab()
+            keyClick(Qt.Key_Menu)
+            tryVerify(() => options().shown, 2000)
+            NotificationCentre.dismiss(idOf("One"))
+            tryVerify(() => !options().shown, 2000, "no empty menu")
+            tryVerify(() => rowFocused(idOf("Update ready")), 2000)
+        }
         // Several rows go in one change, the focused one among them: the focus is on the next one that is still there.
         function test_the_focus_when_rows_go_together_data() {
             return [{ tag: "with those above", at: 2, left: ["D", "E"], next: "D" }, { tag: "with those below", at: 2, left: ["A", "B"], next: "B" },

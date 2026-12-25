@@ -110,7 +110,7 @@ QtObject {
         rows: id => centre.menuRows(centre.byId[id]),
         title: id => centre.byId[id]?.title ?? "",
         note: id => "",
-        exists: id => centre.byId[id] !== undefined,
+        exists: id => centre.menuRows(centre.byId[id]).length > 0,
         run: (id, action) => {
             const item = centre.byId[id]
             if (!item)
