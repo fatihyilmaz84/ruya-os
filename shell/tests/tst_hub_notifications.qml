@@ -396,7 +396,7 @@ Item {
             openHub()
             openPanel()
             verify(tc.shell.launchApp("org.example.Other", "Other", null))
-            menu().runItem(NotificationCentre.items[0])
+            menu().activate("notifications:n:" + NotificationCentre.items[0].id)
             failLaunch()
             compare(NotificationCentre.count, 1)
         }

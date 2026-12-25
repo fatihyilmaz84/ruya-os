@@ -502,6 +502,20 @@ Item {
             tryVerify(() => !menu.open)
         }
 
+        // A held A acts once (RUY-2033): it opens the power choices and does not go on to press the first of them.
+        function test_a_held_a_opens_the_power_choices_and_presses_none() {
+            start()
+            openHub()
+            const actions = Power.actionCount
+            HubKeys.goTo(tc, "panel:power")
+            keySender.hold(host.Window.window, Qt.Key_Return, 4)
+            compare(find("systemPanel").powerMode, true)
+            verify(!find("overlayPowerConfirm").shown)
+            compare(Power.actionCount, actions, "nothing was chosen")
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Escape)
+        }
+
         function test_switch_profile_is_in_the_power_panel() {
             start()
             openHub()

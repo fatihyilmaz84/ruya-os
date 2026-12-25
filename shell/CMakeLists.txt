@@ -280,12 +280,22 @@ qt_add_qml_module(ruyashell
         qml/PowerCard.qml
         qml/PointerCatcher.qml
         qml/HubPause.qml
+        qml/HubPerformanceTab.qml
+        qml/HubPowerTab.qml
+        qml/HubRow.qml
+        qml/HubRowContent.qml
+        qml/HubRowList.qml
+        qml/HubTab.qml
         qml/HubTabs.qml
         qml/QuickMenu.qml
+        qml/HubAppsTab.qml
+        qml/HubAudioTab.qml
+        qml/HubControllersTab.qml
         qml/HubGameCard.qml
         qml/RunningStrip.qml
         qml/RunningWork.qml
         qml/HubIconRow.qml
+        qml/HubNotificationsTab.qml
         qml/NotificationRow.qml
         qml/NotificationCentreView.qml
         qml/NotificationSheet.qml

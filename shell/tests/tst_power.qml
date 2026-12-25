@@ -196,11 +196,11 @@ Item {
             const actions = ["suspend", "restart", "poweroff"]
             const rows = ["powerSuspend", "powerRestart", "powerOff"]
             const dialog = find("powerConfirmDialog")
-            const menu = find("systemPanel")
+            const choices = find("hubPowerTab").rows
             clearToasts()
             for (let i = 0; i < actions.length; ++i) {
                 compare(find(rows[i]).label, data.rows[i], "the Power page's row")
-                compare(menu.labelOf(actions[i]), data.rows[i], "the Hub's choice")
+                compare(choices.find(r => r.key === actions[i]).label, data.rows[i], "the Hub's choice")
                 dialog.open(actions[i])
                 compare(find("powerConfirmTitle").text, data.titles[i])
                 compare(findChild(dialog, "powerConfirmLabel").text, data.buttons[i])

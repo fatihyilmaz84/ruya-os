@@ -551,11 +551,13 @@ FocusScope {
             focusCurrent(target)
             return
         }
-        const inHub = [systemPanel, powerConfirm, notificationSheet].some(o => hasAncestor(target, o))
-        const to = usable && inHub ? target : [powerConfirm, notificationSheet].find(o => o.shown) ?? systemPanel.actions
+        const inHub = target !== systemPanel && [systemPanel, powerConfirm, notificationSheet].some(o => hasAncestor(target, o))
+        const to = usable && inHub ? target : [powerConfirm, notificationSheet].find(o => o.shown) ?? systemPanel
         const keeper = focusKeeper()
         if (keeper)
             keeper.returnTo = to
+        else if (to === systemPanel)
+            systemPanel.takeFocus()                         // its own row, whichever that is by now
         else
             to.forceActiveFocus()
     }
@@ -4144,7 +4146,7 @@ FocusScope {
             if (powerCard.shown)
                 powerCard.forceActiveFocus()
             else if (systemPanel.open)
-                systemPanel.actions.forceActiveFocus()
+                systemPanel.takeFocus()
             Qt.callLater(() => { if (!powerConfirm.shown) root.pendingRestartItem = 0 })
         }
     }

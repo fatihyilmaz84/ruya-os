@@ -3733,11 +3733,222 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>HubAppsTab</name>
+    <message>
+        <location filename="../qml/HubAppsTab.qml" line="+28"/>
+        <source>Resume</source>
+        <translation>Devam et</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Resume %1, %2</source>
+        <translation>Devam et: %1, %2</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Switch</source>
+        <translation>Geç</translation>
+    </message>
+    <message>
+        <location line="+35"/>
+        <source>Home</source>
+        <translation>Ana ekran</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Close game</source>
+        <translation>Oyunu kapat</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Close app</source>
+        <translation>Uygulamayı kapat</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Switch to %1 (no window yet)</source>
+        <translation>%1 uygulamasına geç (henüz pencere yok)</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Switch to %1</source>
+        <translation>%1 uygulamasına geç</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 (no window yet)</source>
+        <translation>%1 (henüz pencere yok)</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Paused</source>
+        <translation>Duraklatıldı</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Paused · %1</source>
+        <translation>Duraklatıldı · %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Just started</source>
+        <translation>Yeni başladı</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Running for %1</source>
+        <translation>%1 süredir çalışıyor</translation>
+    </message>
+</context>
+<context>
+    <name>HubAudioTab</name>
+    <message>
+        <location filename="../qml/HubAudioTab.qml" line="+7"/>
+        <source>Audio</source>
+        <translation>Ses</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Output</source>
+        <translation>Çıkış</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Mute</source>
+        <translation>Sessiz</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+8"/>
+        <source>On</source>
+        <translation>Açık</translation>
+    </message>
+    <message>
+        <location line="-8"/>
+        <location line="+8"/>
+        <source>Off</source>
+        <translation>Kapalı</translation>
+    </message>
+    <message>
+        <location line="-5"/>
+        <source>Microphone</source>
+        <translation>Mikrofon</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Mute microphone</source>
+        <translation>Mikrofonu sustur</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Could not switch the audio output</source>
+        <translation>Ses çıkışı değiştirilemedi</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Could not switch the microphone</source>
+        <translation>Mikrofon değiştirilemedi</translation>
+    </message>
+</context>
+<context>
+    <name>HubControllersTab</name>
+    <message>
+        <location filename="../qml/HubControllersTab.qml" line="+11"/>
+        <source>Controllers</source>
+        <translation>Kontrolcüler</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>No controllers connected.</source>
+        <translation>Bağlı kontrolcü yok.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Controller settings</source>
+        <translation>Kontrolcü ayarları</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>USB</source>
+        <translation>USB</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Bluetooth</source>
+        <translation>Bluetooth</translation>
+    </message>
+</context>
+<context>
     <name>HubIconRow</name>
     <message>
         <location filename="../qml/HubIconRow.qml" line="+44"/>
         <source>%1, new</source>
         <translation>%1, yeni</translation>
+    </message>
+</context>
+<context>
+    <name>HubNotificationsTab</name>
+    <message>
+        <location filename="../qml/HubNotificationsTab.qml" line="+13"/>
+        <source>Notifications</source>
+        <translation>Bildirimler</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Quiet mode</source>
+        <translation>Sessiz mod</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>On</source>
+        <translation>Açık</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Quiet hours until %1</source>
+        <translation>Sessiz saatler, %1 saatine kadar</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Off</source>
+        <translation>Kapalı</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>No notifications</source>
+        <translation>Bildirim yok</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Clear all</source>
+        <translation>Tümünü temizle</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>See all (%n)</source>
+        <translation>
+            <numerusform>Tümünü gör (%n)</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Open</source>
+        <translation>Aç</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Clear</source>
+        <translation>Temizle</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
     </message>
 </context>
 <context>
@@ -3751,6 +3962,110 @@ Bu geri alınamaz.</translation>
         <location line="+0"/>
         <source>Open Ruya Hub and choose Resume.</source>
         <translation>Ruya Hub&apos;ı açıp Devam et&apos;i seçin.</translation>
+    </message>
+</context>
+<context>
+    <name>HubPerformanceTab</name>
+    <message>
+        <location filename="../qml/HubPerformanceTab.qml" line="+8"/>
+        <source>Performance</source>
+        <translation>Performans</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Show over games</source>
+        <translation>Oyunlarda göster</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>On</source>
+        <translation>Açık</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Off</source>
+        <translation>Kapalı</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Update every</source>
+        <translation>Yenileme aralığı</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>0.5 s</source>
+        <translation>0,5 sn</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>%1 s</source>
+        <translation>%1 sn</translation>
+    </message>
+</context>
+<context>
+    <name>HubPowerTab</name>
+    <message>
+        <location filename="../qml/HubPowerTab.qml" line="+10"/>
+        <source>Power</source>
+        <translation>Güç</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+</context>
+<context>
+    <name>HubRow</name>
+    <message>
+        <location filename="../qml/HubRow.qml" line="+27"/>
+        <location line="+1"/>
+        <source>%1, %2</source>
+        <translation>%1, %2</translation>
+    </message>
+</context>
+<context>
+    <name>HubRowList</name>
+    <message>
+        <location filename="../qml/HubRowList.qml" line="+119"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Adjust</source>
+        <translation>Ayarla</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Next</source>
+        <translation>İleri</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Change</source>
+        <translation>Değiştir</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Toggle</source>
+        <translation>Aç/Kapat</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+2"/>
+        <source>Open</source>
+        <translation>Aç</translation>
+    </message>
+    <message>
+        <location line="-2"/>
+        <source>Clear</source>
+        <translation>Temizle</translation>
+    </message>
+    <message>
+        <location line="+54"/>
+        <source>Ruya Hub</source>
+        <translation>Ruya Hub</translation>
     </message>
 </context>
 <context>
@@ -6871,289 +7186,45 @@ Bu geri alınamaz.</translation>
 <context>
     <name>QuickMenu</name>
     <message>
-        <location filename="../qml/QuickMenu.qml" line="+444"/>
-        <source>Bluetooth</source>
-        <translation>Bluetooth</translation>
-    </message>
-    <message>
-        <location line="-155"/>
-        <source>Mute</source>
-        <translation>Sessiz</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <location line="+8"/>
-        <location line="+22"/>
-        <location line="+23"/>
-        <source>Off</source>
-        <translation>Kapalı</translation>
-    </message>
-    <message>
-        <location line="+462"/>
+        <location filename="../qml/QuickMenu.qml" line="+432"/>
         <source>Not connected</source>
         <translation>Bağlı değil</translation>
     </message>
     <message>
-        <location line="-515"/>
-        <location line="+8"/>
-        <location line="+22"/>
-        <location line="+23"/>
-        <source>On</source>
-        <translation>Açık</translation>
-    </message>
-    <message>
-        <location line="-253"/>
-        <source>Could not switch the audio output</source>
-        <translation>Ses çıkışı değiştirilemedi</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Could not switch the microphone</source>
-        <translation>Mikrofon değiştirilemedi</translation>
-    </message>
-    <message>
-        <location line="+188"/>
-        <source>Audio</source>
-        <translation>Ses</translation>
-    </message>
-    <message>
-        <location line="+22"/>
-        <source>Controllers</source>
-        <translation>Kontrolcüler</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>No controllers connected.</source>
-        <translation>Bağlı kontrolcü yok.</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Controller settings</source>
-        <translation>Kontrolcü ayarları</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Performance</source>
-        <translation>Performans</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Show over games</source>
-        <translation>Oyunlarda göster</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Update every</source>
-        <translation>Yenileme aralığı</translation>
-    </message>
-    <message>
-        <location line="+19"/>
-        <source>Notifications</source>
-        <translation>Bildirimler</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Quiet mode</source>
-        <translation>Sessiz mod</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Quiet hours until %1</source>
-        <translation>Sessiz saatler, %1 saatine kadar</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>No notifications</source>
-        <translation>Bildirim yok</translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>Clear all</source>
-        <translation>Tümünü temizle</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+4"/>
-        <source>See all (%n)</source>
-        <translation>
-            <numerusform>Tümünü gör (%n)</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <location line="+79"/>
-        <source>%1 · %2</source>
-        <translation>%1 · %2</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>USB</source>
-        <translation>USB</translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>0.5 s</source>
-        <translation>0,5 sn</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>%1 s</source>
-        <translation>%1 sn</translation>
-    </message>
-    <message>
-        <location line="+78"/>
-        <location line="+23"/>
-        <location line="+16"/>
+        <location line="-219"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-37"/>
-        <location line="+4"/>
-        <location line="+24"/>
+        <location line="-72"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="-23"/>
-        <source>Adjust</source>
-        <translation>Ayarla</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Next</source>
-        <translation>İleri</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Change</source>
-        <translation>Değiştir</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Toggle</source>
-        <translation>Aç/Kapat</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <location line="+4"/>
-        <location line="+14"/>
+        <location line="-2"/>
         <source>Open</source>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-14"/>
-        <location line="+2"/>
-        <source>Clear</source>
-        <translation>Temizle</translation>
-    </message>
-    <message>
-        <location line="+23"/>
-        <source>Home</source>
-        <translation>Ana ekran</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Close game</source>
-        <translation>Oyunu kapat</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Close app</source>
-        <translation>Uygulamayı kapat</translation>
-    </message>
-    <message>
-        <location line="-155"/>
-        <location line="+468"/>
-        <source>Power</source>
-        <translation>Güç</translation>
-    </message>
-    <message>
-        <location line="-354"/>
+        <location line="+74"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="+0"/>
-        <location line="+46"/>
+        <location line="-72"/>
+        <location line="+72"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="-290"/>
-        <source>Output</source>
-        <translation>Çıkış</translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Microphone</source>
-        <translation>Mikrofon</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Mute microphone</source>
-        <translation>Mikrofonu sustur</translation>
-    </message>
-    <message>
-        <location line="+258"/>
-        <source>Switch</source>
-        <translation>Geç</translation>
-    </message>
-    <message>
-        <location line="+26"/>
-        <source>Switch to %1</source>
-        <translation>%1 uygulamasına geç</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Switch to %1 (no window yet)</source>
-        <translation>%1 uygulamasına geç (henüz pencere yok)</translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>%1 (no window yet)</source>
-        <translation>%1 (henüz pencere yok)</translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Paused · %1</source>
-        <translation>Duraklatıldı · %1</translation>
-    </message>
-    <message>
-        <location line="+140"/>
+        <location line="+151"/>
         <source>%1, %2, microphone muted</source>
         <translation>%1, %2, mikrofon susturuldu</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+283"/>
-        <location line="+1"/>
         <source>%1, %2</source>
         <translation>%1, %2</translation>
-    </message>
-    <message>
-        <location line="-111"/>
-        <source>Ruya Hub</source>
-        <translation>Ruya Hub</translation>
-    </message>
-    <message>
-        <location line="+108"/>
-        <source>Resume %1, %2</source>
-        <translation>Devam et: %1, %2</translation>
-    </message>
-    <message>
-        <location line="-421"/>
-        <source>Just started</source>
-        <translation>Yeni başladı</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Running for %1</source>
-        <translation>%1 süredir çalışıyor</translation>
-    </message>
-    <message>
-        <location line="-1"/>
-        <source>Paused</source>
-        <translation>Duraklatıldı</translation>
     </message>
 </context>
 <context>
@@ -7908,7 +7979,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1104"/>
+        <location filename="../qml/Shell.qml" line="+1106"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
