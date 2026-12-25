@@ -19,6 +19,7 @@ import RuyaKit
 //                 keeps the focus itself and forwards the keys (SectionNav) binds its own
 //   restColor     the words and glyphs of the pills at rest (neither selected nor focused); `restEffect` is the
 //                 `layer.effect` such a pill gets while `restEffectShown` (the shell's glyph halo over busy art)
+//   canAccept     false: there is nothing under the current tab to go to, so Accept is taken and does nothing, without a sound
 //   onPanel       the bar lies on an opaque panel (the Hub): its ground is a plain fill, no blur and no shadow, because
 //                 glass is not stacked on glass (04 §3.6)
 //
@@ -29,7 +30,8 @@ import RuyaKit
 //
 // The bar is one focus item: the pills never take focus. Left/Right move between the pills and do not wrap: at an end the
 // key is left unaccepted for the owner (the section nav moves to its bell). Accept emits `activated(key)`, Down
-// `downRequested()`, LB/RB `stepRequested(+1/-1)`, Back `backRequested()`; Up is the owner's. One `FocusGlide` glides
+// `downRequested()`, LB/RB `stepRequested(+1/-1)`, Back `backRequested()`; Up is the owner's. Accept and Back act once per press.
+// One `FocusGlide` glides
 // under the pills to the focused one (04 §3.8; a bar of one pill has nothing to glide between, so that pill shows its
 // own focus fill). The selected pill is white, so its ring sits outside it at `focusRingOffset`; another focused pill
 // carries the ring on its edge. The glass blurs a crop of `blurSource` at (`blurX`, `blurY`); without one (or on the
@@ -51,6 +53,7 @@ FocusScope {
     property color restColor: Theme.text
     property Component restEffect: null
     property bool restEffectShown: false
+    property bool canAccept: true
     property bool onPanel: false
     property Item blurSource
     property real blurX: 0               // position of this item in `blurSource` coordinates
@@ -324,12 +327,14 @@ FocusScope {
             bar.stepRequested(event.key === Qt.Key_PageDown ? 1 : -1)
             event.accepted = true
         } else if (BackKey.isBackOrBackspace(event.key)) {
-            bar.backRequested()
-            event.accepted = true
+            ControlState.once(event, () => bar.backRequested())
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            Sfx.select()
-            bar.activated(currentKey)
-            event.accepted = true
+            ControlState.once(event, () => {
+                if (!canAccept)
+                    return
+                Sfx.select()
+                bar.activated(currentKey)
+            })
         }
     }
 }
