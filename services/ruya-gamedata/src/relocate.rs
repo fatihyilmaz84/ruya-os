@@ -224,6 +224,12 @@ struct Planned {
     state: State,
 }
 
+/// The planned sets of a batch, and the guard that keeps a look from them.
+type Batch<'a> = (Vec<Planned>, CopyGuard<'a>);
+
+/// The drive (its location and mount) or the internal collection, and the ids that were planned there.
+type Side = (Option<(String, Mounted)>, Vec<String>);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     /// Not begun.
@@ -290,8 +296,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
 
     /// Step 1: the next batch, planned at the target, with the guard against a look; `None` when none of the
     /// sets taken from the queue can be moved.
-    #[allow(clippy::type_complexity)]
-    fn plan(&mut self) -> Result<Option<(Vec<Planned>, CopyGuard<'a>)>, Ended> {
+    fn plan(&mut self) -> Result<Option<Batch<'a>>, Ended> {
         let mut batch: Vec<Planned> = Vec::new();
         let mut bytes = 0u64;
         while batch.len() < self.job.limits.sets {
@@ -663,7 +668,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
     /// While nobody knows what the index file has (`Shared::index_is_sure`) that is all of it: both copies stay for
     /// the next start. The news of the drives' presence, to be told once the locks are let go.
     fn settle(&mut self, batch: &[Planned], ids: &[String]) -> Vec<crate::locations::News> {
-        let mut sides: Vec<(Option<(String, Mounted)>, Vec<String>)> = Vec::new();
+        let mut sides: Vec<Side> = Vec::new();
         let sources: BTreeSet<Option<&str>> = batch.iter().map(|s| s.entry.place()).collect();
         for place in sources {
             let of = batch.iter().filter(|s| s.entry.place() == place);
@@ -1851,7 +1856,7 @@ mod tests {
                 });
                 assert_eq!(ended, Ended::Done, "{what}");
                 let why = (headed.clone(), "changed", String::new());
-                assert_eq!(refused(&told), [why.clone()], "{what}");
+                assert_eq!(refused(&told), std::slice::from_ref(&why), "{what}");
                 b.games.remove(&headed);
                 b.attach();
                 b.whole(&what);
@@ -1859,7 +1864,7 @@ mod tests {
                 let mut b = Bench::at(from);
                 let (ended, told) = b.run_with(&[&headed], to, &|with, n, _| {
                     if n == at_closed {
-                        assert_eq!(with.file(&headed, "psx"), [headed.clone()]);
+                        assert_eq!(with.file(&headed, "psx"), std::slice::from_ref(&headed));
                     }
                 });
                 assert_eq!((ended, refused(&told)), (Ended::Done, vec![why]), "{what}");
@@ -1872,7 +1877,7 @@ mod tests {
                 let small = b.small.clone();
                 let (_, told) = b.run_with(&[&headed, &small], to, &|with, n, _| {
                     if n == at {
-                        assert_eq!(with.file(&small, "psx"), [small.clone()]);
+                        assert_eq!(with.file(&small, "psx"), std::slice::from_ref(&small));
                     }
                 });
                 let why = (small.clone(), "changed", String::new());
