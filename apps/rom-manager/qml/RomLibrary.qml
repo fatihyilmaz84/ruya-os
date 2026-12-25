@@ -1,4 +1,5 @@
 import QtQuick
+import RuyaKit
 import RuyaPlatform
 
 // What the app knows of the game library (RUY-1569, RM-0b), one object every page of the frame reads: what
@@ -89,11 +90,23 @@ QtObject {
     }
 
     function byName(a, b) {
-        return a.name.localeCompare(b.name)
+        return Collator.compare(a.name, b.name)
     }
 
     function sortSystems(a, b) {
-        return b.entries !== a.entries ? b.entries - a.entries : a.name.localeCompare(b.name)
+        return b.entries !== a.entries ? b.entries - a.entries : library.byName(a, b)
+    }
+
+    // Both lists, in the UI language's order.
+    function arrange(all) {
+        allSystems = all.slice().sort(library.byName)
+        systems = all.slice().sort(library.sortSystems)
+    }
+
+    // The kit's LanguageLoader hears the change too: the lists wait until it has set the language's order.
+    property Connections language: Connections {
+        target: ThemeSource
+        function onLanguageChanged() { Qt.callLater(() => library.arrange(library.allSystems)) }
     }
 
     property Connections door: Connections {
@@ -109,8 +122,7 @@ QtObject {
                 library.games = all.reduce((sum, s) => sum + s.entries, 0)
                 library.bytes = all.reduce((sum, s) => sum + s.bytes, 0)
                 library.empty = library.games === 0
-                library.allSystems = all.slice().sort(library.byName)
-                library.systems = all.sort(library.sortSystems)
+                library.arrange(all)
                 library.problem = ""
                 library.phase = "ready"
             } else {

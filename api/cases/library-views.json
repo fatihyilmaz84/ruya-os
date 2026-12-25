@@ -1,0 +1,45 @@
+{
+ "about": "The library views of org.ruyaos.Library1 (RUY-1914) as cases, run by ruya-library (tests/views.rs, over D-Bus) and by the shell's mock (tst_library_views.qml): a difference between the two fails one of them. Each case starts with a profile that changed nothing. A step is a SetView of `page` (`set`; a key it leaves out has its default, `times` repeats the query's text, `systems` chooses that many made-up systems) with its `status` and whether ViewsChanged follows (`changed`), or what GetViews answers (`views`).",
+ "cases": [
+  { "name": "each page has its own view", "steps": [
+    {"views": {}},
+    {"page": "games", "set": {"source": ["rom", "steam"], "system": ["psx", "pc"], "query": "Çay 2", "sort": "added", "size": "small"}, "status": "ok", "changed": true},
+    {"page": "apps", "set": {"sort": "name"}, "status": "ok", "changed": true},
+    {"views": {"games": {"source": ["rom", "steam"], "system": ["psx", "pc"], "query": "Çay 2", "sort": "added", "size": "small"},
+               "apps": {"source": [], "system": [], "query": "", "sort": "name", "size": "medium"}}}
+  ]},
+  { "name": "a view is replaced whole, and the default one is none", "steps": [
+    {"page": "games", "set": {"source": ["rom"], "query": "x"}, "status": "ok", "changed": true},
+    {"page": "games", "set": {"source": ["rom"], "query": "x"}, "status": "ok", "changed": false},
+    {"page": "games", "set": {"size": "small"}, "status": "ok", "changed": true},
+    {"views": {"games": {"source": [], "system": [], "query": "", "sort": "played", "size": "small"}}},
+    {"page": "games", "set": {}, "status": "ok", "changed": true},
+    {"page": "games", "set": {"sort": "played", "size": "medium"}, "status": "ok", "changed": false},
+    {"views": {}}
+  ]},
+  { "name": "what is outside the bounds is refused and changes nothing", "steps": [
+    {"page": "games", "set": {"query": "x"}, "status": "ok", "changed": true},
+    {"page": "store", "set": {"query": "y"}, "status": "invalid", "changed": false},
+    {"page": "", "set": {}, "status": "invalid", "changed": false},
+    {"page": "games", "set": {"sort": "size"}, "status": "invalid", "changed": false},
+    {"page": "games", "set": {"sort": ""}, "status": "invalid", "changed": false},
+    {"page": "games", "set": {"size": "large"}, "status": "invalid", "changed": false},
+    {"page": "games", "set": {"source": ["rom", "rom"]}, "status": "invalid", "changed": false},
+    {"page": "games", "set": {"source": ["ROM"]}, "status": "invalid", "changed": false},
+    {"page": "games", "set": {"source": [""]}, "status": "invalid", "changed": false},
+    {"page": "games", "set": {"system": ["a b"]}, "status": "invalid", "changed": false},
+    {"page": "games", "set": {"system": ["abcdefghijklmnopqrstuvwxyz0123456"]}, "status": "invalid", "changed": false},
+    {"page": "games", "set": {"query": "a\nb"}, "status": "invalid", "changed": false},
+    {"page": "games", "set": {"query": "ş"}, "times": 101, "status": "invalid", "changed": false},
+    {"page": "games", "set": {"source": ["a", "b", "c", "d", "e", "f", "g", "h", "i"]}, "status": "invalid", "changed": false},
+    {"page": "games", "set": {}, "systems": 257, "status": "invalid", "changed": false},
+    {"views": {"games": {"source": [], "system": [], "query": "x", "sort": "played", "size": "medium"}}}
+  ]},
+  { "name": "the bounds themselves are allowed", "steps": [
+    {"page": "games", "set": {"source": ["a", "b", "c", "d", "e", "f", "g", "h"], "system": ["abcdefghijklmnopqrstuvwxyz012345", "a_b-c"]}, "status": "ok", "changed": true},
+    {"page": "apps", "set": {}, "systems": 256, "status": "ok", "changed": true},
+    {"page": "apps", "set": {"query": "ş"}, "times": 100, "status": "ok", "changed": true},
+    {"page": "apps", "set": {"query": "🍵"}, "times": 100, "status": "ok", "changed": true}
+  ]}
+ ]
+}

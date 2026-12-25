@@ -30,6 +30,12 @@ import RuyaShell
 // happen for `asked` apps: the service announces the profile change's freezes inside the freezer's turn): it is thawed. It runs on
 // every change of the running list and of the signed-in profile.
 //
+// Without a window nothing waits for the player (RUY-2285): a game that is starting opens and closes windows (a Windows
+// game's setup), and one of them under the Hub had it frozen for good, for no Resume reaches a game that is never in front.
+// So a whole this object froze whose last window went runs on (`runWindowless`), also under the open Hub. Under a pausing
+// overlay it is paused again as its next window comes; behind Home that window comes to the front, running. One the sleep
+// froze waits all the same (ADR-051): its Running card and Switch to resume it.
+//
 // The belt (T-464): an app that waits, was seen frozen (`paused`) and runs again while another app or Home is in front is frozen
 // again (`rebelt`). Shell never makes a frozen app the front app by itself (Shell.fallbackFront).
 //
@@ -46,6 +52,9 @@ QtObject {
     property bool overlayOpen: false
     // The Session1 instance of the app in front ("" when none is: Home, a page, nobody signed in).
     property string front: ""
+    // The Session1 instance of each window the signed-in profile has, behind Home too; "" for a window whose app is not known
+    // (yet): it may be any app's.
+    property var windows: []
     // DeviceSettings.pauseGamesInHub.
     property bool pauseOn: true
     // Profiles.activeProfile: only its apps can be thawed (Session1 refuses the others).
@@ -152,6 +161,17 @@ QtObject {
         }
     }
 
+    // A whole that waits with no window left runs on (above). Not while a window's app is unknown: it may be the game's.
+    function runWindowless() {
+        if (windows.includes(""))
+            return
+        for (const all of asked) {
+            const parts = Session.running.filter(r => whole(r.instance) === all)
+            if (parts.length > 0 && parts.every(r => r.profile === profile && r.frozenBy !== "sleep" && !windows.includes(r.instance)))
+                thaw(all)
+        }
+    }
+
     // The app in front, under the open Hub, is paused: also a game that was starting when the Hub paused its Steam, once its
     // own window comes (that Freeze did not reach it).
     function pauseFront() {
@@ -178,6 +198,8 @@ QtObject {
         // Once the event is over: "Switch to" brings its app to the front and closes the Hub right after.
         Qt.callLater(pauseFront)
     }
+    // Once the event is over: the windows, the front and the profile then belong to one state.
+    onWindowsChanged: Qt.callLater(runWindowless)
     onProfileChanged: sweep()
 
     property Connections answers: Connections {

@@ -157,7 +157,7 @@ Item {
             compare(Library.items.length, 5, "what every profile has")
             Library.profile = "p3"
             compare(Library.itemsLoaded, false, "p2's failure is not p3's")
-            compare(Library.mockPendingReplies(), 2, "the list and the Home, one call each")
+            compare(Library.mockPendingReplies(), 3, "the list, the Home and the views, one call each")
             Library.mockFailList(false)
             tryCompare(Library, "itemsLoaded", true)
             verify(steamIn(Library.items).length > 0)

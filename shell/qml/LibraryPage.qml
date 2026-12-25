@@ -24,21 +24,26 @@ Page {
     focusedName: grid.focusedName
 
     // ---- what it shows ----
-    // The player's choice (LibraryQuery): the page's own, until it is stored per profile (RUY-1914).
-    property var choice: LibraryQuery.defaults()
+    // The player's choice (LibraryQuery), as the profile left this page (Library.views, RUY-1914); null until that is read. The
+    // list below reads this one property alone, so it is never made from the defaults in between.
+    readonly property var stored: Library.viewsLoaded ? LibraryQuery.choice(Library.views[page.section]) : null
+    readonly property var choice: page.stored ?? LibraryQuery.defaults()
     readonly property var facts: LibraryQuery.facts(page.kind === "app" ? Library.apps : Library.games)
     readonly property var known: LibraryQuery.known(page.facts)
     // The ids that run (or close), and the ids to show, as strings: the grid gets a new list only when the list differs, not at
     // every Session1 update or play record.
     readonly property string runningKey: page.itemRunState === null ? ""
         : page.facts.filter(f => page.itemRunState(f.id) !== "").map(f => f.id).join("|")
-    readonly property string shownKey: LibraryQuery.ids(page.facts, page.known, page.choice, page.runningKey.split("|")).join("|")
+    readonly property string shownKey: page.stored === null ? ""
+        : LibraryQuery.ids(page.facts, page.known, page.stored, page.runningKey.split("|")).join("|")
     readonly property var shownIds: page.shownKey === "" ? [] : page.shownKey.split("|")
 
-    // No item is known. While the library is still read that says nothing (`Library.itemsLoaded`): the page says "Loading…".
+    // No item is known. While the library is still read that says nothing (`Library.itemsLoaded`): the page says "Loading…". So
+    // it does until the profile's view of it is read: what it shows first is what the player left.
     readonly property bool noItems: page.facts.length === 0
-    readonly property bool loading: page.noItems && !Library.itemsLoaded
-    readonly property bool nothingMatches: !page.noItems && page.shownIds.length === 0
+    readonly property bool loading: page.stored === null || (page.noItems && !Library.itemsLoaded)
+    readonly property bool showsItems: !page.noItems && !page.loading
+    readonly property bool nothingMatches: page.showsItems && page.shownIds.length === 0
 
     // The player changes what is shown: another list starts at its top, on its first card; the focus stays on the bar or the
     // sheet, but a list that has become empty hands it to Clear filters (a sheet keeps it until it is closed). What was
@@ -48,7 +53,7 @@ Page {
             return
         if (next.size === page.choice.size)
             grid.startOver()
-        page.choice = next
+        Library.setView(page.section, next)
         if (page.nothingMatches && !bar.sheetOpen)
             noMatch.forceActiveFocus()
     }
@@ -88,6 +93,9 @@ Page {
         target: Library
         function onItemsChanged() { Qt.callLater(page.settleFocus) }
         function onItemsLoadedChanged() { Qt.callLater(page.settleFocus) }
+        function onViewsChanged() { Qt.callLater(page.settleFocus) }
+        // The words in an open keyboard are the player's before.
+        function onProfileChanged() { page.searchEntry?.close() }
     }
 
     FocusScope {
@@ -98,7 +106,7 @@ Page {
         FilterBar {
             id: bar
             objectName: page.section + "Bar"
-            visible: !page.noItems
+            visible: page.showsItems
             width: parent.width
             u: page.u
             opacity: page.headOpacity
@@ -111,7 +119,8 @@ Page {
             onCleared: page.choose(LibraryQuery.cleared(page.choice))
             onSearchRequested: {
                 searchSlot.active = true
-                page.searchEntry.open(qsTr("Search"), page.choice.query, { allowEmpty: true })
+                page.searchEntry.open(qsTr("Search"), page.choice.query,
+                                      { allowEmpty: true, maxLength: LibraryQuery.longestQuery })
             }
             onExitUp: page.upFromTop()
             onExitDown: {
@@ -131,7 +140,7 @@ Page {
             ArtGrid {
                 id: grid
                 objectName: page.section + "Grid"
-                visible: !page.noItems
+                visible: page.showsItems
                 u: page.u
                 cardSize: LibraryQuery.cardSize(page.choice)
                 headRoom: page.headRoom + gridPlace.y

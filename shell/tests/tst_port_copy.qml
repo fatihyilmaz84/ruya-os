@@ -733,11 +733,11 @@ Item {
             compare(find("heroNote").text, PortCopy.playBlockedReason(Library.item(tc.blip)))
             dropToasts()
             keyClick(Qt.Key_Return)
-            tryVerify(() => Notifications.model.count > 0)
-            const detail = Notifications.model.get(0).detail
+            tryVerify(() => toastDetailWith(data.rest) !== "")
+            const detail = toastDetailWith(data.rest)
             verify(detail.includes(Notifications.named(name)) && detail.includes(data.rest) && !detail.includes(name), detail)
-            tryVerify(() => findChild(tc.shell, "toastDetail") !== null)
-            verify(!findChild(tc.shell, "toastDetail").truncated, "every word is on the card")
+            tryVerify(() => toastLine(tc.shell, detail) !== null)
+            verify(!toastLine(tc.shell, detail).truncated, "every word is on the card")
         }
 
         // Home's hero dims Play as the game page does, and lights it up when a copy is there.
@@ -805,6 +805,17 @@ Item {
             start()
             tryVerify(() => toastTexts().length > 0, 2000, "the mock stick's toast")
             dropToasts()
+        }
+        // A toast by its own words: another one (the drive that went) may come late and lie on top.
+        function toastDetailWith(words) {
+            for (let i = 0; i < Notifications.model.count; ++i)
+                if (Notifications.model.get(i).detail.includes(words))
+                    return Notifications.model.get(i).detail
+            return ""
+        }
+        function toastLine(item, detail) {
+            return item.objectName === "toastDetail" && item.text === detail ? item
+                 : Array.from(item.children).reduce((found, child) => found ?? toastLine(child, detail), null)
         }
         function dropToasts() {
             Notifications.pending = []

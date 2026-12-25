@@ -68,6 +68,20 @@ public:
     void unpinItem(const QString &profile, const QString &item) override;
     void movePin(const QString &profile, const QString &item, uint index) override;
     void setItemHidden(const QString &profile, const QString &item, bool hidden) override;
+    // RUY-1914, the library views, by Library1's rules (validView), kept per profile in memory.
+    void getViews(const QString &profile) override;
+    void setView(const QString &profile, const QString &page, const LibraryView &view) override;
+    // Tests only: a GetViews of `profile` whose reply (a snapshot of now) arrives after ms.
+    void getViewsDelayed(const QString &profile, int ms);
+    // Tests only: SetView as another caller makes it (viewsChanged follows a change): its status.
+    QString storeView(const QString &profile, const QString &page, const LibraryView &view);
+    LibraryViews storedViews(const QString &profile) const { return m_views.value(profile); }
+    // Tests only, until reset(): GetViews gets no answer; these calls ("GetViews", "SetView") answer "failed" and change
+    // nothing; SetView answers (and has its effect) after ms. And how many SetView calls came since reset().
+    void holdViews(bool hold) { m_holdViews = hold; }
+    void setFailingViewCalls(const QStringList &calls) { m_failingViews = calls; }
+    void setViewSetDelayMs(int ms) { m_viewSetDelayMs = ms; }
+    int viewSetCalls() const { return m_viewSetCalls; }
     // Tests only: a GetHome of `profile` whose reply (a snapshot of now) arrives after ms.
     void getHomeDelayed(const QString &profile, int ms);
     // Tests only: these Home calls (Library1 names, "GetHome" included) answer "failed" and change nothing until the
@@ -121,7 +135,7 @@ public:
     // "home:<dir>" (those, four of them new and never played: Home's three rows, RUY-1881), or "steamonly" (the default
     // Steam items and nothing else). Every scenario
     // lists the pinned runner again and forgets the runner choices, the links, the preferences, the Play with choices,
-    // the temporary guests and the Homes.
+    // the temporary guests, the Homes and the library views.
     void reset(const QString &scenario);
     // Tests only: drops the item and announces the change (Library1's ItemsChanged after an app went). A Flatpak app
     // was removed: what the profiles chose about it goes too, as in Library1 (ADR-064, "Removed apps").
@@ -199,5 +213,10 @@ private:
     QStringList m_temporaryGuests;
     QMap<QString, MockHomeLayout> m_homes;              // profile -> its Home
     QStringList m_failingHome;                          // Home calls that answer "failed"
-    int m_pending = 0; // ListItems, ListRunners and GetHome replies not delivered yet
+    QMap<QString, LibraryViews> m_views;                // profile -> its library views
+    QStringList m_failingViews;                         // view calls that answer "failed"
+    bool m_holdViews = false;                           // GetViews gets no answer
+    int m_viewSetDelayMs = 0;                           // how late SetView answers
+    int m_viewSetCalls = 0;
+    int m_pending = 0; // ListItems, ListRunners, GetHome, GetViews and SetView replies not delivered yet
 };
