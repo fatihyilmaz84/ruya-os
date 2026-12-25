@@ -14,8 +14,8 @@ SettingsPane {
     signal appRequested(string appId)
 
     // The installed apps by name (ids only: the rows read their name and value through bindings).
-    readonly property var appIds: Store.installed.slice()
-        .sort((a, b) => pane.appName(a.id).localeCompare(pane.appName(b.id)) || a.id.localeCompare(b.id))
+    readonly property var appIds: DeviceSettings.language === undefined ? [] : Store.installed.slice()
+        .sort((a, b) => Collator.compare(pane.appName(a.id), pane.appName(b.id)) || (a.id < b.id ? -1 : 1))
         .map(a => a.id)
     function appName(appId) {
         return AppName.of(appId) || appId

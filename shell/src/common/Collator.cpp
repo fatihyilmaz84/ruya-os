@@ -7,10 +7,31 @@
 #include <numeric>
 #include <vector>
 
+namespace {
+
+// Kept between calls (the GUI thread's only): a comparison of two titles does not open a collator of its own.
+const QCollator &current()
+{
+    static QCollator collator = [] {
+        QCollator made{QLocale()};
+        made.setCaseSensitivity(Qt::CaseInsensitive);
+        return made;
+    }();
+    if (const QLocale ui; collator.locale() != ui)
+        collator.setLocale(ui);
+    return collator;
+}
+
+}
+
+int Collator::compare(const QString &a, const QString &b)
+{
+    return current().compare(a, b);
+}
+
 QList<int> Collator::ranks(const QStringList &texts)
 {
-    QCollator collator{QLocale()};
-    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    const QCollator &collator = current();
     std::vector<QCollatorSortKey> keys;
     keys.reserve(texts.size());
     for (const QString &text : texts)

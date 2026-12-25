@@ -233,8 +233,8 @@ Item {
             compare(rowKeys().join(","), ["roms.all", "roms.psx", "roms.snes", "rom." + tc.quest, "rom." + tc.sha1Of(2)].join(","))
         }
 
-        // RUY-1787: the games stand by key until the titles are in, then by title in the locale's order; the focused row
-        // keeps the focus while it moves. A title in lower case shows the locale's order ("homebrew-demo" before "Mock").
+        // RUY-1787: the games stand by key until the titles are in, then by title in the UI language's order; the focused row
+        // keeps the focus while it moves. A title in lower case shows that order ("homebrew-demo" before "Mock").
         function test_late_titles_put_the_games_in_order_of_title() {
             const chronicle = sha1Of(5).slice(0, -1) + "1"          // a set: its primary is the first disc
             const homebrew = sha1Of(6)
@@ -268,6 +268,12 @@ Item {
             const tied = first.concat(["rom." + tc.quest, "rom." + chronicle, "rom." + homebrew, "rom." + tc.gone])
             tryVerify(() => rowKeys().join(",") === tied.join(","), 2000, "ties by key")
             verify(row("rom." + tc.gone).activeFocus)
+            // The UI language decides the order, also when it changes while the page is open.
+            choices.titles = { [homebrew]: "Dama", [chronicle]: "Cep", [tc.quest]: "Çay", [tc.gone]: null }
+            const placed = (...games) => rowKeys().join(",") === first.concat([...games, tc.gone].map(g => "rom." + g)).join(",")
+            tryVerify(() => placed(tc.quest, chronicle, homebrew), 2000, "English: ç is a c")
+            DeviceSettings.language = "tr"
+            tryVerify(() => placed(chronicle, tc.quest, homebrew), 2000, "Turkish: ç comes after c")
         }
 
         // The focused row that moves far takes the view with it: "Mock Quest" goes from the first game to the last.

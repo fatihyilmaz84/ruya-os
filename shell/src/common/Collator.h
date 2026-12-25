@@ -24,4 +24,6 @@ public:
     // The place of each text among all of them, for a sort by plain numbers: texts that differ in upper and lower case only
     // have the same place.
     Q_INVOKABLE static QList<int> ranks(const QStringList &texts);
+    // Below, at or above 0 as `a` stands before, with or after `b`: the comparison of a short list's sort.
+    Q_INVOKABLE static int compare(const QString &a, const QString &b);
 };
