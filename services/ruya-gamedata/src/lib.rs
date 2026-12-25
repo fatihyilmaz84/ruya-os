@@ -16,7 +16,8 @@
 //! which Devices1 volume may be read (`volume.rs`), the collection's locations on drives, which
 //! come and go (`locations.rs`, ADR-048 A42), are added and removed (`location_changes.rs`) and
 //! have their sets changed (`drive_sets.rs`), the games that move between the console and a drive
-//! (`relocate.rs`) and the client of Devices1 (`devices.rs`); both helpers' connection is
+//! (`relocate.rs`), what the import helper says of sets that lie on a drive already (`check.rs`, A42.11)
+//! and the client of Devices1 (`devices.rs`); both helpers' connection is
 //! `ruya_seqpacket::client`. The box art store (`art.rs`, RUY-1796): the art folder's writes and
 //! removals, and OpenArt's lookup, over what the folder holds in memory (`art_folder.rs`,
 //! RUY-1442); the cover fetch of identified entries (`covers.rs`, RUY-1797) and the pictures
@@ -27,6 +28,7 @@
 pub mod art;
 pub mod art_folder;
 pub mod changes;
+pub mod check;
 pub mod collection;
 pub mod covers;
 pub mod dbus;

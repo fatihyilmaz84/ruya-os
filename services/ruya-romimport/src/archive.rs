@@ -217,7 +217,7 @@ impl Unpacker<'_> {
 
     /// Every entry the header lists planned, its refusal told: see the module docs.
     fn plan(&mut self, job: &mut Job, headers: &[Header]) -> Result<Vec<Plan>, Refused> {
-        let scanning = matches!(job.request, Request::Scan);
+        let scanning = matches!(job.request, Request::Scan { .. });
         let mut plans = Vec::with_capacity(headers.len());
         for h in headers {
             let refusal = match names::archive_parts(&h.name) {

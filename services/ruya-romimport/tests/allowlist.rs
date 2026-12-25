@@ -130,7 +130,7 @@ fn the_owners_boot_tree_stick_scans_as_its_games_and_a_count() {
 #[test]
 fn a_scan_opens_no_file_that_is_not_a_candidate() {
     let drive = Watched::new(live_stick());
-    let run = request_with(&drive, &Request::Scan, MemoryStage::new(), Limits::A11);
+    let run = request_with(&drive, &SCAN, MemoryStage::new(), Limits::A11);
     assert_eq!(run.codes(), Vec::<Problem>::new());
     assert_eq!(
         drive.opened(),
@@ -349,7 +349,7 @@ fn with_md_signed_notes_md_is_no_game() {
     sonic[0x100..0x104].copy_from_slice(b"SEGA");
     let mut d = FakeDrive::new();
     d.file("notes.md", "# Notes\n").file("Sonic.md", sonic);
-    for request in [Request::Scan, every()] {
+    for request in [SCAN, every()] {
         let mut sink = Recorded::default();
         let mut stage = MemoryStage::new();
         let ended = import::run_with(
@@ -369,7 +369,7 @@ fn with_md_signed_notes_md_is_no_game() {
             journal: sink.journal,
         };
         match request {
-            Request::Scan => {
+            Request::Scan { .. } => {
                 assert_eq!(firsts(&run), pairs(&[("megadrive", "Sonic.md")]));
                 assert_eq!(run.scan_done().not_games, 1);
             }

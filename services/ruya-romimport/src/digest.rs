@@ -12,6 +12,7 @@ use md5::Md5;
 use sha1::{Digest, Sha1};
 
 pub use ruya_romimport_wire::hashes::{hex, Hashes};
+use ruya_romimport_wire::wire::Reading;
 use ruya_systems::{after_header, Systems};
 
 /// The three hashes of a stream, fed in pieces.
@@ -95,6 +96,39 @@ impl<'a> Hashing<'a> {
                 .filter(|_| headered)
                 .map(|(_, body)| body.finish()),
         }
+    }
+}
+
+/// The SHA-1 of a file after each of some headers, in one pass (a check, ADR-048 A42.11): the mover's
+/// readings of a file it copies in (`ruya_gamedata::mover::copy_hashing`), by the same
+/// `ruya_systems::after_header`.
+pub struct Readings {
+    shas: Vec<(u32, Sha1)>,
+    read: u64,
+}
+
+impl Readings {
+    pub fn after(headers: impl IntoIterator<Item = u32>) -> Readings {
+        Readings {
+            shas: headers.into_iter().map(|h| (h, Sha1::new())).collect(),
+            read: 0,
+        }
+    }
+
+    pub fn update(&mut self, bytes: &[u8]) {
+        for (header, sha) in &mut self.shas {
+            sha.update(after_header(bytes, self.read, u64::from(*header)));
+        }
+        self.read += bytes.len() as u64;
+    }
+
+    /// In the headers' order.
+    pub fn finish(self) -> Vec<Reading> {
+        let reading = |(header, sha): (u32, Sha1)| Reading {
+            header,
+            sha1: sha.finalize().into(),
+        };
+        self.shas.into_iter().map(reading).collect()
     }
 }
 

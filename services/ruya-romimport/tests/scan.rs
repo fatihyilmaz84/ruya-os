@@ -222,7 +222,7 @@ fn a_set_with_a_missing_member_is_incomplete() {
 #[test]
 fn a_scan_opens_only_descriptors_archives_and_primary_disc_images() {
     let drive = Watched::new(stick());
-    let run = request_on(&drive, &Request::Scan, Limits::A11);
+    let run = request_on(&drive, &SCAN, Limits::A11);
     assert_eq!(run.scan_done().problems, 0);
     assert_eq!(
         drive.opened(),
@@ -255,7 +255,7 @@ fn a_scan_never_opens_a_gdis_tracks() {
         .file("c/Game.cue", cue(&[("t1.bin", "MODE1/2352")]))
         .file("c/t1.bin", bytes("c1", 100));
     let drive = Watched::new(d);
-    let run = request_on(&drive, &Request::Scan, Limits::A11);
+    let run = request_on(&drive, &SCAN, Limits::A11);
     let groups: Vec<String> = run.scanned().iter().map(|e| e.group.clone()).collect();
     assert_eq!(groups, ["dreamcast", "dreamcast", ""]);
     assert_eq!(
@@ -337,7 +337,7 @@ fn a_scan_reads_no_member_data_but_a_descriptors() {
         ratio: 100,
         ..Limits::A11
     };
-    let run = request_on(&Watched::new(d.clone()), &Request::Scan, limits);
+    let run = request_on(&Watched::new(d.clone()), &SCAN, limits);
     assert_eq!(run.codes(), Vec::<Problem>::new());
     assert_eq!(
         run.scanned().len(),
@@ -363,7 +363,7 @@ fn a_scan_counts_what_an_archive_header_shows() {
         archive_entries: 3,
         ..Limits::A11
     };
-    let run = request_on(&Watched::new(d), &Request::Scan, limits);
+    let run = request_on(&Watched::new(d), &SCAN, limits);
     assert_eq!(run.codes(), [Problem::TooManyEntries]);
     assert!(run.scanned().is_empty());
 
@@ -376,7 +376,7 @@ fn a_scan_counts_what_an_archive_header_shows() {
         member_bytes: 1000,
         ..Limits::A11
     };
-    let run = request_on(&Watched::new(d.clone()), &Request::Scan, limits);
+    let run = request_on(&Watched::new(d.clone()), &SCAN, limits);
     assert_eq!(
         run.problems(),
         [(Problem::MemberTooLarge, "big.zip".into(), "big.nes".into())]
@@ -387,7 +387,7 @@ fn a_scan_counts_what_an_archive_header_shows() {
         archive_bytes: 1000,
         ..Limits::A11
     };
-    let run = request_on(&Watched::new(d), &Request::Scan, limits);
+    let run = request_on(&Watched::new(d), &SCAN, limits);
     assert_eq!(
         run.problems(),
         [(Problem::ArchiveTooLarge, "big.zip".into(), String::new())]
@@ -458,7 +458,7 @@ fn hostile_drives_are_refused_by_name() {
         archive_bytes: 2 << 20,
         ..Limits::A11
     };
-    for request in [Request::Scan, every()] {
+    for request in [SCAN, every()] {
         let run = request_on(&Watched::new(d.clone()), &request, limits);
         let problems = run.problems();
         let has = |p: Problem, path: &str, inner: &str| {
@@ -479,7 +479,7 @@ fn hostile_drives_are_refused_by_name() {
         has(Problem::MemberTooLarge, "e/bomb.zip", "bomb.nes");
         // Only ok.nes and the m3u's disc (its set refused, so a loose disc image) are entries.
         let names: Vec<String> = match request {
-            Request::Scan => run
+            Request::Scan { .. } => run
                 .scanned()
                 .iter()
                 .map(|e| e.members[0].name.clone())

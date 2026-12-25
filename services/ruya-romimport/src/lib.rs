@@ -5,7 +5,7 @@
 //! `ruya-gamedata`; the helper answers that user's uid only, root included), as its own static
 //! user `ruya-romimport` with no bus, no network, no capability, `~@network-io`, and a view that
 //! hides `/var/lib/ruyaos` and the drive mounts: it works only on the folder descriptors it is
-//! handed (the drive's, and for an import the job's staging folder `<job>/`), never on a path of
+//! handed (the drive's, for a check the console's folder on it, and for an import the job's staging folder `<job>/`), never on a path of
 //! the drive, and it never runs a program. The one file it opens by path is the image's own
 //! `systems.toml` (`ruya_systems`), which tells a game from the rest (ADR-048 A16 point 3).
 //!
@@ -20,10 +20,15 @@
 //! hashes nothing: names and sizes from the walk and the archive headers, descriptors read into
 //! memory, one `scan-entry` per entry with its group.
 //!
+//! A check ([`check`], ADR-048 A42.11) gets the console's own folder on a drive and hashes sets that
+//! another console, or this one before, filed there, where they are: it stages nothing, opens no archive
+//! and answers each set as an import of it would have sent it.
+//!
 //! Everything here is pure and tested on every host over injected I/O; the Linux socket, the
 //! folder descriptors and the staging writes live in the binary (`main.rs`).
 
 pub mod archive;
+pub mod check;
 pub mod digest;
 pub mod header7z;
 pub mod import;

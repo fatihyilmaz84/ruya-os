@@ -384,7 +384,10 @@ fn rom_hash(path: &Path, max_scratch: u64) -> Result<Reply, Stop> {
     let ended = import::run(
         &drive,
         &systems,
-        &Request::Import(Wanted::Every),
+        &Request::Import {
+            wanted: Wanted::Every,
+            leave_out: false,
+        },
         &mut stage,
         &mut heard,
         &|| started.elapsed(),

@@ -7,14 +7,15 @@
 //! 2. **The helper** (phase `scan`, then `copy` from its first `progress` on): the job's staging folder `<stage>/<job>/` is made (`mkdir`, then
 //!    `fchmod` 0770: its group comes from the staging folder's setgid bit, and a setgid mode is
 //!    never asked for, which the unit's `RestrictSUIDSGID` refuses, A11 point 4), a connection to
-//!    `ruya-romimport`'s socket is made and the request (wire version 5: an import of the groups
+//!    `ruya-romimport`'s socket is made and the request (wire version 6: an import of the groups
 //!    `Import`'s `systems` chose, every group without it: [`run`]'s `wanted`; ADR-048 A16 point
-//!    6) sent with two descriptors, the drive's folder and the job's
+//!    6; without the console's folder when the drive is a location, `locations::is_left_out`) sent
+//!    with two descriptors, the drive's folder and the job's
 //!    (`ruya_seqpacket::send_with_fds`). Then [`hear`] reads its messages until `done` or
 //!    `failed`: each `problem` kept for the job (counted, the first ones named), `progress` its `bytes_done` and rate
 //!    ([`RomJob::copied`](crate::jobs::RomJob::copied)), each `entry` a set
 //!    for the mover. A connection that ends after an `archive` message without `done` or `failed`
-//!    is `bad-archive`, a problem naming that archive; one that ends otherwise, breaks the wire (a scan's message included),
+//!    is `bad-archive`, a problem naming that archive; one that ends otherwise, breaks the wire (another request's message included),
 //!    refuses (`no-systems` too: the helper cannot read systems.toml, an image fault the player
 //!    cannot mend) or stops answering for [`WAIT`] is `helper-failed`.
 //! 3. **The mover** (phase `add`): `mover::import` clones or copies the sets in under the changes' lock and
@@ -49,6 +50,7 @@ use crate::jobs::{
     Control, Jobs, PHASE_SCAN, REASON_BAD_ARCHIVE, REASON_COLLECTION, REASON_HELPER,
     REASON_NO_SPACE,
 };
+use crate::locations::is_left_out;
 use crate::mover::{Moved, Outcome, StagedEntry, StagedMember};
 use crate::refusals::Refusals;
 use crate::status::Status;
@@ -148,7 +150,7 @@ pub fn staged(entry: wire::Entry) -> StagedEntry {
     }
 }
 
-/// Read the helper's messages until its side ends, an import's or a scan's: `archive` is
+/// Read the helper's messages until its side ends, whatever was asked: `archive` is
 /// remembered (the end after one is `bad-archive`), `failed` and `refused` end it, a message off the
 /// wire or a receive error breaks it, and every other message goes to `on`, which may end it.
 pub(crate) fn converse(
@@ -214,7 +216,9 @@ pub fn hear(conn: &mut dyn Exchange, progress: &mut dyn FnMut(u64, u64)) -> Hear
             not_games = done.not_games;
             Some(Ending::Done)
         }
-        _ => Some(Ending::Broken("a scan's message in an import".to_owned())),
+        _ => Some(Ending::Broken(
+            "another request's message in an import".to_owned(),
+        )),
     });
     Heard {
         entries,
@@ -278,19 +282,21 @@ pub trait ImportIo {
     fn clean_up(&mut self);
 }
 
-/// Run the job `id` (module docs) for the groups of `wanted`: the one value both the helper's
-/// request and the mover take, so neither can import a group the other was not asked for.
+/// Run the job `id` (module docs) on the drive whose file system UUID is `fs_uuid`, for the groups of
+/// `wanted`: the one value both the helper's request and the mover take, so neither can import a group
+/// the other was not asked for.
 /// `clock` is the time in Unix seconds.
 pub fn run<I: ImportIo>(
     io: &mut I,
     shared: &Shared,
     jobs: &Jobs,
     job: (&str, &Control),
+    fs_uuid: &str,
     wanted: &Wanted,
     clock: &dyn Fn() -> i64,
 ) {
     let (id, control) = job;
-    let (status, reason) = steps(io, shared, jobs, job, wanted, clock);
+    let (status, reason) = steps(io, shared, jobs, job, fs_uuid, wanted, clock);
     io.clean_up();
     control.on_cancel(None);
     jobs.finish(id, status, reason, clock());
@@ -301,6 +307,7 @@ fn steps<I: ImportIo>(
     shared: &Shared,
     jobs: &Jobs,
     (id, control): (&str, &Control),
+    fs_uuid: &str,
     wanted: &Wanted,
     clock: &dyn Fn() -> i64,
 ) -> (&'static str, &'static str) {
@@ -315,7 +322,11 @@ fn steps<I: ImportIo>(
     if control.cancelled() {
         return (STATUS_CANCELLED, "");
     }
-    let mut conn = match io.open(control, &wire::Request::Import(wanted.clone())) {
+    let request = wire::Request::Import {
+        wanted: wanted.clone(),
+        leave_out: is_left_out(shared, fs_uuid),
+    };
+    let mut conn = match io.open(control, &request) {
         Ok(conn) => conn,
         Err(e) => {
             eprintln!("ruya-gamedata: import {id}: the import helper is not reached: {e}");
@@ -733,7 +744,7 @@ pub(crate) mod tests {
             ),
             (
                 vec![msg(&Message::ScanDone(wire::ScanDone::default()))],
-                Ending::Broken("a scan's message in an import".into()),
+                Ending::Broken("another request's message in an import".into()),
             ),
             (
                 vec![Err(io::Error::new(io::ErrorKind::WouldBlock, "timed out"))],
@@ -759,6 +770,8 @@ pub(crate) mod tests {
         cancel_in_mover: bool,
         on_copy: Option<Box<dyn Fn()>>,
         opened: bool,
+        /// What the helper was asked.
+        asked: Option<wire::Request>,
         copied: Option<usize>,
         announced: Mutex<Vec<String>>,
         cleaned: bool,
@@ -791,6 +804,7 @@ pub(crate) mod tests {
                 cancel_in_mover: false,
                 on_copy: None,
                 opened: false,
+                asked: None,
                 copied: None,
                 announced: Mutex::default(),
                 cleaned: false,
@@ -816,7 +830,7 @@ pub(crate) mod tests {
             }
         }
         fn open(&mut self, control: &Control, request: &wire::Request) -> io::Result<FakeConn> {
-            assert_eq!(request, &wire::Request::Import(Wanted::Every));
+            self.asked = Some(request.clone());
             self.opened = true;
             if self.open_fails {
                 return Err(io::ErrorKind::ConnectionRefused.into());
@@ -872,6 +886,11 @@ pub(crate) mod tests {
 
     /// Run one job over `fake`: its final record and every change announced.
     fn run_job(fake: &mut Fake) -> (Dict, Vec<Change>) {
+        run_job_on(fake, &shared(), "6257-3969")
+    }
+
+    /// The same with the collection `shared`, for the drive `fs_uuid`.
+    fn run_job_on(fake: &mut Fake, shared: &Shared, fs_uuid: &str) -> (Dict, Vec<Change>) {
         let dir = tempfile::tempdir().unwrap();
         fake.table = dir.path().to_owned();
         let (jobs, seen) = crate::jobs::tests::recorded(dir.path());
@@ -890,9 +909,10 @@ pub(crate) mod tests {
         }
         run(
             fake,
-            &shared(),
+            shared,
             &jobs,
             (&id, &control),
+            fs_uuid,
             &Wanted::Every,
             &|| NOW,
         );
@@ -955,6 +975,29 @@ pub(crate) mod tests {
         assert_eq!(seen.iter().filter(|c| c.last).count(), 1);
         assert_eq!(*fake.announced.lock().unwrap(), ["a".repeat(32)]);
         assert_eq!(&*record["percent"], &Value::from(100u32));
+    }
+
+    /// ADR-048 A42.11: the helper leaves the console's folder out on a drive that is a location of this
+    /// console, and on no other.
+    #[test]
+    fn a_locations_drive_is_imported_without_its_folder() {
+        use crate::testsupport::{with_a_place, PLACE_UUID};
+        for (shared, fs_uuid, leave_out) in [
+            (with_a_place(), PLACE_UUID, true),
+            (with_a_place(), "D3F0-0001", false),
+            (with_a_place(), "", false),
+            (shared(), PLACE_UUID, false),
+        ] {
+            let mut fake = two_files(10, 10);
+            let (record, _) = run_job_on(&mut fake, &shared, fs_uuid);
+            assert_eq!(word(&record, "status"), "ok");
+            let wanted = Wanted::Every;
+            assert_eq!(
+                fake.asked,
+                Some(wire::Request::Import { wanted, leave_out }),
+                "{fs_uuid:?}"
+            );
+        }
     }
 
     /// percent, bytes_done, bytes_total, rate_bps, eta_s.

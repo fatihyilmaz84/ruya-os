@@ -56,14 +56,17 @@ fn imported(dir: &Path) -> Vec<(String, String)> {
     let systems = Systems::parse(IMAGE_SYSTEMS).unwrap();
     let now = || Duration::ZERO;
     let (mut entries, mut scan) = (Vec::new(), Vec::new());
-    let import = Request::Import(Wanted::Every);
+    let import = Request::Import {
+        wanted: Wanted::Every,
+        leave_out: false,
+    };
     let mut stage = MemoryStage::default();
     import::run(&folder, &systems, &import, &mut stage, &mut entries, &now).unwrap();
     let mut none = NoStage;
     import::run(
         &folder,
         &systems,
-        &Request::Scan,
+        &Request::Scan { leave_out: false },
         &mut none,
         &mut scan,
         &now,
@@ -266,7 +269,10 @@ fn what_the_import_refuses_is_a_problem() {
 fn refused(dir: &Path, path: &str) -> Vec<String> {
     let folder = Folder::new(dir);
     let systems = Systems::parse(IMAGE_SYSTEMS).unwrap();
-    let import = Request::Import(Wanted::Every);
+    let import = Request::Import {
+        wanted: Wanted::Every,
+        leave_out: false,
+    };
     let (mut stage, mut sent) = (MemoryStage::default(), Vec::new());
     let now = || Duration::ZERO;
     import::run(&folder, &systems, &import, &mut stage, &mut sent, &now).unwrap();

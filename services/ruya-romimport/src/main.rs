@@ -1,4 +1,4 @@
-//! /usr/libexec/ruya-romimport: one import job or scan of `ruya-gamedata` on the connection the
+//! /usr/libexec/ruya-romimport: one import job, scan or check of `ruya-gamedata` on the connection the
 //! socket unit accepted (`ruya-romimport.socket`, `Accept=yes`, `StandardInput=socket`), the steps
 //! of `serve.rs`, one journal line, exit. It runs as `ruya-romimport` with no capability, no bus
 //! and no network (`ruya-romimport@.service`), on the folder descriptors it was handed, and reads
@@ -59,12 +59,14 @@ mod linux {
             &mut |line| eprintln!("ruya-romimport: {line}"),
             |request, fds, systems, sink| {
                 let mut fds = fds.into_iter();
-                let drive = FdDrive::new(fds.next()?).ok()?;
+                let mut drive = FdDrive::new(fds.next()?).ok()?;
+                // A location's sets are read on its drive's own mount only, as gamedata reads them.
+                drive.on_mount = matches!(request, Request::Check(_));
                 Some(match request {
-                    Request::Scan => {
+                    Request::Scan { .. } | Request::Check(_) => {
                         import::run(&drive, systems, &request, &mut NoStage, sink, &now)
                     }
-                    Request::Import(_) => {
+                    Request::Import { .. } => {
                         let mut stage = FdStage::new(fds.next()?).ok()?;
                         import::run(&drive, systems, &request, &mut stage, sink, &now)
                     }
@@ -115,6 +117,8 @@ mod linux {
     struct FdDrive {
         source: DirSource,
         dir: Dir,
+        /// Files on another mount than the folder's are not opened.
+        on_mount: bool,
     }
 
     impl FdDrive {
@@ -123,6 +127,7 @@ mod linux {
             Ok(FdDrive {
                 source: DirSource::new(Dir::from_fd(fd)?),
                 dir: Dir::from_fd(second)?,
+                on_mount: false,
             })
         }
     }
@@ -141,7 +146,12 @@ mod linux {
         type File = BufReader<File>;
 
         fn open(&self, rel: &str) -> io::Result<BufReader<File>> {
-            Ok(BufReader::new(self.dir.open_file(Path::new(rel))?))
+            let rel = Path::new(rel);
+            let file = match self.on_mount {
+                true => self.dir.open_file_on_mount(rel)?,
+                false => self.dir.open_file(rel)?,
+            };
+            Ok(BufReader::new(file))
         }
     }
 

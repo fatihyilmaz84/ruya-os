@@ -139,6 +139,14 @@ pub fn valid_system_id(id: &str) -> bool {
         && !RESERVED_SYSTEM_IDS.contains(&id)
 }
 
+/// The folder of the ROM entries that need a system, beside the systems' own (ADR-048 A11 point 6): no
+/// system id has a hyphen, so none can be it.
+pub const NEEDS_SYSTEM_DIR: &str = "needs-system";
+
+/// The console's folder on a drive that is a location of the ROM collection (ADR-048 A42): the one
+/// folder of a drive the console writes in.
+pub const LOCATION_HOME: &str = "RuyaOS/ROMs";
+
 /// A ROM entry id (ADR-048 A8): what `entry_id_from` makes, `2 * ENTRY_ID_BYTES` lowercase hex
 /// digits, so it is safe as a folder name and inside an item id.
 pub fn valid_entry_id(id: &str) -> bool {

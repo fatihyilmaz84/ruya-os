@@ -12,10 +12,11 @@ use common::*;
 use ruya_gamedata::collection::{Collection, Shared};
 use ruya_gamedata::fsio::{CollectionDir, StagedStat, Staging, StateDir};
 use ruya_gamedata::import::staged;
-use ruya_gamedata::index::{Index, MAX_INDEX};
+use ruya_gamedata::index::{Dump, Entry, Index, Member, Shape, MAX_INDEX};
 use ruya_gamedata::mover::{self, Job, Outcome, Problem, StagedEntry};
+use ruya_romimport::digest::hex;
 use ruya_romimport::stage::{MemoryStage, Stage};
-use ruya_romimport::wire::Wanted;
+use ruya_romimport::wire::{CheckSet, Checked, Message, Request, Wanted};
 use ruya_systems::fixture::{chd_container, saturn_disc, xiso};
 
 const HELPER: u32 = 977;
@@ -158,7 +159,10 @@ fn helper(wanted: &Wanted) -> (BTreeMap<String, StagedEntry>, MemoryStage) {
 fn helper_on(drive: &FakeDrive, wanted: &Wanted) -> (Vec<(String, StagedEntry)>, MemoryStage) {
     let run = request(
         drive,
-        &ruya_romimport::wire::Request::Import(wanted.clone()),
+        &ruya_romimport::wire::Request::Import {
+            wanted: wanted.clone(),
+            leave_out: false,
+        },
         MemoryStage::new(),
     );
     assert_eq!(run.problems(), []);
@@ -193,6 +197,21 @@ fn mover_on(
     stage: MemoryStage,
     wanted: &Wanted,
 ) -> (BTreeMap<String, Outcome>, BTreeMap<String, String>) {
+    let (outcomes, filed, _) = mover_into(entries, stage, wanted);
+    let filed = filed.into_iter().map(|(place, e)| (place, e.system));
+    (outcomes, filed.collect())
+}
+
+/// The same with the entries of the index it wrote, and the collection's folder.
+fn mover_into(
+    entries: &[(String, StagedEntry)],
+    stage: MemoryStage,
+    wanted: &Wanted,
+) -> (
+    BTreeMap<String, Outcome>,
+    BTreeMap<String, Entry>,
+    tempfile::TempDir,
+) {
     let coll = tempfile::tempdir().expect("the collection folder");
     let state = tempfile::tempdir().expect("the state folder");
     let shared = Shared::new(Collection::new(systems(), Ok(Index::default())));
@@ -225,11 +244,11 @@ fn mover_on(
     let filed = outcomes
         .iter()
         .filter_map(|(place, outcome)| match outcome {
-            Outcome::Filed(id) => Some((place.clone(), index.get(id)?.system.clone())),
+            Outcome::Filed(id) => Some((place.clone(), index.get(id)?.clone())),
             _ => None,
         });
     let filed = filed.collect();
-    (outcomes, filed)
+    (outcomes, filed, coll)
 }
 
 /// The rows the sheet shows for this drive: the groups of the helper's scan.
@@ -431,4 +450,116 @@ fn a_disc_beside_its_whole_set_is_a_duplicate_whichever_is_walked_first() {
             ("z/Disc 2.cue", "duplicate"),
         ])
     );
+}
+
+/// The entry `ruya-gamedata` can make of a checked set filed as `like` says (its id, system, title and
+/// time are not the helper's).
+fn entry_of(checked: &Checked, like: &Entry) -> Entry {
+    let systems = systems();
+    let dumps: Vec<Dump> = checked
+        .readings
+        .iter()
+        .map(|r| Dump {
+            header: r.header,
+            sha1: hex(&r.sha1),
+        })
+        .collect();
+    let header = match checked.members.as_slice() {
+        [file] => systems.header_len(&like.system, file.size) as u32,
+        _ => 0,
+    };
+    let of_the_dump = dumps.iter().find(|d| d.header == header);
+    let members = checked.members.iter().map(|m| Member {
+        name: m.name.clone(),
+        size: m.size,
+        sha1: of_the_dump.map_or_else(|| hex(&m.sha1), |d| d.sha1.clone()),
+    });
+    let shape = Shape {
+        primary: usize::from(checked.primary),
+        discs: usize::from(checked.discs),
+        header,
+    };
+    Entry::new(
+        like.id.clone(),
+        like.system.clone(),
+        like.title.clone(),
+        shape,
+        members.collect(),
+        like.added,
+        &systems,
+    )
+    .and_then(|e| e.with_dumps(dumps, &systems))
+    .expect("an entry of the index")
+}
+
+/// ADR-048 A42.11: every entry an import filed, checked where it lies in a location's folder, gives the
+/// same entry again: the members in their order, the primary, the discs, the header and every reading;
+/// also a set that the player filed under another system, and with what other systems and players leave
+/// beside the files.
+#[test]
+fn a_check_of_a_filed_set_gives_the_entry_the_import_made() {
+    let mut drive = drive();
+    let headered = |magic: &[u8], header: usize, body: usize| {
+        let mut file = magic.to_vec();
+        file.resize(header, 0);
+        file.extend(bytes("a dump", body));
+        file
+    };
+    drive
+        .file("Headered.nes", headered(b"NES\x1a", 16, 24 * 1024))
+        .file("Headered.sfc", headered(b"", 512, 4096))
+        .file("Headered.lnx", headered(b"LYNX", 64, 128 * 1024))
+        .file("Many.m3u", "D1.cue\nD2.cue\nd3.gdi\n")
+        .file(
+            "D1.cue",
+            cue(&[("D1 a.bin", "MODE1/2352"), ("D1 b.bin", "AUDIO")]),
+        )
+        .file("D1 a.bin", bytes("d1a", 2352))
+        .file("D1 b.bin", bytes("d1b", 9000))
+        .file("D2.cue", cue(&[("D2.bin", "MODE1/2352")]))
+        .file("D2.bin", bytes("d2", 4704))
+        .file("D3.gdi", "1\n1 0 4 2352 D3.bin 0\n")
+        .file("D3.bin", bytes("d3", 2352));
+    let (staged, stage) = helper_on(&drive, &Wanted::Every);
+    let (_, filed, collection) = mover_into(&staged, stage, &Wanted::Every);
+    let kinds: BTreeSet<&str> = filed.values().map(|e| e.system.as_str()).collect();
+    assert!(kinds.contains("") && kinds.len() > 5, "{kinds:?}");
+    assert!(filed.values().any(|e| e.discs() == 3));
+    assert_eq!(filed.values().filter(|e| e.header() > 0).count(), 3);
+
+    let mut home = FakeDrive::new();
+    let mut sets = Vec::new();
+    for (n, e) in filed.values().enumerate() {
+        let from = match e.system.as_str() {
+            "" => ruya_ids::NEEDS_SYSTEM_DIR,
+            system => system,
+        };
+        // Every second one is filed elsewhere, which moves its folder.
+        let folder = if n % 2 == 0 { from } else { "psx" };
+        let at = format!("{folder}/{}", e.id);
+        for m in &e.members {
+            let file = collection.path().join(from).join(&e.id).join(&m.name);
+            home.file(&format!("{at}/{}", m.name), std::fs::read(file).unwrap());
+        }
+        for beside in ["Game.srm", "._Game.nes", ".DS_Store", "Thumbs.db", "x.zip"] {
+            home.file(&format!("{at}/{beside}"), *b"beside");
+        }
+        sets.push(CheckSet {
+            folder: folder.to_owned(),
+            id: e.id.clone(),
+        });
+    }
+    let run = request(&home, &Request::Check(sets), MemoryStage::new());
+    let checked: Vec<Entry> = run
+        .messages
+        .iter()
+        .filter_map(|m| match m {
+            Message::Checked(c) => Some(c),
+            Message::CheckProblem(p) => panic!("{p:?}"),
+            _ => None,
+        })
+        .zip(filed.values())
+        .map(|(c, e)| entry_of(c, e))
+        .collect();
+    assert_eq!(checked, filed.into_values().collect::<Vec<_>>());
 }

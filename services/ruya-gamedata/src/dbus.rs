@@ -907,13 +907,14 @@ fn launch_import<I: ImportIo + Send + 'static>(
     )?;
     let mut run = io(&job);
     let (jobs_run, shared, id) = (Arc::clone(jobs), Arc::clone(shared_of_job), job.clone());
-    let wanted = args.wanted;
+    let (wanted, fs_uuid) = (args.wanted, volume.fs_uuid.clone());
     let work = move || {
         import::run(
             &mut run,
             &shared,
             &jobs_run,
             (&id, &control),
+            &fs_uuid,
             &wanted,
             &now_secs,
         )
@@ -984,6 +985,7 @@ struct ScanStart {
 fn start_scan(start: ScanStart, volumes: &[Volume], id: &str) -> Result<String, Status> {
     let (found, drive, _) = open_volume("Scan", &start.places, &start.folders, volumes, id)?;
     let (scan_id, control) = start.scans.start(found, Instant::now())?;
+    let fs_uuid = found.fs_uuid.clone();
     let mut io = HelperScan {
         drive,
         socket: start.places.socket,
@@ -1007,8 +1009,8 @@ fn start_scan(start: ScanStart, volumes: &[Volume], id: &str) -> Result<String, 
                 &mut io,
                 &scans,
                 &shared,
-                &thread_id,
-                &control,
+                (&thread_id, &control),
+                &fs_uuid,
                 &finished,
                 &Instant::now,
             )
@@ -1953,7 +1955,10 @@ mod tests {
         thread.join().unwrap();
         assert_eq!(
             *asked.lock().unwrap(),
-            Some(Request::Import(Wanted::Only(vec!["nes".into()]))),
+            Some(Request::Import {
+                wanted: Wanted::Only(vec!["nes".into()]),
+                leave_out: false,
+            }),
             "the helper is asked for the chosen systems only"
         );
         let record = iface.jobs().list().unwrap().into_iter().last().unwrap().1;

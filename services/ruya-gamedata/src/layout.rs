@@ -24,8 +24,9 @@ pub const COLLECTION_DIR: &str = "/var/lib/ruyaos/roms";
 pub const DIR_MODE: u32 = 0o700;
 /// The mode of its files.
 pub const FILE_MODE: u32 = 0o644;
-/// The folder of the entries that need a system (A11 point 6; their index `system` is `""`).
-pub const NEEDS_SYSTEM_DIR: &str = "needs-system";
+/// The folder of the entries that need a system (A11 point 6; their index `system` is `""`); the import
+/// helper's `check` names it too.
+pub use ruya_ids::NEEDS_SYSTEM_DIR;
 
 /// The folder below the collection root that holds the entries of `system` (`""`: those that
 /// need one). A system that is not in `systems` is `InvalidArgument`.
