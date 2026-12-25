@@ -3626,4 +3626,43 @@ mod tests {
         time.pass(&mut a, Duration::from_secs(600));
         assert_eq!(a.arm(), None);
     }
+
+    #[test]
+    fn a_keep_that_fails_while_it_goes_back_does_not_stop_the_way_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        let time = clock(&mut a);
+        a.set_output("card:tv");
+        a.pw.refuse = 1;
+        assert_eq!(a.revert_output(false), Status::Failed);
+        // A folder where the file belongs: the save fails.
+        let file = dir.path().join("outputs.toml");
+        let _ = std::fs::remove_file(&file);
+        std::fs::create_dir_all(file.join("x")).unwrap();
+        assert_eq!(a.keep_output(), Status::Failed);
+        time.pass(&mut a, RETRY[0]);
+        assert_eq!(in_use(&a), ["card:spk"], "not only when the time is up");
+        assert_eq!(a.take_ended(), Some(Ended::Reverted), "the first reason");
+    }
+
+    #[test]
+    fn nothing_else_can_be_chosen_while_a_change_goes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = with_headphones(dir.path(), "spk");
+        let time = clock(&mut a);
+        a.choose("card:spk");
+        a.set_output("card:tv");
+        a.pw.refuse = 1;
+        assert_eq!(a.revert_output(false), Status::Failed);
+        let moves = a.pw.moves;
+        for id in ["card:hp", "card:tv", "card:spk"] {
+            assert_eq!(a.set_output(id), Status::Busy, "{id}");
+        }
+        assert_eq!(a.reset_choice(), Status::Busy);
+        assert_eq!(a.pw.moves, moves);
+        time.pass(&mut a, RETRY[0]);
+        assert_eq!(a.take_ended(), Some(Ended::Reverted));
+        assert_eq!(in_use(&a), ["card:spk"]);
+        assert_eq!(a.set_output("card:hp"), Status::Ok);
+    }
 }
