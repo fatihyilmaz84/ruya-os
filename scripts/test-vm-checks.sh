@@ -862,6 +862,11 @@ out="$(python3 "$here/test-vm-x11-client.py" 2>&1)"; rc=$?
 echo "$out"
 fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
 [ "$rc" = 0 ] && pass "test-vm-x11-client.py exit 0" || fail "test-vm-x11-client.py exit $rc"
+echo "vm_walk.py and vm_console_state.py: no key where the focus is not known, the console left as it was (RUY-2308)"
+out="$(python3 "$here/test-vm-walk.py" 2>&1)"; rc=$?
+echo "$out"
+fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
+[ "$rc" = 0 ] && pass "test-vm-walk.py exit 0" || fail "test-vm-walk.py exit $rc"
 echo "vm-input-probe.py: the signal listener (RUY-594)"
 out="$(python3 "$here/test-vm-input-probe.py" 2>&1)"; rc=$?
 echo "$out"
@@ -882,10 +887,10 @@ out="$(python3 "$here/test-dell-perf-stats.py" 2>&1)"; rc=$?
 echo "$out"
 fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
 [ "$rc" = 0 ] && pass "test-dell-perf-stats.py exit 0" || fail "test-dell-perf-stats.py exit $rc"
-for s in dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh lib/dell-common.sh lib/dell-cost.sh; do
+for s in dell-glass-check.sh dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh lib/dell-common.sh lib/dell-cost.sh; do
     bash -n "$here/$s" 2>/dev/null && pass "$s parses" || fail "$s does not parse"
 done
-for s in dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh; do
+for s in dell-glass-check.sh dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh; do
     grep -q 'lib/dell-common.sh' "$here/$s" && ! grep -q '^r() {' "$here/$s" && pass "$s uses lib/dell-common.sh, not its own ssh helper"         || fail "$s has its own ssh helper or does not source lib/dell-common.sh"
 done
 out="$(bash "$here/dell-perf-bench.sh" --compare 2>&1)"
@@ -4156,6 +4161,21 @@ mdrun() { # mdrun <parent exists: 0|1> [leftover file in a drive's mount point]:
 [ "$(mdrun 0)" = "parent=gone usb=gone" ] && pass "play: the run removes /run/media/ruya-shell when it made it (udisks makes it 0750 with an ACL)" || fail "play: the run left the 0755 mount-point parent behind: $(mdrun 0)"
 [ "$(mdrun 1)" = "parent=present usb=gone" ] && pass "play: the run keeps a /run/media/ruya-shell that was there before it" || fail "play: the run removed a mount-point parent it did not make: $(mdrun 1)"
 [ "$(mdrun 0 left)" = "parent=present usb=present" ] && pass "play: a mount point that is not empty (still mounted) stays, with its parent" || fail "play: the run removed a non-empty mount point or its parent: $(mdrun 0 left)"
+# RUY-2308: the watcher sees a winedevice that holds the pad for half a second only, and no other holder of the node.
+ww="$tmp/winebus"; mkdir -p "$ww/sys/event6/device" "$ww/sys/event7/device" "$ww/proc/41/fd" "$ww/proc/42/fd" "$ww/proc/self"
+echo usb-0000:00:14.0-1/input0 > "$ww/sys/event6/device/phys"; echo ruya-input/pad1 > "$ww/sys/event7/device/phys"
+echo "7f00-7f01 r-xp /app/runners/x/winebus.so" > "$ww/proc/41/maps"; ln -s /dev/input/event6 "$ww/proc/41/fd/5"    # winebus, the physical pad
+echo "7f00-7f01 r-xp /usr/bin/other" > "$ww/proc/42/maps"; echo other > "$ww/proc/42/comm"; ln -s /dev/input/event7 "$ww/proc/42/fd/3"
+sed -n '/^# --- watch_winebus begin/,/^# --- watch_winebus end/p' "$here/vm-play-check.sh" > "$ww/watch.sh"; echo 'watch_winebus "$@"' >> "$ww/watch.sh"
+bash "$ww/watch.sh" "$ww/out" 1 "$ww/proc" "$ww/sys"
+[ ! -s "$ww/out" ] && [ "$(cat "$ww/out.others")" = "other (42)" ] && pass "play: the winebus watcher takes neither a physical pad nor another holder, and names that one" \
+    || fail "play: the winebus watcher said '$(cat "$ww/out")', others '$(cat "$ww/out.others")'"
+rm "$ww/out.others"; bash "$ww/watch.sh" "$ww/out" 20 "$ww/proc" "$ww/sys" & wwpid=$!
+n=0; until [ -s "$ww/out.others" ] || [ "$n" -ge 200 ]; do "$real_sleep" 0.1; n=$((n + 1)); done
+mkdir -p "$ww/new/fd"; echo "7f00-7f01 r-xp /app/runners/x/winebus.so" > "$ww/new/maps"; ln -s /dev/input/event7 "$ww/new/fd/9"
+mv "$ww/new" "$ww/proc/43"; "$real_sleep" 0.5; mv "$ww/proc/43" "$ww/new"
+kill "$wwpid" 2>/dev/null; wait "$wwpid" 2>/dev/null
+[ "$(cat "$ww/out")" = "43 /dev/input/event7" ] && pass "play: the winebus watcher sees a winedevice that lived half a second" || fail "play: the winebus watcher missed a winedevice of half a second: '$(cat "$ww/out")'"
 # RUY-1373: launch-windows prints the virtual pads and inputd's journal when no winebus process held one.
 pd="$tmp/pad-diag"; mkdir -p "$pd/shims" "$pd/sys/event3/device" "$pd/sys/event4/device"
 echo ruya-input/pad0 > "$pd/sys/event3/device/phys"; echo "Ruya Virtual Pad" > "$pd/sys/event3/device/name"; echo usb-0000:00:14.0-1/input0 > "$pd/sys/event4/device/phys"
@@ -13929,9 +13949,10 @@ if tool == "probe":
 if tool == "key":
     # Return in the manager: it opens the system, and the kit's words about the cover are in the app's log (art, RUY-1800).
     if "key_fails" in bugs:
-        sys.exit(1)
+        print("NOT RUN: the focus is on 'homePlay', not on 'app:.*': return was not pressed")
+        sys.exit(2)
     st["keys"] = st.get("keys", 0) + 1
-    seen = args == ["return"] and any(i["app"] == MANAGER for i in st["inst"].values()) and st["keys"] >= (2 if "key_early" in bugs else 1)
+    seen = args[:1] == ["--since"] and args[2:] == ["return@app:.*"] and any(i["app"] == MANAGER for i in st["inst"].values()) and st["keys"] >= (2 if "key_early" in bugs else 1)
     if seen and "art_silent" not in bugs:
         words = "the box art of %s: it is no webp picture" % ID if "no_webp" in bugs else "box art: the first cover is decoded (webp, 200 x 300)"
         st["journal"].append([st["clock"], "ruya-platform-binding: " + words])
@@ -14140,7 +14161,7 @@ grep -q '"keys": 1' "$rmx/art/state.json" && grep -q '"inst": {}' "$rmx/art/stat
     && pass "rom manager art: one press, and the app and the entry are gone at the end" || fail "rom manager art: $(head -c 400 "$rmx/art/state.json")"
 for case in "seed_fails:FAIL: the seed failed: FAIL: cannot write the index" \
     "no_apphost:FAIL: nothing of the app's host in its log" \
-    "key_fails:FAIL: the key could not be injected" \
+    "key_fails:FAIL: the key was not pressed: NOT RUN: the focus is on 'homePlay'" \
     "art_silent:in the app's log after 2 presses of Return: " \
     "no_webp:in the app's log after 1 presses of Return: ruya-platform-binding: the box art of $rm_id: it is no webp picture" \
     "hub_left:FAIL: a Hub is open over Home"; do

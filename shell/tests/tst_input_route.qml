@@ -368,7 +368,7 @@ Item {
             openHub()
             tryVerify(() => recordOf(run.instance).frozen === true, 2000, "the Hub froze the game")
             const from = Input.mockCalls().length
-            HubKeys.goTo(tc, "closeGame")
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             tryVerify(() => Session.mockCalls().some(c => c === "stop " + run.instance), 2000, "Stop was asked")
             tryVerify(() => tc.shell.closingScreen && !tc.shell.appOpen, 2000, "Home with the closing screen")
@@ -386,7 +386,7 @@ Item {
             checkCalls()
         }
 
-        // The Options menu's Close game on the game's card at Home: the game is frozen behind Home, so
+        // The Options menu's Close app on the game's card at Home: the game is frozen behind Home, so
         // its pads were kept at Home (RUY-611) and Close's thaw does not take them either.
         function test_close_from_the_options_menu_keeps_the_pads_until_the_game_has_exited() {
             start()
@@ -405,7 +405,7 @@ Item {
             verify(Input.mockPads(), "the frozen game has its pads at Home")
             compare(Input.mockPadGeneration(), pads, "the same pads at Home")
             const from = Input.mockCalls().length
-            keyClick(Qt.Key_Menu)                        // Options: Resume, Close game
+            keyClick(Qt.Key_Menu)                        // Options: Resume, Close app
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             tryVerify(() => Session.mockCalls().some(c => c === "stop " + run.instance), 2000, "Stop was asked")
@@ -613,7 +613,7 @@ Item {
             openHub()
             expectRoute("overlay", run.instance, "org.example.Racer", "p2", "the Hub over the running game")
             Session.mockStopAnswer("failed")
-            HubKeys.goTo(tc, "closeGame")
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.closingScreen && tc.shell.stopPadHold === "", 2000, "the refused Stop ended the close and the hold")
             verify(recordOf(run.instance) !== undefined && recordOf(run.instance).state === "running", "the game still runs")
@@ -635,7 +635,7 @@ Item {
             tc.shell.killCheckMs = 200
             Session.mockStopDelay(300)
             Session.mockStubbornStop(true)
-            HubKeys.goTo(tc, "closeGame")
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             expectRoute("overlay", run.instance, "org.example.Racer", "p2", "closing: the stop hold")
             tryVerify(() => !tc.shell.closingInstances.includes(run.instance), 3000, "the kill check gave up")

@@ -36,7 +36,7 @@ Item {
     property int moveCount: 0
     readonly property bool lit: focused || anchored || lifted
     property bool running: facts ? facts.running : false
-    property bool closing: facts ? facts.closing : false    // Close game was asked and the game has not ended yet (T-458)
+    property bool closing: facts ? facts.closing : false    // Close app was asked and the game has not ended yet (T-458)
     property bool installing: false
     property int installPercent: 0
     // Its files are not there now (a ROM set with a member on an absent drive, RUY-144): the pill says so.

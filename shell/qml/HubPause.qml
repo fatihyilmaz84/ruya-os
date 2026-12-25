@@ -7,7 +7,7 @@ import RuyaShell
 // under the open Hub (a game that was starting) is frozen there; whenever the Hub is closed and an app this object froze is the
 // one in front again, it thaws it. So Resume, B and Guide thaw the app they return to, Home leaves it
 // frozen behind Home (ADR-019) until its Running card brings it back, and "Switch to" brings the
-// chosen app to the front (thawed if it was frozen) while the old one stays frozen. Close game is a
+// chosen app to the front (thawed if it was frozen) while the old one stays frozen. Close app is a
 // plain Stop: ruya-session thaws a frozen app before it stops it. With the setting off nothing is
 // frozen by the Hub.
 //
@@ -147,7 +147,7 @@ QtObject {
     // front was thawed by something else, and would run unseen: it is frozen again. This lives here,
     // not in Shell, because `asked` is this object's state and the Thaws it sends itself leave `asked`
     // first (a Resume, Switch to and B are never undone). Only a running instance is frozen again: a
-    // game being closed (Close game, a thermal stop) is thawed on purpose so that it can quit.
+    // game being closed (Close app, a thermal stop) is thawed on purpose so that it can quit.
     function rebelt() {
         notePaused()
         if (profile === "")

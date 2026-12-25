@@ -674,7 +674,7 @@ Item {
             keyClick(Qt.Key_Down)
             compare(menu.current, 1)
             // the game started: Play is gone, Resume and Close come first; Details is still there
-            menu.rows = [{ id: "resume", label: "Resume", icon: "play_arrow" }, { id: "close", label: "Close game", icon: "close" },
+            menu.rows = [{ id: "resume", label: "Resume", icon: "play_arrow" }, { id: "close", label: "Close app", icon: "close" },
                 { id: "details", label: "Details", icon: "info" }, { id: "activity", label: "Your activity", icon: "bar_chart" }]
             compare(menu.current, 2)
             compare(menu.rows[menu.current].id, "details")

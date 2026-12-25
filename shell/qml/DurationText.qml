@@ -33,6 +33,9 @@ QtObject {
         return qsTr("%1 h %2 min").arg(h).arg(m)
     }
 
+    // As plain(), in whole hours from ten hours on, for a line that has little room: 95520 -> "26 h".
+    function brief(seconds) { return plain(seconds < 36000 ? seconds : seconds - seconds % 3600) }
+
     // "Today", "Yesterday", else a short weekday and date ("Mon 3 Nov") for the day "YYYY-MM-DD".
     function dayWord(daysAgo, day) {
         if (language === undefined)

@@ -7,7 +7,7 @@ import RuyaShell
 // sheet 560 u wide in the Shell's modal layer (it takes every key; the Shell takes Guide before it), placed beside the item
 // that opened it (a card or a pill), or at the right screen edge for a row or when neither side has
 // room. A "listRow" is a row of a list page (Notifications): beside it when a side has room, else at the right screen edge,
-// with its top on the row's. Its title is the item's name; its rows are `{ id, label, icon, divider }` (`divider: true` draws a
+// with its top on the row's; a row on a panel (the Ruya Hub's) has it beside the panel (`besideItem`). Its title is the item's name; its rows are `{ id, label, icon, divider }` (`divider: true` draws a
 // hairline divider before that row, for a destructive one); at most 8. The sheet never passes the room between the top
 // safe-area edge and the hint bar: at a large UI size the rows that do not fit scroll, whole rows at a time.
 //
@@ -51,7 +51,7 @@ FocusScope {
     // Over card art or captions (Home, Games) the sheet is opaque `panel`; elsewhere `glassOpaque` (04 §5).
     property bool overArt: false
     // What a pill belongs to and the sheet keeps clear of when it fits neither above nor below the pill (Home's hero: its
-    // title and both pills); null: the pill alone. Set it before open().
+    // title and both pills); null: the pill alone. For a "listRow" the panel the row is on. Set it before open().
     property Item besideItem: null
     // The row the pill stands in, when the sheet has its place beside that row (Home's hero): right of its last pill and of
     // `pillTitle`, the title over them, its bottom on the pills', no higher than `contentTop`. A title too long for that is
@@ -258,7 +258,13 @@ FocusScope {
         let side = "edge"
         let x = rightEdge - w
         let y = 0
-        if (kind !== "row" && anchor) {
+        if (kind === "listRow" && besideItem) {
+            const beside = besideItem.mapToItem(menu, besideItem.width, 0).x + Theme.spaceM * u
+            if (beside <= x) {
+                side = "right"
+                x = beside
+            }
+        } else if (kind !== "row" && anchor) {
             const r = anchorRect()
             const grow = kind === "card" ? (Theme.focusScale - 1) / 2 : 0      // 4 % of the width (1.08 scale)
             const gap = (Theme.focusRingOffset + Theme.focusRingWidth + Theme.spaceM) * u
@@ -315,7 +321,7 @@ FocusScope {
         const outlineHeight = card ? card.artHeight : anchor.height
         hole = anchor.mapToItem(menu, Qt.rect(0, 0, anchor.width, outlineHeight))
         holeRadius = (card ? card.artRadius : (anchor as SettingControl)?.cornerRadius
-                      ?? (anchor as NotificationRow)?.cornerRadius ?? outlineHeight / 2)
+                      ?? (anchor as NotificationRow)?.cornerRadius ?? (anchor as HubRow)?.radius ?? outlineHeight / 2)
                      * hole.height / Math.max(1, outlineHeight)
     }
     // The item's view is gone, so the item left its list: no menu without its item.
@@ -402,7 +408,8 @@ FocusScope {
         width: menu.sheetWidth
         height: menu.sheetHeight
         radius: Theme.radiusL * menu.u
-        color: menu.overArt ? Theme.panel : Theme.glassOpaque
+        // No glass over what would read through it: art, or the rows of the panel it stands over for want of room.
+        color: menu.overArt || (menu.besideItem && menu.placedSide === "edge") ? Theme.panel : Theme.glassOpaque
 
         GlassLayers {
             objectName: "optionsLayers"
