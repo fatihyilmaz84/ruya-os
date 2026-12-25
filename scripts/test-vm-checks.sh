@@ -3268,6 +3268,56 @@ expect_contains "only a microphone runs: FAIL" "$out" "AUDIO_AUDIBLE_FAIL (no pl
 out="$(audiblerun "Translate ID error" "$runs" closed closed)"
 expect_contains "no default sink: FAIL" "$out" "AUDIO_AUDIBLE_FAIL (the default sink: Translate ID error)"
 
+# --- vm-audio-check.sh session_check (RUY-2325): the card stays when the compositor's session changes -------------
+echo "vm-audio-check.sh: session_check, the output listed and no refused card"
+# $1 = the journal's lines, $2 = the output in use (empty: none), $3 = refused: no start works; same: no new session.
+sessionrun() {
+    (
+        export VM_CHECK_LIB_ONLY=1
+        id() { echo 972; }
+        # shellcheck disable=SC1090
+        . "$here/vm-audio-check.sh"
+        : > "$aud/starts"
+        sleep() { :; }
+        systemctl() { [ "$how" != refused ] || return 1; echo "$*" >> "$aud/starts"; }
+        loginctl() { if [ "$how" = same ]; then echo 1; else echo "$(($(wc -l < "$aud/starts") + 1))"; fi; }
+        journalctl() { printf '%s\n' "$lines"; }
+        pick_output() { [ -z "$listed" ] || echo "$listed true true"; }
+        lines="$1" listed="$2" how="${3:-}"
+        session_check 3
+        echo "starts: $(grep -cx 'restart ruya-compositor@tty1.service' "$aud/starts")"
+    ) 2>&1
+}
+denied="spa.alsa: Error opening low-level control device 'hw:0': Permission denied"
+out="$(sessionrun "spa.bluez5.native: RegisterProfile() failed" speaker)"
+expect_contains "listed, never refused: OK" "$out" "AUDIO_SESSION_OK (3 starts of the compositor)"
+expect_contains "the compositor starts three times" "$out" "starts: 3"
+out="$(sessionrun "$denied"$'\n'"$denied" speaker)"
+expect_contains "refused, though it is back: FAIL" "$out" "AUDIO_SESSION_FAIL ( start 1: the card was refused 2 times; start 2:"
+out="$(sessionrun "" "")"
+expect_contains "no output listed: FAIL" "$out" "AUDIO_SESSION_FAIL ( start 1: no output is listed as in use;"
+out="$(sessionrun "" speaker refused)"
+expect_contains "a start refused: FAIL" "$out" "AUDIO_SESSION_FAIL ( start 1: the compositor did not start; start 1: the seat has no new session;"
+out="$(sessionrun "" speaker same)"
+expect_contains "the old session stays: FAIL" "$out" "AUDIO_SESSION_FAIL ( start 1: the seat has no new session; start 2:"
+# $1 = the nodes that are not the group's, $2 = its members, $3 = the cards.
+nodesrun() {
+    (
+        export VM_CHECK_LIB_ONLY=1
+        id() { echo 972; }
+        # shellcheck disable=SC1090
+        . "$here/vm-audio-check.sh"
+        find() { case "$*" in *controlC*) echo "$has_cards" ;; *) printf '%s' "$has_wrong" ;; esac; }
+        getent() { echo "ruya-sound:x:962:$has_members"; }
+        has_wrong="$1" has_members="$2" has_cards="$3"
+        nodes_check /dev/snd
+    ) 2>&1
+}
+expect_contains "every node the group's: OK" "$(nodesrun "" ruya-shell controlC0)" "AUDIO_NODES_OK"
+expect_contains "a node of audio: FAIL" "$(nodesrun "seq(audio) " ruya-shell controlC0)" "AUDIO_NODES_FAIL (not ruya-sound's: seq(audio)"
+expect_contains "a second member: FAIL" "$(nodesrun "" ruya-shell,ruya-input controlC0)" "its members: ruya-shell,ruya-input)"
+expect_contains "no card: FAIL" "$(nodesrun "" ruya-shell "")" "AUDIO_NODES_FAIL (no card in /dev/snd)"
+
 # --- vm-saved-output-check.sh choose (RUY-1626): "no-pending" counts only with the output in use ----------------
 echo "vm-saved-output-check.sh: choose, kept or gone back"
 svo="$tmp/savedout"; mkdir -p "$svo/bin"
