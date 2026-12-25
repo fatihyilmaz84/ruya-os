@@ -32,6 +32,11 @@ Roles of vm-roms-check.sh access (RUY-1449, ADR-048 A11.4 and A11.5), each as th
   stage-write <dir> <name>   as the import helper stages a file (umask 0027): WROTE <mode> <user> <group> or WROTE <errno>
   stage-read <dir> <name>    as ruya-gamedata reads a staged file and removes the job folder: READ ok <bytes>
                     then REMOVED ok, or READ <errno>
+Role of vm-roms-check.sh drive-move (RUY-2277), as root:
+  pull-at-read <mount point> <part> <n> <delete>   the drive goes in the middle of the reading of one file: PULL ready
+                    once it watches the drive, then the <n>th read of a file with <part> in its path waits while
+                    "1" is written to <delete>: PULL done at read <n>, gone. PULL never when it was not read so often
+                    in 300 s, PULL error=<errno> when the kernel does not let it watch
 Roles of vm-roms-check.sh drive-access (RUY-2233, ADR-048 A42.3):
   drive-write <dir>   as ruya-gamedata changes a drive's folders (umask 0077): makes a folder and a file in it,
                     renames the file, removes both: FOLDER <mode> <user> <group>, FILE <mode> <user> <group>,
@@ -533,6 +538,45 @@ def reopen_lines(members, fds, who):
             print(f"REOPEN {name} as {who} {label}: {err(lambda: os.close(os.open(p, flags)))}")
 
 
+def role_pull_at_read(root, part, nth, out):
+    """Pulls a drive out in the middle of the reading of one file: the kernel asks this program before each read of a
+    file on the drive (fanotify's FAN_ACCESS_PERM), whoever reads it and through whichever mount. The <nth> read of a
+    file with <part> in its path waits while "1" is written to <out>, the drive's `delete`, until that is gone."""
+    import ctypes
+    import select
+    FAN_CLASS_CONTENT, FAN_ACCESS_PERM, FAN_ALLOW = 0x04, 0x00020000, 1
+    FAN_MARK_ADD, FAN_MARK_FILESYSTEM = 0x01, 0x100
+    event = struct.Struct("=IBBHQii")   # event_len, vers, reserved, metadata_len, mask, fd, pid
+    libc = ctypes.CDLL(None, use_errno=True)
+    group = libc.fanotify_init(FAN_CLASS_CONTENT, os.O_RDONLY)
+    marked = group >= 0 and libc.fanotify_mark(group, FAN_MARK_ADD | FAN_MARK_FILESYSTEM, ctypes.c_uint64(FAN_ACCESS_PERM),
+                                               -100, os.fsencode(root)) == 0
+    if not marked:
+        print(f"PULL error={errno.errorcode[ctypes.get_errno()]}")
+        return
+    print("PULL ready", flush=True)
+    reads, end = 0, time.monotonic() + 300
+    # Closing the group, also when this program is killed, lets every read go on.
+    while reads < nth and select.select([group], [], [], max(0, end - time.monotonic()))[0]:
+        data = os.read(group, 4096)
+        while data:
+            size, _, _, _, _, fd, _ = event.unpack_from(data)
+            data = data[size:]
+            reads += part in os.readlink(f"/proc/self/fd/{fd}")
+            if reads == nth and out:
+                with open(out, "w") as f:
+                    f.write("1")
+                gone = time.monotonic() + 60
+                while os.path.exists(out) and time.monotonic() < gone:
+                    time.sleep(0.01)
+                print(f"PULL done at read {reads}, " + ("still there" if os.path.exists(out) else "gone"), flush=True)
+                out = ""
+            os.write(group, struct.pack("=iI", fd, FAN_ALLOW))
+            os.close(fd)
+    if out:
+        print(f"PULL never: {reads} reads")
+
+
 def role_gd_open(rid, user=""):
     conn = Conn()
     try:
@@ -971,6 +1015,8 @@ def main(a):
         role_romfetch(a[1:])
     elif a[0] == "gd-open":
         role_gd_open(a[1], a[2] if len(a) > 2 else "")
+    elif a[0] == "pull-at-read":
+        role_pull_at_read(a[1], a[2], int(a[3]), a[4])
     elif a[0] == "gd-art":
         role_gd_art(a[1])
     elif a[0] == "gd-call":

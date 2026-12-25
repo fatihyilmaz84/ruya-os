@@ -180,7 +180,8 @@
 #   drive-move  games move between the console and a drive (ADR-048 A42 point 8, RUY-2277): an exFAT, a FAT and an NTFS volume
 #            in turn, with a player's own files, a game of $mv_mib MiB and a set of two files. To the drive and back their
 #            sha1 are the same. The drive is slowed (as progress does) and pulled out (its scsi device is deleted: nothing is
-#            unmounted or flushed) while the big game is copied from it, to it, and while the copy is read back, and in the
+#            unmounted or flushed) while the big game is copied from it, to it, and while the copy is read back (its third read waits for
+#            that: vm-roms-probe.py pull-at-read), and in the
 #            moment the index names the new place; the service is killed (SIGKILL) while it copies either way; a move is
 #            cancelled; a file of 4 GiB that is all hole is refused (FAT: too-big by the job; else no-space, no job) and the drive
 #            is made read-only. A Move with an open game is in-use and one the drive has no room for is no-space, both without a
@@ -2790,11 +2791,31 @@ PY
 move_cut() {
     move_running "$1" "$3" "$4" || { fast_disk; return 1; }
     ram_pull || { bad "$1, the drive is still listed"; return 1; }
+    move_after_pull "$1" "$2"
+}
+# move_after_pull <when> <from>: the drive went during the big game's move: it is where it was.
+move_after_pull() {
+    wait_for "$roms_wait" ram_unlisted
     wait_for "$imp_wait" move_ended
     expect "$1, the job ends and nothing moved" "$mv_said" '^rom-move finished (failed [a-z-]+|ok -) copy moved=0 bytes_moved=0 '
     wait_for "$roms_wait" fast_disk
     ram_back "$mv_kind" || return 1
     move_one "$1" "$2" "$dr_one"
+}
+# move_reread_cut <when> <from> <to>: the drive is pulled out while the copy on it is read back, at the third read of it: the
+# read waits until the drive is gone. No clock could hit that on NTFS, where ntfs-3g reads the copy from memory (RUY-2307).
+move_reread_cut() {
+    local said="$work/pull-said" puller
+    ram_slot_find || { bad "$1, the drive's slot is not known"; return 1; }
+    probe pull-at-read "$ram_mp" "/.$dr_one/" 3 "$ram_out" > "$said" &
+    puller=$!
+    wait_for "$roms_wait" grep -q '^PULL ' "$said"
+    grep -q '^PULL ready$' "$said" && move_start "$1" "$3" "$dr_one" || { bad "$1, nothing is cut short: $(cat "$said")"; kill "$puller" 2>/dev/null; return 1; }
+    wait "$puller"
+    expect "$1, that is when the drive went" "$(tail -n 1 "$said")" '^PULL done at read 3, gone$'
+    grep -q '^PULL done ' "$said" || return 1
+    rm -f "$said"
+    move_after_pull "$1" "$2"
 }
 # move_killed <when> <from> <to>: the service is killed meanwhile.
 move_killed() {
@@ -2960,9 +2981,8 @@ move_steps() {
     wait_for "$roms_wait" fast_disk
     move_one "$1, cancelled" internal "$dr_one"
 
-    # Half of a move's bytes are the copy, the other half its read-back.
     move_cut "$1, pulled out while it is copied to the drive" internal "$dr_place" 0 || return
-    move_cut "$1, pulled out while the copy is read back" internal "$dr_place" $((big / 2 + big / 16)) || return
+    move_reread_cut "$1, pulled out while the copy is read back" internal "$dr_place" || return
     move_killed "$1, killed while it is copied to the drive" internal "$dr_place" || return
     move_listed_cut "$1, pulled out when the drive's copy is listed" internal "$dr_place" || return
 

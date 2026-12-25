@@ -6614,6 +6614,7 @@ if tool == "busctl":
         job = {"id": "job-1", "state": "finished", "status": "ok", "moved": 0, "bytes": 0, "done": 0, "problems": [], "part": "",
                "location": "internal" if "mv_place" in bugs else to}
         slowed = open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() == "30000000"
+        slowed = slowed or os.path.exists(os.path.join(rt, "pull-wait")) and "mv_unread" not in bugs
         if os.path.exists(os.path.join(rt, "drive-ro")) and "mv_ro_takes" not in bugs:
             job.update(status="failed", reason="drive-read-only")
         elif slowed:
@@ -7425,6 +7426,24 @@ if tool == "probe" and args[0] == "drive-refuses":
     let = "drive_open" in bugs or ("drive_helper" in bugs and args[1] == "ruya-romimport")
     print("HANDED " + " ".join("%s=%s" % (w, "ok" if let else "EACCES") for w in ("mkdir", "create", "write", "unlink")) + " read=ok b'ruya-check-drive'")
     sys.exit(0)
+if tool == "probe" and args[0] == "pull-at-read":
+    # RUY-2307 (drive-move): the drive goes while the move reads its copy back; mv_unread: it never reads it.
+    import time
+    held, job = os.path.join(rt, "pull-wait"), os.path.join(rt, "move-job")
+    if os.path.exists(job):
+        os.remove(job)
+    open(held, "w").close()
+    print("PULL ready", flush=True)
+    end = time.monotonic() + 30
+    while not os.path.exists(job) and time.monotonic() < end:
+        time.sleep(0.02)
+    os.remove(held)
+    if "mv_unread" in bugs or not os.path.exists(job):
+        print("PULL never: 0 reads")
+    else:
+        open(args[4], "w").write("1")
+        print("PULL done at read %s, gone" % args[3])
+    sys.exit(0)
 if tool == "probe":
     if "art_term" in bugs and args[0] == "gd-art":
         os.kill(int(open(os.environ["FAKE_PIDFILE"]).read()), 15)
@@ -7652,7 +7671,7 @@ printf '#!/bin/sh\ncase "$*" in *"%s/proc/"*/root*) case ",$FAKE_BUG," in *,dump
 printf '#!/bin/sh\ncase "$*" in *-B1\\ *) echo Avail; echo 1048576 ;; *) exec "%s" "$@" ;; esac\n' "$(command -v df)" > "$rt/bin/df"; chmod +x "$rt/bin/df"
 cat > "$rt/bin/python3" <<SHIMEOF
 #!/bin/sh
-case "\$*" in *vm-roms-probe.py\ gd-*|*vm-roms-probe.py\ romimport\ *|*vm-roms-probe.py\ romscan\ *|*vm-roms-probe.py\ media-*|*vm-roms-probe.py\ stage-*|*vm-roms-probe.py\ drive-*) shift 2; exec "$realpy" "$rt/fake.py" probe "\$@" ;; esac
+case "\$*" in *vm-roms-probe.py\ gd-*|*vm-roms-probe.py\ romimport\ *|*vm-roms-probe.py\ romscan\ *|*vm-roms-probe.py\ media-*|*vm-roms-probe.py\ stage-*|*vm-roms-probe.py\ drive-*|*vm-roms-probe.py\ pull-*) shift 2; exec "$realpy" "$rt/fake.py" probe "\$@" ;; esac
 exec "$realpy" "\$@"
 SHIMEOF
 chmod +x "$rt/bin/python3"
@@ -7663,7 +7682,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" "${GD_GROUPS:-955 968}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/move-job" "$rt/drive-ro" "$rt/drive-restarted" "$rt/opened" "$rt/exfat-made" "$rt/loc-made" "$rt/loc-late"; rm -rf "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/move-job" "$rt/drive-ro" "$rt/drive-restarted" "$rt/opened" "$rt/pull-wait" "$rt/exfat-made" "$rt/loc-made" "$rt/loc-late"; rm -rf "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
@@ -8424,6 +8443,7 @@ for name in exFAT FAT "clean NTFS"; do
         "$name, pulled out when the console's copy is listed, the listed copy of 25 is whole" "$name, back to the console, the job ends ok" \
         "$name, back to the console, the player's files on the drive are the same" "$name, cancelled, the job says so" "$name, cancelled, the plan names no set" \
         "$name, pulled out while it is copied to the drive, the index has 23 once, at its place" \
+        "$name, pulled out while the copy is read back, that is when the drive went" \
         "$name, pulled out while the copy is read back, nothing of 23 is left at the other place" \
         "$name, killed while it is copied to the drive, the listed copy of 23 is whole" "$name, pulled out when the drive's copy is listed, 25 opens" \
         "$name, one game is open, the move is refused with in-use" "$name, one game is open, SetHeld closes it" \
@@ -8456,6 +8476,7 @@ for case in "mv_refused:FAIL: exFAT, to the drive, Move answers" "mv_two_copies,
     "mv_part_left,mv_not_told:FAIL: exFAT, killed while it is copied from the drive, the job is known as interrupted" \
     "mv_open:FAIL: exFAT, one game is open, the move is refused with in-use" "mv_no_room:FAIL: exFAT, the drive is nearly full, the move is refused with no-space" \
     "mv_no_room_4g:FAIL: exFAT, a file of 4 GiB, the move is refused with no-space" \
+    "mv_unread:FAIL: exFAT, pulled out while the copy is read back, that is when the drive went" \
     "mv_bytes_need:FAIL: exFAT, the drive is nearly full, CountMove needs more than the files have" \
     "mv_large,mv_ro_takes:FAIL: FAT, a file of 4 GiB stays and is a problem" "mv_large,mv_ro_takes:FAIL: FAT, read-only, the move is refused" \
     "mv_blames,ck_few:FAIL: exFAT, many small games, pulled out, a game is blamed" \
