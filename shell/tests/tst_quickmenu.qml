@@ -4,10 +4,10 @@ import RuyaShell
 import "support"
 import "LiveRows.js" as LiveRows
 
-// The Quick Hub (T-448, T-471, 02 §1.6): what Guide opens. One screen, no scroll, at most five focus stops:
+// The Quick Hub (T-448, T-471, 02 §1.6): what Guide opens. One screen, no scroll, at most four focus stops:
 // the status row (not focusable), the game card (Resume, focus first), Home | Close game, the running strip
-// (art tiles of the other running apps), Volume and the panel icons (Audio, Controllers, Performance, Notifications, Power).
-// Without a game: the strip, Volume and the icons. Controller keys only. Signs in as "Ada" (p2).
+// (art tiles of the other running apps) and the panel icons (Audio, Controllers, Performance, Notifications, Power).
+// Without a game: the strip and the icons. No Volume row (RUY-2032). Controller keys only. Signs in as "Ada" (p2).
 Item {
     id: host
     width: 1280
@@ -187,14 +187,14 @@ Item {
             openHub()
             verify(!games.hopper.activeFocus)
             const menu = find("systemPanel")
-            compare(menu.itemKeys, ["resume", "leave", "running", "volume", "panels"],
-                    "the game card, Home | Close game, the strip, Volume, the icons: five focus stops")
-            compare(find("systemActions").count, 5)
+            compare(menu.itemKeys, ["resume", "leave", "running", "panels"],
+                    "the game card, Home | Close game, the strip, the icons: four focus stops")
+            compare(find("systemActions").count, 4)
             compare(focusedKey(), "resume")
             verify(find("quickMenuItem_resume").focused, "the game card has the focus on every open")
             compare(find("hubGameCard").title, "Pixel Hopper", "the game in front")
             // Down reaches every row in that order, one key press each, each on its first control.
-            for (const key of ["home", "to:org.example.Racer", "volume", "panel:audio"]) {
+            for (const key of ["home", "to:org.example.Racer", "panel:audio"]) {
                 keyClick(Qt.Key_Down)
                 compare(focusedKey(), key)
                 verify(find("quickMenuItem_" + key).focused, key + " has the focus ring")
@@ -253,14 +253,12 @@ Item {
             compare(focusedKey(), "to:org.example.Puzzle", "the strip stops at its end")
             // The icons: Audio, Controllers, Performance, Notifications, Power, and it stops there.
             keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Down)
             for (const key of ["panel:controllers", "panel:performance", "panel:notifications", "panel:power", "panel:power"]) {
                 keyClick(Qt.Key_Right)
                 compare(focusedKey(), key)
                 verify(find("quickMenuItem_" + key).focused)
             }
             // Up and Down again: each row kept its column while the Hub is open.
-            keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)
             compare(focusedKey(), "to:org.example.Puzzle")
             keyClick(Qt.Key_Up)
@@ -274,12 +272,11 @@ Item {
             keyClick(Qt.Key_Down)
             compare(focusedKey(), "to:org.example.Racer")
             keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Down)
             compare(focusedKey(), "panel:audio")
             keyClick(Qt.Key_Escape)
         }
 
-        // At most five focus stops and no scrolling, at the sizes a TV is driven at (layout A, owner 2026-11-12).
+        // At most four focus stops and no scrolling, at the sizes a TV is driven at (layout A, owner 2026-11-12).
         // Until its last row exists a ListView's `contentHeight` is an estimate from the rows it has.
         function allRowsBuilt(list) {
             tryVerify(() => list.itemAtIndex(list.count - 1) !== null, 2000, "the last of " + list.count + " rows is built")
@@ -295,8 +292,7 @@ Item {
             const menu = find("systemPanel")
             const list = find("systemActions")
             const panel = find("guidePanel")
-            verify(list.count <= 5, "at most five focus stops: " + list.count)
-            compare(list.count, 5, "the full Hub (a game, two others) is measured")
+            compare(list.count, 4, "the full Hub (a game, two others) is measured")
             tryCompare(menu, "settled", true)
             allRowsBuilt(list)
             verify(list.contentHeight <= list.height + 0.5, "the rows fit: " + list.contentHeight + " in " + list.height)
@@ -362,14 +358,14 @@ Item {
             openHub()
             const menu = find("systemPanel")
             compare(menu.hasApp, false)
-            compare(menu.itemKeys, ["volume", "panels"], "nothing runs: Volume and the icons")
+            compare(menu.itemKeys, ["panels"], "nothing runs: the icons")
             verify(!find("quickMenuItem_resume") && !find("hubGameCard"), "no game card")
             verify(!find("quickMenuItem_home") && !find("quickMenuItem_closeGame"), "no Home | Close game")
             verify(!find("quickMenuItem_running"), "no strip")
             tryVerify(() => find("hubStatus").visible, 2000, "the status row is there")
-            compare(focusedKey(), "volume", "the focus starts on the first row there is")
-            verify(find("quickMenuItem_volume").focused)
-            compare(hintVerbs(), "accept Mute|back Close")
+            compare(focusedKey(), "panel:audio", "the focus starts on the first row there is")
+            verify(find("quickMenuItem_panel:audio").focused)
+            compare(hintVerbs(), "accept Open|back Close")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !menu.open)
             tryVerify(() => find("homePlay").activeFocus, 2000, "Back returns to Play")
@@ -383,7 +379,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen && !find("systemPanel").open, 2000, "Home")
             openHub()
-            compare(find("systemPanel").itemKeys, ["running", "volume", "panels"])
+            compare(find("systemPanel").itemKeys, ["running", "panels"])
             compare(focusedKey(), "to:org.example.Racer", "the focus starts on the strip")
             verify(find("quickMenuItem_to:org.example.Racer").focused)
             verify(nameOffsetFrom("org.example.Racer") < 2, "the name is under the tile on the first open: " + nameOffsetFrom("org.example.Racer"))
@@ -444,7 +440,7 @@ Item {
             start()
             playRacer()
             openHub()
-            compare(find("systemPanel").itemKeys, ["resume", "leave", "volume", "panels"])
+            compare(find("systemPanel").itemKeys, ["resume", "leave", "panels"])
             verify(!find("quickMenuItem_running") && !find("hubRunningStrip"), "no strip when nothing else runs")
             keyClick(Qt.Key_Escape)
         }
@@ -529,14 +525,41 @@ Item {
             for (const row of menu.itemKeys)
                 controls.push(...menu.controlsOf(row))
             compare(controls, ["resume", "home", "closeGame", "to:org.example.Racer", "to:org.example.Puzzle",
-                               "volume", "panel:audio", "panel:controllers", "panel:performance", "panel:notifications", "panel:power"],
-                    "nothing else: no Recent, no tiles, no Display, no Switch profile")
+                               "panel:audio", "panel:controllers", "panel:performance", "panel:notifications", "panel:power"],
+                    "nothing else: no Recent, no tiles, no Display, no Switch profile, no Volume")
             for (const gone of ["quickTile_wifi", "quickTile_bluetooth", "quickTile_mute", "quickTile_mic",
                                 "quickMenuItem_panel:display", "quickMenuItem_switch", "quickMenuItem_close",
-                                "quickMenuItem_recent:flatpak:org.example.Player", "quickMenuSystem"])
+                                "quickMenuItem_recent:flatpak:org.example.Player", "quickMenuSystem", "quickMenuItem_volume"])
                 compare(find(gone), null, gone + " is gone")
             keyClick(Qt.Key_Escape)
             tryVerify(() => games.hopper.activeFocus, 2000)
+        }
+
+        // The Hub has no Volume row (owner, 2026-12-21, RUY-2032): the volume keys work over it, and the OSD shows it.
+        function test_the_volume_keys_work_over_the_open_hub_data() {
+            return [{ tag: "over a game", game: true }, { tag: "over Home", game: false }]
+        }
+        function test_the_volume_keys_work_over_the_open_hub(data) {
+            start()
+            if (data.game)
+                playRacer()
+            openHub()
+            const osd = find("volumeOsd")
+            tryCompare(osd, "opacity", 0)
+            tryCompare(Audio, "volume", 50)
+            const key = focusedKey()
+            keyClick(Qt.Key_VolumeUp)
+            tryCompare(Audio, "volume", 55)
+            tryCompare(osd, "opacity", 1, 2000, "the OSD shows over the Hub")
+            compare(findChild(osd, "volumeValue").text, "55")
+            verify(osd.visible && osd.z > find("systemPanel").z, "above the Hub")
+            keyClick(Qt.Key_VolumeMute)
+            tryCompare(Audio, "muted", true)
+            verify(findChild(osd, "volumeLabel").visible, "Muted, in words")
+            verify(find("systemPanel").open && find("systemActions").activeFocus, "the Hub stays")
+            compare(focusedKey(), key, "and the focus")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !find("systemPanel").open, 2000)
         }
 
         // ---- the status row ----------------------------------------------------------------------------------
@@ -643,8 +666,6 @@ Item {
             compare(hintVerbs(), "accept Close game|back Resume")
             goTo("to:org.example.Racer")
             compare(hintVerbs(), "accept Switch|back Resume")
-            goTo("volume")
-            compare(hintVerbs(), "accept Mute|back Resume")
             goTo("panel:controllers")
             compare(hintVerbs(), "accept Open|back Resume")
             keyClick(Qt.Key_Escape)
@@ -818,9 +839,44 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             start()
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_volume").focused, 2000)
+            tryVerify(() => find("quickMenuItem_panel:audio").focused, 2000)
             wait(800)
             grabImage(tc.shell).save(shotsDir + "/hub-3-no-app.png")
+        }
+
+        // RUY-2032: the Quick Hub without its Volume row, over a game with two others and over Home, and the volume OSD
+        // over it, EN and TR, 720p and 1080p.
+        function test_zz_screenshots_hub_no_volume() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            for (const height of [720, 1080]) {
+                host.width = height * 16 / 9
+                host.height = height
+                for (const lang of ["en", "tr"]) {
+                    const tag = height + "-" + lang
+                    DeviceSettings.language = lang
+                    Library.resetMockForTests("art:" + artFixtures)
+                    Session.mockReset()
+                    Audio.mockReset()
+                    launchedSpy.clear()
+                    start()
+                    keyClick(Qt.Key_HomePage)
+                    tryVerify(() => find("quickMenuItem_panel:audio").focused, 2000)
+                    wait(800)
+                    grabImage(tc.shell).save(shotsDir + "/hub-novolume-empty-" + tag + ".png")
+                    keyClick(Qt.Key_Escape)
+                    tryVerify(() => find("homePlay").activeFocus, 2000)
+                    threeGames(pictureAppComponent)
+                    openHub()
+                    wait(800)
+                    grabImage(tc.shell).save(shotsDir + "/hub-novolume-game-" + tag + ".png")
+                    keyClick(Qt.Key_VolumeUp)
+                    tryCompare(find("volumeOsd"), "opacity", 1)
+                    grabImage(tc.shell).save(shotsDir + "/hub-novolume-osd-" + tag + ".png")
+                    tc.shell.destroy()
+                    wait(100)
+                }
+            }
         }
     }
 }

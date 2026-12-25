@@ -4240,7 +4240,6 @@ FocusScope {
 
     VolumeOsd {
         objectName: "volumeOsd"
-        quiet: systemPanel.open
         z: 30
         u: root.u
         marginY: root.marginY

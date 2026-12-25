@@ -61,25 +61,6 @@ Item {
 
         function find(name) { return findChild(tc.shell, name) }
 
-        // Down until the Quick Hub's row `key` has the focus (T-448: the rows above it depend on the
-        // library, the tiles and the recent games).
-        function hubGoTo(key) {
-            const menu = find("systemPanel")
-            const list = find("systemActions")
-            if (key === "switch" && !menu.powerMode) {
-                // Switch profile is the last choice of the Power panel (T-471)
-                hubGoTo("panel:power")
-                keyClick(Qt.Key_Return)
-                tryCompare(menu, "powerMode", true)
-            }
-            // Up/Down to the control's row, then Left/Right along it (T-471: a row may hold several controls).
-            for (let i = 0; i < 30 && menu.currentKey !== key; ++i)
-                keyClick(menu.itemKeys.indexOf(menu.rowKeyOf(key)) > list.currentIndex ? Qt.Key_Down
-                         : menu.itemKeys.indexOf(menu.rowKeyOf(key)) < list.currentIndex ? Qt.Key_Up
-                         : menu.columnOf(key) > menu.currentColumn ? Qt.Key_Right : Qt.Key_Left)
-            compare(menu.currentKey, key)
-        }
-
         function start() {
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
@@ -231,16 +212,17 @@ Item {
             verify(!find("hubGameCard"), "no game card")
             verify(!find("quickMenuItem_resume"))
             verify(!find("quickMenuItem_home"))
-            verify(find("quickMenuItem_volume"), "the volume row is there")
-            // T-471: nothing runs, so the first row is Volume and it has the focus.
-            verify(find("quickMenuItem_volume").focused, "the first row has the focus")
-            compare(hintVerbs(), "accept Mute|back Close")
+            verify(!find("quickMenuItem_volume"), "no volume row (RUY-2032)")
+            // Nothing runs, so the first row is the panel icons and it has the focus.
+            verify(find("quickMenuItem_panel:audio").focused, "the first row has the focus")
+            compare(hintVerbs(), "accept Open|back Close")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !find("systemPanel").open)
             tryVerify(() => find("homePlay").activeFocus, 2000, "Back returns to Play")
         }
 
-        function test_the_volume_row_changes_the_volume_with_left_and_right() {
+        // The menu has no volume row (RUY-2032): Left/Right on its rows never touch the volume, the volume keys do.
+        function test_the_open_menu_leaves_the_volume_to_the_volume_keys() {
             start()
             Audio.mockReset()
             tryVerify(() => Audio.volume >= 0)
@@ -248,17 +230,16 @@ Item {
             tryCompare(Audio, "volume", 40)
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
-            hubGoTo("volume")                                // T-448: the Recent rows come first
-            verify(find("quickMenuItem_volume").focused)
+            tryCompare(find("volumeOsd"), "shown", false, 5000)
             keyClick(Qt.Key_Right)
-            tryCompare(Audio, "volume", 45)
+            verify(find("quickMenuItem_panel:controllers").focused)
             keyClick(Qt.Key_Left)
             keyClick(Qt.Key_Left)
-            tryCompare(Audio, "volume", 35)
             verify(find("systemPanel").open, "Left/Right never close the menu")
-            tryVerify(() => find("volumeOsd").shown, 2000, "the change reached the OSD")
-            wait(Theme.focusMs + 200)
-            compare(find("volumeOsd").opacity, 0, "but it stays away while the menu has its own volume row")
+            keyClick(Qt.Key_VolumeDown)
+            tryCompare(Audio, "volume", 35, 2000, "one step, from the key alone")
+            tryCompare(find("volumeOsd"), "opacity", 1, 2000, "the OSD shows it over the menu")
+            verify(find("systemPanel").open)
             keyClick(Qt.Key_Escape)
         }
 
@@ -1306,10 +1287,9 @@ Item {
             tryVerify(() => find("quickMenuItem_resume").focused, 2000)
             wait(800)
             grabImage(tc.shell).save(shotsDir + "/appflow-3-quick-menu-over-app.png")
-            hubGoTo("volume")
-            keyClick(Qt.Key_Left)
+            keyClick(Qt.Key_VolumeDown)
             wait(300)
-            grabImage(tc.shell).save(shotsDir + "/appflow-4-quick-menu-volume-row.png")
+            grabImage(tc.shell).save(shotsDir + "/appflow-4-quick-menu-volume-osd.png")
         }
 
         function test_zz_screenshots_quick_menu_without_an_app() {
@@ -1317,7 +1297,7 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             start()
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_volume").focused, 2000)
+            tryVerify(() => find("quickMenuItem_panel:audio").focused, 2000)
             wait(800)
             grabImage(tc.shell).save(shotsDir + "/appflow-5-quick-menu-no-app.png")
         }

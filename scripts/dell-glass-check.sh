@@ -156,7 +156,7 @@ keys guide
 sleep 1
 # Switch profile is the Power panel's last choice before Back (T-471): down to the panel icons, right to
 # Power, open it, down to Back, up one.
-keys down down down right right right enter down down down down down down up enter
+keys down down down right right right right enter down down down down down down up enter
 sleep 2
 cap picker
 keys right left

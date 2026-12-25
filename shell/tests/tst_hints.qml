@@ -206,7 +206,7 @@ Item {
             signInAsAda()
             keyClick(Qt.Key_HomePage)
             tryCompare(find("systemPanel"), "open", true)
-            compare(tc.shown(), "left_right Adjust|accept Mute|back Close", "T-471: nothing runs, so the focus opens on Volume")
+            compare(tc.shown(), "accept Open|back Close", "nothing runs, so the focus opens on the panel icons (RUY-2032)")
             verify(!find("hintBar").activeFocus)
             keyClick(Qt.Key_Escape)
             tryCompare(find("systemPanel"), "open", false)
