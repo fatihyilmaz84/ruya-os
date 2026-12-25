@@ -1,5 +1,6 @@
 //! org.ruyaos.Library1 on D-Bus. Thin adapter: the rules live in `catalog.rs`, `view.rs`,
-//! `games.rs`, `home.rs`, `profile_items.rs`, `runners.rs`, `play_with.rs` and `choices.rs`.
+//! `games.rs`, `home.rs`, `profile_items.rs`, `runners.rs`, `play_with.rs`, `views.rs`
+//! and `choices.rs`.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -34,6 +35,7 @@ use crate::profile_items;
 use crate::romlink;
 use crate::runners::{self, Resolution, Runner};
 use crate::view::{may_put, View};
+use crate::views::{LibraryView, Views};
 
 pub const BUS_NAME: &str = "org.ruyaos.Library1";
 pub const OBJECT_PATH: &str = "/org/ruyaos/Library1";
@@ -408,7 +410,7 @@ impl LibraryIface {
         held
     }
 
-    /// Drops what the library keeps of the profiles `gone` (ADR-062): their choices and Home, when
+    /// Drops what the library keeps of the profiles `gone` (ADR-062): their choices, Home and views, when
     /// their Steam games first showed up, and their Steam items. True when `ItemsChanged` is due.
     /// Writes the stores: for a thread that may block.
     pub fn drop_profiles(&self, gone: &BTreeSet<String>) -> bool {
@@ -571,6 +573,18 @@ impl LibraryIface {
             Ok(state.home != before)
         })?;
         Ok(served)
+    }
+
+    /// `GetViews`' rule: `profile`'s views of the library's pages.
+    pub fn views(&self, profile: &str) -> Result<Views, Status> {
+        Ok(self.choices.state(profile)?.views)
+    }
+
+    /// `SetView`'s rule. True when what `GetViews` answers changed (`ViewsChanged`).
+    pub fn set_page_view(&self, profile: &str, page: &str, view: &Dict) -> Result<bool, Status> {
+        let view = view_from(view)?;
+        let stored = self.choices.update(profile, |s| s.views.set(page, view));
+        stored.map(|(changed, _)| changed)
     }
 
     /// Whether `systems.toml` names `system`.
@@ -837,21 +851,19 @@ impl LibraryIface {
         profile: &str,
         emitter: &SignalEmitter<'_>,
     ) -> String {
-        match result {
-            Ok(changed) => {
-                if changed {
-                    Self::announce_homes(&[profile.to_owned()], emitter).await;
-                }
-                Status::Ok.as_str().to_owned()
-            }
-            Err(status) => {
-                eprintln!(
-                    "ruya-library: {call} for {profile:?} answered {}",
-                    status.as_str()
-                );
-                status.as_str().to_owned()
-            }
+        if result == Ok(true) {
+            Self::announce_homes(&[profile.to_owned()], emitter).await;
         }
+        Self::status_for(result, call, profile)
+    }
+
+    /// The status a setter of `profile`'s choices answers; a refusal is logged.
+    fn status_for(result: Result<bool, Status>, call: &str, profile: &str) -> String {
+        let status = result.err().unwrap_or(Status::Ok).as_str();
+        if result.is_err() {
+            eprintln!("ruya-library: {call} for {profile:?} answered {status}");
+        }
+        status.to_owned()
     }
 
     /// Changes the view with `change`; true when `ItemsChanged` is due.
@@ -1135,6 +1147,37 @@ pub fn home_record(home: &Home) -> Dict {
         ("pinned", Value::from(home.pinned.clone())),
         ("hidden", Value::from(home.hidden.clone())),
     ])
+}
+
+/// The `a{sv}` record `GetViews` serves for one page (public for the contract test).
+pub fn view_record(view: &LibraryView) -> Dict {
+    dict(vec![
+        ("source", Value::from(view.source.clone())),
+        ("system", Value::from(view.system.clone())),
+        ("query", Value::from(view.query.clone())),
+        ("sort", Value::from(view.sort.clone())),
+        ("size", Value::from(view.size.clone())),
+    ])
+}
+
+/// The view that the View record `record` of a caller says; a key it has not has its default.
+fn view_from(record: &Dict) -> Result<LibraryView, Status> {
+    fn read<T: TryFrom<OwnedValue>>(value: &OwnedValue) -> Result<T, Status> {
+        let value = value.try_clone().map_err(|_| Status::Failed)?;
+        T::try_from(value).map_err(|_| Status::Invalid)
+    }
+    let mut view = LibraryView::default();
+    for (key, value) in record {
+        match key.as_str() {
+            "source" => view.source = read(value)?,
+            "system" => view.system = read(value)?,
+            "query" => view.query = read(value)?,
+            "sort" => view.sort = read(value)?,
+            "size" => view.size = read(value)?,
+            _ => return Err(Status::Invalid),
+        }
+    }
+    Ok(view)
 }
 
 /// The `a{sv}` record `ListRunners` serves for one runner (public for the contract test).
@@ -1488,6 +1531,35 @@ impl LibraryIface {
 
     #[zbus(signal)]
     async fn home_changed(emitter: &SignalEmitter<'_>, profile: &str) -> zbus::Result<()>;
+
+    fn get_views(&self, profile: &str) -> (String, HashMap<String, Dict>) {
+        match self.views(profile) {
+            Ok(views) => {
+                let views = views.iter().map(|(p, v)| (p.clone(), view_record(v)));
+                (Status::Ok.as_str().to_owned(), views.collect())
+            }
+            Err(status) => (status.as_str().to_owned(), HashMap::new()),
+        }
+    }
+
+    async fn set_view(
+        &self,
+        profile: &str,
+        page: &str,
+        view: Dict,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> String {
+        let result = self.set_page_view(profile, page, &view);
+        if result == Ok(true) {
+            if let Err(err) = Self::views_changed(&emitter, profile).await {
+                eprintln!("ruya-library: emitting ViewsChanged failed: {err}");
+            }
+        }
+        Self::status_for(result, "SetView", profile)
+    }
+
+    #[zbus(signal)]
+    async fn views_changed(emitter: &SignalEmitter<'_>, profile: &str) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn runner_choice_changed(

@@ -587,6 +587,29 @@ static QString checkLibraryItemRecord()
     return problem.trimmed();
 }
 
+// What Library1 SetView is sent (RUY-1914): QtDBus runs only on Linux, so the View record's types are checked here: the lists
+// `as` though QML hands them over as `av`, the rest `s`. Returns "" or what went wrong; tst_library_views.qml asserts it
+// (`libraryViewCheck`).
+static QString checkLibraryViewRecord()
+{
+    const QVariantMap given{{QStringLiteral("source"), QVariantList{QStringLiteral("rom"), QStringLiteral("steam")}},
+                            {QStringLiteral("query"), QStringLiteral("x")}};
+    const QVariantMap record = LibraryView::fromVariant(given).toVariant();
+    const QVariantMap expected{{QStringLiteral("source"), QStringList{QStringLiteral("rom"), QStringLiteral("steam")}},
+                               {QStringLiteral("system"), QStringList()},
+                               {QStringLiteral("query"), QStringLiteral("x")},
+                               {QStringLiteral("sort"), QStringLiteral("played")},
+                               {QStringLiteral("size"), QStringLiteral("medium")}};
+    QString problem;
+    for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+        if (record.value(it.key()).metaType() != it->metaType() || record.value(it.key()) != *it)
+            problem += QStringLiteral(" ") + it.key();
+    }
+    if (record.size() != expected.size())
+        problem += QStringLiteral(" the number of keys");
+    return problem.trimmed();
+}
+
 // The arguments of Platform1.Manage.AnswerAccess as QtDBus marshals them: request s, choice s and
 // the ids `as` (a QStringList, never the `av` of a QML array). QtDBus runs only on Linux, so the
 // arguments are a pure function checked here. Returns "" or what went wrong; tst_platform_access.qml
@@ -1067,6 +1090,7 @@ public slots:
         engine->rootContext()->setContextProperty(QStringLiteral("gameDataEntryCheck"), entryCheck);
         static const QString libraryItem = checkLibraryItemRecord();
         engine->rootContext()->setContextProperty(QStringLiteral("libraryItemCheck"), libraryItem);
+        engine->rootContext()->setContextProperty(QStringLiteral("libraryViewCheck"), checkLibraryViewRecord());
         static const QString playInfo = checkPlayInfoRecord();
         engine->rootContext()->setContextProperty(QStringLiteral("playInfoCheck"), playInfo);
         static const QString accessAnswer = checkAccessAnswerArguments();

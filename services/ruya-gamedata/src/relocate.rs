@@ -1066,7 +1066,7 @@ fn copy_into<T: CollectionFs>(
         let changed = || Broke::Refused(Problem::SourceChanged, name());
         let mut file: File = from.open_file_on_mount(Path::new(&m.name)).map_err(read)?;
         let is = file.metadata().map_err(read)?;
-        if !is.is_file() || is.len() != m.size {
+        if is.len() != m.size {
             return Err(changed());
         }
         let mut out = to.create(&into, &m.name).map_err(|e| match e.kind() {

@@ -284,7 +284,7 @@
     "system"     the image's runner
   exactly the values ruya-play-launch takes as its runner argument (ADR-037). The choices are stored per profile
   under /var/lib/ruyaos/library (one file per profile, with the profile's links, preferred
-  installations, Play with choices and Home, below) and go when the profile does (ADR-062); `profile` is a Profiles1 id, which the caller (the shell for the signed-in
+  installations, Play with choices, Home and library views, below) and go when the profile does (ADR-062); `profile` is a Profiles1 id, which the caller (the shell for the signed-in
   profile, ruya-session for the profile it launches for) passes. `id` is a .play installation's id
   ("flatpak:play.<id>"), also when it is not its game's id.
 
@@ -381,6 +381,21 @@
     pinned       as   the pinned games' ids, in the player's order (a new pin is the last)
     hidden       as   the ids of the games hidden from Home, the last hidden one last
 
+  Library views (RUY-1914, docs/specs/02-shell.md section 1.11): how each profile last left the filter bar of
+  a page of the library, in the same file. The library stores them and applies none of them.
+  A page is "games" or "apps"; each has its own view. A view is stored whole: one that says what the
+  defaults say is not kept. A source or a system is a text of 1 to 32 of [a-z0-9_-], and the service does
+  not ask whether the library has it now, so a filter comes back with its drive.
+
+  View record (a{sv}), keys (GetViews, SetView):
+    source       as   the chosen sources, in the caller's order: at most 8, none twice (default: none)
+    system       as   the chosen systems: at most 256, none twice (default: none)
+    query        s    the search words: at most 100 characters, no control character (default: "")
+    sort         s    "played" (the default), "name" or "added"
+    size         s    the card size: "medium" (the default) or "small"
+  GetViews serves every key. A key SetView is not given has its default.
+  A reader passes over a page or a key it does not know and takes an unknown value as the default.
+
   Status strings (stable API):
     "ok"         done
     "unknown"    no item with that id is installed (an installation; for SetPreferredInstallation
@@ -400,12 +415,14 @@
                  systems.toml does not name, or an app that is not a current candidate for it (a
                  port under a "system:<id>" key, or under the key of a game it is not made for);
                  for the Home calls a malformed profile id, a row id outside the grammar that the
-                 layout does not hold, or a text that is no item id
+                 layout does not hold, or a text that is no item id;
+                 for GetViews and SetView a malformed profile id, and for SetView a page, a key, a
+                 value or a type outside "Library views"
     "failed"     the choice (or the link, the preference) could not be stored; SetPlayWith also when
                  the layer holds 1024 keys already, Profiles1 did not answer (all_profiles), or the
                  build of the app cannot be told now (Flatpak is changing it);
                  PinItem and SetItemHidden also when 1024 items are pinned (or hidden) already;
-                 GetHome when the profile's file cannot be read
+                 GetHome and GetViews when the profile's file cannot be read
     "reading"    ListItems only: the items known so far, a first read has not ended (below)
     "not_allowed" PutProfileItems from a caller whose uid is not 0; SetPlayWith
                  with all_profiles from a temporary guest
@@ -722,6 +739,31 @@
     <!-- What GetHome answers for `profile` changed through a Home setter (a changed list sends
          ItemsChanged only). -->
     <signal name="HomeChanged">
+      <arg name="profile" type="s"/>
+    </signal>
+
+    <!-- RUY-1914, Library views (above). The caller rule of the Home calls. -->
+
+    <!-- The profile's views by page (each a View record; empty unless the status is "ok"): a page whose
+         view is the default one is absent. "ok", "invalid" (a malformed profile id) or "failed". -->
+    <method name="GetViews">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="views" type="a{sa{sv}}" direction="out"/>
+    </method>
+
+    <!-- The view (a View record) of `page` is `view` from now on, all of it. "ok" (also when nothing
+         changed), "invalid" or "failed"; nothing is stored unless "ok". -->
+    <method name="SetView">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="page" type="s" direction="in"/>
+      <arg name="view" type="a{sv}" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- What GetViews answers for `profile` changed through SetView (the profile's deletion sends none);
+         sent before SetView's answer. -->
+    <signal name="ViewsChanged">
       <arg name="profile" type="s"/>
     </signal>
 

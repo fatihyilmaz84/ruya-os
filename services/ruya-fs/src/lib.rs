@@ -23,9 +23,10 @@
 //!   descriptor handed on (`AsFd`);
 //! - [`Dir::open_search`]: a trusted folder opened for search only (`O_PATH`), the walk's start
 //!   where this user may search but not list;
-//! - [`Dir::open_file_on_mount`]: the fd door's open (ADR-048 A10 point 1), the same walk
-//!   with every descriptor held to the folder's own mount by its unique mount id ([`OtherMount`]),
-//!   and the last name opened whatever it is, for the caller's rule on the handle. No service uses
+//! - [`Dir::open_file_on_mount`]: [`Dir::open_file`] with every descriptor held to the folder's own
+//!   mount by its unique mount id ([`OtherMount`]);
+//! - [`Dir::open_entry_on_mount`] (Linux): the fd door's open (ADR-048 A10 point 1), the same, but the
+//!   last name is opened whatever it is, for the caller's rule on the handle. No service uses
 //!   `openat2` (`services/clippy.toml`): `RestrictSUIDSGID` answers it with ENOSYS;
 //! - [`Dir::walk_on_mount`]: the walk alone, held to the folder's own mount in the same way;
 //! - [`walk::walk`]: one bounded walk (depth, entries, wall clock, cancel; never over a link or a
@@ -181,7 +182,7 @@ impl NotFollowed {
     }
 }
 
-/// The error of an open below a [`Dir`] that met another mount ([`Dir::open_file_on_mount`]):
+/// The error of an open below a [`Dir`] that met another mount ([`Dir::open_entry_on_mount`]):
 /// `rel`, the names from the folder up to that point, is on mount `mount`, the folder on `root`.
 /// Nothing on another mount is opened past that point.
 #[derive(Debug)]
@@ -284,7 +285,7 @@ fn names(rel: &Path) -> io::Result<Vec<&OsStr>> {
         .collect()
 }
 
-/// The names of `rel` for [`Dir::open_file_on_mount`], read from its bytes: [`Path::components`]
+/// The names of `rel` for [`Dir::open_entry_on_mount`], read from its bytes: [`Path::components`]
 /// drops a `.` and an empty name in the middle without a word, so this refuses `..`, `.`, an
 /// empty name (`a//b`, a trailing `/`), an absolute path and an empty `rel` before anything is
 /// opened.
@@ -307,7 +308,7 @@ fn plain_names(rel: &Path) -> io::Result<Vec<&OsStr>> {
 }
 
 /// Whether this kernel reports unique mount ids (`STATX_MNT_ID_UNIQUE`, Linux 6.8): without them
-/// [`Dir::open_file_on_mount`] refuses every open (`Unsupported`).
+/// [`Dir::open_entry_on_mount`] refuses every open (`Unsupported`).
 #[cfg(target_os = "linux")]
 pub fn unique_mount_ids() -> bool {
     imp::Dir::open(Path::new("/"))
@@ -328,6 +329,12 @@ impl std::os::fd::AsFd for Dir {
 /// the bounded read).
 fn all_names(inner: &imp::Dir) -> io::Result<Vec<OsString>> {
     inner.entry_iter()?.collect()
+}
+
+/// The error of an open of a file that found something else there (a FIFO, a device, a folder).
+fn not_regular(shown: &dyn fmt::Display) -> io::Error {
+    let what = format!("{shown} is not a regular file");
+    io::Error::new(io::ErrorKind::InvalidInput, what)
 }
 
 fn ignore_missing(r: io::Result<()>) -> io::Result<()> {
@@ -592,6 +599,22 @@ impl Dir {
         dir.open_name(name)
     }
 
+    /// Open the regular file `rel` for reading without leaving this folder's mount:
+    /// [`Self::open_entry_on_mount`], and anything that is no regular file is refused on the handle,
+    /// without blocking. Off Linux [`Self::open_file`].
+    pub fn open_file_on_mount(&self, rel: &Path) -> io::Result<File> {
+        #[cfg(target_os = "linux")]
+        {
+            let file = self.open_entry_on_mount(rel)?;
+            if !file.metadata()?.is_file() {
+                return Err(not_regular(&self.path.join(rel).display()));
+            }
+            Ok(file)
+        }
+        #[cfg(not(target_os = "linux"))]
+        self.open_file(rel)
+    }
+
     /// Open `rel` for reading without leaving this folder's mount (ADR-048 A10 point 1, the fd
     /// door's one open; no `openat2`, which `RestrictSUIDSGID` answers with ENOSYS). `rel` is
     /// plain names only: `..`, `.`, an empty name and an absolute path are refused before any
@@ -602,17 +625,15 @@ impl Dir {
     /// the same file system included), and a kernel without unique mount ids is `Unsupported`. A
     /// link anywhere is [`NotFollowed`]; a file where a folder belongs is [`not_a_folder`].
     /// Whatever the last name is (a FIFO, a device, a folder) is opened and returned without
-    /// blocking: what may leave is the caller's rule, run on the handle. A hard link is not
-    /// refused (it is a file on this mount; its owner and mode are the caller's to judge). Off Linux
-    /// [`Self::open_file`].
-    pub fn open_file_on_mount(&self, rel: &Path) -> io::Result<File> {
-        #[cfg(target_os = "linux")]
-        return self.open_on_mount(rel, &mut |_| {});
-        #[cfg(not(target_os = "linux"))]
-        self.open_file(rel)
+    /// blocking: what may leave is the caller's rule, run on the handle; a caller that only reads
+    /// files uses [`Self::open_file_on_mount`]. A hard link is not refused (it is a file on this
+    /// mount; its owner and mode are the caller's to judge).
+    #[cfg(target_os = "linux")]
+    pub fn open_entry_on_mount(&self, rel: &Path) -> io::Result<File> {
+        self.open_on_mount(rel, &mut |_| {})
     }
 
-    /// [`Self::open_file_on_mount`], `between` told the names walked so far after each folder
+    /// [`Self::open_entry_on_mount`], `between` told the names walked so far after each folder
     /// passed (the tests swap a folder there).
     #[cfg(target_os = "linux")]
     fn open_on_mount(&self, rel: &Path, between: &mut dyn FnMut(&Path)) -> io::Result<File> {
@@ -640,10 +661,7 @@ impl Dir {
         match found {
             Found::It(file) => Ok(file),
             Found::Link => Err(NotFollowed::error(&self.shown(name))),
-            Found::Other => Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("{} is not a regular file", self.shown(name)),
-            )),
+            Found::Other => Err(not_regular(&self.shown(name))),
         }
     }
 

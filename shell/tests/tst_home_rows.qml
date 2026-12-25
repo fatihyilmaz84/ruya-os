@@ -177,7 +177,7 @@ Item {
             const seen = watchHero()
             hero.show(late)
             tryVerify(() => heroFront().pictureFailed, 3000, "still not there")
-            grabImage(host).save(late.art.hero)
+            grabImage(host).save(late.art.hero) // not a screenshot: the picture the fixture game waits for
             hero.show(late)
             tryVerify(() => heroFront().pictureReady, 3000, "it is there now")
             compare([seen.fades, seen.pops.join()], [0, ""])

@@ -29,7 +29,7 @@
 #       is the shell's and the app host's own part, the kit stays player-free and an app plays through Sfx.
 #   (h) a .qml/.js file under apps/ or samples/ that names an internal kit type (ArtRing, BlurredCopy, FadeMask, FillImage, GameHeaderButtons, LineBox, MovingBadge, PictureFade, TextBed; RUY-2180,
 #       docs/developers/api-surface.md). The shell is built from the same module, so QML cannot hide them.
-#       FocusedName, TailText and ImportWords are the console's own too (RUY-2182, RUY-1877): apps/rom-manager/, the image's manager, may.
+#       Collator, FocusedName, TailText and ImportWords are the console's own too (RUY-2182, RUY-1877, RUY-1914): apps/rom-manager/, the image's manager, may.
 #   (i) sound through Qt's own output in the shell (shell/qml, shell/src, shell/compositor), the kit, an app or a
 #       sample (ADR-015 A4.3, both amendments). QtMultimedia's SoundEffect, the QML type or <QSoundEffect>: it can
 #       destroy a finished cue on the audio thread and hang the program (RUY-2198, QTBUG-151895). The QML types
@@ -59,7 +59,7 @@ $ShellOnlyNameRe = [regex]::new('^(' + $ShellOnly + ')$', [Text.RegularExpressio
 $ImportRe = [regex]'(?m)^\s*import\s+RuyaShell\b'
 # (h) The kit's types no app may name.
 $InternalKitRe = [regex]'(?<!\w)(ArtRing|BlurredCopy|FadeMask|FillImage|GameHeaderButtons|LineBox|MovingBadge|PictureFade|TextBed)\b'
-$ConsoleKitRe = [regex]'(?<!\w)(ArtRing|BlurredCopy|FadeMask|FillImage|FocusedName|GameHeaderButtons|ImportWords|LineBox|MovingBadge|PictureFade|TailText|TextBed)\b'      # outside apps/rom-manager/
+$ConsoleKitRe = [regex]'(?<!\w)(ArtRing|BlurredCopy|Collator|FadeMask|FillImage|FocusedName|GameHeaderButtons|ImportWords|LineBox|MovingBadge|PictureFade|TailText|TextBed)\b'      # outside apps/rom-manager/
 $IncludeRe = [regex]'(?m)^\s*#\s*include\s*([<"])([^>"]+)[>"]'
 # (d) A QtNetwork or QtDBus header, by module folder or by class header (case-insensitive: <qnetworkreply.h>).
 $NetDBusRe = [regex]::new('^(QtNetwork|QtDBus)(/|$)|^Q(Network|DBus)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
@@ -378,7 +378,8 @@ if ($SelfTest) {
         "the game header's button row in the ROM Manager" = @({ Write-Fx "apps/rom-manager/qml/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { GameHeaderButtons {} }`n" }, '^apps/rom-manager/qml/Bad\.qml:3: uses GameHeaderButtons, an internal type')
         "an app that names the console's focused name line" = @({ Write-Fx "apps/demo/qml/Bad.qml" "import QtQuick`nimport RuyaKit as Kit`nItem { Kit.FocusedName {} }`n" }, '^apps/demo/qml/Bad\.qml:3: uses FocusedName, an internal type')
         "a sample that names TailText" = @({ Write-Fx "samples/demo/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { TailText {} }`n" }, '^samples/demo/Bad\.qml:3: uses TailText, an internal type')
-        "an internal kit type in the ROM Manager" = @({ Write-Fx "apps/rom-manager/qml/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { FocusedName {} TailText {} ArtRing {} }`n" }, '^apps/rom-manager/qml/Bad\.qml:3: uses ArtRing, an internal type')
+        "a sample that names Collator" = @({ Write-Fx "samples/demo/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { property int n: Collator.compare('a', 'b') }`n" }, '^samples/demo/Bad\.qml:3: uses Collator, an internal type')
+        "an internal kit type in the ROM Manager" = @({ Write-Fx "apps/rom-manager/qml/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { FocusedName {} TailText {} property int n: Collator.compare('a', 'b'); ArtRing {} }`n" }, '^apps/rom-manager/qml/Bad\.qml:3: uses ArtRing, an internal type')
         "a SoundEffect in the shell's QML" = @({ Write-Fx "shell/qml/Bad.qml" "import QtQuick`nimport QtMultimedia`n// a SoundEffect in prose is fine`nItem { SoundEffect {} }`n" }, '^shell/qml/Bad\.qml:4: uses QtMultimedia''s SoundEffect')
         "a QSoundEffect include in the shell" = @({ Write-Fx "shell/src/sound/Bad.cpp" "// QSoundEffect in prose is fine`n#include <QtMultimedia/QSoundEffect>`n" }, '^shell/src/sound/Bad\.cpp:2: uses QtMultimedia''s SoundEffect')
         "a QSoundEffect include in the app host" = @({ Write-Fx "shell/kit/apphost/Bad.cpp" "#include <QSoundEffect>`n" }, '^shell/kit/apphost/Bad\.cpp:1: includes QSoundEffect, a QtMultimedia header')

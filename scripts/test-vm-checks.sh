@@ -3769,6 +3769,72 @@ for c in "silent|FAIL: PinItem steam:70: 0 HomeChanged" "stranger|FAIL: PinItem 
     expect_contains "vm-library-check.sh homesteps, bug ${c%%|*}: caught" "$out" "${c#*|}"
     [ "$rc" = 1 ] && pass "vm-library-check.sh homesteps, bug ${c%%|*}: exit 1" || fail "vm-library-check.sh homesteps, bug ${c%%|*}: exit $rc"
 done
+# RUY-1914: viewsjudge reads a GetViews reply (busctl --json=short): the pages with a view, every key of each.
+vj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" viewsjudge "$2" 2>&1; }
+vj_view() { # <page> <sort> [<more keys>]
+    printf '"%s":{"source":{"type":"as","data":["rom","steam"]},"system":{"type":"as","data":[]},"query":{"type":"s","data":"a b"},"sort":{"type":"s","data":"%s"},"size":{"type":"s","data":"small"}%s}' "$1" "$2" "${3:-}"
+}
+vj_reply() { printf '{"type":"sa{sa{sv}}","data":["%s",{%s}]}' "$1" "$2"; }
+vj_two="$(vj_reply ok "$(vj_view games name),$(vj_view apps added)")"
+expect_contains "vm-library-check.sh viewsjudge: both pages, by name" "$(vj "$vj_two" "apps=rom,steam//a b/added/small games=rom,steam//a b/name/small")" "PASS: views_judge"
+expect_contains "vm-library-check.sh viewsjudge: another sort fails" "$(vj "$vj_two" "apps=rom,steam//a b/name/small games=rom,steam//a b/name/small")" "FAIL: views_judge"
+expect_contains "vm-library-check.sh viewsjudge: a page too many fails" "$(vj "$vj_two" "games=rom,steam//a b/name/small")" "FAIL: views_judge"
+expect_contains "vm-library-check.sh viewsjudge: a key too many fails" "$(vj "$(vj_reply ok "$(vj_view games name ',"colour":{"type":"s","data":"red"}')")" "games=rom,steam//a b/name/small")" "FAIL: views_judge"
+expect_contains "vm-library-check.sh viewsjudge: none" "$(vj "$(vj_reply ok "")" "")" "PASS: views_judge"
+expect_contains "vm-library-check.sh viewsjudge: a status that is not ok fails" "$(vj "$(vj_reply failed "")" "")" "FAIL: views_judge"
+expect_contains "vm-library-check.sh viewsjudge: no reply fails" "$(vj "" "")" "no GetViews reply"
+# RUY-1914: viewssteps runs SetView against a fake Library1, as homesteps does.
+vs="$tmp/viewssteps"; mkdir -p "$vs/bin"
+cp "$hs/bin/runuser" "$vs/bin/runuser"
+printf '#!/usr/bin/env bash\nexec python3 "$VS_DIR/fake.py" "$@"\n' > "$vs/bin/busctl"
+chmod +x "$vs/bin/"*
+cat > "$vs/fake.py" <<'FAKEEOF'
+import json, os, sys
+bug, where = os.environ.get("FAKE_BUG", ""), os.environ["VS_DIR"]
+args = sys.argv[sys.argv.index("call") + 4:]
+method, args = args[0], args[2:]
+state = os.path.join(where, "state.json")
+views = json.load(open(state)) if os.path.exists(state) else {}
+default = {"source": [], "system": [], "query": "", "sort": "played", "size": "medium"}
+if method == "GetViews":
+    typed = {p: {k: {"type": "as" if isinstance(x, list) else "s", "data": x} for k, x in v.items()} for p, v in views.items()}
+    print(json.dumps({"type": "sa{sa{sv}}", "data": ["ok", typed]}))
+    sys.exit()
+before, (profile, page, count), rest = json.dumps(views), args[:3], args[3:]
+view = dict(default) if bug != "merge" else dict(views.get(page, default))
+for _ in range(int(count)):
+    key, kind, rest = rest[0], rest[1], rest[2:]
+    if kind == "as":
+        n = int(rest[0])
+        view[key], rest = rest[1:1 + n], rest[1 + n:]
+    else:
+        view[key], rest = rest[0], rest[1:]
+bad = view["sort"] not in ("played", "name", "added")
+if not bad or bug == "lax":
+    views["games" if bug == "onepage" else page] = view
+    views = {p: v for p, v in views.items() if v != default}
+json.dump(views, open(state, "w"))
+sent = (json.dumps(views) != before or bug == "chatty") and bug != "silent"
+with open(os.path.join(where, "signals.log"), "a") as log:
+    log.write(json.dumps({"type": "signal", "member": "ViewsChanged" if sent else "withheld",
+                          "payload": {"type": "s", "data": [profile]}}, separators=(",", ":")) + "\n")
+print('s "%s"' % ("invalid" if bad else "ok"))
+FAKEEOF
+vsrun() { # [bug]
+    rm -f "$vs/state.json"; : > "$vs/signals.log"
+    VS_DIR="$vs" FAKE_BUG="${1:-}" VMT_DEADLINES="$vmt_deadlines" PATH="$vs/bin:$PATH" \
+        bash "$here/vm-library-check.sh" viewssteps "$vs/signals.log" 2>&1
+}
+out="$(vsrun)"; rc=$?
+expect_lacks "vm-library-check.sh viewssteps: a good service: no FAIL" "$out" "FAIL"
+expect_contains "vm-library-check.sh viewssteps: a good service: the last views" "$out" "PASS: GetViews: the default view is none"
+[ "$rc" = 0 ] && pass "vm-library-check.sh viewssteps: a good service: exit 0" || fail "vm-library-check.sh viewssteps: a good service: exit $rc"
+for c in "silent|0 ViewsChanged for" "chatty|2 ViewsChanged for" "onepage|FAIL: GetViews: each page has its own" \
+    "lax|FAIL: GetViews: the default view is none" "merge|FAIL: GetViews: the default view is none"; do
+    out="$(vsrun "${c%%|*}")"; rc=$?
+    expect_contains "vm-library-check.sh viewssteps, bug ${c%%|*}: caught" "$out" "${c#*|}"
+    [ "$rc" = 1 ] && pass "vm-library-check.sh viewssteps, bug ${c%%|*}: exit 1" || fail "vm-library-check.sh viewssteps, bug ${c%%|*}: exit $rc"
+done
 # RUY-971 (ADR-062): home and runners keep state across a restart of ruya-library for a profile that exists: madeprofile
 # makes it and removes it against a fake Profiles1 whose log names each call; the admin signs in only when it is active.
 mp="$tmp/madeprofile"; mkdir -p "$mp/bin"
@@ -4756,10 +4822,55 @@ expect_contains "launch-windows: a refused PreparePads returns 1" "$got" "rc=1"
 got="$(PP_REPLY='s "ok"' pp_run "pad ready /dev/input/event9")"
 expect_contains "launch-windows: a pad that was never seated FAILs, quoting the probe's log" "$got" "FAIL: the held pad was not seated within 15 s (pad ready /dev/input/event9 )"
 expect_lacks "launch-windows: nothing asks Input before the pad is seated" "$got" "PreparePads ss"
+got="$(PP_REPLY='s "ok"' pp_run "$(printf 'pad id usb-1\njoined not-allowed 0')")"
+expect_contains "launch-windows: a refused join FAILs, quoting the answer" "$got" "FAIL: the held pad was not seated within 15 s (pad id usb-1 joined not-allowed 0 )"
 got="$(PP_REPLY='s "ok"' pp_run -)"
 expect_contains "launch-windows: without the pad probe PreparePads is still asked" "$got" "PASS: Input1.PreparePads of play.x answered ok"
+# RUY-2285: the pad is there before the sign-in, so the shell never asks "Who's playing?" over the game's start.
+hp_run() { # <the probe's lines> <Ruya Input's journal>: hold_pad, the sign-in, seat_pad and prompt_absent, then the calls
+    local w="$tmp/hp"; rm -rf "$w"; mkdir -p "$w/bin"
+    printf '%s\n' "$1" > "$w/probe"; printf '%s\n' "$2" > "$w/journal"; : > "$w/calls"
+    [ "$1" = - ] || : > "$w/bin/vm-input-probe.py"
+    (
+        work="$w"; lprof=p7; lpad=""; psvc=P; ppath=/P
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }
+        sleep() { :; }
+        dirname() { echo "$w/bin"; }
+        busctl() { echo "busctl $*" >> "$w/calls"; }
+        python3() { shift; echo "probe $*" >> "$w/calls"; cat "$w/probe"; }
+        journalctl() { cat "$w/journal"; }
+        as_shell() { # the profile's seat is there at the second look, or never (HP_SEAT=never)
+            echo look >> "$w/looks"
+            [ "${HP_SEAT:-}" = never ] || [ "$(wc -l < "$w/looks")" -lt 2 ] || echo 'aa{sv} 1 5 "slot" u 1 "device_id" s "" "profile" s "p7"'
+        }
+        insvc=I; inpath=/I
+        eval "$(sed -n '/^# --- hold_pad begin/,/^# --- hold_pad end/p' "$here/vm-play-check.sh")"
+        hold_pad; echo "rc=$?"; wait
+        seat_pad; echo "looks=$(wc -l < "$w/looks" 2>/dev/null)"; prompt_absent
+    ) 2>&1
+    echo "calls: $(tr '\n' ';' < "$w/calls")"
+    echo "cmd: $(cat "$w/pad.cmd" 2>/dev/null)"
+}
+got="$(hp_run "$(printf 'pad ready /dev/input/event9\npad id usb-1')" "ruya-inputd: navigator usb-10")"
+expect_contains "launch-windows: nobody is signed in when the pad comes" "$got" "calls: busctl --system call P /P P Lock;probe pad 3600 --commands $tmp/hp/pad.cmd;"
+expect_contains "launch-windows: hold_pad returns 0 for a listed pad" "$got" "rc=0"
+expect_contains "launch-windows: seat_pad seats it as the profile's player" "$got" "cmd: join p7"
+expect_contains "launch-windows: seat_pad waits until Ruya Input has the profile's seat" "$got" "looks=2"
+expect_contains "launch-windows: another pad's navigator line is no prompt" "$got" "PASS: no Who's playing? is open over the start"
+got="$(hp_run "$(printf 'pad ready /dev/input/event9\npad id usb-1')" "ruya-inputd: navigator usb-1")"
+expect_contains "launch-windows: a prompt for the held pad FAILs" "$got" "FAIL: the shell asks Who's playing? for the held pad"
+got="$(HP_SEAT=never hp_run "$(printf 'pad ready /dev/input/event9\npad id usb-1')" "")"
+expect_contains "launch-windows: a profile without a seat FAILs" "$got" "FAIL: Ruya Input has no seat for p7 15 s after the sign-in"
+expect_lacks "launch-windows: no join without a seat" "$got" "cmd: join"
+got="$(hp_run "$(printf 'pad ready /dev/input/event9\npad not listed')" "")"
+expect_contains "launch-windows: a pad Input1 does not list FAILs" "$got" "FAIL: the held pad is not in Input1's device list"
+got="$(hp_run - "")"
+expect_contains "launch-windows: without the probe hold_pad FAILs" "$got" "vm-input-probe.py: copy it next to this script"
+expect_lacks "launch-windows: without the probe nobody is signed out" "$got" "Lock"
 lwc="$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh")"
-[ "$(echo "$lwc" | grep -A1 '^    prepare_pads "\$app"$' | tail -1 | sed 's/^ *//')" = 'start_app "$app" 1 || return' ] \
+[ "$(echo "$lwc" | sed 's/^ *//' | grep -oE '^(hold_pad|sign_in|seat_pad|prepare_pads|prompt_absent|start_app "\$app" 1)' | tr '\n' ' ')" = 'hold_pad sign_in seat_pad prepare_pads prompt_absent start_app "$app" 1 ' ] \
+    && pass "vm-play-check.sh launch-windows: the pad comes before the sign-in and is seated after it" || fail "vm-play-check.sh launch-windows: hold_pad, sign_in, seat_pad, prepare_pads, prompt_absent, start_app are not in this order"
+[ "$(echo "$lwc" | grep -A1 '^    prompt_absent$' | tail -1 | sed 's/^ *//')" = 'start_app "$app" 1 || return' ] \
     && pass "vm-play-check.sh launch-windows prepares the pads right before its first launch (the 60 s of the prepared pads)" || fail "vm-play-check.sh launch-windows: PreparePads is not the call right before the first start_app"
 grep -A3 'name="PreparePads"' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep -q 'name="app_id" type="s"' && grep -A3 'name="PreparePads"' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep -q 'name="profile" type="s"' \
     && pass "vm-play-check.sh calls Input1.PreparePads as (s, s), the signature of Input1.xml" || fail "vm-play-check.sh: PreparePads does not match Input1.xml"

@@ -2,7 +2,9 @@
 
 #include "LibraryBackend.h"
 
+#include <QMap>
 #include <QObject>
+#include <QPair>
 #include <QQmlEngine>
 #include <QStringList>
 #include <QVariantList>
@@ -62,6 +64,13 @@ class Library : public QObject
     Q_PROPERTY(QStringList pinnedIds READ pinnedIds NOTIFY homeChanged)
     Q_PROPERTY(QStringList hiddenItemIds READ hiddenItemIds NOTIFY homeChanged)
     Q_PROPERTY(bool homeLoaded READ isHomeLoaded NOTIFY homeChanged)
+    // How the signed-in profile left the pages of the library (Library1 GetViews, RUY-1914, 02 section 1.11), by page
+    // ("games", "apps"): { source, system, query, sort, size }; a page with the default view is absent. A setView counts here
+    // at once. Empty and viewsLoaded false from a profile change until its own answer is here, so no page shows a view
+    // that then changes. When that read fails, every page has the default view,
+    // as nobody's have.
+    Q_PROPERTY(QVariantMap views READ views NOTIFY viewsChanged)
+    Q_PROPERTY(bool viewsLoaded READ isViewsLoaded NOTIFY viewsChanged)
     // `items` is the whole library of `profile`: false from a profile change until ListItems answered for it, and while that
     // answer is "reading" (ADR-065): then `items` holds what is known so far, and the library is not to be called empty.
     // Library1 ends "reading" by itself. A list that cannot be read counts as read.
@@ -87,6 +96,8 @@ public:
     QStringList hiddenItemIds() const { return m_home.hidden; }
     bool isHomeLoaded() const { return m_homeLoaded; }
     bool isItemsLoaded() const { return m_itemsLoaded; }
+    QVariantMap views() const { return m_views.toVariant(); }
+    bool isViewsLoaded() const { return m_viewsLoaded; }
     // Whose play record the items' times come from; without one they are Library1's.
     void setUsage(Usage *usage);
     void setProfile(const QString &profile);
@@ -139,6 +150,11 @@ public:
     Q_INVOKABLE void movePin(const QString &item, int index);
     Q_INVOKABLE void setItemHidden(const QString &item, bool hidden);
 
+    // RUY-1914: `page` has `view` (all of it; a key left out has its default) from now on, in `views` at once. One Library1 call
+    // is on its way per page: what is set meanwhile waits, and only the last of it is sent. A view that cannot be stored
+    // stays until the profile changes, and the log says so. Nothing for nobody.
+    Q_INVOKABLE void setView(const QString &page, const QVariantMap &view);
+
     // rescanned follows when the service has read its files again.
     Q_INVOKABLE void rescan();
     // Asks for the item to be started. Only emits launchRequested; Shell.qml answers it with
@@ -165,7 +181,7 @@ public:
     // "collection" (2,000 games, most of them ROMs on 24 systems, RUY-1913).
     Q_INVOKABLE void resetMockForTests(const QString &scenario);
     // A list request whose reply (a snapshot of now) arrives after ms, and how many replies
-    // (ListItems, ListRunners and GetHome) are still due. No-ops with the D-Bus backend.
+    // (ListItems, ListRunners, GetHome, GetViews and SetView) are still due. No-ops with the D-Bus backend.
     Q_INVOKABLE void mockListDelayed(int ms);
     Q_INVOKABLE int mockPendingReplies() const;
     // The service saw an app go (an uninstall finished, RUY-499): the item leaves the list and itemsChanged
@@ -232,6 +248,18 @@ public:
     Q_INVOKABLE void mockHoldHome(bool hold);
     Q_INVOKABLE void mockFailHomeCalls(const QStringList &calls);
     Q_INVOKABLE void mockSetHomeRows(const QString &profile, const QVariantList &rows);
+    // Tests only, mock only (RUY-1914): a GetViews of `profile` whose reply (a snapshot of now) arrives after ms; from now on
+    // GetViews gets no answer (then the next one, mockViewsDelayed's too, answers); which calls ("GetViews", "SetView")
+    // answer "failed" ([] none); SetView has its effect and answers after ms. resetMockForTests ends all.
+    Q_INVOKABLE void mockViewsDelayed(const QString &profile, int ms);
+    Q_INVOKABLE void mockHoldViews(bool hold);
+    Q_INVOKABLE void mockFailViewCalls(const QStringList &calls);
+    Q_INVOKABLE void mockViewSetDelayMs(int ms);
+    // Tests only, mock only: SetView as another caller makes it (its status), what the service has stored for `profile`, and how
+    // many SetView calls it got since resetMockForTests.
+    Q_INVOKABLE QString mockStoreView(const QString &profile, const QString &page, const QVariantMap &view);
+    Q_INVOKABLE QVariantMap mockStoredViews(const QString &profile) const;
+    Q_INVOKABLE int mockViewSetCalls() const;
 
 signals:
     void itemsChanged();
@@ -258,6 +286,8 @@ signals:
     void playWithSet(const QString &key, const QString &app, bool allProfiles, const QString &status, quint64 call);
     // homeRows, pinnedIds, hiddenItemIds or homeLoaded changed.
     void homeChanged();
+    // views or viewsLoaded changed.
+    void viewsChanged();
     void itemsLoadedChanged();
     // The answer of a Home call of the signed-in profile (status: a Library1 status string). hidden: whether
     // SetHomeRowHidden or SetItemHidden was asked to hide (false: to show, and for every other call).
@@ -267,6 +297,10 @@ private:
     // Asks for the signed-in profile's Home (nothing for nobody).
     void readHome();
     void setHome(const LibraryHome &home, bool loaded);
+    // Asks for the signed-in profile's views (nothing for nobody).
+    void readViews();
+    void setViews(const LibraryViews &views, bool loaded);
+    void sendView(const QString &profile, const QString &page);
     void setItemsLoaded(bool loaded);
     // The play record changed, or the wait for it ended: the items' times and order, then the Home that waited for it.
     void followUsage();
@@ -294,6 +328,18 @@ private:
     LibraryHome m_home;
     QVariantList m_homeRows; // m_home.rows as QML sees them
     bool m_homeLoaded = false;
+    LibraryViews m_views;
+    bool m_viewsLoaded = true; // nobody's
+    bool m_viewsFailed = false;  // the last read failed: a service that comes back is asked again
+    // A view the player set that the service has not stored (yet): it wins over what GetViews says of the page.
+    struct ViewWrite
+    {
+        LibraryView view;
+        LibraryView sent;
+        bool open = false; // the call with `sent` is on its way; else it failed
+    };
+    using ViewWrites = QMap<QPair<QString, QString>, ViewWrite>; // by profile and page
+    ViewWrites m_viewWrites;
     bool m_itemsLoaded = false;
     std::optional<LibraryHome> m_waitingHome; // the profile's Home, read before its play record
     bool m_available = false;

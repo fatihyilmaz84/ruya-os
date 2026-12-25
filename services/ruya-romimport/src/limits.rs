@@ -62,6 +62,8 @@ pub const MAX_DESCRIPTOR: u64 = 64 << 10;
 /// when they are staged until the folder's sets are recognised. It keeps a folder of thousands of
 /// cues under `MemoryMax`; 4 MiB is about 400 cues of 99 tracks in one folder.
 pub const MAX_DESCRIPTOR_TEXT: u64 = 4 << 20;
+/// The wall clock of listing one set's folder in a check.
+pub const CHECK_LIST_TIME: Duration = Duration::from_secs(30);
 /// The wall clock of the walk (names and sizes only; the unit's `RuntimeMaxSec=1h` bounds the
 /// whole request).
 pub const WALK_TIME: Duration = Duration::from_secs(600);

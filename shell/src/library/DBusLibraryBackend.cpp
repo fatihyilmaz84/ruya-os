@@ -114,6 +114,23 @@ LibraryHome toHome(const QVariantMap &d)
     return h;
 }
 
+// a{sa{sv}}: the View record of each page.
+LibraryViews toViews(const QDBusArgument &arg)
+{
+    LibraryViews views;
+    arg.beginMap();
+    while (!arg.atEnd()) {
+        QString page;
+        arg.beginMapEntry();
+        arg >> page;
+        const QVariantMap view = parseDict(arg);
+        arg.endMapEntry();
+        views.set(page, LibraryView::fromVariant(view));
+    }
+    arg.endMap();
+    return views;
+}
+
 LibraryCandidate toCandidate(const QVariantMap &d)
 {
     LibraryCandidate c;
@@ -218,7 +235,7 @@ DBusLibraryBackend::DBusLibraryBackend(QObject *parent)
     , m_watcher(Service, m_bus, QDBusServiceWatcher::WatchForRegistration, this)
 {
     connect(&m_watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] {
-        emit itemsChanged(); // the facade reads the list and the signed-in profile's Home
+        emit itemsChanged(); // the facade reads the list and the signed-in profile's Home, and views it could not read before
         listRunners();
         listImageApps();
     });
@@ -227,6 +244,7 @@ DBusLibraryBackend::DBusLibraryBackend(QObject *parent)
     m_bus.connect(Service, Path, Interface, QStringLiteral("RunnerChoiceChanged"), this,
                   SIGNAL(runnerChoiceChanged(QString, QString, QString)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("HomeChanged"), this, SIGNAL(homeChanged(QString)));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("ViewsChanged"), this, SIGNAL(viewsChanged(QString)));
 }
 
 void DBusLibraryBackend::call(const QString &method, const QVariantList &args, int outArgs, Answer done)
@@ -432,6 +450,24 @@ void DBusLibraryBackend::movePin(const QString &profile, const QString &item, ui
 void DBusLibraryBackend::setItemHidden(const QString &profile, const QString &item, bool hidden)
 {
     homeCall(QStringLiteral("SetItemHidden"), profile, item, {profile, item, hidden}, hidden);
+}
+
+void DBusLibraryBackend::getViews(const QString &profile)
+{
+    const quint64 request = beginViewsRequest();
+    call(QStringLiteral("GetViews"), {profile}, 2, [this, request, profile](bool ok, const QVariantList &out) {
+        const QString status = ok ? out.at(0).toString() : QStringLiteral("failed");
+        const bool read = status == QLatin1String("ok");
+        deliverViews(request, profile, status, read ? toViews(out.at(1).value<QDBusArgument>()) : LibraryViews());
+    });
+}
+
+void DBusLibraryBackend::setView(const QString &profile, const QString &page, const LibraryView &view)
+{
+    call(QStringLiteral("SetView"), {profile, page, view.toVariant()}, 1,
+         [this, profile, page](bool ok, const QVariantList &out) {
+             emit viewSet(profile, page, ok ? out.constFirst().toString() : QStringLiteral("failed"));
+         });
 }
 
 void DBusLibraryBackend::rescan(const QString &profile)

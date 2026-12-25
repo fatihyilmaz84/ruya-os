@@ -4,10 +4,10 @@
 //! 1. The peer must be `ruya-gamedata` (`SO_PEERCRED` uid equal to `wire::PEER_USER`'s; root is
 //!    refused too): otherwise the answer is `not-the-peer` and nothing else happens, the request
 //!    is not even received.
-//! 2. One request of the wire's grammar with exactly its descriptors (an import two, a scan one),
-//!    all folders, else `bad-request`. There is no path and no other argument.
+//! 2. One request of the wire's grammar with exactly its descriptors (an import two, a scan
+//!    and a check one), all folders, else `bad-request`. There is no path and no other argument.
 //! 3. The systems file read (`ruya-systems`; it decides what is a game, ADR-048 A16 point 3),
-//!    else `no-systems`; an import that names a group it does not is `bad-request`.
+//!    else `no-systems`; an import or a check that names a system it does not is `bad-request`.
 //! 4. The job ([`crate::import::run`]) on those folders, its messages sent as they come.
 //!
 //! The journal gets one line for the request ([`describe`]: codes and counts), and one per
@@ -22,6 +22,7 @@ use ruya_systems::Systems;
 use crate::import::{Ended, Sink};
 use crate::problem::Refusal;
 use crate::wire::{decode_request, encode, Message, Request, Wanted};
+use ruya_ids::NEEDS_SYSTEM_DIR;
 
 /// One request as the socket gave it.
 #[derive(Debug)]
@@ -66,7 +67,7 @@ impl<C: Connection> Sink for ConnectionSink<'_, C> {
 
 /// One connection, all steps. `peer` is the uid of `wire::PEER_USER` (`None` when there is no
 /// such user: then every peer is refused). `systems` is the systems file as the helper read it
-/// (`None`: it could not). `job` runs the request on its descriptors (the drive's folder first,
+/// (`None`: it could not). `job` runs the request on its descriptors (the drive's or the location's folder first,
 /// then an import's staging folder) with those systems; it answers `None` when one is not a
 /// folder. `journal` takes the job's journal lines ([`Sink::journal`]).
 pub fn serve<C: Connection>(
@@ -88,10 +89,18 @@ pub fn serve<C: Connection>(
     let Some(systems) = systems else {
         return refuse(conn, Refusal::NoSystems);
     };
-    if let Request::Import(Wanted::Only(groups)) = &request {
-        if !groups.iter().all(|g| g.is_empty() || systems.contains(g)) {
-            return refuse(conn, Refusal::BadRequest);
-        }
+    let known = match &request {
+        Request::Import {
+            wanted: Wanted::Only(groups),
+            ..
+        } => groups.iter().all(|g| g.is_empty() || systems.contains(g)),
+        Request::Check(sets) => sets
+            .iter()
+            .all(|s| s.folder == NEEDS_SYSTEM_DIR || systems.contains(&s.folder)),
+        Request::Import { .. } | Request::Scan { .. } => true,
+    };
+    if !known {
+        return refuse(conn, Refusal::BadRequest);
     }
     match job(
         request,
@@ -121,6 +130,10 @@ pub fn describe(served: &Served) -> String {
             "done: {} walked, {} entries, {} problems, {} bytes staged",
             d.walked, d.entries, d.problems, d.bytes
         ),
+        Served::Job(Ended::Checked(d)) => format!(
+            "checked: {} sets, {} refused, {} bytes read, {} files beside them",
+            d.entries, d.problems, d.bytes, d.not_games
+        ),
         Served::Job(Ended::Scanned(d)) => format!(
             "scanned: {} files, {} folders, {} not games, {} incomplete, {} problems",
             d.files, d.folders, d.not_games, d.incomplete, d.problems
@@ -132,7 +145,7 @@ pub fn describe(served: &Served) -> String {
 mod tests {
     use super::*;
     use crate::problem::Failure;
-    use crate::wire::{decode, encode_request, Done, ScanDone};
+    use crate::wire::{decode, encode_request, CheckSet, Done, ScanDone};
     use std::cell::Cell;
 
     const PEER: u32 = 977;
@@ -195,7 +208,10 @@ mod tests {
     }
 
     fn import() -> Vec<u8> {
-        encode_request(&Request::Import(Wanted::Every))
+        encode_request(&Request::Import {
+            wanted: Wanted::Every,
+            leave_out: false,
+        })
     }
 
     /// One connection over `c`, the job answering `done` (and noting that it ran).
@@ -229,7 +245,7 @@ mod tests {
     #[test]
     fn only_two_folder_descriptors_and_the_request_start_a_job() {
         let s = systems();
-        let scan = encode_request(&Request::Scan);
+        let scan = encode_request(&Request::Scan { leave_out: false });
         for (data, fds) in [
             (import(), vec![3]),
             (import(), vec![3, 4, 5]),
@@ -269,7 +285,13 @@ mod tests {
             Some(&s),
             &mut |line| journal.push(line.to_owned()),
             |request, fds, _, sink| {
-                assert_eq!(request, Request::Import(Wanted::Every));
+                assert_eq!(
+                    request,
+                    Request::Import {
+                        wanted: Wanted::Every,
+                        leave_out: false
+                    }
+                );
                 assert_eq!(fds, [3, 4]);
                 sink.journal("a problem");
                 sink.send(&Message::Failed(Failure::NoSpace)).expect("send");
@@ -291,14 +313,18 @@ mod tests {
     #[test]
     fn a_scan_gets_the_drive_alone() {
         let s = systems();
-        let mut c = Fake::new(Some(PEER), encode_request(&Request::Scan), vec![3]);
+        let mut c = Fake::new(
+            Some(PEER),
+            encode_request(&Request::Scan { leave_out: false }),
+            vec![3],
+        );
         let served = serve(
             &mut c,
             Some(PEER),
             Some(&s),
             &mut |_| {},
             |request, fds, systems, _| {
-                assert_eq!(request, Request::Scan);
+                assert_eq!(request, Request::Scan { leave_out: false });
                 assert_eq!(fds, [3]);
                 assert!(systems.contains("psx"));
                 Some(Ok(Ended::Scanned(ScanDone {
@@ -323,9 +349,10 @@ mod tests {
     fn the_groups_are_the_systems_files_and_the_file_is_needed() {
         let s = systems();
         let only = |groups: &[&str]| {
-            encode_request(&Request::Import(Wanted::Only(
-                groups.iter().map(|g| g.to_string()).collect(),
-            )))
+            encode_request(&Request::Import {
+                wanted: Wanted::Only(groups.iter().map(|g| g.to_string()).collect()),
+                leave_out: false,
+            })
         };
         let mut c = Fake::new(Some(PEER), only(&["nes", ""]), vec![3, 4]);
         assert_eq!(
@@ -336,7 +363,10 @@ mod tests {
         let (served, ran) = serve_done(&mut c, Some(PEER), Some(&s));
         assert_eq!(served, Served::Refused(Refusal::BadRequest));
         assert!(!ran);
-        for data in [import(), encode_request(&Request::Scan)] {
+        for data in [
+            import(),
+            encode_request(&Request::Scan { leave_out: false }),
+        ] {
             let fds = if data == import() {
                 vec![3, 4]
             } else {
@@ -347,6 +377,30 @@ mod tests {
             assert_eq!(served, Served::Refused(Refusal::NoSystems));
             assert!(!ran);
             assert_eq!(c.sent, [Message::Refused(Refusal::NoSystems)]);
+        }
+    }
+
+    /// ADR-048 A42.11: a check comes with one folder and names systems.toml's systems, or `needs-system`.
+    #[test]
+    fn a_check_gets_the_locations_folder_alone_and_known_systems() {
+        let s = systems();
+        let check = |folder: &str| {
+            encode_request(&Request::Check(vec![CheckSet {
+                folder: folder.into(),
+                id: "ab".repeat(16),
+            }]))
+        };
+        for (folder, fds, runs) in [
+            ("nes", vec![3], true),
+            (NEEDS_SYSTEM_DIR, vec![3], true),
+            ("n64", vec![3], false),
+            ("nes", vec![3, 4], false),
+            ("nes", vec![], false),
+        ] {
+            let mut c = Fake::new(Some(PEER), check(folder), fds);
+            let (served, ran) = serve_done(&mut c, Some(PEER), Some(&s));
+            assert_eq!(ran, runs, "{folder}");
+            assert_eq!(served == Served::Refused(Refusal::BadRequest), !runs);
         }
     }
 

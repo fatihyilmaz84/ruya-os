@@ -39,7 +39,10 @@ sevenz-rust2 = { version = "0.27", default-features = false, features = ["compre
 flate2 = "1"  # the zip fixtures' deflate (already in the tree)
 serde_json = "1"  # tests/units.rs reads image/security-baseline.json (already in the tree)
 ruya-gamedata = { path = "../ruya-gamedata" }  # tests/mover_agrees.rs: the helper's staging filter against the mover's choice (RUY-2060); tests only
-tempfile = "3"  # the same test's collection and state folders (already in the tree)
+tempfile = "3"  # the same test's collection and state folders, and main.rs's drives (already in the tree)
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { version = "1", default-features = false, features = ["fs"] }  # main.rs's tests: a FIFO in a file's place
 
 [[bin]]
 name = "ruya-romimport"

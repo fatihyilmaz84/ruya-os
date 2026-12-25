@@ -684,6 +684,20 @@ impl World {
     }
 }
 
+/// An empty collection with the location [`PLACE`], which is away.
+pub(crate) fn with_a_place() -> Shared {
+    let place = crate::index::Place {
+        id: PLACE.to_owned(),
+        name: "STICK".to_owned(),
+        fs_uuid: PLACE_UUID.to_owned(),
+    };
+    let index = Index::default().with_change(crate::index::Change {
+        place: Some(crate::index::PlaceChange::Put(place)),
+        ..Default::default()
+    });
+    Shared::new(Collection::new(systems(), Ok(index)))
+}
+
 /// The drive STICK of [`PLACE`], mounted as 7, is attached with every set on it, and nothing looked at it.
 pub(crate) fn plug_into(shared: &Shared) -> crate::locations::News {
     let v = volume("sdb1", PLACE_UUID, "STICK");

@@ -2,15 +2,16 @@
 //! 6.2: `package`, the default, `bundled` or `system`, the values `ruya-play-launch` takes as
 //! `--runner`, `ruya_play_launch::parse_choice`, ADR-037), its say over its games (RUY-137,
 //! `games::GameChoices`): the installations it linked and the one Play uses per game, and its Play
-//! with choices (ADR-048 A13, `play_with.rs`) and its Home (RUY-1879, `home.rs`); plus the
-//! console's all-profiles Play with layer.
+//! with choices (ADR-048 A13, `play_with.rs`), its Home (RUY-1879, `home.rs`) and its views of the
+//! library's pages (RUY-1914, `views.rs`); plus the console's all-profiles Play with layer.
 //!
 //! One file per profile, `<dir>/<profile>.json` (`/var/lib/ruyaos/library`, the unit's
-//! StateDirectory), format 5: `{"format":5,"choices":{"play.<id>":"bundled"},
+//! StateDirectory), format 6: `{"format":6,"choices":{"play.<id>":"bundled"},
 //! "links":{"<anchor id>":["<item id>"]},"preferred":{"<game id>":"<item id>"},
 //! "play_with":{"system:psx":{"app":"<app id>","commit":"<commit>","maker":"<maker>"}},
-//! "home":{"rows":[{"id":"continue","hidden":false}],"pinned":["<item id>"],"hidden":["<item id>"]}}`
-//! (no rows: the default ones; `maker` only when the app has one, ADR-064). The all-profiles layer is its own file, `<dir>/all-profiles.console.json` (`CONSOLE_FILE`: a name with a dot is no
+//! "home":{"rows":[{"id":"continue","hidden":false}],"pinned":["<item id>"],"hidden":["<item id>"]},
+//! "views":{"games":{"source":["rom"],"system":["psx"],"query":"","sort":"played","size":"medium"}}}`
+//! (no rows: the default ones; no view: the default one; `maker` only when the app has one, ADR-064). The all-profiles layer is its own file, `<dir>/all-profiles.console.json` (`CONSOLE_FILE`: a name with a dot is no
 //! profile id), format 2: `{"format":2,"play_with":{...}}`. No setter is stored. Any other format is
 //! garbled (no migration: RuyaOS is not in production). Every file is written atomically (tmp,
 //! sync, rename) like the other services' stores; a file with nothing left goes. A file that does
@@ -31,6 +32,7 @@ use crate::home::HomeLayout;
 use crate::installed::App;
 use crate::play_with::{self, Choice, Layer};
 use crate::store::{document, object, original_name, Store, Stored};
+use crate::views::Views;
 use ruya_flatpak::maker::Build;
 use ruya_ids::{parse_item, valid_profile_id, ItemId};
 
@@ -41,7 +43,7 @@ pub const CONSOLE_FILE: &str = "all-profiles.console.json";
 /// After the profile's id in the name of its file.
 const PROFILE_SUFFIX: &str = ".json";
 /// The format of a profile's file.
-const PROFILE_FORMAT: u64 = 5;
+const PROFILE_FORMAT: u64 = 6;
 /// The format of the console's file.
 const CONSOLE_FORMAT: u64 = 2;
 /// The most bytes of either file: `play_with::MAX_KEYS` choices with their builds and a full Home.
@@ -119,13 +121,14 @@ fn profile_of(name: &str) -> Option<&str> {
 }
 
 /// What one profile chose: the runner per `.play` game (Flatpak id to choice, never "package"),
-/// its games' links and preferences, its Play with layer and its Home.
+/// its games' links and preferences, its Play with layer, its Home and its library views.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProfileState {
     pub runners: BTreeMap<String, String>,
     pub games: GameChoices,
     pub play_with: Layer,
     pub home: HomeLayout,
+    pub views: Views,
 }
 
 /// What the console's file holds: the all-profiles Play with layer.
@@ -175,6 +178,7 @@ impl Stored for ProfileState {
             "preferred": self.games.preferred,
             "play_with": layer_json(&self.play_with),
             "home": self.home.to_json(),
+            "views": self.views.to_json(),
         })
         .to_string()
         .into_bytes()
@@ -185,6 +189,7 @@ impl Stored for ProfileState {
             && self.games.is_empty()
             && self.play_with.is_empty()
             && self.home.is_empty()
+            && self.views.is_empty()
     }
 }
 
@@ -475,6 +480,7 @@ fn parse_profile(bytes: &[u8]) -> Result<ProfileState, String> {
         games: GameChoices { links, preferred },
         play_with: play_with_layer(&v)?,
         home: HomeLayout::from_json(v.get("home"))?,
+        views: Views::from_json(v.get("views")),
     })
 }
 
@@ -484,6 +490,7 @@ mod tests {
     use crate::catalog::{Kind, Source};
     use crate::home;
     use crate::play::PlayInfo;
+    use crate::views::{self, LibraryView};
     use std::fs;
 
     fn item(id: &str, play: bool) -> Item {
@@ -652,7 +659,7 @@ mod tests {
     }
 
     #[test]
-    fn links_and_preferences_are_stored_with_the_runner_choices_as_format_5() {
+    fn links_and_preferences_are_stored_with_the_runner_choices_as_format_6() {
         let dir = tempfile::tempdir().unwrap();
         let c = Choices::new(dir.path());
         c.set("p1", "play.a", "system").unwrap();
@@ -670,7 +677,7 @@ mod tests {
         let again = Choices::new(dir.path()).state("p1").unwrap();
         assert_eq!(again, after, "back after a restart");
         let text = fs::read_to_string(dir.path().join("p1.json")).unwrap();
-        assert!(text.contains("\"format\":5"), "{text}");
+        assert!(text.contains("\"format\":6"), "{text}");
         assert_eq!(
             c.state("p2").unwrap(),
             ProfileState::default(),
@@ -694,13 +701,13 @@ mod tests {
     fn an_older_format_is_garbled_and_moved_aside() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("p1.json");
-        fs::write(&file, br#"{"format":4,"choices":{"play.a":"bundled"}}"#).unwrap();
+        fs::write(&file, br#"{"format":5,"choices":{"play.a":"bundled"}}"#).unwrap();
         let c = Choices::new(dir.path());
         assert_eq!(c.state("p1").unwrap(), ProfileState::default());
         c.set("p1", "play.b", "system").unwrap();
         assert_eq!(c.get("p1", "play.a").as_deref(), Ok("package"));
         let text = fs::read_to_string(&file).unwrap();
-        assert!(text.contains("\"format\":5"), "{text}");
+        assert!(text.contains("\"format\":6"), "{text}");
         assert_eq!(
             fs::read_dir(dir.path()).unwrap().count(),
             2,
@@ -729,30 +736,45 @@ mod tests {
     #[test]
     fn a_link_or_preference_that_is_no_item_id_garbles_the_file() {
         for body in [
-            r#"{"format":5,"choices":{},"links":{"flatpak:a":[]},"preferred":{}}"#,
-            r#"{"format":5,"choices":{},"links":{"flatpak:a":["nope:1"]},"preferred":{}}"#,
-            r#"{"format":5,"choices":{},"links":{"steam:x":["flatpak:a"]},"preferred":{}}"#,
-            r#"{"format":5,"choices":{},"links":{},"preferred":{"flatpak:a":7}}"#,
-            r#"{"format":5,"choices":{},"links":[],"preferred":{}}"#,
-            r#"{"format":5,"play_with":[]}"#,
-            r#"{"format":5,"home":[]}"#,
-            r#"{"format":5,"home":{"rows":[],"pinned":["nope:1"],"hidden":[]}}"#,
-            r#"{"format":5,"home":{"rows":[{"id":"a b","hidden":false}],"pinned":[],"hidden":[]}}"#,
-            r#"{"format":5,"home":{"rows":[{"id":"added"}],"pinned":[],"hidden":[]}}"#,
-            r#"{"format":4,"choices":{}}"#,
-            r#"{"format":6}"#,
+            r#"{"format":6,"choices":{},"links":{"flatpak:a":[]},"preferred":{}}"#,
+            r#"{"format":6,"choices":{},"links":{"flatpak:a":["nope:1"]},"preferred":{}}"#,
+            r#"{"format":6,"choices":{},"links":{"steam:x":["flatpak:a"]},"preferred":{}}"#,
+            r#"{"format":6,"choices":{},"links":{},"preferred":{"flatpak:a":7}}"#,
+            r#"{"format":6,"choices":{},"links":[],"preferred":{}}"#,
+            r#"{"format":6,"play_with":[]}"#,
+            r#"{"format":6,"home":[]}"#,
+            r#"{"format":6,"home":{"rows":[],"pinned":["nope:1"],"hidden":[]}}"#,
+            r#"{"format":6,"home":{"rows":[{"id":"a b","hidden":false}],"pinned":[],"hidden":[]}}"#,
+            r#"{"format":6,"home":{"rows":[{"id":"added"}],"pinned":[],"hidden":[]}}"#,
+            r#"{"format":5,"choices":{}}"#,
+            r#"{"format":7}"#,
             r#"{"choices":{}}"#,
         ] {
             assert!(parse_profile(body.as_bytes()).is_err(), "{body}");
         }
-        assert!(parse_profile(br#"{"format":5}"#).unwrap().is_empty());
+        assert!(parse_profile(br#"{"format":6}"#).unwrap().is_empty());
+    }
+
+    /// A bad view costs the profile nothing else, and a profile with a view alone has a file.
+    #[test]
+    fn a_bad_view_leaves_the_other_choices() {
+        let body = r#"{"format":6,"choices":{"play.a":"system"},"views":{"games":{"sort":7,"query":"x"},"apps":3}}"#;
+        let state = parse_profile(body.as_bytes()).unwrap();
+        assert_eq!(state.runners.len(), 1);
+        assert_eq!(state.views.iter().count(), 1);
+        let views = ProfileState {
+            views: state.views,
+            ..ProfileState::default()
+        };
+        assert!(!views.is_empty());
+        assert!(parse_profile(br#"{"format":6,"views":[]}"#).is_ok());
     }
 
     #[test]
     fn a_play_with_choice_without_its_build_garbles_the_file() {
         let commit = "a".repeat(64);
         let file = |key: &str, choice: &str| {
-            let text = format!(r#"{{"format":5,"play_with":{{"{key}":{choice}}}}}"#);
+            let text = format!(r#"{{"format":6,"play_with":{{"{key}":{choice}}}}}"#);
             parse_profile(text.as_bytes()).map(|state| state.play_with)
         };
         let of = |app: &str, rest: &str| format!(r#"{{"app":"{app}"{rest}}}"#);
@@ -780,8 +802,8 @@ mod tests {
         }
     }
 
-    /// As many Play with choices, pins and hidden marks as there can be still fit, with ids and makers
-    /// far longer than real ones.
+    /// As many Play with choices, pins and hidden marks as there can be still fit beside full views,
+    /// with ids and makers far longer than real ones.
     #[test]
     fn a_full_profile_fits_in_its_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -798,12 +820,23 @@ mod tests {
                 .collect();
             let lists = serde_json::json!({ "rows": [], "pinned": items, "hidden": items });
             s.home = HomeLayout::from_json(Some(&lists)).unwrap();
+            let values = |max| (0..max).map(|n| format!("{n:0>32}")).collect();
+            for page in views::PAGES {
+                let full = LibraryView {
+                    source: values(views::MAX_SOURCES),
+                    system: values(views::MAX_SYSTEMS),
+                    query: "\u{1f375}".repeat(views::MAX_QUERY),
+                    ..LibraryView::default()
+                };
+                s.views.set(page, full)?;
+            }
             Ok(true)
         });
         assert!(stored.is_ok());
         let state = c.state("p1").unwrap();
         assert_eq!(state.play_with.len(), play_with::MAX_KEYS);
         assert_eq!(state.home.items().count(), 2 * home::MAX_ITEMS);
+        assert_eq!(state.views.iter().count(), views::PAGES.len());
     }
 
     #[test]

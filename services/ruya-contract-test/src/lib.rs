@@ -971,6 +971,7 @@ mod tests {
                 "Library1.xml Item",
                 "Library1.xml Resolution",
                 "Library1.xml Runner",
+                "Library1.xml View",
                 "Platform1.xml Candidate",
                 "Platform1.xml Entry",
                 "Platform1.xml KeptEntry",

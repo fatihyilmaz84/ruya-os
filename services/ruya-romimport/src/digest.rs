@@ -12,6 +12,7 @@ use md5::Md5;
 use sha1::{Digest, Sha1};
 
 pub use ruya_romimport_wire::hashes::{hex, Hashes};
+use ruya_romimport_wire::wire::Reading;
 use ruya_systems::{after_header, Systems};
 
 /// The three hashes of a stream, fed in pieces.
@@ -98,6 +99,39 @@ impl<'a> Hashing<'a> {
     }
 }
 
+/// The SHA-1 of a file after each of some headers, in one pass (a check, ADR-048 A42.11): the mover's
+/// readings of a file it copies in (`ruya_gamedata::mover::copy_hashing`), by the same
+/// `ruya_systems::after_header`.
+pub struct Readings {
+    shas: Vec<(u32, Sha1)>,
+    read: u64,
+}
+
+impl Readings {
+    pub fn after(headers: impl IntoIterator<Item = u32>) -> Readings {
+        Readings {
+            shas: headers.into_iter().map(|h| (h, Sha1::new())).collect(),
+            read: 0,
+        }
+    }
+
+    pub fn update(&mut self, bytes: &[u8]) {
+        for (header, sha) in &mut self.shas {
+            sha.update(after_header(bytes, self.read, u64::from(*header)));
+        }
+        self.read += bytes.len() as u64;
+    }
+
+    /// In the headers' order.
+    pub fn finish(self) -> Vec<Reading> {
+        let reading = |(header, sha): (u32, Sha1)| Reading {
+            header,
+            sha1: sha.finalize().into(),
+        };
+        self.shas.into_iter().map(reading).collect()
+    }
+}
+
 /// The hashes of `bytes` at once, all of them.
 pub fn of(bytes: &[u8]) -> Hashes {
     let mut h = Three::default();
@@ -123,6 +157,21 @@ mod tests {
         h.update(b"a");
         h.update(b"bc");
         assert_eq!(h.finish(), of(b"abc"));
+    }
+
+    /// Each reading is of the bytes after its header, however the file comes in pieces.
+    #[test]
+    fn readings_in_pieces_are_of_the_bytes_after_each_header() {
+        let file: Vec<u8> = (0..=255).cycle().take(1500).collect();
+        for piece in [1, 16, 100, 512, 1500] {
+            let mut readings = Readings::after([0, 16, 512]);
+            file.chunks(piece).for_each(|p| readings.update(p));
+            let want = [0, 16, 512].map(|header: u32| Reading {
+                header,
+                sha1: of(&file[header as usize..]).sha1,
+            });
+            assert_eq!(readings.finish(), want, "in pieces of {piece}");
+        }
     }
 
     /// The digests of `bytes` as a file of `system` (the image's table), fed in pieces of `piece`.

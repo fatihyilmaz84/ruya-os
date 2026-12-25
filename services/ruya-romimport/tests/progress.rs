@@ -169,10 +169,10 @@ fn fates() -> FakeDrive {
 
 /// The bytes of a scan's entries that `request` takes.
 fn scanned(drive: &FakeDrive, request: &Request, limits: Limits) -> u64 {
-    let Request::Import(wanted) = request else {
+    let Request::Import { wanted, .. } = request else {
         panic!("an import");
     };
-    let run = request_with(drive, &Request::Scan, MemoryStage::new(), limits);
+    let run = request_with(drive, &SCAN, MemoryStage::new(), limits);
     run.scanned()
         .iter()
         .filter(|e| wanted.takes(&e.group))

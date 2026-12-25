@@ -1,4 +1,4 @@
-//! /usr/libexec/ruya-romimport: one import job or scan of `ruya-gamedata` on the connection the
+//! /usr/libexec/ruya-romimport: one import job, scan or check of `ruya-gamedata` on the connection the
 //! socket unit accepted (`ruya-romimport.socket`, `Accept=yes`, `StandardInput=socket`), the steps
 //! of `serve.rs`, one journal line, exit. It runs as `ruya-romimport` with no capability, no bus
 //! and no network (`ruya-romimport@.service`), on the folder descriptors it was handed, and reads
@@ -59,12 +59,12 @@ mod linux {
             &mut |line| eprintln!("ruya-romimport: {line}"),
             |request, fds, systems, sink| {
                 let mut fds = fds.into_iter();
-                let drive = FdDrive::new(fds.next()?).ok()?;
+                let drive = FdDrive::new(fds.next()?, &request).ok()?;
                 Some(match request {
-                    Request::Scan => {
+                    Request::Scan { .. } | Request::Check(_) => {
                         import::run(&drive, systems, &request, &mut NoStage, sink, &now)
                     }
-                    Request::Import(_) => {
+                    Request::Import { .. } => {
                         let mut stage = FdStage::new(fds.next()?).ok()?;
                         import::run(&drive, systems, &request, &mut stage, sink, &now)
                     }
@@ -115,14 +115,19 @@ mod linux {
     struct FdDrive {
         source: DirSource,
         dir: Dir,
+        /// Files on another mount than the folder's are not opened.
+        on_mount: bool,
     }
 
     impl FdDrive {
-        fn new(fd: OwnedFd) -> io::Result<FdDrive> {
+        /// The drive of `request`. A location's sets are read on its drive's own mount only, as
+        /// ruya-gamedata reads them.
+        fn new(fd: OwnedFd, request: &Request) -> io::Result<FdDrive> {
             let second = fd.try_clone()?;
             Ok(FdDrive {
                 source: DirSource::new(Dir::from_fd(fd)?),
                 dir: Dir::from_fd(second)?,
+                on_mount: matches!(request, Request::Check(_)),
             })
         }
     }
@@ -141,7 +146,12 @@ mod linux {
         type File = BufReader<File>;
 
         fn open(&self, rel: &str) -> io::Result<BufReader<File>> {
-            Ok(BufReader::new(self.dir.open_file(Path::new(rel))?))
+            let rel = Path::new(rel);
+            let file = match self.on_mount {
+                true => self.dir.open_file_on_mount(rel)?,
+                false => self.dir.open_file(rel)?,
+            };
+            Ok(BufReader::new(file))
         }
     }
 
@@ -170,6 +180,137 @@ mod linux {
 
         fn free_bytes(&self) -> io::Result<u64> {
             Ok(self.dir.space()?.free)
+        }
+    }
+
+    /// The real drive, over folders of this machine.
+    #[cfg(test)]
+    mod tests {
+        use std::os::unix::fs::symlink;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        use rustix::fs::{mknodat, FileType, Mode, CWD};
+        use ruya_fs::{unique_mount_ids, Kind, OtherMount};
+        use ruya_romimport::problem::Problem;
+        use ruya_romimport::wire::{CheckProblem, CheckSet, Message, Wanted};
+
+        use super::*;
+
+        const ID: &str = "0123456789abcdef0123456789abcdef";
+
+        fn check() -> Request {
+            Request::Check(vec![CheckSet {
+                folder: "nes".to_owned(),
+                id: ID.to_owned(),
+            }])
+        }
+
+        fn drive(at: &Path, request: &Request) -> FdDrive {
+            FdDrive::new(File::open(at).expect("the folder").into(), request).expect("a drive")
+        }
+
+        /// The one answer of [`check`] on `drive`.
+        fn answer<D: Drive>(drive: &D) -> Message {
+            let systems = Systems::parse(ruya_systems::IMAGE_SYSTEMS).expect("the image's file");
+            let mut sent: Vec<Message> = Vec::new();
+            let now = || Duration::ZERO;
+            import::run(drive, &systems, &check(), &mut NoStage, &mut sent, &now).expect("sent");
+            sent.retain(|m| !matches!(m, Message::Progress { .. } | Message::Done(_)));
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            sent.remove(0)
+        }
+
+        fn refused(problem: Problem, name: &str) -> Message {
+            Message::CheckProblem(CheckProblem {
+                set: 0,
+                problem,
+                name: name.to_owned(),
+            })
+        }
+
+        /// The real drive, whose files become FIFOs between their listing and their open.
+        struct Swaps(FdDrive, std::path::PathBuf);
+
+        impl ScanSource for Swaps {
+            fn list(
+                &self,
+                dir: &str,
+                max: usize,
+                stop: &dyn Fn() -> bool,
+            ) -> Result<Listing, String> {
+                self.0.list(dir, max, stop)
+            }
+
+            fn stat(&self, path: &str) -> Result<Meta, String> {
+                self.0.stat(path)
+            }
+        }
+
+        impl Drive for Swaps {
+            type File = BufReader<File>;
+
+            fn open(&self, rel: &str) -> io::Result<Self::File> {
+                assert_eq!(self.0.stat(rel).expect("listed").kind, Kind::File);
+                let path = self.1.join(rel);
+                std::fs::remove_file(&path).expect("removed");
+                let mode = Mode::from_raw_mode(0o600);
+                mknodat(CWD, &path, FileType::Fifo, mode, 0).expect("a FIFO");
+                self.0.open(rel)
+            }
+        }
+
+        /// A file that is a FIFO when it is opened is not read, and the open does not wait for a writer.
+        #[test]
+        fn a_file_swapped_for_a_fifo_is_unreadable() {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let tmp = tempfile::tempdir().expect("tmp");
+                let set = tmp.path().join("nes").join(ID);
+                std::fs::create_dir_all(&set).expect("the set");
+                std::fs::write(set.join("g.nes"), b"").expect("the game");
+                let real = drive(tmp.path(), &check());
+                let _ = tx.send(answer(&Swaps(real, tmp.path().to_owned())));
+            });
+            let got = rx.recv_timeout(Duration::from_secs(10));
+            assert_eq!(
+                got.expect("the open blocked"),
+                refused(Problem::Unreadable, "g.nes")
+            );
+        }
+
+        /// A check, and only a check, opens nothing on another mount than its folder's.
+        #[test]
+        fn only_a_check_stays_on_the_folders_mount() {
+            let import = Request::Import {
+                wanted: Wanted::Every,
+                leave_out: false,
+            };
+            for request in [import, Request::Scan { leave_out: false }] {
+                let opened = drive(Path::new("/"), &request).open("proc/version");
+                assert!(opened.is_ok(), "{request:?}: {:?}", opened.err());
+            }
+            let opened = drive(Path::new("/"), &check()).open("proc/version");
+            let err = opened.map(drop).expect_err("on another mount");
+            match unique_mount_ids() {
+                true => assert!(OtherMount::of(&err).is_some(), "{err}"),
+                // Linux before 6.8: every open is refused.
+                false => assert_eq!(err.kind(), io::ErrorKind::Unsupported, "{err}"),
+            }
+        }
+
+        /// A link where the system's folder belongs is named as one, and not followed.
+        #[test]
+        fn a_link_as_the_systems_folder_is_link_or_device() {
+            let tmp = tempfile::tempdir().expect("tmp");
+            let set = tmp.path().join("aside").join(ID);
+            std::fs::create_dir_all(&set).expect("the set");
+            std::fs::write(set.join("g.nes"), b"game").expect("the game");
+            let home = tmp.path().join("home");
+            std::fs::create_dir(&home).expect("the folder");
+            symlink("../aside", home.join("nes")).expect("a link");
+            let got = answer(&drive(&home, &check()));
+            assert_eq!(got, refused(Problem::LinkOrDevice, ""));
         }
     }
 }

@@ -111,6 +111,9 @@ codes! {
         /// holds at once (one folder's, and those of an archive in it): it is not read, and the
         /// files it names are the folder's loose files.
         TooManySets = 29, "too-many-sets";
+        /// A set's folder on a location (a check, ADR-048 A42.11) that holds no game, more than one, or a
+        /// folder: nothing of it is filed.
+        NotOneGame = 30, "not-one-game";
     }
 }
 
@@ -139,7 +142,8 @@ impl Problem {
             | Problem::MemberAmbiguous
             | Problem::SetNested
             | Problem::TooManyMembers
-            | Problem::TooManySets => "bad-set",
+            | Problem::TooManySets
+            | Problem::NotOneGame => "bad-set",
             Problem::TooManyFiles | Problem::TooDeep => "too-many-files",
         }
     }
@@ -179,7 +183,8 @@ codes! {
     /// Why a connection got no import at all.
     Refusal {
         /// Not one request of the wire's grammar with exactly its folder descriptors (two for an
-        /// import, one for a scan), or an import that names a group systems.toml does not.
+        /// import, one for a scan or a check), or an import or a check that names a system
+        /// systems.toml does not.
         BadRequest = 1, "bad-request";
         /// The peer (`SO_PEERCRED`) is not the `ruya-gamedata` user (root is refused too), or
         /// that user does not exist: nothing was received.
@@ -268,7 +273,8 @@ mod tests {
                 "member-ambiguous",
                 "set-nested",
                 "too-many-members",
-                "too-many-sets"
+                "too-many-sets",
+                "not-one-game"
             ]
         );
         assert_eq!(of("too-many-files"), ["too-many-files", "too-deep"]);
