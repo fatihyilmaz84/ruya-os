@@ -877,7 +877,7 @@ mod tests {
         // there, however fast or loaded the machine.
         let wait = Duration::from_secs(3600);
         let wait_ms = 3_600_000;
-        // Close game and power off alike: the SIGTERM at once.
+        // Close app and power off alike: the SIGTERM at once.
         for (answer, power_off) in [
             (absent, false),
             (unregistered, false),

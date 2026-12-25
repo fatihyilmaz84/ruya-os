@@ -7,7 +7,7 @@
 # a profile if none is (a profile with no PIN, or RUYA_PIN for the first one) and starts SuperTuxKart as the active
 # profile. With an app running it stops with NOT RUN: it would have to end it. It leaves the console as it found it
 # (check_begin of lib/dell-common.sh). Keys are typed through a throw-away uinput keyboard, and Accept only while the
-# focus is on Resume (vm_walk.py). "Render" is the shell's drm fdinfo over 10 s (1000 ms in
+# focus is on SuperTuxKart's row (vm_walk.py). "Render" is the shell's drm fdinfo over 10 s (1000 ms in
 # 10 s is 10 % of the GPU); CPU is the shell's utime+stime over 10 s (100 ticks is one core).
 #   1. Hidden: SuperTuxKart in front, the Hub closed, 10 s. The shell draws the game's frames and
 #      nothing of its own, so this is the cost of showing a game at 60 FPS. PASS: GPU under 20 % and
@@ -20,7 +20,7 @@
 #   2. Open time: Guide, 2 s, Back, 2 s, ten times. The shell writes "page-open hub create= firstSwap=
 #      afterAnim=" (ms from the Guide key reaching the shell: firstSwap is the first frame presented
 #      after it, afterAnim the end of the slide). PASS: median firstSwap under 100 ms (budget).
-#   2b. Resume: Guide, 2 s, Accept on the game card (NOT RUN when Resume has not the focus), 2 s, ten times. The shell
+#   2b. Resume: Guide, 2 s, Accept on the row of the app in front (NOT RUN when the focus is not there), 2 s, ten times. The shell
 #      writes "hub-resume thawReply=<ms> firstFrame=<ms> status=<s>" (ms from the Hub's close: the
 #      Thaw's answer, and the game's next presented frame). Reports the median and the worst firstFrame
 #      and thawReply with no PASS line: no budget is written in ADR-033 or 02 section 1.6 yet. FAIL only
@@ -132,7 +132,7 @@ fi
 
 echo "== 2b. Resume (ten times: Guide, Accept on Resume)"
 t0=$(now)
-walk $(printf 'guide w2 return@quickMenuItem_resume w2 %.0s' 1 2 3 4 5 6 7 8 9 10) || not_run "step 2b: the Hub's focus is not on Resume"
+walk $(printf 'guide w2 return@quickMenuItem_app:$APP w2 %.0s' 1 2 3 4 5 6 7 8 9 10) || not_run "step 2b: the Hub's focus is not on SuperTuxKart's row"
 lines=$(r "journalctl -b -o cat --since @$t0 --no-pager | grep -a 'hub-resume '")
 n=$(echo "$lines" | grep -c 'hub-resume ')
 echo "$lines" | sed 's/^ruya-shell: /  /' | head -12

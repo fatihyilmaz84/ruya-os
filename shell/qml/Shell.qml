@@ -166,6 +166,7 @@ FocusScope {
     // Shows and hides the app items as the signed-in profile changes, and moves the app focus
     // off an app that is hidden now (to the newest shown one, else none).
     onShownAppsChanged: {
+        noteWindows()
         for (const r of apps)
             r.item.visible = appShownTo(r.profile)
         if (shownApps.length === 0)
@@ -378,7 +379,7 @@ FocusScope {
 
     // Session1 answered for a window's process (T-459): on "ok" the record takes the instance (unless
     // the instance is known to run as another profile than the window's), and a window that is the
-    // app being launched after all (its own app id did not say so) ends the splash. A Close game that
+    // app being launched after all (its own app id did not say so) ends the splash. A Close app that
     // waited for this answer goes on.
     function instanceArrived(pid, status, instance) {
         const record = apps.find(r => r.pid === pid && r.pending)
@@ -411,7 +412,8 @@ FocusScope {
         const record = recordOf(item)
         if (!record || !appShownTo(record.profile))
             return
-        optionsMenu.dismiss()           // a menu belongs to the page the window now covers
+        if (!hubOptionsOn)
+            optionsMenu.dismiss()       // a menu belongs to the page the window now covers; the Hub's lies over the window
         appsBehindHome = false
         item.z = ++appRaise             // the newest on top: "Switch to" and Resume bring one to the front
         focusedApp = item
@@ -559,7 +561,7 @@ FocusScope {
             focusCurrent(target)
             return
         }
-        const inHub = target !== systemPanel && [systemPanel, powerConfirm, notificationSheet].some(o => hasAncestor(target, o))
+        const inHub = target !== systemPanel && [systemPanel, powerConfirm, notificationSheet, ...(hubOptionsOn ? [optionsMenu] : [])].some(o => hasAncestor(target, o))
         const to = usable && inHub ? target : [powerConfirm, notificationSheet].find(o => o.shown) ?? systemPanel
         const keeper = focusKeeper()
         if (keeper)
@@ -1008,6 +1010,7 @@ FocusScope {
     onQuickMenuAppChanged: {
         if (quickMenuApp && quickMenuApp.instance !== "")
             lastFrontInstance = quickMenuApp.instance
+        noteFront()
     }
     readonly property var heldGame: {
         if (!signedIn)
@@ -1489,6 +1492,9 @@ FocusScope {
             const listed = root.closingInstances.filter(i => Session.running.some(r => r.instance === i))
             if (listed.length !== root.closingInstances.length)
                 root.closingInstances = listed
+            if (root.endedInstances.length > 0)
+                root.endedInstances = root.endedInstances.filter(i => Session.running.some(r => r.instance === i))
+            root.noteWindows()
             root.launchFollowsRecord()
         }
         // Why a .play could not start (ADR-060): Session1 sends it directly before that instance's
@@ -1500,6 +1506,8 @@ FocusScope {
         // quit (including a Stop from the shell) is silent. A launch that was waiting for it ends.
         // A .play whose launcher left a known code says why in the detail line, else "Try again."
         function onAppExited(instance, appId, exitCode, reason) {
+            if (Session.running.some(r => r.instance === instance))
+                root.endedInstances = root.endedInstances.concat([instance])
             const failure = root.launchFailure
             root.launchFailure = null
             const st = root.launchState
@@ -1543,8 +1551,7 @@ FocusScope {
         return best
     }
 
-    // What the quick menu shows of the app in front (null: none, so the panel has no app part), and
-    // the other apps it can switch to.
+    // The app in front (null: none).
     readonly property var quickMenuApp: {
         if (!focusedApp)
             return null
@@ -1556,37 +1563,121 @@ FocusScope {
         return { appId: appId,
                  itemId: found.id ?? "",
                  title: appId !== "" ? titleOfRun(played) : qsTr("Running app"),
-                 picture: found.id !== undefined ? ArtRoles.wide(found.art) : "",
                  started: run ? run.started : Date.now() / 1000,
                  instance: run ? run.instance : "",
                  frozen: run ? (run.frozen ?? false) : false }
     }
-    // The Hub's running strip (T-467, T-471): every running app of the signed-in profile except the one in
-    // front (frozen or not, with or without a window yet), then any other window whose app Session1 does
-    // not list (a client of a test). { appId, title, picture (the Library card's art), hasWindow }.
-    readonly property var quickMenuOthers: {
+    // The running apps of the signed-in profile for the Hub's Apps tab (02 §1.6), a row each: the one in front first, then the last
+    // used first. One that is closing is not listed; a Steam game (a child) is its Steam's row, as everywhere (`itemOfRun`),
+    // which is paused when the game is; a window that never had an instance (a client of a test) has a row too, one that outlives
+    // its instance has none.
+    //   { key, appId, instance, itemId, title, art, game: how its cover is drawn and its time is named, front, frozen, starting: it has had no window
+    //     yet, started (unix seconds),
+    //     ledgerId: what the play ledger has it under, "" for a ROM (the ledger has its emulator's) and a guest }
+    readonly property var hubApps: {
         if (!signedIn)
             return []
-        const frontRun = quickMenuApp ? quickMenuApp.instance : ""
-        const frontId = quickMenuApp ? quickMenuApp.appId : ""
+        const mine = Session.running.filter(r => r.profile === Profiles.activeProfile && r.state !== "stopping" && !closingInstances.includes(r.instance)
+                                                      && !endedInstances.includes(r.instance))
+        const outlived = window => window.instance !== "" && !mine.some(r => r.instance === window.instance)
         const rows = []
-        for (const run of Session.running) {
-            if (run.profile !== Profiles.activeProfile || run.state === "stopping" || run.instance === frontRun)
-                continue
-            rows.push({ appId: run.appId, title: titleOfRun(run), picture: cardArtOfRun(run), hasWindow: windowOf(run.appId) !== undefined })
+        const add = (appId, run, front) => {
+            const key = hubKeyOf(appId)
+            if (rows.some(r => r.key === key))
+                return
+            const played = run ?? { item: "", appId: appId }
+            const found = Library.items.length >= 0 ? itemOfRun(played) : ({})      // reads items: follows the list
+            const own = run ? (run.parent ?? "") || run.instance : ""
+            rows.push({ key: key, appId: appId, instance: run ? run.instance : "", itemId: found.id ?? "",
+                        title: appId !== "" ? titleOfRun(played) : qsTr("Running app"), art: found.art ?? null, game: found.kind === "game",
+                        front: front, frozen: own !== "" && mine.some(r => (r.instance === own || r.parent === own) && r.frozen === true),
+                        starting: run !== undefined && !windowedInstances.includes(run.instance) && windowOf(appId) === undefined,
+                        started: run ? run.started : Date.now() / 1000,
+                        ledgerId: notGuest && InstallationText.romOf(found) === "" ? appId : "" })
         }
+        if (quickMenuApp && !outlived(recordOf(focusedApp)))
+            add(quickMenuApp.appId, mine.find(r => r.instance === quickMenuApp.instance), true)
+        const used = r => Math.max(lastUsedAt[hubKeyOf(r.appId)] ?? 0, r.started)
+        for (const run of mine.filter(r => (r.parent ?? "") === "").sort((a, b) => used(b) - used(a)))
+            add(run.appId, run, false)
         for (const r of shownApps) {
             const id = appIdOf(r)
-            if (r.item !== focusedApp && id !== "" && id !== frontId && !rows.some(x => x.appId === id))
-                rows.push({ appId: id, title: titleOfApp(id), picture: cardArtOfRun({ item: "", appId: id }), hasWindow: true })
+            if (id !== "" && r.instance === "" && instanceOfWindow(r) === undefined)
+                add(id, undefined, false)
         }
         return rows
     }
-    // A running game's or app's picture in the Hub's strip: its Library card's art (the tile role, ArtRoles), "" when
-    // the Library does not know it (the strip shows the tint and the initial).
-    function cardArtOfRun(run) {
-        const found = itemOfRun(run)
-        return found.id !== undefined ? ArtRoles.tile(found.art) : ""
+    function hubKeyOf(appId) { return "app:" + appId }
+    // Instances that have exited while Session1's list, which follows with its own answer, still has them.
+    property var endedInstances: []
+    // The running instances that have had a window: without one they are not starting any more.
+    property var windowedInstances: []
+    function noteWindows() {
+        const has = []
+        for (const r of shownApps) {
+            const run = instanceOfWindow(r)
+            if (run)
+                has.push(run.instance, run.parent ?? "")
+        }
+        const next = Session.running.map(r => r.instance).filter(i => windowedInstances.includes(i) || has.includes(i))
+        if (next.join() !== windowedInstances.join())
+            windowedInstances = next
+    }
+    // When an app was last in front (its Hub key -> unix seconds, never twice the same).
+    property var lastUsedAt: ({})
+    property string frontKey: ""
+    function noteFront() {
+        const key = quickMenuApp ? hubKeyOf(quickMenuApp.appId) : ""
+        if (key === frontKey)
+            return
+        const now = Math.max(Date.now() / 1000, ...Object.values(lastUsedAt).map(t => t + 0.001))
+        lastUsedAt = Object.assign({}, lastUsedAt, frontKey !== "" ? { [frontKey]: now } : {}, key !== "" ? { [key]: now + 0.001 } : {})
+        frontKey = key
+    }
+
+    // The Options menu of an app in the Hub (02 §1.6, §1.7), in the form of `Page.surfaceOptions`; the id is the app's key.
+    readonly property var hubAppOptions: ({
+        rows: key => {
+            const app = hubApps.find(a => a.key === key)
+            if (!app)
+                return []
+            const item = Library.item(app.itemId)
+            return [{ id: "resume", label: app.front ? qsTr("Resume") : qsTr("Switch to"), icon: "play_arrow" },
+                    { id: "close", label: qsTr("Close app"), icon: "close" }]
+                .concat(item.id !== undefined ? [{ id: "details", label: qsTr("Details"), icon: "info" }] : [])
+                .concat(item.id !== undefined && GameOptions.has(item) ? [{ id: "gameOptions", label: qsTr("App options"), icon: "settings" }] : [])
+        },
+        title: key => hubApps.find(a => a.key === key)?.title ?? "",
+        note: key => "",
+        exists: key => hubApps.some(a => a.key === key),
+        run: (key, action) => {
+            const app = hubApps.find(a => a.key === key)
+            if (!app)
+                return
+            if (action === "close")
+                closeHubApp(app)
+            else if (action !== "resume")
+                leaveHubTo(action === "details" ? "appDetail" : "gameOptions", { id: app.itemId })
+            else if (app.front)
+                systemPanel.open = false
+            else
+                switchToApp(app.appId)
+        }
+    })
+    readonly property bool hubOptionsOn: optionsOn && optionsSurface === "hub"
+
+    // Close app in the Hub: the app in front goes under the closing screen to Home; another one ends behind the Hub, which stays.
+    // Its row takes the focus to the next one: a second quick press must not act there.
+    function closeHubApp(app) {
+        if (app.front) {
+            closeFrontGame(false)
+            return
+        }
+        systemPanel.guardAccept()
+        if (app.instance !== "")
+            askToClose(app.instance)
+        else
+            Notifications.showNamed(NamedToasts.couldNotClose, app.title, "warning")
     }
 
     // Home from the quick menu: the apps keep running behind it and lose the focus. Home comes back as the player left it
@@ -1604,10 +1695,10 @@ FocusScope {
         systemPanel.open = false        // -> focusCurrent(): Home
     }
 
-    // A Hub panel's link to Settings (02 §1.6, level 3: it leaves the Hub): over an app it is Home's
-    // route (the apps keep running behind), then the Settings page opens on `category`; Back from it
-    // lands on Home. Pages already open are closed first, so Settings is never stacked on itself.
-    function openSettingsFromHub(category) {
+    // A page the Hub leads to (02 §1.6, level 3: it leaves the Hub; Settings, an app's page or its options): over an app it is Home's
+    // route (the apps keep running behind, a paused one stays paused), then the page opens; Back from it lands on Home. Pages
+    // already open are closed first, so no page is stacked on itself.
+    function leaveHubTo(page, params) {
         if (quickMenuApp) {
             sendAppsHome()
         } else {
@@ -1616,10 +1707,10 @@ FocusScope {
             systemPanel.open = false
         }
         Sfx.page()
-        openPage("settings", { category: category })
+        openPage(page, params)
     }
 
-    // Close game: ask the service to stop the app in front and go Home; the card's pill goes when the
+    // Close app: ask the service to stop the app in front and go Home; the card's pill goes when the
     // service reports AppExited. The instance is the window's own (its process's, T-459), else that of
     // the app id it gives itself (one already stopping is asked again, the service says "ok"). A window
     // that names no running app (Session1 could not tell and its own id is not its Flatpak id, or it
@@ -1670,22 +1761,25 @@ FocusScope {
         sendAppsHome()                  // Home behind the closing screen, the focus held by the screen
     }
 
-    // The part of Close game both ways in share (the Hub's, and the Options menu's on a card): the closing
-    // screen's state, the instance marked as closing and the stop asked of the service.
+    // Close app with the closing screen (the app in front from the Hub, or a card's Options menu): its state, then the stop.
     function startClose(instance, appId, title, art) {
         const run = Session.running.find(r => r.instance === instance)
         closeState = { instance: instance, appId: appId, title: title, picture: art?.picture ?? "", pixelArt: art?.pixelArt ?? false,
                        stuck: false, killing: false, own: run !== undefined && Library.consoleApps.includes(run.item) }
+        closeStuckTimer.restart()
+        askToClose(instance)
+    }
+    // Marks the instance as closing and asks the service to stop it.
+    function askToClose(instance) {
         closingInstances = closingInstances.includes(instance) ? closingInstances : closingInstances.concat([instance])
         // The pads the route holds for this game stay until it has exited (the stop hold, RUY-611); a game
         // whose pads are not held now (not frozen behind Home) has none to keep. Held before the Stop: Home
         // comes in front at once, before Session1's AppStopping arrives.
         holdPadsOfStop(instance)
-        closeStuckTimer.restart()
         Session.stop(instance)          // a frozen game: the service thaws it first, so it can quit (T-457)
     }
 
-    // Close game / Close app from a card's Options menu (02 §1.7): the same flow as the Hub's, over the
+    // Close app from a card's Options menu (02 §1.7): the same flow as the Hub's, over the
     // screen the card is on (Home or a page), which keeps the focus on the card. A card whose app has no
     // instance of the signed-in profile (it ended meanwhile) stops nothing and says so.
     function closeCardApp(appId, title, art) {
@@ -1701,7 +1795,7 @@ FocusScope {
     }
 
     // ---- The closing screen (T-458, RUY-736, 02 §1.5) ----
-    // Close game shows the splash in its closing mode over Home until the instance has ended
+    // Close app shows the splash in its closing mode over Home until the instance has ended
     // (AppExited, or Stop answering that nothing runs). After `forceQuitAfterMs` without the end it is
     // stuck: it offers Force quit (A: Session.kill, the screen stays until AppExited) and Wait at Home
     // (B: Home comes back and the game's card says Closing, not Running, until the service has dropped
@@ -1833,7 +1927,7 @@ FocusScope {
 
     // Player 1's controller is gone (its seat is held for 60 s, RUY-627): over a game the Hub opens,
     // which pauses it as every Hub does (06 §11.3, RUY-38). The keyboard navigates it meanwhile; the
-    // pad that comes back within the hold drives it again, and Accept on the game card resumes. Over
+    // pad that comes back within the hold drives it again, and Accept on its row in the Hub resumes. Over
     // Home or a page nothing opens. Only the start of the hold counts (Input.players: `held`).
     // While "Who's playing?" is open (it pauses the game already and holds the focus) the Hub waits: it
     // opens when the prompt closes, if seat 1 is still held then (RUY-122 round 2).
@@ -2035,7 +2129,7 @@ FocusScope {
             NotificationCentre.invoke(item.id, action)
             notificationSheet.close()
             if (systemPanel.open) {         // from the Hub (RUY-414): it leaves the Hub like its own Settings links
-                openSettingsFromHub(action.slice(9))
+                leaveHubTo("settings", { category: action.slice(9) })
                 return
             }
             while (pageOpen)
@@ -2702,13 +2796,13 @@ FocusScope {
         const resumes = running && windowOf(runOf(id).appId) !== undefined
         rows.push(resumes ? { id: "resume", label: qsTr("Resume"), icon: "play_arrow" } : details)
         if (running)
-            rows.push({ id: "close", label: item.kind === "game" ? qsTr("Close game") : qsTr("Close app"), icon: "close" })
+            rows.push({ id: "close", label: qsTr("Close app"), icon: "close" })
         if (resumes)
             rows.push(details)
         // The game's options page (RUY-1415, RUY-1684, 04 §5.6): the same page as the game page's gear, for an item
         // whose page has a row (a ROM, two or more installations, a .play game with a runner).
         if (GameOptions.has(item))
-            rows.push({ id: "gameOptions", label: qsTr("Game options"), icon: "settings" })
+            rows.push({ id: "gameOptions", label: qsTr("App options"), icon: "settings" })
         if (notGuest)
             rows.push({ id: "activity", label: qsTr("Your activity"), icon: "bar_chart" })
         // One game, several installations (RUY-137): the ones the player linked, and the games with the same title it
@@ -2777,7 +2871,8 @@ FocusScope {
 
     // Who owns the rows of the menu that was opened last (`Page.surfaceOptions` or a row's title), else null: the Library's
     // items. While no menu is open the pages ask `optionRows` for their hints, and that is the Library's alone.
-    readonly property var optionsOwner: optionsSurface === "homeRow" ? homeRowOptions : (optionsPage?.surfaceOptions ?? null)
+    readonly property var optionsOwner: optionsSurface === "homeRow" ? homeRowOptions
+        : optionsSurface === "hub" ? hubAppOptions : (optionsPage?.surfaceOptions ?? null)
     readonly property var ownedOptions: optionsOn ? optionsOwner : null
 
     function optionRows(surface, id) {
@@ -2808,14 +2903,15 @@ FocusScope {
     // Opens the menu of item `id` on `surface`, anchored to `anchor` (a card or a pill). False when it
     // could not open (nobody signed in, no anchor, one is open already).
     function openOptions(surface, id, anchor, kind, page) {
-        if (!signedIn || !anchor || optionsMenu.shown || systemPanel.open || launching || closingScreen)
+        if (!signedIn || !anchor || optionsMenu.shown
+                || (surface === "hub" ? !systemPanel.open : systemPanel.open || launching || closingScreen))
             return false
         optionsSurface = surface
         optionsItemId = id
         optionsPage = page ?? null
         optionsOn = true                    // the anchor keeps its look before the menu takes the focus
         Sfx.select()
-        optionsMenu.besideItem = surface === "hero" ? heroBlock.drawn : null
+        optionsMenu.besideItem = surface === "hero" ? heroBlock.drawn : surface === "hub" ? systemPanel.panel : null
         optionsMenu.pillRow = surface === "hero" ? heroBlock.pills : null
         optionsMenu.pillTitle = surface === "hero" ? heroBlock.titleDrawn : null
         optionsMenu.overArt = surface === "hero" || surface === "home" || surface === "homeRow" || surface === "notification" || isGridSurface(surface)
@@ -3680,8 +3776,8 @@ FocusScope {
         id: modalLayer
         objectName: "modalLayer"
         anchors.fill: parent
-        // Raised above the Hub (z 20) while the notification sheet or "Who's playing?" shows over it.
-        z: whosPlaying.visible && systemPanel.open ? 21 : 15
+        // Raised above the Hub (z 20) and its tray while "Who's playing?" or the Options menu of one of its apps shows over it.
+        z: systemPanel.open && (whosPlaying.visible || (optionsMenu.visible && root.optionsSurface === "hub")) ? 21 : 15
         glassSource: root.pageArtRaw ? null : l0          // the layer the glass sheets of the picker modals blur
         covered: root.overlayUp()
     }
@@ -3706,6 +3802,8 @@ FocusScope {
             // the row now at that place).
             if (optionsMenu.activeFocus && root.optionsPage)
                 root.optionsPage.forceActiveFocus()
+            else if (optionsMenu.activeFocus && root.optionsSurface === "hub" && systemPanel.open)
+                systemPanel.takeFocus()         // on the row now at that place, else the bar
         }
     }
     // Uninstall… (the Options menu's row and the app page's button): the one dialog, in the modal layer.
@@ -3986,6 +4084,8 @@ FocusScope {
             return powerConfirm.shown ? powerConfirm.modalHints : powerCard.modalHints
         if (notificationSheet.shown)        // the sheet over the Hub says its own buttons (RUY-414)
             return notificationSheet.modalHints
+        if (hubOptionsOn)
+            return optionsMenu.modalHints
         if (systemPanel.open)
             return systemPanel.hints
         if (powerConfirm.shown)           // the centre's Restart now asks here (RUY-413)
@@ -4044,6 +4144,9 @@ FocusScope {
         z: 29.5
         u: root.u
         marginY: root.marginY
+        // The Hub's panel stands on the hint band: the shade ends there, and its last row is as bright as the others.
+        rise: systemPanel.open ? 0 : Theme.spaceXxl * root.u
+        Behavior on rise { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         hintBar: hintBar
     }
 
@@ -4145,8 +4248,10 @@ FocusScope {
         marginX: root.marginX
         marginY: root.marginY
         bottomReserve: hintBar.height + Theme.spaceM * root.u
-        app: root.quickMenuApp
-        others: root.quickMenuOthers
+        hasApp: root.quickMenuApp !== null
+        apps: root.hubApps
+        homeOffered: root.quickMenuApp !== null || (root.pageOpen && !root.launching && !root.closingScreen)
+        optionsKey: root.hubOptionsOn ? root.optionsItemId : ""
         appKind: root.frontKind
         stepsAside: root.guideRing
         onSettledChanged: {
@@ -4167,14 +4272,15 @@ FocusScope {
                 }
                 present()
             } else {
+                optionsMenu.dismiss()    // the Hub's own goes with it
                 root.focusCurrent()      // the app, else the page if one is open, else Home
             }
         }
         onCloseRequested: open = false
         onHomeRequested: root.sendAppsHome()
-        onCloseGameRequested: root.closeFrontGame(false)
+        onAppOptionsRequested: (key, item) => root.openOptions("hub", key, item, "listRow", null)
         onSwitchToRequested: appId => root.switchToApp(appId)
-        onSettingsRequested: category => root.openSettingsFromHub(category)
+        onSettingsRequested: category => root.leaveHubTo("settings", { category: category })
         onNotificationsRequested: notificationSheet.open("notifications:all")
         onNotificationActionRequested: (item, action) => root.runNotificationAction(item, action)
         onNotificationOpenRequested: item => root.openNotificationSource(item)

@@ -16,6 +16,8 @@ Rectangle {
     property real u: 1
     // The bottom margin under the hint bar (the safe area's share of the height).
     property real marginY: 0
+    // How far it starts above the hint bar's band. The shell takes it to 0 over a panel that stands on that band (the Hub).
+    property real rise: Theme.spaceXxl * u
     // Over a game's picture: dark on every theme, as its bar (04 §5.14).
     readonly property bool dark: hintBar !== null && hintBar.dark
 
@@ -25,7 +27,7 @@ Rectangle {
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.bottom: parent.bottom
-    height: marginY + Theme.hintBand(u) + Theme.spaceXxl * u
+    height: marginY + Theme.hintBand(u) + rise
     visible: hintBar !== null && hintBar.hints.length > 0
     gradient: Gradient {
         GradientStop { position: 0.0; color: shade.dark ? Theme.hintShadeClearDark : Theme.heroScrimClear }

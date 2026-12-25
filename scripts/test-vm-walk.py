@@ -31,13 +31,13 @@ AGENT = " in QQuickDeliveryAgent(root=QQuickRootItem)"
 HOME = 'PrimaryButton_QMLTYPE_129(0x1b2, id="play", name="homePlay", parent=0x1b3, geometry=0,0 200x56)'
 for line, want in [
     ("qt.quick.focus:     activeFocusItem QQuickItem(nullptr) -> " + HOME + AGENT, ("PrimaryButton", "play", "homePlay")),
-    ("qt.quick.focus:     activeFocusItem " + HOME + ' -> HubRow_QMLTYPE_94_QML_99(0x1f, name="quickMenuItem_resume", '
-     "parent=0x2, geometry=0,0 300x90)" + AGENT, ("HubRow", "", "quickMenuItem_resume")),
+    ("qt.quick.focus:     activeFocusItem " + HOME + ' -> HubRow_QMLTYPE_94_QML_99(0x1f, name="quickMenuItem_home", '
+     "parent=0x2, geometry=0,0 300x90)" + AGENT, ("HubRow", "", "quickMenuItem_home")),
     ("qt.quick.focus:     activeFocusItem Shell_QMLTYPE_58(0x1, id=\"root\") -> ProfileCard_QMLTYPE_490(0x1b6, parent=0x3, "
      "geometry=0,0 260x320, z=1)" + AGENT, ("ProfileCard", "", "")),
     ("qt.quick.focus:     activeFocusItem remains QQuickItem(nullptr)" + AGENT, ("", "", "")),
     ("qt.quick.focus: Removing active focus item from window's delivery agent", ("", "", "")),
-    ("ruya-compositor: focus quickMenuItem_leave", ("", "", "quickMenuItem_leave")),
+    ("ruya-compositor: focus quickMenuItem_app:org.example.Game", ("", "", "quickMenuItem_app:org.example.Game")),
     ("ruya-compositor: focus app:org.example.Game", ("", "", "app:org.example.Game")),
     ("ruya-compositor: app focus app:x true", None),
     ("qt.quick.focus: QQuickDeliveryAgent(root=QQuickRootItem) focus " + HOME + " in scope QQuickItem(0x1)", None),
@@ -303,8 +303,8 @@ check("glass: a profile with a PIN and no RUYA_PIN is NOT RUN before any key", r
 rc, out, log = dell(GLASS, FAKE_PIN="true", RUYA_PIN="1234")
 check("glass: with the right RUYA_PIN it runs, and signs in with it", rc == 0 and any("RUYA_PIN=1234 python3" in l for l in log), (rc, out))
 rc, out, log = dell(HUB, RUYA_HUB_NOFPS="1", FAKE_STOP="return@")
-check("hub: an Accept that is not on Resume is NOT RUN, and the console is put back", rc == 2 and "NOT RUN: step 2b" in out
-      and order(log, "return@quickMenuItem_resume", "shell.conf.bak", "vm_console_state.py restore"), (rc, out))
-check("hub: every Accept names Resume", all("return@" in l for l in log if "vm-inject-key.py" in l and "return" in l), log)
+check("hub: an Accept that is not on the game's row is NOT RUN, and the console is put back", rc == 2 and "NOT RUN: step 2b" in out
+      and order(log, "return@quickMenuItem_app:", "shell.conf.bak", "vm_console_state.py restore"), (rc, out))
+check("hub: every Accept names the game's row", all("return@quickMenuItem_app:" in l for l in log if "vm-inject-key.py" in l and "return" in l), log)
 
 sys.exit(1 if failed else 0)

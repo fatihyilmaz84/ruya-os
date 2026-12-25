@@ -27,7 +27,7 @@ Item {
     SecondaryButton {
         id: gearButton
         y: 100
-        text: "Game options"
+        text: "App options"
         iconName: "settings"
     }
 
@@ -223,7 +223,7 @@ Item {
             verify(icon.visible, "the glyph is")
             compare(icon.name, "settings")
             compare(icon.size, Theme.iconM)
-            compare(gearButton.Accessible.name, "Game options", "the text is the accessible name")
+            compare(gearButton.Accessible.name, "App options", "the text is the accessible name")
             playButton.forceActiveFocus()
             verify(!icon.filled, "outlined at rest")
             gearButton.forceActiveFocus()

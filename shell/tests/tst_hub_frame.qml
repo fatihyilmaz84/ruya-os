@@ -13,7 +13,7 @@ Item {
 
     readonly property var six: ["apps", "notifications", "performance", "audio", "controllers", "power"]
     readonly property var names: ["Apps", "Notifications", "Performance", "Audio", "Controllers", "Settings & power"]
-    readonly property var firstKeys: ({ apps: "resume", notifications: "notifications:quiet", performance: "performance:overlay",
+    readonly property var firstKeys: ({ apps: "app:org.example.Racer", notifications: "notifications:quiet", performance: "performance:overlay",
                                         audio: "audio:output", controllers: "controllers:player:1", power: "settings" })
 
     Component {
@@ -152,6 +152,10 @@ Item {
                 const y = (place(region)[1] - at[1]) / u, height = region.height / u
                 fuzzyCompare(y, inFrame ? 226 : 152, 0.1, key)
                 fuzzyCompare(y + height, at[3] / u - 36, 0.1, key + ": the region ends at the padding")
+                if (key !== "apps") {                          // its list ends over Home where that is fixed
+                    const rowsEnd = (place(find("hubRows"))[1] - at[1]) / u + find("hubRows").height / u
+                    fuzzyCompare(rowsEnd, at[3] / u - (inFrame ? 36 : 4), 0.1, key + ": with the name in the region its rows go on to 4 above the panel's bottom")
+                }
                 if (!inFrame)
                     compare(find("hubPanelTitleInRegion").text, bar().labels[bar().currentIndex], key + ": the name is the region's first line")
                 compare(find("hubRows").headerItem.height > 0, !inFrame)
@@ -237,24 +241,11 @@ Item {
         // The name in the region is whole or not drawn, never beside a cut; on the bar the region shows its top, name and all.
         // A fade ends where the focused row begins, so that the ring is whole.
         function topInRegion(item) { return item.mapToItem(find("hubRegion"), 0, 0).y }
-        // The running strip with its name line is a little higher than the region at 200 % with a 10 % edge (until RUY-2034 puts
-        // rows there): it shows its end, and what it draws, the tile's ring and the name, is whole.
-        function stripSeen() {
-            const strip = find("hubRunningStrip"), height = find("hubRegion").height, name = findChild(strip, "hubRunningName")
-            const ring = findChild(find("quickMenuItem_" + hub().currentKey), "hubRunningRing")
-            return topInRegion(ring) >= 0 && ring.mapToItem(find("hubRegion"), 0, ring.height).y <= topInRegion(name)
-                && topInRegion(name) + name.height <= height + 0.1
-        }
         function ringClear() {
             const row = find("hubRows").currentItem, full = Theme.spaceL * tc.shell.u
-            const above = topInRegion(row), below = find("hubRegion").height - above - row.height
-            if (hub().currentRow === "running") {
-                const strip = find("hubRunningStrip")
-                if (strip.nameLine !== strip.nameFull)
-                    return false                            // still growing
-                if (row.height > find("hubRegion").height)
-                    return stripSeen() && find("hubMoreAbove").height === 0 && find("hubMoreBelow").height === 0
-            }
+            const above = topInRegion(row), below = find("hubRows").height - above - row.height
+            if (hub().tab.list.atFoot)                      // Home fixed under the list: it is no row of it, its ring is free
+                return place(HubKeys.rowOf(tc, "home"))[1] >= place(find("hubRows"))[1] + find("hubRows").height
             return rowWhole() && Math.abs(find("hubMoreAbove").height - Math.min(full, above)) < 0.5
                 && Math.abs(find("hubMoreBelow").height - Math.min(full, below)) < 0.5
         }
@@ -276,11 +267,11 @@ Item {
             for (const key of host.six) {
                 HubKeys.openTab(tc, key)
                 const rows = find("hubRows"), name = find("hubPanelTitleInRegion")
-                for (let i = 0; i < rows.count; ++i) {
+                for (let i = 0; i < hub().itemKeys.length; ++i) {
                     tryVerify(() => ringClear() && nameWholeOrGone(), 2000, hub().currentKey)
                     keyClick(Qt.Key_Down)
                 }
-                for (let i = 0; i < rows.count; ++i)
+                for (let i = 0; i < hub().itemKeys.length; ++i)
                     keyClick(Qt.Key_Up)
                 verify(bar().activeFocus)
                 tryVerify(() => rows.contentY === rows.originY, 2000, key + ": the bar shows the top")
@@ -288,6 +279,31 @@ Item {
                 fuzzyCompare(find("hubMoreBelow").height, full, 0.1, "no row has the ring: the whole fade")
                 keyClick(Qt.Key_Down)
                 tryVerify(() => ringClear() && nameWholeOrGone(), 2000, key + ": the first row again")
+            }
+        }
+
+        // At the largest sizes a row stands high enough that the next one's top shows under it, on every tab.
+        function test_the_next_row_shows_at_the_large_sizes_data() { return sizes().filter(s => s.percent === 200) }
+        function test_the_next_row_shows_at_the_large_sizes(data) {
+            setSize(data.percent, data.overscan)
+            start()
+            notes()
+            play("org.example.Racer")
+            play("org.example.Puzzle")
+            openHub()
+            const u = tc.shell.u
+            for (const key of host.six) {
+                HubKeys.openTab(tc, key)
+                const rows = find("hubRows")
+                for (let i = 0; i + 1 < rows.count; ++i) {
+                    tryVerify(() => ringClear(), 2000, hub().currentKey)
+                    const row = rows.currentItem, next = rows.itemAtIndex(i + 1)
+                    verify(rows.contentY + rows.height - next.y >= 12 * u - 0.5,
+                           hub().currentKey + ": " + (rows.contentY + rows.height - next.y) / u + " of the next row shows")
+                    if (row.height + 2 * Theme.spaceL * u > rows.height && i > 0 && rows.contentY < rows.originY + rows.contentHeight - rows.height - 0.5)
+                        fuzzyCompare(row.y - rows.contentY, Theme.spaceXs * u, 0.5, hub().currentKey + " stands under the top")
+                    keyClick(Qt.Key_Down)
+                }
             }
         }
 
@@ -310,7 +326,7 @@ Item {
             play("org.example.Racer")
             openHub()
             compare(bar().keys, host.six)
-            compare(hub().currentKey, "resume")
+            compare(hub().currentKey, host.firstKeys.apps)
             for (let i = 1; i < host.six.length; ++i) {
                 const sounds = SoundPlayer.navigateCount
                 keyClick(Qt.Key_PageDown)
@@ -334,7 +350,7 @@ Item {
             }
             keyClick(Qt.Key_PageUp)
             compare(hub().currentTab, "apps", "no wrap at the start")
-            compare(hub().currentKey, "resume")
+            compare(hub().currentKey, host.firstKeys.apps)
         }
 
         function test_up_from_the_first_row_is_the_bar_and_down_or_a_goes_back_data() {
@@ -377,46 +393,21 @@ Item {
             }
             openHub()
             if (data.behind) {
-                compare(hub().currentKey, "to:org.example.Puzzle")
+                compare(hub().currentKey, "app:org.example.Puzzle")
                 keyClick(Qt.Key_Up)
             }
             verify(bar().activeFocus)
             Session.launch("org.example.Racer", "p2")
-            tryVerify(() => hub().tab.others.some(o => o.appId === "org.example.Racer"), 2000, "it is starting")
+            tryVerify(() => hub().itemKeys.includes("app:org.example.Racer"), 2000, "it is starting")
             const app = createTemporaryObject(appComponent, host, { appId: "org.example.Racer" })
             tc.shell.addApp(app, "p2")
-            tryVerify(() => hub().hasApp && !hub().tab.others.some(o => o.appId === "org.example.Racer"), 2000, "it is in front")
+            tryVerify(() => tc.shell.quickMenuApp?.appId === "org.example.Racer", 2000, "it is in front")
             verify(bar().activeFocus, "the focus is still on the bar")
             keyClick(data.key)
-            compare(hub().currentKey, "resume")
+            const first = data.behind ? "app:org.example.Puzzle" : host.firstKeys.apps      // the order stays while the Hub is open
+            compare(hub().currentKey, first)
             verify(hub().open)
-            tryVerify(() => rowFocused("resume"), 2000)
-        }
-
-        // The focus is on the tile of a game that is starting, and its window comes: the game card, not a row that slid there.
-        function test_a_starting_games_tile_hands_over_to_resume_data() {
-            return [{ tag: "alone", other: false, home: false }, { tag: "beside another", other: true, home: true },
-                    { tag: "over another", other: true, home: false }]
-        }
-        function test_a_starting_games_tile_hands_over_to_resume(data) {
-            start()
-            if (data.other)
-                play("org.example.Puzzle")
-            if (data.home) {
-                openHub()
-                HubKeys.goTo(tc, "home")
-                keyClick(Qt.Key_Return)
-                tryVerify(() => !tc.shell.appOpen && !hub().visible, 2000)
-            }
-            Session.launch("org.example.Racer", "p2")
-            tryVerify(() => Session.running.some(r => r.appId === "org.example.Racer"), 2000)
-            openHub()
-            HubKeys.goTo(tc, "to:org.example.Racer")
-            const app = createTemporaryObject(appComponent, host, { appId: "org.example.Racer" })
-            tc.shell.addApp(app, "p2")
-            tryVerify(() => hub().app?.appId === "org.example.Racer" && !hub().tab.others.some(o => o.appId === "org.example.Racer"), 2000, "it is in front")
-            compare(hub().currentKey, "resume")
-            tryVerify(() => rowFocused("resume"), 2000)
+            tryVerify(() => rowFocused(first), 2000)
         }
 
         function test_left_and_right_on_the_bar_change_the_tab_and_stop_at_the_ends() {
@@ -456,7 +447,7 @@ Item {
                     for (const key of [Qt.Key_Left, Qt.Key_Right, Qt.Key_Right, Qt.Key_Left])
                         keyClick(key)
                     compare(hub().currentTab, tab, hub().currentKey)
-                    verify(find("hubRows").activeFocus)
+                    verify(find("hubListBox").activeFocus)
                     keyClick(Qt.Key_Down)
                 }
             }
@@ -471,7 +462,7 @@ Item {
             const calls = Session.mockCalls()
             keyClick(Qt.Key_Up)
             keySender.hold(host.Window.window, Qt.Key_Return, 5)
-            compare(hub().currentKey, "resume")
+            compare(hub().currentKey, host.firstKeys.apps)
             verify(hub().open)
             wait(50)
             compare(Session.mockCalls(), calls, "no Thaw")
@@ -573,7 +564,7 @@ Item {
             compare(Session.mockCalls().slice(before), ["thaw " + Session.running[0].instance])
             openHub()
             compare(hub().currentTab, "apps", "every open starts on the first tab")
-            compare(hub().currentKey, "resume")
+            compare(hub().currentKey, host.firstKeys.apps)
         }
 
         function test_a_held_back_closes_it_once() {
@@ -601,8 +592,8 @@ Item {
             keyClick(Qt.Key_HomePage)
             compare(hub().currentTab, "apps")
             verify(hub().open && hub().swap === 1)
-            verify(rowFocused("resume") || hub().currentKey === "resume")
-            tryVerify(() => rowFocused("resume"), 2000)
+            verify(rowFocused(host.firstKeys.apps) || hub().currentKey === host.firstKeys.apps)
+            tryVerify(() => rowFocused(host.firstKeys.apps), 2000)
             HubKeys.openTab(tc, "audio")
             keyClick(Qt.Key_Escape)
             tryCompare(hub(), "visible", false)
@@ -746,7 +737,7 @@ Item {
             play("org.example.Racer")
             openHub()
             const tail = ["back Resume", "tabPrev_tabNext Tabs"]
-            const verbs = { apps: ["accept Resume", "tabPrev_tabNext Tabs"], notifications: ["accept Toggle", ...tail],
+            const verbs = { apps: ["accept Resume", "options Options", "tabPrev_tabNext Tabs"], notifications: ["accept Toggle", ...tail],
                             performance: ["accept Toggle", ...tail], audio: ["accept Next", "left_right Change", ...tail],
                             controllers: tail, power: ["accept Open", ...tail] }
             for (const tab of host.six) {
@@ -781,10 +772,10 @@ Item {
                 HubKeys.openTab(tc, tab)
                 for (let i = 0; i < hub().itemKeys.length; ++i) {
                     const list = hub().hints
-                    verify(list.length <= 4)
+                    verify(list.length <= (hub().tab.list.current?.options ? 5 : 4))
                     verify(find("hintBar").implicitWidth <= room + 0.5 || !list.some(h => h.actions?.[0] === "tabPrev"),
                            hub().currentKey + ": " + find("hintBar").implicitWidth + " of " + room)
-                    verify(list.some(h => h.action === "back") || hub().currentKey === "resume", "B stays")
+                    verify(list.some(h => h.action === "back") || hub().currentKey === host.firstKeys.apps, "B stays")
                     keyClick(Qt.Key_Down)
                 }
             }

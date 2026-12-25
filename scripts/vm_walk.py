@@ -65,7 +65,7 @@ def parse_focus(line):
     m = QT_LINE.search(line)
     if m:
         item = m.group(1)
-        # HubRow_QMLTYPE_94_QML_99(0x1f, id="row", name="quickMenuItem_resume", parent=...)
+        # HubRow_QMLTYPE_94_QML_99(0x1f, id="row", name="quickMenuItem_home", parent=...)
         kind = re.sub(r"_QML(TYPE)?_\d+", "", item.split("(", 1)[0])
         ident = re.search(r'\bid="([^"]*)"', item)
         name = re.search(r'\bname="((?:[^"\\]|\\.)*)"', item)

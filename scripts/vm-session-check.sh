@@ -1217,7 +1217,7 @@ steam-pause)
     else
         echo "info: no connection_log at $clog (not checked)"
     fi
-    python3 "$here/vm-inject-key.py" --since "$guide_at" return@quickMenuItem_resume || { bad "Resume was not pressed"; exit 1; }
+    python3 "$here/vm-inject-key.py" --since "$guide_at" 'return@quickMenuItem_app:.*' || { bad "Resume was not pressed"; exit 1; }
     sleep 3
     for sc in $game_scopes $own_scopes; do [ "$(cg_frozen "$sc")" = 0 ] && ok "after Resume $sc runs" || bad "after Resume $sc is frozen"; done
     [ "$(cg_frozen "$steam_inst")" = 0 ] && ok "after Resume the Steam unit runs" || bad "after Resume the Steam unit is frozen"

@@ -160,17 +160,17 @@ Item {
             tryVerify(() => find("detailPrimary") && find("detailPrimary").activeFocus, 2000)
             compare(find("detail_options"), null, why + ": no gear")
             verify(!GameOptions.has(Library.item(id)), why)
-            verify(tc.shell.gameRows(id).every(r => r.id !== "gameOptions"), why + ": no Game options in the card's menu")
+            verify(tc.shell.gameRows(id).every(r => r.id !== "gameOptions"), why + ": no App options in the card's menu")
             tc.shell.closePage()
             tryVerify(() => find("page_appDetail") === null, 3000, "the page has gone")
         }
 
         // A plain Flatpak game (one installation) and a native .play game (no runner, no refusal) have nothing to set:
-        // no gear, and no Game options in the card's menu.
+        // no gear, and no App options in the card's menu.
         function test_a_game_with_nothing_to_set_has_no_gear() {
             signIn()
             const ids = tc.shell.gameRows(tc.hopper).map(r => r.id)
-            compare(ids.indexOf("gameOptions"), ids.indexOf("details") + 1, "the .play game with a runner: Game options after Details")
+            compare(ids.indexOf("gameOptions"), ids.indexOf("details") + 1, "the .play game with a runner: App options after Details")
             noGear("flatpak:org.example.Puzzle", "a plain Flatpak")
             Library.mockSetResolution(tc.hopper, "package", {})       // the launcher resolves no runner: a native game
             tryVerify(() => (Library.item(tc.hopper).playRunner ?? "") === "", 2000)

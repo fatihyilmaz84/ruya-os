@@ -8,7 +8,7 @@ events the daemon would produce. Run it as root in the VM (the Dell's scripts do
 
   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-inject-key.py scripts/vm_walk.py scripts/vm_uinput_trust.py root@127.0.0.1:/root/
   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 python3 /root/vm-inject-key.py guide [--hold 2.5]
-  ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 python3 /root/vm-inject-key.py guide return@quickMenuItem_resume
+  ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 python3 /root/vm-inject-key.py guide return@quickMenuItem_home
 
 The steps are in vm_walk.py: keys (guide, menu, home, meta, back, up, down, left, right, return, lb, rb), focus=, page=,
 to= and w<seconds>. return, left and right name the item they are for (return@<objectName>): with the focus elsewhere

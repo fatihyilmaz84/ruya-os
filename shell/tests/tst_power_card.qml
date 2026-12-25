@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // The power card (RUY-2117, 02 §1.4b, 04 §5.14): what a held Guide opens. Its rows and focus, how it closes, what each row
 // does, everything it opens over and what it does not. The press, the ring and the time are tst_guide_hold's.
@@ -483,7 +484,7 @@ Item {
             tryVerify(() => frozen(run))
             Session.mockWake()
             wait(100)
-            verify(hubReady() && find("quickMenuItem_resume").focused, "it wakes on Resume")
+            verify(hubReady() && HubKeys.onFront(tc), "it wakes on Resume")
             compare(Session.mockCalls(), ["freeze " + run.instance], "with no Thaw")
         }
         function test_sleep_elsewhere_gives_the_focus_back_data() { return [{ tag: "Home" }, { tag: "picker" }] }
