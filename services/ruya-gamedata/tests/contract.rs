@@ -1408,6 +1408,40 @@ fn move_refuses_what_is_not_of_its_form_and_leaves_out_what_is_there() {
     }
 }
 
+/// CountMove over the bus's types (RUY-2290): Move's filter, targets and refusals, the numbers 0 and `from`
+/// "" with each of them; the entry that needs a system counts, and a job that runs refuses nothing.
+#[test]
+fn count_move_takes_moves_filter_and_refuses_as_move_does() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    let none = dict(&[]);
+    let from = |place: &str| dict(&[("location", Value::from(place.to_owned()))]);
+    let refused = |status: &str| (status.to_owned(), 0, 0, 0, String::new());
+    let nothing = refused("ok");
+    assert_eq!(iface.count_move_reply(&none, "internal"), nothing);
+    let sha1s = dict(&[("sha1s", Value::from(vec!["a".repeat(40)]))]);
+    for (filter, location, status) in [
+        (&sha1s, "internal", "invalid-argument"),
+        (&from("STICK"), "internal", "invalid-argument"),
+        (&none, "", "invalid-argument"),
+        (&none, "STICK", "invalid-argument"),
+        (&none, ENTRY_A, "not-found"),
+    ] {
+        let got = iface.count_move_reply(filter, location);
+        assert_eq!(got, refused(status), "{location}");
+        let moved = iface.move_check(filter, location, "p1", &none);
+        assert_eq!(moved.err().map(|s| s.as_str()), Some(status), "{location}");
+    }
+    let job = iface.jobs();
+    job.start(ROM_IMPORT, "p1", ("", "internal"), 0, 0).unwrap();
+    assert_eq!(iface.count_move_reply(&none, "internal"), nothing);
+    let systems = Systems::parse(SYSTEMS).unwrap();
+    let broken = Collection::new(systems, Err("index.json: not JSON".into()));
+    let broken = iface_with(broken, state.path());
+    let got = broken.count_move_reply(&none, "internal");
+    assert_eq!(got, refused("failed"));
+}
+
 /// CancelJob over the bus's types: the owner rule on the actor given (A12.1 point 5, A12.2
 /// point 1); ImportAvailable is false until Devices1 was read.
 #[test]

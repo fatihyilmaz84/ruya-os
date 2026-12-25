@@ -20,7 +20,7 @@
   (scripts/lint-bus-policies.ps1 rule 7 refuses it there, ADR-048 A12.2 point 4): CountEntries and
   EntriesOn (ADR-048 A11 point 3, RUY-1313), so no sandbox, and no app through the door, can count
   the collection or ask where an entry is; and the shell's executions Delete, Move, AddLocation and
-  RemoveLocation (A12 point 4: the shell confirms, then calls them itself) with LocationDrives, and Import (A12 point 6: the
+  RemoveLocation (A12 point 4: the shell confirms, then calls them itself) with LocationDrives and CountMove, and Import (A12 point 6: the
   import sheet is the shell's) with its preview Scan, ScanResult and CancelScan (A16 point 1; no
   service receives ScanFinished) and the files it refused, JobProblems (A21 point 4). The manager's calls
   trust their caller for who may (A12.2 point 1: the admin gate of SetSetting, FixMatch and SetSystem is the
@@ -171,10 +171,10 @@
     "unavailable"       (ADR-048 A42 point 7) OpenEntry: the entry is on a drive that is not there now, or
                         its folder is gone from it (its record says `available` false), or a member's
                         file is; Delete: the drive
-                        of one of the ids is not there, or left meanwhile, and nothing was deleted; Move:
-                        the drive of the target is not there
+                        of one of the ids is not there, or left meanwhile, and nothing was deleted; Move,
+                        CountMove: the drive of the target is not there
     "unsupported"       AddLocation: the volume is not vfat, exfat or ntfs, or its file system has no UUID
-    "read-only"         AddLocation, Move: nothing can be written to the (target's) drive
+    "read-only"         AddLocation, Move, CountMove: nothing can be written to the (target's) drive
     "twin"              AddLocation: the drive is a copy of a location's, and that one is plugged in
     "no-space"          AddLocation: the drive is full
     "limit-reached"     AddLocation: there are 16 locations, the absent ones included
@@ -894,6 +894,36 @@
       <arg name="args" type="a{sv}" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="job" type="s" direction="out"/>
+    </method>
+
+    <!-- What a Move of `filter` to `location` would move, for the card the shell asks the player with: the same
+         filter and the same rules as Move, so the numbers are of the entries that Move takes at that moment
+         (the job resolves the filter again). An entry at `location` already is in none of them.
+           entries  the entries that would be moved, those that need a system too
+           bytes    the bytes of their files. A drive needs somewhat more, by its cluster size
+           away     the entries that stay where they are, because no connected drive has them (their
+                    drive is away, or their folder is gone from it); not in `entries` or `bytes`
+           from     the one location the `entries` are at, "internal" or a location's id; "" when they are at
+                    several, and when `entries` is 0
+         From the index in memory: no drive is asked and a job that runs does not matter. The shell
+         holds the owner's two rules (2026-12-25) with it before it calls Move: a selection with an
+         open game is not moved (CountMove of the filter with `ids` the ones Platform1's HeldOpen has
+         open, those of the filter's own `ids` when it has them), and one with more `bytes` than
+         ListLocations' `free` is not started. Move itself refuses neither: a game without room is one of
+         its job's problems.
+
+         Statuses: "ok", "invalid-argument", "not-found" (no such location), "unavailable" (its drive is
+         not there), "read-only" (nothing can be written to it), "failed" (the index could not be
+         read). With any but "ok" the numbers are 0 and `from` is "". -->
+    <method name="CountMove">
+      <annotation name="org.ruyaos.Caller" value="shell"/>
+      <arg name="filter" type="a{sv}" direction="in"/>
+      <arg name="location" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="entries" type="u" direction="out"/>
+      <arg name="bytes" type="t" direction="out"/>
+      <arg name="away" type="u" direction="out"/>
+      <arg name="from" type="s" direction="out"/>
     </method>
 
     <!-- The drives a location could be on (ADR-048 A42.1): every volume Devices1 lists as removable
