@@ -365,7 +365,8 @@ Item {
             size(1920, 1080)
             start("games", "manygames")
             compare([grid().columns, grid().itemWidth], [6, 264])
-            fuzzyCompare(grid().mapToItem(tc.shell, 0, 0).y + grid().currentItem.y - grid().contentY, 393, 0.5, "the first row's place")
+            // 1 px of room: the height of the title's line rounds to one more on Linux.
+            fuzzyCompare(grid().mapToItem(tc.shell, 0, 0).y + grid().currentItem.y - grid().contentY, 393, 1, "the first row's place")
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Up)
             tryVerify(() => part("filterButton_0").activeFocus)
