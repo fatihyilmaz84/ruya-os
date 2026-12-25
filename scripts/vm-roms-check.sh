@@ -3273,7 +3273,8 @@ dd_answer() {
     out="$(grep '^response ' "$dd_said")"
     [ "$out" = "$want" ] && ok "$1, the ROM Manager hears $2${3:+ and the job}" || bad "$1, the ROM Manager heard '$out', want '$want'"
 }
-# dd_counts <when> <entries, bytes, need, away, readonly and from>: the shell's CountMove of the game to the console.
+# dd_counts <when> <entries, bytes, need, away, readonly and from>: the shell's CountMove of the game to the console. The game
+# of 16 bytes needs a block of the console's XFS for its file, one for its folder, one for the system's and 16 more (RUY-2307).
 dd_counts() { expect "$1, CountMove says so" "$(shell_call CountMove 'a{sv}s' 1 ids as 1 "$dr_one" internal)" "^suttuus \"ok\" $2\$"; }
 dd_moves() { shell_call Move 'a{sv}ssa{sv}' 1 ids as 1 "$dr_one" internal check 0; }
 dd_closed() { mv_said="$(dd_moves)"; [[ "$mv_said" != 'ss "in-use" '* || "$mv_said" == *'withheld: '* ]]; }
@@ -3315,7 +3316,7 @@ drive_door_steps() {
     want="ok 1 drive.nes=$(printf ruya-check-drive | sha1sum | cut -d' ' -f1)"
     dd_side dd_launch || return
     dd_side dd_step 1 "with the drive in" true "$want" || return
-    dd_counts "with the drive in" "1 16 16 0 0 \"$dr_place\""
+    dd_counts "with the drive in" "1 16 $((19 * 4096)) 0 0 \"$dr_place\""
     # A pull flushes nothing: what drive_home wrote has to be on the disk.
     sync -f "$ram_mp"
     ram_pull || { bad "the drive that was pulled out is still listed"; return; }

@@ -15,7 +15,6 @@ use std::collections::BTreeSet;
 use std::io;
 use std::time::Instant;
 
-use ruya_ids::ROM_RESERVE_BYTES;
 use ruya_jobs::rate::Rate;
 use ruya_jobs::record::{STATUS_CANCELLED, STATUS_FAILED, STATUS_OK};
 
@@ -74,12 +73,10 @@ impl Asked {
     ) -> Result<(), Status> {
         let free = match &self.on {
             Some(at) => locations::free_on(drives, at).ok_or(Status::Unavailable)?,
-            None => free_bytes()
-                .map(|free| free.saturating_sub(ROM_RESERVE_BYTES))
-                .map_err(|e| {
-                    eprintln!("ruya-gamedata: Move: the free space is not known: {e}");
-                    Status::Failed
-                })?,
+            None => free_bytes().map(room::above_reserve).map_err(|e| {
+                eprintln!("ruya-gamedata: Move: the free space is not known: {e}");
+                Status::Failed
+            })?,
         };
         match free >= self.need {
             true => Ok(()),
@@ -112,9 +109,8 @@ impl Selected<'_> {
 }
 
 /// The entries of `filter` that are not at `location`, and that location. `InvalidArgument` for a location of
-/// neither form, `Failed` for an index that could not
-/// be read, `NotFound` for a location that is not there, `Unavailable` when its drive is not and `ReadOnly`
-/// when nothing can be written to it. One pass over the index, and no drive is asked. The one answer to which
+/// neither form, `Failed` for an index that could not be read, `NotFound` for a location that is not there,
+/// `Unavailable` when its drive is not and `ReadOnly` when nothing can be written to it. One pass over the index, and no drive is asked. The one answer to which
 /// games a move is about: [`asked`] and [`counted`] both take it.
 fn selected<'a>(
     c: &'a Collection,
@@ -358,6 +354,17 @@ mod tests {
 
     /// The job runs as on its thread; `at_a_batch` is called when one is announced.
     fn run(b: &mut Bench, asked: Asked, at_a_batch: &dyn Fn(&Bench, &Jobs, &str)) -> Did {
+        let free = b.w.free;
+        run_with(b, asked, at_a_batch, &|| Ok(free))
+    }
+
+    /// [`run`] with `free_bytes` telling what is free in the console.
+    fn run_with(
+        b: &mut Bench,
+        asked: Asked,
+        at_a_batch: &dyn Fn(&Bench, &Jobs, &str),
+        free_bytes: &dyn Fn() -> io::Result<u64>,
+    ) -> Did {
         let state = tempfile::tempdir().unwrap();
         let (jobs, seen) = recorded(state.path());
         let (id, control) = jobs
@@ -366,7 +373,6 @@ mod tests {
         let shared = Arc::clone(&b.w.collection);
         let batches = RefCell::new(Vec::new());
         let crashed = RefCell::new(None);
-        let free = b.w.free;
         let mut fs = crate::fsio::CollectionDir::open(b.w.coll.path()).unwrap();
         let mut store = crate::fsio::StateDir::open(b.w.state.path()).unwrap();
         let job = MoveJob {
@@ -377,7 +383,7 @@ mod tests {
             fs: &mut fs,
             drives: &b.drives,
             store: &mut store,
-            free_bytes: &|| Ok(free),
+            free_bytes,
             announce: &|ids| {
                 if batches.borrow().is_empty() {
                     let (again, _) = recorded(state.path());
@@ -786,15 +792,52 @@ mod tests {
         assert_eq!((job.moved, job.refusals.named().len()), (3, 0));
 
         let back = asked_for(&b, &[], INTERNAL_LOCATION).unwrap().unwrap();
-        let bytes = back.bytes();
-        assert_eq!(need(&b, INTERNAL_LOCATION), bytes);
-        let free = bytes + ROM_RESERVE_BYTES;
+        let inside = need(&b, INTERNAL_LOCATION);
+        assert!(inside > back.bytes());
+        let free = inside + ruya_ids::ROM_RESERVE_BYTES;
         assert_eq!(room(&b, &back, free - 1), Err(Status::NoSpace));
         assert_eq!(room(&b, &back, free), Ok(()));
         let unread = back.check_room(&b.drives, &|| Err(io::Error::other("no")));
         assert_eq!(unread, Err(Status::Failed));
         b.drives.mounts.borrow_mut().remove("STICK");
         assert_eq!(room(&b, &out, u64::MAX), Err(Status::Unavailable));
+    }
+
+    /// The bytes the files and folders below `dir` take in the console, by whole blocks.
+    fn taken(dir: &std::path::Path) -> u64 {
+        let entries = std::fs::read_dir(dir).unwrap().map(Result::unwrap);
+        let of = |e: std::fs::DirEntry| match e.file_type().unwrap().is_dir() {
+            true => taken(&e.path()),
+            false => e.metadata().unwrap().len().div_ceil(4096) * 4096,
+        };
+        4096 + entries.map(of).sum::<u64>()
+    }
+
+    /// What a move takes of the console's room falls while it runs, by its files, their folders and its plan. With
+    /// just the `need` that Move asks for every game still goes, the last one too, in one batch and in many.
+    #[test]
+    fn a_move_to_the_console_has_room_to_its_last_game() {
+        for sets in [1, 256] {
+            let mut b = Bench::new();
+            let out = asked_for(&b, &[], PLACE).unwrap().unwrap();
+            run(&mut b, out, &nothing);
+            b.limits.sets = sets;
+            let back = asked_for(&b, &[], INTERNAL_LOCATION).unwrap().unwrap();
+            let free = back.need + ruya_ids::ROM_RESERVE_BYTES;
+            let folders = [b.w.coll.path().to_owned(), b.w.state.path().to_owned()];
+            let now = move || folders.iter().map(|f| taken(f)).sum::<u64>();
+            let before = now();
+            let least = std::cell::Cell::new(free);
+            let left = || {
+                let left = free - now().saturating_sub(before);
+                least.set(least.get().min(left));
+                Ok(left)
+            };
+            assert_eq!(back.check_room(&b.drives, &left), Ok(()));
+            let job = run_with(&mut b, back, &nothing, &left).job;
+            assert_eq!((job.moved, job.refusals.named().len()), (3, 0), "{sets}");
+            assert!(least.get() < free, "the job saw it fall");
+        }
     }
 
     /// Whoever has one of the games open keeps all of them where they are, also one that no drive has now; a game

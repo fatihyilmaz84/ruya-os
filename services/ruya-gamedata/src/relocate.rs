@@ -53,7 +53,6 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use ruya_fs::Dir;
-use ruya_ids::ROM_RESERVE_BYTES;
 
 use crate::collection::{CopyGuard, IndexWrite, Shared, Turn};
 use crate::drive_sets::{self, holds_only, DriveSets};
@@ -464,8 +463,8 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
         };
         let broke = match target {
             None => {
-                let need = entry.bytes().saturating_add(ROM_RESERVE_BYTES);
-                has_room((self.job.free_bytes)(), need)?;
+                let free = (self.job.free_bytes)().map(room::above_reserve);
+                has_room(free, room::of_one(entry, room::CONSOLE))?;
                 copy_into(self.job.fs, &from, set, self.job.control, &tell)
             }
             Some(at) => {
@@ -2084,8 +2083,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// Test 9: a set that has no room is refused before anything of it is written, by whole clusters and a folder's
-    /// on a drive and with the reserve in the console, and a smaller one goes on.
+    /// Test 9: a set that has no room is refused before anything of it is written, by whole clusters and a
+    /// folder's, and with the reserve in the console, and a smaller one goes on.
     #[test]
     fn a_set_without_room_is_refused_and_a_smaller_one_moves() {
         let mut b = Bench::new();
@@ -2103,8 +2102,9 @@ pub(crate) mod tests {
         b.drives.free.set(Some(need));
         assert_eq!(refused(&b.run(&[&discs], STICK).1), []);
 
-        let bytes = b.w.reread().get(&discs).unwrap().bytes();
-        b.w.free = bytes + ROM_RESERVE_BYTES - 1;
+        // The console's blocks are as large as that drive's clusters.
+        assert_eq!(room::CONSOLE.block, BLOCK);
+        b.w.free = need + ruya_ids::ROM_RESERVE_BYTES - 1;
         let (ended, told) = b.run(&[&discs, &small], None);
         assert_eq!(
             (ended, refused(&told)),

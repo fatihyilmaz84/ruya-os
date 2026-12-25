@@ -311,16 +311,14 @@ impl Shared {
         &self.marks
     }
 
-    /// SetHeld: `ids` is all that `holder` has open, as far as the index has them. `InvalidArgument` for one that
-    /// is not an entry id, `Failed` when the index could not be read.
+    /// SetHeld: `ids` is all that `holder` has open; `InvalidArgument` for one that is not an entry id. The index is
+    /// not asked: a mark of an entry it does not have holds nothing, and one that could not be read is no reason for
+    /// ruya-platform to say it again and again.
     pub fn set_held(&self, holder: Holder, ids: Vec<String>) -> Result<(), Status> {
         if !ids.iter().all(|id| ruya_ids::valid_entry_id(id)) {
             return Err(Status::InvalidArgument);
         }
-        let c = self.read()?;
-        let index = c.index()?;
-        let known = ids.into_iter().filter(|id| index.get(id).is_some());
-        self.marks.set(holder, known.collect());
+        self.marks.set(holder, ids.into_iter().collect());
         Ok(())
     }
 
@@ -1311,7 +1309,7 @@ mod tests {
 
     /// RUY-2307: a game is open from before its files are, in the console and on a drive, until SetHeld leaves it
     /// out; one that did not open is not, unless it was open before; without a holder nothing is marked. SetHeld takes
-    /// ids of the index alone.
+    /// entry ids alone.
     #[test]
     fn a_game_that_is_opened_is_marked_until_its_holder_lets_go() {
         let inside = [entry_json(1, "nes", "A", 1)];
@@ -1333,12 +1331,53 @@ mod tests {
             assert_eq!(c.set_held(one(), vec![]), Ok(()));
             assert!(!is_open());
         }
-        assert_eq!(c.set_held(one(), vec![id(2), id(9)]), Ok(()));
+        assert_eq!(c.set_held(one(), vec![id(2)]), Ok(()));
         assert!(c.marks.is_any_open([&id(2)].into_iter()));
-        assert!(!c.marks.is_any_open([&id(9)].into_iter()), "unknown");
         let bad = c.set_held(one(), vec!["2".into()]);
         assert_eq!(bad, Err(Status::InvalidArgument));
         assert!(c.marks.is_any_open([&id(2)].into_iter()), "as it was");
+    }
+
+    /// With an index that could not be read ruya-platform's SetHeld arrives all the same, else it would send it
+    /// for ever.
+    #[test]
+    fn set_held_needs_no_index() {
+        let c = Shared::new(Collection::new(systems(), Err("not JSON".into())));
+        let one = || Holder::new(":1.5", "one").unwrap();
+        assert_eq!(c.set_held(one(), vec![id(2)]), Ok(()));
+        assert_eq!(c.set_held(one(), vec![]), Ok(()));
+        assert!(!c.marks.is_any_open([&id(2)].into_iter()));
+    }
+
+    /// An open marks the entry while it still has the lock it found it with, also on a drive, whose files it opens
+    /// without: else a move could write the new place in between, and remove the files that are opened. The mark
+    /// waits here, for as long as this test has the marks; the index cannot change meanwhile.
+    #[test]
+    fn an_entry_is_marked_before_the_index_can_change() {
+        use std::time::{Duration, Instant};
+        let inside = [entry_json(1, "nes", "A", 1)];
+        let c = Shared::new(on_drive(&inside, &[entry_json(2, "nes", "B", 1)]));
+        plug_in(&c, false, &[]);
+        let one = Holder::new(":1.5", "one").unwrap();
+        let is_locked = || c.collection.try_write().is_err();
+        for n in [1, 2] {
+            std::thread::scope(|s| {
+                let marks = c.marks.hold();
+                let open = s.spawn(|| c.open_entry(&LockSeen(&c), &id(n), Some(&one)));
+                let end = Instant::now() + Duration::from_secs(20);
+                while !is_locked() && Instant::now() < end {
+                    std::thread::yield_now();
+                }
+                // An open that lets go before it marks does so right after it was seen.
+                let stays = (0..200).all(|_| {
+                    std::thread::sleep(Duration::from_millis(1));
+                    is_locked()
+                });
+                drop(marks);
+                assert!(open.join().unwrap().is_ok());
+                assert!(stays, "{n}: it was marked without the lock");
+            });
+        }
     }
 
     /// ADR-048 A42 point 6, RUY-1990: whatever changes `available` names each entry it changed for,

@@ -84,9 +84,10 @@ impl Holders {
         self.wake();
     }
 
-    /// GameData1 has a new owner on the bus: it is told of every holder, and has none that ended.
+    /// GameData1 has a new owner on the bus: it is told of every holder. One that ended stays due: the new owner may
+    /// have served its last open before this was heard.
     fn all_due(&mut self) {
-        self.due = self.of.values().map(|h| h.token.clone()).collect();
+        self.due.extend(self.of.values().map(|h| h.token.clone()));
         self.wake();
     }
 

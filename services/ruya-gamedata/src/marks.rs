@@ -79,6 +79,12 @@ impl Marks {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Nothing is marked, and nobody is told what is, until this is dropped.
+    #[cfg(test)]
+    pub(crate) fn hold(&self) -> impl Drop + '_ {
+        self.state()
+    }
+
     /// The entry `id` is open for `holder` (`None`: for nobody that is known) from now on; whether it was not
     /// before. `Busy` while a move takes it. Call it under the collection's read lock that found the entry.
     pub(crate) fn open(&self, holder: Option<&Holder>, id: &str) -> Result<bool, Status> {

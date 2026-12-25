@@ -4544,20 +4544,24 @@ pub(crate) mod tests {
     }
 
     /// RUY-2307: GameData1's new owner knows of no open game: every instance that has one is told again, also when no
-    /// manager app runs.
+    /// manager app runs. One that ended before that was heard, and that no owner was told of yet, stays due.
     #[test]
     fn a_new_gamedata1_makes_every_open_game_due() {
         let (t, _) = setup(&[(1, APP, "1")]);
         let instance = ("p1".to_owned(), "scope".to_owned());
-        let token = {
+        let ended = ("p1".to_owned(), "ended".to_owned());
+        let mut tokens = {
             let mut door = t.door();
             let holders = &mut crate::roms::handler(&mut door).unwrap().holders;
-            holders.begin(&instance, &entry(1))
+            let tokens = [&ended, &instance].map(|i| holders.begin(i, &entry(1)));
+            holders.end_where(|i| *i == ended);
+            tokens
         };
+        tokens.sort();
         take(&t, &mut Follower::default(), Announced::Restarted, t.now);
         let mut door = t.door();
         let holders = &crate::roms::handler(&mut door).unwrap().holders;
-        assert_eq!(holders.due(), [token]);
+        assert_eq!(holders.due(), tokens);
     }
 
     /// A new owner of GameData1's name makes the follower re-read: what it held of the old

@@ -6675,8 +6675,9 @@ if tool == "busctl":
         here = [e for e in asked if there or "location" not in e or "cm_away" in bugs]
         froms = {e.get("location", "internal") for e in here}
         size = sum(m["size"] for e in here for m in e["members"])
-        # A drive needs a block more (mv_bytes_need: it does not).
-        need = size + (4096 if to != "internal" and here and "mv_bytes_need" not in bugs else 0)
+        # Whole blocks: each file, each game's folder, the system's, and 16 (mv_bytes_need: the bytes alone).
+        need = 4096 * (sum(-(-m["size"] // 4096) for e in here for m in e["members"]) + len(here) + 17) if here else 0
+        need = size if "mv_bytes_need" in bugs else need
         print('suttuus "ok" %d %d %d %d 0 "%s"' % (len(here), size, need, len(asked) - len(here),
                                             froms.pop() if len(froms) == 1 else ""))
         sys.exit(0)
@@ -8696,7 +8697,7 @@ expect_lacks "roms drive-door, served: nothing is skipped" "$out" "SKIP"
     && [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/door-manager" ] && [ "$(tail -n 1 "$rt/door-calls")" = dropped ] \
     && pass "roms drive-door, served: each request is answered once and nothing is left" || fail "roms drive-door, served: $(cat "$rt/door-calls")"
 for case in "dd_half:FAIL: Move, AddLocation and RemoveLocation of the ROM Manager: 'Move error" "dd_standard:FAIL: p1 is 'standard'" \
-    "cm_away:FAIL: pulled out, CountMove says so" "dd_open,dd_deaf:FAIL: refused, the ROM Manager heard 'response none'" \
+    "mv_bytes_need:FAIL: with the drive in, CountMove says so" "cm_away:FAIL: pulled out, CountMove says so" "dd_open,dd_deaf:FAIL: refused, the ROM Manager heard 'response none'" \
     "dd_open,dd_no_job:FAIL: confirmed, the ROM Manager heard 'response request-2 ok'" \
     "dd_open,mv_refused:FAIL: confirmed, Move answers" "dd_open,mv_two_copies:FAIL: confirmed, nothing of it is left on the drive" \
     "dd_open,mv_half:FAIL: confirmed, the game in the console is not what it was"; do

@@ -354,7 +354,8 @@
          game ended, when an open came to nothing, and for every instance when this service has a new owner on the
          bus. The marks are in memory alone. This service forgets all that a ruya-platform marked when that one leaves
          the bus, as its own records (HeldOpen) go with it: a game that runs on is open to nobody until its app
-         opens it again. An id no entry has is left out. Statuses: "ok", "invalid-argument", "failed". -->
+         opens it again. The index is not asked, so an id no entry has marks nothing that
+         exists, and an index that cannot be read is no failure. Statuses: "ok", "invalid-argument". -->
     <method name="SetHeld">
       <arg name="holder" type="s" direction="in"/>
       <arg name="ids" type="as" direction="in"/>
@@ -935,11 +936,11 @@
          is in none of the numbers. The job of a Move also takes the `away` and `readonly` entries, which only
          become its problems, or go after all when their drive can be used again by then.
            entries  the entries that would be moved, those that need a system too
-           bytes    the bytes of their files, for showing. A drive needs more: never compare it with a
+           bytes    the bytes of their files, for showing. They need more: never compare it with a
                     location's `free`
-           need     the room they need at `location`, what Move compares with the `free` of ListLocations: to the
-                    console `bytes`; on a drive each file by whole clusters, their folders and a small margin,
-                    without the games that drive cannot take (too-big, name-not-allowed)
+           need     the room they need at `location`, what Move compares with the `free` of ListLocations, in
+                    the console and on a drive alike: each file by whole blocks, the folders and a small margin; on
+                    a drive without the games it cannot take (too-big, name-not-allowed)
            away     the entries that stay where they are, because no connected drive has them (their
                     drive is away, or their folder is gone from it); not in `entries` or `bytes`
            readonly the entries that stay where they are, because nothing can be written to the drive they

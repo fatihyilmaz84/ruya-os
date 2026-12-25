@@ -2085,7 +2085,7 @@ mod tests {
         use crate::testsupport::{id, PLACE};
         let state = tempfile::tempdir().unwrap();
         let iface = iface_in(state.path());
-        let doc = crate::index::tests::doc(&[crate::index::tests::entry_json(1, "nes", "A", 1)])
+        let doc = crate::index::tests::doc(&[crate::index::tests::entry_json(1, "nes", "A", 2)])
             .replacen(
                 '{',
                 &format!(
@@ -2108,6 +2108,12 @@ mod tests {
                 .map(|a| a.is_some())
         };
         assert_eq!(check(), Ok(true));
+        // The same game's CountMove: the bytes to show, then the room it needs.
+        let (status, entries, bytes, need, ..) = iface.count_move_reply(&none, PLACE);
+        assert_eq!((status.as_str(), entries, bytes), ("ok", 1, 10));
+        let block = crate::locations::tests::DISK.block;
+        // One of its two files is empty; the names of the two take two blocks.
+        assert_eq!(need, (1 + 2 + 1 + 16) * block);
         let hold = |ids: Vec<String>| {
             let holder = Holder::new(":1.5", "one").unwrap();
             iface.collection.set_held(holder, ids).unwrap();

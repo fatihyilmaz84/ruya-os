@@ -10,8 +10,12 @@
 //! uses is right for a rule of all or nothing: too little would leave a move half done.
 //! It is most on an NTFS of large clusters, which gives a short folder and a very short file none.
 //!
-//! **In the console** the bytes of the files are compared with what is free above the import's reserve
-//! (`ruya_ids::ROM_RESERVE_BYTES`), which has room for the rest.
+//! The job asks again before each game, when the games before it have taken their room. So both sides count alike:
+//! what the check before the job leaves out, the job would miss at the last game.
+//!
+//! **In the console** the rule is the same, by the blocks of its own file system ([`CONSOLE`]), against what is
+//! free above the import's reserve ([`above_reserve`]). What a move writes there besides, its plan, is less for
+//! each game than [`NAME`] leaves over.
 
 use std::collections::BTreeMap;
 
@@ -25,6 +29,18 @@ pub struct Disk {
     pub block: u64,
     /// The most bytes one file can have there (`volume::largest_file`).
     pub largest_file: u64,
+}
+
+/// The console's own file system: XFS, which the installer and the disk images make with its blocks of 4 KiB
+/// (01-platform §5).
+pub const CONSOLE: Disk = Disk {
+    block: 4096,
+    largest_file: u64::MAX,
+};
+
+/// What a move may take of the `free` bytes of the console: the import's reserve stays.
+pub(crate) fn above_reserve(free: u64) -> u64 {
+    free.saturating_sub(ruya_ids::ROM_RESERVE_BYTES)
 }
 
 impl Disk {
@@ -48,13 +64,11 @@ const MARGIN: u64 = 16;
 /// that cannot be on that drive takes none, as it stays where it is.
 pub fn need<'a>(entries: impl IntoIterator<Item = &'a Entry>, to: Option<Disk>) -> u64 {
     let sum = |sum: u64, more: u64| sum.saturating_add(more);
-    let Some(disk) = to else {
-        return entries.into_iter().map(Entry::bytes).fold(0, sum);
-    };
+    let disk = to.unwrap_or(CONSOLE);
     let mut names: BTreeMap<&str, usize> = BTreeMap::new();
     let sets = entries
         .into_iter()
-        .filter(|e| relocate::can_be_on(e, disk))
+        .filter(|e| to.is_none_or(|drive| relocate::can_be_on(e, drive)))
         .inspect(|e| *names.entry(e.system.as_str()).or_default() += 1)
         .map(|e| set(e, disk))
         .fold(0, sum);
@@ -116,7 +130,8 @@ mod tests {
     fn small_games_take_whole_clusters() {
         let block = 128 << 10;
         let games = games(3000, 0, 40_000);
-        assert_eq!(need(&games, None), 120_000_000);
+        let inside = (3000 * (10 + 1) + (3000 * NAME).div_ceil(4096) + MARGIN) * 4096;
+        assert_eq!(need(&games, None), inside);
         let need = need(&games, Some(disk(block)));
         let folder = (3000 * NAME).div_ceil(block);
         assert_eq!(need, (3000 * 2 + folder + MARGIN) * block);
@@ -136,7 +151,8 @@ mod tests {
         assert_eq!(need(&two, Some(at)), (3 + 1 + MARGIN) * 4096, "too big");
         two[1].members[0].name = "a:b.nes".into();
         assert_eq!(need(&two, Some(at)), 0, "nor a name it can have");
-        assert_eq!(need(&two, None), (1 << 32) + 4097);
+        let inside = (1 << 32) + (1 + 3 + 2 + MARGIN) * 4096;
+        assert_eq!(need(&two, None), inside, "the console takes both");
     }
 
     /// What [`need`] says is enough for the job's own check before the last game, whatever the sizes: so a move

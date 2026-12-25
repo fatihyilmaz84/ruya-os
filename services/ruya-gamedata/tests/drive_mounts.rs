@@ -22,7 +22,7 @@ use ruya_gamedata::jobs::{Jobs, JOBS_FILE, JOBS_FORMAT};
 use ruya_gamedata::location_changes::{add, candidate};
 use ruya_gamedata::locations::{look, DriveSource, EntryDoors, OpenDrive, HOME, MARKER};
 use ruya_gamedata::manage::delete;
-use ruya_gamedata::room::{need, Disk};
+use ruya_gamedata::room::{need, Disk, CONSOLE};
 use ruya_gamedata::status::Status;
 use ruya_gamedata::volume::Volume;
 use ruya_jobs::table::TableFile;
@@ -370,12 +370,13 @@ fn need_and_use(home: &Path, count: usize, sizes: &[u64]) -> (u64, u64) {
 }
 
 /// RUY-2307: `room::need` is never less than what the games take on a real drive, and not much more, for the file
-/// systems and clusters locations are on: many small games on the largest clusters, a set of many files, one
+/// systems and clusters locations are on and for the console's own, whose block is [`CONSOLE`]'s: many small games on the largest clusters, a set of many files, one
 /// game. What the file system says is the cluster it was made with. As above only for root, and where the
 /// program that makes it is.
 #[test]
 fn the_room_a_move_asks_for_is_what_a_drive_uses() {
-    let formats: [(&str, &[&str], u64); 6] = [
+    let formats: [(&str, &[&str], u64); 7] = [
+        ("mkfs.xfs", &["-q"], CONSOLE.block),
         ("mkfs.exfat", &["-c", "128K"], 128 << 10),
         ("mkfs.exfat", &["-c", "4K"], 4 << 10),
         ("mkfs.vfat", &["-F", "32", "-s", "128"], 64 << 10),
@@ -400,26 +401,30 @@ fn the_room_a_move_asks_for_is_what_a_drive_uses() {
         file.set_len(5 << 30).unwrap();
         let (image, at) = (image.to_str().unwrap(), at.to_str().unwrap());
         let made = run(make, &[options, &[image]].concat());
-        let mounted = made.and_then(|_| run("mount", &["-o", "loop", image, at]));
-        if mounted.is_none() {
-            eprintln!("{what}: not made or not mounted here: not run");
+        if made.is_none() {
+            eprintln!("{what}: not made here: not run");
             continue;
         }
-        let measured = std::panic::catch_unwind(|| {
-            let home = Path::new(at).join(HOME);
-            std::fs::create_dir_all(&home).unwrap();
-            let block = Dir::open(&home).unwrap().space().unwrap().block;
-            let of = |(count, sizes)| (count, need_and_use(&home, count, sizes));
-            (block, games.map(of))
-        });
-        unmount(Path::new(at));
-        let (block, measured) = measured.unwrap();
-        assert_eq!(block, cluster, "{what}");
-        for (count, (need, used)) in measured {
+        for (count, sizes) in games {
+            // Mounted for each: XFS gives the room of what was removed back later, at the latest when it is unmounted.
+            if run("mount", &["-o", "loop", image, at]).is_none() {
+                eprintln!("{what}: not mounted here: not run");
+                break;
+            }
+            let measured = std::panic::catch_unwind(|| {
+                let home = Path::new(at).join(HOME);
+                std::fs::create_dir_all(&home).unwrap();
+                let block = Dir::open(&home).unwrap().space().unwrap().block;
+                (block, need_and_use(&home, count, sizes))
+            });
+            unmount(Path::new(at));
+            let (block, (need, used)) = measured.unwrap();
+            assert_eq!(block, cluster, "{what}");
             eprintln!("{what}: {count} games: need {need}, used {used}");
             assert!(need >= used, "{what}: {count} games: {need} for {used}");
-            // NTFS has a short folder and a very short file in its table of files and gives them no cluster.
-            let short = if make == "mkfs.ntfs" {
+            // NTFS has a short folder and a very short file in its table of files and gives them no cluster; XFS
+            // has a short folder in its inode.
+            let short = if matches!(make, "mkfs.ntfs" | "mkfs.xfs") {
                 2 * count as u64
             } else {
                 0
