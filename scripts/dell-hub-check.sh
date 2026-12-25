@@ -19,7 +19,7 @@
 #   2. Open time: Guide, 2 s, Back, 2 s, ten times. The shell writes "page-open hub create= firstSwap=
 #      afterAnim=" (ms from the Guide key reaching the shell: firstSwap is the first frame presented
 #      after it, afterAnim the end of the slide). PASS: median firstSwap under 100 ms (budget).
-#   2b. Resume: Guide, 2 s, Accept on the game card (Resume has the focus), 2 s, ten times. The shell
+#   2b. Resume: Guide, 2 s, Accept on the row of the app in front (it has the focus), 2 s, ten times. The shell
 #      writes "hub-resume thawReply=<ms> firstFrame=<ms> status=<s>" (ms from the Hub's close: the
 #      Thaw's answer, and the game's next presented frame). Reports the median and the worst firstFrame
 #      and thawReply with no PASS line: no budget is written in ADR-033 or 02 section 1.6 yet. FAIL only

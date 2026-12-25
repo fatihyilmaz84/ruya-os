@@ -128,7 +128,7 @@
 # /root. Run it after `check` or alone; it signs in the first profile (no PIN, or PIN 1234). On an empty profile store it creates the admin "Check Admin" (PIN 1234)
 # and a standard "Check Kid"; with one profile it adds "Check Other" with that admin's PIN 1234.
 # Profiles that were there are used as they are; the ones the check made stay (a fresh disk).
-# `close` (RUY-611) closes a running game from the Hub the way a player does (Guide, Down, Right, Return on Close game, injected by
+# `close` (RUY-611) closes a running game from the Hub the way a player does (Guide, Menu, Down, Return on Close app, injected by
 # vm-inject-key.py): the game's virtual pad must stay until its unit is gone (a game saves its controller choice on quit;
 # LibreQuake saved joy_device -1 after its pads were destroyed under it), so the journal shows no "virtual pad ... destroyed"
 # before the last journal line of the game's unit, the route stays overlay with the game's instance until the exit and is
@@ -630,24 +630,24 @@ hub_over_test_app() { # <pad_secs>
     [ -n "$node_before" ] && [ "$(virtual_pad)" = "$node_before" ] && ok "the frozen app keeps its virtual pad ($node_before)" || bad "under the Hub the virtual pad is '$(virtual_pad)', before it was '$node_before'"
 }
 
-# RUY-611: Close game from the Hub keeps the game's virtual pads until its unit is gone.
+# RUY-611: Close app from the Hub keeps the game's virtual pads until its unit is gone.
 close_check() {
-    echo "--- Close game from the Hub keeps the pads until the game has exited (RUY-611)"
+    echo "--- Close app from the Hub keeps the pads until the game has exited (RUY-611)"
     local ssvc=org.ruyaos.Session1 spath=/org/ruyaos/Session1
     local inst padpid node_before closets unit_ts destroyed_ts first n=0
     hub_over_test_app 300 || return
 
-    # Resume is focused when the Hub opens: Down, then Right is Close game (it shares the row with Home), Return.
+    # The app's row is focused when the Hub opens: Menu opens its options on Resume, Down is Close app, Return (RUY-2034).
     closets="$(date +%s.%N)"
-    python3 /root/vm-inject-key.py down right return >/dev/null 2>&1
+    python3 /root/vm-inject-key.py menu down return >/dev/null 2>&1
     n=0
     until ! runuser -u ruya-shell -- busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>/dev/null | grep -q "$inst" || [ "$n" -ge 100 ]; do
         sleep 0.1; n=$((n + 1))
     done
     if runuser -u ruya-shell -- busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>/dev/null | grep -q "$inst"; then
-        bad "Close game from the Hub did not end $inst (did the key presses reach the Hub?)"
+        bad "Close app from the Hub did not end $inst (did the key presses reach the Hub?)"
     else
-        ok "Close game ended $inst"
+        ok "Close app ended $inst"
     fi
     wait_route shell 10 && ok "after the exit the route is shell" || bad "after the exit the route reads '$(route_now)'"
     wait_pad gone 5 && ok "... and the virtual pad is gone" || bad "a virtual pad still exists after the exit: $(virtual_pad)"
@@ -691,7 +691,7 @@ shutdown_check() {
     local inst padpid node_before
     rm -f "$shutdown_state"
     hub_over_test_app 900 || return              # the pad outlives this SSH session until the reboot
-    # Resume is focused when the Hub opens: Down is Home (Close game shares its row, one step right), Return.
+    # The app's row is focused when the Hub opens and nothing else runs: Down is Home, Return.
     python3 /root/vm-inject-key.py down return >/dev/null 2>&1
     sleep 2                                      # Home and the route settle; a Close would have ended it by now
     runuser -u ruya-shell -- busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>/dev/null | grep -q "$inst" \

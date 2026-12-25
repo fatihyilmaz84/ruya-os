@@ -516,7 +516,7 @@ Item {
             }
             if (data.tag === "closing screen") {
                 Session.mockIgnoreStop(true)
-                hub().closeGameRequested()
+                tc.shell.closeFrontGame(false)
                 tryVerify(() => tc.shell.closingScreen && !hub().visible, 2000)
             }
             guideDown()
@@ -662,7 +662,7 @@ Item {
             Session.mockIgnoreStop(true)
             keyClick(Qt.Key_HomePage)
             tryVerify(() => hubReady(), 2000)
-            hub().closeGameRequested()
+            tc.shell.closeFrontGame(false)
             tryVerify(() => tc.shell.closingScreen && !hub().open, 2000, "the closing screen")
             guideDown()
             tryVerify(() => hub().open, 2000)

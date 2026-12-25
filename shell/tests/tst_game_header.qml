@@ -109,7 +109,7 @@ Item {
         function part(screen, name) { return findChild(screen.header, name) }
 
         function buttons(words) {
-            return words.map((w, i) => w === "gear" ? { key: "options", text: "Game options", icon: "settings", name: "b" + i }
+            return words.map((w, i) => w === "gear" ? { key: "options", text: "App options", icon: "settings", name: "b" + i }
                                                     : { key: "k" + i, text: w, primary: i === 0, name: "b" + i })
         }
         // Real sentences: one line each at 1080p, in the wider language.
@@ -123,7 +123,7 @@ Item {
         // the Store is down, with its game options (RUY-1616), and the ROM Manager's three.
         function longestRows() {
             DeviceSettings.language = "tr"
-            const shell = ["Resume", "Close game", "Try again"].map(source => qsTranslate("GamePageHeader", source))
+            const shell = ["Resume", "Close app", "Try again"].map(source => qsTranslate("GamePageHeader", source))
             verify(shell[0] !== "Resume", "the Turkish catalogue is in")
             return [buttons(shell.concat(["gear"])), buttons(["Oyna", "Eşleştir…", "Sil…"])]
         }
@@ -596,7 +596,7 @@ Item {
                                 status: [{ text: tc.inLanguage("Download 1.2 GB · 3.4 GB on disk", "İndirme 1,2 GB · Diskte 3,4 GB") }] },
                 running: { title: "Starfall Drift", art: { cover: tc.portrait }, facts: ["Northlight", tc.inLanguage("Last played today", "Son oynama: bugün")],
                                   badges: [{ text: tc.inLanguage("Running", "Çalışıyor"), kind: "success" }, { text: tc.inLanguage("Unverified", "Doğrulanmamış"), kind: "error" }],
-                                  actions: buttons([tc.inLanguage("Resume", "Devam et"), tc.inLanguage("Close game", "Oyunu kapat"), tc.inLanguage("Try again", "Yeniden dene"), "gear"]),
+                                  actions: buttons([tc.inLanguage("Resume", "Devam et"), tc.inLanguage("Close app", "Kapat"), tc.inLanguage("Try again", "Yeniden dene"), "gear"]),
                                   status: [{ text: tc.inLanguage("Store details are unavailable right now.", "Mağaza ayrıntıları şu an kullanılamıyor.") }] }
             }
         }

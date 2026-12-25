@@ -199,7 +199,7 @@ On load: if the save is missing or fails its checksum, fall back to the `.bak`. 
 
 ## Stopping: count on five seconds
 
-When the player chooses Close game in Ruya Hub, or the console has to stop it (time limits: planned, T-211), the console asks your app to stop:
+When the player chooses Close app in Ruya Hub, or the console has to stop it (time limits: planned, T-211), the console asks your app to stop:
 
 1. It sends `SIGTERM` to every process of your app (the unit and the sandbox's scope).
 2. It waits up to **30 seconds** (RUY-736; it was 5 seconds). After **5 seconds** the closing screen offers the player **Force quit**, which sends `SIGKILL` at once.

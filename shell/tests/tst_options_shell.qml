@@ -513,7 +513,7 @@ Item {
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
             compare(rowIds(), ["resume", "close", "details", "activity", "pin", "hide"])
-            compare(menu().rows[1].label, "Close game")
+            compare(menu().rows[1].label, "Close app")
             keyClick(Qt.Key_Return)                  // Resume: the window comes back
             tryVerify(() => app.activeFocus, 2000)
             compare(launchedSpy.count, 1, "no second launch")
@@ -975,7 +975,7 @@ Item {
                 const app = addWindow({ pid: Session.mockPidOf(racer) })
                 tryVerify(() => app.activeFocus, 2000)
                 goHome(app)
-                keyClick(Qt.Key_Menu)                       // Home's running card: Resume, Close game, Details, Your activity
+                keyClick(Qt.Key_Menu)                       // Home's running card: Resume, Close app, Details, Your activity
                 tryVerify(() => menu().opacity >= 1, 2000)
                 settle()
                 grabImage(tc.shell).save(shotsDir + "/" + "66-options-running-" + lang + ".png")

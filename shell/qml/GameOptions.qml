@@ -3,7 +3,7 @@ import QtQuick
 import RuyaShell
 
 // Which rows a game's options page has (RUY-1684, 04 §5.6, 02 §1.8), and so whether it has one at all: the one rule
-// the game page's gear, the card's Options menu ("Game options") and the rows of GameOptionsPage read. Each takes a
+// the game page's gear, the card's Options menu ("App options") and the rows of GameOptionsPage read. Each takes a
 // Library item (Library.items' record) and reads only its keys and the Library facade: no call.
 QtObject {
     // Play with: a ROM game (which app starts it, RUY-1415), or a game with two or more installations (which one Play

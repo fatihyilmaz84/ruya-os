@@ -40,15 +40,15 @@ log)
   ;;
 flow)
   # The quick menu over the client (T-147). Drive first: sign in, `client`, then Guide, Back, Guide,
-  # Resume (Return on the first row), Guide, Home (Down, Return). The client has no Library card, so
+  # Resume (Return on the client's row), Guide, Home (Down, Return: no other app runs). The client has no Library card, so
   # it cannot be resumed from Home (the menu has no app part behind Home): `kill` it afterwards.
   # Then run this: it counts what the compositor logged. The menu list takes the focus once per
   # Guide (3); the client gains the focus at its start and at each close of the menu over it (3: start,
   # Back, Resume) and loses it at each Guide (3).
-  # The compositor logs the focused item's objectName: each Guide focuses the menu's first row
-  # (quickMenuItem_resume, QuickMenu.qml); the list itself never takes the focus.
-  log=$(journalctl -b -o short-precise _UID=$U --no-pager | grep -E "ruya-compositor: (app focus|focus quickMenuItem_resume)")
-  menu=$(grep -c "focus quickMenuItem_resume" <<<"$log")
+  # The compositor logs the focused item's objectName: each Guide focuses the row of the app in front
+  # (quickMenuItem_app:<its app id>, HubRowList.qml).
+  log=$(journalctl -b -o short-precise _UID=$U --no-pager | grep -E "ruya-compositor: (app focus|focus quickMenuItem_app:)")
+  menu=$(grep -c "focus quickMenuItem_app:" <<<"$log")
   gained=$(grep -c "app focus .* true" <<<"$log")
   lost=$(grep -c "app focus .* false" <<<"$log")
   echo "menu focused: $menu, client focus gained: $gained, lost: $lost"

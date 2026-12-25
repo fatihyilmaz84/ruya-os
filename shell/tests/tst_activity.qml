@@ -163,6 +163,9 @@ Item {
         function test_durations_in_plain_words() {
             compare(DurationText.plain(0), "0 min")
             compare(DurationText.plain(20), "Under 1 min")
+            compare(DurationText.brief(20), "Under 1 min")
+            compare(DurationText.brief(35940), "9 h 59 min", "with its minutes up to ten hours")
+            compare(DurationText.brief(39540), "10 h")
             compare(DurationText.plain(30), "1 min")
             compare(DurationText.plain(2700), "45 min")
             compare(DurationText.plain(3600), "1 h")

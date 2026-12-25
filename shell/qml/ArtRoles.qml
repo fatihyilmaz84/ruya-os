@@ -6,9 +6,9 @@ import QtQuick
 // tile, card, cover, ...; RUY-856) and may be null or undefined. An empty string counts as absent (`||`, not
 // `??`), and the result is "" when no role has a picture.
 //
-//   wide(art)  hero, card, cover, tile: the surfaces wider than tall. The quick menu's picture and the screen saver
+//   wide(art)  hero, card, cover, tile: the surfaces wider than tall. The screen saver
 //              (which also keeps only the apps for which this is not "").
-//   tile(art)  tile, card, cover, hero: the 16:9 cards of the Hub's running strip and of the game page's versions.
+//   tile(art)  tile, card, cover, hero: the 16:9 cards of the game page's versions.
 //   poster(art)  the still of a .play app's trailer: its own poster, else hero, cover, card.
 //   behind(item, known)  the picture behind a page or a hero (Home's, the game page's, the launch splash and the close card;
 //              02 §1.8 "Target", 04 §5.16, RUY-2154).
