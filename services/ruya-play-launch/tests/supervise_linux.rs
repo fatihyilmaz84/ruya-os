@@ -10,7 +10,8 @@
 use ruya_play_launch::linux::LinuxOs;
 use ruya_play_launch::os::Command;
 use ruya_play_launch::supervise::Supervisor;
-use std::fs;
+use ruya_play_launch::Game;
+use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -34,10 +35,15 @@ fn the_launcher() {
         // SAFETY: raise(3) takes a plain integer; the handler is there.
         unsafe { libc::raise(libc::SIGTERM) };
     }
-    let game = Command {
-        argv: vec![format!("{dir}/game")],
-        env: [("PATH".to_string(), "/usr/bin:/bin".to_string())].into(),
-        cwd: dir,
+    let env = [("PATH", "/usr/bin:/bin"), ("HOME", "/home/ruya-p1")];
+    let game = Game {
+        command: Command {
+            argv: vec![format!("{dir}/game")],
+            env: env.map(|(k, v)| (k.to_string(), v.to_string())).into(),
+            cwd: dir,
+        },
+        windows: true,
+        exit_ok: [3].into(),
     };
     let status = supervisor.run(&LinuxOs, &game).expect("the game starts");
     std::process::exit(i32::from(status));
@@ -61,6 +67,12 @@ impl Scripts {
         self.0.path().join(name)
     }
 
+    /// What the launcher said: its stderr, which is the journal on the console.
+    fn journal(&self) -> Vec<String> {
+        let text = fs::read_to_string(self.path("journal")).expect("the journal");
+        text.lines().map(str::to_string).collect()
+    }
+
     fn launch(&self) -> Launcher {
         self.launch_with(&[])
     }
@@ -71,6 +83,7 @@ impl Scripts {
             .env(SCRIPTS, self.0.path())
             .envs(env.iter().copied())
             .stdout(Stdio::null())
+            .stderr(File::create(self.path("journal")).expect("the journal"))
             .process_group(0)
             .spawn()
             .expect("the launcher starts");
@@ -250,4 +263,54 @@ fn a_stop_while_the_game_is_being_started_reaches_it() {
     let s = Scripts::new(&[("game", "exec sleep 60")]);
     let (status, _) = s.launch_with(&[(STOP_FIRST, "1")]).end();
     assert_eq!(status, Some(143));
+}
+
+// ---- the reason of a game that died while it loaded (RUY-2272) ----
+
+#[test]
+fn a_game_that_dies_while_it_loads_leaves_its_last_lines() {
+    // Far more than a pipe holds, faster than anybody reads a journal; the reason comes last, from a
+    // process that outlives the first one.
+    let s = Scripts::new(&[
+        (
+            "game",
+            "yes 'err: again and again' | head -n 250000 >&2; ./late & exit 99",
+        ),
+        (
+            "late",
+            "sleep 0.3; echo 'err:module: \"/home/ruya-p1/x/DINPUT8.dll\" failed' >&2",
+        ),
+    ]);
+    let (status, took) = s.launch().end();
+    assert_eq!(status, Some(99));
+    assert!(took < Duration::from_secs(10), "the reader kept up");
+    let said = s.journal();
+    assert_eq!(said.len(), 9, "{said:?}");
+    assert!(
+        said[0].starts_with("ruya-play-launch: the game ended with status 99 after "),
+        "{said:?}"
+    );
+    assert_eq!(said[1], "ruya-play-launch: | err: again and again");
+    assert_eq!(
+        said[8],
+        "ruya-play-launch: | err:module: \"DINPUT8.dll\" failed"
+    );
+}
+
+#[test]
+fn nothing_is_said_of_a_normal_end_or_a_stop() {
+    for code in [0, 3] {
+        let s = Scripts::new(&[("game", &format!("echo err: no >&2; exit {code}"))]);
+        assert_eq!(s.launch().end().0, Some(code));
+        assert!(s.journal().is_empty(), "{code}: {:?}", s.journal());
+    }
+    let s = Scripts::new(&[(
+        "game",
+        "echo err: no >&2; echo up > up; exec sleep 60 2>/dev/null",
+    )]);
+    let mut launcher = s.launch();
+    line_of(&s.path("up"));
+    launcher.stop();
+    assert_eq!(launcher.end().0, Some(143));
+    assert!(s.journal().is_empty(), "{:?}", s.journal());
 }

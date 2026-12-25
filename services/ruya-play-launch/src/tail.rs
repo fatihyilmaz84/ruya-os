@@ -1,0 +1,248 @@
+//! Why a Windows game died while it loaded (RUY-2272): the last lines it wrote to stderr.
+//!
+//! Wine says there what it could not do (its `err:` channel, which the launcher turns on:
+//! [`crate::plan`]). The lines are kept in memory only, [`LINES`] of them, and told to the journal
+//! only when the game ended with an error within [`WINDOW`] of its start ([`worth_telling`]). Of a game that
+//! runs on, nothing is kept and nothing is said.
+//!
+//! **The text is the game's**, so it is foreign: one line stays one line, without control characters
+//! or direction overrides ([`ruya_ids::plain_char`]), at most [`CHARS`] characters, and a path below
+//! the player's home is cut to its last part.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::time::Duration;
+
+/// How long after its start an end counts as "while it loaded".
+pub const WINDOW: Duration = Duration::from_secs(60);
+/// The most lines told.
+pub const LINES: usize = 8;
+/// The most characters of a line told.
+pub const CHARS: usize = 256;
+/// The most bytes of a line kept: more than is told, since cutting a path makes a line shorter.
+const RAW: usize = 4 * CHARS;
+
+/// Whether a game that ended with `status` after `took` gets its last lines told: it ended with an
+/// error, not in a way its package declares normal (`exit_ok`), not by a stop, and soon.
+pub fn worth_telling(status: u8, exit_ok: &BTreeSet<u8>, stopped: bool, took: Duration) -> bool {
+    status != 0 && !exit_ok.contains(&status) && !stopped && took <= WINDOW
+}
+
+/// The last [`LINES`] lines of a stream.
+#[derive(Debug, Default)]
+pub struct Tail {
+    lines: VecDeque<Vec<u8>>,
+    /// The line that has not ended yet.
+    open: Vec<u8>,
+}
+
+impl Tail {
+    /// Take the next bytes of the stream.
+    pub fn push(&mut self, bytes: &[u8]) {
+        for piece in bytes.split_inclusive(|b| matches!(b, b'\n' | b'\r')) {
+            let (text, ended) = match piece {
+                [text @ .., b'\n' | b'\r'] => (text, true),
+                text => (text, false),
+            };
+            let room = RAW - self.open.len();
+            self.open.extend_from_slice(&text[..text.len().min(room)]);
+            if ended {
+                self.close();
+            }
+        }
+    }
+
+    fn close(&mut self) {
+        if self.open.iter().all(u8::is_ascii_whitespace) {
+            self.open.clear();
+            return;
+        }
+        if self.lines.len() == LINES {
+            self.lines.pop_front();
+        }
+        self.lines.push_back(std::mem::take(&mut self.open));
+    }
+
+    /// The lines as they may be told, the oldest first; `home` is the player's home folder.
+    pub fn told(&mut self, home: Option<&str>) -> Vec<String> {
+        self.close();
+        self.lines.iter().map(|l| plain(l, home)).collect()
+    }
+}
+
+/// One line as it may be told.
+fn plain(line: &[u8], home: Option<&str>) -> String {
+    let line: String = String::from_utf8_lossy(line)
+        .trim()
+        .chars()
+        .map(|c| if ruya_ids::plain_char(c) { c } else { '?' })
+        .collect();
+    let line = match home {
+        Some(home) => without_home(&line, home),
+        None => line,
+    };
+    line.chars().take(CHARS).collect()
+}
+
+fn separator(c: char) -> bool {
+    matches!(c, '/' | '\\')
+}
+
+fn quote(c: char) -> bool {
+    matches!(c, '"' | '\'')
+}
+
+/// `text` with every path below `home` cut to its last part, and `home` itself to `~`. Wine writes
+/// a path in more than one way (`/home/p/x`, `Z:\home\p\x`, `L"Z:\\home\\p\\x"`, in any case), and
+/// `/home` is a link to `/var/home`, so the parts of `home` are looked for between any separators.
+fn without_home(text: &str, home: &str) -> String {
+    let mut parts: Vec<&str> = home.split('/').filter(|p| !p.is_empty()).collect();
+    if parts.len() > 1 && parts[0] == "var" {
+        parts.remove(0);
+    }
+    if parts.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((at, below)) = find_home(rest, &parts) {
+        // The path starts before its home part (`Z:`, `/var`) and ends at its quote, before the next
+        // path, or with the line: a name may hold spaces.
+        let start = rest[..at]
+            .rfind(|c: char| c.is_whitespace() || quote(c) || matches!(c, '=' | ',' | '('))
+            .map_or(0, |i| {
+                i + rest[i..].chars().next().map_or(1, char::len_utf8)
+            });
+        let end = below + path_end(&rest[below..]);
+        out.push_str(&rest[..start]);
+        match rest[below..end].rsplit(separator).next() {
+            Some(last) if rest[below..end].contains(separator) && !last.is_empty() => {
+                out.push_str(last)
+            }
+            _ => out.push('~'),
+        }
+        rest = &rest[end..];
+    }
+    out + rest
+}
+
+/// Where a path that goes on in `text` ends.
+fn path_end(text: &str) -> usize {
+    text.char_indices()
+        .find(|&(i, c)| {
+            let next = &text[i + c.len_utf8()..];
+            let drive = next.get(1..3).is_some_and(|d| matches!(d, ":\\" | ":/"));
+            quote(c) || (c.is_whitespace() && (next.starts_with('/') || drive))
+        })
+        .map_or(text.len(), |(i, _)| i)
+}
+
+/// The first place where the folders `parts` follow each other: where their first separator is, and
+/// where the last of them ends.
+fn find_home(text: &str, parts: &[&str]) -> Option<(usize, usize)> {
+    text.match_indices(separator).find_map(|(at, _)| {
+        let mut rest = &text[at..];
+        for part in parts {
+            let name = rest.trim_start_matches(separator);
+            if name.len() == rest.len() || !name.get(..part.len())?.eq_ignore_ascii_case(part) {
+                return None;
+            }
+            rest = &name[part.len()..];
+        }
+        // `/home/p10` is not below `/home/p1`.
+        let whole = !rest
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        whole.then_some((at, text.len() - rest.len()))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn told(bytes: &[u8]) -> Vec<String> {
+        let mut tail = Tail::default();
+        tail.push(bytes);
+        tail.told(Some("/var/home/ruya-p1"))
+    }
+
+    #[test]
+    fn the_last_lines_are_kept_however_they_come() {
+        let all: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+        let last: Vec<String> = (13..=20).map(|n| format!("line {n}")).collect();
+        assert_eq!(told(all.as_bytes()), last);
+        // A byte at a time, Windows line ends, empty lines, and a last line without its end.
+        let mut tail = Tail::default();
+        for b in b"one\r\n\r\n   \ntwo\nthree" {
+            tail.push(&[*b]);
+        }
+        assert_eq!(tail.told(None), ["one", "two", "three"]);
+        assert!(told(b"").is_empty());
+    }
+
+    #[test]
+    fn a_line_is_bounded_and_plain() {
+        let mut long = vec![b'x'; 1 << 20];
+        long.extend(b"\nafter\n");
+        assert_eq!(told(&long), ["x".repeat(CHARS), "after".to_string()]);
+        let mut tail = Tail::default();
+        tail.push(&long[..1 << 20]);
+        assert_eq!(tail.open.len(), RAW, "no more is kept of an endless line");
+        assert_eq!(
+            told("a\u{1b}[31mb\tc\u{202e}d\u{0}e".as_bytes()),
+            ["a?[31mb?c?d?e"]
+        );
+        assert_eq!(told(b"bad \xff byte"), ["bad \u{fffd} byte"]);
+        assert_eq!(
+            told("\u{e9}".repeat(300).as_bytes()),
+            ["\u{e9}".repeat(256)]
+        );
+    }
+
+    #[test]
+    fn a_path_below_the_home_is_cut_to_its_last_part() {
+        for (line, want) in [
+            ("no /var/home/ruya-p1/.var/app/x/My Game/a.dll", "no a.dll"),
+            ("no /home/ruya-p1/a.dll", "no a.dll"),
+            (
+                r#"err:module: L"Z:\\var\\home\\ruya-p1\\G\\DINPUT8.dll" failed"#,
+                r#"err:module: L"DINPUT8.dll" failed"#,
+            ),
+            (r"Z:\VAR\Home\Ruya-P1\a b\c d.exe", "c d.exe"),
+            ("HOME=/var/home/ruya-p1", "HOME=~"),
+            ("'/home/ruya-p1/' gone", "'~' gone"),
+            (
+                "from /home/ruya-p1/a/b to /app/payload/c",
+                "from b to /app/payload/c",
+            ),
+            (
+                r"from /home/ruya-p1/a/b to Z:\home\ruya-p1\d\e",
+                "from b to e",
+            ),
+            ("'/home/ruya-p1/a' '/home/ruya-p1/b'", "'a' 'b'"),
+            // Not the player's: left as it is.
+            ("/app/payload/Hop.exe", "/app/payload/Hop.exe"),
+            ("/home/ruya-p10/a/b", "/home/ruya-p10/a/b"),
+            (r"C:\windows\system32\x.dll", r"C:\windows\system32\x.dll"),
+            ("home/ruya-p1 1/2", "home/ruya-p1 1/2"),
+        ] {
+            assert_eq!(told(line.as_bytes()), [want], "{line}");
+        }
+        let any = "/home/ruya-p1/a \u{e9}/\u{e9}";
+        assert_eq!(plain(any.as_bytes(), None), any);
+        assert_eq!(plain(any.as_bytes(), Some("/")), any);
+    }
+
+    #[test]
+    fn only_an_early_end_with_an_error_is_told() {
+        let ok = BTreeSet::from([3]);
+        let soon = Duration::from_secs(5);
+        assert!(worth_telling(99, &ok, false, soon));
+        assert!(worth_telling(139, &ok, false, WINDOW));
+        assert!(!worth_telling(0, &ok, false, soon));
+        assert!(!worth_telling(3, &ok, false, soon), "declared normal");
+        assert!(!worth_telling(143, &ok, true, soon), "a stop");
+        assert!(!worth_telling(99, &ok, false, WINDOW + soon), "it ran");
+    }
+}

@@ -30,6 +30,7 @@ pub mod runners;
 pub mod state;
 #[cfg(target_os = "linux")]
 pub mod supervise;
+pub mod tail;
 pub mod windows;
 
 use door::DoorClient;
@@ -43,7 +44,7 @@ use ruya_play_format::runner::{bundled_runners, BundledRunner};
 use ruya_play_format::state::{launch_codes, EXIT_LAUNCHER_FAILED};
 use ruya_play_format::table::{parse_table, FileEntry, TableIndex};
 use state::{Sets, SetupFailure, State, BACKUPS};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
@@ -68,6 +69,8 @@ pub struct Game {
     pub command: Command,
     /// It runs under Wine or Proton ([`windows`]).
     pub windows: bool,
+    /// The statuses its package declares a normal end (`run.exit_codes`).
+    pub exit_ok: BTreeSet<u8>,
 }
 
 /// Why the game does not start: a stable code and one sentence for the player.
@@ -398,6 +401,7 @@ fn steps(
     Ok(Game {
         command: plan.command,
         windows: plan.prefix.is_some(),
+        exit_ok: state.exit_ok,
     })
 }
 

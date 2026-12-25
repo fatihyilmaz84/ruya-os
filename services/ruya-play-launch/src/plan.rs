@@ -10,7 +10,8 @@
 //!   `WINESERVER`, `WINELOADER` and, only when this launch creates the prefix, `WINEARCH`; proton
 //!   `STEAM_COMPAT_DATA_PATH` and `STEAM_COMPAT_CLIENT_INSTALL_PATH`, plus `SteamAppId=0` and
 //!   `SteamGameId=0` (no Steam game id outside Steam; protonfixes needs one); every kind gets
-//!   `PWD`, the working folder of the command.
+//!   `PWD`, the working folder of the command. The game itself (no setup step) also gets
+//!   `WINEDEBUG` ([`WINE_ERRORS`]) unless `WINEDEBUG` or `PROTON_LOG` is set already.
 //! * **Prefix** (wine, proton): `runner::prefix_dir`. A missing prefix is created from
 //!   `run.prefix.template` (copied, then `dosdevices`), else by the runner; a prefix made for a
 //!   lower `run.prefix.epoch` is rebuilt with the `prefix:` saves kept.
@@ -36,6 +37,9 @@ use std::collections::BTreeMap;
 pub const APP: &str = "/app";
 /// `${payload}`.
 pub const PAYLOAD: &str = "/app/payload";
+
+/// `WINEDEBUG` for a game whose package sets none: every channel's errors, nothing else.
+pub const WINE_ERRORS: &str = "-all,err+all";
 
 /// Everything [`plan`] decides from.
 pub struct Inputs<'a> {
@@ -526,7 +530,16 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
             then,
         }));
     }
-    let command = command_of(&wrapper, &run.command)?;
+    let mut command = command_of(&wrapper, &run.command)?;
+    if prefix.is_some()
+        && !["WINEDEBUG", "PROTON_LOG"]
+            .iter()
+            .any(|k| env.contains_key(*k))
+    {
+        // Wine's `err:` lines and no others (it adds `fixme:` by itself, Proton turns all off): the
+        // reason of a game that dies while it loads (`tail`). With PROTON_LOG Proton chooses its own.
+        command.env.insert("WINEDEBUG".into(), WINE_ERRORS.into());
+    }
     Ok(Plan {
         command,
         actions,

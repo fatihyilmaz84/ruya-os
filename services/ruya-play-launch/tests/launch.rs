@@ -1154,3 +1154,23 @@ fn only_a_game_under_wine_or_proton_is_run_by_the_launcher() {
         assert_eq!(game.unwrap().windows, windows);
     }
 }
+
+/// Wine's error lines, for the reason of a game that dies while it loads (RUY-2272).
+#[test]
+fn a_windows_game_writes_wines_errors_unless_its_package_says_otherwise() {
+    let env_of = |mut os: FakeOs| (launch(&mut os, &[]).unwrap().env, os);
+    let (env, os) = env_of(Game::wine().install());
+    assert_eq!(env["WINEDEBUG"], "-all,err+all");
+    assert!(
+        !os.runs[0].env.contains_key("WINEDEBUG"),
+        "a setup step runs as it did"
+    );
+    assert_eq!(env_of(proton_os(None)).0["WINEDEBUG"], "-all,err+all");
+    assert!(!env_of(Game::native().install()).0.contains_key("WINEDEBUG"));
+    // The package's own word wins; with PROTON_LOG Proton chooses the channels itself.
+    let own = |env: serde_json::Value| Game::wine().set("/run/env", env).install();
+    let (env, _) = env_of(own(json!({"WINEDEBUG": "+relay"})));
+    assert_eq!(env["WINEDEBUG"], "+relay");
+    let (env, _) = env_of(own(json!({"PROTON_LOG": "1"})));
+    assert!(!env.contains_key("WINEDEBUG"));
+}

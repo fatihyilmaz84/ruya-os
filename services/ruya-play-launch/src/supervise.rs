@@ -13,13 +13,19 @@
 //! launcher does not send a second one, which many programs take as "end now, never mind the save".
 //! The one exception is a stop that comes while the game is being started, which the game may have
 //! missed.
+//!
+//! **Its stderr** goes through a pipe that a thread of the launcher empties as fast as it fills, so
+//! the game never waits for it. [`crate::tail`] says what is kept and what is told of it.
 
-use crate::os::{Command, LaunchOs};
+use crate::os::LaunchOs;
+use crate::tail::{worth_telling, Tail, WINDOW};
 use crate::windows::{exit_status, server_runs, Proc, Rest, GRACE};
-use std::io;
+use crate::Game;
+use std::io::{self, PipeReader, Read};
 use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -27,6 +33,10 @@ use std::time::{Duration, Instant};
 const LOOK: Duration = Duration::from_millis(100);
 /// How often while it runs (a launcher that handed over to its game: hours).
 const LOOK_HANDED_OVER: Duration = Duration::from_millis(500);
+
+/// How long the end of the game's stderr is waited for once the game has ended: it is there already,
+/// unless a process outside the sandbox was given the pipe.
+const DRAIN: Duration = Duration::from_secs(1);
 
 /// A SIGTERM came.
 static STOPPED: AtomicBool = AtomicBool::new(false);
@@ -62,28 +72,93 @@ impl Supervisor {
         Ok(Supervisor(()))
     }
 
-    /// Run the game `cmd` to its end, and what it leaves behind to its end; the exit status is the
+    /// Run `game` to its end, and what it leaves behind to its end; the exit status is the
     /// game's ([`exit_status`]). An error is a game that could not be started.
-    pub fn run(self, os: &dyn LaunchOs, cmd: &Command) -> io::Result<u8> {
-        let child = crate::linux::program(cmd)?.spawn()?;
-        let game = libc::pid_t::try_from(child.id()).map_err(io::Error::other)?;
+    pub fn run(self, os: &dyn LaunchOs, game: &Game) -> io::Result<u8> {
+        let start = Instant::now();
+        let (errors, stderr) = io::pipe()?;
+        let errors = Errors::read(errors, start)?;
+        // The command holds the pipe's other end: it is gone after this line, and the reader sees the
+        // end of the stream when the game's processes are.
+        let child = crate::linux::program(&game.command)?
+            .stderr(stderr)
+            .spawn()?;
+        let pid = libc::pid_t::try_from(child.id()).map_err(io::Error::other)?;
         if STOPPED.load(Ordering::Relaxed) {
             // Sent before the game was there to get it.
-            // SAFETY: kill(2) takes plain integers; `game` is a child not waited for yet.
-            unsafe { libc::kill(game, libc::SIGTERM) };
+            // SAFETY: kill(2) takes plain integers; `pid` is a child not waited for yet.
+            unsafe { libc::kill(pid, libc::SIGTERM) };
         }
         let mut end = None;
         while end.is_none() {
             match reap(0)? {
-                Reaped::Child(pid, status) if pid == game => end = Some(status),
+                Reaped::Child(ended, status) if ended == pid => end = Some(status),
                 Reaped::Child(..) => {}
                 Reaped::Running | Reaped::NoneLeft => break,
             }
         }
         end_the_rest(os);
-        Ok(end.map_or(exit_status(None, None), |s| {
+        let status = end.map_or(exit_status(None, None), |s| {
             exit_status(s.code(), s.signal())
-        }))
+        });
+        let took = start.elapsed();
+        if worth_telling(status, &game.exit_ok, STOPPED.load(Ordering::Relaxed), took) {
+            let home = game.command.env.get("HOME").map(String::as_str);
+            let lines = errors.told(home);
+            if !lines.is_empty() {
+                os.log(&format!(
+                    "the game ended with status {status} after {} s; the last it said:",
+                    took.as_secs()
+                ));
+            }
+            for line in lines {
+                os.log(&format!("| {line}"));
+            }
+        }
+        Ok(status)
+    }
+}
+
+/// The game's stderr, read by a thread of its own until its last writer has ended.
+struct Errors {
+    tail: Arc<Mutex<Tail>>,
+    reader: thread::JoinHandle<()>,
+}
+
+impl Errors {
+    /// Start to read `from`; what comes later than [`WINDOW`] after `start` is thrown away.
+    fn read(mut from: PipeReader, start: Instant) -> io::Result<Self> {
+        let tail = Arc::new(Mutex::new(Tail::default()));
+        let kept = Arc::clone(&tail);
+        let reader = thread::Builder::new().spawn(move || {
+            let mut buf = [0; 16 * 1024];
+            loop {
+                match from.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) if start.elapsed() <= WINDOW => {
+                        kept.lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .push(&buf[..n]);
+                    }
+                    Ok(_) => {}
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        })?;
+        Ok(Errors { tail, reader })
+    }
+
+    /// The last lines ([`Tail::told`]), after everything that was written has been read.
+    fn told(&self, home: Option<&str>) -> Vec<String> {
+        let since = Instant::now();
+        while !self.reader.is_finished() && since.elapsed() < DRAIN {
+            thread::sleep(Duration::from_millis(5));
+        }
+        self.tail
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .told(home)
     }
 }
 
