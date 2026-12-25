@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # modes: check clean display display-clean duplicate-id frozen-adopt frozen-kill kill restart security services-lost shutdown shutdown-verify sleep steam-pause
 # signs-out: shutdown
+# needs: profile services-lost
 # Checks ruya-session (org.ruyaos.Session1, T-162) inside a running VM, as root. It builds a tiny
 # local Flatpak repository (one runtime made of the guest's own bash and sleep, two command-line
 # apps: one that sleeps, one that exits 3), installs it system-wide,
@@ -12,7 +13,9 @@
 # `frozen-kill` (ADR-052, RUY-1551) launches the sleeper as a profile that is not signed in (it locks the console when
 # that profile is, and signs it in again at the end), waits until ruya-session froze it, SIGKILLs its scopes and
 # checks that the run ends: AppExited "killed" within 10 s, no FrozenChanged(false) before it, ListRunning without it,
-# the unit gone, no scope of the app left, and the journal's "thawed <unit> (scope gone)". Needs a profile, like `kill`.
+# the unit gone, no scope of the app left, and the journal's "thawed <unit> (scope gone)". Then Session1.Kill (RUY-2300)
+# of a frozen X11 app (its unit has an ExecStopPost) of the signed-in profile: AppExited "killed" within 10 s, and the
+# profile's user manager still answers. Needs a profile, like `kill`.
 # `frozen-adopt` (ADR-052, RUY-1838) does the same to a run that ruya-session ADOPTED: the frozen sleeper's run is
 # there when `systemctl restart ruya-session` runs, and it must still be listed (frozen true, its unit still frozen).
 # Two runs follow, each restarted over: a Stop (Session::stop_at thaws before it stops, thaw_before_stop: AppStopping,
@@ -105,6 +108,8 @@ crasher=${fixture_ns}.TestCrasher
 stubborn=${fixture_ns}.TestStubborn
 # RUY-888: a game that saves at quit (its SIGTERM trap writes $XDG_DATA_HOME/saved and exits 0).
 saver=${fixture_ns}.TestSaver
+# RUY-2300: an app that runs in X11 mode (its only socket), so that its unit has an ExecStopPost (`x11-cleanup`).
+x11_sleeper=${fixture_ns}.TestX11Sleeper
 # RUY-1644 (`duplicate-id`): the image's own app (image/flatpak/first-party) the /var fixture takes the id of, and the file
 # that names the installation's folder (ADR-048 A15.6; its Path= is ruya_flatpak's IMAGE_ROOT).
 image_app=org.ruyaos.RomManager
@@ -133,6 +138,12 @@ enabled_linger=no
 # apps are frozen as they start; frozen_sign_in signs it in again. The flag is yes in between: an aborted run
 # (Ctrl-C, ssh drop, a failed step) must not leave the VM locked.
 locked_console=no
+# RUY-2308 (`steam-pause`, on a player's own console): the state it was found in (vm_console_state.py), put back at the end.
+found_state=""
+# RUY-2300 (`frozen-kill`): the shell is held (SIGSTOP) while an app is frozen, since its sweep thaws a Freeze it did not
+# ask for (as in vm-x11-check.sh).
+held_shell=no
+release_shell() { [ "$held_shell" = no ] || { systemctl kill -s CONT ruya-compositor@tty1 && held_shell=no; }; }
 # ADR-051 (`sleep`): the VM may not suspend (vm-no-suspend.cred puts AllowSuspend=no in vm_sleep_conf, RUY-459),
 # so the check moves that file aside and gives systemd-suspend.service a stub (sleep_stub, through
 # sleep_dropin) in place of systemd-sleep; unstage_sleep puts all of it back. The paths are variables so
@@ -151,6 +162,8 @@ unstage_sleep() {
 }
 restore_vm() {
     trap '' PIPE HUP   # a closed stdout (ssh with piped output) must not kill the restore
+    [ "$held_shell" = no ] || echo "restore: the shell runs again (the run ended with it held)"
+    release_shell
     if [ "$staged_sleep" = yes ]; then
         echo "restore: the VM's no-suspend setting and systemd-suspend.service as they were"
         unstage_sleep
@@ -166,6 +179,10 @@ restore_vm() {
     if [ "$locked_console" = yes ]; then
         echo "restore: signing $pid in again (the run ended with the console locked)"
         case "$(sign_in "$pid")" in 'suu "ok"'*) locked_console=no ;; esac
+    fi
+    if [ -n "$found_state" ]; then
+        python3 "$here/vm_console_state.py" restore "$found_state" || { echo "FAIL: the console is not as it was found"; exit 1; }
+        rm -f "$found_state"; found_state=""
     fi
 }
 trap restore_vm EXIT
@@ -884,6 +901,51 @@ kill_frozen_run() {
     echo "$flog" | grep -a -q -F "thawed $finst (scope gone)" && ok "the journal says the frozen run was thawed when its scope went" \
         || bad "no 'thawed $finst (scope gone)' line"
 }
+# --- kill_frozen_x11 begin (test-vm-checks.sh sources these lines)
+# judge_manager <user> <cgroup of the killed unit> (RUY-2300): the user's manager answers within 5 s. One that waits
+# for a process it started in the frozen cgroup never does again: then a FAIL with its state, and PID 1 kills that
+# cgroup (it is inside user@<uid>.service), which frees the manager for the checks after this one.
+judge_manager() {
+    local muid mpid
+    timeout 5 systemctl --user -M "$1@.host" show -p Version >/dev/null 2>&1 </dev/null \
+        && { ok "the manager of $1 answers"; return 0; }
+    muid="$(id -u "$1")"
+    mpid="$(systemctl show "user@$muid.service" -p MainPID --value)"
+    bad "the manager of $1 gives no answer within 5 s ($(ps -o stat=,wchan:20= -p "$mpid" | cat)): it waits on the frozen cgroup"
+    case "$2" in
+        */user@"$muid".service/?*)
+            systemctl kill --signal=SIGKILL --kill-whom=cgroup --kill-subgroup="${2#*/user@"$muid".service/}" "user@$muid.service"
+            echo "info: PID 1 killed what was left in $2" ;;
+    esac
+    return 1
+}
+# kill_frozen_x11 (RUY-2300; $pid must be signed in, the signal monitor running): Session1.Kill of a frozen X11 app.
+# systemd starts the ExecStopPost of its unit in the unit's cgroup, so the kill must thaw first.
+kill_frozen_x11() {
+    local out inst cgroup tk
+    out="$(launch "$x11_sleeper" "$pid")"; inst="$(echo "$out" | unit_of)"
+    [ -n "$inst" ] && ok "Launch: $inst" || { bad "Launch of $x11_sleeper: $out"; return 1; }
+    wait_sig "\"member\":\"AppStarted\".*$x11_sleeper" 30 "AppStarted of the X11 app" || { kill_app "$inst" >/dev/null; return 1; }
+    systemctl --user -M "$user@.host" show -p ExecStopPost "$inst" </dev/null 2>&1 | grep -q x11-cleanup \
+        && ok "its unit has the ExecStopPost x11-cleanup" || bad "its unit has no ExecStopPost: the Kill below tests nothing"
+    cgroup="$(systemctl --user -M "$user@.host" show -p ControlGroup --value "$inst" </dev/null 2>&1 | cat)"
+    held_shell=yes
+    systemctl kill -s STOP ruya-compositor@tty1 || bad "cannot hold the shell: its sweep may thaw the app"
+    out="$(freeze_app "$inst")"
+    [ "$out" = 's "ok"' ] && ok "Freeze answered ok" || bad "Freeze: $out"
+    assert_fstate "$user" "$inst" frozen "its unit is frozen" "before the Kill"
+    tk="$(date +%s)"
+    out="$(kill_app "$inst")"
+    [ "$out" = 's "ok"' ] && ok "Kill answered ok" || bad "Kill: $out"
+    wait_sig "\"member\":\"AppExited\".*$inst" 10 "AppExited of the frozen app after Kill"
+    release_shell
+    judge_manager "$user" "$cgroup" || return 1
+    judge_killed_end "$work/signals.log" "$inst"
+    wait_unit_gone "$user" "$inst" 10
+    journalctl -u ruya-session -b --no-pager -o cat --since "@$tk" 2>/dev/null | grep -a -F "before the kill" | grep -a -q -F "thawed $inst" \
+        && ok "the journal says it was thawed before the kill" || bad "no 'thawed $inst ... (before the kill)' line"
+}
+# --- kill_frozen_x11 end
 # restart_adopting <instance> (ADR-052, RUY-1838): restarts ruya-session while the frozen run is there, waits (60 s)
 # until the new one lists it, and judges that it adopted the run as it was: listed frozen, its unit frozen still.
 restart_adopting() {
@@ -916,12 +978,14 @@ build_repo() {
                 "$crasher|sleep 1; exit 3" \
                 "$stubborn|trap '' TERM; sleep 3005 & exec sleep 3006" \
                 "$saver|trap 'echo saved > \"\$XDG_DATA_HOME/saved\"; exit 0' TERM; echo up > \"\$XDG_DATA_HOME/started\"; sleep 3007 & wait" \
+                "$x11_sleeper|exec sleep 3011" \
                 "$image_app|echo ran > \"\$XDG_DATA_HOME/duplicate-id-ran\"; exec sleep 3010"; do
         id="${spec%%|*}"; body="${spec#*|}"
         mkdir -p "$work/$id/files/bin" "$work/$id/var"
         printf '#!/bin/sh\n%s\n' "$body" > "$work/$id/files/bin/run"; chmod 755 "$work/$id/files/bin/run"
         printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=run\n' "$id" "$rt" "$rt" > "$work/$id/metadata"
-        flatpak build-finish --command=run "$work/$id" >/dev/null 2>&1 || return 1
+        sockets=(); [ "$id" = "$x11_sleeper" ] && sockets=(--socket=x11)
+        flatpak build-finish --command=run "${sockets[@]}" "$work/$id" >/dev/null 2>&1 || return 1
         flatpak build-export "$work/repo" "$work/$id" stable >/dev/null 2>&1 || return 1
     done
     # The Wayland test app (T-164): the key-logging test client (vm-key-client.qml, next to this
@@ -1107,7 +1171,11 @@ steam-pause)
     pair="$(running | steam_pair)"
     [ "$pair" != none ] || { echo "STEAM PAUSE CHECK NOT RUN: no Steam instance with a game child is running for $active"; exit 2; }
     steam_inst="${pair%%|*}"; rest="${pair#*|}"; game_inst="${rest%%|*}"; appid="${rest#*|}"
-    [ -f /root/vm-inject-key.py ] || { echo "STEAM PAUSE CHECK NOT RUN: /root/vm-inject-key.py is missing"; exit 2; }
+    for f in vm-inject-key.py vm_walk.py vm_uinput_trust.py vm_console_state.py; do
+        [ -f "$here/$f" ] || { echo "STEAM PAUSE CHECK NOT RUN: $here/$f is missing"; exit 2; }
+    done
+    python3 "$here/vm_console_state.py" save "${CHECK_TMP:-/tmp}/ruya-found.json" || { echo "STEAM PAUSE CHECK NOT RUN: the console's state cannot be read"; exit 2; }
+    found_state="${CHECK_TMP:-/tmp}/ruya-found.json"
     echo "info: $user, Steam $steam_inst, game steam:$appid ($game_inst)"
     # The cgroup freezer state of one unit of the user's manager (the cgroup.events line "frozen <0|1>").
     cg_frozen() {
@@ -1132,7 +1200,8 @@ steam-pause)
     before="$(wc -l < "$clog" 2>/dev/null || echo 0)"
     # RUY-1250: Steam and its game idle; their scopes are followed over the one connection.
     quiet_window "$user" "30 s with Steam and its game idle"
-    python3 /root/vm-inject-key.py guide
+    guide_at="$(date +%s.%N)"
+    python3 "$here/vm-inject-key.py" guide
     sleep 3
     for sc in $game_scopes; do [ "$(cg_frozen "$sc")" = 1 ] && ok "the game's scope $sc is frozen" || bad "the game's scope $sc is not frozen"; done
     for sc in $own_scopes; do [ "$(cg_frozen "$sc")" = 0 ] && ok "Steam's scope $sc runs" || bad "Steam's scope $sc is frozen"; done
@@ -1148,7 +1217,7 @@ steam-pause)
     else
         echo "info: no connection_log at $clog (not checked)"
     fi
-    python3 /root/vm-inject-key.py return
+    python3 "$here/vm-inject-key.py" --since "$guide_at" 'return@quickMenuItem_app:.*' || { bad "Resume was not pressed"; exit 1; }
     sleep 3
     for sc in $game_scopes $own_scopes; do [ "$(cg_frozen "$sc")" = 0 ] && ok "after Resume $sc runs" || bad "after Resume $sc is frozen"; done
     [ "$(cg_frozen "$steam_inst")" = 0 ] && ok "after Resume the Steam unit runs" || bad "after Resume the Steam unit is frozen"
@@ -1549,7 +1618,15 @@ frozen-kill)
     kill_frozen_run "$finst"
     kill "$mon" 2>/dev/null
     frozen_sign_in
-    drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
+    echo "--- Session1.Kill of a frozen X11 app (RUY-2300)"
+    if ensure_signed_in && flatpak install --system -y --noninteractive --or-update "$remote" "$x11_sleeper" >"${CHECK_TMP:-/tmp}/ruya-flatpak-install.log" 2>&1; then
+        start_monitor
+        kill_frozen_x11
+        kill "$mon" 2>/dev/null
+    else
+        tail -n 5 "${CHECK_TMP:-/tmp}/ruya-flatpak-install.log"; bad "no signed-in profile, or no $x11_sleeper: Kill was not checked"
+    fi
+    drop_test_apps "$x11_sleeper" "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     ;;
 services-lost)
     [ -f "$here/vm-work-probe.qml" ] || { bad "$here/vm-work-probe.qml is missing: copy it next to this script"; exit 1; }

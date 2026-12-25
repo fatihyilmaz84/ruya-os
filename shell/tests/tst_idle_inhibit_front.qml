@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // RUY-561: a Wayland idle inhibitor counts only while its app is the front app. The compositor
 // reports {id, surface} to Shell.addInhibitor; the stand-in window carries the same `surface`. The
@@ -120,7 +121,7 @@ Item {
             playWithInhibitor()
             tryVerify(() => held())
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => findChild(tc.shell, "quickMenuItem_resume").focused)
+            tryVerify(() => HubKeys.onFront(tc))
             tryVerify(() => Session.running[0].frozen === true, 2000, "the Hub froze it")
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)                         // Home

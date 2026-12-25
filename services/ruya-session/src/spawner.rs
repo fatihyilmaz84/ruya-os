@@ -131,7 +131,8 @@ pub trait Spawner {
     ) -> Result<String, String>;
     /// Asks the unit to end (SIGTERM; `StopBy::Player` ends one of which nothing runs yet at once).
     fn stop(&self, unit: &str, by: StopBy) -> Result<(), String>;
-    /// Ends the unit by force (SIGKILL).
+    /// Ends the unit by force (SIGKILL), frozen or not: it thaws what is frozen first, itself
+    /// (`thaw_and_kill`), so no caller has to. Returns at once.
     fn kill(&self, unit: &str) -> Result<(), String>;
     /// Platform1 refused the launch record of the identified run `unit` with its ROM (ADR-048
     /// A15.4, RUY-1455): the run is stopped as one that could not be identified (RUY-1495,
@@ -468,29 +469,68 @@ fn named_command(
 /// The verb of a `Stop`, and of the stop of a run that could not be identified (RUY-1495).
 pub const STOP_VERB: &[&str] = &["stop", "--no-block"];
 
-/// The verb of a thaw (T-457), and of the thaw before the stop of a run that could not be
-/// identified (ADR-052: a frozen unit cannot handle the stop's SIGTERM).
+/// The verb of a thaw (T-457), of the thaw before the stop of a run that could not be identified
+/// (ADR-052: a frozen unit cannot handle the stop's SIGTERM), and of the one before a kill
+/// (`thaw_and_kill`).
 pub const THAW_VERB: &[&str] = &["thaw"];
 
 /// The verb of the kill (the backstop of a `Stop`, and `Kill`, RUY-736).
 pub const KILL_VERB: &[&str] = &["kill", "--signal=SIGKILL", "--kill-whom=all"];
 
-/// The `systemctl` argument list of the kill: `control_command` with `KILL_VERB` on the unit and
-/// every scope of the app. When the unit has ended already (`unit_ended`: its end is held for a
-/// live scope, `RunScopes::unit_ended`) and scopes are listed, the unit is left out: systemctl
-/// answers a unit that is not loaded with "Failed to kill unit ...: not loaded" and exits non-zero
-/// (the Dell, 2026-11-15: the kill reached the scope, but every kill of such a run read as a
-/// failure in the journal). With no scope listed the unit is named anyway (a failed listing must
-/// not leave the kill with no target). Pure; user, app and every scope are validated again.
-pub fn kill_command(
+/// Asks which of the units it is given are frozen (`FreezerState`, read with `parse_show`).
+const FREEZER_QUERY: &[&str] = &["show", "--property=Id", "--property=FreezerState"];
+
+/// The unit a kill of the run `unit` names besides its `scopes`. When it has ended already
+/// (`unit_ended`: its end is held for a live scope, `RunScopes::unit_ended`) and scopes are
+/// listed, the unit is left out: systemctl answers a unit that is not loaded with "Failed to kill
+/// unit ...: not loaded" and exits non-zero (the Dell, 2026-11-15: the kill reached the scope, but
+/// every kill of such a run read as a failure in the journal). With no scope listed the unit is
+/// named anyway (a failed listing must not leave the kill with no target).
+pub fn kill_target<'a>(unit: &'a str, scopes: &[String], unit_ended: bool) -> Option<&'a str> {
+    (!unit_ended || scopes.is_empty()).then_some(unit)
+}
+
+/// The kill of a run (`unit`, see `kill_target`, and `scopes`) or of a child instance (`None` and
+/// its own scopes): the one way anything is killed (RUY-2300, ADR-052 point 6). What is frozen is
+/// thawed first: systemd starts a unit's `ExecStopPost` (`x11-cleanup`) inside the unit's cgroup,
+/// and in a frozen one that process never gets to its exec, which the whole manager waits for.
+/// Only what the manager says is frozen is thawed, since it refuses a unit that is stopping (the
+/// kill after a `Stop`'s grace); all of it when the manager does not say. `run` runs one
+/// `systemctl`, bounded, and gives its output, `None` when it failed: the kill follows whatever
+/// came of the calls before it. Returns what was thawed. An error is a bad name (nothing was run);
+/// user, app and every scope are validated.
+pub fn thaw_and_kill(
     user: &str,
-    unit: &str,
+    unit: Option<&str>,
     app_id: &str,
     scopes: &[String],
-    unit_ended: bool,
+    mut run: impl FnMut(&[String]) -> Option<String>,
 ) -> Result<Vec<String>, String> {
-    let unit = (!unit_ended || scopes.is_empty()).then_some(unit);
-    named_command(user, KILL_VERB, unit, app_id, scopes)
+    if unit.is_none() && scopes.is_empty() {
+        return Err(format!("nothing of {app_id} is left to kill"));
+    }
+    let query = named_command(user, FREEZER_QUERY, unit, app_id, scopes)?;
+    let kill = named_command(user, KILL_VERB, unit, app_id, scopes)?;
+    let states = run(&query).map(|text| parse_show(&text));
+    let frozen = |name: &str| {
+        states.as_ref().is_none_or(|units| {
+            units
+                .iter()
+                .any(|u| u.id == name && !matches!(u.freezer_state.as_str(), "" | "running"))
+        })
+    };
+    let frozen_unit = unit.filter(|u| frozen(u));
+    let frozen_scopes: Vec<String> = scopes.iter().filter(|s| frozen(s)).cloned().collect();
+    let mut thawed = Vec::new();
+    if frozen_unit.is_some() || !frozen_scopes.is_empty() {
+        let thaw = named_command(user, THAW_VERB, frozen_unit, app_id, &frozen_scopes)?;
+        if run(&thaw).is_some() {
+            thawed.extend(frozen_unit.map(str::to_owned));
+            thawed.extend(frozen_scopes);
+        }
+    }
+    run(&kill);
+    Ok(thawed)
 }
 
 /// The `systemctl` argument lists that clear what is left of a run of `app_id` in `user`'s
@@ -3830,17 +3870,125 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
         assert_eq!(fake.calls().len(), 2);
     }
 
+    /// The kill of `unit` and `scopes` in a manager whose units have the `FreezerState`s
+    /// `states` (`None`: it does not answer the question); a thaw works when `thaws`. The verb and
+    /// the names of each `systemctl`, in order, and what `thaw_and_kill` says it thawed.
+    fn kill_calls(
+        unit: Option<&str>,
+        scopes: &[String],
+        states: Option<&[(&str, &str)]>,
+        thaws: bool,
+    ) -> (Vec<String>, Vec<String>) {
+        let mut calls = Vec::new();
+        let thawed = super::thaw_and_kill("ruya-p1", unit, KILL_APP, scopes, |args| {
+            assert_eq!(args[3], "--machine=ruya-p1@.host");
+            let names = args[5..].iter().filter(|a| !a.starts_with("--"));
+            calls.push(format!(
+                "{} {}",
+                args[4],
+                names.cloned().collect::<Vec<_>>().join(" ")
+            ));
+            match args[4].as_str() {
+                "show" => states.map(|states| {
+                    states
+                        .iter()
+                        .map(|(id, state)| format!("Id={id}\nFreezerState={state}\n\n"))
+                        .collect()
+                }),
+                "thaw" => thaws.then(String::new),
+                _ => Some(String::new()),
+            }
+        });
+        (calls, thawed.expect("good names"))
+    }
+
+    const KILL_APP: &str = "org.ruyaos.Racer";
+    const KILL_UNIT: &str = "ruya-app-ruya-p1-org.ruyaos.Racer.service";
+    const KILL_SCOPE: &str = "app-flatpak-org.ruyaos.Racer-1.scope";
+    const KILL_SCOPE_2: &str = "app-flatpak-org.ruyaos.Racer-2.scope";
+
+    #[test]
+    fn a_kill_thaws_what_is_frozen_first() {
+        // RUY-2300 (the Dell, 2026-12-25): SIGKILL to a frozen X11 run, its ExecStopPost started
+        // in the frozen cgroup, and the profile's whole manager waited for it.
+        let scopes = [KILL_SCOPE.to_owned(), KILL_SCOPE_2.to_owned()];
+        let all = format!("{KILL_UNIT} {KILL_SCOPE} {KILL_SCOPE_2}");
+        let states = [
+            (KILL_UNIT, "frozen"),
+            (KILL_SCOPE, "freezing"),
+            (KILL_SCOPE_2, "running"),
+        ];
+        let (calls, thawed) = kill_calls(Some(KILL_UNIT), &scopes, Some(&states), true);
+        assert_eq!(
+            calls,
+            [
+                format!("show {all}"),
+                format!("thaw {KILL_UNIT} {KILL_SCOPE}"),
+                format!("kill {all}"),
+            ]
+        );
+        assert_eq!(thawed, [KILL_UNIT, KILL_SCOPE]);
+        // A child instance: its own scopes, never its parent's unit.
+        let (calls, thawed) = kill_calls(None, &scopes[..1], Some(&states), true);
+        assert_eq!(
+            calls,
+            [
+                format!("show {KILL_SCOPE}"),
+                format!("thaw {KILL_SCOPE}"),
+                format!("kill {KILL_SCOPE}"),
+            ]
+        );
+        assert_eq!(thawed, [KILL_SCOPE]);
+    }
+
+    #[test]
+    fn a_kill_of_what_is_not_frozen_asks_for_no_thaw() {
+        // systemd refuses the thaw of a unit that is stopping ("Unit has a pending job"): the kill
+        // after a Stop's grace would read as a failure in the journal every time.
+        let scopes = [KILL_SCOPE.to_owned()];
+        let states = [(KILL_UNIT, "running"), (KILL_SCOPE, "running")];
+        let (calls, thawed) = kill_calls(Some(KILL_UNIT), &scopes, Some(&states), true);
+        let all = format!("{KILL_UNIT} {KILL_SCOPE}");
+        assert_eq!(calls, [format!("show {all}"), format!("kill {all}")]);
+        assert!(thawed.is_empty());
+    }
+
+    #[test]
+    fn a_thaw_that_fails_or_hangs_never_holds_the_kill_back() {
+        let scopes = [KILL_SCOPE.to_owned()];
+        let all = format!("{KILL_UNIT} {KILL_SCOPE}");
+        let want = ["show", "thaw", "kill"].map(|verb| format!("{verb} {all}"));
+        let states = [(KILL_UNIT, "frozen"), (KILL_SCOPE, "frozen")];
+        let (calls, thawed) = kill_calls(Some(KILL_UNIT), &scopes, Some(&states), false);
+        assert_eq!(calls, want);
+        assert!(thawed.is_empty(), "nothing says it was thawed");
+        // The manager does not say what is frozen: everything is thawed, then killed.
+        for thaws in [true, false] {
+            let (calls, _) = kill_calls(Some(KILL_UNIT), &scopes, None, thaws);
+            assert_eq!(calls, want, "thaw works: {thaws}");
+        }
+    }
+
+    #[test]
+    fn a_kill_with_no_target_or_a_foreign_name_runs_nothing() {
+        let other = ["app-flatpak-org.other.Game-1.scope".to_owned()];
+        for (user, unit, scopes) in [
+            ("ruya-p1", None, &[][..]),
+            ("ruya-p1", Some(KILL_UNIT), &other[..]),
+            ("root", Some(KILL_UNIT), &[][..]),
+        ] {
+            let ran =
+                super::thaw_and_kill(user, unit, KILL_APP, scopes, |args| panic!("ran {args:?}"));
+            assert!(ran.is_err(), "{user} {unit:?} {scopes:?}");
+        }
+    }
+
     #[test]
     fn a_childs_command_names_only_its_scopes_never_the_parents_unit() {
-        use super::{child_command, child_name, unit_name, KILL_VERB};
+        use super::{child_command, child_name, unit_name};
         let app = "com.valvesoftware.Steam";
         let game = vec!["app-flatpak-com.valvesoftware.Steam-1623993748.scope".to_owned()];
-        for verb in [
-            &["stop", "--no-block"][..],
-            &["freeze"],
-            &["thaw"],
-            KILL_VERB,
-        ] {
+        for verb in [&["stop", "--no-block"][..], &["freeze"], &["thaw"]] {
             let args = child_command("ruya-p1", verb, app, &game).expect("child");
             let mut want: Vec<String> = [
                 "systemctl",

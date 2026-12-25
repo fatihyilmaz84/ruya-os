@@ -13,6 +13,13 @@
 //!   device processed before its marker is foreign at `add` and own at the next event: an own
 //!   device can be briefly foreign, never the reverse. Kernel input numbers are never reused, so a
 //!   stale marker can name no other device.
+//! - **A pad made through `/dev/uhid`** (`/devices/virtual/misc/uhid/<bus>:...`) has a parent, but is
+//!   not always hardware. `bluetoothd` makes one for every Bluetooth LE pad, always on the Bluetooth
+//!   bus (`0005:`): hardware. One on the USB bus (`0003:`) was made by root or `ruya-inputd`, the
+//!   only two that can (RUY-2301; the bus and the place are nothing a remote device chooses, its name
+//!   is). The udev rules (69) say which: `own` when its `HID_PHYS` starts with `ruya-input/`,
+//!   else `trusted`. Until they have, it is `Unjudged` and nobody reads it: udevd gives the node to
+//!   `ruya-input` before it writes the verdict down, so an own pad can be opened before it is known.
 //! - **A foreign device** reaches neither the shell (no `uaccess`, `LIBINPUT_IGNORE_DEVICE`, no
 //!   `power-switch`) nor `ruya-inputd`'s pad reader. A **foreign device** (Steam's virtual pad) is
 //!   attributed to the profile that held `/dev/uinput` when it appeared, and only that profile's
@@ -31,24 +38,29 @@ pub const UINPUT_NODE: &str = "/dev/uinput";
 pub const OWN_DIR: &str = "/run/ruya-input/own";
 /// Root's markers (tmpfiles, root 0755): a parentless device root vouches for is hardware.
 pub const TRUSTED_DIR: &str = "/run/ruya-input-trusted";
-/// The udev property the rules set on every parentless event node: `own`, `trusted` or `foreign`.
+/// The udev property the rules set on every parentless event node and every node of a uhid device on
+/// the USB bus: `own`, `trusted` or `foreign`.
 pub const ORIGIN_PROPERTY: &str = "RUYA_INPUT_ORIGIN";
 /// Where the kernel puts an input device that has no parent.
 const PARENTLESS: &str = "/devices/virtual/input/";
+/// Where the kernel puts a HID device made through `/dev/uhid` on the USB bus (`0003:054C:0CE6.0001`).
+const UHID_USB: &str = "/devices/virtual/misc/uhid/0003:";
 /// A device that appears this soon after a profile change is attributed to nobody.
 pub const HANDOVER: Duration = Duration::from_secs(2);
 
 /// The origin of an input device, as udev and the service see it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
-    /// It has a parent (USB, Bluetooth, a uhid device, a platform driver): real hardware.
+    /// It has a parent (USB, Bluetooth, `bluetoothd`'s uhid device, a platform driver): real hardware.
     Physical,
-    /// Made by `ruya-inputd` (its marker).
+    /// Made by `ruya-inputd` (its marker, or udev's word on a uhid device).
     Own,
     /// Made by root, which vouched for it (root's marker): treated as `Physical`.
     Trusted,
     /// Parentless and unmarked: made by a profile through `/dev/uinput`, or not marked yet.
     Foreign,
+    /// Made through `/dev/uhid` on the USB bus and not judged by udev yet: ours or root's.
+    Unjudged,
 }
 
 /// `input23`: the kernel's name for an input device (`input` and a decimal number), the only
@@ -70,6 +82,13 @@ pub fn parentless_input(devpath: &str) -> Option<&str> {
 /// (`udev_origin`, the `RUYA_INPUT_ORIGIN` property; "" when the event or database has none) and
 /// whether the service's own marker names it (`own`).
 pub fn classify(devpath: &str, udev_origin: &str, own: impl FnOnce(&str) -> bool) -> Origin {
+    if devpath.starts_with(UHID_USB) {
+        return match udev_origin {
+            "own" => Origin::Own,
+            "trusted" => Origin::Trusted,
+            _ => Origin::Unjudged,
+        };
+    }
     let Some(sysname) = parentless_input(devpath) else {
         return Origin::Physical;
     };
@@ -83,7 +102,8 @@ pub fn classify(devpath: &str, udev_origin: &str, own: impl FnOnce(&str) -> bool
 }
 
 /// True when `ruya-inputd` may read the device as a physical pad: hardware, or what root vouched
-/// for. Never a parentless device by its phys (a profile can write `ruya-input/pad1` too).
+/// for. Never a parentless device by its phys (a profile can write `ruya-input/pad1` too), never a
+/// uhid pad of ours or one udev has not judged yet.
 pub fn reads_as_physical(devpath: &str, udev_origin: &str) -> bool {
     matches!(
         classify(devpath, udev_origin, |_| false),
@@ -263,6 +283,46 @@ mod tests {
             "/devices/pci0000:00/usb1/1-2/1-2:1.0/input/input5/event4",
             ""
         ));
+    }
+
+    #[test]
+    fn a_uhid_pad_of_ours_is_never_read_as_a_physical_pad() {
+        // All its event nodes: pad, motion, touchpad, headset jack.
+        for node in [
+            "input30/event20",
+            "input31/event21",
+            "input32/event22",
+            "input33/event23",
+        ] {
+            let path = format!("/devices/virtual/misc/uhid/0003:054C:0CE6.0001/input/{node}");
+            assert_eq!(classify(&path, "own", |_| false), Origin::Own);
+            assert!(!reads_as_physical(&path, "own"));
+            // Its node is ruya-input's before udev's verdict is in the database.
+            assert_eq!(classify(&path, "", |_| false), Origin::Unjudged);
+            assert!(!reads_as_physical(&path, ""));
+        }
+    }
+
+    #[test]
+    fn a_uhid_pad_of_root_is_hardware_once_udev_said_so() {
+        let pad = "/devices/virtual/misc/uhid/0003:054C:0CE6.0002/input/input40/event30";
+        assert_eq!(classify(pad, "trusted", |_| false), Origin::Trusted);
+        assert!(reads_as_physical(pad, "trusted"));
+        assert!(!reads_as_physical(pad, ""));
+    }
+
+    #[test]
+    fn a_bluetooth_or_usb_dualsense_is_hardware_without_any_verdict() {
+        for pad in [
+            // Bluetooth LE: bluetoothd's uhid device, always on bus 0005.
+            "/devices/virtual/misc/uhid/0005:045E:0B13.0003/input/input50/event40",
+            // Classic Bluetooth: the kernel's hidp.
+            "/devices/pci0000:00/0000:00:14.0/usb1/1-14/1-14:1.0/bluetooth/hci0/hci0:256/0005:054C:0CE6.0004/input/input51/event41",
+            "/devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.3/0003:054C:0CE6.0005/input/input52/event42",
+        ] {
+            assert_eq!(classify(pad, "", |_| false), Origin::Physical, "{pad}");
+            assert!(reads_as_physical(pad, ""), "{pad}");
+        }
     }
 
     #[test]

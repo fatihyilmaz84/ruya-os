@@ -348,7 +348,7 @@ impl SaveWait {
 /// Which stop `stop_tree` makes (RUY-1099).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StopKind {
-    /// `Stop` (Close game): the save wait, then the SIGTERM and the whole `STOP_GRACE`.
+    /// `Stop` (Close app): the save wait, then the SIGTERM and the whole `STOP_GRACE`.
     Close,
     /// `stop_all` (power off): the save wait counts inside `STOP_GRACE`, so the bound of
     /// `shutdown::STOP_ALL_WAIT` holds.
@@ -1074,7 +1074,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     }
 
     /// `stop` (`StopKind::Close`) or the stop of `stop_all` (`StopKind::PowerOff`: the grace
-    /// counts from the `Stopping`, also for an instance whose Close game still waits for its save, or
+    /// counts from the `Stopping`, also for an instance whose Close app still waits for its save, or
     /// whose own wait settled while a child of it still waits).
     fn stop_tree(&mut self, instance: &str, clock: impl Clock, kind: StopKind) -> Status {
         let Some(at) = self.instances.iter().position(|i| i.unit == instance) else {
@@ -1250,7 +1250,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     /// Returns each instance asked, with the outcome; an app already stopping is `Ok` and keeps
     /// its grace. With `with_lifecycle` (RUY-1099) each one gets the save wait of `stop`, all at
     /// once, but its grace counts from its `Stopping`: the save window is part of `STOP_GRACE`
-    /// (an instance whose Close game still waits for its save too), so the bound of
+    /// (an instance whose Close app still waits for its save too), so the bound of
     /// `shutdown::STOP_ALL_WAIT` holds.
     pub fn stop_all(&mut self, clock: impl Clock + Copy) -> Vec<(String, Status)> {
         let units: Vec<String> = self.instances.iter().map(|i| i.unit.clone()).collect();
@@ -1270,8 +1270,9 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
 
     /// Ends the app at once (RUY-736, the closing screen's Force quit): SIGKILL to the unit, if it
     /// is still loaded, and every scope of the app (`Spawner::kill`). A starting, running, stopping
-    /// or frozen app of the signed-in profile (`active`; `None` in development mode, no check); a
-    /// frozen one is not thawed (the kill ends it anyway). The instance is then stopping and its end
+    /// or frozen app of the signed-in profile (`active`; `None` in development mode, no check). The
+    /// kill itself thaws a frozen one first (`Spawner::kill`, ADR-052 point 6), and that thaw is not
+    /// announced: `AppExited` is its only signal. The instance is then stopping and its end
     /// is "killed". `tick` sends no second kill for it; a second `kill` does. `clock` gives the
     /// start of the stop for an app that was not stopping yet.
     ///
@@ -1915,7 +1916,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     /// frozen again (`freeze_at`). When it or a child of it is frozen, app-run cannot reap the
     /// dead game and end, so the unit is thawed (the unit and the app's remaining own scopes), a
     /// reclaim still running cancelled first as in `thaw_one`; a failed thaw is followed by a kill
-    /// (cgroup v2 delivers SIGKILL to frozen tasks). Either way its `Exited` follows and is
+    /// (which tries the thaw once more; cgroup v2 delivers SIGKILL to frozen tasks). Either way its `Exited` follows and is
     /// reported as usual ("killed" for a signal, "crashed" for a non-zero exit). Nothing is
     /// announced here: no `FrozenChange`, no `Resume`; the app's end is its only signal. This
     /// thaw is not a Thaw call: the sleep does not gate it. An unknown or ended unit, and a second
@@ -4258,11 +4259,18 @@ mod tests {
         assert_eq!(s.freeze(&unit, Some("p1"), Instant::now()), Status::Ok);
         let calls = s.spawner.calls().len();
         assert_eq!(s.kill(&unit, Some("p1"), Instant::now()), Status::Ok);
-        // Not thawed first: the kill ends a frozen process anyway.
+        // The kill thaws by itself (`spawner::thaw_and_kill`), and that thaw is not announced.
         assert_eq!(
             s.spawner.calls()[calls..],
             [format!("kill {unit}")],
             "only the kill"
+        );
+        assert_eq!(
+            s.take_frozen_changes()
+                .iter()
+                .map(|c| c.frozen)
+                .collect::<Vec<_>>(),
+            [true]
         );
         assert_eq!(s.list()[0].state, State::Stopping);
         // A second Kill sends it again.
@@ -5617,7 +5625,7 @@ mod tests {
         let t1 = t0 + Duration::from_secs(3);
         s.tick(t1 - Duration::from_millis(1));
         assert!(!s.spawner.calls().contains(&format!("stop {unit}")));
-        // Settled: the SIGTERM, and Close game's whole grace starts now.
+        // Settled: the SIGTERM, and Close app's whole grace starts now.
         assert_eq!(s.saved(&unit, t1), Status::Ok);
         assert_eq!(s.spawner.calls().last(), Some(&format!("stop {unit}")));
         assert_eq!(s.saved(&unit, t1), Status::UnknownInstance, "settled once");
@@ -5724,7 +5732,7 @@ mod tests {
         assert_eq!(s.spawner.calls().last(), Some(&format!("stop {unit}")));
         // The answer that comes late changes nothing.
         assert_eq!(s.saved(&unit, t1), Status::UnknownInstance);
-        // Close game: the whole grace from the SIGTERM.
+        // Close app: the whole grace from the SIGTERM.
         killed_at(&mut s, &unit, t1 + STOP_GRACE);
     }
 

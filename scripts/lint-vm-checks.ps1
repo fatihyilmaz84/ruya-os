@@ -607,13 +607,28 @@ try {
     $checksParam = $qa.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq "Checks" }
     $defaultChecks = @(& ([scriptblock]::Create($checksParam.DefaultValue.Extent.Text)))
     $needing = @($defaultChecks | Where-Object { Get-CheckNeedsProfile $_ $Scripts })
-    $wantNeeding = @("vm-x11-check.sh", "vm-library-check.sh steam", "vm-platform-check.sh")
+    $wantNeeding = @("vm-session-check.sh services-lost", "vm-x11-check.sh", "vm-library-check.sh steam", "vm-platform-check.sh")
     $orderWarn = @(Get-QueueOrderWarnings $defaultChecks $Scripts)
     if ($orderWarn) { $problems.Add("vm-queue.ps1's default queue puts a check that needs a profile after one that signs out: $($orderWarn -join ' | ')") }
     foreach ($d in $defaultChecks) { if ($script:VmManualChecks.ContainsKey($d)) { $problems.Add("vm-queue.ps1's default queue lists '$d', which needs a person or a machine the queue lacks") } }
     # `display` leaves its app open on purpose; the checks after it need a console on which nothing runs (RUY-2281).
-    $displayAt = [array]::IndexOf($defaultChecks, "vm-session-check.sh display")
-    if ($displayAt -ge 0 -and $defaultChecks[$displayAt + 1] -ne "vm-session-check.sh display-clean") { $problems.Add("vm-queue.ps1's default queue does not run 'vm-session-check.sh display-clean' right after 'display': its app would run on under the checks after it") }
+    $displayProblem = Get-QueueDisplayProblem $defaultChecks
+    if ($displayProblem) { $problems.Add("vm-queue.ps1's default queue: $displayProblem") }
+    # A list given with -Checks: refused, with what to add (RUY-2308).
+    $dq = "vm-session-check.sh display"
+    foreach ($e in @(
+        @(@("vm-a.sh", $dq, "$dq-clean", "vm-b.sh"), ""), @(@("vm-a.sh", "vm-session-check.sh check"), ""),
+        @(@($dq, "vm-b.sh check", "$dq-clean"), "*display-clean' right after it: 'vm-b.sh check' would run*Add it there*-KeepDisplay*"),
+        @(@("vm-a.sh", $dq), "*its app would stay*"), @(@("vm-session-check.sh  display ", "vm-b.sh"), "*'vm-b.sh' would run*"),
+        @(@($dq, "$dq-clean", $dq, "vm-c.sh"), "*'vm-c.sh' would run*")
+    )) {
+        $got = "$(Get-QueueDisplayProblem $e[0])"
+        if (($e[1] -eq "" -and $got) -or ($e[1] -and $got -notlike $e[1])) { $problems.Add("queue display: '$($e[0] -join ', ')' gives '$got', want '$($e[1])'") }
+    }
+    # The refusal stands before the first thing the queue touches (read, not run: a queue that did not refuse would boot a VM).
+    if ([IO.File]::ReadAllText((Join-Path $Scripts "vm-queue.ps1")) -notmatch '(?s)^(?:(?!Get-Process qemu|Remove-Item|smoke-test\.ps1"\)).)*\n\$Checks = @\(Get-QueueOrder [^\n]*\n\$displayProblem = Get-QueueDisplayProblem \$Checks\r?\nif \(\$displayProblem -and -not \$KeepDisplay\) \{ Write-Host "REFUSED [^\n]*; exit 1 \}') {
+        $problems.Add("vm-queue.ps1 does not refuse a -Checks list with an uncleaned 'display' before it does anything else")
+    }
     if ($defaultChecks.Count -lt 10 -or ($needing -join "|") -ne ($wantNeeding -join "|")) { $problems.Add("vm-queue.ps1 default checks ($($defaultChecks.Count)): those that sign a profile in are '$($needing -join ' | ')', want '$($wantNeeding -join ' | ')'") }
     # The dispatch reader on one fixture per shape (RUY-890): the canonical forms are read, every other
     # top-level mention of $1 (or of a name assigned from it) fails, never counts as single-mode.

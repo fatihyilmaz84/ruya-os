@@ -407,7 +407,7 @@ Only what is built is in the contract; each of the others comes into the XML wit
 
 | Situation | What happens |
 |---|---|
-| The game runs or is paused | Everything can be seen; `Keep`, `Delete` and `Restore` answer `running`. The app offers **Close game**; the shell closes it as the Hub does (it may save), then the app reads the list again before the player confirms |
+| The game runs or is paused | Everything can be seen; `Keep`, `Delete` and `Restore` answer `running`. The app offers **Close app**; the shell closes it as the Hub does (it may save), then the app reads the list again before the player confirms |
 | Disk full | A game's write fails with the old save whole; a version, restore or copy stops before it changes anything (`no-space`) |
 | Uninstall | Data and versions stay (today's default). With "Also delete saved data" both go, for every profile (§4.1 "Removing data") |
 | An app of another maker takes the id | RUY-2142 decides who gets the data, before SV-3b. Restoring a version made under another maker answers `other-maker` and needs the shell's card |
@@ -463,7 +463,7 @@ Not covered: states, memory cards, emulators at level 0, a port that got its ROM
 | **Older versions** | Row: "21 Dec, 21:40", detail the reason and the newest save in it: "After playing · Before the lighthouse" (or "Before restoring", "After a crash", "Your copy"; a block: its size), value "Kept" when kept. **A deleted save is a row of its own, and these stand first**: its title and picture, detail "Deleted 20 Dec · 29 days left". Accept: a sheet with what is in it and **Restore this version** (for a deleted save **Restore**; focused) (P6), **Keep** / **Don't keep**, **Delete…** (the shell's card: it cannot be undone) |
 | **Older versions of one save** | From the save's sheet (P5): the versions that have this save, with its progress then. The sheet is the same; Restore puts back **this save only** |
 | **Restore confirm** | `DialogCard`: "Restore the version of 21 Dec, 21:40?" and **how much goes back**: "The saves and save states of Lanternfall from that day come back. Ones you added later stay. What you have now is kept as an older version." A game's block: "All game data of Star Hopper goes back to that day, its settings too. What you have now is kept as an older version." An emulator's block (an app that names systems in `x-ruya-systems`): "The saves of every game in Retro Box go back to that day, its settings too. What you have now is kept as an older version." One save: "Only this save changes. The one you have now is kept as an older version." **Cancel** (focused), **Restore**; Back and Cancel return to the sheet. A deleted save is restored without this question, unless the game has made a new save in that slot: then the one-save question comes |
-| **Running** | On Restore, Delete and Keep the shell's `close-game` card comes at once, no question of the app before it (P7): "Close Snes Player first?" / "Saves can't change while it is running. It may save once more when it closes. Anything it has not saved is lost." **Cancel** (focused), **Close game**; below: "Asked by Saves." Then the app reads the list again and asks the restore question |
+| **Running** | On Restore, Delete and Keep the shell's `close-game` card comes at once, no question of the app before it (P7): "Close Snes Player first?" / "Saves can't change while it is running. It may save once more when it closes. Anything it has not saved is lost." **Cancel** (focused), **Close app**; below: "Asked by Saves." Then the app reads the list again and asks the restore question |
 | **`delete-version`** (shell) | "Delete the version of 20 Dec, 22:35?" or "Delete “The old mill” for good?" / "This can't be undone. Your current saves stay." **Cancel** (focused), **Delete** |
 
 **Undo (P8).** Delete asks nothing, because it can be undone: it acts, and a line above the hint bar says "“Harbour gate” was deleted." with **Undo** on the Menu button, until the next act, until the page or the app is left (Guide too), or until the list changes under it. The same line reports a restore, with Undo, and "A copy was kept.", "Keeping a copy…" and "Not enough free space. Nothing was changed." without. Undo is the options button's one named act on this page (`02` §1.7). The focus never moves to the line.
@@ -489,7 +489,7 @@ Not covered: states, memory cards, emulators at level 0, a port that got its ROM
 | “Harbour gate” was deleted. / Undo / A copy was kept. | “Liman kapısı” silindi. / Geri al / Bir kopya saklandı. |
 | Deleted, 29 days left / Deleted 20 Dec · 29 days left | Silindi, 29 gün kaldı / Silindi: 20 Ara · 29 gün kaldı |
 | Its saves were deleted. They stay here for 29 more days. | Kayıtları silindi. 29 gün daha burada kalır. |
-| Close Snes Player first? / Close game / Asked by Saves. | Önce Snes Player kapatılsın mı? / Oyunu kapat / İsteyen: Kayıtlar. |
+| Close Snes Player first? / Close app / Asked by Saves. | Önce Snes Player kapatılsın mı? / Uygulamayı kapat / İsteyen: Kayıtlar. |
 | Saves can't change while it is running. It may save once more when it closes. Anything it has not saved is lost. | Çalışırken kayıtlar değiştirilemez. Kapanırken bir kez daha kaydedebilir. Kaydetmediği her şey kaybolur. |
 | Delete the version of 20 Dec, 22:35? / Delete “The old mill” for good? | 20 Ara 22:35 sürümü silinsin mi? / “Eski değirmen” kalıcı olarak silinsin mi? |
 | This can't be undone. Your current saves stay. | Bu geri alınamaz. Şimdiki kayıtlarınız kalır. |
@@ -544,7 +544,7 @@ The **first round** is the 13 tickets below, in this order. The Saves app joins 
 | 8 | SV-7a (RUY-147) | The Saves app: Games, a game, older versions (RUY-147 rewritten) | M | SV-5, SV-9a |
 | 9 | SV-3b (RUY-2210) | Agent: restore, delete, journal, recovery | M | SV-3a, RUY-2142 |
 | 10 | SV-4b (RUY-2211) | Writing runs, the launch hold, the door's writing members | M | SV-3b, SV-5 |
-| 11 | SV-7b (RUY-2212) | Restore, delete and Close game in the app | S | SV-7a, SV-4b |
+| 11 | SV-7b (RUY-2212) | Restore, delete and Close app in the app | S | SV-7a, SV-4b |
 | 12 | SV-18a (RUY-2213) | The fd rule and its opener in a shared crate | S | none |
 | 13 | SV-18 (RUY-2214) | Slot pictures; the app joins the image | M | SV-18a, SV-4a, SV-7b |
 

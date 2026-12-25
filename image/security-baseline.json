@@ -24,7 +24,7 @@
     },
     "ruya-inputd.service": {
       "max_exposure": 1.2,
-      "reason": "own user ruya-input, no caps, no IP; reads /dev/input, uinput; no PrivateNetwork (the udev monitor, 06-input.md section 3); measured 0.0.69-input (RUY-3)"
+      "reason": "own user ruya-input, no caps, no IP; reads /dev/input, uinput; opens /dev/uhid (DeviceAllow and the group of the node, root:ruya-input 0660, RUY-2301: pads the kernel's own HID drivers run; a compromised service could offer those drivers any device; no other user is in the group); no PrivateNetwork (the udev monitor, 06-input.md section 3); measured 0.0.69-input (RUY-3)"
     },
     "ruya-library.service": {
       "max_exposure": 0.8,

@@ -1847,7 +1847,7 @@ impl<B: Backend> Router<B> {
             }
             Origin::Foreign => self.foreign_event(sysname, &ev.devname, &why, now),
             Origin::Trusted => self.foreign.forget(sysname),
-            Origin::Physical => {}
+            Origin::Physical | Origin::Unjudged => {}
         }
     }
 

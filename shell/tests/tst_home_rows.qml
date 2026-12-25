@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 import "ItemTexts.js" as ItemTexts
 import "LiveRows.js" as LiveRows
 
@@ -1418,7 +1419,7 @@ Item {
                 return
             }
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused)
+            tryVerify(() => HubKeys.onFront(tc))
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)                          // Home
             tryVerify(() => !tc.shell.appOpen)

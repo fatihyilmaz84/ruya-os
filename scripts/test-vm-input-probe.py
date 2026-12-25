@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Host test of scripts/vm-input-probe.py's signal listener (RUY-594) and of its players helpers (RUY-121:
 JoinPlayer's (su) reply, a u argument, ListPlayers' busctl JSON) and its seathold helpers (RUY-627: a seat's
-row, the removes in udevadm monitor's output): Bus reads a signal's member from the
+row, the removes in udevadm monitor's output) and its `match` step with each FAIL provoked (RUY-2301): Bus reads a signal's member from the
 header, and `listen` prints "heard <member>" for Input1's signals and "bus <member>" for the bus's own, and
 nothing for a method reply. The VM check (vm-input-check.sh signals) relies on that split. Run by
 scripts/test-vm-checks.sh. Prints "    ok   ..." and "    FAIL ..." lines like that script; exit 1 on a failure."""
@@ -18,7 +18,7 @@ import types
 sys.dont_write_bytecode = True
 here = os.path.dirname(os.path.abspath(__file__))
 # The probe imports Linux-only modules at the top; the parts tested here do not use them.
-for name in ("fcntl", "pwd"):
+for name in ("fcntl", "grp", "pwd"):
     if name not in sys.modules:
         try:
             __import__(name)
@@ -383,6 +383,109 @@ check("nodes FAILS when the navigation keyboard (ruya-inputd's own) has no uacce
       n == 1 and "FAIL: the navigation keyboard /dev/input/event7" in text, text)
 
 # --- pad_rows (RUY-719): wait for every one of the check's own pads, not the first listed -----------------------
+# RUY-2301: cmd_match on a fake console. One dictionary holds what the console answers; each case breaks one answer and
+# names the FAIL it must give. The stubs replace what reads the console, not a judgment.
+OWN_NODES = [("/dev/input/event20", "pad"), ("/dev/input/event21", "motion"), ("/dev/input/event22", "touchpad"),
+             ("/dev/input/event23", "headset jack"), ("/dev/input/mouse0", "mouse"), ("/dev/hidraw3", "hidraw")]
+HARDWARE = {"owner": "root", "acl": ["user:ruya-input:rw-", "user:ruya-shell:rw-"], "tags": ["uaccess"], "libinput": ""}
+
+
+def match_world(**broken):
+    world = {
+        "shell": True, "modules": {"uhid", "hid_playstation", "hid_nintendo"},
+        "uhid": {"owner": "root", "group": "ruya-input", "mode": "0o660", "named": [], "others in the group": []},
+        "opens": {("ruya-input", "/dev/uhid")}, "own nodes": OWN_NODES, "add": {}, "change": {},
+        "root pad": dict(HARDWARE, origin="trusted"), "le pad": dict(HARDWARE, origin=""),
+        "listed": [probe.MATCH_ROOT, probe.MATCH_LE], "inputd log": "", "logind log": "", "left": [],
+    }
+    world.update(broken)
+    return world
+
+
+def run_match(world):
+    triggered = [False]
+    clock = [0.0]
+
+    class Pad:
+        def __init__(self, phys, mac, bus="usb", name=None):
+            self.made = {probe.MATCH_OWN: world["own nodes"],
+                         probe.MATCH_ROOT: [("/dev/input/event3%d" % i, "n") for i in range(4)] + [("/dev/hidraw4", "hidraw")],
+                         probe.MATCH_LE: [("/dev/input/event4%d" % i, "n") for i in range(3)] + [("/dev/hidraw5", "hidraw")]}[name]
+
+        def nodes(self):
+            return self.made
+
+        def close(self):
+            self.made = world["left"]
+
+    def state(node):
+        if node.startswith("/dev/input/event3"):
+            return world["root pad"]
+        if node.startswith("/dev/input/event4"):
+            return world["le pad"]
+        return dict(probe.MATCH_LOCKED, **world["change" if triggered[0] else "add"].get(node, {}))
+
+    def run(cmd, **kw):
+        triggered[0] = triggered[0] or cmd[:2] == ["udevadm", "trigger"]
+        return types.SimpleNamespace(stdout="", returncode=0)
+
+    stubs = {
+        "shell_running": lambda: world["shell"], "uhid_node": lambda: world["uhid"], "uhid_stand_in": Pad,
+        "opens_as": lambda user, node: ((user, node) in world["opens"], "open refused EACCES"), "match_state": state,
+        "devices": lambda: [{"name": n} for n in world["listed"]],
+        "journal_since": lambda since, unit="ruya-inputd": world["logind log" if unit == "systemd-logind" else "inputd log"],
+        "subprocess": types.SimpleNamespace(run=run),
+        "time": types.SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda t: clock.__setitem__(0, clock[0] + t),
+                                      strftime=lambda f: "now"),
+    }
+    saved = {k: getattr(probe, k) for k in stubs}
+    isdir = os.path.isdir
+    buf = io.StringIO()
+    try:
+        for k, v in stubs.items():
+            setattr(probe, k, v)
+        os.path.isdir = lambda p: os.path.basename(p) in world["modules"]
+        with contextlib.redirect_stdout(buf):
+            n = probe.cmd_match(types.SimpleNamespace(user="ruya-p1", other="ruya-p2"))
+    finally:
+        os.path.isdir = isdir
+        for k, v in saved.items():
+            setattr(probe, k, v)
+    return n, buf.getvalue()
+
+
+n, text = run_match(match_world())
+check("match passes on a console with the rules of RUY-2301", n == 0 and "FAIL:" not in text and text.count("PASS:") > 20, text)
+open_uhid = {("ruya-input", "/dev/uhid")}
+for case, broken, needle in (
+        ("the shell is not running", {"shell": False}, "FAIL: the shell is not running"),
+        ("a driver is not loaded", {"modules": {"uhid", "hid_playstation"}}, "FAIL: module hid_nintendo is not loaded"),
+        ("/dev/uhid is world-accessible", {"uhid": dict(match_world()["uhid"], mode="0o666")}, "FAIL: /dev/uhid: "),
+        ("/dev/uhid belongs to ruya-input", {"uhid": dict(match_world()["uhid"], owner="ruya-input")}, "FAIL: /dev/uhid: "),
+        ("a user joined the group", {"uhid": dict(match_world()["uhid"], **{"others in the group": ["ruya-p1"]})}, "FAIL: /dev/uhid: "),
+        ("ruya-input cannot open /dev/uhid", {"opens": set()}, "FAIL: ruya-input on /dev/uhid"),
+        ("the profile opens /dev/uhid", {"opens": open_uhid | {("ruya-p1", "/dev/uhid")}}, "FAIL: ruya-p1 on /dev/uhid"),
+        ("the shell opens /dev/uhid", {"opens": open_uhid | {("ruya-shell", "/dev/uhid")}}, "FAIL: ruya-shell on /dev/uhid"),
+        ("the driver made too few nodes", {"own nodes": OWN_NODES[:3]}, "'RuyaOS Check Own Pad': only "),
+        ("the hidraw node is root's", {"add": {"/dev/hidraw3": {"owner": "root"}}}, "FAIL: add: /dev/hidraw3 (hidraw)"),
+        ("the pad has the shell's entry", {"add": {"/dev/input/event20": {"acl": HARDWARE["acl"]}}}, "FAIL: add: /dev/input/event20 (pad)"),
+        ("the jack is a power switch after a change", {"change": {"/dev/input/event23": {"tags": ["power-switch"]}}},
+         "FAIL: change: /dev/input/event23 (headset jack)"),
+        ("the touchpad is for libinput", {"add": {"/dev/input/event22": {"libinput": ""}}}, "FAIL: add: /dev/input/event22 (touchpad)"),
+        ("a node is not judged ours", {"add": {"/dev/input/event21": {"origin": ""}}}, "FAIL: add: /dev/input/event21 (motion)"),
+        ("a profile opens our hidraw node", {"opens": open_uhid | {("ruya-p2", "/dev/hidraw3")}}, "FAIL: ruya-p2 opens ['/dev/hidraw3']"),
+        ("root's stand-in is not hardware", {"root pad": dict(probe.MATCH_LOCKED)}, "FAIL: 'RuyaOS Check Root Pad': "),
+        ("a Bluetooth pad's name makes it ours", {"le pad": dict(probe.MATCH_LOCKED)}, "HID_PHYS=ruya-input/le': {"),
+        ("ruya-inputd does not read a stand-in", {"listed": [probe.MATCH_ROOT]}, "FAIL: ListDevices has no 'RuyaOS Check LE Pad"),
+        ("ruya-inputd lists our pad", {"listed": [probe.MATCH_ROOT, probe.MATCH_LE, probe.MATCH_OWN]}, "FAIL: ruya-inputd reads our pad"),
+        ("ruya-inputd's journal has our pad", {"inputd log": "ruya-inputd: using RuyaOS Check Own Pad (x)"}, "FAIL: ruya-inputd reads our pad"),
+        ("logind watches the jack", {"logind log": "Watching system buttons on /dev/input/event23 (x)"},
+         "FAIL: logind watches ['/dev/input/event23']"),
+        ("a node stays behind", {"left": [("/dev/hidraw3", "hidraw")]}, "FAIL: nodes left")):
+    n, text = run_match(match_world(**broken))
+    check("match FAILS when " + case, n >= 1 and any(needle in l for l in text.splitlines() if l.startswith("FAIL:")), text)
+
+
 def run_pad_rows(listing_by_call):
     """listing_by_call(n) is ListDevices' rows at the n-th call; returns pad_rows' answer."""
     saved = {k: getattr(probe, k) for k in ("devices", "time")}

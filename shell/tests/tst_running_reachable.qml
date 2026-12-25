@@ -181,7 +181,7 @@ Item {
             const app = addWindow({ pid: Session.mockPidOf(racer) })
             tryVerify(() => app.activeFocus, 2000)
             openHub()
-            HubKeys.goTo(tc, "to:org.example.Puzzle")
+            HubKeys.goTo(tc, "app:org.example.Puzzle")
             keyClick(Qt.Key_Return)
             verify(Notifications.dontInterrupt && Notifications.appInFront)
             verify(toastTexts().some(t => t.endsWith("is not ready")), JSON.stringify(toastTexts()))
@@ -199,24 +199,21 @@ Item {
             goHome()
             openHub()
             compare(tc.shell.quickMenuApp, null, "from Home there is no app part")
-            compare(tc.shell.quickMenuOthers.map(o => o.appId).sort(), ["org.example.Puzzle", "org.example.Racer"])
-            compare(tc.shell.quickMenuOthers.find(o => o.appId === "org.example.Racer").hasWindow, true)
-            compare(tc.shell.quickMenuOthers.find(o => o.appId === "org.example.Puzzle").hasWindow, false)
-            const keys = find("systemPanel").tab.list.controlsOf("running")      // the running strip (T-471)
-            verify(keys.includes("to:org.example.Racer"), "a tile for the game with a window")
-            verify(keys.includes("to:org.example.Puzzle"), "and one for the game without")
-            compare(find("systemPanel").currentRow, "running", "the first row is the running strip")
-            verify(focusedKey().startsWith("to:"), "on a running game")
+            compare(tc.shell.hubApps.filter(a => !a.front).map(o => o.appId).sort(), ["org.example.Puzzle", "org.example.Racer"])
+            verify(tc.shell.windowOf("org.example.Racer") !== undefined && tc.shell.windowOf("org.example.Puzzle") === undefined)
+            compare(find("systemPanel").itemKeys.slice().sort(), ["app:org.example.Puzzle", "app:org.example.Racer"],
+                    "a row for the game with a window and one for the game without")
+            compare(focusedKey(), find("systemPanel").itemKeys[0], "on the first of them")
 
-            HubKeys.goTo(tc, "to:org.example.Puzzle")                    // no window yet: says so, the Hub stays
+            HubKeys.goTo(tc, "app:org.example.Puzzle")                    // no window yet: says so, the Hub stays
             keyClick(Qt.Key_Return)
             tryVerify(() => toastTexts().some(t => t.endsWith("is not ready")), 2000)
             verify(find("systemPanel").open, "the Hub stays open")
-            verify(find("quickMenuItem_to:org.example.Puzzle").focused)
+            verify(find("quickMenuItem_app:org.example.Puzzle").focused)
             compare(Session.mockCalls().filter(c => c.startsWith("stop")), [], "nothing harmful happened")
             verify(recordOf(puzzle) !== undefined)
 
-            HubKeys.goTo(tc, "to:org.example.Racer")
+            HubKeys.goTo(tc, "app:org.example.Racer")
             keyClick(Qt.Key_Return)
             tryVerify(() => app.activeFocus, 2000, "Switch to opens the game")
             tryVerify(() => !find("systemPanel").open)
@@ -233,7 +230,7 @@ Item {
             goHome()
             tryVerify(() => recordOf(racer).frozen === true, 2000)
             openHub()
-            HubKeys.goTo(tc, "to:org.example.Racer")
+            HubKeys.goTo(tc, "app:org.example.Racer")
             keyClick(Qt.Key_Return)
             tryVerify(() => app.activeFocus, 2000)
             tryVerify(() => recordOf(racer).frozen !== true, 2000, "thawed")
@@ -271,7 +268,7 @@ Item {
             tryVerify(() => !find("systemPanel").open)
             goHome()
             openHub()
-            compare(tc.shell.quickMenuOthers.map(o => o.appId), ["org.example.Racer"], "mine only, once")
+            compare(tc.shell.hubApps.filter(a => !a.front).map(o => o.appId), ["org.example.Racer"], "mine only, once")
         }
 
         // Two windows the shell cannot map to one game: it does not guess (Close does not either).
@@ -318,7 +315,7 @@ Item {
             tc.shell.focusApp(w.second)
             goHome()
             openHub()
-            HubKeys.goTo(tc, "to:org.example.Racer")
+            HubKeys.goTo(tc, "app:org.example.Racer")
             keyClick(Qt.Key_Return)
             tryVerify(() => w.second.activeFocus, 2000, "Switch to brings the last window")
             tc.shell.focusApp(w.first)                      // the player had the other in front now

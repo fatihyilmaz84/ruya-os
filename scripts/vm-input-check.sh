@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: caps check close confirm coop fallback forget guide hold join nodes owner players profiles restart seathold security shell shutdown shutdown-verify signals start startpad twopads uinput useractive
+# modes: caps check close confirm coop fallback forget guide hold join match nodes owner players profiles restart seathold security shell shutdown shutdown-verify signals start startpad twopads uinput useractive
 # signs-out: fallback shell
 # Checks Ruya Input (ruya-inputd, org.ruyaos.Input1, RUY-3 / T-367) inside a running VM, as root:
 # the service runs as ruya-input, a uinput "physical" pad gets a virtual Xbox 360-style pad for
@@ -9,9 +9,9 @@
 # is back within 0.5 s. The restart step (RUY-597) runs three kills and passes when the MEDIAN is at most
 # 500 ms and the worst at most 1000 ms: the first run after heavy checks is slow (644 ms once; a lone re-run
 # gave 190-426 ms), and the 1000 ms ceiling still catches a real regression. Copy and run (boot with plain smoke-test.ps1 -Keep):
-#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-input-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py root@127.0.0.1:/root/
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-input-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py scripts/vm_uhid_pad.py root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/   (join)
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-input-check.sh [check|restart|security|caps|profiles|forget|shell|close|shutdown|shutdown-verify|fallback|confirm|hold|twopads|startpad|guide|owner|nodes|uinput|start|useractive|signals|players|seathold|coop|join]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-input-check.sh [check|restart|security|caps|profiles|forget|shell|close|shutdown|shutdown-verify|fallback|confirm|hold|twopads|startpad|guide|owner|nodes|uinput|match|start|useractive|signals|players|seathold|coop|join]
 # The probe's stand-in pads are root's uinput devices, which root vouches for (vm_uinput_trust.py next to the probe,
 # RUY-1063): a uinput device nobody vouched for is foreign and ruya-inputd never reads it.
 # `startpad` (RUY-837) with the shell stopped like `twopads`: a uinput pad signs the profile in; the profile user opens no
@@ -92,6 +92,12 @@
 # or power-switch tag, LIBINPUT_IGNORE_DEVICE=1) and ruya-inputd logs no "using" line for them; after a restart of
 # ruya-inputd its navigation keyboard has its marker (/run/ruya-input/own/inputN), RUYA_INPUT_ORIGIN=own and uaccess,
 # the shell holds the new node open, and a virtual pad made in the route app carries the marker too. Run it alone.
+# `match` (RUY-2301, 06 section 3) with the shell running: pads made through /dev/uhid (vm_uhid_pad.py next to this script).
+# /dev/uhid is root:ruya-input 0660 and opens for ruya-input, not for a profile user or ruya-shell; uhid, hid_playstation and
+# hid_nintendo are loaded; every node of a stand-in DualSense with HID_PHYS ruya-input/check (pad, motion, touchpad, headset
+# jack, mouse, hidraw) is ruya-input's, 0600, own, untagged at add and after a change, nobody else opens it, ruya-inputd does
+# not read it and logind does not watch it; two more stand-ins (root's with another phys, one on the Bluetooth bus whose name
+# spells our phys) are hardware that ruya-inputd reads. RUY-2305 extends it with the service's own pads. Run it alone.
 # `nodes` (RUY-446) checks the virtual pad node (phys ruya-input/pad<n>) the way 06 section 3 rule 3 says: ruya-input's,
 # user rw and nothing for group and other (getfacl; stat's group bits show the ACL mask), no uaccess tag, no ACL entry for
 # ruya-shell, the profile user's entry; the navigation keyboard keeps uaccess, a ruya-input/kbm* node that ruya-inputd did
@@ -122,7 +128,7 @@
 # /root. Run it after `check` or alone; it signs in the first profile (no PIN, or PIN 1234). On an empty profile store it creates the admin "Check Admin" (PIN 1234)
 # and a standard "Check Kid"; with one profile it adds "Check Other" with that admin's PIN 1234.
 # Profiles that were there are used as they are; the ones the check made stay (a fresh disk).
-# `close` (RUY-611) closes a running game from the Hub the way a player does (Guide, Down, Right, Return on Close game, injected by
+# `close` (RUY-611) closes a running game from the Hub the way a player does (Guide, Menu, Down, Return on Close app, injected by
 # vm-inject-key.py): the game's virtual pad must stay until its unit is gone (a game saves its controller choice on quit;
 # LibreQuake saved joy_device -1 after its pads were destroyed under it), so the journal shows no "virtual pad ... destroyed"
 # before the last journal line of the game's unit, the route stays overlay with the game's instance until the exit and is
@@ -156,10 +162,11 @@ fail=0
 ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 # The probe in a directory the profile users can read, with the modules it imports: its D-Bus client
-# (vm_dbus.py, RUY-157) and the vouching its stand-in devices need (vm_uinput_trust.py, RUY-1063).
+# (vm_dbus.py, RUY-157), the vouching its stand-in devices need (vm_uinput_trust.py, RUY-1063) and the
+# uhid stand-ins (vm_uhid_pad.py, RUY-2301).
 install_probe() {
     install -m 0644 "$probe" "$1/vm-input-probe.py"
-    for m in vm_dbus.py vm_uinput_trust.py; do
+    for m in vm_dbus.py vm_uinput_trust.py vm_uhid_pad.py; do
         [ -f "$here/$m" ] && install -m 0644 "$here/$m" "$1/$m"
     done
     return 0
@@ -592,8 +599,8 @@ shell_check() {
 
 # The start `close` and `shutdown` share (RUY-611, RUY-1238): a seated test pad (vm-input-probe.py, `pad_secs`
 # seconds, immune to the SSH session's hang-up), the Wayland test app launched as $me and in front with its virtual
-# pad, then the Guide's Hub over it, which freezes it and keeps that pad. Sets the caller's `inst`, `padpid` and
-# `node_before`; returns 1 after a FAIL that leaves nothing to check (the pad stopped again). Needs the shell, the
+# pad, then the Guide's Hub over it, which freezes it and keeps that pad. Sets the caller's `inst`, `padpid`,
+# `node_before` and `hub_since` (when Guide was pressed: the shell's focus lines count from there, vm_walk.py); returns 1 after a FAIL that leaves nothing to check (the pad stopped again). Needs the shell, the
 # Wayland test app, the probe and vm-inject-key.py in /root, like shell_check.
 hub_over_test_app() { # <pad_secs>
     local wclient=${fixture_ns}.TestWaylandClient ssvc=org.ruyaos.Session1 spath=/org/ruyaos/Session1 out n=0
@@ -616,6 +623,7 @@ hub_over_test_app() { # <pad_secs>
     wait_pad present 5 && ok "the test pad has a virtual pad for $me ($(virtual_pad))" || bad "no virtual pad with the app in front"
     node_before="$(virtual_pad)"
 
+    hub_since="$(date +%s.%N)"
     python3 /root/vm-inject-key.py guide >/dev/null 2>&1
     wait_route overlay 10 && ok "Guide opened the Hub: the route is overlay" || bad "with the Hub open the route reads '$(route_now)'"
     n=0; until [ "$(frozen_count)" -ge 1 ] || [ "$n" -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
@@ -623,24 +631,25 @@ hub_over_test_app() { # <pad_secs>
     [ -n "$node_before" ] && [ "$(virtual_pad)" = "$node_before" ] && ok "the frozen app keeps its virtual pad ($node_before)" || bad "under the Hub the virtual pad is '$(virtual_pad)', before it was '$node_before'"
 }
 
-# RUY-611: Close game from the Hub keeps the game's virtual pads until its unit is gone.
+# RUY-611: Close app from the Hub keeps the game's virtual pads until its unit is gone.
 close_check() {
-    echo "--- Close game from the Hub keeps the pads until the game has exited (RUY-611)"
+    echo "--- Close app from the Hub keeps the pads until the game has exited (RUY-611)"
     local ssvc=org.ruyaos.Session1 spath=/org/ruyaos/Session1
-    local inst padpid node_before closets unit_ts destroyed_ts first n=0
+    local inst padpid node_before hub_since closets unit_ts destroyed_ts first out n=0
     hub_over_test_app 300 || return
 
-    # Resume is focused when the Hub opens: Down, then Right is Close game (it shares the row with Home), Return.
+    # The app's row is focused when the Hub opens: Menu opens its options on Resume, Down is Close app, Return (RUY-2034).
     closets="$(date +%s.%N)"
-    python3 /root/vm-inject-key.py down right return >/dev/null 2>&1
+    out="$(python3 /root/vm-inject-key.py --since "$hub_since" 'menu@quickMenuItem_app:.*' down return@optionsMenu 2>&1)" \
+        || { bad "Close app was not pressed: $out"; kill "$padpid"; stop_all_apps >/dev/null 2>&1; return; }
     n=0
     until ! runuser -u ruya-shell -- busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>/dev/null | grep -q "$inst" || [ "$n" -ge 100 ]; do
         sleep 0.1; n=$((n + 1))
     done
     if runuser -u ruya-shell -- busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>/dev/null | grep -q "$inst"; then
-        bad "Close game from the Hub did not end $inst (did the key presses reach the Hub?)"
+        bad "Close app from the Hub did not end $inst (did the key presses reach the Hub?)"
     else
-        ok "Close game ended $inst"
+        ok "Close app ended $inst"
     fi
     wait_route shell 10 && ok "after the exit the route is shell" || bad "after the exit the route reads '$(route_now)'"
     wait_pad gone 5 && ok "... and the virtual pad is gone" || bad "a virtual pad still exists after the exit: $(virtual_pad)"
@@ -681,11 +690,12 @@ shutdown_state=/root/vm-input-shutdown-instance
 shutdown_check() {
     echo "--- a game frozen behind Home keeps its pads through the system going down (RUY-1238): before the reboot"
     local ssvc=org.ruyaos.Session1 spath=/org/ruyaos/Session1
-    local inst padpid node_before
+    local inst padpid node_before hub_since out
     rm -f "$shutdown_state"
     hub_over_test_app 900 || return              # the pad outlives this SSH session until the reboot
-    # Resume is focused when the Hub opens: Down is Home (Close game shares its row, one step right), Return.
-    python3 /root/vm-inject-key.py down return >/dev/null 2>&1
+    # The app's row is focused when the Hub opens and nothing else runs: Down is Home, Return.
+    out="$(python3 /root/vm-inject-key.py --since "$hub_since" down return@quickMenuItem_home 2>&1)" \
+        || { bad "Home was not pressed: $out"; kill "$padpid"; return; }
     sleep 2                                      # Home and the route settle; a Close would have ended it by now
     runuser -u ruya-shell -- busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>/dev/null | grep -q "$inst" \
         && ok "the game still runs ($inst)" || { bad "the game is gone: Down, Return did not choose Home"; kill "$padpid"; return; }
@@ -940,6 +950,19 @@ stopped_shell_probe() {
     confirm_restore
     trap - EXIT
     ok "the compositor is started again"
+}
+
+# The probe's `$1` with the shell left running, from a directory the profile users can read; its lines are shown as they
+# are, and a FAIL: line, a traceback or a non-zero exit fails the check.
+probe_run() {
+    local dir out rc=0
+    dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
+    chmod 0755 "$dir"
+    install_probe "$dir"
+    out="$(cd "$dir" && python3 "$dir/vm-input-probe.py" "$@" 2>&1)" || rc=$?
+    [ -n "$out" ] && echo "$out"
+    if [ "$rc" -ne 0 ] || printf '%s\n' "$out" | grep -qE '^(FAIL:|Traceback )'; then fail=1; fi
+    rm -rf "$dir"
 }
 
 # RUY-583: Start reaches the shell as Qt.Key_Menu (KEY_COMPOSE through xkb; KEY_MENU would be Qt.Key_MenuKB).
@@ -1221,34 +1244,32 @@ owner)
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe owner
     rm -rf "$dir"
     ;;
+match)
+    two_profiles
+    [ -n "$me" ] && [ -n "$other" ] && ok "profiles: $me and $other" || { bad "need two profiles"; exit 1; }
+    for f in vm-input-probe.py vm_uhid_pad.py; do
+        [ -f "$here/$f" ] || { bad "$f is missing: copy it next to this script"; exit 1; }
+    done
+    systemctl is-active ruya-inputd >/dev/null || { bad "ruya-inputd is not active"; exit 1; }
+    echo "--- /dev/uhid, and a pad made through it is ours: every node closed, nobody reads it (RUY-2301)"
+    probe_run match --user "ruya-$me" --other "ruya-$other"
+    ;;
 uinput)
     two_profiles
     [ -n "$me" ] && [ -n "$other" ] && ok "profiles: $me signs in, $other is the other" || { bad "need two profiles"; exit 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; exit 1; }
     [ -f "$here/vm_uinput_trust.py" ] || { bad "vm_uinput_trust.py is missing: copy it next to this script"; exit 1; }
     systemctl is-active ruya-inputd >/dev/null || { bad "ruya-inputd is not active"; exit 1; }
-    dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
-    chmod 0755 "$dir"
-    install_probe "$dir"
     echo "--- /dev/uinput for the signed-in profile only; what a profile makes is foreign; ruya-inputd's devices are marked (RUY-1063)"
-    out="$(cd "$dir" && python3 "$dir/vm-input-probe.py" uinput --user "ruya-$me" --profile "$me" --other "ruya-$other" 2>&1)" && rc=0 || rc=$?
-    [ -n "$out" ] && echo "$out"
-    if [ "$rc" -ne 0 ] || printf '%s\n' "$out" | grep -qE '^(FAIL:|Traceback )'; then fail=1; fi
-    rm -rf "$dir"
+    probe_run uinput --user "ruya-$me" --profile "$me" --other "ruya-$other"
     ;;
 nodes)
     two_profiles
     [ -n "$me" ] && ok "profile $me" || { bad "need a profile"; exit 1; }
-    dir="$(mktemp -d /var/tmp/ruya-input-check.XXXXXX)"
-    chmod 0755 "$dir"
-    install_probe "$dir"
     # The shell stays UP (RUY-581): with it stopped, logind has no session to give an ACL entry and
     # "no ruya-shell entry" could not fail. The probe itself fails when the shell is not running.
     systemctl is-active ruya-inputd >/dev/null || { bad "ruya-inputd is not active"; exit 1; }
-    out="$(cd "$dir" && python3 "$dir/vm-input-probe.py" nodes --user "ruya-$me" --profile "$me" 2>&1)" && rc=0 || rc=$?
-    [ -n "$out" ] && echo "$out"
-    if [ "$rc" -ne 0 ] || printf '%s\n' "$out" | grep -qE '^(FAIL:|Traceback )'; then fail=1; fi
-    rm -rf "$dir"
+    probe_run nodes --user "ruya-$me" --profile "$me"
     ;;
 hold)
     two_profiles

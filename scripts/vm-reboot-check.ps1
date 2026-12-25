@@ -57,7 +57,7 @@ $halves = $null
 if ($Shutdown) { $halves = @{ script = "vm-session-check.sh"; mode = "shutdown"; files = @("vm-session-check.sh"); lib = $true } }   # its shutdown can build the test repository (RUY-1515)
 if ($Jobs) { $halves = @{ script = "vm-store-check.sh"; mode = "reboot-jobs"; files = @("vm-store-check.sh") } }
 if ($PadShutdown) {
-    $halves = @{ script = "vm-input-check.sh"; mode = "shutdown"; files = @("vm-input-check.sh", "vm-input-probe.py", "vm_dbus.py", "vm_uinput_trust.py", "vm-inject-key.py") }
+    $halves = @{ script = "vm-input-check.sh"; mode = "shutdown"; files = @("vm-input-check.sh", "vm-input-probe.py", "vm_dbus.py", "vm_uinput_trust.py", "vm_walk.py", "vm-inject-key.py") }
 }
 $shutdownFailed = $false
 if ($PadShutdown) {
