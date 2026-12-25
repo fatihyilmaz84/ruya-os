@@ -146,6 +146,8 @@ Item {
         function page() { return find("page_" + tc.section) as LibraryPage }
         function bar() { return find(tc.section + "Bar") as FilterBar }
         function grid() { return find(tc.section + "Grid") as ArtGrid }
+        function noMatch() { return find(tc.section + "NoMatch") as FilterEmpty }
+        function clearButton() { return findChild(noMatch(), "filterEmptyClear") }
         function entry() { return find(tc.section + "SearchEntry") as TextEntry }
         function verbs() {
             return ["accept", "options", "back", "tabPrev_tabNext"].map(b => findChild(find("hintBar"), "hint_" + b))
@@ -224,6 +226,87 @@ Item {
             compare(grid().count, all)
             compare(part("filterSearch").text, "Search")
             verify(part("filterSearch").activeFocus)
+        }
+
+        function test_nothing_matches_has_a_way_out_data() { return test_both_pages_data() }
+        function test_nothing_matches_has_a_way_out(data) {
+            start(data.tag, data.scenario)
+            const all = grid().count
+            search("qqq")
+            compare(grid().count, 0)
+            verify(noMatch().visible)
+            verify(clearButton().activeFocus, "the focus is on Clear filters")
+            tryVerify(() => verbs() === "Clear filters|Back|Sections")
+            verify(bar().visible && part("filterSearch").text === "qqq", "the bar says why")
+            keyClick(Qt.Key_Up)
+            tryVerify(() => part("filterSearch").activeFocus, 2000, "Up: the bar's last item")
+            keyClick(Qt.Key_Down)
+            verify(clearButton().activeFocus, "Down enters it again")
+            // Something over the page (the Hub), then the page again.
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open && !page().activeFocus)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => clearButton().activeFocus, 2000)
+            launchSpy.clear()
+            keyClick(Qt.Key_Return)
+            verify(grid().activeFocus, "on the first card")
+            compare([grid().count, grid().currentIndex, page().choice.query], [all, 0, ""])
+            verify(!noMatch().visible)
+            wait(50)
+            compare(launchSpy.count, 0, "the same press opens nothing")
+            search("qqq")
+            verify(clearButton().activeFocus)
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "")
+        }
+
+        // The result was empty before the page had the focus: the page opens on Clear filters.
+        function test_a_page_that_opens_with_no_match_starts_on_clear_filters() {
+            start("games", "")
+            page().choice = LibraryQuery.changed(page().choice, "query", "qqq")
+            page().toContent()
+            tryVerify(() => clearButton().activeFocus)
+        }
+
+        // The one match goes by itself (an uninstall elsewhere), and a match comes.
+        function test_the_library_empties_and_fills_the_result() {
+            start("games", "manygames")
+            search("nine")
+            keyClick(Qt.Key_Down)
+            verify(grid().activeFocus)
+            Library.mockRemoveItem("flatpak:org.example.Game9")
+            tryVerify(() => clearButton().activeFocus, 2000, "no card has the focus")
+            Library.mockAddRom("rom:99999999999999999999999999999999", "Nine Lives", "psx", "aa")
+            tryVerify(() => grid().activeFocus && grid().count === 1, 2000)
+        }
+
+        // Groups are AND: a chip that goes can empty the result, a sheet too; the sheet keeps the focus until Back.
+        function test_the_sheet_and_a_chip_can_empty_the_result() {
+            start("games", "roms")
+            keyClick(Qt.Key_Up)
+            const filter = part("filterButton_0")
+            tryVerify(() => filter.activeFocus)
+            keyClick(Qt.Key_Return)
+            const row = name => find("filterSheetRow_" + name)
+            tryVerify(() => row("source_rom").activeFocus)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)                       // Steam
+            row("system_psx").forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            compare(grid().count, 0)
+            verify(row("system_psx").activeFocus, "the sheet keeps the focus")
+            keyClick(Qt.Key_Escape)
+            verify(filter.activeFocus, "Back returns to the button")
+            keyClick(Qt.Key_Down)
+            verify(clearButton().activeFocus)
+            page().choose(Object.assign(LibraryQuery.defaults(), { source: ["rom", "steam"], system: ["psx"] }))
+            compare(grid().count, 1)
+            bar().forceActiveFocus()
+            tryVerify(() => bar().activeFocus)
+            part("filterChip_source_rom").forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            compare(grid().count, 0)
+            verify(clearButton().activeFocus, "the chip emptied it")
         }
 
         function test_card_size_and_sort_in_the_sheet() {
@@ -314,6 +397,141 @@ Item {
             compare(grid().count, 2000)
             compare(shownSpy.count, 4)
             console.log("a library of 2,000 games: " + tc.times.join(", "))
+        }
+
+        // ---- the room: every UI size, resolution and edge ----
+
+        function rectOf(item) {
+            const p = item.mapToItem(tc.shell, 0, 0)
+            return { left: p.x, top: p.y, right: p.x + item.width, bottom: p.y + item.height }
+        }
+        // The bar's items stand a gap apart, from the left safe edge to the right one (laid out at the next frame).
+        function barFits() {
+            const stops = bar().stops().map(s => rectOf(s))
+            return Math.abs(stops[0].left - host.width * DeviceSettings.overscan) < 1
+                && Math.abs(stops[stops.length - 1].right - host.width * (1 - DeviceSettings.overscan)) < 1
+                && stops.every((s, i) => i === 0 || s.left >= stops[i - 1].right + bar().gap - 1)
+        }
+        function checkBar(what) {
+            tryVerify(() => barFits(), 1000, what + ": the bar fits")
+        }
+        // The message and the button, with the focus on them: under the bar, or in its and the title's place while those are gone.
+        function emptyFits() {
+            const message = rectOf(findChild(noMatch(), "filterEmptyText"))
+            return message.top >= rectOf(bar().opacity === 0 ? find("sectionNav") : bar()).bottom - 0.5
+                && rectOf(clearButton()).bottom <= rectOf(find("hintBar")).top
+        }
+        function checkSheet(which, what) {
+            const opener = part("filterButton_" + which)
+            opener.forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            const sheet = find("filterSheet") as FilterSheet
+            tryCompare(sheet, "slide", 0)
+            const panel = rectOf(findChild(sheet, "filterSheetPanel"))
+            verify(panel.top >= host.height * DeviceSettings.overscan - 0.5 && panel.bottom <= rectOf(find("hintBar")).top, what + ": the sheet is on the screen")
+            fuzzyCompare(panel.right, host.width * (1 - DeviceSettings.overscan), 1, what)
+            verify(panel.left >= host.width * DeviceSettings.overscan, what)
+            for (const r of sheet.pane.settingRows()) {
+                tryVerify(() => r.activeFocus, 2000, what)
+                tryVerify(() => rectOf(r).top >= panel.top && rectOf(r).bottom <= panel.bottom, 2000, what + ": the focused row is whole")
+                keyClick(Qt.Key_Down)
+            }
+            keyClick(Qt.Key_Escape)
+            verify(opener.activeFocus)
+        }
+
+        function test_everything_fits_data() {
+            return [100, 125, 150, 200].map(s => ({ tag: s + " %", scale: s }))
+        }
+        function test_everything_fits(data) {
+            start("games", "roms")
+            Display.setUiScale(data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            // The fullest bar: every value on, and long words.
+            const full = Object.assign(LibraryQuery.defaults(),
+                { source: ["rom", "steam", "flatpak"], system: ["pc", "psx", "snes"], query: "a very long search for nothing at all" })
+            for (const h of [1080, 720]) {
+                for (const edge of [0, 0.05, 0.1]) {
+                    for (const lang of ["en", "tr"]) {
+                        const at = h + "p, edge " + edge + ", " + lang
+                        size(h * 16 / 9, h)
+                        DeviceSettings.overscan = edge
+                        DeviceSettings.language = lang
+                        page().choose(full)
+                        verify(clearButton().activeFocus, at)
+                        tryVerify(() => bar().stops().length > 3)
+                        checkBar(at + ", everything on")
+                        tryVerify(() => emptyFits(), 1000, at + ": the message and the button fit")
+                        keyClick(Qt.Key_Up)
+                        tryVerify(() => bar().activeFocus)
+                        tryCompare(bar(), "opacity", 1)
+                        checkSheet(0, at + ", Filter")
+                        checkSheet(1, at + ", Sort & view")
+                        page().choose(LibraryQuery.defaults())
+                        tryVerify(() => bar().stops().length === 3)
+                        checkBar(at + ", nothing on")
+                    }
+                }
+            }
+        }
+
+        // ---- screenshots (dev.ps1 shots) ----
+
+        function test_zz_screenshots_filters_data() {
+            const rows = []
+            for (const [name, h, scale] of [["1080", 1080, 100], ["720", 720, 100], ["1080-200", 1080, 200]])
+                for (const lang of ["en", "tr"])
+                    rows.push({ tag: name + "-" + lang, h: h, scale: scale, lang: lang })
+            rows.push({ tag: "1080-150-tr", h: 1080, scale: 150, lang: "tr" })
+            return rows
+        }
+        function test_zz_screenshots_filters(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            size(data.h * 16 / 9, data.h)
+            Display.setUiScale(data.scale)
+            DeviceSettings.language = data.lang
+            const save = name => {
+                wait(1200)
+                grabImage(tc.shell).save(shotsDir + "/library-" + name + "-" + data.tag + ".png")
+            }
+            start("games", "collection")
+            tryVerify(() => grid().count === 2000, 5000)
+            save("games")
+            keyClick(Qt.Key_Up)
+            tryVerify(() => part("filterButton_0").activeFocus)
+            save("bar")
+            keyClick(Qt.Key_Return)
+            save("filter-sheet")
+            page().choose(Object.assign(LibraryQuery.defaults(), { system: ["sys5", "sys21"], source: ["rom"] }))
+            for (let i = 0; i < 8; ++i)
+                keyClick(Qt.Key_Down)
+            save("filter-sheet-scrolled")
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Left)
+            save("chips")
+            part("filterButton_1").forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            save("sort-sheet")
+            keyClick(Qt.Key_Escape)
+            page().choose(LibraryQuery.defaults())
+            search("istanbul")
+            save("search")
+            search("qqq")
+            save("no-match")
+        }
+        function test_zz_screenshots_apps_no_match_data() { return [{ tag: "en", lang: "en" }, { tag: "tr", lang: "tr" }] }
+        function test_zz_screenshots_apps_no_match(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            size(1920, 1080)
+            DeviceSettings.language = data.lang
+            start("apps", "apps")
+            wait(1200)
+            grabImage(tc.shell).save(shotsDir + "/library-apps-" + data.tag + ".png")
+            search("qqq")
+            wait(1200)
+            grabImage(tc.shell).save(shotsDir + "/library-apps-no-match-" + data.tag + ".png")
         }
     }
 }

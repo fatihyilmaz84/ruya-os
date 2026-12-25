@@ -146,6 +146,7 @@ qt_add_qml_module(ruyakit
         qml/FilterChip.qml
         qml/FilterSheet.qml
         qml/FilterBar.qml
+        qml/FilterEmpty.qml
         qml/controls/GroupLabel.qml
         qml/controls/SettingNote.qml
         qml/controls/GlyphNote.qml

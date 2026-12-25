@@ -4,7 +4,7 @@ import RuyaShell
 
 // A page of the Library (spec 02 §1, §1.11, 04 §5.8, §5.9): the Games and the Apps page. A filter bar (Search, the chips,
 // Filter, Sort & view) over the grid of 2:3 covers; which items, in which order and at which size is `LibraryQuery`'s answer
-// to the player's `choice`. A library without an item has no bar
+// to the player's `choice`. A result without a card says so with a focused Clear filters; a library without an item has no bar
 // and shows what the page puts in (its Store button, `emptyFocus`).
 // Accept asks the library to launch the item (Library.launch; the shell shows the launch splash and starts it, T-147) or
 // resumes it while it runs; a game with no launch path through Session1 opens its details. A long Accept or Menu opens the
@@ -20,7 +20,7 @@ Page {
     required property string cardPrefix
     property Item emptyFocus: null
 
-    headOpacity: grid.headOpacity
+    headOpacity: Math.min(grid.headOpacity, 1 - noMatch.risen)
     focusedName: grid.focusedName
 
     // ---- what it shows ----
@@ -38,14 +38,22 @@ Page {
     // No item is known. While the library is still read that says nothing (`Library.itemsLoaded`): the page says "Loading…".
     readonly property bool noItems: page.facts.length === 0
     readonly property bool loading: page.noItems && !Library.itemsLoaded
+    readonly property bool nothingMatches: !page.noItems && page.shownIds.length === 0
 
     // The player changes what is shown: another list starts at its top, on its first card; the focus stays on the bar or the
-    // sheet.
+    // sheet, but a list that has become empty hands it to Clear filters (a sheet keeps it until it is closed).
     function choose(next) {
         if (next.size === page.choice.size)
             grid.startOver()
         page.choice = next
+        if (page.nothingMatches && !bar.sheetOpen)
+            noMatch.forceActiveFocus()
     }
+    function clearFilters() {
+        page.choose(LibraryQuery.cleared(page.choice))
+        page.focusContent()
+    }
+
     // ---- hints: the bar and the empty result say their own; the empty library has a button to select ----
     hints: {
         const back = { action: "back", text: qsTr("Back") }
@@ -56,6 +64,8 @@ Page {
             return [{ action: "accept", text: qsTr("Select") }, back, sections]
         if (bar.activeFocus)
             return bar.hints
+        if (page.nothingMatches)
+            return noMatch.hints
         const open = { action: "accept", text: grid.currentRunning ? qsTr("Resume")
                                              : qsTr("Open", "Hint: A on a game or app card: it starts, or its game page opens") }
         return grid.optionsOffered ? [open, { action: "options", text: qsTr("Options") }, back, sections] : [open, back, sections]
@@ -63,7 +73,7 @@ Page {
 
     // ---- focus ----
     function focusContent() {
-        const target = page.loading ? loadingText : page.noItems ? page.emptyFocus : grid
+        const target = page.loading ? loadingText : page.noItems ? page.emptyFocus : page.nothingMatches ? noMatch : grid
         target?.forceActiveFocus()
     }
 
@@ -134,6 +144,26 @@ Page {
                 onOptionsRequested: (id, anchor) => page.optionsRequested(page.section, id, anchor, "card")
                 onTopReached: page.toBar()
             }
+        }
+
+        // Where the two do not fit under the bar (a large UI size), they take the title's and the bar's room while they have
+        // the focus, as the covers do (04 §5.13 "Room").
+        FilterEmpty {
+            id: noMatch
+            objectName: page.section + "NoMatch"
+            readonly property real restHeight: root.height - bar.height
+            property bool raised: false
+            property real risen: raised && visible && neededHeight > restHeight ? 1 : 0
+            Behavior on risen { NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
+            function settle() { raised = activeFocus || (raised && page.covered) }
+            onActiveFocusChanged: Qt.callLater(settle)
+
+            visible: page.nothingMatches
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            height: restHeight + risen * (bar.height + page.headRoom)
+            u: page.u
+            onCleared: page.clearFilters()
+            Keys.onUpPressed: page.toBar()
         }
 
         Text {
