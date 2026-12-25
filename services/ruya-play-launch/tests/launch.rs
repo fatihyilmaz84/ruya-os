@@ -11,6 +11,7 @@ use ruya_play_launch::os::{Exit, LaunchOs, MAX_COPY_DEPTH};
 use ruya_play_launch::plan::{substitute, Places};
 use ruya_play_launch::runners::{scan, MAX_RUNNER_DIRS};
 use ruya_play_launch::state::{RunnerInUse, State};
+use ruya_play_launch::windows::Server;
 use ruya_play_launch::Failure;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -1142,13 +1143,20 @@ fn the_program_ends_its_own_failures_with_125() {
     assert!(!out.stderr.is_empty(), "it says why");
 }
 
-/// Which games the launcher stays the parent of (RUY-2273): every kind with a prefix, no other.
+/// Which games the launcher stays the parent of (RUY-2273): every kind with a prefix, no other; and
+/// the name it knows their Wine server by.
 #[test]
 fn only_a_game_under_wine_or_proton_is_run_by_the_launcher() {
+    let mut own_name = Game::wine();
+    own_name
+        .put("components/wine/runner.json", br#"{"format":1,"family":"wine-ge","kind":"wine","version":"9.20","arch":"x86_64","entry":{"wine":"bin/wine","wineserver":"bin/server"}}"#)
+        .put("components/wine/bin/server", b"elf");
+    let wine = |path| Some(Server::new(Some(path)));
     for (mut os, windows) in [
-        (Game::native().install(), false),
-        (Game::wine().install(), true),
-        (proton_os(None), true),
+        (Game::native().install(), None),
+        (Game::wine().install(), wine("bin/wineserver")),
+        (own_name.install(), wine("bin/server")),
+        (proton_os(None), Some(Server::new(None))),
     ] {
         let game = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &base_env());
         assert_eq!(game.unwrap().windows, windows);

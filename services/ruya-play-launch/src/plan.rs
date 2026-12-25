@@ -27,6 +27,7 @@ use crate::game;
 use crate::os::{join, Command};
 use crate::runners::FoundRunner;
 use crate::state::{RunnerInUse, State};
+use crate::windows::Server;
 use crate::Failure;
 use ruya_play_format::manifest::{placeholders, Component, Manifest, SetupStep};
 use ruya_play_format::resolve::{self, Chosen, Note, Override};
@@ -119,6 +120,8 @@ pub struct Plan {
     pub data: String,
     /// The prefix, for wine and proton.
     pub prefix: Option<PrefixPlan>,
+    /// How the Wine server is known, for wine and proton.
+    pub server: Option<Server>,
     /// The runner of `run.component` (none for native).
     pub runner: Option<RunnerInUse>,
     /// Facts worth a log line (the override did not apply, a fence).
@@ -458,6 +461,7 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
     let mut wrapper: Vec<String> = Vec::new();
     let mut setup_wrapper: Vec<String> = Vec::new();
     let mut then: Option<Vec<String>> = None;
+    let mut server = None;
     match (run.runner.as_str(), main.map(|r| (&r.path, &r.entry))) {
         ("wine", Some((root, Entry::Wine { wine, wineserver }))) => {
             let (wine, wineserver) = (join(root, wine), join(root, wineserver));
@@ -473,6 +477,7 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
                     env.insert("WINEARCH".into(), arch.clone());
                 }
             }
+            server = Some(Server::new(Some(&wineserver)));
             wrapper = vec![wine.clone()];
             setup_wrapper = vec![wine];
             then = Some(vec![wineserver, "-w".into()]);
@@ -493,6 +498,7 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
             // WINEPREFIX is the platform's (05 §6.3): Proton derives its own from
             // STEAM_COMPAT_DATA_PATH, so an inherited one is not passed on.
             env.remove("WINEPREFIX");
+            server = Some(Server::new(None));
             wrapper = vec![proton.clone(), "waitforexitandrun".into()];
             setup_wrapper = vec![proton, "run".into()];
         }
@@ -545,6 +551,7 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
         actions,
         data,
         prefix,
+        server,
         runner: main.map(|r| r.in_use.clone()),
         notes,
     })

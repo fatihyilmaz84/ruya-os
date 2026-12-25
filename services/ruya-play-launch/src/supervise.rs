@@ -19,7 +19,7 @@
 
 use crate::os::LaunchOs;
 use crate::tail::{worth_telling, Tail, WINDOW};
-use crate::windows::{exit_status, server_runs, Proc, Rest, GRACE};
+use crate::windows::{exit_status, server_runs, Proc, Rest, Server};
 use crate::Game;
 use std::io::{self, PipeReader, Read};
 use std::os::unix::process::ExitStatusExt;
@@ -29,9 +29,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// How often what is left is looked at once the server has ended.
+/// How often what is left is looked at after a stop.
 const LOOK: Duration = Duration::from_millis(100);
-/// How often while it runs (a launcher that handed over to its game: hours).
+/// How often without one (a launcher that handed over to its game: hours).
 const LOOK_HANDED_OVER: Duration = Duration::from_millis(500);
 
 /// How long the end of the game's stderr is waited for once the game has ended: it is there already,
@@ -72,9 +72,9 @@ impl Supervisor {
         Ok(Supervisor(()))
     }
 
-    /// Run `game` to its end, and what it leaves behind to its end; the exit status is the
-    /// game's ([`exit_status`]). An error is a game that could not be started.
-    pub fn run(self, os: &dyn LaunchOs, game: &Game) -> io::Result<u8> {
+    /// Run `game`, whose Wine server is `server`, to its end, and what it leaves behind to its end;
+    /// the exit status is the game's ([`exit_status`]). An error is a game that could not be started.
+    pub fn run(self, os: &dyn LaunchOs, game: &Game, server: &Server) -> io::Result<u8> {
         let start = Instant::now();
         let (errors, stderr) = io::pipe()?;
         let errors = Errors::read(errors, start)?;
@@ -97,7 +97,7 @@ impl Supervisor {
                 Reaped::Running | Reaped::NoneLeft => break,
             }
         }
-        end_the_rest(os);
+        end_the_rest(os, server);
         let status = end.map_or(exit_status(None, None), |s| {
             exit_status(s.code(), s.signal())
         });
@@ -205,10 +205,10 @@ fn processes() -> io::Result<Vec<Proc>> {
 }
 
 /// Wait until nothing below the launcher is left, ending what [`Rest`] says is over.
-fn end_the_rest(os: &dyn LaunchOs) {
+fn end_the_rest(os: &dyn LaunchOs, server: &Server) {
     // SAFETY: getpid(2) takes nothing and cannot fail.
     let me = unsafe { libc::getpid() };
-    let mut rest = Rest::new(GRACE);
+    let mut rest = Rest::default();
     let mut told = false;
     loop {
         loop {
@@ -224,8 +224,9 @@ fn end_the_rest(os: &dyn LaunchOs) {
         }
         // Nothing is ended blind: without the list a server may be running.
         let procs = processes().ok();
-        let server = procs.as_ref().is_none_or(|p| server_runs(me, p));
-        if rest.over(Instant::now(), server) {
+        let runs = procs.as_ref().is_none_or(|p| server_runs(server, me, p));
+        let stopped = STOPPED.load(Ordering::Relaxed);
+        if rest.over(Instant::now(), runs, stopped) {
             let left: Vec<&Proc> = procs.iter().flatten().filter(|p| p.parent == me).collect();
             for p in &left {
                 // SAFETY: kill(2) takes plain integers; `p` is a child, and none has been waited
@@ -240,6 +241,38 @@ fn end_the_rest(os: &dyn LaunchOs) {
                 ));
             }
         }
-        thread::sleep(if server { LOOK_HANDED_OVER } else { LOOK });
+        thread::sleep(if stopped { LOOK } else { LOOK_HANDED_OVER });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// The reader may be behind when the game has ended, as on a busy console.
+    #[test]
+    fn the_last_lines_are_waited_for() {
+        let (from, mut to) = io::pipe().expect("a pipe");
+        let errors = Errors::read(from, Instant::now()).expect("a reader");
+        let writer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            to.write_all(b"err: the reason\n").expect("written");
+        });
+        assert_eq!(errors.told(None), ["err: the reason"]);
+        writer.join().expect("the writer ends");
+    }
+
+    /// Somebody who keeps the pipe open does not keep the launcher.
+    #[test]
+    fn the_wait_for_the_last_lines_ends() {
+        let (from, mut to) = io::pipe().expect("a pipe");
+        let errors = Errors::read(from, Instant::now()).expect("a reader");
+        to.write_all(b"err: the reason\n").expect("written");
+        let start = Instant::now();
+        assert_eq!(errors.told(None), ["err: the reason"]);
+        assert!(start.elapsed() >= DRAIN);
+        assert!(start.elapsed() < DRAIN * 10);
+        drop(to);
     }
 }

@@ -205,7 +205,7 @@ When the player chooses Close game in Ruya Hub, or the console has to stop it (t
 2. It waits up to **30 seconds** (RUY-736; it was 5 seconds). After **5 seconds** the closing screen offers the player **Force quit**, which sends `SIGKILL` at once.
 3. It sends `SIGKILL` (no chance to save).
 
-Handle `SIGTERM` like "quit now": write the pending save (atomically, as above), then exit. Most frameworks turn it into a normal quit event (`SDL_EVENT_QUIT`, `QCoreApplication::aboutToQuit`, Godot's `NOTIFICATION_WM_CLOSE_REQUEST` or `get_tree().quit()`); check that yours does. After a stop the console reports the app as having quit, whatever its exit status; only an app that is still running after the 30 seconds, or that the player force quits, is reported as killed (and may lose an unfinished save). Exit status `0` is still the right thing to return.
+Handle `SIGTERM` like "quit now": write the pending save (atomically, as above), then exit. Most frameworks turn it into a normal quit event (`SDL_EVENT_QUIT`, `QCoreApplication::aboutToQuit`, Godot's `NOTIFICATION_WM_CLOSE_REQUEST` or `get_tree().quit()`); check that yours does. After a stop the console reports the app as having quit, whatever its exit status; only an app that is still running after the 30 seconds, or that the player force quits, is reported as killed (and may lose an unfinished save). Exit status `0` is still the right thing to return. A Windows game in a `.play` package gets no such time: Wine ends it at the signal, so it must save while it is played ([What the launcher guarantees](play-packages.md#what-the-launcher-guarantees)).
 
 Python:
 

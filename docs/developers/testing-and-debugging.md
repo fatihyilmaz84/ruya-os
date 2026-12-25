@@ -50,7 +50,7 @@ systemctl --user -M ruya-p1@.host status ruya-app-ruya-p1-org.example.Game.servi
 systemctl --user -M ruya-p1@.host list-units 'app-flatpak-*' 'ruya-app-*' 2>&1 | cat
 ```
 
-**Your game's own output** (stdout, stderr) goes to the unit's journal. The filter the project uses for the shell is by user: `journalctl -b _UID=$(id -u ruya-p1) --no-pager | tail -50`. For a profile's game this is what `scripts/vm-sample-check.sh` tries and reports as a note, not a failure, when it finds nothing; **confirm on your first run** that your lines appear there.
+**Your game's own output** (stdout, stderr) goes to the unit's journal. One exception: the stderr of a Windows game in a `.play` package (Wine or Proton) does not; the journal gets only its last lines, and only when the game ends with an error soon after its start ([A Windows game that dies while it loads](play-packages.md#a-windows-game-that-dies-while-it-loads)). The filter the project uses for the shell is by user: `journalctl -b _UID=$(id -u ruya-p1) --no-pager | tail -50`. For a profile's game this is what `scripts/vm-sample-check.sh` tries and reports as a note, not a failure, when it finds nothing; **confirm on your first run** that your lines appear there.
 
 ## Inside the sandbox
 

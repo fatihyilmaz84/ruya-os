@@ -42,10 +42,9 @@ fn launch() -> Option<u8> {
     let mut door = LinuxDoor::new();
     match ruya_play_launch::prepare(&mut os, &mut door, &args, &base_env) {
         Ok(game) => {
-            let started = if game.windows {
-                Supervisor::new().and_then(|s| s.run(&os, &game))
-            } else {
-                Err(exec(&game.command))
+            let started = match &game.windows {
+                Some(server) => Supervisor::new().and_then(|s| s.run(&os, &game, server)),
+                None => Err(exec(&game.command)),
             };
             started
                 .inspect_err(|e| os.log(&format!("The game could not be started ({e}).")))

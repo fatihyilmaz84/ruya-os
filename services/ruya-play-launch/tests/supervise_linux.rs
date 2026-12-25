@@ -10,12 +10,14 @@
 use ruya_play_launch::linux::LinuxOs;
 use ruya_play_launch::os::Command;
 use ruya_play_launch::supervise::Supervisor;
+use ruya_play_launch::windows::Server;
 use ruya_play_launch::Game;
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,6 +25,8 @@ use std::time::{Duration, Instant};
 const SCRIPTS: &str = "RUYA_TEST_SUPERVISED";
 /// Set when the stop comes before the game is started.
 const STOP_FIRST: &str = "RUYA_TEST_STOP_FIRST";
+/// The runner's `entry.wineserver`, when it names one.
+const SERVER_ENTRY: &str = "RUYA_TEST_SERVER_ENTRY";
 
 /// Not a test: the launcher the tests start (nothing in an ordinary run).
 #[test]
@@ -35,6 +39,7 @@ fn the_launcher() {
         // SAFETY: raise(3) takes a plain integer; the handler is there.
         unsafe { libc::raise(libc::SIGTERM) };
     }
+    let server = Server::new(std::env::var(SERVER_ENTRY).ok().as_deref());
     let env = [("PATH", "/usr/bin:/bin"), ("HOME", "/home/ruya-p1")];
     let game = Game {
         command: Command {
@@ -42,11 +47,26 @@ fn the_launcher() {
             env: env.map(|(k, v)| (k.to_string(), v.to_string())).into(),
             cwd: dir,
         },
-        windows: true,
+        windows: Some(server.clone()),
         exit_ok: [3].into(),
     };
-    let status = supervisor.run(&LinuxOs, &game).expect("the game starts");
+    let status = supervisor
+        .run(&LinuxOs, &game, &server)
+        .expect("the game starts");
     std::process::exit(i32::from(status));
+}
+
+/// Held while a script is written and while a process is started. The tests run in threads of one
+/// process: a child forked in the middle of another test's write holds that script open for writing
+/// until it `exec`s, and the kernel does not run such a file (ETXTBSY).
+static WRITE_OR_START: Mutex<()> = Mutex::new(());
+
+/// Start `command`, at the head of a process group of its own.
+fn start(command: &mut std::process::Command) -> Launcher {
+    let _lock = WRITE_OR_START
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    Launcher(command.process_group(0).spawn().expect("it starts"))
 }
 
 /// A folder of scripts: `game`, and what it starts.
@@ -55,6 +75,9 @@ struct Scripts(tempfile::TempDir);
 impl Scripts {
     fn new(scripts: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().expect("a temporary folder");
+        let _lock = WRITE_OR_START
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         for (name, text) in scripts {
             let path = dir.path().join(name);
             fs::write(&path, format!("#!/bin/sh\n{text}\n")).expect("a script");
@@ -78,16 +101,14 @@ impl Scripts {
     }
 
     fn launch_with(&self, env: &[(&str, &str)]) -> Launcher {
-        let child = std::process::Command::new(std::env::current_exe().expect("this program"))
-            .args(["--exact", "the_launcher", "--nocapture"])
-            .env(SCRIPTS, self.0.path())
-            .envs(env.iter().copied())
-            .stdout(Stdio::null())
-            .stderr(File::create(self.path("journal")).expect("the journal"))
-            .process_group(0)
-            .spawn()
-            .expect("the launcher starts");
-        Launcher(child)
+        start(
+            std::process::Command::new(std::env::current_exe().expect("this program"))
+                .args(["--exact", "the_launcher", "--nocapture"])
+                .env(SCRIPTS, self.0.path())
+                .envs(env.iter().copied())
+                .stdout(Stdio::null())
+                .stderr(File::create(self.path("journal")).expect("the journal")),
+        )
     }
 }
 
@@ -153,9 +174,9 @@ fn runs(path: &Path) -> bool {
 }
 
 /// The pads' `winedevice.exe` as it is on the console: it takes no notice of SIGTERM.
-const HELPER: &str = "trap '' TERM; echo $$ > helper; sleep 60";
-/// Wine's server: it ends on SIGTERM.
-const SERVER: &str = "echo $$ > server; exec sleep 60";
+const HELPER: &str = "trap '' TERM; echo $$ > helper; exec sleep 60";
+/// Wine's server: it ends on SIGTERM. A loop, since what it `exec`s would have another name.
+const SERVER: &str = "echo $$ > server; while :; do sleep 0.1; done";
 /// Wait for both, then say so.
 const BOTH_UP: &str = "until [ -s helper ] && [ -s server ]; do sleep 0.05; done; echo up > up";
 
@@ -174,13 +195,8 @@ fn a_stop_ends_a_helper_that_takes_no_notice() {
     let s = windows_game("", "exec sleep 60");
     // Somebody else's process that takes no notice either: it is not the launcher's to end.
     let bystander = Scripts::new(&[("game", HELPER)]);
-    let mut other = Launcher(
-        std::process::Command::new(bystander.path("game"))
-            .current_dir(bystander.0.path())
-            .process_group(0)
-            .spawn()
-            .expect("a bystander"),
-    );
+    let mut other =
+        start(std::process::Command::new(bystander.path("game")).current_dir(bystander.0.path()));
     line_of(&bystander.path("helper"));
 
     let mut launcher = s.launch();
@@ -227,27 +243,82 @@ fn a_game_that_saves_on_the_stop_keeps_its_time() {
     assert!(!runs(&s.path("helper")));
 }
 
+/// The names a server can have: its file, the script that starts it (empty: none) and the runner's
+/// entry (empty: Proton, which names none).
+const NAMES: [(&str, &str, &str); 4] = [
+    ("wineserver", "", ""),
+    ("wineserver64", "", ""),
+    ("wineserver64", "start-server", "bin/start-server"),
+    ("the-server-of-my-wine", "", "bin/the-server-of-my-wine"),
+];
+
+/// A stop ends the server too, but it writes the registry first, which may take longer than what is
+/// left of the game gets.
 #[test]
-fn a_game_its_launcher_handed_over_to_runs_on_while_the_server_does() {
-    // `wine Launcher.exe` starts the game and ends at once; the game ends by itself 3 s later.
-    let s = Scripts::new(&[
-        ("game", "./play.exe & exit 0"),
-        (
-            "play.exe",
-            "./winedevice.exe & ./wineserver &\nsleep 3; echo played > played; kill $(cat server)",
-        ),
+fn a_server_of_any_name_writes_the_registry_to_its_end() {
+    let started = NAMES.map(|(name, script, entry)| {
+        let first = if script.is_empty() { name } else { script };
+        let game = format!("./winedevice.exe & ./{first} &\n{BOTH_UP}\nexec sleep 60");
+        let saves = format!("trap 'sleep 3; echo saved > save; exit' TERM\n{SERVER}");
+        let becomes = format!("exec ./{name}");
+        let s = Scripts::new(&[
+            ("game", &game),
+            ("start-server", &becomes),
+            (name, &saves),
+            ("winedevice.exe", HELPER),
+        ]);
+        let env = [(SERVER_ENTRY, entry)];
+        let launcher = s.launch_with(if entry.is_empty() { &[] } else { &env });
+        line_of(&s.path("up"));
+        launcher.stop();
+        (name, s, launcher)
+    });
+    for (name, s, mut launcher) in started {
+        let status = launcher.end().0;
+        assert_eq!(status, Some(143), "{name}: {:?}", s.journal());
+        assert!(s.path("save").exists(), "{name} was cut short");
+        assert!(!runs(&s.path("helper")), "{name}");
+    }
+}
+
+/// `wine Launcher.exe` starts the game and ends at once. The game plays to its end, whatever its
+/// server is called and also while there is none.
+#[test]
+fn a_game_its_launcher_handed_over_to_plays_to_its_end() {
+    // The end as Wine does it: the server ends the helpers, then itself.
+    let end = "echo played > played; kill -9 $(cat helper); kill $(cat server)";
+    let up = |name: &str| format!("./winedevice.exe & ./{name} &\n{BOTH_UP}");
+    let started = [
+        ("wineserver", format!("{}\nsleep 3; {end}", up("wineserver"))),
+        ("wineserver64", format!("{}\nsleep 3; {end}", up("wineserver64"))),
+        // A name nothing tells the launcher.
+        ("srv", format!("{}\nsleep 3; {end}", up("srv"))),
+        // A slow first start: no server for a while.
+        ("wineserver", format!("sleep 3; {}\n{end}", up("wineserver"))),
+        // The game starts itself again: its server is gone for a while.
         (
             "wineserver",
-            "echo $$ > server; while :; do sleep 0.1; done",
+            format!(
+                "{0}\nsleep 1; kill -9 $(cat helper); kill $(cat server); rm helper server; sleep 3; {0}\n{end}",
+                up("wineserver")
+            ),
         ),
-        ("winedevice.exe", HELPER),
-    ]);
-    let mut launcher = s.launch();
-    let (status, took) = launcher.end();
-    assert_eq!(line_of(&s.path("played")), "played");
-    assert_eq!(status, Some(0));
-    assert!(took < Duration::from_secs(8), "{took:?}");
-    assert!(!runs(&s.path("helper")));
+    ]
+    .map(|(name, play)| {
+        let s = Scripts::new(&[
+            ("game", "./play.exe & exit 0"),
+            ("play.exe", &play),
+            (name, SERVER),
+            ("winedevice.exe", HELPER),
+        ]);
+        let launcher = s.launch();
+        (play, s, launcher)
+    });
+    for (play, s, mut launcher) in started {
+        let status = launcher.end().0;
+        assert_eq!(status, Some(0), "{play}: {:?}", s.journal());
+        assert!(s.path("played").exists(), "cut short: {play}");
+    }
 }
 
 #[test]

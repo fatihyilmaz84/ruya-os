@@ -67,8 +67,8 @@ pub fn launcher_status(work: impl FnOnce() -> Option<u8> + std::panic::UnwindSaf
 pub struct Game {
     /// What starts it.
     pub command: Command,
-    /// It runs under Wine or Proton ([`windows`]).
-    pub windows: bool,
+    /// For one that runs under Wine or Proton ([`windows`]): how its Wine server is known.
+    pub windows: Option<windows::Server>,
     /// The statuses its package declares a normal end (`run.exit_codes`).
     pub exit_ok: BTreeSet<u8>,
 }
@@ -400,7 +400,7 @@ fn steps(
     save(os, &plan.data, &state)?;
     Ok(Game {
         command: plan.command,
-        windows: plan.prefix.is_some(),
+        windows: plan.server,
         exit_ok: state.exit_ok,
     })
 }

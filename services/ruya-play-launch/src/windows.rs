@@ -11,9 +11,14 @@
 //!
 //! So the rule is about the server, not about names of helpers: **once the program the launcher
 //! started has ended and no `wineserver` is left, no Windows program can still run**, and what is left
-//! after [`GRACE`] is ended with SIGKILL. While a server runs, nothing is touched: a launcher that
-//! handed over to the game and ended is a game that still runs, and so is one that takes its time to
-//! save.
+//! is ended with SIGKILL, [`AFTER_STOP`] later. While a server runs, nothing is touched: a launcher that
+//! handed over to the game and ended is a game that still runs.
+//!
+//! **A game is never taken for ended in doubt.** A server is known by any name it can have
+//! ([`Server`]). Without a stop, one that is not there may still come: a start script that is slow, a
+//! game that starts itself again. So then nothing is ended unless a server was seen and has been gone
+//! for [`WITHOUT_STOP`]. That costs nothing: a server whose last program ends by itself ends its
+//! helpers too, and only one that crashed leaves them. A stop always ends them.
 //!
 //! A native game, an emulator and an engine have no such sign: a process that is left there may be
 //! the game itself, started by a script, or be saving. They are `exec`ed as before and end when their
@@ -22,12 +27,41 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-/// How long what is left may take to end by itself, after the program and the server have ended.
-pub const GRACE: Duration = Duration::from_secs(1);
+/// After a stop: how long what is left may take to end by itself, once the program and the server
+/// have ended.
+pub const AFTER_STOP: Duration = Duration::from_secs(1);
+/// Without a stop: how long the server must have been gone. As long as systemd waits after a stop.
+pub const WITHOUT_STOP: Duration = Duration::from_secs(30);
 
-/// The name of Wine's server process: its program's file name, which a Windows process has never
-/// (Wine names those after their `.exe`).
+/// What the names of Wine's own server programs start with (`wineserver`, `wineserver64`).
 const SERVER: &str = "wineserver";
+/// The most bytes of a process's name that the kernel keeps (`TASK_COMM_LEN` without its NUL).
+const NAME_BYTES: usize = 15;
+
+/// How the server of a game's Wine is known among the processes: by its program's file name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Server {
+    /// The name of the runner's own `entry.wineserver`, as the kernel cuts it.
+    own: Option<String>,
+}
+
+impl Server {
+    /// The server of a runner whose `entry.wineserver` is `path`; Proton names none.
+    pub fn new(path: Option<&str>) -> Self {
+        let own = path.and_then(|p| p.rsplit('/').next()).map(|name| {
+            let bytes = name.as_bytes();
+            // As `/proc` is read: a character that the cut splits is a replacement character.
+            String::from_utf8_lossy(&bytes[..bytes.len().min(NAME_BYTES)]).into_owned()
+        });
+        Server { own }
+    }
+
+    /// Whether a process called `name` counts as the server. The runner's entry may be a script that
+    /// becomes `wineserver64`, so both names count. One too many only makes the launcher wait.
+    fn is(&self, name: &str) -> bool {
+        name.starts_with(SERVER) || self.own.as_deref() == Some(name)
+    }
+}
 
 /// A process as `/proc/<pid>/stat` shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,9 +88,9 @@ impl Proc {
     }
 }
 
-/// Whether a `wineserver` runs among the processes `me` started, at any depth. One that somebody
+/// Whether the `server` runs among the processes `me` started, at any depth. One that somebody
 /// else runs is not ours to wait for.
-pub fn server_runs(me: i32, procs: &[Proc]) -> bool {
+pub fn server_runs(server: &Server, me: i32, procs: &[Proc]) -> bool {
     let mut ours = BTreeSet::from([me]);
     loop {
         let before = ours.len();
@@ -73,30 +107,39 @@ pub fn server_runs(me: i32, procs: &[Proc]) -> bool {
     }
     procs
         .iter()
-        .any(|p| p.pid != me && ours.contains(&p.pid) && p.name == SERVER)
+        .any(|p| p.pid != me && ours.contains(&p.pid) && server.is(&p.name))
 }
 
 /// What is left of the game once the program the launcher started has ended.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Rest {
-    grace: Duration,
-    /// Since when no server has run.
+    /// A server ran at one of the looks.
+    seen: bool,
+    /// The game was stopped.
+    stopped: bool,
+    /// Since when no server has run; after a stop, not from before it.
     since: Option<Instant>,
 }
 
 impl Rest {
-    /// Nothing seen yet; `grace` as [`GRACE`].
-    pub fn new(grace: Duration) -> Self {
-        Rest { grace, since: None }
-    }
-
-    /// Whether what is left is ended now, `server` saying whether a server runs at `now`.
-    pub fn over(&mut self, now: Instant, server: bool) -> bool {
+    /// Whether what is left is ended now: `server` says whether a server runs at `now`, `stopped`
+    /// whether the game was told to stop.
+    pub fn over(&mut self, now: Instant, server: bool, stopped: bool) -> bool {
         if server {
+            self.seen = true;
             self.since = None;
             return false;
         }
-        now.duration_since(*self.since.get_or_insert(now)) >= self.grace
+        if stopped && !self.stopped {
+            self.stopped = true;
+            self.since = None;
+        }
+        let grace = match (self.stopped, self.seen) {
+            (true, _) => AFTER_STOP,
+            (false, true) => WITHOUT_STOP,
+            (false, false) => return false,
+        };
+        now.duration_since(*self.since.get_or_insert(now)) >= grace
     }
 }
 
@@ -141,36 +184,91 @@ mod tests {
 
     #[test]
     fn a_server_counts_at_any_depth_below_the_launcher_and_nowhere_else() {
+        let s = Server::default();
         let below = [
             proc(2, 1, "ruya-play-launc"),
             proc(9, 7, "wineserver"),
             proc(7, 2, "python3"),
         ];
-        assert!(server_runs(2, &below));
+        assert!(server_runs(&s, 2, &below));
         let elsewhere = [
             proc(2, 1, "ruya-play-launc"),
             proc(7, 2, "winedevice.exe"),
             proc(9, 1, "wineserver"),
         ];
-        assert!(!server_runs(2, &elsewhere));
-        assert!(!server_runs(2, &[proc(2, 1, "wineserver")]), "not itself");
-        assert!(!server_runs(2, &[proc(7, 2, "wineserver.exe")]));
+        assert!(!server_runs(&s, 2, &elsewhere));
+        let itself = [proc(2, 1, "wineserver")];
+        assert!(!server_runs(&s, 2, &itself), "not itself");
     }
 
     #[test]
-    fn the_rest_ends_one_grace_after_the_server() {
+    fn a_server_is_known_by_every_name_it_can_have() {
+        let proton = Server::new(None);
+        let own = Server::new(Some("/app/components/wine/lib/my-wine-server-11"));
+        for s in [&proton, &own] {
+            assert!(s.is("wineserver"));
+            assert!(s.is("wineserver64"), "what a script became");
+            assert!(!s.is("winedevice.exe"));
+            assert!(!s.is(""));
+        }
+        assert!(own.is("my-wine-server-"), "cut to 15 bytes");
+        assert!(!own.is("my-wine-server-11"), "/proc never shows more");
+        assert!(!proton.is("my-wine-server-"));
+        // The cut splits the last character, which `/proc` then shows as this.
+        assert!(Server::new(Some("bin/serveur-de-win\u{e9}")).is("serveur-de-win\u{fffd}"));
+    }
+
+    #[test]
+    fn after_a_stop_the_rest_ends_one_grace_after_the_server() {
         let t = Instant::now();
         let at = |ms: u64| t + Duration::from_millis(ms);
-        let mut rest = Rest::new(Duration::from_secs(1));
-        assert!(!rest.over(at(0), true));
-        assert!(!rest.over(at(60_000), true), "a game that was handed over");
-        assert!(!rest.over(at(60_100), false));
-        assert!(!rest.over(at(61_099), false));
-        assert!(rest.over(at(61_100), false));
-        // A server that is there again is a game that runs again: the grace starts afresh.
-        assert!(!rest.over(at(61_200), true));
-        assert!(!rest.over(at(61_300), false));
-        assert!(rest.over(at(62_300), false));
+        let mut rest = Rest::default();
+        assert!(
+            !rest.over(at(0), true, true),
+            "it still writes the registry"
+        );
+        assert!(!rest.over(at(100), false, true));
+        assert!(!rest.over(at(1_099), false, true));
+        assert!(rest.over(at(1_100), false, true));
+        // A server that is there again: the grace starts afresh.
+        assert!(!rest.over(at(1_200), true, true));
+        assert!(!rest.over(at(1_300), false, true));
+        assert!(rest.over(at(2_300), false, true));
+        // One that never was: there is nothing to wait for either.
+        let mut rest = Rest::default();
+        assert!(!rest.over(at(0), false, true));
+        assert!(rest.over(at(1_000), false, true));
+    }
+
+    #[test]
+    fn without_a_stop_a_game_is_not_taken_for_ended_in_doubt() {
+        let t = Instant::now();
+        let at = |s: u64| t + Duration::from_secs(s);
+        // No server yet, or one whose name says nothing: never ended.
+        let mut rest = Rest::default();
+        assert!(!rest.over(at(0), false, false));
+        assert!(!rest.over(at(7_200), false, false));
+        // It runs for hours, goes, and comes again within the time.
+        assert!(!rest.over(at(7_201), true, false));
+        assert!(!rest.over(at(14_000), false, false));
+        assert!(!rest.over(at(14_029), false, false));
+        assert!(!rest.over(at(14_030), true, false));
+        // It goes for good: it crashed, and what it left ends too.
+        assert!(!rest.over(at(14_031), false, false));
+        assert!(!rest.over(at(14_060), false, false));
+        assert!(rest.over(at(14_061), false, false));
+    }
+
+    #[test]
+    fn a_stop_while_no_server_runs_still_gives_its_grace() {
+        let t = Instant::now();
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        let mut rest = Rest::default();
+        assert!(!rest.over(at(0), true, false));
+        assert!(!rest.over(at(1_000), false, false));
+        assert!(!rest.over(at(6_000), false, true), "told just now");
+        assert!(!rest.over(at(6_999), false, true));
+        assert!(rest.over(at(7_000), false, true));
     }
 
     #[test]
