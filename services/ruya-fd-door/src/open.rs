@@ -3,7 +3,7 @@
 //! unit's `BindReadOnlyPaths=`), so a reopen of it for writing through `/proc/self/fd/N` meets a
 //! read-only mount (EROFS) whatever the file's mode. The view's root is opened once per call
 //! (`O_PATH | O_DIRECTORY`) and taken as a `ruya_fs::Dir`; each member is opened below it with
-//! ruya-fs's one confined walk, `Dir::open_file_on_mount`: plain names only, every folder and the
+//! ruya-fs's one confined walk, `Dir::open_entry_on_mount`: plain names only, every folder and the
 //! member `openat` with `O_NOFOLLOW` from the one above, the member
 //! `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC` (a FIFO planted there opens
 //! without blocking and is then refused), and every fd on the view root's own mount by its unique
@@ -203,7 +203,7 @@ mod imp {
     /// One member below the open view `root`: the confined open, then the rule on `fstat` of
     /// that fd.
     pub(super) fn open_member(root: &Dir, rel: &Path) -> Result<ViewFd, MemberError> {
-        let fd = OwnedFd::from(root.open_file_on_mount(rel).map_err(open_error)?);
+        let fd = OwnedFd::from(root.open_entry_on_mount(rel).map_err(open_error)?);
         let stat = stat_of(&fd).map_err(MemberError::Stat)?;
         may_leave(&stat).map_err(MemberError::Refused)?;
         Ok(ViewFd(fd))

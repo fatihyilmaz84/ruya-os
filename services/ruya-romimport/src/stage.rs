@@ -112,15 +112,18 @@ pub fn space_left(stage: &dyn Stage, next: u64) -> Result<u64, Halt> {
     }
 }
 
-/// The staging of a scan (ADR-048 A16 point 2), which has no staging folder (its request carries
-/// the drive's descriptor only): every call is refused, so a scan that tried to stage would end
-/// `stage-failed` instead of writing anything.
+/// The staging of a scan (ADR-048 A16 point 2) and of a check, which have no staging folder (their
+/// requests carry the drive's descriptor only): every call is refused, so a scan that tried to stage
+/// would end `stage-failed` instead of writing anything.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoStage;
 
 impl NoStage {
     fn refused() -> io::Error {
-        io::Error::new(io::ErrorKind::PermissionDenied, "a scan stages nothing")
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "this request stages nothing",
+        )
     }
 }
 

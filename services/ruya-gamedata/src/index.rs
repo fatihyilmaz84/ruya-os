@@ -927,6 +927,11 @@ impl Index {
         &self.places
     }
 
+    /// The location on the drive whose file system has this UUID.
+    pub fn place_on(&self, fs_uuid: &str) -> Option<&Place> {
+        self.places.iter().find(|p| p.fs_uuid == fs_uuid)
+    }
+
     /// The ids of the kept (left-out) entries that carry one.
     pub fn kept_ids(&self) -> &std::collections::HashSet<String> {
         &self.kept_ids

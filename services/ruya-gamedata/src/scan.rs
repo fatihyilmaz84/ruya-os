@@ -13,7 +13,8 @@
 //!
 //! **One scan's run** ([`run`], on its own thread, over an injected [`ScanIo`]): the duplicates'
 //! [`Prediction`] is built from the index under one read lock, a connection to `ruya-romimport`
-//! is made and the request `scan` sent with the drive's folder alone (no staging folder exists for
+//! is made and the request `scan` sent with the drive's folder alone (without the console's folder on it when
+//! the drive is a location, `locations::is_left_out`, as the import; no staging folder exists for
 //! a scan, so nothing can be staged; the helper copies and hashes nothing either, A16 point 2).
 //! The helper's messages are tallied as they arrive ([`Tally`]; no entry is kept): each
 //! `scan-entry` that is not a predicted duplicate counts as a game of its group, with its members'
@@ -57,6 +58,7 @@ use crate::collection::Shared;
 use crate::import::{converse, Ending};
 use crate::index::Index;
 use crate::jobs::{Control, REASON_BAD_ARCHIVE, REASON_HELPER};
+use crate::locations::is_left_out;
 use crate::refusals::{NamedProblem, MAX_NAMED};
 use crate::status::Status;
 use crate::twins::Twins;
@@ -515,7 +517,9 @@ pub fn hear(conn: &mut dyn Exchange, tally: &mut Tally, prediction: &Prediction)
             tally.problem(problem, &path, &inner);
             None
         }
-        _ => Some(Ending::Broken("an import's message in a scan".to_owned())),
+        _ => Some(Ending::Broken(
+            "another request's message in a scan".to_owned(),
+        )),
     })
 }
 
@@ -536,22 +540,23 @@ pub fn ending_of(ending: &Ending) -> Option<(&'static str, &'static str)> {
 /// What one scan does outside its own logic: the helper's connection (Linux), a fake in tests.
 pub trait ScanIo {
     type Conn: Exchange;
-    /// Connect to the helper and send the scan request with the drive's folder; `control` gets
+    /// Connect to the helper and send `request` with the drive's folder; `control` gets
     /// what ends the wait for the helper.
-    fn open(&mut self, control: &Control) -> io::Result<Self::Conn>;
+    fn open(&mut self, control: &Control, request: &wire::Request) -> io::Result<Self::Conn>;
 }
 
-/// Run the scan `id` (module docs): its summary to the held scan, then `finished(id)` once.
+/// Run the scan `id` (module docs) of the drive whose file system UUID is `fs_uuid`: its
+/// summary to the held scan, then `finished(id)` once.
 pub fn run<I: ScanIo>(
     io: &mut I,
     scans: &Scans,
     shared: &Shared,
-    id: &str,
-    control: &Control,
+    (id, control): (&str, &Control),
+    fs_uuid: &str,
     finished: &dyn Fn(&str),
     clock: &dyn Fn() -> Instant,
 ) {
-    let summary = steps(io, shared, id, control);
+    let summary = steps(io, shared, (id, control), fs_uuid);
     control.on_cancel(None);
     eprintln!(
         "ruya-gamedata: scan {id}: {} {}: {} games, {} duplicates, {} not games, {} incomplete, {} problems",
@@ -567,7 +572,12 @@ pub fn run<I: ScanIo>(
     finished(id);
 }
 
-fn steps<I: ScanIo>(io: &mut I, shared: &Shared, id: &str, control: &Control) -> Summary {
+fn steps<I: ScanIo>(
+    io: &mut I,
+    shared: &Shared,
+    (id, control): (&str, &Control),
+    fs_uuid: &str,
+) -> Summary {
     let (mut tally, prediction) = match shared.read() {
         Ok(c) => {
             let prediction = c
@@ -580,7 +590,10 @@ fn steps<I: ScanIo>(io: &mut I, shared: &Shared, id: &str, control: &Control) ->
     if control.cancelled() {
         return Summary::ended(STATUS_CANCELLED, "");
     }
-    let mut conn = match io.open(control) {
+    let request = wire::Request::Scan {
+        leave_out: is_left_out(shared, fs_uuid),
+    };
+    let mut conn = match io.open(control, &request) {
         Ok(conn) => conn,
         Err(e) => {
             eprintln!("ruya-gamedata: scan {id}: the import helper is not reached: {e}");
@@ -622,18 +635,13 @@ impl ScanIo for HelperScan {
     type Conn = Client;
 
     #[cfg(target_os = "linux")]
-    fn open(&mut self, control: &Control) -> io::Result<Self::Conn> {
+    fn open(&mut self, control: &Control, request: &wire::Request) -> io::Result<Self::Conn> {
         use std::os::fd::AsFd as _;
-        crate::import::ask_helper(
-            &self.socket,
-            control,
-            &wire::Request::Scan,
-            &[self.drive.as_fd()],
-        )
+        crate::import::ask_helper(&self.socket, control, request, &[self.drive.as_fd()])
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn open(&mut self, _control: &Control) -> io::Result<Self::Conn> {
+    fn open(&mut self, _control: &Control, _request: &wire::Request) -> io::Result<Self::Conn> {
         Err(crate::import::no_helper(&self.socket))
     }
 }
@@ -930,6 +938,8 @@ mod tests {
         /// Cancel the scan while it waits for the helper (as CancelScan from the bus).
         cancel: bool,
         opened: usize,
+        /// What the helper was asked.
+        asked: Option<wire::Request>,
     }
 
     impl FakeIo {
@@ -939,13 +949,15 @@ mod tests {
                 open_fails: false,
                 cancel: false,
                 opened: 0,
+                asked: None,
             }
         }
     }
 
     impl ScanIo for FakeIo {
         type Conn = FakeConn;
-        fn open(&mut self, control: &Control) -> io::Result<FakeConn> {
+        fn open(&mut self, control: &Control, request: &wire::Request) -> io::Result<FakeConn> {
+            self.asked = Some(request.clone());
             self.opened += 1;
             if self.open_fails {
                 return Err(io::ErrorKind::ConnectionRefused.into());
@@ -959,17 +971,21 @@ mod tests {
 
     /// Run one scan of `io` to its end: its held view and how often ScanFinished went out.
     fn run_scan(io: &mut FakeIo) -> (View, usize) {
+        run_scan_on(io, &shared(), "6257-3969")
+    }
+
+    /// The same with the collection `shared`, of the drive `fs_uuid`.
+    fn run_scan_on(io: &mut FakeIo, shared: &Shared, fs_uuid: &str) -> (View, usize) {
         let scans = Scans::default();
         let t0 = Instant::now();
         let (id, control) = scans.start(&volume("v1", true, true), t0).unwrap();
         let finished = AtomicUsize::new(0);
-        let shared = shared();
         run(
             io,
             &scans,
-            &shared,
-            &id,
-            &control,
+            shared,
+            (&id, &control),
+            fs_uuid,
             &|scan| {
                 assert_eq!(scan, id);
                 finished.fetch_add(1, Ordering::SeqCst);
@@ -981,6 +997,22 @@ mod tests {
 
     fn done(d: ScanDone) -> Message {
         Message::ScanDone(d)
+    }
+
+    /// ADR-048 A42.11: a scan leaves out what the import of the same drive leaves out.
+    #[test]
+    fn a_locations_drive_is_scanned_without_its_folder() {
+        use crate::testsupport::{with_a_place, PLACE_UUID};
+        for (shared, fs_uuid, leave_out) in [
+            (with_a_place(), PLACE_UUID, true),
+            (with_a_place(), "D3F0-0001", false),
+            (shared(), PLACE_UUID, false),
+        ] {
+            let mut io = FakeIo::new(vec![done(ScanDone::default())]);
+            run_scan_on(&mut io, &shared, fs_uuid);
+            let want = wire::Request::Scan { leave_out };
+            assert_eq!(io.asked, Some(want), "{fs_uuid}");
+        }
     }
 
     /// Criterion 2: a drive of an nes file, an snes file from a zip, two gb files, a cue set, an

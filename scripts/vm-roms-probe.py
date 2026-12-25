@@ -595,10 +595,10 @@ def role_gd_call(sock, member):
         print(f"CALL failed {type(e).__name__}: {e}")
 
 
-# The ROM import helper's wire, version 5 (services/ruya-romimport-wire/src/wire.rs) and its codes
+# The ROM import helper's wire, version 6 (services/ruya-romimport-wire/src/wire.rs) and its codes
 # (services/ruya-romimport-wire/src/problem.rs; services/ruya-romimport/tests/probe_codes.rs holds
 # these tables and the version to the crate's).
-ROMIMPORT_VERSION = 5
+ROMIMPORT_VERSION = 6
 ROMIMPORT_SOCKET = "/run/ruya-romimport.sock"
 PROBLEMS = {
     1: "unreadable",
@@ -629,6 +629,7 @@ PROBLEMS = {
     26: "set-nested",
     27: "too-many-members",
     29: "too-many-sets",
+    30: "not-one-game",
 }
 FAILURES = {
     1: "stage-failed",
@@ -723,12 +724,13 @@ def romimport_line(msg):
 
 
 def romimport_request(op, groups=None):
-    """The request bytes: an import of every group, of the groups given ("-" is ""), or a scan."""
+    """The request bytes: an import of every group, of the groups given ("-" is ""), or a scan;
+    each of the whole drive (its byte leave_out 0)."""
     if op == "scan":
-        return bytes([ROMIMPORT_VERSION, 2])
+        return bytes([ROMIMPORT_VERSION, 2, 0])
     if not groups:
-        return bytes([ROMIMPORT_VERSION, 1, 0])
-    out = bytearray([ROMIMPORT_VERSION, 1, 1, len(groups)])
+        return bytes([ROMIMPORT_VERSION, 1, 0, 0])
+    out = bytearray([ROMIMPORT_VERSION, 1, 0, 1, len(groups)])
     for g in groups:
         b = b"" if g == "-" else g.encode()
         out += struct.pack("<H", len(b)) + b

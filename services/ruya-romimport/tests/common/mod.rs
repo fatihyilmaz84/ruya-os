@@ -364,14 +364,23 @@ pub fn systems() -> Systems {
     Systems::parse(ruya_systems::IMAGE_SYSTEMS).expect("the image's systems file")
 }
 
+/// A scan of the whole drive.
+pub const SCAN: Request = Request::Scan { leave_out: false };
+
 /// An import of every group.
 pub fn every() -> Request {
-    Request::Import(Wanted::Every)
+    Request::Import {
+        wanted: Wanted::Every,
+        leave_out: false,
+    }
 }
 
 /// An import of these groups only (`""`: the entries that need a system).
 pub fn only(groups: &[&str]) -> Request {
-    Request::Import(Wanted::Only(groups.iter().map(|g| g.to_string()).collect()))
+    Request::Import {
+        wanted: Wanted::Only(groups.iter().map(|g| g.to_string()).collect()),
+        leave_out: false,
+    }
 }
 
 /// A scan's entry as (group, kind, member names and sizes).
@@ -421,7 +430,7 @@ pub fn request_with<D: Drive>(
 
 /// One scan over `drive`.
 pub fn scan(drive: &FakeDrive) -> Run {
-    request(drive, &Request::Scan, MemoryStage::new())
+    request(drive, &SCAN, MemoryStage::new())
 }
 
 /// One entry of a test zip: a name, its bytes, deflated or stored, and a Unix mode (type bits

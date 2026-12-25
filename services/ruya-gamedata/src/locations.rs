@@ -60,8 +60,9 @@ use crate::layout;
 use crate::pending;
 use crate::volume::Volume;
 
-/// The console's folder on a drive: the one folder of it the console writes in.
-pub const HOME: &str = "RuyaOS/ROMs";
+/// The console's folder on a drive: the one folder of it the console writes in. The import helper leaves
+/// it out of a location's drive.
+pub use ruya_ids::LOCATION_HOME as HOME;
 /// The marker in it, which says which location it is.
 pub const MARKER: &str = "ruyaos-location.json";
 /// The largest marker read, in bytes.
@@ -84,6 +85,15 @@ pub const RETRY_AFTER: [Duration; 3] = [
 ];
 /// The most characters of an error with a drive's names in it that are logged.
 const MAX_TOLD: usize = 256;
+
+/// Whether Scan and Import leave the console's folder out on the drive with this file system UUID: it is
+/// a location of this console, so the games there are in the collection already (ADR-048 A42.11). Another
+/// drive's is imported from, whatever put it there. Without a readable index nothing is known to be a
+/// location, and an import files nothing.
+pub(crate) fn is_left_out(shared: &Shared, fs_uuid: &str) -> bool {
+    let is_place = |index: &Index| index.place_on(fs_uuid).is_some();
+    shared.read().is_ok_and(|c| c.index().is_ok_and(is_place))
+}
 
 /// `text`, which may hold names of a drive, as it may be logged: escaped, on one line, and cut.
 pub(crate) fn plain(text: &str) -> String {

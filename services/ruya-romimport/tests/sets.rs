@@ -10,7 +10,7 @@ use ruya_romimport::import::{self, Sink};
 use ruya_romimport::problem::Problem;
 use ruya_romimport::sets::{self, SetKind};
 use ruya_romimport::stage::MemoryStage;
-use ruya_romimport::wire::{EntryKind, Message, Request, Wanted};
+use ruya_romimport::wire::{EntryKind, Message};
 use ruya_systems::fixture::saturn_disc;
 use std::time::Duration;
 
@@ -513,7 +513,7 @@ fn the_names_at_fault_are_not_sent_and_not_journalled() {
     import::run(
         &drive,
         &systems(),
-        &Request::Import(Wanted::Every),
+        &every(),
         &mut MemoryStage::new(),
         &mut told,
         &|| Duration::ZERO,

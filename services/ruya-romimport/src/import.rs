@@ -1,4 +1,4 @@
-//! One request, an import job or a scan, over injected I/O ([`Drive`] for the drive's folder,
+//! One request, an import job or a scan (a check is [`crate::check`]'s), over injected I/O ([`Drive`] for the drive's folder,
 //! [`Stage`] for `<job>/`, [`Sink`] for the connection, a clock), so every rule runs on every
 //! host; `main.rs` has the Linux implementations. The import's groups and the scan's records are
 //! ADR-048 A16; which file is a game, and of which group, is `ruya_systems::Systems::group_signed`
@@ -9,7 +9,9 @@
 //!    [`WALK_TIME`]. Every path passes [`names::check`]; a hidden one is skipped, a link or a
 //!    device is a problem and never opened. The walk's own error text (it names paths of the
 //!    drive and `/proc/self/fd/N`) is never sent or logged: an unreadable folder is the problem
-//!    `unreadable` with its path as [`names::shown`] makes it.
+//!    `unreadable` with its path as [`names::shown`] makes it. When the request says `leave_out`, the
+//!    console's own folder is not there for the walk ([`Beside`]; ADR-048 A42.11): the drive is a
+//!    location, and its games are the collection's already.
 //! 2. **Read** each folder, in name order: a `zip` or `7z` is opened ([`crate::archive`]: its
 //!    header first, and only what the request needs of its data); of the other files only the set
 //!    descriptors are read (at most `MAX_DESCRIPTOR` each, and within `descriptor_text` for all the
@@ -48,8 +50,9 @@ use std::io::{self, Read, Seek};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use ruya_fs::walk::{self, walk, DirSource, ScanSource};
+use ruya_fs::walk::{self, walk, DirSource, Listing, Meta, ScanSource};
 use ruya_fs::Kind;
+use ruya_ids::LOCATION_HOME;
 use ruya_systems::{Boot, Group, OpenOnRead, Systems};
 
 use crate::digest::{Digests, Hashing};
@@ -58,7 +61,7 @@ use crate::limits::{
 };
 use crate::names::{self, archive_kind, shown, Names};
 use crate::problem::{Failure, Problem};
-use crate::sets::{self, set_kind, Item, ItemKind, SetKind};
+use crate::sets::{self, set_kind, Item, ItemKind, Recognised};
 use crate::stage::{copy, copy_hashed, drain, space_left, CopyError, Halt, Stage};
 use crate::wire::{
     Done, Entry, EntryKind, Member, Message, Request, ScanDone, ScanEntry, ScanIncomplete,
@@ -70,6 +73,30 @@ pub trait Drive: ScanSource {
     type File: Read + Seek;
     /// The regular file `rel` (a path the walk gave), opened without following a link.
     fn open(&self, rel: &str) -> io::Result<Self::File>;
+}
+
+/// The drive without the console's own folder ([`LOCATION_HOME`], ASCII case ignored: exFAT, FAT and
+/// NTFS keep case and do not compare it) when it is `left_out`: no listing gives the folder, so nothing
+/// of it is looked at or counted.
+struct Beside<'a, D> {
+    drive: &'a D,
+    left_out: bool,
+}
+
+impl<D: ScanSource> ScanSource for Beside<'_, D> {
+    fn list(&self, dir: &str, max: usize, stop: &dyn Fn() -> bool) -> Result<Listing, String> {
+        let mut listing = self.drive.list(dir, max, stop)?;
+        if self.left_out {
+            listing
+                .names
+                .retain(|name| !walk::join(dir, name).eq_ignore_ascii_case(LOCATION_HOME));
+        }
+        Ok(listing)
+    }
+
+    fn stat(&self, path: &str) -> Result<Meta, String> {
+        self.drive.stat(path)
+    }
 }
 
 /// The connection to `ruya-gamedata`, and the helper's journal.
@@ -99,7 +126,20 @@ impl Sink for Vec<Message> {
 pub enum Ended {
     Done(Done),
     Scanned(ScanDone),
+    /// A check; its last message is `done` too.
+    Checked(Done),
     Failed(Failure),
+}
+
+impl Ended {
+    /// The message that ends the connection.
+    pub(crate) fn message(&self) -> Message {
+        match self {
+            Ended::Done(d) | Ended::Checked(d) => Message::Done(*d),
+            Ended::Scanned(d) => Message::ScanDone(*d),
+            Ended::Failed(f) => Message::Failed(*f),
+        }
+    }
 }
 
 /// Why a job stops early: a failure it tells, or a connection that is gone.
@@ -169,16 +209,31 @@ impl Place<'_> {
     }
 }
 
-/// An entry to be: indices into its folder's [`Found`]s, the descriptor first.
-struct Candidate {
-    kind: EntryKind,
-    members: Vec<usize>,
+/// A set or a loose file of a folder: indices into the folder's [`Found`]s, the descriptor first.
+pub(crate) struct Shape {
+    pub(crate) kind: EntryKind,
+    pub(crate) members: Vec<usize>,
     /// The primary's position in `members`.
-    primary: usize,
+    pub(crate) primary: usize,
     /// The boot track's position in `members`, and the byte it is read from.
     boot: usize,
     boot_at: u64,
-    discs: usize,
+    pub(crate) discs: usize,
+}
+
+impl Shape {
+    /// The name of the descriptor that names its primary, and the primary's: what
+    /// `Systems::group` decides by.
+    pub(crate) fn named<'a>(&self, found: &'a [Found]) -> (&'a str, &'a str) {
+        let names = self.members.iter().map(|&i| found[i].name.as_str());
+        let primary = &found[self.members[self.primary]].name;
+        (ruya_ids::disc_descriptor(names), primary)
+    }
+}
+
+/// An entry to be.
+struct Candidate {
+    shape: Shape,
     /// A system id, or `""`.
     group: String,
     /// The wire's mark (`ScanEntry::unchecked`).
@@ -190,14 +245,15 @@ struct Candidate {
 /// as a staged one is, so the count comes to a scan's sum whatever became of the files.
 #[derive(Debug, Default)]
 pub(crate) struct Meter {
-    /// Files staged.
-    files: u32,
+    /// Files staged; a check's, read whole.
+    pub(crate) files: u32,
     /// The bytes of the entries that are done with.
     settled: u64,
-    /// Bytes written for what is not done with yet: a drive's entry, an archive's files.
-    open: u64,
-    /// Bytes written into the staging folder, whatever became of them.
-    copied: u64,
+    /// Bytes written for what is not done with yet: a drive's entry, an archive's files. A check
+    /// settles nothing: all it has read.
+    pub(crate) open: u64,
+    /// Bytes written into the staging folder, whatever became of them; a check's, read.
+    pub(crate) copied: u64,
     /// When the last message went out (`None`: none did, so the first goes out at once).
     told: Option<Duration>,
 }
@@ -210,7 +266,7 @@ impl Meter {
     }
 
     /// The message, when none went out in the last [`PROGRESS_EVERY`].
-    fn tell(&mut self, sink: &mut dyn Sink, now: Duration) -> io::Result<()> {
+    pub(crate) fn tell(&mut self, sink: &mut dyn Sink, now: Duration) -> io::Result<()> {
         if self
             .told
             .is_some_and(|told| now.saturating_sub(told) < PROGRESS_EVERY)
@@ -248,7 +304,7 @@ pub(crate) struct Job<'a> {
 
 /// Runs one request under [`Limits::A11`] and sends every message, the last one included; the
 /// error is a connection that went away (the job then ends without a word: nobody is listening).
-/// A scan is given a [`Stage`] too (`main.rs`: [`crate::stage::NoStage`]) and never calls it.
+/// A scan and a check are given a [`Stage`] too (`main.rs`: [`crate::stage::NoStage`]) and never call it.
 pub fn run<D: Drive>(
     drive: &D,
     systems: &Systems,
@@ -270,6 +326,9 @@ pub fn run_with<D: Drive>(
     now: &dyn Fn() -> Duration,
     limits: Limits,
 ) -> io::Result<Ended> {
+    if let Request::Check(sets) = request {
+        return crate::check::run(drive, systems, sets, sink, now, limits);
+    }
     let mut job = Job {
         limits,
         request,
@@ -291,11 +350,7 @@ pub fn run_with<D: Drive>(
         Err(Stop::Failure(f)) => Ended::Failed(f),
         Err(Stop::Gone(e)) => return Err(e),
     };
-    job.sink.send(&match &ended {
-        Ended::Done(d) => Message::Done(*d),
-        Ended::Scanned(d) => Message::ScanDone(*d),
-        Ended::Failed(f) => Message::Failed(*f),
-    })?;
+    job.sink.send(&ended.message())?;
     Ok(ended)
 }
 
@@ -313,7 +368,7 @@ struct Walked {
 
 impl Job<'_> {
     fn scanning(&self) -> bool {
-        matches!(self.request, Request::Scan)
+        matches!(self.request, Request::Scan { .. })
     }
 
     fn job<D: Drive>(&mut self, drive: &D) -> Result<Ended, Stop> {
@@ -358,12 +413,19 @@ impl Job<'_> {
             entries: self.limits.walked,
             time: WALK_TIME,
         };
+        let beside = Beside {
+            drive,
+            left_out: match self.request {
+                Request::Import { leave_out, .. } | Request::Scan { leave_out } => *leave_out,
+                Request::Check(_) => false,
+            },
+        };
         let mut w = Walked::default();
         // Folders whose names were refused or hidden: nothing below them is looked at.
         let mut refused: HashSet<String> = HashSet::new();
         let mut too_deep = false;
         let outcome = walk(
-            drive,
+            &beside,
             self.now,
             DirSource::ROOT,
             &limits,
@@ -485,21 +547,9 @@ impl Job<'_> {
         check: &mut dyn FnMut(u64, u64) -> Result<(), Halt>,
     ) -> Result<Text, CopyError> {
         let left = self.limits.descriptor_text.saturating_sub(self.text_held);
-        let room = (MAX_DESCRIPTOR + 1).min(left);
-        let mut text = Vec::new();
-        let kept = copy(&mut (&mut *src).take(room), &mut text, &mut |_| {}, check)?;
-        if kept > MAX_DESCRIPTOR {
-            return Ok(Err(Problem::SetBad));
-        }
-        if kept == room {
-            // Cut by the budget, unless the file ends here.
-            let more = drain(&mut (&mut *src).take(1), check)?;
-            if more > 0 {
-                return Ok(Err(Problem::TooManySets));
-            }
-        }
-        self.text_held += kept;
-        Ok(Ok(text))
+        let text = descriptor_text(src, left, check)?;
+        self.text_held += text.as_ref().map_or(0, |t| t.len() as u64);
+        Ok(text)
     }
 
     /// The regular file `path` of the drive, named `name`, staged; `None` (and the problem sent) when it cannot be read.
@@ -555,19 +605,13 @@ impl Job<'_> {
     ) -> Result<(), Stop> {
         self.problems += 1;
         let (path, inner) = (shown(path), shown(inner));
-        if self.problems <= MAX_JOURNALLED_PROBLEMS {
-            let mut line = format!("problem {problem}: {path:?}");
-            if !inner.is_empty() {
-                line.push_str(&format!(" entry {inner:?}"));
-            }
-            if !why.is_empty() {
-                line.push_str(&format!(" ({})", shown(why)));
-            }
-            self.sink.journal(&line);
-        } else if self.problems == MAX_JOURNALLED_PROBLEMS + 1 {
-            self.sink
-                .journal("further problems are counted, not journalled");
-        }
+        journal_problem(
+            &mut *self.sink,
+            self.problems,
+            problem,
+            (&path, &inner),
+            why,
+        );
         self.send(&Message::Problem {
             problem,
             path,
@@ -721,26 +765,12 @@ impl Job<'_> {
         found: &[Found],
         drive: Option<&D>,
     ) -> Result<Vec<Candidate>, Stop> {
-        let items: Vec<Item> = found
-            .iter()
-            .map(|f| Item {
-                name: &f.name,
-                kind: f.kind,
-                size: f.size,
-                text: match &f.text {
-                    Some(Ok(t)) => Ok(t),
-                    Some(Err(p)) => Err(*p),
-                    // Not a descriptor (never looked at).
-                    None => Err(Problem::SetBad),
-                },
-            })
-            .collect();
-        let recognised = sets::recognise(&items);
-        drop(items);
+        let mut recognised = recognised(found);
         let scanning = self.scanning();
-        let mut at_fault: HashMap<usize, Vec<String>> = recognised.at_fault.into_iter().collect();
+        let at_fault = std::mem::take(&mut recognised.at_fault);
+        let mut at_fault: HashMap<usize, Vec<String>> = at_fault.into_iter().collect();
         let mut incomplete = Vec::new();
-        for (i, p) in recognised.problems {
+        for (i, p) in std::mem::take(&mut recognised.problems) {
             let names = at_fault.remove(&i).unwrap_or_default();
             if scanning && p == Problem::MemberMissing {
                 incomplete.push((i, names));
@@ -760,38 +790,15 @@ impl Job<'_> {
         for (d, missing) in incomplete {
             self.incomplete_set(&found[d].name, &missing)?;
         }
-        let mut out = Vec::new();
-        for set in recognised.sets {
-            let place_of = |item| set.members.iter().position(|&i| i == item);
-            let (Some(primary), Some(boot)) = (place_of(set.primary), place_of(set.boot.item))
-            else {
-                continue;
-            };
-            out.push((
-                match set.kind {
-                    SetKind::Cue => EntryKind::Cue,
-                    SetKind::Gdi => EntryKind::Gdi,
-                    SetKind::M3u => EntryKind::M3u,
-                },
-                set.members,
-                primary,
-                (boot, set.boot.at),
-                set.discs,
-            ));
-        }
-        for i in recognised.loose {
-            out.push((EntryKind::File, vec![i], 0, (0, 0), sets::LOOSE_DISCS));
-        }
-        let mut candidates = Vec::with_capacity(out.len());
-        for (kind, members, primary, (boot, boot_at), discs) in out {
-            let names = members.iter().map(|&i| found[i].name.as_str());
-            let descriptor = ruya_ids::disc_descriptor(names);
-            let name = &found[members[primary]].name;
+        let shapes = shapes(recognised, found);
+        let mut candidates = Vec::with_capacity(shapes.len());
+        for shape in shapes {
+            let (descriptor, name) = shape.named(found);
             let group = match drive {
                 Some(drive) => {
                     let boot = Boot {
-                        name: &found[members[boot]].name,
-                        at: boot_at,
+                        name: &found[shape.members[shape.boot]].name,
+                        at: shape.boot_at,
                     };
                     let (path, _) = place.of(boot.name);
                     let mut src = OpenOnRead::new(|| drive.open(&path));
@@ -817,12 +824,7 @@ impl Job<'_> {
                 }
             };
             candidates.push(Candidate {
-                kind,
-                members,
-                primary,
-                boot,
-                boot_at,
-                discs,
+                shape,
                 group,
                 unchecked,
             });
@@ -848,7 +850,7 @@ impl Job<'_> {
     /// in an import alike.
     fn fits(&mut self, place: &Place, found: &[Found], c: &Candidate) -> Result<bool, Stop> {
         let mut fits = true;
-        for &i in &c.members {
+        for &i in &c.shape.members {
             if found[i].size > self.limits.member_bytes {
                 fits = false;
                 let (path, inner) = place.of(&found[i].name);
@@ -865,11 +867,12 @@ impl Job<'_> {
         }
         self.send(&Message::ScanEntry(ScanEntry {
             group: c.group,
-            kind: c.kind,
+            kind: c.shape.kind,
             unchecked: c.unchecked,
             // At most MAX_MEMBERS (a set has no more members, each disc one of them).
-            discs: c.discs as u16,
+            discs: c.shape.discs as u16,
             members: c
+                .shape
                 .members
                 .iter()
                 .map(|&i| ScanMember {
@@ -890,12 +893,13 @@ impl Job<'_> {
         drive: Option<&D>,
     ) -> Result<Option<Entry>, Stop> {
         let wanted = match self.request {
-            Request::Import(w) => w.takes(&c.group),
-            Request::Scan => false,
+            Request::Import { wanted, .. } => wanted.takes(&c.group),
+            Request::Scan { .. } | Request::Check(_) => false,
         };
         if !wanted || !self.fits(place, found, &c)? {
             return Ok(None);
         }
+        let c = c.shape;
         let mut members = Vec::with_capacity(c.members.len());
         let mut fresh = Vec::new();
         let mut whole = true;
@@ -992,6 +996,98 @@ impl Job<'_> {
     }
 }
 
+/// A descriptor's bytes, as [`Job::read_text`] reads them, with `left` of the budget.
+pub(crate) fn descriptor_text(
+    src: &mut dyn Read,
+    left: u64,
+    check: &mut dyn FnMut(u64, u64) -> Result<(), Halt>,
+) -> Result<Text, CopyError> {
+    let room = (MAX_DESCRIPTOR + 1).min(left);
+    let mut text = Vec::new();
+    let kept = copy(&mut (&mut *src).take(room), &mut text, &mut |_| {}, check)?;
+    if kept > MAX_DESCRIPTOR {
+        return Ok(Err(Problem::SetBad));
+    }
+    if kept == room {
+        // Cut by the budget, unless the file ends here.
+        let more = drain(&mut (&mut *src).take(1), check)?;
+        if more > 0 {
+            return Ok(Err(Problem::TooManySets));
+        }
+    }
+    Ok(Ok(text))
+}
+
+/// The journal line of a request's `nth` problem (the first is 1), when it gets one; `file` is its
+/// path and its entry in an archive, both as [`shown`] makes them.
+pub(crate) fn journal_problem(
+    sink: &mut dyn Sink,
+    nth: u32,
+    problem: Problem,
+    (path, inner): (&str, &str),
+    why: &str,
+) {
+    if nth <= MAX_JOURNALLED_PROBLEMS {
+        let mut line = format!("problem {problem}: {path:?}");
+        if !inner.is_empty() {
+            line.push_str(&format!(" entry {inner:?}"));
+        }
+        if !why.is_empty() {
+            line.push_str(&format!(" ({})", shown(why)));
+        }
+        sink.journal(&line);
+    } else if nth == MAX_JOURNALLED_PROBLEMS + 1 {
+        sink.journal("further problems are counted, not journalled");
+    }
+}
+
+/// The sets and loose files of a folder's names ([`sets::recognise`]).
+pub(crate) fn recognised(found: &[Found]) -> Recognised {
+    let items: Vec<Item> = found
+        .iter()
+        .map(|f| Item {
+            name: &f.name,
+            kind: f.kind,
+            size: f.size,
+            text: match &f.text {
+                Some(Ok(t)) => Ok(t),
+                Some(Err(p)) => Err(*p),
+                // Not a descriptor (never looked at).
+                None => Err(Problem::SetBad),
+            },
+        })
+        .collect();
+    sets::recognise(&items)
+}
+
+/// What was `recognised` among `found`, the sets first, each as an entry has it.
+pub(crate) fn shapes(recognised: Recognised, found: &[Found]) -> Vec<Shape> {
+    let mut out = Vec::with_capacity(recognised.sets.len() + recognised.loose.len());
+    for set in recognised.sets {
+        let place_of = |item| set.members.iter().position(|&i| i == item);
+        let (Some(primary), Some(boot)) = (place_of(set.primary), place_of(set.boot.item)) else {
+            continue;
+        };
+        out.push(Shape {
+            kind: EntryKind::of(&found[set.members[0]].name),
+            members: set.members,
+            primary,
+            boot,
+            boot_at: set.boot.at,
+            discs: set.discs,
+        });
+    }
+    out.extend(recognised.loose.into_iter().map(|i| Shape {
+        kind: EntryKind::File,
+        members: vec![i],
+        primary: 0,
+        boot: 0,
+        boot_at: 0,
+        discs: sets::LOOSE_DISCS,
+    }));
+    out
+}
+
 /// Whether a file staged from the drive is the bytes recognised: a descriptor's text read before
 /// (by its size and its three hashes); any other file has nothing to compare.
 fn same_text(f: &Found, s: &Staged) -> bool {
@@ -1060,8 +1156,8 @@ pub(crate) fn reads_member(
         return true;
     }
     match request {
-        Request::Scan => false,
-        Request::Import(wanted) => {
+        Request::Scan { .. } | Request::Check(_) => false,
+        Request::Import { wanted, .. } => {
             folder_has_descriptor
                 || systems
                     .group(name, name)

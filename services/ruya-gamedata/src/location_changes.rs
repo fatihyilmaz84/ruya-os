@@ -101,7 +101,7 @@ pub fn drives(c: &Collection, volumes: &[Volume], media: &Path) -> Result<Vec<Dr
     let row = |v: &Volume| {
         v.media_name(media)?;
         let seen = Seen::of(v, media);
-        let place = index.places().iter().find(|p| p.fs_uuid == v.fs_uuid);
+        let place = index.place_on(&v.fs_uuid);
         let mut location = "";
         let state = match (seen, place) {
             _ if !v.keeps_locations() => DriveState::Unsupported,
@@ -208,7 +208,7 @@ impl Verdict {
 fn judge(c: &Collection, marker: Option<&str>, seen: &Seen) -> Result<Verdict, Status> {
     let index = c.index()?;
     let places = index.places();
-    let by_uuid = places.iter().find(|p| p.fs_uuid == seen.fs_uuid);
+    let by_uuid = index.place_on(&seen.fs_uuid);
     let by_marker = places.iter().find(|p| Some(p.id.as_str()) == marker);
     let twin = [by_uuid, by_marker]
         .into_iter()

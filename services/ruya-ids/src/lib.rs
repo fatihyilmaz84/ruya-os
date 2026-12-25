@@ -58,6 +58,9 @@ pub const ENTRY_ID_BYTES: usize = 16;
 /// ruya-gamedata's index refuses a larger entry; Platform1's door reserves this many fds per
 /// OpenRom in flight.
 pub const MAX_ENTRY_MEMBERS: usize = 128;
+/// The most names a set's folder on a drive may hold for the console to file, move or remove the set:
+/// its members, and what other systems and the player leave beside each file (ADR-048 A42).
+pub const MAX_SET_FOLDER_NAMES: usize = 4 * MAX_ENTRY_MEMBERS;
 /// The fds of ROMs and covers Platform1's doors have in flight at once, for every app together
 /// (ADR-048 A8, A33): Platform1 refuses more, and ruya-gamedata, which opens each of them, sizes
 /// its file limit by it.
@@ -138,6 +141,14 @@ pub fn valid_system_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         && !RESERVED_SYSTEM_IDS.contains(&id)
 }
+
+/// The folder of the ROM entries that need a system, beside the systems' own (ADR-048 A11 point 6): no
+/// system id has a hyphen, so none can be it.
+pub const NEEDS_SYSTEM_DIR: &str = "needs-system";
+
+/// The console's folder on a drive that is a location of the ROM collection (ADR-048 A42): the one
+/// folder of a drive the console writes in.
+pub const LOCATION_HOME: &str = "RuyaOS/ROMs";
 
 /// A ROM entry id (ADR-048 A8): what `entry_id_from` makes, `2 * ENTRY_ID_BYTES` lowercase hex
 /// digits, so it is safe as a folder name and inside an item id.
