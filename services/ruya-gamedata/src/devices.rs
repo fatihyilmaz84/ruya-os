@@ -53,6 +53,20 @@ pub async fn volumes_now(connection: &Connection) -> Vec<Volume> {
     list_volumes(connection).await.unwrap_or_default()
 }
 
+/// The bus's word on each change of the owner of `name`: (name, old, new).
+pub(crate) async fn owner_changes(
+    connection: &Connection,
+    name: &'static str,
+) -> zbus::Result<MessageStream> {
+    let rule = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.DBus")?
+        .member("NameOwnerChanged")?
+        .arg(0, name)?
+        .build();
+    MessageStream::for_match_rule(rule, connection, None).await
+}
+
 /// Devices1's signal `member` of `interface`.
 async fn signals(
     connection: &Connection,
@@ -95,16 +109,7 @@ pub async fn follow<F: Future<Output = ()>>(
     connection: &Connection,
     changed: impl Fn(Vec<Volume>) -> F,
 ) {
-    let owner = MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, DEVICES_NAME))
-        .map(|b| b.build());
-    let owner = match owner {
-        Ok(rule) => MessageStream::for_match_rule(rule, connection, None).await,
-        Err(e) => Err(e),
-    };
+    let owner = owner_changes(connection, DEVICES_NAME).await;
     let volumes = signals(connection, STORAGE_INTERFACE, VOLUMES_CHANGED).await;
     changed(volumes_now(connection).await).await;
     let new_owner = async {

@@ -6246,6 +6246,8 @@ if tool == "doorapp":
             keys = "art,available,discs,hashes,header,id,identified,%smembers,system,title" % ("location," if "door_leaks" in bugs else "")
             listed = "ok %s %s" % ("true" if there or "door_stays" in bugs else "false", keys) if first else "not-allowed"
             new += "listed-%s %s\nmissing-%s not-allowed\nstep-%s %s %s\n" % (n, listed, n, n, status, members)
+            if status == "ok" and first and "held_never" not in bugs:
+                open(os.path.join(rt, "opened"), "w").write(asked)   # ruya-platform's OpenEntry (RUY-2307)
             if n == "3":
                 new += "listening\n"
                 if first and "door_signal" in bugs:
@@ -6267,6 +6269,9 @@ if tool == "systemctl":
         open(os.path.join(rt, "stopped"), "w").close()
     elif gamedata and args[0] == "restart":
         index_flush()
+        # RUY-2307: ruya-platform says again what is open (held_lost: it does not).
+        if "held_lost" in bugs and os.path.exists(os.path.join(rt, "opened")):
+            os.remove(os.path.join(rt, "opened"))
         if os.path.exists(os.path.join(rt, "stopped")):
             os.remove(os.path.join(rt, "stopped"))
     if args[0] == "is-active":
@@ -6502,6 +6507,8 @@ if tool == "busctl":
             print('ss "ok" "ruya-app-ruya-p1-%s.service"' % rest[0])
         elif member == "Stop":
             running = [app for app in running if app not in rest[0]]
+            if "held_kept" not in bugs and os.path.exists(os.path.join(rt, "opened")) and not any(app.endswith("A") for app in running):
+                os.remove(os.path.join(rt, "opened"))   # its SetHeld (held_kept: none comes)
             print('s "ok"')
         elif member == "ListRunning":
             print("aa{sv} 0")
@@ -6686,7 +6693,11 @@ if tool == "busctl":
         asked = [e for e in doc["entries"] if e["id"] in ids and e.get("location", "internal") != to]
         here = [e for e in asked if there or "location" not in e or "cm_away" in bugs]
         froms = {e.get("location", "internal") for e in here}
-        print('sutuus "ok" %d %d %d 0 "%s"' % (len(here), sum(m["size"] for e in here for m in e["members"]), len(asked) - len(here),
+        size = sum(m["size"] for e in here for m in e["members"])
+        # Whole blocks: each file, each game's folder, the system's, and 16 (mv_bytes_need: the bytes alone).
+        need = 4096 * (sum(-(-m["size"] // 4096) for e in here for m in e["members"]) + len(here) + 17) if here else 0
+        need = size if "mv_bytes_need" in bugs else need
+        print('suttuus "ok" %d %d %d %d 0 "%s"' % (len(here), size, need, len(asked) - len(here),
                                             froms.pop() if len(froms) == 1 else ""))
         sys.exit(0)
     if member == "Move" and place and who == "ruya-shell":
@@ -6706,9 +6717,23 @@ if tool == "busctl":
         if not asked:
             print('ss "ok" ""')
             sys.exit(0)
+        # RUY-2307: one of them is open (mv_open: it goes), or the drive has not the room (mv_no_room, for the 4 GiB game mv_no_room_4g: the job finds out).
+        opened = os.path.join(rt, "opened")
+        if os.path.exists(opened) and open(opened).read() in ids and "mv_open" not in bugs:
+            print('ss "in-use" ""')
+            if "held_kept" in bugs and not any(app.endswith("A") for app in apps_running()):
+                print('withheld: ss "ok"')   # the answer the check waits for (ADR-058)
+            sys.exit(0)
+        full = "mv_no_room" not in bugs and os.path.exists(os.path.join(media, "ruya-check-full"))
+        full = full or (not bugs & {"mv_no_room_4g", "mv_large"} and any(sum(m["size"] for m in e["members"]) >= 1 << 32 for e in asked)
+                        and open(os.path.join(rt, "ntfs-disk"), "rb").read(8)[3:] != b"MSDOS")
+        if to != "internal" and full:
+            print('ss "no-space" ""')
+            sys.exit(0)
         job = {"id": "job-1", "state": "finished", "status": "ok", "moved": 0, "bytes": 0, "done": 0, "problems": [], "part": "",
                "location": "internal" if "mv_place" in bugs else to}
         slowed = open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() == "30000000"
+        slowed = slowed or os.path.exists(os.path.join(rt, "pull-wait")) and "mv_unread" not in bugs
         if os.path.exists(os.path.join(rt, "drive-ro")) and "mv_ro_takes" not in bugs:
             job.update(status="failed", reason="drive-read-only")
         elif slowed:
@@ -7156,7 +7181,23 @@ if tool == "busctl":
         print(denied if not allowed else 'sut "ok" 0 0' if member == "CountEntries" else 'sas "ok" 0')
     elif member == "OpenEntry":
         allowed = who in ("root", "ruya-shell", "ruya-platform") or (who == "ruya-library" and "library_open" in bugs)
-        print('sa(sh) "invalid-argument" 0' if allowed else denied)
+        rest = args[args.index(member) + 1:]
+        if who == "root" and len(rest[1]) == 32 and rest[2]:
+            open(os.path.join(rt, "opened"), "w").write(rest[1])
+            print('sa(sh) "ok" 2 "disc.cue" 4 "track.bin" 5')
+        else:
+            print('sa(sh) "invalid-argument" 0' if allowed else denied)
+    elif member == "SetHeld":
+        # RUY-2307: marks nothing for a holder without a name; platform_no_held: the bus refuses it.
+        rest = args[args.index(member) + 1:]
+        if who not in ("root", "ruya-platform") or "platform_no_held" in bugs:
+            print(denied)
+        elif not rest[1]:
+            print('s "invalid-argument"')
+        else:
+            if os.path.exists(os.path.join(rt, "opened")):
+                os.remove(os.path.join(rt, "opened"))
+            print('s "ok"')
     elif member in ("Delete", "Move", "CountMove", "LocationDrives", "AddLocation", "RemoveLocation"):
         # RUY-1399: the shell's members (org.ruyaos.Caller "shell"); Move of a word that is no location.
         allowed = (who == "root" or (who == "ruya-shell" and "shell_denied" not in bugs)
@@ -7166,7 +7207,7 @@ if tool == "busctl":
         elif member == "LocationDrives":
             print('saa{sv} "ok" 0')
         elif member != "Delete":
-            print({"Move": 'ss "invalid-argument" ""', "CountMove": 'sutuus "invalid-argument" 0 0 0 0 ""'}.get(member, "Call failed: Unknown method '%s'" % member))
+            print({"Move": 'ss "invalid-argument" ""', "CountMove": 'suttuus "invalid-argument" 0 0 0 0 0 ""'}.get(member, "Call failed: Unknown method '%s'" % member))
         else:
             import json, shutil
             rest = args[args.index(member) + 1:]
@@ -7504,6 +7545,24 @@ if tool == "probe" and args[0] == "drive-refuses":
     let = "drive_open" in bugs or ("drive_helper" in bugs and args[1] == "ruya-romimport")
     print("HANDED " + " ".join("%s=%s" % (w, "ok" if let else "EACCES") for w in ("mkdir", "create", "write", "unlink")) + " read=ok b'ruya-check-drive'")
     sys.exit(0)
+if tool == "probe" and args[0] == "pull-at-read":
+    # RUY-2307 (drive-move): the drive goes while the move reads its copy back; mv_unread: it never reads it.
+    import time
+    held, job = os.path.join(rt, "pull-wait"), os.path.join(rt, "move-job")
+    if os.path.exists(job):
+        os.remove(job)
+    open(held, "w").close()
+    print("PULL ready", flush=True)
+    end = time.monotonic() + 30
+    while not os.path.exists(job) and time.monotonic() < end:
+        time.sleep(0.02)
+    os.remove(held)
+    if "mv_unread" in bugs or not os.path.exists(job):
+        print("PULL never: 0 reads")
+    else:
+        open(args[4], "w").write("1")
+        print("PULL done at read %s, gone" % args[3])
+    sys.exit(0)
 if tool == "probe":
     if "art_term" in bugs and args[0] == "gd-art":
         os.kill(int(open(os.environ["FAKE_PIDFILE"]).read()), 15)
@@ -7727,9 +7786,11 @@ printf '#!/bin/sh\nexit 1\n' > "$rt/bin/xdg-dbus-proxy"; chmod +x "$rt/bin/xdg-d
 printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_sleep" > "$rt/bin/sleep"; chmod +x "$rt/bin/sleep"
 # ls of the fake /proc/<pid>/root: closed to the service's own uid (not dumpable) unless FAKE_BUG=dumpable.
 printf '#!/bin/sh\ncase "$*" in *"%s/proc/"*/root*) case ",$FAKE_BUG," in *,dumpable,*) echo bin; echo usr; exit 0 ;; esac; echo "ls: cannot open directory: Permission denied"; exit 2 ;; esac\nexec "%s" "$@"\n' "$rt" "$(command -v ls)" > "$rt/bin/ls"; chmod +x "$rt/bin/ls"
+# The free bytes of a plugged-in drive (RUY-2307): 1 MiB, never this machine's own, which drive-move would fill.
+printf '#!/bin/sh\ncase "$*" in *-B1\\ *) echo Avail; echo 1048576 ;; *) exec "%s" "$@" ;; esac\n' "$(command -v df)" > "$rt/bin/df"; chmod +x "$rt/bin/df"
 cat > "$rt/bin/python3" <<SHIMEOF
 #!/bin/sh
-case "\$*" in *vm-roms-probe.py\ gd-*|*vm-roms-probe.py\ romimport\ *|*vm-roms-probe.py\ romscan\ *|*vm-roms-probe.py\ media-*|*vm-roms-probe.py\ stage-*|*vm-roms-probe.py\ drive-*) shift 2; exec "$realpy" "$rt/fake.py" probe "\$@" ;; esac
+case "\$*" in *vm-roms-probe.py\ gd-*|*vm-roms-probe.py\ romimport\ *|*vm-roms-probe.py\ romscan\ *|*vm-roms-probe.py\ media-*|*vm-roms-probe.py\ stage-*|*vm-roms-probe.py\ drive-*|*vm-roms-probe.py\ pull-*) shift 2; exec "$realpy" "$rt/fake.py" probe "\$@" ;; esac
 exec "$realpy" "\$@"
 SHIMEOF
 chmod +x "$rt/bin/python3"
@@ -7740,7 +7801,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" "${GD_GROUPS:-955 968}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/move-job" "$rt/drive-ro" "$rt/drive-restarted" "$rt/exfat-made" "$rt/loc-made" "$rt/loc-late"; rm -rf "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/move-job" "$rt/drive-ro" "$rt/drive-restarted" "$rt/opened" "$rt/pull-wait" "$rt/exfat-made" "$rt/loc-made" "$rt/loc-late"; rm -rf "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
@@ -7777,7 +7838,7 @@ for case in "GD_UID=0:FAIL: the service's uids are '0 0 0 0', want ruya-gamedata
 done
 out="$(roms policy)"
 for want in "PASS: root may call ListSystems" "PASS: ruya-shell may call ListSystems" "PASS: ruya-platform may call ListEntries" \
-    "PASS: ruya-platform may call OpenEntry" "PASS: ruya-platform may not call ListSystems" "PASS: ruya-p1 (a profile user) may not call GameData1" \
+    "PASS: ruya-platform may call OpenEntry" "PASS: ruya-platform may call SetHeld" "PASS: ruya-platform may not call ListSystems" "PASS: ruya-p1 (a profile user) may not call GameData1" \
     "PASS: a sandbox cannot reach GameData1" "PASS: ruya-shell may call CountEntries" "PASS: ruya-shell may call EntriesOn" \
     "PASS: ruya-platform may not call CountEntries" "PASS: ruya-platform may not call EntriesOn" \
     "PASS: ruya-library may call ListEntries" "PASS: ruya-library may not call CountEntries" "PASS: ruya-library may not call EntriesOn" \
@@ -7791,7 +7852,7 @@ for case in "platform_all:FAIL: ruya-platform may not call ListSystems" "profile
     "platform_denied:FAIL: ruya-platform may call ListEntries" "sandbox_reaches:FAIL: a sandbox cannot reach GameData1" \
     "platform_shell_only:FAIL: ruya-platform may not call CountEntries" \
     "library_denied:FAIL: ruya-library may call ListEntries" "library_shell_only:FAIL: ruya-library may not call CountEntries" \
-    "library_open:FAIL: ruya-library may not call OpenEntry" "library_all:FAIL: ruya-library may not call ListSystems" \
+    "platform_no_held:FAIL: ruya-platform may call SetHeld" "library_open:FAIL: ruya-library may not call OpenEntry" "library_all:FAIL: ruya-library may not call ListSystems" \
     "platform_jobs_denied:FAIL: ruya-platform may call ListJobs" "platform_jobs_denied:FAIL: ruya-platform may call CancelJob" \
     "platform_jobs_denied:FAIL: ruya-platform may call ImportAvailable" \
     "platform_import:FAIL: ruya-platform may not call Import" "platform_delete:FAIL: ruya-platform may not call Delete"; do
@@ -8501,16 +8562,21 @@ for name in exFAT FAT "clean NTFS"; do
         "$name, pulled out when the console's copy is listed, the listed copy of 25 is whole" "$name, back to the console, the job ends ok" \
         "$name, back to the console, the player's files on the drive are the same" "$name, cancelled, the job says so" "$name, cancelled, the plan names no set" \
         "$name, pulled out while it is copied to the drive, the index has 23 once, at its place" \
+        "$name, pulled out while the copy is read back, that is when the drive went" \
         "$name, pulled out while the copy is read back, nothing of 23 is left at the other place" \
         "$name, killed while it is copied to the drive, the listed copy of 23 is whole" "$name, pulled out when the drive's copy is listed, 25 opens" \
-        "$name, a file of 4 GiB stays and is a problem" "$name, nothing of it was copied" "$name, read-only, the move is refused" \
+        "$name, one game is open, the move is refused with in-use" "$name, one game is open, SetHeld closes it" \
+        "$name, the drive is nearly full, CountMove needs more than the files have" \
+        "$name, the drive is nearly full, the move is refused with no-space" "$name, the drive is nearly full, the listed copy of 23 is whole" \
+        "$name, nothing of it was copied" "$name, read-only, the move is refused" \
         "$name, read-only, the listed copy of 23 is whole" "$name, many small games, added, each small game is listed once, whole, and nowhere else" \
         "$name, many small games, pulled out, the job says so" "$name, many small games, pulled out, no game is blamed" \
         "$name, many small games, plugged in again, each small game is listed once, whole, and nowhere else"; do
         expect_contains "roms drive-move: $want" "$out" "PASS: $want"
     done
 done
-for want in "PASS: exFAT, its reason is no-space" "PASS: FAT, its reason is too-big" "PASS: exFAT, the copy was read back from the drive itself" \
+for want in "PASS: exFAT, a file of 4 GiB, the move is refused with no-space" "PASS: clean NTFS, a file of 4 GiB, the move is refused with no-space" \
+    "PASS: FAT, a file of 4 GiB stays and is a problem" "PASS: FAT, its reason is too-big" "PASS: exFAT, the copy was read back from the drive itself" \
     "PASS: FAT, the copy was read back from the drive itself" "measured: clean NTFS, the move read 1024 KiB from the drive itself; the big game has 1024 KiB" \
     "measured: clean NTFS, a rename, then fsync of its folder, then the drive pulled out: it has ruya-check-new-fsync" \
     "measured: clean NTFS, a rename, then nothing of its folder, then the drive pulled out: it has ruya-check-new-nothing" "ALL CHECKS PASSED"; do
@@ -8527,7 +8593,11 @@ for case in "mv_refused:FAIL: exFAT, to the drive, Move answers" "mv_two_copies,
     "mv_half,mv_plan_left:FAIL: exFAT, to the drive, the plan names no set" \
     "mv_part_left,mv_not_told:FAIL: exFAT, pulled out while it is copied to the drive, nothing of 23 is left at the other place" \
     "mv_part_left,mv_not_told:FAIL: exFAT, killed while it is copied from the drive, the job is known as interrupted" \
-    "mv_large,mv_ro_takes:FAIL: exFAT, a file of 4 GiB stays and is a problem" "mv_large,mv_ro_takes:FAIL: FAT, read-only, the move is refused" \
+    "mv_open:FAIL: exFAT, one game is open, the move is refused with in-use" "mv_no_room:FAIL: exFAT, the drive is nearly full, the move is refused with no-space" \
+    "mv_no_room_4g:FAIL: exFAT, a file of 4 GiB, the move is refused with no-space" \
+    "mv_unread:FAIL: exFAT, pulled out while the copy is read back, that is when the drive went" \
+    "mv_bytes_need:FAIL: exFAT, the drive is nearly full, CountMove needs more than the files have" \
+    "mv_large,mv_ro_takes:FAIL: FAT, a file of 4 GiB stays and is a problem" "mv_large,mv_ro_takes:FAIL: FAT, read-only, the move is refused" \
     "mv_blames,ck_few:FAIL: exFAT, many small games, pulled out, a game is blamed" \
     "mv_blames,ck_few:FAIL: exFAT, many small games, plugged in again, each small game is listed once" \
     "mv_place:FAIL: exFAT, to the drive, the job ends ok"; do
@@ -8605,6 +8675,8 @@ for want in "at the service's start, the game is available" "with the drive in, 
     "pulled out, A's OpenRom of the game: unavailable 0" "pulled out, A's OpenRom of an id no entry has: not-allowed" \
     "pulled out, B, without a grant, is not-allowed for the game as for" "plugged in again, the game is available" \
     "plugged in again, A's ListRoms has the game with available true and no key but" "plugged in again, A's OpenRom of the game: ok 1 drive.nes=" \
+    "A has the game open, the move is refused with in-use" "after the service's restart, the move is refused with in-use" "A is stopped" \
+    "A ended, the job ends ok" \
     "no signal told A that" "no signal told B that" "with the drive in, CountMove says so" "pulled out, CountMove says so" \
     "the door serves none of Move, AddLocation and RemoveLocation yet"; do
     expect_contains "roms drive-door: $want" "$out" "PASS: $want"
@@ -8621,6 +8693,8 @@ for case in "door_no_apps:FAIL: flatpak install of the test apps failed" "door_r
     "door_tells:FAIL: pulled out, B, without a grant: 'listed-2 not-allowed,missing-2 not-allowed,step-2 unavailable 0'" \
     "door_leaks:FAIL: with the drive in, A's ListRoms: 'listed-1 ok true art,available,discs,hashes,header,id,identified,location," \
     "door_stays:FAIL: pulled out, A's ListRoms: 'listed-2 ok true" "door_lost:FAIL: plugged in again, A's OpenRom of the game: 'step-3" \
+    "held_never:FAIL: A has the game open, the move is refused with in-use" "held_lost:FAIL: after the service's restart, the move is refused with in-use" \
+    "held_kept:FAIL: A ended, Move answers 'ss \"in-use\"" \
     "door_signal:FAIL: A was told: signal org.ruyaos.Platform1.Roms.HeldChanged"; do
     out="$(FAKE_BUG="${case%%:*}" door)"
     expect_contains "roms drive-door: ${case%%:*} FAILs" "$out" "${case#*:}"
@@ -8642,7 +8716,7 @@ expect_lacks "roms drive-door, served: nothing is skipped" "$out" "SKIP"
     && [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/door-manager" ] && [ "$(tail -n 1 "$rt/door-calls")" = dropped ] \
     && pass "roms drive-door, served: each request is answered once and nothing is left" || fail "roms drive-door, served: $(cat "$rt/door-calls")"
 for case in "dd_half:FAIL: Move, AddLocation and RemoveLocation of the ROM Manager: 'Move error" "dd_standard:FAIL: p1 is 'standard'" \
-    "cm_away:FAIL: pulled out, CountMove says so" "dd_open,dd_deaf:FAIL: refused, the ROM Manager heard 'response none'" \
+    "mv_bytes_need:FAIL: with the drive in, CountMove says so" "cm_away:FAIL: pulled out, CountMove says so" "dd_open,dd_deaf:FAIL: refused, the ROM Manager heard 'response none'" \
     "dd_open,dd_no_job:FAIL: confirmed, the ROM Manager heard 'response request-2 ok'" \
     "dd_open,mv_refused:FAIL: confirmed, Move answers" "dd_open,mv_two_copies:FAIL: confirmed, nothing of it is left on the drive" \
     "dd_open,mv_half:FAIL: confirmed, the game in the console is not what it was"; do

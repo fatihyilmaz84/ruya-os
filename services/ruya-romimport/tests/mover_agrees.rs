@@ -20,6 +20,7 @@ use ruya_gamedata::jobs::{Jobs, JOBS_FILE, JOBS_FORMAT};
 use ruya_gamedata::location_changes::{self, Found};
 use ruya_gamedata::locations::{DriveSource, Mounted, OpenDrive, HOME, MARKER};
 use ruya_gamedata::mover::{self, Job, Outcome, Problem, StagedEntry};
+use ruya_gamedata::room::Disk;
 use ruya_gamedata::volume::Volume;
 use ruya_jobs::record::ROM_CHECK;
 use ruya_jobs::table::TableFile;
@@ -471,7 +472,10 @@ impl DriveSource for Stick {
             root: ruya_fs::Dir::open(self.0.path())?,
             mount: 7,
             read_only: false,
-            largest_file: u64::MAX,
+            disk: Disk {
+                block: 4096,
+                largest_file: u64::MAX,
+            },
         })
     }
 }
