@@ -25,7 +25,8 @@ pub enum GameDataStatus {
     Busy,
     /// OpenEntry: the entry is on a drive that is not there (ADR-048 A42 point 7).
     Unavailable,
-    /// The next five are AddLocation's, which the shell alone calls (A42.1).
+    /// The next five are AddLocation's, `read-only` Move's and CountMove's too; the shell alone calls
+    /// them (A42.1).
     Unsupported,
     ReadOnly,
     Twin,
@@ -192,7 +193,7 @@ pub type SystemCount = (String, String, u32, u64);
 /// RUY-1384 adds `ListJobs() -> (s, a(sa{sv}))`, the owner profile beside each record,
 /// `CancelJob(job s, profile s, admin b)` and ImportAvailable.
 /// No GameData1 record carries `owner` or `mine`; the door computes `mine`. Import, Delete,
-/// Move, AddLocation and RemoveLocation are not here: the shell calls them, never ruya-platform.
+/// Move, CountMove, AddLocation and RemoveLocation are not here: the shell calls them, never ruya-platform.
 /// Each answers its value, else the status it gave (never `Ok`).
 pub trait GameDataManage: Sync {
     type Value: RecordValue;

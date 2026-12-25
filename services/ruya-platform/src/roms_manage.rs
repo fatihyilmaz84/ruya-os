@@ -18,7 +18,14 @@
 //!   with an answer (the shell's or root's), its instance, its profile leaving the active seat (a
 //!   switch, a lock, its removal), [`REQUEST_FOR`] or a deny of `roms.manage` (`cancelled`); the
 //!   shell hears every end it did not give itself, with who ended it (`ManageClosed`,
-//!   [`EndedBy`]; its own answer it learns from the reply). There is no app-side cancel in v1.
+//!   [`EndedBy`]; its own answer it learns from the reply). An admin's request of a profile that is no
+//!   admin any more ends too (`not-allowed`): the role is checked at the call and until the player
+//!   confirmed. There is no app-side cancel in v1.
+//! - **Not served yet:** `move`, `add-location` and `remove-location` ([`Asked`]) are whole here, and no
+//!   member of the D-Bus interface asks for them: a call is `UnknownMethod` until the shell has their
+//!   cards (RUY-2290). To open the door, serve the three members in `roms_manage_dbus.rs`; the tests that
+//!   hold them shut (`tests/contract.rs` `roms_manage_not_built`, the conformance case
+//!   `the-planned-manager-members-are-not-built`) then fail until they are changed too.
 //! - **Direct calls** forward to GameData1 ([`GameDataManage`]; OpenArt through the ROM door's
 //!   `GameData::open_art`, with its seat and its share of the fds in flight); FixMatch, SetSystem,
 //!   SetSetting and DeleteArtwork are an admin's. Who may cancel which job is GameData1's rule (A12.1 point 5), applied to the actor
@@ -178,7 +185,7 @@ pub enum Op {
     Play,
     /// A request the shell answers with its Play-with picker for a system (A17.5, RUY-1817).
     ChooseDefaultApp,
-    /// Reserved until in-place locations exist (RUY-1155).
+    /// The three of the games on drives (ADR-048 A42.1, RUY-2290): requests, not served yet.
     Move,
     RemoveLocation,
     AddLocation,
@@ -255,6 +262,19 @@ pub enum Asked<'a> {
     Delete(&'a [String]),
     /// `Play(id)`.
     Play(&'a str),
+    /// `Move(filter, location, args)`.
+    Move {
+        filter: &'a dyn Unread<Args>,
+        location: &'a str,
+        args: &'a dyn Unread<Args>,
+    },
+    /// `AddLocation(args)`.
+    AddLocation(&'a dyn Unread<Args>),
+    /// `RemoveLocation(location, args)`.
+    RemoveLocation {
+        location: &'a str,
+        args: &'a dyn Unread<Args>,
+    },
 }
 
 impl Asked<'_> {
@@ -263,10 +283,13 @@ impl Asked<'_> {
             Asked::StartImport(_) => Op::StartImport,
             Asked::Delete(_) => Op::Delete,
             Asked::Play(_) => Op::Play,
+            Asked::Move { .. } => Op::Move,
+            Asked::AddLocation(_) => Op::AddLocation,
+            Asked::RemoveLocation { .. } => Op::RemoveLocation,
         }
     }
 
-    fn parse(&self) -> Result<Action, Status> {
+    fn parse(&self, systems: Option<&Systems>) -> Result<Action, Status> {
         match self {
             Asked::StartImport(args) => {
                 let args = args.read()?;
@@ -284,6 +307,28 @@ impl Asked<'_> {
                 ids: entry_ids(ids)?,
             }),
             Asked::Play(id) => Ok(Action::Play { id: entry_id(id)? }),
+            Asked::Move {
+                filter,
+                location,
+                args,
+            } => {
+                no_args_yet(*args)?;
+                Ok(Action::Move {
+                    filter: manage_filter(&filter.read()?, systems)?,
+                    location: location_id(location)?,
+                })
+            }
+            Asked::AddLocation(args) => {
+                no_args_yet(*args)?;
+                Ok(Action::AddLocation)
+            }
+            Asked::RemoveLocation { location, args } => {
+                no_args_yet(*args)?;
+                match location_id(location)? {
+                    id if id == INTERNAL => Err(Status::InvalidArgument),
+                    location => Ok(Action::RemoveLocation { location }),
+                }
+            }
         }
     }
 }
@@ -291,10 +336,26 @@ impl Asked<'_> {
 /// A request's action with its checked arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    StartImport { location: String },
-    Delete { ids: Vec<String> },
-    Play { id: String },
-    ChooseDefaultApp { system: String },
+    StartImport {
+        location: String,
+    },
+    Delete {
+        ids: Vec<String>,
+    },
+    Play {
+        id: String,
+    },
+    ChooseDefaultApp {
+        system: String,
+    },
+    Move {
+        filter: ManageFilter,
+        location: String,
+    },
+    AddLocation,
+    RemoveLocation {
+        location: String,
+    },
 }
 
 impl Action {
@@ -304,6 +365,9 @@ impl Action {
             Action::Delete { .. } => Op::Delete,
             Action::Play { .. } => Op::Play,
             Action::ChooseDefaultApp { .. } => Op::ChooseDefaultApp,
+            Action::Move { .. } => Op::Move,
+            Action::AddLocation => Op::AddLocation,
+            Action::RemoveLocation { .. } => Op::RemoveLocation,
         }
     }
 
@@ -327,6 +391,14 @@ impl Action {
             }
             Action::ChooseDefaultApp { system } => {
                 args.insert("system".into(), s(system));
+            }
+            Action::Move { filter, location } => {
+                args.insert("filter".into(), ArgValue::Dict(filter_args(filter)));
+                args.insert("location".into(), s(location));
+            }
+            Action::AddLocation => {}
+            Action::RemoveLocation { location } => {
+                args.insert("location".into(), s(location));
             }
         }
         args
@@ -382,6 +454,29 @@ fn manage_filter(args: &Args, systems: Option<&Systems>) -> Result<ManageFilter,
         }
     }
     Ok(filter)
+}
+
+/// The keys `filter` has, as [`manage_filter`] read them.
+fn filter_args(filter: &ManageFilter) -> Args {
+    let text = |value: &Option<String>| value.clone().map(ArgValue::Str);
+    [
+        ("system", text(&filter.system)),
+        ("ids", filter.ids.clone().map(ArgValue::Strs)),
+        ("location", text(&filter.location)),
+        ("state", text(&filter.state)),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| Some((key.to_owned(), value?)))
+    .collect()
+}
+
+/// An `args` for which no key exists yet: any is `invalid-argument`.
+fn no_args_yet(args: &dyn Unread<Args>) -> Result<(), Status> {
+    if args.read()?.is_empty() {
+        Ok(())
+    } else {
+        Err(Status::InvalidArgument)
+    }
 }
 
 impl Fix {
@@ -504,8 +599,22 @@ const ANSWERS: &[Status] = &[
     Status::Busy,
     Status::NoApp,
     Status::Unavailable,
+    Status::ReadOnly,
     Status::Failed,
 ];
+
+/// May a request of `op` end with `status`, one of [`ANSWERS`]? `read-only` is a move's target alone, and
+/// why the shell could not add a drive is the player's to know, never the app's (ADR-048 A42.1).
+fn ends_with(op: Op, status: Status) -> bool {
+    match op {
+        Op::AddLocation => matches!(
+            status,
+            Status::Ok | Status::Cancelled | Status::NotAllowed | Status::Busy | Status::Failed
+        ),
+        Op::Move => true,
+        _ => status != Status::ReadOnly,
+    }
+}
 
 /// The manager door's state, a hooks-only capability of the registry.
 #[derive(Debug, Default)]
@@ -578,14 +687,19 @@ impl RomsManage {
     }
 
     fn close_where(&mut self, gone: impl Fn(&Identity) -> bool, by: EndedBy) {
+        self.end_where(|r| gone(&r.who), Status::Cancelled, by);
+    }
+
+    /// Every request that is `over` ends with `status`, and without the shell's answer.
+    fn end_where(&mut self, over: impl Fn(&Request) -> bool, status: Status, by: EndedBy) {
         let ended: Vec<String> = self
             .requests
             .iter()
-            .filter(|(_, r)| gone(&r.who))
+            .filter(|(_, r)| over(r))
             .map(|(id, _)| id.clone())
             .collect();
         for request in ended {
-            self.close(&request, by);
+            self.respond(&request, status, "", by);
         }
     }
 }
@@ -613,6 +727,14 @@ impl Handler for RomsManage {
             );
         }
     }
+    /// A profile that is no admin any more may not have an admin's request carried out.
+    fn admins_read(&mut self, is_admin: &dyn Fn(&str) -> bool) {
+        self.end_where(
+            |r| r.action.op().admin_only() && !is_admin(&r.who.profile),
+            Status::NotAllowed,
+            EndedBy::Denied,
+        );
+    }
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
@@ -629,7 +751,7 @@ pub(crate) fn has_open(door: &mut Platform, inst: &Instance) -> bool {
     handler(door).is_ok_and(|m| m.requests.values().any(|r| instance(&r.who) == *inst))
 }
 
-/// A request from `caller` (`StartImport`, `Delete`, `Play`): its id, or the status it is refused
+/// A request from `caller` (every [`Asked`]): its id, or the status it is refused
 /// with. No call of another service; the shell is told at the next [`drain`]. `ChooseDefaultApp` asks
 /// Library1 first: [`request_default_app`].
 pub fn request(
@@ -639,7 +761,7 @@ pub fn request(
     now: Instant,
 ) -> Result<String, Status> {
     let who = admit(door, caller, Some(asked.op()), now)?;
-    let action = asked.parse()?;
+    let action = asked.parse(door.systems())?;
     open(door, &who, action, now)
 }
 
@@ -699,9 +821,11 @@ pub fn replied(door: &mut Platform, request: &str) {
 }
 
 /// `Manage.AnswerManage(request, status, job)` from the shell or root (`by`; the adapter checked
-/// it may manage): the request ends with `status` and, for an `ok` `start-import`, the job the
-/// shell started (A12.1 point 4: else `job` is ""); root's answer is told to the shell as
-/// `ManageClosed` "root" (the shell's own reaches it as this call's reply). A status that is no answer or a job that does not fit is `invalid-argument` and the
+/// it may manage): the request ends with `status` and, for an `ok`, the job the shell started: a
+/// `start-import` has one, a `move` and an `add-location` may (nothing had to move, nothing to check:
+/// A42.1), and else `job` is "" (A12.1 point 4); root's answer is told to the shell as
+/// `ManageClosed` "root" (the shell's own reaches it as this call's reply). A status that is no answer
+/// of that action ([`ends_with`]) or a job that does not fit is `invalid-argument` and the
 /// request stays open; an unknown request (one that ended already: the shell's late answer) is
 /// `invalid-argument` and sends nothing.
 pub fn answer(door: &mut Platform, request: &str, status: &str, job: &str, by: Manager) -> Status {
@@ -718,13 +842,14 @@ pub fn answer(door: &mut Platform, request: &str, status: &str, job: &str, by: M
     let Some(r) = m.requests.get(request) else {
         return Status::InvalidArgument;
     };
-    let carries_job = status == Status::Ok && r.action.op() == Op::StartImport;
-    let fits = if carries_job {
-        arg(job, MAX_JOB_ID).is_ok()
-    } else {
-        job.is_empty()
+    let op = r.action.op();
+    let a_job = arg(job, MAX_JOB_ID).is_ok();
+    let fits = match op {
+        Op::StartImport if status == Status::Ok => a_job,
+        Op::Move | Op::AddLocation if status == Status::Ok => a_job || job.is_empty(),
+        _ => job.is_empty(),
     };
-    if !fits {
+    if !fits || !ends_with(op, status) {
         return Status::InvalidArgument;
     }
     m.respond(request, status, job, by.into());
@@ -801,7 +926,8 @@ fn forwarded(status: GameDataStatus) -> Status {
         GameDataStatus::NotAllowed => Status::NotAllowed,
         GameDataStatus::Busy => Status::Busy,
         // `unavailable` is OpenEntry's (the ROM door's OpenRom) and Delete's; no call forwarded here
-        // answers it (the shell makes a confirmed Delete itself), and the next five are AddLocation's.
+        // answers it (the shell makes a confirmed Delete and a Move itself), and the next five are
+        // AddLocation's, `read-only` Move's too.
         GameDataStatus::Ok
         | GameDataStatus::Unavailable
         | GameDataStatus::Unsupported
@@ -3405,6 +3531,262 @@ pub(crate) mod tests {
         );
         t.active("p1");
         assert_eq!(closed(&t.notices()), [(theirs, EndedBy::Profile)]);
+    }
+
+    // ---- games on drives (ADR-048 A42.1, RUY-2290) ----
+
+    /// A location on a drive.
+    fn drive() -> String {
+        "d".repeat(32)
+    }
+
+    fn text(key: &str, value: &str) -> Args {
+        [(key.to_owned(), ArgValue::Str(value.to_owned()))].into()
+    }
+
+    /// The three requests as an app sends them well: a move of the whole collection, a drive to add and one to
+    /// stop using.
+    fn drive_requests<'a>(none: &'a dyn Unread<Args>, location: &'a str) -> [Asked<'a>; 3] {
+        [
+            Asked::Move {
+                filter: none,
+                location,
+                args: none,
+            },
+            Asked::AddLocation(none),
+            Asked::RemoveLocation {
+                location,
+                args: none,
+            },
+        ]
+    }
+
+    /// Risk 3: only an admin's profile asks, and one that may not learns nothing: a standard profile, either
+    /// kind of guest, an unlisted app and a denied one are refused before an argument is read, with no request
+    /// opened and no call of GameData1.
+    #[test]
+    fn only_an_admin_asks_for_the_drives_and_nothing_is_read_before() {
+        let (t, apps) = setup(&[
+            (2, MANAGER, "1"),
+            (3, MANAGER, "2"),
+            (4, MANAGER, "3"),
+            (1, APP, "4"),
+            (1, MANAGER, "5"),
+        ]);
+        let unread = Counted::default();
+        let refused = |profile: &str, a: &App| {
+            t.active(profile);
+            for asked in drive_requests(&unread, "/run/media/x") {
+                assert_eq!(t.ask(a, asked), Err(Status::NotAllowed), "{profile}");
+            }
+        };
+        for (profile, a) in ["p2", "p3", "g1", "p1"].into_iter().zip(&apps) {
+            refused(profile, a);
+        }
+        for asked in drive_requests(&unread, &drive()) {
+            let (t, admin) = setup(&[(1, MANAGER, "1")]);
+            assert!(t.ask(&admin[0], asked).is_ok(), "an admin's");
+        }
+        let read = unread.reads();
+        assert!(read > 0, "the admin's arguments are read");
+        t.deny("p1", MANAGER);
+        refused("p1", &apps[4]);
+        assert_eq!(unread.reads(), read, "refused before any read");
+        assert!(t.gd.calls().is_empty(), "{:?}", t.gd.calls());
+    }
+
+    /// Risk 3: the role is an admin's until the player confirmed. Lost before that, the request ends
+    /// `not-allowed` with no job, the shell's card closes ("denied") and its late answer is refused; a
+    /// request that needs no admin goes on, and a second read of the same roles ends nothing.
+    #[test]
+    fn a_role_lost_before_the_confirmation_ends_an_admins_request() {
+        let none = Args::new();
+        let id = drive();
+        let ids = vec![entry(1)];
+        let plays = entry(1);
+        let theirs = drive_requests(&none, &id);
+        for asked in theirs.into_iter().chain([Asked::Delete(&ids)]) {
+            let (t, apps) = setup(&[(1, MANAGER, "1"), (1, MANAGER, "2")]);
+            let request = t.ask(&apps[0], asked).expect("an admin's");
+            let play = t.ask(&apps[1], Asked::Play(&plays)).expect("anyone's");
+            t.active("p1");
+            assert!(closed(&t.notices()).is_empty(), "still an admin");
+            let known = Directory::of([("p1", "standard"), ("p2", "admin")], []);
+            t.door().follow_profiles(known, "p1", t.now);
+            let notices = t.notices();
+            let names = vec![apps[0].name.clone()];
+            let ended = (Status::NotAllowed, String::new(), names);
+            assert_eq!(response(&notices), ended);
+            assert_eq!(closed(&notices), [(request.clone(), EndedBy::Denied)]);
+            let late = answer(&mut t.door(), &request, "ok", "job-1", Manager::Shell);
+            assert_eq!(late, Status::InvalidArgument);
+            let open = list_manage_requests(&mut t.door()).expect("served");
+            let open: Vec<&str> = open.iter().map(|p| p.request.as_str()).collect();
+            assert_eq!(open, [play.as_str()]);
+            assert!(t.gd.calls().is_empty(), "the door calls nothing");
+        }
+    }
+
+    /// Their arguments: ListEntries' filter with its limits, a location of either form, `internal` for a move
+    /// alone, and no key of `args`. A path, a volume or a UUID is no location and no key.
+    #[test]
+    fn the_drive_requests_take_their_form_alone() {
+        let none = Args::new();
+        let id = drive();
+        let many: Vec<String> = (0..=MAX_PAGE).map(|n| format!("{n:032x}")).collect();
+        let of_ids = |ids: &[String]| Args::from([("ids".to_owned(), ArgValue::Strs(ids.into()))]);
+        let nested = Args::from([("system".to_owned(), ArgValue::Other)]);
+        let bad_filters = [
+            text("volume", "sdb1"),
+            text("sha1s", "x"),
+            text("location", "/run/media/ruya-shell/STICK"),
+            text("state", "open"),
+            text("system", "../nes"),
+            of_ids(&[]),
+            of_ids(&many),
+            nested,
+        ];
+        let bad_places = [
+            "",
+            "STICK",
+            "/run/media/ruya-shell/STICK",
+            "/org/freedesktop/UDisks2/block_devices/sdb1",
+            "1234-ABCD",
+            "0b0b0b0b-0b0b-0b0b-0b0b-0b0b0b0b0b0b",
+        ];
+        let some = [text("volume", "sdb1"), text("location", INTERNAL)];
+        let to = |filter, location, args| Asked::Move {
+            filter,
+            location,
+            args,
+        };
+        let no_more = |location, args| Asked::RemoveLocation { location, args };
+        let mut bad: Vec<Asked<'_>> = Vec::new();
+        bad.extend(bad_filters.iter().map(|f| to(f, &id, &none)));
+        bad.extend(bad_places.iter().map(|p| to(&none, p, &none)));
+        bad.extend(bad_places.iter().map(|p| no_more(p, &none)));
+        bad.push(no_more(INTERNAL, &none));
+        for args in &some {
+            bad.extend([to(&none, &id, args), no_more(&id, args)]);
+            bad.push(Asked::AddLocation(args));
+        }
+        for (n, asked) in bad.into_iter().enumerate() {
+            let (t, apps) = setup(&[(1, MANAGER, "1")]);
+            assert_eq!(t.ask(&apps[0], asked), Err(Status::InvalidArgument), "{n}");
+            assert!(t.notices().is_empty(), "{n}: the shell is shown nothing");
+        }
+    }
+
+    /// What the shell is shown of each: the checked arguments and nothing else, the filter with the keys the
+    /// app gave; they come back whole for a shell that starts again.
+    #[test]
+    fn the_shell_is_shown_a_drive_requests_checked_arguments() {
+        let none = Args::new();
+        let id = drive();
+        let ids = vec![entry(1), entry(2)];
+        let filter: Args = [
+            ("system".to_owned(), ArgValue::Str("snes".into())),
+            ("ids".to_owned(), ArgValue::Strs(ids)),
+            ("location".to_owned(), ArgValue::Str(INTERNAL.into())),
+            ("state".to_owned(), ArgValue::Str("needs-system".into())),
+        ]
+        .into();
+        let shown = |filter: &Args, location: &str| -> Args {
+            [
+                ("filter".to_owned(), ArgValue::Dict(filter.clone())),
+                ("location".to_owned(), ArgValue::Str(location.to_owned())),
+            ]
+            .into()
+        };
+        let whole = Asked::Move {
+            filter: &none,
+            location: INTERNAL,
+            args: &none,
+        };
+        let some = Asked::Move {
+            filter: &filter,
+            location: &id,
+            args: &none,
+        };
+        let [_, add, remove] = drive_requests(&none, &id);
+        for (asked, action, args) in [
+            (whole, "move", shown(&none, INTERNAL)),
+            (some, "move", shown(&filter, &id)),
+            (add, "add-location", Args::new()),
+            (remove, "remove-location", text("location", &id)),
+        ] {
+            let (t, apps) = setup(&[(1, MANAGER, "1")]);
+            let request = t.ask(&apps[0], asked).expect("opens");
+            assert_eq!(t.ask(&apps[0], asked), Err(Status::Busy));
+            let want = ManagePending {
+                seq: 0,
+                request,
+                profile: "p1".into(),
+                app: MANAGER.into(),
+                action: action.into(),
+                args,
+            };
+            let open = list_manage_requests(&mut t.door()).expect("served");
+            let [Notice::Requested(told)] = &t.notices()[..] else {
+                panic!("{action}: one request");
+            };
+            for got in [&open[0], told] {
+                let got = ManagePending {
+                    seq: 0,
+                    ..got.clone()
+                };
+                assert_eq!(got, want);
+            }
+        }
+    }
+
+    /// Risk 5: an `ok` move and an `ok` add have a job or none, and neither form leaves the request open. No
+    /// other status of theirs has one, `read-only` is a move's alone, and an add tells the app nothing of why a
+    /// drive was refused.
+    #[test]
+    fn a_drive_request_ends_with_or_without_a_job() {
+        let none = Args::new();
+        let id = drive();
+        let common = ["cancelled", "not-allowed", "busy", "failed"];
+        let more = ["not-found", "invalid-argument", "unavailable"];
+        let long = "j".repeat(MAX_JOB_ID + 1);
+        for (n, asked) in drive_requests(&none, &id).into_iter().enumerate() {
+            let (moves, adds) = (n == 0, n == 1);
+            let ends = |status: &str, job: &str| -> bool {
+                let (t, apps) = setup(&[(1, MANAGER, "1")]);
+                let request = t.ask(&apps[0], asked).expect("opens");
+                t.notices();
+                let got = answer(&mut t.door(), &request, status, job, Manager::Shell);
+                let notices = t.notices();
+                if got == Status::Ok {
+                    let (ended, told, _) = response(&notices);
+                    assert_eq!((ended.as_str(), told.as_str()), (status, job));
+                    return true;
+                }
+                assert_eq!(got, Status::InvalidArgument);
+                assert!(notices.is_empty(), "it stays open");
+                false
+            };
+            assert!(ends("ok", ""), "{n}");
+            assert_eq!(ends("ok", "job-1"), moves || adds, "{n}");
+            assert!(!ends("ok", &long), "{n}");
+            for status in common {
+                assert!(ends(status, ""), "{n} {status}");
+                assert!(!ends(status, "job-1"), "{n} {status}");
+            }
+            for status in more {
+                assert_eq!(ends(status, ""), !adds, "{n} {status}");
+            }
+            assert_eq!(ends("read-only", ""), moves, "{n}");
+            for word in ["twin", "unsupported", "no-space", "limit-reached"] {
+                assert!(!ends(word, ""), "{n} {word}");
+            }
+        }
+        let (t, apps) = setup(&[(1, MANAGER, "1")]);
+        let ids = vec![entry(1)];
+        let request = t.ask(&apps[0], Asked::Delete(&ids)).expect("opens");
+        let read_only = answer(&mut t.door(), &request, "read-only", "", Manager::Shell);
+        assert_eq!(read_only, Status::InvalidArgument, "a delete's never");
     }
 
     // ---- records ----

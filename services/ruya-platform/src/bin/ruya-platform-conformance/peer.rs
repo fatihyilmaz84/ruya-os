@@ -828,14 +828,32 @@ async fn manage_command(conn: &Connection, words: &[&str]) -> String {
         }
         ["planned", _, member] => {
             let id = "0".repeat(32);
-            let ids = vec![id.clone()];
+            let none = Map::<String, OwnedValue>::new();
             let status =
                 |m: &zbus::Message| -> Result<String, String> { body::<(String,)>(m).map(|b| b.0) };
             match *member {
-                "Move" => door_call(conn, ROMS_MANAGE, "Move", &(ids, "internal"), status).await,
-                "AddLocation" => door_call(conn, ROMS_MANAGE, "AddLocation", &(), status).await,
+                "Move" => {
+                    door_call(
+                        conn,
+                        ROMS_MANAGE,
+                        "Move",
+                        &(&none, "internal", &none),
+                        status,
+                    )
+                    .await
+                }
+                "AddLocation" => {
+                    door_call(conn, ROMS_MANAGE, "AddLocation", &(&none,), status).await
+                }
                 "RemoveLocation" => {
-                    door_call(conn, ROMS_MANAGE, "RemoveLocation", &(id.as_str(),), status).await
+                    door_call(
+                        conn,
+                        ROMS_MANAGE,
+                        "RemoveLocation",
+                        &(id.as_str(), &none),
+                        status,
+                    )
+                    .await
                 }
                 _ => "error unknown-member".to_owned(),
             }
