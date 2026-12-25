@@ -159,6 +159,21 @@ mod tests {
         assert_eq!(h.finish(), of(b"abc"));
     }
 
+    /// Each reading is of the bytes after its header, however the file comes in pieces.
+    #[test]
+    fn readings_in_pieces_are_of_the_bytes_after_each_header() {
+        let file: Vec<u8> = (0..=255).cycle().take(1500).collect();
+        for piece in [1, 16, 100, 512, 1500] {
+            let mut readings = Readings::after([0, 16, 512]);
+            file.chunks(piece).for_each(|p| readings.update(p));
+            let want = [0, 16, 512].map(|header: u32| Reading {
+                header,
+                sha1: of(&file[header as usize..]).sha1,
+            });
+            assert_eq!(readings.finish(), want, "in pieces of {piece}");
+        }
+    }
+
     /// The digests of `bytes` as a file of `system` (the image's table), fed in pieces of `piece`.
     fn digests(system: &str, bytes: &[u8], piece: usize) -> Digests {
         let systems = Systems::parse(ruya_systems::IMAGE_SYSTEMS).expect("the image's file parses");
