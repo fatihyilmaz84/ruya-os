@@ -1,14 +1,15 @@
 //! A bus of a test's own (RUY-2270), on every host: programs connect to its address as to a message bus. It keeps who
 //! owns which name by the rules of the D-Bus specification (`RequestName`) and carries no message from one program to
-//! another, so a call to a service gets an error at once.
+//! another, so a call to a service gets an error at once. One call it makes itself: [`Bus::hold_call`].
 
 use std::collections::HashMap;
 use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use futures_lite::future::block_on;
+use futures_lite::{future::block_on, StreamExt};
 use zbus::connection::Builder;
-use zbus::{fdo, interface, Connection};
+use zbus::{fdo, interface, Connection, Message, MessageStream};
 
 /// The flags of `RequestName`, as the specification numbers them.
 const ALLOW_REPLACEMENT: u32 = 1;
@@ -32,6 +33,43 @@ struct State {
     open: Vec<Connection>,
     hides_owners: bool,
     stopped: bool,
+    held: Option<Held>,
+}
+
+/// The call a program was started for, and where its answer goes: the text, or the error's name.
+struct Held {
+    path: &'static str,
+    interface: &'static str,
+    method: &'static str,
+    answer: Sender<Result<String, String>>,
+}
+
+impl Held {
+    /// Sends the call to the program `id`, and hands its answer on when it comes.
+    async fn hand_over(self, connection: &Connection, id: usize) -> zbus::Result<()> {
+        let call = Message::method_call(self.path, self.method)?
+            .destination(format!(":1.{id}"))?
+            .interface(self.interface)?
+            .build(&"held")?;
+        let serial = call.primary_header().serial_num();
+        let mut answers = MessageStream::from(connection);
+        connection.send(&call).await?;
+        std::thread::spawn(move || {
+            while let Some(Ok(msg)) = block_on(answers.next()) {
+                let header = msg.header();
+                if header.reply_serial() != Some(serial) {
+                    continue;
+                }
+                let answer = match header.error_name() {
+                    Some(error) => Err(error.to_string()),
+                    None => Ok(msg.body().deserialize().expect("a text")),
+                };
+                let _ = self.answer.send(answer);
+                return;
+            }
+        });
+        Ok(())
+    }
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -88,6 +126,25 @@ impl Bus {
         lock(&self.state).hides_owners = true;
     }
 
+    /// A call with one text, "held", that waits for the next program that takes a name, as a message bus holds the
+    /// call it starts a program for. The program gets it before it is told that the name is its own, as from dbus-broker.
+    /// The answer: the text, or the error's name; nothing as long as the program does not answer.
+    pub fn hold_call(
+        &self,
+        path: &'static str,
+        interface: &'static str,
+        method: &'static str,
+    ) -> Receiver<Result<String, String>> {
+        let (answer, answered) = channel();
+        lock(&self.state).held = Some(Held {
+            path,
+            interface,
+            method,
+            answer,
+        });
+        answered
+    }
+
     /// As long as the answer is held, a program that connects is let in (by the kernel) and gets no answer; then it
     /// gets a late one. Whoever is connected already notices nothing.
     pub fn silence(&self) -> MutexGuard<'_, ()> {
@@ -140,6 +197,25 @@ struct Peer {
     state: Shared,
 }
 
+impl Peer {
+    /// `RequestName`'s answer, and with the name the call that waited for it.
+    fn give_name(&self, name: String, flags: u32) -> (u32, Option<Held>) {
+        let mut state = lock(&self.state);
+        state.asked += 1;
+        if let Some(owner) = state.owners.get(&name) {
+            if owner.connection == self.id {
+                return (4, None);
+            }
+            if owner.flags & ALLOW_REPLACEMENT == 0 || flags & REPLACE_EXISTING == 0 {
+                return (3, None);
+            }
+        }
+        let connection = self.id;
+        state.owners.insert(name, Owner { connection, flags });
+        (1, state.held.take())
+    }
+}
+
 #[interface(name = "org.freedesktop.DBus")]
 impl Peer {
     fn hello(&self) -> String {
@@ -147,20 +223,18 @@ impl Peer {
     }
 
     /// 1: the caller owns the name now; 3: somebody else does; 4: the caller did before. Nobody waits in a queue here.
-    fn request_name(&self, name: String, flags: u32) -> u32 {
-        let mut state = lock(&self.state);
-        state.asked += 1;
-        if let Some(owner) = state.owners.get(&name) {
-            if owner.connection == self.id {
-                return 4;
-            }
-            if owner.flags & ALLOW_REPLACEMENT == 0 || flags & REPLACE_EXISTING == 0 {
-                return 3;
-            }
+    async fn request_name(
+        &self,
+        name: String,
+        flags: u32,
+        #[zbus(connection)] connection: &Connection,
+    ) -> u32 {
+        let (answer, held) = self.give_name(name, flags);
+        if let Some(held) = held {
+            let sent = held.hand_over(connection, self.id).await;
+            sent.expect("the held call is sent");
         }
-        let connection = self.id;
-        state.owners.insert(name, Owner { connection, flags });
-        1
+        answer
     }
 
     fn release_name(&self, name: String) -> u32 {

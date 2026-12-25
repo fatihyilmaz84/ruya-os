@@ -1270,8 +1270,9 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
 
     /// Ends the app at once (RUY-736, the closing screen's Force quit): SIGKILL to the unit, if it
     /// is still loaded, and every scope of the app (`Spawner::kill`). A starting, running, stopping
-    /// or frozen app of the signed-in profile (`active`; `None` in development mode, no check); a
-    /// frozen one is not thawed (the kill ends it anyway). The instance is then stopping and its end
+    /// or frozen app of the signed-in profile (`active`; `None` in development mode, no check). The
+    /// kill itself thaws a frozen one first (`Spawner::kill`, ADR-052 point 6), and that thaw is not
+    /// announced: `AppExited` is its only signal. The instance is then stopping and its end
     /// is "killed". `tick` sends no second kill for it; a second `kill` does. `clock` gives the
     /// start of the stop for an app that was not stopping yet.
     ///
@@ -1915,7 +1916,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     /// frozen again (`freeze_at`). When it or a child of it is frozen, app-run cannot reap the
     /// dead game and end, so the unit is thawed (the unit and the app's remaining own scopes), a
     /// reclaim still running cancelled first as in `thaw_one`; a failed thaw is followed by a kill
-    /// (cgroup v2 delivers SIGKILL to frozen tasks). Either way its `Exited` follows and is
+    /// (which tries the thaw once more; cgroup v2 delivers SIGKILL to frozen tasks). Either way its `Exited` follows and is
     /// reported as usual ("killed" for a signal, "crashed" for a non-zero exit). Nothing is
     /// announced here: no `FrozenChange`, no `Resume`; the app's end is its only signal. This
     /// thaw is not a Thaw call: the sleep does not gate it. An unknown or ended unit, and a second
@@ -4258,11 +4259,18 @@ mod tests {
         assert_eq!(s.freeze(&unit, Some("p1"), Instant::now()), Status::Ok);
         let calls = s.spawner.calls().len();
         assert_eq!(s.kill(&unit, Some("p1"), Instant::now()), Status::Ok);
-        // Not thawed first: the kill ends a frozen process anyway.
+        // The kill thaws by itself (`spawner::thaw_and_kill`), and that thaw is not announced.
         assert_eq!(
             s.spawner.calls()[calls..],
             [format!("kill {unit}")],
             "only the kill"
+        );
+        assert_eq!(
+            s.take_frozen_changes()
+                .iter()
+                .map(|c| c.frozen)
+                .collect::<Vec<_>>(),
+            [true]
         );
         assert_eq!(s.list()[0].state, State::Stopping);
         // A second Kill sends it again.

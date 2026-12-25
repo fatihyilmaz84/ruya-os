@@ -268,7 +268,8 @@
          the run, the unit while it is still loaded and every scope of the app (a systemctl kill
          with SIGKILL, whom "all"; a unit that has ended already is not named, so its end is no
          error). Works on a starting, running, stopping or frozen app of the signed-in
-         profile (a frozen one is not thawed: the kill ends it anyway). AppExited with reason
+         profile (a frozen one is thawed first, by the kill itself and without a FrozenChanged; the
+         SIGKILL follows also when that thaw fails, ADR-052 point 6). AppExited with reason
          "killed" follows, whatever signal the run's unit died of. "ok" means the kill was sent; a
          second Kill sends it again. A child instance (ADR-041) is only its own scopes; a parent's
          children are killed first, then the parent. A Steam game still starting (no scope yet) is
