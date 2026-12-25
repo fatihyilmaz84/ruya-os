@@ -174,12 +174,12 @@ fn library1_item_records_have_the_documented_keys() {
     assert_record_served("org.ruyaos.Library1.xml", "Installation", &labelled);
 }
 
-/// RUY-137, RUY-1879: the installation calls and the Home calls take the caller rule of
+/// RUY-137, RUY-1879, RUY-1914: the installation, Home and view calls take the caller rule of
 /// SetRunnerChoice: the shell and root (the bus policy), never root only. None carries `org.ruyaos.Caller`, which would make
 /// lint-bus-policies deny it to ruya-shell, the policy names none of them, and its default context
 /// denies everyone else.
 #[test]
-fn the_installation_and_home_calls_are_for_the_shell_and_root() {
+fn the_installation_home_and_view_calls_are_for_the_shell_and_root() {
     let xml = ruya_contract_test::read_contract("org.ruyaos.Library1.xml");
     let policy =
         include_str!("../../../image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.Library1.conf");
@@ -194,6 +194,8 @@ fn the_installation_and_home_calls_are_for_the_shell_and_root() {
         "UnpinItem",
         "MovePin",
         "SetItemHidden",
+        "GetViews",
+        "SetView",
         "MatchRom",
     ] {
         let at = xml
@@ -431,4 +433,11 @@ fn library1_candidate_record_and_play_with_keys_are_the_documented_ones() {
     ] {
         assert_eq!(parse_key(bad), None, "{bad}");
     }
+}
+
+/// RUY-1914: the View record of GetViews, through the function the service serves it with.
+#[test]
+fn library1_view_record_has_the_documented_keys() {
+    let served = record_signatures(&ruya_library::dbus::view_record(&Default::default()));
+    assert_record_served("org.ruyaos.Library1.xml", "View", &[("default", served)]);
 }

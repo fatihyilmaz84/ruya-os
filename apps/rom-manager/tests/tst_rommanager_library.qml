@@ -56,6 +56,21 @@ Item {
             compare(library.empty, false)
         }
 
+        // Names stand in the UI language's order, not the system's, also when the language changes (RUY-1914).
+        function test_the_names_are_in_the_ui_languages_order() {
+            const library = makeLibrary()
+            RomsManage.listSystemsFinished(library.listCall, "ok", [
+                { id: "d", name: "Dama", entries: 1, bytes: 0 }, { id: "ch", name: "Çay", entries: 1, bytes: 0 },
+                { id: "c", name: "Cep", entries: 1, bytes: 0 }, { id: "z", name: "çin", entries: 7, bytes: 0 }])
+            compare(library.allSystems.map(s => s.id), ["ch", "c", "z", "d"], "English: ç is a c, upper and lower case are one")
+            compare(library.systems.map(s => s.id), ["z", "ch", "c", "d"])
+            hooks.setLanguage("tr")
+            tryVerify(() => library.allSystems.map(s => s.id).join() === "c,ch,z,d", 1000, "Turkish: ç comes after c")
+            compare(library.systems.map(s => s.id), ["z", "c", "ch", "d"])
+            hooks.setLanguage("en")
+            tryVerify(() => library.allSystems[0].id === "ch")
+        }
+
         // With no game anywhere the library is empty (the first run's panel), whatever number of systems it lists.
         function test_no_game_in_any_system_is_empty() {
             const library = makeLibrary()

@@ -7,13 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use futures_lite::{future, StreamExt};
 use ruya_library::catalog::{scan, Item, Kind, Scan, Source};
 use ruya_library::dbus::{Dict, LibraryIface, OBJECT_PATH};
 use ruya_library::flatpak::{AppLister, FixtureLister};
 use ruya_library::profile_items::{self, Game, SteamRead};
 use ruya_library::roms::RomInfo;
 use zbus::connection::{socket::Channel, Builder};
-use zbus::Connection;
+use zbus::{Connection, MessageStream};
 
 pub const PLAY_JSON: &str = r#"{
   "format": 1, "id": "com.example.starhopper", "version": "1.4.2", "build": 3,
@@ -72,6 +73,19 @@ pub async fn served(lib: LibraryIface) -> (Connection, Connection) {
         .await
         .unwrap();
     (server, end(called).build().await.unwrap())
+}
+
+/// The profiles that the signal `member` named since the last look. A signal is sent before its call's
+/// answer, so after an answer every one of them is here.
+pub async fn signalled(messages: &mut MessageStream, member: &str) -> Vec<String> {
+    let mut profiles = Vec::new();
+    while let Some(Some(message)) = future::poll_once(messages.next()).await {
+        let message = message.unwrap();
+        if message.header().member().is_some_and(|m| m == member) {
+            profiles.push(message.body().deserialize().unwrap());
+        }
+    }
+    profiles
 }
 
 /// How many files of the library's state folder are a player's choices: all but the first-seen

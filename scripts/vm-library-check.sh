@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# modes: added addedjudge check choicejudge clean firstparty guestid home homejudge homesteps iconfolder iconjudge image imagejudge installations installedjudge installjudge madeprofile play playid playjudge playwith pwjudge readsjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
-# needs: profile home installations playwith runners steam
-# (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; home and runners make one of their own, whose data ruya-library keeps across a restart, ADR-062; vm-queue.ps1 reads this line)
+# modes: added addedjudge check choicejudge clean firstparty guestid home homejudge homesteps iconfolder iconjudge image imagejudge installations installedjudge installjudge madeprofile play playid playjudge playwith pwjudge readsjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids views viewsjudge viewssteps
+# needs: profile home installations playwith runners steam views
+# (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; home, runners and views make one of their own, whose data ruya-library keeps across a restart, ADR-062; vm-queue.ps1 reads this line)
 # Checks ruya-library (org.ruyaos.Library1, T-112 / T-163 / T-183) inside a running VM, as root. It builds a
 # tiny signed Flatpak repository (one runtime, a game and an app, no download, like
 # vm-store-check.sh), adds it through Store1, installs and uninstalls through Store1 and watches
 # Library1 over the system bus. Copy and run:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-library-check.sh root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh scripts/lib/vm-artwork.sh root@127.0.0.1:/root/lib/   (check, play, firstparty, home)
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh scripts/lib/vm-artwork.sh root@127.0.0.1:/root/lib/   (check, play, firstparty, home, views)
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-library-check.sh [check|seed|security|clean]
 #   check     the whole cycle (install, title, update without Rescan, ItemsChanged, uninstall,
 #             refused callers), cleans up after (also when it stops early: an exit trap, T-193).
@@ -70,7 +70,7 @@
 #             .play sample (as for `play`), signs in the first profile, links them (LinkInstallations as
 #             ruya-shell: one game under the Flatpak's id, confidence confirmed), sets the Flatpak as the
 #             preferred one (SetPreferredInstallation: the game's launch is the Flatpak's), finds both in
-#             /var/lib/ruyaos/library/<profile>.json (format 5), restarts ruya-library and finds the
+#             /var/lib/ruyaos/library/<profile>.json (format 6), restarts ruya-library and finds the
 #             state back, then UnlinkInstallation splits
 #             them (two games, nothing of them left in the file). Removes both after (also on a failure).
 #             vm-library-check.sh installations [/root/hello-play-native.play.zip] (vm-play-check.sh next
@@ -110,7 +110,7 @@
 #             (TestEmu declares x-ruya-systems "nes", TestEmu2 "snes, nes") and an app with a malformed value
 #             ("nes,../x": no candidate) are installed through Store1. As ruya-shell: PlayWithCandidates of the
 #             single entry lists exactly the two emulators; PlayWith is "no_app" (two, none chosen);
-#             SetPlayWith system:nes TestEmu gives origin "system" and the profile's file is format 5 with
+#             SetPlayWith system:nes TestEmu gives origin "system" and the profile's file is format 6 with
 #             play_with; SetPlayWith of the item for all profiles gives "item_all" and writes
 #             all-profiles.console.json (ruya-library's, 0600); a temporary guest (CreateGuest, with the profile
 #             signed in) gets "not_allowed" for an all-profiles SetPlayWith and the console file is unchanged;
@@ -158,6 +158,15 @@
 #             `madeprofile` makes such a profile and removes it again (host fixtures). `homejudge <rows> <pinned> <hidden>` judges a GetHome reply
 #             (busctl --json=short) on stdin: ids separated by commas, a hidden row as "-<id>"; `homesteps <item> <item>
 #             <monitor log>` runs the calls alone (both for the host fixtures)
+#   views     RUY-1914: the calls of the library views as ruya-shell, on a kept profile the check makes and removes (never signed
+#             in): GetViews has none and leaves no file. SetView of Games and of Apps is "ok", each sends one ViewsChanged
+#             with the profile's id (busctl monitor) and is in GetViews; the same view again sends none; an unknown sort is
+#             "invalid" and changes nothing; the default view removes the page's. They are in the profile's file
+#             (ruya-library's, 0600) and back after `systemctl restart ruya-library`; an id no profile has gets none; the
+#             file goes with the profile. Needs a profile (vm-goto.ps1 home, admin PIN 1234), which makes the check's own.
+#             `viewsjudge <views>` judges a GetViews reply (busctl --json=short) on stdin: pages by name, separated by
+#             spaces, each `<page>=<sources>/<systems>/<query>/<sort>/<size>`, a list's values separated by commas;
+#             `viewssteps <monitor log>` runs the calls alone (both for the host fixtures)
 #   security  see vm-security-check.sh (unit hardening)
 # Boot the VM with plain smoke-test.ps1 -Keep (or -Work -Keep for the screenshot).
 set -u
@@ -992,8 +1001,8 @@ installations_check() {
     out="$(install_call SetPreferredInstallation sss "$me" "$a" "$a")"
     [ "$out" = 's "ok"' ] && ok "SetPreferredInstallation: ok" || bad "SetPreferredInstallation: $out"
     out="$(installs_are linked "$a" "$b" "$a" 5)" && ok "one game under $a, the Flatpak preferred and launched" || bad "after the link: $out"
-    grep -q '"format":5' "$file" 2>/dev/null && grep -q "$b" "$file" && grep -q "\"preferred\":{\"$a\":\"$a\"}" "$file" \
-        && ok "the link and the preference are in $file (format 5)" || bad "$file: $(cat "$file" 2>&1)"
+    grep -q '"format":6' "$file" 2>/dev/null && grep -q "$b" "$file" && grep -q "\"preferred\":{\"$a\":\"$a\"}" "$file" \
+        && ok "the link and the preference are in $file (format 6)" || bad "$file: $(cat "$file" 2>&1)"
     [ "$(stat -c '%U %a' "$file" 2>/dev/null)" = "ruya-library 600" ] && ok "$file is ruya-library's, 0600" || bad "$file: $(stat -c '%U %a' "$file" 2>&1)"
     systemctl restart ruya-library
     out="$(installs_are linked "$a" "$b" "$a" 30)" && ok "the state is back after a restart of ruya-library" || bad "after the restart: $out"
@@ -1062,12 +1071,13 @@ home_clean() {
     home_call MoveHomeRow ssu "$home_profile" added 2 >/dev/null
     home_a=""; home_b=""
 }
-# The HomeChanged signals of the check's profile in the monitor's log.
-home_signals() { grep '"member":"HomeChanged"' "$home_log" 2>/dev/null | grep -c "\"data\":\[\"$home_profile\"\]"; }
+home_signal=HomeChanged   # the signal home_step counts (the views mode: ViewsChanged)
+# Those signals of the check's profile in the monitor's log.
+home_signals() { grep "\"member\":\"$home_signal\"" "$home_log" 2>/dev/null | grep -c "\"data\":\[\"$home_profile\"\]"; }
 # $home_want of them are there, or a host fake says it holds one back (ADR-058).
 home_heard() { [ "$(home_signals)" -ge "$home_want" ] || grep -qs '"member":"withheld"' "$home_log"; }
 # home_step <signals> <method> <signature> <argument>...: the call for the profile is "ok" and sends that many
-# HomeChanged (0 or 1) with its id. One too many that is late is counted by the next step.
+# $home_signal (0 or 1) with its id. One too many that is late is counted by the next step.
 home_step() {
     local out signals="$1" what="${*:4}"; shift
     what="$1 $what"
@@ -1076,7 +1086,7 @@ home_step() {
     home_want=$((home_want + signals))
     wait_for 10 home_heard
     out="$(home_signals)"
-    [ "$out" = "$home_want" ] && ok "$what: HomeChanged sent $signals times" || bad "$what: $out HomeChanged for $home_profile so far, not $home_want"
+    [ "$out" = "$home_want" ] && ok "$what: $home_signal sent $signals times" || bad "$what: $out $home_signal for $home_profile so far, not $home_want"
     home_want="$out"
 }
 # home_shows <what> <rows> <pinned> <hidden>: home_judge on GetHome now (a setter's answer comes after its change).
@@ -1133,6 +1143,69 @@ home_check() {
     [ "$out" = 's "unknown"' ] && ok "an item that is not installed is unknown" || bad "PinItem of no item: $out"
     home_clean
     out="$(home_is 5 "$home_profile" "$plain" "" "")" && [ ! -e "$file" ] && ok "undone: the default Home again, and no file" || bad "undone: $out, $(ls -l "$file" 2>&1)"
+}
+
+# RUY-1914: views_judge <views> reads a GetViews reply (busctl --json=short) on stdin: "ok" and exactly these (viewsjudge above).
+views_judge() {
+    python3 -c '
+import json, sys
+def view(v):
+    v = {k: x["data"] for k, x in v.items()}
+    return "/".join([",".join(v.pop("source")), ",".join(v.pop("system")), v.pop("query"), v.pop("sort"), v.pop("size")] + sorted(v))
+try:
+    status, views = json.load(sys.stdin)["data"]
+    got = [status, " ".join("%s=%s" % (p, view(v)) for p, v in sorted(views.items()))]
+except (ValueError, KeyError, TypeError, AttributeError):
+    got = None
+want = ["ok", sys.argv[1]]
+print("PASS" if got == want else "FAIL: %s, not %s" % (got if got else "no GetViews reply", want))
+' "$1"
+}
+# views_match <profile> <views>: views_judge on GetViews now; its line in $views_last.
+views_match() {
+    views_last="$(as_shell busctl --system --json=short call "$svc" "$path" "$ifc" GetViews s "$1" 2>/dev/null | views_judge "$2")"
+    [ "$views_last" = PASS ]
+}
+# views_show <what> <views>: GetViews of the check's profile now (a setter's answer comes after its change).
+views_show() {
+    local views_last=""
+    views_match "$home_profile" "$2" && ok "GetViews: $1" || bad "GetViews: $1: ${views_last#FAIL: }"
+}
+views_games="games=rom,steam/psx/two words/name/small"
+# views_steps: SetView of both pages, its answers, its signals and what GetViews says after them. Games keeps $views_games.
+views_steps() {
+    local out games=(games 5 source as 2 rom steam system as 1 psx query s "two words" sort s name size s small)
+    home_signal=ViewsChanged
+    home_want="$(home_signals)"
+    home_step 1 SetView 'ssa{sv}' "${games[@]}"
+    home_step 0 SetView 'ssa{sv}' "${games[@]}"
+    home_step 1 SetView 'ssa{sv}' apps 1 sort s added
+    views_show "each page has its own" "apps=///added/medium $views_games"
+    out="$(home_call SetView 'ssa{sv}' "$home_profile" games 1 sort s size)"
+    [ "$out" = 's "invalid"' ] && ok "a sort that is none is invalid" || bad "SetView with an unknown sort: $out"
+    home_step 1 SetView 'ssa{sv}' apps 0
+    views_show "the default view is none, and the refused one changed nothing" "$views_games"
+}
+
+views_check() {
+    local file views_last=""
+    systemctl is-active ruya-library >/dev/null && ok "ruya-library is active" || { bad "ruya-library is not active"; exit 1; }
+    profile_make "Check Views" || exit 1
+    home_profile="$made_profile"; file="/var/lib/ruyaos/library/$home_profile.json"
+    views_show "a profile that changed nothing has none" ""
+    [ ! -e "$file" ] && ok "and no file" || bad "the file of a profile that changed nothing: $(ls -l "$file")"
+    mkdir -p "$work"
+    stdbuf -oL busctl --system --json=short monitor "$svc" > "$home_log" 2>&1 &
+    mon=$!
+    sleep 2
+    views_steps
+    kill "$mon" 2>/dev/null; mon=""
+    [ "$(stat -c '%U %a' "$file" 2>/dev/null)" = "ruya-library 600" ] && ok "$file is ruya-library's, 0600" || bad "$file: $(stat -c '%U %a' "$file" 2>&1)"
+    systemctl restart ruya-library
+    wait_for 30 views_match "$home_profile" "$views_games" && ok "the view is back after a restart of ruya-library" || bad "after the restart: $views_last"
+    views_match vmviews "" && ok "an id no profile has gets none" || bad "the views of an id no profile has: $views_last"
+    profile_unmake
+    wait_for 30 no_file "$file" && ok "the views went with the profile" || bad "$file is still there after DeleteProfile"
 }
 
 # RUY-144: roms_judge <present|gone> <set id> <single id> reads ListItems (busctl --json=short) on stdin.
@@ -1500,8 +1573,8 @@ playwith_check() {
     out="$(pw_call PlayWith ss "$me" "$pw_item" | pw_judge ok "$emu" system)"
     [ "$out" = PASS ] && ok "PlayWith: the profile's system choice" || bad "PlayWith after the system choice: $out"
     file="/var/lib/ruyaos/library/$me.json"
-    grep -q '"format":5' "$file" && grep -qE "\"system:nes\":\{\"app\":\"$emu\",\"commit\":\"[0-9a-f]{64}\"" "$file" \
-        && ok "$file is format 5 with the choice and its build" || bad "$file: $(cat "$file" 2>&1)"
+    grep -q '"format":6' "$file" && grep -qE "\"system:nes\":\{\"app\":\"$emu\",\"commit\":\"[0-9a-f]{64}\"" "$file" \
+        && ok "$file is format 6 with the choice and its build" || bad "$file: $(cat "$file" 2>&1)"
     out="$(pw_call SetPlayWith sssb "$me" "item:$pw_item" "$emu2" true)"
     [ "$out" = 's "ok"' ] && ok "SetPlayWith of the game for all profiles: ok" || bad "SetPlayWith all profiles: $out"
     out="$(pw_call PlayWith ss "$me" "$pw_item" | pw_judge ok "$emu2" item_all)"
@@ -1838,6 +1911,20 @@ homesteps)
     home_a="${2:?item}"; home_b="${3:?item}"; home_log="${4:?log}"
     home_steps
     home_clean
+    ;;
+views)
+    wait_lib
+    views_check
+    rm -rf "$work"
+    ;;
+viewssteps)
+    wait_lib
+    home_log="${2:?log}"
+    views_steps
+    ;;
+viewsjudge)
+    out="$(views_judge "${2:-}")"
+    [ "$out" = PASS ] && ok "views_judge: the views are as asked" || bad "views_judge: ${out#FAIL: }"
     ;;
 homejudge)
     out="$(home_judge "${2:-}" "${3:-}" "${4:-}")"

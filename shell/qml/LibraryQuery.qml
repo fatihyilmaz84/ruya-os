@@ -6,7 +6,7 @@ import RuyaShell
 // sort rules of Games and Apps. Plain functions: the page (`LibraryPage`) keeps their results in bindings, so the whole
 // library is read once per change of it, and filtered and sorted once per change of it or of the player's choice.
 //
-// A choice is one plain object, as it is stored per profile and page (RUY-1914); a change makes a new one:
+// A choice is one plain object, as Library1 stores it per profile and page (its View record, RUY-1914); a change makes a new one:
 //   source, system   the keys of the chosen values, [] for no filter
 //   query            the search words, "" for none
 //   sort             "played" | "name" | "added"
@@ -19,8 +19,16 @@ QtObject {
     readonly property var sourceKeys: ["rom", "steam", "flatpak", "play"]
     readonly property string pc: "pc"           // the one System of all that is not a ROM
 
+    readonly property int longestQuery: 100     // the most characters of `query` that Library1 stores
+
     function defaults() {
         return { source: [], system: [], query: "", sort: "played", size: "medium" }
+    }
+
+    // The choice of a page of which `stored` is kept (Library.views); undefined: nothing is.
+    function choice(stored) {
+        return stored === undefined ? defaults()
+            : Object.assign({}, stored, { source: Array.from(stored.source), system: Array.from(stored.system) })
     }
 
     // ---- the library ----

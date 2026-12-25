@@ -67,6 +67,8 @@ qt_add_qml_module(ruyakit
         # The app-host helpers (RUY-1568): the UI language switch and the formatters (Format.bytes).
         src/LanguageLoader.h src/LanguageLoader.cpp
         src/Format.h src/Format.cpp
+        # The UI language's alphabetical order (RUY-1913), for the console's own screens and apps.
+        src/Collator.h src/Collator.cpp
         # The backend pattern's shared headers (header-only, RUY-1407): which transport a facade picks
         # (RUYA_SERVICES) and the late-reply guard. The shell's facades and RuyaPlatform include them.
         src/ServicesChoice.h src/RequestSequence.h

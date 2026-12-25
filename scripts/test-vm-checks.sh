@@ -3769,6 +3769,72 @@ for c in "silent|FAIL: PinItem steam:70: 0 HomeChanged" "stranger|FAIL: PinItem 
     expect_contains "vm-library-check.sh homesteps, bug ${c%%|*}: caught" "$out" "${c#*|}"
     [ "$rc" = 1 ] && pass "vm-library-check.sh homesteps, bug ${c%%|*}: exit 1" || fail "vm-library-check.sh homesteps, bug ${c%%|*}: exit $rc"
 done
+# RUY-1914: viewsjudge reads a GetViews reply (busctl --json=short): the pages with a view, every key of each.
+vj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" viewsjudge "$2" 2>&1; }
+vj_view() { # <page> <sort> [<more keys>]
+    printf '"%s":{"source":{"type":"as","data":["rom","steam"]},"system":{"type":"as","data":[]},"query":{"type":"s","data":"a b"},"sort":{"type":"s","data":"%s"},"size":{"type":"s","data":"small"}%s}' "$1" "$2" "${3:-}"
+}
+vj_reply() { printf '{"type":"sa{sa{sv}}","data":["%s",{%s}]}' "$1" "$2"; }
+vj_two="$(vj_reply ok "$(vj_view games name),$(vj_view apps added)")"
+expect_contains "vm-library-check.sh viewsjudge: both pages, by name" "$(vj "$vj_two" "apps=rom,steam//a b/added/small games=rom,steam//a b/name/small")" "PASS: views_judge"
+expect_contains "vm-library-check.sh viewsjudge: another sort fails" "$(vj "$vj_two" "apps=rom,steam//a b/name/small games=rom,steam//a b/name/small")" "FAIL: views_judge"
+expect_contains "vm-library-check.sh viewsjudge: a page too many fails" "$(vj "$vj_two" "games=rom,steam//a b/name/small")" "FAIL: views_judge"
+expect_contains "vm-library-check.sh viewsjudge: a key too many fails" "$(vj "$(vj_reply ok "$(vj_view games name ',"colour":{"type":"s","data":"red"}')")" "games=rom,steam//a b/name/small")" "FAIL: views_judge"
+expect_contains "vm-library-check.sh viewsjudge: none" "$(vj "$(vj_reply ok "")" "")" "PASS: views_judge"
+expect_contains "vm-library-check.sh viewsjudge: a status that is not ok fails" "$(vj "$(vj_reply failed "")" "")" "FAIL: views_judge"
+expect_contains "vm-library-check.sh viewsjudge: no reply fails" "$(vj "" "")" "no GetViews reply"
+# RUY-1914: viewssteps runs SetView against a fake Library1, as homesteps does.
+vs="$tmp/viewssteps"; mkdir -p "$vs/bin"
+cp "$hs/bin/runuser" "$vs/bin/runuser"
+printf '#!/usr/bin/env bash\nexec python3 "$VS_DIR/fake.py" "$@"\n' > "$vs/bin/busctl"
+chmod +x "$vs/bin/"*
+cat > "$vs/fake.py" <<'FAKEEOF'
+import json, os, sys
+bug, where = os.environ.get("FAKE_BUG", ""), os.environ["VS_DIR"]
+args = sys.argv[sys.argv.index("call") + 4:]
+method, args = args[0], args[2:]
+state = os.path.join(where, "state.json")
+views = json.load(open(state)) if os.path.exists(state) else {}
+default = {"source": [], "system": [], "query": "", "sort": "played", "size": "medium"}
+if method == "GetViews":
+    typed = {p: {k: {"type": "as" if isinstance(x, list) else "s", "data": x} for k, x in v.items()} for p, v in views.items()}
+    print(json.dumps({"type": "sa{sa{sv}}", "data": ["ok", typed]}))
+    sys.exit()
+before, (profile, page, count), rest = json.dumps(views), args[:3], args[3:]
+view = dict(default) if bug != "merge" else dict(views.get(page, default))
+for _ in range(int(count)):
+    key, kind, rest = rest[0], rest[1], rest[2:]
+    if kind == "as":
+        n = int(rest[0])
+        view[key], rest = rest[1:1 + n], rest[1 + n:]
+    else:
+        view[key], rest = rest[0], rest[1:]
+bad = view["sort"] not in ("played", "name", "added")
+if not bad or bug == "lax":
+    views["games" if bug == "onepage" else page] = view
+    views = {p: v for p, v in views.items() if v != default}
+json.dump(views, open(state, "w"))
+sent = (json.dumps(views) != before or bug == "chatty") and bug != "silent"
+with open(os.path.join(where, "signals.log"), "a") as log:
+    log.write(json.dumps({"type": "signal", "member": "ViewsChanged" if sent else "withheld",
+                          "payload": {"type": "s", "data": [profile]}}, separators=(",", ":")) + "\n")
+print('s "%s"' % ("invalid" if bad else "ok"))
+FAKEEOF
+vsrun() { # [bug]
+    rm -f "$vs/state.json"; : > "$vs/signals.log"
+    VS_DIR="$vs" FAKE_BUG="${1:-}" VMT_DEADLINES="$vmt_deadlines" PATH="$vs/bin:$PATH" \
+        bash "$here/vm-library-check.sh" viewssteps "$vs/signals.log" 2>&1
+}
+out="$(vsrun)"; rc=$?
+expect_lacks "vm-library-check.sh viewssteps: a good service: no FAIL" "$out" "FAIL"
+expect_contains "vm-library-check.sh viewssteps: a good service: the last views" "$out" "PASS: GetViews: the default view is none"
+[ "$rc" = 0 ] && pass "vm-library-check.sh viewssteps: a good service: exit 0" || fail "vm-library-check.sh viewssteps: a good service: exit $rc"
+for c in "silent|0 ViewsChanged for" "chatty|2 ViewsChanged for" "onepage|FAIL: GetViews: each page has its own" \
+    "lax|FAIL: GetViews: the default view is none" "merge|FAIL: GetViews: the default view is none"; do
+    out="$(vsrun "${c%%|*}")"; rc=$?
+    expect_contains "vm-library-check.sh viewssteps, bug ${c%%|*}: caught" "$out" "${c#*|}"
+    [ "$rc" = 1 ] && pass "vm-library-check.sh viewssteps, bug ${c%%|*}: exit 1" || fail "vm-library-check.sh viewssteps, bug ${c%%|*}: exit $rc"
+done
 # RUY-971 (ADR-062): home and runners keep state across a restart of ruya-library for a profile that exists: madeprofile
 # makes it and removes it against a fake Profiles1 whose log names each call; the admin signs in only when it is active.
 mp="$tmp/madeprofile"; mkdir -p "$mp/bin"

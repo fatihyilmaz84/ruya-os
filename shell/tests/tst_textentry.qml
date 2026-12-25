@@ -332,6 +332,17 @@ Item {
             compare(page.keysSeen, 1, "a key is heard again")
         }
 
+        // Something else has taken the focus from the open keyboard, and its opener has gone: closing it moves nothing.
+        function test_a_close_without_the_focus_leaves_it_where_it_is() {
+            const stand = createTemporaryObject(standComponent, page)
+            stand.row.forceActiveFocus()
+            openEntry("Search", "")
+            stand.row.visible = false
+            page.forceActiveFocus()
+            entry.close()
+            verify(page.activeFocus)
+        }
+
         function test_controller_shortcuts() {
             openEntry("Name", "")
             keyClick(Qt.Key_PageUp)                    // LB: Backspace
