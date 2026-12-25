@@ -100,6 +100,7 @@ Item {
             Network.mockReset()
             Bluetooth.mockReset()
             Audio.mockReset()
+            Power.mockReset()
             launchedSpy.clear()
             while (Notifications.model.count > 0)
                 Notifications.dismiss(Notifications.model.get(0).toastId)
@@ -112,6 +113,7 @@ Item {
             host.width = 1280
             host.height = 720
             Display.setUiScale(0)
+            Power.mockReset()
             Batteries.mockReset()   // a battery test's devices must not toast low into the next test's centre
         }
 
@@ -515,6 +517,57 @@ Item {
             keyClick(Qt.Key_Escape)
         }
 
+        // A held Back is one press (RUY-2033): it leaves the panel or the power choices and does not go on to close the Hub.
+        function test_a_held_back_leaves_one_level_data() { return [{ tag: "audio" }, { tag: "power" }] }
+        function test_a_held_back_leaves_one_level(data) {
+            start()
+            openHub()
+            const menu = find("systemPanel")
+            HubKeys.goTo(tc, "panel:" + data.tag)
+            keyClick(Qt.Key_Return)
+            verify(!menu.onFirstTab)
+            keySender.hold(host.Window.window, Qt.Key_Escape, 4)
+            verify(menu.onFirstTab, "it left " + data.tag)
+            verify(menu.open, "the Hub stays open")
+            compare(focusedKey(), "panel:" + data.tag)
+            verify(find("systemActions").activeFocus)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !menu.open)
+        }
+
+        // logind withdraws choices while the Hub shows them: the focus never lands on Restart, which the next A would do.
+        function test_a_power_row_that_goes_never_hands_the_focus_to_restart_data() {
+            return [{ tag: "Sleep goes", from: "suspend", can: ["no", "yes", "yes"], to: "poweroff" },
+                    { tag: "Sleep goes, only Restart left", from: "suspend", can: ["no", "yes", "no"], to: "switch" },
+                    { tag: "Turn off goes", from: "poweroff", can: ["yes", "yes", "no"], to: "switch" },
+                    { tag: "another goes", from: "restart", can: ["no", "yes", "yes"], to: "restart" },
+                    { tag: "all go, from Sleep", from: "suspend", can: ["no", "no", "no"], to: "switch" },
+                    { tag: "all go, from Turn off", from: "poweroff", can: ["no", "no", "no"], to: "switch" }]
+        }
+        function test_a_power_row_that_goes_never_hands_the_focus_to_restart(data) {
+            start()
+            openHub()
+            HubKeys.openPower(tc)
+            HubKeys.goTo(tc, data.from)
+            const menu = find("systemPanel"), rows = menu.itemKeys.length
+            Power.mockSetCapabilities(data.can[0], data.can[1], data.can[2])
+            tryVerify(() => menu.itemKeys.length < rows)
+            compare(focusedKey(), data.to)
+            verify(find("systemActions").activeFocus)
+            tryVerify(() => find("quickMenuItem_" + data.to)?.focused === true, 2000, "it has the focus ring")
+        }
+        function test_a_after_sleep_was_withdrawn_does_not_restart() {
+            start()
+            openHub()
+            HubKeys.openPower(tc)
+            const menu = find("systemPanel")
+            compare(focusedKey(), "suspend")
+            Power.mockSetCapabilities("no", "yes", "yes")
+            tryVerify(() => !menu.itemKeys.includes("suspend"))
+            keyClick(Qt.Key_Return)
+            tryCompare(Power, "lastAction", "poweroff")
+        }
+
         function test_switch_profile_is_in_the_power_panel() {
             start()
             openHub()
@@ -689,8 +742,6 @@ Item {
             compare(hintVerbs(), "accept Close app|back Resume")
             keyClick(Qt.Key_Escape)
         }
-
-        // ---- Screenshots (dev.ps1 shots) ------------------------------------------------------------------
 
         // ---- the layout at large UI sizes, alone in its frame (RUY-401; from tst_hub_pause, RUY-2033) ------------------
 
@@ -875,6 +926,8 @@ Item {
                    "the state ends above Home | Close game (" + state.mapToItem(menu, 0, state.height).y + " > " + next.mapToItem(menu, 0, 0).y + ")")
         }
 
+        // ---- Screenshots (dev.ps1 shots) ------------------------------------------------------------------
+
         function test_zz_screenshots_hub_over_the_app() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
@@ -917,7 +970,6 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/hub-8-200-tr-app.png")
         }
 
-        // A game behind Home, no pictures in the library: the strip's tile is the tint and the initial.
         // RUY-401: the Hub at 100 and 150 % (a game with two others, the strip's name open; at 150 % a game alone too).
         function test_zz_screenshots_hub_at_ui_sizes() {
             if (!shotsDir)
@@ -939,6 +991,7 @@ Item {
             bigHost.scale = 1
         }
 
+        // A game behind Home, no pictures in the library: the strip's tile is the tint and the initial.
         function test_zz_screenshots_hub_strip_without_art() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")

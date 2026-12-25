@@ -28,6 +28,8 @@ Item {
 
     property real u: 1
     property var rows: []
+    // HubTab.focusAfter of the tab whose rows these are.
+    property var focusAfter: null
     property real room: 0
     // The Hub is open: moving the focus sounds only then.
     property bool live: false
@@ -54,8 +56,10 @@ Item {
         const was = actions.currentIndex             // read before the new model resets it
         const current = was >= 0 && was < itemKeys.length ? itemKeys[was] : ""
         itemKeys = next
-        const at = next.indexOf(current)
-        // A row that vanished (a pad unplugged, the last other app) hands the focus to the row that took its place.
+        // A row that vanished (a pad unplugged, the last other app) hands the focus to the row that took its place, unless its
+        // tab names another.
+        const kept = next.indexOf(current)
+        const at = kept < 0 && current !== "" && focusAfter ? next.indexOf(focusAfter(current, was)) : kept
         actions.currentIndex = at >= 0 ? at : Math.min(Math.max(0, was), next.length - 1)
     }
     function toFirst() {

@@ -377,6 +377,7 @@ Item {
                     u: menu.u
                     live: menu.open
                     rows: menu.rows
+                    focusAfter: menu.openTab?.focusAfter ?? null
                     // The room under the title.
                     room: panel.room - 2 * panel.pad - (panelTitleText.visible ? panelTitleText.height + Theme.spaceM * menu.u : 0)
                     // Changing from the Hub to a panel and back: the rows fade in and slide by `pageSlide`

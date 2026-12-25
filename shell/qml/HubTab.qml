@@ -12,6 +12,8 @@ Item {
     // The heading over the rows.
     property string title: ""
     property var rows: []
+    // Optional, (key, at) => key: which row gets the focus when the row `key`, at place `at`, has gone. null: the row now there.
+    property var focusAfter: null
 
     // The service answered a choice row (`async`); HubRowList.answerChoice.
     signal choiceAnswered(string key, var id, string status)

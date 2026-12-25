@@ -9,6 +9,17 @@ QtObject {
     readonly property var allowed: [...(Power.canSuspend ? ["suspend"] : []), ...(Power.canRestart ? ["restart"] : []),
                                     ...(Power.canPowerOff ? ["poweroff"] : [])]
 
+    // Which of `ids` has the focus when they changed (logind changed its mind): the same action `id`, else the one now at its old
+    // place `at`, but not Restart while there is another. "" when there are none.
+    function focusAfter(ids, id, at) {
+        if (ids.includes(id))
+            return id
+        const next = Math.max(0, Math.min(at, ids.length - 1))
+        if (ids[next] === "restart" && ids.length > 1)
+            return ids[next + 1] ?? ids[next - 1]
+        return ids[next] ?? ""
+    }
+
     // "switch" (Switch profile) stands beside them where a profile is signed in.
     function label(id) {
         switch (id) {

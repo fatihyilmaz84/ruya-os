@@ -10,4 +10,5 @@ HubTab {
     title: qsTr("Power")
     rows: [...PowerChoices.allowed, "switch"].map(id => ({ key: id, label: PowerChoices.label(id), kind: "action", verb: qsTr("Select"),
                                                            activate: () => tab.powerRequested(id) }))
+    focusAfter: (key, at) => PowerChoices.focusAfter(rows.map(r => r.key), key, at)
 }
