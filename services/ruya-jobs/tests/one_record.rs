@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 
 /// The keys of the job record no other record or file of the services uses. The keys it shares
 /// with other records (`id`, `kind`, `state`, `path`, ...) and the ones ruya-update's kept job
-/// file still writes (`bytes_done`, `bytes_total`: that file is RUY-1330's) are not scanned.
-const KEYS: [&str; 4] = ["rate_bps", "eta_s", "resumable", "position"];
+/// file still writes (`bytes_done`, `bytes_total`: that file is RUY-1330's) are not scanned, nor is
+/// `position`: Saves1's job is a record of its own with that key, which ruya-platform's door names
+/// (RUY-2208). A copy of the whole record still shows in the three here.
+const KEYS: [&str; 3] = ["rate_bps", "eta_s", "resumable"];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -79,5 +81,5 @@ fn the_scan_finds_a_copy_and_passes_a_read() {
     let copy =
         "        (\"rate_bps\", Value::from(0u64)),\n        (\"eta_s\", Value::from(0u32)),";
     assert_eq!(hits("x.rs", copy), ["x.rs:1: rate_bps", "x.rs:2: eta_s"]);
-    assert!(hits("x.rs", "assert_eq!(&*record[\"position\"], &v);").is_empty());
+    assert!(hits("x.rs", "assert_eq!(&*record[\"eta_s\"], &v);").is_empty());
 }
