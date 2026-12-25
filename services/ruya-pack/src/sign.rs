@@ -191,14 +191,22 @@ pub fn run(args: &[String], ctx: &Context) -> Result<Reply, Stop> {
             ));
         }
     } else {
-        rewrite_zip(
+        let written = rewrite_zip(
             &opened.path,
             opened.source,
             &package.files,
             &sig,
             p.has("deflate"),
             &mut reply,
-        )?;
+        );
+        match written {
+            Ok(()) => {}
+            Err(OpenError::Stop(s)) => return Err(s),
+            Err(OpenError::Problems(problems)) => {
+                reply.problems = problems;
+                return Ok(reply);
+            }
+        }
     }
     let key_id = key.public().key_id();
     reply.text = format!(
@@ -224,7 +232,8 @@ pub fn run(args: &[String], ctx: &Context) -> Result<Reply, Stop> {
     Ok(reply)
 }
 
-/// Write the zip again with `play.sig` added (every entry copied, stored unless `deflate`).
+/// Write the zip again with `play.sig` added (every entry copied, stored unless `deflate`),
+/// read it back, and only then replace the old one.
 fn rewrite_zip(
     path: &Path,
     source: Box<dyn ruya_play_format::Source>,
@@ -232,7 +241,7 @@ fn rewrite_zip(
     sig: &[u8],
     deflate: bool,
     reply: &mut Reply,
-) -> Result<(), Stop> {
+) -> Result<(), OpenError> {
     let listed = source
         .entries()
         .map_err(|_| Stop::Io("cannot list the zip again".into()))?;
@@ -298,8 +307,8 @@ fn rewrite_zip(
     })();
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
-        return Err(Stop::io("cannot write", &tmp, &e));
+        return Err(Stop::io("cannot write", &tmp, &e).into());
     }
     drop(source); // the zip is still open for reading; Windows cannot replace an open file
-    std::fs::rename(&tmp, path).map_err(|e| Stop::io("cannot write", path, &e))
+    pkg::check_and_put_in_place(&tmp, path)
 }

@@ -2,6 +2,7 @@
 
 mod common;
 use common::*;
+use ruya_pack::pkg::{check_and_put_in_place, OpenError};
 use ruya_play_format::sha256_hex;
 use serde_json::json;
 
@@ -249,4 +250,70 @@ fn a_built_zip_is_read_by_the_consoles_reader_and_sizes_are_summed_from_the_tabl
         .sum();
     assert_eq!(p.installed_bytes, sum);
     assert_eq!(b.json["installed_bytes"], json!(sum));
+}
+
+/// 05 section 4.4: a file of zeros deflates past 200:1, which the console refuses (`zip.ratio`).
+/// `build` and `sign` store it, so what they write passes their own check.
+#[test]
+fn a_file_of_zeros_survives_deflate_in_build_and_sign() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("g");
+    native(&dir);
+    put(&dir, "payload/empty-level.bin", &vec![0u8; 3_000_000]);
+    put(&dir, "payload/text.txt", &FILE.repeat(1000));
+    let (b, zip) = build(&dir, &["--deflate"]);
+    assert_ok(&b);
+    assert_ok(&run_p(&["validate"], &[&zip]));
+    let size = std::fs::metadata(&zip).unwrap().len();
+    assert!((3_000_000..3_050_000).contains(&size), "{size}");
+
+    let key = key_file(t.path(), "dev.key", 1);
+    let key = key.to_str().unwrap();
+    assert_ok(&run_p(&["sign", "--deflate", "--key", key], &[&zip]));
+    assert_ok(&run_p(&["validate"], &[&zip]));
+    // Signing a zip that was built stored compresses it by the same rule.
+    let (b, stored) = build(&dir, &[]);
+    assert_ok(&b);
+    let before = std::fs::metadata(&stored).unwrap().len();
+    assert_ok(&run_p(&["sign", "--deflate", "--key", key], &[&stored]));
+    assert_ok(&run_p(&["validate"], &[&stored]));
+    let after = std::fs::metadata(&stored).unwrap().len();
+    assert!(after > 3_000_000 && after < before, "{before} -> {after}");
+}
+
+#[test]
+fn a_refused_or_unplaced_zip_leaves_no_file_and_keeps_the_old_package() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("g");
+    native(&dir);
+    let (b, zip) = build(&dir, &[]);
+    assert_ok(&b);
+    let good = std::fs::read(&zip).unwrap();
+    let tmp = t.path().join("g.play.zip.tmp");
+
+    // A build whose package does not pass.
+    put(&dir, "art/icon.png", FILE);
+    let (b, _) = build(&dir, &["--deflate"]);
+    assert_eq!(b.exit, 1);
+    assert!(!tmp.exists());
+    assert_eq!(std::fs::read(&zip).unwrap(), good);
+
+    // A zip the reader refuses never takes the old one's place (what `sign` writes goes here).
+    std::fs::write(&tmp, b"no zip").unwrap();
+    match check_and_put_in_place(&tmp, &zip) {
+        Err(OpenError::Problems(p)) => assert_eq!(p[0].code, "zip.not_a_zip"),
+        _ => panic!("the file is no zip"),
+    }
+    assert!(!tmp.exists());
+    assert_eq!(std::fs::read(&zip).unwrap(), good);
+
+    // An output that cannot be replaced: a folder with something in it.
+    put(&dir, "art/icon.png", &icon());
+    let taken = t.path().join("taken");
+    put(&taken, "file.txt", FILE);
+    let o = run_p(&["build"], &[&dir]);
+    assert_ok(&o);
+    let o = run(&["build", &s(&dir), "-o", &s(&taken)]);
+    assert_eq!(o.exit, 3, "{}", o.text);
+    assert!(!t.path().join("taken.tmp").exists());
 }

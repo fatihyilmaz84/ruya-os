@@ -373,7 +373,7 @@ pub fn run(args: &[String], ctx: &Context) -> Result<Reply, Stop> {
     let sha = digest(&tmp)
         .map(|d| d.1)
         .map_err(|e| Stop::io("cannot read", &tmp, &e))?;
-    std::fs::rename(&tmp, &out).map_err(|e| Stop::io("cannot write", &out, &e))?;
+    pkg::put_in_place(&tmp, &out)?;
     reply
         .fields
         .insert("output".into(), json!(out.display().to_string()));

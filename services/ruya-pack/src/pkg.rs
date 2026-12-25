@@ -30,6 +30,25 @@ pub struct Opened {
     pub source: Box<dyn Source>,
 }
 
+/// Move the finished zip `tmp` over `out`. A move that fails takes `tmp` along: a leftover would
+/// look like a package.
+pub fn put_in_place(tmp: &Path, out: &Path) -> Result<(), Stop> {
+    std::fs::rename(tmp, out).map_err(|e| {
+        let _ = std::fs::remove_file(tmp);
+        Stop::io("cannot write", out, &e)
+    })
+}
+
+/// [`put_in_place`] for a zip nothing has read yet: one the format's reader refuses is removed and
+/// its problems returned, and `out` stays as it was.
+pub fn check_and_put_in_place(tmp: &Path, out: &Path) -> Result<(), OpenError> {
+    if let Err(e) = open(&tmp.to_string_lossy()) {
+        let _ = std::fs::remove_file(tmp);
+        return Err(e);
+    }
+    Ok(put_in_place(tmp, out)?)
+}
+
 /// Open `path` as a folder or a zip file.
 pub fn open(path: &str) -> Result<Opened, OpenError> {
     let p = Path::new(path);
