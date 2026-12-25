@@ -65,6 +65,10 @@ pub(crate) struct Fake {
     pub(crate) notes: Vec<u32>,
     /// Paths of the notify socket binds.
     pub(crate) bound: Vec<PathBuf>,
+    /// Locks another process holds, each for so many more tries.
+    pub(crate) locked: BTreeMap<PathBuf, u32>,
+    /// The locks taken here, in order.
+    pub(crate) took: Vec<PathBuf>,
     /// Files owned by another user.
     pub(crate) foreign: BTreeSet<PathBuf>,
     /// How the app ends.
@@ -152,9 +156,6 @@ impl X11Os for Fake {
     }
     fn make_private_dir(&mut self, path: &Path) -> io::Result<()> {
         self.dirs.insert(path.to_path_buf(), 0o700);
-        if let Some(p) = path.parent() {
-            self.dirs.insert(p.to_path_buf(), 0o700);
-        }
         Ok(())
     }
     fn write_private(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -169,6 +170,15 @@ impl X11Os for Fake {
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
         file.1 = 0o700;
         Ok(())
+    }
+    fn lock(&mut self, path: &Path) -> io::Result<bool> {
+        if let Some(tries) = self.locked.get_mut(path).filter(|n| **n > 0) {
+            *tries -= 1;
+            return Ok(false);
+        }
+        self.took.push(path.to_path_buf());
+        self.files.insert(path.to_path_buf(), (Vec::new(), 0o600));
+        Ok(true)
     }
     fn remove_file(&mut self, path: &Path) {
         if self.files.remove(path).is_some() {

@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::steam_tool::{exec_start_pre, STEAM_APP_ID};
 use async_channel::Sender;
@@ -114,6 +114,19 @@ pub enum StopBy {
     System,
 }
 
+/// How a kill went (`Spawner::kill`), once it has run: an error when something of the run may still
+/// live. Closed without a word, it failed too.
+pub type KillOutcome = async_channel::Receiver<Result<(), String>>;
+
+/// Did every one of `kills` work? Waits for them; each is bounded by its spawner.
+pub async fn all_killed(kills: Vec<KillOutcome>) -> bool {
+    let mut all = true;
+    for kill in kills {
+        all &= matches!(kill.recv().await, Ok(Ok(())));
+    }
+    all
+}
+
 pub trait Spawner {
     /// Is this Flatpak application installed?
     fn is_installed(&self, app_id: &str) -> bool;
@@ -132,8 +145,8 @@ pub trait Spawner {
     /// Asks the unit to end (SIGTERM; `StopBy::Player` ends one of which nothing runs yet at once).
     fn stop(&self, unit: &str, by: StopBy) -> Result<(), String>;
     /// Ends the unit by force (SIGKILL), frozen or not: it thaws what is frozen first, itself
-    /// (`thaw_and_kill`), so no caller has to. Returns at once.
-    fn kill(&self, unit: &str) -> Result<(), String>;
+    /// (`thaw_and_kill`), so no caller has to. Returns at once; how the kill went follows.
+    fn kill(&self, unit: &str) -> Result<KillOutcome, String>;
     /// Platform1 refused the launch record of the identified run `unit` with its ROM (ADR-048
     /// A15.4, RUY-1455): the run is stopped as one that could not be identified (RUY-1495,
     /// `scope::RunScopes::refuse`), so its end is `launch-failed`. Returns at once.
@@ -259,7 +272,7 @@ impl<T: Spawner + ?Sized> Spawner for Box<T> {
     fn stop(&self, unit: &str, by: StopBy) -> Result<(), String> {
         (**self).stop(unit, by)
     }
-    fn kill(&self, unit: &str) -> Result<(), String> {
+    fn kill(&self, unit: &str) -> Result<KillOutcome, String> {
         (**self).kill(unit)
     }
     fn refuse(&self, unit: &str) {
@@ -490,28 +503,54 @@ pub fn kill_target<'a>(unit: &'a str, scopes: &[String], unit_ended: bool) -> Op
     (!unit_ended || scopes.is_empty()).then_some(unit)
 }
 
+/// How one bounded `systemctl` to a user's manager went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// It worked; its output.
+    Said(String),
+    /// It failed: the manager answers, and refused.
+    Refused,
+    /// No answer in time: the manager may be stuck.
+    Silent,
+}
+
+/// What `thaw_and_kill` did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Killed {
+    /// The units and scopes it thawed first.
+    pub thawed: Vec<String>,
+    /// The manager says that it carried out the kill. Not when it refused it (a unit that had gone
+    /// already, or a manager that cannot be reached) or gave no answer.
+    pub done: bool,
+}
+
 /// The kill of a run (`unit`, see `kill_target`, and `scopes`) or of a child instance (`None` and
 /// its own scopes): the one way anything is killed (RUY-2300, ADR-052 point 6). What is frozen is
-/// thawed first: systemd starts a unit's `ExecStopPost` (`x11-cleanup`) inside the unit's cgroup,
-/// and in a frozen one that process never gets to its exec, which the whole manager waits for.
-/// Only what the manager says is frozen is thawed, since it refuses a unit that is stopping (the
-/// kill after a `Stop`'s grace); all of it when the manager does not say. `run` runs one
-/// `systemctl`, bounded, and gives its output, `None` when it failed: the kill follows whatever
-/// came of the calls before it. Returns what was thawed. An error is a bad name (nothing was run);
-/// user, app and every scope are validated.
+/// thawed first: whatever systemd starts inside a unit's cgroup never gets to its exec in a frozen
+/// one, and the whole manager waits for it (no launch unit has such a process of its own since
+/// RUY-2311, `launch_command_in`). Only what the manager says is frozen is thawed, since it refuses
+/// a unit that is stopping (the kill after a `Stop`'s grace); all of it when the manager refuses to
+/// say. `run` runs one `systemctl`, bounded: the kill follows whatever was refused before it. A
+/// manager that is silent gets no further call. A kill that is not `Killed::done` is PID 1's
+/// (`kill_app_until`). An error is a bad name (nothing was run); user, app and every scope are validated.
 pub fn thaw_and_kill(
     user: &str,
     unit: Option<&str>,
     app_id: &str,
     scopes: &[String],
-    mut run: impl FnMut(&[String]) -> Option<String>,
-) -> Result<Vec<String>, String> {
+    mut run: impl FnMut(&[String]) -> Answer,
+) -> Result<Killed, String> {
     if unit.is_none() && scopes.is_empty() {
         return Err(format!("nothing of {app_id} is left to kill"));
     }
     let query = named_command(user, FREEZER_QUERY, unit, app_id, scopes)?;
     let kill = named_command(user, KILL_VERB, unit, app_id, scopes)?;
-    let states = run(&query).map(|text| parse_show(&text));
+    let mut killed = Killed::default();
+    let states = match run(&query) {
+        Answer::Said(text) => Some(parse_show(&text)),
+        Answer::Refused => None,
+        Answer::Silent => return Ok(killed),
+    };
     let frozen = |name: &str| {
         states.as_ref().is_none_or(|units| {
             units
@@ -521,16 +560,211 @@ pub fn thaw_and_kill(
     };
     let frozen_unit = unit.filter(|u| frozen(u));
     let frozen_scopes: Vec<String> = scopes.iter().filter(|s| frozen(s)).cloned().collect();
-    let mut thawed = Vec::new();
     if frozen_unit.is_some() || !frozen_scopes.is_empty() {
         let thaw = named_command(user, THAW_VERB, frozen_unit, app_id, &frozen_scopes)?;
-        if run(&thaw).is_some() {
-            thawed.extend(frozen_unit.map(str::to_owned));
-            thawed.extend(frozen_scopes);
+        match run(&thaw) {
+            Answer::Said(_) => {
+                killed.thawed.extend(frozen_unit.map(str::to_owned));
+                killed.thawed.extend(frozen_scopes);
+            }
+            Answer::Refused => {}
+            Answer::Silent => return Ok(killed),
         }
     }
-    run(&kill);
-    Ok(thawed)
+    killed.done = matches!(run(&kill), Answer::Said(_));
+    Ok(killed)
+}
+
+/// The cgroup that holds the units of the apps in the manager of the user `uid`: the one slice a
+/// user manager puts a transient service and a Flatpak scope in.
+pub fn app_slice(uid: u32) -> String {
+    format!("/user.slice/user-{uid}.slice/user@{uid}.service/{APP_SLICE}")
+}
+
+const APP_SLICE: &str = "app.slice";
+
+/// What a kill of `unit` and `scopes` (as `thaw_and_kill` takes them) has to reach of `present`,
+/// the cgroups there are in the user's `app_slice`, when the manager is silent and can list
+/// nothing: the unit and every scope of its app, or, without a unit, the named scopes alone.
+pub fn outside_targets(
+    unit: Option<&str>,
+    app_id: &str,
+    scopes: &[String],
+    present: &[String],
+) -> Vec<String> {
+    let named = |name: &String| match unit {
+        Some(unit) => name == unit || is_app_scope(app_id, name),
+        None => scopes.contains(name) && is_app_scope(app_id, name),
+    };
+    present.iter().filter(|n| named(n)).cloned().collect()
+}
+
+/// How long one `systemctl` of `Stop`, the kill or a sweep may take: a manager that does not
+/// answer must not hold up its user's watch (a sweep runs on it) or a `Stop` for long.
+pub const SYSTEMCTL_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long the calls of one kill to the user's manager may take together, the listing of the
+/// scopes included. What it has not done by then is PID 1's.
+pub const MANAGER_KILL_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long the calls of one kill to PID 1 may take together, however many cgroups the run has.
+pub const PID1_KILL_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long the processes of the cgroups PID 1 has killed get to go, all of them together.
+pub const GONE_LIMIT: Duration = Duration::from_secs(2);
+
+/// What a kill needs of the system (`systemd.rs`; a fake with its own clock in the tests).
+pub trait KillOs {
+    fn now(&self) -> Instant;
+    /// Runs one `systemctl` for at most `limit`.
+    fn systemctl(&self, args: &[String], limit: Duration) -> Answer;
+    /// The uid of `user` and the names of the cgroups in its `app_slice`, read from the kernel.
+    fn app_cgroups(&self, user: &str) -> Result<(u32, Vec<String>), String>;
+    /// Has the cgroup `name` in the `app_slice` of `uid` a process? One that is gone has none; one
+    /// that cannot be read may.
+    fn lives(&self, uid: u32, name: &str) -> bool;
+    /// A moment before `lives` is asked again.
+    fn pause(&self);
+}
+
+/// One `systemctl` within `SYSTEMCTL_LIMIT` and before `until`; none, and so `Silent`, after it.
+fn systemctl_until(os: &dyn KillOs, args: &[String], until: Instant) -> Answer {
+    let left = until.saturating_duration_since(os.now());
+    if left.is_zero() {
+        return Answer::Silent;
+    }
+    os.systemctl(args, left.min(SYSTEMCTL_LIMIT))
+}
+
+/// The kill of the run `unit` of `app_id` in `user`'s manager: lists the app's scopes, then
+/// `kill_app_until`. A manager that cannot list them is asked nothing more: a kill of the unit alone
+/// would leave the app, which is in its scope, so PID 1 does it all (`kill_outside`). `listed` is
+/// told once whether there was a scope to name, and says whether the unit has ended already
+/// (`kill_target`). An error, logged too, when something may still live. Over within
+/// `MANAGER_KILL_LIMIT`, `PID1_KILL_LIMIT` and `GONE_LIMIT`.
+pub fn kill_run(
+    os: &dyn KillOs,
+    user: &str,
+    unit: &str,
+    app_id: &str,
+    listed: impl FnOnce(bool) -> bool,
+) -> Result<(), String> {
+    let until = os.now() + MANAGER_KILL_LIMIT;
+    let list = list_scopes_command(user, app_id)?;
+    if let Answer::Said(out) = systemctl_until(os, &list, until) {
+        let scopes = app_scopes(app_id, &out);
+        let ended = listed(!scopes.is_empty());
+        let named = kill_target(unit, &scopes, ended);
+        return kill_app_until(os, user, named, app_id, &scopes, until);
+    }
+    let killed = kill_outside(os, user, Some(unit), app_id, &[]);
+    listed(killed.iter().flatten().any(|name| name != unit));
+    killed.map(|_| ())
+}
+
+/// The kill of a child instance's `scopes`, or of the ones that came late: `kill_run` without a
+/// unit and a listing, with the same bounds.
+pub fn kill_scopes(
+    os: &dyn KillOs,
+    user: &str,
+    app_id: &str,
+    scopes: &[String],
+) -> Result<(), String> {
+    kill_app_until(
+        os,
+        user,
+        None,
+        app_id,
+        scopes,
+        os.now() + MANAGER_KILL_LIMIT,
+    )
+}
+
+/// The kill as `thaw_and_kill` does it, before `until`; what it thawed is in the journal. Whatever
+/// the manager says to it but that it is done (it refused, or gave no answer), `kill_outside`
+/// follows and what still lives is the judge: a unit that had merely gone already is no error.
+fn kill_app_until(
+    os: &dyn KillOs,
+    user: &str,
+    unit: Option<&str>,
+    app_id: &str,
+    scopes: &[String],
+    until: Instant,
+) -> Result<(), String> {
+    let run = |args: &[String]| systemctl_until(os, args, until);
+    let killed = thaw_and_kill(user, unit, app_id, scopes, run)
+        .inspect_err(|err| eprintln!("ruya-session: no kill of {app_id} of {user}: {err}"))?;
+    if !killed.thawed.is_empty() {
+        eprintln!(
+            "ruya-session: thawed {} (before the kill)",
+            killed.thawed.join(" ")
+        );
+    }
+    if !killed.done {
+        kill_outside(os, user, unit, app_id, scopes)?;
+    }
+    Ok(())
+}
+
+/// The kill that the user's manager did not carry out (RUY-2311): it is stuck, cannot be reached,
+/// or refused. The cgroups are read from the kernel (`outside_targets`) and killed by PID 1
+/// (`kill_through_pid1`), which frees a manager that waits for a process in one of them. The
+/// cgroups it killed; an error, logged too, when one still has a process.
+fn kill_outside(
+    os: &dyn KillOs,
+    user: &str,
+    unit: Option<&str>,
+    app_id: &str,
+    scopes: &[String],
+) -> Result<Vec<String>, String> {
+    eprintln!("ruya-session: the manager of {user} did not kill {app_id}: PID 1 does");
+    os.app_cgroups(user)
+        .and_then(|(uid, present)| {
+            let targets = outside_targets(unit, app_id, scopes, &present);
+            kill_through_pid1(os, uid, &targets)?;
+            Ok(targets)
+        })
+        .inspect(|done| match done.as_slice() {
+            [] => eprintln!("ruya-session: nothing of {app_id} of {user} was left to kill"),
+            _ => eprintln!("ruya-session: PID 1 killed {}", done.join(" ")),
+        })
+        .inspect_err(|err| eprintln!("ruya-session: no kill of {app_id} of {user}: {err}"))
+}
+
+/// SIGKILL to everything in `targets` (`outside_targets`) without the user's manager: PID 1 kills
+/// the cgroup, which is inside its own `user@<uid>.service`, frozen or not. That also frees a
+/// manager that waits for a process it started in there. What still lives `GONE_LIMIT` after it is
+/// the error, not a call's own failure: PID 1 refuses a cgroup that went meanwhile.
+fn kill_through_pid1(os: &dyn KillOs, uid: u32, targets: &[String]) -> Result<(), String> {
+    let until = os.now() + PID1_KILL_LIMIT;
+    for target in targets {
+        let kill = [
+            "systemctl".to_owned(),
+            "--no-pager".to_owned(),
+            "--no-ask-password".to_owned(),
+            "kill".to_owned(),
+            "--signal=SIGKILL".to_owned(),
+            "--kill-whom=cgroup".to_owned(),
+            format!("--kill-subgroup={APP_SLICE}/{target}"),
+            format!("user@{uid}.service"),
+        ];
+        systemctl_until(os, &kill, until);
+    }
+    let gone_by = os.now() + GONE_LIMIT;
+    loop {
+        let left: Vec<&str> = targets
+            .iter()
+            .map(String::as_str)
+            .filter(|t| os.lives(uid, t))
+            .collect();
+        if left.is_empty() {
+            return Ok(());
+        }
+        if os.now() >= gone_by {
+            return Err(format!("PID 1 did not end {}", left.join(" ")));
+        }
+        os.pause();
+    }
 }
 
 /// The `systemctl` argument lists that clear what is left of a run of `app_id` in `user`'s
@@ -1138,8 +1372,8 @@ pub enum DisplayMode {
     X11,
 }
 
-/// This binary in the image: the main process of every launch unit (`app-run`) and, in X11 mode,
-/// its `ExecStopPost` (`x11-cleanup`).
+/// This binary in the image: the main process of every launch unit (`app-run`) and the short
+/// helpers around it.
 pub const SESSION_PROGRAM: &str = "/usr/bin/ruya-session";
 
 /// The `steam-probe` helper of a new scope of Steam's run (ADR-041 point 2, RUY-1052): this binary
@@ -1174,6 +1408,18 @@ pub fn kill_setup_command(user: &str, scopes: &[String]) -> Result<Vec<String>, 
     }
     let mut command = vec![SESSION_PROGRAM, crate::stop_setup::SUBCOMMAND];
     command.extend(scopes.iter().map(String::as_str));
+    helper_command(user, Output::Journal, 3, None, &[], &[], &command)
+}
+
+/// The `x11-cleanup` helper after the end of an X11-mode run (`systemd::sweep`, RUY-2311): this
+/// binary as `user`, in a short unit of its own in that user's manager, so nothing has to start in
+/// the run's cgroup. Waited for and bounded as `steam-probe` is; the same program as the same user
+/// as the `ExecStopPost` it replaces. Pure; user and app are validated again.
+pub fn x11_cleanup_command(user: &str, app_id: &str) -> Result<Vec<String>, String> {
+    if !valid_session_app_id(app_id) {
+        return Err(format!("not an application id: {app_id:?}"));
+    }
+    let command = [SESSION_PROGRAM, crate::app_run::X11_CLEANUP, app_id];
     helper_command(user, Output::Journal, 3, None, &[], &[], &command)
 }
 
@@ -1511,9 +1757,12 @@ fn unit_env_args(env: &[EnvChange]) -> Result<Vec<String>, String> {
 /// the run's environment (`FLATPAK_USER_DIR`, no `NOTIFY_SOCKET`), so the unit carries only the
 /// caller's `env`, without the variables the run decides (`ruya_flatpak::run_owns`): the unit's
 /// `NOTIFY_SOCKET` is its manager's, which app-run needs. In X11 mode app-run starts the X server
-/// first, and the unit cleans up with `ruya-session x11-cleanup <app_id>` after any end, a Stop
-/// included. `app_args` (from the app table, `apps::AppTable::args`) follow the app id in both
-/// modes; app-run hands them to `flatpak run`.
+/// first; what a killed one leaves is cleared after the end by a unit of its own
+/// (`x11_cleanup_command`). The unit has no process that systemd starts at its end (`ExecStop`,
+/// `ExecStopPost`): it would start in the run's cgroup, and when that is frozen (the memory killer
+/// ended a paused game) the user's whole manager waits for it without end (RUY-2311). `app_args`
+/// (from the app table, `apps::AppTable::args`) follow the app id in both modes; app-run hands them
+/// to `flatpak run`.
 pub fn launch_command_in(
     user: &str,
     app_id: &str,
@@ -1562,12 +1811,6 @@ pub fn launch_command_in(
     if app_id == STEAM_APP_ID {
         // Steam's default compatibility tool, once per profile (RUY-35); never blocks the start.
         args.push(exec_start_pre(SESSION_PROGRAM));
-    }
-    if mode == DisplayMode::X11 {
-        args.push(format!(
-            "--property=ExecStopPost={SESSION_PROGRAM} {} {app_id}",
-            crate::app_run::X11_CLEANUP
-        ));
     }
     args.push("--".to_owned());
     args.extend(crate::app_run::unit_command(mode, app_id, app_args));
@@ -1942,6 +2185,11 @@ struct FakeState {
     fail_freeze: bool,
     fail_thaw: bool,
     fail_kill: bool,
+    /// The units whose kill starts, and then does not end them.
+    unkillable: HashSet<String>,
+    /// The kills that never say how they went.
+    silent_kills: Vec<Sender<Result<(), String>>>,
+    hang_kills: bool,
     fail_forward: bool,
     calls: Vec<String>,
     /// Who asked for each `stop`, in order.
@@ -2150,6 +2398,18 @@ impl FakeSpawner {
         self
     }
 
+    /// The kill of `unit` starts, but does not end it: neither the manager nor PID 1 does (RUY-2311).
+    pub fn failing_kill_later(self, unit: &str) -> Self {
+        self.lock().unkillable.insert(unit.to_owned());
+        self
+    }
+
+    /// `kill` starts and never says how it went.
+    pub fn hanging_kill(self) -> Self {
+        self.lock().hang_kills = true;
+        self
+    }
+
     /// `forward_steam_url` fails (the forwarder cannot start), RUY-1067.
     pub fn failing_forward(self) -> Self {
         self.lock().fail_forward = true;
@@ -2280,20 +2540,30 @@ impl Spawner for FakeSpawner {
         Ok(())
     }
 
-    fn kill(&self, unit: &str) -> Result<(), String> {
+    fn kill(&self, unit: &str) -> Result<KillOutcome, String> {
         let mut state = self.lock();
         state.calls.push(format!("kill {unit}"));
         if state.fail_kill {
             return Err("fake kill failure".to_owned());
         }
+        let (went, outcome) = async_channel::bounded(1);
+        if state.hang_kills {
+            state.silent_kills.push(went);
+            return Ok(outcome);
+        }
+        if state.unkillable.contains(unit) {
+            let _ = went.try_send(Err("fake: it still lives".to_owned()));
+            return Ok(outcome);
+        }
         drop(state);
+        let _ = went.try_send(Ok(()));
         self.emit(UnitEvent::Exited {
             unit: unit.to_owned(),
             code: 9,
             signaled: true,
             launch_failed: None,
         });
-        Ok(())
+        Ok(outcome)
     }
 
     /// As the real one ends it: stopped, its end `ExecFailed`.
@@ -2676,7 +2946,6 @@ mod tests {
                 "--unit=ruya-app-ruya-p1-io.github.divVerent.aaaaxy.service",
                 "--description=ruya-item flatpak:io.github.divVerent.aaaaxy",
                 "--setenv=WAYLAND_DISPLAY=wayland-0",
-                "--property=ExecStopPost=/usr/bin/ruya-session x11-cleanup io.github.divVerent.aaaaxy",
                 "--",
                 "/usr/bin/ruya-session",
                 "app-run",
@@ -2697,11 +2966,6 @@ mod tests {
             ),
             launch_command("ruya-p1", app, &env())
         );
-        // Only X11 mode cleans up after the unit.
-        assert!(!launch_command("ruya-p1", app, &env())
-            .expect("valid")
-            .iter()
-            .any(|a| a.contains("ExecStopPost")));
         assert!(launch_command_in(
             "ruya-p1",
             "../x",
@@ -2711,6 +2975,53 @@ mod tests {
             &[]
         )
         .is_err());
+    }
+
+    #[test]
+    fn systemd_starts_nothing_in_a_run_at_its_end() {
+        // RUY-2311: a process systemd starts in a frozen cgroup never gets to its exec, and the
+        // user's manager waits for it. Only the main process and what runs before it are allowed.
+        for app in ["io.github.divVerent.aaaaxy", "com.valvesoftware.Steam"] {
+            for mode in [DisplayMode::X11, DisplayMode::Wayland] {
+                let args = launch_command_in("ruya-p1", app, &flatpak_item(app), &env(), mode, &[])
+                    .expect("valid");
+                let exec: Vec<&str> = args
+                    .iter()
+                    .filter_map(|a| a.strip_prefix("--property=Exec"))
+                    .filter_map(|a| a.split_once('=').map(|(key, _)| key))
+                    .collect();
+                assert!(
+                    exec.iter().all(|key| *key == "StartPre"),
+                    "{app} {mode:?}: {exec:?}"
+                );
+                assert!(!args.iter().any(|a| a.contains("x11-cleanup")));
+            }
+        }
+    }
+
+    #[test]
+    fn the_x11_cleanup_runs_as_the_profile_user_in_its_own_unit() {
+        use super::x11_cleanup_command;
+        let app = "io.github.divVerent.aaaaxy";
+        assert_eq!(
+            x11_cleanup_command("ruya-p1", app).expect("cleanup"),
+            [
+                "systemd-run",
+                "--machine=ruya-p1@.host",
+                "--user",
+                "--wait",
+                "--quiet",
+                "--collect",
+                "--no-ask-password",
+                "--property=RuntimeMaxSec=3",
+                "--",
+                "/usr/bin/ruya-session",
+                "x11-cleanup",
+                app,
+            ]
+        );
+        assert!(x11_cleanup_command("root", app).is_err());
+        assert!(x11_cleanup_command("ruya-p1", "../x").is_err());
     }
 
     #[test]
@@ -2736,10 +3047,6 @@ mod tests {
                 "-gamepadui"
             ]
         );
-        // The cleanup needs no arguments.
-        assert!(x11.contains(&format!(
-            "--property=ExecStopPost=/usr/bin/ruya-session x11-cleanup {steam}"
-        )));
         let wayland = launch_command_in(
             "ruya-p1",
             steam,
@@ -3871,16 +4178,38 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
     }
 
     /// The kill of `unit` and `scopes` in a manager whose units have the `FreezerState`s
-    /// `states` (`None`: it does not answer the question); a thaw works when `thaws`. The verb and
-    /// the names of each `systemctl`, in order, and what `thaw_and_kill` says it thawed.
+    /// `states` (`None`: it refuses the question); a thaw works when `thaws`. The verb and the
+    /// names of each `systemctl`, in order, and what `thaw_and_kill` says it thawed.
     fn kill_calls(
         unit: Option<&str>,
         scopes: &[String],
         states: Option<&[(&str, &str)]>,
         thaws: bool,
     ) -> (Vec<String>, Vec<String>) {
+        let (calls, killed) = kill_answered(unit, scopes, |verb| match verb {
+            "show" => states.map_or(Answer::Refused, |states| {
+                Answer::Said(
+                    states
+                        .iter()
+                        .map(|(id, state)| format!("Id={id}\nFreezerState={state}\n\n"))
+                        .collect(),
+                )
+            }),
+            "thaw" if !thaws => Answer::Refused,
+            _ => Answer::Said(String::new()),
+        });
+        assert!(killed.done);
+        (calls, killed.thawed)
+    }
+
+    /// The kill of `unit` and `scopes` in a manager that answers each verb as `answer` says.
+    fn kill_answered(
+        unit: Option<&str>,
+        scopes: &[String],
+        answer: impl Fn(&str) -> Answer,
+    ) -> (Vec<String>, Killed) {
         let mut calls = Vec::new();
-        let thawed = super::thaw_and_kill("ruya-p1", unit, KILL_APP, scopes, |args| {
+        let killed = super::thaw_and_kill("ruya-p1", unit, KILL_APP, scopes, |args| {
             assert_eq!(args[3], "--machine=ruya-p1@.host");
             let names = args[5..].iter().filter(|a| !a.starts_with("--"));
             calls.push(format!(
@@ -3888,18 +4217,9 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
                 args[4],
                 names.cloned().collect::<Vec<_>>().join(" ")
             ));
-            match args[4].as_str() {
-                "show" => states.map(|states| {
-                    states
-                        .iter()
-                        .map(|(id, state)| format!("Id={id}\nFreezerState={state}\n\n"))
-                        .collect()
-                }),
-                "thaw" => thaws.then(String::new),
-                _ => Some(String::new()),
-            }
+            answer(&args[4])
         });
-        (calls, thawed.expect("good names"))
+        (calls, killed.expect("good names"))
     }
 
     const KILL_APP: &str = "org.ruyaos.Racer";
@@ -3909,8 +4229,8 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
 
     #[test]
     fn a_kill_thaws_what_is_frozen_first() {
-        // RUY-2300 (the Dell, 2026-12-25): SIGKILL to a frozen X11 run, its ExecStopPost started
-        // in the frozen cgroup, and the profile's whole manager waited for it.
+        // RUY-2300 (the Dell, 2026-12-25): SIGKILL to a frozen X11 run, the ExecStopPost it then
+        // had started in the frozen cgroup, and the profile's whole manager waited for it.
         let scopes = [KILL_SCOPE.to_owned(), KILL_SCOPE_2.to_owned()];
         let all = format!("{KILL_UNIT} {KILL_SCOPE} {KILL_SCOPE_2}");
         let states = [
@@ -3954,7 +4274,7 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
     }
 
     #[test]
-    fn a_thaw_that_fails_or_hangs_never_holds_the_kill_back() {
+    fn a_thaw_that_is_refused_never_holds_the_kill_back() {
         let scopes = [KILL_SCOPE.to_owned()];
         let all = format!("{KILL_UNIT} {KILL_SCOPE}");
         let want = ["show", "thaw", "kill"].map(|verb| format!("{verb} {all}"));
@@ -3962,11 +4282,274 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
         let (calls, thawed) = kill_calls(Some(KILL_UNIT), &scopes, Some(&states), false);
         assert_eq!(calls, want);
         assert!(thawed.is_empty(), "nothing says it was thawed");
-        // The manager does not say what is frozen: everything is thawed, then killed.
+        // The manager refuses to say what is frozen: everything is thawed, then killed.
         for thaws in [true, false] {
             let (calls, _) = kill_calls(Some(KILL_UNIT), &scopes, None, thaws);
             assert_eq!(calls, want, "thaw works: {thaws}");
         }
+    }
+
+    #[test]
+    fn a_manager_that_is_silent_is_asked_nothing_more() {
+        // RUY-2311: each further call would take its whole bound, and none can work. The kill is
+        // PID 1's then, whichever call it was that got no answer.
+        let scopes = [KILL_SCOPE.to_owned()];
+        for (silent, asked) in [("show", 1), ("thaw", 2), ("kill", 3)] {
+            let (calls, killed) = kill_answered(Some(KILL_UNIT), &scopes, |verb| match verb {
+                v if v == silent => Answer::Silent,
+                "show" => Answer::Said(format!("Id={KILL_UNIT}\nFreezerState=frozen\n")),
+                _ => Answer::Said(String::new()),
+            });
+            assert!(!killed.done, "{silent}");
+            assert_eq!(calls.len(), asked, "{silent}: {calls:?}");
+        }
+    }
+
+    #[test]
+    fn the_kill_from_outside_reaches_the_run_and_nothing_else() {
+        use super::{app_slice, outside_targets};
+        assert_eq!(
+            app_slice(1001),
+            "/user.slice/user-1001.slice/user@1001.service/app.slice"
+        );
+        let present = [
+            KILL_UNIT,
+            KILL_SCOPE,
+            KILL_SCOPE_2,
+            "app-flatpak-org.ruyaos.Racer.Two-1.scope",
+            "ruya-app-ruya-p1-org.ruyaos.Puzzle.service",
+            "run-p7-i8.service",
+        ]
+        .map(str::to_owned);
+        // A run: its unit and every scope of its app, whether anybody could list them or not.
+        assert_eq!(
+            outside_targets(Some(KILL_UNIT), KILL_APP, &[], &present),
+            [KILL_UNIT, KILL_SCOPE, KILL_SCOPE_2]
+        );
+        // A child instance, or scopes that came late: those alone, and only while they are there.
+        let own = [
+            KILL_SCOPE_2.to_owned(),
+            "app-flatpak-org.ruyaos.Racer-9.scope".to_owned(),
+        ];
+        assert_eq!(
+            outside_targets(None, KILL_APP, &own, &present),
+            [KILL_SCOPE_2]
+        );
+        let foreign = [present[3].clone(), present[5].clone()];
+        assert!(outside_targets(None, KILL_APP, &foreign, &present).is_empty());
+    }
+
+    use super::{
+        kill_run, kill_scopes, kill_through_pid1, KillOs, GONE_LIMIT, MANAGER_KILL_LIMIT,
+        PID1_KILL_LIMIT,
+    };
+    use std::cell::{Cell, RefCell};
+    use std::time::Instant;
+
+    /// A user's manager, PID 1 and the kernel for a whole kill, with a clock of their own.
+    struct FakeKillOs {
+        start: Instant,
+        /// What has passed since `start`.
+        passed: Cell<Duration>,
+        /// What the manager answers to each verb; a silent one takes the call's whole bound.
+        answer: fn(&str) -> Answer,
+        /// What a call takes that is answered.
+        takes: Duration,
+        /// The cgroups there are, each with a process.
+        alive: RefCell<Vec<String>>,
+        /// PID 1's kill ends what it names.
+        pid1_works: bool,
+        /// The verb of every call, and for PID 1's the cgroup.
+        calls: RefCell<Vec<String>>,
+    }
+
+    impl FakeKillOs {
+        fn new(answer: fn(&str) -> Answer, alive: &[&str]) -> Self {
+            FakeKillOs {
+                start: Instant::now(),
+                passed: Cell::default(),
+                answer,
+                takes: Duration::from_millis(10),
+                alive: RefCell::new(alive.iter().map(|a| (*a).to_owned()).collect()),
+                pid1_works: true,
+                calls: RefCell::default(),
+            }
+        }
+        fn pass(&self, time: Duration) {
+            self.passed.set(self.passed.get() + time);
+        }
+        /// The kill of the run of `KILL_UNIT`, whose unit has not ended.
+        fn kill_run(&self) -> Result<(), String> {
+            super::kill_run(self, "ruya-p1", KILL_UNIT, KILL_APP, |_| false)
+        }
+    }
+
+    impl KillOs for FakeKillOs {
+        fn now(&self) -> Instant {
+            self.start + self.passed.get()
+        }
+        fn systemctl(&self, args: &[String], limit: Duration) -> Answer {
+            assert!(!limit.is_zero(), "a call with no time left: {args:?}");
+            if let Some(name) = args
+                .iter()
+                .find_map(|a| a.strip_prefix("--kill-subgroup=app.slice/"))
+            {
+                self.calls.borrow_mut().push(format!("pid1 {name}"));
+                self.pass(self.takes.min(limit));
+                if self.pid1_works {
+                    self.alive.borrow_mut().retain(|a| a != name);
+                }
+                return Answer::Said(String::new());
+            }
+            self.calls.borrow_mut().push(args[4].clone());
+            let answer = (self.answer)(&args[4]);
+            let silent = answer == Answer::Silent || self.takes > limit;
+            self.pass(if silent { limit } else { self.takes });
+            if silent {
+                Answer::Silent
+            } else {
+                answer
+            }
+        }
+        fn app_cgroups(&self, user: &str) -> Result<(u32, Vec<String>), String> {
+            assert_eq!(user, "ruya-p1");
+            Ok((1001, self.alive.borrow().clone()))
+        }
+        fn lives(&self, uid: u32, name: &str) -> bool {
+            assert_eq!(uid, 1001);
+            self.alive.borrow().iter().any(|a| a == name)
+        }
+        fn pause(&self) {
+            self.pass(Duration::from_millis(20));
+        }
+    }
+
+    /// A manager that answers everything but refuses the kill; its one scope is `KILL_SCOPE`.
+    fn refuses_the_kill(verb: &str) -> Answer {
+        match verb {
+            "list-units" => Answer::Said(format!("{KILL_SCOPE} loaded active running x\n")),
+            "kill" => Answer::Refused,
+            _ => Answer::Said(String::new()),
+        }
+    }
+
+    #[test]
+    fn a_refused_kill_is_judged_by_what_still_lives() {
+        // Review of RUY-2311: the user's bus was gone, systemctl's kill exited 1, the app lived on
+        // and Kill said "ok". PID 1 kills then.
+        let asked = ["list-units", "show", "kill"];
+        let outside = [format!("pid1 {KILL_UNIT}"), format!("pid1 {KILL_SCOPE}")];
+        let os = FakeKillOs::new(refuses_the_kill, &[KILL_UNIT, KILL_SCOPE]);
+        assert_eq!(os.kill_run(), Ok(()));
+        assert_eq!(os.calls.borrow()[..3], asked);
+        assert_eq!(os.calls.borrow()[3..], outside);
+        assert!(os.alive.borrow().is_empty());
+        // PID 1 does not end it either: never "ok".
+        let mut os = FakeKillOs::new(refuses_the_kill, &[KILL_UNIT, KILL_SCOPE]);
+        os.pid1_works = false;
+        let left = format!("PID 1 did not end {KILL_UNIT} {KILL_SCOPE}");
+        assert_eq!(os.kill_run(), Err(left));
+        // Refused because it had gone already: that is no failure, and there is nothing to kill.
+        let os = FakeKillOs::new(refuses_the_kill, &[]);
+        assert_eq!(os.kill_run(), Ok(()));
+        assert_eq!(*os.calls.borrow(), asked);
+        // The scopes of a child instance go the same way, and no other cgroup with them.
+        let os = FakeKillOs::new(refuses_the_kill, &[KILL_UNIT, KILL_SCOPE, KILL_SCOPE_2]);
+        let child = [KILL_SCOPE_2.to_owned()];
+        assert_eq!(kill_scopes(&os, "ruya-p1", KILL_APP, &child), Ok(()));
+        assert_eq!(*os.alive.borrow(), [KILL_UNIT, KILL_SCOPE]);
+        // A kill that the manager carried out is not repeated.
+        let os = FakeKillOs::new(|_| Answer::Said(String::new()), &[KILL_UNIT]);
+        assert_eq!(os.kill_run(), Ok(()));
+        assert_eq!(*os.calls.borrow(), asked);
+    }
+
+    #[test]
+    fn a_kill_whose_scopes_cannot_be_listed_reaches_them_all_the_same() {
+        // The app is in its scope: a kill of the unit alone would leave it.
+        for answer in [|_: &str| Answer::Refused, |_: &str| Answer::Silent] {
+            let os = FakeKillOs::new(answer, &[KILL_UNIT, KILL_SCOPE]);
+            let mut found = None;
+            let killed = kill_run(&os, "ruya-p1", KILL_UNIT, KILL_APP, |any| {
+                found = Some(any);
+                false
+            });
+            assert_eq!(killed, Ok(()));
+            assert_eq!(found, Some(true), "a scope was reached");
+            assert_eq!(os.calls.borrow()[0], "list-units");
+            assert_eq!(os.calls.borrow().len(), 3, "asked nothing more");
+            assert!(os.alive.borrow().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_kill_is_over_in_time_however_slow_its_calls_and_many_its_cgroups() {
+        let scopes: Vec<String> = (1..40)
+            .map(|n| format!("app-flatpak-{KILL_APP}-{n}.scope"))
+            .collect();
+        let alive: Vec<&str> = scopes.iter().map(String::as_str).collect();
+        let most = MANAGER_KILL_LIMIT + PID1_KILL_LIMIT + GONE_LIMIT + Duration::from_millis(20);
+        for takes in [100, 2_600, 4_900, 60_000].map(Duration::from_millis) {
+            let mut os = FakeKillOs::new(refuses_the_kill, &alive);
+            os.takes = takes;
+            os.pid1_works = false;
+            assert!(os.kill_run().is_err());
+            assert!(os.passed.get() <= most, "{takes:?}: {:?}", os.passed.get());
+        }
+    }
+
+    #[test]
+    fn the_kill_from_outside_names_each_cgroup_to_pid_1() {
+        struct Named(RefCell<Vec<String>>);
+        impl KillOs for Named {
+            fn now(&self) -> Instant {
+                Instant::now()
+            }
+            fn systemctl(&self, args: &[String], _: Duration) -> Answer {
+                self.0.borrow_mut().push(args.join(" "));
+                Answer::Refused
+            }
+            fn app_cgroups(&self, _: &str) -> Result<(u32, Vec<String>), String> {
+                Err("not asked".to_owned())
+            }
+            fn lives(&self, _: u32, _: &str) -> bool {
+                false
+            }
+            fn pause(&self) {}
+        }
+        let targets = [KILL_UNIT.to_owned(), KILL_SCOPE.to_owned()];
+        let os = Named(RefCell::default());
+        // Refused, and nothing lives: PID 1 refuses a cgroup that has just gone.
+        assert_eq!(kill_through_pid1(&os, 1001, &targets), Ok(()));
+        assert_eq!(
+            *os.0.borrow(),
+            [KILL_UNIT, KILL_SCOPE].map(|name| format!(
+                "systemctl --no-pager --no-ask-password kill --signal=SIGKILL --kill-whom=cgroup \
+                 --kill-subgroup=app.slice/{name} user@1001.service"
+            ))
+        );
+    }
+
+    #[test]
+    fn a_kill_that_says_nothing_has_failed() {
+        use super::all_killed;
+        use futures_lite::future::block_on;
+        let outcome = |said: Option<Result<(), String>>| {
+            let (tx, rx) = async_channel::bounded(1);
+            if let Some(said) = said {
+                tx.try_send(said).expect("room");
+            }
+            rx
+        };
+        assert!(block_on(all_killed(Vec::new())));
+        assert!(block_on(all_killed(vec![outcome(Some(Ok(())))])));
+        let mixed = vec![
+            outcome(Some(Err("lives".to_owned()))),
+            outcome(Some(Ok(()))),
+        ];
+        assert!(!block_on(all_killed(mixed)));
+        // Its thread went without a word.
+        assert!(!block_on(all_killed(vec![outcome(None)])));
     }
 
     #[test]

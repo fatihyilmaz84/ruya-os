@@ -27,8 +27,8 @@ use crate::directory::ProfileDirectory;
 use crate::rom_play::PlayChoice;
 use crate::saves_runs::Trigger as SavesTrigger;
 use crate::spawner::{
-    app_env, unit_app_id, with_pulse_server, AdoptLister, Listing, ScopeLister, Spawner, StopBy,
-    UnitEvent,
+    app_env, unit_app_id, with_pulse_server, AdoptLister, KillOutcome, Listing, ScopeLister,
+    Spawner, StopBy, UnitEvent,
 };
 use crate::steam_tool::{steam_run_url, STEAM_APP_ID};
 use async_channel::Sender;
@@ -484,6 +484,8 @@ pub struct Session<S, D> {
     frozen_changes: Vec<FrozenChange>,
     /// Entries into `stopping` not yet taken by the adapter (`take_stopping`).
     stopping: Vec<StoppingNotice>,
+    /// The kills of `kill` not yet taken by the adapter (`take_kills`).
+    kills: Vec<KillOutcome>,
     /// The last sound request per profile user (`app_audio`: frozen apps, running apps), kept
     /// while it has a frozen app (T-466).
     audio_sent: HashMap<String, (Vec<String>, Vec<String>)>,
@@ -519,6 +521,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             instances: Vec::new(),
             frozen_changes: Vec::new(),
             stopping: Vec::new(),
+            kills: Vec::new(),
             audio_sent: HashMap::new(),
             last_active: None,
             adopted_all: true,
@@ -1308,9 +1311,12 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     /// The kill of the one instance at `at`.
     fn kill_at(&mut self, at: usize, clock: impl Clock) -> Status {
         let inst = &mut self.instances[at];
-        if let Err(err) = self.spawner.kill(&inst.unit) {
-            eprintln!("ruya-session: killing {} failed: {err}", inst.unit);
-            return Status::Failed;
+        match self.spawner.kill(&inst.unit) {
+            Ok(outcome) => self.kills.push(outcome),
+            Err(err) => {
+                eprintln!("ruya-session: killing {} failed: {err}", inst.unit);
+                return Status::Failed;
+            }
         }
         eprintln!("ruya-session: killing {} (Kill)", inst.unit);
         if inst.reclaim == Reclaim::Sent {
@@ -1650,6 +1656,13 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
         std::mem::take(&mut self.stopping)
     }
 
+    /// How the kills that `kill` sent since the last call go, its children's included: the adapter
+    /// waits for them without the session lock and answers "failed" when one did not work
+    /// (`spawner::all_killed`, RUY-2311).
+    pub fn take_kills(&mut self) -> Vec<KillOutcome> {
+        std::mem::take(&mut self.kills)
+    }
+
     /// The listing of the running app units as a closure for the caller to run without the
     /// session lock (RUY-621): `loginctl` and a `systemctl` per profile may take seconds, and a
     /// `Session1` call must not wait for them. `adopt_listed` takes its result.
@@ -1853,7 +1866,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                     // start, so no `Started` follows it and this is never reached then. The grace
                     // stays counted from the first Stop (`stop_asked`).
                     let sent = if inst.kill_sent {
-                        Some(("killing", self.spawner.kill(&inst.unit)))
+                        Some(("killing", self.spawner.kill(&inst.unit).map(|_| ())))
                     } else if inst.stop_asked.is_some() {
                         Some(("stopping", self.spawner.stop(&inst.unit, inst.stop_by)))
                     } else {
@@ -4655,6 +4668,24 @@ mod tests {
         );
         // Both ends are "killed".
         assert_eq!(reason(s.on_event(exited(&child, 0, false))), (0, "killed"));
+    }
+
+    #[test]
+    fn the_kill_of_a_parent_fails_when_that_of_its_child_does() {
+        // RUY-2311: the parent's own kill comes last and works; the game may still live.
+        let all_killed = |s: &mut Session<FakeSpawner, ProfileSnapshot>, unit: &str| {
+            assert_eq!(s.kill(unit, Some("p1"), Instant::now()), Status::Ok);
+            let kills = s.take_kills();
+            (
+                kills.len(),
+                futures_lite::future::block_on(crate::spawner::all_killed(kills)),
+            )
+        };
+        let (mut s, steam, _) = steam_with_game(FakeSpawner::new());
+        assert_eq!(all_killed(&mut s, &steam), (2, true));
+        let (mut s, steam, child) = steam_with_game(FakeSpawner::new());
+        s.spawner = s.spawner.observer().failing_kill_later(&child);
+        assert_eq!(all_killed(&mut s, &steam), (2, false));
     }
 
     #[test]
