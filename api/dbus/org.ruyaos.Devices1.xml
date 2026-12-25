@@ -59,7 +59,8 @@
     "failed"          internal error, or Connect/Disconnect on a device that is not paired
 
   org.ruyaos.Devices1.Storage status strings (udisks2 behind it, statvfs for GetSystemUsage; nothing is ever run from a volume):
-    "ok"              success (Eject: unmounted and powered off; the volume leaves the list)
+    "ok"              success (Eject: unmounted and powered off; the volume leaves the list, but for one whose
+                      reader has no power to cut: an SD card stays listed, unmounted, until it is taken out)
     "unknown-volume"  no volume with that id in the list (Eject)
     "busy"            something still uses the volume (Eject); it stays mounted and listed
     "unsupported"     the filesystem is not one we mount, so the volume is listed but never mounted
@@ -695,7 +696,7 @@
         size_bytes   x   total size
         free_bytes   x   free space; 0 when not mounted
         removable    b   true for USB sticks and cards
-        mounted      b   false for an unsupported filesystem
+        mounted      b   false for an unsupported filesystem, and for an ejected card that is still in its reader
         mount_point  s   "" when not mounted
         read_only    b
     -->

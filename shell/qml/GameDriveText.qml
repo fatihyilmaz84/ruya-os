@@ -51,7 +51,7 @@ QtObject {
     // RemoveLocation's refusal, as addRefusal.
     function removeRefusal(status) {
         if (status === "busy")
-            return { text: qsTr("Games on it are being moved or searched for. Wait until that is done, or stop it."), retry: true }
+            return { text: qsTr("It is being searched for games. Wait until that is done, or stop it."), retry: true }
         return { text: qsTr("This could not be saved. Try again."), retry: true }
     }
 

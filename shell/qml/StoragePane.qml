@@ -142,18 +142,20 @@ SettingsPane {
     // The rows of the games on a drive: what is on its way, what the library has there, what was not added.
     function gameRows(drive) {
         const rows = []
-        const pending = GameDrives.pending(drive.id)
+        const asking = GameDrives.asking(drive.id)
         const check = GameDrives.check(drive.location)
         const running = check !== null && check.state === "running"
         if (running)
             rows.push(subRow(drive, "check", qsTr("Looking for games"), qsTr("%1 %").arg(check.percent), { fraction: check.percent / 100 }))
-        else if (pending === "look")
+        else if (asking?.how === "look")
             rows.push(subRow(drive, "check", qsTr("Looking for games"), "", { fraction: 0 }))
-        else if (pending !== "" && GameDrives.shownFor !== drive.id)     // its card was left: it says so itself
+        else if (asking && !asking.held)    // a card that waits for it says so itself
             rows.push(subRow(drive, "check", qsTr("Setting up…"), ""))
         const record = GameDrives.record(drive.location)
+        const count = GameDriveText.gamesOn(record)
         if (record)
-            rows.push(subRow(drive, "cat:games", qsTr("Games"), GameDriveText.holds(record)))
+            rows.push(subRow(drive, "cat:games", qsTr("Games"), GameDriveText.holds(record),
+                             count > 0 ? { briefName: qsTr("%n game(s)", "", count), briefDetail: Storage.formatBytes(record.bytes ?? 0) } : {}))
         const result = running || !drive.connected ? null : GameDrives.result(drive.location)
         if (result && result.status === "failed")
             rows.push(subRow(drive, "result", qsTr("The search did not finish"), "", { briefName: qsTr("Search", "Noun: the search for games on a drive"), briefDetail: qsTr("Not finished") }))
@@ -203,7 +205,7 @@ SettingsPane {
     // The drives in the order they are shown: with games and connected, with games and away, the others.
     function shownDrives() {
         const drive = (id, location, volume) => ({ key: driveKeys[location] ?? driveKeys[id] ?? newKey(),
-                                                   id: id, location: location, volume: volume, connected: volume !== null })
+                                                   id: id, location: location, volume: volume, connected: volume?.mounted ?? false })
         const all = Storage.volumes.map(v => drive(v.id, GameDrives.locationOn(v.id), v))
         const away = GameDrives.away().map(l => drive("", l.id, null))
         const list = all.filter(d => d.location !== "").concat(away, all.filter(d => d.location === ""))
@@ -227,14 +229,15 @@ SettingsPane {
         for (const d of shownDrives()) {
             const v = d.volume
             const row = { rowKey: "drive:" + d.key, sub: "", volId: d.id, locId: d.location, briefName: "", briefDetail: "", fraction: -1 }
+            // Under a drive with games that can't be played now: away, or ejected and still listed.
+            const plugIn = GameDriveText.gamesOn(GameDrives.record(d.location)) > 0 ? qsTr("Plug it in to play them", "Under a drive with games that is not connected") : ""
             if (v)
                 out.push(Object.assign(row, { entryKind: "volume", name: v.label, removable: v.removable, mounted: v.mounted,
-                                              briefDetail: volumeBrief(v.mounted, v.readOnly, v.freeBytes),
+                                              briefDetail: d.location !== "" && !v.mounted ? plugIn : volumeBrief(v.filesystem, v.mounted, v.readOnly, v.freeBytes),
                                               valueText: volumeValue(v.filesystem, v.mounted, v.readOnly, v.freeBytes, v.sizeBytes) }))
             else
                 out.push(Object.assign(row, { entryKind: "away", name: driveLabel(d.location), removable: true, mounted: false,
-                                              briefDetail: GameDriveText.gamesOn(GameDrives.record(d.location)) > 0 ? qsTr("Plug it in to play them", "Under a drive with games that is not connected") : "",
-                                              valueText: qsTr("Not connected") }))
+                                              briefDetail: plugIn, valueText: qsTr("Not connected") }))
             const games = gameRows(d)
             out.push(...games)
             if (v && v.removable && v.mounted)
@@ -416,9 +419,18 @@ SettingsPane {
         return qsTr("This drive's format is not supported. Format it as exFAT on a computer to use it here.")
     }
 
+    // What a volume that is listed but not mounted is, and what helps: its format is none of ours, or it was ejected and is
+    // still there (a card in its reader).
+    function notMounted(fs) {
+        return fs === "unknown" ? qsTr("Not supported") : qsTr("Ejected", "The state of a drive that is still in its reader")
+    }
+    function notMountedText(id) {
+        return volumeById(id)?.filesystem === "unknown" ? unsupportedText() : qsTr("Plug it in again to use it.", "A drive that was ejected")
+    }
+
     function volumeValue(fs, mounted, readOnly, free, size) {
         if (!mounted)
-            return qsTr("Not supported")
+            return notMounted(fs)
         const parts = [Storage.filesystemName(fs), roomText(free, size)]
         if (readOnly)
             parts.push(qsTr("Read-only"))
@@ -426,8 +438,8 @@ SettingsPane {
     }
 
     // The same on a line of its own at a big UI size, which is short: what matters most.
-    function volumeBrief(mounted, readOnly, free) {
-        return !mounted ? qsTr("Not supported") : readOnly ? qsTr("Read-only")
+    function volumeBrief(fs, mounted, readOnly, free) {
+        return !mounted ? notMounted(fs) : readOnly ? qsTr("Read-only")
                         : qsTr("%1 free", "The free space of a drive, a size").arg(Storage.formatBytes(free))
     }
     function roomText(free, size) {
@@ -458,7 +470,7 @@ SettingsPane {
         const rows = []
         const games = GameDrives.locationOn(id)
         const check = GameDrives.check(games)
-        const idle = GameDrives.pending(id) === "" && !GameDrives.removing(games)
+        const idle = GameDrives.asking(id) === undefined && !GameDrives.removing(games)
         if (check !== null && check.state === "running") {
             if (GameDrives.mayStop(check))
                 rows.push({ id: "stopLooking", label: qsTr("Stop looking"), icon: "" })
@@ -579,6 +591,8 @@ SettingsPane {
         }
     }
 
+    // The volume whose menu was opened last, "" once that drive went: the next one can have its id (Storage.volumeGone).
+    property string menuVolume
     surfaceOptions: ({
         rows: id => pane.volumeOptionRows(id),
         title: id => pane.labelOf(id),
@@ -586,7 +600,7 @@ SettingsPane {
         run: (id, action) => pane.runVolumeOption(id, action),
         // Gone (unplugged) or no longer a mounted removable drive: the menu closes, the focus settles by `refocusNear`.
         // (Eject runs after the menu has closed, and a drive being ejected has no menu: `hasOptions`.)
-        exists: id => { const v = pane.volumeById(id); return v !== undefined && v.removable && v.mounted }
+        exists: id => { const v = pane.volumeById(id); return pane.menuVolume === id && v !== undefined && v.removable && v.mounted }
     })
 
     // The rows' texts are made by `desiredRows()` into `rowModel`, not in bindings (the model holds the text, matched
@@ -599,7 +613,6 @@ SettingsPane {
     Connections {
         target: GameDrives
         function onChanged() { pane.syncRows() }
-        function onShownForChanged() { pane.syncRows() }
         function onSettledChanged() { pane.syncRows() }
     }
     Connections {
@@ -610,6 +623,10 @@ SettingsPane {
 
     Connections {
         target: Storage
+        function onVolumeGone(id) {
+            if (id === pane.menuVolume)
+                pane.menuVolume = ""
+        }
         function onFinished(op, id, status) {
             if (op === "eject" && id === pane.ejectingId) {
                 pane.ejectingId = ""
@@ -712,32 +729,31 @@ SettingsPane {
             //  "scan"        what was found on a drive: a fact.
             //  "fixed"       the console's own disk (mounted, not removable): a fact, nothing to do on it (RUY-1233).
             //  "ejecting"    a drive that is being ejected: a fact until it leaves, it has no menu and A does nothing.
-            //  "unsupported" a drive whose filesystem is not supported: A says why (a toast, RUY-1225).
-            //  "away"        a drive with games that is not connected: A asks to stop using it, its one action.
+            //  "unmounted"   a drive whose filesystem is not supported, or that was ejected and is still listed: A says why
+            //                it can't be used (a toast, RUY-1225).
+            //  "away"        a drive with games that is not connected, or is unmounted: A asks to stop using it, its one action.
             //  "result"      games a check did not add: A opens the result.
             //  "menu"        a mounted removable drive: several actions and none main, A opens its menu.
             readonly property string rowMode: {
                 if (entryKind === "scan")
                     return sub === "result" ? "result" : "scan"
-                if (entryKind === "away")
-                    return "away"
                 if (!mounted)
-                    return "unsupported"
+                    return locId !== "" ? "away" : "unmounted"
                 if (!removable)
                     return "fixed"
                 return pane.ejectingId === volId ? "ejecting" : "menu"
             }
             // A fact has no hint for A; every other mode is a row A acts on.
-            kind: rowMode === "result" ? "page" : rowMode === "unsupported" || rowMode === "menu" || rowMode === "away" ? "item" : "info"
+            kind: rowMode === "result" ? "page" : rowMode === "unmounted" || rowMode === "menu" || rowMode === "away" ? "item" : "info"
             hasOptions: rowMode === "menu"
             acceptOpensOptions: hasOptions
             // The hint names what A does, not "Select".
-            acceptVerb: rowMode === "unsupported" ? qsTr("Why") : rowMode === "away" ? qsTr("Stop using…") : ""
+            acceptVerb: rowMode === "unmounted" ? qsTr("Why") : rowMode === "away" ? qsTr("Stop using…") : ""
             barWidth: Theme.uiScale >= 1.5 ? 120 : 260      // the label needs the room
             // At a big UI size a drive and the rows about games say their value on a second line: cut short beside the label,
-            // "Bağlı değil" (not connected) would read "Bağlı" (connected).
-            readonly property bool twoLines: entryKind === "away" ? Theme.uiScale >= 1.5
-                : Theme.uiScale >= 2 && (entryKind === "volume" || locId !== "" && (sub === "check" || sub === "result" || sub === "cat:games"))
+            // "Bağlı değil" (not connected) would read "Bağlı" (connected), and a size would lose its unit.
+            readonly property bool twoLines: rowMode === "away" || locId !== "" && sub === "cat:games" ? Theme.uiScale >= 1.5
+                : Theme.uiScale >= 2 && (entryKind === "volume" || locId !== "" && (sub === "check" || sub === "result"))
             barShown: fraction >= 0 && !twoLines
             anchored: entryKind === "volume" && pane.optionsOpenFor === volId
             u: pane.u
@@ -747,16 +763,19 @@ SettingsPane {
             label: twoLines && briefName !== "" ? briefName : name
             value: twoLines ? "" : valueText
             // One that is away says what to do about it where the state is beside its name.
-            detail: entryKind === "away" ? (twoLines ? valueText : briefDetail) : !twoLines ? "" : briefDetail !== "" ? briefDetail : valueText
+            detail: rowMode === "away" ? (twoLines ? valueText : briefDetail) : !twoLines ? "" : briefDetail !== "" ? briefDetail : valueText
             onActivated: {
-                if (rowMode === "unsupported")
-                    Notifications.show(pane.unsupportedText(), "warning")
+                if (rowMode === "unmounted")
+                    Notifications.show(pane.notMountedText(volId), "warning")
                 else if (rowMode === "away")
                     pane.stopUsing(locId, GameDrives.record(locId)?.name ?? "")
                 else if (rowMode === "result")
                     pane.showResult(locId)
             }
-            onOptionsRequested: pane.optionsRequested("storage", volId, driveRow)
+            onOptionsRequested: {
+                pane.menuVolume = volId
+                pane.optionsRequested("storage", volId, driveRow)
+            }
         }
     }
 }

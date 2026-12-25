@@ -50,10 +50,8 @@ Item {
             GameDrives.volumeOf = {}
             GameDrives.leftFrom = {}
             GameDrives.watched = []
-            GameDrives.adding = {}
-            GameDrives.leaving = {}
+            GameDrives.asks = []
             GameDrives.settled = {}
-            GameDrives.shownFor = ""
             Profiles.switchTo("p2", "")             // plug("added") adds the drive as somebody
             tryCompare(Profiles, "activeProfile", "p2")
         }
@@ -291,6 +289,7 @@ Item {
             tryVerify(() => button("gameDriveCancel").activeFocus, 1000, "Cancel first")
             compare(text("gameDriveTitle"), "Use Ruya Stick for games?")
             compare(button("gameDriveGo").text, "Use for games")
+            compare(text("gameDriveFacts"), "You can play games from it.")
             verify(!button("gameDriveAsker").visible)
             GameData.mockReplyDelay(300)
             press("gameDriveGo")
@@ -405,10 +404,10 @@ Item {
             tc.shell.destroy()
             tc.shell = null
             tryCompare(GameDrives, "followers", 0)
-            compare(GameDrives.pending("vol-stick"), "add")
-            verify(!GameDrives.add("vol-stick", "Ruya Stick", "add"), "the call that is on its way is the one")
+            compare(GameDrives.asking("vol-stick").how, "add")
+            compare(GameDrives.add("vol-stick", "Ruya Stick", "add", false), 0, "the call that is on its way is the one")
             compare(calls("addLocation"), 1)
-            tryVerify(() => GameDrives.pending("vol-stick") === "", 3000)
+            tryVerify(() => GameDrives.asks.length === 0, 3000)
             compare(toasts().join(), data.toast)
         }
         function test_the_drive_is_pulled_while_the_call_runs() {
@@ -458,7 +457,7 @@ Item {
             const sent = calls("addLocation")
             swap(data.how)
             if (data.step === "busy")
-                compare(GameDrives.pending("vol-stick"), "", "the other drive is not being set up")
+                compare(GameDrives.asking("vol-stick"), undefined, "the other drive is not being set up")
             tryVerify(() => card().step === "refused" && text("gameDriveFacts") === "The drive is no longer connected.", 2000)
             GameData.mockFault("")
             GameData.mockReplyDelay(0)
@@ -525,6 +524,138 @@ Item {
             cardOpen("ask")
             compare(text("gameDriveTitle"), "Use KINGSTON for games?")
         }
+        // The first drive's call is still on its way when KINGSTON's card makes its own: each answer goes to who asked.
+        function test_the_firsts_answer_is_not_the_nexts_data() {
+            const lost = "Ruya Stick not searched|The drive is no longer connected."
+            const left = "Ruya Stick not set up|The drive is no longer connected."
+            const out = []
+            for (const how of ["pulled", "one list"]) {
+                out.push({ tag: "look refused, " + how, how: how, first: "look", answer: "failed", toast: lost })
+                out.push({ tag: "add refused, " + how, how: how, first: "add", answer: "failed", toast: left })
+                out.push({ tag: "add ok, " + how, how: how, first: "add", answer: "", toast: "" })
+            }
+            return out
+        }
+        function test_the_firsts_answer_is_not_the_nexts(data) {
+            plug("free")
+            start("admin")
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            GameData.mockReplyDelay(600)
+            GameData.mockFault(data.answer)
+            GameDrives.add("vol-stick", "Ruya Stick", data.first, false)        // its card was left
+            GameData.mockReplyDelay(0)
+            GameData.mockFault("")
+            swap(data.how)
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            compare(row("storageScan_vol-stick_check"), null, "KINGSTON is not being set up")
+            choose("use")
+            cardOpen("ask")
+            GameData.mockReplyDelay(1500)
+            GameData.mockFault("no-space")
+            press("gameDriveGo")
+            cardOpen("busy")
+            compare(GameDrives.asks.length, 2, "both are on their way")
+            tryVerify(() => GameDrives.asks.length === 1, 3000)
+            verify(card().shown && card().busy, "KINGSTON's own call still runs")
+            compare(toasts().join(), data.toast)
+            compare(location(), "", "nothing of the first drive is on KINGSTON")
+            verify(!find("paneStorage").volumeOptionRows("vol-stick").some(r => r.id === "stopUsing"))
+            tryVerify(() => card().step === "refused", 3000)
+            compare(text("gameDriveTitle"), "KINGSTON can't be used for games")
+            compare(text("gameDriveFacts"), "There is no room left on the drive. Delete something on it first.")
+            compare(toasts().join(), data.toast, "its card says it")
+        }
+        // The one call for a drive is somebody else's (an app's card, RUY-2290): this card says so and takes no answer of it.
+        function test_a_call_that_is_on_its_way_already() {
+            plug("free")
+            start("admin")
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            choose("use")
+            cardOpen("ask")
+            GameData.mockReplyDelay(500)
+            GameDrives.add("vol-stick", "Ruya Stick", "add", false)
+            press("gameDriveGo")
+            cardOpen("refused")
+            compare(text("gameDriveFacts"), "The game library is busy. Try again in a moment.")
+            compare(calls("addLocation"), 1)
+            tryVerify(() => GameDrives.asks.length === 0, 3000)
+            verify(card().shown && card().step === "refused", "the other's answer is not this card's")
+        }
+        function test_the_next_drive_has_no_state_until_it_is_read_data() { return [{ tag: "pulled" }, { tag: "one list" }] }
+        function test_the_next_drive_has_no_state_until_it_is_read(data) {
+            plug("read-only")
+            start("admin")
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "read-only")
+            tryVerify(() => GameDrives.drivesCall === 0)
+            GameData.mockReplyDelay(400)
+            swap(data.tag)
+            compare(GameDrives.stateOf("vol-stick"), "")
+            compare(find("paneStorage").volumeNote("vol-stick"), "", "nothing is said of KINGSTON yet")
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free", 3000)
+        }
+        function test_an_open_menu_closes_when_its_drive_goes_data() { return [{ tag: "pulled" }, { tag: "one list" }] }
+        function test_an_open_menu_closes_when_its_drive_goes(data) {
+            plug("free")
+            start("admin")
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            openMenu()
+            swap(data.tag)
+            tryVerify(() => !menu().shown, 2000, "the menu was the first drive's")
+            tryVerify(() => find("paneStorage").activeFocus)
+            openMenu()                                  // KINGSTON has its own
+            compare(menuIds(), "use,packages,rescan,/eject")
+            closeMenu()
+        }
+
+        // ---- an SD card after Eject: it stays in its reader, listed and not mounted ----
+        function test_an_ejected_card_keeps_its_one_row_data() { return [{ tag: "with games", used: true }, { tag: "without", used: false }] }
+        function test_an_ejected_card_keeps_its_one_row(data) {
+            GameData.mockSetDriveFacts("vol-card", { name: "Camera Card", entries: 5, bytes: 1000000 })
+            GameData.mockSetDrives({ "vol-card": "free" })
+            Storage.mockPlug(["vol-card"])
+            tryVerify(() => Storage.volumes.length === 3)
+            tryCompare(addedSpy, "count", 1, 3000)
+            if (data.used)
+                GameData.addLocation("vol-card")
+            start("admin")
+            tryVerify(() => GameDrives.stateOf("vol-card") === (data.used ? "added" : "free") && (!data.used || GameDrives.locations.length === 1), 3000)
+            const item = row("storageVol_vol-card")
+            const pane = find("paneStorage")
+            goTo("storageVol_vol-card")
+            choose("eject", "vol-card")
+            GameData.mockSetDrives({})
+            tryCompare(item, "value", "Ejected", 2000)
+            const id = GameDrives.locationOn("vol-card")
+            compare(id !== "", data.used)
+            for (let i = 0; i < 3; ++i) {
+                const keys = JSON.stringify(pane.shownDrives().map(d => d.key))
+                compare(Array.from(pane.shownDrives()).filter(d => d.id === "vol-card" || d.location === id && id !== "").length, 1, "one row")
+                verify(row("storageVol_vol-card") === item && item.activeFocus, "the same row, with the focus")
+                Storage.mockRepublish()
+                wait(50)
+                tryVerify(() => GameDrives.drivesCall === 0 && GameDrives.locationsCall === 0)
+                compare(JSON.stringify(pane.shownDrives().map(d => d.key)), keys, "nothing is made again")
+            }
+            verify(!item.hasOptions)
+            if (data.used) {
+                compare(row("storageAway_" + id), null, "not a second time as a drive that is away")
+                compare(item.detail, "Plug it in to play them")
+                compare(rowsOf("vol-card").join(), "Games=5 games · 1 MB")
+                compare(hints(), "Stop using…,Back")
+                Display.setUiScale(200)
+                tryCompare(item, "detail", "Ejected", 2000)
+                keyClick(Qt.Key_Return)
+                cardOpen("ask")
+                compare(text("gameDriveTitle"), "Stop using Camera Card for games?")
+            } else {
+                compare(item.detail, "")
+                compare(hints(), "Why,Back")
+                clearToasts()
+                keyClick(Qt.Key_Return)
+                compare(toasts().join(), "Plug it in again to use it.|")
+            }
+        }
+
         // What an admin started is nothing for a guest, nor its answer for anybody else.
         function test_a_call_is_told_to_who_asked_data() {
             return [{ tag: "a guest, add", to: "p3", how: "add" }, { tag: "a guest, look", to: "p3", how: "look" },
@@ -537,7 +668,7 @@ Item {
             tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
             GameData.mockReplyDelay(400)
             GameData.mockFault("no-space")
-            GameDrives.add("vol-stick", "Ruya Stick", data.how)
+            GameDrives.add("vol-stick", "Ruya Stick", data.how, false)
             tryVerify(() => row("storageScan_vol-stick_check") !== null, 2000)
             if (data.to !== "p1") {
                 Profiles.switchTo(data.to, "")
@@ -546,8 +677,8 @@ Item {
             }
             find("paneStorage").syncRows()
             compare(row("storageScan_vol-stick_check") !== null, data.to !== "p3")
-            compare(Object.keys(GameDrives.adding).length, 1, "it is still on its way")
-            tryVerify(() => Object.keys(GameDrives.adding).length === 0, 3000)
+            compare(GameDrives.asks.length, 1, "it is still on its way")
+            tryVerify(() => GameDrives.asks.length === 0, 3000)
             compare(toasts().some(t => t.startsWith("Ruya Stick not")), data.told === true, toasts().join())
         }
 
@@ -631,6 +762,33 @@ Item {
             verify(!state.truncated, "the state is whole")
             compare(data.scale === 100 ? away.accessibleValue : away.detail, state.text)
         }
+        // From 150 % the number of games and their size have a line each: beside each other the size was cut.
+        function test_the_games_of_a_drive_are_whole_data() {
+            const out = []
+            for (const lang of ["en", "tr"])
+                for (const scale of [100, 150, 200])
+                    out.push({ tag: lang + " " + scale, lang: lang, scale: scale })
+            return out
+        }
+        function test_the_games_of_a_drive_are_whole(data) {
+            plug("added", { entries: 1214, bytes: 118400000000 })
+            start("admin")
+            used()
+            DeviceSettings.language = data.lang
+            Display.setUiScale(data.scale === 100 ? 0 : data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            const games = row("storageScan_vol-stick_cat:games")
+            const count = data.lang === "tr" ? "1214 oyun" : "1214 games"
+            const size = data.lang === "tr" ? "118,4 GB" : "118.4 GB"
+            tryVerify(() => games.label === (data.scale === 100 ? (data.lang === "tr" ? "Oyunlar" : "Games") : count), 2000, games.label)
+            compare(games.value, data.scale === 100 ? count + " · " + size : "")
+            compare(games.detail, data.scale === 100 ? "" : size)
+            waitForRendering(tc.shell)
+            for (const part of ["label", "detail", "value"]) {
+                const words = findChild(games, part)
+                verify(!words || !words.visible || !words.truncated, part + ": " + words?.text)
+            }
+        }
         // A drive's own row at the largest size, and its menu's rows.
         function test_the_drives_row_and_menu_are_whole_data() { return [{ tag: "en" }, { tag: "tr" }] }
         function test_the_drives_row_and_menu_are_whole(data) {
@@ -704,7 +862,7 @@ Item {
             verify(find("paneStorage").focusedRowIndex() >= 0, "a row has the focus")
         }
         function test_remove_refusals_data() {
-            return [{ tag: "busy", says: "Games on it are being moved or searched for. Wait until that is done, or stop it." },
+            return [{ tag: "busy", says: "It is being searched for games. Wait until that is done, or stop it." },
                     { tag: "invalid-argument", says: "This could not be saved. Try again." },
                     { tag: "failed", says: "This could not be saved. Try again." }]
         }
@@ -928,7 +1086,7 @@ Item {
             clearToasts()
             GameData.mockSetCheck({ added: 2, duplicates: 1 })
             choose("look")
-            tryVerify(() => GameDrives.watched.length === 0 && GameDrives.pending("vol-stick") === "" && GameDrives.check(location()).added === 2, 2000)
+            tryVerify(() => GameDrives.watched.length === 0 && GameDrives.asks.length === 0 && GameDrives.check(location()).added === 2, 2000)
             compare(toasts().length, 0, "games were added: the row says it")
         }
 
@@ -1059,7 +1217,7 @@ Item {
 
         // ---- screenshots ----
         // One look: which language, UI size and height; the names of the files say which.
-        readonly property var looks: [["", "en", 100, 1080], ["-tr", "tr", 100, 1080], ["-720", "en", 100, 720], ["-150", "en", 150, 1080],
+        readonly property var looks: [["", "en", 100, 1080], ["-tr", "tr", 100, 1080], ["-720", "en", 100, 720], ["-150", "en", 150, 1080], ["-150-tr", "tr", 150, 1080],
                                       ["-200", "en", 200, 1080], ["-200-tr", "tr", 200, 1080]]
         function look(shot) {
             host.width = shot[3] * 16 / 9

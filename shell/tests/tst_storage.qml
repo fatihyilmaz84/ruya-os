@@ -480,6 +480,16 @@ Item {
             verify(find("paneStorage").activeFocus)
         }
 
+        // The next drive has the same id, mount point and sizes: what was found on the first is not on it.
+        function test_a_scan_goes_with_its_drive() {
+            Storage.mockPlugStick()
+            tryVerify(() => volume("vol-stick") !== undefined)
+            Storage.scan("vol-stick")
+            tryVerify(() => Storage.scans["vol-stick"]?.state === "done", 3000)
+            Storage.mockSwapVolume("vol-stick", "KINGSTON")
+            tryVerify(() => volume("vol-stick").label === "KINGSTON")
+            compare(Storage.scans["vol-stick"], undefined)
+        }
         // Only a mounted removable drive has a menu: the console's own disk and an unsupported drive keep their rows' behaviour.
         function test_only_a_mounted_removable_drive_has_a_menu() {
             Storage.mockPlugStick()

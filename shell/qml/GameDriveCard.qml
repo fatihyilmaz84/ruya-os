@@ -12,8 +12,8 @@ import RuyaShell
 // (the call is on its way, minutes for a slow drive: both buttons are dimmed and Back does nothing); "refused" (the title
 // and the sentence of the service's answer, Close, and Try again where the answer can change). An "ok" closes it.
 //
-// GameDrives makes the calls and knows them when the card is gone (its page was left, the profile switched): the answer is
-// a toast then. When the drive goes, a question about it is over ("The drive is no longer connected."): the next drive can
+// GameDrives makes the calls. The card holds the token of its own (`asked`) and shows the answer of that one alone; when the
+// card is gone (its page was left, the profile switched) it lets go of it, and the answer is a toast. When the drive goes, a question about it is over ("The drive is no longer connected."): the next drive can
 // have the same volume id. A location's id is its own, so the question to stop using it stays. `lookFor` is the way to "Look for new games", which asks nothing but the PIN.
 //
 //   openAdd(volume, name)  openRemove(location, name, games)  lookFor(volume, name)   games: -1 while it is not known
@@ -23,6 +23,7 @@ RomDoorDialog {
 
     property string action: "add"           // "add" | "remove" | "look"
     property string target: ""              // the volume ("add", "look") or the location ("remove")
+    property real asked: 0                  // the token of the call that is on its way for this card, 0 for none
     property string driveName: ""
     property int games: -1
     property string step: "ask"             // "ask" | "pin" | "busy" | "refused"
@@ -50,7 +51,7 @@ RomDoorDialog {
     })
     readonly property var addWords: ({
         title: refused ? qsTr("%1 can't be used for games") : qsTr("Use %1 for games?"),
-        facts: qsTr("You can move games to it and play them from it."),
+        facts: qsTr("You can play games from it."),
         body: busy ? qsTr("This can take a few minutes. Keep the drive connected.")
             : qsTr("A folder for games is added; nothing else on the drive changes. Games from another RuyaOS console join your library. Keep the drive connected while you play."),
         go: qsTr("Use for games"),
@@ -94,18 +95,19 @@ RomDoorDialog {
         if (!shown)
             return
         shown = false
-        forget()
+        release()
         const back = returnTo
         returnTo = null
         if (back && back.visible && back.enabled)
             back.forceActiveFocus()
         closed()
     }
-    function forget() {
-        if (GameDrives.shownFor === target)
-            GameDrives.shownFor = ""
+    function release() {
+        if (asked !== 0)
+            GameDrives.release(asked)
+        asked = 0
     }
-    Component.onDestruction: if (shown) forget()
+    Component.onDestruction: release()
 
     // The safe button and Back.
     function leave() {
@@ -125,7 +127,8 @@ RomDoorDialog {
         const name = driveName
         if (action === "look") {
             close()
-            GameDrives.add(volume, name, "look")
+            if (GameDrives.add(volume, name, "look", false) === 0)
+                GameDrives.sayRefusal("look", name, "busy")
             return
         }
         send()
@@ -133,22 +136,20 @@ RomDoorDialog {
     function send() {
         step = "busy"
         goButton.forceActiveFocus()
-        GameDrives.shownFor = target
-        if (action === "remove")
-            GameDrives.remove(target, driveName)
-        else
-            GameDrives.add(target, driveName, "add")
+        asked = action === "remove" ? GameDrives.remove(target, driveName) : GameDrives.add(target, driveName, "add", true)
+        if (asked === 0)                    // somebody else's is on its way for this drive
+            refuse("busy")
     }
     Connections {
         target: GameDrives
-        function onAnswered(op, id, status) {
-            if (!card.shown || !card.busy || op !== card.action || id !== card.target)
+        function onAnswered(token, status) {
+            if (token !== card.asked)
                 return
-            if (status === "ok") {
+            card.asked = 0
+            if (status === "ok")
                 card.close()
-                return
-            }
-            card.refuse(status)
+            else
+                card.refuse(status)
         }
     }
     function refuse(status) {
