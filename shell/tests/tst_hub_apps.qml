@@ -219,16 +219,20 @@ Item {
             tryVerify(() => !hub().open, 2000, "Resume, its first row")
         }
         // The hold belongs to one row.
-        function test_a_hold_ends_when_the_focus_moves() {
+        function test_a_hold_ends_when_the_focus_moves_data() { return [{ tag: "to the next row", key: Qt.Key_Down }, { tag: "to the bar", key: Qt.Key_Up }] }
+        function test_a_hold_ends_when_the_focus_moves(data) {
             start()
             threeGames()
             openHub()
             keyPress(Qt.Key_Return)
-            keyClick(Qt.Key_Down)
+            keyClick(data.key)
             wait(Theme.longPressMs + 100)
             keyRelease(Qt.Key_Return)
             verify(!menu().shown && hub().open)
-            compare(hub().currentKey, host.puzzle)
+            if (data.key === Qt.Key_Up)
+                verify(bar().activeFocus)
+            else
+                compare(hub().currentKey, host.puzzle)
         }
         // The sheet stands right of the panel with its top on the row's, or as low as the hint bar lets it; the dim leaves the row.
         function test_the_options_stand_beside_the_panel() {
