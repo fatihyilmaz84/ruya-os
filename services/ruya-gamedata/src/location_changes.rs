@@ -25,7 +25,7 @@
 //! Delete's; then the plan drops the sets a Delete or a SetSystem left at it. No drive is opened, so it
 //! works while the drive is away, and what is on it stays.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::Path;
 use std::time::Instant;
@@ -398,7 +398,8 @@ fn add_by_steps(
     }
     if !is_added {
         // A marker that was there too: a crash may have come before its own flush.
-        let flushed = before(Step::Flush).and_then(|()| drive.root.sync_file_system());
+        let flushed =
+            before(Step::Flush).and_then(|()| drives.flush(&drive.root, &BTreeSet::new()));
         on_drive("the drive is not flushed", flushed)?;
     }
     let at = Mounted {

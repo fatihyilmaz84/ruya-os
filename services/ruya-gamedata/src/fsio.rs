@@ -1,11 +1,12 @@
 //! The storage of the collection's changes (split from `mover.rs`, RUY-1809, RUY-1930): the traits
-//! the mover, Delete, FixMatch, SetSystem and the sweep write through ([`SetFolders`] and what the mover
-//! needs besides it, [`CollectionFs`]; [`StateStore`], [`Staging`]), the names of the state and staging places ([`PENDING_FILE`], [`STAGE_DIR`]), and
-//! their real folders and system calls: the internal collection's folder ([`CollectionDir`]; a location's on a
-//! drive is `drive_sets.rs`'s), the state folder
-//! ([`StateDir`]), a job's staging folder (`StageJob`, Linux), the free bytes ([`free_bytes`]), the
-//! random source ([`random_bytes`]) and the lock error every holder maps ([`poisoned`]). The rules
-//! that use them are in `mover.rs`, `manage.rs`, `set_system.rs` and `pending.rs`; this module knows none of them.
+//! the mover, Delete, FixMatch, SetSystem and the sweep write through ([`SetFolders`] and what the
+//! mover needs besides it, [`CollectionFs`]; [`StateStore`], [`Staging`]), the names of the state
+//! and staging places ([`PENDING_FILE`], [`STAGE_DIR`]), and their real folders and system calls:
+//! the internal collection's folder ([`CollectionDir`]; a location's on a drive is
+//! `drive_sets.rs`'s), the state folder ([`StateDir`]), a job's staging folder (`StageJob`, Linux),
+//! the free bytes ([`free_bytes`]), the random source ([`random_bytes`]) and the lock error every
+//! holder maps ([`poisoned`]). The rules that use them are in `mover.rs`, `manage.rs`,
+//! `set_system.rs` and `pending.rs`; this module knows none of them.
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -117,6 +118,9 @@ pub trait StateStore {
     /// `index.json` as it is on disk (`None` when there is none): read back only when its write
     /// reported an error (`Shared::write`).
     fn read_index(&self) -> io::Result<Option<String>>;
+    /// Flush the folder, so that the files a process before this one renamed into it outlast a power
+    /// cut: it can have ended between a rename and its flush.
+    fn flush(&mut self) -> io::Result<()>;
 }
 
 /// A hidden set folder `CollectionDir` filled, and whether its system folder is new.
@@ -272,6 +276,10 @@ impl StateStore for StateDir {
 
     fn read_index(&self) -> io::Result<Option<String>> {
         read_text(&self.dir, INDEX_FILE, crate::index::MAX_INDEX)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.dir.sync()
     }
 }
 

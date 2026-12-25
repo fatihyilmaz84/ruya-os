@@ -1,6 +1,7 @@
 //! What a change plans and what the start-up sweep takes back (ADR-048 A11 point 4; split from
 //! `mover.rs`, RUY-1809): the sets of `pending.json` ([`PendingSet`], [`Plan`]), the sweep that
-//! removes or moves what a crash left ([`sweep`], [`sweep_staging`]) and [`moved_already`]. A set that moves between the console and a drive is planned at both (`relocate.rs`). An import
+//! removes or moves what a crash left ([`sweep`], [`sweep_staging`]) and [`moved_already`]. A set
+//! that moves between the console and a drive is planned at both (`relocate.rs`). An import
 //! (`mover::import`), Delete (`manage.rs`) and SetSystem (`set_system.rs`) write their plan here
 //! before they touch a folder.
 //!
@@ -8,15 +9,16 @@
 //! drive is there yet, and `drive_sets::settle` carries it out when the drive is attached. Only a set
 //! of a location the index does not have any more leaves the plan here: its files are the player's.
 //!
-//! **Who holds what.** `pending.json` is changed and written under `Shared::job` alone, by whoever holds
-//! it, always from what was read under that same lock. Two read it without: `drive_sets::planned_at` and
-//! `drive_sets::settle`, which must not hold up an import while they work on a drive. That is safe: the
-//! file is replaced whole, so they read one state of it, and only a change that holds
-//! `Shared::placing`, as `settle`'s caller does, adds or drops a set of a location the index has (a move adds
-//! those it is about to copy without it, and `Shared::copy_guard` has `settle` pass them over); what others write
-//! meanwhile (an import's own sets) keeps those as they are. `planned_at` only decides whether to take
-//! `placing`; `settle` reads the plan again under it. To drop what is settled the plan is read anew under
-//! `job` (`Shared::try_job`).
+//! **Who holds what.** `pending.json` is changed and written under `Shared::job` alone, by whoever
+//! holds it, always from what was read under that same lock. Two read it without:
+//! `drive_sets::planned_at` and `drive_sets::settle`, which must not hold up an import while they
+//! work on a drive. That is safe: the file is replaced whole, so they read one state of it, and
+//! only a change that holds `Shared::placing`, as `settle`'s caller does, adds or drops a set of a
+//! location the index has (a move adds those it is about to copy without it, and
+//! `Shared::copy_guard` has `settle` pass them over); what others write meanwhile (an import's own
+//! sets) keeps those as they are. `planned_at` only decides whether to take `placing`; `settle`
+//! reads the plan again under it. To drop what is settled the plan is read anew under `job`
+//! (`Shared::try_job`).
 
 use std::collections::{BTreeSet, HashSet};
 use std::io;
@@ -212,6 +214,9 @@ pub struct Swept {
     pub moved: usize,
     /// `pending.json` was kept for the next start (why, logged).
     pub kept: bool,
+    /// The index that was read could not be flushed: a power cut can bring an older one back, so nothing was
+    /// removed by it, and nothing may be (`Shared::doubt_index`).
+    pub in_doubt: bool,
 }
 
 /// The start-up sweep of the sets a change left (module docs): every set `pending.json` names loses
@@ -225,6 +230,8 @@ pub struct Swept {
 /// index read cleanly (the file read, and no entry left out): with a corrupt or partly read index
 /// nothing but hidden folders is removed or moved and `pending.json` is kept, so a sweep can never
 /// take a listed entry. A `pending.json` that does not read is kept and nothing is removed.
+/// The same goes for an index that cannot be flushed first ([`Swept::in_doubt`]): the process before this
+/// one can have ended between the index's rename and its flush.
 /// Nothing outside what it names is ever looked at. A set on a drive stays in `pending.json` until its
 /// drive is attached (module docs), unless `index` has its location no more.
 pub fn sweep<C: SetFolders>(
@@ -243,6 +250,11 @@ pub fn sweep<C: SetFolders>(
     };
     if sets.is_empty() {
         return swept;
+    }
+    let mut index = index;
+    if let Err(e) = store.flush() {
+        eprintln!("ruya-gamedata: sweep: the index is not flushed, no set is removed by it: {e}");
+        (swept.in_doubt, index) = (true, None);
     }
     let (sets, on_drives): (Vec<PendingSet>, Vec<PendingSet>) =
         sets.into_iter().partition(|s| s.location.is_none());
@@ -311,6 +323,12 @@ pub fn sweep<C: SetFolders>(
     swept
 }
 
+/// The system folders the changes of these sets are in.
+pub(crate) fn dirs_of<'s>(sets: impl IntoIterator<Item = &'s PendingSet>) -> BTreeSet<&'s str> {
+    let both = |s: &'s PendingSet| s.from.as_deref().into_iter().chain([s.dir.as_str()]);
+    sets.into_iter().flat_map(both).collect()
+}
+
 /// Whether `index` places the entry `id` in the internal collection, in the system folder `dir`: then the
 /// folder there is its set. One whose entry is on a drive now was moved there (`relocate.rs`).
 fn is_inside(index: &Index, id: &str, dir: &str) -> bool {
@@ -362,8 +380,7 @@ pub(crate) fn settle_inside<C: SetFolders>(
     if over.is_empty() {
         return;
     }
-    let dirs: BTreeSet<&str> = over.iter().map(|s| s.dir.as_str()).collect();
-    match fs.flush_moves(&dirs) {
+    match fs.flush_moves(&dirs_of(over.iter().copied())) {
         Ok(()) => drop(plan.forget(store, |s| over.contains(&s))),
         Err(e) => eprintln!("ruya-gamedata: the collection is not flushed, the plan stays: {e}"),
     }

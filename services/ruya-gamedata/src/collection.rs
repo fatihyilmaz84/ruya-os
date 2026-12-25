@@ -13,17 +13,18 @@
 //! then the index in memory swapped, so the two never differ).
 //!
 //! **Lock order** (ADR-056; the service's one order, every thread takes its locks in it):
-//! `Shared::placing` -> `Shared::job` -> `ArtStore::writer` (`art.rs`) -> `Shared::writer` -> the collection's
-//! `RwLock` -> the art tokens' `RwLock` (`ArtStore::tokens`, read under the collection's lock by
-//! the record replies, written after the writer's listing). A Delete holds the job lock and takes the
-//! others in turn; a FixMatch of `match` and a SetSystem hold it and the art writer while they write
-//! the index (`ArtStore::write_index_without`, ADR-048 A36 point 10); the cover fetch (`covers.rs`) never takes the job lock and
-//! reads the collection under the art writer, in the store's precondition. Every other lock (the
-//! missed covers' set, the sets a move copies, `Tables`, `SettingsStore`, `Jobs`, `Scans`) is a leaf: nothing else is
-//! taken while it is held. No lock is held across a helper connection (a table's or a cover's
-//! fetch). The wake ([`Shared::on_wake`]) is sent with locks held: it only queues work for a thread that
-//! takes its own locks. A panic with `placing` or `job` held does not end the changes: the next one takes the lock
-//! over ([`taken_over`]).
+//! `Shared::placing` -> `Shared::job` -> `ArtStore::writer` (`art.rs`) -> `Shared::writer` -> the
+//! collection's `RwLock` -> the art tokens' `RwLock` (`ArtStore::tokens`, read under the
+//! collection's lock by the record replies, written after the writer's listing). A Delete holds the
+//! job lock and takes the others in turn; a FixMatch of `match` and a SetSystem hold it and the art
+//! writer while they write the index (`ArtStore::write_index_without`, ADR-048 A36 point 10); the
+//! cover fetch (`covers.rs`) never takes the job lock and reads the collection under the art
+//! writer, in the store's precondition. Every other lock (the missed covers' set, the sets a move
+//! copies, `Tables`, `SettingsStore`, `Jobs`, `Scans`) is a leaf: nothing else is taken while it is
+//! held. No lock is held across a helper connection (a table's or a cover's fetch). The wake
+//! ([`Shared::on_wake`]) is sent with locks held: it only queues work for a thread that takes its
+//! own locks. A panic with `placing` or `job` held does not end the changes: the next one takes the
+//! lock over ([`taken_over`]).
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -60,7 +61,8 @@ pub struct Shared {
     /// is, so nobody ever waits for it: another call is `busy`, and a look comes back later. Whoever lets
     /// go of it asks for that look ([`Placing`]).
     placing: Mutex<()>,
-    /// The last index write is `IndexWrite::Unknown`: the file may not be what is in memory.
+    /// The last index write is `IndexWrite::Unknown`, or the start could not flush the file: after a
+    /// power cut it may not be what is in memory.
     unsure: AtomicBool,
     /// The identification thread's one channel (`ident.rs`, ADR-056): told the systems of the
     /// unidentified entries a write added or changed (RUY-1418: an import's new entries, a
@@ -136,13 +138,14 @@ pub type Wake = Box<dyn Fn(Work) + Send + Sync>;
 /// What became of an index write (`Shared::write`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IndexWrite {
-    /// Written and swapped in.
+    /// Written and flushed, so that a power cut does not take it back, and swapped in.
     Written,
     /// Not written: the file on disk is the old one (refused, or the write failed before its
     /// rename).
     NotWritten(String),
-    /// The write reported an error, and the file could not be read back to tell whether the new
-    /// one is in place: the old index stays in memory and nothing may be undone on disk.
+    /// The write reported an error, and the new file is in place but perhaps not flushed, or could not
+    /// be read back: after a power cut the file can be either one. The old index stays in memory, and
+    /// nothing may be undone or removed on disk by either.
     Unknown(String),
 }
 
@@ -378,13 +381,20 @@ impl Shared {
         !self.unsure.load(Ordering::SeqCst) && !self.writer.is_poisoned()
     }
 
+    /// From now on the index file is in doubt ([`Self::index_is_sure`]): the start could not flush what it
+    /// read (`pending::sweep`).
+    pub fn doubt_index(&self) {
+        self.unsure.store(true, Ordering::SeqCst);
+    }
+
     /// Make `change` (`Index::with_change`): the new index is made under the read lock, written
     /// to `store` (atomically, `Index::to_json`, kept entries as they were read) with no lock held
     /// but the writers', then swapped in under the write lock. Refused with nothing written: an
     /// index that could not be read (`Err`: a corrupt index is never overwritten), and an index
     /// file that would be larger than `MAX_INDEX`. A write that reports an error is read back: the
-    /// new text on disk (the rename happened, a later flush failed) counts as written; the old one
-    /// as not written; no answer is `Unknown`. Once written, the systems of the unidentified entries
+    /// old text on disk is not written; the new one is `Unknown`, as the rename happened and its flush
+    /// did not (a folder removed by it would be missing if a power cut brought the old index back); no
+    /// answer is `Unknown` too. Once written, the systems of the unidentified entries
     /// the change added or replaced go to the wake ([`Shared::on_unidentified`]).
     pub fn write(&self, change: Change, store: &mut dyn StateStore) -> IndexWrite {
         let touched = unidentified_systems(change.added.iter().chain(&change.replaced));
@@ -419,17 +429,15 @@ impl Shared {
             Err(why) => return IndexWrite::NotWritten(why),
         };
         if let Err(e) = store.write_index(&text) {
-            match store.read_index() {
-                Ok(Some(on_disk)) if on_disk == text => {
-                    eprintln!("ruya-gamedata: the index write reported {e}, but the new index is in place");
-                }
-                Ok(_) => return IndexWrite::NotWritten(format!("the index was not written: {e}")),
-                Err(again) => {
-                    return IndexWrite::Unknown(format!(
-                        "the index write reported {e} and it cannot be read back: {again}"
-                    ))
-                }
-            }
+            return match store.read_index() {
+                Ok(Some(on_disk)) if on_disk == text => IndexWrite::Unknown(format!(
+                    "the index write reported {e}: the new index is in place, but may not last"
+                )),
+                Ok(_) => IndexWrite::NotWritten(format!("the index was not written: {e}")),
+                Err(again) => IndexWrite::Unknown(format!(
+                    "the index write reported {e} and it cannot be read back: {again}"
+                )),
+            };
         }
         match self.collection.write() {
             Ok(mut c) => {
@@ -1277,6 +1285,9 @@ mod tests {
         }
         fn read_index(&self) -> std::io::Result<Option<String>> {
             Ok(self.index.clone())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
         }
     }
 

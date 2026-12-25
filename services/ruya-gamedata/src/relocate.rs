@@ -1,6 +1,6 @@
-//! A move of games between the console and a drive, or from one drive to another (ADR-048 A42 points 8 to
-//! 10, RUY-2237): [`relocate`], the work of one job. A game moves whole, and at every moment the index
-//! names a complete copy of it.
+//! A move of games between the console and a drive, or from one drive to another (ADR-048 A42
+//! points 8 to 10, RUY-2237): [`relocate`], the work of one job. A game moves whole, and at every
+//! moment the index names a complete copy of it.
 //!
 //! **One batch** ([`Limits`]) at a time, from each set's place S (its source) to T (the target):
 //!
@@ -15,16 +15,21 @@
 //! | 7 remove S, flush | `placing`, and `job` for the console's | T whole, S in part or gone | T | S is removed |
 //! | 8 take both out of the plan | the same | T whole | T | nothing is planned |
 //!
-//! **Who mends it.** The internal collection: the start's sweep (`pending::sweep`). A drive: the look at its
-//! attach (`drive_sets::settle`). Neither needs the other, as each asks only whether the index places the
-//! entry here. The batch itself ends the same way, whatever became of it: both sides are settled.
+//! **Who mends it.** The internal collection: the start's sweep (`pending::sweep`). A drive: the
+//! look at its attach (`drive_sets::settle`). Neither needs the other, as each asks only whether
+//! the index places the entry here. The batch itself ends the same way, whatever became of it: both
+//! sides are settled.
 //!
-//! **While it copies** no lock is held, so no call waits for a drive. The planned sets of T look like what a
-//! crash left; `Shared::copy_guard` keeps a look from removing them. Everything else may change
-//! meanwhile: step 5 compares the entry with the one that was copied (its system, its files, its place;
-//! else [`Problem::Changed`]) and writes it as it is by then with another location, so a title or a match
-//! that came meanwhile stays. For the locks of the later steps the job asks again and again, and
-//! gives up when it is cancelled.
+//! **While it copies** no lock is held, so no call waits for a drive. The planned sets of T look
+//! like what a crash left; `Shared::copy_guard` keeps a look from removing them. Everything else
+//! may change meanwhile: step 5 compares the entry with the one that was copied (its system, its
+//! files, its place; else [`Problem::Changed`]) and writes it as it is by then with another
+//! location, so a title or a match that came meanwhile stays. For the locks of the later steps the
+//! job asks again and again, and gives up when it is cancelled.
+//!
+//! **When nobody knows the index** (`IndexWrite::Unknown`: its write reported an error, and the new
+//! one may or may not last) nothing is removed: both copies stay, with the plan of both, until a
+//! later write of the index succeeds or the service starts again.
 //!
 //! **What is checked.** Every file is hashed as it is copied and compared with the index
 //! ([`Problem::SourceChanged`]); the whole file's hash is compared with that of the copy, read from the
@@ -36,13 +41,14 @@
 //! used it. No fd is kept on it between sets, so it can be ejected there. When T is lost the job
 //! ends; when S is, its sets are refused and those of other sources go on.
 //!
-//! **Cancel** is looked at before each read of 256 KiB and between the steps. The sets that are copied whole
-//! by then are moved, the one that is not is removed.
+//! **Cancel** is looked at before each read of 256 KiB and between the steps. The sets that are
+//! copied whole by then are moved, the one that is not is removed.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
+use std::sync::MutexGuard;
 use std::time::{Duration, Instant};
 
 use ruya_fs::Dir;
@@ -93,6 +99,9 @@ pub struct Limits {
     pub time: Duration,
     /// How long until a lock that somebody holds is asked for again.
     pub poll: Duration,
+    /// How long the end of a batch goes on at one drive once the job is cancelled. A job that is not takes the
+    /// time it needs: a set that stays planned cannot be in the next batch.
+    pub settle: Duration,
 }
 
 impl Limits {
@@ -102,11 +111,13 @@ impl Limits {
         sets: 256,
         time: Duration::from_secs(30),
         poll: Duration::from_millis(250),
+        settle: SETTLE_TIME,
     };
 }
 
-/// How long the end of a batch waits for `Shared::job` to take its sets out of the plan, cancelled or
-/// not: other calls hold it for a moment only, as no import runs beside a move.
+/// How long the end of a batch waits for `Shared::job` to take its sets out of the plan: other calls hold
+/// it for a moment only, as no import runs beside a move. For a drive's sets a cancelled job does not wait,
+/// as the next look does the rest; for the console's it does, as only the next start would.
 const CLEAR_WAIT: Duration = Duration::from_secs(10);
 
 /// What a move tells while it runs. No lock that another call waits for is held then.
@@ -694,9 +705,13 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
                 continue;
             };
             let begun = Instant::now();
-            let stop = || begun.elapsed() >= SETTLE_TIME;
+            let (control, limits) = (self.job.control, self.job.limits);
+            let stop = || control.cancelled() && begun.elapsed() >= limits.settle;
+            // `placing` stays held: whoever else wants it for a change needs `job` as well.
+            let job = || wait_for_job(shared, limits.poll, &|| control.cancelled());
             let store = &mut *self.job.store;
-            let settled = drive_sets::settle(shared, store, &place, &mut fs, Some(&ids), &stop);
+            let settled =
+                drive_sets::settle(shared, store, &place, &mut fs, Some(&ids), &stop, &job);
             news.extend(shared.change_presence(|p| p.settled(&place, &at, &settled)));
         }
         news
@@ -704,16 +719,8 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
 
     fn settle_inside(&mut self, ids: &[String]) {
         let shared = self.job.shared;
-        let begun = Instant::now();
-        let job = loop {
-            match shared.try_job() {
-                Ok(job) => break job,
-                Err(_) if begun.elapsed() < CLEAR_WAIT => std::thread::sleep(self.job.limits.poll),
-                Err(_) => {
-                    eprintln!("ruya-gamedata: a move: its sets are left to the next start");
-                    return;
-                }
-            }
+        let Some(job) = wait_for_job(shared, self.job.limits.poll, &|| false) else {
+            return;
         };
         pending::settle_inside(shared, self.job.fs, self.job.store, ids);
         drop(job);
@@ -880,6 +887,26 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
             file: entry.members[0].name.clone(),
             member: member.to_owned(),
         });
+    }
+}
+
+/// `Shared::job` for the end of a batch, asked for every `poll` until [`CLEAR_WAIT`] is over or `stop` says
+/// so; `None`: the sets stay planned.
+fn wait_for_job<'s>(
+    shared: &'s Shared,
+    poll: Duration,
+    stop: &dyn Fn() -> bool,
+) -> Option<MutexGuard<'s, ()>> {
+    let begun = Instant::now();
+    loop {
+        match shared.try_job() {
+            Ok(job) => return Some(job),
+            Err(_) if begun.elapsed() < CLEAR_WAIT && !stop() => std::thread::sleep(poll),
+            Err(_) => {
+                eprintln!("ruya-gamedata: a move: its sets stay planned: another change runs");
+                return None;
+            }
+        }
     }
 }
 
@@ -2374,6 +2401,39 @@ mod tests {
         }
     }
 
+    /// A lock (`placing` or `job`) that another thread has, from now until this is dropped, or for `at_most`:
+    /// a job that waits for it for ever fails its test then, and does not hang it.
+    struct Held(
+        Option<std::sync::mpsc::Sender<()>>,
+        Option<std::thread::JoinHandle<()>>,
+    );
+
+    fn hold(shared: &Arc<Shared>, lock: &str, at_most: Duration) -> Held {
+        let shared = Arc::clone(shared);
+        let is_placing = lock == "placing";
+        let (has, had) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            let placing = is_placing.then(|| shared.try_placing().unwrap());
+            let job = (!is_placing).then(|| shared.try_job().unwrap());
+            has.send(()).unwrap();
+            let _ = released.recv_timeout(at_most);
+            drop((placing, job));
+        });
+        had.recv().unwrap();
+        Held(Some(release), Some(thread))
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            drop(self.0.take());
+            self.1.take().unwrap().join().unwrap();
+        }
+    }
+
+    /// Longer than a move of a test takes, and shorter than [`CLEAR_WAIT`].
+    const TOO_LONG: Duration = Duration::from_secs(5);
+
     /// Test 12: cancelled while another change of the drives has the lock: the job does not wait for it. Nothing
     /// moves, and the next look clears the drive; the console is cleared at once.
     #[test]
@@ -2383,12 +2443,14 @@ mod tests {
             let small = b.small.clone();
             let shared = Arc::clone(&b.w.collection);
             let held = RefCell::new(None);
+            let begun = Instant::now();
             let (ended, _) = b.run_with(&[&small], to, &|with, n, _| {
                 if n == 2 {
-                    *held.borrow_mut() = Some(shared.try_placing().unwrap());
+                    *held.borrow_mut() = Some(hold(&shared, "placing", 2 * TOO_LONG));
                     with.control.cancel();
                 }
             });
+            assert!(begun.elapsed() < TOO_LONG, "it waited");
             assert_eq!(ended, Ended::Cancelled);
             b.listed_whole("cancelled");
             assert_eq!(b.w.pending().is_empty(), to.is_none());
@@ -2405,26 +2467,135 @@ mod tests {
             let mut b = Bench::new();
             let small = b.small.clone();
             let shared = Arc::clone(&b.w.collection);
-            let other = Cell::new(None);
+            let held = RefCell::new(None);
             let (ended, _) = b.run_with(&[&small], STICK, &|_, n, _| {
-                if n != 1 {
-                    return;
+                if n == 1 {
+                    *held.borrow_mut() = Some(hold(&shared, lock, Duration::from_millis(50)));
                 }
-                let shared = Arc::clone(&shared);
-                let (has, had) = std::sync::mpsc::channel();
-                other.set(Some(std::thread::spawn(move || {
-                    let placing = (lock == "placing").then(|| shared.try_placing().unwrap());
-                    let job = (lock == "job").then(|| shared.try_job().unwrap());
-                    has.send(()).unwrap();
-                    std::thread::sleep(Duration::from_millis(50));
-                    drop((placing, job));
-                })));
-                had.recv().unwrap();
             });
-            other.take().unwrap().join().unwrap();
+            // Its thread let go by itself.
+            drop(held);
             assert_eq!(ended, Ended::Done, "{lock}");
             b.are_at(&[&small], STICK, lock);
         }
+    }
+
+    /// While the copied sets wait for `placing` they are still kept from a look, which may be the one that has it.
+    #[test]
+    fn a_copy_that_waits_for_its_turn_is_left_alone() {
+        let mut b = Bench::new();
+        let small = b.small.clone();
+        let shared = Arc::clone(&b.w.collection);
+        let (seen, saw) = std::sync::mpsc::channel();
+        let (ended, _) = b.run_with(&[&small], STICK, &|_, n, _| {
+            // The one read of the read-back: nothing is told after it until the set has moved.
+            if n != 2 {
+                return;
+            }
+            let (shared, id, seen) = (Arc::clone(&shared), small.clone(), seen.clone());
+            let (has, had) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let looking = shared.try_placing_to_look().unwrap();
+                has.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(100));
+                seen.send(shared.is_copied_to(PLACE, &id)).unwrap();
+                drop(looking);
+            });
+            had.recv().unwrap();
+        });
+        assert!(saw.recv().unwrap(), "a look would have removed the copy");
+        assert_eq!(ended, Ended::Done);
+        b.are_at(&[&small], STICK, "waited");
+        assert!(!b.w.collection.is_copied_to(PLACE, &small));
+    }
+
+    /// `then` runs once: at the first open of a drive after the index was written, which is the end of a batch.
+    fn at_the_end_of_a_batch(b: &Bench, then: impl Fn() + Send + 'static) {
+        let index = b.w.state.path().join(crate::index::INDEX_FILE);
+        let before = std::fs::read(&index).unwrap();
+        let is_done = Cell::new(false);
+        b.drives.on_open(move |_, _| {
+            if !is_done.get() && std::fs::read(&index).unwrap() != before {
+                is_done.set(true);
+                then();
+            }
+        });
+    }
+
+    /// `job` is taken for a moment when a batch takes its sets out of the plan (each index write wakes the
+    /// identification, which takes it): the batch waits for it, else the next one would find its own plan and
+    /// refuse every game that was planned and not begun.
+    #[test]
+    fn a_job_lock_that_is_taken_at_the_end_of_a_batch_is_waited_for() {
+        for (from, to) in [(None, STICK), (STICK, None), (STICK, STICK2)] {
+            let mut b = Bench::at(from);
+            // One set in each batch, and the others planned and not begun.
+            b.limits.time = Duration::ZERO;
+            let all = b.all();
+            let held = Arc::new(std::sync::Mutex::new(None));
+            let (shared, holds) = (Arc::clone(&b.w.collection), Arc::clone(&held));
+            at_the_end_of_a_batch(&b, move || {
+                *holds.lock().unwrap() = Some(hold(&shared, "job", Duration::from_millis(60)));
+            });
+            let (ended, told) = b.run(&strs(&all), to);
+            assert!(held.lock().unwrap().take().is_some(), "job was never held");
+            assert_eq!((ended, refused(&told)), (Ended::Done, vec![]), "{to:?}");
+            b.are_at(&strs(&all), to, "waited");
+        }
+    }
+
+    /// Cancelled then, it does not wait: what is planned at the drives is the next look's.
+    #[test]
+    fn a_job_cancelled_at_the_end_of_a_batch_does_not_wait() {
+        let mut b = Bench::at(STICK);
+        b.limits.time = Duration::ZERO;
+        let all = b.all();
+        let held = Arc::new(std::sync::Mutex::new(None));
+        let (shared, holds) = (Arc::clone(&b.w.collection), Arc::clone(&held));
+        let control = Arc::clone(&b.control);
+        at_the_end_of_a_batch(&b, move || {
+            *holds.lock().unwrap() = Some(hold(&shared, "job", 2 * TOO_LONG));
+            control.cancel();
+        });
+        let begun = Instant::now();
+        let (ended, told) = b.run(&strs(&all), STICK2);
+        assert!(begun.elapsed() < TOO_LONG, "it waited");
+        assert_eq!(ended, Ended::Cancelled);
+        assert_eq!(moved(&told), [[all[0].clone()]], "the batch that was whole");
+        b.listed_whole("cancelled");
+        assert!(!b.w.pending().is_empty());
+        drop(held.lock().unwrap().take());
+        b.attach();
+        let places = b.whole("the look did it");
+        assert_eq!(places[&all[0]].as_deref(), STICK2);
+        assert_eq!(places[&all[1]].as_deref(), STICK);
+    }
+
+    /// A cancelled job begins no set at a drive after `Limits::settle`; the next look does them.
+    #[test]
+    fn a_cancelled_job_leaves_a_slow_drive_to_the_look() {
+        let mut b = Bench::new();
+        b.limits.settle = Duration::ZERO;
+        let small = b.small.clone();
+        let control = Arc::clone(&b.control);
+        at_the_end_of_a_batch(&b, move || control.cancel());
+        assert_eq!(b.run(&[&small], STICK).0, Ended::Done, "it had moved");
+        assert_eq!(b.w.pending().len(), 1);
+        b.attach();
+        b.are_at(&[&small], STICK, "looked at");
+    }
+
+    /// A game that is somewhere else than it was when the move was asked for, here by the same move, is
+    /// `changed`: it is not looked for at the place it left, nor taken for a stranger's at the target.
+    #[test]
+    fn a_game_that_moved_since_it_was_asked_is_refused() {
+        let mut b = Bench::new();
+        b.limits.sets = 1;
+        let small = b.small.clone();
+        let (ended, told) = b.run(&[&small, &small], STICK);
+        let why = (small.clone(), "changed", String::new());
+        assert_eq!((ended, refused(&told)), (Ended::Done, vec![why]));
+        b.are_at(&[&small], STICK, "asked twice");
     }
 
     /// Test 13: an index that is not written leaves the games where they are, and one nobody knows the state of
@@ -2460,6 +2631,109 @@ mod tests {
             let places = b.whole("known again");
             assert!(places.values().all(|at| at.as_deref() == to));
         }
+    }
+
+    /// The index write reports an error after its rename, and reads back as the new one: the rename may not be on
+    /// the disk. Nothing is removed by it, so whichever index a power cut leaves, each game has a whole copy
+    /// where that one lists it. Without a power cut the next write of the index settles it.
+    #[test]
+    fn an_index_whose_flush_failed_removes_nothing() {
+        let ways = [(None, STICK), (STICK, None), (STICK, STICK2)];
+        for (from, to) in ways {
+            for lost in [true, false] {
+                let what = format!("{from:?} to {to:?}, the new index is lost: {lost}");
+                let mut b = Bench::at(from);
+                let all = b.all();
+                let old = b.w.store.read_index().unwrap().unwrap();
+                b.w.store.index_flush_fails = true;
+                let (ended, told) = b.run(&strs(&all), to);
+                b.w.store.index_flush_fails = false;
+                assert_eq!(ended, Ended::Failed(REASON_COLLECTION), "{what}");
+                assert_eq!(moved(&told), [[""; 0]; 0], "{what}");
+                assert!(!b.w.collection.index_is_sure(), "{what}");
+                b.attach();
+                assert_eq!(b.w.pending().len(), 2 * all.len(), "{what}");
+                if lost {
+                    b.w.store.write_index(&old).unwrap();
+                }
+                b.listed_whole(&what);
+                b.w.restart();
+                b.attach();
+                let want = if lost { from } else { to };
+                let places = b.whole(&what);
+                assert!(places.values().all(|at| at.as_deref() == want), "{what}");
+            }
+            let mut b = Bench::at(from);
+            let (headed, small) = (b.headed.clone(), b.small.clone());
+            b.w.store.index_flush_fails = true;
+            b.run(&[&headed], to);
+            b.w.store.index_flush_fails = false;
+            assert_eq!(b.run(&[&small], to).0, Ended::Done);
+            assert!(b.w.collection.index_is_sure());
+            b.attach();
+            b.listed_whole("the next write");
+            b.w.restart();
+            b.attach();
+            let places = b.whole("the next write");
+            assert_eq!(places[&headed].as_deref(), from, "as memory had it");
+            assert_eq!(places[&small].as_deref(), to);
+        }
+    }
+
+    /// The service died between the rename of the index and its flush, and the next one cannot flush it either:
+    /// it removes nothing by what it read, as a power cut can still bring the old one back.
+    #[test]
+    fn a_start_that_cannot_flush_the_index_removes_nothing_by_it() {
+        for (from, to) in [(None, STICK), (STICK, None), (STICK, STICK2)] {
+            for lost in [true, false] {
+                let what = format!("{from:?} to {to:?}, the new index is lost: {lost}");
+                let mut b = Bench::at(from);
+                let all = b.all();
+                let old = b.w.store.read_index().unwrap().unwrap();
+                b.w.store.index_dies_after = true;
+                crashed(|| drop(b.run(&strs(&all), to)));
+                b.w.store.index_flush_fails = true;
+                let swept = b.w.restart();
+                assert!(swept.in_doubt, "{what}");
+                b.attach();
+                assert_eq!(b.w.pending().len(), 2 * all.len(), "{what}");
+                b.w.store.index_flush_fails = false;
+                if lost {
+                    b.w.store.write_index(&old).unwrap();
+                }
+                b.listed_whole(&what);
+                assert!(!b.w.restart().in_doubt, "{what}");
+                b.attach();
+                let want = if lost { from } else { to };
+                let places = b.whole(&what);
+                assert!(places.values().all(|at| at.as_deref() == want), "{what}");
+            }
+        }
+    }
+
+    /// Every rename and removal on a drive is flushed with the system folders it was in: at the target before
+    /// the index names it, at both before the plan drops them. A target whose flush fails does not have the
+    /// games, and what is planned there stays planned.
+    #[test]
+    fn the_folders_of_a_move_are_flushed_on_the_drive() {
+        let both = ["needs-system".to_owned(), "nes".to_owned()].to_vec();
+        for (from, to, flushes) in [(None, STICK, 2), (STICK, None, 1), (STICK, STICK2, 3)] {
+            let mut b = Bench::at(from);
+            let all = b.all();
+            b.drives.flushed.take();
+            assert_eq!(b.run(&strs(&all), to).0, Ended::Done);
+            assert_eq!(b.drives.flushed.take(), vec![both.clone(); flushes]);
+        }
+        let mut b = Bench::new();
+        let small = b.small.clone();
+        b.drives.flush_fails.set(true);
+        let (ended, told) = b.run(&[&small], STICK);
+        let why = (small.clone(), "copy-failed", String::new());
+        assert_eq!((ended, refused(&told)), (Ended::Done, vec![why]));
+        assert_eq!(b.w.pending().len(), 1);
+        b.drives.flush_fails.set(false);
+        b.attach();
+        b.are_at(&[], None, "not flushed");
     }
 
     /// The renames at the target are not flushed: the index does not name them, and the games stay.
@@ -2522,6 +2796,9 @@ mod tests {
     fn a_move_is_made_in_batches() {
         let served = Limits {
             poll: Duration::from_millis(1),
+            // A job that is not cancelled settles its sets however long it takes: one that stays planned
+            // could not be in the next batch.
+            settle: Duration::ZERO,
             ..Limits::SERVICE
         };
         for (limits, batches) in [

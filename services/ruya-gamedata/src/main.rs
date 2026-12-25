@@ -74,10 +74,11 @@ fn close_to_peers() -> Result<(), Box<dyn Error>> {
 
 /// What an import left when the service stopped: the sets `pending.json` names (`pending::sweep`;
 /// `index` only when it read cleanly) and the job folders in staging (`pending::sweep_staging`). A
-/// folder that is not there (a development machine) is skipped without a word.
-fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) {
+/// folder that is not there (a development machine) is skipped without a word. Whether the index is in
+/// doubt (`pending::Swept::in_doubt`).
+fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) -> bool {
     let (state, collection) = (&folders.state, &folders.collection);
-    match (CollectionDir::open(collection), StateDir::open(state)) {
+    let in_doubt = match (CollectionDir::open(collection), StateDir::open(state)) {
         (Ok(mut fs), Ok(mut store)) => {
             let swept = pending::sweep(&mut fs, &mut store, index);
             if swept.named > 0 {
@@ -86,12 +87,14 @@ fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) {
                     swept.named, swept.unlisted
                 );
             }
+            swept.in_doubt
         }
         (Err(e), _) | (_, Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
             eprintln!("ruya-gamedata: not swept: {e}");
+            true
         }
-        _ => {}
-    }
+        _ => false,
+    };
     match ruya_fs::Dir::open(stage) {
         Ok(dir) => {
             let jobs = pending::sweep_staging(&dir);
@@ -107,6 +110,7 @@ fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) {
         }
         Err(_) => {}
     }
+    in_doubt
 }
 
 /// The art folder's stale files, removed at the start (`ArtStore::sweep`; `entries`, the index's
@@ -256,7 +260,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         art: path_from("RUYA_GAMEDATA_ART", art::ART_DIR),
         art_view: path_from("RUYA_GAMEDATA_ART_VIEW", art::ART_VIEW_DIR),
     };
-    sweep(
+    let in_doubt = sweep(
         &folders,
         &path_from("RUYA_GAMEDATA_STAGE", fsio::STAGE_DIR),
         index.as_ref().ok().filter(|_| clean),
@@ -282,6 +286,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         folders,
     )
     .with_places(places);
+    if in_doubt {
+        iface.shared().doubt_index();
+    }
     sweep_art(&iface.art(), entries.as_ref());
     let covers = Covers::new(
         iface.shared(),

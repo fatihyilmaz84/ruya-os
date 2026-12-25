@@ -1,7 +1,7 @@
-//! The changes of the sets on a drive (ADR-048 A42 points 8 and 9, RUY-2236): the folder of one location
-//! as a root of whole sets ([`DriveSets`]), what a change does there ([`work`]), and what puts every set
-//! the plan names where the index says ([`settle`]). `manage.rs` (Delete) and `set_system.rs` (SetSystem)
-//! are the changes; `locations.rs` settles a drive when it is attached.
+//! The changes of the sets on a drive (ADR-048 A42 points 8 and 9, RUY-2236): the folder of one
+//! location as a root of whole sets ([`DriveSets`]), what a change does there ([`work`]), and what
+//! puts every set the plan names where the index says ([`settle`]). `manage.rs` (Delete) and
+//! `set_system.rs` (SetSystem) are the changes; `locations.rs` settles a drive when it is attached.
 //!
 //! **What is on the drive is the player's.** Only a folder the plan names is ever removed, and only when
 //! the index does not place its entry there: `<system>/<entry-id>`, and `<system>/.<entry-id>`, where a
@@ -14,27 +14,28 @@
 //! change ([`DriveSets::same`]), and after the flush, which is what says that the work before it is on
 //! the drive.
 //!
-//! **Locks.** All of this runs under `Shared::placing`, which nobody waits for, and with no other lock
-//! held: a drive that hangs holds up its own change alone. The plan is written before, under
-//! `Shared::job`, and that lock is let go; it is taken again for the index write, and when an import or
-//! another change has it then, the change is taken back (`busy`). Such a one keeps the drive's sets in the
-//! plan, and changes nothing about where the index places an entry on a drive, which takes
-//! `Shared::placing`.
+//! **Locks.** All of this runs under `Shared::placing`, which nobody waits for, and with no other
+//! lock held: a drive that hangs holds up its own change alone. The plan is written before, under
+//! `Shared::job`, and that lock is let go; it is taken again for the index write, and when an
+//! import or another change has it then, the change is taken back (`busy`). Such a one keeps the
+//! drive's sets in the plan, and changes nothing about where the index places an entry on a drive,
+//! which takes `Shared::placing`.
 //!
-//! **Settling** is the one end of every change on a drive, done, failed or cut short: a set the index
-//! places here goes back to its folder (put aside by a Delete, or moved by a SetSystem the index does not
-//! know of), a set it does not place here is removed, the file system is flushed, and then the plan drops
-//! the set. It can be done again at any step. What it cannot do now stays in the plan for the next look at
-//! the drive, and so does what [`SETTLE_TIME`] did not suffice for: those sets are not available
-//! meanwhile. The presence is told what was found ([`Work::end`]; a look does it at the attach), as the
-//! drive can have been listed while the change had a set aside. Not when the index in memory may differ
-//! from the file (`Shared::index_is_sure`), and not for an entry the index left out: then nothing is moved
-//! or removed.
+//! **Settling** is the one end of every change on a drive, done, failed or cut short: a set the
+//! index places here goes back to its folder (put aside by a Delete, or moved by a SetSystem the
+//! index does not know of), a set it does not place here is removed, the file system is flushed,
+//! and then the plan drops the set. It can be done again at any step. What it cannot do now stays
+//! in the plan for the next look at the drive, and so does what [`SETTLE_TIME`] did not suffice
+//! for: those sets are not available meanwhile. The presence is told what was found ([`Work::end`];
+//! a look does it at the attach), as the drive can have been listed while the change had a set
+//! aside. Not when the index in memory may differ from the file (`Shared::index_is_sure`), and not
+//! for an entry the index left out: then nothing is moved or removed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io;
 use std::path::Path;
+use std::sync::MutexGuard;
 use std::time::Instant;
 
 use ruya_fs::{Dir, Kind};
@@ -44,7 +45,7 @@ use crate::fsio::{CollectionFs, SetFolders, StateStore};
 use crate::index::MAX_MEMBERS;
 use crate::layout;
 use crate::locations::{open_attached, plain, DriveSource, Mounted, SETTLE_TIME};
-use crate::pending::{PendingSet, Plan};
+use crate::pending::{dirs_of, PendingSet, Plan};
 use crate::status::Status;
 
 /// The most names a set folder on a drive may hold to be removed: its members, and what other systems
@@ -191,10 +192,9 @@ impl<S: DriveSource> SetFolders for DriveSets<'_, S> {
         self.rename((from, id), (to, id))
     }
 
-    /// The whole file system at once: these have no other way to flush a folder's rename for sure.
-    fn flush_moves(&mut self, _: &BTreeSet<&str>) -> io::Result<()> {
+    fn flush_moves(&mut self, dirs: &BTreeSet<&str>) -> io::Result<()> {
         self.same()?;
-        self.home.sync_file_system()?;
+        self.drives.flush(&self.home, dirs)?;
         self.same()
     }
 }
@@ -312,7 +312,7 @@ pub(crate) fn work<'a, S: DriveSource>(
                     }
                 }
                 if ids.iter().any(|id| !work.failed.contains_key(id)) {
-                    if let Err(e) = fs.flush_moves(&BTreeSet::new()) {
+                    if let Err(e) = fs.flush_moves(&dirs_of(sets.iter().copied())) {
                         let why = plain(&e.to_string());
                         eprintln!("ruya-gamedata: a drive is not flushed: {why}");
                         work.fail(&ids, fs.fault());
@@ -375,7 +375,8 @@ impl<S: DriveSource> Work<'_, S> {
             let Some(Ok(mut fs)) = at.map(|at| DriveSets::open(self.drives, at)) else {
                 continue;
             };
-            let settled = settle(shared, store, place, &mut fs, Some(ids), &stop);
+            let job = || shared.try_job().ok();
+            let settled = settle(shared, store, place, &mut fs, Some(ids), &stop, &job);
             news.extend(
                 shared.change_presence(|presence| presence.settled(place, &fs.at, &settled)),
             );
@@ -402,15 +403,17 @@ pub(crate) fn planned_at(store: &dyn StateStore, place: &str) -> bool {
 }
 
 /// Put the sets the plan names at `place`, on the drive `fs`, where the index says (module docs): of the
-/// entries `only`, or all of them; none is begun once `stop` says so. The caller holds `Shared::placing` and
-/// no other lock, and tells the presence.
-pub(crate) fn settle<S: DriveSource>(
-    shared: &Shared,
+/// entries `only`, or all of them; none is begun once `stop` says so. `job` takes `Shared::job` for the
+/// plan's write, once the drive is done; `None` leaves the sets planned. The caller holds `Shared::placing`
+/// and no other lock, and tells the presence.
+pub(crate) fn settle<'s, S: DriveSource>(
+    shared: &'s Shared,
     store: &mut dyn StateStore,
     place: &str,
     fs: &mut DriveSets<'_, S>,
     only: Option<&[String]>,
     stop: &dyn Fn() -> bool,
+    job: &dyn Fn() -> Option<MutexGuard<'s, ()>>,
 ) -> Settled {
     let mut settled = Settled::default();
     let Ok(plan) = Plan::read(&*store, "the drives") else {
@@ -434,6 +437,7 @@ pub(crate) fn settle<S: DriveSource>(
         return settled;
     };
     let mut over: HashSet<&str> = HashSet::new();
+    let mut dirs: BTreeSet<&str> = BTreeSet::new();
     let mut late = 0;
     for (id, sets) in &planned {
         let Some(Placed { folder, members }) = placed.get(id) else {
@@ -450,6 +454,8 @@ pub(crate) fn settle<S: DriveSource>(
         let there = match settle_set(fs, id, sets, folder.as_deref(), members) {
             Ok(there) => {
                 over.insert(id);
+                dirs.extend(dirs_of(sets));
+                dirs.extend(folder.as_deref());
                 there
             }
             Err(e) => {
@@ -481,9 +487,10 @@ pub(crate) fn settle<S: DriveSource>(
         return settled;
     }
     // Also when nothing was moved now: a try before this one may have ended before its flush.
-    let forgotten = match fs.flush_moves(&BTreeSet::new()) {
-        Ok(()) => forget(shared, store, |s| {
-            s.is_at(place) && over.contains(s.id.as_str())
+    let forgotten = match fs.flush_moves(&dirs) {
+        Ok(()) => job().is_some_and(|_job| {
+            let is_over = |s: &PendingSet| s.is_at(place) && over.contains(s.id.as_str());
+            Plan::read(&*store, "the drives").is_ok_and(|plan| plan.forget(store, is_over))
         }),
         Err(e) => {
             let why = plain(&e.to_string());
@@ -497,15 +504,6 @@ pub(crate) fn settle<S: DriveSource>(
         shared.look_again();
     }
     settled
-}
-
-/// Take the sets `over` says are over out of the plan. `false`, and they stay for a later look, while a
-/// change holds the plan (an import can for minutes) or when it is not written.
-fn forget(shared: &Shared, store: &mut dyn StateStore, over: impl Fn(&PendingSet) -> bool) -> bool {
-    let Ok(_job) = shared.try_job() else {
-        return false;
-    };
-    Plan::read(&*store, "the drives").is_ok_and(|plan| plan.forget(store, over))
 }
 
 /// Where the index has an entry, to one location.
@@ -1178,7 +1176,9 @@ mod tests {
             let mut fs = DriveSets::open(&b.drives, at).ok().unwrap();
             let left = std::cell::Cell::new(done);
             let stop = || left.replace(left.get().max(1) - 1) == 0;
-            let settled = settle(&b.w.collection, &mut b.w.store, PLACE, &mut fs, None, &stop);
+            let shared = Arc::clone(&b.w.collection);
+            let job = || shared.try_job().ok();
+            let settled = settle(&shared, &mut b.w.store, PLACE, &mut fs, None, &stop, &job);
             assert!(settled.again);
             assert_eq!((settled.there.len(), settled.gone.len()), (done, 2 - done));
             assert_eq!(b.w.pending().len(), 2 - done);
@@ -1630,28 +1630,50 @@ mod tests {
         }
     }
 
-    /// An index write that did not happen puts everything back; one nobody can tell of leaves the drive
-    /// as it is, whatever looks at it, until the service has read the file again.
+    /// An index write that did not happen puts everything back. One nobody can tell of, or whose flush failed so
+    /// that a power cut may bring the old index back, leaves the drive as it is, whatever looks at it, until the
+    /// service has read the file again: then every game is where that index has it.
     #[test]
     fn an_index_that_is_not_written_or_not_known_keeps_the_games() {
         for call in [Call::Delete, Call::File] {
-            let mut b = Bench::new();
-            b.w.store.index_fails = true;
-            assert_eq!(call.ask(&mut b), Err(Status::Failed));
-            b.w.store.index_fails = false;
-            assert_eq!(sorted(b.agrees("not written")), call.games(&b, false));
+            for (unreadable, lost) in [(true, false), (false, false), (false, true)] {
+                let mut b = Bench::new();
+                b.w.store.index_fails = true;
+                assert_eq!(call.ask(&mut b), Err(Status::Failed));
+                b.w.store.index_fails = false;
+                assert_eq!(sorted(b.agrees("not written")), call.games(&b, false));
 
-            (b.w.store.index_flush_fails, b.w.store.index_unreadable) = (true, true);
-            assert_eq!(call.ask(&mut b), Err(Status::Failed));
-            (b.w.store.index_flush_fails, b.w.store.index_unreadable) = (false, false);
-            let left = files(&b.root("STICK"));
-            see(&b.w.collection, &[]);
-            b.attach();
-            assert_eq!(files(&b.root("STICK")), left, "{call:?}: not sure");
-            assert_eq!(b.w.pending().len(), 2);
-            b.w.restart();
-            assert!(!b.attach());
-            assert_eq!(sorted(b.agrees("read again")), call.games(&b, true));
+                let old = b.w.store.read_index().unwrap().unwrap();
+                (b.w.store.index_flush_fails, b.w.store.index_unreadable) = (true, unreadable);
+                assert_eq!(call.ask(&mut b), Err(Status::Failed));
+                (b.w.store.index_flush_fails, b.w.store.index_unreadable) = (false, false);
+                let left = files(&b.root("STICK"));
+                see(&b.w.collection, &[]);
+                b.attach();
+                assert_eq!(files(&b.root("STICK")), left, "{call:?}: not sure");
+                assert_eq!(b.w.pending().len(), 2);
+                if lost {
+                    b.w.store.write_index(&old).unwrap();
+                }
+                b.w.restart();
+                assert!(!b.attach());
+                assert_eq!(sorted(b.agrees("read again")), call.games(&b, !lost));
+            }
+        }
+    }
+
+    /// The folders a change renamed or removed sets in are flushed with the drive, before the index is written
+    /// and before the plan drops the sets.
+    #[test]
+    fn the_folders_of_a_change_are_flushed() {
+        for (call, dirs) in [
+            (Call::Delete, ["needs-system", "nes"].as_slice()),
+            (Call::File, &["needs-system", "nes", "psx"]),
+        ] {
+            let mut b = Bench::new();
+            b.drives.flushed.take();
+            assert!(call.run(&mut b));
+            assert_eq!(b.drives.flushed.take(), [dirs, dirs], "{call:?}");
         }
     }
 
@@ -1768,6 +1790,7 @@ mod tests {
             &mut fs,
             None,
             &|| false,
+            &|| None,
         );
         assert!(settled.there.is_empty() && settled.gone.is_empty() && !settled.again);
         assert_eq!(files(&b.root("STICK")), before);

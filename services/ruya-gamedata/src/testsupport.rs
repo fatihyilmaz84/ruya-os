@@ -1,6 +1,6 @@
 //! The mover's fakes around a real collection and state folder (`World`), shared with the tests of
-//! the mover, Delete and FixMatch (`manage.rs`), SetSystem (`set_system.rs`), the identification and the bus (RUY-1809: moved out
-//! of `mover.rs`).
+//! the mover, Delete and FixMatch (`manage.rs`), SetSystem (`set_system.rs`), the identification
+//! and the bus (RUY-1809: moved out of `mover.rs`).
 
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
@@ -379,6 +379,12 @@ impl StateStore for Store {
         }
         self.inner.read_index()
     }
+    fn flush(&mut self) -> io::Result<()> {
+        if self.index_flush_fails {
+            return Err(io::Error::other("fsync of the folder failed"));
+        }
+        self.inner.flush()
+    }
     fn write_pending(&mut self, text: &str) -> io::Result<()> {
         self.pending_writes.push(text.to_owned());
         if self.pending_dies_at == Some(self.pending_writes.len()) {
@@ -571,6 +577,9 @@ impl World {
             self.systems.clone(),
             Ok(index),
         )));
+        if swept.in_doubt {
+            self.collection.doubt_index();
+        }
         self.fs = Faulty::new(self.coll.path());
         self.store.pending_dies_at = None;
         self.store.index_dies = false;

@@ -40,7 +40,7 @@
 //!
 //! **No fd stays open** on a drive between calls: each call opens the drive by its name and closes it.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
@@ -304,6 +304,26 @@ pub trait DriveSource {
     fn space(&self, drive: &OpenDrive) -> io::Result<Space> {
         drive.root.space()
     }
+
+    /// Flush everything that was written to the drive ([`flush_drive`]).
+    fn flush(&self, root: &Dir, dirs: &BTreeSet<&str>) -> io::Result<()> {
+        flush_drive(root, dirs)
+    }
+}
+
+/// Everything on the file system of `root`, a folder on a drive, then its folders `dirs` (one that is not
+/// there has nothing to flush) and itself. In this order: `syncfs` hands every write to the drive, and may
+/// leave them in the drive's own write cache (it does on FAT and exFAT, measured); the flush of a folder
+/// empties that cache too. So what was renamed before outlasts a pull or a power cut after.
+pub(crate) fn flush_drive(root: &Dir, dirs: &BTreeSet<&str>) -> io::Result<()> {
+    root.sync_file_system()?;
+    for dir in dirs {
+        match root.walk_on_mount(Path::new(dir)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            dir => dir?.sync()?,
+        }
+    }
+    root.sync()
 }
 
 /// The drives the shell mounted (`volume.rs`).
@@ -586,7 +606,8 @@ fn attach_on<'a>(
     if planned && !is_waiting {
         let begun = Instant::now();
         let stop = || begun.elapsed() >= SETTLE_TIME;
-        found.settled = drive_sets::settle(shared, store, &place.id, &mut fs, None, &stop);
+        let job = || shared.try_job().ok();
+        found.settled = drive_sets::settle(shared, store, &place.id, &mut fs, None, &stop, &job);
     }
     if !is_known || found.at.in_doubt {
         found.at.in_doubt = is_waiting;
@@ -718,6 +739,10 @@ pub(crate) mod tests {
         /// What is free, when a test says so; else what is free where the folders are.
         pub(crate) free: std::cell::Cell<Option<u64>>,
         opened: RefCell<Vec<String>>,
+        /// The system folders of each flush, in order ([`DriveSource::flush`]).
+        pub(crate) flushed: RefCell<Vec<Vec<String>>>,
+        /// A flush reports an error.
+        pub(crate) flush_fails: std::cell::Cell<bool>,
         /// How many opens there were since [`Drives::on_open`].
         pub(crate) opens: std::cell::Cell<usize>,
         on_open: RefCell<OnOpen>,
@@ -735,6 +760,8 @@ pub(crate) mod tests {
                 largest_file: u64::MAX.into(),
                 free: Default::default(),
                 opened: RefCell::default(),
+                flushed: RefCell::default(),
+                flush_fails: Default::default(),
                 opens: Default::default(),
                 on_open: RefCell::new(Box::new(|_, _| ())),
             }
@@ -785,6 +812,15 @@ pub(crate) mod tests {
                 read_only: self.read_only.get(),
                 largest_file: self.largest_file.get(),
             })
+        }
+
+        fn flush(&self, root: &Dir, dirs: &BTreeSet<&str>) -> io::Result<()> {
+            let of = dirs.iter().map(|dir| (*dir).to_owned());
+            self.flushed.borrow_mut().push(of.collect());
+            if self.flush_fails.get() {
+                return Err(io::Error::other("cannot flush"));
+            }
+            flush_drive(root, dirs)
         }
 
         fn space(&self, drive: &OpenDrive) -> io::Result<Space> {
