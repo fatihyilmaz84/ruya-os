@@ -1139,24 +1139,19 @@ FocusScope {
             if (status !== "ok" && status !== "busy")       // busy: the question is already up
                 Notifications.show(qsTr("Could not switch the audio output"), "warning")
         }
-        function onPendingOutputChanged() { root.askAboutOutput() }
+        // A new output that waits for its answer (RUY-1626) is asked about over whatever is on the screen (outputConfirm).
+        // Only who picked it can answer: with nobody signed in, or somebody else, it goes back.
+        function onPendingOutputChanged() {
+            if (Audio.outputPending && !root.signedIn)
+                Audio.revertOutput(false)
+        }
     }
 
-    // A new output that waits for its answer (RUY-1626) is asked about over whatever is on the screen. Only who picked it
-    // can answer: with nobody signed in, or somebody else, it goes back.
-    function askAboutOutput() {
-        if (Audio.outputPending && !signedIn)
-            Audio.revertOutput(false)
-        outputConfirm.shown = Audio.outputPending && signedIn
-    }
     Connections {
         target: Profiles
         function onActiveProfileChanged() {
-            if (!Audio.outputPending)
-                return
-            Audio.revertOutput(false)
-            if (!root.signedIn)
-                outputConfirm.shown = false
+            if (Audio.outputPending)
+                Audio.revertOutput(false)
         }
     }
 
@@ -4087,6 +4082,7 @@ FocusScope {
     OutputConfirm {
         id: outputConfirm
         objectName: "outputConfirm"
+        shown: Audio.outputPending && root.signedIn
         anchors.fill: parent
         z: 40
         u: root.u

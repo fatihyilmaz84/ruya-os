@@ -8153,7 +8153,7 @@ This can&apos;t be undone.</translation>
         <translation>restart</translation>
     </message>
     <message>
-        <location line="+44"/>
+        <location line="+39"/>
         <location line="+13"/>
         <source>Restart now</source>
         <translation>Restart now</translation>
@@ -8198,12 +8198,12 @@ This can&apos;t be undone.</translation>
         <location line="-1154"/>
         <location line="+898"/>
         <location line="+261"/>
-        <location line="+1365"/>
+        <location line="+1366"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-3078"/>
+        <location line="-3074"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -8213,7 +8213,7 @@ This can&apos;t be undone.</translation>
         <translation>turn off</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+38"/>
         <source>Update ready</source>
         <translation>Update ready</translation>
     </message>
@@ -8274,12 +8274,12 @@ This can&apos;t be undone.</translation>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="-1694"/>
+        <location line="-1689"/>
         <source>Could not switch the audio output</source>
         <translation>Could not switch the audio output</translation>
     </message>
     <message>
-        <location line="+538"/>
+        <location line="+533"/>
         <location line="+1160"/>
         <source>Close app</source>
         <translation>Close app</translation>
@@ -8367,7 +8367,7 @@ This can&apos;t be undone.</translation>
         <translation>The volume is 0</translation>
     </message>
     <message>
-        <location line="+611"/>
+        <location line="+612"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -8399,7 +8399,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2958"/>
+        <location line="-2959"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -8427,7 +8427,7 @@ This can&apos;t be undone.</translation>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+1307"/>
+        <location line="+1308"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>

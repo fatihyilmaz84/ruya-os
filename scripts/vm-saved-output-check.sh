@@ -8,7 +8,7 @@
 # Prints AUDIO_REBOOT_SAVED_OUTPUT_OK or AUDIO_REBOOT_SAVED_OUTPUT_FAIL (reason); exit 0 / 1.
 set -u
 mode="${1:-}"
-keep=/root/saved-output-id
+keep="${SAVED_OUTPUT_ID:-/root/saved-output-id}"
 list() {
     busctl --system --json=short call org.ruyaos.Devices1 /org/ruyaos/Devices1 \
         org.ruyaos.Devices1.Audio ListOutputs 2>/dev/null
@@ -28,10 +28,13 @@ choose)
     [ -n "$pick" ] || pick="$(rows | awk '$2 == "true" {print $1; exit}')"
     if [ -z "$pick" ]; then echo "AUDIO_REBOOT_SAVED_OUTPUT_FAIL (no output listed)"; exit 1; fi
     status="$(busctl --system call org.ruyaos.Devices1 /org/ruyaos/Devices1 org.ruyaos.Devices1.Audio SetOutput s "$pick" 2>&1)"
-    # Kept, or it goes back after 15 s (RUY-1626); "no-pending" when it was in use already.
+    # Kept, or it goes back after 15 s (RUY-1626). "no-pending" is fine only when the output is in use: it was
+    # already, and is saved at once. A shell with nobody signed in goes back at once, and says no-pending too.
     kept="$(busctl --system call org.ruyaos.Devices1 /org/ruyaos/Devices1 org.ruyaos.Devices1.Audio KeepOutput 2>&1)"
     echo "SetOutput $pick -> $status, KeepOutput -> $kept"
     case "$kept" in *'"ok"'* | *'"no-pending"'*) ;; *) echo "AUDIO_REBOOT_SAVED_OUTPUT_FAIL (KeepOutput refused)"; exit 1 ;; esac
+    used="$(rows | awk '$2 == "true" {print $1; exit}')"
+    if [ "$used" != "$pick" ]; then echo "AUDIO_REBOOT_SAVED_OUTPUT_FAIL (chosen $pick, in use ${used:-none})"; exit 1; fi
     case "$status" in
     *'"ok"'*) echo "$pick" > "$keep"; echo "chosen $pick (waiting 12 s for WirePlumber to save its state)"; sleep 12 ;;
     *) echo "AUDIO_REBOOT_SAVED_OUTPUT_FAIL (SetOutput refused)"; exit 1 ;;

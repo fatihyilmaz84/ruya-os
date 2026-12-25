@@ -3267,6 +3267,36 @@ expect_contains "only a microphone runs: FAIL" "$out" "AUDIO_AUDIBLE_FAIL (no pl
 out="$(audiblerun "Translate ID error" "$runs" closed closed)"
 expect_contains "no default sink: FAIL" "$out" "AUDIO_AUDIBLE_FAIL (the default sink: Translate ID error)"
 
+# --- vm-saved-output-check.sh choose (RUY-1626): "no-pending" counts only with the output in use ----------------
+echo "vm-saved-output-check.sh: choose, kept or gone back"
+svo="$tmp/savedout"; mkdir -p "$svo/bin"
+cat > "$svo/bin/busctl" <<'FAKE'
+#!/bin/bash
+case "$*" in
+*ListOutputs*)
+    n=speaker; [ -e "$SVO/set" ] && n="$SVO_AFTER"
+    row() { printf '{"id":{"data":"%s"},"is_default":{"data":%s},"available":{"data":"unknown"}}' "$1" "$2"; }
+    [ "$n" = speaker ] && a=true b=false || a=false b=true
+    printf '{"data":[[%s,%s]]}\n' "$(row speaker $a)" "$(row hdmi $b)" ;;
+*SetOutput*) touch "$SVO/set"; echo 's "ok"' ;;
+*KeepOutput*) echo "s \"$SVO_KEPT\"" ;;
+esac
+FAKE
+printf '#!/bin/bash\n' > "$svo/bin/sleep"
+chmod +x "$svo/bin/busctl" "$svo/bin/sleep"
+# $1 = the answer to KeepOutput, $2 = the output in use after it.
+savedrun() {
+    rm -f "$svo/set" "$svo/id"
+    SVO="$svo" SVO_KEPT="$1" SVO_AFTER="$2" SAVED_OUTPUT_ID="$svo/id" PATH="$svo/bin:$PATH" \
+        bash "$here/vm-saved-output-check.sh" choose 2>&1
+}
+out="$(savedrun ok hdmi)"
+expect_contains "kept: chosen" "$out" "chosen hdmi"
+out="$(savedrun no-pending hdmi)"
+expect_contains "no-pending, in use: chosen" "$out" "chosen hdmi"
+out="$(savedrun no-pending speaker)"
+expect_contains "no-pending, gone back: FAIL" "$out" "AUDIO_REBOOT_SAVED_OUTPUT_FAIL (chosen hdmi, in use speaker)"
+
 # --- vm-devices-check.sh smart_check (RUY-737): the virtio disk is "unsupported" and has no numbers --------------
 echo "vm-devices-check.sh: smart_check, the virtio disk and a failing drive"
 smd="$tmp/smart/bin"; mkdir -p "$smd"
