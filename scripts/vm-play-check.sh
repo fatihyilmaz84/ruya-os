@@ -1210,7 +1210,7 @@ if [ "$mode" = lstate ]; then
     exit $?
 fi
 if [ "$mode" = bumpbuild ]; then
-    bump_build "${2:?in.zip}" "${3:?out.zip}" "${4:?path}" "${@:5}"
+    bump_build "${2:?in.zip}" "${3:?out.zip}" "${4:?path}" "${5:?text}" ${6+"$6"}
     exit $?
 fi
 if [ "$mode" = modpath ]; then
