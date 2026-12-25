@@ -286,7 +286,7 @@ Item {
             const closed = createTemporaryObject(spyComponent, host, { target: find("outputConfirm"), signalName: "closed" })
             Audio.mockRefuseReturn(true)
             keyClick(Qt.Key_Escape)
-            tryCompare(find("outputConfirmDetail"), "text", "The sound goes back to Analog output.")
+            tryCompare(find("outputConfirmDetail"), "text", "The sound could not go back to Analog output yet.")
             wait(100)
             verify(find("outputConfirm").shown && Audio.output === "hdmi-0", "the sound is still there")
             compare(closed.count, 0, "not even for a moment")
@@ -299,15 +299,23 @@ Item {
 
         function test_a_refused_way_back_can_still_be_kept() {
             pickTv()
+            const detail = find("outputConfirmDetail")
             Audio.mockRefuseReturn(true)
             Audio.mockExpireOutput()
             tryCompare(Audio, "pendingSecondsLeft", 0)
             verify(find("outputConfirm").shown)
+            tryCompare(detail, "text", "The sound goes back to Analog output.")
+            tryCompare(detail, "text", "The sound could not go back to Analog output yet.", 5000)
             tryCompare(find("outputConfirm"), "acceptReady", true)
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(find("outputConfirm"), "shown", false)
             tryVerify(() => Audio.outputs.find(o => o.id === "hdmi-0").isSaved)
+            // The next question begins with its own sentence.
+            Audio.mockRefuseReturn(false)
+            Audio.setOutput("analog-0")
+            tryCompare(find("outputConfirm"), "shown", true)
+            verify(/^If you do nothing, the sound goes back to TV \(HDMI\)/.test(detail.text), detail.text)
         }
 
         // Nobody is there to answer: the question is not left over "Who's playing?".
@@ -739,9 +747,9 @@ Item {
                     grabImage(shell).save(shotsDir + "/audio-output-question-" + tag + ".png")
                     Audio.mockRefuseReturn(true)
                     keyClick(Qt.Key_Escape)
-                    tryCompare(Audio, "pendingSecondsLeft", 0)
+                    tryCompare(find("outputConfirm"), "refused", true)
                     wait(600)
-                    grabImage(shell).save(shotsDir + "/audio-output-going-back-" + tag + ".png")
+                    grabImage(shell).save(shotsDir + "/audio-output-not-back-" + tag + ".png")
                     Audio.mockRefuseReturn(false)
                     tryCompare(find("outputConfirm"), "shown", false)
                     wait(600)

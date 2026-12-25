@@ -84,6 +84,7 @@ Audio::Audio(std::unique_ptr<AudioBackend> backend, QObject *parent)
         // "failed" it does: the sound is still on that output, and the service tells when it has gone back.
         if (status != QLatin1String("ok") && status != QLatin1String("failed"))
             setPending({});
+        emit revertOutputFinished(status);
     });
     connect(m_backend.get(), &AudioBackend::inputsListed, this, [this](const QList<InputInfo> &list) {
         QVariantList out;

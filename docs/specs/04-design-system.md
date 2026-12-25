@@ -933,7 +933,7 @@ What each tab does, the keys and the navigation map are in `02` §1.6. Existing 
 | Notifications, Options | Clear; Clear all | Temizle; Tümünü temizle |
 | Downloads caption | Checked %1 ago | %1 önce denetlendi |
 | Output not switched (toast) | Could not switch the audio output | Ses çıkışı değiştirilemedi |
-| Output question (RUY-1626) | Do you hear the sound? / If you do nothing, the sound goes back to %1 in %n seconds. / The sound goes back to %1. / I hear it / No sound / Go back | Sesi duyuyor musunuz? / Bir şey yapmazsanız ses %n saniye içinde %1 çıkışına döner. / Ses %1 çıkışına dönüyor. / Duyuyorum / Ses yok / Geri dön |
+| Output question (RUY-1626) | Do you hear the sound? / If you do nothing, the sound goes back to %1 in %n seconds. / The sound goes back to %1. / The sound could not go back to %1 yet. / I hear it / No sound / Go back | Sesi duyuyor musunuz? / Bir şey yapmazsanız ses %n saniye içinde %1 çıkışına döner. / Ses %1 çıkışına dönüyor. / Ses henüz %1 çıkışına dönemedi. / Duyuyorum / Ses yok / Geri dön |
 | Its buttons; the toast after | Go back; Keep; Sound back on %1 | Geri dön; Koru; Ses döndü: %1 |
 | Output list | Current; No sound heard | Geçerli; Ses duyulmadı |
 | Volume at 0; no output | The volume is 0; No sound output | Ses düzeyi 0; Ses çıkışı yok |

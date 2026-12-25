@@ -156,6 +156,8 @@ signals:
     void setOutputFinished(const QString &id, const QString &status);
     // status: "ok", "no-pending", "failed", "no-answer"
     void keepOutputFinished(const QString &status);
+    // status: "ok", "no-pending", "failed" (refused for now, the service goes on trying), "no-answer"
+    void revertOutputFinished(const QString &status);
     void testOutputFinished(const QString &id, const QString &status);
     // status: "ok", "unknown-input", "failed"
     void setInputFinished(const QString &id, const QString &status);

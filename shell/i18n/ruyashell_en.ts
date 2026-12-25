@@ -5780,12 +5780,23 @@ This can&apos;t be undone.</translation>
 <context>
     <name>OutputConfirm</name>
     <message>
-        <location filename="../qml/OutputConfirm.qml" line="+17"/>
+        <location filename="../qml/OutputConfirm.qml" line="+19"/>
         <source>Do you hear the sound?</source>
         <translation>Do you hear the sound?</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>The sound could not go back yet.</source>
+        <translation>The sound could not go back yet.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The sound could not go back to %1 yet.</source>
+        <comment>%1 is a sound output</comment>
+        <translation>The sound could not go back to %1 yet.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>The sound goes back.</source>
         <translation>The sound goes back.</translation>
     </message>
@@ -5828,7 +5839,7 @@ This can&apos;t be undone.</translation>
         <translation>Go back</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+36"/>
         <source>The setting could not be kept</source>
         <translation>The setting could not be kept</translation>
     </message>
