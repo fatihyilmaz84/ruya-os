@@ -800,8 +800,8 @@ fn forwarded(status: GameDataStatus) -> Status {
         GameDataStatus::NotFound => Status::NotFound,
         GameDataStatus::NotAllowed => Status::NotAllowed,
         GameDataStatus::Busy => Status::Busy,
-        // `unavailable` is OpenEntry's and Delete's; no call forwarded here answers it (the shell
-        // makes a confirmed Delete itself), and the next five are AddLocation's.
+        // `unavailable` is OpenEntry's (the ROM door's OpenRom) and Delete's; no call forwarded here
+        // answers it (the shell makes a confirmed Delete itself), and the next five are AddLocation's.
         GameDataStatus::Ok
         | GameDataStatus::Unavailable
         | GameDataStatus::Unsupported
@@ -3494,8 +3494,19 @@ pub(crate) mod tests {
         let mut job = fake_job(&full);
         job.insert("profile".into(), FakeValue::Text("p1".into()));
         job.insert("mine".into(), FakeValue::Bool(true));
+        for (key, value) in DRIVE_FACTS {
+            job.insert((*key).into(), FakeValue::Text((*value).into()));
+        }
         job
     }
+
+    /// Keys of a drive that no record of a door has (ADR-048 A42.1).
+    const DRIVE_FACTS: &[(&str, &str)] = &[
+        ("mount_point", "/run/media/ruya-p1/USB"),
+        ("volume_id", "vol-1"),
+        ("fs_uuid", "6257-3969"),
+        ("label", "USB"),
+    ];
 
     /// A job record is rebuilt from the allow-list: every other key of a full ruya-jobs record
     /// (its extras `path` and `detail`, `app`, `source` and the rest) and a profile id never
@@ -3523,6 +3534,10 @@ pub(crate) mod tests {
         for never in ["path", "detail", "app", "source", "profile"] {
             assert!(job.contains_key(never), "{never}: the fake serves it");
             assert!(!served[0].contains_key(never), "{never}");
+        }
+        for (never, _) in DRIVE_FACTS {
+            assert!(job.contains_key(*never), "{never}: the fake serves it");
+            assert!(!served[0].contains_key(*never), "{never}");
         }
         assert_eq!(served[0]["mine"], FakeValue::Bool(true), "p1's own job");
         assert_eq!(
@@ -3579,14 +3594,9 @@ pub(crate) mod tests {
                     ((*k).to_owned(), v)
                 })
                 .collect();
-            for (k, v) in [
-                ("path", "/var/lib/ruyaos/roms/snes/x"),
-                ("mount_point", "/run/media/ruya-p1/USB"),
-                ("volume_id", "vol-1"),
-                ("fs_uuid", "6257-3969"),
-                ("dir", "snes"),
-            ] {
-                r.insert(k.into(), FakeValue::Text(v.into()));
+            let planted = [("path", "/var/lib/ruyaos/roms/snes/x"), ("dir", "snes")];
+            for (k, v) in planted.iter().chain(DRIVE_FACTS) {
+                r.insert((*k).into(), FakeValue::Text((*v).into()));
             }
             r.insert(wrong.into(), FakeValue::Other("aa{sv}"));
             r

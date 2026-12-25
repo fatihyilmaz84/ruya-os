@@ -304,7 +304,7 @@ pub(crate) mod fake {
             record.insert("header".into(), FakeValue::Other("u"));
             record.insert("members".into(), FakeValue::Other("a(sta{ss})"));
             record.insert("discs".into(), FakeValue::Other("u"));
-            record.insert("available".into(), FakeValue::Other("b"));
+            record.insert("available".into(), FakeValue::Bool(true));
             // Matched unless a test plants another `identified` in `extra`.
             record
                 .entry("identified".into())
@@ -323,6 +323,8 @@ pub(crate) mod fake {
         /// Entries of the index that need a system: GameData1's ListEntries never lists them, its
         /// OpenArt finds them (RUY-1798).
         pub unlisted: Mutex<Vec<FakeEntry>>,
+        /// The ids of the entries on a drive that is not connected ([`Self::set_away`]).
+        pub away: Mutex<Vec<String>>,
         pub lists: AtomicUsize,
         pub opens: AtomicUsize,
         pub art_opens: AtomicUsize,
@@ -385,6 +387,17 @@ pub(crate) mod fake {
             }
         }
 
+        /// Whether the drive of the entry `entry(n)` is away: the entry stays listed, with
+        /// `available` false, and OpenEntry answers `unavailable`.
+        pub fn set_away(&self, n: u8, away: bool) {
+            let id = entry(n);
+            let mut all = self.away.lock().expect("fake");
+            all.retain(|e| *e != id);
+            if away {
+                all.push(id);
+            }
+        }
+
         /// Moves the entry `entry(n)` out of ListEntries' view: it needs a system now.
         pub fn needs_system(&self, n: u8) {
             let id = entry(n);
@@ -431,6 +444,14 @@ pub(crate) mod fake {
                     && filter.sha1s.as_ref().is_none_or(|l| l.contains(&e.sha1))
                     && filter.ids.as_ref().is_none_or(|l| l.contains(&e.id))
             };
+            let away = self.away.lock().expect("fake");
+            let record = |e: &FakeEntry| {
+                let mut record = e.record();
+                if away.contains(&e.id) {
+                    record.insert("available".into(), FakeValue::Bool(false));
+                }
+                record
+            };
             Ok(self
                 .entries
                 .lock()
@@ -443,7 +464,7 @@ pub(crate) mod fake {
                     id: e.id.clone(),
                     system: e.system.clone(),
                     sha1: e.sha1.clone(),
-                    record: e.record(),
+                    record: record(e),
                 })
                 .collect())
         }
@@ -461,6 +482,9 @@ pub(crate) mod fake {
             let Some(e) = entries.iter().find(|e| e.id == id) else {
                 return Err(GameDataStatus::NotFound);
             };
+            if self.away.lock().expect("fake").contains(&e.id) {
+                return Err(GameDataStatus::Unavailable);
+            }
             Ok(e.members
                 .iter()
                 .map(|m| {

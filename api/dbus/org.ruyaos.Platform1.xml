@@ -161,11 +161,10 @@
                         Library1's candidate set for it (its system's apps and the ports made for
                         this game) is empty; narrower than Session1's "no-app" (which also covers an
                         app the player has not chosen)
-    "unavailable"       Roms.OpenRom: a held id whose drive is absent; declared, not returned.
+    "unavailable"       Roms.OpenRom: the instance may open the entry, but its drive is not connected
+                        or no longer has it (ADR-048 A42.1); without a grant it is "not-allowed".
                         ManageResponse of Play and of Delete (no other request's): an entry is on a
-                        drive that is absent; a Delete then deleted nothing. No location on a drive
-                        can be added yet, so a console sends neither; a mock can send the second.
-                        In-place locations are planned (ADR-048 A11 point 10)
+                        drive that is absent; a Delete then deleted nothing
     "running"           SavesManage.Keep: the app runs, is paused or starts; its files may change
     "too-large"         SavesManage.Keep: the game is above the size of one version
     "unreadable"        SavesManage.Keep: a folder of the game cannot be read
@@ -361,7 +360,9 @@
                                 playlist. The import counted them; never derived from the names
            available  b         the entry can be opened now; always true for the internal
                                 collection, false for an entry on a drive that is not connected
-                                or no longer has it (no location on a drive can be added yet, RUY-1420)
+                                or no longer has it. No signal tells that it changed: list again
+                                when the list is shown, on Lifecycle's Resume and after an
+                                OpenRom that found the drive gone (ADR-048 A42.1)
            identified b         it matched a row of its system's identification table; false:
                                 the title is the file's stem and region is absent
            art        s         the version token of the entry's box art (1 to 16 characters of
@@ -403,8 +404,11 @@
          the id, "invalid-argument" is for an app's id that is too long, has a control character
          or is no entry id, and for a `max_fds` of 0. "ok", "not-an-app", "invalid-argument",
          "not-allowed", "not-found" (an id the instance holds whose entry has since been deleted),
-         "too-many-fds" (only for a set the instance may open), "unavailable" (declared: a held id
-         whose drive is absent; not returned yet), "busy", "rate-limited", "failed". -->
+         "too-many-fds" (only for a set the instance may open), "unavailable" (the instance may open the
+         entry, by any grant, but the entry's drive is not connected or no longer has the game: which of the two is
+         not told, so do not promise that plugging a drive in helps; no fd came), "busy", "rate-limited", "failed" (also a
+         file that is there but is not the one the console imported). Fds from before a drive was pulled out
+         do not come back with it: a read of them fails; close them and call OpenRom again. -->
     <method name="OpenRom">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>

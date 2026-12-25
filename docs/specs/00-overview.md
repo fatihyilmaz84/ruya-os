@@ -1541,6 +1541,10 @@ Consequences: exFAT, FAT and NTFS drives only. Whoever holds the drive can chang
 - New signal `LocationsChanged()`, to ruya-platform too. *Built (RUY-2234) with `read_only`:* sent when a location's `present` or `read_only` changed; also when one is added or removed (RUY-2235), and passed on to the admitted managers, who also hear it when GameData1 started again (a drive that left meanwhile is no change to it).
 - Platform1.RomsManage: `Move(filter a{sv}, location s)`, `AddLocation(args a{sv})`, `RemoveLocation(location s, args a{sv})`, each `-> (s, request s)`, admin only. No path, volume or UUID crosses that door.
 - OpenRom starts to return `unavailable`.
+- *Accepted (architect, 2026-12-25), the apps' side:*
+  - OpenRom answers `unavailable` for any id the app may open, whichever grant allows it, and `not-allowed` for every id without one. *Built (RUY-2239).*
+  - No signal tells a reading app that `available` changed; it lists again when it shows its list, on Resume and after `unavailable`. *Built (RUY-2239).*
+  - RomsManage.Move takes `args a{sv}` too. `read-only` joins the door's statuses for Move. AddLocation's refusals stay in the shell; the app hears `failed`. GameData1 gains `CountMove`, for the shell's card. The three requests are served together with their cards. *Planned (RUY-2290).*
 
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
