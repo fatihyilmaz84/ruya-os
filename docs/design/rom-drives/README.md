@@ -153,8 +153,9 @@ SANDISK sürücüsünde değil." (Delete works then).
 
 Contract:
 
-- `CountMove` (RUY-2290) needs `from` (one location, or several) for "from this console", and must say whether `entries`
-  and `bytes` leave out the games counted in `away`. The boards assume they do.
+- `CountMove` (RUY-2290, built) has `from` (one location, or several) for "from this console", and its `entries` and
+  `bytes` leave out the games counted in `away`, as the boards assume. It also counts `readonly`, the games on a drive
+  that cannot be written to, and `away` has those whose folder is gone from a connected drive: no board has words for either.
 - `ShowImport` (RUY-2058) must also open the result of a move or a check: an app never gets `JobProblems`.
 - A check's problem can name a 32-character folder. The sheet then says "A PlayStation game"; the first file's name
   from the service would be better.

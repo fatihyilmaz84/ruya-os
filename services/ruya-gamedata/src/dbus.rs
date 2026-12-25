@@ -42,7 +42,7 @@ use crate::locations::EntryDoors;
 use crate::locations::{self, DriveSource, MediaDrives, Mounted, News, Reach};
 use crate::manage::{self, Fix};
 use crate::missed::Missed;
-use crate::move_job::{self, Asked, MoveJob};
+use crate::move_job::{self, Asked, Counted, MoveJob};
 use crate::refusals::NamedProblem;
 use crate::relocate::Limits;
 use crate::scan::{self, HelperScan, Scans, SystemRow, View};
@@ -275,6 +275,23 @@ impl GameDataIface {
             return Err(Status::Busy);
         }
         Ok(asked)
+    }
+
+    /// CountMove: (status, entries, bytes, away, readonly, from), `move_job::counted` of ManageList's filter; the
+    /// numbers are 0 and `from` "" with another status than "ok". In memory, as `move_check`.
+    pub fn count_move_reply(
+        &self,
+        filter: &HashMap<String, OwnedValue>,
+        location: &str,
+    ) -> (String, u32, u64, u32, u32, String) {
+        let counted = manage_filter_of(filter)
+            .and_then(|filter| move_job::counted(&*self.read()?, &filter, location));
+        let (status, c) = match counted {
+            Ok(counted) => (Status::Ok, counted),
+            Err(status) => (status, Counted::default()),
+        };
+        let status = status.as_str().to_owned();
+        (status, c.entries, c.bytes, c.away, c.readonly, c.from)
     }
 
     /// Move, after its checks: what starts its job, blocking for the job table's write.
@@ -1416,6 +1433,14 @@ macro_rules! gamedata_interface {
 
             fn count_entries(&self, filter: HashMap<String, OwnedValue>) -> (String, u32, u64) {
                 self.count_reply(&filter)
+            }
+
+            fn count_move(
+                &self,
+                filter: HashMap<String, OwnedValue>,
+                location: String,
+            ) -> (String, u32, u64, u32, u32, String) {
+                self.count_move_reply(&filter, &location)
             }
 
             fn entries_on(&self, volume: String, ids: Vec<String>) -> (String, Vec<String>) {

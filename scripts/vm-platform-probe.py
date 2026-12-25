@@ -30,8 +30,11 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
                 with arguments of their form and with others, SAVES below; RUY-2208), `heard=<seconds>` (each signal of
                 Platform1 that arrives, "signal <interface>.<member>", until a Lifecycle.Resume: "resume <value_ms>",
                 or "resume none"; register first),
-                `response=<seconds>` (waits for ManageResponse of the last Delete's request: "response
-                <request> <status>" or "response none"), `invalid` (every served member, INVALID below),
+                `Move=<location>:<id>` (one entry, printed as Delete; RUY-2290), `drives` (the three requests of the
+                games on drives, DRIVES below, with arguments that are not of their form: an error while the
+                door does not serve them),
+                `response=<seconds>` (waits for ManageResponse of the last request: "response
+                <request> <status>[ <job>]" or "response none"), `invalid` (every served member, INVALID below),
                 `OpenArt=<id>[,<id>...]` (RUY-1834, a batch since ADR-048 A33: "art <ids> <answer>", the answer as
                 `open_art` below writes it), `entries=<seconds>` (waits for the first EntriesChanged:
                 "entries <added> <removed> <changed>", ids joined with |, "-" when empty, or "entries none").
@@ -446,6 +449,13 @@ INVALID = [
     ("OpenArt", "as", ([TOO_LONG],)),
     ("DeleteArtwork", "", ()),
 ]
+# The manager door's requests of the games on drives (ADR-048 A42.1), as INVALID's rows: they join that table when the
+# door serves them.
+DRIVES = [
+    ("Move", "a{sv}sa{sv}", ([], "x", [])),
+    ("AddLocation", "a{sv}", ([("zzz", ("s", ""))],)),
+    ("RemoveLocation", "sa{sv}", ("internal", [])),
+]
 PACE = 0.6
 SAVES_MANAGE = "org.ruyaos.Platform1.SavesManage"
 NO_ID = "f" * 32   # of the form of a game's and a version's id, and nobody's
@@ -501,13 +511,15 @@ def manage(sock, words):
     for word in words:
         if word == "register":
             print(manage_line("Register", manage_call(rp, conn, LIFECYCLE, "Register", "", ())), flush=True)
-        elif word == "invalid":
-            for member, sig, args in INVALID:
+        elif word in ("invalid", "drives"):
+            for member, sig, args in INVALID if word == "invalid" else DRIVES:
                 print(manage_line(member, manage_call(rp, conn, ROMS_MANAGE, member, sig, args)), flush=True)
-        elif word.startswith(("Delete=", "Play=")):
-            # A request of one entry: Delete takes its id in a list, Play the id alone.
+        elif word.startswith(("Delete=", "Play=", "Move=")):
+            # A request of one entry: Delete takes its id in a list, Play the id alone, Move a filter with it.
             member, entry = word.split("=", 1)
-            sig, args = ("as", ([entry],)) if member == "Delete" else ("s", (entry,))
+            to, _, moved = entry.partition(":")
+            sig, args = {"Delete": ("as", ([entry],)), "Play": ("s", (entry,)),
+                         "Move": ("a{sv}sa{sv}", ([("ids", ("as", [moved]))], to, []))}[member]
             reply = manage_call(rp, conn, ROMS_MANAGE, member, sig, args)
             if isinstance(reply, str):
                 print(manage_line(member, reply), flush=True)
@@ -538,7 +550,7 @@ def manage(sock, words):
 
 
 def response(conn, request, seconds):
-    """ManageResponse of `request` on `conn`: "response <request> <status>", or "response none"."""
+    """ManageResponse of `request` on `conn`: "response <request> <status>[ <job>]", or "response none"."""
     end = time.monotonic() + seconds
     try:
         while request and time.monotonic() < end:
@@ -546,7 +558,7 @@ def response(conn, request, seconds):
             m = conn.next()
             if (m["type"] == 4 and m["f"].get(2) == ROMS_MANAGE and m["f"].get(3) == "ManageResponse"
                     and m["args"][0] == request):
-                return "response %s %s" % (request, m["args"][1])
+                return " ".join(["response", request, *filter(None, m["args"][1:3])])
     except OSError:
         pass  # nothing more within the time
     return "response none"

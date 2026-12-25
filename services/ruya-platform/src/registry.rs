@@ -27,6 +27,9 @@ pub trait Handler: Any + Send {
     /// The player denied or cleared `key` for `app_id` in `profile` and it is not allowed any
     /// more; told to every handler, each keeps what is not of that key.
     fn withdrawn(&mut self, _profile: &str, _app_id: &str, _key: &str) {}
+    /// Profiles1 was read again: `is_admin` tells who is an admin now. Told after
+    /// [`Handler::profile_gone`] and [`Handler::profile_left`].
+    fn admins_read(&mut self, _is_admin: &dyn Fn(&str) -> bool) {}
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
@@ -163,6 +166,12 @@ impl Registry {
     pub(crate) fn instance_ended(&mut self, profile: &str, scope: &str) {
         for e in &mut self.entries {
             e.handler.instance_ended(profile, scope);
+        }
+    }
+
+    pub(crate) fn admins_read(&mut self, is_admin: &dyn Fn(&str) -> bool) {
+        for e in &mut self.entries {
+            e.handler.admins_read(is_admin);
         }
     }
 
