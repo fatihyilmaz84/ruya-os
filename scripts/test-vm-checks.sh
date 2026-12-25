@@ -1361,9 +1361,10 @@ esac
 [ -e "$AS/started" ] && echo '{"type":"signal","interface":"org.ruyaos.Session1","member":"AppStarted","payload":{"data":["unit","test.App"]}}'
 exit 0
 EOF
-# The process is there from the third look on; never with $as/dead.
+# The process is ruya-p1's and there from the third look on; never with $as/dead. A look for anyone's process finds nothing.
 cat > "$as/bin/pgrep" <<'EOF'
 #!/usr/bin/env bash
+[ "$*" = "-u ruya-p1 -f sleep 3000" ] || exit 1
 echo x >> "$AS/looks"
 [ ! -e "$AS/dead" ] && [ "$(wc -l < "$AS/looks")" -ge 3 ] && echo 42
 EOF

@@ -1657,14 +1657,15 @@ impl<F: Flatpak> Store<F> {
         );
         // The network may have gone first. The job stays the running one, which holds the queue: at the next start
         // `recover` finds what the end of the service would have left a moment later.
-        if matches!(&result, Err(err) if !matches!(err, FlatpakError::Cancelled))
-            && (self.going_down)()
-        {
-            eprintln!(
-                "ruya-store: {} was cut off: the system is going down",
-                job.id
-            );
-            return false;
+        if let Err(err) = &result {
+            if err.may_be_cut_off() && (self.going_down)() {
+                eprintln!(
+                    "ruya-store: {} was cut off, the system is going down: {}",
+                    job.id,
+                    err.detail()
+                );
+                return false;
+            }
         }
         // `None`: the transaction stopped before Flatpak did the job; whether that is a pause or a
         // cancel is decided under the final lock, since a CancelJob may still come in meanwhile.
@@ -3738,24 +3739,102 @@ mod tests {
 
     #[test]
     fn a_job_that_fails_while_the_system_goes_down_is_interrupted_and_so_is_the_queue() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("jobs");
-        let f = fake();
-        f.fail_next(FlatpakError::Network("Could not connect to server".into()));
-        let first = file_store(f, &file).with_going_down(Box::new(|| true));
-        first.install("org.ruya.Racer", &mut |_| {});
-        first.install("org.ruya.Puzzle", &mut |_| {});
-        let events = drain(&first);
-        assert_eq!(finished(&events), [], "nothing is told to have failed");
-        assert_eq!(drain(&first), [], "and the next one is not started");
-        drop(first);
+        for error in [
+            FlatpakError::Network("Could not connect to server".into()),
+            FlatpakError::Other("No such ref".into()),
+            FlatpakError::MissingRuntime("the runtime was not found".into()),
+        ] {
+            let what = format!("{error:?}");
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("jobs");
+            let f = fake();
+            f.fail_next(error);
+            let first = file_store(f, &file).with_going_down(Box::new(|| true));
+            first.install(RACER, &mut |_| {});
+            first.install(PUZZLE, &mut |_| {});
+            let events = drain(&first);
+            assert_eq!(finished(&events), [], "{what}: nothing is told as failed");
+            assert_eq!(drain(&first), [], "{what}: the next one is not started");
+            drop(first);
 
-        let second = file_store(fake(), &file);
-        for job in second.list_jobs() {
-            assert_eq!(job.status, Some(JobStatus::Failed), "{}", job.app);
-            assert_eq!(job.reason, Reason::Interrupted, "{}", job.app);
+            let jobs = file_store(fake(), &file).list_jobs();
+            assert_eq!(jobs.len(), 2, "{what}");
+            for job in jobs {
+                assert_eq!(job.status, Some(JobStatus::Failed), "{what}: {}", job.app);
+                assert_eq!(job.reason, Reason::Interrupted, "{what}: {}", job.app);
+            }
         }
-        assert_eq!(second.list_jobs().len(), 2);
+    }
+
+    #[test]
+    fn an_error_the_network_cannot_cause_stays_itself_while_the_system_goes_down() {
+        for (error, status, reason) in [
+            (
+                FlatpakError::DiskFull("no space".into()),
+                JobStatus::DiskFull,
+                Reason::None,
+            ),
+            (
+                FlatpakError::Refused(RefusedFor::Length, "too long".into()),
+                JobStatus::Refused,
+                Reason::OverrideFull,
+            ),
+            (
+                FlatpakError::Signature("bad signature".into()),
+                JobStatus::Signature,
+                Reason::None,
+            ),
+        ] {
+            let said = error.detail().to_owned();
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("jobs");
+            let f = fake();
+            f.fail_next(error);
+            let first = file_store(f, &file).with_going_down(Box::new(|| true));
+            let (_, id) = first.install(RACER, &mut |_| {});
+            assert_eq!(finished(&drain(&first)), [(id.clone(), status)]);
+            drop(first);
+
+            let job = job_of(&file_store(fake(), &file), &id);
+            assert_eq!(
+                (job.status, job.reason, job.detail),
+                (Some(status), reason, said)
+            );
+        }
+    }
+
+    #[test]
+    fn a_job_the_player_stopped_stays_stopped_while_the_system_goes_down() {
+        for pause in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("jobs");
+            let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (100, 1000)]);
+            let first = Arc::new(file_store(f, &file).with_going_down(Box::new(|| true)));
+            let (_, id) = first.install(RACER, &mut |_| {});
+            {
+                let (store, id) = (Arc::downgrade(&first), id.clone());
+                first.flatpak.at_step(1, move || {
+                    let store = store.upgrade().expect("the store that runs the job");
+                    let status = if pause {
+                        store.pause_job(&id, &mut |_| {})
+                    } else {
+                        store.cancel_job(&id, &mut |_| {})
+                    };
+                    assert_eq!(status, Status::Ok);
+                });
+            }
+            drain(&first);
+            drop(first);
+
+            let job = job_of(&file_store(fake(), &file), &id);
+            let want = if pause {
+                (JobState::Paused, None)
+            } else {
+                (JobState::Finished, Some(JobStatus::Cancelled))
+            };
+            assert_eq!((job.state, job.status), want);
+            assert_ne!(job.reason, Reason::Interrupted);
+        }
     }
 
     #[test]

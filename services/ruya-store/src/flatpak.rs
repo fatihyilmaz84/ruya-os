@@ -310,6 +310,21 @@ impl FlatpakError {
         }
     }
 
+    /// Whether a network or a helper that went away can be the cause, so a job that ends with it while the system goes
+    /// down was cut off (`Store::run_next`). A missing runtime too: Flatpak skips a remote it cannot reach when it looks
+    /// for the runtime, and then says that it was not found.
+    pub fn may_be_cut_off(&self) -> bool {
+        match self {
+            FlatpakError::Network(_) | FlatpakError::Other(_) | FlatpakError::MissingRuntime(_) => {
+                true
+            }
+            FlatpakError::DiskFull(_)
+            | FlatpakError::Refused(..)
+            | FlatpakError::Signature(_)
+            | FlatpakError::Cancelled => false,
+        }
+    }
+
     /// What Flatpak said, never empty for a failure; "" for a cancel (no failure).
     pub fn detail(&self) -> &str {
         match self {
