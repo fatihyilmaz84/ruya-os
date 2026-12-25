@@ -50,6 +50,10 @@ FocusScope {
     //  - LB/RB jump to the previous / next group's first row while the pane scrolls and holds two groups (`groupJumps`);
     //    otherwise they bubble on.
     property bool grouped: false
+    // A grouped pane so low that few rows fit (a sheet at a large UI size, 04 §5.8 "Room"): the next row peeks, cut, into what
+    // is left under the last whole one, and is the scroll cue. A label peeks only with some of its first row.
+    property bool nextPeeks: false
+    onNextPeeksChanged: updateView()
     // Left hands the focus back as Back does (a Settings pane returns to its category list). A pane with nothing on its
     // left (a sheet, where Left and Right act only on a row that uses them) sets it false: Left then does nothing.
     property bool leftExits: true
@@ -181,12 +185,17 @@ FocusScope {
         const fits = r => topOf(r) >= flick.contentY - 0.5 && r.y + r.height <= flick.contentY + pane.height + 0.5
         const list = laidOutRows()
         let best = 0
+        let last = -1
         for (let k = 0; k < list.length; ++k) {
             const r = list[k]
-            if (fits(r) && !(isLabel(r) && !(k + 1 < list.length && fits(list[k + 1]))))
+            if (fits(r) && !(isLabel(r) && !(k + 1 < list.length && fits(list[k + 1])))) {
                 best = Math.max(best, r.y + r.height - flick.contentY)
+                last = k
+            }
         }
-        view.height = best > 0 ? best : pane.height
+        const next = nextPeeks && last >= 0 ? list.slice(last + 1).find(r => !isLabel(r)) : undefined
+        const nextShows = next !== undefined && flick.contentY + pane.height - next.y >= Theme.spaceS * u
+        view.height = best > 0 && !nextShows ? best : pane.height
         updatePeek()
     }
 
@@ -202,7 +211,8 @@ FocusScope {
             const first = shown.length > 0 ? shown[0] : null
             const last = shown.length > 0 ? shown[shown.length - 1] : null
             const above = list.length > 0 && top > topOf(list[0]) + 0.5 ? first : null
-            const below = list.some(r => r.y + r.height > bottom + 0.5) ? last : null
+            const cut = list.find(r => !isLabel(r) && r.y < bottom - 0.5 && r.y + r.height > bottom + 0.5) ?? null
+            const below = cut ?? (list.some(r => r.y + r.height > bottom + 0.5) ? last : null)
             setPeek(above, below)
             return
         }
@@ -297,6 +307,9 @@ FocusScope {
             ahead = Math.min(list.length - 1, ahead + 1)
         if (top < 0)
             top = place(Math.max(0, i - 1), ahead)
+        // No room for the look-ahead: a group's first row still brings its label.
+        if (top < 0 && i > 0 && isLabel(list[i - 1]))
+            top = place(i - 1, i)
         if (top < 0)
             top = place(i, i)
         flick.contentY = topOf(list[top < 0 ? i : top])

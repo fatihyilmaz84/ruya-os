@@ -31,8 +31,8 @@ QtObject {
     // and is passed over.
     readonly property var allRows: layout.map(r => ({ id: r.id, title: titleOf(r.id), hidden: r.hidden })).filter(r => r.title !== "")
     // The items hidden from Home, by title.
-    readonly property var hiddenItems: items.filter(i => hiddenHolders.has(i.id))
-        .sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
+    readonly property var hiddenItems: DeviceSettings.language === undefined ? [] : items.filter(i => hiddenHolders.has(i.id))
+        .sort((a, b) => Collator.compare(a.title, b.title) || (a.id < b.id ? -1 : 1))
 
     // What row `id` is called, hidden or not: an app's row by the app's name; "" for a row this shell does not know.
     function titleOf(id) {

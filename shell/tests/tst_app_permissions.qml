@@ -126,6 +126,18 @@ Item {
             tryVerify(() => find("categoryList").activeFocus, 2000, "Left returns to the category list")
         }
 
+        function test_the_list_stands_in_the_ui_languages_order() {
+            signInAdmin()
+            Store.mockInstallOutside("org.example.A", "Dama", [])
+            Store.mockInstallOutside("org.example.B", "Çay", [])
+            Store.mockInstallOutside("org.example.C", "Cep", [])
+            const pane = openPane()
+            const placed = () => pane.focusableRows().map(r => r.label).filter(l => ["Dama", "Çay", "Cep"].includes(l)).join(" ")
+            tryVerify(() => placed() === "Çay Cep Dama", 2000, placed())
+            DeviceSettings.language = "tr"
+            tryVerify(() => placed() === "Cep Çay Dama", 2000, placed())
+        }
+
         function test_an_admin_withdraws_the_network_and_the_row_says_when_it_applies() {
             signInAdmin()
             installStream()

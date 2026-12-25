@@ -354,7 +354,7 @@ Item {
             tryVerify(() => name.visible && line.text === "Usagi Story (USA)", 2000, "back on the card")
             grid.currentIndex = 0
             keyClick(Qt.Key_Up)
-            verify(find("gamesFilter").activeFocus)
+            verify(find("gamesBar").activeFocus)
             verify(!name.visible, "no card has the focus")
         }
 
@@ -408,7 +408,7 @@ Item {
             size(data.h * 16 / 9, data.h)
             const grid = start(data.scenario, data.items, data.section)
             const nav = find("sectionNav")
-            const heads = [titleOf(grid)].concat(data.section === "games" ? [find("gamesFilter")] : [])
+            const heads = [titleOf(grid), find(data.section + "Bar")]
             const headsAt = opacity => heads.every(head => head.opacity === opacity)
             const cardTop = () => grid.mapToItem(tc.shell, 0, 0).y + grid.currentItem.y - grid.contentY
             for (const [scale, width, columns, caption, room] of [[100, 264, 6, 72, false], [125, 264, 4, 72, true], [150, 223, 4, 38, true], [200, 119, 6, 38, true]]) {
@@ -752,7 +752,8 @@ Item {
             size(w, h)
             DeviceSettings.language = lang
             const grid = start("covers:" + artFixtures, 18, "games")
-            grid.cardSize = cardSize
+            const page = find("page_games") as LibraryPage
+            page.choose(LibraryQuery.changed(page.choice, "size", cardSize))
             Session.launch("org.example.Racer", "p2")
             keyClick(Qt.Key_Right)
             wait(2400)

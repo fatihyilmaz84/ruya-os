@@ -51,19 +51,22 @@
     <name>FilterBar</name>
     <message>
         <location filename="../qml/FilterBar.qml" line="+81"/>
+        <location line="+30"/>
+        <location line="+30"/>
         <source>+%1 more</source>
         <translation>+%1 daha</translation>
     </message>
     <message>
-        <location line="+16"/>
-        <location line="+7"/>
+        <location line="-28"/>
+        <location line="+28"/>
+        <location line="+10"/>
         <location line="+177"/>
-        <location line="+86"/>
+        <location line="+87"/>
         <source>Clear all</source>
         <translation>Tümünü temizle</translation>
     </message>
     <message>
-        <location line="-89"/>
+        <location line="-90"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
@@ -83,8 +86,10 @@
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+52"/>
-        <location line="+4"/>
+        <location line="-234"/>
+        <location line="+47"/>
+        <location line="+239"/>
+        <location line="+5"/>
         <source>Search</source>
         <translation>Ara</translation>
     </message>
@@ -104,7 +109,7 @@
         <translation>%1 filtre daha</translation>
     </message>
     <message numerus="yes">
-        <location line="+38"/>
+        <location line="+39"/>
         <source>%1, %n filter(s) on</source>
         <translation>
             <numerusform>%1, %n filtre açık</numerusform>
@@ -112,9 +117,33 @@
     </message>
 </context>
 <context>
+    <name>FilterEmpty</name>
+    <message>
+        <location filename="../qml/FilterEmpty.qml" line="+14"/>
+        <location line="+31"/>
+        <source>Clear filters</source>
+        <translation>Filtreleri temizle</translation>
+    </message>
+    <message>
+        <location line="-30"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sections</source>
+        <translation>Bölümler</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Nothing matches these filters.</source>
+        <translation>Bu filtrelerle eşleşen bir şey yok.</translation>
+    </message>
+</context>
+<context>
     <name>FilterSheet</name>
     <message>
-        <location filename="../qml/FilterSheet.qml" line="+50"/>
+        <location filename="../qml/FilterSheet.qml" line="+54"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>

@@ -18,7 +18,7 @@ import RuyaShell
 // (`roms.all`, `roms.<system>`: the card's own read, AccessCard) and GameData.listEntries({ sha1s }) for the titles
 // (`rom.<sha1>`: an entry matches by its primary sha1). A read that is late or failed leaves the plain words ("A game",
 // the system's id): it never blocks a row. `roms.all` and the systems stand first, by id; the games stand by sha1 until the
-// titles are in, then by title in the locale's order (ties by sha1, a game with no title last), and the rows move (RUY-1787). An answer of Platform for another profile never paints (`Platform` keeps one
+// titles are in, then by title in the UI language's order (ties by sha1, a game with no title last), and the rows move (RUY-1787). An answer of Platform for another profile never paints (`Platform` keeps one
 // list for the last profile asked), and these handlers die with the page.
 //
 // One change at a time (as the page's switches): a press while one is unanswered is dropped and the rows show the truth
@@ -84,7 +84,7 @@ Item {
     function compareTitles(a, b) {
         const x = titles?.[a.slice(4)] ?? null
         const y = titles?.[b.slice(4)] ?? null
-        return x === null || y === null ? (x === null) - (y === null) : x.localeCompare(y)
+        return x === null || y === null ? (x === null) - (y === null) : Collator.compare(x, y)
     }
 
     // ---- what the rows say ----
@@ -164,7 +164,10 @@ Item {
             }
         }
     }
-    onTitlesChanged: {
+    onTitlesChanged: sortAgain()
+    readonly property string language: DeviceSettings.language
+    onLanguageChanged: sortAgain()
+    function sortAgain() {
         keys = keys.slice().sort(compareKeys)
         syncRows()
         reordered()
