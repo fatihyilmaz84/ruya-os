@@ -32,7 +32,7 @@ FocusScope {
             wrapMode: Text.WordWrap
             textFormat: Text.PlainText
             text: qsTr("Nothing matches these filters.")
-            color: Theme.textDim
+            color: Theme.text
             font.pixelSize: Theme.typeBody * empty.u
         }
 

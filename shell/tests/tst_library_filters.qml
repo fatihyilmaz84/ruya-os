@@ -236,6 +236,7 @@ Item {
             search("qqq")
             compare(grid().count, 0)
             verify(noMatch().visible)
+            compare(findChild(noMatch(), "filterEmptyText").color, Theme.text, "it lies on the page's picture")
             verify(clearButton().activeFocus, "the focus is on Clear filters")
             tryVerify(() => verbs() === "Clear filters|Back|Sections")
             verify(bar().visible && part("filterSearch").text === "qqq", "the bar says why")
@@ -279,6 +280,56 @@ Item {
             tryVerify(() => clearButton().activeFocus, 2000, "no card has the focus")
             Library.mockAddRom("rom:99999999999999999999999999999999", "Nine Lives", "psx", "aa")
             tryVerify(() => grid().activeFocus && grid().count === 1, 2000)
+        }
+
+        // The last item goes while the keyboard is up, with no bar left to go back to: the page's own button has the focus.
+        function test_the_library_empties_under_the_keyboard_data() {
+            const rows = []
+            for (const at of test_both_pages_data())
+                for (const how of ["done", "cancel"])
+                    rows.push({ tag: at.tag + ", " + how, section: at.tag, how: how })
+            return rows
+        }
+        function test_the_library_empties_under_the_keyboard(data) {
+            start(data.section, data.section === "apps" ? "apps" : "")
+            search("")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => entry().activeFocus)
+            if (data.how === "done")
+                type("nine")
+            for (const i of Library.items.slice())
+                Library.mockRemoveItem(i.id)
+            tryVerify(() => page().noItems && !bar().visible)
+            verify(entry().activeFocus, "the keyboard keeps the focus")
+            keyClick(data.how === "done" ? Qt.Key_Menu : Qt.Key_Escape)
+            verify(!entry().shown)
+            const button = find(data.section + "OpenStore")
+            tryVerify(() => button.activeFocus, 2000)
+            compare(page().choice.query, data.how === "done" ? "nine" : "")
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open, 2000, "the Hub key")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => button.activeFocus, 2000)
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "store")
+        }
+
+        // A held Up from the grid stops at the bar, a held Down from the nav too; the next press goes on.
+        function test_a_held_key_stops_at_the_bar() {
+            start("games", "manygames")
+            const hold = key => keySender.hold(host.Window.window, key, 6)
+            hold(Qt.Key_Up)
+            tryVerify(() => bar().activeFocus)
+            wait(50)
+            verify(bar().activeFocus, "a held Up stops here")
+            keyClick(Qt.Key_Up)
+            tryVerify(() => find("sectionNav").activeFocus)
+            hold(Qt.Key_Down)
+            tryVerify(() => bar().activeFocus)
+            wait(50)
+            verify(bar().activeFocus, "a held Down stops here")
+            keyClick(Qt.Key_Down)
+            verify(grid().activeFocus)
         }
 
         // Groups are AND: a chip that goes can empty the result, a sheet too; the sheet keeps the focus until Back.
@@ -337,6 +388,17 @@ Item {
             compare(grid().currentIndex, 0, "another order starts at its first card")
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)
+            compare(grid().currentIndex, 2)
+            keyClick(Qt.Key_Up)
+            tryVerify(() => part("filterButton_1").activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => row("sort_name").activeFocus, 2000, "the sheet opens on the sort that is on")
+            keyClick(Qt.Key_Return)
+            compare([page().choice.sort, grid().currentIndex], ["name", 2], "it is on already: the cursor stays")
             const titles = grid().ids.map(id => Library.item(id).title)
             compare(titles, titles.slice().sort())
             keyClick(Qt.Key_Escape)

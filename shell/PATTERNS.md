@@ -112,7 +112,7 @@ An item that has a menu acts on **release** with `AcceptHold.qml`: forward the i
 
 ## Text input
 
-Use `TextEntry` (`shell/kit/qml/TextEntry.qml`, RuyaKit, spec 02-shell §4.4) for any text input; never a raw `TextInput` without it. Host it as a full-screen child of the screen that needs it (it and `PinPad` work out their fit between the top safe edge and the hint bar from their own size, RUY-2126; a modal part that must lie in that band takes it from `Theme.bandTop`, `bandBottom`, `bandFit`, `bandShift` and `hintBand`), call `open(title, initial, options)`, and handle `accepted(text)`/`cancelled()`. It restores focus to the item that opened it.
+Use `TextEntry` (`shell/kit/qml/TextEntry.qml`, RuyaKit, spec 02-shell §4.4) for any text input; never a raw `TextInput` without it. Host it as a full-screen child of the screen that needs it (it and `PinPad` work out their fit between the top safe edge and the hint bar from their own size, RUY-2126; a modal part that must lie in that band takes it from `Theme.bandTop`, `bandBottom`, `bandFit`, `bandShift` and `hintBand`), call `open(title, initial, options)`, and handle `accepted(text)`/`cancelled()`. It restores focus to the item that opened it; if that item is gone or cannot take the focus, the nearest focus scope around it that still shows gets it (a `SettingsPane` and a `Page` then settle by themselves), so the owner adds nothing.
 
 ## Tests that look at geometry or focus after a change (T-361)
 

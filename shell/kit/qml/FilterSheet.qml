@@ -125,19 +125,24 @@ FocusScope {
         pane.ensureFocusedVisible()
         return true
     }
-    // The first row of `group`, else of the first group.
+    // Where a group starts: a "single" one on the value that is on, any other on its first row.
+    function focusStart(group) {
+        return focusRow(group, groupOf(group).kind === "single" ? onKey(group) : "")
+    }
+    // The start of `group`, else of the first group.
     function focusFirst(group) {
-        return (group !== "" && focusRow(group, "")) || (shownGroups.length > 0 && focusRow(shownGroups[0].key, ""))
+        return (group !== "" && focusStart(group)) || (shownGroups.length > 0 && focusStart(shownGroups[0].key))
     }
 
     // ---- opening and closing ----
-    // Opens with the focus on the first row of `startGroup` ("" or a group not shown: the first group's).
-    function open(startGroup) {
+    // Opens with the focus on the row of `startValue` in `startGroup`; without them (or with one that is not shown) where the
+    // group, else the first group, starts.
+    function open(startGroup, startValue) {
         closeAnim.stop()
         openAnim.stop()
         shown = true
         pane.reflow()
-        if (!focusFirst(startGroup ?? ""))
+        if (!((startValue ?? "") !== "" && focusRow(startGroup, startValue)) && !focusFirst(startGroup ?? ""))
             sheet.forceActiveFocus()
         slide = Theme.pageSlide * u
         openAnim.start()
@@ -224,6 +229,7 @@ FocusScope {
             height: sheet.panelHeight - sheet.columnTop - Theme.spaceL * sheet.u
             u: sheet.u
             grouped: true
+            nextPeeks: Theme.uiScale > 1
             leftExits: false
             onExitRequested: sheet.close()
 

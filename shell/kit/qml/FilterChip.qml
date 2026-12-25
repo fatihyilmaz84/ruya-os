@@ -5,7 +5,7 @@ import RuyaKit
 // label `typeBody` on one line, plain text. Every part of the bar is one of these, by what it sets:
 //  - a filter chip: `filterOn` and `removable` (`selectedFill` with no rim, `spaceL` before the label, `spaceM` after the
 //    `close` icon, which follows the label `spaceXs` apart), `maxTextWidth` 320;
-//  - the Search field: `iconName: "search"`; with no query `placeholder` (Regular in `textDim`), with one `filterOn`;
+//  - the Search field: `iconName: "search"`; with no query `placeholder` (Regular), with one `filterOn`;
 //  - Clear all and "+N more": the plain glass pill (`glass`, a `hairline` `glassBorder`), `weight` Regular;
 //  - a button (Filter, Sort & view): an `iconName` and the label DemiBold.
 // Focused, any of them: `focusFill` and the 4 u `focusRing` on the pill's edge. A press of Accept emits `accepted()`
@@ -18,7 +18,7 @@ FocusScope {
     property string iconName: ""          // before the label (the Search field, a button)
     property bool removable: false        // the `close` icon after the label (a filter chip)
     property bool filterOn: false         // the filter-on look: `selectedFill`, no rim
-    property bool placeholder: false      // the words are a placeholder: Regular in `textDim`
+    property bool placeholder: false      // the words are a placeholder: Regular
     property int weight: Theme.weightDemiBold
     property real maxTextWidth: 0         // design px; 0: the label is never elided
     property bool iconOnly: false         // a bar too narrow for the words: the icon alone (the accessible name keeps them)
@@ -86,7 +86,7 @@ FocusScope {
         maximumLineCount: 1
         textFormat: Text.PlainText        // a value's own name (a system, a search): never markup
         text: chip.text
-        color: chip.placeholder ? Theme.textDim : Theme.text
+        color: Theme.text
         font.pixelSize: Theme.typeBody * chip.u
         font.weight: chip.placeholder ? Font.Normal : chip.weight
     }

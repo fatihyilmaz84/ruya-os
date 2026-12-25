@@ -337,6 +337,7 @@ Item {
             tryVerify(() => find("appsOpenStore").activeFocus, 2000, "the Open Store button has the focus")
             verify(find("appsEmpty").visible)
             verify(!find("appsGrid").visible)
+            verify(!find("appsBar").visible, "no filter bar")
             compare(find("appsEmptyText").text, "No apps yet. Apps you install from the Store show up here.")
             compare(find("appsOpenStore").text, "Open Store")
             compare(hintVerbs(), "accept Select|back Back|tabPrev_tabNext Sections")

@@ -1580,6 +1580,26 @@ Item {
             verify(!child(sheet, "fixCaption").visible)
         }
 
+        // The first candidates arrive while the keyboard is up: the row that opened it is made anew, and has the focus again.
+        function test_candidates_that_arrive_under_the_keyboard_leave_the_focus_in_the_list() {
+            fixApp(alpha)
+            press(Qt.Key_Escape)
+            RomsManage.mockHold("Candidates", true)
+            const sheet = openFixSheet(fixHost)
+            tryVerify(() => sheet.list.count === 3 && child(sheet, "fixRow_0").activeFocus, 2000, "Search, before an answer")
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.entry.shown && sheet.entry.activeFocus)
+            RomsManage.mockHold("Candidates", false)
+            tryVerify(() => sheet.list.count > 3, 2000, "the answer")
+            wait(0)                                    // the sheet settles after the turn, and leaves the keyboard its focus
+            verify(sheet.entry.activeFocus)
+            press(Qt.Key_Escape)
+            verify(!sheet.entry.shown)
+            tryVerify(() => child(sheet, "fixRow_0").activeFocus, 2000)
+            press(Qt.Key_Down)
+            verify(child(sheet, "fixRow_1").activeFocus, "the keys work")
+        }
+
         // While Candidates or FixMatch is open the line under the rows says Working…; it is gone with the answer, and the sheet
         // keeps its height (the line is reserved), so nothing jumps.
         function test_a_call_in_flight_says_working() {

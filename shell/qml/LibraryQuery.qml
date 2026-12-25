@@ -148,6 +148,10 @@ QtObject {
 
     // ---- the changes: each returns the new choice ----
 
+    // Whether two choices say the same.
+    function same(a, b) {
+        return Object.keys(defaults()).every(key => String(a[key]) === String(b[key]))
+    }
     // `key`: "source", "system", "query", "sort" or "size".
     function changed(choice, key, value) {
         const next = Object.assign({}, choice)

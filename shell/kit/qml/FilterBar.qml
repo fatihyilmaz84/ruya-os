@@ -4,7 +4,7 @@ import RuyaKit
 
 // The filter bar of a content page (RUY-1912, 04 §5.8, 02 §1.11): one row 76 u high (`buttonHeight`) across the
 // page's place, its items `spaceS` apart. Left to right: the Search field, one chip per chosen filter value, "+N more"
-// when the chips do not fit, Clear all with two or more filters on (the search words count as one); at the right end
+// when the chips do not fit, Clear all with two or more filters on or with search words; at the right end
 // the buttons (Filter, Sort & view), each opening its FilterSheet in `overlay` (the page's modal layer).
 //
 // Everything is data and names nothing of Games (the Store adopts it with other groups):
@@ -19,7 +19,7 @@ import RuyaKit
 //   cleared()                Clear all: every filter and the search words
 //   searchRequested()        Accept on the Search field (the owner opens its TextEntry)
 //   exitUp() / exitDown()    Up / Down from the bar (the nav above, the grid below)
-// Left/Right move along the bar and stop at its ends. Back, LB/RB and the rest bubble to the page; a held Back stops
+// Left/Right move along the bar and stop at its ends. A held Up or Down stops at the bar: only a new press leaves it. Back, LB/RB and the rest bubble to the page; a held Back stops
 // here (one level: the press that closed a sheet does not leave the page as well). Entering the bar (forceActiveFocus)
 // lands on the item it last had, else on the first button.
 FocusScope {
@@ -60,7 +60,7 @@ FocusScope {
         return out
     }
     readonly property int filterCount: chosenValues.length + (query !== "" ? 1 : 0)
-    readonly property bool clearShown: filterCount >= 2
+    readonly property bool clearShown: filterCount >= 2 || query !== ""
     // Indexes into `buttons` of the buttons that are there.
     readonly property var shownButtons: {
         const out = []
@@ -333,20 +333,20 @@ FocusScope {
     // ---- the sheets ----
     property Item sheetOpener: null
     property int sheetButton: -1
-    function openSheet(buttonIndex, startGroup, opener) {
+    function openSheet(buttonIndex, startGroup, startValue, opener) {
         const b = buttons[buttonIndex]
         sheetOpener = opener
         sheetButton = buttonIndex
         sheet.title = b.title ?? ""
         sheet.groupKeys = b.groupKeys ?? []
-        sheet.open(startGroup)
+        sheet.open(startGroup, startValue)
     }
-    // "+N more": the sheet that holds the first group with a chosen value, on that group.
+    // "+N more": the sheet that holds the first value without a chip, on that value.
     function openMore(opener) {
-        const first = chosenValues.length > 0 ? chosenValues[0].group : ""
-        const at = shownButtons.find(i => (buttons[i].groupKeys ?? []).indexOf(first) >= 0)
+        const first = chosenValues[chosenValues.length - foldedCount]
+        const at = shownButtons.find(i => (buttons[i].groupKeys ?? []).indexOf(first.group) >= 0)
         if (at !== undefined)
-            openSheet(at, first, opener)
+            openSheet(at, first.group, first.value, opener)
     }
     function sheetClosed() {
         // The opener if it is still on the bar, else the sheet's button, else the first button.
@@ -456,7 +456,7 @@ FocusScope {
                 accessibleName: bar.holdsFilters(index) && bar.filterCount > 0
                                 ? qsTr("%1, %n filter(s) on", "", bar.filterCount).arg(text) : text
                 onActiveFocusChanged: if (activeFocus) bar.noteFocus(button)
-                onAccepted: bar.openSheet(index, "", button)
+                onAccepted: bar.openSheet(index, "", "", button)
             }
         }
     }
@@ -475,10 +475,12 @@ FocusScope {
             step(1)
             break
         case Qt.Key_Up:
-            exitUp()
+            if (!event.isAutoRepeat)
+                exitUp()
             break
         case Qt.Key_Down:
-            exitDown()
+            if (!event.isAutoRepeat)
+                exitDown()
             break
         default:
             // A held Back that closed a sheet repeats here: one level, so the repeats do not leave the page too.

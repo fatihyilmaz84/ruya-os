@@ -41,8 +41,11 @@ Page {
     readonly property bool nothingMatches: !page.noItems && page.shownIds.length === 0
 
     // The player changes what is shown: another list starts at its top, on its first card; the focus stays on the bar or the
-    // sheet, but a list that has become empty hands it to Clear filters (a sheet keeps it until it is closed).
+    // sheet, but a list that has become empty hands it to Clear filters (a sheet keeps it until it is closed). What was
+    // already chosen changes nothing, the place in the list too.
     function choose(next) {
+        if (LibraryQuery.same(next, page.choice))
+            return
         if (next.size === page.choice.size)
             grid.startOver()
         page.choice = next
@@ -193,10 +196,7 @@ Page {
             TextEntry {
                 objectName: page.section + "SearchEntry"
                 u: page.u
-                onAccepted: text => {
-                    if (text.trim() !== page.choice.query)
-                        page.choose(LibraryQuery.changed(page.choice, "query", text.trim()))
-                }
+                onAccepted: text => page.choose(LibraryQuery.changed(page.choice, "query", text.trim()))
             }
         }
     }
