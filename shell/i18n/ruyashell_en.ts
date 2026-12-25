@@ -4185,7 +4185,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>InstallPackagePage</name>
     <message>
-        <location filename="../qml/InstallPackagePage.qml" line="+109"/>
+        <location filename="../qml/InstallPackagePage.qml" line="+115"/>
         <source>Developer</source>
         <translation>Developer</translation>
     </message>
@@ -4220,23 +4220,23 @@ This can&apos;t be undone.</translation>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
     <message>
-        <location line="+328"/>
+        <location line="+329"/>
         <source>Installed</source>
         <translation>Installed</translation>
     </message>
     <message>
-        <location line="-227"/>
+        <location line="-228"/>
         <source>Install cancelled</source>
         <translation>Install cancelled</translation>
     </message>
     <message>
         <location line="+140"/>
-        <location line="+210"/>
+        <location line="+211"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-210"/>
+        <location line="-211"/>
         <location line="+6"/>
         <source>Back</source>
         <translation>Back</translation>
@@ -4252,7 +4252,7 @@ This can&apos;t be undone.</translation>
         <translation>Loading…</translation>
     </message>
     <message>
-        <location line="+101"/>
+        <location line="+102"/>
         <source>Install</source>
         <translation>Install</translation>
     </message>

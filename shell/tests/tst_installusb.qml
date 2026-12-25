@@ -351,6 +351,31 @@ Item {
             compare(refused("package.no_manifest", "package.no_table"), damaged)
         }
 
+        // Inspect read nothing of the package but why it is refused: the page says no more than that.
+        function test_a_package_that_was_not_read_claims_nothing() {
+            start("admin")
+            openPackage("unbuilt")
+            const claims = ["installTrustBadge", "installAgeBadge", "installTrustRow", "installMeta", "installPermissionsSection", "installInformation"]
+            compare(page().title, "unbuilt", "the file's name")
+            for (const name of claims)
+                verify(!find(name).visible, name)
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Down)
+            verify(find("installButton").activeFocus, "Install is the one stop")
+            // A signature that does not hold and the block list are known all the same.
+            for (const known of [{ verdict: "bad-signature" }, { verdict: "revoked", revoked: true }]) {
+                page().info = Object.assign({}, page().info, known)
+                verify(find("installTrustBadge").visible, known.verdict)
+                verify(find("installTrustRow").visible, known.verdict)
+                verify(!find("installAgeBadge").visible, known.verdict)
+            }
+            closePackage()
+            openPackage("broken")
+            compare(page().title, "Broken Download")
+            for (const name of claims)
+                verify(find(name).visible, name)
+        }
+
         function test_the_unverified_package_is_blocked_until_developer_mode_is_on() {
             start("admin")
             openPackage("homebrew")
