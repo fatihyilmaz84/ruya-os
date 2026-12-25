@@ -3771,15 +3771,15 @@ for c in "silent|FAIL: PinItem steam:70: 0 HomeChanged" "stranger|FAIL: PinItem 
 done
 # RUY-1914: viewsjudge reads a GetViews reply (busctl --json=short): the pages with a view, every key of each.
 vj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" viewsjudge "$2" 2>&1; }
-vj_view() { # <sort> [<more keys>]
-    printf '{"source":{"type":"as","data":["rom","steam"]},"system":{"type":"as","data":[]},"query":{"type":"s","data":"a b"},"sort":{"type":"s","data":"%s"},"size":{"type":"s","data":"small"}%s}' "$1" "${2:-}"
+vj_view() { # <page> <sort> [<more keys>]
+    printf '"%s":{"source":{"type":"as","data":["rom","steam"]},"system":{"type":"as","data":[]},"query":{"type":"s","data":"a b"},"sort":{"type":"s","data":"%s"},"size":{"type":"s","data":"small"}%s}' "$1" "$2" "${3:-}"
 }
 vj_reply() { printf '{"type":"sa{sa{sv}}","data":["%s",{%s}]}' "$1" "$2"; }
-vj_two="$(vj_reply ok "\"games\":$(vj_view name),\"apps\":$(vj_view added)")"
+vj_two="$(vj_reply ok "$(vj_view games name),$(vj_view apps added)")"
 expect_contains "vm-library-check.sh viewsjudge: both pages, by name" "$(vj "$vj_two" "apps=rom,steam//a b/added/small games=rom,steam//a b/name/small")" "PASS: views_judge"
 expect_contains "vm-library-check.sh viewsjudge: another sort fails" "$(vj "$vj_two" "apps=rom,steam//a b/name/small games=rom,steam//a b/name/small")" "FAIL: views_judge"
 expect_contains "vm-library-check.sh viewsjudge: a page too many fails" "$(vj "$vj_two" "games=rom,steam//a b/name/small")" "FAIL: views_judge"
-expect_contains "vm-library-check.sh viewsjudge: a key too many fails" "$(vj "$(vj_reply ok "\"games\":$(vj_view name ',"colour":{"type":"s","data":"red"}')")" "games=rom,steam//a b/name/small")" "FAIL: views_judge"
+expect_contains "vm-library-check.sh viewsjudge: a key too many fails" "$(vj "$(vj_reply ok "$(vj_view games name ',"colour":{"type":"s","data":"red"}')")" "games=rom,steam//a b/name/small")" "FAIL: views_judge"
 expect_contains "vm-library-check.sh viewsjudge: none" "$(vj "$(vj_reply ok "")" "")" "PASS: views_judge"
 expect_contains "vm-library-check.sh viewsjudge: a status that is not ok fails" "$(vj "$(vj_reply failed "")" "")" "FAIL: views_judge"
 expect_contains "vm-library-check.sh viewsjudge: no reply fails" "$(vj "" "")" "no GetViews reply"
