@@ -189,8 +189,9 @@ Item {
             verify(!entry().shown)
         }
         function type(words) {
-            while (entry().text !== "")
+            for (let n = entry().text.length; n > 0; --n)
                 keyClick(Qt.Key_Backspace)
+            compare(entry().text, "")
             for (const c of words)
                 keyClick(c)
             compare(entry().text, words)
