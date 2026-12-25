@@ -391,7 +391,7 @@ Item {
                     tc.shell.destroy()
                     wait(50)
                 }
-                for (const percent of [125, 150, 200]) {
+                for (const percent of [100, 125, 150, 200]) {
                     init()
                     DeviceSettings.language = lang
                     setSize(percent, 0.05)
@@ -401,6 +401,12 @@ Item {
                     openHub()
                     Audio.setVolume(45)
                     shot("app-" + percent + "-" + lang)
+                    osdGone()
+                    Audio.toggleInputMute()
+                    tryVerify(() => find("hubTrayMicMuted").visible, 2000)
+                    shot("app-muted-" + percent + "-" + lang)
+                    Notifications.show(lang === "en" ? "Controller battery low" : "Kontrolcü pili zayıf", "warning", "", "", "", { urgency: "critical" })
+                    shot("app-toast-" + percent + "-" + lang)
                     tc.shell.destroy()
                     wait(50)
                 }
