@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Host fixtures for the input udev rules (06-input.md section 3, RUY-1063): 70-ruya-input.rules,
-71-ruya-input-pad.rules and 74-ruya-input-acl.rules, run in file order with stand-ins for systemd's
+"""Host fixtures for the input udev rules (06-input.md section 3, RUY-1063, RUY-2301): 69-ruya-input-uhid.rules,
+70-ruya-input.rules, 71-ruya-input-pad.rules and 74-ruya-input-acl.rules, run in file order with stand-ins for systemd's
 70-power-switch.rules and 70-uaccess.rules, by a small evaluator of the udev syntax these files use
-(match and parent-match keys, TEST with $id, ENV, TAG+= and TAG-=, OWNER, MODE, RUN, GOTO/LABEL).
+(match and parent-match keys, e"..." strings with their escapes, TEST with $id, ENV, TAG+= and TAG-=, OWNER, MODE, RUN, GOTO/LABEL).
 Each fixture is one event on a device chain with the marker files that exist; the outcome (origin,
 owner, mode, tags, LIBINPUT_IGNORE_DEVICE, the RUN programs) is compared with what the spec says.
 Prints PASS:/FAIL: lines and exits 1 on a failure. Run by test-vm-checks.sh.
@@ -15,7 +15,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 RULES = os.path.join(HERE, "..", "image", "rootfs", "usr", "lib", "udev", "rules.d")
 # systemd's own rules these files sort around (the lines that matter here, as Fedora ships them).
-POWER_SWITCH = 'SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEY}=="1", TAG+="power-switch"'
+POWER_SWITCH = ('SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_SWITCH}=="1", TAG+="power-switch"\n'
+                'SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEY}=="1", TAG+="power-switch"')
 UACCESS = 'SUBSYSTEM=="input", ENV{ID_INPUT_JOYSTICK}=="?*", TAG+="uaccess"'
 PARENT_KEYS = {"SUBSYSTEMS", "KERNELS", "DRIVERS"}
 
@@ -32,7 +33,7 @@ def bad(msg):
     print(f"FAIL: {msg}")
 
 
-TOKEN = re.compile(r'\s*([A-Z_]+(?:\{[^}]*\})?)\s*(==|!=|\+=|-=|=)\s*"((?:[^"\\]|\\.)*)"\s*(?:,|$)')
+TOKEN = re.compile(r'\s*([A-Z_]+(?:\{[^}]*\})?)\s*(==|!=|\+=|-=|=)\s*(e?)"((?:[^"\\]|\\.)*)"\s*(?:,|$)')
 
 
 def parse(text):
@@ -47,7 +48,9 @@ def parse(text):
             m = TOKEN.match(line, pos)
             if not m:
                 raise ValueError(f"cannot parse {line!r} at {pos}")
-            tokens.append((m.group(1), m.group(2), m.group(3)))
+            # e"..." is udev's string with C escapes; a plain string keeps its backslashes.
+            value = m.group(4).encode().decode("unicode_escape") if m.group(3) else m.group(4)
+            tokens.append((m.group(1), m.group(2), value))
             pos = m.end()
         lines.append(tokens)
     return lines
@@ -60,7 +63,10 @@ def glob_match(value, pattern):
 class Event:
     def __init__(self, action, chain, env, files=()):
         self.action, self.chain, self.env, self.files = action, chain, dict(env), set(files)
-        self.tags, self.owner, self.mode, self.run = set(), "root", None, []
+        # Every tag a rule set, one taken away again included: logind acts on the last tag of a device
+        # also after TAG-= (udevd leaves it in the message's CURRENT_TAGS).
+        self.ever = set()
+        self.tags, self.owner, self.group, self.mode, self.run = set(), "root", None, None, []
 
     def run_file(self, lines):
         label = None
@@ -122,10 +128,13 @@ class Event:
                 self.env[key[4:-1]] = val
             elif key == "TAG" and op == "+=":
                 self.tags.add(val)
+                self.ever.add(val)
             elif key == "TAG" and op == "-=":
                 self.tags.discard(val)
             elif key == "OWNER":
                 self.owner = val
+            elif key == "GROUP":
+                self.group = val
             elif key == "MODE":
                 self.mode = val
             elif key.startswith("RUN"):
@@ -136,7 +145,7 @@ class Event:
 
 
 def evaluate(action, chain, env, files=()):
-    order = ["70-ruya-input.rules", POWER_SWITCH, UACCESS, "71-ruya-input-pad.rules", "74-ruya-input-acl.rules"]
+    order = ["69-ruya-input-uhid.rules", POWER_SWITCH, "70-ruya-input.rules", UACCESS, "71-ruya-input-pad.rules", "74-ruya-input-acl.rules"]
     ev = Event(action, chain, env, files)
     for f in order:
         text = f if f.endswith('"') else open(os.path.join(RULES, f), encoding="utf-8").read()
@@ -159,6 +168,21 @@ def chain_usb(n, ev, driver="xpad"):
          "attrs": {"phys": "usb-0000:00:14.0-2/input0"}},
         {"subsystem": "usb", "kernel": "1-2:1.0", "devpath": "/devices/pci0000:00/usb1/1-2/1-2:1.0", "driver": driver},
     ]
+
+
+def chain_hid(hid, uevent, node="event20", sub="input", driver="playstation"):
+    """A node of the HID device at the devpath `hid`; the driver leaves the input device's phys empty."""
+    chain = [{"subsystem": sub, "kernel": node, "devpath": f"{hid}/{'input/input30' if sub == 'input' else 'hidraw'}/{node}"}]
+    if sub == "input":
+        chain.append({"subsystem": "input", "kernel": "input30", "devpath": f"{hid}/input/input30", "attrs": {"phys": ""}})
+    return chain + [{"subsystem": "hid", "kernel": hid.rsplit("/", 1)[1], "devpath": hid, "driver": driver,
+                     "attrs": {"uevent": uevent}}]
+
+
+def hid_uevent(ident, name, phys, uniq):
+    """The uevent file of a HID device, as hid-core writes it."""
+    return (f"DRIVER=playstation\nHID_ID={ident}\nHID_NAME={name}\nHID_PHYS={phys}\nHID_UNIQ={uniq}\n"
+            f"MODALIAS=hid:b{ident[:4]}g0001v0000054Cp00000CE6")
 
 
 OWN = "/run/ruya-input/own/"
@@ -187,6 +211,63 @@ def expect(name, ev, origin, owner, mode, tags_in=(), tags_out=(), libinput_igno
     if run is not None and ev.run != run:
         problems.append(f"RUN {ev.run}, not {run}")
     ok(name) if not problems else bad(f"{name}: {'; '.join(problems)}")
+
+
+UHID = "/devices/virtual/misc/uhid/"
+USB_DS = "/devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.3/0003:054C:0CE6.0009"
+DS = "0003:0000054C:00000CE6"
+# The nodes hid-playstation and hidraw make for one DualSense, with what 60-input-id.rules finds.
+DS_NODES = [
+    ("pad", "event20", "input", PAD),
+    ("motion", "event21", "input", {"ID_INPUT": "1", "ID_INPUT_ACCELEROMETER": "1"}),
+    ("touchpad", "event22", "input", {"ID_INPUT": "1", "ID_INPUT_TOUCHPAD": "1"}),
+    ("headset jack", "event23", "input", {"ID_INPUT": "1", "ID_INPUT_SWITCH": "1"}),
+    ("touchpad's mouse", "mouse0", "input", {"ID_INPUT": "1", "ID_INPUT_TOUCHPAD": "1"}),
+    ("hidraw", "hidraw3", "hidraw", {}),
+]
+
+
+def uhid_checks():
+    """RUY-2301: /dev/uhid and what is made through it."""
+    misc = [{"subsystem": "misc", "kernel": "uhid", "devpath": "/devices/virtual/misc/uhid"}]
+    for action in ("add", "change"):
+        ev = evaluate(action, misc, {})
+        expect(f"/dev/uhid is root's, 0660 ({action})", ev, "", "root", "0660")
+        ok(f"/dev/uhid's group is ruya-input ({action})") if ev.group == "ruya-input" else bad(f"/dev/uhid's group: {ev.group}")
+
+    # Ours, every node, at add and at change. The tags are never set, not set and taken away.
+    ours = hid_uevent(DS, "DualSense Wireless Controller", "ruya-input/pad1", "02:52:59:55:41:01")
+    for action in ("add", "change"):
+        for what, node, sub, env in DS_NODES:
+            ev = evaluate(action, chain_hid(UHID + "0003:054C:0CE6.0001", ours, node, sub), env)
+            name = f"our uhid pad's {what} node at {action}"
+            expect(f"{name}: own, ruya-input's, 0600, no setfacl", ev, "own", "ruya-input", "0600",
+                   tags_out=("uaccess", "power-switch"), libinput_ignore=True, run=[])
+            ok(f"{name}: no tag was ever set") if not ev.ever else bad(f"{name}: tagged {sorted(ev.ever)}")
+
+    # Root's stand-in for a USB pad, also one whose name spells the phys: hardware.
+    for name in ("DualSense Wireless Controller", "HID_PHYS=ruya-input/pad1"):
+        ev = evaluate("add", chain_hid(UHID + "0003:054C:0CE6.0002", hid_uevent(DS, name, "vm-check/pad0", "x")), PAD)
+        expect(f"root's uhid pad named {name!r} is trusted: hardware", ev, "trusted", "root", None,
+               tags_in=("uaccess",), run=[SETFACL])
+
+    # What a remote device chooses is its name (and, over USB, its serial), a line break included: hardware all the same.
+    fake = "x\nHID_PHYS=ruya-input/pad1"
+    for what, hid, uevent in (
+            ("a Bluetooth LE pad (bluetoothd's uhid device)", UHID + "0005:054C:0CE6.0003",
+             hid_uevent("0005:0000054C:00000CE6", fake, "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66")),
+            ("a USB DualSense", USB_DS, hid_uevent(DS, fake, "usb-0000:00:14.0-2/input3", fake))):
+        ev = evaluate("add", chain_hid(hid, uevent), PAD)
+        expect(f"{what} whose name spells our phys is hardware", ev, "", "root", None, tags_in=("uaccess",), run=[SETFACL])
+        ev = evaluate("add", chain_hid(hid, uevent, "hidraw3", "hidraw"), {})
+        expect(f"{what} whose name spells our phys: its hidraw node is untouched", ev, "", "root", None, run=[])
+
+    # A profile's own uinput device gains nothing: it has no HID parent and no place under misc/uhid.
+    chain = chain_virtual(45, 35, "ruya-input/pad1")
+    chain[1]["attrs"]["uevent"] = 'NAME="' + fake + '"\nPHYS="ruya-input/pad1"'
+    ev = evaluate("add", chain, PAD)
+    expect("a profile's uinput pad with our phys in its name and phys is foreign", ev, "foreign", "ruya-input", "0600",
+           tags_out=("uaccess", "power-switch"), libinput_ignore=True, run=[])
 
 
 def main():
@@ -240,6 +321,7 @@ def main():
            run=[SETFACL])
     ev = evaluate("add", chain_usb(6, 5, "usbhid"), KBD)
     expect("a USB keyboard: uaccess and power-switch", ev, "", "root", None, tags_in=("uaccess", "power-switch"))
+    uhid_checks()
     # A uhid device (a Bluetooth LE pad through BlueZ) has a parent: hardware.
     uhid = [
         {"subsystem": "input", "kernel": "event20", "devpath": "/devices/virtual/misc/uhid/0005:045E:0B13.0001/input/input30/event20"},
