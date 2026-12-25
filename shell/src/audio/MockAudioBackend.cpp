@@ -53,6 +53,7 @@ MockAudioBackend::MockAudioBackend(QObject *parent)
 {
     m_trialTimer.setSingleShot(true);
     m_trialTimer.setInterval(ConfirmMs);
+    m_trialTimer.setTimerType(Qt::PreciseTimer);    // a coarse one may run 5 % late: 15 s would be shown as 16
     connect(&m_trialTimer, &QTimer::timeout, this, &MockAudioBackend::expireOutput);
     initState();
 }
