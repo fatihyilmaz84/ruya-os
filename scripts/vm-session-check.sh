@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # modes: check clean display display-clean duplicate-id frozen-adopt frozen-kill kill restart security services-lost shutdown shutdown-verify sleep steam-pause
 # signs-out: shutdown
+# needs: profile services-lost
 # Checks ruya-session (org.ruyaos.Session1, T-162) inside a running VM, as root. It builds a tiny
 # local Flatpak repository (one runtime made of the guest's own bash and sleep, two command-line
 # apps: one that sleeps, one that exits 3), installs it system-wide,
@@ -137,6 +138,8 @@ enabled_linger=no
 # apps are frozen as they start; frozen_sign_in signs it in again. The flag is yes in between: an aborted run
 # (Ctrl-C, ssh drop, a failed step) must not leave the VM locked.
 locked_console=no
+# RUY-2308 (`steam-pause`, on a player's own console): the state it was found in (vm_console_state.py), put back at the end.
+found_state=""
 # RUY-2300 (`frozen-kill`): the shell is held (SIGSTOP) while an app is frozen, since its sweep thaws a Freeze it did not
 # ask for (as in vm-x11-check.sh).
 held_shell=no
@@ -176,6 +179,10 @@ restore_vm() {
     if [ "$locked_console" = yes ]; then
         echo "restore: signing $pid in again (the run ended with the console locked)"
         case "$(sign_in "$pid")" in 'suu "ok"'*) locked_console=no ;; esac
+    fi
+    if [ -n "$found_state" ]; then
+        python3 "$here/vm_console_state.py" restore "$found_state" || { echo "FAIL: the console is not as it was found"; exit 1; }
+        rm -f "$found_state"; found_state=""
     fi
 }
 trap restore_vm EXIT
@@ -1164,7 +1171,11 @@ steam-pause)
     pair="$(running | steam_pair)"
     [ "$pair" != none ] || { echo "STEAM PAUSE CHECK NOT RUN: no Steam instance with a game child is running for $active"; exit 2; }
     steam_inst="${pair%%|*}"; rest="${pair#*|}"; game_inst="${rest%%|*}"; appid="${rest#*|}"
-    [ -f /root/vm-inject-key.py ] || { echo "STEAM PAUSE CHECK NOT RUN: /root/vm-inject-key.py is missing"; exit 2; }
+    for f in vm-inject-key.py vm_walk.py vm_uinput_trust.py vm_console_state.py; do
+        [ -f "$here/$f" ] || { echo "STEAM PAUSE CHECK NOT RUN: $here/$f is missing"; exit 2; }
+    done
+    python3 "$here/vm_console_state.py" save "${CHECK_TMP:-/tmp}/ruya-found.json" || { echo "STEAM PAUSE CHECK NOT RUN: the console's state cannot be read"; exit 2; }
+    found_state="${CHECK_TMP:-/tmp}/ruya-found.json"
     echo "info: $user, Steam $steam_inst, game steam:$appid ($game_inst)"
     # The cgroup freezer state of one unit of the user's manager (the cgroup.events line "frozen <0|1>").
     cg_frozen() {
@@ -1189,7 +1200,8 @@ steam-pause)
     before="$(wc -l < "$clog" 2>/dev/null || echo 0)"
     # RUY-1250: Steam and its game idle; their scopes are followed over the one connection.
     quiet_window "$user" "30 s with Steam and its game idle"
-    python3 /root/vm-inject-key.py guide
+    guide_at="$(date +%s.%N)"
+    python3 "$here/vm-inject-key.py" guide
     sleep 3
     for sc in $game_scopes; do [ "$(cg_frozen "$sc")" = 1 ] && ok "the game's scope $sc is frozen" || bad "the game's scope $sc is not frozen"; done
     for sc in $own_scopes; do [ "$(cg_frozen "$sc")" = 0 ] && ok "Steam's scope $sc runs" || bad "Steam's scope $sc is frozen"; done
@@ -1205,7 +1217,7 @@ steam-pause)
     else
         echo "info: no connection_log at $clog (not checked)"
     fi
-    python3 /root/vm-inject-key.py return
+    python3 "$here/vm-inject-key.py" --since "$guide_at" 'return@quickMenuItem_app:.*' || { bad "Resume was not pressed"; exit 1; }
     sleep 3
     for sc in $game_scopes $own_scopes; do [ "$(cg_frozen "$sc")" = 0 ] && ok "after Resume $sc runs" || bad "after Resume $sc is frozen"; done
     [ "$(cg_frozen "$steam_inst")" = 0 ] && ok "after Resume the Steam unit runs" || bad "after Resume the Steam unit is frozen"

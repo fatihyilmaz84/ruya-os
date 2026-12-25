@@ -599,8 +599,8 @@ shell_check() {
 
 # The start `close` and `shutdown` share (RUY-611, RUY-1238): a seated test pad (vm-input-probe.py, `pad_secs`
 # seconds, immune to the SSH session's hang-up), the Wayland test app launched as $me and in front with its virtual
-# pad, then the Guide's Hub over it, which freezes it and keeps that pad. Sets the caller's `inst`, `padpid` and
-# `node_before`; returns 1 after a FAIL that leaves nothing to check (the pad stopped again). Needs the shell, the
+# pad, then the Guide's Hub over it, which freezes it and keeps that pad. Sets the caller's `inst`, `padpid`,
+# `node_before` and `hub_since` (when Guide was pressed: the shell's focus lines count from there, vm_walk.py); returns 1 after a FAIL that leaves nothing to check (the pad stopped again). Needs the shell, the
 # Wayland test app, the probe and vm-inject-key.py in /root, like shell_check.
 hub_over_test_app() { # <pad_secs>
     local wclient=${fixture_ns}.TestWaylandClient ssvc=org.ruyaos.Session1 spath=/org/ruyaos/Session1 out n=0
@@ -623,6 +623,7 @@ hub_over_test_app() { # <pad_secs>
     wait_pad present 5 && ok "the test pad has a virtual pad for $me ($(virtual_pad))" || bad "no virtual pad with the app in front"
     node_before="$(virtual_pad)"
 
+    hub_since="$(date +%s.%N)"
     python3 /root/vm-inject-key.py guide >/dev/null 2>&1
     wait_route overlay 10 && ok "Guide opened the Hub: the route is overlay" || bad "with the Hub open the route reads '$(route_now)'"
     n=0; until [ "$(frozen_count)" -ge 1 ] || [ "$n" -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
@@ -634,12 +635,13 @@ hub_over_test_app() { # <pad_secs>
 close_check() {
     echo "--- Close app from the Hub keeps the pads until the game has exited (RUY-611)"
     local ssvc=org.ruyaos.Session1 spath=/org/ruyaos/Session1
-    local inst padpid node_before closets unit_ts destroyed_ts first n=0
+    local inst padpid node_before hub_since closets unit_ts destroyed_ts first out n=0
     hub_over_test_app 300 || return
 
     # The app's row is focused when the Hub opens: Menu opens its options on Resume, Down is Close app, Return (RUY-2034).
     closets="$(date +%s.%N)"
-    python3 /root/vm-inject-key.py menu down return >/dev/null 2>&1
+    out="$(python3 /root/vm-inject-key.py --since "$hub_since" 'menu@quickMenuItem_app:.*' down return@optionsMenu 2>&1)" \
+        || { bad "Close app was not pressed: $out"; kill "$padpid"; stop_all_apps >/dev/null 2>&1; return; }
     n=0
     until ! runuser -u ruya-shell -- busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>/dev/null | grep -q "$inst" || [ "$n" -ge 100 ]; do
         sleep 0.1; n=$((n + 1))
@@ -688,11 +690,12 @@ shutdown_state=/root/vm-input-shutdown-instance
 shutdown_check() {
     echo "--- a game frozen behind Home keeps its pads through the system going down (RUY-1238): before the reboot"
     local ssvc=org.ruyaos.Session1 spath=/org/ruyaos/Session1
-    local inst padpid node_before
+    local inst padpid node_before hub_since out
     rm -f "$shutdown_state"
     hub_over_test_app 900 || return              # the pad outlives this SSH session until the reboot
     # The app's row is focused when the Hub opens and nothing else runs: Down is Home, Return.
-    python3 /root/vm-inject-key.py down return >/dev/null 2>&1
+    out="$(python3 /root/vm-inject-key.py --since "$hub_since" down return@quickMenuItem_home 2>&1)" \
+        || { bad "Home was not pressed: $out"; kill "$padpid"; return; }
     sleep 2                                      # Home and the route settle; a Close would have ended it by now
     runuser -u ruya-shell -- busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>/dev/null | grep -q "$inst" \
         && ok "the game still runs ($inst)" || { bad "the game is gone: Down, Return did not choose Home"; kill "$padpid"; return; }

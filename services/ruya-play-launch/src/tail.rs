@@ -5,6 +5,10 @@
 //! only when the game ended with an error within [`WINDOW`] of its start ([`worth_telling`]). Of a game that
 //! runs on, nothing is kept and nothing is said.
 //!
+//! Others write there too, and more: the graphics drivers say several lines for every device they try, while
+//! Wine names the missing DLL once. So Wine's errors have the first right to a place, its loader's before the
+//! others (RUY-2308).
+//!
 //! **The text is the game's**, so it is foreign: one line stays one line, without control characters
 //! or direction overrides ([`ruya_ids::plain_char`]), at most [`CHARS`] characters, and a path below
 //! the player's home is cut to its last part.
@@ -33,7 +37,36 @@ pub fn worth_telling(status: u8, exit_ok: &BTreeSet<u8>, stopped: bool, took: Du
     status != 0 && !exit_ok.contains(&status) && !stopped && took <= WINDOW
 }
 
-/// The last [`LINES`] lines of a stream.
+/// What a line is worth when there are more than [`LINES`], the most worth keeping last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Worth {
+    /// Not Wine's errors: the drivers, the runtime, the game itself.
+    Other,
+    /// Wine's `err:` channel.
+    Wine,
+    /// Wine's loader, `err:module:`: which DLL is missing.
+    Loader,
+}
+
+/// The [`Worth`] of a line. Wine writes `err:module:import_dll ...`, after the ids of the process and the thread when it
+/// says them (`0150:err:openxr:...`).
+fn worth(line: &[u8]) -> Worth {
+    let first = line
+        .trim_ascii_start()
+        .split(u8::is_ascii_whitespace)
+        .next();
+    let mut parts = first.unwrap_or_default().split(|b| *b == b':');
+    if !parts.any(|p| p == b"err") {
+        return Worth::Other;
+    }
+    match parts.next() {
+        None => Worth::Other, // the word alone, without a channel's colon
+        Some(b"module") => Worth::Loader,
+        Some(_) => Worth::Wine,
+    }
+}
+
+/// The last [`LINES`] lines of a stream; of more than that, the ones of the most [`Worth`].
 #[derive(Debug, Default)]
 pub struct Tail {
     lines: VecDeque<Vec<u8>>,
@@ -62,10 +95,12 @@ impl Tail {
             self.open.clear();
             return;
         }
-        if self.lines.len() == LINES {
-            self.lines.pop_front();
-        }
         self.lines.push_back(std::mem::take(&mut self.open));
+        if self.lines.len() > LINES {
+            // min_by_key gives the first of equals: the oldest.
+            let least = (0..self.lines.len()).min_by_key(|&i| worth(&self.lines[i]));
+            self.lines.remove(least.unwrap_or(0));
+        }
     }
 
     /// The lines as they may be told, the oldest first; `home` is the player's home folder.
@@ -185,6 +220,50 @@ mod tests {
         }
         assert_eq!(tail.told(None), ["one", "two", "three"]);
         assert!(told(b"").is_empty());
+    }
+
+    /// The lines of a console on 0.0.134 (`launch-windows`), where the DLL's was pushed out.
+    #[test]
+    fn the_missing_dll_is_told_whatever_else_is_written() {
+        let driver = "radv/amdgpu: failed to initialize device.\n\
+                      MESA: info: could not get caps: Function not implemented\n\
+                      MESA: error: vdrm_device_connect failed\n";
+        let dll = "0148:err:module:import_dll Library NOSUCH.dll (which is needed by L\"C:\\\\check.exe\") not found";
+        let xr = "0148:err:openxr:get_vulkan_extensions Error getting openxr_vulkan_instance_extensions, status 0x2.";
+        let all = format!("{driver}{dll}\n{}{xr}\n", driver.repeat(4));
+        let lines = told(all.as_bytes());
+        assert_eq!(lines.len(), LINES);
+        assert_eq!(lines[0], dll, "the oldest first");
+        assert_eq!(
+            lines[1..7],
+            driver.repeat(2).lines().collect::<Vec<_>>()[..]
+        );
+        assert_eq!(lines[7], xr);
+        // Other errors of Wine do not push it out either, and another line then has no place.
+        let xrs = format!("{xr}\n").repeat(20);
+        let lines = told(format!("{dll}\n{xrs}{driver}").as_bytes());
+        assert_eq!(lines[0], dll);
+        assert_eq!(lines[1..], [xr; LINES - 1]);
+        // Of the loader's own, the last ones.
+        let own: Vec<String> = (1..=9).map(|n| format!("err:module:f {n}")).collect();
+        assert_eq!(told(own.join("\n").as_bytes()), own[1..]);
+    }
+
+    #[test]
+    fn a_line_is_worth_what_its_channel_is() {
+        for (line, want) in [
+            ("err:module:import_dll x", Worth::Loader),
+            ("0024:0028:err:module:f x", Worth::Loader),
+            ("0150:err:ole:f module: x", Worth::Wine),
+            (" err: L\"x\"", Worth::Wine),
+            ("MESA: error: x", Worth::Other),
+            ("warn:module:f err:module:x", Worth::Other),
+            ("my err:module: x", Worth::Other),
+            ("err", Worth::Other),
+            ("", Worth::Other),
+        ] {
+            assert_eq!(worth(line.as_bytes()), want, "{line}");
+        }
     }
 
     #[test]
