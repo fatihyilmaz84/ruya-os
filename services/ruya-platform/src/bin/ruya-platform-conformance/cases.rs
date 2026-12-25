@@ -1114,6 +1114,18 @@ impl Ctx {
         }
     }
 
+    /// The mock's StartMove: a move to `location` the shell started for `profile`; its job id.
+    fn start_move(&self, profile: &str, location: &str) -> Result<String, String> {
+        let (status, job) = self.mock_pair("StartMove", &(profile, location))?;
+        if status == Status::Ok.as_str() && !job.is_empty() {
+            Ok(job)
+        } else {
+            Err(format!(
+                "{MOCK}.StartMove {profile} {location}: {status} {job:?}"
+            ))
+        }
+    }
+
     /// The mock's SetImportAvailable: a drive came (true) or the last one went.
     fn set_import_available(&self, available: bool) -> Result<(), String> {
         self.mock_ok("SetImportAvailable", &(available,))
@@ -3009,6 +3021,23 @@ const CASES: &[Case] = &[
                 return Err(format!("ListJobs: {jobs}, expected {ended}"));
             }
             Ok(())
+        },
+    },
+    Case {
+        name: "the-manager-follows-a-move-of-the-shell",
+        covers: &[JOB_CHANGED, LIST_JOBS],
+        run: |ctx| {
+            let mut m = ctx.registered_manager()?;
+            let job = ctx.start_move(PROFILE, "internal")?;
+            let running = format!("{job}:running:true:internal:0,0,0");
+            ctx.signal(&mut m, 0, &format!("JobChanged {running}"))?;
+            let jobs = ctx.roms(&mut m, "jobs 0", LIST_JOBS, Status::Ok)?;
+            if !jobs.split('|').any(|w| w == running) {
+                return Err(format!("ListJobs: {jobs}, expected {running}"));
+            }
+            ctx.mock_ok("FinishJob", &(job.as_str(), "ok"))?;
+            let ended = format!("{job}:finished:true:internal:3,2,6100000000");
+            ctx.signal(&mut m, 0, &format!("JobChanged {ended}"))
         },
     },
     Case {

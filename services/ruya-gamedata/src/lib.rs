@@ -44,6 +44,7 @@ pub mod location_changes;
 pub mod locations;
 pub mod manage;
 pub mod missed;
+pub mod move_job;
 pub mod mover;
 pub mod open;
 pub mod pending;
@@ -57,5 +58,7 @@ pub mod status;
 #[cfg(test)]
 pub(crate) mod testsupport;
 mod twins;
+#[cfg(test)]
+mod two_faults;
 pub mod volume;
 pub mod worker;

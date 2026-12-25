@@ -10,6 +10,7 @@ QVariantMap gameDataJobRecord(const GameDataJob &job, const QString &profile)
         {QStringLiteral("service"), QStringLiteral("gamedata")},
         {QStringLiteral("kind"), d.value(QStringLiteral("kind")).toString()},
         {QStringLiteral("title"), d.value(QStringLiteral("title")).toString()},
+        {QStringLiteral("location"), d.value(QStringLiteral("location")).toString()},
         {QStringLiteral("state"), d.value(QStringLiteral("state")).toString()},
         {QStringLiteral("status"), d.value(QStringLiteral("status")).toString()},
         {QStringLiteral("reason"), d.value(QStringLiteral("reason")).toString()},
@@ -26,6 +27,8 @@ QVariantMap gameDataJobRecord(const GameDataJob &job, const QString &profile)
         {QStringLiteral("duplicates"), d.value(QStringLiteral("duplicates")).toUInt()},
         {QStringLiteral("notGames"), d.value(QStringLiteral("not_games")).toUInt()},
         {QStringLiteral("problems"), d.value(QStringLiteral("problems")).toUInt()},
+        {QStringLiteral("moved"), d.value(QStringLiteral("moved")).toUInt()},
+        {QStringLiteral("bytesMoved"), d.value(QStringLiteral("bytes_moved")).toULongLong()},
         {QStringLiteral("mine"), !profile.isEmpty() && job.owner == profile},
     };
 }

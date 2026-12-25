@@ -7552,6 +7552,16 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>A ROM move is running. It waits until the console wakes.</source>
+        <translation>Bir ROM taşıma işlemi sürüyor. Konsol uyanana kadar bekler.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A ROM move is running and has to start again.</source>
+        <translation>Süren ROM taşıma işleminin baştan başlaması gerekecek.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>An update is downloading. It waits until the console wakes.</source>
         <translation>Bir güncelleme indiriliyor. Konsol uyanana kadar bekler.</translation>
     </message>

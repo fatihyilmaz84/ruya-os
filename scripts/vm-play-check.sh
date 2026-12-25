@@ -159,6 +159,12 @@
 #          it back; a fourth launch reads the first build's check.ini (edition=1), beside.txt and the prefix
 #          save keep counting (4) and game_build is the first build again; the next build installs again over
 #          it and a fifth launch is edition=2, counting on (5). (The native rollback mode has the rest.)
+#          RUY-2272: none of these launches left a line of the game in the journal; then a build whose check.exe
+#          needs a DLL nobody has (NOSUCH.dll) crashes, and the journal has the launcher's lines that name it, no
+#          path of the player's home in them
+#          RUY-2273: then a build whose command is hello.exe, which runs until it is closed: Stop ends it within
+#          10 s (it took systemd's 30 s while Wine's pad helper outlived the game; a NOTE says when that helper was
+#          not there to outlive it), and a start right after works
 #          RUY-1039: in the app's sandbox, with the runner's files/lib/x86_64-linux-gnu first in
 #          LD_LIBRARY_PATH as the proton script has it, libSDL2, libSDL3, libudev, libvulkan, libfreetype,
 #          libgnutls and libpulse each load (a child process per library: an abort is a FAIL line); and
@@ -204,7 +210,8 @@
 #          command set to ${game}/Program/check.exe and permissions.multiarch true (what launch-windows installs)
 #   bumpbuild host fixtures only: `bumpbuild <in.zip> <out.zip> <path> <text>` copies a package as its next
 #          build (build+1) with payload/<path> holding <text> and its play.files line updated (size, SHA-256);
-#          prints the new build (launch-windows installs it as the update)
+#          prints the new build (launch-windows installs it as the update); with `<old> <new>` for <text> the
+#          file keeps its bytes but for the one place that says <old>
 #   modpath host fixtures only: `modpath <check.txt>` prints the module= path of check.exe's report as the
 #          Unix path Wine maps it to (Z:\a\b is /a/b); nothing and status 1 for another drive or no line
 #   lstate host fixtures only: `lstate <state.json>` prints the launcher's status file as
@@ -573,17 +580,24 @@ PY
 # bump_build <in.zip> <out.zip> <path> <text>: the next build of a package (play.json build+1) whose
 # file payload/<path> holds <text>, its play.files line given the new size and SHA-256 (the package
 # stays unsigned, as launch-windows installs it); prints the new build. What launch-windows installs as
-# the update (RUY-1019).
+# the update (RUY-1019). With two texts instead of one the file keeps its bytes, but the first text, which is in it
+# once, is the second (RUY-2272: the name of a DLL nobody has).
 bump_build() {
     python3 -I - "$@" <<'PY'
 import hashlib, json, sys, zipfile
-src, out, rel, text = sys.argv[1:5]
-path, data = "payload/" + rel, text.encode()
+src, out, rel = sys.argv[1:4]
+path, texts = "payload/" + rel, [t.encode() for t in sys.argv[4:6]]
 z = zipfile.ZipFile(src)
 roots = [n[: -len("play.json")] for n in z.namelist() if n.endswith("play.json") and n.count("/") <= 1]
 if len(roots) != 1 or (roots[0] + path) not in z.namelist():
     sys.exit("bump_build: %s has no single play.json or no %s" % (src, path))
 root, build = roots[0], None
+data = texts[0]
+if len(texts) == 2:
+    data = z.read(root + path)
+    if data.count(texts[0]) != 1:
+        sys.exit("bump_build: %s is not in %s once" % (sys.argv[4], path))
+    data = data.replace(*texts)
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as o:
     for i in z.infolist():
         b, name = z.read(i.filename), i.filename[len(root):]
@@ -1197,7 +1211,7 @@ if [ "$mode" = lstate ]; then
     exit $?
 fi
 if [ "$mode" = bumpbuild ]; then
-    bump_build "${2:?in.zip}" "${3:?out.zip}" "${4:?path}" "${5:?text}"
+    bump_build "${2:?in.zip}" "${3:?out.zip}" "${4:?path}" "${5:?text}" ${6+"$6"}
     exit $?
 fi
 if [ "$mode" = modpath ]; then
@@ -1799,6 +1813,66 @@ launch_windows_rollback() {
     [ "$got" = "$want" ] && ok "the status file records build $next's tree again: $got" || bad "the launcher's status file after the second update says '$got', want '$want'"
 }
 
+# pad_helper: is there a winedevice.exe that catches SIGTERM (signal 15, bit 14 of SigCgt), the process that outlives
+# a stopped game (RUY-2273)?
+pad_helper() {
+    local s
+    for s in /proc/[0-9]*/status; do
+        [ "$(sed -n 's/^Name:[[:space:]]*//p' "$s" 2>/dev/null)" = winedevice.exe ] || continue
+        [ $((0x$(sed -n 's/^SigCgt:.*\(....\)$/\1/p' "$s" 2>/dev/null) & 0x4000)) -ne 0 ] && return 0
+    done
+    return 1
+}
+
+# up_within <seconds> <command...>: the command is true by then.
+up_within() {
+    local end=$((SECONDS + $1))
+    shift
+    until "$@"; do
+        [ "$SECONDS" -lt "$end" ] || return 1
+        sleep 1
+    done
+}
+
+# told_lines <since>: what the launcher told of a game's stderr since then (RUY-2272).
+told_lines() { journalctl --since "$1" -o cat 2>/dev/null | grep -aF 'ruya-play-launch: | '; }
+
+# launch_windows_ends <app> <package> <n> <since>: how a Windows game ends, launches <n> to <n>+2 of <app>, made from
+# <package> (installed now). First the game that dies while it loads (RUY-2272; <since>: the first launch of this mode),
+# then the Stop of one that runs (RUY-2273). Returns 1 when a step the rest needs failed.
+launch_windows_ends() {
+    local app="$1" pkg="$2" n="$3" since="$4" build got t0 took t
+    echo "--- a game that dies while it loads says why"
+    [ -z "$(told_lines "$since")" ] && ok "the journal has nothing of the games that ended normally" || bad "the journal has lines of a normal game: $(told_lines "$since" | head -2)"
+    build="$(bump_build "$pkg" "$work/launchwindows-nodll.play.zip" Program/check.exe WS2_32.dll NOSUCH.dll)" || { bad "bump_build: no copy of check.exe that needs NOSUCH.dll"; return 1; }
+    install -m 0600 "$work/launchwindows-nodll.play.zip" "$state/incoming/vm-play-check.play.zip"
+    got="$(install_wait "$state/incoming/vm-play-check.play.zip")"
+    [ "$got" = ok ] && ok "build $build, whose check.exe needs NOSUCH.dll, installs" || { bad "build $build: $got"; return 1; }
+    t="$(date '+%Y-%m-%d %H:%M:%S')"
+    start_app "$app" "$n" || return 1
+    expect_exit "$app" "$n" 300 '[1-9]* crashed' "a game without its DLL ends with an error" || return 1
+    got="$(told_lines "$t")"
+    case "$got" in *NOSUCH.dll*) ok "the journal names the DLL: $(echo "$got" | grep -aF NOSUCH.dll | head -1)" ;; *) bad "the journal does not name NOSUCH.dll: ${got:-no line of the game}" ;; esac
+    case "$got" in *"ruya-$lprof"*) bad "a line has a path of the player's home: $got" ;; *) ok "no path of the player's home is in the lines" ;; esac
+    echo "--- Stop ends a running game at once"
+    build=$((build + 1))
+    patch_manifest "$pkg" "$work/launchwindows-runs.play.zip" "{\"build\": $build, \"run\": {\"command\": [\"\${game}/Program/hello.exe\"]}}" || { bad "no copy of the sample that runs hello.exe"; return 1; }
+    install -m 0600 "$work/launchwindows-runs.play.zip" "$state/incoming/vm-play-check.play.zip"
+    got="$(install_wait "$state/incoming/vm-play-check.play.zip")"
+    [ "$got" = ok ] && ok "build $build, which runs hello.exe, installs" || { bad "build $build: $got"; return 1; }
+    n=$((n + 1))
+    start_app "$app" "$n" || return 1
+    up_within 300 pgrep -x hello.exe >/dev/null && ok "hello.exe runs" || { bad "no hello.exe within 300 s"; return 1; }
+    up_within 30 pad_helper && ok "Wine's pad helper runs and catches SIGTERM" || echo "NOTE: no winedevice.exe that catches SIGTERM: this Stop does not show that the helper is ended"
+    t0="$(date +%s)"
+    stop_wait "$app" "$n" "Stop ends the running game" || return 1
+    took=$(($(date +%s) - t0))
+    [ "$took" -le 10 ] && ok "it was over within $took s" || bad "it took $took s: something of the game outlived it (systemd's stop timeout is 30 s)"
+    n=$((n + 1))
+    start_app "$app" "$n" || return 1
+    stop_wait "$app" "$n" "a start right after the Stop works, and ends"
+}
+
 # launch-windows: the Windows sample, offline, with a 32-bit command-line program.
 launch_windows_checks() {
     local app="play.$appid" user="ruya-$lprof" data pdir report runner perms want got ref game module next
@@ -1900,6 +1974,7 @@ launch_windows_checks() {
     [ ! -e "$data/.ruya-play/game.new" ] && ok "no rebuild is left half-done (no game.new)" || bad "$data/.ruya-play/game.new is still there after the update"
     launch_windows_rollback "$app" "$report" "$game" "$data" "$next" "$runner" || return
     offline off "$work" && lrouted=0 || bad "the default routes could not be restored"
+    launch_windows_ends "$app" "$work/launchwindows-next.play.zip" 6 "$lsince" || return
     avc_checks
     sigsys_checks
 }

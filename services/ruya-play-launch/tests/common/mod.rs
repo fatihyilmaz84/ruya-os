@@ -192,7 +192,7 @@ pub fn base_env() -> BTreeMap<String, String> {
 /// `prepare` with these arguments and the default environment.
 pub fn launch(os: &mut FakeOs, args: &[&str]) -> Result<Command, Failure> {
     let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-    ruya_play_launch::prepare(os, &mut FakeDoor::new(), &args, &base_env())
+    ruya_play_launch::prepare(os, &mut FakeDoor::new(), &args, &base_env()).map(|g| g.command)
 }
 
 /// The status file as the launcher left it.

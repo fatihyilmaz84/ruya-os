@@ -297,6 +297,9 @@ fn needs_multiarch(source: &dyn Source, p: &Package, warnings: &mut Vec<Item>) {
     let setup = run.setup.iter().enumerate();
     let commands = std::iter::once(("/run/command/0".to_string(), &run.command))
         .chain(setup.map(|(i, s)| (format!("/run/setup/{i}/command/0"), &s.command)));
+    // The launcher makes a 32-bit prefix only for Wine: Proton's is always a 64-bit one.
+    let arch = run.prefix.as_ref().and_then(|p| p.arch.as_deref());
+    let win32 = run.runner == "wine" && arch == Some("win32");
     let table = TableIndex::new(&p.files);
     let mut seen = BTreeSet::new();
     for (at, command) in commands {
@@ -310,7 +313,7 @@ fn needs_multiarch(source: &dyn Source, p: &Package, warnings: &mut Vec<Item>) {
         let read = source
             .open(&program)
             .and_then(|f| f.take(pe::HEAD_BYTES).read_to_end(&mut head));
-        if read.is_ok() && pe::is_32_bit(&head) {
+        if read.is_ok() && pe::is_32_bit(&head, win32) {
             warnings.push(Item::new(
                 codes::RUN_NEEDS_MULTIARCH,
                 at,

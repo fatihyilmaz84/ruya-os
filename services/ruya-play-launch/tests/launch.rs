@@ -11,6 +11,7 @@ use ruya_play_launch::os::{Exit, LaunchOs, MAX_COPY_DEPTH};
 use ruya_play_launch::plan::{substitute, Places};
 use ruya_play_launch::runners::{scan, MAX_RUNNER_DIRS};
 use ruya_play_launch::state::{RunnerInUse, State};
+use ruya_play_launch::windows::Server;
 use ruya_play_launch::Failure;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -69,7 +70,9 @@ fn winearch_is_set_only_when_the_prefix_is_created() {
     assert_eq!(first.env.get("WINEARCH").map(String::as_str), Some("win64"));
     let mut env = base_env();
     env.insert("WINEARCH".into(), "win32".into());
-    let second = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env).unwrap();
+    let second = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env)
+        .unwrap()
+        .command;
     assert_eq!(
         second.env.get("WINEARCH"),
         None,
@@ -295,7 +298,9 @@ fn proton_outside_steam_has_a_game_id_of_zero_that_nothing_overrides() {
     env.insert("SteamAppId".into(), "620".into());
     env.insert("SteamGameId".into(), "620".into());
     env.insert("UMU_ID".into(), "umu-620".into());
-    let cmd = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env).unwrap();
+    let cmd = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env)
+        .unwrap()
+        .command;
     assert_eq!(cmd.env["SteamAppId"], "0", "an inherited id is replaced");
     assert_eq!(cmd.env["SteamGameId"], "0");
     assert!(
@@ -335,16 +340,22 @@ fn every_kind_gets_the_working_folder_as_pwd() {
     let mut env = base_env();
     env.insert("PWD".into(), "/somewhere/else".into());
     let mut os = Game::native().install();
-    let cmd = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env).unwrap();
+    let cmd = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env)
+        .unwrap()
+        .command;
     assert_eq!(cmd.cwd, "/app/payload");
     assert_eq!(cmd.env["PWD"], cmd.cwd);
     let mut os = Game::wine().install();
-    let cmd = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env).unwrap();
+    let cmd = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env)
+        .unwrap()
+        .command;
     assert_eq!(cmd.env["PWD"], "/app/payload");
     assert_eq!(os.runs[0].env["PWD"], os.runs[0].cwd, "a setup step too");
     // run.cwd moves it along.
     let mut os = proton_os(Some("${data}/work"));
-    let cmd = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env).unwrap();
+    let cmd = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env)
+        .unwrap()
+        .command;
     assert_eq!(cmd.cwd, format!("{DATA}/work"));
     assert_eq!(cmd.env["PWD"], cmd.cwd);
     assert_eq!(os.runs[0].env["PWD"], os.runs[0].cwd);
@@ -1117,7 +1128,7 @@ fn a_launch_that_stops_before_the_game_leaves_no_declared_codes() {
 #[test]
 fn a_panic_of_the_launcher_is_its_own_failure_status() {
     use ruya_play_format::limits::MAX_EXIT_CODE;
-    let status = ruya_play_launch::failure_status(|| panic!("a bug (this test's)"));
+    let status = ruya_play_launch::launcher_status(|| panic!("a bug (this test's)"));
     assert_eq!(status, 125);
     assert!(status > MAX_EXIT_CODE, "no package can declare it");
 }
@@ -1130,4 +1141,44 @@ fn the_program_ends_its_own_failures_with_125() {
         .expect("the launcher runs");
     assert_eq!(out.status.code(), Some(125));
     assert!(!out.stderr.is_empty(), "it says why");
+}
+
+/// Which games the launcher stays the parent of (RUY-2273): every kind with a prefix, no other; and
+/// the name it knows their Wine server by.
+#[test]
+fn only_a_game_under_wine_or_proton_is_run_by_the_launcher() {
+    let mut own_name = Game::wine();
+    own_name
+        .put("components/wine/runner.json", br#"{"format":1,"family":"wine-ge","kind":"wine","version":"9.20","arch":"x86_64","entry":{"wine":"bin/wine","wineserver":"bin/server"}}"#)
+        .put("components/wine/bin/server", b"elf");
+    let wine = |path| Some(Server::new(Some(path)));
+    for (mut os, windows) in [
+        (Game::native().install(), None),
+        (Game::wine().install(), wine("bin/wineserver")),
+        (own_name.install(), wine("bin/server")),
+        (proton_os(None), Some(Server::new(None))),
+    ] {
+        let game = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &base_env());
+        assert_eq!(game.unwrap().windows, windows);
+    }
+}
+
+/// Wine's error lines, for the reason of a game that dies while it loads (RUY-2272).
+#[test]
+fn a_windows_game_writes_wines_errors_unless_its_package_says_otherwise() {
+    let env_of = |mut os: FakeOs| (launch(&mut os, &[]).unwrap().env, os);
+    let (env, os) = env_of(Game::wine().install());
+    assert_eq!(env["WINEDEBUG"], "-all,err+all");
+    assert!(
+        !os.runs[0].env.contains_key("WINEDEBUG"),
+        "a setup step runs as it did"
+    );
+    assert_eq!(env_of(proton_os(None)).0["WINEDEBUG"], "-all,err+all");
+    assert!(!env_of(Game::native().install()).0.contains_key("WINEDEBUG"));
+    // The package's own word wins; with PROTON_LOG Proton chooses the channels itself.
+    let own = |env: serde_json::Value| Game::wine().set("/run/env", env).install();
+    let (env, _) = env_of(own(json!({"WINEDEBUG": "+relay"})));
+    assert_eq!(env["WINEDEBUG"], "+relay");
+    let (env, _) = env_of(own(json!({"PROTON_LOG": "1"})));
+    assert!(!env.contains_key("WINEDEBUG"));
 }

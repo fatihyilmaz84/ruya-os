@@ -30,6 +30,7 @@ use ruya_gamedata::set_system::{Kept, Reason};
 use ruya_gamedata::settings::{Settings, SettingsFile, SettingsStore};
 use ruya_gamedata::status::Status;
 use ruya_gamedata::volume::Volume;
+use ruya_jobs::record::{ROM_IMPORT, ROM_JOB_KINDS, ROM_MOVE};
 use ruya_romimport_wire::problem::REASONS;
 use ruya_romimport_wire::wire::{ScanIncomplete, Wanted};
 use ruya_romimport_wire::Problem;
@@ -128,14 +129,13 @@ fn shell_only() -> Vec<String> {
 fn gamedata1_matches_the_contract() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
-    // Declared, not built: the shell's execution Move (RUY-2237 and after). zvariant has no fd type off Unix: the host
-    // build does not serve OpenEntry and OpenArt either (dbus.rs); the Linux build (CI, the image)
-    // compares them.
-    let mut not_built = vec!["Move"];
-    if !cfg!(target_os = "linux") {
-        not_built.extend(["OpenEntry", "OpenArt"]);
-    }
-    assert_serves(FILE, &iface, &not_built);
+    // zvariant has no fd type off Unix: the host build does not serve OpenEntry and OpenArt (dbus.rs);
+    // the Linux build (CI, the image) compares them.
+    let not_built: &[&str] = match cfg!(target_os = "linux") {
+        true => &[],
+        false => &["OpenEntry", "OpenArt"],
+    };
+    assert_serves(FILE, &iface, not_built);
     assert_interfaces_are(FILE, &["org.ruyaos.GameData1"]);
 }
 
@@ -535,7 +535,10 @@ fn the_calls_for_a_drive_keep_the_contract() {
         "not-found",
         "an entry is no location"
     );
-    iface.jobs().start("p1", "STICK", 0, 0).unwrap();
+    iface
+        .jobs()
+        .start(ROM_IMPORT, "p1", ("STICK", "internal"), 0, 0)
+        .unwrap();
     assert_eq!(check("v1", "p1", &none), Err(Status::Busy));
     assert_eq!(remove(ENTRY_A, &none), "busy");
 }
@@ -730,7 +733,10 @@ fn no_served_manager_record_names_a_path_a_mount_a_volume_or_a_dir() {
     let mut records = iface.manage_list_reply(&dict(&[]), 0, 500).1;
     records.extend(iface.locations_reply().1);
     records.push(iface.settings_reply().1);
-    iface.jobs().start("p1", "STICK", 0, 0).unwrap();
+    iface
+        .jobs()
+        .start(ROM_IMPORT, "p1", ("STICK", "internal"), 0, 0)
+        .unwrap();
     records.extend(
         iface
             .list_jobs_reply()
@@ -1190,9 +1196,12 @@ fn the_job_record_is_the_rom_job_keys_without_mine() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
     let jobs = iface.jobs();
-    let (first, _) = jobs.start("p1", "STICK", 0, 1_764_460_800).unwrap();
+    let (first, _) = jobs
+        .start(ROM_IMPORT, "p1", ("STICK", "internal"), 0, 1_764_460_800)
+        .unwrap();
     jobs.finish(&first, "ok", "", 1_764_460_900);
-    jobs.start("p2", "", 0, 1_764_461_000).unwrap();
+    jobs.start(ROM_MOVE, "p2", ("", "internal"), 0, 1_764_461_000)
+        .unwrap();
     let (status, listed) = iface.list_jobs_reply();
     assert_eq!((status.as_str(), listed.len()), ("ok", 2));
     assert_eq!(
@@ -1203,10 +1212,12 @@ fn the_job_record_is_the_rom_job_keys_without_mine() {
         ["p1", "p2"]
     );
     let samples: Vec<(&str, BTreeMap<String, String>)> = vec![
-        ("a finished job", record_signatures(&listed[0].1)),
-        ("a running job", record_signatures(&listed[1].1)),
+        ("a finished import", record_signatures(&listed[0].1)),
+        ("a running move", record_signatures(&listed[1].1)),
     ];
     assert_record_served(FILE, "Job", &samples);
+    let kinds = quoted_values(&read_contract(FILE), "Job", "kind").unwrap();
+    assert_eq!(kinds.expect("the key is documented"), ROM_JOB_KINDS);
     let phases = quoted_values(&read_contract(FILE), "Job", "phase").unwrap();
     assert_eq!(phases.expect("the key is documented"), PHASES);
     for (owner, record) in &listed {
@@ -1226,7 +1237,9 @@ fn job_problems_serves_scan_problem_records_and_list_jobs_only_counts() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
     let jobs = iface.jobs();
-    let (id, _) = jobs.start("p1", "STICK", 0, 1_764_460_800).unwrap();
+    let (id, _) = jobs
+        .start(ROM_IMPORT, "p1", ("STICK", "internal"), 0, 1_764_460_800)
+        .unwrap();
     jobs.update(&id, false, |job| {
         job.added = 4;
         job.not_games = 3;
@@ -1315,7 +1328,10 @@ fn import_refuses_what_is_not_of_its_form_a_corrupt_index_and_a_second_job() {
         check("v1", "p1", &dict(&[("location", Value::from("internal"))])),
         Some("invalid-argument")
     );
-    iface.jobs().start("p2", "", 0, 0).unwrap();
+    iface
+        .jobs()
+        .start(ROM_IMPORT, "p2", ("", "internal"), 0, 0)
+        .unwrap();
     assert_eq!(check("v1", "p1", &none), Some("busy"));
     let broken = iface_with(
         Collection::new(
@@ -1330,13 +1346,65 @@ fn import_refuses_what_is_not_of_its_form_a_corrupt_index_and_a_second_job() {
     );
 }
 
+/// Move's checks over the bus's types (ADR-048 A42.8): an empty owner is not-allowed; an owner, a
+/// filter or a location that is not of its form and any key of `args` invalid-argument; what the target is; a
+/// corrupt index failed, a running job busy. What is at the target already is nothing to move. Its comment
+/// names every code of the problems it can have.
+#[test]
+fn move_refuses_what_is_not_of_its_form_and_leaves_out_what_is_there() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    let none = dict(&[]);
+    let some = dict(&[("scan", Value::from("s"))]);
+    let check = |filter: &HashMap<String, OwnedValue>, location: &str, owner: &str, args| {
+        let asked = iface.move_check(filter, location, owner, args);
+        asked.map(|asked| asked.map_or(0, |a| a.entries.len()))
+    };
+    assert_eq!(check(&none, "internal", "p1", &none), Ok(0));
+    assert_eq!(check(&none, "internal", "", &some), Err(Status::NotAllowed));
+    let sha1s = dict(&[("sha1s", Value::from(vec!["a".repeat(40)]))]);
+    let elsewhere = dict(&[("location", Value::from("STICK"))]);
+    for (filter, location, owner, args) in [
+        (&none, "internal", "p 1", &none),
+        (&none, "internal", "p1", &some),
+        (&sha1s, "internal", "p1", &none),
+        (&elsewhere, "internal", "p1", &none),
+        (&none, "", "p1", &none),
+        (&none, "STICK", "p1", &none),
+    ] {
+        let refused = check(filter, location, owner, args);
+        assert_eq!(refused, Err(Status::InvalidArgument), "{location} {owner}");
+    }
+    assert_eq!(check(&none, ENTRY_A, "p1", &none), Err(Status::NotFound));
+    iface
+        .jobs()
+        .start(ROM_IMPORT, "p1", ("", "internal"), 0, 0)
+        .unwrap();
+    assert_eq!(check(&none, "internal", "p1", &none), Err(Status::Busy));
+    let systems = Systems::parse(SYSTEMS).unwrap();
+    let broken = Collection::new(systems, Err("index.json: not JSON".into()));
+    let broken = iface_with(broken, state.path());
+    let refused = broken.move_check(&none, "internal", "p1", &none);
+    assert_eq!(refused.err(), Some(Status::Failed));
+
+    let xml = repo_file("api/dbus/org.ruyaos.GameData1.xml");
+    let (before, _) = xml.split_once("<method name=\"Move\">").unwrap();
+    let (_, comment) = before.rsplit_once("<!--").unwrap();
+    for problem in ruya_gamedata::relocate::Problem::ALL {
+        assert!(comment.contains(problem.code()), "{}", problem.code());
+    }
+}
+
 /// CancelJob over the bus's types: the owner rule on the actor given (A12.1 point 5, A12.2
 /// point 1); ImportAvailable is false until Devices1 was read.
 #[test]
 fn cancel_job_applies_the_owner_rule_and_import_is_unavailable_at_first() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
-    let (id, control) = iface.jobs().start("p1", "", 0, 0).unwrap();
+    let (id, control) = iface
+        .jobs()
+        .start(ROM_IMPORT, "p1", ("", "internal"), 0, 0)
+        .unwrap();
     assert_eq!(iface.cancel_job_reply(&id, "", true), "not-allowed");
     assert_eq!(iface.cancel_job_reply(&id, "p2", false), "not-allowed");
     assert_eq!(iface.cancel_job_reply("job-9", "p1", true), "not-found");
@@ -1593,7 +1661,10 @@ fn scan_refuses_a_bad_volume_a_running_job_and_a_corrupt_index() {
     for bad in ["", &"v".repeat(257), "v\u{202e}1"] {
         assert_eq!(check(bad), Some("invalid-argument"), "{bad:?}");
     }
-    let (job, _) = iface.jobs().start("p1", "", 0, 0).unwrap();
+    let (job, _) = iface
+        .jobs()
+        .start(ROM_IMPORT, "p1", ("", "internal"), 0, 0)
+        .unwrap();
     assert_eq!(check("v1"), Some("busy"), "an import job runs");
     iface.jobs().finish(&job, "ok", "", 1);
     assert_eq!(check("v1"), None, "the job ended");

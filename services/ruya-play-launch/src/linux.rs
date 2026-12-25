@@ -146,14 +146,7 @@ impl LaunchOs for LinuxOs {
         let mut groups: Vec<libc::pid_t> = Vec::new();
         let mut last = Exit::Code(0);
         for cmd in cmds {
-            let Some((program, args)) = cmd.argv.split_first() else {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty command"));
-            };
-            let mut child = std::process::Command::new(program)
-                .args(args)
-                .env_clear()
-                .envs(&cmd.env)
-                .current_dir(&cmd.cwd)
+            let mut child = program(cmd)?
                 .stdin(Stdio::null())
                 .process_group(0)
                 .spawn()?;
@@ -203,17 +196,26 @@ impl LaunchOs for LinuxOs {
     }
 }
 
-/// Replace this process with `cmd` (no shell). Returns only when that fails.
-pub fn exec(cmd: &Command) -> io::Error {
+/// `cmd` ready to start: its argv (no shell), exactly its environment, its working folder.
+pub(crate) fn program(cmd: &Command) -> io::Result<std::process::Command> {
     let Some((program, args)) = cmd.argv.split_first() else {
-        return io::Error::new(io::ErrorKind::InvalidInput, "empty command");
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty command"));
     };
-    std::process::Command::new(program)
+    let mut program = std::process::Command::new(program);
+    program
         .args(args)
         .env_clear()
         .envs(&cmd.env)
-        .current_dir(&cmd.cwd)
-        .exec()
+        .current_dir(&cmd.cwd);
+    Ok(program)
+}
+
+/// Replace this process with `cmd`. Returns only when that fails.
+pub fn exec(cmd: &Command) -> io::Error {
+    match program(cmd) {
+        Ok(mut program) => program.exec(),
+        Err(e) => e,
+    }
 }
 
 // ---- the ROM door (ADR-039 amendment 2) ----
@@ -278,10 +280,13 @@ fn bounded<T>(limit: Duration, work: impl Future<Output = T>) -> Option<T> {
 
 /// The real [`DoorClient`]: one zbus connection to the system bus (blocking on zbus's own
 /// executor), opened by [`DoorClient::open`] and closed by [`DoorClient::close`]. The fds of
-/// `OpenRom` are kept here until the process `exec`s or ends.
+/// `OpenRom` are kept here until the process `exec`s or ends (a Windows game, its child, has its own copies).
 pub struct LinuxDoor {
     address: String,
-    limit: Duration,
+    /// How long opening the connection may take.
+    open_limit: Duration,
+    /// How long each call may take.
+    call_limit: Duration,
     proxy: Option<zbus::Proxy<'static>>,
     signals: Option<zbus::proxy::SignalStream<'static>>,
     members: Vec<OwnedFd>,
@@ -339,14 +344,16 @@ fn held_rom(mut r: HashMap<String, OwnedValue>) -> Result<HeldRom, DoorError> {
 impl LinuxDoor {
     /// The door on the system bus, not yet opened, each call bounded by [`CALL_LIMIT`].
     pub fn new() -> Self {
-        Self::at(system_bus_address(), CALL_LIMIT)
+        Self::at(system_bus_address(), CALL_LIMIT, CALL_LIMIT)
     }
 
-    /// The door on the bus at `address`, each call bounded by `limit`.
-    pub fn at(address: String, limit: Duration) -> Self {
+    /// The door on the bus at `address`: opening it is bounded by `open_limit`, each call by
+    /// `call_limit`.
+    pub fn at(address: String, open_limit: Duration, call_limit: Duration) -> Self {
         LinuxDoor {
             address,
-            limit,
+            open_limit,
+            call_limit,
             proxy: None,
             signals: None,
             members: Vec::new(),
@@ -365,11 +372,11 @@ impl LinuxDoor {
         R: serde::de::DeserializeOwned + zbus::zvariant::Type,
     {
         let proxy = self.proxy()?;
-        let msg = bounded(self.limit, proxy.call_method(method, body))
+        let msg = bounded(self.call_limit, proxy.call_method(method, body))
             .ok_or_else(|| {
                 reply_error(format!(
                     "{method} was not answered within {} s",
-                    self.limit.as_secs()
+                    self.call_limit.as_secs()
                 ))
             })?
             .map_err(bus_error)?;
@@ -387,7 +394,7 @@ impl DoorClient for LinuxDoor {
     fn open(&mut self) -> Result<(), DoorError> {
         let stream = connect_bus(&self.address)
             .map_err(|e| DoorError::Bus(format!("the system bus: {e}")))?;
-        bounded(self.limit, async {
+        bounded(self.open_limit, async {
             let conn = zbus::connection::Builder::async_io_unix_stream(stream)
                 .build()
                 .await
@@ -410,7 +417,7 @@ impl DoorClient for LinuxDoor {
         .unwrap_or_else(|| {
             Err(DoorError::Bus(format!(
                 "the system bus did not answer within {} s",
-                self.limit.as_secs()
+                self.open_limit.as_secs()
             )))
         })
     }
@@ -596,23 +603,30 @@ mod tests {
             env: env.clone(),
             cwd: base.clone(),
         };
-        // The step leaves a child behind in its group and exits 0; the wait hangs.
-        let step = sh(&format!("sleep 30 & echo $! > {pidfile}"));
-        let wait = sh("sleep 30");
-        let (exit, took) = os.run(&[step, wait], Duration::from_millis(500)).unwrap();
-        assert_eq!(exit, Exit::TimedOut);
-        assert!(took < Duration::from_secs(10));
-        let pid: libc::pid_t = fs::read_to_string(&pidfile)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        thread::sleep(Duration::from_millis(200));
-        // SAFETY: signal 0 only asks whether the process exists.
-        let alive = unsafe { libc::kill(pid, 0) } == 0;
-        let zombie = fs::read_to_string(format!("/proc/{pid}/stat"))
-            .map(|s| s.contains(") Z "))
-            .unwrap_or(true);
-        assert!(!alive || zombie, "the step's child {pid} still runs");
+        // The step leaves a child behind in its group and exits 0; the wait hangs. On a busy machine
+        // the step may not have got so far when the time is over: then it is given more.
+        let step = sh(&format!("sleep 300 & echo $! > {pidfile}"));
+        let wait = sh("sleep 300");
+        let run = [step, wait];
+        let pid = [500, 2_000, 8_000, 32_000]
+            .into_iter()
+            .map(Duration::from_millis)
+            .find_map(|limit| {
+                let (exit, took) = os.run(&run, limit).unwrap();
+                assert_eq!(exit, Exit::TimedOut);
+                assert!(took >= limit);
+                let pid = fs::read_to_string(&pidfile).unwrap_or_default();
+                Some(pid.trim().to_string()).filter(|p| !p.is_empty())
+            })
+            .expect("the step starts");
+        // Killed, it goes when its new parent has waited for it: not at a time we can name.
+        let since = Instant::now();
+        while fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z ")) {
+            assert!(
+                since.elapsed() < Duration::from_secs(30),
+                "the step's child {pid} still runs"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 }

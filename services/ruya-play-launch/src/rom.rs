@@ -20,7 +20,7 @@
 //!    `/proc/self/fd/<n>`, and `${rom}` is the first member's (the set's descriptor; ADR-048 A11
 //!    point 7, the rules of `samples/rom-reader/src/ruya-rom-set.c`);
 //! 6. the member fds lose close-on-exec ([`LaunchOs::inherit`]), so the setup steps (the
-//!    launcher's children) and the game (its `exec`) have them under the same numbers; nothing
+//!    launcher's children) and the game (its child or its `exec`) have them under the same numbers; nothing
 //!    else does, and the bus is closed before anything runs.
 //!
 //! Nothing of the ROM is copied, and neither its path, id nor title is written to the status

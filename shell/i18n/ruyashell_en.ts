@@ -7601,6 +7601,16 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>A ROM move is running. It waits until the console wakes.</source>
+        <translation>A ROM move is running. It waits until the console wakes.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A ROM move is running and has to start again.</source>
+        <translation>A ROM move is running and has to start again.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>An update is downloading. It waits until the console wakes.</source>
         <translation>An update is downloading. It waits until the console wakes.</translation>
     </message>

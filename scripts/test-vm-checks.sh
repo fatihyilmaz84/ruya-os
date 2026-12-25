@@ -4675,6 +4675,62 @@ echo "$got" | grep -q 'FAIL: check.txt says edition=2 after the rollback, want 1
 got="$(lwr_run lostsave)"
 echo "$got" | grep -q 'FAIL: launches is 1 after the rollback, not 4' && echo "$got" | grep -q 'FAIL: beside.txt after the rollback' && pass "launch-windows rollback step: a save that restarted at 1 FAILs (prefix and game tree)" || fail "launch-windows rollback step: a lost save was not caught: $got"
 grep -c 'launch_windows_rollback "\$app"' "$here/vm-play-check.sh" | grep -qx 1 && [ "$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh" | grep -A1 'launch_windows_rollback' | tail -1 | sed 's/^ *//')" = 'offline off "$work" && lrouted=0 || bad "the default routes could not be restored"' ] && pass "vm-play-check.sh launch-windows runs the rollback step inside its offline window, no new mode" || fail "vm-play-check.sh: the rollback step is not called once before the routes come back"
+# RUY-2272 and RUY-2273: the last step of launch-windows against a stubbed world: a game that dies while it loads and
+# says why, then the Stop of a running one. A clock of its own: `date +%s` reads $w/clock, which a Stop moves.
+lwe_run() { # <good|slow|silent|home|chatty|nohelper>: the step's output, then its exit code
+    local w="$tmp/lwe" m="$1"
+    rm -rf "$w"; mkdir -p "$w/state/incoming" "$w/work"; echo 100 > "$w/clock"
+    : > "$w/journal"; [ "$m" = chatty ] && echo "ruya-play-launch: | err: chatter" > "$w/journal"
+    (
+        fail=0; state="$w/state"; work="$w/work"; lprof=p7
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
+        date() { cat "$w/clock"; }
+        journalctl() { cat "$w/journal"; }
+        pgrep() { echo "pgrep $*" >> "$w/log"; echo 7; }
+        sleep() { SECONDS=$((SECONDS + 30)); }
+        install() { cp "$3" "$4"; }
+        install_wait() { python3 -c 'import json, sys, zipfile; m = json.loads(zipfile.ZipFile(sys.argv[1]).read("play.json")); print("install", m["build"], m["run"]["command"][0])' "$1" | tr -d '\r' >> "$w/log"; echo ok; }
+        start_app() { echo "start $2" >> "$w/log"; }
+        expect_exit() {
+            echo "exit $2 $4" >> "$w/log"
+            case "$m" in
+                silent) : ;;
+                home) printf '%s\n' 'ruya-play-launch: | err: L"Z:\\home\\ruya-p7\\x" needs NOSUCH.dll' > "$w/journal" ;;
+                *) echo 'ruya-play-launch: | err:module:import_dll Library NOSUCH.dll not found' > "$w/journal" ;;
+            esac
+        }
+        stop_wait() { echo "stop $2" >> "$w/log"; [ "$m" = slow ] && echo 131 > "$w/clock" || echo 102 > "$w/clock"; }
+        eval "$(sed -n '/^bump_build() {/,/^}/p; /^patch_manifest() {/,/^}/p; /^up_within() {/,/^}/p; /^told_lines() {/p; /^launch_windows_ends() {/,/^}/p' "$here/vm-play-check.sh")"
+        if [ "$m" = nohelper ]; then pad_helper() { return 1; }; else pad_helper() { return 0; }; fi
+        launch_windows_ends play.x "$lwe_pkg" 6 then
+        echo "rc=$? fail=$fail"
+    ) 2>&1
+}
+lwe_pkg="$tmp/lwe-in.zip"
+python3 - "$lwe_pkg" <<'PY'
+import hashlib, json, sys, zipfile
+exe = b"MZ\0WS2_32.dll\0"
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("play.json", json.dumps({"id": "x", "build": 5, "run": {"command": ["${game}/Program/check.exe"]}}))
+    z.writestr("play.files", json.dumps({"p": "payload/Program/check.exe", "s": len(exe), "h": hashlib.sha256(exe).hexdigest(), "t": "f"}) + "\n")
+    z.writestr("payload/Program/check.exe", exe)
+PY
+got="$(lwe_run good)"
+[ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && [ "$(tr '\n' ',' < "$tmp/lwe/log")" = 'install 6 ${game}/Program/check.exe,start 6,exit 6 [1-9]* crashed,install 7 ${game}/Program/hello.exe,start 7,pgrep -x hello.exe,stop 7,start 8,stop 8,' ] \
+    && pass "launch-windows end step: a good world passes: the game without its DLL (6), the Stop (7), a start right after (8)" || fail "launch-windows end step: '$got', calls '$(tr '\n' ',' < "$tmp/lwe/log")'"
+got="$(python3 -c '
+import hashlib, json, sys, zipfile
+z = zipfile.ZipFile(sys.argv[1]); b = z.read("payload/Program/check.exe"); e = json.loads(z.read("play.files"))
+print(b == b"MZ\0NOSUCH.dll\0", e["h"] == hashlib.sha256(b).hexdigest())' "$tmp/lwe/work/launchwindows-nodll.play.zip" | tr -d '\r')"
+[ "$got" = "True True" ] && pass "vm-play-check.sh bump_build with two texts changes that text alone, and the table line" || fail "bump_build with two texts: '$got'"
+bash "$here/vm-play-check.sh" bumpbuild "$lwe_pkg" "$tmp/lwe-no.zip" Program/check.exe OTHER.dll x >/dev/null 2>&1 && fail "bump_build takes a text the file does not have" || pass "vm-play-check.sh bump_build refuses a text the file does not have"
+expect_contains "launch-windows end step: a Stop that took systemd's timeout FAILs" "$(lwe_run slow)" "FAIL: it took 31 s"
+expect_contains "launch-windows end step: a journal without the reason FAILs" "$(lwe_run silent)" "FAIL: the journal does not name NOSUCH.dll"
+expect_contains "launch-windows end step: a path of the player's home FAILs" "$(lwe_run home)" "FAIL: a line has a path of the player's home"
+expect_contains "launch-windows end step: lines of a normal game FAIL" "$(lwe_run chatty)" "FAIL: the journal has lines of a normal game"
+got="$(lwe_run nohelper)"
+echo "$got" | grep -q '^NOTE: no winedevice.exe' && [ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && pass "launch-windows end step: a start without the pad helper is a NOTE, not a proof" || fail "launch-windows end step: no helper: '$got'"
+grep -q 'ruya-play-launch: {line}' "$here/../services/ruya-play-launch/src/linux.rs" && grep -qF 'os.log(&format!("| {line}"))' "$here/../services/ruya-play-launch/src/supervise.rs" && pass "launch-windows looks for the lines as the launcher writes them (ruya-play-launch: | ...)" || fail "the launcher's lines and told_lines disagree"
 # RUY-1342: check.exe has no window, so SetRoute "app" never makes the profile's virtual pad: launch-windows
 # asks for it with Input1.PreparePads(app, profile) as the shell does, once the held pad is seated, and
 # asserts the answer. The fake as_shell prints the call and answers PP_REPLY.
@@ -5900,6 +5956,11 @@ def ident_waiting():
     import json
     ip = os.path.join(rt, "state", "index.json")
     return os.path.exists(ip) and any(e["system"] == "nes" and "match" not in e for e in json.load(open(ip, encoding="utf-8"))["entries"])
+# The fs_uuid of the volume on the scsi_debug disk, "" without one.
+def disk_uuid():
+    disk_p = os.path.join(rt, "ntfs-disk")
+    disk = open(disk_p, "rb").read(32) if os.path.exists(disk_p) else b""
+    return disk[11:20].decode() if disk[3:8] == b"EXFAT" else "6257-3969" if disk[3:8] in (b"MSDOS", b"NTFS ") else ""
 if tool == "systemctl":
     gamedata = args[-1:] == ["ruya-gamedata.service"]
     if gamedata and args[0] == "stop":
@@ -5970,6 +6031,13 @@ if tool == "systemctl":
             if hit:
                 json.dump(d, open(ip, "w", encoding="utf-8"))
                 open(os.path.join(rt, "ident-log"), "a").write("ruya-gamedata: identification: nes: %d entries identified\n" % len(hit))
+    if gamedata and args[0] == "kill" and os.path.exists(os.path.join(rt, "move-job")):
+        # RUY-2277: a killed service's job; mv_not_told: its record says it ended well.
+        import json
+        job_p = os.path.join(rt, "move-job")
+        job = json.load(open(job_p, encoding="utf-8"))
+        job.update({"state": "finished", "status": "ok"} if "mv_not_told" in bugs else {"state": "finished", "status": "failed", "reason": "interrupted"})
+        json.dump(job, open(job_p, "w", encoding="utf-8"))
     if gamedata and args[0] == "restart":
         index_load()
         open(os.path.join(rt, "drive-restarted"), "w").close()
@@ -6089,10 +6157,6 @@ if tool == "busctl":
     # RUY-2234 (drive-attach): the location of the planted index, when it has one, and whether the service has its drive:
     # the volume with its fs_uuid is in, and its folder has the marker. attach_never: not at all; attach_any: whatever
     # volume is in; attach_stays: also when none is.
-    def disk_uuid():
-        disk_p = os.path.join(rt, "ntfs-disk")
-        disk = open(disk_p, "rb").read(32) if os.path.exists(disk_p) else b""
-        return disk[11:20].decode() if disk[3:8] == b"EXFAT" else "6257-3969" if disk[3:8] in (b"MSDOS", b"NTFS ") else ""
     def location():
         path = os.path.join(rt, "state", "index.json")
         doc = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
@@ -6101,6 +6165,31 @@ if tool == "busctl":
         place, uuid = doc["locations"][0], disk_uuid()
         there = uuid == place["fs_uuid"] or ("attach_any" in bugs and uuid != "") or "attach_stays" in bugs
         return place, there and "attach_never" not in bugs
+    # RUY-2277 (drive-move): the disk whose scsi device is deleted goes with its files, and is back when its host is scanned.
+    # $rt/move-job is the job, which runs while the disk is slowed; what is cut short leaves a part at the new place and a plan.
+    job_p = os.path.join(rt, "move-job")
+    def move_end(**now):
+        job = json.load(open(job_p, encoding="utf-8")) if os.path.exists(job_p) else None
+        if job and job["state"] == "running":
+            job.update(now, state="finished")
+            json.dump(job, open(job_p, "w", encoding="utf-8"))
+        return job
+    def drive_pulls():
+        sysfs = os.path.join(rt, "sys", "class")
+        out, back = (os.path.join(sysfs, *p) for p in (("scsi_device", "3:0:0:0", "device", "delete"), ("scsi_host", "host3", "scan")))
+        disk, files, kept = os.path.join(rt, "ntfs-disk"), os.path.join(os.environ["ROMS_MEDIA"], "NTFS"), os.path.join(rt, "pulled")
+        if os.path.exists(out) and os.path.getsize(out) and os.path.exists(disk):
+            os.makedirs(kept)
+            os.rename(disk, os.path.join(kept, "disk"))
+            os.rename(files, os.path.join(kept, "files"))
+            open(out, "w").close()
+            move_end(status="failed", reason="drive-gone")
+        if os.path.exists(back) and os.path.getsize(back) and os.path.isdir(kept):
+            os.rename(os.path.join(kept, "disk"), disk)
+            os.rename(os.path.join(kept, "files"), files)
+            os.rmdir(kept)
+            open(back, "w").close()
+    drive_pulls()
     if "org.ruyaos.Devices1" in args:
         # RUY-1745: a stick unmounted under the service (the scan's unplug) is not listed until it is mounted again.
         gone = "no_stick" in bugs or os.path.exists(os.path.join(rt, "unplugged"))
@@ -6223,20 +6312,99 @@ if tool == "busctl":
             # ManageList. The attach ends a Delete that was cut short; chg_no_settle: it does not; chg_settle_removes: it
             # removes the set, which the index names.
             plan = json.load(open(plan_p, encoding="utf-8"))["sets"] if os.path.exists(plan_p) else []
-            if there and plan and not bugs & {"chg_no_settle", "chg_plan_left"}:
+            stays = bugs & {"chg_no_settle", "chg_plan_left", "mv_plan_left", "mv_part_left"}
+            if there and plan and not stays:
                 for one in plan:
-                    hidden = os.path.join(home, one["dir"], "." + one["id"])
-                    if os.path.isdir(hidden):
+                    at = one.get("location", "internal")
+                    hidden = os.path.join(os.path.join(rt, "coll") if at == "internal" else home, one["dir"], "." + one["id"])
+                    if os.path.isdir(hidden) and not any(e["id"] == one["id"] and e.get("location", "internal") == at for e in doc["entries"]):
+                        shutil.rmtree(hidden)   # the part of a move that was cut short (RUY-2277)
+                    elif os.path.isdir(hidden):
                         shutil.rmtree(hidden) if "chg_settle_removes" in bugs else os.rename(hidden, os.path.join(home, one["dir"], one["id"]))
                 save([])
             if not asked:
                 print('saa{sv} "ok" 0')
                 return
             e = asked[0]
-            up = there and os.path.isdir(os.path.join(home, e["system"], e["id"]))
+            up = (os.path.isdir(os.path.join(home, e["system"], e["id"])) and there if e.get("location")
+                  else os.path.isdir(os.path.join(rt, "coll", e["system"], e["id"])))
             print('saa{sv} "ok" 1 2 "id" s "%s" "available" b %s' % (e["id"], "true" if up else "false"))
-            if there and (not up or plan and bugs & {"chg_no_settle", "chg_plan_left"}):
+            if there and (not up or plan and stays):
                 print('withheld: "available" b true')   # the line the check waits for (ADR-058)
+    if member in ("ListJobs", "JobProblems", "CancelJob") and os.path.exists(job_p):
+        job = json.load(open(job_p, encoding="utf-8"))
+        if member == "CancelJob":
+            move_end(status="cancelled")
+            shutil.rmtree(job["part"], ignore_errors=True)
+            json.dump({"version": 1, "sets": []}, open(os.path.join(rt, "state", "pending.json"), "w", encoding="utf-8"))
+            print('s "ok"')
+        elif member == "ListJobs":
+            rec = {k: var("s", job.get(k, "")) for k in ("id", "state", "status", "reason", "location")}
+            rec.update(kind=var("s", "rom-move"), phase=var("s", "copy"), moved=var("u", job["moved"]), problems=var("u", len(job["problems"])),
+                       bytes_moved=var("t", job["bytes"]), bytes_done=var("t", job["done"]))
+            print(json.dumps(var("sa(sa{sv})", ["ok", [["check", rec]]])))
+        else:
+            print(json.dumps(var("saa{sv}", ["ok", [{"file": var("s", "large.nes"), "member": var("s", "large.nes"), "reason": var("s", "too-large"), "code": var("s", c)}
+                                                    for c in job["problems"]]])))
+        sys.exit(0)
+    if member == "Move" and place and who == "ruya-shell":
+        # mv_two_copies: the old copy stays; mv_half: the new one is cut off; mv_plan_left: the plan stays; mv_touches: a file of
+        # the player's changes; mv_cached: nothing is read from the disk; mv_large: the 4 GiB game goes; mv_refused: failed;
+        # mv_place: every job says it goes to the console.
+        rest = args[args.index(member) + 1:]
+        ids, to = rest[5:5 + int(rest[4])], rest[5 + int(rest[4])]
+        path, plan_p = (os.path.join(rt, "state", n) for n in ("index.json", "pending.json"))
+        doc = json.load(open(path, encoding="utf-8"))
+        media = os.path.join(os.environ["ROMS_MEDIA"], "NTFS")
+        roots = {"internal": os.path.join(rt, "coll"), place["id"]: os.path.join(media, "RuyaOS", "ROMs")}
+        asked = [e for e in doc["entries"] if e["id"] in ids and e.get("location", "internal") != to]
+        if to not in roots or "mv_refused" in bugs:
+            print('ss "%s" ""' % ("failed" if to in roots else "invalid-argument"))
+            sys.exit(0)
+        if not asked:
+            print('ss "ok" ""')
+            sys.exit(0)
+        job = {"id": "job-1", "state": "finished", "status": "ok", "moved": 0, "bytes": 0, "done": 0, "problems": [], "part": "",
+               "location": "internal" if "mv_place" in bugs else to}
+        slowed = open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() == "30000000"
+        if os.path.exists(os.path.join(rt, "drive-ro")) and "mv_ro_takes" not in bugs:
+            job.update(status="failed", reason="drive-read-only")
+        elif slowed:
+            # Its part at the new place, and the plan that names it.
+            e = asked[0]
+            job.update(state="running", status="", done=e["members"][0]["size"] * 3 // 4, part=os.path.join(roots[to], e["system"], "." + e["id"]))
+            os.makedirs(job["part"], exist_ok=True)
+            json.dump({"version": 1, "sets": [{"dir": e["system"], "id": e["id"], "location": to}]}, open(plan_p, "w", encoding="utf-8"))
+        else:
+            disk = open(os.path.join(rt, "ntfs-disk"), "rb").read(8)[3:]
+            for e in asked:
+                size = sum(m["size"] for m in e["members"])
+                if size >= 1 << 32 and "mv_large" not in bugs:
+                    job["problems"].append("too-big" if disk == b"MSDOS" else "no-space")
+                    continue
+                old, new = (os.path.join(roots[at], e["system"], e["id"]) for at in (e.get("location", "internal"), to))
+                if size < 1 << 32:
+                    shutil.copytree(old, new)
+                    if "mv_half" in bugs:
+                        os.truncate(os.path.join(new, e["members"][0]["name"]), 7)
+                    if "mv_two_copies" not in bugs:
+                        shutil.rmtree(old)
+                e.pop("location", None)
+                if to != "internal":
+                    e["location"] = to
+                job.update(moved=job["moved"] + 1, bytes=job["bytes"] + size, done=job["done"] + size)
+            stat_p = os.path.join(rt, "sys", "block", "ntfs-disk", "stat")
+            read = int(open(stat_p).read().split()[2]) + (0 if "mv_cached" in bugs else job["bytes"] // 512)
+            open(stat_p, "w").write("1 0 %d 0 0\n" % read)
+            if "mv_touches" in bugs:
+                open(os.path.join(media, "Photos", "one.jpg"), "a").write("!")
+            for at in (path, os.path.join(rt, "loaded-index")):
+                json.dump(doc, open(at, "w", encoding="utf-8"))
+            if "mv_plan_left" in bugs:
+                json.dump({"version": 1, "sets": [{"dir": "nes", "id": "x", "location": to}]}, open(plan_p, "w", encoding="utf-8"))
+        json.dump(job, open(job_p, "w", encoding="utf-8"))
+        print('ss "ok" "job-1"')
+        sys.exit(0)
     if place and member in ("ManageList", "SetSystem", "Delete") and (there or member == "ManageList") \
             and not bugs & {"attach_never", "attach_any", "attach_stays", "attach_deletes"}:
         drive_change()
@@ -6596,7 +6764,7 @@ if tool == "busctl":
         allowed = who in ("root", "ruya-shell", "ruya-platform") or (who == "ruya-library" and "library_open" in bugs)
         print('sa(sh) "invalid-argument" 0' if allowed else denied)
     elif member in ("Delete", "Move", "LocationDrives", "AddLocation", "RemoveLocation"):
-        # RUY-1399: the shell's members (org.ruyaos.Caller "shell"); Move is not built.
+        # RUY-1399: the shell's members (org.ruyaos.Caller "shell"); Move of a word that is no location.
         allowed = (who == "root" or (who == "ruya-shell" and "shell_denied" not in bugs)
                    or (who == "ruya-platform" and member == "Delete" and "platform_delete" in bugs))
         if not allowed:
@@ -6604,7 +6772,7 @@ if tool == "busctl":
         elif member == "LocationDrives":
             print('saa{sv} "ok" 0')
         elif member != "Delete":
-            print("Call failed: Unknown method '%s'" % member)
+            print({"Move": 'ss "invalid-argument" ""'}.get(member, "Call failed: Unknown method '%s'" % member))
         else:
             import json, shutil
             rest = args[args.index(member) + 1:]
@@ -7015,14 +7183,14 @@ if tool == "probe":
         ok(["x.nes"], "0666") if "ip_wr_leaves" in bugs and n == 18 else print(refused)
     elif n == 20:
         ok(["x.nes"]) if "xd_dir_leaves" in bugs else print(refused)
-    elif n == 35 and '"locations"' in open(os.path.join(rt, "state", "index.json")).read():
+    elif n in (35, 37) and '"locations"' in open(os.path.join(rt, "state", "index.json")).read():
         # RUY-2234 (drive-attach): as the bus fake's location(), from the volume's UUID. attach_fault: any other status.
         import json
-        disk_p = os.path.join(rt, "ntfs-disk")
-        uuid = open(disk_p, "rb").read(32)[11:20].decode() if os.path.exists(disk_p) else ""
+        uuid = disk_uuid()
         place = json.load(open(os.path.join(rt, "state", "index.json"), encoding="utf-8"))["locations"][0]
         there = uuid == place["fs_uuid"] or ("attach_any" in bugs and uuid != "")
-        ok(["drive.nes"]) if there else print(refused if "attach_fault" in bugs else refused.replace("failed", "unavailable"))
+        inside = any(e["id"] == rid and "location" not in e for e in json.load(open(os.path.join(rt, "state", "index.json"), encoding="utf-8"))["entries"])
+        ok(["drive.nes"] if n == 35 else ["disc.cue", "track.bin"]) if there or inside else print(refused if "attach_fault" in bugs else refused.replace("failed", "unavailable"))
     elif n == 35:
         # RUY-2233: the drive's folder is over the collection.
         bound = os.path.exists(os.path.join(rt, "binds")) and "coll" in open(os.path.join(rt, "binds")).read()
@@ -7078,6 +7246,8 @@ cat > "$rt/bin/mount" <<SHIMEOF
 #!/bin/sh
 case "\$*" in
     --bind*) echo "\$3" >> "$rt/binds" ;;
+    *remount,ro*) : > "$rt/drive-ro" ;;
+    *remount,rw*) rm -f "$rt/drive-ro" ;;
     */media/ruya-shell/*) rm -f "$rt/unplugged" ;;
     *) : > "$rt/mounted" ;;
 esac
@@ -7130,6 +7300,7 @@ SHIMEOF
 chmod +x "$rt/bin/df"
 cat > "$rt/bin/lsblk" <<SHIMEOF
 #!/bin/sh
+case "\$*" in *HCTL*) echo 3:0:0:0; exit 0 ;; esac
 echo "/dev/sdb Portable_SSD"
 [ ! -e "$rt/ntfs-disk" ] || echo "$rt/ntfs-disk scsi_debug"
 SHIMEOF
@@ -7175,12 +7346,12 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" "${GD_GROUPS:-955 968}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/drive-restarted" "$rt/exfat-made" "$rt/loc-made" "$rt/loc-late"; rm -rf "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/move-job" "$rt/drive-ro" "$rt/drive-restarted" "$rt/exfat-made" "$rt/loc-made" "$rt/loc-late"; rm -rf "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
         ROMS_MEDIA="$rt/media/ruya-shell" ROMS_GD_RUN="$rt/gdrun" ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" VMT_DEADLINES="$vmt_deadlines" \
-        ROMS_PROGRESS_MIB=1 ROMS_SCSI_DEBUG="$rt/scsi_debug" ROMS_DROP_CACHES="$rt/drop_caches" FAKE_PIDFILE="$rt/pid" PATH="$rt/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-roms-check.sh" "$@" 2>&1
+        ROMS_PROGRESS_MIB=1 ROMS_MOVE_MIB=1 ROMS_SYS="$rt/sys" ROMS_SCSI_DEBUG="$rt/scsi_debug" ROMS_DROP_CACHES="$rt/drop_caches" FAKE_PIDFILE="$rt/pid" PATH="$rt/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-roms-check.sh" "$@" 2>&1
 }
 # roms_case <mode> <bug>:<FAIL line>: a run of <mode> with that bug FAILs with the line and ends failed. A case of the same
 # mode and bug as the case just before reads that run's output again (one bug that breaks two lines is one run, RUY-1949);
@@ -7922,6 +8093,51 @@ for case in "chg_refused,chg_kept:FAIL: exFAT, SetSystem files a game under snes
 done
 rm -rf "$rt/ntfs-disk" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/state/pending.json"
 
+#@@ section roms-drive-move uses roms-fake
+# RUY-2277: drive-move, games go to an exFAT, a FAT and an NTFS drive and back, and every way a move is cut short.
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+mkdir -p "$rt/scsi_debug" "$rt/sys/class/scsi_device/3:0:0:0/device" "$rt/sys/class/scsi_host/host3" "$rt/sys/block/ntfs-disk"
+: > "$rt/drop_caches"; : > "$rt/scsi_debug/ndelay"; echo "1 0 100 0 0" > "$rt/sys/block/ntfs-disk/stat"
+out="$(roms drive-move)"
+for name in exFAT FAT "clean NTFS"; do
+    for want in "$name, to the drive, the job ends ok" "$name, to the drive, the listed copy of 23 is whole" "$name, to the drive, the listed copy of 25 is whole" \
+        "$name, on the drive already: nothing to move" "$name, pulled out while it is copied from the drive, the job ends and nothing moved" \
+        "$name, pulled out while it is copied from the drive, 23 opens" "$name, killed while it is copied from the drive, the job is known as interrupted" \
+        "$name, killed while it is copied from the drive, nothing of 23 is left at the other place" \
+        "$name, pulled out when the console's copy is listed, the listed copy of 25 is whole" "$name, back to the console, the job ends ok" \
+        "$name, back to the console, the player's files on the drive are the same" "$name, cancelled, the job says so" "$name, cancelled, the plan names no set" \
+        "$name, pulled out while it is copied to the drive, the index has 23 once, at its place" \
+        "$name, pulled out while the copy is read back, nothing of 23 is left at the other place" \
+        "$name, killed while it is copied to the drive, the listed copy of 23 is whole" "$name, pulled out when the drive's copy is listed, 25 opens" \
+        "$name, a file of 4 GiB stays and is a problem" "$name, nothing of it was copied" "$name, read-only, the move is refused" \
+        "$name, read-only, the listed copy of 23 is whole"; do
+        expect_contains "roms drive-move: $want" "$out" "PASS: $want"
+    done
+done
+for want in "PASS: exFAT, its reason is no-space" "PASS: FAT, its reason is too-big" "PASS: exFAT, the copy was read back from the drive itself" \
+    "PASS: FAT, the copy was read back from the drive itself" "measured: clean NTFS, the move read 1024 KiB from the drive itself; the big game has 1024 KiB" \
+    "measured: clean NTFS, a rename, then fsync of its folder, then the drive pulled out: it has ruya-check-new-fsync" \
+    "measured: clean NTFS, a rename, then nothing of its folder, then the drive pulled out: it has ruya-check-new-nothing" "ALL CHECKS PASSED"; do
+    expect_contains "roms drive-move: $want" "$out" "$want"
+done
+expect_lacks "roms drive-move: no FAIL when all is well" "$out" "FAIL"
+[ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/pulled" ] && [ ! -d "$rt/coll/nes" ] && [ ! -e "$rt/drive-ro" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
+    && pass "roms drive-move: the disk, the games and the planted index are gone afterwards" || fail "roms drive-move: left the disk, its games or its index"
+# Bugs that break lines of their own share a run; the mode ends at the first step the rest cannot do without.
+for case in "mv_refused:FAIL: exFAT, to the drive, Move answers" "mv_two_copies,mv_touches,mv_cached:FAIL: exFAT, to the drive, nothing of 23 is left at the other place" \
+    "mv_two_copies,mv_touches,mv_cached:FAIL: FAT, to the drive, the player's files changed" \
+    "mv_two_copies,mv_touches,mv_cached:FAIL: FAT, the copy was read back from the cache" \
+    "mv_half,mv_plan_left:FAIL: exFAT, to the drive, the listed copy of 23 is not what it was" \
+    "mv_half,mv_plan_left:FAIL: exFAT, to the drive, the plan names no set" \
+    "mv_part_left,mv_not_told:FAIL: exFAT, pulled out while it is copied to the drive, nothing of 23 is left at the other place" \
+    "mv_part_left,mv_not_told:FAIL: exFAT, killed while it is copied from the drive, the job is known as interrupted" \
+    "mv_large,mv_ro_takes:FAIL: exFAT, a file of 4 GiB stays and is a problem" "mv_large,mv_ro_takes:FAIL: FAT, read-only, the move is refused" \
+    "mv_place:FAIL: exFAT, to the drive, the job ends ok"; do
+    roms_case drive-move "$case"
+    rm -rf "$rt/pulled" "$rt/drive-ro"
+done
+rm -rf "$rt/ntfs-disk" "$rt/pulled" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/state/pending.json" "$rt/scsi_debug" "$rt/drop_caches" "$rt/sys" "$rt/move-job"
+
 #@@ section roms-room uses roms-fake
 # RUY-2204: room, a big game's import measured while the mover files it.
 out="$(roms room)"
@@ -7972,7 +8188,7 @@ printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
 out="$(roms manage)"
 for want in "PASS: ruya-platform may not call CountEntries" "PASS: ruya-platform may not call EntriesOn" "PASS: ruya-platform may not call Delete" \
     "PASS: ruya-platform may not call Move" "PASS: ruya-platform may not call AddLocation" "PASS: ruya-platform may not call RemoveLocation" \
-    "PASS: ruya-platform may not call Import" "PASS: ruya-shell may call Delete" "PASS: ruya-shell reaches Move" "PASS: ruya-platform may not call LocationDrives" "PASS: ruya-shell may call LocationDrives" \
+    "PASS: ruya-platform may not call Import" "PASS: ruya-shell may call Delete" "PASS: ruya-shell may call Move" "PASS: ruya-platform may not call LocationDrives" "PASS: ruya-shell may call LocationDrives" \
     "PASS: ruya-shell may call AddLocation" "PASS: ruya-shell may call RemoveLocation" \
     "PASS: ruya-platform may call ManageList" "PASS: ruya-platform may call ManageSystems" "PASS: ruya-platform may call Candidates" \
     "PASS: ruya-platform may call GetSettings" "PASS: ruya-platform may call SetSetting" "PASS: ruya-platform may call ListLocations" \

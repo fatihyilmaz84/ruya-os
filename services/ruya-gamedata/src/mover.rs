@@ -78,14 +78,14 @@
 //! **One change at a time** (`Shared::job`, held for the whole of `import`; Delete, FixMatch and
 //! SetSystem, `manage.rs`, take it too; readers never take it). The change's `pending.json`
 //! ([`Plan`](crate::pending::Plan)) is the sets an earlier change or the start-up sweep kept for
-//! the next start, then its own; when it ends, the kept ones are written back. A `pending.json`
+//! a look or the next start, then its own; when it ends, the kept ones are written back. A `pending.json`
 //! that does not read refuses the change (it may name folders to remove).
 //!
 //! **Per job** the index is written once, after every set is in place (`Shared::write`: the file
 //! first, then the index in memory). A write that fails removes the job's new folders, and their
 //! entries are `index-failed`; after one that reports an error and may have been done all the same
-//! (`IndexWrite::Unknown`) the sets and the plan are left to the next start. Then `pending.json` is
-//! emptied. A crash at any point leaves hidden folders, or whole set folders the index does not
+//! (`IndexWrite::Unknown`) the sets and the plan are left until a later write succeeds, or to the
+//! next start. Then `pending.json` is emptied. A crash at any point leaves hidden folders, or whole set folders the index does not
 //! name; both are in `pending.json`, so the next start removes them
 //! ([`sweep`](crate::pending::sweep)) and no half set or unlisted set stays. Locks: the index is
 //! read once per job under the read lock (a snapshot for the duplicates and the cap); copying holds
@@ -94,7 +94,7 @@
 //! Games that go between the console and a drive are `relocate.rs`'s.
 
 use sha1::{Digest, Sha1};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::io::{self, Read, Write};
 
 use crate::collection::{IndexWrite, Shared};
@@ -640,21 +640,23 @@ fn copy_member<C: CollectionFs, S: Staging>(
 
 /// One set, planned as `p`, into `<dir>/<id>`, all of it or nothing, its boot track's copy signing as
 /// its system before the folder is renamed in (module docs, step 5): its entry, a single file's with
-/// the readings of the copy. A hidden folder that cannot be removed after a
-/// failure sets `left`: `pending.json` is then kept for the next start.
+/// the readings of the copy. After a failure nothing of it stays ([`clear_set`]).
 fn copy_set<C: CollectionFs, S: Staging>(
     job: &mut Job<'_, C, S>,
     systems: &Systems,
     p: &Planned,
     staged: &StagedEntry,
-    left: &mut bool,
+    cleared: &mut Cleared,
 ) -> Result<Entry, Outcome> {
     let (dir, id) = (p.dir.as_str(), p.entry.id.as_str());
     let journal = job.journal;
-    let set = job
-        .fs
-        .start_set(dir, id)
-        .map_err(|e| copy_failed(journal, &format!("{dir}/{id}"), &e))?;
+    let set = match job.fs.start_set(dir, id) {
+        Ok(set) => set,
+        Err(e) => {
+            clear_set(job, p, cleared);
+            return Err(copy_failed(journal, &format!("{dir}/{id}"), &e).into());
+        }
+    };
     let mut copied = Ok(Vec::new());
     let mut members = staged.members.as_slice();
     while let [m, later @ ..] = members {
@@ -681,15 +683,37 @@ fn copy_set<C: CollectionFs, S: Staging>(
             Ok(entry)
         });
     if done.is_err() {
-        if let Err(e) = job.fs.remove_set(dir, &layout::temp_set_name(id)) {
-            // The next start removes it (pending.json names it).
-            journal(&format!(
-                "ruya-gamedata: import: {dir}/.{id} not removed: {e}"
-            ));
-            *left = true;
-        }
+        clear_set(job, p, cleared);
     }
     Ok(done?)
+}
+
+/// What became of the folders of the sets an import does not file.
+#[derive(Default)]
+struct Cleared {
+    /// The system folders some were removed from: to be flushed before the plan forgets the sets.
+    dirs: BTreeSet<String>,
+    /// One is still there, or the removals are not flushed: `pending.json` is kept for a look or the next start.
+    left: bool,
+}
+
+/// Remove whatever there is of the set planned as `p`, which the index does not name: its hidden folder, and its
+/// folder, where it is once it was renamed, also when the flush after that failed.
+fn clear_set<C: CollectionFs, S: Staging>(
+    job: &mut Job<'_, C, S>,
+    p: &Planned,
+    cleared: &mut Cleared,
+) {
+    let (dir, id) = (p.dir.as_str(), p.entry.id.as_str());
+    cleared.dirs.insert(dir.to_owned());
+    for name in [&layout::temp_set_name(id), id] {
+        if let Err(e) = job.fs.remove_set(dir, name) {
+            (job.journal)(&format!(
+                "ruya-gamedata: import: {dir}/{name} not removed: {e}"
+            ));
+            cleared.left = true;
+        }
+    }
 }
 
 /// Draw an id no entry has (`ID_DRAWS` tries).
@@ -726,7 +750,7 @@ pub fn import<C: CollectionFs, S: Staging>(
 ) -> Result<Moved, Status> {
     // One job at a time, from the first read to the last write (readers never take it).
     let _job = collection.job()?;
-    // The sets an earlier job or the start-up sweep kept for the next start stay named.
+    // The sets an earlier job or the start-up sweep kept for a look or the next start stay named.
     let plan = Plan::read(&*job.store, "import")?;
     let (systems, mut known, mut index_len) = {
         let c = collection.read()?;
@@ -819,7 +843,7 @@ pub fn import<C: CollectionFs, S: Staging>(
         })
         .collect();
     if !own.is_empty() {
-        plan.write(&mut *job.store, &own).map_err(|e| {
+        plan.write(collection, &mut *job.store, &own).map_err(|e| {
             (job.journal)(&format!(
                 "ruya-gamedata: import: {PENDING_FILE} not written, nothing copied: {e}"
             ));
@@ -827,14 +851,14 @@ pub fn import<C: CollectionFs, S: Staging>(
         })?;
     }
     let mut placed: Vec<Planned> = Vec::new();
-    let mut left = false;
+    let mut cleared = Cleared::default();
     for mut p in planned {
         let staged = &entries[p.at];
         let len = p.entry.encoded_len(&p.headers);
         let done = if index_len.saturating_add(len) > job.index_cap {
             Err(Problem::IndexFull.into())
         } else {
-            copy_set(job, &systems, &p, staged, &mut left)
+            copy_set(job, &systems, &p, staged, &mut cleared)
         };
         match done {
             Ok(entry) => {
@@ -860,14 +884,15 @@ pub fn import<C: CollectionFs, S: Staging>(
             }
             IndexWrite::Unknown(why) => {
                 // index.json may name the sets: nothing is removed and pending.json keeps them, so
-                // the next start keeps the listed ones and removes the others.
+                // the look after the next good write, or the next start, keeps the listed ones and
+                // removes the others.
                 (job.journal)(&format!(
-                    "ruya-gamedata: import: {why}; the job's sets are left to the next start"
+                    "ruya-gamedata: import: {why}; the job's sets are left as they are for now"
                 ));
                 for p in &placed {
                     outcomes[p.at] = Outcome::Refused(Problem::IndexFailed);
                 }
-                left = true;
+                cleared.left = true;
             }
             IndexWrite::NotWritten(why) => {
                 (job.journal)(&format!(
@@ -875,21 +900,27 @@ pub fn import<C: CollectionFs, S: Staging>(
                 ));
                 for p in &placed {
                     outcomes[p.at] = Outcome::Refused(Problem::IndexFailed);
-                    if let Err(e) = job.fs.remove_set(&p.dir, &p.entry.id) {
-                        (job.journal)(&format!(
-                            "ruya-gamedata: import: {}/{} not removed: {e}",
-                            p.dir, p.entry.id
-                        ));
-                        left = true;
-                    }
+                    clear_set(job, p, &mut cleared);
                 }
             }
         }
     }
     judge_copies(&mut outcomes, &known);
-    // A folder a failure left stays named in pending.json: the next start removes it.
-    if !own.is_empty() && !left {
-        plan.end(&mut *job.store);
+    // A folder a failure left stays named in pending.json: a look, or the next start, removes it. So does a
+    // removal that is not flushed, or a folder a power cut brought back would stay for ever.
+    if !cleared.dirs.is_empty() && !cleared.left {
+        let dirs = cleared.dirs.iter().map(String::as_str).collect();
+        if let Err(e) = job.fs.flush_moves(&dirs) {
+            (job.journal)(&format!(
+                "ruya-gamedata: import: not flushed, the plan stays: {e}"
+            ));
+            cleared.left = true;
+        }
+    }
+    if cleared.left {
+        collection.settle_inside_soon();
+    } else if !own.is_empty() {
+        plan.end(collection, &mut *job.store);
     }
     Ok(Moved { outcomes, added })
 }
@@ -1157,6 +1188,27 @@ mod tests {
         assert_eq!(w.tree(), ["needs-system"]);
         assert!(w.reread().is_empty());
         assert!(w.pending().is_empty());
+    }
+
+    /// A set that is in its place when its flush fails is not filed, and its folder goes too. The removal is
+    /// flushed before the plan forgets it; when that fails the plan stays, and a look is asked for that ends it.
+    #[test]
+    fn a_set_whose_flush_fails_leaves_nothing() {
+        for is_flushed in [true, false] {
+            let mut w = World::new();
+            let set = w.stage.entry(0, &[("A.nes", b"one")]);
+            w.fs.commit_fails = true;
+            if !is_flushed {
+                w.fs.fail_next_flush(1);
+            }
+            assert_eq!(problems(&w.run(&[set]).unwrap()), ["copy-failed"]);
+            assert_eq!(w.tree(), ["nes"]);
+            assert_eq!(w.fs.flushes, 1);
+            assert_eq!(w.pending().is_empty(), is_flushed);
+            let shared = std::sync::Arc::clone(&w.collection);
+            crate::pending::settle_left(&shared, &mut w.fs, &mut w.store);
+            assert!(w.pending().is_empty());
+        }
     }
 
     /// A crash after the set was renamed into place but before the index was written: the next

@@ -139,7 +139,8 @@
                         volume id as Import's; OpenArt: no id, more than 32, or one that is not 32
                         lowercase hex digits; AddLocation: an owner or a volume id as Import's, a key
                         in `args`; RemoveLocation: "internal", a location that is not 32 lowercase
-                        hex digits, a key in `args`
+                        hex digits, a key in `args`; Move: a filter as ManageList's, a location that is
+                        not "internal" or 32 lowercase hex digits, an owner as Import's, a key in `args`
     "not-found"         OpenEntry, Candidates, FixMatch: no entry has that id; FixMatch: the match
                         is no row of the entry's system's identification table (none is kept, or the
                         entry needs a system); Import: the volume cannot be imported from, one answer
@@ -151,25 +152,27 @@
                         (never one, replaced, dropped); CancelJob: no job has that id;
                         AddLocation: Devices1 lists no removable, mounted volume of that id in
                         /run/media/ruya-shell, or cannot be asked, or the service has not seen the
-                        volume yet (ask again); RemoveLocation: no such location
+                        volume yet (ask again); RemoveLocation, Move: no such location
     "not-allowed"       (ADR-048 A12.2 point 1) CancelJob: the profile it is given may not cancel that
                         job (a non-admin another profile's job, an empty or malformed profile);
                         ruya-platform's manager door forwards it unchanged; Import,
-                        AddLocation: an empty owner
-    "busy"              Delete, FixMatch, SetSystem: an import job or another change of the collection runs
+                        AddLocation, Move: an empty owner
+    "busy"              Delete, FixMatch, SetSystem: an import job or another change of the collection runs,
+                        or a move puts the games it copied in their place (moments; not while it copies)
                         (for an entry on a drive also an AddLocation, a RemoveLocation or the look at a
                         drive that carries out what is left to do there), or one began while the drive
                         was worked on; nothing was changed (ask
-                        again when it ended); Import: an import job runs (one
-                        at a time); Scan: an import job runs; AddLocation, RemoveLocation: a job, another
+                        again when it ended); Import, Move: a job runs (one
+                        at a time); Scan: a job runs; AddLocation, RemoveLocation: a job, another
                         of the two or another change of the collection runs; RemoveLocation: an
                         earlier change of one of its games in another place is not finished (the
-                        service's next start does that)
+                        service does that by itself, at its next start at the latest)
     "unavailable"       (ADR-048 A42 point 7) OpenEntry: the entry is on a drive that is not there now, or
                         its folder is gone from it (its record says `available` false); Delete: the drive
-                        of one of the ids is not there, or left meanwhile, and nothing was deleted
+                        of one of the ids is not there, or left meanwhile, and nothing was deleted; Move:
+                        the drive of the target is not there
     "unsupported"       AddLocation: the volume is not vfat, exfat or ntfs, or its file system has no UUID
-    "read-only"         AddLocation: nothing can be written to the drive
+    "read-only"         AddLocation, Move: nothing can be written to the (target's) drive
     "twin"              AddLocation: the drive is a copy of a location's, and that one is plugged in
     "no-space"          AddLocation: the drive is full
     "limit-reached"     AddLocation: there are 16 locations, the absent ones included
@@ -185,7 +188,7 @@
                         changed, or the service's next start, for an entry on a drive the drive's next
                         return, completes or takes back the change); Import: the job
                         table could not be written, the import helper's user does not exist, or the
-                        job's thread did not start (no job); Scan: the import helper's user does not
+                        job's thread did not start (no job); Move: the same, without the helper; Scan: the import helper's user does not
                         exist, or the scan's thread did not start (no scan); AddLocation, RemoveLocation: see
                         there; LocationDrives: Devices1's volumes could not be read; ListJobs, JobProblems, CancelJob: the
                         job table cannot be read (its lock is poisoned by a panic)
@@ -496,7 +499,7 @@
          folder where the index says after the next start. Folders on a drive (ADR-048 A42) are moved
          first; there a crash, or the drive pulled, is put right when the drive is back. Their ids go out in one EntriesChanged
          (`changed`). "failed" as the status: the index was not written and the folders went back,
-         or that could not be confirmed (the next start puts the folders right); `kept` is empty,
+         or that could not be confirmed (the folders are put right after the next good index write, or at the next start); `kept` is empty,
          list the entries again. Who may (an admin) is the caller's gate (ADR-048 A12.2 point 1).
          It waits for no import: while a job or another change runs it is "busy". Statuses: "ok"
          (also with a `kept`), "invalid-argument" (nothing changed), "busy", "failed". -->
@@ -716,7 +719,7 @@
          "add"); the added entries go out in EntriesChanged's `added`, each set once. A set the
          helper or the mover refuses does not fail the job: it ends "ok" with the others in. Its
          staging folder is removed whatever happened. One import job runs at a time; Delete,
-         FixMatch and SetSystem answer "busy" while its sets are copied in.
+         FixMatch and SetSystem answer "busy" while its sets are copied in. "busy": a job runs, a move too.
 
          Statuses: "ok", "invalid-argument", "not-allowed", "not-found", "busy", "failed" (the index
          could not be read: a corrupt index is never written). -->
@@ -729,16 +732,20 @@
       <arg name="job" type="s" direction="out"/>
     </method>
 
-    <!-- Every import job the service keeps: the running one and the last 16 finished ones (kept
+    <!-- Every import and move job the service keeps: the running one and the last 16 finished ones (kept
          across a restart; a job that was running when the service stopped is finished "failed",
          reason "interrupted", at the next start), oldest first, each as (owner, record): the
-         owner is the profile Import was given, kept beside the record and never in it (ADR-048
+         owner is the profile Import or Move was given, kept beside the record and never in it (ADR-048
          A12.2 point 1: the door computes `mine` from it and drops it; the shell does the same).
 
          Job record (a{sv}), keys:
            id           s  the job id ("job-<n>", never reused), what CancelJob takes
-           kind         s  "rom-import" ("rom-move" is planned, RUY-1420)
-           title        s  the drive's label; "" when it has none fit to show
+           kind         s  "rom-import" or "rom-move"
+           title        s  a label to show: the drive an import reads, the location a move goes to; ""
+                           when that has none fit to show, and for "internal". It never says which
+                           one it is: that is `location`
+           location     s  where the games go: "internal" (always for an import) or the location's id,
+                           as in ListLocations, also when that location was removed since
            state        s  "running" or "finished"
            status       s  "" while it runs, then "ok", "failed" or "cancelled"
            reason       s  why it ended "failed": "interrupted", "no-space", "bad-archive" (the
@@ -746,29 +753,34 @@
                            (the helper's), "helper-failed" (the helper could not be reached,
                            refused, broke its wire or stopped answering), "collection-failed" (the
                            collection's free space or index could not be read or its plan
-                           written); "" otherwise
+                           written). A move: "interrupted"; "drive-gone" or "drive-read-only", the
+                           drive it moves to is lost, or every drive it moves from; or
+                           "collection-failed". "" otherwise
            phase        s  what the player waits for (ADR-048 A41): "scan" (the drive is looked at,
                            nothing is copied yet), "copy" (the games are copied from the drive, the
                            long part; also inside one large file) or "add" (they are put into the
                            collection, mostly under a second; CancelJob comes too late). The phase it
-                           ended in once it is finished
+                           ended in once it is finished. A move is copying throughout, and CancelJob
+                           always comes in time
            percent      u  bytes_done of bytes_total, at most 99; 0 while bytes_total is 0; 100 once
                            it ended "ok" and only then
            bytes_done   t  the bytes of the games that are behind it, copied or refused, the file
-                           being copied included; never more than bytes_total when that is known,
+                           being copied included; a move reads each copy back from the disk, and a
+                           byte counts half when it is copied and half when it is read; never more than bytes_total when that is known,
                            never less than before; bytes_total in "add"
            bytes_total  t  the bytes of every game of the chosen `systems` that the scan of `args`
                            found, the ones the collection has already too (they are copied before that
                            is certain), from the job's start on. An Import without a scan: 0 (unknown)
                            until "add", then the bytes of the games it copied, or bytes_done when
-                           that is more (refused files count there). It never shrinks
+                           that is more (refused files count there). It never shrinks. A move: the
+                           bytes of every game it was started with
            rate_bps     t  bytes really copied a second in "copy" (a refused file that is behind the
                            job at once is no speed), smoothed over about 5 s; 0 while unknown (the
                            first second, 10 s without a byte) and outside "copy"
            eta_s        u  seconds left at that rate; 0 while unknown
            started      x  when it started, seconds since the epoch
            finished     x  when it ended; 0 before
-           added        u  the games it added to the collection, each set once; the ones that still
+           added        u  0 for a move, as the next three. The games it added to the collection, each set once; the ones that still
                            need a system too
            bytes_added  t  the bytes of the files of those games
            duplicates   u  the games it found there already or a second time on the drive, alone or
@@ -776,11 +788,13 @@
            not_games    u  the files that are not games, on the drive or in an archive; 0 when the
                            helper did not finish
            problems     u  everything else it refused (what JobProblems names, without the
-                           duplicates)
+                           duplicates); a move: the games that stay where they were
+           moved        u  the games that are at their new location now; 0 for an import
+           bytes_moved  t  the bytes of the files of those games
 
-         The last five are what the import did (ADR-048 A21 point 3): 0 while it runs, final once it
+         The last seven are what the job did (ADR-048 A21 point 3): 0 while it runs, final once it
          is finished, however it ended. After a job that did not end "ok" they cover only what it
-         reached and are a lower bound (a restart can leave games `added` does not count): list the
+         reached and are a lower bound (a restart can leave games `added` or `moved` does not count): list the
          entries again. A job that ended "ok" but whose index write could not be confirmed counts
          those games in `problems`, not in `added` or `bytes_added`; they may appear after the next restart. The
          record carries counts only: no file name, path, mount, volume, profile id or owner, and
@@ -791,9 +805,11 @@
     </method>
 
     <!-- The files the job `job` refused (ADR-048 A21 point 4), each a ScanProblem record (ScanResult's
-         block; here every reason can occur): the problems first, then the games that were there
-         already (reason "duplicate"; a copy of a game this job could not add has that game's
-         problem instead, ADR-048 A30), each in the job's order, the first 16 in all; the Job
+         block; here every reason can occur; of a move Move's comment has the codes, `file` is the
+         name of the game's first file and `member` of the one it is about, "" for the whole
+         game): the problems first, then the games that were there already
+         (reason "duplicate"; a copy of a game this job could not add has that game's problem
+         instead, ADR-048 A30), each in the job's order, the first 16 in all; the Job
          record's `problems` and `duplicates` count them all. Kept as long as the job, across a
          restart too; empty while it runs. The names are what is on the player's drive, so they are
          the shell's: no other record or signal carries them, and Platform1 does not forward this
@@ -810,6 +826,7 @@
          started; an empty or malformed profile none ("not-allowed"). A running job ends
          "cancelled" and adds nothing: in the phases "scan" and "copy" the helper's connection is
          closed at once; in "add" it is no longer cancelled and ends as it would (JobChanged tells).
+         A move ends "cancelled" too; the games that were copied whole by then are moved, and stay so.
          A finished job is "ok" and stays as it ended. Statuses: "ok", "not-allowed", "not-found",
          "failed". -->
     <method name="CancelJob">
@@ -829,11 +846,32 @@
       <arg name="available" type="b" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet; RUY-2237 and after): the shell moves the entries that
-         `filter` (ManageList's keys, resolved once when the job starts) takes to `location`,
-         "internal" or a drive's, as a job started for `owner`, the profile the player is. `args`: no
-         key exists yet, any is "invalid-argument". Statuses: "ok", "invalid-argument",
-         "not-allowed", "not-found", "unavailable", "read-only", "busy", "failed". -->
+    <!-- The shell moves the entries that `filter` takes (ManageList's keys and rules; the player confirmed)
+         to `location`, "internal" or a drive's, as a job started for `owner`, the profile the player
+         is (the shell gates who may, as for Import). `args`: no key exists yet, any is
+         "invalid-argument". The filter is resolved once, in this call, from the index in memory: what is
+         added later is not moved. An entry that is at `location` already is left out, and when
+         nothing is left the answer is "ok" with `job` "". No drive is asked for the answer: a drive that is
+         lost later ends the job.
+
+         The job (ADR-048 A42 points 8 to 10) copies each game whole, checks the copy against the
+         index's hashes and by reading it back, and only then the index names the new place; at every
+         moment it names one complete copy. It works in batches of at most 1 GiB or 256 games (a larger
+         game alone), each one index write and one EntriesChanged with its ids in `changed`. The
+         other calls go on while it copies; a game that was deleted, filed elsewhere or moved
+         meanwhile is refused as "changed". A game that is refused stays where it was and does not
+         fail the job; JobProblems has its `code`:
+           no-space          the target has no room for it (smaller games go on)
+           too-big           a file is larger than the drive's file system can hold (FAT: 4 GiB)
+           name-not-allowed  a file's name cannot be on a drive (no file is ever renamed)
+           source-changed    its files are not what the index has, or something else is in its folder
+           changed           as above, or an earlier change of it is not finished
+           copy-failed       it could not be read or written
+           drive-gone, drive-read-only  the drive it is on is not there, or cannot be written to
+
+         Statuses: "ok", "invalid-argument", "not-allowed" (an empty owner), "not-found" (no such
+         location), "unavailable" (its drive is not there), "read-only" (nothing can be written to
+         it), "busy" (a job runs), "failed" (the index could not be read, or the job not started). -->
     <method name="Move">
       <annotation name="org.ruyaos.Caller" value="shell"/>
       <arg name="filter" type="a{sv}" direction="in"/>
@@ -931,7 +969,7 @@
     <!-- The collection changed: `added` are the entry ids an import job added (each set ONCE,
          sent once per job after its index is written, entries that need a system included),
          `removed` those a Delete or a RemoveLocation removed, `changed` the one a FixMatch changed, those a SetSystem
-         filed, those the identification matched (IDENTIFICATION above), those whose box art
+         filed, those a move brought to their new place (one signal per batch), those the identification matched (IDENTIFICATION above), those whose box art
          arrived or was removed by DeleteArtwork, and those whose `available` changed as a drive
          came or went (one signal per drive). `behind` are those of which only `art_snap` or
          `art_title` changed (ADR-048 A40 point 4): the console's own pictures, so ruya-platform

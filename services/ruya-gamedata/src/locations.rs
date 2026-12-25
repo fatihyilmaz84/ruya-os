@@ -54,9 +54,10 @@ use ruya_fs::{Dir, Space};
 use crate::changes::ChangedIds;
 use crate::collection::Shared;
 use crate::drive_sets::{self, DriveSets, Settled};
-use crate::fsio::StateStore;
+use crate::fsio::{SetFolders, StateStore};
 use crate::index::{Entry, Index, Place};
 use crate::layout;
+use crate::pending;
 use crate::volume::Volume;
 
 /// The console's folder on a drive: the one folder of it the console writes in.
@@ -312,18 +313,39 @@ pub trait DriveSource {
 }
 
 /// Everything on the file system of `root`, a folder on a drive, then its folders `dirs` (one that is not
-/// there has nothing to flush) and itself. In this order: `syncfs` hands every write to the drive, and may
+/// there has nothing to flush) and itself. In this order ([`flush_in_order`]): `syncfs` hands every write to the drive, and may
 /// leave them in the drive's own write cache (it does on FAT and exFAT, measured); the flush of a folder
 /// empties that cache too. So what was renamed before outlasts a pull or a power cut after.
 pub(crate) fn flush_drive(root: &Dir, dirs: &BTreeSet<&str>) -> io::Result<()> {
-    root.sync_file_system()?;
+    flush_in_order(dirs, &mut |what| match what {
+        Flushed::Everything => root.sync_file_system(),
+        Flushed::Folder(dir) => match root.walk_on_mount(Path::new(dir)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            dir => dir?.sync(),
+        },
+        Flushed::Root => root.sync(),
+    })
+}
+
+/// One flush of [`flush_drive`].
+#[derive(Debug, PartialEq, Eq)]
+enum Flushed<'d> {
+    /// The whole file system (`syncfs`).
+    Everything,
+    Folder(&'d str),
+    Root,
+}
+
+/// The order of [`flush_drive`]'s flushes, each made by `flush`; the first that fails ends it.
+fn flush_in_order(
+    dirs: &BTreeSet<&str>,
+    flush: &mut dyn FnMut(Flushed<'_>) -> io::Result<()>,
+) -> io::Result<()> {
+    flush(Flushed::Everything)?;
     for dir in dirs {
-        match root.walk_on_mount(Path::new(dir)) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            dir => dir?.sync()?,
-        }
+        flush(Flushed::Folder(dir))?;
     }
-    root.sync()
+    flush(Flushed::Root)
 }
 
 /// The drives the shell mounted (`volume.rs`).
@@ -681,12 +703,13 @@ pub fn look(
 
 /// The loop of the thread that looks: once for each time it was asked, however often it was asked
 /// while it looked, and after each of the times `retry_after` for as long as a drive that is listed
-/// did not open or read, or has a set that is not settled. It ends with the sender.
+/// did not open or read, or has a set that is not settled. Each time, what is left in the internal collection
+/// `fs` since the index was in doubt goes first (`pending::settle_left`). It ends with the sender.
 pub fn run(
     asked: &std::sync::mpsc::Receiver<()>,
     shared: &Shared,
     drives: &impl DriveSource,
-    store: &mut dyn StateStore,
+    (fs, store): (&mut dyn SetFolders, &mut dyn StateStore),
     retry_after: &[Duration],
     announce: &dyn Fn(News),
 ) {
@@ -706,8 +729,13 @@ pub fn run(
             Err(Timeout) => {}
             Err(Disconnected) => return,
         }
+        let is_left = pending::settle_left(shared, fs, store);
         let unread = look(shared, drives, store, announce);
-        wait = if unread { waits.next() } else { None };
+        wait = if unread || is_left {
+            waits.next()
+        } else {
+            None
+        };
     }
 }
 
@@ -722,7 +750,7 @@ pub(crate) mod tests {
     use crate::fsio::StateDir;
     use crate::index::tests::{doc_with, entry_json, id, place_json, placed};
     use crate::status::Status;
-    use crate::testsupport::{systems, volume, MEDIA, PLACE, PLACE_UUID};
+    use crate::testsupport::{systems, volume, Faulty, MEDIA, PLACE, PLACE_UUID};
 
     pub(crate) const OTHER_UUID: &str = "D3F0-0001";
 
@@ -1221,7 +1249,12 @@ pub(crate) mod tests {
         let (tell, told) = mpsc::channel();
         let looking = Arc::clone(&c);
         std::thread::spawn(move || {
-            run(&asked, &looking, &slow, &mut no_plan(), &[], &|n| {
+            let mut fs = Faulty::new(slow.drives.dir.path());
+            let left = (
+                &mut fs as &mut dyn SetFolders,
+                &mut no_plan() as &mut dyn StateStore,
+            );
+            run(&asked, &looking, &slow, left, &[], &|n| {
                 tell.send(n).unwrap()
             })
         });
@@ -1280,7 +1313,12 @@ pub(crate) mod tests {
         let looking = Arc::clone(&c);
         let thread = std::thread::spawn(move || {
             let after = [Duration::from_millis(1); 3];
-            run(&asked, &looking, &flaky, &mut no_plan(), &after, &|n| {
+            let mut fs = Faulty::new(flaky.drives.dir.path());
+            let left = (
+                &mut fs as &mut dyn SetFolders,
+                &mut no_plan() as &mut dyn StateStore,
+            );
+            run(&asked, &looking, &flaky, left, &after, &|n| {
                 if !listed {
                     see(&looking, &[]);
                 }
@@ -1308,6 +1346,32 @@ pub(crate) mod tests {
         assert_eq!(looks_at_a_flaky_drive(3, true), (4, true));
         assert_eq!(looks_at_a_flaky_drive(usize::MAX, true), (4, false));
         assert_eq!(looks_at_a_flaky_drive(usize::MAX, false), (1, false));
+    }
+
+    /// `syncfs` comes before every folder: the other way round what it hands to the drive stays in the drive's
+    /// write cache on FAT and exFAT. A flush that fails is the last.
+    #[test]
+    fn a_drive_is_flushed_whole_and_then_folder_by_folder() {
+        let dirs = BTreeSet::from(["nes", "psx"]);
+        let all = [
+            Flushed::Everything,
+            Flushed::Folder("nes"),
+            Flushed::Folder("psx"),
+            Flushed::Root,
+        ];
+        for fails_at in 1..=all.len() + 1 {
+            let mut done = 0;
+            let flushed = flush_in_order(&dirs, &mut |what| {
+                assert_eq!(what, all[done]);
+                done += 1;
+                match done == fails_at {
+                    true => Err(io::Error::other("cannot flush")),
+                    false => Ok(()),
+                }
+            });
+            assert_eq!(done, fails_at.min(all.len()));
+            assert_eq!(flushed.is_ok(), fails_at > all.len());
+        }
     }
 
     /// Only what can pass is looked at again: a drive that is not the location is not.

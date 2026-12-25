@@ -353,6 +353,22 @@ fn a_reserved_top_level_name_is_refused_with_its_own_fix_but_a_nested_one_is_not
     assert_ok(&build(&dir, &[]).0);
 }
 
+/// A .NET program for any processor: the i386 header, and a CLR header that says "IL only".
+fn net_program() -> Vec<u8> {
+    let mut b = program(0x014c, 0x010b);
+    b.resize(0x240, 0);
+    let mut put = |at: usize, value: u32| b[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    put(0x84 + 2, 1); // one section, and an optional header of 0xe0 bytes
+    put(0x84 + 16, 0xe0);
+    put(0x98 + 92, 16); // data directories; number 14 is the CLR's
+    put(0x98 + 96 + 14 * 8, 0x2008);
+    put(0x98 + 0xe0 + 12, 0x2000); // the section: its address, its size and place in the file
+    put(0x98 + 0xe0 + 16, 0x40);
+    put(0x98 + 0xe0 + 20, 0x200);
+    put(0x208 + 16, 0x1); // the CLR header's flags
+    b
+}
+
 /// The header of a Windows program (`machine`, `magic` of its optional header), then plain words.
 fn program(machine: u16, magic: u16) -> Vec<u8> {
     let mut b = vec![0u8; 0x180];
@@ -420,6 +436,15 @@ fn a_32_bit_windows_program_without_multiarch_is_a_warning() {
     assert_eq!(said("cut", &i386[..0x90], &|_| {}), [], "a cut-off header");
     assert_eq!(said("script", b"@echo off\r\n", &|_| {}), [], "no program");
 
+    // A program for any processor runs as 64-bit, but not in a 32-bit prefix.
+    let net = net_program();
+    let prefix = |arch: &'static str| {
+        move |m: &mut serde_json::Value| m["run"]["prefix"] = json!({"arch": arch})
+    };
+    assert_eq!(said("net", &net, &|_| {}), []);
+    assert_eq!(said("net64", &net, &prefix("win64")), []);
+    assert_eq!(said("net32", &net, &prefix("win32")), main);
+
     // The game tree names the same file, and a setup step is started as well; a file named twice
     // is said once.
     let tree = |m: &mut serde_json::Value| {
@@ -440,20 +465,28 @@ fn a_32_bit_windows_program_without_multiarch_is_a_warning() {
 fn a_proton_package_gets_the_multiarch_warning_and_a_native_one_does_not() {
     let t = tempfile::tempdir().unwrap();
     let i386 = program(0x014c, 0x010b);
-    for (runner, n) in [("proton", 1), ("native", 0)] {
-        let dir = t.path().join(runner);
+    let net = net_program();
+    // Proton's prefix is always a 64-bit one, whatever `arch` says, so a program for any processor
+    // runs as 64-bit there.
+    for (name, runner, exe, n) in [
+        ("proton", "proton", &i386, 1),
+        ("net", "proton", &net, 0),
+        ("native", "native", &i386, 0),
+    ] {
+        let dir = t.path().join(name);
         native(&dir);
-        put(&dir, "payload/game.exe", &i386);
+        put(&dir, "payload/game.exe", exe);
         let text = std::fs::read(dir.join("play.json")).unwrap();
         let mut m: serde_json::Value = serde_json::from_slice(&text).unwrap();
         m["run"] = json!({"runner": runner, "command": ["${payload}/game.exe"]});
         if runner == "proton" {
             m["run"]["component"] = json!("proton");
+            m["run"]["prefix"] = json!({"arch": "win32"});
             m["components"] =
                 json!([{"id": "proton", "type": "proton", "source": "system", "min": "10.0"}]);
         }
         put(&dir, "play.json", m.to_string().as_bytes());
         let (built, _) = build(&dir, &[]);
-        assert_eq!(multiarch_warnings(&built).len(), n, "{runner}");
+        assert_eq!(multiarch_warnings(&built).len(), n, "{name}");
     }
 }

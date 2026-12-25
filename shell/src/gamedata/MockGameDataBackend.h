@@ -6,6 +6,8 @@
 #include <QMap>
 #include <QVariantList>
 
+#include <functional>
+
 // In-memory GameData1 as the service answers Delete, CountEntries, ListEntries and ManageSystems: a
 // collection of entries (the service's Entry records, ordered by system, title, id), an id no entry
 // has left out of `removed`, 1 to 500 ids to delete, the filter keys `system`, `sha1s` and `ids`
@@ -43,6 +45,7 @@ public:
     void locationDrives(quint64 call) override;
     void addLocation(quint64 call, const QString &volume, const QString &owner) override;
     void removeLocation(quint64 call, const QString &location) override;
+    void move(quint64 call, const QVariantMap &filter, const QString &location, const QString &owner) override;
 
     // Tests only. Every call after this answers `status` and changes nothing ("busy", "failed",
     // "invalid-argument", "unavailable"); "" is the service answering normally again.
@@ -63,7 +66,8 @@ public:
     // {op: "list", filter, offset, limit}, {op: "systems"}, {op: "scan", volume},
     // {op: "scanResult", scan}, {op: "cancelScan", scan}, {op: "import", volume, owner, args},
     // {op: "listJobs"}, {op: "jobProblems", job}, {op: "cancelJob", job, profile, admin}, {op: "importAvailable"},
-    // {op: "locations"}, {op: "locationDrives"}, {op: "addLocation", volume, owner} or {op: "removeLocation", location}.
+    // {op: "locations"}, {op: "locationDrives"}, {op: "addLocation", volume, owner}, {op: "removeLocation", location}
+    // or {op: "move", filter, location, owner}.
     QVariantList calls() const { return m_calls; }
     void reset();
 
@@ -83,10 +87,12 @@ public:
     // (LocationDrives' states, which AddLocation answers too), "no-space" or "failed" (a free drive whose AddLocation
     // answers that). A location's drive keeps its volume id here; one that is not named is away.
     void setDrives(const QVariantMap &drives);
-    // The free bytes of "internal" that ListLocations reports.
+    // The free bytes of "internal" that ListLocations reports, and that a move to it has.
     void setFree(quint64 bytes) { m_free = bytes; }
     void setImportAvailable(bool available);
-    // The next import jobs end "failed" with `reason` after the scan phase ("" : they end "ok"). An "ok" job
+    // The next jobs end "failed" with `reason` ("" : they end "ok"), an import after the scan phase, a move before it
+    // moved a game. A move ends "drive-gone" by itself when the drive it moves to is taken away (setDrives), with the
+    // games of its first batch at the target when it got that far; the games that do not fit are its problems. An "ok" import
     // did what its scan said: it added the games of the chosen groups, and counts and names the scan's
     // duplicates, files that are not games and problems; "bad-archive" names that archive; any other
     // ending counts nothing.
@@ -115,14 +121,27 @@ private:
         QList<QVariantMap> problems;
     };
 
-    // A location on a drive (no entry of the mock is on one): its id and its drive's volume id.
+    // A location on a drive: its id and its drive's volume id.
     struct DriveLocation
     {
         QString id;
         QString volume;
     };
 
+    // One JobChanged still to come: the job's record then, and the entries that are at the move's target by it.
+    struct JobStep
+    {
+        QVariantMap record;
+        QStringList moved;
+    };
+
     template<typename F> void later(F &&reply);
+    // Where the entry `id` is: "internal", or a location's id.
+    QString placeOf(const QString &id) const { return m_places.value(id, QStringLiteral("internal")); }
+    // What Move answers for a filter that is well formed.
+    QString moveStatus(const QString &location, const QString &owner) const;
+    // The job `first` of `owner` runs, with `m_steps` to come; `reply` is the call's answer.
+    void startJob(const QString &owner, const QVariantMap &first, const std::function<void()> &reply);
     // The location whose drive is `volume`, or null.
     const DriveLocation *locationOn(const QString &volume) const;
     // What AddLocation answers, "ok" also for a drive that is a location already.
@@ -130,9 +149,11 @@ private:
     void announceLocations();
     // What the old owner of the name leaves behind: no scan, and its running job interrupted.
     void endOwner();
+    // The running job of `m_stepJob` ends as it is; a move keeps what it moved.
+    void endJob(GameDataJob &job, const QString &status, const QString &reason);
     // Does `filter` hold for every key it gives (false when the service would refuse the filter)?
     // `taken` gets the records it takes.
-    // `managed`: the entries that need a system (system "") are taken too, as ManageList does; the plain calls never take them.
+    // `managed` (ManageList's filter): the key `location` too, and the entries that need a system (system "") are taken too, as ManageList does; the plain calls never take them.
     bool takes(const QVariantMap &filter, QList<QVariantMap> *taken, bool managed = false) const;
     void list(quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit, bool managed);
     // The held scan ends: its result is the scan set by setScan; ScanFinished follows.
@@ -142,6 +163,8 @@ private:
     // The status Import answers for these arguments (the service's checks), "ok" or a refusal.
     QString importStatus(const QString &volume, const QString &owner, const QVariantMap &args) const;
     bool jobRunning() const;
+    // Whether the drive the running move moves to is away.
+    bool moveIsLost() const;
     // Sends the running job's next step (its record changes in the table, then JobChanged).
     void nextStep();
 
@@ -166,8 +189,11 @@ private:
     bool m_holdJob = false;
     bool m_jobOvertakes = false;
     QList<GameDataJob> m_jobs;     // the job table, oldest first
-    QList<QVariantMap> m_steps;    // the running job's records still to come
+    QList<JobStep> m_steps;        // the running job's steps still to come
     QString m_stepJob;             // its id
+    QString m_moveTarget;          // the location a running move moves to; "" for an import
+    QStringList m_moved;           // the entries the running move has moved
+    QHash<QString, QString> m_places; // entry id -> location, of those that are not in "internal"
     int m_jobCount = 0;
     QHash<QString, QList<QVariantMap>> m_jobProblems; // what each job refused, by its id
 };
