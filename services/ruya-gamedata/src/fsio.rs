@@ -59,6 +59,13 @@ pub trait SetFolders {
     /// Remove `<dir>/<name>` (a set folder or a hidden one) and what is in it, never through a
     /// link; nothing there is not an error.
     fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()>;
+    /// Whether anything is at `<dir>/<name>`, whatever it is.
+    fn is_there(&mut self, dir: &str, name: &str) -> io::Result<bool>;
+    /// The folder `<dir>/<name>`, to be read; `NotFound` when it is not there.
+    fn open_set(&mut self, dir: &str, name: &str) -> io::Result<ruya_fs::Dir>;
+    /// Rename the whole set in the hidden folder `<dir>/.<id>` to its place `<dir>/<id>`, where nothing
+    /// may be. It lasts once [`Self::flush_moves`] flushed `<dir>`.
+    fn place_set(&mut self, dir: &str, id: &str) -> io::Result<()>;
     /// Rename the set folder `<from>/<id>` to `<to>/<id>` whole (SetSystem; `<to>` made when
     /// missing). An error means that nothing moved: nothing at `<from>/<id>` is `NotFound` (a live
     /// SetSystem fails on it; the take-back and the sweep read it as "moved already",
@@ -70,23 +77,33 @@ pub trait SetFolders {
     fn flush_moves(&mut self, dirs: &BTreeSet<&str>) -> io::Result<()>;
 }
 
-/// The writes of a new set (the mover's), below the collection's root.
+/// The writes of a new set (the mover's, a move's), below the collection's root.
 pub trait CollectionFs: SetFolders {
     /// An open hidden set folder.
     type Set;
     /// A member of an open set folder, opened again for reading.
     type Member: Read + Seek;
-    /// Make `<dir>/.<id>/` (0700) empty: whatever is there is removed first, never followed.
+    /// Make `<dir>/.<id>/` (0700) empty: what is there is removed first, never followed; on a drive, where
+    /// it may be the player's, it is `AlreadyExists`.
     fn start_set(&mut self, dir: &str, id: &str) -> io::Result<Self::Set>;
-    /// Create the member `name` in the set folder, exclusively, with mode 0644.
+    /// Create the member `name` in the set folder, exclusively, with mode 0644 (the mount's on a drive).
     fn create(&mut self, set: &Self::Set, name: &str) -> io::Result<File>;
     /// Flush a member's bytes (`fsync`).
     fn finish(&mut self, file: File) -> io::Result<()>;
     /// Open the member `name` of the set folder for reading, never through a link (the mover's
     /// reads of its own copy: a shared one's hash, and the confirm, ADR-048 A18 point 6).
     fn open_member(&mut self, set: &Self::Set, name: &str) -> io::Result<Self::Member>;
+    /// [`Self::open_member`] of a flushed member, read from the disk and not from the kernel's memory
+    /// (`ruya_fs::drop_cached`).
+    fn reread(&mut self, set: &Self::Set, name: &str) -> io::Result<Self::Member>;
+    /// Flush the set folder, which is full, and let go of it.
+    fn close_set(&mut self, set: Self::Set) -> io::Result<()>;
     /// Flush the set folder, rename `<dir>/.<id>` to `<dir>/<id>` and flush `<dir>`.
-    fn commit_set(&mut self, set: Self::Set, dir: &str, id: &str) -> io::Result<()>;
+    fn commit_set(&mut self, set: Self::Set, dir: &str, id: &str) -> io::Result<()> {
+        self.close_set(set)?;
+        self.place_set(dir, id)?;
+        self.flush_moves(&BTreeSet::from([dir]))
+    }
 }
 
 /// The service's state files: the index and the pending sets (`StateDir`, or a fake in tests).
@@ -154,17 +171,21 @@ impl CollectionFs for CollectionDir {
         set.dir.open_file(Path::new(name))
     }
 
+    fn reread(&mut self, set: &OpenSet, name: &str) -> io::Result<File> {
+        let file = self.open_member(set, name)?;
+        ruya_fs::drop_cached(&file)?;
+        Ok(file)
+    }
+
+    fn close_set(&mut self, set: OpenSet) -> io::Result<()> {
+        set.dir.sync()
+    }
+
     fn commit_set(&mut self, set: OpenSet, dir: &str, id: &str) -> io::Result<()> {
-        set.dir.sync()?;
         let new_system = set.new_system;
-        drop(set);
-        let parent = self.root.walk(Path::new(dir))?;
-        parent.rename(
-            Path::new(&layout::temp_set_name(id)),
-            &parent,
-            Path::new(id),
-        )?;
-        parent.sync()?;
+        self.close_set(set)?;
+        self.place_set(dir, id)?;
+        self.root.walk(Path::new(dir))?.sync()?;
         // A system folder this set made is an entry of the collection root: flushed too, so the
         // index never names a set under a folder a power cut took back.
         if new_system {
@@ -177,6 +198,23 @@ impl CollectionFs for CollectionDir {
 impl SetFolders for CollectionDir {
     fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()> {
         self.root.remove(&Path::new(dir).join(name), 1)
+    }
+
+    fn is_there(&mut self, dir: &str, name: &str) -> io::Result<bool> {
+        Ok(self.root.kind(&Path::new(dir).join(name))?.is_some())
+    }
+
+    fn open_set(&mut self, dir: &str, name: &str) -> io::Result<ruya_fs::Dir> {
+        self.root.walk(&Path::new(dir).join(name))
+    }
+
+    fn place_set(&mut self, dir: &str, id: &str) -> io::Result<()> {
+        if self.is_there(dir, id)? {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let parent = self.root.walk(Path::new(dir))?;
+        let hidden = layout::temp_set_name(id);
+        parent.rename(Path::new(&hidden), &parent, Path::new(id))
     }
 
     fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()> {

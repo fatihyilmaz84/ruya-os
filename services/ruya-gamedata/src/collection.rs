@@ -19,10 +19,11 @@
 //! others in turn; a FixMatch of `match` and a SetSystem hold it and the art writer while they write
 //! the index (`ArtStore::write_index_without`, ADR-048 A36 point 10); the cover fetch (`covers.rs`) never takes the job lock and
 //! reads the collection under the art writer, in the store's precondition. Every other lock (the
-//! missed covers' set, `Tables`, `SettingsStore`, `Jobs`, `Scans`) is a leaf: nothing else is
+//! missed covers' set, the sets a move copies, `Tables`, `SettingsStore`, `Jobs`, `Scans`) is a leaf: nothing else is
 //! taken while it is held. No lock is held across a helper connection (a table's or a cover's
 //! fetch). The wake ([`Shared::on_wake`]) is sent with locks held: it only queues work for a thread that
-//! takes its own locks.
+//! takes its own locks. A panic with `placing` or `job` held does not end the changes: the next one takes the lock
+//! over ([`taken_over`]).
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -69,6 +70,8 @@ pub struct Shared {
     /// Asks the thread that looks for the locations' drives to look (`locations::run`); none until
     /// the service sets it ([`Shared::on_look`]).
     look: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// The sets a running move copies now ([`Shared::copy_guard`]).
+    copying: Mutex<Option<Copying>>,
     /// Sends what a look, or the end of a change on a drive, changed of the presence; none until the
     /// service sets it ([`Shared::on_news`]).
     news: OnceLock<Box<dyn Fn(News) + Send + Sync>>,
@@ -89,6 +92,25 @@ impl Drop for Placing<'_> {
         // First, so that the look finds it free.
         drop(self.lock.take());
         self.shared.look_again();
+    }
+}
+
+/// The sets one batch of a move (`relocate.rs`) copies: the location they come to (`None`: the internal
+/// collection, which no look settles) and their ids.
+struct Copying {
+    place: Option<String>,
+    ids: HashSet<String>,
+}
+
+/// The sets of a running copy are planned at their new place, and the index does not have them there yet:
+/// to a look they are what a crash left. While this is held no look settles them
+/// (`drive_sets::settle`), also when the copy ends by a panic.
+#[must_use]
+pub(crate) struct CopyGuard<'a>(&'a Shared);
+
+impl Drop for CopyGuard<'_> {
+    fn drop(&mut self) {
+        *take(&self.0.copying) = None;
     }
 }
 
@@ -134,6 +156,7 @@ impl Shared {
             unsure: AtomicBool::new(false),
             wake: OnceLock::new(),
             look: OnceLock::new(),
+            copying: Mutex::new(None),
             news: OnceLock::new(),
         }
     }
@@ -294,7 +317,7 @@ impl Shared {
 
     /// The changes' lock for an import job: a second job waits for the first to end.
     pub fn job(&self) -> Result<MutexGuard<'_, ()>, Status> {
-        self.job.lock().map_err(poisoned)
+        Ok(take(&self.job))
     }
 
     /// The changes' lock for a Delete, a FixMatch or a SetSystem, which never wait: `Busy` while an import job
@@ -325,6 +348,27 @@ impl Shared {
                 .any(|id| index.get(id).is_some_and(|e| e.place().is_some()))
         };
         on_a_drive.then(|| self.try_placing()).transpose()
+    }
+
+    /// From now on no look settles the sets of `ids` at the location `place`: a move copies them there. For one
+    /// batch at a time, as one job runs at a time.
+    pub(crate) fn copy_guard(
+        &self,
+        place: Option<&str>,
+        ids: impl Iterator<Item = String>,
+    ) -> CopyGuard<'_> {
+        *take(&self.copying) = Some(Copying {
+            place: place.map(str::to_owned),
+            ids: ids.collect(),
+        });
+        CopyGuard(self)
+    }
+
+    /// Whether a move copies the set `id` to the location `place` now.
+    pub(crate) fn is_copied_to(&self, place: &str, id: &str) -> bool {
+        take(&self.copying)
+            .as_ref()
+            .is_some_and(|c| c.place.as_deref() == Some(place) && c.ids.contains(id))
     }
 
     /// Whether the index file is known to be what is in memory: no folder is moved or removed by an
@@ -404,8 +448,23 @@ fn try_lock(lock: &Mutex<()>) -> Result<MutexGuard<'_, ()>, Status> {
     match lock.try_lock() {
         Ok(guard) => Ok(guard),
         Err(TryLockError::WouldBlock) => Err(Status::Busy),
-        Err(TryLockError::Poisoned(e)) => Err(poisoned(e)),
+        Err(TryLockError::Poisoned(e)) => Ok(taken_over(lock, e.into_inner())),
     }
+}
+
+/// `lock`, waited for.
+fn take<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock()
+        .unwrap_or_else(|e| taken_over(lock, e.into_inner()))
+}
+
+/// The lock of a change that ended by a panic, for the next one. What such a lock guards is on disk, the
+/// plan and the index, and each change reads both anew: the next one finds what a crash would have
+/// left. The collection itself, in memory, is not taken over so ([`Shared::read`]).
+fn taken_over<'a, T>(lock: &Mutex<T>, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
+    eprintln!("ruya-gamedata: a change ended by a panic; the next one goes on");
+    lock.clear_poison();
+    guard
 }
 
 /// The systems of the unidentified entries among `entries` (those that need a system aside: they

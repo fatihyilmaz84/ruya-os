@@ -88,6 +88,8 @@
 //! start removes them ([`sweep`](crate::pending::sweep)) and no half set or unlisted set stays. Locks: the index is read
 //! once per job under the read lock (a snapshot for the duplicates and the cap); copying holds
 //! no lock; the write lock is held for the swap only.
+//!
+//! Games that go between the console and a drive are `relocate.rs`'s.
 
 use sha1::{Digest, Sha1};
 use std::collections::HashSet;
@@ -108,7 +110,7 @@ use ruya_systems::{after_header, display_text, Boot, Group, OpenOnRead, ReadAt, 
 /// How many times a new id is drawn when an entry has it already.
 const ID_DRAWS: usize = 4;
 
-/// The one table of the mover's problems: the enum, its list and both words of each value are made
+/// The one table of the problems of the mover, and of a move's (`relocate.rs`): the enum, its list and both words of each value are made
 /// from it, so a value without a reason does not build and none is missing from `ALL`. (The
 /// helper's `codes!` also gives each value its number on the wire; these never go over it.)
 macro_rules! problems {
@@ -141,6 +143,8 @@ macro_rules! problems {
         }
     };
 }
+
+pub(crate) use problems;
 
 problems! {
     /// Why one entry was not copied in: its stable code (the job's problems, RUY-1384), then its

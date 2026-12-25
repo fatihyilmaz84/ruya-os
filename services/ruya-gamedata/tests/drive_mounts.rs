@@ -46,6 +46,7 @@ impl DriveSource for Folders {
         Ok(OpenDrive {
             mount: root.unique_mount_id()?,
             read_only: false,
+            largest_file: u64::MAX,
             root,
         })
     }

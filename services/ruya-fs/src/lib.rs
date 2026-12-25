@@ -23,7 +23,7 @@
 //!   descriptor handed on (`AsFd`);
 //! - [`Dir::open_search`]: a trusted folder opened for search only (`O_PATH`), the walk's start
 //!   where this user may search but not list;
-//! - [`Dir::open_file_on_mount`] (Linux): the fd door's open (ADR-048 A10 point 1), the same walk
+//! - [`Dir::open_file_on_mount`]: the fd door's open (ADR-048 A10 point 1), the same walk
 //!   with every descriptor held to the folder's own mount by its unique mount id ([`OtherMount`]),
 //!   and the last name opened whatever it is, for the caller's rule on the handle. No service uses
 //!   `openat2` (`services/clippy.toml`): `RestrictSUIDSGID` answers it with ENOSYS;
@@ -49,6 +49,7 @@
 //!   system can, else at most a number of bytes;
 //! - [`Dir::sync`] and [`set_file_mode`]: a folder flushed after a create or a rename in it, an
 //!   open file's mode set on its handle (the umask does not apply);
+//! - [`drop_cached`]: the next read of a flushed file comes from the disk;
 //! - [`Dir::sync_file_system`] and [`Dir::space`]: everything on the folder's file system flushed at
 //!   once (many new files), its size and what is free;
 //! - [`mountinfo`]: the one parser of the kernel's mount table;
@@ -131,6 +132,9 @@ pub struct Space {
     pub size: u64,
     /// What this user may still write.
     pub free: u64,
+    /// What it gives out at a time (the fragment size; FAT's, exFAT's and NTFS's cluster): a file takes
+    /// a whole number of them.
+    pub block: u64,
 }
 
 /// What an open of one entry found.
@@ -599,10 +603,13 @@ impl Dir {
     /// link anywhere is [`NotFollowed`]; a file where a folder belongs is [`not_a_folder`].
     /// Whatever the last name is (a FIFO, a device, a folder) is opened and returned without
     /// blocking: what may leave is the caller's rule, run on the handle. A hard link is not
-    /// refused (it is a file on this mount; its owner and mode are the caller's to judge).
-    #[cfg(target_os = "linux")]
+    /// refused (it is a file on this mount; its owner and mode are the caller's to judge). Off Linux
+    /// [`Self::open_file`].
     pub fn open_file_on_mount(&self, rel: &Path) -> io::Result<File> {
-        self.open_on_mount(rel, &mut |_| {})
+        #[cfg(target_os = "linux")]
+        return self.open_on_mount(rel, &mut |_| {});
+        #[cfg(not(target_os = "linux"))]
+        self.open_file(rel)
     }
 
     /// [`Self::open_file_on_mount`], `between` told the names walked so far after each folder
@@ -1006,6 +1013,13 @@ pub fn open_file(path: &Path) -> io::Result<File> {
 /// (the ROM collection's 0644 members, RUY-1310). Nothing off Linux, as [`Dir::set_mode`].
 pub fn set_file_mode(file: &File, mode: u32) -> io::Result<()> {
     imp::set_file_mode(file, mode)
+}
+
+/// Forget what the kernel keeps in memory of the open file `file`, so that the next read of it is the
+/// disk's (`POSIX_FADV_DONTNEED`). Only what was flushed is forgotten (`File::sync_all` first), and a file
+/// system in user space may still answer from a cache of its own. Nothing off Linux.
+pub fn drop_cached(file: &File) -> io::Result<()> {
+    imp::drop_cached(file)
 }
 
 /// Give the new, empty `to` all of `from`'s bytes as they are at this moment, without writing them:

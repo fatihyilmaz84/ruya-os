@@ -340,6 +340,14 @@ impl Entry {
         check_entry(doc, systems)
     }
 
+    /// This entry at the location `place`, `None` for the internal collection (`relocate.rs`); every other
+    /// part as it is. `Err` says which rule of the file it breaks.
+    pub fn moved_to(&self, place: Option<&str>, systems: &Systems) -> Result<Entry, String> {
+        let mut doc = self.doc();
+        doc.location = place.map(str::to_owned);
+        check_entry(doc, systems)
+    }
+
     /// The sha1 of its whole file when its own is of the bytes after a header; `None` when its own is
     /// the whole file's, or when no such reading was made (no `dumps`).
     pub fn whole_sha1(&self) -> Option<&str> {

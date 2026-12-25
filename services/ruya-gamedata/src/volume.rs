@@ -66,6 +66,17 @@ pub fn keeps_locations(magic: u64) -> bool {
             .any(|(m, name)| *m == magic && KEEPS_LOCATIONS.contains(name))
 }
 
+/// The most bytes one file can have on a drive with this `fstatfs` magic: FAT writes its size in 32 bits;
+/// for the others no limit counts here.
+pub fn largest_file(magic: u64) -> u64 {
+    let is_fat = SUPPORTED.contains(&(magic, "vfat"));
+    if is_fat {
+        u64::from(u32::MAX)
+    } else {
+        u64::MAX
+    }
+}
+
 /// What the service reads of one `ListVolumes` record (Devices1.xml): the shell's word for it,
 /// checked again on the folder before anything is read.
 #[derive(Debug, Clone, PartialEq, Eq)]

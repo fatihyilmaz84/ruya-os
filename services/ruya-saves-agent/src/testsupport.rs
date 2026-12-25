@@ -80,6 +80,7 @@ impl FakeStore {
                 space: Space {
                     size: 1_000 * GIB,
                     free: 500 * GIB,
+                    block: 4096,
                 },
                 // Ids start where the ones already there cannot be.
                 ids: files.nodes().len() as u8,
@@ -104,7 +105,11 @@ impl FakeStore {
     }
 
     pub fn with_space(self, size: u64, free: u64) -> FakeStore {
-        self.inner().space = Space { size, free };
+        self.inner().space = Space {
+            size,
+            free,
+            block: 4096,
+        };
         self
     }
 

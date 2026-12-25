@@ -168,6 +168,11 @@ pub(crate) fn set_file_mode(_file: &File, _bits: u32) -> io::Result<()> {
     Ok(())
 }
 
+/// There is no such call here.
+pub(crate) fn drop_cached(_file: &File) -> io::Result<()> {
+    Ok(())
+}
+
 /// There is no reflink here.
 pub(crate) fn share_bytes(_from: &File, _to: &File) -> io::Result<bool> {
     Ok(false)

@@ -242,6 +242,12 @@ impl CollectionFs for Faulty {
         self.opens += 1;
         self.inner.open_member(set, name)
     }
+    fn reread(&mut self, set: &OpenSet, name: &str) -> io::Result<std::fs::File> {
+        self.inner.reread(set, name)
+    }
+    fn close_set(&mut self, set: OpenSet) -> io::Result<()> {
+        self.inner.close_set(set)
+    }
     fn commit_set(&mut self, set: OpenSet, dir: &str, id: &str) -> io::Result<()> {
         self.inner.commit_set(set, dir, id)
     }
@@ -257,6 +263,23 @@ impl SetFolders for Faulty {
             return Err(io::Error::other("cannot remove"));
         }
         self.inner.remove_set(dir, name)
+    }
+    fn is_there(&mut self, dir: &str, name: &str) -> io::Result<bool> {
+        self.inner.is_there(dir, name)
+    }
+    fn open_set(&mut self, dir: &str, name: &str) -> io::Result<ruya_fs::Dir> {
+        self.inner.open_set(dir, name)
+    }
+    fn place_set(&mut self, dir: &str, id: &str) -> io::Result<()> {
+        self.moves += 1;
+        if self.die_before_move == Some(self.moves) {
+            panic!("the process dies before move {}", self.moves);
+        }
+        self.inner.place_set(dir, id)?;
+        if self.die_after_move == Some(self.moves) {
+            panic!("the process dies after move {}", self.moves);
+        }
+        Ok(())
     }
     fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()> {
         self.moves += 1;

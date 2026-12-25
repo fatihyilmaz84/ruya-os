@@ -49,7 +49,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 use ruya_fd_door::open::{open_below, Below, Opener, ViewFd, ViewOpener};
-use ruya_fs::Dir;
+use ruya_fs::{Dir, Space};
 
 use crate::changes::ChangedIds;
 use crate::collection::Shared;
@@ -284,6 +284,8 @@ pub struct OpenDrive {
     /// The unique id of the mount `root` is on.
     pub mount: u64,
     pub read_only: bool,
+    /// The most bytes one file can have there (`volume::largest_file`).
+    pub largest_file: u64,
 }
 
 impl OpenDrive {
@@ -297,6 +299,11 @@ impl OpenDrive {
 pub trait DriveSource {
     /// The drive mounted at the name `folder`, checked on its handle.
     fn open(&self, folder: &str) -> io::Result<OpenDrive>;
+
+    /// What is free on `drive`.
+    fn space(&self, drive: &OpenDrive) -> io::Result<Space> {
+        drive.root.space()
+    }
 }
 
 /// The drives the shell mounted (`volume.rs`).
@@ -316,13 +323,15 @@ impl DriveSource for MediaDrives {
         let var_dev = volume::device_of(&self.collection)?;
         let root = volume::open_drive(&self.media, folder, var_dev)?;
         #[allow(clippy::unnecessary_cast)] // f_type's type differs by architecture
-        if !volume::keeps_locations(fstatfs(&root)?.f_type as u64) {
+        let magic = fstatfs(&root)?.f_type as u64;
+        if !volume::keeps_locations(magic) {
             let why = "its file system keeps no location";
             return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
         }
         Ok(OpenDrive {
             mount: root.unique_mount_id()?,
             read_only: fstatvfs(&root)?.f_flag.contains(StatVfsMountFlags::RDONLY),
+            largest_file: volume::largest_file(magic),
             root,
         })
     }
@@ -352,7 +361,7 @@ pub fn open_attached(drives: &impl DriveSource, at: &Mounted) -> Result<OpenDriv
 pub fn free_on(drives: &impl DriveSource, at: &Mounted) -> Option<u64> {
     let free = open_attached(drives, at)
         .and_then(|drive| {
-            let space = drive.root.space();
+            let space = drives.space(&drive);
             space.map_err(|e| plain(&e.to_string()))
         })
         .map(|space| space.free);
@@ -696,11 +705,18 @@ pub(crate) mod tests {
 
     pub(crate) const OTHER_UUID: &str = "D3F0-0001";
 
+    /// The cluster of a drive whose free space a test says.
+    pub(crate) const BLOCK: u64 = 4096;
+
     /// The media folder: a folder of a temporary one for each mounted drive, and its mount's id.
     pub(crate) struct Drives {
         pub(crate) dir: tempfile::TempDir,
         pub(crate) mounts: RefCell<BTreeMap<String, u64>>,
-        pub(crate) read_only: bool,
+        pub(crate) read_only: std::cell::Cell<bool>,
+        /// What [`OpenDrive::largest_file`] is.
+        pub(crate) largest_file: std::cell::Cell<u64>,
+        /// What is free, when a test says so; else what is free where the folders are.
+        pub(crate) free: std::cell::Cell<Option<u64>>,
         opened: RefCell<Vec<String>>,
         /// How many opens there were since [`Drives::on_open`].
         pub(crate) opens: std::cell::Cell<usize>,
@@ -715,7 +731,9 @@ pub(crate) mod tests {
             Drives {
                 dir: tempfile::tempdir().unwrap(),
                 mounts: RefCell::default(),
-                read_only: false,
+                read_only: Default::default(),
+                largest_file: u64::MAX.into(),
+                free: Default::default(),
                 opened: RefCell::default(),
                 opens: Default::default(),
                 on_open: RefCell::new(Box::new(|_, _| ())),
@@ -764,8 +782,20 @@ pub(crate) mod tests {
             Ok(OpenDrive {
                 mount: mount.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?,
                 root: Dir::open(&self.dir.path().join(folder))?,
-                read_only: self.read_only,
+                read_only: self.read_only.get(),
+                largest_file: self.largest_file.get(),
             })
+        }
+
+        fn space(&self, drive: &OpenDrive) -> io::Result<Space> {
+            let told = |free| Space {
+                size: u64::MAX,
+                free,
+                block: BLOCK,
+            };
+            self.free
+                .get()
+                .map_or_else(|| drive.root.space(), |free| Ok(told(free)))
         }
     }
 
@@ -989,14 +1019,14 @@ pub(crate) mod tests {
     #[test]
     fn a_read_only_drive_is_there() {
         let c = shared(&game());
-        let mut drives = Drives::new();
-        drives.read_only = true;
+        let drives = Drives::new();
+        drives.read_only.set(true);
         drives.mount("STICK", 7, &marker(PLACE), &[("nes", id(2))]);
         see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
         look_at(&c, &drives);
         assert!(c.read().unwrap().presence().at(PLACE).unwrap().read_only);
         assert_eq!(reach(&c, 2), Reach::Here);
-        drives.read_only = false;
+        drives.read_only.set(false);
         let news = look_at(&c, &drives);
         assert!(news[0].locations && news[0].entries.is_empty());
     }

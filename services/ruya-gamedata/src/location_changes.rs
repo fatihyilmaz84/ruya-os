@@ -1053,7 +1053,7 @@ mod tests {
         let mut b = Bench::with_a_location();
         let file = ("nes", b.games[1].clone());
         b.plug_marked("STICK", PLACE_UUID, PLACE, &[file]);
-        b.drives.read_only = true;
+        b.drives.read_only.set(true);
         let (before, writes) = (tree(&b.root("STICK")), b.w.store.index_writes);
         let added = b.add("STICK").unwrap();
         assert_eq!(added.location, PLACE);
@@ -1206,7 +1206,7 @@ mod tests {
             if marked {
                 write_file(&b.drives.home("STICK").join(MARKER), &marker_text(PLACE));
             }
-            b.drives.read_only = true;
+            b.drives.read_only.set(true);
             let before = tree(&b.root("STICK"));
             assert_eq!(b.add("STICK"), Err(Status::ReadOnly));
             assert_eq!(tree(&b.root("STICK")), before);
