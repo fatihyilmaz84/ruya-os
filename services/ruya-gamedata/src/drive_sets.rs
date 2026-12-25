@@ -1,7 +1,7 @@
-//! The changes of the sets on a drive (ADR-048 A42 points 8 and 9, RUY-2236): the folder of one location
-//! as a root of whole sets ([`DriveSets`]), what a change does there ([`work`]), and what puts every set
-//! the plan names where the index says ([`settle`]). `manage.rs` (Delete) and `set_system.rs` (SetSystem)
-//! are the changes; `locations.rs` settles a drive when it is attached.
+//! The changes of the sets on a drive (ADR-048 A42 points 8 and 9, RUY-2236): the folder of one
+//! location as a root of whole sets ([`DriveSets`]), what a change does there ([`work`]), and what
+//! puts every set the plan names where the index says ([`settle`]). `manage.rs` (Delete) and
+//! `set_system.rs` (SetSystem) are the changes; `locations.rs` settles a drive when it is attached.
 //!
 //! **What is on the drive is the player's.** Only a folder the plan names is ever removed, and only when
 //! the index does not place its entry there: `<system>/<entry-id>`, and `<system>/.<entry-id>`, where a
@@ -14,36 +14,38 @@
 //! change ([`DriveSets::same`]), and after the flush, which is what says that the work before it is on
 //! the drive.
 //!
-//! **Locks.** All of this runs under `Shared::placing`, which nobody waits for, and with no other lock
-//! held: a drive that hangs holds up its own change alone. The plan is written before, under
-//! `Shared::job`, and that lock is let go; it is taken again for the index write, and when an import or
-//! another change has it then, the change is taken back (`busy`). Such a one keeps the drive's sets in the
-//! plan, and changes nothing about where the index places an entry on a drive, which takes
-//! `Shared::placing`.
+//! **Locks.** All of this runs under `Shared::placing`, which nobody waits for, and with no other
+//! lock held: a drive that hangs holds up its own change alone. The plan is written before, under
+//! `Shared::job`, and that lock is let go; it is taken again for the index write, and when an
+//! import or another change has it then, the change is taken back (`busy`). Such a one keeps the
+//! drive's sets in the plan, and changes nothing about where the index places an entry on a drive,
+//! which takes `Shared::placing`.
 //!
-//! **Settling** is the one end of every change on a drive, done, failed or cut short: a set the index
-//! places here goes back to its folder (put aside by a Delete, or moved by a SetSystem the index does not
-//! know of), a set it does not place here is removed, the file system is flushed, and then the plan drops
-//! the set. It can be done again at any step. What it cannot do now stays in the plan for the next look at
-//! the drive, and so does what [`SETTLE_TIME`] did not suffice for: those sets are not available
-//! meanwhile. The presence is told what was found ([`Work::end`]; a look does it at the attach), as the
-//! drive can have been listed while the change had a set aside. Not when the index in memory may differ
-//! from the file (`Shared::index_is_sure`), and not for an entry the index left out: then nothing is moved
-//! or removed.
+//! **Settling** is the one end of every change on a drive, done, failed or cut short: a set the
+//! index places here goes back to its folder (put aside by a Delete, or moved by a SetSystem the
+//! index does not know of), a set it does not place here is removed, the file system is flushed,
+//! and then the plan drops the set. It can be done again at any step. What it cannot do now stays
+//! in the plan for the next look at the drive, and so does what [`SETTLE_TIME`] did not suffice
+//! for: those sets are not available meanwhile. The presence is told what was found ([`Work::end`];
+//! a look does it at the attach), as the drive can have been listed while the change had a set
+//! aside. Not when the index in memory may differ from the file (`Shared::index_is_sure`), and not
+//! for an entry the index left out: then nothing is moved or removed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs::File;
 use std::io;
 use std::path::Path;
+use std::sync::MutexGuard;
 use std::time::Instant;
 
 use ruya_fs::{Dir, Kind};
 
 use crate::collection::{Placing, Shared};
-use crate::fsio::{SetFolders, StateStore};
+use crate::fsio::{CollectionFs, SetFolders, StateStore};
 use crate::index::MAX_MEMBERS;
 use crate::layout;
 use crate::locations::{open_attached, plain, DriveSource, Mounted, SETTLE_TIME};
-use crate::pending::{PendingSet, Plan};
+use crate::pending::{dirs_of, PendingSet, Plan};
 use crate::status::Status;
 
 /// The most names a set folder on a drive may hold to be removed: its members, and what other systems
@@ -94,6 +96,16 @@ impl<'a, S: DriveSource> DriveSets<'a, S> {
         match self.same() {
             Ok(()) => Status::Failed,
             Err(_) => Status::Unavailable,
+        }
+    }
+
+    /// [`Self::same`], and it can be written to: a file system that met a fault of the disk goes
+    /// read-only under a mount that stays.
+    fn is_writable(&self) -> io::Result<()> {
+        let drive = open_attached(self.drives, &self.at).map_err(io::Error::other)?;
+        match drive.read_only {
+            true => Err(io::ErrorKind::ReadOnlyFilesystem.into()),
+            false => Ok(()),
         }
     }
 
@@ -158,16 +170,96 @@ impl<S: DriveSource> SetFolders for DriveSets<'_, S> {
         }
     }
 
+    fn is_there(&mut self, dir: &str, name: &str) -> io::Result<bool> {
+        self.same()?;
+        match self.system(dir)? {
+            Some(system) => Ok(system.kind(Path::new(name))?.is_some()),
+            None => Ok(false),
+        }
+    }
+
+    fn open_set(&mut self, dir: &str, name: &str) -> io::Result<Dir> {
+        self.same()?;
+        self.home.walk_on_mount(&Path::new(dir).join(name))
+    }
+
+    fn place_set(&mut self, dir: &str, id: &str) -> io::Result<()> {
+        self.is_writable()?;
+        self.rename((dir, &layout::temp_set_name(id)), (dir, id))
+    }
+
     fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()> {
         self.rename((from, id), (to, id))
     }
 
-    /// The whole file system at once: these have no other way to flush a folder's rename for sure.
-    fn flush_moves(&mut self, _: &BTreeSet<&str>) -> io::Result<()> {
+    fn flush_moves(&mut self, dirs: &BTreeSet<&str>) -> io::Result<()> {
         self.same()?;
-        self.home.sync_file_system()?;
+        self.drives.flush(&self.home, dirs)?;
         self.same()
     }
+}
+
+/// The writes of a set that comes to the drive (`relocate.rs`).
+impl<S: DriveSource> CollectionFs for DriveSets<'_, S> {
+    type Set = Dir;
+    type Member = File;
+
+    fn start_set(&mut self, dir: &str, id: &str) -> io::Result<Dir> {
+        self.is_writable()?;
+        let system = self.home.make_dirs_on_mount(Path::new(dir))?;
+        let hidden = layout::temp_set_name(id);
+        if system.kind(Path::new(&hidden))?.is_some() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        system.make_dirs_on_mount(Path::new(&hidden))
+    }
+
+    fn create(&mut self, set: &Dir, name: &str) -> io::Result<File> {
+        self.is_writable()?;
+        set.create_new(name, layout::FILE_MODE)
+    }
+
+    fn finish(&mut self, file: File) -> io::Result<()> {
+        file.sync_all()
+    }
+
+    fn open_member(&mut self, set: &Dir, name: &str) -> io::Result<File> {
+        set.open_file_on_mount(Path::new(name))
+    }
+
+    fn reread(&mut self, set: &Dir, name: &str) -> io::Result<File> {
+        self.same()?;
+        let file = self.open_member(set, name)?;
+        ruya_fs::drop_cached(&file)?;
+        Ok(file)
+    }
+
+    fn close_set(&mut self, set: Dir) -> io::Result<()> {
+        set.sync()
+    }
+}
+
+/// Whether the set folder `set` holds nothing but files of `members` and what other systems leave
+/// beside each file or in each folder they show ([`is_litter`]). Anything else is the player's: a save
+/// that an emulator on a PC wrote beside the game.
+pub(crate) fn holds_only(set: &Dir, members: &[String]) -> io::Result<bool> {
+    let held = set.list(Path::new(""), MAX_HELD, &|| false)?;
+    if !held.is_whole() || held.skipped > 0 {
+        return Ok(false);
+    }
+    for name in &held.names {
+        let known = members.contains(name) || is_litter(name);
+        if !known || set.kind(Path::new(name))? == Some(Kind::Dir) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// A file macOS or Windows makes by itself: nothing of the player's is in it.
+fn is_litter(name: &str) -> bool {
+    let made = [".DS_Store", "desktop.ini", "Thumbs.db"];
+    name.starts_with("._") || made.iter().any(|n| n.eq_ignore_ascii_case(name))
 }
 
 /// What a change did on the drives of its sets. No fd on a drive is kept while the change waits for its
@@ -220,7 +312,7 @@ pub(crate) fn work<'a, S: DriveSource>(
                     }
                 }
                 if ids.iter().any(|id| !work.failed.contains_key(id)) {
-                    if let Err(e) = fs.flush_moves(&BTreeSet::new()) {
+                    if let Err(e) = fs.flush_moves(&dirs_of(sets.iter().copied())) {
                         let why = plain(&e.to_string());
                         eprintln!("ruya-gamedata: a drive is not flushed: {why}");
                         work.fail(&ids, fs.fault());
@@ -283,7 +375,8 @@ impl<S: DriveSource> Work<'_, S> {
             let Some(Ok(mut fs)) = at.map(|at| DriveSets::open(self.drives, at)) else {
                 continue;
             };
-            let settled = settle(shared, store, place, &mut fs, Some(ids), &stop);
+            let job = || shared.try_job().ok();
+            let settled = settle(shared, store, place, &mut fs, Some(ids), &stop, &job);
             news.extend(
                 shared.change_presence(|presence| presence.settled(place, &fs.at, &settled)),
             );
@@ -310,15 +403,17 @@ pub(crate) fn planned_at(store: &dyn StateStore, place: &str) -> bool {
 }
 
 /// Put the sets the plan names at `place`, on the drive `fs`, where the index says (module docs): of the
-/// entries `only`, or all of them; none is begun once `stop` says so. The caller holds `Shared::placing` and
-/// no other lock, and tells the presence.
-pub(crate) fn settle<S: DriveSource>(
-    shared: &Shared,
+/// entries `only`, or all of them; none is begun once `stop` says so. `job` takes `Shared::job` for the
+/// plan's write, once the drive is done; `None` leaves the sets planned. The caller holds `Shared::placing`
+/// and no other lock, and tells the presence.
+pub(crate) fn settle<'s, S: DriveSource>(
+    shared: &'s Shared,
     store: &mut dyn StateStore,
     place: &str,
     fs: &mut DriveSets<'_, S>,
     only: Option<&[String]>,
     stop: &dyn Fn() -> bool,
+    job: &dyn Fn() -> Option<MutexGuard<'s, ()>>,
 ) -> Settled {
     let mut settled = Settled::default();
     let Ok(plan) = Plan::read(&*store, "the drives") else {
@@ -326,7 +421,9 @@ pub(crate) fn settle<S: DriveSource>(
     };
     let mut planned: BTreeMap<String, Vec<PendingSet>> = BTreeMap::new();
     for s in plan.at(place) {
-        if only.is_none_or(|ids| ids.contains(&s.id)) {
+        // A running move's own sets are not what a change left.
+        let is_running = shared.is_copied_to(place, &s.id);
+        if !is_running && only.is_none_or(|ids| ids.contains(&s.id)) {
             planned.entry(s.id.clone()).or_default().push(s);
         }
     }
@@ -340,9 +437,10 @@ pub(crate) fn settle<S: DriveSource>(
         return settled;
     };
     let mut over: HashSet<&str> = HashSet::new();
+    let mut dirs: BTreeSet<&str> = BTreeSet::new();
     let mut late = 0;
     for (id, sets) in &planned {
-        let Some(folder) = placed.get(id) else {
+        let Some(Placed { folder, members }) = placed.get(id) else {
             eprintln!("ruya-gamedata: {id} on a drive: the index left it out; it stays as it is");
             continue;
         };
@@ -353,9 +451,11 @@ pub(crate) fn settle<S: DriveSource>(
             }
             continue;
         }
-        let there = match settle_set(fs, id, sets, folder.as_deref()) {
+        let there = match settle_set(fs, id, sets, folder.as_deref(), members) {
             Ok(there) => {
                 over.insert(id);
+                dirs.extend(dirs_of(sets));
+                dirs.extend(folder.as_deref());
                 there
             }
             Err(e) => {
@@ -387,9 +487,10 @@ pub(crate) fn settle<S: DriveSource>(
         return settled;
     }
     // Also when nothing was moved now: a try before this one may have ended before its flush.
-    let forgotten = match fs.flush_moves(&BTreeSet::new()) {
-        Ok(()) => forget(shared, store, |s| {
-            s.is_at(place) && over.contains(s.id.as_str())
+    let forgotten = match fs.flush_moves(&dirs) {
+        Ok(()) => job().is_some_and(|_job| {
+            let is_over = |s: &PendingSet| s.is_at(place) && over.contains(s.id.as_str());
+            Plan::read(&*store, "the drives").is_ok_and(|plan| plan.forget(store, is_over))
         }),
         Err(e) => {
             let why = plain(&e.to_string());
@@ -405,23 +506,22 @@ pub(crate) fn settle<S: DriveSource>(
     settled
 }
 
-/// Take the sets `over` says are over out of the plan. `false`, and they stay for a later look, while a
-/// change holds the plan (an import can for minutes) or when it is not written.
-fn forget(shared: &Shared, store: &mut dyn StateStore, over: impl Fn(&PendingSet) -> bool) -> bool {
-    let Ok(_job) = shared.try_job() else {
-        return false;
-    };
-    Plan::read(&*store, "the drives").is_ok_and(|plan| plan.forget(store, over))
+/// Where the index has an entry, to one location.
+struct Placed {
+    /// The system folder it is in at the location; `None`: not there.
+    folder: Option<String>,
+    /// The names of its files; none when no entry has the id.
+    members: Vec<String>,
 }
 
-/// The system folder the index places each of `ids` in at `place` (`None`: not there), without those it
+/// Where the index places each of `ids` at `place`, without those it
 /// left out; `None` when it cannot be trusted, or does not have the location (any more): what is on the
 /// drive is the player's then.
 fn placed_at<'i>(
     shared: &Shared,
     place: &str,
     ids: impl Iterator<Item = &'i String>,
-) -> Option<HashMap<String, Option<String>>> {
+) -> Option<HashMap<String, Placed>> {
     let c = shared.read().ok()?;
     let index = c.index().ok()?;
     let is_known = index.places().iter().any(|p| p.id == place);
@@ -431,25 +531,34 @@ fn placed_at<'i>(
     // A left-out record may be of any of them when its own id is broken: then none is removed.
     let kept = index.kept_ids();
     let doubt = kept.iter().any(|id| !ruya_ids::valid_entry_id(id));
-    let folder = |id: &String| {
-        let entry = index.get(id).filter(|e| e.place() == Some(place))?;
-        Some(layout::folder_of(&entry.system).to_owned())
+    let placed = |id: &String| {
+        let entry = index.get(id);
+        let here = entry.filter(|e| e.place() == Some(place));
+        Placed {
+            folder: here.map(|e| layout::folder_of(&e.system).to_owned()),
+            members: entry.map_or(Vec::new(), |e| {
+                e.members.iter().map(|m| m.name.clone()).collect()
+            }),
+        }
     };
     Some(
         ids.filter(|id| !kept.contains(*id))
-            .map(|id| (id.clone(), folder(id)))
-            .filter(|(_, folder)| folder.is_some() || !doubt)
+            .map(|id| (id.clone(), placed(id)))
+            .filter(|(_, placed)| placed.folder.is_some() || !doubt)
             .collect(),
     )
 }
 
 /// Settle the planned sets of the entry `id`, which the index places in the system folder `folder` or
-/// not at all: whether its folder is there now.
+/// not at all: whether its folder is there now. `members` are the files of an entry that is somewhere
+/// else: the folder a move left behind is removed only while it holds nothing else, as the drive may
+/// have been at a PC since. One that does is the player's from now on.
 fn settle_set<S: DriveSource>(
     fs: &mut DriveSets<'_, S>,
     id: &str,
     planned: &[PendingSet],
     folder: Option<&str>,
+    members: &[String],
 ) -> io::Result<bool> {
     // Where the plan says it may be: a SetSystem's two folders, or a Delete's and the hidden one in it.
     let hidden = layout::temp_set_name(id);
@@ -462,6 +571,15 @@ fn settle_set<S: DriveSource>(
         .collect();
     let Some(folder) = folder else {
         for (dir, name) in may_be {
+            if !members.is_empty() && fs.has(dir, name)? {
+                let set = fs.open_set(dir, name)?;
+                if !holds_only(&set, members)? {
+                    eprintln!(
+                        "ruya-gamedata: {dir}/{name} on a drive holds other files now: it stays"
+                    );
+                    continue;
+                }
+            }
             fs.remove_set(dir, name)?;
         }
         return Ok(false);
@@ -499,13 +617,9 @@ mod tests {
     use crate::pending::pending_text;
     use crate::set_system::{set_system, Filed, Reason};
     use crate::testsupport::{
-        art_files, crashed, id, planted, volume, with_art, World, PLACE, PLACE_UUID,
+        art_files, crashed, files, id, planted, volume, with_art, write, Files, World, PLACE,
+        PLACE2, PLACE_UUID,
     };
-
-    /// A second location, on another drive.
-    const PLACE2: &str = "00000000000000000000000000000abd";
-
-    type Files = BTreeMap<String, Vec<u8>>;
 
     /// A console with a needs-system set of three files (`set`) and a nes file (`one`) at [`PLACE`], on
     /// the drive STICK, with files of the player's beside them.
@@ -518,29 +632,6 @@ mod tests {
         games: BTreeMap<String, Files>,
         /// The files on STICK that no change may touch.
         players: Files,
-    }
-
-    /// Every file below `root` by its path from there, `/`-separated.
-    fn files(root: &Path) -> Files {
-        let mut out = Files::new();
-        let mut todo = vec![root.to_owned()];
-        while let Some(dir) = todo.pop() {
-            for e in std::fs::read_dir(dir).unwrap() {
-                let path = e.unwrap().path();
-                if path.is_dir() {
-                    todo.push(path);
-                } else {
-                    let rel = path.strip_prefix(root).unwrap().to_string_lossy();
-                    out.insert(rel.replace('\\', "/"), std::fs::read(&path).unwrap());
-                }
-            }
-        }
-        out
-    }
-
-    fn write(path: &Path, bytes: &[u8]) {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, bytes).unwrap();
     }
 
     impl Bench {
@@ -588,7 +679,7 @@ mod tests {
             b.drives.mount("STICK2", 8, &marker_text(PLACE2), &[]);
             b.put("STICK2", "nes", &one, &one);
             std::fs::remove_dir_all(b.home().join("nes").join(&one)).unwrap();
-            b.edit_index(|doc| {
+            b.w.edit_index(|doc| {
                 let second =
                     serde_json::json!({"id": PLACE2, "name": "TWO", "fs_uuid": OTHER_UUID});
                 doc["locations"].as_array_mut().unwrap().push(second);
@@ -610,7 +701,7 @@ mod tests {
             for (name, bytes) in &b.games[&one] {
                 write(&b.w.path(&format!("nes/{one}/{name}")), bytes);
             }
-            b.edit_index(|doc| {
+            b.w.edit_index(|doc| {
                 for e in doc["entries"].as_array_mut().unwrap() {
                     if e["id"] == one.as_str() {
                         e.as_object_mut().unwrap().remove("location");
@@ -619,15 +710,6 @@ mod tests {
             });
             b.attach();
             b
-        }
-
-        /// The service starts with the index `edit` makes.
-        fn edit_index(&mut self, edit: impl FnOnce(&mut serde_json::Value)) {
-            let text = self.w.store.read_index().unwrap().unwrap();
-            let mut doc = serde_json::from_str(&text).unwrap();
-            edit(&mut doc);
-            self.w.store.write_index(&doc.to_string()).unwrap();
-            self.w.restart();
         }
 
         fn root(&self, drive: &str) -> PathBuf {
@@ -1094,7 +1176,9 @@ mod tests {
             let mut fs = DriveSets::open(&b.drives, at).ok().unwrap();
             let left = std::cell::Cell::new(done);
             let stop = || left.replace(left.get().max(1) - 1) == 0;
-            let settled = settle(&b.w.collection, &mut b.w.store, PLACE, &mut fs, None, &stop);
+            let shared = Arc::clone(&b.w.collection);
+            let job = || shared.try_job().ok();
+            let settled = settle(&shared, &mut b.w.store, PLACE, &mut fs, None, &stop, &job);
             assert!(settled.again);
             assert_eq!((settled.there.len(), settled.gone.len()), (done, 2 - done));
             assert_eq!(b.w.pending().len(), 2 - done);
@@ -1255,7 +1339,7 @@ mod tests {
             ] {
                 let mut b = Bench::new();
                 let id = set.clone();
-                b.edit_index(|doc| {
+                b.w.edit_index(|doc| {
                     let second =
                         serde_json::json!({"id": PLACE2, "name": "TWO", "fs_uuid": OTHER_UUID});
                     doc["locations"].as_array_mut().unwrap().push(second);
@@ -1546,28 +1630,50 @@ mod tests {
         }
     }
 
-    /// An index write that did not happen puts everything back; one nobody can tell of leaves the drive
-    /// as it is, whatever looks at it, until the service has read the file again.
+    /// An index write that did not happen puts everything back. One nobody can tell of, or whose flush failed so
+    /// that a power cut may bring the old index back, leaves the drive as it is, whatever looks at it, until the
+    /// service has read the file again: then every game is where that index has it.
     #[test]
     fn an_index_that_is_not_written_or_not_known_keeps_the_games() {
         for call in [Call::Delete, Call::File] {
-            let mut b = Bench::new();
-            b.w.store.index_fails = true;
-            assert_eq!(call.ask(&mut b), Err(Status::Failed));
-            b.w.store.index_fails = false;
-            assert_eq!(sorted(b.agrees("not written")), call.games(&b, false));
+            for (unreadable, lost) in [(true, false), (false, false), (false, true)] {
+                let mut b = Bench::new();
+                b.w.store.index_fails = true;
+                assert_eq!(call.ask(&mut b), Err(Status::Failed));
+                b.w.store.index_fails = false;
+                assert_eq!(sorted(b.agrees("not written")), call.games(&b, false));
 
-            (b.w.store.index_flush_fails, b.w.store.index_unreadable) = (true, true);
-            assert_eq!(call.ask(&mut b), Err(Status::Failed));
-            (b.w.store.index_flush_fails, b.w.store.index_unreadable) = (false, false);
-            let left = files(&b.root("STICK"));
-            see(&b.w.collection, &[]);
-            b.attach();
-            assert_eq!(files(&b.root("STICK")), left, "{call:?}: not sure");
-            assert_eq!(b.w.pending().len(), 2);
-            b.w.restart();
-            assert!(!b.attach());
-            assert_eq!(sorted(b.agrees("read again")), call.games(&b, true));
+                let old = b.w.store.read_index().unwrap().unwrap();
+                (b.w.store.index_flush_fails, b.w.store.index_unreadable) = (true, unreadable);
+                assert_eq!(call.ask(&mut b), Err(Status::Failed));
+                (b.w.store.index_flush_fails, b.w.store.index_unreadable) = (false, false);
+                let left = files(&b.root("STICK"));
+                see(&b.w.collection, &[]);
+                b.attach();
+                assert_eq!(files(&b.root("STICK")), left, "{call:?}: not sure");
+                assert_eq!(b.w.pending().len(), 2);
+                if lost {
+                    b.w.store.write_index(&old).unwrap();
+                }
+                b.w.restart();
+                assert!(!b.attach());
+                assert_eq!(sorted(b.agrees("read again")), call.games(&b, !lost));
+            }
+        }
+    }
+
+    /// The folders a change renamed or removed sets in are flushed with the drive, before the index is written
+    /// and before the plan drops the sets.
+    #[test]
+    fn the_folders_of_a_change_are_flushed() {
+        for (call, dirs) in [
+            (Call::Delete, ["needs-system", "nes"].as_slice()),
+            (Call::File, &["needs-system", "nes", "psx"]),
+        ] {
+            let mut b = Bench::new();
+            b.drives.flushed.take();
+            assert!(call.run(&mut b));
+            assert_eq!(b.drives.flushed.take(), [dirs, dirs], "{call:?}");
         }
     }
 
@@ -1666,7 +1772,7 @@ mod tests {
     fn a_late_look_settles_nothing_of_a_removed_location() {
         let mut b = Bench::new();
         let one = b.one.clone();
-        b.edit_index(|doc| {
+        b.w.edit_index(|doc| {
             doc["locations"] = serde_json::json!([]);
             doc["entries"] = serde_json::json!([]);
         });
@@ -1684,6 +1790,7 @@ mod tests {
             &mut fs,
             None,
             &|| false,
+            &|| None,
         );
         assert!(settled.there.is_empty() && settled.gone.is_empty() && !settled.again);
         assert_eq!(files(&b.root("STICK")), before);

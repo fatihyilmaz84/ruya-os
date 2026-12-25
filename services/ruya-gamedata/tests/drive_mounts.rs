@@ -16,7 +16,7 @@ use ruya_fd_door::open::ViewOpener;
 use ruya_fs::Dir;
 use ruya_gamedata::art::ArtStore;
 use ruya_gamedata::collection::{Collection, Shared};
-use ruya_gamedata::fsio::{CollectionDir, StateDir};
+use ruya_gamedata::fsio::{CollectionDir, StateDir, StateStore};
 use ruya_gamedata::index::{Index, INDEX_FILE};
 use ruya_gamedata::jobs::{Jobs, JOBS_FILE, JOBS_FORMAT};
 use ruya_gamedata::location_changes::{add, candidate};
@@ -46,6 +46,7 @@ impl DriveSource for Folders {
         Ok(OpenDrive {
             mount: root.unique_mount_id()?,
             read_only: false,
+            largest_file: u64::MAX,
             root,
         })
     }
@@ -213,6 +214,105 @@ fn not_added(folder: &str) {
         assert_eq!(state.join(INDEX_FILE).exists(), !mounted);
         let marker = |drive: &str| media.join(drive).join(HOME).join(MARKER).exists();
         assert_eq!((marker("STICK"), marker("OTHER")), (!mounted, false));
+    }
+}
+
+/// The state folder, and how often the drive had emptied its write cache at each index write and at the last
+/// write of the plan.
+struct Counted<'a> {
+    dir: StateDir,
+    flushes: &'a dyn Fn() -> u64,
+    at_index: Vec<u64>,
+    at_plan: u64,
+}
+
+impl StateStore for Counted<'_> {
+    fn write_index(&mut self, text: &str) -> io::Result<()> {
+        self.at_index.push((self.flushes)());
+        self.dir.write_index(text)
+    }
+    fn write_pending(&mut self, text: &str) -> io::Result<()> {
+        self.at_plan = (self.flushes)();
+        self.dir.write_pending(text)
+    }
+    fn read_pending(&self) -> io::Result<Option<String>> {
+        self.dir.read_pending()
+    }
+    fn read_index(&self) -> io::Result<Option<String>> {
+        self.dir.read_index()
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.dir.flush()
+    }
+}
+
+fn run(program: &str, args: &[&str]) -> Option<String> {
+    let out = Command::new(program).args(args).output().ok()?;
+    let said = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    out.status.success().then_some(said)
+}
+
+/// ADR-048 A42 point 8: a rename on a drive has left the drive's own write cache before the index is
+/// written, and a removal before the plan drops it; `syncfs` alone does not do that on FAT and exFAT. On a
+/// loop device, which has such a cache and counts its flushes. Only root can make one: not run for anybody
+/// else, nor without the program that makes the file system.
+#[test]
+fn a_drive_empties_its_write_cache_before_the_index_and_the_plan() {
+    for make in ["mkfs.vfat", "mkfs.exfat"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let [image, media, state, inside] =
+            ["image", "media", "state", "collection"].map(|name| tmp.path().join(name));
+        let stick = media.join("STICK");
+        for dir in [&stick, &state, &inside] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let file = std::fs::File::create(&image).unwrap();
+        file.set_len(64 << 20).unwrap();
+        let (image, at) = (image.to_str().unwrap(), stick.to_str().unwrap());
+        let device = run(make, &[image]).and_then(|_| run("losetup", &["-f", "--show", image]));
+        let Some(device) = device else {
+            eprintln!("{make}: no such loop device can be made here: not run");
+            continue;
+        };
+        // Removed with the mount, or now when there is none.
+        let mounted = run("mount", &[&device, at]);
+        run("losetup", &["-d", &device]);
+        if mounted.is_none() {
+            eprintln!("{make}: not mounted here: not run");
+            continue;
+        }
+        let stat = format!("/sys/block/{}/stat", device.trim_start_matches("/dev/"));
+        // The flush requests that were completed.
+        let flushes = || {
+            let stat = std::fs::read_to_string(&stat).unwrap();
+            stat.split_whitespace().nth(15).unwrap().parse().unwrap()
+        };
+        let counts = std::panic::catch_unwind(|| {
+            fill(&stick);
+            let drives = Folders {
+                media: media.clone(),
+            };
+            let shared = collection();
+            let mut store = Counted {
+                dir: StateDir::open(&state).unwrap(),
+                flushes: &flushes,
+                at_index: Vec::new(),
+                at_plan: 0,
+            };
+            look(&shared, &drives, &mut store, &|_| ());
+            let mut fs = CollectionDir::open(&inside).unwrap();
+            let art = ArtStore::new(&state.join("art"), &state.join("art"));
+            let ids = [GAME.to_owned()];
+            let before = flushes();
+            let deleted = delete(&shared, &mut fs, &drives, &mut store, &art, &ids);
+            assert_eq!(deleted, Ok(ids.to_vec()));
+            (before, store.at_index, store.at_plan)
+        });
+        unmount(&stick);
+        let (before, at_index, at_plan) = counts.unwrap();
+        assert_eq!(at_index.len(), 1);
+        assert!(before < at_index[0], "{make}: the rename");
+        assert!(at_index[0] < at_plan, "{make}: the removal");
     }
 }
 

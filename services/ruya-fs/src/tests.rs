@@ -1054,5 +1054,24 @@ fn the_file_system_is_flushed_and_its_space_is_told_or_unknown() {
     assert_eq!(space.is_ok(), cfg!(target_os = "linux"), "{space:?}");
     if let Ok(space) = space {
         assert!(space.size >= space.free && space.size > 0, "{space:?}");
+        assert!(
+            space.block >= 512 && space.size % space.block == 0,
+            "{space:?}"
+        );
     }
+}
+
+/// What was flushed and dropped is read again whole. That it comes from the disk is a VM's to see.
+#[test]
+fn a_dropped_file_reads_the_same() {
+    let (tmp, _dir) = base();
+    let path = tmp.path().join("a");
+    fs::write(&path, "bytes").expect("file");
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .expect("open");
+    file.sync_all().expect("sync");
+    crate::drop_cached(&file).expect("drop");
+    assert_eq!(fs::read(&path).expect("read"), b"bytes");
 }

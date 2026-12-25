@@ -9,15 +9,16 @@ use ruya_romimport_wire::names::shown;
 use ruya_romimport_wire::Problem as HelperProblem;
 
 use crate::mover::Problem as MoverProblem;
+use crate::relocate::Problem as MoveProblem;
 
 /// The problems a list names (A16 point 12, A21 point 4): all are counted.
 pub const MAX_NAMED: usize = 16;
 /// The bytes a problem's file or member name keeps: its last ones (A16 point 12).
 pub const MAX_PROBLEM_NAME: usize = 255;
 
-/// The exact name of a problem, the helper's or the mover's, and its reason (a word of
-/// `ruya_romimport_wire::problem::REASONS`). A name both have is one code: the mover's test holds
-/// the two to one reason.
+/// The exact name of a problem, the helper's, the mover's or a move's, and its reason (a word of
+/// `ruya_romimport_wire::problem::REASONS`). A name two of them have is one code: a test holds
+/// them to one reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProblemCode {
     name: &'static str,
@@ -42,12 +43,22 @@ impl From<MoverProblem> for ProblemCode {
     }
 }
 
+impl From<MoveProblem> for ProblemCode {
+    fn from(p: MoveProblem) -> ProblemCode {
+        ProblemCode {
+            name: p.code(),
+            reason: p.reason(),
+        }
+    }
+}
+
 impl ProblemCode {
-    /// The code named `name`; `None` for a name neither the helper nor the mover has.
+    /// The code named `name`; `None` for a name none of the three has.
     pub fn of(name: &str) -> Option<ProblemCode> {
         let helpers = HelperProblem::ALL.iter().map(|p| ProblemCode::from(*p));
         let movers = MoverProblem::ALL.iter().map(|p| ProblemCode::from(*p));
-        helpers.chain(movers).find(|c| c.name == name)
+        let moves = MoveProblem::ALL.iter().map(|p| ProblemCode::from(*p));
+        helpers.chain(movers).chain(moves).find(|c| c.name == name)
     }
 
     pub fn name(self) -> &'static str {
@@ -199,6 +210,9 @@ mod tests {
             assert_eq!(ProblemCode::of(p.as_str()), Some((*p).into()));
         }
         for p in MoverProblem::ALL {
+            assert_eq!(ProblemCode::of(p.code()), Some((*p).into()));
+        }
+        for p in MoveProblem::ALL {
             assert_eq!(ProblemCode::of(p.code()), Some((*p).into()));
         }
         assert_eq!(ProblemCode::of("helper-failed"), None);

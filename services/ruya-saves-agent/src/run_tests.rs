@@ -874,7 +874,13 @@ fn a_list_tells_what_the_versions_take_and_may_take() {
     as_deleted(&store, &answer, Some(NOON));
     let bad = format!("versions/{}/manifest.json", a_version(9, "f"));
     store.seen.file(&bad, b"{");
-    let disk = |size: u64| Some(Space { size, free: 0 });
+    let disk = |size: u64| {
+        Some(Space {
+            size,
+            free: 0,
+            block: 4096,
+        })
+    };
     let mut apps = Folders::default().with(APP, &app);
     let mut stores = Folders::default().with(APP, &store.seen);
     let lines = listed(&apps, &stores);

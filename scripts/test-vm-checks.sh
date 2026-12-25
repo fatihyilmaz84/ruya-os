@@ -5863,6 +5863,9 @@ if tool == "systemctl":
     gamedata = args[-1:] == ["ruya-gamedata.service"]
     if gamedata and args[0] == "stop":
         index_flush()
+        # RUY-2237: the running service writes a plan until it is stopped.
+        if os.path.exists(os.path.join(rt, "late-plan")):
+            os.replace(os.path.join(rt, "late-plan"), os.path.join(rt, "state", "pending.json"))
         open(os.path.join(rt, "stopped"), "w").close()
     elif gamedata and args[0] == "restart":
         index_flush()
@@ -7844,6 +7847,13 @@ rm -f "$rt/state/pending.json"
 expect_lacks "roms drive-change: no FAIL when all is well" "$out" "FAIL"
 [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/ram-saved.img" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
     && pass "roms drive-change: the disk, the kept volume and the planted index are gone afterwards" || fail "roms drive-change: left the disk, the kept volume or its index"
+# RUY-2237: the service writes a plan while the check begins: it is stopped first, so that plan is kept too.
+printf '%s' "$change_plan" > "$rt/late-plan"
+out="$(roms fd)"
+expect_contains "roms fd: ends passed with a plan written late" "$out" "ALL CHECKS PASSED"
+[ "$(cat "$rt/state/pending.json" 2>&1)" = "$change_plan" ] && [ ! -e "$rt/late-plan" ] \
+    && pass "roms fd: a plan the service wrote until it was stopped is back" || fail "roms fd: a plan the service wrote until it was stopped is lost"
+rm -f "$rt/late-plan" "$rt/state/pending.json"
 # A run that was killed while it kept or put back the index and the plan: the machine's own plan is lost at no point.
 kept="$rt/work/index-backup"
 for case in "before the plan was put away:state" "after the plan was put away:kept" "after the plan was put back:state"; do

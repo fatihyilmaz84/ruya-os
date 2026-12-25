@@ -1,6 +1,6 @@
 //! The mover's fakes around a real collection and state folder (`World`), shared with the tests of
-//! the mover, Delete and FixMatch (`manage.rs`), SetSystem (`set_system.rs`), the identification and the bus (RUY-1809: moved out
-//! of `mover.rs`).
+//! the mover, Delete and FixMatch (`manage.rs`), SetSystem (`set_system.rs`), the identification
+//! and the bus (RUY-1809: moved out of `mover.rs`).
 
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
@@ -164,6 +164,8 @@ pub(crate) struct Faulty {
     inner: CollectionDir,
     creates: usize,
     pub(crate) fail_at: Option<usize>,
+    /// What a create at `fail_at` fails with.
+    pub(crate) fail_with: io::ErrorKind,
     pub(crate) die_at: Option<usize>,
     pub(crate) cleanup_fails: bool,
     removes: usize,
@@ -188,6 +190,7 @@ impl Faulty {
             inner: CollectionDir::open(root).unwrap(),
             creates: 0,
             fail_at: None,
+            fail_with: io::ErrorKind::Other,
             die_at: None,
             cleanup_fails: false,
             removes: 0,
@@ -213,6 +216,17 @@ impl Faulty {
         self.fail_flushes_at.push(self.flushes + n);
     }
 
+    /// The process dies at the n-th member made from now (1: the next).
+    pub(crate) fn die_at_next_create(&mut self, n: usize) {
+        self.die_at = Some(self.creates + n);
+    }
+
+    /// The n-th member made from now fails with `kind` (1: the next).
+    pub(crate) fn fail_at_next_create(&mut self, n: usize, kind: io::ErrorKind) {
+        self.fail_at = Some(self.creates + n);
+        self.fail_with = kind;
+    }
+
     /// The process dies at the n-th set removal from now (1: the next).
     pub(crate) fn die_at_next_remove(&mut self, n: usize) {
         self.die_at_remove = Some(self.removes + n);
@@ -231,7 +245,7 @@ impl CollectionFs for Faulty {
             panic!("the process dies at member {}", self.creates);
         }
         if self.fail_at == Some(self.creates) {
-            return Err(io::Error::other("disk error"));
+            return Err(self.fail_with.into());
         }
         self.inner.create(set, name)
     }
@@ -241,6 +255,12 @@ impl CollectionFs for Faulty {
     fn open_member(&mut self, set: &OpenSet, name: &str) -> io::Result<std::fs::File> {
         self.opens += 1;
         self.inner.open_member(set, name)
+    }
+    fn reread(&mut self, set: &OpenSet, name: &str) -> io::Result<std::fs::File> {
+        self.inner.reread(set, name)
+    }
+    fn close_set(&mut self, set: OpenSet) -> io::Result<()> {
+        self.inner.close_set(set)
     }
     fn commit_set(&mut self, set: OpenSet, dir: &str, id: &str) -> io::Result<()> {
         self.inner.commit_set(set, dir, id)
@@ -257,6 +277,23 @@ impl SetFolders for Faulty {
             return Err(io::Error::other("cannot remove"));
         }
         self.inner.remove_set(dir, name)
+    }
+    fn is_there(&mut self, dir: &str, name: &str) -> io::Result<bool> {
+        self.inner.is_there(dir, name)
+    }
+    fn open_set(&mut self, dir: &str, name: &str) -> io::Result<ruya_fs::Dir> {
+        self.inner.open_set(dir, name)
+    }
+    fn place_set(&mut self, dir: &str, id: &str) -> io::Result<()> {
+        self.moves += 1;
+        if self.die_before_move == Some(self.moves) {
+            panic!("the process dies before move {}", self.moves);
+        }
+        self.inner.place_set(dir, id)?;
+        if self.die_after_move == Some(self.moves) {
+            panic!("the process dies after move {}", self.moves);
+        }
+        Ok(())
     }
     fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()> {
         self.moves += 1;
@@ -302,12 +339,19 @@ pub(crate) struct Store {
     pub(crate) pending_writes: Vec<String>,
     /// The process dies at the n-th write of pending.json (before it is written).
     pub(crate) pending_dies_at: Option<usize>,
+    /// The n-th write of pending.json fails.
+    pending_fails_at: Option<usize>,
 }
 
 impl Store {
     /// The process dies at the n-th write of pending.json from now (1: the next).
     pub(crate) fn die_at_next_pending_write(&mut self, n: usize) {
         self.pending_dies_at = Some(self.pending_writes.len() + n);
+    }
+
+    /// The n-th write of pending.json from now fails (1: the next), and only that one.
+    pub(crate) fn fail_at_next_pending_write(&mut self, n: usize) {
+        self.pending_fails_at = Some(self.pending_writes.len() + n);
     }
 }
 
@@ -335,6 +379,12 @@ impl StateStore for Store {
         }
         self.inner.read_index()
     }
+    fn flush(&mut self) -> io::Result<()> {
+        if self.index_flush_fails {
+            return Err(io::Error::other("fsync of the folder failed"));
+        }
+        self.inner.flush()
+    }
     fn write_pending(&mut self, text: &str) -> io::Result<()> {
         self.pending_writes.push(text.to_owned());
         if self.pending_dies_at == Some(self.pending_writes.len()) {
@@ -342,6 +392,9 @@ impl StateStore for Store {
                 "the process dies at pending write {}",
                 self.pending_writes.len()
             );
+        }
+        if self.pending_fails_at == Some(self.pending_writes.len()) {
+            return Err(io::Error::other("read-only"));
         }
         self.inner.write_pending(text)
     }
@@ -400,6 +453,7 @@ impl World {
             index_unreadable: false,
             pending_writes: Vec::new(),
             pending_dies_at: None,
+            pending_fails_at: None,
         };
         World {
             collection: std::sync::Arc::new(Shared::new(Collection::new(
@@ -503,6 +557,15 @@ impl World {
             .unwrap_or_default()
     }
 
+    /// The service starts with the index `edit` makes.
+    pub(crate) fn edit_index(&mut self, edit: impl FnOnce(&mut serde_json::Value)) {
+        let text = self.store.read_index().unwrap().unwrap();
+        let mut doc = serde_json::from_str(&text).unwrap();
+        edit(&mut doc);
+        self.store.write_index(&doc.to_string()).unwrap();
+        self.restart();
+    }
+
     /// A restart: the index read again, then the sweep.
     pub(crate) fn restart(&mut self) -> Swept {
         let (index, left_out) = Index::read(self.state.path(), &self.systems).unwrap();
@@ -514,6 +577,9 @@ impl World {
             self.systems.clone(),
             Ok(index),
         )));
+        if swept.in_doubt {
+            self.collection.doubt_index();
+        }
         self.fs = Faulty::new(self.coll.path());
         self.store.pending_dies_at = None;
         self.store.index_dies = false;
@@ -529,6 +595,44 @@ pub(crate) const MEDIA: &str = "/run/media/ruya-shell";
 /// The location of [`World::on_a_drive`], and the UUID of its drive.
 pub(crate) const PLACE: &str = "00000000000000000000000000000abc";
 pub(crate) const PLACE_UUID: &str = "6257-3969";
+
+/// A second location, on another drive.
+pub(crate) const PLACE2: &str = "00000000000000000000000000000abd";
+
+/// Files by their paths.
+pub(crate) type Files = BTreeMap<String, Vec<u8>>;
+
+/// How many files and folders below `root` this process has open.
+#[cfg(target_os = "linux")]
+pub(crate) fn open_below(root: &Path) -> usize {
+    let fds = std::fs::read_dir("/proc/self/fd").unwrap();
+    fds.filter_map(|fd| std::fs::read_link(fd.ok()?.path()).ok())
+        .filter(|to| to.starts_with(root))
+        .count()
+}
+
+/// Every file below `root` by its path from there, `/`-separated.
+pub(crate) fn files(root: &Path) -> Files {
+    let mut out = Files::new();
+    let mut todo = vec![root.to_owned()];
+    while let Some(dir) = todo.pop() {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_dir() {
+                todo.push(path);
+            } else {
+                let rel = path.strip_prefix(root).unwrap().to_string_lossy();
+                out.insert(rel.replace('\\', "/"), std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn write(path: &Path, bytes: &[u8]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
+}
 
 /// A mounted removable volume of Devices1 at `folder` of the media folder.
 pub(crate) fn volume(id: &str, fs_uuid: &str, folder: &str) -> crate::volume::Volume {
