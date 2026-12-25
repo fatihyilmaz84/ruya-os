@@ -20,8 +20,15 @@
 //!   5. when the app ends (`end_server`) it first checks that the satellite and Xwayland still
 //!      live: if one ended under the app it logs `the X11 bridge stopped: <which>` and turns an exit
 //!      0 into 1 (the app ends "crashed"); then it stops the satellite, waits for Xwayland and
-//!      removes the directory and a stale X socket and lock (`cleanup`). The unit's `ExecStopPost`
-//!      (`x11-cleanup`) does the same, because a Stop kills the whole unit, app-run included.
+//!      removes the directory and a stale X socket and lock (`cleanup`). A Stop or a kill ends the
+//!      whole unit, app-run included: `x11-cleanup` (`run_cleanup`) does the same after every end,
+//!      in a unit of its own that ruya-session's sweep starts (`systemd::sweep`, RUY-2311). Never
+//!      as the unit's `ExecStopPost`: systemd would start it in the run's cgroup, and in a frozen
+//!      one the whole user manager waits for it without end.
+//!
+//! app-run holds a lock of its app for as long as it lives (`lock_file`), and `x11-cleanup` does
+//! nothing without it. So the kernel says whether a run lives, frozen or not, and a cleanup that
+//! comes late (its manager was slow) can never take a new run's directory and socket away.
 //!
 //! The satellite and Xwayland live in the app unit's cgroup, so Freeze, Thaw, Close, Stop and the
 //! window ↔ instance match by pid need nothing new. Isolation (ADR-034 point 5): no abstract
@@ -168,6 +175,12 @@ pub fn instance_dir(runtime_dir: &Path, app_id: &str) -> PathBuf {
     PathBuf::from(format!("{}/ruya-x11/{app_id}", runtime_dir.display()))
 }
 
+/// The lock of `app_id`'s run: held by its app-run from before the directory is made until app-run
+/// ends, however it ends. Outside the instance directory, which is removed while it is held.
+pub fn lock_file(runtime_dir: &Path, app_id: &str) -> PathBuf {
+    PathBuf::from(format!("{}/ruya-x11-locks/{app_id}", runtime_dir.display()))
+}
+
 /// The satellite's argument list for `display` with the cookie file `auth`. No `-terminate`:
 /// `bridge_stopped` relies on Xwayland outliving the app's end, so a normal quit never looks like a
 /// dead bridge.
@@ -231,6 +244,9 @@ pub trait X11Os {
     /// Writes the file with mode 0600.
     fn write_private(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()>;
     fn set_private(&mut self, path: &Path) -> io::Result<()>;
+    /// Takes the lock on the file `path` (made when it is not there) without waiting, and keeps it
+    /// until this process ends; no child inherits it. False when another process has it.
+    fn lock(&mut self, path: &Path) -> io::Result<bool>;
     fn remove_file(&mut self, path: &Path);
     fn remove_dir_all(&mut self, path: &Path);
     fn random(&mut self, buf: &mut [u8]) -> io::Result<()>;
@@ -400,6 +416,30 @@ impl XServer {
     }
 }
 
+/// Takes the lock of a new run (`lock_file`), waiting for a cleanup of the run before that is still
+/// at it (a few files, `STOP_GRACE` at most). False, with the reason logged, without it.
+fn lock_run(os: &mut dyn X11Os, runtime: &Path, app_id: &str) -> bool {
+    let path = lock_file(runtime, app_id);
+    let polls = (STOP_GRACE.as_millis() / READY_POLL.as_millis()) as u32;
+    let mut taken = path
+        .parent()
+        .map_or(Ok(()), |dir| os.make_private_dir(dir))
+        .and_then(|()| os.lock(&path));
+    for _ in 0..polls {
+        if !matches!(taken, Ok(false)) {
+            break;
+        }
+        os.sleep(READY_POLL);
+        taken = os.lock(&path);
+    }
+    match taken {
+        Ok(true) => return true,
+        Ok(false) => os.log(&format!("{} is held by another run", path.display())),
+        Err(err) => os.log(&format!("cannot lock {}: {err}", path.display())),
+    }
+    false
+}
+
 /// Starts the private X server of `app_id` (a valid id, checked by the caller): steps 1 to 3 of
 /// the module comment. `None`, with the reason logged and everything it made removed, when no
 /// server came up.
@@ -421,8 +461,12 @@ pub fn start_server(
         os.log(&format!("{X11_SOCKET_DIR} does not exist"));
         return None;
     }
+    if !lock_run(os, Path::new(runtime), app_id) {
+        return None;
+    }
     let dir = instance_dir(Path::new(runtime), app_id);
-    // A directory left by a run whose cleanup never ran (power cut) goes first.
+    // A directory left by a run whose cleanup never ran (ruya-session was not there to see its
+    // end) goes first.
     if os.exists(&dir) {
         cleanup(os, &dir);
     }
@@ -539,15 +583,21 @@ pub fn end_server(os: &mut dyn X11Os, server: XServer, end: End) -> End {
     }
 }
 
-/// The `x11-cleanup` subcommand (the unit's `ExecStopPost`).
+/// The `x11-cleanup` subcommand: removes what a run that has ended left, as `end_server` does.
+/// Nothing when it left nothing, and nothing while a run of the app lives (`lock_file`).
 pub fn run_cleanup(os: &mut dyn X11Os, app_id: &str, runtime_dir: Option<&str>) {
     if !valid_session_app_id(app_id) {
         return;
     }
     if let Some(runtime) = runtime_dir.filter(|d| d.starts_with('/')) {
         let dir = instance_dir(Path::new(runtime), app_id);
-        if os.exists(&dir) {
-            cleanup(os, &dir);
+        if !os.exists(&dir) {
+            return;
+        }
+        match os.lock(&lock_file(Path::new(runtime), app_id)) {
+            Ok(true) => cleanup(os, &dir),
+            Ok(false) => os.log(&format!("{app_id} runs: its X server is left alone")),
+            Err(err) => os.log(&format!("{app_id}: no lock, nothing cleaned: {err}")),
         }
     }
 }
@@ -559,7 +609,7 @@ pub use linux::LinuxOs;
 mod linux {
     use super::{End, FileId, X11Os};
     use std::collections::HashMap;
-    use std::fs::{DirBuilder, File, OpenOptions, Permissions};
+    use std::fs::{DirBuilder, File, OpenOptions, Permissions, TryLockError};
     use std::io::{self, Read, Write};
     use std::os::fd::{AsFd, FromRawFd, OwnedFd};
     use std::os::linux::net::SocketAddrExt;
@@ -575,6 +625,9 @@ mod linux {
     pub struct LinuxOs {
         children: HashMap<u32, Child>,
         notify: Option<UnixDatagram>,
+        /// The lock of this run (`lock_file`): open, and so held, until this process ends. Rust
+        /// opens it close-on-exec, so no child holds it on.
+        lock: Option<File>,
         /// The read end of the app's instance-id pipe, until it is read once.
         id_pipe: Option<File>,
     }
@@ -685,6 +738,22 @@ mod linux {
         }
         fn set_private(&mut self, path: &Path) -> io::Result<()> {
             std::fs::set_permissions(path, Permissions::from_mode(0o700))
+        }
+        fn lock(&mut self, path: &Path) -> io::Result<bool> {
+            let file = OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o600)
+                .open(path)?;
+            match file.try_lock() {
+                Ok(()) => {
+                    self.lock = Some(file);
+                    Ok(true)
+                }
+                Err(TryLockError::WouldBlock) => Ok(false),
+                Err(TryLockError::Error(err)) => Err(err),
+            }
         }
         fn remove_file(&mut self, path: &Path) {
             let _ = std::fs::remove_file(path);
@@ -975,6 +1044,21 @@ mod linux {
                 .expect("spawn");
             assert_eq!(os.read_instance_id(22).expect("read"), b"42");
             os.wait_child(pid).expect("wait");
+        }
+
+        #[test]
+        fn the_lock_of_a_run_is_its_alone_and_no_child_keeps_it() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("lock");
+            let mut run = LinuxOs::default();
+            assert!(run.lock(&path).expect("lock"));
+            let child = run.spawn(&sh("exec sleep 30"), &[]).expect("spawn");
+            let mut cleanup = LinuxOs::default();
+            assert!(!cleanup.lock(&path).expect("held"), "the run lives");
+            // app-run dies while its satellite lives on for a moment.
+            run.lock = None;
+            assert!(cleanup.lock(&path).expect("free"), "the child kept it");
+            run.stop_child(child, Duration::from_secs(1));
         }
 
         #[test]
@@ -1509,7 +1593,7 @@ mod tests {
     }
 
     #[test]
-    fn the_stop_post_cleanup_removes_what_a_killed_run_left() {
+    fn the_cleanup_after_the_end_removes_what_a_killed_run_left() {
         // A Stop killed the unit: the files of :2 are left (Xwayland died by SIGKILL).
         let mut os = Fake::new();
         let d = dir();
@@ -1544,6 +1628,48 @@ mod tests {
         run_cleanup(&mut os, "../..", Some(RUNTIME));
         run_cleanup(&mut os, APP, None);
         assert!(os.log.is_empty());
+    }
+
+    #[test]
+    fn the_cleanup_leaves_a_run_that_lives_alone() {
+        // RUY-2311: the cleanup is a unit of its own, so it can come while a run of the same app
+        // lives (a slow manager, a relaunch): also before that run has recorded its satellite.
+        let lock = lock_file(Path::new(RUNTIME), APP);
+        let mut os = Fake::new();
+        let d = dir();
+        os.make_private_dir(&d).expect("dir");
+        os.write_private(&file_in(&d, "display"), b"2\n")
+            .expect("w");
+        os.files.insert(socket_path(2), (Vec::new(), 0o700));
+        os.locked.insert(lock.clone(), u32::MAX);
+        run_cleanup(&mut os, APP, Some(RUNTIME));
+        assert!(os.exists(&d) && os.exists(&socket_path(2)));
+        assert!(os.events("rm").is_empty());
+        // That run has ended: the next cleanup takes both.
+        os.locked.clear();
+        run_cleanup(&mut os, APP, Some(RUNTIME));
+        assert!(!os.exists(&d) && !os.exists(&socket_path(2)));
+    }
+
+    #[test]
+    fn a_run_holds_its_lock_before_it_makes_anything() {
+        // A cleanup of the run before is still at it: the new run waits, then starts.
+        let lock = lock_file(Path::new(RUNTIME), APP);
+        let mut os = Fake::new();
+        os.locked.insert(lock.clone(), 3);
+        assert_eq!(helper(&mut os), End::Code(0));
+        assert_eq!(os.took, std::slice::from_ref(&lock));
+        // It never gets it: no server, no app, and nothing of the other's is touched.
+        let mut os = Fake::new();
+        os.make_private_dir(&dir()).expect("dir");
+        os.locked.insert(lock.clone(), u32::MAX);
+        assert_eq!(helper(&mut os), End::Code(EXIT_LAUNCH_FAILED));
+        assert!(os.exists(&dir()));
+        assert!(os.events("spawn").is_empty() && os.events("run").is_empty());
+        assert_eq!(
+            os.events("log"),
+            [format!("log {} is held by another run", lock.display())]
+        );
     }
 
     #[test]

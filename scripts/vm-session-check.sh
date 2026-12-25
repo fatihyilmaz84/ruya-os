@@ -13,8 +13,9 @@
 # that profile is, and signs it in again at the end), waits until ruya-session froze it, SIGKILLs its scopes and
 # checks that the run ends: AppExited "killed" within 10 s, no FrozenChanged(false) before it, ListRunning without it,
 # the unit gone, no scope of the app left, and the journal's "thawed <unit> (scope gone)". Then Session1.Kill (RUY-2300)
-# of a frozen X11 app (its unit has an ExecStopPost) of the signed-in profile: AppExited "killed" within 10 s, and the
-# profile's user manager still answers. Needs a profile, like `kill`.
+# of a frozen X11 app of the signed-in profile: AppExited "killed" within 10 s, nothing left of its X server, and the
+# profile's user manager still answers. Then the same with the app's main process killed by hand while it is frozen, as
+# the memory killer would (RUY-2311): the manager must answer before anybody thaws or kills. Needs a profile, like `kill`.
 # `frozen-adopt` (ADR-052, RUY-1838) does the same to a run that ruya-session ADOPTED: the frozen sleeper's run is
 # there when `systemctl restart ruya-session` runs, and it must still be listed (frozen true, its unit still frozen).
 # Two runs follow, each restarted over: a Stop (Session::stop_at thaws before it stops, thaw_before_stop: AppStopping,
@@ -107,13 +108,14 @@ crasher=${fixture_ns}.TestCrasher
 stubborn=${fixture_ns}.TestStubborn
 # RUY-888: a game that saves at quit (its SIGTERM trap writes $XDG_DATA_HOME/saved and exits 0).
 saver=${fixture_ns}.TestSaver
-# RUY-2300: an app that runs in X11 mode (its only socket), so that its unit has an ExecStopPost (`x11-cleanup`).
+# RUY-2300: an app that runs in X11 mode (its only socket): its unit holds an X server, whose files are cleaned up after.
 x11_sleeper=${fixture_ns}.TestX11Sleeper
 # RUY-1644 (`duplicate-id`): the image's own app (image/flatpak/first-party) the /var fixture takes the id of, and the file
 # that names the installation's folder (ADR-048 A15.6; its Path= is ruya_flatpak's IMAGE_ROOT).
 image_app=org.ruyaos.RomManager
 image_conf="${SESSION_IMAGE_CONF:-/etc/flatpak/installations.d/ruyaos.conf}"
 run_user="${SESSION_RUN_USER:-/run/user}"   # a profile's runtime folder is $run_user/<uid> (overridable for test-vm-checks.sh)
+x11_sockets="${SESSION_X11_SOCKETS:-/tmp/.X11-unix}"   # (overridable for test-vm-checks.sh)
 lsvc=org.ruyaos.Library1
 lpath=/org/ruyaos/Library1
 wclient=${fixture_ns}.TestWaylandClient
@@ -912,31 +914,62 @@ judge_manager() {
     esac
     return 1
 }
-# kill_frozen_x11 (RUY-2300; $pid must be signed in, the signal monitor running): Session1.Kill of a frozen X11 app.
-# systemd starts the ExecStopPost of its unit in the unit's cgroup, so the kill must thaw first.
-kill_frozen_x11() {
-    local out inst cgroup tk
+# freeze_x11_app: launches the X11 app and freezes it, the shell held (its sweep thaws a Freeze it did not ask for).
+# Sets inst, cgroup, main (its app-run) and the files of its X server, xdir and xsock.
+freeze_x11_app() {
+    local out muid n=0
     out="$(launch "$x11_sleeper" "$pid")"; inst="$(echo "$out" | unit_of)"
     [ -n "$inst" ] && ok "Launch: $inst" || { bad "Launch of $x11_sleeper: $out"; return 1; }
     wait_sig "\"member\":\"AppStarted\".*$x11_sleeper" 30 "AppStarted of the X11 app" || { kill_app "$inst" >/dev/null; return 1; }
-    systemctl --user -M "$user@.host" show -p ExecStopPost "$inst" </dev/null 2>&1 | grep -q x11-cleanup \
-        && ok "its unit has the ExecStopPost x11-cleanup" || bad "its unit has no ExecStopPost: the Kill below tests nothing"
+    # RUY-2311: what systemd starts at the end of a unit starts in its cgroup, and hangs in a frozen one.
+    out="$(systemctl --user -M "$user@.host" show -p ExecStop -p ExecStopPost "$inst" </dev/null 2>&1 | grep .)"
+    [ -z "$out" ] && ok "systemd starts nothing in its unit at the end" || bad "its unit has a process for its end: $out"
     cgroup="$(systemctl --user -M "$user@.host" show -p ControlGroup --value "$inst" </dev/null 2>&1 | cat)"
+    main="$(systemctl --user -M "$user@.host" show -p MainPID --value "$inst" </dev/null 2>&1 | cat)"
+    muid="$(id -u "$user")"
+    xdir="$run_user/$muid/ruya-x11/$x11_sleeper"
+    xsock="$x11_sockets/X$(tr -d ' \n' < "$xdir/display" 2>/dev/null)"
+    [ -S "$xsock" ] && ok "its X server has $xsock" || bad "no X socket of its X server ($xsock)"
     held_shell=yes
     systemctl kill -s STOP ruya-compositor@tty1 || bad "cannot hold the shell: its sweep may thaw the app"
     out="$(freeze_app "$inst")"
     [ "$out" = 's "ok"' ] && ok "Freeze answered ok" || bad "Freeze: $out"
-    assert_fstate "$user" "$inst" frozen "its unit is frozen" "before the Kill"
-    tk="$(date +%s)"
+    assert_fstate "$user" "$inst" frozen "its unit is frozen" "${1:-before the Kill}"
+}
+# end_frozen_x11 <since>: Session1.Kill of the app of freeze_x11_app, its end, and what its X server leaves: nothing, by
+# the time AppExited says that it has ended (ruya-session's sweep runs x11-cleanup before it tells anybody).
+end_frozen_x11() {
+    local out
     out="$(kill_app "$inst")"
     [ "$out" = 's "ok"' ] && ok "Kill answered ok" || bad "Kill: $out"
     wait_sig "\"member\":\"AppExited\".*$inst" 10 "AppExited of the frozen app after Kill"
+    [ -e "$xdir" ] || [ -e "$xsock" ] && bad "its X server left $(ls -d "$xdir" "$xsock" 2>/dev/null | tr '\n' ' ')" \
+        || ok "nothing of its X server is left"
     release_shell
     judge_manager "$user" "$cgroup" || return 1
     judge_killed_end "$work/signals.log" "$inst"
     wait_unit_gone "$user" "$inst" 10
+}
+# kill_frozen_x11 (RUY-2300; $pid must be signed in, the signal monitor running): Session1.Kill of a frozen X11 app.
+kill_frozen_x11() {
+    local inst cgroup main xdir xsock tk
+    freeze_x11_app || return 1
+    tk="$(date +%s)"
+    end_frozen_x11 || return 1
     journalctl -u ruya-session -b --no-pager -o cat --since "@$tk" 2>/dev/null | grep -a -F "before the kill" | grep -a -q -F "thawed $inst" \
         && ok "the journal says it was thawed before the kill" || bad "no 'thawed $inst ... (before the kill)' line"
+}
+# die_frozen_x11 (RUY-2311; as kill_frozen_x11): the main process of a frozen X11 app is killed by hand, as the kernel's
+# memory killer would. Nobody thaws the unit first, and the profile's manager must go on answering; the app can then
+# still be ended.
+die_frozen_x11() {
+    local inst cgroup main xdir xsock
+    freeze_x11_app "before its process is killed" || return 1
+    [ "${main:-0}" -gt 1 ] 2>/dev/null && kill -KILL "$main" && ok "its main process $main is killed by hand" \
+        || { bad "no main process of $inst to kill: '$main'"; end_frozen_x11; return 1; }
+    sleep 2
+    judge_manager "$user" "$cgroup" || { release_shell; return 1; }
+    end_frozen_x11
 }
 # --- kill_frozen_x11 end
 # restart_adopting <instance> (ADR-052, RUY-1838): restarts ruya-session while the frozen run is there, waits (60 s)
@@ -1610,6 +1643,10 @@ frozen-kill)
     if ensure_signed_in && flatpak install --system -y --noninteractive --or-update "$remote" "$x11_sleeper" >"${CHECK_TMP:-/tmp}/ruya-flatpak-install.log" 2>&1; then
         start_monitor
         kill_frozen_x11
+        kill "$mon" 2>/dev/null
+        echo "--- a process of a frozen X11 app killed by hand (RUY-2311)"
+        start_monitor
+        die_frozen_x11
         kill "$mon" 2>/dev/null
     else
         tail -n 5 "${CHECK_TMP:-/tmp}/ruya-flatpak-install.log"; bad "no signed-in profile, or no $x11_sleeper: Kill was not checked"

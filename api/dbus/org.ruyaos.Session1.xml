@@ -270,8 +270,11 @@
          error). Works on a starting, running, stopping or frozen app of the signed-in
          profile (a frozen one is thawed first, by the kill itself and without a FrozenChanged; the
          SIGKILL follows also when that thaw fails, ADR-052 point 6). AppExited with reason
-         "killed" follows, whatever signal the run's unit died of. "ok" means the kill was sent; a
-         second Kill sends it again. A child instance (ADR-041) is only its own scopes; a parent's
+         "killed" follows, whatever signal the run's unit died of. The answer comes once the kill was
+         carried out: at once, or, when the profile's service manager gives no answer for 5 s, after
+         PID 1 has killed the run instead (RUY-2311). "ok": it was. "failed": it could not be sent
+         (nothing changed), or something of the app may still live (the instance is then stopping).
+         A second Kill sends it again. A child instance (ADR-041) is only its own scopes; a parent's
          children are killed first, then the parent. A Steam game still starting (no scope yet) is
          ended by the service alone, AppExited "killed" (exit code -1) within a second; a parent's
          Kill ends such a child with "launch-failed". Statuses: ok,

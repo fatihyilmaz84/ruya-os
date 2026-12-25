@@ -18,7 +18,7 @@ use crate::saves_runs::{Gate, Launching, STOP_WAIT};
 use crate::session::{
     ExitReason, FrozenChange, Notice, RunningApp, Session, Status, StoppingNotice,
 };
-use crate::spawner::{flatpak_app_version, Listing, Spawner, UnitEvent};
+use crate::spawner::{all_killed, flatpak_app_version, KillOutcome, Listing, Spawner, UnitEvent};
 use crate::steam_tool::STEAM_APP_ID;
 use crate::usage::{DayRow, EndReason, SessionRecord, SystemZone, MAX_LIST};
 use crate::usage_store::FileStore;
@@ -114,6 +114,16 @@ fn take_stop_signals(session: &mut Session<DynSpawner, ProfileSnapshot>) -> Vec<
         .into_iter()
         .map(RecordSignal::Frozen);
     stopping.chain(frozen).collect()
+}
+
+/// What Session1.Kill answers: the core's `status`, or `Failed` when one of the `kills` it sent
+/// did not work: something of the app may still live, and stays `stopping`.
+async fn kill_status(status: Status, kills: Vec<KillOutcome>) -> Status {
+    if all_killed(kills).await {
+        status
+    } else {
+        Status::Failed
+    }
 }
 
 /// Sends `signals` in order.
@@ -879,8 +889,9 @@ impl SessionIface {
     }
 
     /// Force quit (RUY-736): the signed-in profile is asked of `Profiles1` (system mode), then the
-    /// core sends the kill, and `AppStopping` goes out for each instance it put in `stopping`.
-    /// AppExited "killed" follows when the run has ended.
+    /// core sends the kill, and `AppStopping` goes out for each instance it put in `stopping`. The
+    /// answer waits for the kill itself, without the session lock: "ok" only when it was carried
+    /// out (RUY-2311). AppExited "killed" follows when the run has ended.
     async fn kill(
         &self,
         instance: &str,
@@ -890,13 +901,17 @@ impl SessionIface {
         let Ok(active) = self.active(connection).await else {
             return "failed".to_owned();
         };
-        let (status, signals) = {
+        let (status, signals, kills) = {
             let mut session = lock(&self.session);
             let status = session.kill(instance, active.as_deref(), Instant::now);
-            (status, take_stop_signals(&mut session))
+            (
+                status,
+                take_stop_signals(&mut session),
+                session.take_kills(),
+            )
         };
         emit_record_signals(&emitter, signals).await;
-        status.as_str().to_owned()
+        kill_status(status, kills).await.as_str().to_owned()
     }
 
     async fn freeze(
@@ -1918,11 +1933,38 @@ mod tests {
         assert!(take_stop_signals(&mut s).is_empty());
         drop(s);
 
-        // Kill of a running app: AppStopping alone (a Kill thaws nothing).
+        // Kill of a running app: AppStopping alone (a Kill announces no thaw).
         let (shared, unit, _) = signed_in_session();
         let mut s = lock(&shared);
         assert_eq!(s.kill(&unit, None, Instant::now), Status::Ok);
         assert_eq!(take_stop_signals(&mut s), [stopping(&unit, APP)]);
+    }
+
+    #[test]
+    fn kill_answers_how_the_kill_went() {
+        let kill = |spawner: FakeSpawner| {
+            let mut s: Session<DynSpawner, ProfileSnapshot> = Session::new(
+                Box::new(spawner.with_app(APP)),
+                ProfileSnapshot::new(["p1".to_owned()]),
+                vec![],
+            );
+            let (_, unit) = s.launch(APP, "p1", 0, &[]);
+            let status = s.kill(&unit, None, Instant::now);
+            let kills = s.take_kills();
+            assert!(s.take_kills().is_empty(), "taken once");
+            let answer = futures_lite::future::block_on(kill_status(status, kills));
+            (answer, s.is_stopping(APP, "p1"))
+        };
+        assert_eq!(kill(FakeSpawner::new()), (Status::Ok, true));
+        // RUY-2311: neither the user's manager nor PID 1 ended it. Never "ok"; it is stopping
+        // still, and the next Kill tries again.
+        let stuck = FakeSpawner::new().failing_kill_later();
+        assert_eq!(kill(stuck), (Status::Failed, true));
+        // Refused at once: nothing was sent, and it runs on.
+        assert_eq!(
+            kill(FakeSpawner::new().failing_kill()),
+            (Status::Failed, false)
+        );
     }
 
     #[test]

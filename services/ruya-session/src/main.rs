@@ -66,8 +66,8 @@ fn step(word: &str, args: &[String]) {
         stop_setup::SUBCOMMAND => std::process::exit(stop_setup::main_step(args)),
         _ => {}
     }
-    // The main process of every app launch unit (RUY-1481) and the ExecStopPost of an X11-mode one
-    // (ADR-034) (`ruya_session::app_run`).
+    // The main process of every app launch unit (RUY-1481), and the cleanup after an X11-mode one
+    // (ADR-034, RUY-2311) (`ruya_session::app_run`).
     match app_run::subcommand(word, args) {
         Subcommand::AppRun {
             mode,
