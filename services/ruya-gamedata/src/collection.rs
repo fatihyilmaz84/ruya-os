@@ -21,7 +21,7 @@
 //! cover fetch (`covers.rs`) never takes the job lock and reads the collection under the art
 //! writer, in the store's precondition. Every other lock (the missed covers' set, the sets a move
 //! copies, `Tables`, `SettingsStore`, `Jobs`, `Scans`) is a leaf: nothing else is taken while it is
-//! held. No lock is held across a helper connection (a table's or a cover's fetch). The wake
+//! held; `Shared::look_is_owed` alone tries `job` under it, and never waits there. No lock is held across a helper connection (a table's or a cover's fetch). The wake
 //! ([`Shared::on_wake`]) is sent with locks held: it only queues work for a thread that takes its
 //! own locks. A panic with `placing` or `job` held does not end the changes: the next one takes the
 //! lock over ([`taken_over`]).
@@ -64,12 +64,13 @@ pub struct Shared {
     /// The last index write is `IndexWrite::Unknown`, or the start could not flush the file: after a
     /// power cut it may not be what is in memory.
     unsure: AtomicBool,
-    /// The index became sure again, and what the plan names in the internal collection was left alone
-    /// until then: `pending::settle_left` is due.
+    /// What the plan names in the internal collection was left alone until the index became sure again, or
+    /// could not be settled when its change ended: `pending::settle_left` is due.
     left_inside: AtomicBool,
     /// Planned sets could not leave the plan, as somebody held `job`: whoever lets go of it asks for a look
-    /// ([`Turn`]).
-    look_is_owed: AtomicBool,
+    /// ([`Turn`]). Held while `job` is let go of, and while [`Shared::job_or_look_later`] tries it: so a try
+    /// that fails is always seen by the one that kept it from the lock, and one that does not owes nothing.
+    look_is_owed: Mutex<bool>,
     /// The identification thread's one channel (`ident.rs`, ADR-056): told the systems of the
     /// unidentified entries a write added or changed (RUY-1418: an import's new entries, a
     /// SetSystem's entries filed under another system) and the covers to fetch (RUY-1797); none
@@ -96,9 +97,13 @@ pub struct Turn<'a> {
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        // First, so that the look finds it free.
-        drop(self.lock.take());
-        if self.shared.look_is_owed.swap(false, Ordering::SeqCst) {
+        let is_owed = {
+            let mut owed = take(&self.shared.look_is_owed);
+            // First, so that the look finds it free.
+            drop(self.lock.take());
+            std::mem::take(&mut *owed)
+        };
+        if is_owed {
             self.shared.look_again();
         }
     }
@@ -127,17 +132,23 @@ impl Drop for Placing<'_> {
 struct Copying {
     place: Option<String>,
     ids: HashSet<String>,
+    /// A look passed them over.
+    is_passed_over: bool,
 }
 
 /// The sets of a running copy are planned at their new place, and the index does not have them there yet:
 /// to a look they are what a crash left. While this is held no look settles them
-/// (`drive_sets::settle`), also when the copy ends by a panic.
+/// (`drive_sets::settle`, `pending::settle_inside`), also when the copy ends by a panic. When one passed
+/// them over, another is asked for as it is let go of: whatever ends the copy may have left them planned.
 #[must_use]
 pub(crate) struct CopyGuard<'a>(&'a Shared);
 
 impl Drop for CopyGuard<'_> {
     fn drop(&mut self) {
-        *take(&self.0.copying) = None;
+        let copying = take(&self.0.copying).take();
+        if copying.is_some_and(|c| c.is_passed_over) {
+            self.0.settle_inside_soon();
+        }
     }
 }
 
@@ -183,7 +194,7 @@ impl Shared {
             placing: Mutex::new(()),
             unsure: AtomicBool::new(false),
             left_inside: AtomicBool::new(false),
-            look_is_owed: AtomicBool::new(false),
+            look_is_owed: Mutex::new(false),
             wake: OnceLock::new(),
             look: OnceLock::new(),
             copying: Mutex::new(None),
@@ -365,12 +376,15 @@ impl Shared {
         }
     }
 
-    /// [`Self::try_job`] for the end of what was settled; when somebody holds the lock, a look is asked for
-    /// once it is let go of.
+    /// [`Self::try_job`] for the end of what was settled; when somebody holds the lock, and only then, a look
+    /// is asked for once it is let go of.
     pub(crate) fn job_or_look_later(&self) -> Option<Turn<'_>> {
-        // Before it is asked for: who lets go of it in between sees it, or it is free now.
-        self.look_is_owed.store(true, Ordering::SeqCst);
-        self.try_job().ok()
+        let mut owed = take(&self.look_is_owed);
+        let turn = self.try_job().ok();
+        if turn.is_none() {
+            *owed = true;
+        }
+        turn
     }
 
     /// The lock of a change of the drives: `Busy` while another one, or a look, is at work.
@@ -406,15 +420,19 @@ impl Shared {
         *take(&self.copying) = Some(Copying {
             place: place.map(str::to_owned),
             ids: ids.collect(),
+            is_passed_over: false,
         });
         CopyGuard(self)
     }
 
-    /// Whether a move copies the set `id` to the location `place` (`None`: the internal collection) now.
+    /// Whether a move copies the set `id` to the location `place` (`None`: the internal collection) now: a look
+    /// that asks passes it over ([`CopyGuard`]).
     pub(crate) fn is_copied_to(&self, place: Option<&str>, id: &str) -> bool {
-        take(&self.copying)
-            .as_ref()
-            .is_some_and(|c| c.place.as_deref() == place && c.ids.contains(id))
+        let mut copying = take(&self.copying);
+        let found = copying
+            .as_mut()
+            .filter(|c| c.place.as_deref() == place && c.ids.contains(id));
+        found.map(|c| c.is_passed_over = true).is_some()
     }
 
     /// Whether the index file is known to be what is in memory: no folder is moved or removed by an
@@ -424,15 +442,26 @@ impl Shared {
         !self.unsure.load(Ordering::SeqCst) && !self.writer.is_poisoned()
     }
 
-    /// Whether planned sets of the internal collection wait to be settled since the index became sure again;
-    /// they do not from now on, until [`Self::settle_inside_later`].
+    /// Whether planned sets of the internal collection wait to be settled; they do not from now on, until
+    /// [`Self::settle_inside_later`].
     pub(crate) fn take_left_inside(&self) -> bool {
         self.left_inside.swap(false, Ordering::SeqCst)
     }
 
     /// The next look settles what the plan names in the internal collection (`pending::settle_left`).
-    pub(crate) fn settle_inside_later(&self) {
+    pub fn settle_inside_later(&self) {
         self.left_inside.store(true, Ordering::SeqCst);
+    }
+
+    /// [`Self::settle_inside_later`], and ask for that look: a change could not settle its sets in the internal
+    /// collection, or not take them out of the plan. Locks may be held: the look comes back when they are let
+    /// go of ([`Turn`], [`Placing`]). While the index is not sure nothing is asked for, as no look could do
+    /// anything: the write that makes it sure asks itself ([`Self::write`]).
+    pub(crate) fn settle_inside_soon(&self) {
+        if self.index_is_sure() {
+            self.settle_inside_later();
+            self.look_again();
+        }
     }
 
     /// From now on the index file is in doubt ([`Self::index_is_sure`]): the start could not flush what it

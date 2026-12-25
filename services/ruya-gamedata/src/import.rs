@@ -876,7 +876,13 @@ pub(crate) mod tests {
         fake.table = dir.path().to_owned();
         let (jobs, seen) = crate::jobs::tests::recorded(dir.path());
         let (id, control) = jobs
-            .start(ROM_IMPORT, "p1", "STICK", fake.total, NOW)
+            .start(
+                ROM_IMPORT,
+                "p1",
+                ("STICK", crate::index::INTERNAL_LOCATION),
+                fake.total,
+                NOW,
+            )
             .unwrap();
         if fake.cancel_in_mover {
             let control = Arc::clone(&control);

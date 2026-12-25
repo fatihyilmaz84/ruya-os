@@ -31,11 +31,18 @@ pub struct Asked {
     pub entries: Vec<Entry>,
     /// The location they go to; `None`: the internal collection.
     pub target: Option<String>,
-    /// The target's name, "" for the internal collection: the job's title.
+    /// The target's name, the job's title: "" for the internal collection, and for a drive without a label
+    /// fit to show.
     pub title: String,
 }
 
 impl Asked {
+    /// The job's title and the location it goes to.
+    pub fn goes(&self) -> (&str, &str) {
+        let location = self.target.as_deref().unwrap_or(INTERNAL_LOCATION);
+        (&self.title, location)
+    }
+
     /// The bytes of the files of every entry.
     pub fn bytes(&self) -> u64 {
         self.entries
@@ -218,7 +225,7 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let (jobs, seen) = recorded(state.path());
         let (id, control) = jobs
-            .start(ROM_MOVE, "p1", &asked.title, asked.bytes(), NOW)
+            .start(ROM_MOVE, "p1", asked.goes(), asked.bytes(), NOW)
             .unwrap();
         let shared = Arc::clone(&b.w.collection);
         let batches = RefCell::new(Vec::new());
@@ -275,6 +282,7 @@ mod tests {
         assert!(did.batches.iter().all(|ids| ids.len() == 1));
         let job = &did.job;
         assert_eq!((job.kind, job.title.as_str()), (ROM_MOVE, title.as_str()));
+        assert_eq!(job.location, PLACE);
         assert_eq!((job.status.as_str(), job.reason.as_str()), (STATUS_OK, ""));
         assert_eq!((job.moved, job.bytes_moved), (3, bytes));
         assert_eq!((job.bytes_done, job.bytes_total), (bytes, bytes));
@@ -284,6 +292,7 @@ mod tests {
         assert_eq!(crashed.reason, REASON_INTERRUPTED);
         assert_eq!((crashed.kind, crashed.moved), (ROM_MOVE, 1));
         assert_eq!(crashed.bytes_moved, first.bytes());
+        assert_eq!(crashed.location, PLACE);
 
         // While it runs: always copying, its bytes only grow, and it counts nothing yet.
         let mut done = 0;
@@ -291,6 +300,8 @@ mod tests {
             let of = |key: &str| u64::try_from(&*change.record[key]).unwrap();
             let phase = <&str>::try_from(&*change.record["phase"]).unwrap();
             assert_eq!((phase, of("bytes_moved")), (PHASE_COPY, 0));
+            let location = <&str>::try_from(&*change.record["location"]);
+            assert_eq!(location, Ok(PLACE), "from the start on");
             assert!(of("bytes_done") >= done && of("bytes_done") <= bytes);
             done = of("bytes_done");
         }
@@ -326,6 +337,26 @@ mod tests {
         assert_eq!(did.job.moved, 1);
         assert_eq!((did.job.bytes_done, did.job.bytes_total), (total, total));
         assert_eq!(did.batches.concat().len(), did.job.moved as usize);
+    }
+
+    /// What was copied of a refused game counts once: right after the refusal the job is exactly that game further,
+    /// and the larger one after it is still to come.
+    #[test]
+    fn a_refused_game_is_behind_the_job_once() {
+        let mut b = Bench::new();
+        let head = b.w.path(&format!("nes/{}/Head.nes", b.headed));
+        let mut bytes = std::fs::read(&head).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        let size = bytes.len() as u64;
+        std::fs::write(&head, bytes).unwrap();
+        let mut asked = asked_for(&b, &[], PLACE).unwrap().unwrap();
+        let headed = b.headed.clone();
+        asked.entries.sort_by_key(|e| e.id != headed);
+        let did = run(&mut b, asked, &nothing);
+        let done = |c: &Change| u64::try_from(&*c.record["bytes_done"]).unwrap();
+        let refused = did.changes.iter().map(done).find(|done| *done > size / 2);
+        assert_eq!(refused, Some(size));
+        assert_eq!(did.job.refusals.named().len(), 1);
     }
 
     /// A cancel, and the drive that leaves, after the first batch: how the job ends, and that it counts what is

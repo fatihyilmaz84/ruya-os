@@ -535,7 +535,10 @@ fn the_calls_for_a_drive_keep_the_contract() {
         "not-found",
         "an entry is no location"
     );
-    iface.jobs().start(ROM_IMPORT, "p1", "STICK", 0, 0).unwrap();
+    iface
+        .jobs()
+        .start(ROM_IMPORT, "p1", ("STICK", "internal"), 0, 0)
+        .unwrap();
     assert_eq!(check("v1", "p1", &none), Err(Status::Busy));
     assert_eq!(remove(ENTRY_A, &none), "busy");
 }
@@ -730,7 +733,10 @@ fn no_served_manager_record_names_a_path_a_mount_a_volume_or_a_dir() {
     let mut records = iface.manage_list_reply(&dict(&[]), 0, 500).1;
     records.extend(iface.locations_reply().1);
     records.push(iface.settings_reply().1);
-    iface.jobs().start(ROM_IMPORT, "p1", "STICK", 0, 0).unwrap();
+    iface
+        .jobs()
+        .start(ROM_IMPORT, "p1", ("STICK", "internal"), 0, 0)
+        .unwrap();
     records.extend(
         iface
             .list_jobs_reply()
@@ -1191,10 +1197,11 @@ fn the_job_record_is_the_rom_job_keys_without_mine() {
     let iface = iface(state.path());
     let jobs = iface.jobs();
     let (first, _) = jobs
-        .start(ROM_IMPORT, "p1", "STICK", 0, 1_764_460_800)
+        .start(ROM_IMPORT, "p1", ("STICK", "internal"), 0, 1_764_460_800)
         .unwrap();
     jobs.finish(&first, "ok", "", 1_764_460_900);
-    jobs.start(ROM_MOVE, "p2", "", 0, 1_764_461_000).unwrap();
+    jobs.start(ROM_MOVE, "p2", ("", "internal"), 0, 1_764_461_000)
+        .unwrap();
     let (status, listed) = iface.list_jobs_reply();
     assert_eq!((status.as_str(), listed.len()), ("ok", 2));
     assert_eq!(
@@ -1231,7 +1238,7 @@ fn job_problems_serves_scan_problem_records_and_list_jobs_only_counts() {
     let iface = iface(state.path());
     let jobs = iface.jobs();
     let (id, _) = jobs
-        .start(ROM_IMPORT, "p1", "STICK", 0, 1_764_460_800)
+        .start(ROM_IMPORT, "p1", ("STICK", "internal"), 0, 1_764_460_800)
         .unwrap();
     jobs.update(&id, false, |job| {
         job.added = 4;
@@ -1321,7 +1328,10 @@ fn import_refuses_what_is_not_of_its_form_a_corrupt_index_and_a_second_job() {
         check("v1", "p1", &dict(&[("location", Value::from("internal"))])),
         Some("invalid-argument")
     );
-    iface.jobs().start(ROM_IMPORT, "p2", "", 0, 0).unwrap();
+    iface
+        .jobs()
+        .start(ROM_IMPORT, "p2", ("", "internal"), 0, 0)
+        .unwrap();
     assert_eq!(check("v1", "p1", &none), Some("busy"));
     let broken = iface_with(
         Collection::new(
@@ -1366,7 +1376,10 @@ fn move_refuses_what_is_not_of_its_form_and_leaves_out_what_is_there() {
         assert_eq!(refused, Err(Status::InvalidArgument), "{location} {owner}");
     }
     assert_eq!(check(&none, ENTRY_A, "p1", &none), Err(Status::NotFound));
-    iface.jobs().start(ROM_IMPORT, "p1", "", 0, 0).unwrap();
+    iface
+        .jobs()
+        .start(ROM_IMPORT, "p1", ("", "internal"), 0, 0)
+        .unwrap();
     assert_eq!(check(&none, "internal", "p1", &none), Err(Status::Busy));
     let systems = Systems::parse(SYSTEMS).unwrap();
     let broken = Collection::new(systems, Err("index.json: not JSON".into()));
@@ -1388,7 +1401,10 @@ fn move_refuses_what_is_not_of_its_form_and_leaves_out_what_is_there() {
 fn cancel_job_applies_the_owner_rule_and_import_is_unavailable_at_first() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
-    let (id, control) = iface.jobs().start(ROM_IMPORT, "p1", "", 0, 0).unwrap();
+    let (id, control) = iface
+        .jobs()
+        .start(ROM_IMPORT, "p1", ("", "internal"), 0, 0)
+        .unwrap();
     assert_eq!(iface.cancel_job_reply(&id, "", true), "not-allowed");
     assert_eq!(iface.cancel_job_reply(&id, "p2", false), "not-allowed");
     assert_eq!(iface.cancel_job_reply("job-9", "p1", true), "not-found");
@@ -1645,7 +1661,10 @@ fn scan_refuses_a_bad_volume_a_running_job_and_a_corrupt_index() {
     for bad in ["", &"v".repeat(257), "v\u{202e}1"] {
         assert_eq!(check(bad), Some("invalid-argument"), "{bad:?}");
     }
-    let (job, _) = iface.jobs().start(ROM_IMPORT, "p1", "", 0, 0).unwrap();
+    let (job, _) = iface
+        .jobs()
+        .start(ROM_IMPORT, "p1", ("", "internal"), 0, 0)
+        .unwrap();
     assert_eq!(check("v1"), Some("busy"), "an import job runs");
     iface.jobs().finish(&job, "ok", "", 1);
     assert_eq!(check("v1"), None, "the job ended");

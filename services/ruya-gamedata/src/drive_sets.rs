@@ -44,7 +44,7 @@ use crate::fsio::{CollectionFs, SetFolders, StateStore};
 use crate::index::MAX_MEMBERS;
 use crate::layout;
 use crate::locations::{open_attached, plain, DriveSource, Mounted, SETTLE_TIME};
-use crate::pending::{dirs_of, PendingSet, Plan};
+use crate::pending::{dirs_of, settle_set, Others, PendingSet, Plan};
 use crate::status::Status;
 
 /// The most names a set folder on a drive may hold to be removed: its members, and what other systems
@@ -451,7 +451,9 @@ pub(crate) fn settle<'s, S: DriveSource>(
             }
             continue;
         }
-        let there = match settle_set(fs, id, sets, folder.as_deref(), members) {
+        let all: Vec<&PendingSet> = sets.iter().collect();
+        let others = Others::Players(members);
+        let there = match settle_set(fs, id, &all, folder.as_deref(), others) {
             Ok(there) => {
                 over.insert(id);
                 dirs.extend(dirs_of(sets));
@@ -549,60 +551,6 @@ fn placed_at<'i>(
             .filter(|(_, placed)| placed.folder.is_some() || !doubt)
             .collect(),
     )
-}
-
-/// Settle the planned sets of the entry `id`, which the index places in the system folder `folder` or
-/// not at all: whether its folder is there now. `members` are the files of an entry that is somewhere
-/// else: the folder a move left behind is removed only while it holds nothing else, as the drive may
-/// have been at a PC since. One that does is the player's from now on.
-fn settle_set<S: DriveSource>(
-    fs: &mut DriveSets<'_, S>,
-    id: &str,
-    planned: &[PendingSet],
-    folder: Option<&str>,
-    members: &[String],
-) -> io::Result<bool> {
-    // Where the plan says it may be: a SetSystem's two folders, or a Delete's and the hidden one in it.
-    let hidden = layout::temp_set_name(id);
-    let may_be: BTreeSet<(&str, &str)> = planned
-        .iter()
-        .flat_map(|s| match &s.from {
-            Some(from) => [(from.as_str(), id), (s.dir.as_str(), id)],
-            None => [(s.dir.as_str(), id), (s.dir.as_str(), hidden.as_str())],
-        })
-        .collect();
-    let Some(folder) = folder else {
-        for (dir, name) in may_be {
-            if !members.is_empty() && fs.has(dir, name)? {
-                let set = fs.open_set(dir, name)?;
-                if !holds_only(&set, members)? {
-                    eprintln!(
-                        "ruya-gamedata: {dir}/{name} on a drive holds other files now: it stays"
-                    );
-                    continue;
-                }
-            }
-            fs.remove_set(dir, name)?;
-        }
-        return Ok(false);
-    };
-    if fs.has(folder, id)? {
-        // Something at another place the plan names is not the set: it stays.
-        return Ok(true);
-    }
-    let mut found = Vec::new();
-    for (dir, name) in may_be {
-        if fs.has(dir, name)? {
-            found.push((dir, name));
-        }
-    }
-    match found[..] {
-        [] => Ok(false),
-        [at] => fs.rename(at, (folder, id)).map(|()| true),
-        _ => Err(io::Error::other(
-            "it is in two places, and neither is its own",
-        )),
-    }
 }
 
 #[cfg(test)]
@@ -1743,16 +1691,34 @@ mod tests {
         b.agrees("ended");
     }
 
-    /// RUY-2279: an import holds `job` for longer than the looks try. Its end asks for one look, which ends the
-    /// plan, and no import's end asks when nothing waited for it.
-    #[test]
-    fn a_plan_that_waited_for_an_import_is_ended_when_it_ends() {
-        const LONG: Duration = Duration::from_secs(20);
-        let mut b = Bench::new();
-        let set = b.set.clone();
-        let home = b.home().join("needs-system");
-        std::fs::rename(home.join(&set), home.join(format!(".{set}"))).unwrap();
-        b.plan(&[set_at(PLACE, "needs-system", &set, None)]);
+    /// How long a look of a test may take.
+    const LONG: Duration = Duration::from_secs(20);
+
+    /// The looks of a running service.
+    struct Looks<'a> {
+        shared: &'a Shared,
+        /// One for each look that is over.
+        looked: mpsc::Receiver<()>,
+        ask: &'a Mutex<(Option<mpsc::Sender<()>>, usize)>,
+    }
+
+    impl Looks<'_> {
+        /// How often one was asked for.
+        fn asks(&self) -> usize {
+            self.ask.lock().unwrap().1
+        }
+
+        fn wait(&self, times: usize, what: &str) {
+            for _ in 0..times {
+                self.looked.recv_timeout(LONG).expect(what);
+            }
+            let more = self.looked.recv_timeout(Duration::from_millis(100));
+            assert!(more.is_err(), "one more look: {what}");
+        }
+    }
+
+    /// `then`, while the thread that looks runs as in the service, with three tries after the first.
+    fn while_looking(b: &mut Bench, then: impl FnOnce(&Looks<'_>)) {
         let shared = Arc::clone(&b.w.collection);
         let (ask, asked) = mpsc::channel();
         let (tell, looked) = mpsc::channel();
@@ -1765,7 +1731,6 @@ mod tests {
                 ask.send(()).unwrap();
             }
         }));
-        let asks = || ask.lock().unwrap().1;
         let (drives, w) = (&mut b.drives, &mut b.w);
         std::thread::scope(|threads| {
             // However this ends, the loop ends with its sender.
@@ -1775,29 +1740,65 @@ mod tests {
                 let left = (&mut w.fs as &mut dyn SetFolders, &mut w.store as _);
                 let after = [Duration::from_millis(1); 3];
                 run(&asked, looking, &*drives, left, &after, &|_| {
-                    tell.send(()).unwrap();
+                    // The test may be over.
+                    let _ = tell.send(());
                 });
             });
-            let none_more = |what: &str| {
-                let more = looked.recv_timeout(Duration::from_millis(100));
-                assert!(more.is_err(), "{what}");
-            };
-            let import = shared.job().unwrap();
-            shared.look_again();
-            for _ in 0..4 {
-                looked.recv_timeout(LONG).expect("a look");
-            }
-            none_more("the looks gave up");
-            assert_eq!(asks(), 1);
+            then(&Looks {
+                shared: &shared,
+                looked,
+                ask: &ask,
+            });
+        });
+    }
+
+    /// RUY-2279: an import holds `job` for longer than the looks try. Its end asks for one look, which ends the
+    /// plan without another attach; the end of one that nothing waited for asks for none.
+    #[test]
+    fn a_plan_that_waited_for_an_import_is_ended_when_it_ends() {
+        let mut b = Bench::new();
+        let set = b.set.clone();
+        let home = b.home().join("needs-system");
+        std::fs::rename(home.join(&set), home.join(format!(".{set}"))).unwrap();
+        b.plan(&[set_at(PLACE, "needs-system", &set, None)]);
+        while_looking(&mut b, |looks| {
+            let import = looks.shared.job().unwrap();
+            looks.shared.look_again();
+            looks.wait(4, "the looks gave up");
+            assert_eq!(looks.asks(), 1);
             drop(import);
-            looked.recv_timeout(LONG).expect("the look that was owed");
-            none_more("it is done");
-            assert_eq!(asks(), 2);
-            drop(shared.job().unwrap());
-            none_more("nothing waited");
-            assert_eq!(asks(), 2);
+            looks.wait(1, "the look that was owed");
+            assert_eq!(looks.asks(), 2);
+            drop(looks.shared.job().unwrap());
+            looks.wait(0, "nothing waited");
+            assert_eq!(looks.asks(), 2);
         });
         b.agrees("without another attach");
+    }
+
+    /// A planned set of the console that cannot be settled is tried four times, and asks for no look itself: what
+    /// a look does with the locks it got owes nobody one.
+    #[test]
+    fn a_look_that_cannot_settle_the_console_ends_after_its_tries() {
+        let mut b = Bench::new();
+        let left = PendingSet {
+            location: None,
+            ..set_at(PLACE, "nes", &id(90), None)
+        };
+        b.plan(std::slice::from_ref(&left));
+        b.w.fs.cleanup_fails = true;
+        while_looking(&mut b, |looks| {
+            looks.shared.settle_inside_soon();
+            looks.wait(4, "one and three tries");
+            assert_eq!(looks.asks(), 1);
+        });
+        assert_eq!(b.w.pending(), [left]);
+        b.w.fs.cleanup_fails = false;
+        assert!(b.w.collection.take_left_inside(), "for any later look");
+        b.w.collection.settle_inside_later();
+        let (shared, w) = (Arc::clone(&b.w.collection), &mut b.w);
+        crate::pending::settle_left(&shared, &mut w.fs, &mut w.store);
+        assert!(b.w.pending().is_empty());
     }
 
     /// Takes the sender away when it is dropped.

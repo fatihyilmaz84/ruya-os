@@ -36,7 +36,7 @@ pub const ROM_JOB_MINE: &str = "mine";
 
 /// The ROM Manager's job record (ADR-048 A12.1 point 5, A12.2 point 1): the one allow-list of keys,
 /// each with its signature, that ruya-platform's manager door rebuilds every record from. The
-/// common keys a sandboxed app may see, what a ROM job did ([`RomCounts`]), and `mine` (b,
+/// common keys a sandboxed app may see, a ROM job's own ([`RomJobPart`]), and `mine` (b,
 /// the recipient's profile started the job), which the door adds; GameData1's own record is these keys without `mine`
 /// ([`gamedata_job_keys`], [`JobRecord::gamedata_dict`]). Never `source`, `app`, `position`,
 /// `detail` (free text), `path` or a profile id.
@@ -44,6 +44,7 @@ pub const ROM_JOB_KEYS: &[(&str, &str)] = &[
     ("id", "s"),
     ("kind", "s"),
     ("title", "s"),
+    ("location", "s"),
     ("state", "s"),
     ("status", "s"),
     ("reason", "s"),
@@ -133,6 +134,14 @@ pub struct RomCounts {
     pub bytes_moved: u64,
 }
 
+/// What a record of one of [`ROM_JOB_KINDS`] has beside the common keys.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RomJobPart {
+    /// Where its games go: `internal`, or the id of the location on a drive (opaque, never a path).
+    pub location: String,
+    pub counts: RomCounts,
+}
+
 /// The served record: the keys every service serves, then the extras one service adds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobRecord {
@@ -172,8 +181,8 @@ pub struct JobRecord {
     pub detail: Option<String>,
     /// Play: the package path of an install ("" otherwise). Served when `Some`.
     pub path: Option<String>,
-    /// GameData: what the job did. Its keys are served when `Some`.
-    pub rom: Option<RomCounts>,
+    /// GameData: where the games go and what the job did. Its keys are served when `Some`.
+    pub rom: Option<RomJobPart>,
 }
 
 /// An `a{sv}` with sorted keys: replies (and busctl output, logs) read the same every time.
@@ -215,7 +224,8 @@ impl JobRecord {
         if let Some(path) = &self.path {
             put("path", text(path));
         }
-        if let Some(counts) = &self.rom {
+        if let Some(RomJobPart { location, counts }) = &self.rom {
+            put("location", text(location));
             put("added", OwnedValue::from(counts.added));
             put("bytes_added", OwnedValue::from(counts.bytes_added));
             put("duplicates", OwnedValue::from(counts.duplicates));
@@ -303,12 +313,12 @@ mod tests {
         assert_eq!(&*d["rate_bps"], &Value::from(2u64));
     }
 
-    /// The ROM Manager's keys are common keys of the served record and a ROM job's counts with the
+    /// The ROM Manager's keys are common keys of the served record and a ROM job's own with the
     /// same signature, apart from `mine`, which the manager door adds; no other extra is among them.
     #[test]
     fn the_rom_job_keys_are_common_keys_the_counts_and_mine() {
         let mut r = record();
-        r.rom = Some(RomCounts::default());
+        r.rom = Some(RomJobPart::default());
         r.detail = Some(String::new());
         r.path = Some(String::new());
         let d = r.dict();
@@ -332,7 +342,7 @@ mod tests {
         let mut r = record();
         r.detail = Some("why".to_owned());
         r.path = Some("/run/media/x".to_owned());
-        r.rom = Some(RomCounts::default());
+        r.rom = Some(RomJobPart::default());
         let d = r.gamedata_dict();
         let served: Vec<(String, String)> = d
             .iter()
@@ -358,17 +368,21 @@ mod tests {
         assert_eq!(d.len(), 20);
         assert_eq!(&*d["detail"], &Value::from(""));
         assert_eq!(&*d["path"], &Value::from("/run/media/x.play"));
-        r.rom = Some(RomCounts {
-            added: 1,
-            bytes_added: 5,
-            duplicates: 2,
-            not_games: 3,
-            problems: 4,
-            moved: 6,
-            bytes_moved: 7,
+        r.rom = Some(RomJobPart {
+            location: "internal".to_owned(),
+            counts: RomCounts {
+                added: 1,
+                bytes_added: 5,
+                duplicates: 2,
+                not_games: 3,
+                problems: 4,
+                moved: 6,
+                bytes_moved: 7,
+            },
         });
         let d = r.dict();
-        assert_eq!(d.len(), 27);
+        assert_eq!(d.len(), 28);
+        assert_eq!(&*d["location"], &Value::from("internal"));
         assert_eq!(&*d["bytes_added"], &Value::from(5u64));
         assert_eq!(&*d["bytes_moved"], &Value::from(7u64));
         for (key, n) in [

@@ -102,6 +102,10 @@ pub struct Limits {
     /// How long the end of a batch goes on at one drive once the job is cancelled. A job that is not takes the
     /// time it needs: a set that stays planned cannot be in the next batch.
     pub settle: Duration,
+    /// How long the end of a batch waits for `Shared::job` to take its sets out of the plan: other calls hold
+    /// it for a moment only, as no import runs beside a move. For a drive's sets a cancelled job does not wait.
+    /// What is not out of the plan then is the next look's, on the drives and in the console alike.
+    pub clear: Duration,
 }
 
 impl Limits {
@@ -112,13 +116,9 @@ impl Limits {
         time: Duration::from_secs(30),
         poll: Duration::from_millis(250),
         settle: SETTLE_TIME,
+        clear: Duration::from_secs(10),
     };
 }
-
-/// How long the end of a batch waits for `Shared::job` to take its sets out of the plan: other calls hold
-/// it for a moment only, as no import runs beside a move. For a drive's sets a cancelled job does not wait,
-/// as the next look does the rest; for the console's it does, as only the next start would.
-const CLEAR_WAIT: Duration = Duration::from_secs(10);
 
 /// What a move tells while it runs. No lock that another call waits for is held then.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -370,7 +370,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
                 .iter()
                 .map(|s| pending_set(s, self.target_place()))
                 .collect();
-            plan.write_for(self.job.store, &sets, "a move")
+            plan.write_for(shared, self.job.store, &sets, "a move")
                 .map_err(failed)?;
         }
         drop(job);
@@ -663,9 +663,10 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
 
     /// `sources` in the plan beside the target's sets, then the index with `entries`. Under `Shared::job`.
     fn write(&mut self, sources: &[PendingSet], entries: Vec<Entry>) -> Switched {
+        let shared = self.job.shared;
         let store = &mut *self.job.store;
         let planned = Plan::read(&*store, "a move")
-            .and_then(|plan| plan.write_for(&mut *store, sources, "a move"));
+            .and_then(|plan| plan.write_for(shared, &mut *store, sources, "a move"));
         if planned.is_err() {
             return Switched::NotWritten;
         }
@@ -673,7 +674,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
             replaced: entries,
             ..Change::default()
         };
-        match self.job.shared.write(change, store) {
+        match shared.write(change, store) {
             IndexWrite::Written => Switched::Done,
             IndexWrite::NotWritten(why) => {
                 eprintln!("ruya-gamedata: a move: {why}; the games stay where they are");
@@ -721,7 +722,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
             let (control, limits) = (self.job.control, self.job.limits);
             let stop = || control.cancelled() && begun.elapsed() >= limits.settle;
             // `placing` stays held: whoever else wants it for a change needs `job` as well.
-            let job = || wait_for_job(shared, limits.poll, &|| control.cancelled());
+            let job = || wait_for_job(shared, &limits, &|| control.cancelled());
             let store = &mut *self.job.store;
             let settled =
                 drive_sets::settle(shared, store, &place, &mut fs, Some(&ids), &stop, &job);
@@ -730,13 +731,15 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
         news
     }
 
+    /// The planned sets of `ids` in the console; a look is asked for when that cannot be done now.
     fn settle_inside(&mut self, ids: &[String]) {
         let shared = self.job.shared;
-        let Some(job) = wait_for_job(shared, self.job.limits.poll, &|| false) else {
-            return;
-        };
-        pending::settle_inside(shared, self.job.fs, self.job.store, Some(ids));
-        drop(job);
+        let is_settled = wait_for_job(shared, &self.job.limits, &|| false).is_some_and(|_job| {
+            pending::settle_inside(shared, self.job.fs, self.job.store, Some(ids))
+        });
+        if !is_settled {
+            shared.settle_inside_soon();
+        }
     }
 
     /// The half copied set is removed from the target. A failure is only logged: it is planned.
@@ -905,18 +908,18 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
     }
 }
 
-/// `Shared::job` for the end of a batch, asked for every `poll` until [`CLEAR_WAIT`] is over or `stop` says
+/// `Shared::job` for the end of a batch, asked for until [`Limits::clear`] is over or `stop` says
 /// so; `None`: the sets stay planned.
 fn wait_for_job<'s>(
     shared: &'s Shared,
-    poll: Duration,
+    limits: &Limits,
     stop: &dyn Fn() -> bool,
 ) -> Option<Turn<'s>> {
     let begun = Instant::now();
     loop {
         match shared.try_job() {
             Ok(job) => return Some(job),
-            Err(_) if begun.elapsed() < CLEAR_WAIT && !stop() => std::thread::sleep(poll),
+            Err(_) if begun.elapsed() < limits.clear && !stop() => std::thread::sleep(limits.poll),
             Err(_) => {
                 eprintln!("ruya-gamedata: a move: its sets stay planned: another change runs");
                 return None;
@@ -2458,7 +2461,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Longer than a move of a test takes, and shorter than [`CLEAR_WAIT`].
+    /// Longer than a move of a test takes, and shorter than [`Limits::clear`].
     const TOO_LONG: Duration = Duration::from_secs(5);
 
     /// Test 12: cancelled while another change of the drives has the lock: the job does not wait for it. Nothing
@@ -2568,6 +2571,98 @@ pub(crate) mod tests {
             assert!(held.lock().unwrap().take().is_some(), "job was never held");
             assert_eq!((ended, refused(&told)), (Ended::Done, vec![]), "{to:?}");
             b.are_at(&strs(&all), to, "waited");
+        }
+    }
+
+    /// Counts the looks that are asked for from now on.
+    fn count_looks(b: &Bench) -> Arc<std::sync::atomic::AtomicUsize> {
+        let looks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let asked = Arc::clone(&looks);
+        b.w.collection.on_look(Box::new(move || {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }));
+        looks
+    }
+
+    /// `job` is held for longer than the end of a batch waits, or the console's folders are not flushed: the sets
+    /// that stay planned in the console are settled by a look that is asked for, without a restart, and the
+    /// game can move again.
+    #[test]
+    fn a_console_that_is_not_settled_at_the_end_of_a_batch_is_looked_at() {
+        for is_held in [true, false] {
+            let what = format!("held: {is_held}");
+            let mut b = Bench::at(STICK);
+            let small = b.small.clone();
+            let looks = count_looks(&b);
+            let held = Arc::new(std::sync::Mutex::new(None));
+            if is_held {
+                b.limits.clear = Duration::from_millis(5);
+                let (shared, holds) = (Arc::clone(&b.w.collection), Arc::clone(&held));
+                at_the_end_of_a_batch(&b, move || {
+                    *holds.lock().unwrap() = Some(hold(&shared, "job", 2 * TOO_LONG));
+                });
+            } else {
+                // The first is the rename's.
+                b.w.fs.fail_next_flush(2);
+            }
+            assert_eq!(b.run(&[&small], None).0, Ended::Done, "{what}");
+            assert_eq!(held.lock().unwrap().is_some(), is_held);
+            let is_console = |s: &PendingSet| s.location.is_none();
+            assert!(b.w.pending().iter().any(is_console), "{what}");
+            looks.store(0, std::sync::atomic::Ordering::SeqCst);
+            assert!(b.w.collection.take_left_inside(), "{what}");
+            b.w.collection.settle_inside_later();
+            drop(held.lock().unwrap().take());
+            let asked = looks.load(std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(asked, usize::from(is_held), "{what}");
+            b.attach();
+            assert_eq!(b.whole(&what)[&small], None);
+            assert_eq!(b.run(&[&small], STICK).0, Ended::Done);
+            assert_eq!(b.whole(&what)[&small].as_deref(), STICK);
+        }
+    }
+
+    /// The review of RUY-2277: a Move to the console leaves its plan, a SetSystem goes well, and the way back
+    /// ends with nobody knowing the index. The game has two planned sets then, and the first of them alone would
+    /// take the folder that the second is to rename.
+    #[test]
+    fn two_planned_sets_of_a_game_do_not_lose_it() {
+        for is_restarted in [false, true] {
+            let mut b = Bench::at(STICK);
+            let small = b.small.clone();
+            // The plan, the sources, the drive's end, the console's.
+            b.w.store.fail_at_next_pending_write(4);
+            assert_eq!(b.run(&[&small], None).0, Ended::Done);
+            assert_eq!(b.w.pending().len(), 1);
+            let file = |b: &mut Bench, system: &str| {
+                let (w, ids) = (&mut b.w, [small.clone()]);
+                let shared = Arc::clone(&w.collection);
+                set_system(
+                    &shared,
+                    &w.art,
+                    &mut w.fs,
+                    &b.drives,
+                    &mut w.store,
+                    &ids,
+                    system,
+                )
+            };
+            assert!(file(&mut b, "psx").is_ok());
+            b.w.store.index_flush_fails = true;
+            assert_eq!(file(&mut b, "nes"), Err(Status::Failed));
+            b.w.store.index_flush_fails = false;
+            assert_eq!(b.w.pending().len(), 2);
+            if is_restarted {
+                b.w.restart();
+            } else {
+                let written = b.w.collection.write(Change::default(), &mut b.w.store);
+                assert_eq!(written, IndexWrite::Written);
+            }
+            b.attach();
+            assert_eq!(b.whole("two sets")[&small], None);
+            // The file had the new one; memory the old one, which the good write wrote.
+            let system = b.w.reread().get(&small).unwrap().system.clone();
+            assert_eq!(system, if is_restarted { "nes" } else { "psx" });
         }
     }
 

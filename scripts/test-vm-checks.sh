@@ -6188,7 +6188,7 @@ if tool == "busctl":
             json.dump({"version": 1, "sets": []}, open(os.path.join(rt, "state", "pending.json"), "w", encoding="utf-8"))
             print('s "ok"')
         elif member == "ListJobs":
-            rec = {k: var("s", job.get(k, "")) for k in ("id", "state", "status", "reason")}
+            rec = {k: var("s", job.get(k, "")) for k in ("id", "state", "status", "reason", "location")}
             rec.update(kind=var("s", "rom-move"), phase=var("s", "copy"), moved=var("u", job["moved"]), problems=var("u", len(job["problems"])),
                        bytes_moved=var("t", job["bytes"]), bytes_done=var("t", job["done"]))
             print(json.dumps(var("sa(sa{sv})", ["ok", [["check", rec]]])))
@@ -6198,7 +6198,8 @@ if tool == "busctl":
         sys.exit(0)
     if member == "Move" and place and who == "ruya-shell":
         # mv_two_copies: the old copy stays; mv_half: the new one is cut off; mv_plan_left: the plan stays; mv_touches: a file of
-        # the player's changes; mv_cached: nothing is read from the disk; mv_large: the 4 GiB game goes; mv_refused: failed.
+        # the player's changes; mv_cached: nothing is read from the disk; mv_large: the 4 GiB game goes; mv_refused: failed;
+        # mv_place: every job says it goes to the console.
         rest = args[args.index(member) + 1:]
         ids, to = rest[5:5 + int(rest[4])], rest[5 + int(rest[4])]
         path, plan_p = (os.path.join(rt, "state", n) for n in ("index.json", "pending.json"))
@@ -6212,7 +6213,8 @@ if tool == "busctl":
         if not asked:
             print('ss "ok" ""')
             sys.exit(0)
-        job = {"id": "job-1", "state": "finished", "status": "ok", "moved": 0, "bytes": 0, "done": 0, "problems": [], "part": ""}
+        job = {"id": "job-1", "state": "finished", "status": "ok", "moved": 0, "bytes": 0, "done": 0, "problems": [], "part": "",
+               "location": "internal" if "mv_place" in bugs else to}
         slowed = open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() == "30000000"
         if os.path.exists(os.path.join(rt, "drive-ro")) and "mv_ro_takes" not in bugs:
             job.update(status="failed", reason="drive-read-only")
@@ -7978,7 +7980,8 @@ for case in "mv_refused:FAIL: exFAT, to the drive, Move answers" "mv_two_copies,
     "mv_half,mv_plan_left:FAIL: exFAT, to the drive, the plan names no set" \
     "mv_part_left,mv_not_told:FAIL: exFAT, pulled out while it is copied to the drive, nothing of 23 is left at the other place" \
     "mv_part_left,mv_not_told:FAIL: exFAT, killed while it is copied from the drive, the job is known as interrupted" \
-    "mv_large,mv_ro_takes:FAIL: exFAT, a file of 4 GiB stays and is a problem" "mv_large,mv_ro_takes:FAIL: FAT, read-only, the move is refused"; do
+    "mv_large,mv_ro_takes:FAIL: exFAT, a file of 4 GiB stays and is a problem" "mv_large,mv_ro_takes:FAIL: FAT, read-only, the move is refused" \
+    "mv_place:FAIL: exFAT, to the drive, the job ends ok"; do
     roms_case drive-move "$case"
     rm -rf "$rt/pulled" "$rt/drive-ro"
 done

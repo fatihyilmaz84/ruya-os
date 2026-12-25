@@ -1329,7 +1329,15 @@ mod tests {
             assert!(shared.try_job().is_ok() && shared.is_unlocked());
             Ok(())
         };
-        b.jobs.start(ROM_IMPORT, "p1", "STICK", 0, 0).unwrap();
+        b.jobs
+            .start(
+                ROM_IMPORT,
+                "p1",
+                ("STICK", crate::index::INTERNAL_LOCATION),
+                0,
+                0,
+            )
+            .unwrap();
         assert_eq!(b.add("STICK"), Err(Status::Busy));
         assert_eq!(b.remove(PLACE), Err(Status::Busy));
         assert_eq!(b.places().len(), 1);

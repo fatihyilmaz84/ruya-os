@@ -349,7 +349,8 @@ Item {
             const call = GameData.mockCalls().find(c => c.op === "move")
             compare([call.filter.ids.length, call.location, call.owner], [3, there, "p1"], "for the active profile")
             let job = GameData.job(id)
-            compare([job.kind, job.title, job.phase, job.mine, job.bytesTotal, job.moved], ["rom-move", "Mock drive", "copy", true, bytes, 0])
+            compare([job.kind, job.title, job.location, job.phase, job.mine, job.bytesTotal, job.moved],
+                    ["rom-move", "Mock drive", there, "copy", true, bytes, 0])
             compare(ask("move", filter, "internal")[0], "busy", "one job at a time")
             step(2)
             compare(held(there).entries, 2, "the first batch is there while the rest is copied")
@@ -361,7 +362,7 @@ Item {
 
             compare(ask("move", filter, there), ["ok", ""], "every game is there already: no job")
             const back = moves({ location: there }, "internal")
-            compare(GameData.job(back).title, "")
+            compare([GameData.job(back).title, GameData.job(back).location], ["", "internal"])
             step(3)
             compare([GameData.job(back).moved, held(there).entries, held("internal").entries], [3, 0, total])
         }
@@ -400,7 +401,7 @@ Item {
             }
             tryVerify(() => GameData.known && GameData.job(id).state === "finished", 2000)
             const job = GameData.job(id)
-            compare([job.kind, job.title, job.status, job.reason, job.moved], ["rom-move", "Mock drive", data.status, data.reason, 2])
+            compare([job.kind, job.location, job.status, job.reason, job.moved], ["rom-move", there, data.status, data.reason, 2])
             verify(job.bytesMoved > 0 && job.bytesMoved < job.bytesTotal)
             compare([held(there).entries, held("internal").entries], [2, total - 2], "no game is lost")
             step(1)

@@ -2657,7 +2657,7 @@ ram_pull() { ram_slot_find && echo 1 > "$ram_out" && wait_for "$roms_wait" ram_u
 ram_back() { echo '- - -' > "$sys_dir/class/scsi_host/host${ram_slot%%:*}/scan" && ram_mounted "$1"; }
 # disk_read_kib: what was read from the disk itself since it was plugged in.
 disk_read_kib() { awk '{ print int($3 / 2) }' "$sys_dir/block/$(basename "$(ram_disk)")/stat" 2>/dev/null; }
-# $move_job_of <job>, ListJobs' JSON on stdin: "<kind> <state> <status> <reason> <phase> moved=.. bytes_moved=.. problems=.. <bytes_done>".
+# $move_job_of <job>, ListJobs' JSON on stdin: "<kind> <state> <status> <reason> <phase> moved=.. bytes_moved=.. problems=.. location=.. <bytes_done>".
 move_job_of='
 import json, sys
 try:
@@ -2668,7 +2668,7 @@ for owner, rec in jobs:
     get = lambda k: rec.get(k, {}).get("data", "-")
     if get("id") == sys.argv[1]:
         print(get("kind"), get("state"), get("status") or "-", get("reason") or "-", get("phase"),
-              *("%s=%s" % (k, get(k)) for k in ("moved", "bytes_moved", "problems")), get("bytes_done"))
+              *("%s=%s" % (k, get(k)) for k in ("moved", "bytes_moved", "problems", "location")), get("bytes_done"))
 '
 move_look() { mv_said="$(busctl --system --json=short call "$dest" "$opath" "$dest" ListJobs 2>/dev/null | bus_json "$move_job_of" "$mv_job")"; }
 move_ended() { move_look; case "$mv_said" in *" finished "*) return 0 ;; esac; return 1; }
@@ -2685,7 +2685,7 @@ move_start() {
 move_whole() {
     move_start "$1" "$2" "${@:4}" || return 1
     wait_for "$imp_wait" move_ended
-    expect "$1, the job ends ok" "$mv_said" "^rom-move finished ok - copy moved=$3 bytes_moved=[0-9]+ problems=0 "
+    expect "$1, the job ends ok" "$mv_said" "^rom-move finished ok - copy moved=$3 bytes_moved=[0-9]+ problems=0 location=$2 "
 }
 # move_running <when> <location> <bytes>: the big game's move from or to the slowed drive, more than so many bytes in.
 move_running() {

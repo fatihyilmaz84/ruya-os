@@ -10,6 +10,7 @@ QVariantMap gameDataJobRecord(const GameDataJob &job, const QString &profile)
         {QStringLiteral("service"), QStringLiteral("gamedata")},
         {QStringLiteral("kind"), d.value(QStringLiteral("kind")).toString()},
         {QStringLiteral("title"), d.value(QStringLiteral("title")).toString()},
+        {QStringLiteral("location"), d.value(QStringLiteral("location")).toString()},
         {QStringLiteral("state"), d.value(QStringLiteral("state")).toString()},
         {QStringLiteral("status"), d.value(QStringLiteral("status")).toString()},
         {QStringLiteral("reason"), d.value(QStringLiteral("reason")).toString()},

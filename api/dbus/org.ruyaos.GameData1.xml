@@ -166,7 +166,7 @@
                         at a time); Scan: a job runs; AddLocation, RemoveLocation: a job, another
                         of the two or another change of the collection runs; RemoveLocation: an
                         earlier change of one of its games in another place is not finished (the
-                        service's next start does that)
+                        service does that by itself, at its next start at the latest)
     "unavailable"       (ADR-048 A42 point 7) OpenEntry: the entry is on a drive that is not there now, or
                         its folder is gone from it (its record says `available` false); Delete: the drive
                         of one of the ids is not there, or left meanwhile, and nothing was deleted; Move:
@@ -499,7 +499,7 @@
          folder where the index says after the next start. Folders on a drive (ADR-048 A42) are moved
          first; there a crash, or the drive pulled, is put right when the drive is back. Their ids go out in one EntriesChanged
          (`changed`). "failed" as the status: the index was not written and the folders went back,
-         or that could not be confirmed (the next start puts the folders right); `kept` is empty,
+         or that could not be confirmed (the folders are put right after the next good index write, or at the next start); `kept` is empty,
          list the entries again. Who may (an admin) is the caller's gate (ADR-048 A12.2 point 1).
          It waits for no import: while a job or another change runs it is "busy". Statuses: "ok"
          (also with a `kept`), "invalid-argument" (nothing changed), "busy", "failed". -->
@@ -719,7 +719,7 @@
          "add"); the added entries go out in EntriesChanged's `added`, each set once. A set the
          helper or the mover refuses does not fail the job: it ends "ok" with the others in. Its
          staging folder is removed whatever happened. One import job runs at a time; Delete,
-         FixMatch and SetSystem answer "busy" while its sets are copied in.
+         FixMatch and SetSystem answer "busy" while its sets are copied in. "busy": a job runs, a move too.
 
          Statuses: "ok", "invalid-argument", "not-allowed", "not-found", "busy", "failed" (the index
          could not be read: a corrupt index is never written). -->
@@ -741,8 +741,11 @@
          Job record (a{sv}), keys:
            id           s  the job id ("job-<n>", never reused), what CancelJob takes
            kind         s  "rom-import" or "rom-move"
-           title        s  an import: the drive's label; "" when it has none fit to show. A move: the
-                           name of the location the games go to; "" for "internal"
+           title        s  a label to show: the drive an import reads, the location a move goes to; ""
+                           when that has none fit to show, and for "internal". It never says which
+                           one it is: that is `location`
+           location     s  where the games go: "internal" (always for an import) or the location's id,
+                           as in ListLocations, also when that location was removed since
            state        s  "running" or "finished"
            status       s  "" while it runs, then "ok", "failed" or "cancelled"
            reason       s  why it ended "failed": "interrupted", "no-space", "bad-archive" (the

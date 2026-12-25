@@ -58,5 +58,7 @@ pub mod status;
 #[cfg(test)]
 pub(crate) mod testsupport;
 mod twins;
+#[cfg(test)]
+mod two_faults;
 pub mod volume;
 pub mod worker;

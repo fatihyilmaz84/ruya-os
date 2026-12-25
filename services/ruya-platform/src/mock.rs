@@ -60,7 +60,8 @@ use crate::roms_manage_dbus::{send_manage_pending, ManageRecord, RomsManageIface
 use crate::store::Store;
 use crate::{Platform, Status};
 use ruya_jobs::record::{
-    JobRecord, RomCounts, State as JobState, ROM_IMPORT, STATUS_CANCELLED, STATUS_FAILED, STATUS_OK,
+    JobRecord, RomCounts, RomJobPart, State as JobState, ROM_IMPORT, ROM_MOVE, STATUS_CANCELLED,
+    STATUS_FAILED, STATUS_OK,
 };
 use ruya_platform_identify::serve::{files_of, InMemory, Kernel};
 
@@ -756,16 +757,20 @@ struct MockManage {
     /// What ImportAvailable answers (false at start, as GameData1 before its first read).
     import_available: bool,
     drive: MockDrive,
-    /// Every import job, oldest first.
+    /// Every import and move job, oldest first.
     jobs: Vec<MockJob>,
     /// The number of the next job's id ("job-<n>", never reused).
     next_job: u32,
 }
 
-/// One import job of the mock's GameData1: its owner (the profile the request was of) beside it.
+/// One job of the mock's GameData1: its owner (the profile the request was of) beside it.
 struct MockJob {
     owner: String,
     id: String,
+    /// [`ROM_IMPORT`] or [`ROM_MOVE`].
+    kind: &'static str,
+    /// Where its games go: [`INTERNAL`] or [`DRIVE_LOCATION`].
+    location: &'static str,
     state: JobState,
     status: String,
     started: i64,
@@ -775,8 +780,11 @@ struct MockJob {
 /// The `free` bytes each of the mock's locations reports (a fixed 64 GiB).
 const MOCK_FREE: u64 = 64 << 30;
 
-/// What a job of the mock that ended `ok` counts, each count its own number (Platform1Mock.xml's
-/// FinishJob); every other job counts nothing.
+/// The name of the mock's drive.
+const MOCK_DRIVE: &str = "Mock drive";
+
+/// What an import of the mock that ended `ok` counts, each count its own number (Platform1Mock.xml's
+/// FinishJob); a job that ended otherwise counts nothing.
 const MOCK_IMPORTED: RomCounts = RomCounts {
     added: 3,
     bytes_added: 5_200_000_000,
@@ -787,8 +795,19 @@ const MOCK_IMPORTED: RomCounts = RomCounts {
     bytes_moved: 0,
 };
 
-/// The bytes of the mock's imports: one large file.
-const MOCK_IMPORT_BYTES: u64 = 7_800_000_000;
+/// What a move of the mock that ended `ok` counts.
+const MOCK_MOVED: RomCounts = RomCounts {
+    added: 0,
+    bytes_added: 0,
+    duplicates: 0,
+    not_games: 0,
+    problems: 2,
+    moved: 3,
+    bytes_moved: 6_100_000_000,
+};
+
+/// The bytes of the mock's jobs: one large file.
+const MOCK_JOB_BYTES: u64 = 7_800_000_000;
 
 /// Seconds since the epoch, now.
 fn epoch_now() -> i64 {
@@ -801,28 +820,39 @@ impl MockJob {
     /// The Job record GameData1 serves (`ruya_jobs::record::JobRecord::gamedata_dict`).
     fn record(&self) -> ManageRecord {
         let done = self.state == JobState::Finished;
+        let is_move = self.kind == ROM_MOVE;
+        let counts = match (self.status == STATUS_OK, is_move) {
+            (false, _) => RomCounts::default(),
+            (true, false) => MOCK_IMPORTED,
+            (true, true) => MOCK_MOVED,
+        };
         JobRecord {
             id: self.id.clone(),
             source: "gamedata",
-            kind: ROM_IMPORT,
+            kind: self.kind,
             app: String::new(),
-            title: "Mock drive".into(),
+            // The drive an import reads, the location a move goes to.
+            title: if is_move && self.location == INTERNAL {
+                String::new()
+            } else {
+                MOCK_DRIVE.into()
+            },
             state: self.state,
             status: self.status.clone(),
             reason: String::new(),
             // One large file, a part of it copied while it runs.
-            phase: if self.status == STATUS_OK {
+            phase: if self.status == STATUS_OK && !is_move {
                 "add"
             } else {
                 "copy"
             },
             percent: if self.status == STATUS_OK { 100 } else { 15 },
             bytes_done: if self.status == STATUS_OK {
-                MOCK_IMPORT_BYTES
+                MOCK_JOB_BYTES
             } else {
-                MOCK_IMPORT_BYTES * 15 / 100
+                MOCK_JOB_BYTES * 15 / 100
             },
-            bytes_total: MOCK_IMPORT_BYTES,
+            bytes_total: MOCK_JOB_BYTES,
             rate_bps: if done { 0 } else { 24_000_000 },
             eta_s: if done { 0 } else { 277 },
             position: 0,
@@ -831,10 +861,9 @@ impl MockJob {
             finished: self.finished,
             detail: None,
             path: None,
-            rom: Some(if self.status == STATUS_OK {
-                MOCK_IMPORTED
-            } else {
-                RomCounts::default()
+            rom: Some(RomJobPart {
+                location: self.location.to_owned(),
+                counts,
             }),
         }
         .gamedata_dict()
@@ -1178,10 +1207,34 @@ impl MockGameData {
 
     /// The shell's import for the profile `owner`: a new running job, announced; its id.
     pub fn start_import(&self, owner: &str) -> String {
+        self.start(owner, ROM_IMPORT, INTERNAL)
+    }
+
+    /// The shell's move to `location` for the profile `owner`: a new running job, announced; its id.
+    /// `InvalidArgument` when `location` is not one's id, `NotFound` when there is no such location, "" when the
+    /// jobs could not be taken.
+    pub fn start_move(&self, owner: &str, location: &str) -> Result<String, Status> {
+        let has_drive = self.with_manage(|m| m.drive != MockDrive::None);
+        let to = match (location, has_drive) {
+            (INTERNAL, _) => INTERNAL,
+            (DRIVE_LOCATION, Ok(true)) => DRIVE_LOCATION,
+            (DRIVE_LOCATION, Err(_)) => return Err(Status::Failed),
+            (id, _) if valid_entry_id(id) => return Err(Status::NotFound),
+            _ => return Err(Status::InvalidArgument),
+        };
+        match self.start(owner, ROM_MOVE, to) {
+            job if job.is_empty() => Err(Status::Failed),
+            job => Ok(job),
+        }
+    }
+
+    fn start(&self, owner: &str, kind: &'static str, location: &'static str) -> String {
         let job = self.with_manage(|m| {
             let job = MockJob {
                 owner: owner.to_owned(),
                 id: format!("job-{}", m.next_job),
+                kind,
+                location,
                 state: JobState::Running,
                 status: String::new(),
                 started: epoch_now(),
@@ -1195,7 +1248,7 @@ impl MockGameData {
         let Ok((id, owner, record)) = job else {
             return String::new();
         };
-        eprintln!("ruya-platform-mock: import {id} started for {owner}");
+        eprintln!("ruya-platform-mock: {kind} {id} started for {owner}");
         self.tell(Announced::JobChanged { owner, job: record });
         id
     }
@@ -2023,6 +2076,23 @@ impl MockIface {
         }
     }
 
+    /// `StartMove`: a move the shell started for `profile_id`; its job id.
+    fn move_for(&self, profile_id: &str, location: &str) -> (Status, String) {
+        let args = (
+            arg(profile_id, MAX_PROFILE_ID),
+            arg(location, crate::limits::MAX_ROM_ID),
+        );
+        match args {
+            (Ok(profile), Ok(location)) if self.scenario.profiles.contains(profile) => {
+                match self.gd.start_move(profile, location) {
+                    Ok(job) => (Status::Ok, job),
+                    Err(status) => (status, String::new()),
+                }
+            }
+            _ => (Status::InvalidArgument, String::new()),
+        }
+    }
+
     /// `RemoveEntry`: the entry `id` leaves the collection, as a deletion would take it.
     fn remove(&self, id: &str) -> Status {
         match arg(id, crate::limits::MAX_ROM_ID) {
@@ -2234,6 +2304,11 @@ impl MockIface {
 
     async fn start_job(&self, profile_id: &str) -> (String, String) {
         let (status, job) = self.import_for(profile_id);
+        (status.as_str().to_owned(), job)
+    }
+
+    async fn start_move(&self, profile_id: &str, location: &str) -> (String, String) {
+        let (status, job) = self.move_for(profile_id, location);
         (status.as_str().to_owned(), job)
     }
 
@@ -3625,6 +3700,42 @@ mod tests {
             b"cart cover",
             "the scenario's picture again"
         );
+    }
+
+    /// RUY-2277: a move of the mock as the door serves it, running and finished, to a drive without its name
+    /// saying so and to the console: where it goes is `location`, and what it did its own two counts.
+    #[test]
+    fn a_move_reaches_a_manager_with_where_it_goes_and_what_it_moved() {
+        use futures_lite::future::block_on;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let gd = collection(&dir);
+        assert_eq!(gd.start_move("p1", DRIVE_LOCATION), Err(Status::NotFound));
+        assert_eq!(gd.start_move("p1", "/x"), Err(Status::InvalidArgument));
+        assert_eq!(gd.set_drive_location("present", CART), Status::Ok);
+        let there = gd.start_move("p1", DRIVE_LOCATION).expect("started");
+        let back = gd.start_move("p2", INTERNAL).expect("started");
+        let import = gd.start_import("p1");
+        for job in [&there, &import] {
+            assert_eq!(gd.finish_job(job, STATUS_OK), Status::Ok);
+        }
+        let served = |id: &str| {
+            let jobs = block_on(gd.list_jobs()).expect("listed");
+            let is_it = |(_, r): &(String, ManageRecord)| r["id"].text() == Some(id);
+            let (owner, record) = jobs.into_iter().find(is_it).expect("the job");
+            let record = roms_manage::served_job(&owner, record, "p1").expect("a ROM job");
+            let text = |key: &str| record[key].text().expect("text").to_owned();
+            let moved = u32::try_from(&*record["moved"]).expect("a count");
+            let bytes = u64::try_from(&*record["bytes_moved"]).expect("bytes");
+            let problems = u32::try_from(&*record["problems"]).expect("a count");
+            let words = ["kind", "state", "phase", "title", "location"].map(text);
+            (words.join(" "), moved, bytes, problems)
+        };
+        let to_drive = format!("rom-move finished copy {MOCK_DRIVE} {DRIVE_LOCATION}");
+        assert_eq!(served(&there), (to_drive, 3, 6_100_000_000, 2));
+        let to_console = "rom-move running copy  internal".to_owned();
+        assert_eq!(served(&back), (to_console, 0, 0, 0));
+        let imported = format!("rom-import finished add {MOCK_DRIVE} internal");
+        assert_eq!(served(&import), (imported, 0, 0, 2));
     }
 
     /// RUY-1677: the mock's manager side over the collection: its entries as ManageEntry records,

@@ -153,7 +153,7 @@ pub fn set_system<C: SetFolders, S: DriveSource>(
         // An entry came to a drive since it was asked: another change ran.
         return Err(Status::Busy);
     }
-    Plan::read(&*store, "SetSystem")?.write_for(store, &on_drives, "SetSystem")?;
+    Plan::read(&*store, "SetSystem")?.write_for(shared, store, &on_drives, "SetSystem")?;
     drop(job);
 
     let mut work = drive_sets::work(shared, drives, &on_drives, |fs, s| {
@@ -225,7 +225,7 @@ fn file<C: SetFolders>(
         true => None,
         false => {
             let plan = Plan::read(&*store, "SetSystem")?;
-            plan.write_for(store, &inside, "SetSystem")?;
+            plan.write_for(shared, store, &inside, "SetSystem")?;
             Some(plan)
         }
     };
@@ -251,11 +251,11 @@ fn file<C: SetFolders>(
     let done = outcome(ids, &judged, &filed, &on_drives.failed);
     if moved.is_empty() {
         if let Some(plan) = &plan {
-            plan.end(store);
+            plan.end(shared, store);
         }
     } else if let Err(e) = fs.flush_moves(&dirs_of(&moved)) {
         eprintln!("ruya-gamedata: SetSystem: the moves are not flushed, taken back: {e}");
-        take_back(fs, store, plan.as_ref(), &moved);
+        take_back(shared, fs, store, plan.as_ref(), &moved);
         return Err(Status::Failed);
     }
     if done.filed.is_empty() {
@@ -274,13 +274,13 @@ fn file<C: SetFolders>(
     match art.write_index_without(shared, change, store) {
         IndexWrite::Written => {
             if let Some(plan) = plan.filter(|_| !moved.is_empty()) {
-                plan.end_moves(store, &moved, &[]);
+                plan.end_moves(shared, store, &moved, &[]);
             }
             Ok(done)
         }
         IndexWrite::NotWritten(why) => {
             eprintln!("ruya-gamedata: SetSystem: {why}; the moves are taken back");
-            take_back(fs, store, plan.as_ref(), &moved);
+            take_back(shared, fs, store, plan.as_ref(), &moved);
             Err(Status::Failed)
         }
         IndexWrite::Unknown(why) => {
@@ -388,8 +388,9 @@ fn from_of(s: &PendingSet) -> &str {
 }
 
 /// Moves the index does not name are taken back (each folder renamed to `from` again). Those that
-/// cannot be, or all when the folders cannot be flushed, stay planned for the next start's sweep.
+/// cannot be, or all when the folders cannot be flushed, stay planned: a look is asked for (`Plan::end_moves`).
 fn take_back<C: SetFolders>(
+    shared: &Shared,
     fs: &mut C,
     store: &mut dyn StateStore,
     plan: Option<&Plan>,
@@ -403,19 +404,17 @@ fn take_back<C: SetFolders>(
         let from = from_of(s);
         if let Err(e) = moved_already(fs.move_set(&s.dir, from, &s.id)) {
             eprintln!(
-                "ruya-gamedata: SetSystem {}: not moved back to {from}, left to the next start: {e}",
+                "ruya-gamedata: SetSystem {}: not moved back to {from} now: {e}",
                 s.id
             );
             left.push(s.clone());
         }
     }
     if let Err(e) = fs.flush_moves(&dirs_of(moved)) {
-        eprintln!(
-            "ruya-gamedata: SetSystem: the way back is not flushed, left to the next start: {e}"
-        );
+        eprintln!("ruya-gamedata: SetSystem: the way back is not flushed, the plan stays: {e}");
         left = moved.to_vec();
     }
-    plan.end_moves(store, &[], &left);
+    plan.end_moves(shared, store, &[], &left);
 }
 
 #[cfg(test)]
@@ -1069,12 +1068,61 @@ mod tests {
         let mut there = agrees(&w);
         there.sort();
         assert_eq!(there, games);
-        // Once is enough.
-        looks();
+        // Once is enough, and none of the tries asked for a look itself.
+        assert_eq!(looks(), 0);
         w.fs.fail_next_move(1);
         assert!(!settle_left(&shared, &mut w.fs, &mut w.store));
         drop(shared.job().unwrap());
         assert_eq!(looks(), 0);
+    }
+
+    /// A set that is planned already is not written to the plan twice.
+    #[test]
+    fn a_kept_set_is_in_the_plan_once() {
+        let (mut w, _, _) = planted();
+        let set = |n: u8| PendingSet {
+            dir: "nes".into(),
+            id: id(n),
+            from: None,
+            location: None,
+        };
+        w.store.write_pending(&pending_text(&[set(90)])).unwrap();
+        let shared = Arc::clone(&w.collection);
+        let plan = Plan::read(&w.store, "a test").unwrap();
+        let own = [set(90), set(91)];
+        plan.write(&shared, &mut w.store, &own).unwrap();
+        assert_eq!(w.pending(), own);
+    }
+
+    /// A look passes over the sets that a move copies to the console. When the copy ends and leaves them
+    /// planned, another one is asked for; not when no look saw them.
+    #[test]
+    fn a_look_that_passed_over_a_copy_is_made_again() {
+        let (mut w, _, _) = planted();
+        let shared = Arc::clone(&w.collection);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let asks = Arc::clone(&asked);
+        shared.on_look(Box::new(move || {
+            asks.fetch_add(1, Ordering::SeqCst);
+        }));
+        let left = PendingSet {
+            dir: "nes".into(),
+            id: id(90),
+            from: None,
+            location: None,
+        };
+        let text = pending_text(std::slice::from_ref(&left));
+        w.store.write_pending(&text).unwrap();
+        drop(shared.copy_guard(None, [id(90)].into_iter()));
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+        let copying = shared.copy_guard(None, [id(90)].into_iter());
+        shared.settle_inside_later();
+        assert!(!settle_left(&shared, &mut w.fs, &mut w.store));
+        assert_eq!(w.pending(), [left]);
+        drop(copying);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert!(!settle_left(&shared, &mut w.fs, &mut w.store));
+        assert!(w.pending().is_empty());
     }
 
     /// While the index left an entry out nothing in the console is removed by it, as at the start.
@@ -1144,7 +1192,7 @@ mod tests {
         let index = w.reread();
         w.fs.fail_next_flush(1);
         let swept = sweep(&mut w.fs, &mut w.store, Some(&index));
-        assert!(swept.kept);
+        assert!(swept.kept && swept.again);
         assert_eq!(w.pending().len(), 1);
         assert!(!w.restart().kept);
         assert_eq!(agrees(&w).len(), 2);

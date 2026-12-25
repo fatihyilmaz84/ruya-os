@@ -74,11 +74,11 @@ fn close_to_peers() -> Result<(), Box<dyn Error>> {
 
 /// What an import left when the service stopped: the sets `pending.json` names (`pending::sweep`;
 /// `index` only when it read cleanly) and the job folders in staging (`pending::sweep_staging`). A
-/// folder that is not there (a development machine) is skipped without a word. Whether the index is in
-/// doubt (`pending::Swept::in_doubt`).
-fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) -> bool {
+/// folder that is not there (a development machine) is skipped without a word. What the sweep says of the
+/// index and of what it left (`pending::Swept`).
+fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) -> pending::Swept {
     let (state, collection) = (&folders.state, &folders.collection);
-    let in_doubt = match (CollectionDir::open(collection), StateDir::open(state)) {
+    let swept = match (CollectionDir::open(collection), StateDir::open(state)) {
         (Ok(mut fs), Ok(mut store)) => {
             let swept = pending::sweep(&mut fs, &mut store, index);
             if swept.named > 0 {
@@ -87,13 +87,16 @@ fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) -> bool {
                     swept.named, swept.unlisted
                 );
             }
-            swept.in_doubt
+            swept
         }
         (Err(e), _) | (_, Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
             eprintln!("ruya-gamedata: not swept: {e}");
-            true
+            pending::Swept {
+                in_doubt: true,
+                ..Default::default()
+            }
         }
-        _ => false,
+        _ => pending::Swept::default(),
     };
     match ruya_fs::Dir::open(stage) {
         Ok(dir) => {
@@ -110,7 +113,7 @@ fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) -> bool {
         }
         Err(_) => {}
     }
-    in_doubt
+    swept
 }
 
 /// The art folder's stale files, removed at the start (`ArtStore::sweep`; `entries`, the index's
@@ -267,7 +270,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         art: path_from("RUYA_GAMEDATA_ART", art::ART_DIR),
         art_view: path_from("RUYA_GAMEDATA_ART_VIEW", art::ART_VIEW_DIR),
     };
-    let in_doubt = sweep(
+    let swept = sweep(
         &folders,
         &path_from("RUYA_GAMEDATA_STAGE", fsio::STAGE_DIR),
         index.as_ref().ok().filter(|_| clean),
@@ -293,8 +296,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         folders,
     )
     .with_places(places);
-    if in_doubt {
+    if swept.in_doubt {
         iface.shared().doubt_index();
+    }
+    if swept.again {
+        // For the first look at the drives, which is asked for once Devices1 is followed.
+        iface.shared().settle_inside_later();
     }
     sweep_art(&iface.art(), entries.as_ref());
     let covers = Covers::new(

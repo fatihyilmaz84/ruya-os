@@ -27,7 +27,7 @@
   list, a member that cannot be faulted, a string too long or with a control character, a string
   that is no entry id, a manage request the door does not hold); "not-found" (RemoveEntry,
   DeliverCover: an entry the collection does not hold; FinishJob: no running job of that id);
-  "failed" (StartJob: the mock's job state could not be taken; DeliverCover: the cover could not
+  "failed" (StartJob, StartMove: the mock's job state could not be taken; DeliverCover: the cover could not
   be written); every other status
   is the one NotifyLifecycle answers (api/dbus/org.ruyaos.Platform1.xml).
 -->
@@ -189,9 +189,22 @@
       <arg name="job" type="s" direction="out"/>
     </method>
 
-    <!-- The mock's running import job `job` ends with `status` ("ok", "failed" or "cancelled";
-         an "ok" adds nothing to the collection, its record counts fixed examples: added 3, bytes_added 5200000000,
-         duplicates 1, not_games 4, problems 2, moved and bytes_moved 0; a failed or cancelled one counts 0, where a real one
+    <!-- The shell started a move of games to `location` for the profile `profile_id`: a running
+         "rom-move" job owned by that profile (JobChanged), whose id `job` is answered. `location` is "internal"
+         or the id ListLocations gives SetDriveLocation's location. No entry moves (SetDriveLocation does that). "ok",
+         "invalid-argument" (also a location of neither form), "not-found" (no such location), "failed"
+         (the mock's job state could not be taken). -->
+    <method name="StartMove">
+      <arg name="profile_id" type="s" direction="in"/>
+      <arg name="location" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="job" type="s" direction="out"/>
+    </method>
+
+    <!-- The mock's running job `job` ends with `status` ("ok", "failed" or "cancelled";
+         an "ok" changes nothing in the collection, its record counts fixed examples. An import: added 3, bytes_added 5200000000,
+         duplicates 1, not_games 4, problems 2, moved and bytes_moved 0. A move: moved 3, bytes_moved 6100000000, problems 2, the others
+         0. A failed or cancelled one counts 0, where a real one
          counts what it reached): JobChanged with its final state. "ok",
          "invalid-argument", "not-found" (no such job, or it has finished). -->
     <method name="FinishJob">

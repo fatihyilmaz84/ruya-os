@@ -29,7 +29,7 @@ use crate::collection::{self, Candidate, Collection, Location, Shared, SystemCou
 use crate::fsio::{CollectionDir, StateDir};
 use crate::ident::{self, Tables};
 use crate::import::{self, HelperRun, ImportArgs, ImportIo};
-use crate::index::{Entry, EntryState, Filter, ManageFilter};
+use crate::index::{Entry, EntryState, Filter, ManageFilter, INTERNAL_LOCATION};
 use crate::jobs::{
     now_secs, on_own_thread, Change, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_COLLECTION, REASON_HELPER,
 };
@@ -898,7 +898,13 @@ fn launch_import<I: ImportIo + Send + 'static>(
             })?;
     }
     let title = volume.title();
-    let (job, control) = jobs.start(ROM_IMPORT, owner, &title, to_stage, now_secs())?;
+    let (job, control) = jobs.start(
+        ROM_IMPORT,
+        owner,
+        (&title, INTERNAL_LOCATION),
+        to_stage,
+        now_secs(),
+    )?;
     let mut run = io(&job);
     let (jobs_run, shared, id) = (Arc::clone(jobs), Arc::clone(shared_of_job), job.clone());
     let wanted = args.wanted;
@@ -935,7 +941,7 @@ fn launch_move(
     announce: impl Fn(Vec<String>) + Send + 'static,
 ) -> Result<(String, std::thread::JoinHandle<()>), Status> {
     let (shared, jobs) = (Arc::clone(&start.shared), Arc::clone(&start.jobs));
-    let (job, control) = jobs.start(ROM_MOVE, owner, &asked.title, asked.bytes(), now_secs())?;
+    let (job, control) = jobs.start(ROM_MOVE, owner, asked.goes(), asked.bytes(), now_secs())?;
     let id = job.clone();
     let work = move || {
         let run = start.folders.change("Move", |fs, store| {

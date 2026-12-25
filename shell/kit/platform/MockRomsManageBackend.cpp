@@ -735,6 +735,7 @@ bool MockRomsManageBackend::answer(const QString &status)
         const QVariantMap j{{QStringLiteral("id"), jobId},
                             {QStringLiteral("kind"), QStringLiteral("rom-import")},
                             {QStringLiteral("title"), QStringLiteral("USB drive")},
+                            {QStringLiteral("location"), QStringLiteral("internal")},
                             {QStringLiteral("state"), QStringLiteral("running")},
                             {QStringLiteral("status"), QString()},
                             {QStringLiteral("reason"), QString()},
