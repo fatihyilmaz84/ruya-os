@@ -42,7 +42,7 @@ The lead gives you: the ticket (`RUY-n`), the worktree path and branch, and the 
 
 ## Tooling
 
-Every command must finish on its own; never end your turn while something you started still runs. Scratch files go in the session scratchpad. Never copy `target/` or `shell\build-win`.
+Every command must finish on its own; never end your turn while something you started still runs. Wait on background work one way only, `bash scripts/wait-for.sh <log> '<regex>'` (Bash tool, `timeout: 200000`, again while it says `STILL WAITING`), never a loop of `sleep`s: an agent's prompt cache ends after 5 minutes, and a loop that counts sleeps ran 2 to 3 times as long on a busy PC. Scratch files go in the session scratchpad. Never copy `target/` or `shell\build-win`.
 
 ## Your final message, always exactly this format (SHORT: the lead pays for every line again on every turn)
 
