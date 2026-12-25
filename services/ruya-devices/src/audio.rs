@@ -2690,6 +2690,17 @@ mod tests {
         }
     }
 
+    /// Both sinks stay and only the default moves, as with HDMI on a card of its own.
+    #[test]
+    fn a_default_moved_off_the_saved_output_goes_back_to_it() {
+        let mut a = started();
+        a.choose("analog-0");
+        a.pw.default = Some("hdmi-0".to_owned());
+        a.refresh().unwrap();
+        assert_eq!(a.pw.default.as_deref(), Some("analog-0"));
+        assert_eq!(in_use(&a), ["analog-0"]);
+    }
+
     #[test]
     fn a_saved_output_that_cannot_be_put_back_is_not_shown_as_used() {
         let dir = tempfile::tempdir().unwrap();
