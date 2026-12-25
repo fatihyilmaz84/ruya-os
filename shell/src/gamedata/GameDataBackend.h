@@ -103,11 +103,12 @@ signals:
     void moveFinished(quint64 call, const QString &status, const QString &job);
 
     // The service's signals: ScanFinished, JobChanged (owner and record), ImportAvailableChanged,
-    // LocationsChanged.
+    // LocationsChanged, and EntriesChanged without its ids (nothing in the shell reads them: the lists are read again).
     void scanFinished(const QString &scan);
     void jobChanged(const GameDataJob &job);
     void importAvailableChanged(bool available);
     void locationsChanged();
+    void entriesChanged();
     // The service's bus name lost its owner (it stopped or restarted): its scan is gone without a
     // ScanFinished, and a job that was running becomes "failed", reason "interrupted", at its next
     // start without a JobChanged.

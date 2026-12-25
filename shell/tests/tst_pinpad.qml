@@ -24,6 +24,7 @@ Item {
         when: windowShown
 
         property PinPad pad: null
+        SignalSpy { id: verifiedSpy; signalName: "verified" }
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
@@ -65,6 +66,32 @@ Item {
             compare(title().text, "Enter PIN for Player One")
             verifyNoPadLine("player without a pad")
             verify(findChild(tc.pad, "pinScrim").visible, "its own scrim by default")
+        }
+
+        // RUY-2296: the one way to have an admin's word. An admin's own profile gives it at once; anyone else enters an
+        // admin's PIN, and nothing is approved before it is right.
+        function test_approve_asks_only_who_is_no_admin() {
+            verifiedSpy.target = tc.pad
+            verifiedSpy.clear()
+            Profiles.switchTo("p1", "1234")
+            tryCompare(Profiles, "activeProfile", "p1")
+            tc.pad.approve()
+            compare(verifiedSpy.count, 1)
+            verify(!tc.pad.shown, "no pad for an admin")
+
+            Profiles.switchTo("p2", "")
+            tryCompare(Profiles, "activeProfile", "p2")
+            tc.pad.approve()
+            verify(tc.pad.shown)
+            compare(tc.pad.mode, "admin")
+            compare(title().text, "Enter an admin's PIN")
+            compare(verifiedSpy.count, 1, "not before the PIN")
+            for (const ch of "1234")
+                keyClick(Qt.Key_0 + Number(ch))
+            keyClick(Qt.Key_Enter)
+            tryCompare(verifiedSpy, "count", 2)
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
         }
 
         function test_the_player_mode_shows_the_pad_line_above_the_title() {

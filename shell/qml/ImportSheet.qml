@@ -36,6 +36,11 @@ import RuyaShell
 // waiting for an answer: no Platform.answerImport is sent, and `ended(status, job)` says how it ended (the words of the
 // answer: "ok" with the job, "cancelled", Import's refusal), so the page closes the sheet and takes its toast from here too.
 //
+// A local request with `result` (a finished Job record of GameData.jobs) and `drive` (its name) shows what that job did
+// (RUY-2296: a check of a drive's games, from Settings > Storage; an import's is RUY-2058): the "result" view, the header
+// from JobResult and the files that were not added, in the Problems view's rows. Its messages are "resultLoading",
+// "resultNone", "resultFailed" (Try again) and "resultGone". Nothing is scanned, and Back closes the sheet.
+//
 // Modal: every key is taken.
 FocusScope {
     id: sheet
@@ -63,7 +68,7 @@ FocusScope {
 
     // ---- the sheet's own state, per opening ----
     property string openFor: ""      // the request the sheet was opened for ("" while none)
-    property string step: ""         // "choose", "session" (ImportSession has it) or "none" (no drive at the opening)
+    property string step: ""         // "choose", "session" (ImportSession has it), "result" or "none" (no drive at the opening)
     property var drive: ({})         // the volume being read (Storage's record, kept: the messages name it when it left)
     property bool sending: false     // Import is on its way
     property string importStatus: "" // Import's refusal, the word the request is answered with when the sheet closes
@@ -79,7 +84,19 @@ FocusScope {
 
     readonly property var drives: Storage.volumes.filter(v => v.removable === true && v.mounted === true)
 
+    // What a finished job did, when the request is for that.
+    readonly property bool forResult: local && (request.result ?? null) !== null
+    readonly property JobResult outcome: JobResult {}
+
     readonly property string liveView: {
+        if (step === "result") {
+            switch (outcome.phase) {
+            case "ok": return outcome.problems.length > 0 ? "result" : "resultNone"
+            case "failed": return "resultFailed"
+            case "gone": return "resultGone"
+            }
+            return "resultLoading"
+        }
         if (step === "choose")
             return drives.length > 0 ? "choose" : "gone"
         if (step !== "session")
@@ -103,7 +120,9 @@ FocusScope {
             placeFocus()
         }
     }
-    readonly property bool message: view !== "choose" && view !== "scan" && view !== "preview" && view !== "problems"
+    readonly property bool showsResult: view.startsWith("result")
+    readonly property bool listsProblems: view === "problems" || view === "result"
+    readonly property bool message: view !== "choose" && view !== "scan" && view !== "preview" && !listsProblems
 
     // ---- the words ----
     readonly property string driveLabel: (drive.label ?? "") !== "" ? drive.label : qsTr("USB drive")
@@ -139,6 +158,8 @@ FocusScope {
                 qsTr("%1 free", "A drive's free space").arg(Storage.formatBytes(v.freeBytes ?? 0))].join(" · ")
     }
     function titleText() {
+        if (showsResult)
+            return outcome.title
         if (step !== "session")
             return qsTr("Import from USB")
         return qsTr("Import from %1").arg(driveLabel)
@@ -227,7 +248,8 @@ FocusScope {
     function messageGlyph() {
         switch (view) {
         case "unreadable":
-        case "failed": return "warning"
+        case "failed":
+        case "resultFailed": return "warning"
         case "gone": return "usb"
         }
         return "info"
@@ -238,6 +260,10 @@ FocusScope {
         case "duplicates": return qsTr("Everything on this drive is already in your library.")
         case "unreadable": return qsTr("%1 can't be read.").arg(driveLabel)
         case "gone": return qsTr("The drive was unplugged.")
+        case "resultLoading": return qsTr("Loading…")
+        case "resultNone": return qsTr("There were no problems.")
+        case "resultFailed": return qsTr("The files can't be listed right now.")
+        case "resultGone": return qsTr("This result is no longer kept. Look for new games again.")
         }
         return ImportSession.reason === "busy" ? qsTr("The game library is busy. Try again in a moment.")
                                                : qsTr("Something went wrong. Try again.")
@@ -254,7 +280,7 @@ FocusScope {
         }
         return ""
     }
-    readonly property bool retryShown: view === "unreadable" || (view === "failed" && step === "session")
+    readonly property bool retryShown: view === "unreadable" || (view === "failed" && step === "session") || view === "resultFailed"
 
     readonly property var modalHints: {
         const cancel = { action: "back", text: qsTr("Cancel") }
@@ -263,6 +289,8 @@ FocusScope {
         case "choose": return [{ action: "accept", text: qsTr("Select") }, cancel]
         case "scan": return [cancel]
         case "problems": return [{ action: "back", text: qsTr("Back") }]
+        case "result":
+        case "resultLoading": return [close]
         case "preview":
             if (sending)
                 return []                   // Import is on its way: neither A nor B acts
@@ -295,6 +323,11 @@ FocusScope {
         moved = false
         lastRow = 0
         drive = ({})
+        if (forResult) {
+            step = "result"
+            outcome.open(request.result, request.drive ?? "")
+            return
+        }
         if (names === null && namesCall === 0)
             namesCall = GameData.systemCounts()
         const list = drives
@@ -313,6 +346,10 @@ FocusScope {
     function retry() {
         Sfx.select()
         importStatus = ""
+        if (step === "result") {
+            outcome.open(outcome.job, outcome.drive)
+            return
+        }
         const v = Storage.volumes.find(x => x.id === drive.id && x.removable === true && x.mounted === true)
         if (v)
             scan(v)
@@ -383,8 +420,10 @@ FocusScope {
     function drop() {
         if (openFor !== "")
             return
+        const scanned = step === "session"      // a result, or no opening at all, has no scan of its own
         step = ""
-        ImportSession.cancel()
+        if (scanned)
+            ImportSession.cancel()
     }
     onVisibleChanged: if (!visible) drop()
     // The request the sheet was opened for ended without the player (ManageClosed, a profile switch): no answer.
@@ -456,7 +495,11 @@ FocusScope {
             scanCancel.forceActiveFocus()
             return
         case "problems":
+        case "result":
             focusIn(problemList, problemList.currentIndex)
+            return
+        case "resultLoading":
+            sheet.forceActiveFocus()        // nothing to press for the moment it takes
             return
         case "preview":
             if (back && problemsRow.visible) {
@@ -499,7 +542,7 @@ FocusScope {
             }
             return
         }
-        if (view === "problems") {
+        if (listsProblems) {
             const nextProblem = problemList.currentIndex + by
             if (nextProblem >= 0 && nextProblem < problemList.count) {
                 Sfx.navigate()
@@ -612,7 +655,9 @@ FocusScope {
                 anchors.verticalCenter: parent.verticalCenter
                 u: sheet.u
                 size: Theme.iconL
-                name: "usb"
+                name: sheet.showsResult ? sheet.outcome.glyph : "usb"
+                filled: name === "check_circle"
+                color: sheet.showsResult && sheet.outcome.warns ? Theme.warningText : Theme.text
             }
             Column {
                 id: headerText
@@ -641,6 +686,19 @@ FocusScope {
                     text: sheet.captionText()
                     color: Theme.text
                     font.pixelSize: Theme.typeCaption * sheet.u
+                }
+                Repeater {
+                    model: sheet.showsResult ? sheet.outcome.lines : []
+                    delegate: Text {
+                        required property var modelData
+                        objectName: "importSheetResultLine"
+                        width: headerText.width
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText      // a drive's label
+                        text: modelData.text
+                        color: modelData.warn ? Theme.warningText : Theme.text
+                        font.pixelSize: Theme.typeCaption * sheet.u
+                    }
                 }
             }
         }
@@ -924,11 +982,12 @@ FocusScope {
             }
         }
 
-        // The problems: each file the import would refuse and why (the first 16; "and N more" for the rest).
+        // The problems: each file the import would refuse and why (the first 16; "and N more" for the rest), or what a
+        // finished job did not add.
         Item {
             id: problemsView
             objectName: "importSheetProblems"
-            visible: sheet.view === "problems"
+            visible: sheet.listsProblems
             width: parent.width
             // GroupLabel leaves `spaceXl` above its text, which the first label does not need here.
             readonly property real topCut: Theme.spaceXl * sheet.u
@@ -943,85 +1002,31 @@ FocusScope {
                 GroupLabel {
                     id: problemsLabel
                     u: sheet.u
-                    text: qsTr("Can't be imported")
+                    text: sheet.showsResult ? sheet.outcome.listTitle : qsTr("Can't be imported")
                 }
-                WholeRowsList {
+                ProblemList {
                     id: problemList
                     objectName: "importSheetProblemList"
-                    Accessible.role: Accessible.List
-                    Accessible.name: qsTr("Can't be imported")
+                    prefix: "importSheet"
+                    Accessible.name: problemsLabel.text
                     width: parent.width
-                    rowHeight: sheet.rowHeight
-                    peek: sheet.peek
+                    u: sheet.u
                     shown: sheet.shown
                     // As many whole rows and the peek of the next as the sheet has room for.
                     room: sheet.bandBottom - sheet.bandTop - 2 * sheet.padding - header.height
                           - content.spacing + problemsView.topCut - problemsLabel.height
                           - problemsColumn.spacing
                           - (moreLine.visible ? moreLine.height + problemsColumn.spacing : 0)
-                    spacing: Theme.spaceS * sheet.u
-                    model: sheet.problems
-
-                    delegate: SettingControl {
-                        id: problem
-                        required property int index
-                        required property var modelData
-                        objectName: "importSheetProblem_" + index
-                        width: problemList.width
-                        height: sheet.rowHeight
-                        cornerRadius: Theme.radiusL * sheet.u
-                        labelVisible: false
-                        u: sheet.u
-                        label: sheet.problemName(modelData)
-                        accessibleValue: reasonLine.text + ", " + detailsLine.text
-                        opacity: index === problemList.peekIndex && !activeFocus ? Theme.peekOpacity : 1
-
-                        Column {
-                            x: Theme.spaceL * sheet.u
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: problem.width - 2 * Theme.spaceL * sheet.u
-                            spacing: Theme.spaceXxs * sheet.u
-                            Text {
-                                objectName: "importSheetProblemFile"
-                                width: parent.width
-                                elide: Text.ElideMiddle
-                                textFormat: Text.PlainText      // a file name from the drive: never markup
-                                text: problem.label
-                                color: Theme.text
-                                font.pixelSize: Theme.typeBody * sheet.u
-                            }
-                            Item {
-                                width: parent.width
-                                height: reasonLine.implicitHeight
-                                Text {
-                                    id: reasonLine
-                                    objectName: "importSheetProblemReason"
-                                    width: parent.width - detailsLine.width - Theme.spaceM * sheet.u
-                                    elide: Text.ElideRight
-                                    textFormat: Text.PlainText
-                                    text: sheet.reasonText(problem.modelData.reason ?? "")
-                                    color: Theme.text
-                                    font.pixelSize: Theme.typeCaption * sheet.u
-                                }
-                                Text {
-                                    id: detailsLine
-                                    objectName: "importSheetProblemDetails"
-                                    anchors.right: parent.right
-                                    width: Math.min(implicitWidth, parent.width / 2)
-                                    elide: Text.ElideRight
-                                    textFormat: Text.PlainText      // the helper's word, as it is
-                                    text: qsTr("Details: %1").arg(problem.modelData.code ?? "")
-                                    color: Theme.text
-                                    font.pixelSize: Theme.typeCaption * sheet.u
-                                }
-                            }
-                        }
-                    }
+                    model: sheet.showsResult ? sheet.outcome.problems : sheet.problems
+                    wraps: sheet.showsResult
+                    nameOf: p => sheet.showsResult ? sheet.outcome.nameOf(p) : sheet.problemName(p)
+                    reasonOf: p => sheet.showsResult ? sheet.outcome.reasonOf(p) : sheet.reasonText(p.reason ?? "")
+                    detailsOf: p => sheet.showsResult ? sheet.outcome.detailsOf(p) : p.code ?? ""
                 }
                 Text {
                     id: moreLine
                     objectName: "importSheetProblemsMore"
-                    visible: sheet.problemsMore > 0
+                    visible: !sheet.showsResult && sheet.problemsMore > 0
                     x: Theme.spaceL * sheet.u
                     width: parent.width - 2 * Theme.spaceL * sheet.u
                     textFormat: Text.PlainText
@@ -1045,7 +1050,8 @@ FocusScope {
                 u: sheet.u
                 size: Theme.iconL
                 name: sheet.messageGlyph()
-                color: sheet.view === "unreadable" || sheet.view === "failed" ? Theme.warningText : Theme.text
+                visible: !sheet.showsResult || sheet.view === "resultFailed"     // the header has the result's own
+                color: name === "warning" ? Theme.warningText : Theme.text
             }
             Column {
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -1085,6 +1091,7 @@ FocusScope {
                 }
             }
             Row {
+                visible: sheet.view !== "resultLoading"
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: Theme.spaceM * sheet.u
                 PrimaryButton {

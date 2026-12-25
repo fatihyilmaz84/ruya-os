@@ -147,6 +147,12 @@ public:
     // The drives that are plugged in: volume id -> what the drive is ("free", "read-only", "unsupported", "twin",
     // "no-space", "failed": MockGameDataBackend::setDrives). A location's drive that is not among them is away.
     Q_INVOKABLE void mockSetDrives(const QVariantMap &drives);
+    // Another drive, with nothing on it, has the volume id `volume` now; the location that was on it is away.
+    Q_INVOKABLE void mockSwapDrive(const QString &volume);
+    // What a location on `volume` is: { name, entries, bytes }, each only when given (MockGameDataBackend::setDriveFacts).
+    Q_INVOKABLE void mockSetDriveFacts(const QString &volume, const QVariantMap &facts);
+    // What the next checks find beside the games: { added, bytes, duplicates, problems } (MockGameDataBackend::setCheck).
+    Q_INVOKABLE void mockSetCheck(const QVariantMap &check);
     // The free bytes of "internal" in ListLocations; a move to it refuses the games that do not fit ("no-space").
     Q_INVOKABLE void mockSetFree(double bytes);
     Q_INVOKABLE void mockSetImportAvailable(bool available);
@@ -192,6 +198,8 @@ signals:
     // A drive's location was added or removed, its drive came or went, or the service started again: read listLocations
     // again, and what lists entries with their `available`.
     void locationsChanged();
+    // The collection changed (EntriesChanged): what counts entries reads them again (listLocations' numbers).
+    void entriesChanged();
     void jobsChanged();
     void knownChanged();
     void importAvailableChanged();

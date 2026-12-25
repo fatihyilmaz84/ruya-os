@@ -70,6 +70,8 @@ public:
     void setBusy(const QString &id, bool busy);
     // A volume's label as a drive could carry it (any text); publishes the list.
     void setLabel(const QString &id, const QString &label);
+    // The entry `id` is another drive from now on, with its own `drive` and `fsUuid`; publishes the list.
+    void swapVolume(const QString &id, const QString &label);
     // A volume's free space (bytes); publishes the list.
     void setFree(const QString &id, qint64 freeBytes);
     // While held, eject() is counted but unanswered (an unmount takes seconds) until released.

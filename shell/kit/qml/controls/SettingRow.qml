@@ -41,6 +41,8 @@ SettingControl {
     // that edge: `spaceS` before the mark's box, so its dots never read as an ellipsis of the value, or `spaceS` (a chevron, the current mark) or `spaceL` (the value) from the edge.
     readonly property real optionsMarkInset: 26 // token-ok: component-local, 04 §5
     readonly property bool hasEndMark: isPage || isCurrent
+    // The room an item of the owner's own takes before the value (a bar), its gap to the value included.
+    property real innerRoom: 0
     readonly property real endInset: hasOptions && !isFact ? optionsMarkInset + Theme.iconM + Theme.spaceS : hasEndMark ? Theme.spaceS : Theme.spaceL
 
     // The row has an Options menu; see above. `acceptOpensOptions` makes A open it.
@@ -74,13 +76,13 @@ SettingControl {
     // What the right end takes beyond the usual spaceL margin, for the label and detail to end before.
     trailingWidth: isAction ? 0
                    : (value !== "" ? valueText.width + Theme.spaceS * u : 0)
-                     + ((hasEndMark ? markWidth : 0) + endInset - Theme.spaceL) * u
+                     + ((hasEndMark ? markWidth : 0) + innerRoom + endInset - Theme.spaceL) * u
 
     // How wide the value may be in a row this wide. It never takes more than half the row (04 §5), so the label always stays
     // readable; a longer one is elided. The label comes first (RUY-609): the value gets only what the label leaves (its whole
     // width, the gap and the mark), but at least a quarter of the row, and then the label elides instead.
     function valueRoom(rowWidth) {
-        const labelLeaves = rowWidth - labelLeft - labelWanted - Theme.spaceS * u - (endInset + (hasEndMark ? markWidth : 0)) * u
+        const labelLeaves = rowWidth - labelLeft - labelWanted - Theme.spaceS * u - (endInset + innerRoom + (hasEndMark ? markWidth : 0)) * u
         return Math.min(rowWidth * 0.5, Math.max(rowWidth * 0.25, labelLeaves))     // 0.5, 0.25: layout ratios, not design tokens
     }
     // The value would be whole in a row this wide: for a page that gives a row more room only then (internal).

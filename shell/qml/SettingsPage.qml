@@ -383,6 +383,7 @@ Page {
                     objectName: "paneStorage"
                     anchors.fill: parent
                     u: page.u
+                    overlay: page.overlay
                     onPackagesRequested: drive => page.openRequested("installSources", ({ drive: drive }))
                     onExitRequested: page.leavePane()
                 }

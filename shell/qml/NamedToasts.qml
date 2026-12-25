@@ -36,6 +36,10 @@ QtObject {
     readonly property string profileCreated: qsTr("%1 was created", "A profile was added; %1 is its name")
     readonly property string profileDeleted: qsTr("%1 was deleted", "A profile was removed; %1 is its name")
     readonly property string importingFrom: qsTr("Importing from %1", "An import of games started; %1 is the drive's label")
+    readonly property string noLongerUsed: qsTr("%1 no longer used", "A drive that held games is not used for them any more; %1 is its name")
+    readonly property string notSetUp: qsTr("%1 not set up", "A drive could not be used for games; %1 is its name")
+    readonly property string notSearched: qsTr("%1 not searched", "A drive could not be searched for new games; %1 is its name")
+    readonly property string nothingNew: qsTr("%1: no new games", "A drive was searched for new games; %1 is its name")
 
     // The next steps that go in the detail line under a title (04 section 6); the compact card has no detail line.
     readonly property string tryAgain: qsTr("Try again.")
@@ -69,5 +73,5 @@ QtObject {
     readonly property var all: [stillClosing, busy, alreadyOpen, running, notReady, couldNotStart, crashed, couldNotClose, couldNotStop,
                                 didNotClose, notChanged, hidden, notRemoved, uninstalled, couldNotJoin, notSavedFor, connected,
                                 disconnected, batteryLow, notConnected, soundMovedTo, soundTheme, rolledBackTo, profileCreated, profileDeleted,
-                                importingFrom]
+                                importingFrom, noLongerUsed, notSetUp, notSearched, nothingNew]
 }

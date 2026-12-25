@@ -16,6 +16,7 @@ Item {
     SignalSpy { id: listSpy; target: GameData; signalName: "entriesFinished" }
     SignalSpy { id: systemsSpy; target: GameData; signalName: "systemCountsFinished" }
     SignalSpy { id: changedSpy; target: GameData; signalName: "locationsChanged" }
+    SignalSpy { id: entriesSpy; target: GameData; signalName: "entriesChanged" }
 
     TestCase {
         id: tc
@@ -315,6 +316,27 @@ Item {
             compare(drive(), [])
             compare(ask("removeLocation", location)[0], "not-found")
             compare(ask("removeLocation", "internal")[0], "invalid-argument")
+        }
+
+        // RUY-2296: what counts the games of a drive hears that they changed (EntriesChanged): a drive that leaves takes its
+        // games along, and one that is added has them found again by its check.
+        function test_the_entries_change_with_a_drive_and_with_its_check() {
+            const location = drive()
+            entriesSpy.clear()
+            compare(ask("removeLocation", location)[0], "ok")
+            tryCompare(entriesSpy, "count", 1)
+            GameData.mockSetDriveFacts("vol-a", { name: "SANDISK", entries: 7, bytes: 5 })
+            GameData.mockSetCheck({ added: 2, duplicates: 1, problems: [{ file: "a", member: "", reason: "", code: "unreadable" },
+                                                                       { file: "b", member: "", reason: "", code: "duplicate" }] })
+            const [status, again, job] = ask("addLocation", "vol-a")
+            compare(status, "ok")
+            verify(job !== "", "the check that was asked for")
+            tryVerify(() => GameData.job(job).state === "finished", 2000)
+            const ended = GameData.job(job)
+            compare([ended.kind, ended.added, ended.duplicates, ended.problems], ["rom-check", 2, 1, 1])
+            compare(ask("jobProblems", job)[1].map(p => p.code), ["unreadable", "duplicate"])
+            const there = held(again)
+            compare([there.name, there.entries, there.bytes], ["SANDISK", 7, 5])
         }
 
         // ---- moving games between the locations (RUY-2277, ADR-048 A42.8) ------------------------------------------------
