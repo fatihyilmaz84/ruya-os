@@ -372,9 +372,10 @@ impl Shared {
     }
 
     /// Whether the index file is known to be what is in memory: no folder is moved or removed by an
-    /// index that the next start may read otherwise.
+    /// index that the next start may read otherwise. A write that ended by a panic left its lock poisoned,
+    /// and nobody knows how far it came.
     pub(crate) fn index_is_sure(&self) -> bool {
-        !self.unsure.load(Ordering::SeqCst)
+        !self.unsure.load(Ordering::SeqCst) && !self.writer.is_poisoned()
     }
 
     /// Make `change` (`Index::with_change`): the new index is made under the read lock, written

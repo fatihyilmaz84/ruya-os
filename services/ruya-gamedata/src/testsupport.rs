@@ -164,6 +164,8 @@ pub(crate) struct Faulty {
     inner: CollectionDir,
     creates: usize,
     pub(crate) fail_at: Option<usize>,
+    /// What a create at `fail_at` fails with.
+    pub(crate) fail_with: io::ErrorKind,
     pub(crate) die_at: Option<usize>,
     pub(crate) cleanup_fails: bool,
     removes: usize,
@@ -188,6 +190,7 @@ impl Faulty {
             inner: CollectionDir::open(root).unwrap(),
             creates: 0,
             fail_at: None,
+            fail_with: io::ErrorKind::Other,
             die_at: None,
             cleanup_fails: false,
             removes: 0,
@@ -213,6 +216,17 @@ impl Faulty {
         self.fail_flushes_at.push(self.flushes + n);
     }
 
+    /// The process dies at the n-th member made from now (1: the next).
+    pub(crate) fn die_at_next_create(&mut self, n: usize) {
+        self.die_at = Some(self.creates + n);
+    }
+
+    /// The n-th member made from now fails with `kind` (1: the next).
+    pub(crate) fn fail_at_next_create(&mut self, n: usize, kind: io::ErrorKind) {
+        self.fail_at = Some(self.creates + n);
+        self.fail_with = kind;
+    }
+
     /// The process dies at the n-th set removal from now (1: the next).
     pub(crate) fn die_at_next_remove(&mut self, n: usize) {
         self.die_at_remove = Some(self.removes + n);
@@ -231,7 +245,7 @@ impl CollectionFs for Faulty {
             panic!("the process dies at member {}", self.creates);
         }
         if self.fail_at == Some(self.creates) {
-            return Err(io::Error::other("disk error"));
+            return Err(self.fail_with.into());
         }
         self.inner.create(set, name)
     }
@@ -325,12 +339,19 @@ pub(crate) struct Store {
     pub(crate) pending_writes: Vec<String>,
     /// The process dies at the n-th write of pending.json (before it is written).
     pub(crate) pending_dies_at: Option<usize>,
+    /// The n-th write of pending.json fails.
+    pending_fails_at: Option<usize>,
 }
 
 impl Store {
     /// The process dies at the n-th write of pending.json from now (1: the next).
     pub(crate) fn die_at_next_pending_write(&mut self, n: usize) {
         self.pending_dies_at = Some(self.pending_writes.len() + n);
+    }
+
+    /// The n-th write of pending.json from now fails (1: the next), and only that one.
+    pub(crate) fn fail_at_next_pending_write(&mut self, n: usize) {
+        self.pending_fails_at = Some(self.pending_writes.len() + n);
     }
 }
 
@@ -365,6 +386,9 @@ impl StateStore for Store {
                 "the process dies at pending write {}",
                 self.pending_writes.len()
             );
+        }
+        if self.pending_fails_at == Some(self.pending_writes.len()) {
+            return Err(io::Error::other("read-only"));
         }
         self.inner.write_pending(text)
     }
@@ -423,6 +447,7 @@ impl World {
             index_unreadable: false,
             pending_writes: Vec::new(),
             pending_dies_at: None,
+            pending_fails_at: None,
         };
         World {
             collection: std::sync::Arc::new(Shared::new(Collection::new(
@@ -552,6 +577,35 @@ pub(crate) const MEDIA: &str = "/run/media/ruya-shell";
 /// The location of [`World::on_a_drive`], and the UUID of its drive.
 pub(crate) const PLACE: &str = "00000000000000000000000000000abc";
 pub(crate) const PLACE_UUID: &str = "6257-3969";
+
+/// A second location, on another drive.
+pub(crate) const PLACE2: &str = "00000000000000000000000000000abd";
+
+/// Files by their paths.
+pub(crate) type Files = BTreeMap<String, Vec<u8>>;
+
+/// Every file below `root` by its path from there, `/`-separated.
+pub(crate) fn files(root: &Path) -> Files {
+    let mut out = Files::new();
+    let mut todo = vec![root.to_owned()];
+    while let Some(dir) = todo.pop() {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_dir() {
+                todo.push(path);
+            } else {
+                let rel = path.strip_prefix(root).unwrap().to_string_lossy();
+                out.insert(rel.replace('\\', "/"), std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn write(path: &Path, bytes: &[u8]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
+}
 
 /// A mounted removable volume of Devices1 at `folder` of the media folder.
 pub(crate) fn volume(id: &str, fs_uuid: &str, folder: &str) -> crate::volume::Volume {

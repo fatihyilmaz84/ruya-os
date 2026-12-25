@@ -619,13 +619,9 @@ mod tests {
     use crate::pending::pending_text;
     use crate::set_system::{set_system, Filed, Reason};
     use crate::testsupport::{
-        art_files, crashed, id, planted, volume, with_art, World, PLACE, PLACE_UUID,
+        art_files, crashed, files, id, planted, volume, with_art, write, Files, World, PLACE,
+        PLACE2, PLACE_UUID,
     };
-
-    /// A second location, on another drive.
-    const PLACE2: &str = "00000000000000000000000000000abd";
-
-    type Files = BTreeMap<String, Vec<u8>>;
 
     /// A console with a needs-system set of three files (`set`) and a nes file (`one`) at [`PLACE`], on
     /// the drive STICK, with files of the player's beside them.
@@ -638,29 +634,6 @@ mod tests {
         games: BTreeMap<String, Files>,
         /// The files on STICK that no change may touch.
         players: Files,
-    }
-
-    /// Every file below `root` by its path from there, `/`-separated.
-    fn files(root: &Path) -> Files {
-        let mut out = Files::new();
-        let mut todo = vec![root.to_owned()];
-        while let Some(dir) = todo.pop() {
-            for e in std::fs::read_dir(dir).unwrap() {
-                let path = e.unwrap().path();
-                if path.is_dir() {
-                    todo.push(path);
-                } else {
-                    let rel = path.strip_prefix(root).unwrap().to_string_lossy();
-                    out.insert(rel.replace('\\', "/"), std::fs::read(&path).unwrap());
-                }
-            }
-        }
-        out
-    }
-
-    fn write(path: &Path, bytes: &[u8]) {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, bytes).unwrap();
     }
 
     impl Bench {
