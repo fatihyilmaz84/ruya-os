@@ -33,6 +33,13 @@ Item {
         }
     }
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
+    // Every place the region has on its way in: a poll may miss them all on a busy machine.
+    Connections {
+        id: slid
+        property var places: []
+        target: null
+        function onXChanged() { places.push((target as Translate).x) }
+    }
 
     TestCase {
         id: tc
@@ -607,20 +614,23 @@ Item {
             openHub()
             Theme.motionFactor = 1.0                     // the slide is the subject
             const region = find("hubRegion"), at = place(find("guidePanel"))
+            slid.target = region.transform[0]
+            slid.places = []
             keyClick(Qt.Key_PageDown)
-            tryVerify(() => hub().swap > 0.05 && hub().swap < 0.95)
-            verify(region.transform[0].x > 0, "RB: from the right")
             compare(place(find("guidePanel")), at, "the frame stands still")
-            tryCompare(hub(), "swap", 1)
+            tryVerify(() => hub().swap === 1, 2000)     // the exact end: a compare of numbers is satisfied just before it
+            verify(slid.places.length > 0 && slid.places.every(x => x >= 0) && Math.max(...slid.places) > 0, "RB: from the right: " + slid.places)
             compare(region.transform[0].x, 0)
+            slid.places = []
             keyClick(Qt.Key_PageUp)
-            tryVerify(() => hub().swap > 0.05 && hub().swap < 0.95)
-            verify(region.transform[0].x < 0, "LB: from the left")
-            tryCompare(hub(), "swap", 1)
-            DeviceSettings.reducedMotion = true
-            keyClick(Qt.Key_PageDown)
-            tryCompare(hub(), "swap", 1, 50, "reduced motion: a cut")
+            tryVerify(() => hub().swap === 1, 2000)
+            verify(slid.places.length > 0 && slid.places.every(x => x <= 0) && Math.min(...slid.places) < 0, "LB: from the left: " + slid.places)
             compare(region.transform[0].x, 0)
+            DeviceSettings.reducedMotion = true
+            slid.places = []
+            keyClick(Qt.Key_PageDown)
+            tryVerify(() => hub().swap === 1, 2000)
+            verify(slid.places.every(x => x === 0), "reduced motion: a cut: " + slid.places)
         }
 
         // The window in front turns out to be an app: the Performance tab goes under the player.
