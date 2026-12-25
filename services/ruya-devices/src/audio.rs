@@ -3126,8 +3126,8 @@ mod tests {
     #[test]
     fn an_output_that_appears_anew_or_is_chosen_begins_the_tries_again() {
         let dir = tempfile::tempdir().unwrap();
-        // Its port, its card, the player: on trial, in use already, the table's pick again.
-        for how in 0..5 {
+        // Its port, its card, the player: on trial, the table's pick again.
+        for how in 0..4 {
             let (mut a, _time) = given_up(dir.path());
             match how {
                 0 => {
@@ -3140,11 +3140,7 @@ mod tests {
                     card_comes_back(&mut a, "hdmi", "tv");
                     a.refresh().unwrap();
                 }
-                2 | 3 => {
-                    if how == 3 {
-                        card_comes_back(&mut a, "analog", "spk");
-                        a.refresh().unwrap();
-                    }
+                2 => {
                     a.choose("card:spk");
                     card_comes_back(&mut a, "hdmi", "tv");
                     a.refresh().unwrap();
@@ -3678,5 +3674,28 @@ mod tests {
         assert_eq!(a.revert_output(false), Status::Failed);
         assert_eq!(a.revert_output(false), Status::Ok);
         assert_eq!(in_use(&a), ["card:spk"]);
+    }
+
+    #[test]
+    fn choosing_the_output_in_use_begins_its_tries_again() {
+        let dir = tempfile::tempdir().unwrap();
+        for chosen in [false, true] {
+            let (mut a, time) = back_on_hdmi(dir.path());
+            let undo = |a: &mut Audio<FakePipeWire>| {
+                card_comes_back(a, "hdmi", "tv");
+                a.refresh().unwrap();
+                time.pass(a, Duration::from_millis(500));
+            };
+            (0..150).for_each(|_| undo(&mut a));
+            assert_eq!(in_use(&a), ["card:tv"], "given up");
+            // Something else puts it there, for a moment.
+            card_comes_back(&mut a, "analog", "spk");
+            a.refresh().unwrap();
+            if chosen {
+                assert_eq!(a.set_output("card:spk"), Status::Ok);
+            }
+            undo(&mut a);
+            assert_eq!(in_use(&a) == ["card:spk"], chosen);
+        }
     }
 }
