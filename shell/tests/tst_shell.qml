@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // End-to-end focus and sign-in flows, driven only by the keys a controller produces
 // (arrows, Return = Accept, Escape = Back, HomePage = Guide) unless stated otherwise.
@@ -28,25 +29,6 @@ Item {
         property Shell shell: null
 
         function find(name) { return findChild(tc.shell, name) }
-
-        // Down until the Quick Hub's row `key` has the focus (T-448: the rows above it depend on the
-        // library, the tiles and the recent games).
-        function hubGoTo(key) {
-            const menu = find("systemPanel")
-            const list = find("systemActions")
-            if (key === "switch" && !menu.powerMode) {
-                // Switch profile is the last choice of the Power panel (T-471)
-                hubGoTo("panel:power")
-                keyClick(Qt.Key_Return)
-                tryCompare(menu, "powerMode", true)
-            }
-            // Up/Down to the control's row, then Left/Right along it (T-471: a row may hold several controls).
-            for (let i = 0; i < 30 && menu.currentKey !== key; ++i)
-                keyClick(menu.itemKeys.indexOf(menu.rowKeyOf(key)) > list.currentIndex ? Qt.Key_Down
-                         : menu.itemKeys.indexOf(menu.rowKeyOf(key)) < list.currentIndex ? Qt.Key_Up
-                         : menu.columnOf(key) > menu.currentColumn ? Qt.Key_Right : Qt.Key_Left)
-            compare(menu.currentKey, key)
-        }
 
         function typePin(pin) {
             for (const digit of pin)
@@ -212,7 +194,7 @@ Item {
 
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
-            hubGoTo("switch")
+            HubKeys.goTo(tc, "switch")
             keyClick(Qt.Key_Return)                    // "Switch profile"
             tryCompare(Profiles, "activeProfile", "")
             tryVerify(() => find("profileList").activeFocus, 2000, "picker regains focus after lock")

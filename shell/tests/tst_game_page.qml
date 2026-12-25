@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // The game page, part 1 (02 §1.8, RUY-524): one page per Library or Store item (`appDetail`), a header that
 // changes with the state (not installed, a Store job, installed, update, running, no launch path, the Store
@@ -137,10 +138,7 @@ Item {
         function goHome() {
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens")
-            const panel = find("systemPanel")
-            for (let i = 0; i < 30 && panel.currentKey !== "home"; ++i)
-                keyClick(Qt.Key_Down)
-            compare(panel.currentKey, "home")
+            HubKeys.goTo(tc, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
             tryVerify(() => find("homeRow_continue").focused || find("homePlay").activeFocus, 2000)

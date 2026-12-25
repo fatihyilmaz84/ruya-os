@@ -1,19 +1,32 @@
 import QtQuick
 import RuyaShell
 
-// Volume indicator, bottom centre. Appears on any volume or mute change and hides by itself
-// `Theme.osdMs` after the last one, over an app and the open Hub too (RUY-2032). Display only: never focusable, never takes input.
+// Volume indicator, bottom centre; beside the Ruya Hub's panel while the Hub is open and there is room (04 §5.11). Appears on
+// any volume or mute change and hides by itself `Theme.osdMs` after the last one, over an app and the open Hub too (RUY-2032).
+// Display only: never focusable, never takes input.
 Item {
     id: osd
 
     property real u: 1
+    property real marginX: 0
     property real marginY: 0
+    // The right edge of the Hub's panel while the Hub is open, else 0.
+    property real panelRight: 0
+    // Decided as it comes up: a Hub that opens or closes meanwhile leaves it where it is until it has gone.
+    property bool beside: false
+    readonly property real roomBeside: parent.width - marginX - panelRight
+    readonly property real middle: beside ? placedAt : parent.width / 2
+    property real placedAt: 0
+    function place() {
+        beside = panelRight > 0 && roomBeside >= width + 2 * Theme.spaceM * u
+        placedAt = panelRight + roomBeside / 2
+    }
 
     property bool shown: false
 
     width: 520 * u
     height: 96 * u
-    anchors.horizontalCenter: parent.horizontalCenter
+    x: middle - width / 2
     y: parent.height - marginY - height - 30 * u
     opacity: shown ? 1 : 0
     visible: opacity > 0
@@ -24,6 +37,8 @@ Item {
         function onAdjusted() {
             if (!Audio.muted)
                 Sfx.volume()
+            if (!osd.visible)
+                osd.place()
             osd.shown = true
             hideTimer.restart()
         }

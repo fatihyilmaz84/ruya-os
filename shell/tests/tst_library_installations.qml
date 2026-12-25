@@ -2,6 +2,7 @@ import QtQuick
 import QtTest
 import RuyaShell
 import "ItemTexts.js" as ItemTexts
+import "HubKeys.js" as HubKeys
 
 // One game, several installations (RUY-137, Library1 games): with the mock's "installations" scenario a
 // .play "Turbo Racer" sits next to the Flatpak one. Two games with one title until the player links them
@@ -524,9 +525,7 @@ Item {
             tc.shell.forceActiveFocus()
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens")
-            const panel = find("systemPanel")
-            for (let i = 0; i < 30 && panel.currentKey !== "home"; ++i)
-                keyClick(Qt.Key_Down)
+            HubKeys.goTo(tc, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => find("homeRow_continue").focused, 2000)
             keyClick(Qt.Key_Menu)

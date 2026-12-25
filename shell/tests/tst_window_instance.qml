@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // A window finds its running game by its process, not by the app id it gives itself (T-459,
 // 02 §1.5, §1.6): a pygame game's window calls itself "python3.12", so the shell asks
@@ -131,24 +132,6 @@ Item {
             return find("systemPanel").currentKey
         }
 
-        function goTo(key) {
-            const menu = find("systemPanel")
-            const list = find("systemActions")
-            if (key === "switch" && !menu.powerMode) {
-                // Switch profile is the last choice of the Power panel (T-471)
-                goTo("panel:power")
-                keyClick(Qt.Key_Return)
-                tryCompare(menu, "powerMode", true)
-            }
-            // Up/Down to the control's row, then Left/Right along it (T-471: a row may hold several controls).
-            for (let i = 0; i < 30 && menu.currentKey !== key; ++i)
-                keyClick(menu.itemKeys.indexOf(menu.rowKeyOf(key)) > list.currentIndex ? Qt.Key_Down
-                         : menu.itemKeys.indexOf(menu.rowKeyOf(key)) < list.currentIndex ? Qt.Key_Up
-                         : menu.columnOf(key) > menu.currentColumn ? Qt.Key_Right : Qt.Key_Left)
-            compare(focusedKey(), key)
-            verify(find("quickMenuItem_" + key).focused, key + " has the focus ring")
-        }
-
         function test_the_mock_names_the_instance_of_a_pid() {
             const n = launchedSpy.count
             Session.launch("org.example.Racer", "p2")
@@ -177,7 +160,7 @@ Item {
             compare(tc.shell.quickMenuApp.instance, run.instance)
             tryVerify(() => recordOf(run.instance).frozen === true, 2000, "the Hub pauses the game")
             compare(Session.mockCalls(), ["freeze " + run.instance])
-            goTo("closeGame")
+            HubKeys.goTo(tc, "closeGame")
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
             compare(Session.mockCalls(), ["freeze " + run.instance, "thaw " + run.instance, "stop " + run.instance])
@@ -190,7 +173,7 @@ Item {
             keyClick(Qt.Key_Down)                            // from its card
             const run = playRacer()
             openHub()
-            goTo("home")
+            HubKeys.goTo(tc, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
             const row = find("homeRow_continue")
@@ -221,7 +204,7 @@ Item {
             compare(tc.shell.quickMenuOthers.map(o => o.appId), ["org.example.Racer"],
                     "the other window is named by its instance's app")
             compare(tc.shell.quickMenuOthers[0].title, tc.shell.titleOfApp("org.example.Racer"))
-            goTo("to:org.example.Racer")
+            HubKeys.goTo(tc, "to:org.example.Racer")
             keyClick(Qt.Key_Return)
             tryVerify(() => racer.app.activeFocus, 2000, "Turbo Racer is in front")
             compare(tc.shell.quickMenuApp.instance, racer.instance)
@@ -239,7 +222,7 @@ Item {
             compare(Session.running.length, 0)
             openHub()
             compare(tc.shell.quickMenuApp.instance, "")
-            goTo("closeGame")
+            HubKeys.goTo(tc, "closeGame")
             keyClick(Qt.Key_Return)
             tryVerify(() => toastTexts().includes("Could not close python3.12"), 2000, "a warning says so")
             compare(Notifications.model.get(0).kind, "warning")
@@ -281,7 +264,7 @@ Item {
             const puzzle = launchBare("org.example.Puzzle")
             unmappedWindow()
             openHub()
-            goTo("closeGame")
+            HubKeys.goTo(tc, "closeGame")
             keyClick(Qt.Key_Return)
             tryVerify(() => toastTexts().includes("Could not close python3.12"), 2000, "a warning says so")
             verify(find("systemPanel").open, "the Hub stays open")
@@ -297,7 +280,7 @@ Item {
             unmappedWindow({ pid: 99998, appId: "superfluous-returnz" })
             unmappedWindow()
             openHub()
-            goTo("closeGame")
+            HubKeys.goTo(tc, "closeGame")
             keyClick(Qt.Key_Return)
             tryVerify(() => toastTexts().includes("Could not close python3.12"), 2000)
             compare(Session.mockCalls().filter(c => c.startsWith("stop")), [])
@@ -314,7 +297,7 @@ Item {
             tryVerify(() => windowRecord(other).instance === puzzle)
             unmappedWindow()
             openHub()
-            goTo("closeGame")
+            HubKeys.goTo(tc, "closeGame")
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
             compare(Session.mockCalls().filter(c => c.startsWith("stop")), ["stop " + racer])
@@ -332,7 +315,7 @@ Item {
             tryVerify(() => app.activeFocus, 2000)
             verify(windowRecord(app).pending, "the answer is on its way")
             openHub()
-            goTo("closeGame")
+            HubKeys.goTo(tc, "closeGame")
             keyClick(Qt.Key_Return)
             verify(find("systemPanel").open, "nothing happens before the answer")
             compare(Session.mockCalls().filter(c => c.startsWith("stop")), [])
@@ -365,7 +348,7 @@ Item {
             tc.shell.addApp(app, "p2")
             tryVerify(() => app.activeFocus, 2000)
             openHub()
-            goTo("closeGame")
+            HubKeys.goTo(tc, "closeGame")
             keyClick(Qt.Key_Return)
             tryVerify(() => toastTexts().includes("Could not close the running app"), 2000)
             verify(find("systemPanel").open)
@@ -385,7 +368,7 @@ Item {
             compare(windowRecord(app).instance, "")
             openHub()
             compare(tc.shell.quickMenuApp.instance, instance, "the lone game no other window claims is the window's (T-467)")
-            goTo("closeGame")
+            HubKeys.goTo(tc, "closeGame")
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
             verify(Session.mockCalls().includes("stop " + instance))

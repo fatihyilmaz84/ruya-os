@@ -2,6 +2,7 @@ import QtQuick
 import QtTest
 import RuyaShell
 import "SettingsNav.js" as SettingsNav
+import "HubKeys.js" as HubKeys
 
 // The Hub's Notifications panel and Settings > Notifications (RUY-414, 02 §1.2/§1.6, T-245): the panel's
 // rows and keys (focus lands on Quiet mode, A and Start on items, Clear all, See all opens the centre above
@@ -134,20 +135,8 @@ Item {
             tryCompare(menu(), "settled", true)
         }
 
-        // Down/Up (and Left/Right along a row) to a control of the Hub or the open panel.
-        function goTo(key) {
-            const m = menu()
-            const list = find("systemActions")
-            for (let i = 0; i < 30 && m.currentKey !== key; ++i) {
-                const at = m.itemKeys.indexOf(m.rowKeyOf(key))
-                keyClick(at > list.currentIndex ? Qt.Key_Down : at < list.currentIndex ? Qt.Key_Up
-                         : m.columnOf(key) > m.currentColumn ? Qt.Key_Right : Qt.Key_Left)
-            }
-            compare(focusedKey(), key)
-        }
-
         function openPanel() {
-            goTo("panel:notifications")
+            HubKeys.goTo(tc, "panel:notifications")
             keyClick(Qt.Key_Return)
             tryCompare(menu(), "panelId", "notifications")
             tryCompare(menu(), "swap", 1)
@@ -291,7 +280,7 @@ Item {
             tryCompare(NotificationCentre, "count", 3)
             openHub()
             openPanel()
-            goTo("notifications:clear")
+            HubKeys.goTo(tc, "notifications:clear")
             compare(hintText(), "accept Clear all, back Back")
             keyClick(Qt.Key_Return)
             tryCompare(NotificationCentre, "count", 1)
@@ -334,7 +323,7 @@ Item {
             dropToasts()
             openHub()
             openPanel()
-            goTo("notifications:all")
+            HubKeys.goTo(tc, "notifications:all")
             keyClick(Qt.Key_Return)
             tryVerify(() => sheet().shown && find("centreList").activeFocus, 2000)
             // Clear the focused item from its menu, the sheet's own: the Hub's rows are rebuilt under it.
@@ -407,7 +396,7 @@ Item {
             openHub()
             openPanel()
             verify(tc.shell.launchApp("org.example.Other", "Other", null))
-            menu().runItem(NotificationCentre.items[0])
+            menu().activate("notifications:n:" + NotificationCentre.items[0].id)
             failLaunch()
             compare(NotificationCentre.count, 1)
         }
@@ -416,7 +405,7 @@ Item {
         function openSheet() {
             openHub()
             openPanel()
-            goTo("notifications:all")
+            HubKeys.goTo(tc, "notifications:all")
             keyClick(Qt.Key_Return)
             tryVerify(() => sheet().shown && find("centreList").activeFocus, 2000)
         }
@@ -811,7 +800,7 @@ Item {
             playRacer(pictureAppComponent)
             openHub()
             tryVerify(() => Session.running.length === 1 && Session.running[0].frozen === true, 2000)
-            goTo("panel:notifications")
+            HubKeys.goTo(tc, "panel:notifications")
             wait(300)
             waitForRendering(tc.shell)
             grabImage(tc.shell).save(dir + "hub-notifications-1-icon" + suffix + ".png")
@@ -826,7 +815,7 @@ Item {
             wait(300)
             waitForRendering(tc.shell)
             grabImage(tc.shell).save(dir + "hub-notifications-3-item" + suffix + ".png")
-            goTo("notifications:all")
+            HubKeys.goTo(tc, "notifications:all")
             keyClick(Qt.Key_Return)
             tryVerify(() => sheet().shown && sheet().opacity >= 1, 3000)
             tryVerify(() => find("centreSlide").x === tc.shell.width - sheet().sheetWidth, 3000)

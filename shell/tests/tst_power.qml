@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // Power: the Power page, the confirmation dialog and the Guide overlay's power choices. The
 // mock backend only records the requested action (Power.lastAction), so nothing is powered
@@ -23,25 +24,6 @@ Item {
         property Shell shell: null
 
         function find(name) { return findChild(tc.shell, name) }
-
-        // Down until the Quick Hub's row `key` has the focus (T-448: the rows above it depend on the
-        // library, the tiles and the recent games).
-        function hubGoTo(key) {
-            const menu = find("systemPanel")
-            const list = find("systemActions")
-            if (key === "switch" && !menu.powerMode) {
-                // Switch profile is the last choice of the Power panel (T-471)
-                hubGoTo("panel:power")
-                keyClick(Qt.Key_Return)
-                tryCompare(menu, "powerMode", true)
-            }
-            // Up/Down to the control's row, then Left/Right along it (T-471: a row may hold several controls).
-            for (let i = 0; i < 30 && menu.currentKey !== key; ++i)
-                keyClick(menu.itemKeys.indexOf(menu.rowKeyOf(key)) > list.currentIndex ? Qt.Key_Down
-                         : menu.itemKeys.indexOf(menu.rowKeyOf(key)) < list.currentIndex ? Qt.Key_Up
-                         : menu.columnOf(key) > menu.currentColumn ? Qt.Key_Right : Qt.Key_Left)
-            compare(menu.currentKey, key)
-        }
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
@@ -214,11 +196,11 @@ Item {
             const actions = ["suspend", "restart", "poweroff"]
             const rows = ["powerSuspend", "powerRestart", "powerOff"]
             const dialog = find("powerConfirmDialog")
-            const menu = find("systemPanel")
+            const choices = find("hubPowerTab").rows
             clearToasts()
             for (let i = 0; i < actions.length; ++i) {
                 compare(find(rows[i]).label, data.rows[i], "the Power page's row")
-                compare(menu.labelOf(actions[i]), data.rows[i], "the Hub's choice")
+                compare(choices.find(r => r.key === actions[i]).label, data.rows[i], "the Hub's choice")
                 dialog.open(actions[i])
                 compare(find("powerConfirmTitle").text, data.titles[i])
                 compare(findChild(dialog, "powerConfirmLabel").text, data.buttons[i])
@@ -426,9 +408,7 @@ Item {
             downloads()
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
-            hubGoTo("panel:power")
-            keyClick(Qt.Key_Return)                    // Power
-            tryCompare(find("systemPanel"), "powerMode", true)
+            HubKeys.openPower(tc)
             keyClick(Qt.Key_Return)                    // Sleep
             tryVerify(() => find("overlayPowerConfirm").shown)
             compare(find("overlayPowerConfirm").action, "suspend")
@@ -448,9 +428,7 @@ Item {
             tryVerify(() => find("systemActions").activeFocus)
             // Power is the last of the panel icons, the Hub's last row (T-471)
             compare(find("systemPanel").controlsOf("panels").slice(-1), ["panel:power"])
-            hubGoTo("panel:power")
-            keyClick(Qt.Key_Return)                    // Power
-            tryCompare(find("systemPanel"), "powerMode", true)
+            HubKeys.openPower(tc)
             compare(find("systemActions").currentIndex, 0)
             keyClick(Qt.Key_Return)                    // Sleep -> confirmation
             tryVerify(() => find("overlayPowerConfirm").shown)
@@ -473,9 +451,7 @@ Item {
         function test_overlay_backspace_is_back() {
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
-            hubGoTo("panel:power")
-            keyClick(Qt.Key_Return)                    // Power
-            tryCompare(find("systemPanel"), "powerMode", true)
+            HubKeys.openPower(tc)
             verify(find("systemActions").activeFocus)
             keyClick(Qt.Key_Backspace)                 // Back: the system actions again, on "Power"
             tryCompare(find("systemPanel"), "powerMode", false)
@@ -494,9 +470,7 @@ Item {
             tryVerify(() => !Power.canRestart)
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
-            hubGoTo("panel:power")
-            keyClick(Qt.Key_Return)
-            tryCompare(find("systemPanel"), "powerMode", true)
+            HubKeys.openPower(tc)
             compare(find("systemActions").count, 4)    // Sleep, Turn off, Switch profile, Back
         }
 
@@ -505,9 +479,7 @@ Item {
             openPowerPage()
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
-            hubGoTo("panel:power")
-            keyClick(Qt.Key_Return)
-            tryCompare(find("systemPanel"), "powerMode", true)
+            HubKeys.openPower(tc)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)                    // Turn off
@@ -561,9 +533,7 @@ Item {
             DeviceSettings.theme = "dreamglass"
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
-            hubGoTo("panel:power")
-            keyClick(Qt.Key_Return)
-            tryCompare(find("systemPanel"), "powerMode", true)
+            HubKeys.openPower(tc)
             wait(500)
             grabImage(tc.shell).save(shotsDir + "/13b-power-choices.png")
         }
@@ -590,9 +560,7 @@ Item {
             }
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
-            hubGoTo("panel:power")
-            keyClick(Qt.Key_Return)
-            tryCompare(find("systemPanel"), "powerMode", true)
+            HubKeys.openPower(tc)
             wait(500)
             grabImage(tc.shell).save(shotsDir + "/13g-power-choices-" + data.tag + ".png")
         }

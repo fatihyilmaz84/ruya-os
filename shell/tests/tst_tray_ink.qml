@@ -126,6 +126,48 @@ Item {
             verify(under.mid > under.low && under.mid < under.high, "and under the scrim: " + JSON.stringify(under))
         }
 
+        // Over the open Hub the tray stands on the scrim (RUY-2033, 04 §5.11): the theme's `text` and `warningText`, at once and with
+        // no halo, whatever ink the page's picture asks for; that ink is back the moment the Hub has gone.
+        function test_over_the_hub_the_ink_is_the_themes_text_data() {
+            return [{ tag: "dreamglass, dark ink on the page", theme: "dreamglass", percent: 100, hero: "white", ink: "dark", halo: false },
+                    { tag: "daylight, light ink and a halo on the page", theme: "daylight", percent: 200, hero: "clockbusy", ink: "light", halo: true }]
+        }
+        function test_over_the_hub_the_ink_is_the_themes_text(data) {
+            DeviceSettings.theme = data.theme
+            tryCompare(Theme, "lightness", data.theme === "daylight" ? 1 : 0, 3000)
+            setUiSize(data.percent)
+            Batteries.mockClear()
+            Batteries.mockSet("pad-a", 8, "discharging", "controller", "Pad A")
+            signIn()
+            showHero(path(data.hero))
+            settledOn(path(data.hero))
+            const clock = find("clockInk")
+            compare(clock.pick.ink, data.ink)
+            compare(clock.halo, data.halo)
+            const onPage = clock.color
+            verify(!Qt.colorEqual(onPage, Theme.text), "the page's ink is the other one")
+            Theme.motionFactor = 1.0                     // a fade between the inks would show
+            keyClick(Qt.Key_HomePage)
+            verify(find("systemPanel").visible)
+            for (const name of ["clockInk", "profileInk", "batteryInk"]) {
+                verify(Qt.colorEqual(find(name).color, Theme.text), name + " is `text` at once: " + find(name).color)
+                verify(Qt.colorEqual(find(name).warningColor, Theme.warningText), name + " warns in `warningText`")
+                verify(!find(name).halo, name + " has no halo")
+            }
+            verify(Qt.colorEqual(find("statusClock").color, Theme.text))
+            // It reads whatever a game shows: the scrim over black and over white.
+            const scrim = Theme.scrimOverlay
+            for (const under of [0, 1]) {
+                const mix = c => c * scrim.a + under * (1 - scrim.a)
+                const ratio = ThemeMath.contrast(Theme.text, Qt.rgba(mix(scrim.r), mix(scrim.g), mix(scrim.b), 1))
+                verify(ratio >= 4.5, "`text` on the scrim over " + (under ? "white" : "black") + ": " + ratio)
+            }
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => !find("systemPanel").visible, 3000)
+            verify(Qt.colorEqual(find("statusClock").color, onPage), "the page's ink again")
+            compare(clock.halo, data.halo)
+        }
+
         // At 200 % the clock is wide: a white strip runs under a part of it, the rest lies on black.
         function test_a_clock_mostly_on_black_is_light() {
             setUiSize(200)

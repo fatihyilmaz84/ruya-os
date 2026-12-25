@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // The shell drives Ruya Input's route (RUY-409, 06 §5.1-5.2, Input1.SetRoute): "locked" at the
 // picker, "shell" at Home, "app" with the game in front, "overlay" with the Hub over it (with its
@@ -174,22 +175,6 @@ Item {
             tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens")
         }
 
-        function goTo(key) {
-            const menu = find("systemPanel")
-            const list = find("systemActions")
-            if (key === "switch" && !menu.powerMode) {
-                goTo("panel:power")
-                keyClick(Qt.Key_Return)
-                tryCompare(menu, "powerMode", true)
-            }
-            for (let i = 0; i < 30 && menu.currentKey !== key; ++i)
-                keyClick(menu.itemKeys.indexOf(menu.rowKeyOf(key)) > list.currentIndex ? Qt.Key_Down
-                         : menu.itemKeys.indexOf(menu.rowKeyOf(key)) < list.currentIndex ? Qt.Key_Up
-                         : menu.columnOf(key) > menu.currentColumn ? Qt.Key_Right : Qt.Key_Left)
-            compare(menu.currentKey, key)
-            verify(find("quickMenuItem_" + key).focused, key + " has the focus ring")
-        }
-
         function test_the_route_follows_focus_overlay_freeze_lock_and_switch() {
             start()
             expectRoute("locked", "", "", "", "the picker")
@@ -254,7 +239,7 @@ Item {
             // Home destroyed them, and a game thawed later by Close read "Gamepad removed" and saved
             // it): the route is "overlay" with the game's instance, held in neutral.
             openHub()
-            goTo("home")
+            HubKeys.goTo(tc, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => find("homeRow_continue").focused, 2000, "Home, the focus on the game's card")
             expectRoute("overlay", run.instance, "org.example.Racer", "p2", "Home with the frozen game behind it")
@@ -268,7 +253,7 @@ Item {
 
             // Switch profile (Lock, then another profile): locked with no profile, then the new one.
             openHub()
-            goTo("switch")
+            HubKeys.goTo(tc, "switch")
             keyClick(Qt.Key_Return)
             tryCompare(Profiles, "activeProfile", "")
             tryVerify(() => find("profileList").activeFocus, 2000, "the picker after Switch profile")
@@ -383,7 +368,7 @@ Item {
             openHub()
             tryVerify(() => recordOf(run.instance).frozen === true, 2000, "the Hub froze the game")
             const from = Input.mockCalls().length
-            goTo("closeGame")
+            HubKeys.goTo(tc, "closeGame")
             keyClick(Qt.Key_Return)
             tryVerify(() => Session.mockCalls().some(c => c === "stop " + run.instance), 2000, "Stop was asked")
             tryVerify(() => tc.shell.closingScreen && !tc.shell.appOpen, 2000, "Home with the closing screen")
@@ -412,7 +397,7 @@ Item {
             Session.mockStopDelay(3000)
             openHub()
             tryVerify(() => recordOf(run.instance).frozen === true, 2000, "the Hub froze the game")
-            goTo("home")
+            HubKeys.goTo(tc, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => find("homeRow_continue").focused, 2000, "Home, the focus on the game's card")
             expectRoute("overlay", run.instance, "org.example.Racer", "p2", "Home with the frozen game behind it")
@@ -448,7 +433,7 @@ Item {
             expectRoute("app", run.instance, "org.example.Racer", "p2", "the game in front")
             openHub()
             tryVerify(() => recordOf(run.instance).frozen === true, 2000, "the Hub froze the game")
-            goTo("home")
+            HubKeys.goTo(tc, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => find("homeRow_continue").focused, 2000, "Home, the focus on the game's card")
             expectRoute("overlay", run.instance, "org.example.Racer", "p2", "Home with the frozen game behind it")
@@ -469,7 +454,7 @@ Item {
             expectRoute("app", run.instance, "org.example.Racer", "p2", "the game in front")
             openHub()
             expectRoute("overlay", run.instance, "org.example.Racer", "p2", "the Hub over the running game")
-            goTo("home")
+            HubKeys.goTo(tc, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => find("homeRow_continue").focused, 2000, "Home, the focus on the game's card")
             verify(!recordOf(run.instance).frozen, "the game runs behind Home")
@@ -493,7 +478,7 @@ Item {
         function freezeBehindHome(run) {
             openHub()
             tryVerify(() => recordOf(run.instance).frozen === true, 2000, "the Hub froze the game")
-            goTo("home")
+            HubKeys.goTo(tc, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => find("homeRow_continue").focused, 2000, "Home, the focus on the game's card")
             expectRoute("overlay", run.instance, "org.example.Racer", "p2", "Home with the frozen game behind it")
@@ -628,7 +613,7 @@ Item {
             openHub()
             expectRoute("overlay", run.instance, "org.example.Racer", "p2", "the Hub over the running game")
             Session.mockStopAnswer("failed")
-            goTo("closeGame")
+            HubKeys.goTo(tc, "closeGame")
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.closingScreen && tc.shell.stopPadHold === "", 2000, "the refused Stop ended the close and the hold")
             verify(recordOf(run.instance) !== undefined && recordOf(run.instance).state === "running", "the game still runs")
@@ -650,7 +635,7 @@ Item {
             tc.shell.killCheckMs = 200
             Session.mockStopDelay(300)
             Session.mockStubbornStop(true)
-            goTo("closeGame")
+            HubKeys.goTo(tc, "closeGame")
             keyClick(Qt.Key_Return)
             expectRoute("overlay", run.instance, "org.example.Racer", "p2", "closing: the stop hold")
             tryVerify(() => !tc.shell.closingInstances.includes(run.instance), 3000, "the kill check gave up")
@@ -672,7 +657,7 @@ Item {
             const pads = Input.mockPadGeneration()
             openHub()
             tryVerify(() => recordOf(run.instance).frozen === true, 2000, "the Hub froze the game")
-            goTo("home")
+            HubKeys.goTo(tc, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => find("homeRow_continue").focused, 2000, "Home, the focus on the game's card")
             expectRoute("overlay", run.instance, "org.example.Racer", "p2", "Home with the frozen game behind it")

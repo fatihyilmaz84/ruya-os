@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // Sleep, Restart and Turn off ask only when something would be lost (02 §1.4b, RUY-2118): the gate `PowerConfirm.request` from
 // the power card, the Hub and the Power page. What counts and every sentence: tst_running_work.
@@ -115,12 +116,8 @@ Item {
             const there = surface === "card" ? card().shown : surface === "hub" ? hub().open : tc.shell.currentPage === "power"
             if (!there)
                 openSurface(surface)
-            if (surface === "hub" && !hub().powerMode) {
-                for (let i = 0; i < 30 && hub().currentKey !== "panel:power"; ++i)
-                    keyClick(hub().currentRow === "panels" ? Qt.Key_Right : Qt.Key_Down)
-                keyClick(Qt.Key_Return)
-                tryVerify(() => hub().powerMode, 2000)
-            }
+            if (surface === "hub" && !hub().powerMode)
+                HubKeys.openPower(tc)
             for (let i = 0; i < 4; ++i)
                 keyClick(Qt.Key_Up)
             for (let i = 0; i < 4 && !rowReady(surface, action); ++i)

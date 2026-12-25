@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // The Options menu on game and app cards (02 §1.7, RUY-16): Home's Recent row, the hero's Play and
 // Details pills and the Games grid. The Menu key and a long press on Accept open it; Accept acts on
@@ -148,10 +149,7 @@ Item {
         function goHome(app) {
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens")
-            const panel = find("systemPanel")
-            for (let i = 0; i < 30 && panel.currentKey !== "home"; ++i)
-                keyClick(Qt.Key_Down)
-            compare(panel.currentKey, "home")
+            HubKeys.goTo(tc, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
             tryVerify(() => find("homeRow_continue").focused, 2000)
