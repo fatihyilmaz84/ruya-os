@@ -76,7 +76,9 @@
     status       s   "" unless finished, then the JobFinished status ("ok", "failed",
                      "cancelled", ...)
     reason       s   "" | "interrupted" (the service died while the job was queued or running and
-                     cannot resume Flatpak's transaction: the job is "finished", "failed") |
+                     cannot resume Flatpak's transaction: the job is "finished", "failed"; a job that
+                     Flatpak fails while the system goes down, the network gone first, stays
+                     "running" and is this at the next start, with the queue behind it) |
                      "playing" (paused by the download policy, not by the player; ResumeJob clears
                      it) | "restarted" (paused in an earlier boot: the objects it fetched are gone,
                      Resume starts the download over) | "override-full" (a job that ended "refused"

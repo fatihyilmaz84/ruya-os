@@ -17,7 +17,9 @@ use ruya_store::dbus::{
 };
 use ruya_store::flatpak::FakeFlatpak;
 use ruya_store::service::Store;
+use ruya_store::shutdown;
 use ruya_systems::{Systems, SYSTEMS_FILE};
+use zbus::Connection;
 
 /// How long the service manager waits for the installed apps' floors at most: a Flatpak that hangs
 /// must not keep the console from starting (`ruya-compositor` is ordered after this service).
@@ -96,6 +98,12 @@ fn systems() -> Option<Systems> {
         .ok()
 }
 
+/// Asked of the service manager; in development nothing goes down.
+fn going_down(session: bool, bus: &Connection) -> Box<dyn Fn() -> bool + Send + Sync> {
+    let bus = bus.clone();
+    Box::new(move || !session && block_on(shutdown::going_down(&bus)))
+}
+
 /// `READY=1` once the installed apps' floors are written, or after `FLOORS_WAIT`: ruya-session is
 /// ordered after this service, so the first app the console starts finds today's floor. On its own
 /// thread, and after the bus name is taken: calls are answered meanwhile.
@@ -118,7 +126,8 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
         store
             .with_systems(systems())
             .with_boot(&boot_id())
-            .with_console(&console_version()),
+            .with_console(&console_version())
+            .with_going_down(going_down(session, instance.connection())),
     );
     let (events, receiver) = async_channel::unbounded();
     let iface = StoreIface::new(store.clone(), events.clone(), session);

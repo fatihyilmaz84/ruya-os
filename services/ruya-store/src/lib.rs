@@ -15,5 +15,6 @@ pub mod queue;
 pub mod refused;
 pub mod saved_data;
 pub mod service;
+pub mod shutdown;
 #[cfg(target_os = "linux")]
 pub mod transaction;

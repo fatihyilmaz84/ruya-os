@@ -183,6 +183,8 @@ pub struct Store<F: Flatpak> {
     /// Where the refused updates are kept (beside the job table); `None` keeps them in memory.
     refused_file: Option<StateFile>,
     clock: Box<dyn Clock>,
+    /// Whether the system is going down (`shutdown::going_down`), asked when Flatpak failed a job.
+    going_down: Box<dyn Fn() -> bool + Send + Sync>,
     /// This boot's id: a job paused in another boot has lost what it fetched (`restarted`).
     boot: String,
     /// Written (held exclusively) across every read-modify-write of an override (withdraw,
@@ -241,6 +243,7 @@ impl<F: Flatpak> Store<F> {
             stats_file: None,
             refused_file: None,
             clock: Box::new(SystemClock),
+            going_down: Box::new(|| false),
             boot: String::new(),
         }
     }
@@ -248,6 +251,12 @@ impl<F: Flatpak> Store<F> {
     /// Sets the clock (tests; the service uses the system's).
     pub fn with_clock(mut self, clock: Box<dyn Clock>) -> Self {
         self.clock = clock;
+        self
+    }
+
+    /// Sets how the store learns that the system is going down (the service asks the service manager).
+    pub fn with_going_down(mut self, going_down: Box<dyn Fn() -> bool + Send + Sync>) -> Self {
+        self.going_down = going_down;
         self
     }
 
@@ -351,6 +360,7 @@ impl<F: Flatpak> Store<F> {
             stats_file: Some(stats_file),
             refused_file: Some(refused_file),
             clock: Box::new(SystemClock),
+            going_down: Box::new(|| false),
             boot: String::new(),
         }
     }
@@ -1645,6 +1655,17 @@ impl<F: Flatpak> Store<F> {
             &mut |p| self.note_progress(&job.id, p),
             &mut |deploy| self.floor_before_deploy(&job.op, deploy, &running),
         );
+        // The network may have gone first. The job stays the running one, which holds the queue: at the next start
+        // `recover` finds what the end of the service would have left a moment later.
+        if matches!(&result, Err(err) if !matches!(err, FlatpakError::Cancelled))
+            && (self.going_down)()
+        {
+            eprintln!(
+                "ruya-store: {} was cut off: the system is going down",
+                job.id
+            );
+            return false;
+        }
         // `None`: the transaction stopped before Flatpak did the job; whether that is a pause or a
         // cancel is decided under the final lock, since a CancelJob may still come in meanwhile.
         let done = match &result {
@@ -3713,6 +3734,28 @@ mod tests {
         assert_eq!(jobs[0].state, JobState::Finished);
         assert_eq!(jobs[0].status, Some(JobStatus::Failed));
         assert_eq!(jobs[0].reason, Reason::Interrupted);
+    }
+
+    #[test]
+    fn a_job_that_fails_while_the_system_goes_down_is_interrupted_and_so_is_the_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("jobs");
+        let f = fake();
+        f.fail_next(FlatpakError::Network("Could not connect to server".into()));
+        let first = file_store(f, &file).with_going_down(Box::new(|| true));
+        first.install("org.ruya.Racer", &mut |_| {});
+        first.install("org.ruya.Puzzle", &mut |_| {});
+        let events = drain(&first);
+        assert_eq!(finished(&events), [], "nothing is told to have failed");
+        assert_eq!(drain(&first), [], "and the next one is not started");
+        drop(first);
+
+        let second = file_store(fake(), &file);
+        for job in second.list_jobs() {
+            assert_eq!(job.status, Some(JobStatus::Failed), "{}", job.app);
+            assert_eq!(job.reason, Reason::Interrupted, "{}", job.app);
+        }
+        assert_eq!(second.list_jobs().len(), 2);
     }
 
     #[test]
