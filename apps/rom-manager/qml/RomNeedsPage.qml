@@ -13,9 +13,9 @@ import RuyaKit
 //   a system       the app's one picker (RomSystemList) in a RomSheet; two or more files ask first (RomConfirmDialog, in the
 //                  sheet's place, Cancel focused). RomFiling files them in calls of 500. B closes the picker while it works; the
 //                  answer still comes to the page
-//   after it       the filed files leave, and those that were gone. A "failed" one stays, chosen, with its reason; so does a copy
-//                  of a game the system has ("duplicate"). The focus goes to Choose a system when a file failed or the call was
-//                  refused, to Delete… when only copies are left over, else to the first file. A refusal ("busy") keeps what was
+//   after it       the filed files leave, and those that were gone. A "failed" one stays, chosen, with its reason; so do a copy
+//                  of a game the system has ("duplicate") and a file that is not on a connected drive ("unavailable"). The focus goes
+//                  to Choose a system when a file failed or was not there, or the call was refused, to Delete… when only copies are left over, else to the first file. A refusal ("busy") keeps what was
 //                  not asked for chosen
 //   Delete…        the shell's confirm card (RomRemoval, one for each 500 files)
 //   none left      the page closes (`popRequested`), on the tile of the system the files went to (`library.landing`). When the
@@ -205,7 +205,7 @@ RomPage {
     // The system the player picked, and the one files went to last.
     property var target: ({ id: "", name: "" })
     property string filedUnder: ""
-    // What the last answer said: { filed, failed, copies, name, refusal, deleted }; null when there is nothing to say.
+    // What the last answer said: { filed, failed, away, copies, name, refusal, deleted }; null when there is nothing to say.
     property var result: null
 
     readonly property string oneStays: qsTr("It can't be moved back to this list.")
@@ -249,17 +249,18 @@ RomPage {
         }
         const open = new Set(filing.waiting)
         const reasons = Object.values(kept).map(k => k.reason)
-        const failed = reasons.filter(r => r === "failed").length
-        const copies = reasons.length - failed
+        const copies = reasons.filter(r => r === "duplicate").length
+        const away = reasons.filter(r => r === "unavailable").length
+        const failed = reasons.length - copies - away
         if (filing.filed > 0)
             filedUnder = target.id
         notes = kept
-        result = { filed: filing.filed, failed: failed, copies: copies, name: target.name, deleted: 0, refusal: status === "ok" ? "" : status }
+        result = { filed: filing.filed, failed: failed, away: away, copies: copies, name: target.name, deleted: 0, refusal: status === "ok" ? "" : status }
         if (status === "not-allowed")
             settings.notAdmin = true
         sheet.hide()
         entries.drop(asked.filter(id => kept[id] === undefined && !open.has(id)))
-        land(status !== "ok" || failed > 0 ? systemButton : copies > 0 ? deleteButton : null)
+        land(status !== "ok" || failed + away > 0 ? systemButton : copies > 0 ? deleteButton : null)
     }
 
     // ---- deleting ----
@@ -297,6 +298,8 @@ RomPage {
             parts.push(qsTr("%Ln game(s) added to %1.", "%1 is a system", result.filed).arg(result.name))
         if (result.failed > 0)
             parts.push(qsTr("%Ln file(s) were not added.", "", result.failed))
+        if (result.away > 0)
+            parts.push(qsTr("%Ln file(s) are not on a connected drive.", "", result.away))
         if (result.copies > 0)
             parts.push(result.copies === 1 ? qsTr("This file is a copy of a game you have.") : qsTr("%Ln file(s) are copies of games you have.", "", result.copies))
         return parts.length > 0 ? parts : [resting]
@@ -304,7 +307,7 @@ RomPage {
     readonly property string resting: qsTr("Not every file here may be a game. Delete the ones you don't need.")
     readonly property color lineColor: working || settings.notAdmin || result === null ? Theme.text
         : result.refusal !== "" || result.failed > 0 ? Theme.errorText
-        : result.copies > 0 ? Theme.warningText : Theme.text
+        : result.away + result.copies > 0 ? Theme.warningText : Theme.text
 
     readonly property alias filing: filing
     readonly property alias removal: removal
@@ -341,7 +344,7 @@ RomPage {
                 page.settings.notAdmin = true
             const refusal = status === "ok" || status === "cancelled" ? "" : status
             if (refusal !== "" || page.deleted > 0)
-                page.result = { filed: 0, failed: 0, copies: 0, name: "", deleted: page.deleted, refusal: refusal }
+                page.result = { filed: 0, failed: 0, away: 0, copies: 0, name: "", deleted: page.deleted, refusal: refusal }
             page.land(status === "ok" ? null : deleteButton)
         }
     }
@@ -386,8 +389,9 @@ RomPage {
                 labelWeight: Font.Normal
                 label: file.name
                 labelElide: Text.ElideMiddle
-                detail: reason === "failed" ? page.wentWrong : reason === "duplicate" ? page.twinSentence(page.notes[file.id].twin_title ?? "") : file.detail
-                detailColor: reason === "failed" ? Theme.errorText : reason === "duplicate" ? Theme.warningText : Theme.text
+                detail: reason === "" ? file.detail : reason === "duplicate" ? page.twinSentence(page.notes[file.id].twin_title ?? "")
+                    : reason === "unavailable" ? qsTr("Not on a connected drive.") : page.wentWrong
+                detailColor: reason === "" ? Theme.text : reason === "duplicate" || reason === "unavailable" ? Theme.warningText : Theme.errorText
                 opacity: index === list.peekIndex && !activeFocus ? Theme.peekOpacity : 1
                 onActivated: page.toggle(index)
                 onActiveFocusChanged: {

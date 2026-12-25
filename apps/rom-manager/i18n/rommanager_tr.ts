@@ -617,6 +617,13 @@
     </message>
     <message numerus="yes">
         <location line="+2"/>
+        <source>%Ln file(s) are not on a connected drive.</source>
+        <translation>
+            <numerusform>%Ln dosya bağlı bir sürücüde değil.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
         <source>%Ln file(s) are copies of games you have.</source>
         <translation>
             <numerusform>%Ln dosya, sizde olan oyunların kopyası.</numerusform>
@@ -710,6 +717,11 @@
         <source>Add</source>
         <comment>Adds the chosen files to a system</comment>
         <translation>Ekle</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Not on a connected drive.</source>
+        <translation>Bağlı bir sürücüde değil.</translation>
     </message>
 </context>
 <context>

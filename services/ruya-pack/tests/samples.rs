@@ -40,7 +40,7 @@ fn staged(name: &str, stubs: &[&str]) -> (tempfile::TempDir, PathBuf) {
         std::fs::remove_dir_all(dir.join("payload")).unwrap();
     }
     for s in stubs {
-        put(&dir, s, b"stub payload, not a real program\n");
+        put(&dir, s, FILE);
     }
     (t, dir)
 }
@@ -144,6 +144,8 @@ fn the_windows_sample_builds_validates_and_inspects_with_the_system_ge_proton() 
     let (t, dir) = staged("hello-play-wine", WINE_STUBS);
     let (b, zip) = build(&dir, &[]);
     assert_ok(&b);
+    // What the check of the finished zip warns about is in build's own reply.
+    assert_eq!(b.json["warnings"][0]["code"], "resolve.not_checked");
     // Without a named system runner the dry run says it did not check; with one it resolves.
     let unchecked = run_p(&["validate"], &[&zip]);
     assert_ok(&unchecked);
@@ -178,11 +180,10 @@ fn the_windows_sample_builds_validates_and_inspects_with_the_system_ge_proton() 
 #[test]
 fn the_windows_sample_is_refused_by_a_system_ge_proton_older_than_min() {
     let (_t, dir) = staged("hello-play-wine", WINE_STUBS);
-    let (b, zip) = build(&dir, &[]);
-    assert_ok(&b);
+    assert_ok(&validate_folder(&dir));
     let o = run(&[
         "validate",
-        zip.to_str().unwrap(),
+        dir.to_str().unwrap(),
         "--system-proton-ge",
         "GE-Proton10-9",
     ]);

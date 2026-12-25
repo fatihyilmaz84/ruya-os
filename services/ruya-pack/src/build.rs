@@ -212,29 +212,33 @@ pub(crate) fn plan(
     Ok(planned)
 }
 
-/// `build`.
-pub fn run(args: &[String], ctx: &Context) -> Result<Reply, Stop> {
-    let _ = ctx;
-    let p = parse(args, &SPEC)?;
-    let dir = PathBuf::from(&p.positional[0]);
-    if !dir.is_dir() {
-        return Err(Stop::Usage(format!(
-            "{} is not a folder; build takes the package folder",
-            dir.display()
-        )));
+/// The file table of a package folder: what `build` writes as `play.files` and packs.
+pub struct Table {
+    planned: Vec<Planned>,
+}
+
+impl Table {
+    /// The text of `play.files`.
+    pub fn text(&self) -> String {
+        self.planned.iter().map(Planned::line).collect()
     }
-    let runners = validate::runners_from(&p)?;
-    let mut reply = Reply::default();
-    let listed = match FolderSource::new(&dir).entries() {
+}
+
+/// The table of the package folder `dir`. Nothing is written. `None` when the folder holds
+/// something no package may; the reasons are in `reply.problems`.
+pub fn table(
+    dir: &Path,
+    links_as_data: bool,
+    execs: &BTreeSet<&str>,
+    reply: &mut Reply,
+) -> Result<Option<Table>, Stop> {
+    let listed = match FolderSource::new(dir).entries() {
         Ok(e) => e,
         Err(problems) => {
             reply.problems = items(&problems);
-            return Ok(reply);
+            return Ok(None);
         }
     };
-    let execs: BTreeSet<&str> = p.all("exec").iter().map(String::as_str).collect();
-    let links_as_data = p.has("links-as-data");
-
     let signature = |path: &str| path == "play.sig" || path == "store.sig";
     for e in listed.iter().filter(|e| signature(&e.path)) {
         reply.warnings.push(Item::new(
@@ -253,17 +257,37 @@ pub fn run(args: &[String], ctx: &Context) -> Result<Reply, Stop> {
             || (e.kind == EntryKind::File && ROOT_FILES.contains(&e.path.as_str())))
     };
     let planned = plan(
-        &dir,
+        dir,
         &listed,
         &keep,
         links_as_data,
-        &execs,
+        execs,
         &mut reply.problems,
     )?;
     if !reply.problems.is_empty() {
-        return Ok(reply);
+        return Ok(None);
     }
-    let table: String = planned.iter().map(Planned::line).collect();
+    Ok(Some(Table { planned }))
+}
+
+/// `build`.
+pub fn run(args: &[String], ctx: &Context) -> Result<Reply, Stop> {
+    let _ = ctx;
+    let p = parse(args, &SPEC)?;
+    let dir = PathBuf::from(&p.positional[0]);
+    if !dir.is_dir() {
+        return Err(Stop::Usage(format!(
+            "{} is not a folder; build takes the package folder",
+            dir.display()
+        )));
+    }
+    let runners = validate::runners_from(&p)?;
+    let mut reply = Reply::default();
+    let execs: BTreeSet<&str> = p.all("exec").iter().map(String::as_str).collect();
+    let Some(table) = table(&dir, p.has("links-as-data"), &execs, &mut reply)? else {
+        return Ok(reply);
+    };
+    let (planned, table) = (&table.planned, table.text());
 
     // Where the zip goes.
     let out = match p.one("output") {
@@ -283,7 +307,7 @@ pub fn run(args: &[String], ctx: &Context) -> Result<Reply, Stop> {
 
     // The zip: files and empty folders, links only as table lines.
     let mut entries: Vec<zipw::Entry<'_>> = Vec::new();
-    for pl in &planned {
+    for pl in planned {
         match pl {
             Planned::File {
                 path,

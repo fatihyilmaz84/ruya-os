@@ -3947,6 +3947,68 @@ function Test-SourceLints {
     Test-AdrRefs
 }
 
+# RUY-2293: scripts\wait-for.sh, the agents' one way to wait, in Git's bash. No case depends on a time: the step
+# between two looks is a stand-in `sleep` where the case is about what happens during it.
+function Test-WaitFor {
+    . (Join-Path $PSScriptRoot "lib-bash.ps1")
+    $bash = Find-Bash
+    if (-not $bash) { Record "wait-for self-check: no bash found (Git for Windows' bash.exe)" $false; return }
+    $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-waitfor-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $fx | Out-Null
+    # As PowerShell 5.1's > and Tee-Object write it: UTF-16 with a byte order mark and CRLF.
+    Set-Content -LiteralPath (Join-Path $fx "a log.txt") -Value "start", "done: 7" -Encoding Unicode
+    $driver = @'
+cd "$1" || exit 9
+w=$2
+run() { echo "== $1"; shift; "$@" 2>&1; echo "exit $?"; }
+run utf16 bash "$w" "a log.txt" '^start' 60
+echo go > grow.txt
+run meanwhile bash -c 'sleep() { echo DONE >> grow.txt; }; export -f sleep; exec bash "$0" grow.txt "^DONE$" 60' "$w"
+printf 'one\ntwo\nthree\n' > short.txt
+run late bash "$w" short.txt never 3
+run nofile bash "$w" none.txt never 1
+# A step that takes 200 s of the clock ends the longest wait, whatever was asked: one step, not a count of them.
+run clock bash -c 'sleep() { echo x >> steps.txt; SECONDS=$((SECONDS + 200)); }; export -f sleep; exec bash "$0" short.txt never 9999' "$w"
+echo "steps $(wc -l < steps.txt)"
+run pattern bash "$w" short.txt 'x(' 1
+run args bash "$w" short.txt
+'@
+    $driverPath = Join-Path $fx "driver.sh"
+    [IO.File]::WriteAllText($driverPath, ($driver -replace "`r", "") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+    $argv = @($driverPath, $fx, (Join-Path $PSScriptRoot "wait-for.sh") | ForEach-Object { "`"$($_ -replace '\\', '/')`"" })
+    $r = Invoke-NativeCaptured $bash $argv "wait-for" -LimitMin 3
+    $case = @{}
+    foreach ($part in (($r.Text -replace "`r", "") -split '(?m)^== ')) {
+        if ($part -match '(?s)^(\w+)\n(.*)$') { $case[$Matches[1]] = $Matches[2].TrimEnd() }
+    }
+    $bad = @()
+    $want = [ordered]@{
+        utf16     = '^FOUND after \d+ s\nstart\ndone: 7\nexit 0$'
+        meanwhile = '^FOUND after \d+ s\ngo\nDONE\nexit 0$'
+        late      = '^STILL WAITING after \d+ s\ntwo\nthree\nexit 1$'
+        nofile    = '^NO FILE after \d+ s: none\.txt [^\n]*\nexit 3$'
+        clock     = '^STILL WAITING after 2\d\d s\ntwo\nthree\nexit 1\nsteps 1$'
+        pattern   = '(?s)usage: wait-for\.sh.*\nexit 2$'
+        args      = '(?s)^usage: wait-for\.sh.*\nexit 2$'
+    }
+    foreach ($name in $want.Keys) { if ("$($case[$name])" -notmatch $want[$name]) { $bad += "${name}: $($case[$name])" } }
+    if ($bad) { Write-Host "    $($bad -join "`n    ")" -ForegroundColor Yellow }
+    Record "wait-for self-check (found at once in a UTF-16 log and while waiting; not in time; no such file; by the clock, at most 180 s; wrong arguments)" (-not $bad)
+    Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+}
+
+# RUY-2293: scripts\cache-gaps.py on its own made-up session logs (pure Python, no packages).
+function Test-CacheGaps {
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $py) {
+        Write-Host "FAIL: python is not on PATH; scripts\cache-gaps.py needs it" -ForegroundColor Red
+        Record "cache-gaps self-check (python missing)" $false
+        return
+    }
+    & $py.Source -I (Join-Path $PSScriptRoot "cache-gaps.py") --self-test
+    Record "cache-gaps self-check (an expired cache, a compaction, a resumed agent, waits asked and run, --since)" ($LASTEXITCODE -eq 0)
+}
+
 # RUY-660: the self-checks of the scripts themselves need no build, so `docs` runs them too (revert-check
 # -Mode docs relies on it).
 function Test-ScriptSelfChecks {
@@ -3991,6 +4053,10 @@ function Test-ScriptSelfChecks {
     Test-QmlNameParsing
     Step "Targeted lints self-check (RUY-2077)"
     Test-TargetedLintsSelfCheck
+    Step "wait-for self-check (RUY-2293)"
+    Test-WaitFor
+    Step "cache-gaps self-check (RUY-2293)"
+    Test-CacheGaps
     Test-TranslationSelfCheck
     Test-LUpdateProjectSelfCheck
 }

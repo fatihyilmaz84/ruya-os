@@ -2,7 +2,8 @@
 
 mod common;
 use common::*;
-use ruya_pack::png;
+use ruya_pack::{pkg::Opened, png};
+use ruya_play_format::{EntryKind, FolderSource, Source, ZipSource};
 use serde_json::json;
 
 #[test]
@@ -114,9 +115,9 @@ fn symlink_traversal_and_case_collision_in_a_zip_fail_with_their_codes() {
             ("play.json", b"{}", 0o100644),
             ("play.files", b"", 0o100644),
             ("payload/link", b"run.sh", 0o120777), // a real symlink entry
-            ("payload/../escape", b"x", 0o100644),
-            ("payload/Game.dat", b"a", 0o100644),
-            ("payload/game.dat", b"b", 0o100644),
+            ("payload/../escape", FILE, 0o100644),
+            ("payload/Game.dat", FILE, 0o100644),
+            ("payload/game.dat", FILE, 0o100644),
         ]),
     )
     .unwrap();
@@ -157,7 +158,7 @@ fn a_bundled_wine_needs_its_licence_text_and_a_source() {
     // No licence text under licences/.
     let a = t.path().join("a");
     wine_with(&a, |_| {}, false, true);
-    let (b, _) = build(&a, &[]);
+    let b = validate_folder(&a);
     assert_eq!(problem_codes(&b), ["licence.text_missing"]);
     let p = &b.json["problems"][0];
     assert_eq!(p["path"], json!("/components/0/bundled/licence"));
@@ -167,7 +168,7 @@ fn a_bundled_wine_needs_its_licence_text_and_a_source() {
     // Text, but LGPL code without a source_url.
     let c = t.path().join("c");
     wine_with(&c, |_| {}, true, false);
-    let (b, _) = build(&c, &[]);
+    let b = validate_folder(&c);
     assert_eq!(problem_codes(&b), ["licence.source_missing"]);
     assert_eq!(
         b.json["problems"][0]["path"],
@@ -181,16 +182,16 @@ fn a_bundled_wine_needs_its_licence_text_and_a_source() {
         "licences/source-notes.txt",
         b"we have the source somewhere",
     );
-    let (b, _) = build(&c, &[]);
+    let b = validate_folder(&c);
     assert_eq!(problem_codes(&b), ["licence.source_missing"]);
-    put(&c, "sources/wine-9.20.tar.xz", b"source");
-    let (b, _) = build(&c, &[]);
+    put(&c, "sources/wine-9.20.tar.xz", FILE);
+    let b = validate_folder(&c);
     assert_ok(&b);
 
     // Both: ok, and a permissive licence needs no source.
     let d = t.path().join("d");
     wine_with(&d, |_| {}, true, true);
-    assert_ok(&build(&d, &[]).0);
+    assert_ok(&validate_folder(&d));
     let e = t.path().join("e");
     wine_with(
         &e,
@@ -201,8 +202,8 @@ fn a_bundled_wine_needs_its_licence_text_and_a_source() {
         false,
         false,
     );
-    put(&e, "licences/MIT.txt", b"MIT licence");
-    assert_ok(&build(&e, &[]).0);
+    put(&e, "licences/MIT.txt", LICENCE);
+    assert_ok(&validate_folder(&e));
 }
 
 #[test]
@@ -220,7 +221,7 @@ fn art_problems_name_the_file_and_the_fix() {
         "art/hero.png",
         &png::solid(2400, 1200, [1, 2, 3, 255]),
     );
-    let (b, _) = build(&dir, &[]);
+    let b = validate_folder(&dir);
     assert_eq!(problem_codes(&b), ["art.aspect_ratio"]);
     let p = &b.json["problems"][0];
     assert_eq!(p["path"], json!("art/hero.png"));
@@ -314,15 +315,15 @@ fn licence_files_match_by_whole_words_not_by_substring() {
     wine_with(&a, |_| {}, false, true);
     put(&a, "licences/swineherd.txt", LICENCE);
     put(&a, "licences/winery/readme.txt", LICENCE);
-    let (b, _) = build(&a, &[]);
+    let b = validate_folder(&a);
     assert_eq!(problem_codes(&b), ["licence.text_missing"]);
     // A folder named for the component counts, and so does the licence id as a file name.
     put(&a, "licences/Wine/COPYING.LIB", LICENCE);
-    assert_ok(&build(&a, &[]).0);
+    assert_ok(&validate_folder(&a));
     let c = t.path().join("c");
     wine_with(&c, |_| {}, false, true);
     put(&c, "licences/LGPL-2.1-or-later.txt", LICENCE);
-    assert_ok(&build(&c, &[]).0);
+    assert_ok(&validate_folder(&c));
 }
 
 #[test]
@@ -381,6 +382,36 @@ fn program(machine: u16, magic: u16) -> Vec<u8> {
     b
 }
 
+/// `validate` on the zip form of the package folder `dir`, the zip held in memory: only the reader
+/// differs from the folder's check.
+fn validate_zipped(dir: &std::path::Path) -> ruya_pack::Outcome {
+    let folder = FolderSource::new(dir);
+    let files: Vec<(String, Vec<u8>)> = folder
+        .entries()
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == EntryKind::File)
+        .map(|e| {
+            let bytes = std::fs::read(dir.join(&e.path)).unwrap();
+            (e.path, bytes)
+        })
+        .collect();
+    let entries: Vec<(&str, &[u8], u32)> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice(), 0o100644))
+        .collect();
+    let zip = raw_zip(&entries);
+    let opened = Opened {
+        path: "in-memory.play.zip".into(),
+        is_dir: false,
+        file_bytes: zip.len() as u64,
+        source: Box::new(ZipSource::new(std::io::Cursor::new(zip)).unwrap()),
+    };
+    let checked = ruya_pack::validate::check(&*opened.source, &[], opened.file_bytes);
+    let reply = ruya_pack::validate::report(&opened, checked);
+    ruya_pack::Outcome::of("validate", Ok(reply))
+}
+
 /// The `run.needs_multiarch` warnings of `o`: where, and what the message names.
 fn multiarch_warnings(o: &ruya_pack::Outcome) -> Vec<(String, String)> {
     assert_ok(o); // a warning never changes the exit code
@@ -413,16 +444,13 @@ fn a_32_bit_windows_program_without_multiarch_is_a_warning() {
         wine_with(&dir, edit, true, true);
         put(&dir, game, exe);
         put(&dir, "payload/redist/setup.exe", &i386);
-        let (built, zip) = build(&dir, &[]);
-        let from = [
-            built,
-            run_p(&["validate"], &[&dir]),
-            run_p(&["validate"], &[&zip]),
-        ]
-        .map(|o| multiarch_warnings(&o));
-        assert_eq!(from[0], from[1], "{name}: build and the folder");
-        assert_eq!(from[0], from[2], "{name}: build and the zip");
-        from[0].clone()
+        let folder = multiarch_warnings(&validate_folder(&dir));
+        assert_eq!(
+            folder,
+            multiarch_warnings(&validate_zipped(&dir)),
+            "{name}: the folder and the zip"
+        );
+        folder
     };
     let at = |path: &str, file: &str| (path.to_string(), file.to_string());
     let main = vec![at("/run/command/0", game)];
@@ -486,7 +514,7 @@ fn a_proton_package_gets_the_multiarch_warning_and_a_native_one_does_not() {
                 json!([{"id": "proton", "type": "proton", "source": "system", "min": "10.0"}]);
         }
         put(&dir, "play.json", m.to_string().as_bytes());
-        let (built, _) = build(&dir, &[]);
-        assert_eq!(multiarch_warnings(&built).len(), n, "{name}");
+        let checked = validate_folder(&dir);
+        assert_eq!(multiarch_warnings(&checked).len(), n, "{name}");
     }
 }

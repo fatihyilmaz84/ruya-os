@@ -4,10 +4,11 @@ mod common;
 use common::*;
 use serde_json::json;
 
-fn built(t: &std::path::Path, edit: impl FnOnce(&mut serde_json::Value)) -> std::path::PathBuf {
+/// A Windows package as a folder with its table. No test here is about the zip.
+fn package(t: &std::path::Path, edit: impl FnOnce(&mut serde_json::Value)) -> std::path::PathBuf {
     let dir = t.join("g");
     wine_with(&dir, edit, true, true);
-    assert_ok(&build(&dir, &[]).0);
+    assert_ok(&validate_folder(&dir));
     dir
 }
 
@@ -20,7 +21,7 @@ fn resolution(dir: &std::path::Path, flags: &[&str]) -> ruya_pack::Outcome {
 #[test]
 fn newest_takes_the_system_runner_when_it_is_newer_and_the_bundled_one_otherwise() {
     let t = tempfile::tempdir().unwrap();
-    let dir = built(t.path(), |_| {});
+    let dir = package(t.path(), |_| {});
     let o = resolution(&dir, &["--system-wine", "10.2"]);
     assert_ok(&o);
     assert_eq!(o.json["resolution"][0]["runner"], json!("system"));
@@ -42,7 +43,7 @@ fn newest_takes_the_system_runner_when_it_is_newer_and_the_bundled_one_otherwise
 #[test]
 fn max_major_fences_the_system_runner() {
     let t = tempfile::tempdir().unwrap();
-    let dir = built(t.path(), |m| m["components"][0]["max_major"] = json!(9));
+    let dir = package(t.path(), |m| m["components"][0]["max_major"] = json!(9));
     let o = resolution(&dir, &["--system-wine", "10.2"]);
     assert_ok(&o);
     assert_eq!(
@@ -57,7 +58,7 @@ fn max_major_fences_the_system_runner() {
 #[test]
 fn a_system_only_component_that_cannot_be_served_is_a_problem_with_its_cause() {
     let t = tempfile::tempdir().unwrap();
-    let dir = built(t.path(), |m| {
+    let dir = package(t.path(), |m| {
         m["components"][0]["source"] = json!("system");
         m["components"][0]["min"] = json!("11.0");
         m["components"][0]
@@ -90,14 +91,14 @@ fn a_system_only_component_that_cannot_be_served_is_a_problem_with_its_cause() {
 #[test]
 fn without_a_runner_list_the_dry_run_is_skipped_and_says_so() {
     let t = tempfile::tempdir().unwrap();
-    let dir = built(t.path(), |_| {});
+    let dir = package(t.path(), |_| {});
     let o = resolution(&dir, &[]);
     assert_ok(&o);
     assert_eq!(o.json["warnings"][0]["code"], json!("resolve.not_checked"));
     assert!(o.json["resolution"].is_null());
     // A bundled-only component needs no list.
     let t2 = tempfile::tempdir().unwrap();
-    let dir2 = built(t2.path(), |m| {
+    let dir2 = package(t2.path(), |m| {
         m["components"][0]["source"] = json!("bundled")
     });
     let o = resolution(&dir2, &[]);
@@ -118,9 +119,7 @@ fn emulators_and_proton_ge_have_their_own_flags() {
         m["run"] = json!({"runner": "proton", "component": "proton", "command": ["${payload}/StarHopper.exe"]});
     };
     wine_with(&dir, edit, true, true);
-    // Windows' virus scanner blocks this package with a stand-in that starts like a program.
-    put(&dir, "payload/StarHopper.exe", FILE);
-    assert_ok(&build(&dir, &[]).0);
+    assert_ok(&validate_folder(&dir));
     let o = resolution(
         &dir,
         &[
@@ -148,7 +147,7 @@ fn emulators_and_proton_ge_have_their_own_flags() {
 #[test]
 fn inspect_prints_the_resolution_next_to_the_tested_version() {
     let t = tempfile::tempdir().unwrap();
-    let dir = built(t.path(), |_| {});
+    let dir = package(t.path(), |_| {});
     let o = run_p(&["inspect", "--system-wine", "10.2"], &[&dir]);
     assert_ok(&o);
     assert!(
@@ -169,13 +168,9 @@ fn a_bundled_valve_proton_is_not_replaced_by_the_system_ge_proton_but_a_ge_copy_
     // No runner.json: the copy is Valve's proton, started through its default entry `proton`.
     let a = t.path().join("a");
     wine_with(&a, edit, true, true);
-    put(
-        &a,
-        "components/proton/proton",
-        b"A stand-in for Valve's proton: no program.\n",
-    );
+    put(&a, "components/proton/proton", FILE);
     put(&a, "licences/proton-BSD-3-Clause.txt", LICENCE);
-    assert_ok(&build(&a, &[]).0);
+    assert_ok(&validate_folder(&a));
     let o = resolution(&a, &["--system-proton-ge", "GE-Proton10-9"]);
     assert_ok(&o);
     assert!(
@@ -198,11 +193,7 @@ fn a_bundled_valve_proton_is_not_replaced_by_the_system_ge_proton_but_a_ge_copy_
     // The same package with a runner.json that declares proton-ge: the system GE-Proton counts.
     let b = t.path().join("b");
     wine_with(&b, edit, true, true);
-    put(
-        &b,
-        "components/proton/bin/proton",
-        b"This file takes the place of the start script of a GE-Proton in this test. It holds only these words.\n",
-    );
+    put(&b, "components/proton/bin/proton", FILE);
     put(
         &b,
         "components/proton/runner.json",
@@ -210,7 +201,7 @@ fn a_bundled_valve_proton_is_not_replaced_by_the_system_ge_proton_but_a_ge_copy_
             "arch": "x86_64", "entry": {"proton": "bin/proton"}}"#,
     );
     put(&b, "licences/proton-BSD-3-Clause.txt", LICENCE);
-    assert_ok(&build(&b, &[]).0);
+    assert_ok(&validate_folder(&b));
     let o = resolution(&b, &["--system-proton-ge", "GE-Proton10-9"]);
     assert_ok(&o);
     assert_eq!(o.json["resolution"][0]["runner"], json!("system"));
@@ -219,18 +210,14 @@ fn a_bundled_valve_proton_is_not_replaced_by_the_system_ge_proton_but_a_ge_copy_
     // read leniently: the launcher and the importer parse the same file the same way.
     let c = t.path().join("c");
     wine_with(&c, edit, true, true);
-    put(
-        &c,
-        "components/proton/bin/proton",
-        b"This file takes the place of the start script of a GE-Proton in this test. It holds only these words.\n",
-    );
+    put(&c, "components/proton/bin/proton", FILE);
     put(
         &c,
         "components/proton/runner.json",
         br#"{"family": "proton-ge", "version": "GE-Proton9-20"}"#,
     );
     put(&c, "licences/proton-BSD-3-Clause.txt", LICENCE);
-    let o = build(&c, &[]).0;
+    let o = validate_folder(&c);
     assert_eq!(problem_codes(&o), vec!["runner.missing_field"]);
     assert_eq!(
         o.json["problems"][0]["path"],
@@ -245,7 +232,7 @@ fn a_bundled_valve_proton_is_not_replaced_by_the_system_ge_proton_but_a_ge_copy_
 #[test]
 fn a_bundled_component_names_no_runner_and_needs_none() {
     let t = tempfile::tempdir().unwrap();
-    let dir = built(t.path(), |m| {
+    let dir = package(t.path(), |m| {
         m["components"][0]["source"] = json!("bundled")
     });
     // No runner.json in the copy, no list, and a list of another family: bundled each time.
@@ -268,7 +255,7 @@ fn a_bundled_component_names_no_runner_and_needs_none() {
 #[test]
 fn every_result_object_carries_its_schema_number() {
     let t = tempfile::tempdir().unwrap();
-    let dir = built(t.path(), |_| {});
+    let dir = package(t.path(), |_| {});
     for a in [
         vec!["validate", "--json", dir.to_str().unwrap()],
         vec!["inspect", "--json", dir.to_str().unwrap()],

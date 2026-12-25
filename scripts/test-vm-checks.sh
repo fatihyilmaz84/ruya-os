@@ -6072,6 +6072,48 @@ def disk_uuid():
     disk_p = os.path.join(rt, "ntfs-disk")
     disk = open(disk_p, "rb").read(32) if os.path.exists(disk_p) else b""
     return disk[11:20].decode() if disk[3:8] == b"EXFAT" else "6257-3969" if disk[3:8] in (b"MSDOS", b"NTFS ") else ""
+# RUY-2239 (drive-door): the fixture apps that run, from $rt/door-apps, and what the probe of each has written by now:
+# vm-platform-probe.py drive's lines for each file the check made. A is allowed roms.nes, B nothing.
+door_apps = os.path.join(rt, "door-apps")
+def apps_running():
+    return open(door_apps).read().split() if os.path.exists(door_apps) else []
+def door_log(app):
+    return os.path.join(rt, "home", ".var", "app", app, "data", "platform.log")
+if tool == "doorapp":
+    # door_failed: OpenRom answers failed for the absent drive; door_tells: B learns that the game is on one; door_leaks: the
+    # record has the location; door_stays: available stays true; door_lost: the game does not open again; door_signal: A is
+    # sent a signal of Roms.
+    import hashlib, json
+    place = json.load(open(os.path.join(rt, "state", "index.json"), encoding="utf-8"))["locations"][0]
+    there = disk_uuid() == place["fs_uuid"]
+    for app in apps_running():
+        log, first = door_log(app), app.endswith("A")
+        data = os.path.dirname(log)
+        said = open(log).read() if os.path.exists(log) else ""
+        new = "" if said else "register ok\nheld ok \ndrive ready\n"
+        for n in "123":
+            if not os.path.exists(os.path.join(data, "step-" + n)) or "step-%s " % n in said:
+                continue
+            asked = json.load(open(os.path.join(data, "drive.json")))["open"]
+            game = os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "RuyaOS", "ROMs", "nes", asked, "drive.nes")
+            status = "not-allowed"
+            if first or (not there and "door_tells" in bugs):
+                status = "ok" if there and not (n == "3" and "door_lost" in bugs) else "failed" if "door_failed" in bugs else "unavailable"
+            members = "1 drive.nes=" + hashlib.sha1(open(game, "rb").read()).hexdigest() if status == "ok" else "0 "
+            keys = "art,available,discs,hashes,header,id,identified,%smembers,system,title" % ("location," if "door_leaks" in bugs else "")
+            listed = "ok %s %s" % ("true" if there or "door_stays" in bugs else "false", keys) if first else "not-allowed"
+            new += "listed-%s %s\nmissing-%s not-allowed\nstep-%s %s %s\n" % (n, listed, n, n, status, members)
+            if n == "3":
+                new += "listening\n"
+                if first and "door_signal" in bugs:
+                    new += "signal org.ruyaos.Platform1.Roms.HeldChanged -1\n"
+        open(log, "a", newline="\n").write(new)
+    sys.exit(0)
+if tool == "systemctl" and "list-units" in args:
+    for app in apps_running():
+        if "app-flatpak-%s-*.scope" % app in args:
+            print("app-flatpak-%s-7.scope loaded active running" % app)
+    sys.exit(0)
 if tool == "systemctl":
     gamedata = args[-1:] == ["ruya-gamedata.service"]
     if gamedata and args[0] == "stop":
@@ -6301,6 +6343,27 @@ if tool == "busctl":
             os.rmdir(kept)
             open(back, "w").close()
     drive_pulls()
+    if "org.ruyaos.Platform1" in args or "org.ruyaos.Session1" in args:
+        # RUY-2239 (drive-door): Manage and Session1, as far as the mode calls them. door_refused: the key is not stored.
+        member, rest = args[args.index("call") + 4], args[args.index("call") + 6:]
+        running = apps_running()
+        if member == "Launch":
+            running.append(rest[0])
+            print('ss "ok" "ruya-app-ruya-p1-%s.service"' % rest[0])
+        elif member == "Stop":
+            running = [app for app in running if app not in rest[0]]
+            print('s "ok"')
+        elif member == "ListRunning":
+            print("aa{sv} 0")
+        elif member == "NotifyLifecycle":
+            app = next(a for a in running if a in rest[1])
+            open(door_log(app), "a", newline="\n").write("signal org.ruyaos.Platform1.Lifecycle.Resume %s\n" % rest[3])
+            print('s "ok"')
+        else:
+            open(os.path.join(rt, "door-calls"), "a", newline="\n").write("%s %s\n" % (member, " ".join(rest)))
+            print('s "%s"' % ("failed" if "door_refused" in bugs and member == "SetPermission" else "ok"))
+        open(door_apps, "w", newline="\n").write("".join(app + "\n" for app in running))
+        sys.exit(0)
     if "org.ruyaos.Devices1" in args:
         # RUY-1745: a stick unmounted under the service (the scan's unplug) is not listed until it is mounted again.
         gone = "no_stick" in bugs or os.path.exists(os.path.join(rt, "unplugged"))
@@ -8340,6 +8403,64 @@ for case in "ck_no_job:FAIL: exFAT, added again, AddLocation answers 'sss \"ok\"
     rm -rf "$rt/pulled"
 done
 rm -rf "$rt/ntfs-disk" "$rt/pulled" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/state/pending.json" "$rt/scsi_debug" "$rt/drop_caches" "$rt/sys" "$rt/move-job"
+
+#@@ section roms-drive-door uses roms-fake
+# RUY-2239: drive-door, a sandboxed app at the ROM door while its game's drive goes and comes. The apps' side is
+# vm-platform-check.sh itself; only what needs a Flatpak or another user is replaced, and an app's log is the fake's.
+cat > "$rt/plat-check.sh" <<SHIMEOF
+. "$here/vm-platform-check.sh"
+signed_in() { pid=p1; user=ruya-p1; home="$rt/home"; }
+runuser() { while [ "\$1" != -- ]; do shift; done; shift; "\$@"; }
+setup_apps() { case ",\${FAKE_BUG:-}," in *,door_no_apps,*) bad "flatpak install of the test apps failed"; return 1 ;; esac; ok "test apps installed"; }
+drop_apps() { echo dropped >> "$rt/door-calls"; }
+wait_line() { "$realpy" "$rt/fake.py" doorapp; grep -qsE "\$2" "\$(log_of "\$1")"; }
+SHIMEOF
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+mkdir -p "$rt/sys/class/scsi_device/3:0:0:0/device" "$rt/sys/class/scsi_host/host3"
+door() { rm -rf "$rt/home" "$rt/door-apps" "$rt/door-calls" "$rt/pulled"; ROMS_PLAT_CHECK="$rt/plat-check.sh" roms drive-door; }
+out="$(door)"
+for want in "at the service's start, the game is available" "with the drive in, A's ListRoms has the game with available true and no key but" \
+    "with the drive in, A's OpenRom of the game: ok 1 drive.nes=" "with the drive in, B, without a grant, is not-allowed for the game as for" \
+    "pulled out, OpenEntry is unavailable" "pulled out, A's ListRoms has the game with available false and no key but" \
+    "pulled out, A's OpenRom of the game: unavailable 0" "pulled out, A's OpenRom of an id no entry has: not-allowed" \
+    "pulled out, B, without a grant, is not-allowed for the game as for" "plugged in again, the game is available" \
+    "plugged in again, A's ListRoms has the game with available true and no key but" "plugged in again, A's OpenRom of the game: ok 1 drive.nes=" \
+    "no signal told A that" "no signal told B that"; do
+    expect_contains "roms drive-door: $want" "$out" "PASS: $want"
+done
+expect_contains "roms drive-door: ends passed" "$out" "ALL CHECKS PASSED"
+expect_lacks "roms drive-door: no FAIL when all is well" "$out" "FAIL"
+[ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/door-instances" ] && [ ! -s "$rt/door-apps" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
+    && grep -q '^ClearPermission p1 .*A roms.nes$' "$rt/door-calls" && [ "$(tail -n 1 "$rt/door-calls")" = dropped ] \
+    && pass "roms drive-door: the disk, the planted index, the apps and the key are gone afterwards" || fail "roms drive-door: left the disk, its index, an app or the key: $(cat "$rt/door-calls")"
+for case in "door_no_apps:FAIL: flatpak install of the test apps failed" "door_refused:FAIL: SetPermission roms.nes for A" \
+    "door_failed:FAIL: pulled out, A's OpenRom of the game: 'step-2 failed 0', want 'step-2 unavailable 0'" \
+    "door_tells:FAIL: pulled out, B, without a grant: 'listed-2 not-allowed,missing-2 not-allowed,step-2 unavailable 0'" \
+    "door_leaks:FAIL: with the drive in, A's ListRoms: 'listed-1 ok true art,available,discs,hashes,header,id,identified,location," \
+    "door_stays:FAIL: pulled out, A's ListRoms: 'listed-2 ok true" "door_lost:FAIL: plugged in again, A's OpenRom of the game: 'step-3" \
+    "door_signal:FAIL: A was told: signal org.ruyaos.Platform1.Roms.HeldChanged"; do
+    out="$(FAKE_BUG="${case%%:*}" door)"
+    expect_contains "roms drive-door: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "roms drive-door: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+    [ "$(tail -n 1 "$rt/door-calls")" = dropped ] && [ ! -e "$rt/ntfs-disk" ] \
+        && pass "roms drive-door: ${case%%:*} leaves no app and no disk" || fail "roms drive-door: ${case%%:*} left an app or the disk"
+done
+# A drive-door that was killed: its file of instances is there. `clean` takes the apps and the key; without that file it
+# touches no app (vm-platform-check.sh calls it with its own installed).
+killed() { rm -f "$rt/door-calls"; mkdir -p "$rt/work"; printf 'ruya-app-x.service\n' > "$rt/work/door-instances"; ROMS_PLAT_CHECK="$rt/plat-check.sh" roms clean; }
+out="$(killed)"
+grep -q '^ClearPermission p1 .*A roms.nes$' "$rt/door-calls" && [ "$(tail -n 1 "$rt/door-calls")" = dropped ] && [ ! -e "$rt/work/door-instances" ] \
+    && pass "roms clean: a killed drive-door's apps and key are removed" || fail "roms clean after a killed drive-door: $out $(cat "$rt/door-calls")"
+expect_lacks "roms clean: no FAIL after a killed drive-door" "$out" "FAIL"
+rm -f "$rt/door-calls"
+out="$(ROMS_PLAT_CHECK="$rt/plat-check.sh" roms clean)"
+[ ! -e "$rt/door-calls" ] && pass "roms clean: without a killed drive-door no app is touched" || fail "roms clean touched the apps: $(cat "$rt/door-calls")"
+echo 'signed_in() { bad "nobody is signed in"; return 1; }' >> "$rt/plat-check.sh"
+out="$(killed)"
+[ "$(cat "$rt/door-calls")" = dropped ] && [ ! -e "$rt/work/door-instances" ] \
+    && pass "roms clean: with nobody signed in the killed drive-door's apps still go" || fail "roms clean with nobody signed in: $out $(cat "$rt/door-calls")"
+expect_lacks "roms clean: no FAIL with nobody signed in" "$out" "FAIL"
+rm -rf "$rt/ntfs-disk" "$rt/pulled" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/sys" "$rt/home"
 
 #@@ section roms-room uses roms-fake
 # RUY-2204: room, a big game's import measured while the mover files it.

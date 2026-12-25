@@ -4,7 +4,7 @@ that is not ruya-platform without reading its request, and closes, so the probe'
 gets EPIPE while the refusal is already queued (SOCK_SEQPACKET keeps it). helper() must still read that
 refusal. The sockets, the pidfd and the sleep are fakes, so this runs on a host without AF_UNIX
 SOCK_SEQPACKET. Also (RUY-1307) the probe's `roms` flow and (RUY-2140) its `covers` flow over a fake
-connection, and (RUY-1723) the 64-bit types of vm-roms-probe.py's codec. Run by scripts/test-vm-checks.sh. Prints "    ok   ..." and "    FAIL ..." lines like that
+connection, (RUY-2239) its `drive` flow, and (RUY-1723) the 64-bit types of vm-roms-probe.py's codec. Run by scripts/test-vm-checks.sh. Prints "    ok   ..." and "    FAIL ..." lines like that
 script; exit 1 on a failure."""
 import hashlib
 import importlib.util
@@ -265,6 +265,62 @@ check("covers: the stalled app sends its calls, and reads the replies only at th
 got, conn, closed = run_covers(["stall-1", "stall-2", "stall-end"], stall=2, cut=1)
 check("covers: a stalled app whose connection is cut says so and sends no more",
       got[:3] == ["stall ready", "stalled-1 1 BrokenPipeError", "stalled-2 1 BrokenPipeError"], "\n".join(got))
+
+# RUY-2239: the drive flow: at each of the check's files the entry's record, an id no entry has, then the entry.
+
+
+class DriveConn(FakeConn):
+    """ONE is on a drive that is away at the second step; `granted` false: the app has no grant."""
+
+    granted = True
+
+    def call(self, dest, path, iface, member, sig="", args=()):
+        self.calls.append((member, sig, args))
+        step = sum(c[0] == "ListRoms" for c in self.calls)
+        if not self.granted:
+            return ("not-allowed", []), []
+        if member == "ListRoms":
+            record = lambda eid, here: [("title", ("s", "t")), ("id", ("s", eid)), ("available", ("b", here))]  # noqa: E731
+            return ("ok", [record(BIG, True), record(ONE, step != 2)]), []
+        if args[0] != ONE:
+            return ("not-allowed", []), []
+        if step == 2:
+            return ("unavailable", []), []
+        self.next_fd += 1
+        return ("ok", [("drive.nes", 0)]), [self.next_fd - 1]
+
+
+def run_drive(files, granted=True):
+    work = tempfile.mkdtemp()
+    with open(os.path.join(work, "drive.json"), "w") as f:
+        json.dump({"system": "nes", "open": ONE, "missing": GHOST}, f)
+    for name in files:
+        open(os.path.join(work, name), "w").close()
+    closed = []
+    probe.os = types.SimpleNamespace(path=os.path, close=closed.append)
+    ticks = iter(range(0, 10 ** 6, 100))
+    probe.time = types.SimpleNamespace(monotonic=lambda: next(ticks), sleep=lambda seconds: None)
+    conn, log = DriveConn(os.path.join(work, "none")), io.StringIO()
+    conn.granted = granted
+    try:
+        probe.drive(rp, conn, work, log)
+    finally:
+        probe.os = os
+        shutil.rmtree(work)
+    return log.getvalue().splitlines(), conn, closed
+
+
+got, conn, closed = run_drive(["step-1", "step-2", "step-3"])
+KEYS = "available,id,title"
+check("drive: the record, the missing id and the entry at each step",
+      got == ["drive ready", "listed-1 ok true " + KEYS, "missing-1 not-allowed", "step-1 ok 1 drive.nes=" + sha(100),
+              "listed-2 ok false " + KEYS, "missing-2 not-allowed", "step-2 unavailable 0 ",
+              "listed-3 ok true " + KEYS, "missing-3 not-allowed", "step-3 ok 1 drive.nes=" + sha(101)], "\n".join(got))
+check("drive: ListRoms is asked for the system's first page", conn.calls[0] == ("ListRoms", "suu", ("nes", 0, 500)), conn.calls[0])
+check("drive: every fd is closed", closed == [100, 101], closed)
+got, conn, closed = run_drive(["step-1"], granted=False)
+check("drive: without a grant only the refusals, and a step that never comes ends it",
+      got == ["drive ready", "listed-1 not-allowed", "missing-1 not-allowed", "step-1 not-allowed 0 ", "no step-2"], "\n".join(got))
 
 got, conn, closed = run_roms(request_error="org.freedesktop.DBus.Error.AccessDenied")
 check("roms: a refused request is logged and nothing waits for an answer",
