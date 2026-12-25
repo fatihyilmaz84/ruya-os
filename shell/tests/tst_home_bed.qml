@@ -89,6 +89,18 @@ Item {
             compare([bed.settledRight, bed.settledTop].map(Math.round), [bed.textRight, bed.textTop].map(Math.round), where + ": the bar's light has the same place")
         }
 
+        // A shell is made before it has a size, and the rows' shade takes its strength from their place: a number then too.
+        function test_a_shell_without_a_size_has_numbers_for_the_shade() {
+            host.width = host.height = 0
+            tc.shell = createTemporaryObject(shellComponent, host)
+            compare(tc.shell.u, 0)
+            compare([column().cardWidth, column().rowsTop, find("homeRowsShade").namesTop], [0, 0, 0])
+            host.width = 1920
+            host.height = 1080
+            fuzzyCompare(find("homeRowsShade").namesTop, column().rowsTop + column().rowHeight - column().nameHeight, 0.01)
+            verify(column().cardWidth > 0)
+        }
+
         // At rest and in the rows, where the hero stays and where it fades out: the bed's top line is then 134 above the row's title.
         function test_the_bed_is_at_the_words_data() {
             return [{ tag: "1080p", h: 1080, scale: 100, overscan: 0.05, hero: true }, { tag: "720p", h: 720, scale: 100, overscan: 0.05, hero: true },
