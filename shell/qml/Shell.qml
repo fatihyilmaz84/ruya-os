@@ -240,17 +240,25 @@ FocusScope {
         return run ? run.appId : record.appId
     }
 
-    // The app in front is a game (RUY-1856): the Library item of what its instance runs has kind "game". The
-    // instance's own `item` first (also the "steam:<appid>" of a Steam child, which the cards show as Steam), else the
-    // item it is shown as (`itemOfRun`). An instance no Library item names, or a window with no instance, is not a game:
-    // nothing is shown over what the shell cannot name. The Library kind is the only test, no application id is listed here. Reads `Library.items`, so it follows the list.
-    readonly property bool frontIsGame: {
-        const run = focusedApp ? instanceOfWindow(recordOf(focusedApp)) : undefined
-        if (!run || Library.items.length === 0)
-            return false
+    // What the app in front is (RUY-1856): "game" or "app", "" while that cannot be said (nothing in front; Session1 has not
+    // named the window's instance or not listed it; the Library is not there). One property, so that nobody sees the step from
+    // one to another in halves. The Library item of what its instance runs says it: the instance's own `item` first (also the
+    // "steam:<appid>" of a Steam child, which the cards show as Steam), else the item it is shown as (`itemOfRun`). An
+    // instance no Library item names, or a window with no instance, is an app: nothing is shown over what the shell cannot
+    // name. The Library kind is the only test, no application id is listed here. Reads `Library.items`, so it follows the list.
+    readonly property string frontKind: {
+        const record = focusedApp ? recordOf(focusedApp) : undefined
+        if (!record || !Library.available)
+            return ""
+        const run = instanceOfWindow(record)
+        if (!run)
+            return record.pending || record.instance !== "" ? "" : "app"
+        if (Library.items.length === 0)
+            return "app"
         const own = Library.item(run.item)
-        return (own.id !== undefined ? own : itemOfRun(run)).kind === "game"
+        return (own.id !== undefined ? own : itemOfRun(run)).kind === "game" ? "game" : "app"
     }
+    readonly property bool frontIsGame: frontKind === "game"
 
     // What is in front, for the toasts (`Notifications.front`, 02 §5.1): "app" a game or an app, which they keep away from,
     // and the launch or closing splash of one; "own" one of the console's own apps (RUY-1877, `Library.consoleApps`: the ROM
@@ -1829,7 +1837,7 @@ FocusScope {
     // opens when the prompt closes, if seat 1 is still held then (RUY-122 round 2).
     // A game that ended keeps its window for a moment (Session1 and the compositor tell it in no order), so no
     // Hub opens over one, and a Hub the lost pad opened closes when its game leaves Session.running, unless the
-    // player has gone into a panel or the power choices (it works over Home too, and B closes it), or another
+    // player has gone to another tab (it works over Home too, and B closes it), or another
     // running app is or would come in front while player 1's seat is held (the Hub is then that app's).
     property bool player1Held: false
     property bool lostPadHubPending: false
@@ -3275,7 +3283,6 @@ FocusScope {
                                      - (sectionNav.bellWidth + Theme.spaceM * root.u)
         // What the Hub's panel leaves beside it, and what the glyphs that lead the tray over the Hub take of it.
         readonly property real hubRoom: root.width - root.marginX - systemPanel.panelRight - Theme.spaceM * root.u
-        readonly property real glyphsWidth: hubGlyphs.fullWidth + Theme.spaceL * root.u
         // Every device that earns a chip, in the order the slots are given out (T-301): pads and headsets
         // before mice, keyboards and the rest, each group lowest first (the service sorts that way), so
         // three full pads are not pushed out by a mouse at 5 % (that one shows in Settings and in its toast).
@@ -3306,7 +3313,7 @@ FocusScope {
         // The pill stops growing here however much room there is (T-312): the name elides.
         readonly property real nameCap: 220 * root.u
         readonly property real nameWidth: Math.max(nameMin, Math.min(nameFull, nameCap,
-                                                                           (overHub ? Math.min(room, hubRoom - glyphsWidth) : room) - fixedWidth - Theme.spaceS * root.u
+                                                                           (overHub ? Math.min(room, hubRoom - hubGlyphs.widthOf(true, true)) : room) - fixedWidth - Theme.spaceS * root.u
                                                                            - (fit.battery ? batteryWidth(chipCount, moreCompact) : 0)))
 
         // Probes of the real fonts, never shown: a chip is budgeted with its percentage in the widest
@@ -3357,21 +3364,21 @@ FocusScope {
             return Object.assign({ battery: true, name: false, players: false }, whole, { chips: 0, compact: true })
         }
         // Over the Hub (04 §5.11): what a page shows and the two glyphs, less what the panel leaves no room for. First the battery
-        // chips go, down to none, then the name, the other players, the glyphs and the avatar; with no room for the clock
-        // there is no tray.
+        // chips go, down to none, then the name, the other players, the network's glyph, the muted microphone's (nothing
+        // else on the screen says it) and the avatar; with no room for the clock there is no tray.
         function fitOverHub(page, most) {
             const forms = batteryForms()
             const from = forms.findIndex(f => f.chips === page.chips && f.compact === page.compact)
             const tries = forms.slice(Math.max(0, from)).map(f => Object.assign({}, page, f))
             let left = Object.assign({}, page, { battery: false, chips: 0 })
             tries.push(left)
-            for (const item of ["name", "players", "glyphs", "avatar"]) {
+            for (const item of ["name", "players", "network", "mic", "avatar"]) {
                 left = Object.assign({}, left, { [item]: false })
                 tries.push(left)
             }
             return tries.find(f => trayWidth(f) <= most + 0.5) ?? Object.assign({}, left, { clock: false })
         }
-        readonly property var whole: ({ clock: true, avatar: true, glyphs: true })
+        readonly property var whole: ({ clock: true, avatar: true, network: true, mic: true })
         // The battery group's forms, best first.
         function batteryForms() {
             const most = Math.min(statusTray.batteryDevices.length, Batteries.chips.length)
@@ -3379,18 +3386,20 @@ FocusScope {
             return counts.map(n => ({ chips: n, compact: false })).concat(counts.map(n => ({ chips: n, compact: true })),
                                                                           [{ chips: 0, compact: false }, { chips: 0, compact: true }])
         }
-        // How wide the tray is with what `form` shows (`glyphs` only over the Hub), the name at its shortest.
+        // How wide the tray is with what `form` shows (`network` and `mic` only over the Hub), the name at its shortest.
         function trayWidth(form) {
             return probeClock.implicitWidth + (form.avatar ? (Theme.statusAvatarSize + Theme.spaceL) * root.u : 0)
                    + (form.name ? Theme.spaceS * root.u + nameMin : 0) + (form.players ? playersWidth : 0)
-                   + (form.battery ? batteryWidth(form.chips, form.compact) : 0) + (form.glyphs ? glyphsWidth : 0)
+                   + (form.battery ? batteryWidth(form.chips, form.compact) : 0) + hubGlyphs.widthOf(form.network, form.mic)
         }
 
         // What leads the tray over the Hub. Outside its width: the tray keeps its place.
         HubTrayGlyphs {
             id: hubGlyphs
-            visible: statusTray.overHub && statusTray.fit.glyphs
-            anchors { right: statusRow.left; rightMargin: Theme.spaceL * root.u; verticalCenter: parent.verticalCenter }
+            visible: statusTray.overHub && (showNetwork || (showMic && micMuted))
+            showNetwork: statusTray.fit.network ?? false
+            showMic: statusTray.fit.mic ?? false
+            anchors { right: statusRow.left; rightMargin: gap; verticalCenter: parent.verticalCenter }
             u: root.u
         }
 
@@ -3854,7 +3863,7 @@ FocusScope {
         onClosed: Qt.callLater(root.rescueFocus)      // its return target may be gone (nothing is hidden any more)
     }
 
-    // The notification centre as a sheet (RUY-413), opened from the Hub's Notifications panel (RUY-414), raised above
+    // The notification centre as a sheet (RUY-413), opened from the Hub's Notifications tab (RUY-414), raised above
     // the Hub (z 20) while it shows. The bell opens the centre as its section page instead (RUY-1136).
     NotificationSheet {
         id: notificationSheet
@@ -4136,7 +4145,7 @@ FocusScope {
         bottomReserve: hintBar.height + Theme.spaceM * root.u
         app: root.quickMenuApp
         others: root.quickMenuOthers
-        appIsGame: root.frontIsGame
+        appKind: root.frontKind
         stepsAside: root.guideRing
         onSettledChanged: {
             if (settled)
@@ -4181,7 +4190,7 @@ FocusScope {
         onConfirmed: done => {
             // Over an app a Sleep ends under the Hub: with nothing over the game it would resume as the system goes to sleep
             // (RUY-1548). ruya-session freezes every app before the sleep (ADR-051), and the player wakes
-            // to the Hub on its first row (Resume over a game), not on the power choices.
+            // to the Hub on its first row (Resume over a game), not on the row that slept.
             const overApp = root.appOpen && root.focusedApp !== null
             if (done !== "suspend")
                 systemPanel.open = false

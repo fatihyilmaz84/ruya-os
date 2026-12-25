@@ -1794,6 +1794,16 @@ Bu geri alınamaz.</translation>
         <translation>Oyuncu %1</translation>
     </message>
     <message>
+        <location line="+9"/>
+        <source>Guest</source>
+        <translation>Misafir</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Guest %1</source>
+        <translation>Misafir %1</translation>
+    </message>
+    <message>
         <location line="+11"/>
         <source>Controller disconnected</source>
         <translation>Kontrolcü bağlantısı kesildi</translation>
@@ -3636,7 +3646,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HubAppsTab</name>
     <message>
-        <location filename="../qml/HubAppsTab.qml" line="+28"/>
+        <location filename="../qml/HubAppsTab.qml" line="+25"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
@@ -3651,7 +3661,17 @@ Bu geri alınamaz.</translation>
         <translation>Geç</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+57"/>
+        <source>No app running</source>
+        <translation>Çalışan uygulama yok</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>An app you start shows up here.</source>
+        <translation>Başlattığınız uygulama burada görünür.</translation>
+    </message>
+    <message>
+        <location line="+9"/>
         <source>Home</source>
         <translation>Ana ekran</translation>
     </message>
@@ -3704,12 +3724,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HubAudioTab</name>
     <message>
-        <location filename="../qml/HubAudioTab.qml" line="+7"/>
-        <source>Audio</source>
-        <translation>Ses</translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location filename="../qml/HubAudioTab.qml" line="+8"/>
         <source>Output</source>
         <translation>Çıkış</translation>
     </message>
@@ -3754,12 +3769,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HubControllersTab</name>
     <message>
-        <location filename="../qml/HubControllersTab.qml" line="+11"/>
-        <source>Controllers</source>
-        <translation>Kontrolcüler</translation>
-    </message>
-    <message>
-        <location line="+4"/>
+        <location filename="../qml/HubControllersTab.qml" line="+17"/>
         <source>No controllers connected.</source>
         <translation>Bağlı kontrolcü yok.</translation>
     </message>
@@ -3769,7 +3779,13 @@ Bu geri alınamaz.</translation>
         <translation>Kontrolcü ayarları</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+6"/>
+        <source>Controller disconnected</source>
+        <translation>Kontrolcü bağlantısı kesildi</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <location line="+7"/>
         <source>%1 · %2</source>
         <translation>%1 · %2</translation>
     </message>
@@ -3786,21 +3802,11 @@ Bu geri alınamaz.</translation>
 </context>
 <context>
     <name>HubIconRow</name>
-    <message>
-        <location filename="../qml/HubIconRow.qml" line="+44"/>
-        <source>%1, new</source>
-        <translation>%1, yeni</translation>
-    </message>
 </context>
 <context>
     <name>HubNotificationsTab</name>
     <message>
-        <location filename="../qml/HubNotificationsTab.qml" line="+13"/>
-        <source>Notifications</source>
-        <translation>Bildirimler</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location filename="../qml/HubNotificationsTab.qml" line="+15"/>
         <source>Quiet mode</source>
         <translation>Sessiz mod</translation>
     </message>
@@ -3868,12 +3874,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HubPerformanceTab</name>
     <message>
-        <location filename="../qml/HubPerformanceTab.qml" line="+8"/>
-        <source>Performance</source>
-        <translation>Performans</translation>
-    </message>
-    <message>
-        <location line="+4"/>
+        <location filename="../qml/HubPerformanceTab.qml" line="+11"/>
         <source>Show over games</source>
         <translation>Oyunlarda göster</translation>
     </message>
@@ -3906,9 +3907,9 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HubPowerTab</name>
     <message>
-        <location filename="../qml/HubPowerTab.qml" line="+10"/>
-        <source>Power</source>
-        <translation>Güç</translation>
+        <location filename="../qml/HubPowerTab.qml" line="+12"/>
+        <source>Settings</source>
+        <translation>Ayarlar</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -3928,7 +3929,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HubRowList</name>
     <message>
-        <location filename="../qml/HubRowList.qml" line="+119"/>
+        <location filename="../qml/HubRowList.qml" line="+124"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -3964,7 +3965,7 @@ Bu geri alınamaz.</translation>
         <translation>Temizle</translation>
     </message>
     <message>
-        <location line="+54"/>
+        <location line="+55"/>
         <source>Ruya Hub</source>
         <translation>Ruya Hub</translation>
     </message>
@@ -4020,7 +4021,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HubTrayGlyphs</name>
     <message>
-        <location filename="../qml/HubTrayGlyphs.qml" line="+24"/>
+        <location filename="../qml/HubTrayGlyphs.qml" line="+32"/>
         <source>Not connected</source>
         <translation>Bağlı değil</translation>
     </message>
@@ -4708,7 +4709,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>LibraryPage</name>
     <message>
-        <location filename="../qml/LibraryPage.qml" line="+59"/>
+        <location filename="../qml/LibraryPage.qml" line="+62"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
@@ -6684,17 +6685,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PlayerChip</name>
     <message>
-        <location filename="../qml/PlayerChip.qml" line="+41"/>
-        <source>Guest %1</source>
-        <translation>Misafir %1</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Guest</source>
-        <translation>Misafir</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location filename="../qml/PlayerChip.qml" line="+48"/>
         <source>%1, player %2</source>
         <translation>%1, %2. oyuncu</translation>
     </message>
@@ -6799,7 +6790,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PowerChoices</name>
     <message>
-        <location filename="../qml/PowerChoices.qml" line="+15"/>
+        <location filename="../qml/PowerChoices.qml" line="+26"/>
         <source>Sleep</source>
         <translation>Uyku</translation>
     </message>
@@ -7227,30 +7218,24 @@ Bu geri alınamaz.</translation>
 <context>
     <name>QuickMenu</name>
     <message>
-        <location filename="../qml/QuickMenu.qml" line="+211"/>
+        <location filename="../qml/QuickMenu.qml" line="+221"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-72"/>
+        <location line="+7"/>
+        <source>Tabs</source>
+        <translation>Sekmeler</translation>
+    </message>
+    <message>
+        <location line="-8"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="-2"/>
-        <source>Open</source>
-        <translation>Aç</translation>
-    </message>
-    <message>
-        <location line="+74"/>
+        <location line="+1"/>
         <source>Close</source>
         <translation>Kapat</translation>
-    </message>
-    <message>
-        <location line="-72"/>
-        <location line="+72"/>
-        <source>Back</source>
-        <translation>Geri</translation>
     </message>
 </context>
 <context>
@@ -7686,7 +7671,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>SectionNav</name>
     <message>
-        <location filename="../qml/SectionNav.qml" line="+60"/>
+        <location filename="../qml/SectionNav.qml" line="+62"/>
         <source>Home</source>
         <translation>Ana ekran</translation>
     </message>
@@ -8005,7 +7990,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1106"/>
+        <location filename="../qml/Shell.qml" line="+1112"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -8059,12 +8044,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-256"/>
         <location line="+261"/>
-        <location line="+1324"/>
+        <location line="+1326"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2911"/>
+        <location line="-2913"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -8205,7 +8190,7 @@ Bu geri alınamaz.</translation>
         <translation>Son güncelleme geri alındı</translation>
     </message>
     <message>
-        <location line="+989"/>
+        <location line="+991"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -8222,7 +8207,7 @@ Bu geri alınamaz.</translation>
         <translation>Seçenekler</translation>
     </message>
     <message>
-        <location line="+265"/>
+        <location line="+266"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>Seçilen ses teması kullanılamıyor</translation>
     </message>
@@ -8232,12 +8217,12 @@ Bu geri alınamaz.</translation>
         <translation>Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
-        <location line="-329"/>
+        <location line="-330"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2821"/>
+        <location line="-2823"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -8264,7 +8249,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+1266"/>
+        <location line="+1268"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
@@ -8276,7 +8261,7 @@ Bu geri alınamaz.</translation>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+252"/>
+        <location line="+253"/>
         <source>mock services</source>
         <translation>sahte hizmetler</translation>
     </message>
@@ -9770,7 +9755,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>VolumeOsd</name>
     <message>
-        <location filename="../qml/VolumeOsd.qml" line="+72"/>
+        <location filename="../qml/VolumeOsd.qml" line="+73"/>
         <source>Muted</source>
         <translation>Sessiz</translation>
     </message>

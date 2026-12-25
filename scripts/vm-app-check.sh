@@ -46,7 +46,7 @@ flow)
   # Guide (3); the client gains the focus at its start and at each close of the menu over it (3: start,
   # Back, Resume) and loses it at each Guide (3).
   # The compositor logs the focused item's objectName: each Guide focuses the menu's first row
-  # (quickMenuItem_resume, QuickMenu.qml); the list `systemActions` itself never takes the focus.
+  # (quickMenuItem_resume, QuickMenu.qml); the list itself never takes the focus.
   log=$(journalctl -b -o short-precise _UID=$U --no-pager | grep -E "ruya-compositor: (app focus|focus quickMenuItem_resume)")
   menu=$(grep -c "focus quickMenuItem_resume" <<<"$log")
   gained=$(grep -c "app focus .* true" <<<"$log")

@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 import "support"
 
 // The Guide button's press, release and hold (RUY-2116, 02 §1.4b): the press pauses the game and opens nothing, the
@@ -505,8 +506,7 @@ Item {
                 tryVerify(() => hubReady() && gone(), 2000)
             }
             if (data.tag === "Hub's power choices") {
-                hub().activate("panel:power")
-                tryVerify(() => hubReady() && hub().powerMode, 2000)
+                HubKeys.openPower(tc)
             }
             if (data.tag === "card") {
                 guideDown()

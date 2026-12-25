@@ -197,7 +197,7 @@ QtObject {
 
     // How long ago an item came: "Just now", "2 min ago", the local time today (T-213), "Yesterday",
     // "3 days ago". `nowMs` is the clock it is read against (NotificationCentre.nowMs()). The centre sheet
-    // and the Hub's Notifications panel both say it this way.
+    // and the Hub's Notifications tab both say it this way.
     function ageText(ms, nowMs) {
         const diff = Math.max(0, nowMs - ms)
         if (diff < 60000)

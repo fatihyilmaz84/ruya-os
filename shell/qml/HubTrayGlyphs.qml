@@ -7,9 +7,16 @@ Row {
     id: glyphs
 
     property real u: 1
+    // What the tray has room for.
+    property bool showNetwork: true
+    property bool showMic: true
     readonly property bool micMuted: Audio.inputMuted       // false while there is no microphone (Devices1)
-    // How wide it is while it shows (a hidden Row has no width).
-    readonly property real fullWidth: network.width + (micMuted ? spacing + mic.width : 0)
+    readonly property real gap: Theme.spaceL * u            // before the tray's first item
+    // What the two take of the tray's room, the gap included, with those that show.
+    function widthOf(withNetwork, withMic) {
+        const shown = [...(withNetwork ? [network.width] : []), ...(withMic && micMuted ? [mic.width] : [])]
+        return shown.reduce((sum, w) => sum + w, 0) + (shown.length > 1 ? spacing : 0) + (shown.length > 0 ? gap : 0)
+    }
 
     objectName: "hubTrayGlyphs"
     spacing: Theme.spaceM * u
@@ -17,6 +24,7 @@ Row {
     Icon {
         id: network
         objectName: "hubTrayNetwork"
+        visible: glyphs.showNetwork
         u: glyphs.u
         name: Network.state === "disconnected" ? "wifi_off" : Network.primary.kind === "ethernet" ? "lan" : "wifi"
         color: Theme.text
@@ -26,7 +34,7 @@ Row {
     Icon {
         id: mic
         objectName: "hubTrayMicMuted"
-        visible: glyphs.micMuted
+        visible: glyphs.showMic && glyphs.micMuted
         u: glyphs.u
         name: "mic_off"
         color: Theme.text

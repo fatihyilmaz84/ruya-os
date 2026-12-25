@@ -196,7 +196,12 @@ Item {
             const actions = ["suspend", "restart", "poweroff"]
             const rows = ["powerSuspend", "powerRestart", "powerOff"]
             const dialog = find("powerConfirmDialog")
-            const choices = find("hubPowerTab").rows
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemActions").activeFocus)
+            HubKeys.openPower(tc)
+            const choices = find("systemPanel").tab.rows.map(r => ({ key: r.key, label: r.label }))
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !find("systemPanel").visible)
             clearToasts()
             for (let i = 0; i < actions.length; ++i) {
                 compare(find(rows[i]).label, data.rows[i], "the Power page's row")
@@ -351,7 +356,7 @@ Item {
             keyPress(Qt.Key_HomePage)
             keyRelease(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
-            compare(find("systemPanel").powerMode, false)
+            verify(find("systemPanel").onFirstTab)
             wait(Theme.guideHoldMs + 400)
             verify(!find("powerCard").shown, "released before the hold time")
             verify(find("systemActions").activeFocus)
@@ -417,30 +422,24 @@ Item {
             tryCompare(Power, "lastAction", "suspend")
             tryVerify(() => !find("overlayPowerConfirm").shown)
             verify(find("systemPanel").open, "the Hub stays open")
-            compare(find("systemPanel").powerMode, false, "on its first row, not the power choices")
+            verify(find("systemPanel").onFirstTab, "on its first tab, not the power choices")
             tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub has the focus")
-            compare(find("systemActions").currentIndex, 0)
         }
 
         function test_overlay_power_choices_by_menu() {
             downloads()
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
-            // Power is the last of the panel icons, the Hub's last row (T-471)
-            compare(find("systemPanel").controlsOf("panels").slice(-1), ["panel:power"])
+            compare(find("hubTabBar").keys.slice(-1), ["power"], "the last tab")
             HubKeys.openPower(tc)
-            compare(find("systemActions").currentIndex, 0)
+            compare(find("systemPanel").currentKey, "suspend")
             keyClick(Qt.Key_Return)                    // Sleep -> confirmation
             tryVerify(() => find("overlayPowerConfirm").shown)
             keyClick(Qt.Key_Escape)                    // cancel: back on the power choices
             tryVerify(() => !find("overlayPowerConfirm").shown)
             tryVerify(() => find("systemActions").activeFocus)
-            compare(find("systemPanel").powerMode, true)
+            compare(find("systemPanel").currentKey, "suspend", "on the row that asked")
             compare(Power.actionCount, 0)
-            keyClick(Qt.Key_Escape)                    // Back: the system actions again, on "Power"
-            tryCompare(find("systemPanel"), "powerMode", false)
-            compare(find("systemActions").currentIndex, find("systemPanel").itemKeys.indexOf("panels"))
-            compare(find("systemPanel").currentKey, "panel:power", "on the Power icon")
             keyClick(Qt.Key_Escape)                    // closes the overlay
             tryVerify(() => !find("systemPanel").open)
             tryVerify(() => find("homePlay").activeFocus)
@@ -452,12 +451,6 @@ Item {
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
             HubKeys.openPower(tc)
-            verify(find("systemActions").activeFocus)
-            keyClick(Qt.Key_Backspace)                 // Back: the system actions again, on "Power"
-            tryCompare(find("systemPanel"), "powerMode", false)
-            compare(find("systemPanel").open, true, "the first Backspace only leaves the power choices")
-            compare(find("systemActions").currentIndex, find("systemPanel").itemKeys.indexOf("panels"))
-            compare(find("systemPanel").currentKey, "panel:power", "on the Power icon")
             verify(find("systemActions").activeFocus)
             keyClick(Qt.Key_Backspace)                 // closes the overlay
             tryVerify(() => !find("systemPanel").open)
@@ -471,7 +464,7 @@ Item {
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
             HubKeys.openPower(tc)
-            compare(find("systemActions").count, 4)    // Sleep, Turn off, Switch profile, Back
+            compare(find("systemPanel").itemKeys, ["settings", "switch", "suspend", "poweroff"])
         }
 
         function test_overlay_power_choices_over_page() {

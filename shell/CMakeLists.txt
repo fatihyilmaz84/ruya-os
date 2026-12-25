@@ -291,6 +291,7 @@ qt_add_qml_module(ruyashell
         qml/HubTab.qml
         qml/HubTrayGlyphs.qml
         qml/HubTabs.qml
+        qml/HubTabName.qml
         qml/QuickMenu.qml
         qml/HubAppsTab.qml
         qml/HubAudioTab.qml
@@ -298,7 +299,6 @@ qt_add_qml_module(ruyashell
         qml/HubGameCard.qml
         qml/RunningStrip.qml
         qml/RunningWork.qml
-        qml/HubIconRow.qml
         qml/HubNotificationsTab.qml
         qml/NotificationRow.qml
         qml/NotificationCentreView.qml

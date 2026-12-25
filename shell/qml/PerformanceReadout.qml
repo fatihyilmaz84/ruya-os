@@ -32,7 +32,7 @@ Item {
 
     PerformanceConsumer { active: readout.shown }
 
-    // ---- the words (the Hub's Performance panel had them, T-452) ---------------------------------------------
+    // ---- the words (the Hub's Performance tab had them, T-452) ---------------------------------------------
     // "Worst" state of the names wins: unsupported, then unavailable, then stale. Reads `Performance.metrics`,
     // so a line follows every answer.
     function metricState(names) {

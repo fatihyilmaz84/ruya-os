@@ -3,7 +3,7 @@ import QtQuick
 import RuyaShell
 
 // The notification centre's content (RUY-2138, 02 §1.6 "Notifications: one list", 04 §5.5 "Notifications page"): one copy, shown
-// as the bell's section page (NotificationsPage) and in the sheet the Hub's Notifications panel opens (NotificationSheet).
+// as the bell's section page (NotificationsPage) and in the sheet the Hub's Notifications tab opens (NotificationSheet).
 //
 // One list: the Quiet mode row, which scrolls away with it, then every item, pinned ones first, then newest first, with no
 // captions (NotificationRow). `begin()` (the host's opening) marks everything read (the badge empties) and puts the focus on

@@ -3,7 +3,7 @@ import QtQuick
 import RuyaShell
 
 // The connected controllers as the shell shows them, in one place (RUY-39): the Ruya Hub's
-// Controllers panel (02 §1.6) and Settings > Controllers name a pad and say its battery the same
+// Controllers tab (02 §1.6) and Settings > Controllers name a pad and say its battery the same
 // way. Two sources:
 //  - hubPads(): the pads of Devices1 (Bluetooth.gamepads, by Bluetooth address or USB port) with the
 //    Bluetooth alias and the battery of UPower or BlueZ (the address match and the like-pad
@@ -115,6 +115,15 @@ QtObject {
     // "Player 2", or "" when the record has no player (slot 0, before T-264).
     function playerText(slot) {
         return slot > 0 ? qsTr("Player %1").arg(slot) : ""
+    }
+
+    // The name of a seated player's profile, a temporary guest's too; it follows a rename.
+    function playerName(profile) {
+        const record = Profiles.profiles.find(p => p.id === profile)
+        if (record)
+            return record.name
+        const guest = Profiles.guests.find(g => g.id === profile)
+        return !guest ? Profiles.nameOf(profile) : guest.number <= 1 ? qsTr("Guest") : qsTr("Guest %1").arg(guest.number)
     }
 
     // "Controller disconnected", naming the pad, once per departure: pages about the same pad that are

@@ -4,7 +4,6 @@ import RuyaShell
 // The Audio tab's rows (T-450, 02 §1.6): the output, Mute, and with a microphone which one and its mute. No volume (RUY-2032).
 HubTab {
     id: tab
-    title: qsTr("Audio")
     rows: [
         { key: "audio:output", label: qsTr("Output"), kind: "choice", async: true,
           // an output whose route says "no" is not offered
@@ -26,15 +25,15 @@ HubTab {
     ]
     Connections {
         target: Audio
-        function onInputsChanged() { tab.choicesRefreshed() }
-        function onOutputsChanged() { tab.choicesRefreshed() }
+        function onInputsChanged() { tab.list.settleChoices() }
+        function onOutputsChanged() { tab.list.settleChoices() }
         function onSetOutputFinished(id, status) {
-            tab.choiceAnswered("audio:output", id, status)
+            tab.list.answerChoice("audio:output", id, status)
             if (tab.active && status !== "ok")
                 Notifications.show(qsTr("Could not switch the audio output"), "warning")
         }
         function onSetInputFinished(id, status) {
-            tab.choiceAnswered("audio:mic", id, status)
+            tab.list.answerChoice("audio:mic", id, status)
             if (tab.active && status !== "ok")
                 Notifications.show(qsTr("Could not switch the microphone"), "warning")
         }

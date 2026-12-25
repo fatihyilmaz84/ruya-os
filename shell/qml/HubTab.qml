@@ -1,24 +1,46 @@
 import QtQuick
 
-// One tab of the Ruya Hub (02 §1.6, RUY-2033): its table of rows, with the texts, timers and answers they need. A tab draws
-// nothing itself: HubRowList shows `rows` (the descriptors are described there) and has the focus and the keys. What a row does
-// outside the Hub is a signal of its tab. The Hub of today shows these tables in its one list: the Quick Hub's rows are
-// HubAppsTab's, a panel's are its tab's.
-Item {
+// One tab of the Ruya Hub (02 §1.6, RUY-2033): its table of rows, with the texts, timers and answers they need, and the list
+// that shows them (HubRowList: the descriptors are described there) and has the focus and the keys. It fills the Hub's region and
+// exists while it is the tab on screen. What a row does outside the Hub is a signal of its tab; what the tab draws itself (an
+// empty state) is a child of it.
+//
+// To add a tab: its key in HubTabs, a HubTab with its rows, and its component in QuickMenu (`tabComponents`).
+FocusScope {
+    id: tab
+
     // The unit of a row that the tab draws itself (a row with a `component`).
     property real u: 1
     // The Hub is open on this tab: what runs or toasts only then asks this.
     property bool active: false
-    // The heading over the rows.
-    property string title: ""
+    // The tab's name where it scrolls with the rows (04 §5.11 "Large UI sizes"), else "".
+    property string heading: ""
     property var rows: []
     // Optional, (key, at) => key: which row gets the focus when the row `key`, at place `at`, has gone. null: the row now there.
     property var focusAfter: null
 
-    // The service answered a choice row (`async`); HubRowList.answerChoice.
-    signal choiceAnswered(string key, var id, string status)
-    // What a choice row offers, or has chosen, changed; HubRowList.settleChoices.
-    signal choicesRefreshed()
+    // The list: its rows' keys, where the focus stands in it, and what the buttons do there.
+    readonly property alias list: list
+    readonly property bool hasRows: list.itemKeys.length > 0
+    readonly property alias currentKey: list.currentKey
+    readonly property alias hints: list.hints
 
-    visible: false
+    // Up on the first row.
+    signal upRequested()
+
+    // Every row on its first control, the first row current: an open of the Hub.
+    function restart() { list.restart() }
+
+    focus: true
+
+    HubRowList {
+        id: list
+        anchors.fill: parent
+        focus: true
+        u: tab.u
+        rows: tab.rows
+        focusAfter: tab.focusAfter
+        heading: tab.heading
+        onUpRequested: tab.upRequested()
+    }
 }

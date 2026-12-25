@@ -107,12 +107,8 @@ Item {
         // The Hub, then the Audio panel; the focus is on its first row.
         function openAudio() {
             openHub()
-            HubKeys.goTo(tc, "panel:audio")
-            keyClick(Qt.Key_Return)
-            tryCompare(find("systemPanel"), "panelId", "audio")
-            tryCompare(find("systemPanel"), "swap", 1)
-            compare(focusedKey(), "audio:output", "the focus lands on the first row")
-            verify(find("quickMenuItem_audio:output").focused)
+            HubKeys.goTo(tc, "audio:output")
+            compare(find("systemPanel").itemKeys[0], "audio:output", "the first row")
             verify(find("systemActions").activeFocus)
         }
 
@@ -131,42 +127,33 @@ Item {
 
         // ---- the entry and Back -----------------------------------------------------------------------
 
-        function test_the_audio_entry_opens_the_panel_and_back_returns_to_it() {
+        function test_the_audio_tab_and_back_closes_the_hub_from_it() {
             start()
             const app = playRacer()
             openHub()
-            HubKeys.goTo(tc, "panel:audio")
-            compare(find("quickMenuItem_panel:audio").Accessible.name, "Audio")
-            keyClick(Qt.Key_Return)
-            tryCompare(find("systemPanel"), "panelId", "audio")
+            HubKeys.openTab(tc, "audio")
             const title = find("hubPanelTitle")
             verify(title.visible)
             compare(title.text, "Audio")
-            verify(!find("hubGameCard"), "the panel replaces the game card")
+            verify(!find("hubGameCard"), "the tab replaces the game card")
             compare(find("systemPanel").itemKeys, ["audio:output", "audio:mute", "audio:mic", "audio:micmute"])
-            compare(focusedKey(), "audio:output")
+            compare(focusedKey(), "audio:output", "the focus lands on the first row")
+            tryVerify(() => find("quickMenuItem_audio:output")?.focused === true)
             verify(find("systemActions").activeFocus)
-            // Back: the Quick Hub again, on the entry that was opened; the Hub stays open.
             keyClick(Qt.Key_Escape)
-            tryCompare(find("systemPanel"), "panelId", "")
-            verify(find("systemPanel").open, "Back left only the panel")
-            compare(focusedKey(), "panel:audio", "the focus is on the entry")
-            verify(find("quickMenuItem_panel:audio").focused)
-            verify(!title.visible)
-            tryVerify(() => find("hubGameCard") !== null, 2000, "the game card is back")
-            // Back in the Quick Hub resumes the game.
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => app.activeFocus && !find("systemPanel").open, 2000, "Back leaves the Hub")
+            tryVerify(() => app.activeFocus && !find("systemPanel").open, 2000, "Back closes the Hub: there is no level to go back to")
+            tryCompare(find("systemPanel"), "visible", false)
+            verify(find("hubGameCard") !== null, "the first tab is there again before the next open")
         }
 
-        function test_guide_inside_a_panel_closes_the_whole_hub_and_the_next_open_starts_at_the_top() {
+        function test_guide_closes_the_hub_from_a_tab_and_the_next_open_starts_at_the_top() {
             start()
             const app = playRacer()
             openAudio()
             keyClick(Qt.Key_HomePage)
             tryVerify(() => app.activeFocus && !find("systemPanel").open, 2000, "Guide closes the Hub and resumes")
             openHub()
-            compare(find("systemPanel").panelId, "", "the last panel is not remembered")
+            compare(find("systemPanel").currentTab, "apps", "the last tab is not remembered")
             compare(focusedKey(), "resume")
             keyClick(Qt.Key_Escape)
             tryVerify(() => app.activeFocus, 2000)
@@ -180,7 +167,7 @@ Item {
             start()
             openAudio()
             const menu = find("systemPanel")
-            const list = find("systemActions")
+            const list = find("hubRows")
             tryCompare(Audio, "volume", 50)
             compare(find("quickMenuItem_volume"), null)
             for (let i = 0; i < list.count; ++i) {
@@ -198,16 +185,11 @@ Item {
             start()
             openAudio()
             const menu = find("systemPanel")
-            compare(hintVerbs(), "accept Next|left_right Change|back Back", "the first row is the output")
+            compare(hintVerbs(), "accept Next|left_right Change|back Close", "the first row is the output")
             for (const key of menu.itemKeys) {
                 HubKeys.goTo(tc, key)
                 verify(hintVerbs().indexOf("Adjust") < 0, key + ": " + hintVerbs())
             }
-            keyClick(Qt.Key_Escape)
-            compare(focusedKey(), "panel:audio")
-            compare(hintVerbs(), "accept Open|back Close")
-            keyClick(Qt.Key_Up)
-            compare(focusedKey(), "panel:audio", "nothing above the icons over Home")
             keyClick(Qt.Key_Escape)
         }
 
@@ -216,7 +198,7 @@ Item {
             openAudio()
             keyClick(Qt.Key_Down)
             compare(focusedKey(), "audio:mute")
-            compare(hintVerbs(), "accept Toggle|back Back")
+            compare(hintVerbs(), "accept Toggle|back Close")
             compare(rowValue("audio:mute"), "Mute, Off")
             keyClick(Qt.Key_Return)
             tryCompare(Audio, "muted", true)
@@ -230,7 +212,7 @@ Item {
             start()
             openAudio()
             HubKeys.goTo(tc, "audio:output")
-            compare(hintVerbs(), "accept Next|left_right Change|back Back")
+            compare(hintVerbs(), "accept Next|left_right Change|back Close")
             compare(rowValue("audio:output"), "Output, " + Audio.outputs.find(o => o.isDefault).name)
             const first = Audio.defaultSink
             // The headphone jack is empty: not offered. Right goes to the analog output, and the row follows.
@@ -377,7 +359,7 @@ Item {
             tryVerify(() => Audio.inputs.length === 2)
             openAudio()
             HubKeys.goTo(tc, "audio:mic")
-            compare(hintVerbs(), "accept Next|left_right Change|back Back")
+            compare(hintVerbs(), "accept Next|left_right Change|back Close")
             compare(rowValue("audio:mic"), "Microphone, Built-in microphone")
             keyClick(Qt.Key_Right)
             tryCompare(Audio, "defaultInput", "usb-mic")
@@ -391,7 +373,7 @@ Item {
             start()
             openAudio()
             HubKeys.goTo(tc, "audio:mic")
-            compare(hintVerbs(), "back Back", "no Left/Right or A hint where nothing can change")
+            compare(hintVerbs(), "back Close", "no Left/Right or A hint where nothing can change")
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             wait(50)
@@ -419,9 +401,7 @@ Item {
             openHub()
             const glyph = find("hubTrayMicMuted")
             verify(!glyph.visible, "not muted: no glyph")
-            HubKeys.goTo(tc, "panel:audio")
-            keyClick(Qt.Key_Return)
-            tryCompare(find("systemPanel"), "panelId", "audio")
+            HubKeys.goTo(tc, "audio:output")
             HubKeys.goTo(tc, "audio:micmute")
             keyClick(Qt.Key_Return)
             tryCompare(Audio, "inputMuted", true)
@@ -444,9 +424,7 @@ Item {
             tryVerify(() => Audio.inputs.length === 0)
             openHub()
             verify(!find("hubTrayMicMuted").visible, "no microphone: no muted glyph in the tray")
-            HubKeys.goTo(tc, "panel:audio")
-            keyClick(Qt.Key_Return)
-            tryCompare(find("systemPanel"), "panelId", "audio")
+            HubKeys.goTo(tc, "audio:output")
             compare(find("systemPanel").itemKeys, ["audio:output", "audio:mute"])
             compare(find("quickMenuItem_audio:mic"), null)
             compare(find("quickMenuItem_audio:micmute"), null)
@@ -473,44 +451,49 @@ Item {
         // ---- the list's edge fade ------------------------------------------------------------------------
 
         // The focused row is never under the fade at the edge that hides rows (T-448 review).
+        // The focused row is whole and clear of the fades that show; `saw` keeps which of them were met.
+        function checkClear(way, saw) {
+            const menu = find("systemPanel")
+            const box = find("hubListBox")
+            const fade = find("hubMoreBelow").height
+            tryVerify(() => find("quickMenuItem_" + menu.currentRow)?.focused === true)
+            const row = find("quickMenuItem_" + menu.currentRow)
+            const top = row.mapToItem(box, 0, 0).y
+            const bottom = top + row.height
+            verify(top >= -0.5 && bottom <= box.height + 0.5, menu.currentRow + " is whole")
+            if (find("hubMoreBelow").needed) {
+                saw.below = true
+                verify(bottom <= box.height - fade + 1, menu.currentRow + " " + way + " ends above the lower fade: " + bottom + " of " + box.height)
+            }
+            if (find("hubMoreAbove").needed) {
+                saw.above = true
+                verify(top >= fade - 1, menu.currentRow + " " + way + " starts below the upper fade: " + top)
+            }
+        }
         function test_the_focused_row_stays_clear_of_the_fade() {
             start()
             playRacer()
-            // The Quick Hub fits without scrolling (T-471): a tall reserve makes the list scroll, as a long panel does.
-            find("systemPanel").bottomReserve = 440      // three rows and no status row (RUY-2032, RUY-2033)
-            openHub()
+            // The Audio tab fits (RUY-2033): a tall reserve makes its region scroll, as a tab with many pads does.
             const menu = find("systemPanel")
-            const list = find("systemActions")
-            const box = list.parent
-            const fade = find("hubMoreBelow").height
-            verify(fade > 0)
-            verify(find("hubMoreBelow").needed, "the list is longer than the panel")
-            let sawBelow = false
-            let sawAbove = false
-            for (let i = 0; i < 30; ++i) {
-                const row = find("quickMenuItem_" + menu.currentRow)
-                const top = row.mapToItem(box, 0, 0).y
-                const bottom = top + row.height
-                if (find("hubMoreBelow").needed) {
-                    sawBelow = true
-                    verify(bottom <= box.height - fade + 1, menu.currentRow + " ends above the lower fade: " + bottom + " of " + box.height)
-                }
-                if (find("hubMoreAbove").needed) {
-                    sawAbove = true
-                    verify(top >= fade - 1, menu.currentRow + " starts below the upper fade: " + top)
-                }
-                if (menu.currentRow === "panels")
-                    break
+            menu.bottomReserve = 356
+            openHub()
+            HubKeys.openTab(tc, "audio")
+            verify(find("hubMoreBelow").height > 0)
+            tryVerify(() => find("hubMoreBelow").needed, 2000, "the rows are longer than the region")
+            const saw = { below: false, above: false }
+            checkClear("first", saw)
+            for (let i = 1; i < menu.itemKeys.length; ++i) {
                 keyClick(Qt.Key_Down)
+                checkClear("down", saw)
             }
-            verify(sawBelow && sawAbove, "both fades were checked")
-            for (let i = 0; i < 30 && menu.currentRow !== "resume"; ++i) {
+            compare(menu.currentRow, "audio:micmute")
+            verify(saw.below && saw.above, "both fades were checked")
+            for (let i = 1; i < menu.itemKeys.length; ++i) {
                 keyClick(Qt.Key_Up)
-                const row = find("quickMenuItem_" + menu.currentRow)
-                const top = row.mapToItem(box, 0, 0).y
-                if (find("hubMoreAbove").needed)
-                    verify(top >= fade - 1, menu.currentRow + " going up starts below the upper fade: " + top)
+                checkClear("up", saw)
             }
+            compare(menu.currentRow, "audio:output")
+            verify(!find("hubMoreAbove").needed, "back at the first row nothing is hidden above it")
             keyClick(Qt.Key_Escape)
         }
 
@@ -520,17 +503,15 @@ Item {
             start()
             playRacer()
             openHub()
-            HubKeys.goTo(tc, "home")                                     // the row before the icons
+            HubKeys.goTo(tc, "audio:mute")                               // rows above and below it
             const panel = find("systemPanel")
-            const box = find("systemActions").parent
+            const list = find("hubRows")
+            const box = list.parent
             const fade = find("hubMoreBelow").height
-            const row = find("quickMenuItem_leave")
+            const row = find("quickMenuItem_audio:mute")
             const bottomOf = () => row.mapToItem(box, 0, 0).y + row.height
-            verify(!find("hubMoreBelow").needed && bottomOf() <= box.height - fade + 1, "set up: the Hub fits, the row is clear")
-            // The Hub fits with room to spare (T-471): take that room, then four fades more, so the row is under the fade.
-            const slack = panel.height - 2 * panel.marginY - panel.bottomReserve - find("guidePanel").height
-            verify(slack >= 0)
-            panel.bottomReserve += slack + 4 * fade
+            verify(!find("hubMoreBelow").needed && bottomOf() <= box.height - fade + 1, "set up: the rows fit, the row is clear")
+            panel.bottomReserve += box.height - list.contentHeight + 6 * fade
             tryVerify(() => find("hubMoreBelow").needed && bottomOf() <= box.height - fade + 1, 2000, "the row is clear of the lower fade: " + bottomOf() + " of " + box.height)
             verify(find("systemActions").activeFocus)
             keyClick(Qt.Key_Escape)
@@ -558,10 +539,7 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/hub-audio-1-status-mic-muted.png")
             Audio.toggleInputMute()                          // unmuted again: the panel's row mutes it below
             tryCompare(Audio, "inputMuted", false)
-            HubKeys.goTo(tc, "panel:audio")
-            keyClick(Qt.Key_Return)
-            tryCompare(find("systemPanel"), "panelId", "audio")
-            tryCompare(find("systemPanel"), "swap", 1)
+            HubKeys.goTo(tc, "audio:output")
             wait(500)
             grabImage(tc.shell).save(shotsDir + "/hub-audio-2-panel.png")
             HubKeys.goTo(tc, "audio:output")
@@ -594,10 +572,7 @@ Item {
                     start()
                     playRacer()
                     openHub()
-                    HubKeys.goTo(tc, "panel:audio")
-                    keyClick(Qt.Key_Return)
-                    tryCompare(find("systemPanel"), "panelId", "audio")
-                    tryCompare(find("systemPanel"), "swap", 1)
+                    HubKeys.goTo(tc, "audio:output")
                     HubKeys.goTo(tc, "audio:output")
                     wait(500)
                     grabImage(tc.shell).save(shotsDir + "/hub-arrows-focused-" + tag + ".png")

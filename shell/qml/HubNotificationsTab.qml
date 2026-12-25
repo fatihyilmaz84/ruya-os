@@ -10,7 +10,6 @@ HubTab {
     signal notificationActionRequested(var item, string action)
     signal notificationOpenRequested(var item)
 
-    title: qsTr("Notifications")
     readonly property var items: NotificationCentre.items
     rows: [
         { key: "notifications:quiet", label: qsTr("Quiet mode"), kind: "toggle",
