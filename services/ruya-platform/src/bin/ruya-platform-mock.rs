@@ -399,7 +399,16 @@ mod serve {
                 // And its one follower of Saves1, over the mock's saves (RUY-2208).
                 futures_lite::future::zip(
                     follow_saves(connection.clone(), core.clone(), saves_announced),
-                    watch_requests(connection.clone(), core, gd, after.clone(), opened),
+                    futures_lite::future::zip(
+                        ruya_platform::held::run(&core, &*gd),
+                        watch_requests(
+                            connection.clone(),
+                            core.clone(),
+                            gd.clone(),
+                            after.clone(),
+                            opened,
+                        ),
+                    ),
                 ),
             )
             .await;

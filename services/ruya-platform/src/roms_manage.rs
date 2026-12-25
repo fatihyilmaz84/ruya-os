@@ -62,6 +62,7 @@ use crate::door::{arg, with, Gate, Manager, Platform};
 use crate::gamedata::{
     Actor, Fix, GameData, GameDataManage, GameDataStatus, ManageFilter, Setting, SystemCount,
 };
+use crate::held;
 use crate::identity::{Caller, Identity};
 use crate::library1::{LibraryRefusal, PlayApps, PlayWith};
 use crate::limits::{
@@ -930,6 +931,7 @@ fn forwarded(status: GameDataStatus) -> Status {
         // answers it (the shell makes a confirmed Delete and a Move itself), and the next five are
         // AddLocation's, `read-only` Move's too.
         GameDataStatus::Ok
+        | GameDataStatus::InUse
         | GameDataStatus::Unavailable
         | GameDataStatus::Unsupported
         | GameDataStatus::ReadOnly
@@ -1480,6 +1482,8 @@ impl<V: RecordValue> Follower<V> {
             }
             Announced::LocationsChanged => vec![Told::Locations],
             Announced::Restarted => {
+                // It knows of no open game (`held.rs`).
+                with(core, held::gamedata_restarted);
                 // Nobody to tell (no manager app runs, the usual case): no GameData1 call.
                 self.jobs = JobPacer::default();
                 if with(core, |door| recipients(door).is_empty()).unwrap_or(true) {
@@ -4299,6 +4303,7 @@ pub(crate) mod tests {
             (GameDataStatus::NotFound, Status::NotFound),
             (GameDataStatus::NotAllowed, Status::NotAllowed),
             (GameDataStatus::Busy, Status::Busy),
+            (GameDataStatus::InUse, Status::Failed),
             (GameDataStatus::Unavailable, Status::Failed),
             (GameDataStatus::Unsupported, Status::Failed),
             (GameDataStatus::ReadOnly, Status::Failed),
@@ -4311,7 +4316,7 @@ pub(crate) mod tests {
         }
         assert_eq!(
             GameDataStatus::ALL.len(),
-            12,
+            13,
             "every status of GameData1 is above"
         );
     }
@@ -4536,6 +4541,23 @@ pub(crate) mod tests {
             [("running".to_owned(), FakeValue::Bool(false))],
             "another profile's job is not mine"
         );
+    }
+
+    /// RUY-2307: GameData1's new owner knows of no open game: every instance that has one is told again, also when no
+    /// manager app runs.
+    #[test]
+    fn a_new_gamedata1_makes_every_open_game_due() {
+        let (t, _) = setup(&[(1, APP, "1")]);
+        let instance = ("p1".to_owned(), "scope".to_owned());
+        let token = {
+            let mut door = t.door();
+            let holders = &mut crate::roms::handler(&mut door).unwrap().holders;
+            holders.begin(&instance, &entry(1))
+        };
+        take(&t, &mut Follower::default(), Announced::Restarted, t.now);
+        let mut door = t.door();
+        let holders = &crate::roms::handler(&mut door).unwrap().holders;
+        assert_eq!(holders.due(), [token]);
     }
 
     /// A new owner of GameData1's name makes the follower re-read: what it held of the old

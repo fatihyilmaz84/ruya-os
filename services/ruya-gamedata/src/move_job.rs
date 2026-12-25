@@ -1,6 +1,7 @@
 //! GameData1's `Move` as a job (ADR-048 A42 points 8 to 10, RUY-2277): what a call moves ([`asked`], from
-//! the index in memory alone; [`counted`] is the same for the player's card), and the job on its own thread ([`MoveJob`]), which has the engine
-//! (`relocate.rs`) do it and writes down in the job table what the engine tells.
+//! the index in memory alone; [`counted`] is the same for the player's card), the owner's two rules a call must
+//! pass ([`Asked::check_closed`], [`Asked::check_room`]: all of it moves or nothing), and the job on its own thread
+//! ([`MoveJob`]), which has the engine (`relocate.rs`) do it and writes down in the job table what the engine tells.
 //!
 //! **Progress.** A byte counts half when it is copied and half when it is read back; what is not copied of
 //! a game that is refused is behind the job at once, and no measure of speed (as `RomJob::copied`). So the
@@ -14,6 +15,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::time::Instant;
 
+use ruya_ids::ROM_RESERVE_BYTES;
 use ruya_jobs::rate::Rate;
 use ruya_jobs::record::{STATUS_CANCELLED, STATUS_FAILED, STATUS_OK};
 
@@ -21,8 +23,10 @@ use crate::collection::{Collection, Shared};
 use crate::fsio::{CollectionFs, StateStore};
 use crate::index::{is_location, Entry, ManageFilter, Place, INTERNAL_LOCATION};
 use crate::jobs::{Control, Jobs};
-use crate::locations::DriveSource;
+use crate::locations::{self, Attached, DriveSource, Mounted};
+use crate::marks::Marks;
 use crate::relocate::{relocate, Ended, Limits, Move, Told};
+use crate::room;
 use crate::status::Status;
 
 /// What a call of `Move` moves.
@@ -35,6 +39,10 @@ pub struct Asked {
     /// The target's name, the job's title: "" for the internal collection, and for a drive without a label
     /// fit to show.
     pub title: String,
+    /// The room its games need at the target, as [`Counted::need`].
+    pub need: u64,
+    /// How the target's drive is attached; `None`: the console.
+    pub on: Option<Mounted>,
 }
 
 impl Asked {
@@ -48,10 +56,63 @@ impl Asked {
     pub fn bytes(&self) -> u64 {
         bytes_of(&self.entries)
     }
+
+    /// `InUse` when one of the entries is open: then none of them is moved.
+    pub fn check_closed(&self, marks: &Marks) -> Result<(), Status> {
+        match marks.is_any_open(self.entries.iter().map(|e| &e.id)) {
+            true => Err(Status::InUse),
+            false => Ok(()),
+        }
+    }
+
+    /// `NoSpace` when the target has not the room for all the games; `free_bytes` are the console's. `Unavailable`
+    /// when its drive cannot be asked, `Failed` when the console cannot. It opens the target's drive.
+    pub fn check_room(
+        &self,
+        drives: &impl DriveSource,
+        free_bytes: &dyn Fn() -> io::Result<u64>,
+    ) -> Result<(), Status> {
+        let free = match &self.on {
+            Some(at) => locations::free_on(drives, at).ok_or(Status::Unavailable)?,
+            None => free_bytes()
+                .map(|free| free.saturating_sub(ROM_RESERVE_BYTES))
+                .map_err(|e| {
+                    eprintln!("ruya-gamedata: Move: the free space is not known: {e}");
+                    Status::Failed
+                })?,
+        };
+        match free >= self.need {
+            true => Ok(()),
+            false => Err(Status::NoSpace),
+        }
+    }
 }
 
-/// The entries of `filter` that are not at `location`, in the index's order, and that location; `None` is the
-/// internal collection. `InvalidArgument` for a location of neither form, `Failed` for an index that could not
+/// What a move of a filter to a location is about.
+struct Selected<'a> {
+    /// The entries that are not there, in the index's order.
+    entries: Vec<&'a Entry>,
+    /// Those of them that can be moved as the drives are now, and how many no connected drive has or are on one
+    /// that nothing can be written to: `relocate` refuses these.
+    moves: Vec<&'a Entry>,
+    away: usize,
+    readonly: usize,
+    /// The location on a drive, and how it is attached; `None`: the internal collection.
+    target: Option<(&'a Place, &'a Attached)>,
+}
+
+impl Selected<'_> {
+    /// The room `moves` need at the target.
+    fn need(&self) -> u64 {
+        room::need(
+            self.moves.iter().copied(),
+            self.target.map(|(_, at)| at.disk),
+        )
+    }
+}
+
+/// The entries of `filter` that are not at `location`, and that location. `InvalidArgument` for a location of
+/// neither form, `Failed` for an index that could not
 /// be read, `NotFound` for a location that is not there, `Unavailable` when its drive is not and `ReadOnly`
 /// when nothing can be written to it. One pass over the index, and no drive is asked. The one answer to which
 /// games a move is about: [`asked`] and [`counted`] both take it.
@@ -59,7 +120,7 @@ fn selected<'a>(
     c: &'a Collection,
     filter: &ManageFilter,
     location: &str,
-) -> Result<(Vec<&'a Entry>, Option<&'a Place>), Status> {
+) -> Result<Selected<'a>, Status> {
     if !is_location(location) {
         return Err(Status::InvalidArgument);
     }
@@ -73,26 +134,49 @@ fn selected<'a>(
             if at.read_only {
                 return Err(Status::ReadOnly);
             }
-            Some(place)
+            Some((place, at))
         }
     };
     let is_here = |e: &Entry| c.reach(e).is_here();
-    let at = target.map(|place| place.id.as_str());
+    let at = target.map(|(place, _)| place.id.as_str());
     let goes = |e: &&Entry| e.place() != at && filter.takes(e, &is_here);
-    Ok((index.all().iter().filter(goes).collect(), target))
+    let entries: Vec<&Entry> = index.all().iter().filter(goes).collect();
+    let here = entries.iter().copied().filter(|e| is_here(e));
+    let is_locked = |e: &&Entry| {
+        let at = e.place().and_then(|id| c.presence().at(id));
+        at.is_some_and(|at| at.read_only)
+    };
+    let (locked, moves): (Vec<&Entry>, Vec<&Entry>) = here.partition(is_locked);
+    Ok(Selected {
+        away: entries.len() - locked.len() - moves.len(),
+        readonly: locked.len(),
+        entries,
+        moves,
+        target,
+    })
 }
 
-/// What a move of `filter` to `location` moves, `None` when nothing has to; refused as [`selected`] says.
+/// What a move of `filter` to `location` moves, `None` when nothing has to; refused as [`selected`] says, and
+/// `Unavailable` when none of the entries can be moved now.
 pub fn asked(
     c: &Collection,
     filter: &ManageFilter,
     location: &str,
 ) -> Result<Option<Asked>, Status> {
-    let (entries, target) = selected(c, filter, location)?;
-    Ok((!entries.is_empty()).then(|| Asked {
-        entries: entries.into_iter().cloned().collect(),
-        target: target.map(|place| place.id.clone()),
-        title: target.map(|place| place.name.clone()).unwrap_or_default(),
+    let s = selected(c, filter, location)?;
+    if s.entries.is_empty() {
+        return Ok(None);
+    }
+    if s.moves.is_empty() {
+        return Err(Status::Unavailable);
+    }
+    let place = s.target.map(|(place, _)| place);
+    Ok(Some(Asked {
+        need: s.need(),
+        on: s.target.map(|(_, at)| at.mounted()),
+        target: place.map(|place| place.id.clone()),
+        title: place.map(|place| place.name.clone()).unwrap_or_default(),
+        entries: s.entries.into_iter().cloned().collect(),
     }))
 }
 
@@ -102,6 +186,8 @@ pub struct Counted {
     /// The entries that would be moved, and the bytes of their files.
     pub entries: u32,
     pub bytes: u64,
+    /// The room they need at the target (`room.rs`).
+    pub need: u64,
     /// The entries that stay where they are, because no connected drive has them.
     pub away: u32,
     /// The entries that stay where they are, because nothing can be written to their drive.
@@ -113,21 +199,15 @@ pub struct Counted {
 /// The entries [`asked`] takes for the same `filter` and `location`, counted by what the job does with them as
 /// the drives are now (`relocate` refuses those of a drive that is away or read-only); refused as that is.
 pub fn counted(c: &Collection, filter: &ManageFilter, location: &str) -> Result<Counted, Status> {
-    let (entries, _) = selected(c, filter, location)?;
-    let (here, away): (Vec<&Entry>, Vec<&Entry>) =
-        entries.into_iter().partition(|e| c.reach(e).is_here());
-    let locked = |e: &&Entry| {
-        let at = e.place().and_then(|id| c.presence().at(id));
-        at.is_some_and(|at| at.read_only)
-    };
-    let (readonly, moves): (Vec<&Entry>, Vec<&Entry>) = here.into_iter().partition(locked);
-    let count = |entries: &[&Entry]| u32::try_from(entries.len()).unwrap_or(u32::MAX);
-    let from: BTreeSet<&str> = moves.iter().map(|e| e.location()).collect();
+    let s = selected(c, filter, location)?;
+    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    let from: BTreeSet<&str> = s.moves.iter().map(|e| e.location()).collect();
     Ok(Counted {
-        entries: count(&moves),
-        bytes: bytes_of(moves.iter().copied()),
-        away: count(&away),
-        readonly: count(&readonly),
+        entries: count(s.moves.len()),
+        bytes: bytes_of(s.moves.iter().copied()),
+        need: s.need(),
+        away: count(s.away),
+        readonly: count(s.readonly),
         from: match from.first() {
             Some(one) if from.len() == 1 => (*one).to_owned(),
             _ => String::new(),
@@ -368,8 +448,8 @@ mod tests {
     #[test]
     fn a_refused_game_is_a_problem_and_is_behind_the_job() {
         let mut b = Bench::new();
-        // The set has no room, by one byte: its six small files, 74 clusters and two folders.
-        b.drives.free.set(Some((6 + 74 + 2) * BLOCK - 1));
+        // The set has no room, by one byte: its six small files, 74 clusters, 5 of its folder and one of its system's.
+        b.drives.free.set(Some((6 + 74 + 5 + 1) * BLOCK - 1));
         // The last byte of the file with a header is another one: found when all of it is copied.
         let head = b.w.path(&format!("nes/{}/Head.nes", b.headed));
         let mut bytes = std::fs::read(&head).unwrap();
@@ -541,11 +621,23 @@ mod tests {
                                 let what = format!("{what}: {filter:?} to {to}");
                                 let (asked, counted) = match (asked, counted) {
                                     (Ok(asked), Ok(counted)) => (asked, counted),
+                                    // None of them can go: Move refuses, and the card has the numbers for why.
+                                    (Err(Status::Unavailable), Ok(c)) => {
+                                        assert_eq!(
+                                            (c.entries, c.bytes, c.need),
+                                            (0, 0, 0),
+                                            "{what}"
+                                        );
+                                        assert!(c.away + c.readonly > 0, "{what}");
+                                        continue;
+                                    }
                                     (asked, counted) => {
                                         assert_eq!(asked.err(), counted.err(), "{what}");
                                         continue;
                                     }
                                 };
+                                let need = asked.as_ref().map_or(0, |a| a.need);
+                                assert_eq!(counted.need, need, "{what}");
                                 let all = asked.map(|a| a.entries).unwrap_or_default();
                                 let (here, away): (Vec<Entry>, Vec<Entry>) =
                                     all.into_iter().partition(|e| c.reach(e).is_here());
@@ -654,7 +746,7 @@ mod tests {
             let named: Vec<&str> = named.map(|p| p.code.name()).collect();
             assert_eq!(named, problems, "{what}");
 
-            // Only the game that cannot go is left: `entries` is 0, and a job moves nothing.
+            // Only the game that cannot go is left: `entries` is 0, and there is no job for it.
             let left = count(&b, PLACE2);
             assert_eq!(
                 (left.entries, left.bytes, left.from.as_str()),
@@ -662,9 +754,76 @@ mod tests {
                 "{what}"
             );
             assert_eq!((left.away, left.readonly), (away, readonly), "{what}");
-            if let Some(asked) = asked_for(&b, &[], PLACE2).unwrap() {
-                assert_eq!(run(&mut b, asked, &nothing).job.moved, 0, "{what}");
-            }
+            let none = match problems {
+                [] => Ok(None),
+                _ => Err(Status::Unavailable),
+            };
+            assert_eq!(asked_for(&b, &[], PLACE2), none, "{what}");
         }
+    }
+
+    /// The room of a call (RUY-2307): with one byte less than the card's `need` nothing is moved, with it every game
+    /// goes, to a drive and to the console, where the import's reserve stays free. A drive that is another one by
+    /// then is `Unavailable`, a console that does not say its space `Failed`.
+    #[test]
+    fn a_move_without_room_for_all_is_refused() {
+        let mut b = Bench::new();
+        let room = |b: &Bench, asked: &Asked, free: u64| asked.check_room(&b.drives, &|| Ok(free));
+        let need = |b: &Bench, to: &str| {
+            let every = ManageFilter::new(None, None, None, None).unwrap();
+            counted(&b.w.collection.read().unwrap(), &every, to)
+                .unwrap()
+                .need
+        };
+        let out = asked_for(&b, &[], PLACE).unwrap().unwrap();
+        let on_the_drive = need(&b, PLACE);
+        assert!(on_the_drive > out.bytes());
+        b.drives.free.set(Some(on_the_drive - 1));
+        assert_eq!(room(&b, &out, u64::MAX), Err(Status::NoSpace));
+        b.drives.free.set(Some(on_the_drive));
+        assert_eq!(room(&b, &out, 0), Ok(()));
+        let job = run(&mut b, out.clone(), &nothing).job;
+        assert_eq!((job.moved, job.refusals.named().len()), (3, 0));
+
+        let back = asked_for(&b, &[], INTERNAL_LOCATION).unwrap().unwrap();
+        let bytes = back.bytes();
+        assert_eq!(need(&b, INTERNAL_LOCATION), bytes);
+        let free = bytes + ROM_RESERVE_BYTES;
+        assert_eq!(room(&b, &back, free - 1), Err(Status::NoSpace));
+        assert_eq!(room(&b, &back, free), Ok(()));
+        let unread = back.check_room(&b.drives, &|| Err(io::Error::other("no")));
+        assert_eq!(unread, Err(Status::Failed));
+        b.drives.mounts.borrow_mut().remove("STICK");
+        assert_eq!(room(&b, &out, u64::MAX), Err(Status::Unavailable));
+    }
+
+    /// Whoever has one of the games open keeps all of them where they are, also one that no drive has now; a game
+    /// that is open and not of the selection, or at the target already, does not.
+    #[test]
+    fn a_move_of_an_open_game_is_refused() {
+        let mut b = Bench::new();
+        let (small, headed) = (b.small.clone(), b.headed.clone());
+        let there = asked_for(&b, &[&small], PLACE).unwrap().unwrap();
+        run(&mut b, there, &nothing);
+        let holder = || crate::marks::Holder::new(":1.5", "one").unwrap();
+        let hold = |id: &String| {
+            b.w.collection.set_held(holder(), vec![id.clone()]).unwrap();
+        };
+        let closed = |ids: &[&String], to: &str| {
+            let asked = asked_for(&b, ids, to).unwrap().unwrap();
+            asked.check_closed(b.w.collection.marks())
+        };
+        hold(&headed);
+        assert_eq!(closed(&[], PLACE), Err(Status::InUse));
+        assert_eq!(closed(&[&b.discs], PLACE), Ok(()));
+        hold(&small);
+        assert_eq!(closed(&[], PLACE), Ok(()), "it is there already");
+        assert_eq!(closed(&[], PLACE2), Err(Status::InUse));
+        let at = b.w.collection.read().unwrap().presence().at(PLACE).cloned();
+        let away =
+            b.w.collection
+                .change_presence(|p| p.detach(PLACE, &at.unwrap().seen));
+        assert!(away.is_ok());
+        assert_eq!(closed(&[], PLACE2), Err(Status::InUse), "it is away");
     }
 }

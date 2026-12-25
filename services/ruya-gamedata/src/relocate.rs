@@ -24,7 +24,8 @@
 //! like what a crash left; `Shared::copy_guard` keeps a look from removing them. Everything else
 //! may change meanwhile: step 5 compares the entry with the one that was copied (its system, its
 //! files, its place; else [`Problem::Changed`]) and writes it as it is by then with another
-//! location, so a title or a match that came meanwhile stays. For the locks of the later steps the
+//! location, so a title or a match that came meanwhile stays. A game that is open by then stays where it is
+//! ([`Problem::InUse`]), and none of the others is opened until step 6 is done (`marks.rs`). For the locks of the later steps the
 //! job asks again and again, and gives up when it is cancelled.
 //!
 //! **When nobody knows the index** (`IndexWrite::Unknown`: its write reported an error, and the new
@@ -65,6 +66,7 @@ use crate::locations::{
 };
 use crate::mover::{copy_hashing, problems};
 use crate::pending::{self, PendingSet, Plan};
+use crate::room::{self, Disk};
 use crate::status::Status;
 
 problems! {
@@ -82,6 +84,8 @@ problems! {
         Changed = "changed", "failed";
         /// It could not be read or written, or what was written reads back otherwise.
         CopyFailed = "copy-failed", "failed";
+        /// It was opened since the job began (`marks.rs`).
+        InUse = "in-use", "failed";
         /// The drive is not there, or not as it was attached.
         DriveGone = "drive-gone", "failed";
         /// Nothing can be written to the drive, so nothing can be moved from it either.
@@ -466,10 +470,9 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
             }
             Some(at) => {
                 let (drive, mut to) = self.open(&at).map_err(Fault::Target)?;
-                fits(entry, drive.largest_file)?;
-                let space = self.job.drives.space(&drive);
-                let block = space.as_ref().map_or(1, |s| s.block);
-                has_room(space.map(|s| s.free), room_on_a_drive(entry, block))?;
+                fits(entry, drive.disk)?;
+                let free = self.job.drives.space(&drive).map(|s| s.free);
+                has_room(free, room::of_one(entry, drive.disk))?;
                 // The set's own handles are the only ones on the drive.
                 drop(drive);
                 copy_into(&mut to, &from, set, self.job.control, &tell)
@@ -646,6 +649,13 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
                 }
             }
         }
+        // What is open stays. The others are opened by nobody until the index has their new place.
+        let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+        let (taken, leaving) = shared.marks().leave(&ids);
+        entries.retain(|e| taken.contains(&e.id));
+        let (mut moving, open): (Vec<&mut Planned>, Vec<&mut Planned>) = moving
+            .into_iter()
+            .partition(|s| taken.contains(&s.entry.id));
         let switched = match moving.is_empty() {
             true => Switched::Done,
             false => {
@@ -653,12 +663,16 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
                 self.write(&sources.collect::<Vec<_>>(), entries)
             }
         };
+        drop(leaving);
         drop(job);
         if switched == Switched::Done {
             moving.iter_mut().for_each(|s| s.state = State::Moved);
         }
         for set in changed {
             self.refuse_for(set, Fault::Set(Problem::Changed, String::new()));
+        }
+        for set in open {
+            self.refuse_for(set, Fault::Set(Problem::InUse, String::new()));
         }
         switched
     }
@@ -986,32 +1000,23 @@ fn usable(opened: Result<OpenDrive, String>) -> Result<OpenDrive, Problem> {
     Ok(drive)
 }
 
-/// The files of `entry` can be on a drive whose files have at most `largest` bytes.
-fn fits(entry: &Entry, largest: u64) -> Result<(), Fault> {
+/// Whether the drive `disk` can take `entry`: every file by its name and its size.
+pub(crate) fn can_be_on(entry: &Entry, disk: Disk) -> bool {
+    fits(entry, disk).is_ok()
+}
+
+fn fits(entry: &Entry, disk: Disk) -> Result<(), Fault> {
     let mut names = BTreeSet::new();
     for m in &entry.members {
         // Two names that differ in case alone are one name there.
         if !is_drive_name(&m.name) || !names.insert(m.name.to_lowercase()) {
             return Err(Fault::Set(Problem::NameNotAllowed, m.name.clone()));
         }
-        if m.size > largest {
+        if m.size > disk.largest_file {
             return Err(Fault::Set(Problem::TooBig, m.name.clone()));
         }
     }
     Ok(())
-}
-
-/// What the files of `entry` take on a drive that gives out `block` bytes at a time: each file whole
-/// blocks, and one for each of its two folders.
-fn room_on_a_drive(entry: &Entry, block: u64) -> u64 {
-    let block = block.max(1);
-    let whole = |size: u64| size.div_ceil(block).saturating_mul(block);
-    entry
-        .members
-        .iter()
-        .fold(block.saturating_mul(2), |sum, m| {
-            sum.saturating_add(whole(m.size))
-        })
 }
 
 fn has_room(free: io::Result<u64>, need: u64) -> Result<(), Fault> {
@@ -1157,6 +1162,7 @@ pub(crate) mod tests {
     use crate::locations::tests::{see, Drives, BLOCK, OTHER_UUID};
     use crate::locations::{look, marker_text, Reach, HOME};
     use crate::manage::{delete, fix_match, Fix};
+    use crate::marks::Holder;
     use crate::set_system::set_system;
     use crate::testsupport::{
         crashed, files, id, ok, volume, write, Files, World, PLACE, PLACE2, PLACE_UUID,
@@ -1985,6 +1991,74 @@ pub(crate) mod tests {
         }
     }
 
+    /// RUY-2307: a game that is opened while the games are copied, both ways, stays whole where it is and the job goes
+    /// on. One that is opened when the index is written is `Busy`, and right after that has its new place.
+    #[test]
+    fn a_game_that_is_opened_meanwhile_stays() {
+        let holder = || Holder::new(":1.5", "one").unwrap();
+        for (from, to) in [(None, STICK), (STICK, None), (STICK, STICK2)] {
+            let mut b = Bench::at(from);
+            let (headed, small) = (b.headed.clone(), b.small.clone());
+            let shared = Arc::clone(&b.w.collection);
+            let open = {
+                let shared = Arc::clone(&shared);
+                move |id: &str| {
+                    let opened = shared.open_entry(&Paths, id, Some(&holder()));
+                    opened.map(|members| members[0].1.clone())
+                }
+            };
+            let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+            b.w.store.at_index_write = Some(Box::new({
+                let (open, heard, ids) = (
+                    open.clone(),
+                    Arc::clone(&heard),
+                    [headed.clone(), small.clone()],
+                );
+                move || heard.lock().unwrap().push(ids.clone().map(|id| open(&id)))
+            }));
+            let at = |place: Option<&str>| match place {
+                None => "the console",
+                Some(place) => home_of(place),
+            };
+            let (ended, told) = b.run_with(&[&headed, &small], to, &|_, n, _| {
+                if n == 1 {
+                    assert_eq!(open(&headed).as_deref(), Ok(at(from)));
+                }
+            });
+            assert_eq!(ended, Ended::Done);
+            assert_eq!(refused(&told), [(headed.clone(), "in-use", String::new())]);
+            assert_eq!(moved(&told).concat(), std::slice::from_ref(&small));
+            let writes = heard.lock().unwrap().clone();
+            assert_eq!(writes, [[Ok(at(from).to_owned()), Err(Status::Busy)]]);
+            assert_eq!(open(&small).as_deref(), Ok(at(to)), "it is written");
+            b.w.store.at_index_write = None;
+            let places = b.whole("one was open");
+            assert_eq!(places[&headed].as_deref(), from);
+            assert_eq!(places[&small].as_deref(), to);
+            // It moves once it is closed.
+            shared.set_held(holder(), vec![]).unwrap();
+            assert_eq!(refused(&b.run(&[&headed], to).1), []);
+            assert_eq!(b.whole("closed")[&headed].as_deref(), to);
+        }
+    }
+
+    /// Opens nothing: the fd is where the set is.
+    struct Paths;
+
+    impl crate::locations::Doors for Paths {
+        type Fd = String;
+        fn inside(&self, paths: &[PathBuf]) -> Result<Vec<String>, String> {
+            Ok(vec!["the console".to_owned(); paths.len()])
+        }
+        fn on_drive(
+            &self,
+            at: &crate::locations::Mounted,
+            members: &[ruya_fd_door::open::Below],
+        ) -> Result<Vec<String>, crate::locations::DriveFault> {
+            Ok(vec![at.folder.clone(); members.len()])
+        }
+    }
+
     /// Test 8: while a set is copied to a drive or from it, a game of that drive can be deleted, and every lock is
     /// free.
     #[test]
@@ -2016,8 +2090,8 @@ pub(crate) mod tests {
     fn a_set_without_room_is_refused_and_a_smaller_one_moves() {
         let mut b = Bench::new();
         let (discs, small) = (b.discs.clone(), b.small.clone());
-        // Six files of one cluster, one of 74, and two folders.
-        let need = (6 + 74 + 2) * BLOCK;
+        // Six files of one cluster, one of 74, five for the names of the seven, and one for the system's folder.
+        let need = (6 + 74 + 5 + 1) * BLOCK;
         let no_space = |id: &str| (id.to_owned(), "no-space", String::new());
         b.drives.free.set(Some(need - 1));
         let (ended, told) = b.run(&[&discs, &small], STICK);
@@ -2103,7 +2177,11 @@ pub(crate) mod tests {
             }
             entry
         };
-        let of = |entry: &Entry, largest| match fits(entry, largest) {
+        let disk = |largest_file| Disk {
+            block: BLOCK,
+            largest_file,
+        };
+        let of = |entry: &Entry, largest| match fits(entry, disk(largest)) {
             Err(Fault::Set(problem, member)) => Some((problem, member)),
             _ => None,
         };

@@ -2,7 +2,7 @@
 scripts/spikes/rom-fd/spike-check.sh (the RUY-1152 spike's stand-ins). Plain python3 of the image, no
 bindings: a minimal D-Bus connection that negotiates unix fds (NEGOTIATE_UNIX_FD, SCM_RIGHTS, the `h`
 type), also inside a Flatpak sandbox through /run/host. Roles of vm-roms-check.sh:
-  gd-open <id> [<user>]   OpenEntry(id) of org.ruyaos.GameData1 as the caller (root): the status and
+  gd-open <id> [<user>]   OpenEntry(id, "") of org.ruyaos.GameData1 as the caller (root), for no holder: the status and
                     members, each fd's flags, mode and owner, and whether /proc/self/fd/N reopens
                     read-only and for writing, first as the caller, then (with <user>) after dropping
                     to that user
@@ -536,7 +536,7 @@ def reopen_lines(members, fds, who):
 def role_gd_open(rid, user=""):
     conn = Conn()
     try:
-        (status, members), fds = conn.call(GD1, GD1_PATH, GD1, "OpenEntry", "s", (rid,))
+        (status, members), fds = conn.call(GD1, GD1_PATH, GD1, "OpenEntry", "ss", (rid, ""))
     except DBusError as e:
         print(f"OPEN error={e.name}")
         return
