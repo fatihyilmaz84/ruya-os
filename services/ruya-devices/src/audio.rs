@@ -736,9 +736,9 @@ impl<P: PipeWire> Audio<P> {
         let plugged: BTreeSet<String> = plugged.map(|o| o.id.clone()).collect();
         let known = std::mem::replace(&mut self.plugged, plugged);
 
-        // The card that went is back: the sound goes where it was, whatever else came with it.
-        let away = self.away.take_if(|a| card_listed(outputs, a));
-        let returned = away.filter(|a| usable(outputs, a));
+        // The card that went is back: the sound goes where it was, whatever else came with it. A TV
+        // may announce itself a moment after its card.
+        let returned = self.away.take_if(|a| usable(outputs, a));
         let headset = outputs
             .iter()
             .rev()
@@ -757,7 +757,7 @@ impl<P: PipeWire> Audio<P> {
         } else if self.wanted.as_deref().is_none_or(|w| !usable(outputs, w)) {
             let gone = self.wanted.take();
             if let Some(gone) = gone.filter(|w| !card_listed(outputs, w)) {
-                self.away = Some(gone);
+                self.away.get_or_insert(gone);
             }
             self.wanted = self.stand_in(outputs);
         } else if let Some(theirs) = self.moved_by_hand(snap, saved.as_deref()) {
@@ -3242,6 +3242,28 @@ mod tests {
             a.refresh().unwrap();
             assert_eq!(in_use(&a), [used], "saved: {saved}");
         }
+    }
+
+    #[test]
+    fn a_tv_that_announces_itself_after_its_card_gets_the_sound_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let tv = |a: &mut Audio<FakePipeWire>, available| {
+            a.pw.card.as_mut().unwrap().profiles[1].ports[0].2 = available;
+            a.pw.sync_card();
+            a.refresh().unwrap();
+        };
+        let mut card = FakeCard::dell();
+        card.profiles[1].ports[0].2 = Avail::Yes;
+        let mut a = card_audio(FakePipeWire::with_card(card), dir.path());
+        a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["card:tv"], "the policy's pick");
+        let card = card_gone(&mut a);
+        a.pw.card = card;
+        card_comes_back(&mut a, "analog", "spk");
+        tv(&mut a, Avail::No);
+        assert_eq!(in_use(&a), ["card:spk"]);
+        tv(&mut a, Avail::Yes);
+        assert_eq!(in_use(&a), ["card:tv"]);
     }
 
     #[test]
