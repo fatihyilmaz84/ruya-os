@@ -977,7 +977,7 @@ Item {
             const app = windowComes("")                      // names no app: the only one that runs
             tryVerify(() => app.activeFocus, 2000)
             openHubAndPause(instance)
-            goTo("home")
+            HubKeys.goTo(tc, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
             Session.launch("org.example.Painter", "p2")      // two that run: whose window it is cannot be told
