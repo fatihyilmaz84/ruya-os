@@ -117,7 +117,9 @@ Requests, which return `ok` and a request id at once; the shell shows its own ca
 
 - `org.ruyaos.Platform1.RomsManage.ChooseDefaultApp` `(system s)` (anyone admitted but a guest; experimental): the player chooses the default app of the system in the shell's own Play-with picker, shown over your app: it waits until your app is the one shown and never pulls the player out of a game or Home. You never name or receive an app. The response is `ok` when the choice is stored, `cancelled` when the player went back or left for the Store without a choice on its way, and also after 600 s, a profile switch or a lock, `failed` when it could not be stored or the library did not answer. Whatever the response, read `DefaultApp` again: a choice may have been stored before a `cancelled` or a `failed`. A system no installed app plays is no refusal: the picker says so. The call itself is `invalid-argument` for an id that is no system of the console and `failed` when the library did not answer (nothing was opened).
 
-One request per instance at a time (`busy`); a request ends with the shell's answer, after 600 s, with its instance, when its profile is no longer the active one (a switch or a lock) or is removed, or when `roms.manage` is denied (`cancelled`). A `cancelled` that comes because your profile left the active seat (a switch or a lock) does **not** prove the action did not run: if the player had already confirmed a delete it may finish, and an import the shell had started may go on. The collection tells the truth: after such a `cancelled`, list your entries again (`EntriesChanged` follows a delete) and check your jobs (`JobChanged`, `ListJobs`) before you tell the player nothing happened. A door that knows the action is running is planned (RUY-1756).
+One request per instance at a time (`busy`); a request ends with the shell's answer, after 600 s, with its instance, when its profile is no longer the active one (a switch or a lock) or is removed, or when `roms.manage` is denied (`cancelled`). A request only an admin may make (`Delete`, and the planned ones on drives) ends `not-allowed` when the profile stops being an admin before the console has answered.
+
+Neither a `cancelled` that comes because your profile left the active seat (a switch or a lock) nor such a `not-allowed` proves that nothing ran: the player may have confirmed by then. A delete or a move may have run, a location may have been added or removed, and an import that was started may go on. List entries, jobs and locations again (`ListEntries`, `ListJobs`, `ListLocations`) before you tell the player nothing happened. A door that knows the action is running is planned (RUY-1756).
 
 `org.ruyaos.Platform1.RomsManage.CancelJob` cancels a job: an admin any job, anyone else only the jobs their own profile started (`not-allowed` otherwise). It stops an import while the drive is looked at or copied from (`phase` `scan` or `copy`), which then adds nothing; once the files are put into the collection (`add`, mostly under a second) it answers `ok` and changes nothing. A move can be stopped until it ends and keeps what it moved: those games stay at their new location, the others where they were.
 
@@ -130,7 +132,24 @@ Signals reach only a manager instance that called `Register` (the lifecycle inte
 - `org.ruyaos.Platform1.RomsManage.ImportAvailableChanged`: a drive came or the last one went.
 - `org.ruyaos.Platform1.RomsManage.LocationsChanged` (experimental): call `ListLocations` again, because the `present` or `read_only` of a location changed, a location was added or removed, or the console's collection service started again. The games whose `available` changed come in `EntriesChanged`.
 
-Declared and planned, not served yet (a call is the D-Bus error `UnknownMethod`): `org.ruyaos.Platform1.RomsManage.Move`, `org.ruyaos.Platform1.RomsManage.AddLocation` and `org.ruyaos.Platform1.RomsManage.RemoveLocation` (locations on drives, RUY-1420).
+Declared and planned, not served yet (a call is the D-Bus error `UnknownMethod`): the three requests for games on drives (RUY-2290). They are served together, once the shell has a card for each; until then only the shape below is fixed, and it is experimental. All three are for an admin, take `args a{sv}` (no key exists yet: send it empty, any key is `invalid-argument`), answer `(status s, request s)` and end with one `ManageResponse`:
+
+- `org.ruyaos.Platform1.RomsManage.Move` `(filter a{sv}, location s, args a{sv})`: asks to move the games `filter` selects (as `ListEntries` takes it) to `location`, an id of `ListLocations` or `internal`. Which games those are is decided when the player confirms. The console's card counts them itself. `ManageResponse` tells:
+
+  | Status | It means |
+  |---|---|
+  | `ok` with a job | the move started; follow it with `JobChanged` and `ListJobs` |
+  | `ok` without a job | nothing had to move: every game is there already, or `filter` takes no game any more |
+  | `unavailable` | the drive of `location` is not connected, or none of the games can be moved now (each is on a drive that is not connected or cannot be written to); the player saw no card |
+  | `read-only` | the drive of `location` cannot be written to |
+  | `not-found` | there is no such location |
+  | `busy` | a job runs |
+  | `cancelled` | the player said no, or was told that a game of the selection is open or that there is no room for all of it |
+  | `not-allowed`, `failed` | as for every request |
+
+  A game that could not be moved stays where it was and is counted in the job's `problems`. The job ends `failed` with `drive-gone` or `drive-read-only` when the target is lost, or every drive it moves from; games already moved stay moved (`moved`, `problems`). After the job list the games again and compare their `location`.
+- `org.ruyaos.Platform1.RomsManage.AddLocation` `(args a{sv})`: asks the player to choose a drive for games. You never learn which drives there are; the response is `ok` with the job that looks for games already on it, or `ok` without one when there is nothing to check. Why a drive was refused stays on the console's card: you hear `failed`.
+- `org.ruyaos.Platform1.RomsManage.RemoveLocation` `(location s, args a{sv})`: asks to stop using a drive for games, also while the drive is away. Its games leave the collection, and the titles and matches that were chosen for them are lost for good: when the drive is added again its games come back without them. Every file stays on the drive. `internal` is `invalid-argument`. The response is `ok` (never with a job), `not-found` (no such location), `busy` (a job runs, or a change of one of its games is not finished), `cancelled`, `not-allowed` or `failed`.
 
 No record of the door carries a path, a mount or a volume; every record is rebuilt from its key table. The records that are dictionaries (`a{sv}`) may gain keys while the door is experimental: ignore a key you do not know.
 
