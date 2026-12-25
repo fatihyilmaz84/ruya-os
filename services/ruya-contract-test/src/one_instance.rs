@@ -129,7 +129,13 @@ pub fn assert_one_instance(service: &Service) {
         assert!(second.stderr.ends_with(&says), "{}", second.stderr);
         assert_eq!(bus.owner(service.bus_name), owner, "the owner changed");
     };
-    let second = start(&["--session"]).end();
+    // On Linux as the unit starts it, which is how the running service was replaced.
+    let as_the_unit: &[&str] = if cfg!(target_os = "linux") {
+        &[]
+    } else {
+        &["--session"]
+    };
+    let second = start(as_the_unit).end();
     refused(&second);
     // It said nothing else, wrote nothing and did not even ask for the name.
     assert_eq!(second.stderr.lines().count(), 1, "{}", second.stderr);
