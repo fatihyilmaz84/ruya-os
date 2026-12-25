@@ -162,8 +162,8 @@ impl Plan {
 
     /// Write the kept sets and `own`, before anything of `own` is touched; one that is kept already is not
     /// written twice, or a call that is made again and again while nothing can be settled would let the file
-    /// grow. A write that reports an error may
-    /// have happened: a look is asked for, or `own` would stay planned though nothing is changed.
+    /// grow. A write that reports an error may have happened: a look is asked for, or `own` would stay planned
+    /// though nothing is changed.
     pub(crate) fn write(
         &self,
         shared: &Shared,
@@ -352,10 +352,9 @@ pub(crate) enum Others<'a> {
 }
 
 /// Put the set of the entry `id` where the index says, at one place (`fs`): in the system folder `folder`, or
-/// nowhere there. `planned` are **all** the sets the plan names of it at that place. They are settled together
-/// because one alone does not say where the set is: a set of an earlier change that could not leave the plan
-/// would take the folder that a later one is to rename. So nothing is removed before the set is in its
-/// folder. Whether it is there now. It can be done again at any step, and lasts once the folders are flushed.
+/// nowhere there. `planned` are **all** the sets the plan names of it at that place, settled together: a set of
+/// an earlier change that could not leave the plan can name the folder that a later one is to rename. So nothing
+/// is removed before the set is in its folder. Whether it is there now. It can be done again at any step, and lasts once the folders are flushed.
 pub(crate) fn settle_set<F: SetFolders + ?Sized>(
     fs: &mut F,
     id: &str,
