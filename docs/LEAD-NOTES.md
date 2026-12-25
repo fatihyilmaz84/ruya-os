@@ -6,15 +6,15 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, keep-alive, `lead-clock.ps1 -
 
 ## State after lead-114 (Opus 5.6, 2026-12-25)
 
-- **Pushed:** up to train 26 (9ddb7fe4), GitHub CI green. **Train 27** is local `main`: 2289, 2033, 2240, 2292, 449, 2290 (service half), 2300, 2301, 2309, 2034, 2307, 2308, 2311. It needs the gate and a Linux shell run (`shell/**` changed), then the push: `git log origin/main` says whether that happened.
+- **Pushed:** up to train 26 (9ddb7fe4), GitHub CI green. **Train 27** is local `main`: 2289, 2033, 2240, 2292, 449, 2290 (service half), 2300, 2301, 2309, 2034, 2307, 2308, 2311, 2296, 1626. It needs the gate and a Linux shell run (`shell/**` changed), then the push: `git log origin/main` says whether that happened.
 - **Lanes** (worktrees in `D:\dev\RuyaOS-worktrees`; the ticket's last comment has the exact state):
 
 | Ticket | Worktree, branch | What it needs |
 |---|---|---|
-| **RUY-1626 sound (urgent, 4th time)** | RUY-1626, t/RUY-1626-sound-output | builder finishing; then an Opus code review, UX and design review. Cause: the shell kept an old output list and showed "Speakers" while HDMI was in use; the service adopted what a card reset came back on. The missed event is **not proven**: after 0.0.135 restart the compositor on the Dell several times (tell the owner) and compare `ListOutputs`, the screen and the sound each time |
-| RUY-2312 + 2315 Store catalog | ADR-A25, t/RUY-2312-store-catalog | round 2 with the builder; then an Opus delta review |
-| RUY-2296 Storage games | RUY-2205, t/RUY-2296-storage-games | round 3 (answers per call); then a delta review |
-| RUY-2035 Notifications tab | RUY-2200, t/RUY-2035-hub-notifications | builder finishing; then code, design and UX review |
+| **RUY-1626 sound (urgent, 4th time)** | merged after four rounds | The wanted output is a state with bounded tries (a random walk is in the tests). Not proven on the Dell: with 0.0.135 restart the compositor ten times with Speakers saved, then with HDMI and with headphones, and compare ListOutputs, the Hub's Audio tab and the running card. RUY-2320 is the follow-up |
+| RUY-2312 + 2315 Store catalog | ADR-A25, t/RUY-2312-store-catalog | round 3 not started, small: the six points in the last verdict; then a delta review |
+| RUY-2296 Storage games | merged | VM: `drive-door` with 0.0.135 |
+| RUY-2035 Notifications tab | RUY-2200, t/RUY-2035-hub-notifications | built; needs code (Opus), design and UX review; two lead decisions on the ticket |
 
 - **Read `output/LEAD-NOTES-114-local.md` first** (not in git, this repository is public): branches that are never merged or pushed, and what stays inside the project.
 
