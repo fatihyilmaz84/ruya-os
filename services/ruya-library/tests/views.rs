@@ -114,7 +114,7 @@ async fn run(case: &Json) {
 /// Every system the image names can be chosen at once, and "pc" with them.
 #[test]
 fn every_system_of_the_image_can_be_chosen() {
-    let file = include_str!("../../../image/rootfs/usr/share/ruyaos/systems.toml");
+    let file = ruya_systems::IMAGE_SYSTEMS;
     let named = ruya_systems::Systems::parse(file).unwrap().list().len();
     assert!(
         MAX_SYSTEMS > named,
