@@ -1,6 +1,7 @@
 //! Two processes and one name, on a bus of the test's own (RUY-2270).
 
 use std::pin::pin;
+use std::time::Duration;
 
 use futures_lite::future::{block_on, poll_once};
 use ruya_bus::{Error, Instance};
@@ -9,6 +10,7 @@ use ruya_contract_test::pair::within_a_minute;
 use zbus::connection::Builder;
 
 const NAME: &str = "org.ruyaos.Test1";
+const PATH: &str = "/org/ruyaos/Test1";
 
 fn open(bus: &Bus) -> Result<Instance, Error> {
     let to = Builder::address(bus.address().as_str()).expect("an address");
@@ -63,8 +65,32 @@ fn a_service_whose_work_ended_serves_on_until_the_bus_is_lost() {
 fn two_objects_of_one_interface_at_one_path_are_an_error() {
     let bus = Bus::start();
     let service = open(&bus).expect("free");
-    let path = "/org/ruyaos/Test1";
-    block_on(service.serve_at(path, Echo)).expect("served");
-    let twice = block_on(service.serve_at(path, Echo));
+    block_on(service.serve_at(PATH, Echo)).expect("served");
+    let twice = block_on(service.serve_at(PATH, Echo));
     assert!(matches!(twice, Err(Error::Bus(_))));
+}
+
+/// RUY-2309: the bus hands the call a service was started for over together with the name. Before the first object is
+/// served, too, there is an answer: the process listens since `open`, not since some task of `serve_at` ran, which
+/// a test sees only now and then.
+#[test]
+fn the_call_a_service_is_started_for_is_answered() {
+    let bus = Bus::start();
+    let service = open(&bus).expect("free");
+    let start = |path, interface| {
+        let held = bus.hold_call(path, interface, "Echo");
+        block_on(service.take_name()).expect("the name is free");
+        let answer = held.recv_timeout(Duration::from_secs(10));
+        block_on(service.connection().release_name(NAME)).expect("released");
+        answer.expect("the call was lost: no answer")
+    };
+    let unknown = Err("org.freedesktop.DBus.Error.UnknownObject".to_owned());
+    assert_eq!(start(PATH, NAME), unknown);
+    // The object `open` itself has used is gone.
+    assert_eq!(
+        start("/org/ruyaos", "org.freedesktop.DBus.ObjectManager"),
+        unknown
+    );
+    block_on(service.serve_at(PATH, Echo)).expect("served");
+    assert_eq!(start(PATH, NAME), Ok("held".to_owned()));
 }
