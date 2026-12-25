@@ -12,8 +12,9 @@
 #   bus    ruya-shell reads and may not call what is ruya-session's; ruya-platform (the saves door, RUY-2208) calls the
 #          seven methods it forwards, not DeleteVersion and nothing of ruya-session's; ruya-library and nobody call nothing
 #   life   a call starts it; with another profile it answers `again`, ends, and the call after that finds a new process;
-#          with nobody signed in it ends; 60 switches in a row are no fault and lose no answer. ruya-session is stopped
-#          meanwhile (it would sign the real profile in again); it adopts the apps that run when it starts
+#          with nobody signed in it ends; 60 switches in a row on a busy machine are no fault and lose no answer.
+#          ruya-session is stopped meanwhile (it would sign the real profile in again); it adopts the apps that run
+#          when it starts
 #   versions  a game that ends gets a version (played, crashed), one that runs or is paused gets none; a launch stops the
 #          version run of its own app, by its unit; what that run can write; a restarted ruya-saves is told who is
 #          signed in; Steam's folder is not opened
@@ -39,6 +40,7 @@ mode="${1:-check}"
 # Overridable for the host tests (test-vm-checks.sh).
 wait_s="${SAVES_WAIT:-10}"
 switches="${SAVES_SWITCHES:-60}"
+load="${SAVES_LOAD:-$(($(nproc) + 2))}"  # busy loops beside the switches
 run_s="${SAVES_RUN_WAIT:-60}"
 big="${SAVES_BIG:-209715200}"
 unit=ruya-saves.service
@@ -133,7 +135,7 @@ check_bus() {
 }
 
 check_life() {
-    local out old new i
+    local out old new i pids
     echo "--- life: a call starts it, and it ends with its profile"
     # It tells every new ruya-saves who is really signed in.
     systemctl stop ruya-session.service || { bad "cannot stop ruya-session"; return; }
@@ -153,16 +155,24 @@ check_life() {
     new="$(pid)"
     if [ "$new" != "$old" ] && [ "$new" -gt 0 ] 2>/dev/null; then pass "in a new process"; else bad "the process is '$new', was '$old'"; fi
     expect "which knows nothing of the first" "$(call ruya-shell ListGames suu vm-saves-a 0 1)" '"no-profile"'
+    # Two faults are looked for: an answer cut off by the end of the process (about one in five, before RUY-2243's fix),
+    # and the call that starts the process lost before it listens (RUY-2309: 1 in 16 with this load, hardly ever without).
+    pids=()
+    for ((i = 0; i < load; i++)); do
+        while kill -0 "$$" 2>/dev/null; do :; done &
+        pids+=("$!")
+    done
     i=0
     out=ok
     while [ "$i" -lt "$switches" ]; do
-        # An answer cut off by the end of the process is what this looks for (about one in five, before RUY-2243's fix).
         out="$(sign_in "vm-saves-$i")"
         [ "$out" = 's "again"' ] && out="$(sign_in "vm-saves-$i")" && [ "$out" = 's "ok"' ] || { out="switch $((i + 1)): $out"; break; }
         out=ok
         i=$((i + 1))
     done
-    if [ "$out" = ok ]; then pass "$switches switches in a row are no fault"; else bad "$out was not taken"; fi
+    kill "${pids[@]}"
+    wait "${pids[@]}" 2>/dev/null
+    if [ "$out" = ok ]; then pass "$switches switches in a row beside $load busy loops are no fault"; else bad "$out was not taken"; fi
     old="$(pid)"
     expect "signing out is taken" "$(sign_in "")" '^s "ok"$'
     if ended "$old"; then pass "and ends it"; else bad "it still runs as $old after signing out"; fi
