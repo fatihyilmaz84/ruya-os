@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // The Audio panel and the microphone tile of Ruya Hub (T-450, 02 §1.6): from the Quick Hub's Audio entry
 // the player mutes, picks the output and the microphone and mutes it, without leaving
@@ -103,28 +104,10 @@ Item {
             return find("systemPanel").currentKey
         }
 
-        function goTo(key) {
-            const menu = find("systemPanel")
-            const list = find("systemActions")
-            if (key === "switch" && !menu.powerMode) {
-                // Switch profile is the last choice of the Power panel (T-471)
-                goTo("panel:power")
-                keyClick(Qt.Key_Return)
-                tryCompare(menu, "powerMode", true)
-            }
-            // Up/Down to the control's row, then Left/Right along it (T-471: a row may hold several controls).
-            for (let i = 0; i < 30 && menu.currentKey !== key; ++i)
-                keyClick(menu.itemKeys.indexOf(menu.rowKeyOf(key)) > list.currentIndex ? Qt.Key_Down
-                         : menu.itemKeys.indexOf(menu.rowKeyOf(key)) < list.currentIndex ? Qt.Key_Up
-                         : menu.columnOf(key) > menu.currentColumn ? Qt.Key_Right : Qt.Key_Left)
-            compare(focusedKey(), key)
-            verify(find("quickMenuItem_" + key).focused, key + " has the focus ring")
-        }
-
         // The Hub, then the Audio panel; the focus is on its first row.
         function openAudio() {
             openHub()
-            goTo("panel:audio")
+            HubKeys.goTo(tc, "panel:audio")
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "panelId", "audio")
             tryCompare(find("systemPanel"), "swap", 1)
@@ -152,7 +135,7 @@ Item {
             start()
             const app = playRacer()
             openHub()
-            goTo("panel:audio")
+            HubKeys.goTo(tc, "panel:audio")
             compare(find("quickMenuItem_panel:audio").Accessible.name, "Audio")
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "panelId", "audio")
@@ -217,7 +200,7 @@ Item {
             const menu = find("systemPanel")
             compare(hintVerbs(), "accept Next|left_right Change|back Back", "the first row is the output")
             for (const key of menu.itemKeys) {
-                goTo(key)
+                HubKeys.goTo(tc, key)
                 verify(hintVerbs().indexOf("Adjust") < 0, key + ": " + hintVerbs())
             }
             keyClick(Qt.Key_Escape)
@@ -246,7 +229,7 @@ Item {
         function test_the_output_row_steps_through_the_usable_outputs() {
             start()
             openAudio()
-            goTo("audio:output")
+            HubKeys.goTo(tc, "audio:output")
             compare(hintVerbs(), "accept Next|left_right Change|back Back")
             compare(rowValue("audio:output"), "Output, " + Audio.outputs.find(o => o.isDefault).name)
             const first = Audio.defaultSink
@@ -270,7 +253,7 @@ Item {
         function test_the_output_row_draws_round_arrows_and_a_long_name_elides_the_value() {
             start()
             openAudio()
-            goTo("audio:output")
+            HubKeys.goTo(tc, "audio:output")
             const row = find("quickMenuItem_audio:output")
             const left = findChild(row, "hubArrowLeft")
             const right = findChild(row, "hubArrowRight")
@@ -328,7 +311,7 @@ Item {
         function test_one_microphone_has_no_arrows() {
             start()
             openAudio()
-            goTo("audio:mic")
+            HubKeys.goTo(tc, "audio:mic")
             const row = find("quickMenuItem_audio:mic")
             verify(!findChild(row, "hubArrowLeft").visible && !findChild(row, "hubArrowRight").visible)
         }
@@ -336,7 +319,7 @@ Item {
         function test_a_plugged_headset_is_offered_and_chosen_from_the_row() {
             start()
             openAudio()
-            goTo("audio:output")
+            HubKeys.goTo(tc, "audio:output")
             verify(Audio.mockPlug("usb-headset"))
             tryCompare(Audio, "defaultSink", "usb-headset")      // the policy makes a new headset the default
             tryVerify(() => rowValue("audio:output") === "Output, USB headset")
@@ -351,7 +334,7 @@ Item {
         function test_presses_before_the_answer_step_from_the_pending_target() {
             start()
             openAudio()
-            goTo("audio:output")
+            HubKeys.goTo(tc, "audio:output")
             verify(Audio.mockPlug("usb-headset"))
             tryCompare(Audio, "defaultSink", "usb-headset")
             tryVerify(() => rowValue("audio:output") === "Output, USB headset")
@@ -373,7 +356,7 @@ Item {
         function test_a_refused_output_change_toasts_and_keeps_the_row() {
             start()
             openAudio()
-            goTo("audio:output")
+            HubKeys.goTo(tc, "audio:output")
             const before = Audio.defaultSink
             Audio.setOutput("no-such-output")          // the service refuses it
             tryVerify(() => toastTexts().indexOf("Could not switch the audio output") >= 0, 2000)
@@ -393,7 +376,7 @@ Item {
             Audio.mockPlugInput("usb-mic")
             tryVerify(() => Audio.inputs.length === 2)
             openAudio()
-            goTo("audio:mic")
+            HubKeys.goTo(tc, "audio:mic")
             compare(hintVerbs(), "accept Next|left_right Change|back Back")
             compare(rowValue("audio:mic"), "Microphone, Built-in microphone")
             keyClick(Qt.Key_Right)
@@ -407,7 +390,7 @@ Item {
         function test_one_microphone_has_nothing_to_step_through() {
             start()
             openAudio()
-            goTo("audio:mic")
+            HubKeys.goTo(tc, "audio:mic")
             compare(hintVerbs(), "back Back", "no Left/Right or A hint where nothing can change")
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
@@ -418,7 +401,7 @@ Item {
         function test_the_microphone_mute_row_toggles_and_shows_the_answer() {
             start()
             openAudio()
-            goTo("audio:micmute")
+            HubKeys.goTo(tc, "audio:micmute")
             compare(rowValue("audio:micmute"), "Mute microphone, Off")
             keyClick(Qt.Key_Return)
             tryCompare(Audio, "inputMuted", true)
@@ -437,10 +420,10 @@ Item {
             const glyph = find("hubMicMuted")
             verify(!glyph.visible, "not muted: no glyph")
             compare(find("hubStatus").Accessible.name.indexOf("microphone muted"), -1)
-            goTo("panel:audio")
+            HubKeys.goTo(tc, "panel:audio")
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "panelId", "audio")
-            goTo("audio:micmute")
+            HubKeys.goTo(tc, "audio:micmute")
             keyClick(Qt.Key_Return)
             tryCompare(Audio, "inputMuted", true)
             tryVerify(() => glyph.visible, 2000, "the status row shows the muted microphone")
@@ -462,7 +445,7 @@ Item {
             tryVerify(() => Audio.inputs.length === 0)
             openHub()
             verify(!find("hubMicMuted").visible, "no microphone: no muted glyph in the status row")
-            goTo("panel:audio")
+            HubKeys.goTo(tc, "panel:audio")
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "panelId", "audio")
             compare(find("systemPanel").itemKeys, ["audio:output", "audio:mute"])
@@ -479,7 +462,7 @@ Item {
             openAudio()
             Audio.mockPlugInput("usb-mic")
             tryVerify(() => find("quickMenuItem_audio:mic") !== null, 2000, "the rows appear")
-            goTo("audio:micmute")
+            HubKeys.goTo(tc, "audio:micmute")
             Audio.mockUnplugInput("usb-mic")
             tryVerify(() => find("quickMenuItem_audio:micmute") === null, 2000, "and go")
             verify(find("systemActions").activeFocus, "the list keeps the focus")
@@ -538,7 +521,7 @@ Item {
             start()
             playRacer()
             openHub()
-            goTo("home")                                     // the row before the icons
+            HubKeys.goTo(tc, "home")                                     // the row before the icons
             const panel = find("systemPanel")
             const box = find("systemActions").parent
             const fade = find("hubMoreBelow").height
@@ -576,18 +559,18 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/hub-audio-1-status-mic-muted.png")
             Audio.toggleInputMute()                          // unmuted again: the panel's row mutes it below
             tryCompare(Audio, "inputMuted", false)
-            goTo("panel:audio")
+            HubKeys.goTo(tc, "panel:audio")
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "panelId", "audio")
             tryCompare(find("systemPanel"), "swap", 1)
             wait(500)
             grabImage(tc.shell).save(shotsDir + "/hub-audio-2-panel.png")
-            goTo("audio:output")
+            HubKeys.goTo(tc, "audio:output")
             keyClick(Qt.Key_Right)
             tryCompare(Audio, "defaultSink", "analog-0")
             wait(500)
             grabImage(tc.shell).save(shotsDir + "/hub-audio-3-output.png")
-            goTo("audio:micmute")
+            HubKeys.goTo(tc, "audio:micmute")
             keyClick(Qt.Key_Return)
             tryCompare(Audio, "inputMuted", true)
             wait(500)
@@ -612,14 +595,14 @@ Item {
                     start()
                     playRacer()
                     openHub()
-                    goTo("panel:audio")
+                    HubKeys.goTo(tc, "panel:audio")
                     keyClick(Qt.Key_Return)
                     tryCompare(find("systemPanel"), "panelId", "audio")
                     tryCompare(find("systemPanel"), "swap", 1)
-                    goTo("audio:output")
+                    HubKeys.goTo(tc, "audio:output")
                     wait(500)
                     grabImage(tc.shell).save(shotsDir + "/hub-arrows-focused-" + tag + ".png")
-                    goTo("audio:mute")
+                    HubKeys.goTo(tc, "audio:mute")
                     wait(300)
                     grabImage(tc.shell).save(shotsDir + "/hub-arrows-unfocused-" + tag + ".png")
                     tc.shell.destroy()

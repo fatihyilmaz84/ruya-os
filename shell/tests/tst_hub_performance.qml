@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // The Performance panel of Ruya Hub (T-452, 02 §1.6): from the Quick Hub's Performance entry the player
 // reads FPS, frame time, CPU, GPU, RAM, VRAM, temperatures and power, and each value that is not a
@@ -115,28 +116,10 @@ Item {
             return find("systemPanel").currentKey
         }
 
-        function goTo(key) {
-            const menu = find("systemPanel")
-            const list = find("systemActions")
-            if (key === "switch" && !menu.powerMode) {
-                // Switch profile is the last choice of the Power panel (T-471)
-                goTo("panel:power")
-                keyClick(Qt.Key_Return)
-                tryCompare(menu, "powerMode", true)
-            }
-            // Up/Down to the control's row, then Left/Right along it (T-471: a row may hold several controls).
-            for (let i = 0; i < 30 && menu.currentKey !== key; ++i)
-                keyClick(menu.itemKeys.indexOf(menu.rowKeyOf(key)) > list.currentIndex ? Qt.Key_Down
-                         : menu.itemKeys.indexOf(menu.rowKeyOf(key)) < list.currentIndex ? Qt.Key_Up
-                         : menu.columnOf(key) > menu.currentColumn ? Qt.Key_Right : Qt.Key_Left)
-            compare(focusedKey(), key)
-            verify(find("quickMenuItem_" + key).focused, key + " has the focus ring")
-        }
-
         // The Hub, then the Performance panel; the focus is on its first row.
         function openPerformance() {
             openHub()
-            goTo("panel:performance")
+            HubKeys.goTo(tc, "panel:performance")
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "panelId", "performance")
             tryCompare(find("systemPanel"), "swap", 1)
@@ -166,7 +149,7 @@ Item {
             start()
             const app = playRacer()
             openHub()
-            goTo("panel:performance")
+            HubKeys.goTo(tc, "panel:performance")
             compare(find("quickMenuItem_panel:performance").Accessible.name, "Performance")
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "panelId", "performance")
@@ -201,7 +184,7 @@ Item {
             const keys = find("systemPanel").controlsOf("panels")
             verify(keys.indexOf("panel:audio") >= 0 && keys.indexOf("panel:power") > 0, "the other panels are there: " + keys)
             compare(keys.indexOf("panel:performance"), -1, "no Performance entry over an app: " + keys)
-            goTo("home")                                                 // the app stays running behind Home: nothing is in front
+            HubKeys.goTo(tc, "home")                                                 // the app stays running behind Home: nothing is in front
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
             tryVerify(() => find("homeRow_continue").focused, 2000, "the focus is on the app's card")
@@ -304,7 +287,7 @@ Item {
             tryVerify(() => app.activeFocus, 2000)
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("quickMenuItem_resume").focused, 2000)
-            goTo("panel:performance")
+            HubKeys.goTo(tc, "panel:performance")
             wait(300)
             grabImage(tc.shell).save(shotsDir + "/hub-performance-1-entry.png")
             keyClick(Qt.Key_Return)
@@ -316,7 +299,7 @@ Item {
             tryVerify(() => DeviceSettings.performanceOverlay("p2"), 2000)
             wait(300)
             grabImage(tc.shell).save(shotsDir + "/hub-performance-3-on.png")
-            goTo("performance:interval")
+            HubKeys.goTo(tc, "performance:interval")
             keyClick(Qt.Key_Right)
             tryCompare(DeviceSettings, "performanceIntervalMs", 1000)
             wait(500)

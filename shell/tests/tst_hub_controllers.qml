@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // The Controllers panel of Ruya Hub (T-453, 02 §1.6): from the Quick Hub's Controllers entry the player
 // sees every connected pad with its battery and how it is connected, and "Controller settings" opens
@@ -128,28 +129,10 @@ Item {
             return find("systemPanel").currentKey
         }
 
-        function goTo(key) {
-            const menu = find("systemPanel")
-            const list = find("systemActions")
-            if (key === "switch" && !menu.powerMode) {
-                // Switch profile is the last choice of the Power panel (T-471)
-                goTo("panel:power")
-                keyClick(Qt.Key_Return)
-                tryCompare(menu, "powerMode", true)
-            }
-            // Up/Down to the control's row, then Left/Right along it (T-471: a row may hold several controls).
-            for (let i = 0; i < 30 && menu.currentKey !== key; ++i)
-                keyClick(menu.itemKeys.indexOf(menu.rowKeyOf(key)) > list.currentIndex ? Qt.Key_Down
-                         : menu.itemKeys.indexOf(menu.rowKeyOf(key)) < list.currentIndex ? Qt.Key_Up
-                         : menu.columnOf(key) > menu.currentColumn ? Qt.Key_Right : Qt.Key_Left)
-            compare(focusedKey(), key)
-            verify(find("quickMenuItem_" + key).focused, key + " has the focus ring")
-        }
-
         // The Hub, then the Controllers panel; the focus is on its first row.
         function openControllers() {
             openHub()
-            goTo("panel:controllers")
+            HubKeys.goTo(tc, "panel:controllers")
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "panelId", "controllers")
             tryCompare(find("systemPanel"), "swap", 1)
@@ -187,7 +170,7 @@ Item {
             const keys = find("systemPanel").controlsOf("panels")       // the panel icons (T-471)
             verify(keys.indexOf("panel:audio") < keys.indexOf("panel:controllers"))
             verify(keys.indexOf("panel:controllers") < keys.indexOf("panel:performance"))
-            goTo("panel:controllers")
+            HubKeys.goTo(tc, "panel:controllers")
             compare(find("quickMenuItem_panel:controllers").Accessible.name, "Controllers")
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "panelId", "controllers")
@@ -346,7 +329,7 @@ Item {
             openControllers()
             compare(padKeys().length, 3)
             // Focus the wired pad (the last pad row: sorted by name, "Wireless" before "Xbox"), then pull it out.
-            goTo("controllers:pad:usb-1")
+            HubKeys.goTo(tc, "controllers:pad:usb-1")
             Bluetooth.mockGamepad(false, "usb-1", "Xbox Controller", "xbox", "usb")
             tryVerify(() => padKeys().length === 2, 2000, "the pad's row is gone")
             verify(find("systemActions").activeFocus, "the list still has the focus")
@@ -406,7 +389,7 @@ Item {
             start()
             const app = playRacer()
             openControllers()
-            goTo("controllers:settings")
+            HubKeys.goTo(tc, "controllers:settings")
             compare(hintVerbs(), "accept Open|back Back")
             keyClick(Qt.Key_Return)
             tryVerify(() => !find("systemPanel").open, 2000, "the Hub closes")
@@ -424,7 +407,7 @@ Item {
         function test_controller_settings_from_home_without_a_game() {
             start()
             openControllers()
-            goTo("controllers:settings")
+            HubKeys.goTo(tc, "controllers:settings")
             keyClick(Qt.Key_Return)
             tryVerify(() => !find("systemPanel").open, 2000)
             tryVerify(() => find("page_settings") !== null, 2000)
@@ -521,7 +504,7 @@ Item {
             tryVerify(() => app.activeFocus, 2000)
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("quickMenuItem_resume").focused, 2000)
-            goTo("panel:controllers")
+            HubKeys.goTo(tc, "panel:controllers")
             wait(300)
             grabImage(tc.shell).save(shotsDir + "/hub-controllers-1-entry.png")
             keyClick(Qt.Key_Return)
@@ -529,7 +512,7 @@ Item {
             tryCompare(find("systemPanel"), "swap", 1)
             wait(500)
             grabImage(tc.shell).save(shotsDir + "/hub-controllers-2-pads.png")
-            goTo("controllers:settings")
+            HubKeys.goTo(tc, "controllers:settings")
             wait(300)
             grabImage(tc.shell).save(shotsDir + "/hub-controllers-3-settings.png")
             // None connected.

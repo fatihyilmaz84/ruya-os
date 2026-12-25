@@ -37,6 +37,8 @@ Item {
     // The panel shown in place of the Quick Hub's content ("" = the Quick Hub itself; T-450, 02 §1.6).
     // To add a panel: list it in `panelIds` and give it a table of row descriptors in `panelDef` (below).
     property string panelId: ""
+    // Where every open starts, nowhere deeper: the player has not gone on in it (the lost pad's Hub may close by itself).
+    readonly property bool onFirstTab: panelId === "" && !powerMode
     // 0 -> 1 while the rows change between the Hub and a panel (the cross-fade; a cut under reduced motion).
     property real swap: 1
     NumberAnimation {

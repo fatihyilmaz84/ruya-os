@@ -1858,7 +1858,7 @@ FocusScope {
         }
         if (next)
             lostPadHubInstance = instanceOfWindow(next).instance
-        else if (systemPanel.panelId === "" && !systemPanel.powerMode)
+        else if (systemPanel.onFirstTab)
             systemPanel.open = false
     }
     Connections {

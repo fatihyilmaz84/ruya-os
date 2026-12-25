@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // RUY-1740 (ADR-048 A12.6, A16; 04 §5.6 "Import sheet"): a manager app's start-import opens the import sheet over that
 // app, by the Shell's RomDoorHost. The drive is read only after the sheet showed (one drive: straight to the scan; two:
@@ -1002,14 +1003,7 @@ Item {
                 tryVerify(() => !door().shown)
                 keyClick(Qt.Key_HomePage)
                 tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens")
-                const menu = find("systemPanel")
-                const list = find("systemActions")
-                for (let i = 0; i < 30 && menu.currentKey !== "home"; ++i) {
-                    const row = menu.itemKeys.indexOf(menu.rowKeyOf("home"))
-                    keyClick(row > list.currentIndex ? Qt.Key_Down : row < list.currentIndex ? Qt.Key_Up
-                             : menu.columnOf("home") > menu.currentColumn ? Qt.Key_Right : Qt.Key_Left)
-                }
-                compare(menu.currentKey, "home")
+                HubKeys.goTo(tc, "home")
                 keyClick(Qt.Key_Return)
                 tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
                 tryVerify(() => Notifications.model.count > 0, 3000, "the toast shows at Home")

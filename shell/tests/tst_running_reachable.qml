@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // A running game is always reachable (T-467, 02 §1.5, §1.6): whatever the game's window calls itself
 // and whether Session1 could map its process, the shell binds the window to the running instance
@@ -126,28 +127,10 @@ Item {
             return find("systemPanel").currentKey
         }
 
-        function goTo(key) {
-            const menu = find("systemPanel")
-            const list = find("systemActions")
-            if (key === "switch" && !menu.powerMode) {
-                // Switch profile is the last choice of the Power panel (T-471)
-                goTo("panel:power")
-                keyClick(Qt.Key_Return)
-                tryCompare(menu, "powerMode", true)
-            }
-            // Up/Down to the control's row, then Left/Right along it (T-471: a row may hold several controls).
-            for (let i = 0; i < 30 && menu.currentKey !== key; ++i)
-                keyClick(menu.itemKeys.indexOf(menu.rowKeyOf(key)) > list.currentIndex ? Qt.Key_Down
-                         : menu.itemKeys.indexOf(menu.rowKeyOf(key)) < list.currentIndex ? Qt.Key_Up
-                         : menu.columnOf(key) > menu.currentColumn ? Qt.Key_Right : Qt.Key_Left)
-            compare(focusedKey(), key)
-            verify(find("quickMenuItem_" + key).focused, key + " has the focus ring")
-        }
-
         // Home from the Hub, with the focus on the game's Running card.
         function goHome() {
             openHub()
-            goTo("home")
+            HubKeys.goTo(tc, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
         }
@@ -198,7 +181,7 @@ Item {
             const app = addWindow({ pid: Session.mockPidOf(racer) })
             tryVerify(() => app.activeFocus, 2000)
             openHub()
-            goTo("to:org.example.Puzzle")
+            HubKeys.goTo(tc, "to:org.example.Puzzle")
             keyClick(Qt.Key_Return)
             verify(Notifications.dontInterrupt && Notifications.appInFront)
             verify(toastTexts().some(t => t.endsWith("is not ready")), JSON.stringify(toastTexts()))
@@ -225,7 +208,7 @@ Item {
             compare(find("systemPanel").currentRow, "running", "the first row is the running strip")
             verify(focusedKey().startsWith("to:"), "on a running game")
 
-            goTo("to:org.example.Puzzle")                    // no window yet: says so, the Hub stays
+            HubKeys.goTo(tc, "to:org.example.Puzzle")                    // no window yet: says so, the Hub stays
             keyClick(Qt.Key_Return)
             tryVerify(() => toastTexts().some(t => t.endsWith("is not ready")), 2000)
             verify(find("systemPanel").open, "the Hub stays open")
@@ -233,7 +216,7 @@ Item {
             compare(Session.mockCalls().filter(c => c.startsWith("stop")), [], "nothing harmful happened")
             verify(recordOf(puzzle) !== undefined)
 
-            goTo("to:org.example.Racer")
+            HubKeys.goTo(tc, "to:org.example.Racer")
             keyClick(Qt.Key_Return)
             tryVerify(() => app.activeFocus, 2000, "Switch to opens the game")
             tryVerify(() => !find("systemPanel").open)
@@ -250,7 +233,7 @@ Item {
             goHome()
             tryVerify(() => recordOf(racer).frozen === true, 2000)
             openHub()
-            goTo("to:org.example.Racer")
+            HubKeys.goTo(tc, "to:org.example.Racer")
             keyClick(Qt.Key_Return)
             tryVerify(() => app.activeFocus, 2000)
             tryVerify(() => recordOf(racer).frozen !== true, 2000, "thawed")
@@ -335,7 +318,7 @@ Item {
             tc.shell.focusApp(w.second)
             goHome()
             openHub()
-            goTo("to:org.example.Racer")
+            HubKeys.goTo(tc, "to:org.example.Racer")
             keyClick(Qt.Key_Return)
             tryVerify(() => w.second.activeFocus, 2000, "Switch to brings the last window")
             tc.shell.focusApp(w.first)                      // the player had the other in front now

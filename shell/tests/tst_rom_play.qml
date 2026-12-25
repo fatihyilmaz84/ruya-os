@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // Play of a ROM through the one launch path (RUY-1683, PW-3b-1): Library.launch of a "rom:" item asks
 // Library1 PlayWith for the app (the splash is up meanwhile), prepares the player's pads for it, then calls
@@ -189,12 +190,7 @@ Item {
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens")
             const menu = find("systemPanel")
-            const list = find("systemActions")
-            for (let i = 0; i < 30 && menu.currentKey !== "home"; ++i)
-                keyClick(menu.itemKeys.indexOf(menu.rowKeyOf("home")) > list.currentIndex ? Qt.Key_Down
-                         : menu.itemKeys.indexOf(menu.rowKeyOf("home")) < list.currentIndex ? Qt.Key_Up
-                         : menu.columnOf("home") > menu.currentColumn ? Qt.Key_Right : Qt.Key_Left)
-            compare(menu.currentKey, "home")
+            HubKeys.goTo(tc, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => !app.activeFocus && tc.shell.focusedApp === null && !menu.open, 2000, "Home in front")
             return host.Window.activeFocusItem
