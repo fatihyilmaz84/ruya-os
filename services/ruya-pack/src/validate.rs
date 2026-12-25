@@ -1,22 +1,25 @@
 //! `validate`: every rule that can run off the device. It is the format crate's own `validate`
 //! (schema, paths, file table, hashes), then the art and video vetting of `ruya-play-art` into a
-//! scratch folder, then the licence duty of bundled components, the FAT32 warning, and a dry run
-//! of the runner resolution of 05 section 6.2 against the system runners given on the command line.
+//! scratch folder, then the licence duty of bundled components, the FAT32 warning, the warning about
+//! a 32-bit program without its permission, and a dry run of the runner resolution of 05 section 6.2 against the system runners given on the command line.
 
 use crate::args::{parse, Parsed, Spec};
 use crate::fixes::codes;
+use crate::pe;
 use crate::pkg::{self, OpenError, Opened};
 use crate::report::{items, redact, Item, Reply, Stop};
 use crate::Context;
 use ruya_play_art::{Outcome as ArtOutcome, Slot};
-use ruya_play_format::manifest::{ArtPath, Manifest};
+use ruya_play_format::limits::windows_runner;
+use ruya_play_format::manifest::{program_path, ArtPath, Manifest};
 use ruya_play_format::resolve::{
     lookup_families, resolve, Chosen, Override, Resolution, SystemRunner,
 };
+use ruya_play_format::table::TableIndex;
 use ruya_play_format::{FileEntry, Package, Source, ValidateOptions};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
-use std::io::Write;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Write};
 use std::path::PathBuf;
 
 /// Options common to the commands that dry-run the runner resolution.
@@ -96,6 +99,7 @@ pub fn check(source: &dyn Source, runners: &[SystemRunner], zip_bytes: u64) -> C
     vet_art(source, &package.manifest, &mut out);
     licence_duty(&package, &mut out.problems);
     fat32(&package, zip_bytes, &mut out.warnings);
+    needs_multiarch(source, &package, &mut out.warnings);
     let families = package.bundled_families();
     dry_run(&package.manifest, runners, &families, &mut out);
     out.package = Some(package);
@@ -279,6 +283,40 @@ pub fn fat32(p: &Package, zip_bytes: u64, warnings: &mut Vec<Item>) {
             "",
             format!("The zip file is {zip_bytes} bytes; a FAT32 drive holds files below 4 GiB. Use exFAT for the USB drive."),
         ));
+    }
+}
+
+/// Warn about each 32-bit Windows program the package starts (`run.command` and the setup steps)
+/// without `permissions.multiarch`: the sandbox kills it (05 section 6.3). A program that is a link
+/// of the table is not looked at.
+fn needs_multiarch(source: &dyn Source, p: &Package, warnings: &mut Vec<Item>) {
+    let run = &p.manifest.run;
+    if !windows_runner(&run.runner) || p.manifest.permissions.multiarch {
+        return;
+    }
+    let setup = run.setup.iter().enumerate();
+    let commands = std::iter::once(("/run/command/0".to_string(), &run.command))
+        .chain(setup.map(|(i, s)| (format!("/run/setup/{i}/command/0"), &s.command)));
+    let table = TableIndex::new(&p.files);
+    let mut seen = BTreeSet::new();
+    for (at, command) in commands {
+        let Some(program) = command.first().and_then(|word| program_path(word)) else {
+            continue;
+        };
+        if !table.is_file(&program) || !seen.insert(program.clone()) {
+            continue;
+        }
+        let mut head = Vec::new();
+        let read = source
+            .open(&program)
+            .and_then(|f| f.take(pe::HEAD_BYTES).read_to_end(&mut head));
+        if read.is_ok() && pe::is_32_bit(&head) {
+            warnings.push(Item::new(
+                codes::RUN_NEEDS_MULTIARCH,
+                at,
+                format!("{program} is a 32-bit Windows program, and the package does not ask for permissions.multiarch."),
+            ));
+        }
     }
 }
 

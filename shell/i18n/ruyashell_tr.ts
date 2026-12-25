@@ -4208,7 +4208,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>InstallPackagePage</name>
     <message>
-        <location filename="../qml/InstallPackagePage.qml" line="+109"/>
+        <location filename="../qml/InstallPackagePage.qml" line="+115"/>
         <source>Developer</source>
         <translation>Geliştirici</translation>
     </message>
@@ -4243,23 +4243,23 @@ Bu geri alınamaz.</translation>
         <translation>Bir yöneticinin PIN&apos;ini girin</translation>
     </message>
     <message>
-        <location line="+328"/>
+        <location line="+329"/>
         <source>Installed</source>
         <translation>Kurulu</translation>
     </message>
     <message>
-        <location line="-227"/>
+        <location line="-228"/>
         <source>Install cancelled</source>
         <translation>Kurulum iptal edildi</translation>
     </message>
     <message>
         <location line="+140"/>
-        <location line="+210"/>
+        <location line="+211"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-210"/>
+        <location line="-211"/>
         <location line="+6"/>
         <source>Back</source>
         <translation>Geri</translation>
@@ -4275,7 +4275,7 @@ Bu geri alınamaz.</translation>
         <translation>Yükleniyor…</translation>
     </message>
     <message>
-        <location line="+101"/>
+        <location line="+102"/>
         <source>Install</source>
         <translation>Kur</translation>
     </message>
@@ -5886,7 +5886,12 @@ Bu geri alınamaz.</translation>
         <translation>Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+21"/>
+        <source>This package isn&apos;t finished. Build it with ruya-pack, or get a finished copy from the developer.</source>
+        <translation>Bu paket tamamlanmamış. Paketi ruya-pack ile oluşturun ya da geliştiriciden tamamlanmış bir kopya alın.</translation>
+    </message>
+    <message>
+        <location line="+32"/>
         <source>Undo the last update</source>
         <translation>Son güncellemeyi geri al</translation>
     </message>
@@ -5896,7 +5901,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyun önceki hâline döner. Kayıtlı oyunlar ve ayarlar bu konsolda kalır.</translation>
     </message>
     <message>
-        <location line="-83"/>
+        <location line="-86"/>
         <source>Close the game to roll it back.</source>
         <translation>Geri almak için önce oyunu kapatın.</translation>
     </message>
@@ -5941,7 +5946,7 @@ Bu geri alınamaz.</translation>
         <translation>Kurulamaz. Geliştiriciden yeni bir kopya alın.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+8"/>
         <source>This game is not signed, so it may not have this permission: %1. Ask the developer for a signed version.</source>
         <translation>Bu oyun imzalı değil, bu yüzden şu izni alamaz: %1. Geliştiriciden imzalı bir sürüm isteyin.</translation>
     </message>

@@ -4233,7 +4233,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>InstallPackagePage</name>
     <message>
-        <location filename="../qml/InstallPackagePage.qml" line="+109"/>
+        <location filename="../qml/InstallPackagePage.qml" line="+115"/>
         <source>Developer</source>
         <translation>Developer</translation>
     </message>
@@ -4268,23 +4268,23 @@ This can&apos;t be undone.</translation>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
     <message>
-        <location line="+328"/>
+        <location line="+329"/>
         <source>Installed</source>
         <translation>Installed</translation>
     </message>
     <message>
-        <location line="-227"/>
+        <location line="-228"/>
         <source>Install cancelled</source>
         <translation>Install cancelled</translation>
     </message>
     <message>
         <location line="+140"/>
-        <location line="+210"/>
+        <location line="+211"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-210"/>
+        <location line="-211"/>
         <location line="+6"/>
         <source>Back</source>
         <translation>Back</translation>
@@ -4300,7 +4300,7 @@ This can&apos;t be undone.</translation>
         <translation>Loading…</translation>
     </message>
     <message>
-        <location line="+101"/>
+        <location line="+102"/>
         <source>Install</source>
         <translation>Install</translation>
     </message>
@@ -5925,7 +5925,12 @@ This can&apos;t be undone.</translation>
         <translation>Try again.</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+21"/>
+        <source>This package isn&apos;t finished. Build it with ruya-pack, or get a finished copy from the developer.</source>
+        <translation>This package isn&apos;t finished. Build it with ruya-pack, or get a finished copy from the developer.</translation>
+    </message>
+    <message>
+        <location line="+32"/>
         <source>Undo the last update</source>
         <translation>Undo the last update</translation>
     </message>
@@ -5935,7 +5940,7 @@ This can&apos;t be undone.</translation>
         <translation>The game goes back to how it was before. Saved games and settings stay on this console.</translation>
     </message>
     <message>
-        <location line="-83"/>
+        <location line="-86"/>
         <source>Close the game to roll it back.</source>
         <translation>Close the game to roll it back.</translation>
     </message>
@@ -5980,7 +5985,7 @@ This can&apos;t be undone.</translation>
         <translation>It can&apos;t be installed. Get a fresh copy from the developer.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+8"/>
         <source>This game is not signed, so it may not have this permission: %1. Ask the developer for a signed version.</source>
         <translation>This game is not signed, so it may not have this permission: %1. Ask the developer for a signed version.</translation>
     </message>

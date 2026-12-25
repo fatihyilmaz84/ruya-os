@@ -352,3 +352,108 @@ fn a_reserved_top_level_name_is_refused_with_its_own_fix_but_a_nested_one_is_not
     put(&dir, "payload/.ref/x", FILE);
     assert_ok(&build(&dir, &[]).0);
 }
+
+/// The header of a Windows program (`machine`, `magic` of its optional header), then plain words.
+fn program(machine: u16, magic: u16) -> Vec<u8> {
+    let mut b = vec![0u8; 0x180];
+    b[..2].copy_from_slice(b"MZ");
+    b[0x3c] = 0x80;
+    b[0x80..0x84].copy_from_slice(b"PE\0\0");
+    b[0x84..0x86].copy_from_slice(&machine.to_le_bytes());
+    b[0x98..0x9a].copy_from_slice(&magic.to_le_bytes());
+    b.extend_from_slice(FILE);
+    b
+}
+
+/// The `run.needs_multiarch` warnings of `o`: where, and what the message names.
+fn multiarch_warnings(o: &ruya_pack::Outcome) -> Vec<(String, String)> {
+    assert_ok(o); // a warning never changes the exit code
+    let warnings = o.json["warnings"].as_array().unwrap();
+    warnings
+        .iter()
+        .filter(|w| w["code"] == "run.needs_multiarch")
+        .map(|w| {
+            assert!(w["fix"].as_str().unwrap().contains("permissions.multiarch"));
+            let text = |k: &str| w[k].as_str().unwrap().to_string();
+            (
+                text("path"),
+                text("message").split(' ').next().unwrap().into(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_32_bit_windows_program_without_multiarch_is_a_warning() {
+    let t = tempfile::tempdir().unwrap();
+    let (i386, x86_64) = (program(0x014c, 0x010b), program(0x8664, 0x020b));
+    let game = "payload/StarHopper.exe";
+    let said = |name: &str, exe: &[u8], edit: &dyn Fn(&mut serde_json::Value)| {
+        let dir = t.path().join(name);
+        let edit = |m: &mut serde_json::Value| {
+            m["permissions"] = json!({});
+            edit(m);
+        };
+        wine_with(&dir, edit, true, true);
+        put(&dir, game, exe);
+        put(&dir, "payload/redist/setup.exe", &i386);
+        let (built, zip) = build(&dir, &[]);
+        let from = [
+            built,
+            run_p(&["validate"], &[&dir]),
+            run_p(&["validate"], &[&zip]),
+        ]
+        .map(|o| multiarch_warnings(&o));
+        assert_eq!(from[0], from[1], "{name}: build and the folder");
+        assert_eq!(from[0], from[2], "{name}: build and the zip");
+        from[0].clone()
+    };
+    let at = |path: &str, file: &str| (path.to_string(), file.to_string());
+    let main = vec![at("/run/command/0", game)];
+
+    assert_eq!(said("i386", &i386, &|_| {}), main);
+    assert_eq!(said("x86_64", &x86_64, &|_| {}), []);
+    let asked = |m: &mut serde_json::Value| m["permissions"] = json!({"multiarch": true});
+    assert_eq!(said("asked", &i386, &asked), []);
+    let refused = |m: &mut serde_json::Value| m["permissions"] = json!({"multiarch": false});
+    assert_eq!(said("refused", &i386, &refused), main);
+    assert_eq!(said("cut", &i386[..0x90], &|_| {}), [], "a cut-off header");
+    assert_eq!(said("script", b"@echo off\r\n", &|_| {}), [], "no program");
+
+    // The game tree names the same file, and a setup step is started as well; a file named twice
+    // is said once.
+    let tree = |m: &mut serde_json::Value| {
+        m["run"]["command"] = json!(["${game}/StarHopper.exe"]);
+        m["run"]["cwd"] = json!("${game}");
+        m["run"]["writable"] = json!(["save"]);
+        m["run"]["setup"] = json!([
+            {"id": "own", "command": ["${payload}/StarHopper.exe", "/regserver"]},
+            {"id": "redist", "command": ["${payload}/redist/setup.exe"]}
+        ]);
+    };
+    let setup = at("/run/setup/1/command/0", "payload/redist/setup.exe");
+    assert_eq!(said("tree", &i386, &tree), [main[0].clone(), setup.clone()]);
+    assert_eq!(said("setup", &x86_64, &tree), [setup]);
+}
+
+#[test]
+fn a_proton_package_gets_the_multiarch_warning_and_a_native_one_does_not() {
+    let t = tempfile::tempdir().unwrap();
+    let i386 = program(0x014c, 0x010b);
+    for (runner, n) in [("proton", 1), ("native", 0)] {
+        let dir = t.path().join(runner);
+        native(&dir);
+        put(&dir, "payload/game.exe", &i386);
+        let text = std::fs::read(dir.join("play.json")).unwrap();
+        let mut m: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        m["run"] = json!({"runner": runner, "command": ["${payload}/game.exe"]});
+        if runner == "proton" {
+            m["run"]["component"] = json!("proton");
+            m["components"] =
+                json!([{"id": "proton", "type": "proton", "source": "system", "min": "10.0"}]);
+        }
+        put(&dir, "play.json", m.to_string().as_bytes());
+        let (built, _) = build(&dir, &[]);
+        assert_eq!(multiarch_warnings(&built).len(), n, "{runner}");
+    }
+}

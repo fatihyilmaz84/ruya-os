@@ -25,7 +25,11 @@ Page {
     property var info: null
     property bool loading: true
 
-    title: info ? (info.name ?? "") : ""
+    // Inspect refused the package before it read what it is (no file table, a damaged play.json): the record says why,
+    // and nothing of the game. The page then goes by the file's name and leaves out what it does not know (04 §5.4).
+    readonly property bool unread: info !== null && (info.id ?? "") === ""
+
+    title: unread ? path.substring(path.lastIndexOf("/") + 1) : info ? (info.name ?? "") : ""
 
     // What an update adds to the installed build's requests, only when the service could read them.
     readonly property var added: info && info.updateKnown === true ? (info.permissionsAdded ?? []) : []
@@ -34,6 +38,8 @@ Page {
     readonly property bool isAdmin: (Profiles.active.role ?? "") === "admin"
     readonly property string blocked: PlayCopy.blockReason(info)
     readonly property var trust: PlayTrust.describe(info)
+    // Of an unread package only a refusal by its signature or the block list is known.
+    readonly property bool trustKnown: !unread || trust.bad === true
     readonly property bool installed: info !== null && (info.installedBuild ?? 0) > 0 && info.installedBuild >= info.build
     // Installed, then put on the block list: it will not start; Remove takes the place of Play.
     readonly property bool revokedInstalled: installed && info.revoked === true
@@ -100,7 +106,7 @@ Page {
     // The facts of Information, in reading order; one with no value is left out.
     readonly property var facts: {
         const out = []
-        if (!info)
+        if (!info || unread)
             return out
         const add = (id, label, value) => {
             if (value !== undefined && value !== null && String(value) !== "")
@@ -300,7 +306,7 @@ Page {
     // ---- Focus: stops in reading order, rows of one or two; Up/Down between rows, Left/Right in a row ----
     function stopRows() {
         const rows = []
-        if (trustRow.opensSheet && info)
+        if (trustRow.visible && trustRow.opensSheet)
             rows.push([trustRow])
         const buttons = [installButton, playButton, removeButton, cancelButton].filter(b => b.visible)
         if (buttons.length > 0)
@@ -444,7 +450,7 @@ Page {
                     objectName: "installBadges"
                     spacing: Theme.spaceXs * page.u
                     height: 36 * page.u                      // token-ok: AppDetailPage's badge row
-                    visible: page.info !== null
+                    visible: page.info !== null && page.trustKnown
 
                     Badge {
                         objectName: "installTrustBadge"
@@ -461,6 +467,7 @@ Page {
                     }
                     Badge {
                         objectName: "installAgeBadge"
+                        visible: !page.unread
                         u: page.u
                         text: PlayCopy.ageText(page.info ? page.info.ageLabel : "")
                     }
@@ -477,7 +484,7 @@ Page {
                     id: trustRow
                     objectName: "installTrustRow"
                     width: Math.min(implicitWidth, parent.width)
-                    visible: page.info !== null && (page.trust.line ?? "") !== ""
+                    visible: page.info !== null && page.trustKnown && (page.trust.line ?? "") !== ""
                     u: page.u
                     info: page.info
                     onActivated: signerSheet.open(page.info, trustRow)
@@ -486,7 +493,7 @@ Page {
 
                 Text {
                     objectName: "installMeta"
-                    visible: page.info !== null
+                    visible: page.info !== null && !page.unread
                     width: parent.width
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
@@ -657,7 +664,7 @@ Page {
             objectName: "installPermissionsSection"
             width: parent.width
             spacing: Theme.spaceS * page.u
-            visible: page.info !== null
+            visible: page.info !== null && !page.unread
 
             Heading { text: qsTr("This game can") }
 

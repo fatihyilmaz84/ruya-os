@@ -5,10 +5,12 @@
 //!
 //! Entries are stored by default (payloads are compressed already and the console reads stored
 //! zips faster); `deflate` compresses with flate2 (miniz_oxide) at its default level, and writes a
-//! data descriptor so a big file is streamed, not held in memory.
+//! data descriptor so a big file is streamed, not held in memory. An entry that would then expand
+//! more than the format allows (`zip.ratio`) is stored all the same.
 
 use flate2::write::DeflateEncoder;
 use flate2::{Compression, Crc};
+use ruya_play_format::limits::expansion_exceeds;
 use ruya_play_format::Source;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
@@ -61,7 +63,7 @@ pub struct Entry<'a> {
 /// Options of [`write_zip`].
 #[derive(Debug, Clone, Copy)]
 pub struct Options {
-    /// Compress entries (default stored).
+    /// Compress entries (default stored), but for those the format's expansion limit refuses.
     pub deflate: bool,
     /// Entries of this size and above get ZIP64 fields; the end record is ZIP64 when anything
     /// needs it. The default is just below the 32-bit limit; tests lower it to cover the path.
@@ -122,6 +124,42 @@ fn crc_of(src: &FileSrc<'_>) -> io::Result<u32> {
     }
 }
 
+/// Whether `src` of `size` bytes, deflated, stays within the format's expansion limit
+/// ([`expansion_exceeds`]). A trial run without output that ends as soon as the packed bytes are
+/// enough: at once for a small file, within the first part of an ordinary one. Only a file that
+/// packs too well is read to its end.
+fn deflate_allowed(src: &FileSrc<'_>, size: u64) -> io::Result<bool> {
+    let mut r = src.open()?;
+    let mut enc = DeflateEncoder::new(
+        Counting {
+            inner: io::sink(),
+            count: 0,
+        },
+        Compression::default(),
+    );
+    let mut buf = vec![0u8; 256 * 1024];
+    while expansion_exceeds(size, enc.get_ref().count) {
+        let n = r.read(&mut buf)?;
+        if n == 0 {
+            return Ok(!expansion_exceeds(size, enc.finish()?.count));
+        }
+        enc.write_all(&buf[..n])?;
+    }
+    Ok(true)
+}
+
+/// A file that no longer has the size its caller measured: its headers and the choice above
+/// would be wrong.
+fn check_size(name: &str, read: u64, size: u64) -> io::Result<()> {
+    if read == size {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("{name} changed while the zip was written"),
+    ))
+}
+
 fn w16(v: &mut Vec<u8>, x: u16) {
     v.extend_from_slice(&x.to_le_bytes());
 }
@@ -178,7 +216,7 @@ pub fn write_zip<W: Write>(out: W, entries: Vec<Entry<'_>>, opts: Options) -> io
             } => {
                 let zip64 = *size >= opts.zip64_at;
                 let external = (if *executable { 0o100755 } else { 0o100644 }) << 16;
-                if opts.deflate && *size > 0 {
+                if opts.deflate && *size > 0 && deflate_allowed(src, *size)? {
                     let flags = flags_of(&e.name) | FLAG_DESCRIPTOR;
                     let mut h = Vec::new();
                     local_header(&mut h, &e.name, flags, 8, 0, 0, 0, zip64);
@@ -198,6 +236,7 @@ pub fn write_zip<W: Write>(out: W, entries: Vec<Entry<'_>>, opts: Options) -> io
                         enc.write_all(&buf[..n])?;
                     }
                     enc.finish()?;
+                    check_size(&e.name, total, *size)?;
                     let csize = w.count - start;
                     let mut d = Vec::new();
                     w32(&mut d, 0x0807_4b50);
@@ -231,12 +270,7 @@ pub fn write_zip<W: Write>(out: W, entries: Vec<Entry<'_>>, opts: Options) -> io
                     local_header(&mut h, &e.name, flags, 0, crc, *size, *size, zip64);
                     w.write_all(&h)?;
                     let copied = io::copy(&mut src.open()?, &mut w)?;
-                    if copied != *size {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            format!("{} changed while the zip was written", e.name),
-                        ));
-                    }
+                    check_size(&e.name, copied, *size)?;
                     done.push(Done {
                         name: e.name.clone(),
                         flags,

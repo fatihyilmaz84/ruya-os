@@ -198,6 +198,12 @@ const QList<MockPlayBackend::Fixture> &MockPlayBackend::fixtures()
         pong.playRomSize = 246;
         pong.playRomSha1s = {QString(40, QLatin1Char('a')), QString(40, QLatin1Char('b'))};
         add("pongremix", "folder", "ok", pong);
+
+        // A package folder `ruya-pack build` never ran on: without the table the service reads nothing of it, so the
+        // record has no id, no name and no permissions (RUY-2268).
+        PlayInfo unbuilt;
+        unbuilt.problems = {problem("package.no_table", "play.files", "The package has no play.files at its root.")};
+        add("unbuilt", "folder", "invalid-package", unbuilt);
         return out;
     }();
     return all;
@@ -295,7 +301,7 @@ PlayInfo MockPlayBackend::infoOf(const Fixture &f) const
                            QStringLiteral("A package of the unverified tier may not ask for \"%1\": it cannot be installed.")
                                .arg(first->key)});
         i.verdict = QStringLiteral("invalid-package");
-    } else if (!high)
+    } else if (!high && !i.id.isEmpty()) // a package that was not read has no gate
         i.gate = QStringLiteral("allowed");
     else if (i.tier == QLatin1String("official"))
         i.gate = QStringLiteral("admin-pin");

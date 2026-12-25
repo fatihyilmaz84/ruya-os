@@ -49,7 +49,7 @@ Item {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             Play.mockReset()
             tryCompare(Play, "available", true)
-            tryVerify(() => Play.sources.length === 15)
+            tryVerify(() => Play.sources.length === 16)
             host.answers = []
             host.finished = []
             host.progress = []
@@ -93,7 +93,7 @@ Item {
 
         function test_sources_are_data_only() {
             const names = Play.sources.map(s => s.name).sort()
-            compare(names.length, 15)
+            compare(names.length, 16)
             verify(names.indexOf("starhopper") >= 0 && names.indexOf("pixelforest.play.zip") >= 0)
             const s = Play.sources.find(x => x.name === "pixelforest.play.zip")
             compare(s.kind, "zip")
@@ -111,7 +111,7 @@ Item {
             tryVerify(() => Play.sources.length === 0, 2000, "unmounted: no candidates")
             compare(runCall("inspect", p("starhopper"), () => Play.inspect(p("starhopper"))), "unknown-source")
             Play.mockSetDriveMounted(true)
-            tryVerify(() => Play.sources.length === 15, 2000, "mounted again")
+            tryVerify(() => Play.sources.length === 16, 2000, "mounted again")
         }
 
         function test_inspect_wine_game_has_every_field() {
@@ -178,6 +178,11 @@ Item {
             compare(i.problems.map(x => x.code), ["package.hash_mismatch", "package.missing_file"])
             compare(i.problems[0].path, "data/levels.pak")
 
+            i = inspect("unbuilt")
+            compare(i.verdict, "invalid-package")
+            compare(i.problems.map(x => x.code), ["package.no_table"])
+            compare(i.id + i.name + i.gate, "", "nothing was read of it")
+
             i = inspect("rawaccess.play.zip")
             compare(i.permissions.filter(x => x.risk === "high").map(x => x.key), ["input:all-devices", "devel"])
             compare(i.gate, "admin-pin-warning", "developer tier, high risk")
@@ -239,6 +244,7 @@ Item {
                 "homebrew": "needs-developer-mode",
                 "oldbad": "revoked",
                 "broken": "invalid-package",
+                "unbuilt": "invalid-package",
                 "impostor": "different-developer",
                 "tampered": "bad-signature",
                 "future": "unsupported",

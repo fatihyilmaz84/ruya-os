@@ -51,6 +51,16 @@ pub fn placeholders(s: &str) -> impl Iterator<Item = Placeholder<'_>> {
 /// A text in several languages: language tag to text. `"en"` is always present.
 pub type Localized = BTreeMap<String, String>;
 
+/// The package path of the program `arg` (a command's first word) names below `payload/`: written
+/// with `${payload}/`, or with `${game}/`, which mirrors `payload/` (ADR-040). `None` for any other
+/// word (a component's program, one of the runner's own).
+pub fn program_path(arg: &str) -> Option<String> {
+    let rel = arg
+        .strip_prefix("${payload}/")
+        .or_else(|| arg.strip_prefix("${game}/"))?;
+    Some(format!("payload/{rel}"))
+}
+
 /// The English text of a localized map, else its first entry (the one rule for "the name to show
 /// when the language is not known").
 pub fn english(map: &Localized) -> Option<&str> {
@@ -1932,12 +1942,7 @@ impl<'a> Checker<'a> {
     }
 
     fn program_exists(&mut self, arg: &str, at: &str) {
-        // `${game}` mirrors `payload/` (ADR-040), so the program is the same table entry.
-        if let Some(rel) = arg
-            .strip_prefix("${payload}/")
-            .or_else(|| arg.strip_prefix("${game}/"))
-        {
-            let full = format!("payload/{rel}");
+        if let Some(full) = program_path(arg) {
             if !self.table.is_file(&full)
                 && !matches!(self.table.get(&full), Some(FileEntry::Link { .. }))
             {
