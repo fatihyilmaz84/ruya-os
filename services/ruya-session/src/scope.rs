@@ -814,7 +814,7 @@ impl RunScopes {
     }
 
     /// Has the run's unit ended while its scope still holds the run (its end is held)? Then the
-    /// kill names the scopes only (`spawner::kill_command`, RUY-736).
+    /// kill names the scopes only (`spawner::kill_target`, RUY-736).
     pub fn unit_ended(&self, unit: &str) -> bool {
         self.runs.get(unit).is_some_and(|r| r.held.is_some())
     }
@@ -2464,7 +2464,17 @@ pub(crate) mod tests {
 
     #[test]
     fn the_kill_of_a_run_whose_unit_ended_names_only_its_scopes() {
-        use crate::spawner::{kill_command, KILL_VERB};
+        use crate::spawner::{kill_target, thaw_and_kill, KILL_VERB};
+        // The last `systemctl` of the kill, in a manager where nothing is frozen.
+        let kill_command = |scopes: &[String], unit_ended: bool| {
+            let mut last = Vec::new();
+            let unit = kill_target(UNIT, scopes, unit_ended);
+            thaw_and_kill(USER, unit, APP, scopes, |args| {
+                last = args.to_vec();
+                Some(String::new())
+            })
+            .map(|_| last)
+        };
         // The Dell (2026-11-15, ACBR and SeriousSamClassic): the unit died of the stop's SIGTERM
         // and its end was held for the live scope; the kill named the unit too and systemctl
         // answered "Unit ... not loaded" (exit 1), so every such kill read as a failure. RUY-736:
@@ -2473,7 +2483,7 @@ pub(crate) mod tests {
         let (mut scopes, _) = attached(now);
         assert!(!scopes.unit_ended(UNIT), "the unit still runs");
         let listed = [SCOPE.to_owned()];
-        let live = kill_command(USER, UNIT, APP, &listed, scopes.unit_ended(UNIT)).expect("kill");
+        let live = kill_command(&listed, scopes.unit_ended(UNIT)).expect("kill");
         assert_eq!(
             &live[live.len() - 2..],
             [UNIT, SCOPE],
@@ -2483,7 +2493,7 @@ pub(crate) mod tests {
         // The unit ends on the SIGTERM; the scope lives on and holds the run.
         assert_eq!(scopes.on_unit_event(exited(143), now), None);
         assert!(scopes.unit_ended(UNIT));
-        let held = kill_command(USER, UNIT, APP, &listed, scopes.unit_ended(UNIT)).expect("kill");
+        let held = kill_command(&listed, scopes.unit_ended(UNIT)).expect("kill");
         assert!(
             !held.iter().any(|a| a == UNIT),
             "the gone unit is not named"
@@ -2491,13 +2501,13 @@ pub(crate) mod tests {
         assert_eq!(held.last().map(String::as_str), Some(SCOPE));
         assert!(held.windows(3).any(|w| w == KILL_VERB));
         // With no scope listed (a listing that failed) the unit is named anyway: never no target.
-        let bare = kill_command(USER, UNIT, APP, &[], true).expect("kill");
+        let bare = kill_command(&[], true).expect("kill");
         assert_eq!(bare.last().map(String::as_str), Some(UNIT));
         // A run that is not followed (unknown unit) has not "ended".
         assert!(!scopes.unit_ended("ruya-app-ruya-p1-org.x.Y.service"));
         // Nothing foreign gets through.
         let other = ["app-flatpak-org.other.Game-1.scope".to_owned()];
-        assert!(kill_command(USER, UNIT, APP, &other, true).is_err());
+        assert!(kill_command(&other, true).is_err());
     }
 
     #[test]

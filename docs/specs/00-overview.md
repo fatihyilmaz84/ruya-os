@@ -1598,7 +1598,7 @@ Consequences: exFAT, FAT and NTFS drives only. Whoever holds the drive can chang
 
 **Consequences.** Every entry path is covered without the shell's help. A game wakes still frozen under the Hub, and an app that sleeps frozen sees no CLOCK_MONOTONIC jump. 01 §2.2 ("apps keep running across suspend") is corrected; 02 §1.6, §1.4 and 03 (Freeze/Thaw) are updated. Stays inside ADR-033 point 3: apps survive sleep, frozen. RUY-1545 closes with RUY-1548. The no-frame sheet of RUY-1186 is needed for RUY-1548's criterion 4.
 
-### ADR-052 — A frozen run never outlives its scope (answers RUY-1551) — *Accepted (architect, 2026-12-06, lead-72); built by RUY-1551, RUY-1833*
+### ADR-052 — A frozen run never outlives its scope (answers RUY-1551) — *Accepted (architect, 2026-12-06, lead-72); built by RUY-1551, RUY-1833; point 6 by RUY-2300*
 
 **Context.** ruya-session freezes the whole run: the app-run unit and the app's active scopes. The `Exited` event comes only from the unit, whose main process app-run waits for the child and exits with its status. A frozen app-run cannot reap a dead child, so a frozen app killed from outside (SIGKILL, OOM) stayed listed for ever (RUY-1551, VM image 0.0.115). scope.rs sees the scope go (`look`, "scope gone", `run.done = true`) but can only hand on an end that is already held, and nothing is held while the unit lives.
 
@@ -1608,6 +1608,7 @@ Consequences: exFAT, FAT and NTFS drives only. Whoever holds the drive can chang
 3. app-run then exits with the real status and the normal path reports it: AppExited "killed" for a signal, "crashed" for a non-zero exit. No FrozenChanged(false) is sent; AppExited is the only signal.
 4. A `scope_gone` instance is never frozen again: Freeze, profile_changed, freeze_if_away and ADR-051's sleep sweep all skip it, so the guard lives in the shared freezer path, not in a caller.
 5. This internal thaw is not a Thaw call: ADR-051 point 3 ("sleeping") does not gate it and it needs no signed-in profile.
+6. (RUY-2300, 2026-12-25.) A kill thaws too. SIGKILL ends a frozen process without a thaw, but not a frozen unit: systemd starts the unit's `ExecStopPost` (an X11-mode run's `x11-cleanup`) in the unit's own cgroup, that process is frozen before its exec, and the whole user manager waits for it in `clone3`, without end (measured in WSL: 111 s, past its own stop timeout, and seen on the Dell). So the thaw is part of the one kill (`spawner::thaw_and_kill`), whoever asks: `Kill`, the kill after a Stop's grace, point 2's, a scope that comes late. It asks the manager which of the units are frozen, thaws those, then kills; each call is bounded (5 s) and the kill follows whatever came of the others. When the thaw fails the game still dies; an X11-mode run can then still hang its manager. Not covered: the kernel's memory killer (or anything else from outside) ending a process of a frozen X11-mode unit itself, which leads to the same `ExecStopPost`.
 
 Rejected: freezing only the scopes and not the unit (in X11 mode the unit holds the private X server and the bridge, ADR-034/048, and T-457 freezes the run as one whole).
 
