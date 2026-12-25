@@ -1965,7 +1965,8 @@ impl Basis {
 /// `Roms.OpenRom(id, max_fds)` from `caller`: the set's read-only fds in the entry's order, forwarded
 /// from GameData1 `OpenEntry`. `max_fds` is the most fds the app's connection takes in one message
 /// (ADR-048 A34): a larger set is `too-many-fds`, said only to an instance that may open it. Outside a grant `not-allowed` (an id that does not exist too); with no
-/// grant at all, before any GameData1 call. `not-found` only for a held id whose entry has gone.
+/// grant at all, before any GameData1 call. `not-found` only for a held id whose entry has gone;
+/// `unavailable`, for every kind of grant, when its drive is not connected or no longer has it.
 /// Every fd is closed on every error path; on success they are closed when the [`OpenedSet`] is
 /// dropped after the reply.
 pub async fn open_rom<G: GameData>(
@@ -2009,6 +2010,15 @@ pub async fn open_rom<G: GameData>(
         Ok(members) => members,
         Err(GameDataStatus::NotFound) if basis == Basis::Held => return Err(Status::NotFound),
         Err(GameDataStatus::NotFound) => return Err(Status::NotAllowed),
+        // Said only while the grant holds, as the fds are handed out (`open_end`).
+        Err(GameDataStatus::Unavailable) => {
+            let holds = with(core, |door| basis.holds(door, who, rom)).ok_or(Status::Failed)??;
+            return Err(if holds {
+                Status::Unavailable
+            } else {
+                Status::NotAllowed
+            });
+        }
         Err(_) => return Err(Status::Failed),
     };
     if members.is_empty() || members.len() > MAX_ENTRY_MEMBERS {
@@ -4439,7 +4449,8 @@ pub(crate) mod tests {
     }
 
     /// ListRoms rebuilds every record from its table (ADR-048 A12.2 point 2): a key GameData1
-    /// should not serve (a path, a mount, a volume, a dir) and a key of another signature never
+    /// should not serve (a path, a mount, a volume, a dir), one that is the manager's alone (the
+    /// location, its label, the missing members) and a key of another signature never
     /// reach the app; the optional `region` may be absent.
     #[test]
     fn list_roms_serves_only_the_tables_keys() {
@@ -4452,6 +4463,9 @@ pub(crate) mod tests {
             planted("volume", FakeValue::Text("vol-1".into())),
             planted("fs_uuid", FakeValue::Text("6257-3969".into())),
             planted("dir", FakeValue::Text("snes".into())),
+            planted("location", FakeValue::Text("ab".repeat(16))),
+            planted("name", FakeValue::Text("My stick".into())),
+            planted("missing", FakeValue::Other("as")),
             planted("region", FakeValue::Other("u")),
         ]
         .into();
@@ -4616,6 +4630,85 @@ pub(crate) mod tests {
         assert!(t.open(b, &entry(3)).is_ok(), "its system's entry");
         assert_eq!(t.list(b, "nes").expect("allowed").len(), 1);
         assert_eq!(t.list(b, "snes").err(), Some(Status::NotAllowed));
+    }
+
+    /// RUY-2239 (ADR-048 A42.1): a game on a drive that is away stays listed with `available`
+    /// false and opens as `unavailable` under every kind of grant, with no fd, no seat and no
+    /// held-open record left; it opens again once the drive is back.
+    #[test]
+    fn a_game_on_an_absent_drive_is_unavailable_under_every_grant() {
+        let (t, apps) = setup_before_records(&[(1, APP, "1"), (1, OTHER, "2"), (1, OTHER, "3")]);
+        assert_eq!(t.launch(APP, "1", &entry(1)), Status::Ok);
+        t.gd.set_away(1, true);
+        let available = |a: &App, scope: &str| {
+            let listed = t.list(a, scope).expect("allowed");
+            let id = FakeValue::Text(entry(1));
+            let record = listed.iter().find(|r| r["id"] == id).expect("listed");
+            record["available"].clone()
+        };
+        let grants = [
+            (&apps[0], "", "held"),
+            (&apps[1], "roms.snes", "snes"),
+            (&apps[2], ALL_KEY, "all"),
+        ];
+        for (a, key, scope) in grants {
+            if !key.is_empty() {
+                t.set("p1", OTHER, key, true);
+            }
+            t.gd.set_away(1, true);
+            let held = t.held_open();
+            assert_eq!(available(a, scope), FakeValue::Bool(false), "{scope}");
+            assert_eq!(
+                t.open(a, &entry(1)).err(),
+                Some(Status::Unavailable),
+                "{scope}"
+            );
+            assert_eq!((t.gd.live_fds(), t.in_flight()), (0, 0), "{scope}");
+            assert_eq!(t.held_open(), held, "{scope}");
+            t.gd.set_away(1, false);
+            assert_eq!(available(a, scope), FakeValue::Bool(true), "{scope}");
+            assert!(t.open(a, &entry(1)).is_ok(), "{scope}");
+        }
+    }
+
+    /// RUY-2239: whoever may not open a game does not learn that it is on a drive that is away: a
+    /// present, an absent and an unknown id answer alike with no grant, with another system's and
+    /// with another entry held, and OpenEntry is not asked. A grant withdrawn while OpenEntry runs
+    /// says it no more.
+    #[test]
+    fn without_a_grant_an_absent_drives_game_is_not_allowed_as_any() {
+        let (t, apps) = setup_before_records(&[(1, APP, "1"), (1, APP, "2"), (1, OTHER, "3")]);
+        t.gd.set_away(2, true);
+        assert_eq!(t.launch(APP, "2", &entry(3)), Status::Ok);
+        t.set("p1", OTHER, "roms.nes", true);
+        for (a, what) in apps.iter().zip(["no grant", "another held", "roms.nes"]) {
+            for id in [entry(1), entry(2), entry(99)] {
+                assert_eq!(
+                    t.open(a, &id).err(),
+                    Some(Status::NotAllowed),
+                    "{what}: {id}"
+                );
+            }
+        }
+        assert_eq!(t.gd.opens.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        t.set("p1", OTHER, ALL_KEY, true);
+        assert_eq!(
+            t.open(&apps[2], &entry(2)).err(),
+            Some(Status::Unavailable),
+            "granted now"
+        );
+        let core = t.core.clone();
+        *t.gd.on_open.lock().expect("fake") = Some(Box::new(move || {
+            let mut door = core.lock().expect("free");
+            let status = door.set_permission("p1", OTHER, ALL_KEY, false, Manager::Root);
+            assert_eq!(status, Status::Ok);
+        }));
+        assert_eq!(
+            t.open(&apps[2], &entry(2)).err(),
+            Some(Status::NotAllowed),
+            "withdrawn meanwhile"
+        );
     }
 
     // ---- RUY-1357 (D1b): the order of the answers, the fd reservation, a hash always ----

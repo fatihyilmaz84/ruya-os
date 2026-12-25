@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import scan zips signature ntfs room progress access drive-access drive-attach drive-location drive-change drive-move manage ident art default-app clean seed seedids seedart
-# needs: profile check policy default-app
+# modes: check service policy fd inplace xdev import scan zips signature ntfs room progress access drive-access drive-attach drive-location drive-change drive-move drive-door manage ident art default-app clean seed seedids seedart
+# needs: profile check policy drive-door default-app
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # needs: stick check import scan zips signature
 # (a formatted exFAT stick that Devices1 lists mounted: vm-queue.ps1 hot-plugs one before these modes, RUY-1762; check runs both)
@@ -188,6 +188,16 @@
 #            counted at the disk (judged on exFAT and FAT, printed on NTFS), and on NTFS it is printed whether the fsync of
 #            a folder is enough for a rename in it. This runs in the unit itself, so its syscall filter has what the move
 #            needs (fadvise, syncfs). It cannot prove what a drive's own write cache does: this disk has none
+#   drive-door  what an app that reads ROMs sees of a drive (ADR-048 A42.1, RUY-2239; not part of check: it installs
+#            vm-platform-check.sh's fixture apps and sources that file for them, so that file and the probes it names must be
+#            next to this one, as the queue copies them): drive-attach's exFAT volume with its one game, and two sandboxed
+#            apps at the ROM door, launched through Session1. The one allowed roms.nes lists the game as available and
+#            OpenRom gives its bytes; with the drive pulled out (as drive-move does it) the game is still listed, `available`
+#            false, and OpenRom is unavailable; with the drive back it opens again. Its record has the ROM record's keys and
+#            no other at each step. The app without a grant is not-allowed at each step, for the game and for an id no entry
+#            has, and an id no entry has is not-allowed to the first app too. Neither app was sent a signal of Platform1
+#            but Lifecycle's by the time it heard a Resume the door sent after all that (the fence). Apps, key and drive are
+#            removed at the end and on exit; after a drive-door that was killed, `clean` removes the apps and, with a profile signed in, the key
 #   manage   the ROM Manager's members (ADR-048 A12.2; RUY-1366, RUY-1399): every member GameData1.xml marks
 #            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, LocationDrives, AddLocation, RemoveLocation, Import, Scan,
 #            ScanResult, CancelScan) is AccessDenied
@@ -2434,16 +2444,21 @@ drive_is_away() {
     expect "$1, OpenEntry is unavailable" "$(probe gd-open "$dr_one")" '^OPEN status=unavailable members=0 fds=0'
     expect "$1, Delete is unavailable" "$(shell_call Delete as 1 "$dr_one")" '^sas "unavailable" 0$'
 }
+# drive_started: an exFAT volume with the game $dr_one is a location of the service, which was started with it in; else false,
+# and nothing of it is left.
+drive_started() {
+    put_helpers || { bad "cannot copy the probe to $helpers"; return 1; }
+    ram_ready exfat || return
+    drive_home || { ram_unplug; return 1; }
+    backup_index
+    { write_index "$ram_mp/RuyaOS/ROMs" "$dr_one:drive.nes" && drive_index && chown "$gd_user:$gd_user" "$index" && chmod 0600 "$index" && restart_unit; } \
+        || { bad "$unit did not answer after the restart with a location in its index"; unplant; return 1; }
+    drive_is_there "at the service's start" || { unplant; return 1; }
+}
 check_drive_attach() {
     local signals="$work/drive-signals" mon out
     echo "--- drive-attach: a location on a drive (ADR-048 A42, RUY-2234)"
-    put_helpers || { bad "cannot copy the probe to $helpers"; return; }
-    ram_ready exfat || return
-    drive_home || { ram_unplug; return; }
-    backup_index
-    { write_index "$ram_mp/RuyaOS/ROMs" "$dr_one:drive.nes" && drive_index && chown "$gd_user:$gd_user" "$index" && chmod 0600 "$index" && restart_unit; } \
-        || { bad "$unit did not answer after the restart with a location in its index"; unplant; return; }
-    drive_is_there "at the service's start" || { unplant; return; }
+    drive_started || return
     busctl --system monitor --json=short --match "type='signal',sender='$dest',path='$opath',member='EntriesChanged'" \
         --match "type='signal',sender='$dest',path='$opath',member='LocationsChanged'" > "$signals" 2>&1 &
     mon=$!
@@ -2889,6 +2904,111 @@ check_drive_move() {
     unplant
 }
 
+# drive-door (RUY-2239, ADR-048 A42.1). The apps' side is vm-platform-check.sh's fixture apps and helpers. That file and this one
+# use the same names for other things (dest, work, state), so each dd_* function below runs in a subshell that sourced it.
+# $dd_insts: the instances started, a line each; $dd_up: the apps may be installed.
+dd_insts="$work/door-instances"
+dd_up=0
+# The keys of a ROM record without a region (Platform1.xml, "Entry record"), sorted.
+dd_keys=art,available,discs,hashes,header,id,identified,members,system,title
+dd_side() { # <function> [<argument>...]: false when it said FAIL
+    ( . "${ROMS_PLAT_CHECK:-$here/vm-platform-check.sh}" || { bad "vm-platform-check.sh must be next to this script"; exit 1; }
+      signed_in >/dev/null || { bad "nobody is signed in"; exit 1; }
+      "$@"; exit "$fail" ) || { fail=1; return 1; }
+}
+dd_data() { dirname "$(log_of "$1")"; }
+# dd_launch: the apps run and wait at the door, the first with roms.$sys allowed.
+dd_launch() {
+    local app name
+    ro_allow "$appa" A "roms.$sys" || return
+    for app in "$appa" "$appb"; do
+        name=A; [ "$app" = "$appa" ] || name=B
+        runuser -u "$user" -- mkdir -p "$(dd_data "$app")"
+        rm -f "$(dd_data "$app")"/step-[123]
+        printf '{"system": "%s", "open": "%s", "missing": "%s"}\n' "$sys" "$dr_one" "$(id_of 39)" \
+            | runuser -u "$user" -- tee "$(dd_data "$app")/drive.json" >/dev/null
+        ro_launch "$app" "$name" || return
+        echo "$ro_inst" >> "$dd_insts"
+        wait_line "$app" '^drive ready$' 60 || { bad "$name's probe did not get to the door: $(tail -n 3 "$(log_of "$app")" 2>&1 | tr '\n' ' ')"; return; }
+    done
+}
+# dd_step <n> <when> <true|false> <status, count and members>: both apps ask for the game; A lists it as available or not, and
+# its OpenRom answers that.
+dd_step() {
+    local app log line
+    for app in "$appa" "$appb"; do
+        touch "$(dd_data "$app")/step-$1"
+        wait_line "$app" "^step-$1 " 60 || { bad "$2, $app's probe said nothing: $(tail -n 3 "$(log_of "$app")" 2>&1 | tr '\n' ' ')"; return; }
+    done
+    log="$(log_of "$appa")"
+    line="$(grep "^listed-$1 " "$log")"
+    [ "$line" = "listed-$1 ok $3 $dd_keys" ] && ok "$2, A's ListRoms has the game with available $3 and no key but a ROM record's" \
+        || bad "$2, A's ListRoms: '$line', want 'listed-$1 ok $3 $dd_keys'"
+    line="$(grep "^step-$1 " "$log" | sed 's/ *$//')"
+    [ "$line" = "step-$1 $4" ] && ok "$2, A's OpenRom of the game: $4" || bad "$2, A's OpenRom of the game: '$line', want 'step-$1 $4'"
+    line="$(grep "^missing-$1 " "$log")"
+    [ "$line" = "missing-$1 not-allowed" ] && ok "$2, A's OpenRom of an id no entry has: not-allowed" || bad "$2, A's OpenRom of an id no entry has: '$line', want not-allowed"
+    line="$(grep -E "^(listed|missing|step)-$1 " "$(log_of "$appb")" | sed 's/ *$//' | paste -sd, -)"
+    [ "$line" = "listed-$1 not-allowed,missing-$1 not-allowed,step-$1 not-allowed 0" ] \
+        && ok "$2, B, without a grant, is not-allowed for the game as for an id no entry has" || bad "$2, B, without a grant: '$line', want not-allowed three times"
+}
+# dd_silent: a Resume the door sends now is the first either app hears of it, Lifecycle's own aside.
+dd_silent() {
+    local app name out
+    for app in "$appa" "$appb"; do
+        name=A; [ "$app" = "$appa" ] || name=B
+        out="$(notify "$(scope_of "$app")" resume 2239)"
+        [ "$out" = 's "ok"' ] && wait_line "$app" '^signal org\.ruyaos\.Platform1\.Lifecycle\.Resume 2239$' 30 \
+            || { bad "$name did not hear the fence (NotifyLifecycle: $out): $(tail -n 3 "$(log_of "$app")" 2>&1 | tr '\n' ' ')"; continue; }
+        out="$(grep '^signal ' "$(log_of "$app")" | grep -v ' org\.ruyaos\.Platform1\.Lifecycle\.' | paste -sd, -)"
+        [ -z "$out" ] && ok "no signal told $name that the drive went or came" || bad "$name was told: $out"
+    done
+}
+dd_remove() {
+    local app inst
+    while read -r inst; do stop_app "$inst" </dev/null || bad "$inst is still in ListRunning 15 s after Stop"; done < <(cat "$dd_insts" 2>/dev/null)
+    stop_all
+    busctl --system call "$dest" "$opath" "$manage" ClearPermission sss "$pid" "$appa" "roms.$sys" >/dev/null 2>&1
+    for app in "$appa" "$appb"; do rm -f "$(dd_data "$app")"/drive.json "$(dd_data "$app")"/step-[123] "$(log_of "$app")"; done
+    drop_apps
+    rm -f "$dd_insts"
+}
+dd_close() { [ "$dd_up" = 0 ] || { dd_up=0; dd_side dd_remove; }; }
+# dd_killed: `clean` after a drive-door that was killed ($dd_insts is there from before its apps are installed until
+# dd_remove). With nobody signed in the apps go and their instances and key stay as they are.
+dd_killed() {
+    [ -e "$dd_insts" ] || return 0
+    ( . "${ROMS_PLAT_CHECK:-$here/vm-platform-check.sh}" || { bad "vm-platform-check.sh must be next to this script"; exit 1; }
+      if signed_in >/dev/null; then dd_remove; else drop_apps; rm -f "$dd_insts"; fail=0; fi
+      exit "$fail" ) || fail=1
+}
+drive_door_steps() {
+    local want
+    want="ok 1 drive.nes=$(printf ruya-check-drive | sha1sum | cut -d' ' -f1)"
+    dd_side dd_launch || return
+    dd_side dd_step 1 "with the drive in" true "$want" || return
+    # A pull flushes nothing: what drive_home wrote has to be on the disk.
+    sync -f "$ram_mp"
+    ram_pull || { bad "the drive that was pulled out is still listed"; return; }
+    drive_is_away "pulled out"
+    dd_side dd_step 2 "pulled out" false "unavailable 0"
+    ram_back exfat || return
+    drive_is_there "plugged in again" || return
+    dd_side dd_step 3 "plugged in again" true "$want"
+    dd_side dd_silent
+}
+check_drive_door() {
+    echo "--- drive-door: what a sandboxed app sees of a game on a drive (ADR-048 A42.1, RUY-2239)"
+    trap 'dd_close; unplant' EXIT
+    dd_up=1
+    mkdir -p "$work" && : >"$dd_insts"
+    if dd_side setup_apps && drive_started; then
+        drive_door_steps
+        unplant
+    fi
+    dd_close
+}
+
 # default-app (RUY-1817): the helpers are vm-platform-check.sh's (its ok, bad, pid, work, ...), so the mode runs alone.
 # da_chose: the mode stored its own choice for nes, which the clean-up takes back; without it the player's stays. da_port:
 # the id part of the port the mode installed (vm-play-check.sh romport), "" when there is none to remove.
@@ -3005,12 +3125,12 @@ default-app)
     left="$(mg_left | tr '\n' ' ')"
     [ -z "$left" ] && ok "the VM is clean: no fixture ref, no $remote remote, no instance runs" || bad "left on the VM after the mode: $left"
     if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-clean) { [ -d "$index_backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit "$fail" ;;
+clean) dd_killed; { [ -d "$index_backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit "$fail" ;;
 seedart) seed_art; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|manage|ident|art) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|drive-door|manage|ident|art) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|drive-door|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -3030,6 +3150,7 @@ esac
 [ "$mode" = check ] || [ "$mode" = drive-location ] && check_drive_location
 [ "$mode" = check ] || [ "$mode" = drive-change ] && check_drive_change
 [ "$mode" = check ] || [ "$mode" = drive-move ] && check_drive_move
+[ "$mode" = drive-door ] && check_drive_door
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage
 [ "$mode" = check ] || [ "$mode" = ident ] && check_ident
 [ "$mode" = check ] || [ "$mode" = art ] && check_art

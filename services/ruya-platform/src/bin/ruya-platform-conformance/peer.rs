@@ -13,6 +13,8 @@
 //!                                  record's `discs`, `?` when it has none of signature u)
 //!     identified <n> <scope>    -> reply <n> <status> <id>:<b>|...  (as list, each id with its
 //!                                  record's `identified`, `?` when it has none of signature b)
+//!     available <n> <scope>     -> reply <n> <status> <id>:<b>|...  (as list, each id with its
+//!                                  record's `available`, `?` when it has none of signature b)
 //!     art-token <n> <scope>     -> reply <n> <status> <id>:<art>|...  (as list, each id with its
 //!                                  record's `art`, `-` for "", `?` when it has none of signature s;
 //!                                  RUY-1796)
@@ -106,6 +108,7 @@ const ROMS_COMMANDS: &[&str] = &[
     "list",
     "discs",
     "identified",
+    "available",
     "header",
     "art-token",
     "art",
@@ -544,7 +547,8 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
         ["cancel", _, request] => {
             door_call(conn, ROMS, "CancelRomAccess", &(*request,), body::<String>).await
         }
-        [command @ ("list" | "discs" | "identified" | "header" | "art-token"), _, scope] => {
+        [command @ ("list" | "discs" | "identified" | "available" | "header" | "art-token"), _, scope] =>
+        {
             let command = *command;
             door_call(conn, ROMS, "ListRoms", &(*scope, 0u32, 500u32), |m| {
                 let (status, roms): (String, Vec<Map<String, zbus::zvariant::OwnedValue>>) =
@@ -559,8 +563,8 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
                                 .get(command)
                                 .and_then(|v| u32::try_from(&**v).ok())
                                 .map(|n| n.to_string()),
-                            "identified" => r
-                                .get("identified")
+                            "identified" | "available" => r
+                                .get(command)
                                 .and_then(|v| bool::try_from(&**v).ok())
                                 .map(|b| b.to_string()),
                             "art-token" => art_word(r),

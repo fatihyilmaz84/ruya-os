@@ -3112,6 +3112,46 @@ const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "a-game-on-an-absent-drive-is-unavailable",
+        covers: &[LIST_ROMS, OPEN_ROM],
+        run: |ctx| {
+            // RUY-2239 (ADR-048 A42.1): only an app with a grant learns that the drive is away, from
+            // `available` and OpenRom; no signal tells it.
+            let mut app = ctx.registered()?;
+            let mut stranger = ctx.registered()?;
+            ctx.granted(&mut app, "system", r#"{"system":"nes"}"#, "once", &[])?;
+            let is_available = |ctx: &Ctx, app: &mut App, want: bool| {
+                let got = ctx.roms(app, "available 0 nes", LIST_ROMS, Status::Ok)?;
+                let want = format!("{ONE}:{want}");
+                if got.split('|').any(|word| word == want) {
+                    Ok(())
+                } else {
+                    Err(format!("ListRoms gave {got}, expected {want}"))
+                }
+            };
+            let result = (|| {
+                ctx.set_drive_location("present", ONE)?;
+                is_available(ctx, &mut app, true)?;
+                ctx.opens_whole(&mut app, ONE)?;
+                ctx.set_drive_location("absent", ONE)?;
+                is_available(ctx, &mut app, false)?;
+                let open = format!("open-rom 0 {ONE}");
+                ctx.roms(&mut app, &open, OPEN_ROM, Status::Unavailable)?;
+                // On the drive that is away, on the console, no entry at all: the same answer.
+                for id in [ONE, BIG, MISSING] {
+                    let open = format!("open-rom 0 {id}");
+                    ctx.roms(&mut stranger, &open, OPEN_ROM, Status::NotAllowed)?;
+                }
+                ctx.set_drive_location("present", ONE)?;
+                ctx.opens_whole(&mut app, ONE)
+            })();
+            ctx.set_drive_location("none", "")?;
+            result?;
+            ctx.fenced(&mut app)?;
+            ctx.fenced(&mut stranger)
+        },
+    },
+    Case {
         name: "only-an-admitted-manager-hears-of-the-locations",
         covers: &[LOCATIONS_CHANGED],
         run: |ctx| {

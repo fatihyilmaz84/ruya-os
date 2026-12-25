@@ -629,6 +629,14 @@
     </message>
     <message numerus="yes">
         <location line="+2"/>
+        <source>%Ln file(s) are not on a connected drive.</source>
+        <translation>
+            <numerusform>%Ln file is not on a connected drive.</numerusform>
+            <numerusform>%Ln files are not on a connected drive.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
         <source>%Ln file(s) are copies of games you have.</source>
         <translation>
             <numerusform>%Ln file is a copy of a game you have.</numerusform>
@@ -724,6 +732,11 @@
         <source>Add</source>
         <comment>Adds the chosen files to a system</comment>
         <translation>Add</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Not on a connected drive.</source>
+        <translation>Not on a connected drive.</translation>
     </message>
 </context>
 <context>
