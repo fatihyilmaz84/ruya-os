@@ -2223,12 +2223,10 @@ FocusScope {
             function show(item) {
                 const known = item && item.id
                 const behind = ArtRoles.behind(known ? item : null)
-                const next = { id: known ? item.id : "", name: known ? (item.title ?? "") : "",
-                               picture: behind.picture, pixelArt: behind.kind === "pixel" }
-                if (fading)
-                    queued = next
-                else
-                    fadeTo(next)
+                // Always in the place of what waits: a fade can have ended with the older one still waiting for its turn.
+                queued = { id: known ? item.id : "", name: known ? (item.title ?? "") : "",
+                           picture: behind.picture, pixelArt: behind.kind === "pixel" }
+                showQueued()
             }
             function fadeTo(next) {
                 const front = showB ? artB : artA

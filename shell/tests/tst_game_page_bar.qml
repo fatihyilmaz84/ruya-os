@@ -39,6 +39,14 @@ Item {
         }
     }
     SignalSpy { id: bandSpy; signalName: "bandChanged" }
+    SignalSpy { id: inkSpy; signalName: "targetChanged" }
+    // Drops frames while it runs: the GUI thread is busy for 60 ms at a time.
+    Timer {
+        id: slowFrames
+        interval: 1
+        repeat: true
+        onTriggered: tc.spin(60)
+    }
 
     TestCase {
         id: tc
@@ -67,11 +75,15 @@ Item {
             Store.mockReset()
             Play.mockReset()
             Usage.mockReset()
+            TimeZone.mockSetNow(Date.UTC(2026, 0, 1, 20, 48))   // a new minute changes the clock's width, and it is measured again
         }
         function cleanup() {
+            TimeZone.mockSetNow(-1)
             watch.nav = null
             watch.tray = null
             bandSpy.target = null
+            inkSpy.target = null
+            slowFrames.running = false
             Store.mockPauseJobs(false)
             Display.setUiScale(100)
             DeviceSettings.theme = "dreamglass"
@@ -738,6 +750,44 @@ Item {
             compare(bandSpy.count, 2, "and back")
             compare(ArtPalette.analysed, once, "no picture is looked at twice")
             verify(once > known)
+        }
+
+        function spin(ms) {
+            const from = Date.now()
+            while (Date.now() - from < ms) {}
+        }
+        // The clock turns to that minute and gets another width.
+        function turnTheMinute(minute) {
+            const clock = find("statusClock"), width = clock.width
+            TimeZone.mockSetNow(Date.UTC(2026, 0, 1, 11, minute))
+            verify(clock.width !== width, "another width")
+        }
+        // A minute that turns during the glide, with dropped frames (RUY-2292): the clock gets another width, then its new place,
+        // and both are measured, as the light is that of the part it stands on. Its ink still changes once each way.
+        function test_a_minute_that_turns_in_the_glide_changes_no_ink() {
+            Theme.motionFactor = 1.0            // the subject is what happens while things move
+            start("play")
+            open({ id: tc.hopper })
+            behind("snapwhite")         // not "white": the next test counts that one's measurement
+            const artwork = find("detailArtwork"), column = part("detailColumn")
+            inkSpy.target = bandSpy.target = find("clockInk")
+            inkSpy.clear()
+            bandSpy.clear()
+            slowFrames.running = true
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            verify(artwork.blockFocused && artwork.depth < 1, "the glide runs")
+            turnTheMinute(11)
+            tryVerify(() => Math.abs(column.y + page().offset) < 0.5 && artwork.depth === 1, 5000)
+            tryCompare(bandSpy, "count", 3, 5000, "the veil, the clock's width, its place")
+            compare(inkSpy.count, 1, "to the veil's ink in one step")
+            for (let i = 0; i < 4; ++i)
+                keyClick(Qt.Key_Up)
+            verify(!artwork.blockFocused && artwork.depth > 0, "the glide back runs")
+            turnTheMinute(48)
+            tryVerify(() => page().offset === 0 && column.y === 0 && artwork.depth === 0, 5000)
+            tryCompare(bandSpy, "count", 6, 5000, "and back")
+            compare(inkSpy.count, 2)
         }
 
         // ---- the shots (dev.ps1 shots) ----
