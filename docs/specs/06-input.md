@@ -57,7 +57,7 @@ Probes, run as root over SSH with **stand-in** pads made through `/dev/uhid`, no
 
 What we take from InputPlumber: an intercept mode for overlays (our route `overlay`), a device database separate from user profiles, the generic-gamepad fallback, and its list of virtual targets as the long-term goal for §7 of the requirements. Revisit only if handheld-specific hardware (built-in pads exposed as keyboards, vendor HID buttons) becomes a target: InputPlumber's device configs are its real value there.
 
-**Pads that match the controller** *(planned, from §1b; proposed amendment to ADR-024)*. The virtual DualSense and Switch Pro are made through `/dev/uhid` in their **USB** form, so the kernel's own drivers make the nodes; the Xbox 360 pad stays on uinput. A PlayStation pad gives a DualSense, a Nintendo pad a Switch Pro, any other the Xbox pad. A family that lacks a part (a Wii U Pro has no gyro) leaves it at rest. Address and serial are made up per seat, never the physical pad's.
+**Pads that match the controller** *(planned, RUY-2301 to RUY-2306, from §1b; ADR-024 amendment of 2026-12-25)*. The virtual DualSense and Switch Pro are made through `/dev/uhid` in their **USB** form, so the kernel's own drivers make the nodes; the Xbox 360 pad stays on uinput. A PlayStation pad gives a DualSense, a Nintendo pad a Switch Pro, any other the Xbox pad. A family that lacks a part (a Wii U Pro has no gyro) leaves it at rest. Address and serial are made up per seat, never the physical pad's.
 
 ## 3. Process, privilege and device access *(built, RUY-3)*
 
