@@ -16,11 +16,11 @@
 
   org.ruyaos.Devices1.Audio status strings:
     "ok"            success
-    "unknown-sink"  no output with that id (SetDefaultSink)
     "unknown-output" no output with that id (SetOutput, TestOutput)
     "unknown-input" no microphone with that id (SetInput; only an id ListInputs lists is accepted)
-    "inactive"      the output exists but its card profile is not the active one, so there is no sink
-                    to play on yet (TestOutput and SetOutput until profile switching, T-347; SetOutput saves nothing then)
+    "inactive"      no card profile gives the output a sink to play on (TestOutput, SetOutput)
+    "busy"          a change of output is still waiting for its answer (SetOutput, ResetOutputChoice)
+    "no-pending"    nothing is waiting (KeepOutput, RevertOutput)
     "invalid"       malformed argument (unknown channel name)
     "failed"        internal error (e.g. PipeWire refused; writing InputMuted when there is no microphone)
 
@@ -138,16 +138,21 @@
     <!--
       Every output the sound cards offer, also those whose card profile is not the active one (PipeWire
       shows only the sinks of the active profile; the ports come from the device's routes), in a stable
-      order. One dictionary per output (T-322):
-        id          s   stable across boots: "<card name>:<port name>" (a sink without ports: its node name)
+      order.
+      Output record (a{sv}), keys:
+        id          s   stable across boots and card resets: "<card name>:<port name>" (a sink without
+                        ports: its node name)
         name        s   display name, readable ("Speakers", "HDMI / DisplayPort")
         kind        s   "speaker" | "headphones" | "hdmi" | "usb" | "bluetooth"
         card        s   the card's name ("" for a sink that belongs to none)
         port        s   the port's name ("" for a sink without ports)
         available   s   "yes" | "no" | "unknown" (jack or ELD detection; speakers are "unknown")
         active      b   a sink exists for it now (its profile is active)
-        is_default  b   true for the output PipeWire's default sink is on
-        is_saved    b   true for the output the player chose (SetOutput); at most one
+        is_default  b   true for the output that is in use now, whatever was chosen; at most one
+        is_saved    b   true for the output the player chose (KeepOutput); at most one. When it can be
+                        used and the sound card comes back on another one, the service switches back
+        no_sound    b   true for an HDMI output the player said nothing is heard on (RevertOutput); the
+                        automatic choice leaves it out until the player keeps it
       Default policy (spec 03 section 2.3), applied by the service at start and on every hot-plug: the
       saved choice wins; else a plugged headset (usb, bluetooth, headphones with available "yes"); else
       an HDMI output whose ELD is valid (available "yes") that the player has not rejected; else the
@@ -159,15 +164,69 @@
     </method>
 
     <!--
-      The player's choice: make the output the default, remember it (per card and port, in
-      /var/lib/ruya-devices, kept over reboots and hot-plug), and, when the policy would have picked a
-      valid-ELD HDMI output instead, remember that one as rejected (it stays out of the automatic
-      choice). Choosing an HDMI output again lifts its rejection.
+      The player picks an output (RUY-1626). The sound moves there at once, not muted and at 30 or
+      more, a short tone plays, and the change waits 15 s for an answer (PendingOutput): KeepOutput
+      makes it the choice, RevertOutput or no answer brings back the output before (or, when that is
+      gone, the automatic choice). Nothing is saved before KeepOutput. The output in use already
+      is "ok" and saved at once, with nothing to answer. A headset plugged in meanwhile, or the output
+      going away, ends the change ("replaced"). The time is the service's and stands still while the
+      console sleeps; after a restart of the service the saved choice counts. Changes the service
+      makes by itself are never asked about.
     -->
     <method name="SetOutput">
       <arg name="id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
+
+    <!--
+      The player hears the sound: remember the output that waits (per card and port, kept over reboots
+      and hot-plug) and lift its no_sound mark; an HDMI output with a valid ELD the policy would have
+      picked instead is remembered as rejected. "failed" when it cannot be saved: the change goes on
+      waiting and so goes back.
+    -->
+    <method name="KeepOutput">
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!--
+      Back to the output before. no_sound: the player said that nothing is heard; an HDMI output gets
+      the no_sound mark (another kind is only left). False when the shell gives up for another reason
+      (the profile changed).
+    -->
+    <method name="RevertOutput">
+      <arg name="no_sound" type="b" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!--
+      The change of output that waits for an answer; empty while none does.
+      PendingOutput record (a{sv}), keys:
+        output        s   the id of the output on trial
+        name          s   its name
+        before_name   s   the name of the output that comes back ("" when the automatic choice decides)
+        seconds_left  u   whole seconds until it does, when the property was read
+    -->
+    <property name="PendingOutput" type="a{sv}" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
+    <!--
+      How a change of output ended, sent before the signals of the switch it causes.
+      result: "kept" | "reverted" | "timeout" | "replaced". name: the name of the output in use now.
+    -->
+    <signal name="OutputChangeEnded">
+      <arg name="result" type="s"/>
+      <arg name="name" type="s"/>
+    </signal>
+
+    <!--
+      Rises with every change of ListOutputs or ListSinks. A client keeps the number it read its lists
+      for and reads them again when it sees another one: a missed signal or a failed call then
+      cannot leave an old output on the screen.
+    -->
+    <property name="OutputsRevision" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
 
     <!--
       The microphones (PipeWire capture devices: a USB or Bluetooth headset, the analog jack, a pad's
@@ -213,24 +272,13 @@
       <arg name="status" type="s" direction="out"/>
     </method>
 
-    <!-- Forgets the saved choice and the rejected outputs, and applies the policy table now. -->
+    <!-- Forgets the saved choice and the rejected outputs, and applies the policy table now ("busy" while a change waits). -->
     <method name="ResetOutputChoice">
       <arg name="status" type="s" direction="out"/>
     </method>
 
     <!-- An output appeared or disappeared, or its availability, the saved choice or the default changed; call ListOutputs again. -->
     <signal name="OutputsChanged"/>
-
-    <!--
-      Make an output the default; running streams move to it. Policy (spec §2.3), applied by the
-      service on its own too: a newly connected headset (usb, bluetooth) becomes the default, and
-      when the default disappears the previous default comes back. SetDefaultSink records the
-      old default as that "previous" one.
-    -->
-    <method name="SetDefaultSink">
-      <arg name="id" type="s" direction="in"/>
-      <arg name="status" type="s" direction="out"/>
-    </method>
 
     <!-- Level of one channel, 0-100 (values above 100 are clamped). channel: "ui" | "ambient" | "media". -->
     <method name="SetChannelVolume">
@@ -268,7 +316,7 @@
     <!-- An output appeared, disappeared or changed; call ListSinks again. -->
     <signal name="SinksChanged"/>
 
-    <!-- The default output changed (by policy, by SetDefaultSink or from outside). -->
+    <!-- The default output changed (by policy, by SetOutput or from outside). -->
     <signal name="DefaultSinkChanged">
       <arg name="id" type="s"/>
     </signal>

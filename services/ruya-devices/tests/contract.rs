@@ -12,11 +12,11 @@ use ruya_devices::backlight::Backlight;
 use ruya_devices::battery::{Batteries, FakeUPower};
 use ruya_devices::bluetooth::{Bluetooth, FakeBluez};
 use ruya_devices::dbus::{
-    volume_record, AudioIface, BatteriesIface, BluetoothIface, DisplayIface, DynBluez, DynNm,
-    DynPipeWire, DynScanSource, DynSource, DynThermal, DynTimedate, DynUPower, DynUdisks,
-    NetworkIface, Shared, SharedBatteries, SharedBluetooth, SharedDisplay, SharedInput, SharedNet,
-    SharedPerformance, SharedScans, SharedStorage, SharedSystem, SharedThermal, SharedTime,
-    SharedUsage, StorageIface, SystemIface, ThermalIface, TimeIface,
+    output_record, pending_record, volume_record, AudioIface, BatteriesIface, BluetoothIface,
+    DisplayIface, DynBluez, DynNm, DynPipeWire, DynScanSource, DynSource, DynThermal, DynTimedate,
+    DynUPower, DynUdisks, NetworkIface, Shared, SharedBatteries, SharedBluetooth, SharedDisplay,
+    SharedInput, SharedNet, SharedPerformance, SharedScans, SharedStorage, SharedSystem,
+    SharedThermal, SharedTime, SharedUsage, StorageIface, SystemIface, ThermalIface, TimeIface,
 };
 use ruya_devices::display::{Display, DynDrm, FakeDrm};
 use ruya_devices::drive_scan::{FakeTree, Scans};
@@ -50,6 +50,21 @@ fn audio_matches_the_contract() {
     let audio = Audio::new(pipewire, Store::in_memory()).expect("a fake PipeWire");
     let shared: Shared = Arc::new(Mutex::new(audio));
     assert_serves(FILE, &AudioIface::new(shared), &[]);
+}
+
+/// The keys of ListOutputs' record and of PendingOutput, against the XML.
+#[test]
+fn the_outputs_records_match_the_contract() {
+    let pipewire: DynPipeWire = Box::new(FakePipeWire::new());
+    let mut audio = Audio::new(pipewire, Store::in_memory()).expect("a fake PipeWire");
+    audio.refresh().expect("reads");
+    audio.set_output("analog-0", std::time::Instant::now);
+    let view = audio.current();
+    let output = record_signatures(&output_record(&view.outputs[0]));
+    assert_record_served(FILE, "Output", &[("an output", output)]);
+    let pending = view.pending.expect("a change waits");
+    let pending = record_signatures(&pending_record(&pending, std::time::Instant::now()));
+    assert_record_served(FILE, "PendingOutput", &[("a change", pending)]);
 }
 
 #[test]

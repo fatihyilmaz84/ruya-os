@@ -116,6 +116,10 @@ pub struct Choice {
     pub saved: Option<String>,
     #[serde(default)]
     pub rejected: BTreeSet<String>,
+    /// The rejected outputs of which the player said that nothing is heard (RUY-1626); the others
+    /// were only not the player's choice.
+    #[serde(default)]
+    pub silent: BTreeSet<String>,
     /// Outputs the console has used before (T-360): they keep the volume WirePlumber saved for
     /// them; any other starts at the first volume.
     #[serde(default)]
@@ -306,6 +310,7 @@ mod tests {
         let c = Choice {
             saved: Some("card:spk".to_owned()),
             rejected: BTreeSet::from(["card:hdmi".to_owned()]),
+            silent: BTreeSet::from(["card:hdmi".to_owned()]),
             seen: BTreeSet::from(["card:spk".to_owned()]),
         };
         ChoiceStore::at(&path).save(&c).unwrap();

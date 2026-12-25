@@ -14,9 +14,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{Array, Dict, OwnedValue, Signature, Value};
 use zbus::{fdo, interface, Connection, MatchRule, MessageStream};
 
-use crate::audio::Audio;
-#[cfg(target_os = "linux")]
-use crate::audio::Changes;
+use crate::audio::{Audio, Changes, OutputRow};
 use crate::backlight::{Backlight, Change};
 use crate::battery::{Batteries, UPower};
 use crate::bluetooth::{self, Bluetooth, Bluez, BtError};
@@ -110,6 +108,64 @@ impl AudioIface {
         self.view.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Runs a command on the audio state and announces everything it changed.
+    async fn act<T: Send + 'static>(
+        &self,
+        emitter: &SignalEmitter<'_>,
+        f: impl FnOnce(&mut Audio<DynPipeWire>) -> T + Send + 'static,
+    ) -> T {
+        let (out, changes) = with_audio(&self.audio, |audio| {
+            let before = audio.current();
+            let out = f(audio);
+            let mut changes = Changes::between(&before, &audio.current());
+            changes.ended = audio.take_ended();
+            (out, changes)
+        })
+        .await;
+        if let Err(err) = self.announce(emitter, &changes).await {
+            log::warn(&format!("emitting signals failed: {err}"));
+        }
+        out
+    }
+
+    /// The signals for `changes`. How a change of output ended comes first: the client then
+    /// knows why the sound moves.
+    async fn announce(&self, emitter: &SignalEmitter<'_>, changes: &Changes) -> zbus::Result<()> {
+        if let Some(ended) = changes.ended {
+            let rows = self.view().outputs;
+            let now = rows.iter().find(|r| r.is_default);
+            let name = now.map_or("", |r| r.output.name.as_str());
+            Self::output_change_ended(emitter, ended.as_str(), name).await?;
+        }
+        if changes.pending {
+            self.pending_output_changed(emitter).await?;
+        }
+        if changes.revision {
+            self.outputs_revision_changed(emitter).await?;
+        }
+        if changes.sinks {
+            Self::sinks_changed(emitter).await?;
+        }
+        if changes.outputs {
+            Self::outputs_changed(emitter).await?;
+        }
+        if let Some(id) = &changes.default {
+            Self::default_sink_changed(emitter, id.clone()).await?;
+        }
+        if changes.inputs {
+            Self::inputs_changed(emitter).await?;
+        }
+        if changes.input_props {
+            self.input_muted_changed(emitter).await?;
+        }
+        if changes.props {
+            self.master_volume_changed(emitter).await?;
+            self.muted_changed(emitter).await?;
+            self.playing_changed(emitter).await?;
+        }
+        Ok(())
+    }
+
     /// `Muted`'s write: whether it changed the mute.
     async fn mute_sound(&self, muted: bool) -> bool {
         let (status, changed) = with_audio(&self.audio, move |audio| {
@@ -164,27 +220,7 @@ impl AudioIface {
     }
 
     fn list_outputs(&self) -> Vec<HashMap<String, OwnedValue>> {
-        self.view()
-            .outputs
-            .into_iter()
-            .map(|(o, is_default, is_saved)| {
-                let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
-                [
-                    ("id", own(Value::from(o.id.clone()))),
-                    ("name", own(Value::from(o.name.clone()))),
-                    ("kind", own(Value::from(o.kind.as_str()))),
-                    ("card", own(Value::from(o.card.clone()))),
-                    ("port", own(Value::from(o.port.clone()))),
-                    ("available", own(Value::from(o.available.as_str()))),
-                    ("active", own(Value::from(o.node.is_some()))),
-                    ("is_default", own(Value::from(is_default))),
-                    ("is_saved", own(Value::from(is_saved))),
-                ]
-                .into_iter()
-                .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
-                .collect()
-            })
-            .collect()
+        self.view().outputs.iter().map(output_record).collect()
     }
 
     fn list_inputs(&self) -> Vec<HashMap<String, OwnedValue>> {
@@ -241,19 +277,28 @@ impl AudioIface {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> String {
         let id = id.to_owned();
-        let (status, before, after) = with_audio(&self.audio, move |audio| {
-            let before = audio.default_sink().map(str::to_owned);
-            let status = audio.set_output(&id);
-            (status, before, audio.default_sink().map(str::to_owned))
-        })
-        .await;
-        if status == crate::Status::Ok {
-            let _ = Self::outputs_changed(&emitter).await;
-            if before != after {
-                let _ = Self::sinks_changed(&emitter).await;
-                let _ = Self::default_sink_changed(&emitter, after.unwrap_or_default()).await;
-            }
+        let status = self
+            .act(&emitter, move |audio| audio.set_output(&id, Instant::now))
+            .await;
+        if let Some(pending) = self.view().pending {
+            go_back_in_time(emitter.connection(), pending.until);
         }
+        status.as_str().to_owned()
+    }
+
+    async fn keep_output(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> String {
+        let status = self.act(&emitter, Audio::keep_output).await;
+        status.as_str().to_owned()
+    }
+
+    async fn revert_output(
+        &self,
+        no_sound: bool,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> String {
+        let status = self
+            .act(&emitter, move |audio| audio.revert_output(no_sound))
+            .await;
         status.as_str().to_owned()
     }
 
@@ -269,38 +314,7 @@ impl AudioIface {
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> String {
-        let (status, before, after) = with_audio(&self.audio, |audio| {
-            let before = audio.default_sink().map(str::to_owned);
-            let status = audio.reset_choice();
-            (status, before, audio.default_sink().map(str::to_owned))
-        })
-        .await;
-        if status == crate::Status::Ok {
-            let _ = Self::outputs_changed(&emitter).await;
-            if before != after {
-                let _ = Self::sinks_changed(&emitter).await;
-                let _ = Self::default_sink_changed(&emitter, after.unwrap_or_default()).await;
-            }
-        }
-        status.as_str().to_owned()
-    }
-
-    async fn set_default_sink(
-        &self,
-        id: &str,
-        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> String {
-        let id = id.to_owned();
-        let (status, before, after) = with_audio(&self.audio, move |audio| {
-            let before = audio.default_sink().map(str::to_owned);
-            let status = audio.set_default_sink(&id);
-            (status, before, audio.default_sink().map(str::to_owned))
-        })
-        .await;
-        if before != after {
-            let _ = Self::sinks_changed(&emitter).await;
-            let _ = Self::default_sink_changed(&emitter, after.unwrap_or_default()).await;
-        }
+        let status = self.act(&emitter, Audio::reset_choice).await;
         status.as_str().to_owned()
     }
 
@@ -354,6 +368,19 @@ impl AudioIface {
     }
 
     #[zbus(property)]
+    fn outputs_revision(&self) -> u32 {
+        self.view().revision
+    }
+
+    #[zbus(property)]
+    fn pending_output(&self) -> HashMap<String, OwnedValue> {
+        self.view()
+            .pending
+            .map(|p| pending_record(&p, Instant::now()))
+            .unwrap_or_default()
+    }
+
+    #[zbus(property)]
     fn input_muted(&self) -> bool {
         self.view().input_muted
     }
@@ -388,6 +415,66 @@ impl AudioIface {
 
     #[zbus(signal)]
     async fn default_sink_changed(emitter: &SignalEmitter<'_>, id: String) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn output_change_ended(
+        emitter: &SignalEmitter<'_>,
+        result: &str,
+        name: &str,
+    ) -> zbus::Result<()>;
+}
+
+/// One output as `ListOutputs` returns it.
+pub fn output_record(row: &OutputRow) -> HashMap<String, OwnedValue> {
+    let o = &row.output;
+    [
+        ("id", Value::from(o.id.clone())),
+        ("name", Value::from(o.name.clone())),
+        ("kind", Value::from(o.kind.as_str())),
+        ("card", Value::from(o.card.clone())),
+        ("port", Value::from(o.port.clone())),
+        ("available", Value::from(o.available.as_str())),
+        ("active", Value::from(o.node.is_some())),
+        ("is_default", Value::from(row.is_default)),
+        ("is_saved", Value::from(row.is_saved)),
+        ("no_sound", Value::from(row.no_sound)),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| Some((k.to_owned(), OwnedValue::try_from(v).ok()?)))
+    .collect()
+}
+
+/// `PendingOutput` of a change that is waiting.
+pub fn pending_record(p: &crate::audio::Pending, now: Instant) -> HashMap<String, OwnedValue> {
+    [
+        ("output", Value::from(p.output.clone())),
+        ("name", Value::from(p.name.clone())),
+        ("before_name", Value::from(p.before_name.clone())),
+        ("seconds_left", Value::from(p.seconds_left(now))),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| Some((k.to_owned(), OwnedValue::try_from(v).ok()?)))
+    .collect()
+}
+
+/// Goes back at `until` unless the change was answered (or another one, with a later end, waits).
+fn go_back_in_time(connection: &Connection, until: Instant) {
+    let owned = connection.clone();
+    connection
+        .executor()
+        .spawn(
+            async move {
+                async_io::Timer::at(until).await;
+                let server = owned.object_server();
+                let Ok(iface) = server.interface::<_, AudioIface>(OBJECT_PATH).await else {
+                    return;
+                };
+                let expire = |audio: &mut Audio<DynPipeWire>| audio.expire_output(Instant::now());
+                iface.get().await.act(iface.signal_emitter(), expire).await;
+            },
+            "output-trial",
+        )
+        .detach();
 }
 
 /// Follows PipeWire by events (`pw-dump --monitor`, restarted with a back-off when it dies) and
@@ -429,30 +516,8 @@ async fn announce(connection: &Connection, changes: &Changes) -> zbus::Result<()
         .object_server()
         .interface::<_, AudioIface>(OBJECT_PATH)
         .await?;
-    let emitter = iface.signal_emitter();
-    if changes.sinks {
-        AudioIface::sinks_changed(emitter).await?;
-    }
-    if changes.outputs {
-        AudioIface::outputs_changed(emitter).await?;
-    }
-    if let Some(id) = &changes.default {
-        AudioIface::default_sink_changed(emitter, id.clone()).await?;
-    }
-    if changes.inputs {
-        AudioIface::inputs_changed(emitter).await?;
-    }
-    if changes.input_props {
-        let this = iface.get().await;
-        this.input_muted_changed(emitter).await?;
-    }
-    if changes.props {
-        let this = iface.get().await;
-        this.master_volume_changed(emitter).await?;
-        this.muted_changed(emitter).await?;
-        this.playing_changed(emitter).await?;
-    }
-    Ok(())
+    let this = iface.get().await;
+    this.announce(iface.signal_emitter(), changes).await
 }
 
 /// Chosen at runtime: NetworkManager on Linux, a fake in `--session` development.
@@ -2751,7 +2816,6 @@ mod tests {
     fn a_slow_card_switch_does_not_block_the_executor() {
         use crate::audio::{FakeCard, FakePipeWire};
         use futures_lite::future;
-        use std::time::{Duration, Instant};
         let mut pw = FakePipeWire::with_card(FakeCard::dell());
         pw.switch_delay = Duration::from_millis(600);
         let audio: Shared = Arc::new(Mutex::new(
@@ -2763,7 +2827,7 @@ mod tests {
         ));
         lock(&audio).refresh().unwrap();
         let started = Instant::now();
-        let switch = with_audio(&audio, |a| a.set_output("card:tv"));
+        let switch = with_audio(&audio, |a| a.set_output("card:tv", Instant::now));
         // Another interface's call, on the same single-threaded executor.
         let other = async {
             async_io::Timer::after(Duration::from_millis(20)).await;
@@ -2779,7 +2843,6 @@ mod tests {
     #[test]
     fn a_getter_does_not_wait_for_a_card_switch() {
         use crate::audio::{FakeCard, FakePipeWire};
-        use std::time::{Duration, Instant};
         let mut pw = FakePipeWire::with_card(FakeCard::dell());
         pw.switch_delay = Duration::from_millis(1500);
         let audio: Shared = Arc::new(Mutex::new(
@@ -2793,7 +2856,9 @@ mod tests {
         let iface = AudioIface::new(audio.clone());
         let switching = audio.clone();
         let worker = std::thread::spawn(move || {
-            futures_lite::future::block_on(with_audio(&switching, |a| a.set_output("card:tv")))
+            futures_lite::future::block_on(with_audio(&switching, |a| {
+                a.set_output("card:tv", Instant::now)
+            }))
         });
         // Wait until the switch really holds the audio state.
         let deadline = Instant::now() + Duration::from_secs(10);

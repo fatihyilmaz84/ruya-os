@@ -104,9 +104,15 @@ impl Relevance {
             let id = entry["id"].as_u64();
             match (entry["type"].as_str(), id) {
                 (Some(kind), Some(id)) => {
-                    if self.quiet.contains(&id) || is_chatter(kind, &entry["info"]["props"]) {
+                    // PipeWire gives a freed id to the next object: what was a port can be the
+                    // sound card now (RUY-1626). Only a node's update without its class is
+                    // told by the id.
+                    let props = &entry["info"]["props"];
+                    let same = kind == NODE && props["media.class"].is_null();
+                    if is_chatter(kind, props) || (same && self.quiet.contains(&id)) {
                         self.quiet.insert(id);
                     } else {
+                        self.quiet.remove(&id);
                         change = true;
                     }
                 }
@@ -123,13 +129,15 @@ impl Relevance {
     }
 }
 
+const NODE: &str = "PipeWire:Interface:Node";
+
 /// Whether an object of this type and with these properties never changes what the service
 /// shows: clients, ports and links, and the shell's own streams (the ones `parse_playing`
 /// leaves out too).
 fn is_chatter(kind: &str, props: &Value) -> bool {
     match kind {
         "PipeWire:Interface:Client" | "PipeWire:Interface:Port" | "PipeWire:Interface:Link" => true,
-        "PipeWire:Interface:Node" => {
+        NODE => {
             props["media.class"]
                 .as_str()
                 .is_some_and(|class| class.starts_with("Stream/"))
@@ -394,6 +402,19 @@ mod tests {
         assert!(r.is_change(
             r#"[{"id":57,"type":"PipeWire:Interface:Client","info":{}},{"id":43,"type":"PipeWire:Interface:Node","info":{}}]"#
         ));
+    }
+
+    /// A card reset frees and reuses ids; the removal of the old object may come in a batch that
+    /// the monitor merged away.
+    #[test]
+    fn an_id_that_was_chatter_and_is_a_card_now_is_a_change() {
+        let mut r = Relevance::default();
+        assert!(!r.is_change(r#"[{"id":64,"type":"PipeWire:Interface:Port","info":{}},{"id":65,"type":"PipeWire:Interface:Link","info":{}}]"#));
+        assert!(r.is_change(r#"[{"id":64,"type":"PipeWire:Interface:Device","info":{}}]"#));
+        assert!(r.is_change(
+            r#"[{"id":65,"type":"PipeWire:Interface:Node","info":{"props":{"media.class":"Audio/Sink"}}}]"#
+        ));
+        assert!(r.is_change(r#"[{"id":64,"info":null}]"#), "and its removal");
     }
 
     /// The graph on start-up: a sink, the `default` metadata and a client.

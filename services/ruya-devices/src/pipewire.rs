@@ -185,6 +185,11 @@ pub fn parse_outputs(json: &str, sinks: &[Sink]) -> Vec<Output> {
             .map(str::to_owned)
     };
 
+    let cards: Vec<&str> = objects
+        .iter()
+        .filter(|o| is(o, "PipeWire:Interface:Device"))
+        .filter_map(|o| o["info"]["props"]["device.name"].as_str())
+        .collect();
     let mut outputs: Vec<Output> = Vec::new();
     for dev in objects
         .iter()
@@ -215,7 +220,7 @@ pub fn parse_outputs(json: &str, sinks: &[Sink]) -> Vec<Output> {
                 .and_then(|r| r["device"].as_u64())
                 .and_then(|d| node_of(device_id, d));
             outputs.push(Output {
-                id: format!("{card}:{port}"),
+                id: format!("{}:{port}", stable_card(&cards, props, card)),
                 name: route["description"].as_str().unwrap_or(port).to_owned(),
                 kind: route_kind(port, bus, api),
                 card: card.to_owned(),
@@ -250,6 +255,34 @@ pub fn parse_outputs(json: &str, sinks: &[Sink]) -> Vec<Output> {
         });
     }
     outputs
+}
+
+/// The name of a card that is the same after every reset. WirePlumber calls a card
+/// `alsa_card.<bus id or path>` and, while that name is still taken, `<name>.2`, `.3` and so on:
+/// a card that comes back before its old self is forgotten gets a counter (RUY-1626), and an
+/// output id made of it would be one the player never chose or rejected. The counter goes when the
+/// rest is the card's own bus id or path (a PCI function ends in `.3` too) and no other card has
+/// that name.
+fn stable_card<'a>(cards: &[&str], props: &Value, name: &'a str) -> &'a str {
+    let Some((base, counter)) = name.rsplit_once('.') else {
+        return name;
+    };
+    let own = ["device.bus-id", "device.bus-path"].iter().any(|key| {
+        props[*key].as_str().is_some_and(|bus| {
+            let clean = |c: char| match c {
+                '_' | '-' | '.' => c,
+                c if c.is_ascii_alphanumeric() => c,
+                _ => '_',
+            };
+            base.strip_prefix("alsa_card.") == Some(&bus.chars().map(clean).collect::<String>())
+        })
+    });
+    let counted = counter.parse::<u32>().is_ok_and(|n| n >= 2);
+    if own && counted && !cards.contains(&base) {
+        base
+    } else {
+        name
+    }
 }
 
 /// What it takes to make a card's output the one in use (T-347): found in a `pw-dump`.
@@ -631,7 +664,7 @@ mod linux {
     use std::process::{Child, Command};
     use std::time::{Duration, Instant};
 
-    use super::{card_state, find_sink, parse_snapshot, parse_state, plan_switch};
+    use super::{card_state, find_sink, parse_dump, parse_snapshot, parse_state, plan_switch};
     use crate::audio::{PipeWire, Snapshot};
     use crate::output_policy::{tone_wav, Output};
 
@@ -729,7 +762,9 @@ mod linux {
 
         fn set_default(&mut self, id: &str) -> Result<(), String> {
             let object = object_id(id)?;
-            run("wpctl", &["set-default", &object.to_string()]).map(drop)
+            run("wpctl", &["set-default", &object.to_string()])?;
+            // `wpctl` only asks; the volume, the mute and the tone that follow are for the new one.
+            self.poll(|dump| (parse_dump(dump).ok()?.1.as_deref() == Some(id)).then_some(()))
         }
 
         fn play_tone(&mut self, node: &str) -> Result<(), String> {
@@ -945,6 +980,44 @@ mod tests {
         assert_eq!(outputs[2].name, "HDMI / DisplayPort");
         assert_eq!(outputs[2].card, "alsa_card.pci-0000_00_1f.3");
         assert_eq!(outputs[2].port, "hdmi-output-0");
+    }
+
+    /// WirePlumber names a card that came back too early `<name>.2`: its outputs keep their ids.
+    #[test]
+    fn a_card_that_came_back_under_a_counter_keeps_its_output_ids() {
+        let card = |name: &str, bus: &str| {
+            format!(
+                r#"{{"id":50,"type":"PipeWire:Interface:Device","info":{{"props":{{
+                   "device.name":"{name}",{bus}}},"params":{{"EnumRoute":[
+                   {{"index":0,"direction":"Output","name":"spk","profiles":[1],"devices":[2]}}]}}}}}}"#
+            )
+        };
+        let ids = |cards: &[String]| -> Vec<String> {
+            let dump = format!("[{}]", cards.join(","));
+            let outputs = parse_outputs(&dump, &[]);
+            outputs.into_iter().map(|o| o.id).collect()
+        };
+        let pci = r#""device.bus-path":"pci-0000:00:1f.3""#;
+        let plain = "alsa_card.pci-0000_00_1f.3";
+        assert_eq!(ids(&[card(plain, pci)]), [format!("{plain}:spk")]);
+        let counted = card(&format!("{plain}.2"), pci);
+        assert_eq!(
+            ids(std::slice::from_ref(&counted)),
+            [format!("{plain}:spk")]
+        );
+        // Two cards at once: they stay apart.
+        assert_eq!(
+            ids(&[card(plain, pci), counted.clone()]),
+            [format!("{plain}:spk"), format!("{plain}.2:spk")]
+        );
+        let usb = r#""device.bus-id":"usb-Acme DAC-00","device.bus-path":"pci-0""#;
+        assert_eq!(
+            ids(&[card("alsa_card.usb-Acme_DAC-00.3", usb)]),
+            ["alsa_card.usb-Acme_DAC-00:spk"]
+        );
+        // The card's switch still goes to the object by its present name.
+        let dump = format!("[{counted}]");
+        assert_eq!(parse_outputs(&dump, &[])[0].card, format!("{plain}.2"));
     }
 
     /// The Dell card on its analog profile (index 1); the HDMI port belongs to profile 2.

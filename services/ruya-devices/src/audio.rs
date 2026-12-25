@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::log;
 use crate::output_policy::{rank, Avail, Choice, ChoiceStore, OutKind, Output};
@@ -72,12 +73,15 @@ pub struct Source {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Ok,
-    UnknownSink,
     UnknownOutput,
     /// No microphone with that id (`SetInput`, T-449).
     UnknownInput,
     /// The output exists but has no sink yet (its card profile is not active).
     Inactive,
+    /// A change of output is waiting for an answer (`SetOutput`, `ResetOutputChoice`).
+    Busy,
+    /// No change is waiting (`KeepOutput`, `RevertOutput`).
+    NoPending,
     Invalid,
     Failed,
 }
@@ -86,10 +90,11 @@ impl Status {
     pub fn as_str(self) -> &'static str {
         match self {
             Status::Ok => "ok",
-            Status::UnknownSink => "unknown-sink",
             Status::UnknownOutput => "unknown-output",
             Status::UnknownInput => "unknown-input",
             Status::Inactive => "inactive",
+            Status::Busy => "busy",
+            Status::NoPending => "no-pending",
             Status::Invalid => "invalid",
             Status::Failed => "failed",
         }
@@ -160,6 +165,12 @@ pub struct Changes {
     pub inputs: bool,
     /// The default microphone's mute changed (`InputMuted`).
     pub input_props: bool,
+    /// A change of output started or ended (`PendingOutput`).
+    pub pending: bool,
+    /// `OutputsRevision` rose.
+    pub revision: bool,
+    /// How a change of output ended (`OutputChangeEnded`).
+    pub ended: Option<Ended>,
 }
 
 impl Changes {
@@ -170,6 +181,81 @@ impl Changes {
             || self.props
             || self.inputs
             || self.input_props
+            || self.pending
+            || self.revision
+            || self.ended.is_some()
+    }
+
+    /// What differs between two states: for a call, which has both.
+    pub fn between(before: &View, after: &View) -> Changes {
+        let default = |v: &View| v.sinks.iter().find(|s| s.1).map(|s| s.0.id.clone());
+        let props = |v: &View| (v.volume, v.muted, v.playing);
+        let is = default(after);
+        Changes {
+            sinks: before.sinks != after.sinks,
+            outputs: before.outputs != after.outputs,
+            default: (default(before) != is).then(|| is.unwrap_or_default()),
+            props: props(before) != props(after),
+            inputs: before.sources != after.sources,
+            input_props: before.input_muted != after.input_muted,
+            pending: before.pending != after.pending,
+            revision: before.revision != after.revision,
+            ended: None,
+        }
+    }
+}
+
+/// How long the player has to say that the sound is heard (RUY-1626).
+pub const CONFIRM: Duration = Duration::from_secs(15);
+
+/// The least a chosen output plays at: below it the test sound could not be told from silence.
+pub const AUDIBLE_VOLUME: u32 = 30;
+
+/// A change of output nobody has confirmed yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Trial {
+    output: String,
+    node: String,
+    /// The output that was in use, to go back to; `None` when no output explained the default.
+    before: Option<String>,
+    until: Instant,
+}
+
+/// What `PendingOutput` says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pending {
+    pub output: String,
+    pub name: String,
+    pub before_name: String,
+    pub until: Instant,
+}
+
+impl Pending {
+    /// Whole seconds until it goes back, rounded up.
+    pub fn seconds_left(&self, now: Instant) -> u32 {
+        let left = self.until.saturating_duration_since(now);
+        u32::try_from(left.as_millis().div_ceil(1000)).unwrap_or(u32::MAX)
+    }
+}
+
+/// How a change of output ended (the words of the contract).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    Kept,
+    Reverted,
+    Timeout,
+    /// Something else took the sound meanwhile: a headset, or the output went away.
+    Replaced,
+}
+
+impl Ended {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Ended::Kept => "kept",
+            Ended::Reverted => "reverted",
+            Ended::Timeout => "timeout",
+            Ended::Replaced => "replaced",
+        }
     }
 }
 
@@ -179,8 +265,11 @@ impl Changes {
 #[derive(Debug, Clone, Default)]
 pub struct View {
     pub sinks: Vec<(Sink, bool)>,
-    /// With whether it is the default and whether it is the saved choice.
-    pub outputs: Vec<(Output, bool, bool)>,
+    pub outputs: Vec<OutputRow>,
+    /// Rises with every change of `sinks` or `outputs`: a client that knows the number its lists
+    /// belong to can tell that they are old, even when it missed a signal.
+    pub revision: u32,
+    pub pending: Option<Pending>,
     pub volume: u32,
     pub muted: bool,
     pub playing: bool,
@@ -188,6 +277,16 @@ pub struct View {
     /// The microphones, with whether each is the default (T-449).
     pub sources: Vec<(Source, bool)>,
     pub input_muted: bool,
+}
+
+/// One entry of `ListOutputs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputRow {
+    pub output: Output,
+    pub is_default: bool,
+    pub is_saved: bool,
+    /// The player said that nothing is heard there.
+    pub no_sound: bool,
 }
 
 pub type SharedView = Arc<Mutex<View>>;
@@ -224,6 +323,9 @@ pub struct Audio<P: PipeWire> {
     default: Option<String>,
     /// Earlier defaults, most recent last; only used when the default goes away.
     previous: Vec<String>,
+    trial: Option<Trial>,
+    /// How the last trial ended, until someone announces it (`take_ended`).
+    ended: Option<Ended>,
     volume: u32,
     muted: bool,
     playing: bool,
@@ -253,6 +355,8 @@ impl<P: PipeWire> Audio<P> {
             choice_store: ChoiceStore::in_memory(),
             default: None,
             previous: Vec::new(),
+            trial: None,
+            ended: None,
             volume: 0,
             muted: false,
             playing: false,
@@ -273,8 +377,23 @@ impl<P: PipeWire> Audio<P> {
         self.view.clone()
     }
 
+    /// The state as the getters see it.
+    pub fn current(&self) -> View {
+        self.view.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// How the last change of output ended, once.
+    pub fn take_ended(&mut self) -> Option<Ended> {
+        self.ended.take()
+    }
+
+    fn name_of(&self, id: &str) -> String {
+        let found = self.outputs.iter().find(|o| o.id == id);
+        found.map(|o| o.name.clone()).unwrap_or_default()
+    }
+
     fn publish(&self) {
-        let view = View {
+        let mut view = View {
             sinks: self
                 .list_sinks()
                 .into_iter()
@@ -283,8 +402,24 @@ impl<P: PipeWire> Audio<P> {
             outputs: self
                 .list_outputs()
                 .into_iter()
-                .map(|(o, d, s)| (o.clone(), d, s))
+                .map(|(o, d, s)| OutputRow {
+                    output: o.clone(),
+                    is_default: d,
+                    is_saved: s,
+                    no_sound: self.choice.silent.contains(&o.id),
+                })
                 .collect(),
+            revision: 0,
+            pending: self.trial.as_ref().map(|t| Pending {
+                output: t.output.clone(),
+                name: self.name_of(&t.output),
+                before_name: t
+                    .before
+                    .as_deref()
+                    .map(|id| self.name_of(id))
+                    .unwrap_or_default(),
+                until: t.until,
+            }),
             volume: self.volume,
             muted: self.muted,
             playing: self.playing,
@@ -296,7 +431,10 @@ impl<P: PipeWire> Audio<P> {
                 .collect(),
             input_muted: self.input_muted,
         };
-        *self.view.lock().unwrap_or_else(|e| e.into_inner()) = view;
+        let mut shared = self.view.lock().unwrap_or_else(|e| e.into_inner());
+        let same = shared.sinks == view.sinks && shared.outputs == view.outputs;
+        view.revision = shared.revision.wrapping_add(u32::from(!same));
+        *shared = view;
     }
 
     /// The first output starts at full volume, once (owner, 2026-11-08): the TV or monitor sets
@@ -350,8 +488,15 @@ impl<P: PipeWire> Audio<P> {
                 return Err(err);
             }
         };
-        let changes = self.apply(snap);
+        let before = self.current();
+        let mut changes = self.apply(snap);
         self.publish();
+        if changes.any() {
+            let after = self.current();
+            changes.revision = before.revision != after.revision;
+            changes.pending = before.pending != after.pending;
+        }
+        changes.ended = self.take_ended();
         Ok(changes)
     }
 
@@ -407,6 +552,7 @@ impl<P: PipeWire> Audio<P> {
         self.previous.retain(|p| connected(p));
 
         // Where the policy wants the default, if not where PipeWire has it.
+        let theirs = default.clone();
         if first || saved_returned {
             // A default WirePlumber remembered (even one that does not exist this boot) never decides.
             self.follow_policy(&snap.outputs, &mut default);
@@ -416,6 +562,10 @@ impl<P: PipeWire> Audio<P> {
                     default = Some(node);
                 }
             }
+        } else if default_gone && self.trial.is_some() {
+            self.back_to_before(&snap.outputs, &mut default);
+        } else if default_gone && usable(&snap.outputs) {
+            self.follow_policy(&snap.outputs, &mut default);
         } else if default_gone {
             match self.previous.pop() {
                 Some(target) => {
@@ -425,7 +575,20 @@ impl<P: PipeWire> Audio<P> {
                 }
                 None => self.follow_policy(&snap.outputs, &mut default),
             }
+        } else if default != old_default
+            && self.not_wanted(&snap.outputs, default.as_deref(), usable(&snap.outputs))
+        {
+            // Not our doing: a sound card that was reset comes back on the profile WirePlumber picks.
+            log::info("the sound was moved to another output: back to the one that was chosen");
+            self.follow_policy(&snap.outputs, &mut default);
         }
+        if default != theirs {
+            // The switch changed the sinks, the volume and the mute: what is shown is what is now.
+            if let Ok(now) = self.pw.snapshot() {
+                snap = now;
+            }
+        }
+        let connected = |id: &str| snap.sinks.iter().any(|s| s.id == id);
 
         let live = default
             .as_ref()
@@ -450,6 +613,12 @@ impl<P: PipeWire> Audio<P> {
                 self.previous.retain(|p| p != old);
                 self.previous.push(old.clone());
             }
+        }
+        // The sound left the output on trial: there is nothing to ask any more.
+        let left = |t: &mut Trial| default.as_deref() != Some(t.node.as_str());
+        if let Some(trial) = self.trial.take_if(left) {
+            self.previous.retain(|p| *p != trial.node);
+            self.ended = Some(Ended::Replaced);
         }
 
         if default != old_default {
@@ -496,6 +665,53 @@ impl<P: PipeWire> Audio<P> {
             changes = Changes::default();
         }
         changes
+    }
+
+    /// Whether a default the service did not choose must not stand: the saved output can be used
+    /// and is another one, or the player rejected this one and there is a better one.
+    fn not_wanted(&self, outputs: &[Output], default: Option<&str>, saved_usable: bool) -> bool {
+        let Some(now) = outputs
+            .iter()
+            .find(|o| default.is_some() && o.node.as_deref() == default)
+        else {
+            return false;
+        };
+        if saved_usable {
+            return self.choice.saved.as_deref() != Some(now.id.as_str());
+        }
+        self.choice.rejected.contains(&now.id)
+            && rank(outputs, None, &self.choice.rejected)
+                .first()
+                .is_some_and(|best| best.id != now.id)
+    }
+
+    /// Puts the default on the output that was in use before the trial, else where the policy says.
+    fn back_to_before(&mut self, outputs: &[Output], default: &mut Option<String>) {
+        let before = self.trial.as_ref().and_then(|t| t.before.clone());
+        let before = outputs
+            .iter()
+            .find(|o| Some(&o.id) == before.as_ref() && o.available != Avail::No);
+        match before.map(|o| self.activate_output(o)) {
+            Some(Ok(node)) => *default = Some(node),
+            _ => self.follow_policy(outputs, default),
+        }
+    }
+
+    /// Reads PipeWire after a switch of our own, so that the state is what is in use now.
+    fn settle(&mut self) {
+        if let Ok(snap) = self.pw.snapshot() {
+            self.apply(snap);
+        }
+    }
+
+    /// The default is `node` now; the old one is remembered as "previous".
+    fn moved_to(&mut self, node: String) {
+        if let Some(old) = self.default.take() {
+            self.previous.retain(|p| *p != old);
+            self.previous.push(old);
+        }
+        self.previous.retain(|p| *p != node);
+        self.default = Some(node);
     }
 
     /// Puts the default where the policy table says (the first output that can be activated).
@@ -554,51 +770,151 @@ impl<P: PipeWire> Audio<P> {
             .collect()
     }
 
-    /// The player's choice: switch to it, remember it, and remember a valid-ELD HDMI output the
-    /// policy would have picked instead as rejected.
-    pub fn set_output(&mut self, id: &str) -> Status {
-        let status = self.choose_output(id);
+    /// Moves the sound to an output on trial (RUY-1626): it is the default at once, can be heard
+    /// (not muted, not under [`AUDIBLE_VOLUME`]) and plays the test tone; `keep_output` within
+    /// [`CONFIRM`] makes it the choice, anything else goes back. The output in use already is
+    /// only remembered. `now` is read after the switch, which can take seconds.
+    pub fn set_output(&mut self, id: &str, now: impl Fn() -> Instant) -> Status {
+        let status = self.try_output(id, now);
         self.publish();
         status
     }
 
-    fn choose_output(&mut self, id: &str) -> Status {
+    fn try_output(&mut self, id: &str, now: impl Fn() -> Instant) -> Status {
+        if self.trial.is_some() {
+            return Status::Busy;
+        }
         let Some(out) = self.outputs.iter().find(|o| o.id == id).cloned() else {
             return Status::UnknownOutput;
         };
+        if out.node.is_some() && out.node == self.default {
+            return self.remember(id);
+        }
+        let before = self
+            .outputs
+            .iter()
+            .find(|o| o.node.is_some() && o.node == self.default)
+            .map(|o| o.id.clone());
+        let node = match self.activate_output(&out) {
+            Ok(node) => node,
+            Err(_) if out.node.is_none() => return Status::Inactive,
+            Err(_) => return Status::Failed,
+        };
+        self.moved_to(node.clone());
+        self.trial = Some(Trial {
+            output: id.to_owned(),
+            node: node.clone(),
+            before,
+            until: now() + CONFIRM,
+        });
+        self.settle();
+        if self.trial.is_none() {
+            return Status::Ok; // a headset was plugged in this very moment
+        }
+        self.make_audible();
+        if let Err(err) = self.pw.play_tone(&node) {
+            log::warn(&format!("the test sound could not be played: {err}"));
+        }
+        Status::Ok
+    }
+
+    /// An old mute or a volume near zero that WirePlumber kept for the output would make the
+    /// chosen output silent.
+    fn make_audible(&mut self) {
+        if self.muted && self.pw.set_muted(false).is_ok() {
+            self.muted = false;
+            log::mute("sound", false, "a chosen output is not left muted");
+        }
+        if self.volume < AUDIBLE_VOLUME && self.pw.set_volume(AUDIBLE_VOLUME).is_ok() {
+            self.volume = AUDIBLE_VOLUME;
+        }
+    }
+
+    /// Makes `id` the player's choice, and a valid-ELD HDMI output the policy would have picked
+    /// instead a rejected one.
+    fn remember(&mut self, id: &str) -> Status {
         let mut next = self.choice.clone();
         let auto = rank(&self.outputs, None, &self.choice.rejected)
             .first()
             .filter(|o| o.has_eld() && o.id != id)
             .map(|o| o.id.clone());
         next.rejected.remove(id);
+        next.silent.remove(id);
         next.rejected.extend(auto);
         next.saved = Some(id.to_owned());
-        let on_it = out.node.is_some() && out.node == self.default;
-        let mut node = out.node.clone();
-        if !on_it {
-            match self.activate_output(&out) {
-                Ok(n) => node = Some(n),
-                Err(_) if out.node.is_none() => return Status::Inactive,
-                Err(_) => return Status::Failed,
-            }
-        }
-        next.seen = self.choice.seen.clone(); // activate_output may have added to it
         if self.choice_store.save(&next).is_err() {
             return Status::Failed;
         }
         self.choice = next;
-        if !on_it {
-            if let Some(old) = self.default.take() {
-                self.previous.retain(|p| *p != old);
-                self.previous.push(old);
-            }
-            if let Some(node) = &node {
-                self.previous.retain(|p| p != node);
-                self.default = Some(node.clone());
-            }
-        }
         Status::Ok
+    }
+
+    /// The player hears the sound: the output on trial is the choice. When it cannot be saved the
+    /// trial goes on, so it still goes back.
+    pub fn keep_output(&mut self) -> Status {
+        let Some(id) = self.trial.as_ref().map(|t| t.output.clone()) else {
+            return Status::NoPending;
+        };
+        let status = self.remember(&id);
+        if status == Status::Ok {
+            self.trial = None;
+            self.ended = Some(Ended::Kept);
+        }
+        self.publish();
+        status
+    }
+
+    /// Back to the output before. `no_sound`: the player says nothing was heard, which an HDMI
+    /// output keeps as its mark (a monitor without speakers announces itself like a TV).
+    pub fn revert_output(&mut self, no_sound: bool) -> Status {
+        self.go_back(Ended::Reverted, no_sound)
+    }
+
+    /// Goes back when the time of the trial is up.
+    pub fn expire_output(&mut self, now: Instant) -> Status {
+        match &self.trial {
+            Some(t) if now >= t.until => self.go_back(Ended::Timeout, false),
+            _ => Status::NoPending,
+        }
+    }
+
+    fn go_back(&mut self, how: Ended, no_sound: bool) -> Status {
+        let Some(trial) = self.trial.clone() else {
+            return Status::NoPending;
+        };
+        let hdmi = |o: &Output| o.id == trial.output && o.kind == OutKind::Hdmi;
+        if no_sound && self.outputs.iter().any(hdmi) {
+            self.mark_silent(&trial.output);
+        }
+        // Its sink may have come or gone since: the nodes are read again.
+        let outputs = match self.pw.snapshot() {
+            Ok(snap) => snap.outputs,
+            Err(_) => self.outputs.clone(),
+        };
+        let mut default = self.default.clone();
+        self.back_to_before(&outputs, &mut default);
+        self.trial = None;
+        if let Some(node) = default {
+            self.moved_to(node);
+        }
+        self.previous.retain(|p| *p != trial.node);
+        self.settle();
+        self.ended = Some(how);
+        self.publish();
+        Status::Ok
+    }
+
+    fn mark_silent(&mut self, id: &str) {
+        self.choice.silent.insert(id.to_owned());
+        self.choice.rejected.insert(id.to_owned());
+        if self.choice.saved.as_deref() == Some(id) {
+            self.choice.saved = None;
+        }
+        if let Err(err) = self.choice_store.save(&self.choice) {
+            log::warn(&format!(
+                "the output without sound is forgotten at the next start: {err}"
+            ));
+        }
     }
 
     /// A short tone on the output, without touching the default.
@@ -635,6 +951,9 @@ impl<P: PipeWire> Audio<P> {
 
     /// Forgets the saved choice and the rejected outputs and applies the policy table now.
     pub fn reset_choice(&mut self) -> Status {
+        if self.trial.is_some() {
+            return Status::Busy;
+        }
         let status = self.forget_choice();
         self.publish();
         status
@@ -652,12 +971,9 @@ impl<P: PipeWire> Audio<P> {
         let outputs = self.outputs.clone();
         let mut default = self.default.clone();
         self.follow_policy(&outputs, &mut default);
-        if default != self.default {
-            if let Some(old) = self.default.take() {
-                self.previous.retain(|p| *p != old);
-                self.previous.push(old);
-            }
-            self.default = default;
+        if let Some(node) = default.filter(|d| self.default.as_ref() != Some(d)) {
+            self.moved_to(node);
+            self.settle();
         }
         Status::Ok
     }
@@ -672,31 +988,6 @@ impl<P: PipeWire> Audio<P> {
 
     pub fn default_sink(&self) -> Option<&str> {
         self.default.as_deref()
-    }
-
-    pub fn set_default_sink(&mut self, id: &str) -> Status {
-        let status = self.move_default(id);
-        self.publish();
-        status
-    }
-
-    fn move_default(&mut self, id: &str) -> Status {
-        if !self.sinks.iter().any(|s| s.id == id) {
-            return Status::UnknownSink;
-        }
-        if self.default.as_deref() == Some(id) {
-            return Status::Ok;
-        }
-        if self.pw.set_default(id).is_err() {
-            return Status::Failed;
-        }
-        if let Some(old) = self.default.take() {
-            self.previous.retain(|p| *p != old);
-            self.previous.push(old);
-        }
-        self.previous.retain(|p| p != id);
-        self.default = Some(id.to_owned());
-        Status::Ok
     }
 
     pub fn volume(&self) -> u32 {
@@ -850,6 +1141,8 @@ pub struct FakeCard {
     pub route: String,
     /// The volume each route had when it was left (WirePlumber's route persistence).
     pub volumes: BTreeMap<String, u32>,
+    /// The routes that were muted when they were left.
+    pub muted: BTreeSet<String>,
     /// What a route never seen before starts at (WirePlumber's own default, 40).
     pub fresh_volume: u32,
 }
@@ -888,6 +1181,7 @@ impl FakeCard {
             active: "analog".to_owned(),
             route: "spk".to_owned(),
             volumes: BTreeMap::new(),
+            muted: BTreeSet::new(),
             fresh_volume: 40,
         }
     }
@@ -1023,6 +1317,10 @@ impl FakePipeWire {
         let Some(card) = &mut self.card else { return };
         if card.active_profile().is_some_and(|p| p.sink) {
             card.volumes.insert(card.route.clone(), self.volume);
+            card.muted.remove(&card.route);
+            if self.muted {
+                card.muted.insert(card.route.clone());
+            }
         }
         card.active = profile.to_owned();
         card.route = route.to_owned();
@@ -1031,6 +1329,7 @@ impl FakePipeWire {
             .get(route)
             .copied()
             .unwrap_or(card.fresh_volume);
+        self.muted = card.muted.contains(route);
         self.sync_card();
     }
 }
@@ -1188,6 +1487,19 @@ mod tests {
         }
     }
 
+    impl Audio<FakePipeWire> {
+        /// The player's choice in one step: the switch, and "Keep" when it is asked.
+        fn choose(&mut self, id: &str) -> Status {
+            match self.set_output(id, Instant::now) {
+                Status::Ok => match self.keep_output() {
+                    Status::NoPending => Status::Ok,
+                    status => status,
+                },
+                status => status,
+            }
+        }
+    }
+
     fn started() -> Audio<FakePipeWire> {
         let mut a = Audio::new(FakePipeWire::new(), Store::in_memory()).unwrap();
         a.refresh().unwrap();
@@ -1215,16 +1527,16 @@ mod tests {
     #[test]
     fn unknown_sink_is_refused() {
         let mut a = started();
-        assert_eq!(a.set_default_sink("nope"), Status::UnknownSink);
+        assert_eq!(a.choose("nope"), Status::UnknownOutput);
         assert_eq!(defaults(&a), ["hdmi-0"]);
     }
 
     #[test]
     fn set_default_moves_pipewire_and_is_idempotent() {
         let mut a = started();
-        assert_eq!(a.set_default_sink("analog-0"), Status::Ok);
+        assert_eq!(a.choose("analog-0"), Status::Ok);
         assert_eq!(a.pw.default.as_deref(), Some("analog-0"));
-        assert_eq!(a.set_default_sink("analog-0"), Status::Ok);
+        assert_eq!(a.choose("analog-0"), Status::Ok);
         assert_eq!(defaults(&a), ["analog-0"]);
         assert_eq!(a.previous, ["hdmi-0"]);
     }
@@ -1233,7 +1545,7 @@ mod tests {
     fn set_default_failure_changes_nothing() {
         let mut a = started();
         a.pw.broken = true;
-        assert_eq!(a.set_default_sink("analog-0"), Status::Failed);
+        assert_eq!(a.choose("analog-0"), Status::Failed);
         assert_eq!(defaults(&a), ["hdmi-0"]);
         assert!(a.previous.is_empty());
     }
@@ -1265,7 +1577,7 @@ mod tests {
     #[test]
     fn when_the_default_goes_the_previous_one_comes_back() {
         let mut a = started();
-        a.set_default_sink("analog-0");
+        a.choose("analog-0");
         a.pw.sinks.push(headset("hs", Kind::Usb));
         a.refresh().unwrap();
         // Unplug: PipeWire itself would pick any output; the policy wants analog-0 (previous).
@@ -1459,7 +1771,7 @@ mod tests {
         tv_on(&mut pw);
         let mut first = with_choice(pw.clone(), dir.path());
         first.refresh().unwrap();
-        assert_eq!(first.set_output("tv"), Status::Ok);
+        assert_eq!(first.choose("tv"), Status::Ok);
         // Reboot: a new service; WirePlumber remembered the speaker.
         let mut a = with_choice(pw, dir.path());
         a.refresh().unwrap();
@@ -1478,7 +1790,7 @@ mod tests {
         tv_on(&mut pw);
         let mut first = with_choice(pw, dir.path());
         first.refresh().unwrap();
-        first.set_output("tv");
+        first.choose("tv");
         // Reboot with the TV off: its sink and output are gone, the default is stale.
         let mut off = dell_pw(Some("tv-node"));
         off.outputs = Some(vec![out(
@@ -1516,7 +1828,7 @@ mod tests {
         let c = a.refresh().unwrap();
         assert!(c.outputs && c.default.is_none());
         assert_eq!(a.pw.default.as_deref(), Some("spk-node"));
-        assert_eq!(a.set_output("tv"), Status::Ok);
+        assert_eq!(a.choose("tv"), Status::Ok);
         assert_eq!(a.pw.default.as_deref(), Some("tv-node"));
     }
 
@@ -1553,7 +1865,7 @@ mod tests {
             Some("tv-node"),
             "an ELD wins without a choice"
         );
-        assert_eq!(a.set_output("spk"), Status::Ok);
+        assert_eq!(a.choose("spk"), Status::Ok);
         let c = saved_file(dir.path());
         assert_eq!(c.saved.as_deref(), Some("spk"));
         assert!(c.rejected.contains("tv"));
@@ -1567,10 +1879,10 @@ mod tests {
     fn set_output_and_test_output_statuses() {
         let mut a = Audio::new(dell_pw(Some("spk-node")), Store::in_memory()).unwrap();
         a.refresh().unwrap();
-        assert_eq!(a.set_output("nope"), Status::UnknownOutput);
+        assert_eq!(a.choose("nope"), Status::UnknownOutput);
         assert_eq!(a.test_output("nope"), Status::UnknownOutput);
         // The monitor's profile is not active yet: no sink, nothing saved.
-        assert_eq!(a.set_output("tv"), Status::Inactive);
+        assert_eq!(a.choose("tv"), Status::Inactive);
         assert_eq!(a.test_output("tv"), Status::Inactive);
         assert!(a.list_outputs().iter().all(|(_, _, saved)| !saved));
         // A tone leaves the default and the saved choice alone.
@@ -1586,7 +1898,7 @@ mod tests {
     fn list_outputs_marks_default_and_saved() {
         let mut a = Audio::new(dell_pw(None), Store::in_memory()).unwrap();
         a.refresh().unwrap();
-        assert_eq!(a.set_output("spk"), Status::Ok);
+        assert_eq!(a.choose("spk"), Status::Ok);
         let rows: Vec<_> = a
             .list_outputs()
             .iter()
@@ -1624,7 +1936,7 @@ mod tests {
             .map(|(o, _, _)| o.id.clone())
             .collect();
         assert!(ids.contains(&"card:tv".to_owned()));
-        assert_eq!(a.set_output("card:tv"), Status::Ok);
+        assert_eq!(a.choose("card:tv"), Status::Ok);
         assert_eq!(a.pw.card.as_ref().unwrap().active, "hdmi");
         assert_eq!(a.default_sink(), Some("card.hdmi"));
         assert_eq!(a.pw.default.as_deref(), Some("card.hdmi"));
@@ -1636,7 +1948,7 @@ mod tests {
             .list_outputs()
             .iter()
             .any(|(o, d, s)| o.id == "card:tv" && *d && *s));
-        assert_eq!(a.set_output("card:spk"), Status::Ok);
+        assert_eq!(a.choose("card:spk"), Status::Ok);
         assert_eq!(a.pw.card.as_ref().unwrap().active, "analog");
         assert_eq!(a.default_sink(), Some("card.analog"));
     }
@@ -1711,7 +2023,7 @@ mod tests {
         let mut a = card_audio(FakePipeWire::with_card(FakeCard::dell()), dir.path());
         a.refresh().unwrap();
         // A profile that has no sink: the choice is refused and the old profile comes back.
-        assert_eq!(a.set_output("card:ghost"), Status::Inactive);
+        assert_eq!(a.choose("card:ghost"), Status::Inactive);
         let card = a.pw.card.as_ref().unwrap();
         assert_eq!(card.active, "analog");
         assert_eq!(a.pw.sinks.len(), 1);
@@ -1733,7 +2045,7 @@ mod tests {
         assert_eq!(a.pw.volume, 100);
         assert_eq!(a.volume(), 100);
         // The second output starts at the first volume too, not at WirePlumber's 0.40 (T-360).
-        assert_eq!(a.set_output("card:tv"), Status::Ok);
+        assert_eq!(a.choose("card:tv"), Status::Ok);
         assert_eq!(a.pw.volume, 100);
     }
 
@@ -1768,9 +2080,9 @@ mod tests {
         // Reads and the way back to a known output write no volume again; an output used for
         // the first time gets its own first volume once (one more write).
         a.refresh().unwrap();
-        assert_eq!(a.set_output("card:tv"), Status::Ok);
+        assert_eq!(a.choose("card:tv"), Status::Ok);
         a.refresh().unwrap();
-        assert_eq!(a.set_output("card:spk"), Status::Ok);
+        assert_eq!(a.choose("card:spk"), Status::Ok);
         a.refresh().unwrap();
         assert_eq!(a.pw.volume_writes, 2);
     }
@@ -1817,7 +2129,7 @@ mod tests {
         let mut a = card_audio(FakePipeWire::with_card(FakeCard::dell()), dir.path());
         a.refresh().unwrap();
         assert_eq!(a.set_volume(30), Status::Ok);
-        assert_eq!(a.set_output("card:tv"), Status::Ok);
+        assert_eq!(a.choose("card:tv"), Status::Ok);
         a.refresh().unwrap();
         assert_eq!(
             a.volume(),
@@ -1825,10 +2137,10 @@ mod tests {
             "an output never seen starts at the first volume"
         );
         assert_eq!(a.set_volume(70), Status::Ok);
-        assert_eq!(a.set_output("card:spk"), Status::Ok);
+        assert_eq!(a.choose("card:spk"), Status::Ok);
         a.refresh().unwrap();
         assert_eq!(a.volume(), 30);
-        assert_eq!(a.set_output("card:tv"), Status::Ok);
+        assert_eq!(a.choose("card:tv"), Status::Ok);
         a.refresh().unwrap();
         assert_eq!(a.volume(), 70);
     }
@@ -1839,11 +2151,11 @@ mod tests {
         let mut a = card_audio(FakePipeWire::with_card(FakeCard::dell()), dir.path());
         a.refresh().unwrap();
         assert_eq!(a.set_volume(30), Status::Ok);
-        assert_eq!(a.set_output("card:tv"), Status::Ok);
+        assert_eq!(a.choose("card:tv"), Status::Ok);
         a.refresh().unwrap();
         assert_eq!((a.volume(), a.pw.volume), (FIRST_VOLUME, FIRST_VOLUME));
         // Back on a known output: the volume WirePlumber saved for it, not the first volume.
-        assert_eq!(a.set_output("card:spk"), Status::Ok);
+        assert_eq!(a.choose("card:spk"), Status::Ok);
         a.refresh().unwrap();
         assert_eq!(a.volume(), 30);
         // The memory survives a restart, and a reset of the choice.
@@ -1851,10 +2163,10 @@ mod tests {
         let pw = a.pw.clone();
         let mut b = card_audio(pw, dir.path());
         b.refresh().unwrap();
-        assert_eq!(b.set_output("card:tv"), Status::Ok);
+        assert_eq!(b.choose("card:tv"), Status::Ok);
         b.refresh().unwrap();
         assert_eq!(b.volume(), FIRST_VOLUME);
-        assert_eq!(b.set_output("card:spk"), Status::Ok);
+        assert_eq!(b.choose("card:spk"), Status::Ok);
         b.refresh().unwrap();
         assert_eq!(b.volume(), 30);
     }
@@ -1949,10 +2261,10 @@ mod tests {
         a.pw.card = Some(card);
         a.pw.sync_card();
         a.refresh().unwrap();
-        assert_eq!(a.set_output("card:hp2"), Status::Ok);
+        assert_eq!(a.choose("card:hp2"), Status::Ok);
         assert_eq!(a.pw.volume, SAFE_NEW_VOLUME);
         // A TV on the same card, never used, is line level.
-        assert_eq!(a.set_output("card:tv"), Status::Ok);
+        assert_eq!(a.choose("card:tv"), Status::Ok);
         assert_eq!(a.pw.volume, FIRST_VOLUME);
     }
 
@@ -2153,5 +2465,275 @@ mod tests {
         assert_eq!(a.set_input("mic-0"), Status::Ok);
         assert!(a.input_muted() && a.view().lock().unwrap().input_muted);
         assert!(!a.refresh().unwrap().any(), "nothing left to announce");
+    }
+
+    // --- RUY-1626: a change is on trial until the player hears it ---
+
+    /// The Dell card, speaker in use, with a choice file in `dir`.
+    fn dell(dir: &std::path::Path) -> Audio<FakePipeWire> {
+        let mut a = card_audio(FakePipeWire::with_card(FakeCard::dell()), dir);
+        a.refresh().unwrap();
+        a
+    }
+
+    fn in_use(a: &Audio<FakePipeWire>) -> Vec<String> {
+        let rows = a.current().outputs.into_iter();
+        rows.filter(|r| r.is_default).map(|r| r.output.id).collect()
+    }
+
+    fn silent(a: &Audio<FakePipeWire>) -> Vec<String> {
+        let rows = a.current().outputs.into_iter();
+        rows.filter(|r| r.no_sound).map(|r| r.output.id).collect()
+    }
+
+    #[test]
+    fn a_change_plays_the_tone_and_is_saved_only_when_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        let now = Instant::now();
+        assert_eq!(a.set_output("card:tv", || now), Status::Ok);
+        assert_eq!(in_use(&a), ["card:tv"]);
+        assert_eq!(a.pw.tones, ["card.hdmi"]);
+        assert!(saved_file(dir.path()).saved.is_none(), "not kept yet");
+        let p = a.current().pending.expect("it waits");
+        assert_eq!((p.name.as_str(), p.before_name.as_str()), ("tv", "spk"));
+        assert_eq!(p.seconds_left(now), 15);
+        assert_eq!(p.seconds_left(now + Duration::from_millis(14_100)), 1);
+        assert_eq!(p.seconds_left(now + CONFIRM), 0);
+        // One question at a time.
+        assert_eq!(a.set_output("card:spk", || now), Status::Busy);
+        assert_eq!(a.reset_choice(), Status::Busy);
+        assert_eq!(a.keep_output(), Status::Ok);
+        assert_eq!(a.take_ended(), Some(Ended::Kept));
+        assert!(a.current().pending.is_none());
+        assert_eq!(saved_file(dir.path()).saved.as_deref(), Some("card:tv"));
+        assert_eq!(a.keep_output(), Status::NoPending);
+        assert_eq!(a.revert_output(true), Status::NoPending);
+        assert_eq!(a.expire_output(now + CONFIRM), Status::NoPending);
+        assert_eq!(in_use(&a), ["card:tv"]);
+    }
+
+    #[test]
+    fn an_unanswered_change_goes_back_when_its_time_is_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        let now = Instant::now();
+        a.set_output("card:tv", || now);
+        let early = now + CONFIRM - Duration::from_millis(1);
+        assert_eq!(a.expire_output(early), Status::NoPending);
+        assert_eq!(in_use(&a), ["card:tv"]);
+        assert_eq!(a.expire_output(now + CONFIRM), Status::Ok);
+        assert_eq!(a.take_ended(), Some(Ended::Timeout));
+        assert_eq!(in_use(&a), ["card:spk"]);
+        let c = saved_file(dir.path());
+        assert!(c.saved.is_none() && c.rejected.is_empty(), "{c:?}");
+        assert!(silent(&a).is_empty(), "no answer is no verdict");
+    }
+
+    #[test]
+    fn an_hdmi_output_without_sound_is_marked_and_never_picked_until_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut card = FakeCard::dell();
+        card.profiles[1].ports[0].2 = Avail::Yes;
+        let mut a = card_audio(FakePipeWire::with_card(card), dir.path());
+        a.refresh().unwrap();
+        a.choose("card:spk");
+        a.set_output("card:tv", Instant::now);
+        assert_eq!(a.revert_output(true), Status::Ok);
+        assert_eq!(a.take_ended(), Some(Ended::Reverted));
+        assert_eq!(in_use(&a), ["card:spk"]);
+        assert_eq!(silent(&a), ["card:tv"]);
+        // Without a saved choice the policy leaves it out too, after a restart as well.
+        let file = ChoiceStore::at(&dir.path().join("outputs.toml"));
+        let mut c = file.load().unwrap();
+        c.saved = None;
+        file.save(&c).unwrap();
+        let mut b = card_audio(a.pw.clone(), dir.path());
+        b.refresh().unwrap();
+        assert_eq!(in_use(&b), ["card:spk"]);
+        assert_eq!(silent(&b), ["card:tv"]);
+        assert_eq!(b.choose("card:tv"), Status::Ok);
+        assert!(silent(&b).is_empty(), "kept: it has sound after all");
+    }
+
+    #[test]
+    fn going_back_marks_nothing_without_the_players_word_nor_a_speaker() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        a.set_output("card:tv", Instant::now);
+        assert_eq!(a.revert_output(false), Status::Ok);
+        assert!(silent(&a).is_empty());
+        a.choose("card:tv");
+        a.set_output("card:spk", Instant::now);
+        assert_eq!(a.revert_output(true), Status::Ok);
+        assert!(silent(&a).is_empty(), "only HDMI lies about its speakers");
+        assert_eq!(in_use(&a), ["card:tv"]);
+    }
+
+    #[test]
+    fn a_chosen_output_is_never_left_muted_or_too_low() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        a.choose("card:tv");
+        a.set_volume(5);
+        a.set_muted(true);
+        a.choose("card:spk");
+        a.choose("card:tv");
+        assert_eq!((a.pw.muted, a.pw.volume), (false, AUDIBLE_VOLUME));
+        assert_eq!((a.muted(), a.volume()), (false, AUDIBLE_VOLUME));
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_saved_still_goes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        let now = Instant::now();
+        a.set_output("card:tv", || now);
+        // A folder where the file belongs: the save fails.
+        let file = dir.path().join("outputs.toml");
+        let _ = std::fs::remove_file(&file);
+        std::fs::create_dir_all(file.join("x")).unwrap();
+        assert_eq!(a.keep_output(), Status::Failed);
+        assert!(a.current().pending.is_some());
+        assert_eq!(a.expire_output(now + CONFIRM), Status::Ok);
+        assert_eq!(in_use(&a), ["card:spk"]);
+    }
+
+    #[test]
+    fn a_headset_plugged_in_during_the_question_ends_it() {
+        let mut a = started();
+        a.set_output("analog-0", Instant::now);
+        a.pw.sinks.push(headset("hs", Kind::Usb));
+        let c = a.refresh().unwrap();
+        assert_eq!(c.ended, Some(Ended::Replaced));
+        assert!(c.pending);
+        assert_eq!(in_use(&a), ["hs"]);
+        // Unplugged: not to the output nobody confirmed.
+        a.pw.sinks.retain(|s| s.id != "hs");
+        a.pw.default = Some("analog-0".to_owned());
+        a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["hdmi-0"]);
+    }
+
+    #[test]
+    fn an_output_that_goes_away_during_the_question_goes_back() {
+        let mut a = started();
+        a.pw.sinks.push(headset("hdmi-1", Kind::Hdmi));
+        a.refresh().unwrap();
+        a.choose("analog-0");
+        a.set_output("hdmi-1", Instant::now);
+        a.pw.sinks.retain(|s| s.id != "hdmi-1");
+        a.pw.default = Some("hdmi-0".to_owned());
+        let c = a.refresh().unwrap();
+        assert_eq!(c.ended, Some(Ended::Replaced));
+        assert_eq!(in_use(&a), ["analog-0"]);
+    }
+
+    #[test]
+    fn going_back_when_the_output_before_is_gone_is_the_automatic_choice() {
+        let mut a = started();
+        a.pw.sinks.push(headset("hs", Kind::Usb));
+        a.refresh().unwrap();
+        a.set_output("analog-0", Instant::now);
+        a.pw.sinks.retain(|s| s.id != "hs");
+        a.refresh().unwrap();
+        assert_eq!(a.revert_output(false), Status::Ok);
+        assert_eq!(in_use(&a), ["hdmi-0"], "an announced TV comes first");
+    }
+
+    #[test]
+    fn a_new_service_during_the_question_uses_the_choice_that_was_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        a.choose("card:spk");
+        a.set_output("card:tv", Instant::now);
+        let mut b = card_audio(a.pw.clone(), dir.path());
+        b.refresh().unwrap();
+        assert!(b.current().pending.is_none());
+        assert_eq!(in_use(&b), ["card:spk"]);
+    }
+
+    // --- RUY-1626: what is shown is what is in use ---
+
+    /// The card as WirePlumber brings it back: on a profile of its own choice.
+    fn card_comes_back(a: &mut Audio<FakePipeWire>, profile: &str, route: &str) {
+        a.pw.move_card(profile, route);
+        a.pw.default = a.pw.sinks.first().map(|s| s.id.clone());
+    }
+
+    #[test]
+    fn a_card_reset_never_leaves_the_sound_off_the_saved_output() {
+        let dir = tempfile::tempdir().unwrap();
+        // The card goes and comes back on HDMI; and the same without a read in between.
+        for seen_gone in [true, false] {
+            let mut a = dell(dir.path());
+            a.choose("card:spk");
+            let before = a.current().revision;
+            if seen_gone {
+                let card = a.pw.card.take();
+                a.pw.sinks.clear();
+                a.pw.outputs = Some(Vec::new());
+                a.pw.default = None;
+                a.refresh().unwrap();
+                assert!(in_use(&a).is_empty(), "the saved one is not shown as used");
+                a.pw.card = card;
+            }
+            card_comes_back(&mut a, "hdmi", "tv");
+            a.refresh().unwrap();
+            assert_eq!(a.pw.default.as_deref(), Some("card.analog"));
+            assert_eq!(in_use(&a), ["card:spk"], "seen gone: {seen_gone}");
+            // Nothing is left for a later event to correct, and the list says it is new.
+            assert!(!a.refresh().unwrap().any());
+            if seen_gone {
+                assert_ne!(a.current().revision, before);
+            }
+        }
+    }
+
+    #[test]
+    fn a_saved_output_that_cannot_be_put_back_is_not_shown_as_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        a.choose("card:spk");
+        card_comes_back(&mut a, "hdmi", "tv");
+        a.pw.broken = true;
+        let c = a.refresh().unwrap();
+        assert!(c.outputs && c.revision);
+        assert_eq!(in_use(&a), ["card:tv"]);
+    }
+
+    #[test]
+    fn an_output_without_sound_that_the_card_comes_back_on_is_left_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        a.set_output("card:tv", Instant::now);
+        a.revert_output(true);
+        card_comes_back(&mut a, "hdmi", "tv");
+        a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["card:spk"]);
+    }
+
+    #[test]
+    fn the_revision_rises_with_the_lists_and_only_then() {
+        let mut a = started();
+        let first = a.current().revision;
+        a.pw.volume = 20;
+        assert!(!a.refresh().unwrap().revision);
+        assert_eq!(a.current().revision, first);
+        a.pw.sinks.push(headset("hdmi-1", Kind::Hdmi));
+        assert!(a.refresh().unwrap().revision);
+        assert_eq!(a.current().revision, first + 1);
+    }
+
+    #[test]
+    fn a_call_knows_everything_it_changed() {
+        let mut a = started();
+        let before = a.current();
+        a.set_output("analog-0", Instant::now);
+        let c = Changes::between(&before, &a.current());
+        assert!(c.sinks && c.outputs && c.revision && c.pending);
+        assert_eq!(c.default.as_deref(), Some("analog-0"));
+        assert!(!c.inputs && !c.input_props && !c.props);
+        assert!(!Changes::between(&before, &before).any());
     }
 }
