@@ -3268,6 +3268,34 @@ expect_contains "only a microphone runs: FAIL" "$out" "AUDIO_AUDIBLE_FAIL (no pl
 out="$(audiblerun "Translate ID error" "$runs" closed closed)"
 expect_contains "no default sink: FAIL" "$out" "AUDIO_AUDIBLE_FAIL (the default sink: Translate ID error)"
 
+# --- vm-audio-check.sh session_check (RUY-2325): the card stays when the compositor's session changes -------------
+echo "vm-audio-check.sh: session_check, the output listed and no refused card"
+# $1 = the journal's lines, $2 = the output in use (empty: none). The compositor's starts are counted.
+sessionrun() {
+    (
+        export VM_CHECK_LIB_ONLY=1
+        id() { echo 972; }
+        # shellcheck disable=SC1090
+        . "$here/vm-audio-check.sh"
+        : > "$aud/starts"
+        sleep() { :; }
+        systemctl() { echo "$*" >> "$aud/starts"; }
+        journalctl() { printf '%s\n' "$lines"; }
+        pick_output() { [ -z "$listed" ] || echo "$listed true true"; }
+        lines="$1" listed="$2"
+        session_check 3
+        echo "starts: $(grep -cx 'restart ruya-compositor@tty1.service' "$aud/starts")"
+    ) 2>&1
+}
+denied="spa.alsa: Error opening low-level control device 'hw:0': Permission denied"
+out="$(sessionrun "spa.bluez5.native: RegisterProfile() failed" speaker)"
+expect_contains "listed, never refused: OK" "$out" "AUDIO_SESSION_OK (3 starts of the compositor)"
+expect_contains "the compositor starts three times" "$out" "starts: 3"
+out="$(sessionrun "$denied"$'\n'"$denied" speaker)"
+expect_contains "refused, though it is back: FAIL" "$out" "AUDIO_SESSION_FAIL ( start 1: the card was refused 2 times; start 2:"
+out="$(sessionrun "" "")"
+expect_contains "no output listed: FAIL" "$out" "AUDIO_SESSION_FAIL ( start 1: no output is listed as in use;"
+
 # --- vm-saved-output-check.sh choose (RUY-1626): "no-pending" counts only with the output in use ----------------
 echo "vm-saved-output-check.sh: choose, kept or gone back"
 svo="$tmp/savedout"; mkdir -p "$svo/bin"
