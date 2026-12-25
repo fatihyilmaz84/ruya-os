@@ -44,6 +44,7 @@ pub mod location_changes;
 pub mod locations;
 pub mod manage;
 pub mod missed;
+pub mod move_job;
 pub mod mover;
 pub mod open;
 pub mod pending;

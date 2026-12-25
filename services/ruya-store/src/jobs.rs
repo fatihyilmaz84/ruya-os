@@ -232,7 +232,7 @@ impl JobInfo {
             finished: self.finished,
             detail: Some(self.detail.clone()),
             path: None,
-            import: None,
+            rom: None,
         }
     }
 

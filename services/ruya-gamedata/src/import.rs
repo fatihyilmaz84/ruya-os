@@ -515,7 +515,7 @@ pub(crate) mod tests {
     use crate::jobs::{Change, RomJob, PHASE_ADD, PHASE_COPY};
     use crate::mover::Problem;
     use crate::refusals::NamedProblem;
-    use ruya_jobs::record::REASON_INTERRUPTED;
+    use ruya_jobs::record::{REASON_INTERRUPTED, ROM_IMPORT};
     use ruya_romimport_wire::wire::{Done, Entry, EntryKind, Member};
     use ruya_romimport_wire::{Hashes, Problem as HelperProblem};
     use std::collections::VecDeque;
@@ -875,7 +875,9 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         fake.table = dir.path().to_owned();
         let (jobs, seen) = crate::jobs::tests::recorded(dir.path());
-        let (id, control) = jobs.start("p1", "STICK", fake.total, NOW).unwrap();
+        let (id, control) = jobs
+            .start(ROM_IMPORT, "p1", "STICK", fake.total, NOW)
+            .unwrap();
         if fake.cancel_in_mover {
             let control = Arc::clone(&control);
             fake.on_copy = Some(Box::new(move || control.cancel()));

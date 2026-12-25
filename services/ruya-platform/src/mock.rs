@@ -60,8 +60,7 @@ use crate::roms_manage_dbus::{send_manage_pending, ManageRecord, RomsManageIface
 use crate::store::Store;
 use crate::{Platform, Status};
 use ruya_jobs::record::{
-    ImportCounts, JobRecord, State as JobState, ROM_IMPORT, STATUS_CANCELLED, STATUS_FAILED,
-    STATUS_OK,
+    JobRecord, RomCounts, State as JobState, ROM_IMPORT, STATUS_CANCELLED, STATUS_FAILED, STATUS_OK,
 };
 use ruya_platform_identify::serve::{files_of, InMemory, Kernel};
 
@@ -778,12 +777,14 @@ const MOCK_FREE: u64 = 64 << 30;
 
 /// What a job of the mock that ended `ok` counts, each count its own number (Platform1Mock.xml's
 /// FinishJob); every other job counts nothing.
-const MOCK_IMPORTED: ImportCounts = ImportCounts {
+const MOCK_IMPORTED: RomCounts = RomCounts {
     added: 3,
     bytes_added: 5_200_000_000,
     duplicates: 1,
     not_games: 4,
     problems: 2,
+    moved: 0,
+    bytes_moved: 0,
 };
 
 /// The bytes of the mock's imports: one large file.
@@ -830,10 +831,10 @@ impl MockJob {
             finished: self.finished,
             detail: None,
             path: None,
-            import: Some(if self.status == STATUS_OK {
+            rom: Some(if self.status == STATUS_OK {
                 MOCK_IMPORTED
             } else {
-                ImportCounts::default()
+                RomCounts::default()
             }),
         }
         .gamedata_dict()

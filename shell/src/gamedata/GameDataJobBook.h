@@ -7,8 +7,8 @@
 #include <QString>
 #include <QVariantMap>
 
-// One import job of GameData1 as ListJobs and JobChanged carry it: the owner (the profile Import
-// was given, kept beside the record and never in it) and the Job record (a{sv}, the XML's keys,
+// One job of GameData1 (an import or a move) as ListJobs and JobChanged carry it: the owner (the profile
+// Import or Move was given, kept beside the record and never in it) and the Job record (a{sv}, the XML's keys,
 // nested values plain).
 struct GameDataJob
 {
@@ -25,7 +25,7 @@ struct GameDataJob
 // The owner itself stays out, as on the manager door (ADR-048 A12.2 point 1).
 QVariantMap gameDataJobRecord(const GameDataJob &job, const QString &profile);
 
-// GameData's own bookkeeping of the import jobs (ADR-048 A12.2; the shape of the Store's JobBook,
+// GameData's own bookkeeping of the jobs (ADR-048 A12.2; the shape of the Store's JobBook,
 // store/JobBook.h, for one service whose jobs carry no app): every job the service reports, keyed by
 // its id within GameData1, oldest first. Every record is kept whether a call of this shell started
 // it or not, so a JobChanged that overtakes the reply of the Import that names its job is already

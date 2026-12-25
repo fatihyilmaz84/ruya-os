@@ -780,13 +780,14 @@
          ManageJob record (a{sv}), keys:
            id           s  the job id, what CancelJob takes
            kind         s  "rom-import" or "rom-move"
-           title        s  what the job is about
+           title        s  what the job is about: the drive an import reads, or the location the games of
+                           a move go to ("" for the console)
            state        s  "queued", "running", "paused" or "finished"
            status       s  how a finished job ended, a word of the job vocabulary; "" before
            reason       s  why it is paused or failed, a word; "" otherwise
            phase        s  the step it is in: "scan" (the drive is looked at), "copy" (the files are
                            copied from it) or "add" (they are put into the collection); CancelJob has
-                           an effect in "scan" and "copy"
+                           an effect in "scan" and "copy". A move is always in "copy"
            percent      u  0 to 100; 100 only once it ended "ok"
            bytes_done   t  bytes done
            bytes_total  t  bytes in all; 0 while that is not known
@@ -800,16 +801,19 @@
            duplicates   u  the games it found there already, or a second time on the drive
            not_games    u  the files it met that are not games; 0 when the drive was not read to
                            its end
-           problems     u  everything else it refused
+           problems     u  everything else it refused; a move: the games that stay where they were
+           moved        u  the games a move put at their new location; 0 for an import, as the five
+                           before are 0 for a move, except `problems`
+           bytes_moved  t  the bytes of the files of those games
            mine         b  the caller's profile started it
 
-         added, bytes_added, duplicates, not_games and problems are 0 while the job runs and final once it is
+         added, bytes_added, duplicates, not_games, problems, moved and bytes_moved are 0 while the job runs and final once it is
          finished, however it ended. When it did not end "ok" they cover only what it reached and are
          a lower bound (it may have added games `added` does not count): list the entries again. An
          "ok" job whose index write could not be confirmed counts those games in `problems`, not in
          `added` or `bytes_added`; they may appear after the next restart.
          `bytes_total` is every game the job reads from the drive, those already in the collection
-         included, and `bytes_done` how much of that is behind it (copied or refused); `bytes_added`
+         included (a move: every game it was started with), and `bytes_done` how much of that is behind it (copied or refused); `bytes_added`
          is only what ended up in the collection, so it can be much smaller, and it is 0 until the
          job is finished.
          They are counts: which files they are is not told to an app.
@@ -825,7 +829,7 @@
     <!-- Cancels the job `job`: an admin's profile any job, any other profile only the jobs it
          started (GameData1 applies the rule to the caller's profile). It stops an import in
          the phases "scan" and "copy", which then adds nothing; in "add" it answers "ok" and the job
-         ends as it would. "ok", "not-an-app",
+         ends as it would. A move that is stopped keeps the games it has moved by then at their new location. "ok", "not-an-app",
          "invalid-argument", "not-allowed" (also: not this profile's job), "not-found",
          "rate-limited", "failed". -->
     <method name="CancelJob">

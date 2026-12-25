@@ -300,3 +300,12 @@ void DBusGameDataBackend::removeLocation(quint64 call, const QString &location)
         emit removeLocationFinished(call, status);
     });
 }
+
+void DBusGameDataBackend::move(quint64 call, const QVariantMap &filter, const QString &location, const QString &owner)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("Move"));
+    msg << gameDataWireFilter(filter) << location << owner << QVariantMap();
+    ask(m_bus, this, msg, 2, [this, call](const QString &status, const QDBusMessage &reply) {
+        emit moveFinished(call, status, status == QLatin1String("ok") ? reply.arguments().at(1).toString() : QString());
+    });
+}

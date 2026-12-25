@@ -44,6 +44,7 @@
 //! **Cancel** is looked at before each read of 256 KiB and between the steps. The sets that are
 //! copied whole by then are moved, the one that is not is removed.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
 use std::io::{self, Read};
@@ -134,6 +135,9 @@ pub enum Told {
         /// The name of its first file, and of the one the problem is about ("": of the whole set).
         file: String,
         member: String,
+        /// The bytes of [`Told::Bytes`] that were not told of it, and will not be: with them every entry a job
+        /// that ends [`Ended::Done`] was given is told twice its size.
+        left: u64,
     },
 }
 
@@ -232,6 +236,8 @@ struct Planned {
     /// Its system folder.
     dir: String,
     state: State,
+    /// What [`Told::Bytes`] said of it so far.
+    told: Cell<u64>,
 }
 
 /// The planned sets of a batch, and the guard that keeps a look from them.
@@ -321,7 +327,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
                 break;
             };
             if let Some(lost) = self.lost(asked.place()) {
-                self.refuse(&asked, lost, "");
+                self.refuse(&asked, lost, "", 0);
                 continue;
             }
             // As it is now: its title or its system may be another one since the call.
@@ -336,8 +342,9 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
                     dir: layout::folder_of(&entry.system).to_owned(),
                     entry,
                     state: State::Waiting,
+                    told: Cell::new(0),
                 }),
-                _ => self.refuse(&asked, Problem::Changed, ""),
+                _ => self.refuse(&asked, Problem::Changed, "", 0),
             }
         }
         self.leave_foreign(&mut batch)?;
@@ -368,7 +375,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
         }
         drop(job);
         for entry in &unfinished {
-            self.refuse(entry, Problem::Changed, "");
+            self.refuse(entry, Problem::Changed, "", 0);
         }
         Ok((!batch.is_empty()).then_some((batch, guard)))
     }
@@ -397,11 +404,11 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
                         "ruya-gamedata: a move: {}/{} is at the target already, and not ours",
                         set.dir, set.entry.id
                     );
-                    self.refuse(&set.entry, Problem::CopyFailed, "");
+                    self.refuse(&set.entry, Problem::CopyFailed, "", 0);
                 }
                 Err(e) => match self.write_fault(&e, String::new()) {
                     Fault::Target(lost) => return Err(Ended::Failed(lost.code())),
-                    _ => self.refuse(&set.entry, Problem::CopyFailed, ""),
+                    _ => self.refuse(&set.entry, Problem::CopyFailed, "", 0),
                 },
             }
         }
@@ -443,11 +450,17 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
         let entry = &set.entry;
         let from = self.source_folder(set)?;
         let target = self.target.as_ref().map(|(_, at)| at.clone());
+        let tell = |told: Told| {
+            if let Told::Bytes(n) = &told {
+                set.told.set(set.told.get() + n);
+            }
+            (self.job.tell)(told);
+        };
         let broke = match target {
             None => {
                 let need = entry.bytes().saturating_add(ROM_RESERVE_BYTES);
                 has_room((self.job.free_bytes)(), need)?;
-                copy_into(self.job.fs, &from, set, self.job.control, self.job.tell)
+                copy_into(self.job.fs, &from, set, self.job.control, &tell)
             }
             Some(at) => {
                 let (drive, mut to) = self.open(&at).map_err(Fault::Target)?;
@@ -457,7 +470,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
                 has_room(space.map(|s| s.free), room_on_a_drive(entry, block))?;
                 // The set's own handles are the only ones on the drive.
                 drop(drive);
-                copy_into(&mut to, &from, set, self.job.control, self.job.tell)
+                copy_into(&mut to, &from, set, self.job.control, &tell)
             }
         };
         broke.map_err(|broke| match broke {
@@ -872,10 +885,11 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
             true => (Problem::Changed, String::new()),
             false => (problem, member),
         };
-        self.refuse(&set.entry, problem, &member);
+        self.refuse(&set.entry, problem, &member, set.told.get());
     }
 
-    fn refuse(&self, entry: &Entry, problem: Problem, member: &str) {
+    /// `entry` stays where it is; `told` bytes were told of it.
+    fn refuse(&self, entry: &Entry, problem: Problem, member: &str, told: u64) {
         eprintln!(
             "ruya-gamedata: a move: {} stays where it is: {}",
             entry.id,
@@ -886,6 +900,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
             problem,
             file: entry.members[0].name.clone(),
             member: member.to_owned(),
+            left: entry.bytes().saturating_mul(2).saturating_sub(told),
         });
     }
 }
@@ -1118,7 +1133,7 @@ fn copy_into<T: CollectionFs>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
@@ -1149,16 +1164,16 @@ mod tests {
     /// A console with three games in it and two drives, each with a location and files of the player's: a set
     /// of three discs (an m3u, three cues, three tracks), a file with a header its hash leaves out, and
     /// a small file.
-    struct Bench {
-        w: World,
-        drives: Drives,
+    pub(crate) struct Bench {
+        pub(crate) w: World,
+        pub(crate) drives: Drives,
         control: Arc<Control>,
-        limits: Limits,
+        pub(crate) limits: Limits,
         /// The files of each game.
         games: BTreeMap<String, Files>,
-        discs: String,
-        headed: String,
-        small: String,
+        pub(crate) discs: String,
+        pub(crate) headed: String,
+        pub(crate) small: String,
         /// The player's files on each drive.
         players: Files,
     }
@@ -1235,7 +1250,7 @@ mod tests {
     }
 
     impl Bench {
-        fn new() -> Bench {
+        pub(crate) fn new() -> Bench {
             let tracks = [bytes(300_000, 1), bytes(700, 2), bytes(800, 3)];
             let discs: [(&str, &[u8]); 7] = [
                 ("Game.m3u", b"D1.cue\nD2.cue\nD3.cue\n"),
@@ -1379,7 +1394,7 @@ mod tests {
         }
 
         /// The mounted drives are listed and looked at as `locations::run` does it, until no look is due.
-        fn attach(&mut self) {
+        pub(crate) fn attach(&mut self) {
             self.drives.on_open(|_, _| ());
             see(&self.w.collection, &self.listed());
             let w = &mut self.w;
@@ -1454,7 +1469,7 @@ mod tests {
         /// The console and both drives hold every game once, whole, where the index has it, and nothing else but
         /// the player's files, not even an empty folder of a set; the plan is empty, memory and file agree
         /// and every game can be opened. Where each game is.
-        fn whole(&self, what: &str) -> BTreeMap<String, Option<String>> {
+        pub(crate) fn whole(&self, what: &str) -> BTreeMap<String, Option<String>> {
             let index = self.w.reread();
             assert_eq!(index.len(), self.games.len(), "{what}: a game is lost");
             for place in [None, STICK, STICK2] {

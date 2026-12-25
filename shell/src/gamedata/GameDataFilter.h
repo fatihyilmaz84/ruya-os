@@ -6,7 +6,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
-// The filter of GameData1's ListEntries and CountEntries as it goes on the wire: `ids` and `sha1s`
+// The filter of GameData1's ListEntries, CountEntries, ManageList and Move as it goes on the wire: `ids` and `sha1s`
 // are `as` (ruya-gamedata refuses another type; `system` is already the `s` a QString is). A QML
 // caller's array is a QVariantList, which QtDBus would send as `av`, so the two list keys are
 // converted first; any other key is left as it came, and the service refuses an unknown one.

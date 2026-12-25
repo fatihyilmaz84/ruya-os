@@ -751,6 +751,8 @@ bool MockRomsManageBackend::answer(const QString &status)
                             {QStringLiteral("duplicates"), 0u},
                             {QStringLiteral("not_games"), 0u},
                             {QStringLiteral("problems"), 0u},
+                            {QStringLiteral("moved"), 0u},
+                            {QStringLiteral("bytes_moved"), qulonglong(0)},
                             {QStringLiteral("mine"), true}};
         m_jobs.append(j);
         send("JobChanged", {j});

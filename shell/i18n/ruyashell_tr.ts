@@ -3743,7 +3743,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HubPause</name>
     <message>
-        <location filename="../qml/HubPause.qml" line="+173"/>
+        <location filename="../qml/HubPause.qml" line="+202"/>
         <source>Could not resume the game</source>
         <translation>Oyun sürdürülemedi</translation>
     </message>
@@ -6418,7 +6418,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PowerConfirm</name>
     <message>
-        <location filename="../qml/PowerConfirm.qml" line="+34"/>
+        <location filename="../qml/PowerConfirm.qml" line="+40"/>
         <source>Restart now?</source>
         <translation>Şimdi yeniden başlatılsın mı?</translation>
     </message>
@@ -6429,12 +6429,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-18"/>
-        <location line="+95"/>
+        <location line="+131"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-95"/>
+        <location line="-131"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -6472,7 +6472,7 @@ Bu geri alınamaz.</translation>
         <translation>Güç</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <location line="+26"/>
         <location line="+9"/>
         <location line="+9"/>
@@ -7442,6 +7442,16 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>A ROM move is running. It waits until the console wakes.</source>
+        <translation>Bir ROM taşıma işlemi sürüyor. Konsol uyanana kadar bekler.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A ROM move is running and has to start again.</source>
+        <translation>Süren ROM taşıma işleminin baştan başlaması gerekecek.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>An update is downloading. It waits until the console wakes.</source>
         <translation>Bir güncelleme indiriliyor. Konsol uyanana kadar bekler.</translation>
     </message>
@@ -7880,7 +7890,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1100"/>
+        <location filename="../qml/Shell.qml" line="+1104"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -7896,7 +7906,7 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+512"/>
+        <location line="+516"/>
         <source>Could not close the running app</source>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
@@ -7939,7 +7949,7 @@ Bu geri alınamaz.</translation>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2853"/>
+        <location line="-2857"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7959,7 +7969,7 @@ Bu geri alınamaz.</translation>
         <translation>Bitirmek için yeniden başlatın.</translation>
     </message>
     <message>
-        <location line="+345"/>
+        <location line="+349"/>
         <source>The game could not be closed</source>
         <translation>Oyun kapatılamadı</translation>
     </message>
@@ -8097,7 +8107,7 @@ Bu geri alınamaz.</translation>
         <translation>Seçenekler</translation>
     </message>
     <message>
-        <location line="+263"/>
+        <location line="+265"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>Seçilen ses teması kullanılamıyor</translation>
     </message>
@@ -8107,12 +8117,12 @@ Bu geri alınamaz.</translation>
         <translation>Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
-        <location line="-327"/>
+        <location line="-329"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2763"/>
+        <location line="-2767"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -8127,7 +8137,7 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+408"/>
+        <location line="+412"/>
         <location line="+103"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
@@ -8151,7 +8161,7 @@ Bu geri alınamaz.</translation>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+250"/>
+        <location line="+252"/>
         <source>mock services</source>
         <translation>sahte hizmetler</translation>
     </message>

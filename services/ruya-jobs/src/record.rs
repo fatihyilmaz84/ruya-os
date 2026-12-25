@@ -25,7 +25,7 @@ pub const REASON_INTERRUPTED: &str = "interrupted";
 
 /// The kind of an import of a drive's ROMs into the collection (ruya-gamedata's `Import`, RUY-1384).
 pub const ROM_IMPORT: &str = "rom-import";
-/// The kind of a move of entries between locations (RUY-1420, planned).
+/// The kind of a move of entries between locations (its `Move`, RUY-2277).
 pub const ROM_MOVE: &str = "rom-move";
 /// The kinds of the ROM collection's jobs (ruya-gamedata's), the only ones the ROM Manager sees.
 pub const ROM_JOB_KINDS: &[&str] = &[ROM_IMPORT, ROM_MOVE];
@@ -36,7 +36,7 @@ pub const ROM_JOB_MINE: &str = "mine";
 
 /// The ROM Manager's job record (ADR-048 A12.1 point 5, A12.2 point 1): the one allow-list of keys,
 /// each with its signature, that ruya-platform's manager door rebuilds every record from. The
-/// common keys a sandboxed app may see, the counts of an import ([`ImportCounts`]), and `mine` (b,
+/// common keys a sandboxed app may see, what a ROM job did ([`RomCounts`]), and `mine` (b,
 /// the recipient's profile started the job), which the door adds; GameData1's own record is these keys without `mine`
 /// ([`gamedata_job_keys`], [`JobRecord::gamedata_dict`]). Never `source`, `app`, `position`,
 /// `detail` (free text), `path` or a profile id.
@@ -60,6 +60,8 @@ pub const ROM_JOB_KEYS: &[(&str, &str)] = &[
     ("duplicates", "u"),
     ("not_games", "u"),
     ("problems", "u"),
+    ("moved", "u"),
+    ("bytes_moved", "t"),
     (ROM_JOB_MINE, "b"),
 ];
 
@@ -110,10 +112,11 @@ impl State {
     }
 }
 
-/// What an import did, in games and files (ADR-048 A21 point 3): counts only, never a name. All 0
-/// while it runs, final once it has finished, however it ended.
+/// What a job of [`ROM_JOB_KINDS`] did, in games and files (ADR-048 A21 point 3): counts only, never a
+/// name. All 0 while it runs, final once it has finished, however it ended; what the other kind does is
+/// 0 too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ImportCounts {
+pub struct RomCounts {
     /// The entries it added to the collection.
     pub added: u32,
     /// The bytes of their files.
@@ -124,6 +127,10 @@ pub struct ImportCounts {
     pub not_games: u32,
     /// Everything else it refused.
     pub problems: u32,
+    /// The entries a move put at their new location.
+    pub moved: u32,
+    /// The bytes of their files.
+    pub bytes_moved: u64,
 }
 
 /// The served record: the keys every service serves, then the extras one service adds.
@@ -165,8 +172,8 @@ pub struct JobRecord {
     pub detail: Option<String>,
     /// Play: the package path of an install ("" otherwise). Served when `Some`.
     pub path: Option<String>,
-    /// GameData: what an import did. Its keys are served when `Some`.
-    pub import: Option<ImportCounts>,
+    /// GameData: what the job did. Its keys are served when `Some`.
+    pub rom: Option<RomCounts>,
 }
 
 /// An `a{sv}` with sorted keys: replies (and busctl output, logs) read the same every time.
@@ -208,12 +215,14 @@ impl JobRecord {
         if let Some(path) = &self.path {
             put("path", text(path));
         }
-        if let Some(counts) = &self.import {
+        if let Some(counts) = &self.rom {
             put("added", OwnedValue::from(counts.added));
             put("bytes_added", OwnedValue::from(counts.bytes_added));
             put("duplicates", OwnedValue::from(counts.duplicates));
             put("not_games", OwnedValue::from(counts.not_games));
             put("problems", OwnedValue::from(counts.problems));
+            put("moved", OwnedValue::from(counts.moved));
+            put("bytes_moved", OwnedValue::from(counts.bytes_moved));
         }
         d
     }
@@ -256,7 +265,7 @@ mod tests {
             finished: 0,
             detail: None,
             path: None,
-            import: None,
+            rom: None,
         }
     }
 
@@ -294,12 +303,12 @@ mod tests {
         assert_eq!(&*d["rate_bps"], &Value::from(2u64));
     }
 
-    /// The ROM Manager's keys are common keys of the served record and an import's counts with the
+    /// The ROM Manager's keys are common keys of the served record and a ROM job's counts with the
     /// same signature, apart from `mine`, which the manager door adds; no other extra is among them.
     #[test]
     fn the_rom_job_keys_are_common_keys_the_counts_and_mine() {
         let mut r = record();
-        r.import = Some(ImportCounts::default());
+        r.rom = Some(RomCounts::default());
         r.detail = Some(String::new());
         r.path = Some(String::new());
         let d = r.dict();
@@ -323,7 +332,7 @@ mod tests {
         let mut r = record();
         r.detail = Some("why".to_owned());
         r.path = Some("/run/media/x".to_owned());
-        r.import = Some(ImportCounts::default());
+        r.rom = Some(RomCounts::default());
         let d = r.gamedata_dict();
         let served: Vec<(String, String)> = d
             .iter()
@@ -349,21 +358,25 @@ mod tests {
         assert_eq!(d.len(), 20);
         assert_eq!(&*d["detail"], &Value::from(""));
         assert_eq!(&*d["path"], &Value::from("/run/media/x.play"));
-        r.import = Some(ImportCounts {
+        r.rom = Some(RomCounts {
             added: 1,
             bytes_added: 5,
             duplicates: 2,
             not_games: 3,
             problems: 4,
+            moved: 6,
+            bytes_moved: 7,
         });
         let d = r.dict();
-        assert_eq!(d.len(), 25);
+        assert_eq!(d.len(), 27);
         assert_eq!(&*d["bytes_added"], &Value::from(5u64));
+        assert_eq!(&*d["bytes_moved"], &Value::from(7u64));
         for (key, n) in [
             ("added", 1u32),
             ("duplicates", 2),
             ("not_games", 3),
             ("problems", 4),
+            ("moved", 6),
         ] {
             assert_eq!(&*d[key], &Value::from(n), "{key}");
         }

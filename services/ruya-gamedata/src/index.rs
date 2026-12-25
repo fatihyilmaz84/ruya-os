@@ -1235,6 +1235,12 @@ impl EntryState {
     }
 }
 
+/// Whether `word` is the form of a location: [`INTERNAL_LOCATION`] or 32 lowercase hex digits (the entry
+/// ids' form).
+pub fn is_location(word: &str) -> bool {
+    word == INTERNAL_LOCATION || ruya_ids::valid_entry_id(word)
+}
+
 /// The filter of `ManageList` (ADR-048 A12.8): `ListEntries`' `system` and `ids` with their
 /// rules, plus `location` and `state`; every key given must hold. Unlike [`Filter`] it takes the
 /// entries that need a system.
@@ -1255,10 +1261,7 @@ impl ManageFilter {
         location: Option<String>,
         state: Option<EntryState>,
     ) -> Result<ManageFilter, Status> {
-        if location
-            .as_deref()
-            .is_some_and(|l| l != INTERNAL_LOCATION && !ruya_ids::valid_entry_id(l))
-        {
+        if location.as_deref().is_some_and(|l| !is_location(l)) {
             return Err(Status::InvalidArgument);
         }
         Ok(ManageFilter {
@@ -1268,7 +1271,7 @@ impl ManageFilter {
         })
     }
 
-    fn takes(&self, e: &Entry, available: &impl Fn(&Entry) -> bool) -> bool {
+    pub(crate) fn takes(&self, e: &Entry, available: &impl Fn(&Entry) -> bool) -> bool {
         self.keys.matches(e)
             && self.location.as_ref().is_none_or(|l| l == e.location())
             && self.state.is_none_or(|s| s.holds(e, available))

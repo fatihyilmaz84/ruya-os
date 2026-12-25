@@ -110,7 +110,7 @@ inline constexpr Record Records[] = {
     {"KeptEntry", "id:s reason:s twin:s twin_title:s"},
     {"Location", "id:s name:s kind:s present:b read_only:b entries:u needs_system:u bytes:t free:t"},
     {"Settings", "artwork:b"},
-    {"ManageJob", "id:s kind:s title:s state:s status:s reason:s phase:s percent:u bytes_done:t bytes_total:t rate_bps:t eta_s:u started:x finished:x added:u bytes_added:t duplicates:u not_games:u problems:u mine:b"},
+    {"ManageJob", "id:s kind:s title:s state:s status:s reason:s phase:s percent:u bytes_done:t bytes_total:t rate_bps:t eta_s:u started:x finished:x added:u bytes_added:t duplicates:u not_games:u problems:u moved:u bytes_moved:t mine:b"},
     {"SavedGame", "id:s app:s title:s system:s block:b saves:u states:u bytes:t changed:x versions:u versions_bytes:t deleted:b deleted_until:x running:b installed:b too_large:b unreadable:b states_left_out:b"},
     {"SavesApp", "app:s app_name:s bytes:t stays:t full:b damaged:u interrupted:b left_out:b versions_unknown:b running:b installed:b"},
     {"SavesSummary", "known:b listing:b bytes:t limit:t low_disk:b left_out:b"},

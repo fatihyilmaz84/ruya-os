@@ -21,6 +21,7 @@ use zbus::zvariant::{OwnedValue, Value};
 
 use ruya_fd_door::open::ViewOpener;
 use ruya_ids::ArtRole;
+use ruya_jobs::record::{ROM_IMPORT, ROM_MOVE, STATUS_FAILED};
 
 use crate::art::{ArtStore, Tokens};
 use crate::changes::ChangedIds;
@@ -29,14 +30,18 @@ use crate::fsio::{CollectionDir, StateDir};
 use crate::ident::{self, Tables};
 use crate::import::{self, HelperRun, ImportArgs, ImportIo};
 use crate::index::{Entry, EntryState, Filter, ManageFilter};
-use crate::jobs::{Change, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_HELPER};
+use crate::jobs::{
+    now_secs, on_own_thread, Change, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_COLLECTION, REASON_HELPER,
+};
 use crate::location_changes::{self, DriveRow};
 #[cfg(target_os = "linux")]
 use crate::locations::EntryDoors;
 use crate::locations::{self, DriveSource, MediaDrives, News, Reach};
 use crate::manage::{self, Fix};
 use crate::missed::Missed;
+use crate::move_job::{self, Asked, MoveJob};
 use crate::refusals::NamedProblem;
+use crate::relocate::Limits;
 use crate::scan::{self, HelperScan, Scans, SystemRow, View};
 use crate::set_system::{set_system, Kept, Reason};
 use crate::settings::{Setting, Settings, SettingsStore};
@@ -109,14 +114,6 @@ impl Default for ImportPlaces {
 /// The job record GameData1 serves (`ruya_jobs::record::Dict`: sorted keys).
 pub type JobDict = ruya_jobs::record::Dict;
 
-/// Unix seconds now.
-pub fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
-}
-
 pub struct GameDataIface {
     /// Shared with the mover's thread (`shared`): every call reads under one read lock, so a page
     /// never sees half of the mover's index swap.
@@ -138,7 +135,7 @@ pub struct GameDataIface {
     /// OpenEntry's (Linux only, above).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     opener: Arc<ViewOpener>,
-    /// The import jobs (Import, ListJobs, CancelJob), shared with each job's thread.
+    /// The jobs (Import, Move, ListJobs, CancelJob), shared with each job's thread.
     jobs: Arc<Jobs>,
     /// Whether a removable volume is importable now (ImportAvailable), as the follow of Devices1
     /// last read it; false until then.
@@ -186,7 +183,7 @@ impl GameDataIface {
         self
     }
 
-    /// The import jobs, for the announcer (`Jobs::on_change`).
+    /// The jobs, for the announcer (`Jobs::on_change`).
     pub fn jobs(&self) -> Arc<Jobs> {
         Arc::clone(&self.jobs)
     }
@@ -254,6 +251,38 @@ impl GameDataIface {
             return Err(Status::Busy);
         }
         Ok(())
+    }
+
+    /// Move's checks, and what it moves (`move_job::asked`), all in memory; `None` when every entry of the
+    /// filter is at `location` already. An empty owner is `NotAllowed`; an owner that is not a profile id, a key
+    /// in `args`, a filter off ManageList's rules and a location of neither form `InvalidArgument`; a job
+    /// that runs `Busy`.
+    pub fn move_check(
+        &self,
+        filter: &HashMap<String, OwnedValue>,
+        location: &str,
+        owner: &str,
+        args: &HashMap<String, OwnedValue>,
+    ) -> Result<Option<Asked>, Status> {
+        check_owner(owner)?;
+        no_args_yet(args)?;
+        let filter = manage_filter_of(filter)?;
+        let asked = move_job::asked(&*self.read()?, &filter, location)?;
+        if self.jobs.busy()? {
+            return Err(Status::Busy);
+        }
+        Ok(asked)
+    }
+
+    /// Move, after its checks: what starts its job, blocking for the job table's write.
+    fn move_start(&self) -> MoveStart {
+        MoveStart {
+            shared: self.shared(),
+            jobs: self.jobs(),
+            folders: self.folders.clone(),
+            drives: self.drives(),
+            free_bytes: Arc::clone(&self.free_bytes),
+        }
     }
 
     /// AddLocation on `volumes`, after its checks: the status, the location's id, and what to
@@ -647,16 +676,24 @@ fn open_state(what: &str, state: &std::path::Path) -> Result<StateDir, Status> {
     })
 }
 
-/// A call for the profile `owner` on the volume `volume`: an empty owner is `NotAllowed`, one that is
-/// not a profile id and a volume id that is not of its form `InvalidArgument`.
+/// A call for the profile `owner`: an empty one is `NotAllowed`, one that is not a profile id
+/// `InvalidArgument`.
+fn check_owner(owner: &str) -> Result<(), Status> {
+    match owner {
+        "" => Err(Status::NotAllowed),
+        _ if !ruya_ids::valid_profile_id(owner) => Err(Status::InvalidArgument),
+        _ => Ok(()),
+    }
+}
+
+/// A call for the profile `owner` ([`check_owner`]) on the volume `volume`: an id that is not of its form
+/// is `InvalidArgument`.
 fn check_owned_volume(volume: &str, owner: &str) -> Result<(), Status> {
-    if owner.is_empty() {
-        return Err(Status::NotAllowed);
+    check_owner(owner)?;
+    match collection::valid_volume_id(volume) {
+        true => Ok(()),
+        false => Err(Status::InvalidArgument),
     }
-    if !ruya_ids::valid_profile_id(owner) || !collection::valid_volume_id(volume) {
-        return Err(Status::InvalidArgument);
-    }
-    Ok(())
 }
 
 /// The `args` of a call that knows no key yet (ADR-048 A42.1): any is `InvalidArgument`.
@@ -746,6 +783,14 @@ struct ImportStart {
     connection: zbus::Connection,
 }
 
+/// `EntriesChanged` for `ids` ([`GameDataIface::announce`]) from a job's own thread.
+fn announce_blocking(connection: &zbus::Connection, ids: ChangedIds) {
+    match SignalEmitter::new(connection, OBJECT_PATH) {
+        Ok(emitter) => futures_lite::future::block_on(GameDataIface::announce(&emitter, ids)),
+        Err(e) => eprintln!("ruya-gamedata: EntriesChanged not sent: {e}"),
+    }
+}
+
 /// The volume `id` of `volumes` as `Import` and `Scan` take it (`volume.rs`: one plain name below
 /// the media folder, opened and checked on its handle; else `NotFound`, logged with why), with
 /// its opened folder, and the import helper's uid (`Failed` when its user does not exist).
@@ -807,18 +852,16 @@ fn start_import(
             folders,
             helper_uid,
             since: Instant::now(),
-            added: Box::new(
-                move |added| match SignalEmitter::new(&connection, OBJECT_PATH) {
-                    Ok(emitter) => futures_lite::future::block_on(GameDataIface::announce(
-                        &emitter,
-                        ChangedIds {
-                            added: added.to_vec(),
-                            ..ChangedIds::default()
-                        },
-                    )),
-                    Err(e) => eprintln!("ruya-gamedata: EntriesChanged not sent: {e}"),
-                },
-            ),
+            added: Box::new(move |added| {
+                let added = added.to_vec();
+                announce_blocking(
+                    &connection,
+                    ChangedIds {
+                        added,
+                        ..ChangedIds::default()
+                    },
+                );
+            }),
         },
     );
     launched.map(|(job, _)| job)
@@ -836,7 +879,7 @@ fn start_import(
 fn launch_import<I: ImportIo + Send + 'static>(
     jobs: &Arc<Jobs>,
     scans: &Scans,
-    shared: &Arc<Shared>,
+    shared_of_job: &Arc<Shared>,
     (volume, owner): (&Volume, &str),
     args: ImportArgs,
     io: impl FnOnce(&str) -> I,
@@ -854,35 +897,70 @@ fn launch_import<I: ImportIo + Send + 'static>(
                 Status::NotFound
             })?;
     }
-    let (job, control) = jobs.start(owner, &volume.title(), to_stage, now_secs())?;
+    let title = volume.title();
+    let (job, control) = jobs.start(ROM_IMPORT, owner, &title, to_stage, now_secs())?;
     let mut run = io(&job);
-    let (jobs_run, shared, id) = (Arc::clone(jobs), Arc::clone(shared), job.clone());
+    let (jobs_run, shared, id) = (Arc::clone(jobs), Arc::clone(shared_of_job), job.clone());
     let wanted = args.wanted;
-    let spawned = std::thread::Builder::new()
-        .name("import".into())
-        .spawn(move || {
-            import::run(
-                &mut run,
-                &shared,
-                &jobs_run,
-                (&id, &control),
-                &wanted,
-                &now_secs,
-            )
+    let work = move || {
+        import::run(
+            &mut run,
+            &shared,
+            &jobs_run,
+            (&id, &control),
+            &wanted,
+            &now_secs,
+        )
+    };
+    let thread = on_own_thread(jobs, shared_of_job, ("import", &job), REASON_HELPER, work)?;
+    Ok((job, thread))
+}
+
+/// What a move's thread needs.
+struct MoveStart {
+    shared: Arc<Shared>,
+    jobs: Arc<Jobs>,
+    folders: Folders,
+    drives: MediaDrives,
+    free_bytes: Arc<FreeBytes>,
+}
+
+/// Start the move `asked` for `owner` as a job on its own thread ([`MoveJob`]); `announce` is told the ids
+/// of each batch. The job's id, and the thread's handle (tests wait on it). Blocking for the job table's write
+/// (the bus method runs it off the executor).
+fn launch_move(
+    start: MoveStart,
+    owner: &str,
+    asked: Asked,
+    announce: impl Fn(Vec<String>) + Send + 'static,
+) -> Result<(String, std::thread::JoinHandle<()>), Status> {
+    let (shared, jobs) = (Arc::clone(&start.shared), Arc::clone(&start.jobs));
+    let (job, control) = jobs.start(ROM_MOVE, owner, &asked.title, asked.bytes(), now_secs())?;
+    let id = job.clone();
+    let work = move || {
+        let run = start.folders.change("Move", |fs, store| {
+            let job = MoveJob {
+                shared: &start.shared,
+                jobs: &start.jobs,
+                id: &id,
+                control: &control,
+                fs,
+                drives: &start.drives,
+                store,
+                free_bytes: &*start.free_bytes,
+                announce: &announce,
+                limits: Limits::SERVICE,
+            };
+            job.run(asked, &now_secs);
+            Ok(())
         });
-    match spawned {
-        Ok(handle) => Ok((job, handle)),
-        Err(e) => {
-            eprintln!("ruya-gamedata: Import: the job's thread does not start: {e}");
-            jobs.finish(
-                &job,
-                ruya_jobs::record::STATUS_FAILED,
-                REASON_HELPER,
-                now_secs(),
-            );
-            Err(Status::Failed)
+        if run.is_err() {
+            let reason = REASON_COLLECTION;
+            start.jobs.finish(&id, STATUS_FAILED, reason, now_secs());
         }
-    }
+    };
+    let thread = on_own_thread(&jobs, &shared, ("move", &job), REASON_COLLECTION, work)?;
+    Ok((job, thread))
 }
 
 /// What a scan's start needs off the bus's executor.
@@ -1333,6 +1411,32 @@ macro_rules! gamedata_interface {
                 status
             }
 
+            /// Starts a move job (`launch_move`, off the executor for the job table's write) after
+            /// `move_check`; its id, "" when there is nothing to move or with another status. The thread
+            /// announces each batch.
+            #[zbus(name = "Move")]
+            async fn move_entries(
+                &self,
+                #[zbus(connection)] connection: &zbus::Connection,
+                filter: HashMap<String, OwnedValue>,
+                location: String,
+                owner: String,
+                args: HashMap<String, OwnedValue>,
+            ) -> (String, String) {
+                let asked = match self.move_check(&filter, &location, &owner, &args) {
+                    Ok(Some(asked)) => asked,
+                    Ok(None) => return reply(Ok(String::new())),
+                    Err(status) => return reply(Err(status)),
+                };
+                let start = self.move_start();
+                let connection = connection.clone();
+                let announce = move |changed| {
+                    announce_blocking(&connection, ChangedIds { changed, ..ChangedIds::default() });
+                };
+                let start = move || launch_move(start, &owner, asked, announce).map(|(job, _)| job);
+                reply(blocking::unblock(start).await)
+            }
+
             /// Writes the collection off the executor (`blocking::unblock`), then announces what it
             /// changed.
             async fn fix_match(
@@ -1508,7 +1612,7 @@ macro_rules! gamedata_interface {
             async fn locations_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 
             /// The collection changed (`announce`): an import added sets, a Delete removed some, a
-            /// FixMatch changed one, a SetSystem filed some, pictures arrived or went, a drive came or
+            /// FixMatch changed one, a SetSystem filed some, a move moved a batch, pictures arrived or went, a drive came or
             /// went; at most
             /// `MAX_SIGNAL_IDS` ids, else all four empty.
             #[zbus(signal)]
@@ -1748,6 +1852,41 @@ mod tests {
 
     fn stick() -> Volume {
         crate::testsupport::volume("v1", "6257-3969", "STICK")
+    }
+
+    /// Move, the path the bus method takes from its checks on: the job is in the table with its owner and
+    /// its title when the call is answered, a second one is `Busy`, and its thread ends it when the collection does
+    /// not open and when the target's drive is gone by then.
+    #[test]
+    fn a_move_is_a_job_that_its_thread_ends() {
+        use crate::testsupport::PLACE;
+        for (has_folder, reason) in [(false, REASON_COLLECTION), (true, "drive-gone")] {
+            let state = tempfile::tempdir().unwrap();
+            if has_folder {
+                std::fs::create_dir(state.path().join("roms")).unwrap();
+            }
+            let iface = iface_in(state.path());
+            let doc =
+                crate::index::tests::doc(&[crate::index::tests::entry_json(1, "nes", "A", 1)]);
+            let index = crate::index::Index::parse(&doc, &crate::testsupport::systems());
+            let asked = Asked {
+                entries: index.unwrap().0.all().to_vec(),
+                target: Some(PLACE.to_owned()),
+                title: "STICK".to_owned(),
+            };
+            let announce = |_: Vec<String>| panic!("nothing moved");
+            let start = launch_move(iface.move_start(), "p1", asked, announce);
+            let (id, thread) = start.unwrap();
+            thread.join().unwrap();
+            let listed = iface.jobs().list().unwrap();
+            let [(owner, record)] = &listed[..] else {
+                panic!("one job: {listed:?}")
+            };
+            let text = |key: &str| <&str>::try_from(&*record[key]).unwrap().to_owned();
+            assert_eq!((owner.as_str(), text("id")), ("p1", id));
+            let words = ["kind", "title", "state", "status", "reason"].map(text);
+            assert_eq!(words, ["rom-move", "STICK", "finished", "failed", reason]);
+        }
     }
 
     #[test]
