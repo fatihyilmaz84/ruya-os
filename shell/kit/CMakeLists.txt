@@ -133,6 +133,7 @@ qt_add_qml_module(ruyakit
         qml/CoverGrid.qml
         qml/CoverRoom.qml
         qml/SettingsPane.qml
+        qml/BadgeDot.qml
         qml/TabBar.qml
         qml/DialogCard.qml
         qml/GameHeader.qml

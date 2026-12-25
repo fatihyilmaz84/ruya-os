@@ -10,6 +10,8 @@ import RuyaKit
 //   labels        one per key: the pill's word, and its accessible name (an icon pill shows no word)
 //   icons         one per key, optional: a glyph name draws an icon pill (`Icon`), "" a word pill
 //   filledKeys    the keys whose glyph is filled even when their tab is not the selected one
+//   badgeKeys     the keys with a dot (`BadgeDot`): something is going on in that tab. The selected tab never shows it, its
+//                 content says it; `badgeLabels`, one per key, is the tab's accessible name while it has the dot
 //   currentIndex  the pill that has (or last had) the focus; `currentKey` is its key
 //   selectedKey   the tab on screen, filled `primaryFill`/`onPrimary` DemiBold; by default the current one, so Left/Right
 //                 change the tab (an owner that opens a tab on Accept, like the section nav, binds its own)
@@ -17,6 +19,8 @@ import RuyaKit
 //                 keeps the focus itself and forwards the keys (SectionNav) binds its own
 //   restColor     the words and glyphs of the pills at rest (neither selected nor focused); `restEffect` is the
 //                 `layer.effect` such a pill gets while `restEffectShown` (the shell's glyph halo over busy art)
+//   onPanel       the bar lies on an opaque panel (the Hub): its ground is a plain fill, no blur and no shadow, because
+//                 glass is not stacked on glass (04 §3.6)
 //
 //   maximumWidth  the room the bar may take (by default as much as it needs). In a short one the word pills' side padding
 //                 gives way first (`spaceL`, `spaceM`, `spaceS`), then the row is cut to it and scrolls (04 §5.5 "Room in
@@ -38,6 +42,8 @@ FocusScope {
     property var labels: []
     property var icons: []
     property var filledKeys: []
+    property var badgeKeys: []
+    property var badgeLabels: []
     property int currentIndex: 0
     readonly property string currentKey: keys[currentIndex] ?? ""
     property string selectedKey: currentKey
@@ -45,14 +51,15 @@ FocusScope {
     property color restColor: Theme.text
     property Component restEffect: null
     property bool restEffectShown: false
+    property bool onPanel: false
     property Item blurSource
     property real blurX: 0               // position of this item in `blurSource` coordinates
     property real blurY: 0
 
     property real maximumWidth: Infinity
 
-    // The glass and what shows of the row of pills, for an owner that measures or names them.
-    readonly property alias glass: glassPill
+    // The glass's object name, and what shows of the row of pills, for an owner that names or measures them.
+    property string glassName: "tabBarGlass"
     readonly property Item pillRow: overflows ? viewport : pills
 
     // The bar's width at a side padding of the pills, every word at its widest (the selected weight), so that a step from
@@ -90,6 +97,15 @@ FocusScope {
         return i >= 0 && repeater.count === keys.length ? repeater.itemAt(i) : null
     }
 
+    function hasDot(key) {
+        return key !== selectedKey && badgeKeys.indexOf(key) >= 0
+    }
+    // What a screen reader says for a tab.
+    function nameOf(key) {
+        const i = keys.indexOf(key)
+        return (hasDot(key) ? badgeLabels[i] : "") || (labels[i] ?? "")
+    }
+
     implicitWidth: Math.min(contentWidth, maximumWidth)
     implicitHeight: Theme.buttonHeight * u + 2 * Theme.spaceXs * u
     width: implicitWidth
@@ -97,15 +113,32 @@ FocusScope {
 
     Accessible.role: Accessible.PageTabList
     // The bar holds focus, not its pills: the name follows the current pill.
-    Accessible.name: labels[currentIndex] ?? ""
+    Accessible.name: nameOf(currentKey)
 
-    GlassPill {
-        id: glassPill
+    Loader {
+        id: ground
         anchors.fill: parent
-        u: bar.u
-        source: bar.blurSource
-        sourceX: bar.blurX
-        sourceY: bar.blurY
+        sourceComponent: bar.onPanel ? panelGround : glassGround
+    }
+    Component {
+        id: glassGround
+        GlassPill {
+            objectName: bar.glassName
+            u: bar.u
+            source: bar.blurSource
+            sourceX: bar.blurX
+            sourceY: bar.blurY
+        }
+    }
+    Component {
+        id: panelGround
+        Rectangle {
+            objectName: "tabBarPanelGround"
+            radius: height / 2
+            color: Theme.glass
+            border.width: 1
+            border.color: Theme.glassBorder
+        }
     }
 
     // What shows of the row: all of it, or a window on it with soft edges where there is more (a GPU effect: the software
@@ -216,7 +249,7 @@ FocusScope {
                         height: Theme.buttonHeight * bar.u
 
                         Accessible.role: Accessible.PageTab
-                        Accessible.name: bar.labels[index] ?? ""
+                        Accessible.name: bar.nameOf(modelData)
                         Accessible.selected: isSelected
 
                         readonly property real widestWord: Math.max(selectedWord.advanceWidth, text.implicitWidth)
@@ -250,6 +283,11 @@ FocusScope {
                             u: bar.u
                             filled: pill.isSelected || bar.filledKeys.indexOf(pill.modelData) >= 0
                             color: pill.ink
+                        }
+                        BadgeDot {
+                            objectName: "navDot_" + pill.modelData
+                            visible: bar.hasDot(pill.modelData)
+                            u: bar.u
                         }
                     }
                 }

@@ -6,9 +6,8 @@ import RuyaShell
 // (`buttonHeight` across, an `iconM` glyph, the Hub row's fill and focus), spread across the panel's
 // width; the focused one's name (typeCaption DemiBold) is centred under it. One focus stop: the owner's
 // list has the focus, `currentIndex` is the button Left/Right stand on, and the owner handles Accept. An item
-// with `badge: true` (the Notifications icon with unread items, RUY-414) carries a dot at the top right:
-// 18 u across, `primaryFill` with a hairline of the Hub's fill around it; a dot, never a count, and the
-// accessible name says "new".
+// with `badge: true` (the Notifications icon with unread items, RUY-414) carries the kit's `BadgeDot`; its accessible
+// name says "new".
 Item {
     id: row
 
@@ -58,17 +57,10 @@ Item {
                 name: entry.modelData.icon
                 filled: entry.focused
             }
-            Rectangle {
+            BadgeDot {
                 objectName: "hubIconDot_" + entry.modelData.key
                 visible: entry.modelData.badge === true
-                x: parent.width - width - 12 * row.u
-                y: 12 * row.u
-                width: 18 * row.u
-                height: width
-                radius: width / 2
-                color: Theme.primaryFill
-                border.width: 2 * row.u
-                border.color: Theme.glassOpaque
+                u: row.u
             }
         }
     }
