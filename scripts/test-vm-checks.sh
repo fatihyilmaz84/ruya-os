@@ -7738,11 +7738,13 @@ case ",\$FAKE_BUG,:\$1" in
 esac
 SHIMEOF
 # RUY-2204 (room): the collection's file system: 100 MiB used, a 1 GiB game more while it is filed (room_two_copies: twice
-# that, a mover that writes it again); room_full: too little is free.
+# that, a mover that writes it again); room_full: too little is free. In bytes (RUY-2307): what a plugged-in drive has free,
+# 1 MiB, never this machine's own, which drive-move would fill.
 cat > "$rt/bin/df" <<SHIMEOF
 #!/bin/sh
 echo "a header"
 case ",\$FAKE_BUG,:\$*" in
+    *:-B1\ *) echo " 1048576" ;;
     *,room_full,*=avail*) echo " 3000M" ;;
     *,progress_full,*=avail*) echo " 2100M" ;;
     *=avail*) echo " 90000M" ;;
@@ -7786,8 +7788,6 @@ printf '#!/bin/sh\nexit 1\n' > "$rt/bin/xdg-dbus-proxy"; chmod +x "$rt/bin/xdg-d
 printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_sleep" > "$rt/bin/sleep"; chmod +x "$rt/bin/sleep"
 # ls of the fake /proc/<pid>/root: closed to the service's own uid (not dumpable) unless FAKE_BUG=dumpable.
 printf '#!/bin/sh\ncase "$*" in *"%s/proc/"*/root*) case ",$FAKE_BUG," in *,dumpable,*) echo bin; echo usr; exit 0 ;; esac; echo "ls: cannot open directory: Permission denied"; exit 2 ;; esac\nexec "%s" "$@"\n' "$rt" "$(command -v ls)" > "$rt/bin/ls"; chmod +x "$rt/bin/ls"
-# The free bytes of a plugged-in drive (RUY-2307): 1 MiB, never this machine's own, which drive-move would fill.
-printf '#!/bin/sh\ncase "$*" in *-B1\\ *) echo Avail; echo 1048576 ;; *) exec "%s" "$@" ;; esac\n' "$(command -v df)" > "$rt/bin/df"; chmod +x "$rt/bin/df"
 cat > "$rt/bin/python3" <<SHIMEOF
 #!/bin/sh
 case "\$*" in *vm-roms-probe.py\ gd-*|*vm-roms-probe.py\ romimport\ *|*vm-roms-probe.py\ romscan\ *|*vm-roms-probe.py\ media-*|*vm-roms-probe.py\ stage-*|*vm-roms-probe.py\ drive-*|*vm-roms-probe.py\ pull-*) shift 2; exec "$realpy" "$rt/fake.py" probe "\$@" ;; esac
