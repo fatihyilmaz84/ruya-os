@@ -8242,6 +8242,21 @@ for case in "door_no_apps:FAIL: flatpak install of the test apps failed" "door_r
     [ "$(tail -n 1 "$rt/door-calls")" = dropped ] && [ ! -e "$rt/ntfs-disk" ] \
         && pass "roms drive-door: ${case%%:*} leaves no app and no disk" || fail "roms drive-door: ${case%%:*} left an app or the disk"
 done
+# A drive-door that was killed: its file of instances is there. `clean` takes the apps and the key; without that file it
+# touches no app (vm-platform-check.sh calls it with its own installed).
+killed() { rm -f "$rt/door-calls"; mkdir -p "$rt/work"; printf 'ruya-app-x.service\n' > "$rt/work/door-instances"; ROMS_PLAT_CHECK="$rt/plat-check.sh" roms clean; }
+out="$(killed)"
+grep -q '^ClearPermission p1 .*A roms.nes$' "$rt/door-calls" && [ "$(tail -n 1 "$rt/door-calls")" = dropped ] && [ ! -e "$rt/work/door-instances" ] \
+    && pass "roms clean: a killed drive-door's apps and key are removed" || fail "roms clean after a killed drive-door: $out $(cat "$rt/door-calls")"
+expect_lacks "roms clean: no FAIL after a killed drive-door" "$out" "FAIL"
+rm -f "$rt/door-calls"
+out="$(ROMS_PLAT_CHECK="$rt/plat-check.sh" roms clean)"
+[ ! -e "$rt/door-calls" ] && pass "roms clean: without a killed drive-door no app is touched" || fail "roms clean touched the apps: $(cat "$rt/door-calls")"
+echo 'signed_in() { bad "nobody is signed in"; return 1; }' >> "$rt/plat-check.sh"
+out="$(killed)"
+[ "$(cat "$rt/door-calls")" = dropped ] && [ ! -e "$rt/work/door-instances" ] \
+    && pass "roms clean: with nobody signed in the killed drive-door's apps still go" || fail "roms clean with nobody signed in: $out $(cat "$rt/door-calls")"
+expect_lacks "roms clean: no FAIL with nobody signed in" "$out" "FAIL"
 rm -rf "$rt/ntfs-disk" "$rt/pulled" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/sys" "$rt/home"
 
 #@@ section roms-room uses roms-fake

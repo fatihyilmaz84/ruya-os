@@ -197,7 +197,7 @@
 #            no other at each step. The app without a grant is not-allowed at each step, for the game and for an id no entry
 #            has, and an id no entry has is not-allowed to the first app too. Neither app was sent a signal of Platform1
 #            but Lifecycle's by the time it heard a Resume the door sent after all that (the fence). Apps, key and drive are
-#            removed at the end and on exit
+#            removed at the end and on exit; after a drive-door that was killed, `clean` removes the apps and, with a profile signed in, the key
 #   manage   the ROM Manager's members (ADR-048 A12.2; RUY-1366, RUY-1399): every member GameData1.xml marks
 #            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, LocationDrives, AddLocation, RemoveLocation, Import, Scan,
 #            ScanResult, CancelScan) is AccessDenied
@@ -2974,6 +2974,14 @@ dd_remove() {
     rm -f "$dd_insts"
 }
 dd_close() { [ "$dd_up" = 0 ] || { dd_up=0; dd_side dd_remove; }; }
+# dd_killed: `clean` after a drive-door that was killed ($dd_insts is there from before its apps are installed until
+# dd_remove). With nobody signed in the apps go and their instances and key stay as they are.
+dd_killed() {
+    [ -e "$dd_insts" ] || return 0
+    ( . "${ROMS_PLAT_CHECK:-$here/vm-platform-check.sh}" || { bad "vm-platform-check.sh must be next to this script"; exit 1; }
+      if signed_in >/dev/null; then dd_remove; else drop_apps; rm -f "$dd_insts"; fail=0; fi
+      exit "$fail" ) || fail=1
+}
 drive_door_steps() {
     local want
     want="ok 1 drive.nes=$(printf ruya-check-drive | sha1sum | cut -d' ' -f1)"
@@ -2993,6 +3001,7 @@ check_drive_door() {
     echo "--- drive-door: what a sandboxed app sees of a game on a drive (ADR-048 A42.1, RUY-2239)"
     trap 'dd_close; unplant' EXIT
     dd_up=1
+    mkdir -p "$work" && : >"$dd_insts"
     if dd_side setup_apps && drive_started; then
         drive_door_steps
         unplant
@@ -3116,7 +3125,7 @@ default-app)
     left="$(mg_left | tr '\n' ' ')"
     [ -z "$left" ] && ok "the VM is clean: no fixture ref, no $remote remote, no instance runs" || bad "left on the VM after the mode: $left"
     if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-clean) { [ -d "$index_backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit "$fail" ;;
+clean) dd_killed; { [ -d "$index_backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit "$fail" ;;
 seedart) seed_art; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
