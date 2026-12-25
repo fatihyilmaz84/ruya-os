@@ -20,6 +20,8 @@ pub enum Status {
     /// ManageResponse of Play: no installed app plays the entry (ADR-048 A31).
     NoApp,
     Unavailable,
+    /// ManageResponse of Move: nothing can be written to the target (ADR-048 A42.1).
+    ReadOnly,
     /// Keep: the app runs, is paused or starts.
     Running,
     TooLarge,
@@ -31,7 +33,7 @@ pub enum Status {
 
 impl Status {
     /// Every status, in the order of the XML header.
-    pub const ALL: [Status; 21] = [
+    pub const ALL: [Status; 22] = [
         Status::Ok,
         Status::NotAnApp,
         Status::NotAllowed,
@@ -48,6 +50,7 @@ impl Status {
         Status::TooManyFds,
         Status::NoApp,
         Status::Unavailable,
+        Status::ReadOnly,
         Status::Running,
         Status::TooLarge,
         Status::Unreadable,
@@ -73,6 +76,7 @@ impl Status {
             Status::TooManyFds => "too-many-fds",
             Status::NoApp => "no-app",
             Status::Unavailable => "unavailable",
+            Status::ReadOnly => "read-only",
             Status::Running => "running",
             Status::TooLarge => "too-large",
             Status::Unreadable => "unreadable",

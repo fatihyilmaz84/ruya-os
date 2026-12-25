@@ -111,6 +111,8 @@ pub enum ArgValue {
     Str(String),
     Bool(bool),
     Strs(Vec<String>),
+    /// What the door shows the shell of a filter it checked; read from an app, a dict in a dict is `Other`.
+    Dict(Args),
     Other,
 }
 
@@ -460,7 +462,8 @@ pub enum EndedBy {
     Instance,
     /// Its profile is no longer the active one (a switch, a lock) or was removed.
     Profile,
-    /// "roms.manage" was denied (the manager door only).
+    /// "roms.manage" was denied, or an admin's request is of a profile that is no admin any more (the
+    /// manager door only).
     Denied,
     /// Its 600 s ran out ([`REQUEST_FOR`]).
     Timeout,

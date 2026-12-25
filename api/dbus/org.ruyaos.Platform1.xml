@@ -153,8 +153,8 @@
                         RomsManage's FixMatch, SetSystem and ManageResponse: an import, a move or
                         another change of the collection runs
     "not-found"         the ROM door: OpenRom of an id the instance holds whose entry has since been
-                        deleted; RomsManage (which sees the whole collection): no such entry or
-                        job; SavesManage: no such game, app or version
+                        deleted; RomsManage (which sees the whole collection): no such entry, job
+                        or location; SavesManage: no such game, app or version
     "too-many-fds"      OpenRom: the entry has more members than the `max_fds` the app gave; none is
                         opened (ADR-048 A34). The app's own limit, for its developer to raise
     "no-app"            ManageResponse of Play (ADR-048 A22, A31): no installed app plays the entry,
@@ -163,8 +163,11 @@
                         app the player has not chosen)
     "unavailable"       Roms.OpenRom: the instance may open the entry, but its drive is not connected
                         or no longer has it (ADR-048 A42.1); without a grant it is "not-allowed".
-                        ManageResponse of Play and of Delete (no other request's): an entry is on a
-                        drive that is absent; a Delete then deleted nothing
+                        ManageResponse of Play and Delete: an entry is on an absent drive (nothing
+                        deleted). Of Move: the target's drive is not connected, or none of the games can
+                        be moved now. No other request's
+    "read-only"         ManageResponse of Move (no other request's): nothing can be written to the
+                        location the games should go to; nothing was moved
     "running"           SavesManage.Keep: the app runs, is paused or starts; its files may change
     "too-large"         SavesManage.Keep: the game is above the size of one version
     "unreadable"        SavesManage.Keep: a folder of the game cannot be read
@@ -552,7 +555,8 @@
          the app's) and answers what HasApp and DefaultApp declare: no app id, no kind, no count and
          never a port (ADR-048 A17.3, A31.4).
 
-         Requests (StartImport, Delete, Play, ChooseDefaultApp) return (status, request) at once;
+         Requests (StartImport, Delete, Play, ChooseDefaultApp; planned: Move, AddLocation,
+         RemoveLocation) return (status, request) at once;
          the shell shows its own card, sheet or picker over the app (not frozen: ADR-048 A12.4 as
          amended; Play has none), executes the action itself (through GameData1; Play through its
          own launch path; ChooseDefaultApp through Library1)
@@ -561,7 +565,9 @@
          request per instance across Roms and RomsManage ("busy"); a request ends with the
          shell's answer, after 600 s, when its instance ends, when its profile is no longer the
          active one (a switch or a lock) or is removed, or on a deny of "roms.manage" (then
-         "cancelled"). There is no app-side cancel.
+         "cancelled"). An admin's request also ends when the profile stops being an admin before the
+         shell has answered ("not-allowed"). Neither that "not-allowed" nor a "cancelled" proves that nothing
+         ran, because the player may have confirmed by then (ManageResponse). There is no app-side cancel.
 
          The signals go only to the connections of instances that called Lifecycle.Register and
          pass the gate above again when the signal is sent. -->
@@ -704,13 +710,37 @@
       <arg name="request" type="s" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet: a call is the D-Bus error UnknownMethod; in-place
-         locations, RUY-1420): an admin's request to move the entries to `location`. -->
+    <!-- Planned (declared only, not served yet: a call is the D-Bus error UnknownMethod; it is served
+         together with the shell's card, RUY-2290): an admin's request to move games to `location`,
+         "internal" or the id of a location (ListLocations). `filter` is ListEntries' (its keys, forms
+         and limits; every key given must hold): an empty one takes the whole collection, and there
+         is no limit but the 500 of `ids`. An entry that needs a system is moved too. `args`: no key
+         exists yet, any is "invalid-argument".
+         The shell's card tells the player how many games would go, how large they are, from where
+         and to where; it counts them itself, an app's word is never shown. A selection with a game
+         that is open is not moved, and one that has no room at `location` is not started at all:
+         the card says so and the app hears "cancelled".
+         The answer: "ok" and the request id, "not-an-app", "invalid-argument" (also a `location`
+         that is of neither form; whether there is such a location is ManageResponse's to tell),
+         "not-allowed", "busy" (a request of the instance is open), "rate-limited", "failed".
+         ManageResponse then tells "ok" with the move's job (ListJobs, JobChanged), or "ok" with no
+         job when nothing had to move: all of it is there already, or `filter` takes no game any more.
+         Or "not-found" (no such location), "unavailable" (its drive is not connected, or none of the
+         games can be moved now: each is on a drive that is not connected or that nothing can be written
+         to; the player sees no card), "read-only"
+         (nothing can be written to it), "busy" (a job runs), "not-allowed", "cancelled" or
+         "failed".
+         The job counts the games that did not move in `problems`. Games on a drive that is not
+         connected, or that nothing can be written to, are among them and the others go on. The job ends
+         `failed` with `drive-gone` or `drive-read-only` when the target is lost, or every drive it moves
+         from; games already moved stay moved (`moved`, `problems`). Which games stayed is not told: list the
+         entries again and compare `location`. -->
     <method name="Move">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
-      <arg name="ids" type="as" direction="in"/>
+      <arg name="filter" type="a{sv}" direction="in"/>
       <arg name="location" type="s" direction="in"/>
+      <arg name="args" type="a{sv}" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="request" type="s" direction="out"/>
     </method>
@@ -755,21 +785,37 @@
       <arg name="locations" type="aa{sv}" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet; RUY-1420): an admin's request to add an in-place
-         location. -->
+    <!-- Planned (declared only, not served yet, as Move): an admin's request to use a drive for
+         games. The player chooses the drive on the shell's own card: the app names none and is told nothing of the
+         drives that are plugged in. `args`: no key exists yet, any is "invalid-argument".
+         The answer: "ok" and the request id, "not-an-app", "invalid-argument", "not-allowed", "busy"
+         (a request of the instance is open), "rate-limited", "failed".
+         ManageResponse then tells "ok", with the job that reads the games that are on the drive
+         already (kind "rom-check"), or with no job when there is nothing to read; the location is
+         in ListLocations, and LocationsChanged was sent. Else "cancelled", "not-allowed", "busy" (a
+         job or another change of the locations runs) or "failed": why a drive could not be used is
+         said to the player alone. -->
     <method name="AddLocation">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="args" type="a{sv}" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="request" type="s" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet; RUY-1420): an admin's request to drop a
-         location's entries from the index (never its files). -->
+    <!-- Planned (declared only, not served yet, as Move): an admin's request to stop using the
+         location `location` for games (32 lowercase hex digits; "internal" is "invalid-argument"). Its entries leave the
+         collection, with the titles and matches that were chosen for them; every file stays on the
+         drive. `args`: no key exists yet, any is "invalid-argument".
+         The answer: "ok" and the request id, "not-an-app", "invalid-argument", "not-allowed", "busy"
+         (a request of the instance is open), "rate-limited", "failed".
+         ManageResponse then tells "ok", "not-found" (no such location), "busy" (a job runs),
+         "cancelled", "not-allowed" or "failed", never with a job. -->
     <method name="RemoveLocation">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="location" type="s" direction="in"/>
+      <arg name="args" type="a{sv}" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="request" type="s" direction="out"/>
     </method>
@@ -1014,11 +1060,12 @@
     <!-- The outcome of the instance's request, sent to its connections alone, always after the
          request's call replied its id. `status`: "ok", "cancelled", "not-allowed",
          "invalid-argument", "not-found", "busy", "no-app" (Play only), "unavailable" (Play and Delete: a drive is
-         absent, and nothing was deleted) or "failed"; treat one you do not know as "failed". `job` is the id of
+         absent, and nothing was deleted; planned, Move: the target's drive is, or no game can be moved now), "read-only" (planned, Move
+         only) or "failed"; treat one you do not know as "failed". `job` is the id of
          the job the action started, else "" (of today's actions StartImport starts one). A "cancelled" after the profile left the
-         active seat (a switch or a lock) does not say the action did not run: a confirmed
-         delete may have finished, a started import may still run; list the entries again
-         (EntriesChanged) and check the jobs (JobChanged, ListJobs). -->
+         active seat (a switch or a lock), and a "not-allowed" after it stopped being an admin, do not say
+         the action did not run. A delete or a move may have run, a location may have been added or removed: list entries, jobs and
+         locations again. An import that was started may still run too. -->
     <signal name="ManageResponse">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
@@ -1538,9 +1585,12 @@
 
     <!-- A manager door request the shell has to execute (ADR-048 A12 point 9, A12.1 point 4):
          `action` "start-import" (args: location s; the import sheet), "delete" (args: ids as;
-         the confirm card), "play" (args: id s; no card: the shell's launch path) or
+         the confirm card), "play" (args: id s; no card: the shell's launch path),
          "choose-default-app" (args: system s, one Library1 knows; the Play-with picker for the
-         system, the choice stored with Library1.SetPlayWith). Every key of args is written. Sent
+         system, the choice stored with Library1.SetPlayWith) or, planned (no app can ask yet),
+         "move" (args: filter a{sv}, what GameData1's CountMove and Move take, only the keys the app
+         gave; location s), "add-location" (no args) and "remove-location" (args: location s). Every
+         key of args is written. Sent
          once per request, as a broadcast that the bus policy lets only root and ruya-shell
          receive; the shell executes the action itself and answers with AnswerManage. -->
     <signal name="ManageRequested">
@@ -1555,7 +1605,8 @@
          answer (that one it learns from AnswerManage's reply), as AccessClosed: a card or sheet
          closes whoever ended its request. `reason`: "root" (root's AnswerManage), "ended" (its
          instance ended), "profile" (its profile is no longer the active one, or was removed),
-         "denied" ("roms.manage" was denied) or "timeout" (the 600 s ran out). -->
+         "denied" ("roms.manage" was denied, or the request is an admin's and the profile is no
+         admin any more) or "timeout" (the 600 s ran out). -->
     <signal name="ManageClosed">
       <arg name="request" type="s"/>
       <arg name="reason" type="s"/>
@@ -1564,8 +1615,10 @@
     <!-- The shell's answer to an open manager door request: the app hears
          ManageResponse(request, status, job). `status` is one of the statuses RomsManage's
          ManageResponse lists (never the door's own not-an-app or rate-limited); `job` is the
-         started import job's id (at most 64 bytes) when a start-import ended well, else "". The
-         answer: "ok",
+         started job's id (at most 64 bytes): always when a start-import ended well, when there is one
+         for a move and an add-location that did, else "". An add-location is answered with ok,
+         cancelled, not-allowed, busy or failed alone (why a drive was refused is not the app's), and
+         read-only is a move's alone. The answer: "ok",
          "invalid-argument" (an unknown request, another status, a job that does not fit: the
          request stays open), "not-allowed" (the caller may not manage), "failed". -->
     <method name="AnswerManage">
@@ -1595,7 +1648,8 @@
            request  s      the request id
            profile  s      the profile of the app that asked
            app      s      the app id
-           action   s      "start-import", "delete", "play" or "choose-default-app"
+           action   s      "start-import", "delete", "play", "choose-default-app"; planned:
+                           "move", "add-location", "remove-location"
            args     a{sv}  the action's arguments, every key written (as ManageRequested)
 
          "ok", "not-allowed", "failed". -->

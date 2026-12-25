@@ -104,8 +104,9 @@ fn roms(core: Shared) -> RomsIface<NoGameData> {
     )
 }
 
-/// The manager door's members declared and not served (ADR-048 A12.1 points 1 and 2, A12.2): Move,
-/// AddLocation and RemoveLocation until in-place locations exist (RUY-1155). OpenArt is served
+/// The manager door's members declared and not served: Move, AddLocation and RemoveLocation, whole in the
+/// core, until the shell has their cards (ADR-048 A42.1, RUY-2290). This list keeps the door shut:
+/// `platform1_matches_the_contract` fails when the interface serves one of them. OpenArt is served
 /// since RUY-1834, but zvariant has no fd type off Unix, so the host build serves it not (the
 /// Linux build, CI and the image, compares it); DeleteArtwork is served everywhere. Play is served
 /// since RUY-1416, HasApp, DefaultApp and ChooseDefaultApp since RUY-1817.
@@ -532,6 +533,19 @@ fn the_manage_request_record_has_the_documented_keys() {
     let import: Args = [("location".to_owned(), ArgValue::Str("internal".into()))].into();
     let delete: Args = [("ids".to_owned(), ArgValue::Strs(vec!["0".repeat(32)]))].into();
     let choose: Args = [("system".to_owned(), ArgValue::Str("nes".into()))].into();
+    let to: Args = [
+        ("filter".to_owned(), ArgValue::Dict(delete.clone())),
+        ("location".to_owned(), ArgValue::Str("internal".into())),
+    ]
+    .into();
+    let moved = manage_request_record(&pending("move", to));
+    let args: Dict = moved["args"].try_clone().unwrap().try_into().unwrap();
+    let signatures = record_signatures(&args);
+    let want = [("filter", "a{sv}"), ("location", "s")].map(|(k, v)| (k.into(), v.into()));
+    assert_eq!(signatures, BTreeMap::from(want), "a move's args");
+    let filter: Dict = args["filter"].try_clone().unwrap().try_into().unwrap();
+    let ids = [("ids".to_owned(), "as".to_owned())];
+    assert_eq!(record_signatures(&filter), BTreeMap::from(ids));
     let records = [
         manage_request_record(&pending("start-import", import)),
         manage_request_record(&pending("delete", delete)),
@@ -541,6 +555,7 @@ fn the_manage_request_record_has_the_documented_keys() {
         ("an import", record_signatures(&records[0])),
         ("a delete", record_signatures(&records[1])),
         ("a default app", record_signatures(&records[2])),
+        ("a move", record_signatures(&moved)),
     ];
     assert_record_served(FILE, "ManageRequest", &samples);
     let served: BTreeSet<&str> = samples[0].1.keys().map(String::as_str).collect();
@@ -861,6 +876,23 @@ fn every_rom_member_documents_its_statuses() {
         ),
         ("Delete", with(&[InvalidArgument, Busy])),
         ("StartImport", with(&[InvalidArgument, Busy])),
+        // The last ones are how ManageResponse ends the request, never the call's own.
+        (
+            "Move",
+            with(&[
+                InvalidArgument,
+                Busy,
+                Cancelled,
+                NotFound,
+                Unavailable,
+                ReadOnly,
+            ]),
+        ),
+        ("AddLocation", with(&[InvalidArgument, Busy, Cancelled])),
+        (
+            "RemoveLocation",
+            with(&[InvalidArgument, Busy, Cancelled, NotFound]),
+        ),
         ("ListLocations", with(&[])),
         ("GetSettings", with(&[])),
         ("SetSetting", with(&[InvalidArgument])),
@@ -880,6 +912,7 @@ fn every_rom_member_documents_its_statuses() {
                 Busy,
                 NoApp,
                 Unavailable,
+                ReadOnly,
                 Failed,
             ],
         ),
@@ -938,6 +971,29 @@ fn every_rom_member_documents_its_statuses() {
         let want: BTreeSet<&str> = want.iter().map(|s| s.as_str()).collect();
         assert_eq!(named, want, "{member}");
     }
+}
+
+/// The three requests of the games on drives have A42.1's signatures while nothing serves them (RUY-2290),
+/// and what the shell calls for a move has the same filter. No argument is a volume: the player names the
+/// drive to the shell, never the app.
+#[test]
+fn the_drive_requests_are_declared_as_the_design_has_them() {
+    let ours = parse(&read_contract(FILE)).expect("Platform1 parses");
+    let ours = &ours[ROMS_MANAGE];
+    let request = "out:s, out:s";
+    for (member, takes) in [
+        ("Move", "in:a{sv}, in:s, in:a{sv}"),
+        ("AddLocation", "in:a{sv}"),
+        ("RemoveLocation", "in:s, in:a{sv}"),
+    ] {
+        let want = format!("({takes}, {request})");
+        assert_eq!(ours[&format!("method {member}")], want, "{member}");
+    }
+    let theirs = parse(&read_contract("org.ruyaos.GameData1.xml")).expect("GameData1 parses");
+    assert_eq!(
+        theirs["org.ruyaos.GameData1"]["method CountMove"],
+        "(in:a{sv}, in:s, out:s, out:u, out:t, out:u, out:u, out:s)"
+    );
 }
 
 /// Box art in batches (ADR-048 A33 point 1): the two doors and the GameData1 member behind them
