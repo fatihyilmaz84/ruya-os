@@ -1228,6 +1228,7 @@ and the focus on it, stay the same when it is added, unplugged and plugged in ag
 | in use, check ended with problems | as in use | a focusable row "3 games were not added" ("The search did not finish" for one that failed), chevron; A opens the result sheet. For who started it and an admin, until the drive is ejected or searched again |
 | can't be used | without Use for games; the menu's note says why | as today |
 | not connected | no menu: A opens the remove card, hint "Stop using…" | value "Not connected", second line "Plug it in to play them" when it has games; Games with the last known numbers |
+| an SD card after Eject, still in its reader | in use: as not connected. Else no menu: A says "Plug it in again to use it.", hint "Why" | value "Ejected", the rest as not connected |
 
 The words to the player are "look" and "search", never "check". In Turkish the menu's row to stop is "Kullanmayı bırak…", as
 the hint of a drive that is away: "Oyunlar için kullanmayı bırak…" is wider than the menu. "Drives" stands close over a drive
@@ -1235,14 +1236,14 @@ the hint of a drive that is away: "Oyunlar için kullanmayı bırak…" is wider
 
 From 200 % (the row of a drive that is not connected: from 150 %, without its "Plug it in…") these rows and the drive's own say
 their value on a second line instead of beside the label, without the bar: "3 games", under it "Not added"; "SANDISK", under it
-its free space, or "Read-only" or "Not supported" in its place. Cut short, "Bağlı değil" would say the opposite.
+its free space, or "Read-only", "Not supported" or "Ejected" in its place. From 150 % a drive with games says "214 games" and, under it, "18.4 GB", so that no size is cut. Cut short, "Bağlı değil" would say the opposite.
 
 Drives that are not connected stand after the connected drives in use, before the others.
 
 **Cards.** `DialogCard`, 1020 wide at most, radius L, padding 48 and 60. In order: title (Title), the facts (Body, `text`), what
 happens (Body, `textDim`), "Asked by <app>." (Caption, only for an app's request), buttons 76 high, at least 300 wide.
 Cancel is first and has the focus; B is Cancel. One component, `GameDriveCard.qml` (a `RomDoorDialog`), for all of them; built are
-the first two rows of the table. A drive without games says "Nothing on the drive changes." and no number.
+the first two rows of the table. The card to use a drive promises playing from it only; moving games comes with RUY-2290. A drive without games says "Nothing on the drive changes." and no number.
 
 | Card | Second button | Kind |
 |---|---|---|

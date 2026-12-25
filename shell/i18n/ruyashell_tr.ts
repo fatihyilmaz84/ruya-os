@@ -2865,7 +2865,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameDriveCard</name>
     <message>
-        <location filename="../qml/GameDriveCard.qml" line="+43"/>
+        <location filename="../qml/GameDriveCard.qml" line="+44"/>
         <source>%1 is still in use for games</source>
         <translation>%1 hâlâ oyunlar için kullanılıyor</translation>
     </message>
@@ -2909,8 +2909,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>You can move games to it and play them from it.</source>
-        <translation>Oyunları bu sürücüye taşıyıp oradan oynayabilirsiniz.</translation>
+        <source>You can play games from it.</source>
+        <translation>Bu sürücüden oyun oynayabilirsiniz.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -3042,8 +3042,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+6"/>
-        <source>Games on it are being moved or searched for. Wait until that is done, or stop it.</source>
-        <translation>Üzerindeki oyunlar taşınıyor ya da aranıyor. Bitmesini bekleyin ya da durdurun.</translation>
+        <source>It is being searched for games. Wait until that is done, or stop it.</source>
+        <translation>Bu sürücüde oyun aranıyor. Bitmesini bekleyin ya da durdurun.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -3143,7 +3143,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameDrives</name>
     <message>
-        <location filename="../qml/GameDrives.qml" line="+208"/>
+        <location filename="../qml/GameDrives.qml" line="+205"/>
         <source>Its games are still on the drive.</source>
         <translation>Oyunları hâlâ sürücüde.</translation>
     </message>
@@ -8959,7 +8959,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>StoragePane</name>
     <message>
-        <location filename="../qml/StoragePane.qml" line="+408"/>
+        <location filename="../qml/StoragePane.qml" line="+411"/>
         <source>%1 is still in use. Close what uses it and try again.</source>
         <translation>%1 hâlâ kullanımda. Kullanan uygulamayı kapatıp tekrar deneyin.</translation>
     </message>
@@ -8979,24 +8979,23 @@ Bu geri alınamaz.</translation>
         <translation>Bu sürücünün biçimi desteklenmiyor. Burada kullanmak için bilgisayarda exFAT olarak biçimlendirin.</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <location line="+9"/>
+        <location line="+6"/>
         <source>Not supported</source>
         <translation>Desteklenmiyor</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+21"/>
         <source>%1 free of %2</source>
         <translation>%2 içinde %1 boş</translation>
     </message>
     <message>
-        <location line="-314"/>
-        <location line="+36"/>
+        <location line="-326"/>
+        <location line="+37"/>
         <source>Games</source>
         <translation>Oyunlar</translation>
     </message>
     <message>
-        <location line="-35"/>
+        <location line="-36"/>
         <source>Backups</source>
         <translation>Yedekler</translation>
     </message>
@@ -9042,7 +9041,7 @@ Bu geri alınamaz.</translation>
         <translation>Hazırlanıyor…</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>Not finished</source>
         <translation>Tamamlanmadı</translation>
     </message>
@@ -9065,7 +9064,8 @@ Bu geri alınamaz.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+1"/>
+        <location line="-5"/>
+        <location line="+6"/>
         <source>%n game(s)</source>
         <translation>
             <numerusform>%n oyun</numerusform>
@@ -9087,24 +9087,36 @@ Bu geri alınamaz.</translation>
         <translation>Bu sürücü okunamadı</translation>
     </message>
     <message>
-        <location line="+256"/>
+        <location line="+266"/>
         <source>%1 free</source>
         <comment>The free space of a drive, a size</comment>
         <translation>%1 boş</translation>
     </message>
     <message>
-        <location line="-195"/>
+        <location line="-210"/>
         <source>Plug it in to play them</source>
         <comment>Under a drive with games that is not connected</comment>
         <translation>Oynamak için takın</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+7"/>
         <source>Not connected</source>
         <translation>Bağlı değil</translation>
     </message>
     <message>
-        <location line="+227"/>
+        <location line="+185"/>
+        <source>Ejected</source>
+        <comment>The state of a drive that is still in its reader</comment>
+        <translation>Çıkarıldı</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Plug it in again to use it.</source>
+        <comment>A drive that was ejected</comment>
+        <translation>Kullanmak için yeniden takın.</translation>
+    </message>
+    <message>
+        <location line="+48"/>
         <source>Stop looking</source>
         <translation>Aramayı durdur</translation>
     </message>
@@ -9121,7 +9133,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+3"/>
         <source>Packages on this drive</source>
-        <translation>Bu bellekteki paketler</translation>
+        <translation>Bu sürücüdeki paketler</translation>
     </message>
     <message>
         <location line="+4"/>
@@ -9129,7 +9141,7 @@ Bu geri alınamaz.</translation>
         <translation>Kullanmayı bırak…</translation>
     </message>
     <message>
-        <location line="+260"/>
+        <location line="+269"/>
         <source>Why</source>
         <translation>Neden</translation>
     </message>
@@ -9139,7 +9151,7 @@ Bu geri alınamaz.</translation>
         <translation>Kullanmayı bırak…</translation>
     </message>
     <message>
-        <location line="-311"/>
+        <location line="-320"/>
         <location line="+6"/>
         <source>Read-only</source>
         <translation>Salt okunur</translation>
@@ -9160,7 +9172,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu sürücü okunurken yeniden tarama kullanılamaz.</translation>
     </message>
     <message>
-        <location line="+160"/>
+        <location line="+170"/>
         <source>This console</source>
         <translation>Bu konsol</translation>
     </message>
@@ -9185,13 +9197,13 @@ Bu geri alınamaz.</translation>
         <translation>Sistem</translation>
     </message>
     <message>
-        <location line="-496"/>
-        <location line="+496"/>
+        <location line="-516"/>
+        <location line="+516"/>
         <source>Other</source>
         <translation>Diğer</translation>
     </message>
     <message>
-        <location line="-507"/>
+        <location line="-527"/>
         <source>Plug it in again</source>
         <translation>Yeniden takın</translation>
     </message>
@@ -9206,7 +9218,7 @@ Bu geri alınamaz.</translation>
         <translation>Burada bir şey bulunamadı</translation>
     </message>
     <message>
-        <location line="+500"/>
+        <location line="+520"/>
         <source>Drives</source>
         <translation>Sürücüler</translation>
     </message>

@@ -593,6 +593,7 @@ SettingsPane {
 
     // The volume whose menu was opened last, "" once that drive went: the next one can have its id (Storage.volumeGone).
     property string menuVolume
+    property bool menuDriveGone: false
     surfaceOptions: ({
         rows: id => pane.volumeOptionRows(id),
         title: id => pane.labelOf(id),
@@ -625,7 +626,7 @@ SettingsPane {
         target: Storage
         function onVolumeGone(id) {
             if (id === pane.menuVolume)
-                pane.menuVolume = ""
+                pane.menuDriveGone = true
         }
         function onFinished(op, id, status) {
             if (op === "eject" && id === pane.ejectingId) {
@@ -638,6 +639,10 @@ SettingsPane {
         }
         function onVolumesChanged() {
             pane.syncRows()
+            if (pane.menuDriveGone) {       // after the rows: the menu gives the focus back to one that stays
+                pane.menuDriveGone = false
+                pane.menuVolume = ""
+            }
             pane.pumpScan(false)
         }
         function onScansChanged() {

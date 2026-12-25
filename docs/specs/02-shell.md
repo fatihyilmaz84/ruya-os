@@ -536,13 +536,15 @@ see these rows. "Look for new games" calls `AddLocation` again (with the same PI
 shows and again on `LocationsChanged`; `EntriesChanged` reads only the first, a drive that comes or goes only the second. A
 read that is asked for while one is on its way follows it, once. A failed read leaves what is shown. `AddLocation` can take
 minutes: the card is busy meanwhile, a second one for the same drive is not sent, and when the pane is gone the answer is a
-toast. A drive is known by its volume and its location, so its row says "Not connected" as soon as the drive goes.
+toast. A drive is known by its volume and its location, so its row says "Not connected" as soon as the drive goes. An SD card
+stays in its reader after Eject, listed and not mounted: it keeps its one row, which says "Ejected".
 
 A volume's id is a place (udisks' path of the partition): the next drive can get the id of the one that was pulled. `Storage`
 compares each list with the one before, by `drive` and `fs_uuid` too, and sends `volumeGone(id)` before the new list is
-announced. `GameDrives` then forgets what it knew by that id (the location stays, as away, also while `LocationDrives` fails; an
-answer on its way is not taken), and a `GameDriveCard` that asks about the drive ends its question: nothing is sent for the
-next drive. What is on its way, and its answer, is for the profile that asked; a guest sees none of it.
+announced. `GameDrives` then forgets what it knew by that id (the location stays, as away, also while `LocationDrives` fails; a
+read on its way is not taken), the drive's open menu closes, and a `GameDriveCard` that asks about the drive ends its question: nothing is sent for the
+next drive. Every `AddLocation` and `RemoveLocation` has a token. The card that asked holds it and shows that answer only; one
+whose card is gone is a toast. What is on its way, and its answer, is for the profile that asked; a guest sees none of it.
 
 **Eject.** Before `Eject` the shell asks `HeldOpen` and `EntriesOn` for the volume, and looks for a move or check that uses it.
 

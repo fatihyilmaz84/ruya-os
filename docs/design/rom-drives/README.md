@@ -77,7 +77,7 @@ drive name is "the drive". In Turkish a drive name never takes a suffix: "SANDIS
 | Code | EN | TR |
 |---|---|---|
 | `ok`, `not-found` | the card closes; toast "SANDISK no longer used", with games "Its games are still on the drive." | "SANDISK kullanılmıyor", "Oyunları hâlâ sürücüde." |
-| `busy` | Games on it are being moved or searched for. Wait until that is done, or stop it. (Try again) | Üzerindeki oyunlar taşınıyor ya da aranıyor. Bitmesini bekleyin ya da durdurun. |
+| `busy` | It is being searched for games. Wait until that is done, or stop it. (Try again) | Bu sürücüde oyun aranıyor. Bitmesini bekleyin ya da durdurun. |
 | `invalid-argument`, `failed` | This could not be saved. Try again. (Try again) | Bu kaydedilemedi. Yeniden deneyin. |
 
 **Move** (`Move`; the card closes and the app shows the sentence in its own place for refusals)

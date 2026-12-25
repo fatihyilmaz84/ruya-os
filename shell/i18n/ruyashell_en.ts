@@ -2877,7 +2877,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameDriveCard</name>
     <message>
-        <location filename="../qml/GameDriveCard.qml" line="+43"/>
+        <location filename="../qml/GameDriveCard.qml" line="+44"/>
         <source>%1 is still in use for games</source>
         <translation>%1 is still in use for games</translation>
     </message>
@@ -2922,8 +2922,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>You can move games to it and play them from it.</source>
-        <translation>You can move games to it and play them from it.</translation>
+        <source>You can play games from it.</source>
+        <translation>You can play games from it.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -3056,8 +3056,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+6"/>
-        <source>Games on it are being moved or searched for. Wait until that is done, or stop it.</source>
-        <translation>Games on it are being moved or searched for. Wait until that is done, or stop it.</translation>
+        <source>It is being searched for games. Wait until that is done, or stop it.</source>
+        <translation>It is being searched for games. Wait until that is done, or stop it.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -3159,7 +3159,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameDrives</name>
     <message>
-        <location filename="../qml/GameDrives.qml" line="+208"/>
+        <location filename="../qml/GameDrives.qml" line="+205"/>
         <source>Its games are still on the drive.</source>
         <translation>Its games are still on the drive.</translation>
     </message>
@@ -9017,7 +9017,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>StoragePane</name>
     <message>
-        <location filename="../qml/StoragePane.qml" line="+408"/>
+        <location filename="../qml/StoragePane.qml" line="+411"/>
         <source>%1 is still in use. Close what uses it and try again.</source>
         <translation>%1 is still in use. Close what uses it and try again.</translation>
     </message>
@@ -9037,24 +9037,23 @@ This can&apos;t be undone.</translation>
         <translation>This drive&apos;s format is not supported. Format it as exFAT on a computer to use it here.</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <location line="+9"/>
+        <location line="+6"/>
         <source>Not supported</source>
         <translation>Not supported</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+21"/>
         <source>%1 free of %2</source>
         <translation>%1 free of %2</translation>
     </message>
     <message>
-        <location line="-314"/>
-        <location line="+36"/>
+        <location line="-326"/>
+        <location line="+37"/>
         <source>Games</source>
         <translation>Games</translation>
     </message>
     <message>
-        <location line="-35"/>
+        <location line="-36"/>
         <source>Backups</source>
         <translation>Backups</translation>
     </message>
@@ -9100,7 +9099,7 @@ This can&apos;t be undone.</translation>
         <translation>Setting up…</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>Not finished</source>
         <translation>Not finished</translation>
     </message>
@@ -9124,7 +9123,8 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+1"/>
+        <location line="-5"/>
+        <location line="+6"/>
         <source>%n game(s)</source>
         <translation>
             <numerusform>%n game</numerusform>
@@ -9147,24 +9147,36 @@ This can&apos;t be undone.</translation>
         <translation>Could not read this drive</translation>
     </message>
     <message>
-        <location line="+256"/>
+        <location line="+266"/>
         <source>%1 free</source>
         <comment>The free space of a drive, a size</comment>
         <translation>%1 free</translation>
     </message>
     <message>
-        <location line="-195"/>
+        <location line="-210"/>
         <source>Plug it in to play them</source>
         <comment>Under a drive with games that is not connected</comment>
         <translation>Plug it in to play them</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+7"/>
         <source>Not connected</source>
         <translation>Not connected</translation>
     </message>
     <message>
-        <location line="+227"/>
+        <location line="+185"/>
+        <source>Ejected</source>
+        <comment>The state of a drive that is still in its reader</comment>
+        <translation>Ejected</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Plug it in again to use it.</source>
+        <comment>A drive that was ejected</comment>
+        <translation>Plug it in again to use it.</translation>
+    </message>
+    <message>
+        <location line="+48"/>
         <source>Stop looking</source>
         <translation>Stop looking</translation>
     </message>
@@ -9189,7 +9201,7 @@ This can&apos;t be undone.</translation>
         <translation>Stop using for games…</translation>
     </message>
     <message>
-        <location line="+260"/>
+        <location line="+269"/>
         <source>Why</source>
         <translation>Why</translation>
     </message>
@@ -9199,7 +9211,7 @@ This can&apos;t be undone.</translation>
         <translation>Stop using…</translation>
     </message>
     <message>
-        <location line="-311"/>
+        <location line="-320"/>
         <location line="+6"/>
         <source>Read-only</source>
         <translation>Read-only</translation>
@@ -9220,7 +9232,7 @@ This can&apos;t be undone.</translation>
         <translation>Rescan is not available while this drive is being read.</translation>
     </message>
     <message>
-        <location line="+160"/>
+        <location line="+170"/>
         <source>This console</source>
         <translation>This console</translation>
     </message>
@@ -9245,13 +9257,13 @@ This can&apos;t be undone.</translation>
         <translation>System</translation>
     </message>
     <message>
-        <location line="-496"/>
-        <location line="+496"/>
+        <location line="-516"/>
+        <location line="+516"/>
         <source>Other</source>
         <translation>Other</translation>
     </message>
     <message>
-        <location line="-507"/>
+        <location line="-527"/>
         <source>Plug it in again</source>
         <translation>Plug it in again</translation>
     </message>
@@ -9266,7 +9278,7 @@ This can&apos;t be undone.</translation>
         <translation>Nothing found here</translation>
     </message>
     <message>
-        <location line="+500"/>
+        <location line="+520"/>
         <source>Drives</source>
         <translation>Drives</translation>
     </message>
