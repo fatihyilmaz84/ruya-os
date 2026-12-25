@@ -113,6 +113,8 @@ When the player chooses "Close game" in Ruya Hub, or the console must stop it, t
 4. waits up to **30 seconds** (`STOP_GRACE`, RUY-736; it was 5 s before; counted from the moment the `SIGTERM` is sent, after the thaw (T-466), so a slow thaw of a large game does not shorten the time you get; at power off they count from the `Stopping` instead, so the save window is part of them, see [Power off](#suspend-profile-switch-and-sleep));
 5. if anything is still running, sends **SIGKILL** to the whole group.
 
+A Windows game in a `.play` package cannot use these 30 seconds: Wine ends its programs at the `SIGTERM` ([What the launcher guarantees](play-packages.md#what-the-launcher-guarantees)).
+
 **Force quit (RUY-736).** The player does not have to wait the 30 seconds: while your game is closing the console shows the closing screen, and if your game has not ended **5 seconds** after Close game the screen offers **Force quit**. Those 5 seconds count from Close game, not from the `SIGTERM`: a registered game that uses its whole save window gets its `SIGTERM` at about the moment Force quit is offered (a change of the closing screen is planned, RUY-1110). If the player takes it, the shell calls `Session1.Kill(instance)` and your game gets **SIGKILL** at once (every process, as in step 5), with no further chance to save; `reason` is then `killed`. So treat the first 5 seconds as the time you can count on: save and exit well within them. The player may also choose Wait at Home, which leaves you the rest of the 30 seconds.
 
 Then it announces `AppExited(instance, app_id, exit_code, reason)` and the shell updates. The `reason`:

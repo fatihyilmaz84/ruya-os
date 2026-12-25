@@ -399,12 +399,14 @@ A Windows game keeps its saves in a Wine **prefix**, a fake `C:` drive. The cons
 
 Every installed package starts through the console's launcher, `ruya-play-launch`, inside your game's sandbox and as the player's profile user. What you can rely on:
 
-- **No shell.** The launcher `exec`s a plain argument list: `run.command` after placeholder substitution, behind the runner's program for Windows games (Wine: `<wine> <your command>`; Proton: `<proton> waitforexitandrun <your command>`). Quotes, `*`, `;` and `$VAR` reach your program as written.
+- **No shell.** The launcher starts a plain argument list: `run.command` after placeholder substitution, behind the runner's program for Windows games (Wine: `<wine> <your command>`; Proton: `<proton> waitforexitandrun <your command>`). Quotes, `*`, `;` and `$VAR` reach your program as written.
 - **Working folder:** `run.cwd`, else `${payload}` (`/app/payload`).
 - **Placeholders**, the only substitutions: `${payload}` (`/app/payload`), `${data}` (`$XDG_DATA_HOME`, your per-profile data folder), `${config}` (`$XDG_CONFIG_HOME`), `${prefix}` (the Wine or Proton prefix), `${disc}` (the first of `run.discs`), *experimental* `${game}` (the game tree of a package with `run.writable`, [A game that writes next to its program](windows-games.md#a-game-that-writes-next-to-its-program); `run.game_placeholder_without_writable` without it), `${component:<id>}` (the folder of the runner that component got) and, *experimental*, `${rom}` (the player's own copy of the game your `requires.rom` names, opened by the console for this run: [below](#ports-that-need-the-players-rom); `run.rom_placeholder_without_requires` without `requires.rom`, and never your working folder). Anything else, `${HOME}` or `$data` for example, stays literal. A named placeholder with no value for your runner (`${prefix}` in a native game) stops the launch with `launch.placeholder`. Values of `run.env` are not substituted: `${rom}` there stays those six characters.
-- **Environment**, in this order: the sandbox's own variables, then your `run.env` (its deny list, see the [field reference](#field-reference)), then the launcher's. Wine gets `WINEPREFIX`, `WINESERVER` and `WINELOADER`, plus `WINEARCH` from `run.prefix.arch` only on the launch that creates the prefix. Proton gets `STEAM_COMPAT_DATA_PATH` (`${data}/proton`) and `STEAM_COMPAT_CLIENT_INSTALL_PATH` (`${data}/proton/client`), and no `WINEPREFIX`, because Proton derives its own (`${data}/proton/pfx`); it also gets `SteamAppId=0` and `SteamGameId=0`, because a game outside Steam has no Steam id and GE-Proton's `protonfixes` needs one (it applies only its defaults for `0`). Every game gets `PWD`, the working folder it is started in.
+- **Environment**, in this order: the sandbox's own variables, then your `run.env` (its deny list, see the [field reference](#field-reference)), then the launcher's. Wine gets `WINEPREFIX`, `WINESERVER` and `WINELOADER`, plus `WINEARCH` from `run.prefix.arch` only on the launch that creates the prefix. Proton gets `STEAM_COMPAT_DATA_PATH` (`${data}/proton`) and `STEAM_COMPAT_CLIENT_INSTALL_PATH` (`${data}/proton/client`), and no `WINEPREFIX`, because Proton derives its own (`${data}/proton/pfx`); it also gets `SteamAppId=0` and `SteamGameId=0`, because a game outside Steam has no Steam id and GE-Proton's `protonfixes` needs one (it applies only its defaults for `0`). A Windows game (not its setup steps) also gets `WINEDEBUG=-all,err+all`, Wine's error lines alone, unless your `run.env` sets `WINEDEBUG` or `PROTON_LOG` ([why](#a-windows-game-that-dies-while-it-loads)). Every game gets `PWD`, the working folder it is started in.
 - **Setup steps:** a step with `"once": true` runs once per prefix (once per profile for a runner without a prefix); a step without it runs at every launch, before the game. Each step gets 10 minutes.
 - **A failure of the launcher** is exit status 125, which you cannot declare as your own ([below](#how-your-game-ends)), and one sentence in the journal, for example "The game's first-time setup step vcredist ended with code 3." The player never sees that sentence or anything else of your text; what the player is told is [below](#when-your-game-does-not-start). After a failed setup step the game does not start, and the next launch tries the step again.
+- **A Windows game ends with its last process, and a Stop does not wait for Wine's helpers.** The launcher waits for your program, and for everything that your program started before it ended. Without a Stop it ends nothing itself, so a game that starts itself again goes on. After a Stop, once the program and Wine's server are gone, what is still there is ended after 1 second. If Wine's server crashes and leaves a process behind, the game counts as running until the player stops it. A native game, an emulator or an engine ends with its last process.
+- **A Windows game has no time to save on a Stop.** Close game and power off send `SIGTERM` to every process of the game, Wine's server too, and Wine ends every Windows program with it at once: your program gets no message and no chance to save. The [30 seconds](fullscreen-and-lifecycle.md#stopping-quit-crashed-killed) that a native game can use to save are of no use to it. So save while the game is played: at every checkpoint, after every change of a setting, when a menu opens, and with a short autosave interval. If you package a game that saves only when it quits, tell the player in its description to quit from the game's own menu.
 - **`${data}/.ruya-play/` belongs to the launcher**: its status file `state.json` and the epoch backups. Do not write there. If `state.json` is damaged, the launcher reads it as epoch 0: an existing prefix is rebuilt with your `data.saves` kept, and setup runs again.
 
 ## When your game does not start
@@ -422,6 +424,21 @@ When the console's launcher fails for a reason the player can act on, the toast 
 
 Every other failure of the launcher, and every failure of your game, is "<name> crashed".
 Only a run that ended with 125 has a code, and a code outside this table is ignored.
+
+### A Windows game that dies while it loads
+
+*Built and checked on the host with the console's Wine 11; the run on a console is pending.* A Windows program that cannot load a DLL, or crashes before its first picture, shows the player only "<name> crashed". When it ends with an error within 60 seconds of its start, the journal has the last lines it wrote to stderr, at most 8 of 256 characters each. For a program that needs a DLL nobody has:
+
+```
+ruya-play-launch: the game ended with status 53 after 5 s; the last it said:
+ruya-play-launch: | 00d8:err:module:import_dll Library NOSUCH.dll (which is needed by L"Hop.exe") not found
+ruya-play-launch: | 00d8:err:module:loader_init Importing dlls for L"Hop.exe" failed, status c0000135
+```
+
+- A path in the player's home is cut to its last part. Paths under `/app` stay whole.
+- Nothing is kept of a game that runs longer, ends normally (0 or a declared [exit code](#how-your-game-ends)) or is stopped: the stderr of a Windows game is not in the journal otherwise.
+- For more, set `WINEDEBUG` in `run.env` of a test build, for example `"WINEDEBUG": "err+all,+loaddll"` to see every DLL as it loads. Take it out before you publish: each line costs time.
+- A mod or an add-on may make a folder beside your program, such as `CrashDumps`, and fail when it cannot. List that folder in `run.writable` ([A game that writes next to its program](windows-games.md#a-game-that-writes-next-to-its-program)).
 
 ## How your game ends
 
@@ -616,7 +633,7 @@ Installing and starting a package both work on the console image. Both were chec
 2. **Install.** Put the package on a USB drive and open "Install from USB" (the Store's toolbar, or the drive in Settings, Storage). The page shows the trust badge, the signer, the permissions in plain words and the size, and for an update what it adds. A profile that is not an admin's needs an admin's PIN. Developer mode (Settings, System; admins only) lets an **unsigned** package install; a signed one does not need it.
 3. **The first install needs the network** when the console does not have your game's Flatpak runtime yet (`org.freedesktop.Platform`, and for `wine` and `proton` its 32-bit parts): it is downloaded from Flathub. Without a network the install fails with `platform.offline`, and nothing is left behind.
 4. **Start it** from Games. A Windows game has a "Compatibility" row in the game's options: the runner in use, the versions, and "Package default", "Bundled" or "System".
-5. **When it does not start,** read the journal: the launcher's lines begin with `ruya-play-launch:`, and your game's own output is there too ([Testing and debugging](testing-and-debugging.md#where-things-are)).
+5. **When it does not start,** read the journal: the launcher's lines begin with `ruya-play-launch:`, and the output of a native game, an emulator or an engine is there too; of a Windows game only [why it died while it loaded](#a-windows-game-that-dies-while-it-loads) ([Testing and debugging](testing-and-debugging.md#where-things-are)).
 
 Planned: a `ruya-pack run` that starts a package without installing it (there is no such subcommand), and a line on the launch splash that says a setup step is running.
 
@@ -627,14 +644,14 @@ Every command prints problems as `error[<code>] at <path>: <message>` followed b
 Common ones first:
 
 - `art.too_small`: the placeholder icon from `init` is still there; use an image of at least 512x512.
-- `package.no_table` or `package.hash_mismatch`: run `ruya-pack build` again; `play.files` must match the folder.
+- `package.no_table` or `package.hash_mismatch`: run `ruya-pack build` again; `play.files` must match the folder. A package that has a `play.sig` but no `play.files` was built once and lost a file, so it is `package.missing_file`.
 - `path.case_collision`: two files differ only by letter case; rename one.
 - `resolve.no_system_runner`, `resolve.system_too_old`: the OS's Wine or Proton does not satisfy `min`; lower `min`, or bundle a copy and use `prefer-system` or `newest`.
 - `licence.text_missing` and `licence.source_missing`: see "Legal duties".
 - `sig.*`: the package was changed after signing; build and sign again.
 - `trust.needs_developer_mode`: an unsigned package; sign it or turn on developer mode on the console.
 - `ceiling.refused`: an unsigned package asked for a high-risk permission.
-- `run.needs_multiarch` (a warning): the program is a 32-bit one; ask for `permissions.multiarch`, or the console's sandbox kills it.
+- `run.needs_multiarch` (a warning): the program is a 32-bit one; ask for `permissions.multiarch`, or the console's sandbox kills it. With `run.prefix.arch: "win32"` that is every .NET program too, also one built for any processor.
 
 <!-- catalogue:start -->
 

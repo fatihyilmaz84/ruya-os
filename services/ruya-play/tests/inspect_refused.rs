@@ -27,16 +27,26 @@ fn a_package_that_was_never_built_says_so_first() {
         std::fs::write(file, bytes).unwrap();
     }
     std::fs::write(dir.path().join("play.json"), fx.manifest.to_string()).unwrap();
-    let root = dir.path().to_path_buf();
-    let report = inspect(Pkg::Custom(Arc::new(move || {
-        Box::new(FolderSource::new(&root))
-    })));
+    let read = || {
+        let root = dir.path().to_path_buf();
+        inspect(Pkg::Custom(Arc::new(move || {
+            Box::new(FolderSource::new(&root))
+        })))
+    };
+    let report = read();
     assert_eq!(report.verdict, JobStatus::InvalidPackage);
     assert_eq!(report.problems[0].code, "package.no_table");
     assert_eq!(
         report.log_lines("inspect-1")[0],
         "ruya-play: inspect-1 invalid-package: package.no_table play.files: The package has no play.files at its root."
     );
+
+    // A signature says that it was built: this copy lost its table, so it is damaged (RUY-2280).
+    std::fs::write(dir.path().join("play.sig"), b"{}").unwrap();
+    let report = read();
+    assert_eq!(report.verdict, JobStatus::InvalidPackage);
+    assert_eq!(report.problems[0].code, "package.missing_file");
+    assert_eq!(report.problems[0].path, "play.files");
 }
 
 #[test]

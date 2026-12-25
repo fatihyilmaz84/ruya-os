@@ -4675,6 +4675,62 @@ echo "$got" | grep -q 'FAIL: check.txt says edition=2 after the rollback, want 1
 got="$(lwr_run lostsave)"
 echo "$got" | grep -q 'FAIL: launches is 1 after the rollback, not 4' && echo "$got" | grep -q 'FAIL: beside.txt after the rollback' && pass "launch-windows rollback step: a save that restarted at 1 FAILs (prefix and game tree)" || fail "launch-windows rollback step: a lost save was not caught: $got"
 grep -c 'launch_windows_rollback "\$app"' "$here/vm-play-check.sh" | grep -qx 1 && [ "$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh" | grep -A1 'launch_windows_rollback' | tail -1 | sed 's/^ *//')" = 'offline off "$work" && lrouted=0 || bad "the default routes could not be restored"' ] && pass "vm-play-check.sh launch-windows runs the rollback step inside its offline window, no new mode" || fail "vm-play-check.sh: the rollback step is not called once before the routes come back"
+# RUY-2272 and RUY-2273: the last step of launch-windows against a stubbed world: a game that dies while it loads and
+# says why, then the Stop of a running one. A clock of its own: `date +%s` reads $w/clock, which a Stop moves.
+lwe_run() { # <good|slow|silent|home|chatty|nohelper>: the step's output, then its exit code
+    local w="$tmp/lwe" m="$1"
+    rm -rf "$w"; mkdir -p "$w/state/incoming" "$w/work"; echo 100 > "$w/clock"
+    : > "$w/journal"; [ "$m" = chatty ] && echo "ruya-play-launch: | err: chatter" > "$w/journal"
+    (
+        fail=0; state="$w/state"; work="$w/work"; lprof=p7
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
+        date() { cat "$w/clock"; }
+        journalctl() { cat "$w/journal"; }
+        pgrep() { echo "pgrep $*" >> "$w/log"; echo 7; }
+        sleep() { SECONDS=$((SECONDS + 30)); }
+        install() { cp "$3" "$4"; }
+        install_wait() { python3 -c 'import json, sys, zipfile; m = json.loads(zipfile.ZipFile(sys.argv[1]).read("play.json")); print("install", m["build"], m["run"]["command"][0])' "$1" | tr -d '\r' >> "$w/log"; echo ok; }
+        start_app() { echo "start $2" >> "$w/log"; }
+        expect_exit() {
+            echo "exit $2 $4" >> "$w/log"
+            case "$m" in
+                silent) : ;;
+                home) printf '%s\n' 'ruya-play-launch: | err: L"Z:\\home\\ruya-p7\\x" needs NOSUCH.dll' > "$w/journal" ;;
+                *) echo 'ruya-play-launch: | err:module:import_dll Library NOSUCH.dll not found' > "$w/journal" ;;
+            esac
+        }
+        stop_wait() { echo "stop $2" >> "$w/log"; [ "$m" = slow ] && echo 131 > "$w/clock" || echo 102 > "$w/clock"; }
+        eval "$(sed -n '/^bump_build() {/,/^}/p; /^patch_manifest() {/,/^}/p; /^up_within() {/,/^}/p; /^told_lines() {/p; /^launch_windows_ends() {/,/^}/p' "$here/vm-play-check.sh")"
+        if [ "$m" = nohelper ]; then pad_helper() { return 1; }; else pad_helper() { return 0; }; fi
+        launch_windows_ends play.x "$lwe_pkg" 6 then
+        echo "rc=$? fail=$fail"
+    ) 2>&1
+}
+lwe_pkg="$tmp/lwe-in.zip"
+python3 - "$lwe_pkg" <<'PY'
+import hashlib, json, sys, zipfile
+exe = b"MZ\0WS2_32.dll\0"
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("play.json", json.dumps({"id": "x", "build": 5, "run": {"command": ["${game}/Program/check.exe"]}}))
+    z.writestr("play.files", json.dumps({"p": "payload/Program/check.exe", "s": len(exe), "h": hashlib.sha256(exe).hexdigest(), "t": "f"}) + "\n")
+    z.writestr("payload/Program/check.exe", exe)
+PY
+got="$(lwe_run good)"
+[ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && [ "$(tr '\n' ',' < "$tmp/lwe/log")" = 'install 6 ${game}/Program/check.exe,start 6,exit 6 [1-9]* crashed,install 7 ${game}/Program/hello.exe,start 7,pgrep -x hello.exe,stop 7,start 8,stop 8,' ] \
+    && pass "launch-windows end step: a good world passes: the game without its DLL (6), the Stop (7), a start right after (8)" || fail "launch-windows end step: '$got', calls '$(tr '\n' ',' < "$tmp/lwe/log")'"
+got="$(python3 -c '
+import hashlib, json, sys, zipfile
+z = zipfile.ZipFile(sys.argv[1]); b = z.read("payload/Program/check.exe"); e = json.loads(z.read("play.files"))
+print(b == b"MZ\0NOSUCH.dll\0", e["h"] == hashlib.sha256(b).hexdigest())' "$tmp/lwe/work/launchwindows-nodll.play.zip" | tr -d '\r')"
+[ "$got" = "True True" ] && pass "vm-play-check.sh bump_build with two texts changes that text alone, and the table line" || fail "bump_build with two texts: '$got'"
+bash "$here/vm-play-check.sh" bumpbuild "$lwe_pkg" "$tmp/lwe-no.zip" Program/check.exe OTHER.dll x >/dev/null 2>&1 && fail "bump_build takes a text the file does not have" || pass "vm-play-check.sh bump_build refuses a text the file does not have"
+expect_contains "launch-windows end step: a Stop that took systemd's timeout FAILs" "$(lwe_run slow)" "FAIL: it took 31 s"
+expect_contains "launch-windows end step: a journal without the reason FAILs" "$(lwe_run silent)" "FAIL: the journal does not name NOSUCH.dll"
+expect_contains "launch-windows end step: a path of the player's home FAILs" "$(lwe_run home)" "FAIL: a line has a path of the player's home"
+expect_contains "launch-windows end step: lines of a normal game FAIL" "$(lwe_run chatty)" "FAIL: the journal has lines of a normal game"
+got="$(lwe_run nohelper)"
+echo "$got" | grep -q '^NOTE: no winedevice.exe' && [ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && pass "launch-windows end step: a start without the pad helper is a NOTE, not a proof" || fail "launch-windows end step: no helper: '$got'"
+grep -q 'ruya-play-launch: {line}' "$here/../services/ruya-play-launch/src/linux.rs" && grep -qF 'os.log(&format!("| {line}"))' "$here/../services/ruya-play-launch/src/supervise.rs" && pass "launch-windows looks for the lines as the launcher writes them (ruya-play-launch: | ...)" || fail "the launcher's lines and told_lines disagree"
 # RUY-1342: check.exe has no window, so SetRoute "app" never makes the profile's virtual pad: launch-windows
 # asks for it with Input1.PreparePads(app, profile) as the shell does, once the held pad is seated, and
 # asserts the answer. The fake as_shell prints the call and answers PP_REPLY.

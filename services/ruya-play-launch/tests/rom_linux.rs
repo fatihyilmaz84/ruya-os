@@ -187,9 +187,10 @@ impl SilentDoor {
 }
 
 /// The code a launch's ROM step ends with on the bus `listener` is, `serve` answering it; the
-/// launcher's calls are bounded by `LIMIT`. A step that does not end is red, not a hung test.
-fn code_on(serve: fn(std::os::unix::net::UnixStream)) -> String {
-    const LIMIT: Duration = Duration::from_millis(500);
+/// launcher opens the bus within `open` and each call is bounded by `CALL`. A step that does not end
+/// is red, not a hung test.
+fn code_on(open: Duration, serve: fn(std::os::unix::net::UnixStream)) -> String {
+    const CALL: Duration = Duration::from_millis(500);
     let (_d, dir) = tmp();
     let path = format!("{dir}/bus");
     let listener = UnixListener::bind(&path).expect("a socket to connect to");
@@ -205,20 +206,20 @@ fn code_on(serve: fn(std::os::unix::net::UnixStream)) -> String {
                 size: None,
             }],
         };
-        let mut door = LinuxDoor::at(format!("unix:path={path}"), LIMIT);
+        let mut door = LinuxDoor::at(format!("unix:path={path}"), open, CALL);
         let got = rom::fetch(&mut FakeOs::new(), &mut door, &need, &Default::default());
         let _ = done.send(got.expect_err("no ROM from a silent door").code);
     });
     ended
-        .recv_timeout(Duration::from_secs(10))
+        .recv_timeout(Duration::from_secs(60))
         .expect("the ROM step ends within its bound")
 }
 
 #[test]
 fn a_bus_that_never_answers_is_no_bus() {
-    let code = code_on(|stream| {
+    let code = code_on(Duration::from_millis(500), |stream| {
         // Holds the connection and says nothing.
-        thread::sleep(Duration::from_secs(30));
+        thread::sleep(Duration::from_secs(120));
         drop(stream);
     });
     assert_eq!(code, codes::BUS);
@@ -226,7 +227,8 @@ fn a_bus_that_never_answers_is_no_bus() {
 
 #[test]
 fn a_door_that_never_answers_fails_the_launch() {
-    let code = code_on(|stream| {
+    // The bus is there and may take its time to say so on a busy machine; the door is what is silent.
+    let code = code_on(Duration::from_secs(30), |stream| {
         let _bus = zbus::block_on(
             zbus::connection::Builder::async_io_unix_stream(stream)
                 .server(zbus::Guid::generate())
@@ -239,7 +241,7 @@ fn a_door_that_never_answers_fails_the_launch() {
                 .build(),
         )
         .expect("the launcher's connection");
-        thread::sleep(Duration::from_secs(30));
+        thread::sleep(Duration::from_secs(120));
     });
     assert_eq!(code, codes::FAILED);
 }

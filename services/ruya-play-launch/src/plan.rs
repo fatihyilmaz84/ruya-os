@@ -10,7 +10,8 @@
 //!   `WINESERVER`, `WINELOADER` and, only when this launch creates the prefix, `WINEARCH`; proton
 //!   `STEAM_COMPAT_DATA_PATH` and `STEAM_COMPAT_CLIENT_INSTALL_PATH`, plus `SteamAppId=0` and
 //!   `SteamGameId=0` (no Steam game id outside Steam; protonfixes needs one); every kind gets
-//!   `PWD`, the working folder of the command.
+//!   `PWD`, the working folder of the command. The game itself (no setup step) also gets
+//!   `WINEDEBUG` ([`WINE_ERRORS`]) unless `WINEDEBUG` or `PROTON_LOG` is set already.
 //! * **Prefix** (wine, proton): `runner::prefix_dir`. A missing prefix is created from
 //!   `run.prefix.template` (copied, then `dosdevices`), else by the runner; a prefix made for a
 //!   lower `run.prefix.epoch` is rebuilt with the `prefix:` saves kept.
@@ -26,6 +27,7 @@ use crate::game;
 use crate::os::{join, Command};
 use crate::runners::FoundRunner;
 use crate::state::{RunnerInUse, State};
+use crate::windows::Server;
 use crate::Failure;
 use ruya_play_format::manifest::{placeholders, Component, Manifest, SetupStep};
 use ruya_play_format::resolve::{self, Chosen, Note, Override};
@@ -36,6 +38,9 @@ use std::collections::BTreeMap;
 pub const APP: &str = "/app";
 /// `${payload}`.
 pub const PAYLOAD: &str = "/app/payload";
+
+/// `WINEDEBUG` for a game whose package sets none: every channel's errors, nothing else.
+pub const WINE_ERRORS: &str = "-all,err+all";
 
 /// Everything [`plan`] decides from.
 pub struct Inputs<'a> {
@@ -115,6 +120,8 @@ pub struct Plan {
     pub data: String,
     /// The prefix, for wine and proton.
     pub prefix: Option<PrefixPlan>,
+    /// How the Wine server is known, for wine and proton.
+    pub server: Option<Server>,
     /// The runner of `run.component` (none for native).
     pub runner: Option<RunnerInUse>,
     /// Facts worth a log line (the override did not apply, a fence).
@@ -454,6 +461,7 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
     let mut wrapper: Vec<String> = Vec::new();
     let mut setup_wrapper: Vec<String> = Vec::new();
     let mut then: Option<Vec<String>> = None;
+    let mut server = None;
     match (run.runner.as_str(), main.map(|r| (&r.path, &r.entry))) {
         ("wine", Some((root, Entry::Wine { wine, wineserver }))) => {
             let (wine, wineserver) = (join(root, wine), join(root, wineserver));
@@ -469,6 +477,7 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
                     env.insert("WINEARCH".into(), arch.clone());
                 }
             }
+            server = Some(Server::new(Some(&wineserver)));
             wrapper = vec![wine.clone()];
             setup_wrapper = vec![wine];
             then = Some(vec![wineserver, "-w".into()]);
@@ -489,6 +498,7 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
             // WINEPREFIX is the platform's (05 §6.3): Proton derives its own from
             // STEAM_COMPAT_DATA_PATH, so an inherited one is not passed on.
             env.remove("WINEPREFIX");
+            server = Some(Server::new(None));
             wrapper = vec![proton.clone(), "waitforexitandrun".into()];
             setup_wrapper = vec![proton, "run".into()];
         }
@@ -502,7 +512,7 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
     }
 
     let cwd = substitute(run.cwd.as_deref().unwrap_or("${payload}"), &places)?;
-    // The shell that would set PWD is not here (the launcher execs the game directly), and
+    // The shell that would set PWD is not here (the launcher starts the game directly), and
     // protonfixes reads it unguarded: it is the working folder every command below gets.
     env.insert("PWD".into(), cwd.clone());
     let command_of = |head: &[String], args: &[String]| -> Result<Command, Failure> {
@@ -526,12 +536,22 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
             then,
         }));
     }
-    let command = command_of(&wrapper, &run.command)?;
+    let mut command = command_of(&wrapper, &run.command)?;
+    if prefix.is_some()
+        && !["WINEDEBUG", "PROTON_LOG"]
+            .iter()
+            .any(|k| env.contains_key(*k))
+    {
+        // Wine's `err:` lines and no others (it adds `fixme:` by itself, Proton turns all off): the
+        // reason of a game that dies while it loads (`tail`). With PROTON_LOG Proton chooses its own.
+        command.env.insert("WINEDEBUG".into(), WINE_ERRORS.into());
+    }
     Ok(Plan {
         command,
         actions,
         data,
         prefix,
+        server,
         runner: main.map(|r| r.in_use.clone()),
         notes,
     })
