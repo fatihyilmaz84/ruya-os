@@ -454,7 +454,7 @@ Item {
         // The focused row is whole and clear of the fades that show; `saw` keeps which of them were met.
         function checkClear(way, saw) {
             const menu = find("systemPanel")
-            const box = find("hubListBox")
+            const box = find("hubRows")          // what clips the rows: it goes on under the box at the large sizes
             const fade = Theme.spaceL * tc.shell.u
             tryVerify(() => find("quickMenuItem_" + menu.currentRow)?.focused === true)
             const row = find("quickMenuItem_" + menu.currentRow)

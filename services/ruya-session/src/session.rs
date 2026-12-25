@@ -348,7 +348,7 @@ impl SaveWait {
 /// Which stop `stop_tree` makes (RUY-1099).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StopKind {
-    /// `Stop` (Close game): the save wait, then the SIGTERM and the whole `STOP_GRACE`.
+    /// `Stop` (Close app): the save wait, then the SIGTERM and the whole `STOP_GRACE`.
     Close,
     /// `stop_all` (power off): the save wait counts inside `STOP_GRACE`, so the bound of
     /// `shutdown::STOP_ALL_WAIT` holds.
@@ -1074,7 +1074,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     }
 
     /// `stop` (`StopKind::Close`) or the stop of `stop_all` (`StopKind::PowerOff`: the grace
-    /// counts from the `Stopping`, also for an instance whose Close game still waits for its save, or
+    /// counts from the `Stopping`, also for an instance whose Close app still waits for its save, or
     /// whose own wait settled while a child of it still waits).
     fn stop_tree(&mut self, instance: &str, clock: impl Clock, kind: StopKind) -> Status {
         let Some(at) = self.instances.iter().position(|i| i.unit == instance) else {
@@ -1250,7 +1250,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     /// Returns each instance asked, with the outcome; an app already stopping is `Ok` and keeps
     /// its grace. With `with_lifecycle` (RUY-1099) each one gets the save wait of `stop`, all at
     /// once, but its grace counts from its `Stopping`: the save window is part of `STOP_GRACE`
-    /// (an instance whose Close game still waits for its save too), so the bound of
+    /// (an instance whose Close app still waits for its save too), so the bound of
     /// `shutdown::STOP_ALL_WAIT` holds.
     pub fn stop_all(&mut self, clock: impl Clock + Copy) -> Vec<(String, Status)> {
         let units: Vec<String> = self.instances.iter().map(|i| i.unit.clone()).collect();
@@ -5617,7 +5617,7 @@ mod tests {
         let t1 = t0 + Duration::from_secs(3);
         s.tick(t1 - Duration::from_millis(1));
         assert!(!s.spawner.calls().contains(&format!("stop {unit}")));
-        // Settled: the SIGTERM, and Close game's whole grace starts now.
+        // Settled: the SIGTERM, and Close app's whole grace starts now.
         assert_eq!(s.saved(&unit, t1), Status::Ok);
         assert_eq!(s.spawner.calls().last(), Some(&format!("stop {unit}")));
         assert_eq!(s.saved(&unit, t1), Status::UnknownInstance, "settled once");
@@ -5724,7 +5724,7 @@ mod tests {
         assert_eq!(s.spawner.calls().last(), Some(&format!("stop {unit}")));
         // The answer that comes late changes nothing.
         assert_eq!(s.saved(&unit, t1), Status::UnknownInstance);
-        // Close game: the whole grace from the SIGTERM.
+        // Close app: the whole grace from the SIGTERM.
         killed_at(&mut s, &unit, t1 + STOP_GRACE);
     }
 

@@ -15,6 +15,8 @@ FocusScope {
     property bool active: false
     // The tab's name where it scrolls with the rows (04 §5.11 "Large UI sizes"), else "".
     property string heading: ""
+    // How far the rows go on under the region there, into the panel's padding.
+    property real overhang: 0
     // The focus is on the tab bar, not in the rows.
     property bool onBar: false
     // The row whose Options menu is open over the Hub ("" for none).
@@ -45,6 +47,7 @@ FocusScope {
         foot: tab.foot
         focusAfter: tab.focusAfter
         heading: tab.heading
+        overhang: tab.overhang
         onBar: tab.onBar
         anchoredKey: tab.optionsKey
         onUpRequested: tab.upRequested()

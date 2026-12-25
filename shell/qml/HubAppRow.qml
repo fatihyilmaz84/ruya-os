@@ -60,7 +60,8 @@ Item {
         }
         Text {
             objectName: "hubAppTime"
-            width: parent.width
+            // The longest line: it runs on under the mark, to the row's padding.
+            width: content.width - parent.x - Theme.spaceL * content.u
             text: content.timeText
             color: Theme.text
             font.pixelSize: Theme.typeCaption * content.u

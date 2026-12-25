@@ -408,7 +408,8 @@ FocusScope {
         width: menu.sheetWidth
         height: menu.sheetHeight
         radius: Theme.radiusL * menu.u
-        color: menu.overArt ? Theme.panel : Theme.glassOpaque
+        // No glass over what would read through it: art, or the rows of the panel it stands over for want of room.
+        color: menu.overArt || (menu.besideItem && menu.placedSide === "edge") ? Theme.panel : Theme.glassOpaque
 
         GlassLayers {
             objectName: "optionsLayers"

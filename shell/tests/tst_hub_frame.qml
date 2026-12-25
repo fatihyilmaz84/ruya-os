@@ -152,6 +152,10 @@ Item {
                 const y = (place(region)[1] - at[1]) / u, height = region.height / u
                 fuzzyCompare(y, inFrame ? 226 : 152, 0.1, key)
                 fuzzyCompare(y + height, at[3] / u - 36, 0.1, key + ": the region ends at the padding")
+                if (key !== "apps") {                          // its list ends over Home where that is fixed
+                    const rowsEnd = (place(find("hubRows"))[1] - at[1]) / u + find("hubRows").height / u
+                    fuzzyCompare(rowsEnd, at[3] / u - (inFrame ? 36 : 4), 0.1, key + ": with the name in the region its rows go on to 4 above the panel's bottom")
+                }
                 if (!inFrame)
                     compare(find("hubPanelTitleInRegion").text, bar().labels[bar().currentIndex], key + ": the name is the region's first line")
                 compare(find("hubRows").headerItem.height > 0, !inFrame)
@@ -275,6 +279,31 @@ Item {
                 fuzzyCompare(find("hubMoreBelow").height, full, 0.1, "no row has the ring: the whole fade")
                 keyClick(Qt.Key_Down)
                 tryVerify(() => ringClear() && nameWholeOrGone(), 2000, key + ": the first row again")
+            }
+        }
+
+        // At the largest sizes a row stands high enough that the next one's top shows under it, on every tab.
+        function test_the_next_row_shows_at_the_large_sizes_data() { return sizes().filter(s => s.percent === 200) }
+        function test_the_next_row_shows_at_the_large_sizes(data) {
+            setSize(data.percent, data.overscan)
+            start()
+            notes()
+            play("org.example.Racer")
+            play("org.example.Puzzle")
+            openHub()
+            const u = tc.shell.u
+            for (const key of host.six) {
+                HubKeys.openTab(tc, key)
+                const rows = find("hubRows")
+                for (let i = 0; i + 1 < rows.count; ++i) {
+                    tryVerify(() => ringClear(), 2000, hub().currentKey)
+                    const row = rows.currentItem, next = rows.itemAtIndex(i + 1)
+                    verify(rows.contentY + rows.height - next.y >= 12 * u - 0.5,
+                           hub().currentKey + ": " + (rows.contentY + rows.height - next.y) / u + " of the next row shows")
+                    if (row.height + 2 * Theme.spaceL * u > rows.height && i > 0 && rows.contentY < rows.originY + rows.contentHeight - rows.height - 0.5)
+                        fuzzyCompare(row.y - rows.contentY, Theme.spaceXs * u, 0.5, hub().currentKey + " stands under the top")
+                    keyClick(Qt.Key_Down)
+                }
             }
         }
 

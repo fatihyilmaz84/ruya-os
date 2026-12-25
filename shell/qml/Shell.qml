@@ -166,6 +166,7 @@ FocusScope {
     // Shows and hides the app items as the signed-in profile changes, and moves the app focus
     // off an app that is hidden now (to the newest shown one, else none).
     onShownAppsChanged: {
+        noteWindows()
         for (const r of apps)
             r.item.visible = appShownTo(r.profile)
         if (shownApps.length === 0)
@@ -560,7 +561,7 @@ FocusScope {
             focusCurrent(target)
             return
         }
-        const inHub = target !== systemPanel && [systemPanel, powerConfirm, notificationSheet].some(o => hasAncestor(target, o))
+        const inHub = target !== systemPanel && [systemPanel, powerConfirm, notificationSheet, ...(hubOptionsOn ? [optionsMenu] : [])].some(o => hasAncestor(target, o))
         const to = usable && inHub ? target : [powerConfirm, notificationSheet].find(o => o.shown) ?? systemPanel
         const keeper = focusKeeper()
         if (keeper)
@@ -1491,6 +1492,9 @@ FocusScope {
             const listed = root.closingInstances.filter(i => Session.running.some(r => r.instance === i))
             if (listed.length !== root.closingInstances.length)
                 root.closingInstances = listed
+            if (root.endedInstances.length > 0)
+                root.endedInstances = root.endedInstances.filter(i => Session.running.some(r => r.instance === i))
+            root.noteWindows()
             root.launchFollowsRecord()
         }
         // Why a .play could not start (ADR-060): Session1 sends it directly before that instance's
@@ -1502,6 +1506,8 @@ FocusScope {
         // quit (including a Stop from the shell) is silent. A launch that was waiting for it ends.
         // A .play whose launcher left a known code says why in the detail line, else "Try again."
         function onAppExited(instance, appId, exitCode, reason) {
+            if (Session.running.some(r => r.instance === instance))
+                root.endedInstances = root.endedInstances.concat([instance])
             const failure = root.launchFailure
             root.launchFailure = null
             const st = root.launchState
@@ -1563,13 +1569,17 @@ FocusScope {
     }
     // The running apps of the signed-in profile for the Hub's Apps tab (02 §1.6), a row each: the one in front first, then the last
     // used first. One that is closing is not listed; a Steam game (a child) is its Steam's row, as everywhere (`itemOfRun`),
-    // which is paused when the game is; a window whose app Session1 does not list (a client of a test) has a row too.
-    //   { key, appId, instance, itemId, title, art, game: how its cover is drawn, front, frozen, started (unix seconds),
+    // which is paused when the game is; a window that never had an instance (a client of a test) has a row too, one that outlives
+    // its instance has none.
+    //   { key, appId, instance, itemId, title, art, game: how its cover is drawn and its time is named, front, frozen, starting: it has had no window
+    //     yet, started (unix seconds),
     //     ledgerId: what the play ledger has it under, "" for a ROM (the ledger has its emulator's) and a guest }
     readonly property var hubApps: {
         if (!signedIn)
             return []
-        const mine = Session.running.filter(r => r.profile === Profiles.activeProfile && r.state !== "stopping" && !closingInstances.includes(r.instance))
+        const mine = Session.running.filter(r => r.profile === Profiles.activeProfile && r.state !== "stopping" && !closingInstances.includes(r.instance)
+                                                      && !endedInstances.includes(r.instance))
+        const outlived = window => window.instance !== "" && !mine.some(r => r.instance === window.instance)
         const rows = []
         const add = (appId, run, front) => {
             const key = hubKeyOf(appId)
@@ -1581,22 +1591,38 @@ FocusScope {
             rows.push({ key: key, appId: appId, instance: run ? run.instance : "", itemId: found.id ?? "",
                         title: appId !== "" ? titleOfRun(played) : qsTr("Running app"), art: found.art ?? null, game: found.kind === "game",
                         front: front, frozen: own !== "" && mine.some(r => (r.instance === own || r.parent === own) && r.frozen === true),
+                        starting: run !== undefined && !windowedInstances.includes(run.instance) && windowOf(appId) === undefined,
                         started: run ? run.started : Date.now() / 1000,
                         ledgerId: notGuest && InstallationText.romOf(found) === "" ? appId : "" })
         }
-        if (quickMenuApp)
+        if (quickMenuApp && !outlived(recordOf(focusedApp)))
             add(quickMenuApp.appId, mine.find(r => r.instance === quickMenuApp.instance), true)
         const used = r => Math.max(lastUsedAt[hubKeyOf(r.appId)] ?? 0, r.started)
         for (const run of mine.filter(r => (r.parent ?? "") === "").sort((a, b) => used(b) - used(a)))
             add(run.appId, run, false)
         for (const r of shownApps) {
             const id = appIdOf(r)
-            if (id !== "" && instanceOfWindow(r) === undefined)
+            if (id !== "" && r.instance === "" && instanceOfWindow(r) === undefined)
                 add(id, undefined, false)
         }
         return rows
     }
     function hubKeyOf(appId) { return "app:" + appId }
+    // Instances that have exited while Session1's list, which follows with its own answer, still has them.
+    property var endedInstances: []
+    // The running instances that have had a window: without one they are not starting any more.
+    property var windowedInstances: []
+    function noteWindows() {
+        const has = []
+        for (const r of shownApps) {
+            const run = instanceOfWindow(r)
+            if (run)
+                has.push(run.instance, run.parent ?? "")
+        }
+        const next = Session.running.map(r => r.instance).filter(i => windowedInstances.includes(i) || has.includes(i))
+        if (next.join() !== windowedInstances.join())
+            windowedInstances = next
+    }
     // When an app was last in front (its Hub key -> unix seconds, never twice the same).
     property var lastUsedAt: ({})
     property string frontKey: ""
@@ -1641,10 +1667,14 @@ FocusScope {
     readonly property bool hubOptionsOn: optionsOn && optionsSurface === "hub"
 
     // Close app in the Hub: the app in front goes under the closing screen to Home; another one ends behind the Hub, which stays.
+    // Its row takes the focus to the next one: a second quick press must not act there.
     function closeHubApp(app) {
-        if (app.front)
+        if (app.front) {
             closeFrontGame(false)
-        else if (app.instance !== "")
+            return
+        }
+        systemPanel.guardAccept()
+        if (app.instance !== "")
             askToClose(app.instance)
         else
             Notifications.showNamed(NamedToasts.couldNotClose, app.title, "warning")
@@ -3772,7 +3802,7 @@ FocusScope {
             // the row now at that place).
             if (optionsMenu.activeFocus && root.optionsPage)
                 root.optionsPage.forceActiveFocus()
-            else if (root.optionsSurface === "hub" && systemPanel.open)
+            else if (optionsMenu.activeFocus && root.optionsSurface === "hub" && systemPanel.open)
                 systemPanel.takeFocus()         // on the row now at that place, else the bar
         }
     }

@@ -91,6 +91,7 @@ Item {
             u: menu.u
             active: menu.open
             heading: menu.regionHeading
+            overhang: menu.regionOverhang
             onBar: menu.onBar
             apps: menu.listedApps
             homeOffered: menu.homeOffered
@@ -107,6 +108,7 @@ Item {
             u: menu.u
             active: menu.open
             heading: menu.regionHeading
+            overhang: menu.regionOverhang
             onBar: menu.onBar
             onNotificationsRequested: menu.notificationsRequested()
             onNotificationActionRequested: (item, action) => menu.notificationActionRequested(item, action)
@@ -119,6 +121,7 @@ Item {
             u: menu.u
             active: menu.open
             heading: menu.regionHeading
+            overhang: menu.regionOverhang
             onBar: menu.onBar
         }
     }
@@ -128,6 +131,7 @@ Item {
             u: menu.u
             active: menu.open
             heading: menu.regionHeading
+            overhang: menu.regionOverhang
             onBar: menu.onBar
         }
     }
@@ -137,6 +141,7 @@ Item {
             u: menu.u
             active: menu.open
             heading: menu.regionHeading
+            overhang: menu.regionOverhang
             onBar: menu.onBar
             onSettingsRequested: category => menu.settingsRequested(category)
         }
@@ -147,6 +152,7 @@ Item {
             u: menu.u
             active: menu.open
             heading: menu.regionHeading
+            overhang: menu.regionOverhang
             onBar: menu.onBar
             onSettingsRequested: category => menu.settingsRequested(category)
             onPowerRequested: action => menu.powerRequested(action)
@@ -242,6 +248,9 @@ Item {
             focusRows()
         frame.forceActiveFocus()
     }
+
+    // An app was closed from its row: A does nothing for a moment (HubRowList).
+    function guardAccept() { tab.list.guardAccept() }
 
     // What the buttons do on the focused row: the hint bar's list (02 §1.6). B resumes on the row of the app in front too, but the
     // verb is shown once (RUY-401). The tabs' hint is the one that goes where the others need the room.
@@ -403,4 +412,5 @@ Item {
         }
     }
     readonly property string regionHeading: tabName.fits ? "" : tabName.text
+    readonly property real regionOverhang: tabName.fits ? 0 : panel.pad - Theme.spaceXxs * u
 }

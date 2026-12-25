@@ -32,14 +32,17 @@ HubTab {
 
     function nameOf(app) { return Notifications.named(app.title) }
     // Paused only once Session1 says that the app is frozen: a freeze that failed never shows it.
-    function stateOf(app) { return app.frozen ? qsTr("Paused") : qsTr("Running") }
+    function stateOf(app) { return app.frozen ? qsTr("Paused") : app.starting ? qsTr("Starting") : qsTr("Running") }
     function timeOf(app) {
         const open = now - app.started
         if (open < 60)
             return qsTr("Just started")
         const total = totalOf(app)
-        return total < 60 ? qsTr("Open for %1").arg(DurationText.plain(open))
-                          : qsTr("Open for %1 · %2 total", "%1: since it was started; %2: of all times").arg(DurationText.plain(open)).arg(DurationText.plain(total))
+        if (total < 60)
+            return qsTr("Open for %1").arg(DurationText.brief(open))
+        return (app.game ? qsTr("Open for %1 · %2 played", "A game. %1: since it was started; %2: in all")
+                         : qsTr("Open for %1 · %2 used", "An app that is no game. %1: since it was started; %2: in all"))
+               .arg(DurationText.brief(open)).arg(DurationText.brief(total))
     }
     // The ledger's seconds of an app, 0 for one it has none of. It counts the session that runs, so nothing is added here: the
     // number would fall back when the app ends.

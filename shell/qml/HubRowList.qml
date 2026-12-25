@@ -32,6 +32,8 @@ FocusScope {
     // HubTab.focusAfter of the tab whose rows these are.
     property var focusAfter: null
     property string heading: ""
+    // How far the list goes on under this item (a fixed foot stands at its bottom, and there it does not).
+    property real overhang: 0
     // The focus is on the tab bar over the list: no row has it, and the list shows its top.
     property bool onBar: false
     onOnBarChanged: actions.reveal()
@@ -122,10 +124,21 @@ FocusScope {
     }
     // Elsewhere a held A acts once: what it opened may have put another row under it (Power: Sleep).
     function accept(event) {
-        if (current?.options)
+        if (acceptGuard.running)
+            event.accepted = true
+        else if (current?.options)
             event.accepted = hold.press(event)
         else
             ControlState.once(event, () => activate(currentKey))
+    }
+
+    // A row went by the player's own press and handed the focus on: a second quick press of A is not meant for the row that has it now.
+    readonly property int acceptGuardMs: 500
+    function guardAccept() { acceptGuard.restart() }
+    Timer {
+        id: acceptGuard
+        objectName: "hubAcceptGuard"
+        interval: box.acceptGuardMs
     }
 
     // What the buttons do on the focused row (Back is the owner's). Left/Right is named where it changes a value.
@@ -199,7 +212,7 @@ FocusScope {
         Accessible.name: currentItem ? currentItem.Accessible.name : qsTr("Ruya Hub")
 
         anchors { left: parent.left; right: parent.right; top: parent.top }
-        height: box.height - (box.footFixed ? footLoader.height + Theme.spaceM * box.u : 0)
+        height: box.height + (box.footFixed ? -footLoader.height - Theme.spaceM * box.u : box.overhang)
         spacing: Theme.spaceS * box.u
         interactive: false
         keyNavigationEnabled: true
@@ -222,7 +235,8 @@ FocusScope {
 
         // Brings the current row into view and keeps it clear of the fade at the edge that hides
         // rows (`spaceL` high, T-450): it is never drawn under a fade it could have been moved from. The first row
-        // shows what stands over it when both have room; a row too high to clear both fades stands in the middle.
+        // shows what stands over it when both have room; a row too high to clear both fades stands `spaceXs` under the
+        // top, where the content goes on that far, so that the top of the next one shows.
         function reveal() {
             const item = currentItem
             if (!item)
@@ -234,7 +248,7 @@ FocusScope {
             else if (currentIndex === 0 && item.y + item.height - originY <= height)
                 y = originY
             else if (item.height + 2 * fade > height)
-                y = item.y + (item.height - height) / 2
+                y = item.y - Theme.spaceXs * box.u
             else if (item.y - y < fade)
                 y = item.y - fade
             else if (item.y + item.height - y > height - fade)
