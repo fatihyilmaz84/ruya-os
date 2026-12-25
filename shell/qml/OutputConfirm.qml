@@ -3,22 +3,34 @@ import RuyaShell
 
 // "Do you hear the sound?" (RUY-1626): shown by the shell, on top of everything, while the sound plays on an output the
 // player has just picked and not kept yet (Audio.outputPending). The service has played the test sound there, counts the
-// time and goes back by itself; the countdown here only shows it. "Go back" says that nothing was heard, which an HDMI
-// output keeps as its mark. A Keep that cannot be saved leaves the change waiting, so it still goes back.
+// time and goes back by itself; the countdown here only shows it. "I hear it" keeps the output; "No sound" goes back and
+// is the player's verdict, which an HDMI output keeps as its mark; Back only goes back. The question closes when the
+// service says that the change is over: a way back that is refused leaves it up, and it can still be answered.
 TrialConfirm {
     id: dialog
+
+    // It goes back now: the time is up, or the player said so.
+    property bool goingBack: false
+    readonly property string before: Audio.pendingBeforeName
 
     namePrefix: "output"
     title: qsTr("Do you hear the sound?")
     line: Audio.pendingOutputName
-    detail: Audio.pendingBeforeName === ""
-            ? qsTr("If you do nothing, the sound goes back in %n second(s).", "", secondsLeft)
-            : qsTr("If you do nothing, the sound goes back to %1 in %n second(s).", "%1 is a sound output", secondsLeft).arg(Audio.pendingBeforeName)
-    revertText: qsTr("Go back")
+    detail: goingBack ? (before === "" ? qsTr("The sound goes back.") : qsTr("The sound goes back to %1.", "%1 is a sound output").arg(before))
+          : before === "" ? qsTr("If you do nothing, the sound goes back in %n second(s).", "", secondsLeft)
+                          : qsTr("If you do nothing, the sound goes back to %1 in %n second(s).", "%1 is a sound output", secondsLeft).arg(before)
+    keepText: qsTr("I hear it")
+    revertText: qsTr("No sound")
+    backText: qsTr("Go back")
     seconds: Audio.pendingSecondsLeft
 
+    onShownChanged: if (shown) goingBack = false
+    onCountdownEnded: goingBack = true
     onKeepRequested: Audio.keepOutput()
-    onRevertRequested: Audio.revertOutput(true)
+    onRevertRequested: answered => {
+        goingBack = true
+        Audio.revertOutput(answered)
+    }
 
     Connections {
         target: Audio
@@ -26,7 +38,7 @@ TrialConfirm {
             if (!dialog.shown)
                 return
             dialog.keeping = false
-            if (status === "failed")
+            if (status !== "ok" && status !== "no-pending")
                 Notifications.show(qsTr("The setting could not be kept"), "error", "", "", qsTr("The previous one comes back when the time is up."))
         }
     }

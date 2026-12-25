@@ -35,7 +35,6 @@ protected:
 
 private slots:
     void onOutputChangeEnded(const QString &result, const QString &name);
-    void onInputsChanged();
     void onPropertiesChanged(const QString &interface, const QVariantMap &changed, const QStringList &invalidated);
 
 private:
@@ -43,7 +42,7 @@ private:
     void refreshSinks();
     void refreshOutputs();
     void refreshInputs();
-    // Calls a method that answers with a status and hands that to `done` ("failed" for no answer).
+    // Calls a method that answers with a status and hands that to `done` ("no-answer" without one).
     void callStatus(const QString &method, const QVariantList &args, const std::function<void(const QString &)> &done);
     void setProperty(const QString &name, const QVariant &value);
 

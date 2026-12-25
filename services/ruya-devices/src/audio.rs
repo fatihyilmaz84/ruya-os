@@ -320,7 +320,7 @@ impl Ended {
 pub struct View {
     pub sinks: Vec<(Sink, bool)>,
     pub outputs: Vec<OutputRow>,
-    /// Rises with every change of `sinks` or `outputs`: a client that knows the number its lists
+    /// Rises with every change of `sinks`, `outputs` or `sources`: a client that knows the number its lists
     /// belong to can tell that they are old, even when it missed a signal.
     pub revision: u32,
     pub pending: Option<Pending>,
@@ -377,10 +377,10 @@ fn usable(outputs: &[Output], id: &str) -> bool {
     outputs.iter().any(there)
 }
 
-/// The card of the output `id` when it is listed, with this output or another one of it.
-fn card_of<'a>(outputs: &'a [Output], id: &str) -> Option<&'a str> {
-    let same = |o: &&Output| id == o.id || id.rsplit_once(':').is_some_and(|c| c.0 == o.card_id());
-    outputs.iter().find(same).map(Output::card_id)
+/// Whether the card of the output `id` is there, with this output or another one of it.
+fn card_listed(outputs: &[Output], id: &str) -> bool {
+    let same = |o: &Output| id == o.id || id.rsplit_once(':').is_some_and(|c| c.0 == o.card_id());
+    outputs.iter().any(same)
 }
 
 pub struct Audio<P: PipeWire> {
@@ -523,7 +523,9 @@ impl<P: PipeWire> Audio<P> {
             input_muted: self.input_muted,
         };
         let mut shared = self.view.lock().unwrap_or_else(|e| e.into_inner());
-        let same = shared.sinks == view.sinks && shared.outputs == view.outputs;
+        let same = shared.sinks == view.sinks
+            && shared.outputs == view.outputs
+            && shared.sources == view.sources;
         view.revision = shared.revision.wrapping_add(u32::from(!same));
         *shared = view;
     }
@@ -735,14 +737,12 @@ impl<P: PipeWire> Audio<P> {
         let known = std::mem::replace(&mut self.plugged, plugged);
 
         // The card that went is back: the sound goes where it was, whatever else came with it.
-        let back = self.away.as_deref().and_then(|a| card_of(outputs, a));
-        let back = back.map(str::to_owned);
-        let away = self.away.take_if(|_| back.is_some());
+        let away = self.away.take_if(|a| card_listed(outputs, a));
         let returned = away.filter(|a| usable(outputs, a));
         let headset = outputs
             .iter()
             .rev()
-            .filter(|o| !first && back.as_deref() != Some(o.card_id()))
+            .filter(|_| !first)
             .find(|o| o.is_plugged_headset() && !known.contains(&o.id))
             .map(|o| o.id.clone());
         // Usable now and not before: a TV switched on late.
@@ -756,7 +756,7 @@ impl<P: PipeWire> Audio<P> {
             self.want(id);
         } else if self.wanted.as_deref().is_none_or(|w| !usable(outputs, w)) {
             let gone = self.wanted.take();
-            if let Some(gone) = gone.filter(|w| card_of(outputs, w).is_none()) {
+            if let Some(gone) = gone.filter(|w| !card_listed(outputs, w)) {
                 self.away = Some(gone);
             }
             self.wanted = self.stand_in(outputs);
@@ -2989,6 +2989,10 @@ mod tests {
         a.pw.sinks.push(headset("hdmi-1", Kind::Hdmi));
         assert!(a.refresh().unwrap().revision);
         assert_eq!(a.current().revision, first + 1);
+        a.pw.sources.push(usb_mic());
+        assert!(a.refresh().unwrap().revision);
+        assert_eq!(a.set_input("usb-mic"), Status::Ok);
+        assert_eq!(a.current().revision, first + 3);
     }
 
     #[test]

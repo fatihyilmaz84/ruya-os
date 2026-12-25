@@ -5,7 +5,8 @@ import RuyaShell
 // A question about a change that is already in use and goes back by itself ("Keep this resolution?", T-198; "Do you hear
 // the sound?", RUY-1626): a title, a line, what happens without an answer, and two buttons. It never counts on being seen or
 // understood: the default focus is on the button that goes back, so a blind Accept is safe; keeping needs a Right and then
-// Accept. Accept is ignored for the first `graceMs` after the dialog appears (a double press on the row that made the change must
+// Accept. The button that goes back and Back can mean different things (`backText`, `revertRequested(answered)`): the
+// button is an answer, Back is none. Accept is ignored for the first `graceMs` after the dialog appears (a double press on the row that made the change must
 // not answer a question nobody has seen); Back and the countdown work at once. The countdown is drawn here from `seconds`;
 // `countdownEnded` says it reached zero, and what that means is the owner's.
 // Modal: it accepts every key, so nothing leaks to what lies underneath. RuyaKit's Dialog card, capped to the
@@ -21,6 +22,7 @@ DialogCard {
     property string detail
     property string keepText: qsTr("Keep")
     property string revertText
+    property string backText: revertText
     // How long the change waits, told anew whenever it is known better.
     property int seconds: 0
     property int tickMs: 1000
@@ -36,12 +38,13 @@ DialogCard {
 
     // What the buttons do while it is open (Shell.hintList): A follows the focused button.
     readonly property var modalHints: [{ action: "accept", text: keepButton.activeFocus ? keepText : revertText },
-                                       { action: "back", text: revertText }]
+                                       { action: "back", text: backText }]
 
     // `target`: the item it opened over, or what the Shell put there since; the Shell gives the focus back (Shell.giveBack).
     signal closed(Item target)
     signal keepRequested()
-    signal revertRequested()
+    // `answered`: with the button, not with Back or because the time is up.
+    signal revertRequested(bool answered)
     signal countdownEnded()
 
     function keep() {
@@ -50,10 +53,10 @@ DialogCard {
         keepRequested()
     }
 
-    function revert() {
+    function revert(answered = false) {
         Sfx.back()
         countdown.stop()
-        revertRequested()
+        revertRequested(answered)
     }
 
     // The Accept key on a button: ignored until the grace time has passed.
@@ -63,7 +66,7 @@ DialogCard {
         if (button === "keep")
             keep()
         else
-            revert()
+            revert(true)
     }
 
     onShownChanged: {

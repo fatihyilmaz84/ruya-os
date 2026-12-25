@@ -343,6 +343,8 @@ QtObject {
             const text = s.isDefault ? s.name + " (" + tx(QT_TR_NOOP("default")) + ")" : s.name
             row("output" + (++outputs), QT_TR_NOOP("Output"), text, s.name)
         }
+        if (outputs === 0 && Audio.noOutput)
+            row("output", QT_TR_NOOP("Output"), tx(QT_TR_NOOP("No sound output")), "none")
 
         // ---- Controllers
         begin("controllers", QT_TR_NOOP("Controllers"))

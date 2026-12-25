@@ -1147,14 +1147,16 @@ FocusScope {
     function askAboutOutput() {
         if (Audio.outputPending && !signedIn)
             Audio.revertOutput(false)
-        else
-            outputConfirm.shown = Audio.outputPending
+        outputConfirm.shown = Audio.outputPending && signedIn
     }
     Connections {
         target: Profiles
         function onActiveProfileChanged() {
-            if (Audio.outputPending)
-                Audio.revertOutput(false)
+            if (!Audio.outputPending)
+                return
+            Audio.revertOutput(false)
+            if (!root.signedIn)
+                outputConfirm.shown = false
         }
     }
 

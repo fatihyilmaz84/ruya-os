@@ -73,14 +73,16 @@ Audio::Audio(std::unique_ptr<AudioBackend> backend, QObject *parent)
     connect(m_backend.get(), &AudioBackend::pendingReported, this, &Audio::setPending);
     connect(m_backend.get(), &AudioBackend::outputChangeEnded, this,
             [this](const QString &result, const QString &name) {
-                m_wentBack = result == QLatin1String("reverted") || result == QLatin1String("timeout");
-                if (m_wentBack)
-                    emit outputWentBack(name);
+                if (result != QLatin1String("reverted") && result != QLatin1String("timeout"))
+                    return;
+                m_wentBackTo = name;
+                emit outputWentBack(name);
             });
     connect(m_backend.get(), &AudioBackend::keepOutputFinished, this, &Audio::keepOutputFinished);
     connect(m_backend.get(), &AudioBackend::revertOutputFinished, this, [this](const QString &status) {
-        // Nothing waits there any more, or nobody answers: the question must not stay on the screen.
-        if (status != QLatin1String("ok"))
+        // Nothing waits there any more, or nobody answers: the question must not stay on the screen. After
+        // "failed" it does: the sound is still on that output, and the service tells when it has gone back.
+        if (status != QLatin1String("ok") && status != QLatin1String("failed"))
             setPending({});
     });
     connect(m_backend.get(), &AudioBackend::inputsListed, this, [this](const QList<InputInfo> &list) {
@@ -154,10 +156,10 @@ void Audio::takeOutputs(const QList<OutputInfo> &list)
     m_noOutput = id.isEmpty();
     // The first output is the initial read. A trial has its question, its return its own toast.
     const bool moved = !id.isEmpty() && !m_lastOutput.isEmpty() && id != m_lastOutput;
-    const bool tell = moved && !isOutputPending() && !m_wentBack;
+    const bool tell = moved && !isOutputPending() && name != m_wentBackTo;
     if (!id.isEmpty()) {
         m_lastOutput = id;
-        m_wentBack = false;
+        m_wentBackTo.clear();
     }
     emit outputsChanged();
     updateSilent();
@@ -324,6 +326,18 @@ void Audio::mockMoveUnseen(const QString &id)
 {
     if (auto *mock = qobject_cast<MockAudioBackend *>(m_backend.get()))
         mock->moveUnseen(id);
+}
+
+void Audio::mockPlugInputUnseen(const QString &id)
+{
+    if (auto *mock = qobject_cast<MockAudioBackend *>(m_backend.get()))
+        mock->plugInputUnseen(id);
+}
+
+void Audio::mockRefuseReturn(bool refuse)
+{
+    if (auto *mock = qobject_cast<MockAudioBackend *>(m_backend.get()))
+        mock->refuseReturn(refuse);
 }
 
 void Audio::mockFailLists(int calls)

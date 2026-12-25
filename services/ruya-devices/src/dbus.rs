@@ -252,25 +252,7 @@ impl AudioIface {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> String {
         let id = id.to_owned();
-        let (status, before, after) = with_audio(&self.audio, move |audio| {
-            let before = (
-                audio.default_source().map(str::to_owned),
-                audio.input_muted(),
-            );
-            let status = audio.set_input(&id);
-            let after = (
-                audio.default_source().map(str::to_owned),
-                audio.input_muted(),
-            );
-            (status, before, after)
-        })
-        .await;
-        if before.0 != after.0 {
-            let _ = Self::inputs_changed(&emitter).await;
-        }
-        if before.1 != after.1 {
-            let _ = self.input_muted_changed(&emitter).await;
-        }
+        let status = self.act(&emitter, move |audio| audio.set_input(&id)).await;
         status.as_str().to_owned()
     }
 

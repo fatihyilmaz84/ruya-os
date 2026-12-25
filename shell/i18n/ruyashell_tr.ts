@@ -5742,12 +5742,23 @@ Bu geri alınamaz.</translation>
 <context>
     <name>OutputConfirm</name>
     <message>
-        <location filename="../qml/OutputConfirm.qml" line="+12"/>
+        <location filename="../qml/OutputConfirm.qml" line="+17"/>
         <source>Do you hear the sound?</source>
         <translation>Sesi duyuyor musunuz?</translation>
     </message>
+    <message>
+        <location line="+2"/>
+        <source>The sound goes back.</source>
+        <translation>Ses geri dönüyor.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The sound goes back to %1.</source>
+        <comment>%1 is a sound output</comment>
+        <translation>Ses %1 çıkışına dönüyor.</translation>
+    </message>
     <message numerus="yes">
-        <location line="+3"/>
+        <location line="+1"/>
         <source>If you do nothing, the sound goes back in %n second(s).</source>
         <translation>
             <numerusform>Bir şey yapmazsanız ses %n saniye içinde geri döner.</numerusform>
@@ -5763,11 +5774,21 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <source>I hear it</source>
+        <translation>Duyuyorum</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>No sound</source>
+        <translation>Ses yok</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Go back</source>
         <translation>Geri dön</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+18"/>
         <source>The setting could not be kept</source>
         <translation>Ayar korunamadı</translation>
     </message>
@@ -7277,7 +7298,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>QuickMenu</name>
     <message>
-        <location filename="../qml/QuickMenu.qml" line="+264"/>
+        <location filename="../qml/QuickMenu.qml" line="+265"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
@@ -8079,7 +8100,7 @@ Bu geri alınamaz.</translation>
         <translation>yeniden başlatma</translation>
     </message>
     <message>
-        <location line="+42"/>
+        <location line="+44"/>
         <location line="+13"/>
         <source>Restart now</source>
         <translation>Şimdi yeniden başlat</translation>
@@ -8129,7 +8150,7 @@ Bu geri alınamaz.</translation>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-3076"/>
+        <location line="-3078"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -8139,7 +8160,7 @@ Bu geri alınamaz.</translation>
         <translation>konsolu kapatma</translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+43"/>
         <source>Update ready</source>
         <translation>Güncelleme hazır</translation>
     </message>
@@ -8200,12 +8221,12 @@ Bu geri alınamaz.</translation>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="-1692"/>
+        <location line="-1694"/>
         <source>Could not switch the audio output</source>
         <translation>Ses çıkışı değiştirilemedi</translation>
     </message>
     <message>
-        <location line="+536"/>
+        <location line="+538"/>
         <location line="+1160"/>
         <source>Close app</source>
         <translation>Uygulamayı kapat</translation>
@@ -9320,13 +9341,13 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-26"/>
         <location line="+26"/>
-        <location line="+40"/>
+        <location line="+42"/>
         <location line="+8"/>
         <source>%1 %</source>
         <translation>%%1</translation>
     </message>
     <message>
-        <location line="-46"/>
+        <location line="-48"/>
         <source>Not connected</source>
         <translation>Bağlı değil</translation>
     </message>
@@ -9378,11 +9399,17 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <location line="+3"/>
         <source>Output</source>
         <translation>Çıkış</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+0"/>
+        <source>No sound output</source>
+        <translation>Ses çıkışı yok</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Controllers</source>
         <translation>Kontrolcüler</translation>
     </message>
@@ -9790,7 +9817,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>TrialConfirm</name>
     <message>
-        <location filename="../qml/TrialConfirm.qml" line="+22"/>
+        <location filename="../qml/TrialConfirm.qml" line="+23"/>
         <source>Keep</source>
         <translation>Koru</translation>
     </message>

@@ -97,7 +97,7 @@ signals:
     void outputChangeEnded(const QString &result, const QString &name);
     // status: "ok", "unknown-output", "inactive", "busy", "failed" (see the XML).
     void setOutputFinished(const QString &id, const QString &status);
-    // status: "ok", "no-pending", "failed".
+    // status: "ok", "no-pending", "failed" (a revert: not yet, the service goes on trying), "no-answer".
     void keepOutputFinished(const QString &status);
     void revertOutputFinished(const QString &status);
     void testOutputFinished(const QString &id, const QString &status);
@@ -120,7 +120,7 @@ protected:
         return true;
     }
 
-    // The sinks and outputs belong to a revision that every state report carries (Devices1.Audio
+    // The sinks, outputs and inputs belong to a revision that every state report carries (Devices1.Audio
     // OutputsRevision). They are asked for whenever it is not the one they were last asked for, so
     // a missed signal or a failed call lasts until the next report, not for ever (RUY-1626).
     virtual void requestLists() = 0;

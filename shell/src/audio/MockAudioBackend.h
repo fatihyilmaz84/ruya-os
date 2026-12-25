@@ -57,6 +57,9 @@ public:
     // mute and volume an output had when it was last used.
     void expireOutput() { endTrial(QStringLiteral("timeout"), false); }
     void moveUnseen(const QString &id);
+    void plugInputUnseen(const QString &id);
+    // While set, the switch back to the output before is refused: the change waits on until it is allowed.
+    void refuseReturn(bool refuse);
     void failLists(int calls) { m_failingLists = calls; }
     void silenceOutput(const QString &id, bool muted, int volume) { m_levels[id] = {muted, volume}; }
     void setPlaying(bool playing)
@@ -81,7 +84,7 @@ private:
     };
     void initState();
     void publishLists(int delayMs);
-    // Something in the sinks or outputs changed: the state says so, and the lists are read again.
+    // Something in the sinks, outputs or inputs changed: the state says so, and the lists are read again.
     void listsChanged();
     void endTrial(const QString &result, bool noSound);
     void dropTrial();
@@ -105,6 +108,8 @@ private:
     QString m_trial; // the output that waits for an answer, and the one before it
     QString m_before;
     QTimer m_trialTimer;
+    bool m_returnRefused = false;
+    std::pair<QString, bool> m_leaving; // how the change ends once it may, and "no sound"
     QSet<QString> m_silent; // outputs the player heard nothing on
     QHash<QString, Level> m_levels;
     uint m_revision = 1;

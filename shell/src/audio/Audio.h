@@ -120,6 +120,9 @@ public:
     Q_INVOKABLE void mockExpireOutput();
     // The mock moves the sound to `id` as a card reset does, and no report of it arrives: a missed signal.
     Q_INVOKABLE void mockMoveUnseen(const QString &id);
+    Q_INVOKABLE void mockPlugInputUnseen(const QString &id);
+    // The mock's switch back to the output before is refused until this is called with false.
+    Q_INVOKABLE void mockRefuseReturn(bool refuse);
     // The mock's next list calls fail.
     Q_INVOKABLE void mockFailLists(int calls);
     // The mock's saved mute and volume of an output, as an old route has them.
@@ -151,7 +154,7 @@ signals:
     void outputWentBack(const QString &name);
     // status: "ok", "unknown-output", "inactive", "busy", "failed"
     void setOutputFinished(const QString &id, const QString &status);
-    // status: "ok", "no-pending", "failed"
+    // status: "ok", "no-pending", "failed", "no-answer"
     void keepOutputFinished(const QString &status);
     void testOutputFinished(const QString &id, const QString &status);
     // status: "ok", "unknown-input", "failed"
@@ -183,5 +186,5 @@ private:
     bool m_noOutput = false;
     bool m_silent = false;
     PendingOutput m_pending;
-    bool m_wentBack = false; // the next lists show a return the player already knows of
+    QString m_wentBackTo; // the output of the last return: the player knows of it, no second toast
 };

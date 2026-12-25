@@ -63,7 +63,6 @@ void MockAudioBackend::refresh()
     publishState(m_delay);
     if (m_delay > 0)
         publishLists(m_delay); // answers of an older read: they arrive after what changes meanwhile
-    publishInputs(m_delay);
 }
 
 void MockAudioBackend::publishLists(int delayMs)
@@ -75,6 +74,7 @@ void MockAudioBackend::publishLists(int delayMs)
     }
     publishSinks(delayMs);
     publishOutputs(delayMs);
+    publishInputs(delayMs);
 }
 
 void MockAudioBackend::listsChanged()
@@ -176,10 +176,10 @@ void MockAudioBackend::keepOutput()
 
 void MockAudioBackend::revertOutput(bool noSound)
 {
-    const bool waits = !m_trial.isEmpty();
-    QTimer::singleShot(0, this, [this, waits] {
-        emit revertOutputFinished(waits ? QStringLiteral("ok") : QStringLiteral("no-pending"));
-    });
+    const QString status = m_trial.isEmpty() ? QStringLiteral("no-pending")
+        : m_returnRefused                    ? QStringLiteral("failed")
+                                             : QStringLiteral("ok");
+    QTimer::singleShot(0, this, [this, status] { emit revertOutputFinished(status); });
     endTrial(QStringLiteral("reverted"), noSound);
 }
 
@@ -187,8 +187,13 @@ void MockAudioBackend::endTrial(const QString &result, bool noSound)
 {
     if (m_trial.isEmpty())
         return;
-    const QString trial = std::exchange(m_trial, QString());
     m_trialTimer.stop();
+    if (m_returnRefused) {
+        m_leaving = {result, noSound};
+        publishState(); // it waits on, with no time left
+        return;
+    }
+    const QString trial = std::exchange(m_trial, QString());
     const int at = indexOf(trial);
     if (noSound && at >= 0 && m_sinks.at(at).kind == QLatin1String("hdmi")) {
         m_silent.insert(trial);
@@ -202,11 +207,28 @@ void MockAudioBackend::endTrial(const QString &result, bool noSound)
     listsChanged();
 }
 
+void MockAudioBackend::refuseReturn(bool refuse)
+{
+    m_returnRefused = refuse;
+    if (!refuse && !m_leaving.first.isEmpty())
+        endTrial(m_leaving.first, m_leaving.second);
+    m_leaving = {};
+}
+
 void MockAudioBackend::moveUnseen(const QString &id)
 {
     if (indexOf(id) < 0)
         return;
     makeDefault(id);
+    ++m_revision;
+}
+
+void MockAudioBackend::plugInputUnseen(const QString &id)
+{
+    InputInfo input;
+    if (!pluggableInput(id, &input))
+        return;
+    m_inputs.append(input);
     ++m_revision;
 }
 
@@ -274,8 +296,7 @@ void MockAudioBackend::setInput(const QString &id)
         emit setInputFinished(id, known ? QStringLiteral("ok") : QStringLiteral("unknown-input"));
     });
     if (known) {
-        publishInputs();
-        publishState(); // the mute is the new default's
+        listsChanged(); // the mute is the new default's
     }
 }
 
@@ -298,8 +319,7 @@ bool MockAudioBackend::plugInput(const QString &id)
     }
     input.isDefault = m_inputs.isEmpty();
     m_inputs.append(input);
-    publishInputs();
-    publishState();
+    listsChanged();
     return true;
 }
 
@@ -313,8 +333,7 @@ void MockAudioBackend::unplugInput(const QString &id)
         m_inputMuted.remove(id);
         if (wasDefault && !m_inputs.isEmpty())
             m_inputs.first().isDefault = true;
-        publishInputs();
-        publishState();
+        listsChanged();
         return;
     }
 }
@@ -373,7 +392,6 @@ void MockAudioBackend::reset()
 {
     initState();
     listsChanged();
-    publishInputs();
 }
 
 // No publishing here: the constructor runs before anybody listens.
@@ -393,6 +411,8 @@ void MockAudioBackend::initState()
     m_trial.clear();
     m_before.clear();
     m_trialTimer.stop();
+    m_returnRefused = false;
+    m_leaving = {};
     m_silent.clear();
     m_levels.clear();
     m_failingLists = 0;

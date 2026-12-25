@@ -149,15 +149,16 @@
         available   s   "yes" | "no" | "unknown" (jack or ELD detection; speakers are "unknown")
         active      b   a sink exists for it now (its profile is active)
         is_default  b   true for the output that is in use now, whatever was chosen; at most one
-        is_saved    b   true for the output the player chose (KeepOutput); at most one. When it can be
-                        used and the sound card comes back on another one, the service switches back
+        is_saved    b   true for the output the player chose (KeepOutput); at most one
         no_sound    b   true for an HDMI output the player said nothing is heard on (RevertOutput); the
                         automatic choice leaves it out until the player keeps it
       Default policy (spec 03 section 2.3), applied by the service at start and on every hot-plug: the
       saved choice wins; else a plugged headset (usb, bluetooth, headphones with available "yes"); else
       an HDMI output whose ELD is valid (available "yes") that the player has not rejected; else the
       internal speaker; else whatever exists. An absent saved output is skipped, never forgotten: it
-      becomes the default again when it returns.
+      becomes the default again when it returns. A sound card that is reset comes back on the output
+      that was in use before. A switch PipeWire refuses, or something else undoes, is tried again for
+      about a minute, and then at the next change of the sound graph.
     -->
     <method name="ListOutputs">
       <arg name="outputs" type="aa{sv}" direction="out"/>
@@ -165,10 +166,12 @@
 
     <!--
       The player picks an output (RUY-1626). The sound moves there at once, not muted and at 30 or
-      more, a short tone plays, and the change waits 15 s for an answer (PendingOutput): KeepOutput
+      more, the test sound plays (two short tones in 2 s), and the change waits 15 s for an answer (PendingOutput): KeepOutput
       makes it the choice, RevertOutput or no answer brings back the output before (or, when that is
-      gone, the automatic choice). Nothing is saved before KeepOutput. The output in use already
-      is "ok" and saved at once, with nothing to answer. A headset plugged in meanwhile, or the output
+      gone, the automatic choice). The change is over only when that output is in use again: while the
+      switch back is refused it still waits, with seconds_left 0, and can still be answered. Nothing is
+      saved before KeepOutput. The output in use already is "ok" and saved at once, with nothing to
+      answer; one that is not plugged in is "inactive". A headset plugged in meanwhile, or the output
       going away, ends the change ("replaced"). The time is the service's and stands still while the
       console sleeps; after a restart of the service the saved choice counts. Changes the service
       makes by itself are never asked about.
@@ -181,8 +184,9 @@
     <!--
       The player hears the sound: remember the output that waits (per card and port, kept over reboots
       and hot-plug) and lift its no_sound mark; an HDMI output with a valid ELD the policy would have
-      picked instead is remembered as rejected. "failed" when it cannot be saved: the change goes on
-      waiting and so goes back.
+      picked instead is remembered as rejected. The output is made audible once more (not muted, at 30
+      or more). "failed" when that is refused, when the sound is not on that output, or when it cannot
+      be saved: the change goes on waiting and so goes back.
     -->
     <method name="KeepOutput">
       <arg name="status" type="s" direction="out"/>
@@ -190,8 +194,10 @@
 
     <!--
       Back to the output before. no_sound: the player said that nothing is heard; an HDMI output gets
-      the no_sound mark (another kind is only left). False when the shell gives up for another reason
-      (the profile changed).
+      the no_sound mark (another kind is only left), and when it was the saved choice that is
+      forgotten. False for going back without that verdict (Back, another profile): nothing is marked
+      or forgotten. "failed": the switch was refused for now; the change waits on and the service goes
+      on trying.
     -->
     <method name="RevertOutput">
       <arg name="no_sound" type="b" direction="in"/>
@@ -220,7 +226,7 @@
     </signal>
 
     <!--
-      Rises with every change of ListOutputs or ListSinks. A client keeps the number it read its lists
+      Rises with every change of ListOutputs, ListSinks or ListInputs. A client keeps the number it read its lists
       for and reads them again when it sees another one: a missed signal or a failed call then
       cannot leave an old output on the screen.
     -->
@@ -266,7 +272,7 @@
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
 
-    <!-- Plays a short tone on that output without changing the default or the saved choice. -->
+    <!-- Plays the test sound (two short tones in 2 s) on that output without changing the default or the saved choice. -->
     <method name="TestOutput">
       <arg name="id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>

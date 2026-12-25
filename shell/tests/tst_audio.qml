@@ -260,14 +260,78 @@ Item {
             verify(find("outputConfirm").shown && Audio.outputPending, "inside the grace time")
         }
 
-        function test_go_back_marks_an_hdmi_output_and_keep_lifts_it() {
+        function pickTv() {
             choose("analog-0")
             openOutputList()
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Return)
             tryCompare(find("outputConfirm"), "shown", true)
             compare(Audio.output, "hdmi-0")
-            keyClick(Qt.Key_Escape)                      // Back is Go back, at once
+        }
+
+        // Back is no answer: nothing is marked, and the saved output stays saved.
+        function test_back_goes_back_without_a_verdict() {
+            pickTv()
+            keyClick(Qt.Key_Escape)                      // at once, inside the grace time
+            tryCompare(find("outputConfirm"), "shown", false)
+            tryCompare(Audio, "output", "analog-0")
+            tryVerify(() => toastTexts().includes("Sound back on Analog output"))
+            verify(Audio.outputs.every(o => !o.noSound))
+            verify(Audio.outputs.find(o => o.id === "analog-0").isSaved)
+        }
+
+        // The way back is refused: the question says so, stays, and can still be answered.
+        function test_the_question_stays_until_the_sound_is_back() {
+            pickTv()
+            Audio.mockRefuseReturn(true)
+            keyClick(Qt.Key_Escape)
+            tryCompare(find("outputConfirmDetail"), "text", "The sound goes back to Analog output.")
+            wait(100)
+            verify(find("outputConfirm").shown && Audio.output === "hdmi-0", "the sound is still there")
+            compare(toastTexts().length, 0, "nothing is told that is not so")
+            Audio.mockRefuseReturn(false)
+            tryCompare(find("outputConfirm"), "shown", false)
+            tryCompare(Audio, "output", "analog-0")
+            tryVerify(() => toastTexts().includes("Sound back on Analog output"))
+        }
+
+        function test_a_refused_way_back_can_still_be_kept() {
+            pickTv()
+            Audio.mockRefuseReturn(true)
+            Audio.mockExpireOutput()
+            tryCompare(Audio, "pendingSecondsLeft", 0)
+            verify(find("outputConfirm").shown)
+            tryCompare(find("outputConfirm"), "acceptReady", true)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(find("outputConfirm"), "shown", false)
+            tryVerify(() => Audio.outputs.find(o => o.id === "hdmi-0").isSaved)
+        }
+
+        // Nobody is there to answer: the question is not left over "Who's playing?".
+        function test_a_refused_way_back_does_not_stay_over_the_picker() {
+            pickTv()
+            Audio.mockRefuseReturn(true)
+            Profiles.lock()
+            tryCompare(find("outputConfirm"), "shown", false)
+            tryVerify(() => find("profileList").activeFocus)
+            verify(Audio.outputPending)
+        }
+
+        function test_a_missed_microphone_shows_with_the_next_report() {
+            compare(Audio.inputs.length, 1)
+            Audio.mockPlugInputUnseen("usb-mic")
+            compare(Audio.inputs.length, 1)
+            Audio.setVolume(40)
+            tryCompare(Audio.inputs, "length", 2)
+        }
+
+        function test_no_sound_marks_an_hdmi_output_and_keep_lifts_it() {
+            pickTv()
+            compare(find("outputRevert").text, "No sound")
+            compare(find("outputKeep").text, "I hear it")
+            tryCompare(find("outputConfirm"), "acceptReady", true)
+            keyClick(Qt.Key_Return)
             tryCompare(find("outputConfirm"), "shown", false)
             tryCompare(Audio, "output", "analog-0")
             tryVerify(() => toastTexts().includes("Sound back on Analog output"))

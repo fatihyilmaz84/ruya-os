@@ -155,7 +155,6 @@ DBusAudioBackend::DBusAudioBackend(QObject *parent)
     // The lists follow OutputsRevision, which comes with the state (AudioBackend::reportRevision).
     m_bus.connect(Service, Path, Interface, QStringLiteral("OutputChangeEnded"), this,
                   SLOT(onOutputChangeEnded(QString, QString)));
-    m_bus.connect(Service, Path, Interface, QStringLiteral("InputsChanged"), this, SLOT(onInputsChanged()));
     m_bus.connect(Service, Path, PropertiesInterface, QStringLiteral("PropertiesChanged"), this,
                   SLOT(onPropertiesChanged(QString, QVariantMap, QStringList)));
 }
@@ -164,13 +163,13 @@ void DBusAudioBackend::refresh()
 {
     forgetLists();
     refreshState();
-    refreshInputs();
 }
 
 void DBusAudioBackend::requestLists()
 {
     refreshSinks();
     refreshOutputs();
+    refreshInputs();
 }
 
 // One change of output is several PropertiesChanged signals: while a read is on its way one more is
@@ -254,6 +253,7 @@ void DBusAudioBackend::refreshInputs()
         const QDBusMessage reply = w->reply();
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
             qWarning("ruya-shell: Devices1.Audio ListInputs failed: %s", qPrintable(reply.errorMessage()));
+            forgetLists();
             return;
         }
         deliverInputs(request, parseInputs(reply.arguments().constFirst().value<QDBusArgument>()));
@@ -314,7 +314,7 @@ void DBusAudioBackend::callStatus(const QString &method, const QVariantList &arg
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [done](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         const QDBusPendingReply<QString> reply = *w;
-        done(reply.isValid() ? reply.value() : QStringLiteral("failed"));
+        done(reply.isValid() ? reply.value() : QStringLiteral("no-answer"));
     });
 }
 
@@ -353,8 +353,7 @@ void DBusAudioBackend::setInput(const QString &id)
 {
     callStatus(QStringLiteral("SetInput"), {id}, [this, id](const QString &status) {
         emit setInputFinished(id, status);
-        refreshInputs(); // the list shows the new default; the signal may have been missed
-        refreshState();  // the mute is the new default microphone's
+        refreshState(); // the list shows the new default, the mute is that microphone's
     });
 }
 
@@ -366,12 +365,6 @@ void DBusAudioBackend::setInputMuted(bool muted)
 void DBusAudioBackend::onOutputChangeEnded(const QString &result, const QString &name)
 {
     emit outputChangeEnded(result, name);
-}
-
-void DBusAudioBackend::onInputsChanged()
-{
-    refreshInputs();
-    refreshState();
 }
 
 void DBusAudioBackend::onPropertiesChanged(const QString &interface, const QVariantMap &, const QStringList &)
