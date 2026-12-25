@@ -58,7 +58,7 @@ fn the_outputs_records_match_the_contract() {
     let pipewire: DynPipeWire = Box::new(FakePipeWire::new());
     let mut audio = Audio::new(pipewire, Store::in_memory()).expect("a fake PipeWire");
     audio.refresh().expect("reads");
-    audio.set_output("analog-0", std::time::Instant::now);
+    audio.set_output("analog-0");
     let view = audio.current();
     let output = record_signatures(&output_record(&view.outputs[0]));
     assert_record_served(FILE, "Output", &[("an output", output)]);

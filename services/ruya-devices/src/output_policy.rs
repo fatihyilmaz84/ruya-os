@@ -62,6 +62,13 @@ pub struct Output {
 }
 
 impl Output {
+    /// The card part of the id, the same after every reset of the card (`card` may not be); of an
+    /// output without ports the id itself.
+    pub fn card_id(&self) -> &str {
+        let port = self.id.strip_suffix(self.port.as_str());
+        port.and_then(|c| c.strip_suffix(':')).unwrap_or(&self.id)
+    }
+
     /// A headset or headphones that are plugged in (usb, bluetooth, jack with `available = yes`).
     pub fn is_plugged_headset(&self) -> bool {
         match self.kind {

@@ -114,14 +114,17 @@ impl AudioIface {
         emitter: &SignalEmitter<'_>,
         f: impl FnOnce(&mut Audio<DynPipeWire>) -> T + Send + 'static,
     ) -> T {
-        let (out, changes) = with_audio(&self.audio, |audio| {
+        let (out, changes, due) = with_audio(&self.audio, |audio| {
             let before = audio.current();
             let out = f(audio);
             let mut changes = Changes::between(&before, &audio.current());
             changes.ended = audio.take_ended();
-            (out, changes)
+            (out, changes, audio.arm())
         })
         .await;
+        if let Some(due) = due {
+            tick_at(emitter.connection(), due);
+        }
         if let Err(err) = self.announce(emitter, &changes).await {
             log::warn(&format!("emitting signals failed: {err}"));
         }
@@ -277,12 +280,7 @@ impl AudioIface {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> String {
         let id = id.to_owned();
-        let status = self
-            .act(&emitter, move |audio| audio.set_output(&id, Instant::now))
-            .await;
-        if let Some(pending) = self.view().pending {
-            go_back_in_time(emitter.connection(), pending.until);
-        }
+        let status = self.act(&emitter, move |audio| audio.set_output(&id)).await;
         status.as_str().to_owned()
     }
 
@@ -457,22 +455,22 @@ pub fn pending_record(p: &crate::audio::Pending, now: Instant) -> HashMap<String
     .collect()
 }
 
-/// Goes back at `until` unless the change was answered (or another one, with a later end, waits).
-fn go_back_in_time(connection: &Connection, until: Instant) {
+/// Calls `Audio::tick` at `due`: a change nobody answered, a read or a switch to try again.
+fn tick_at(connection: &Connection, due: Instant) {
     let owned = connection.clone();
     connection
         .executor()
         .spawn(
             async move {
-                async_io::Timer::at(until).await;
+                async_io::Timer::at(due).await;
                 let server = owned.object_server();
                 let Ok(iface) = server.interface::<_, AudioIface>(OBJECT_PATH).await else {
                     return;
                 };
-                let expire = |audio: &mut Audio<DynPipeWire>| audio.expire_output(Instant::now());
-                iface.get().await.act(iface.signal_emitter(), expire).await;
+                let emitter = iface.signal_emitter();
+                iface.get().await.act(emitter, Audio::tick).await;
             },
-            "output-trial",
+            "audio-tick",
         )
         .detach();
 }
@@ -498,7 +496,10 @@ pub async fn watch(connection: Connection, audio: Shared) {
 /// Reads PipeWire once and emits the signals for what changed.
 #[cfg(target_os = "linux")]
 async fn refresh_audio(connection: &Connection, audio: &Shared) {
-    let result = with_audio(audio, |audio| audio.refresh()).await;
+    let (result, due) = with_audio(audio, |audio| (audio.refresh(), audio.arm())).await;
+    if let Some(due) = due {
+        tick_at(connection, due);
+    }
     match result {
         Ok(changes) if changes.any() => {
             if let Err(err) = announce(connection, &changes).await {
@@ -2827,7 +2828,7 @@ mod tests {
         ));
         lock(&audio).refresh().unwrap();
         let started = Instant::now();
-        let switch = with_audio(&audio, |a| a.set_output("card:tv", Instant::now));
+        let switch = with_audio(&audio, |a| a.set_output("card:tv"));
         // Another interface's call, on the same single-threaded executor.
         let other = async {
             async_io::Timer::after(Duration::from_millis(20)).await;
@@ -2856,9 +2857,7 @@ mod tests {
         let iface = AudioIface::new(audio.clone());
         let switching = audio.clone();
         let worker = std::thread::spawn(move || {
-            futures_lite::future::block_on(with_audio(&switching, |a| {
-                a.set_output("card:tv", Instant::now)
-            }))
+            futures_lite::future::block_on(with_audio(&switching, |a| a.set_output("card:tv")))
         });
         // Wait until the switch really holds the audio state.
         let deadline = Instant::now() + Duration::from_secs(10);

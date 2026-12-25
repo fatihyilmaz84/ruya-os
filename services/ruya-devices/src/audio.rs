@@ -211,14 +211,68 @@ pub const CONFIRM: Duration = Duration::from_secs(15);
 /// The least a chosen output plays at: below it the test sound could not be told from silence.
 pub const AUDIBLE_VOLUME: u32 = 30;
 
+/// The waits after each try to put the sound where it belongs; after the last one the console
+/// stops trying until something happens. A read that failed is tried again for as long as it
+/// fails, at the last of these waits.
+pub const RETRY: [Duration; 8] = [
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(16),
+    Duration::from_secs(30),
+];
+
+/// This long after the last try an event begins a new round of tries. What our own switches
+/// cause comes sooner, so the console and WirePlumber cannot fight over the output for ever.
+pub const CALM: Duration = Duration::from_secs(60);
+
+/// How long a change that is going back may wait for the output before, when the sound has left
+/// the output on trial already: then there is nothing to ask any more.
+pub const LEAVE: Duration = Duration::from_secs(30);
+
+/// Where the time comes from (tests bring their own).
+pub type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
+
 /// A change of output nobody has confirmed yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Trial {
     output: String,
-    node: String,
-    /// The output that was in use, to go back to; `None` when no output explained the default.
-    before: Option<String>,
+    name: String,
+    before_name: String,
     until: Instant,
+    /// The player set the volume or the mute himself since the switch.
+    by_hand: bool,
+    /// It is going back, and this is why. It is over when the sound is where it belongs.
+    leaving: Option<(Ended, Instant)>,
+}
+
+/// The tries to put the sound on one output.
+#[derive(Debug, Default)]
+struct Tries {
+    /// What they are for: the output, and the outputs there were. Something else begins anew.
+    target: Option<String>,
+    there: Vec<(String, Avail)>,
+    count: usize,
+    last: Option<Instant>,
+    /// When the next one may be made; `None` when they are used up.
+    next: Option<Instant>,
+}
+
+/// Reads PipeWire again after a read or a write that failed.
+#[derive(Debug, Default)]
+struct Again {
+    count: usize,
+    at: Option<Instant>,
+}
+
+impl Again {
+    fn later(&mut self, now: Instant) {
+        self.at = Some(now + RETRY[self.count.min(RETRY.len() - 1)]);
+        self.count += 1;
+    }
 }
 
 /// What `PendingOutput` says.
@@ -309,6 +363,26 @@ pub fn start_volume(kind: Option<OutKind>) -> u32 {
     }
 }
 
+/// The output that plays on this sink. Speaker and headphones of one card can share a sink: only
+/// the one whose route is in use has it as its node, so outputs are compared by their id.
+fn output_of<'a>(outputs: &'a [Output], node: Option<&str>) -> Option<&'a Output> {
+    outputs
+        .iter()
+        .find(|o| node.is_some() && o.node.as_deref() == node)
+}
+
+/// Listed, and not unplugged.
+fn usable(outputs: &[Output], id: &str) -> bool {
+    let there = |o: &Output| o.id == id && o.available != Avail::No;
+    outputs.iter().any(there)
+}
+
+/// The card of the output `id` when it is listed, with this output or another one of it.
+fn card_of<'a>(outputs: &'a [Output], id: &str) -> Option<&'a str> {
+    let same = |o: &&Output| id == o.id || id.rsplit_once(':').is_some_and(|c| c.0 == o.card_id());
+    outputs.iter().find(same).map(Output::card_id)
+}
+
 pub struct Audio<P: PipeWire> {
     view: SharedView,
     pw: P,
@@ -321,9 +395,20 @@ pub struct Audio<P: PipeWire> {
     choice: Choice,
     choice_store: ChoiceStore,
     default: Option<String>,
-    /// Earlier defaults, most recent last; only used when the default goes away.
+    /// The id of the output the sound belongs on (RUY-1626): the player's choice, the headset
+    /// that was plugged in, or the policy's pick. `reach` compares it with what is in use after
+    /// every read. An output on trial goes before it; `None` while no output can be used.
+    wanted: Option<String>,
+    /// The output that was wanted when its sound card went away: wanted again when it is back.
+    away: Option<String>,
+    /// The ids that were wanted earlier, most recent last; for when the wanted one goes away.
     previous: Vec<String>,
     trial: Option<Trial>,
+    tries: Tries,
+    again: Again,
+    /// When the adapter will call `tick`.
+    armed: Option<Instant>,
+    clock: Clock,
     /// How the last trial ended, until someone announces it (`take_ended`).
     ended: Option<Ended>,
     volume: u32,
@@ -354,8 +439,14 @@ impl<P: PipeWire> Audio<P> {
             choice: Choice::default(),
             choice_store: ChoiceStore::in_memory(),
             default: None,
+            wanted: None,
+            away: None,
             previous: Vec::new(),
             trial: None,
+            tries: Tries::default(),
+            again: Again::default(),
+            armed: None,
+            clock: Arc::new(Instant::now),
             ended: None,
             volume: 0,
             muted: false,
@@ -387,9 +478,13 @@ impl<P: PipeWire> Audio<P> {
         self.ended.take()
     }
 
-    fn name_of(&self, id: &str) -> String {
-        let found = self.outputs.iter().find(|o| o.id == id);
-        found.map(|o| o.name.clone()).unwrap_or_default()
+    pub fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    fn now(&self) -> Instant {
+        (self.clock)()
     }
 
     fn publish(&self) {
@@ -412,12 +507,8 @@ impl<P: PipeWire> Audio<P> {
             revision: 0,
             pending: self.trial.as_ref().map(|t| Pending {
                 output: t.output.clone(),
-                name: self.name_of(&t.output),
-                before_name: t
-                    .before
-                    .as_deref()
-                    .map(|id| self.name_of(id))
-                    .unwrap_or_default(),
+                name: t.name.clone(),
+                before_name: t.before_name.clone(),
                 until: t.until,
             }),
             volume: self.volume,
@@ -479,25 +570,83 @@ impl<P: PipeWire> Audio<P> {
     /// Reads PipeWire and applies the hot-plug policy. The first call only takes over the
     /// state (the outputs present at start are no "new headset").
     pub fn refresh(&mut self) -> Result<Changes, String> {
+        let before = self.current();
+        // After a boot read that failed (PipeWire not up) nobody was told anything yet, and the
+        // watcher's first good read must report what it finds (T-360).
+        let first = !std::mem::replace(&mut self.read_once, true);
+        self.look()?;
+        self.publish();
+        let mut changes = if first {
+            Changes::default()
+        } else {
+            Changes::between(&before, &self.current())
+        };
+        changes.ended = self.take_ended();
+        Ok(changes)
+    }
+
+    /// What the passing time asks for: the end of a trial, another read, another try.
+    pub fn tick(&mut self) {
+        let now = self.now();
+        self.armed.take_if(|at| *at <= now);
+        if self.due().is_none_or(|due| due > now) {
+            return;
+        }
+        if self.trial.as_ref().is_some_and(|t| t.until <= now) {
+            self.leave(Ended::Timeout);
+        }
+        // A failure asks for another read itself.
+        let _ = self.look();
+        self.publish();
+    }
+
+    /// When `tick` has something to do.
+    fn due(&self) -> Option<Instant> {
+        let on = |t: &Trial| self.in_use() == Some(t.output.as_str());
+        let trial = self.trial.as_ref().and_then(|t| match t.leaving {
+            None => Some(t.until),
+            // Only what a read can end: not while the sound is still on it, nor before the read.
+            Some((_, end)) => Some(end).filter(|_| !on(t) && self.again.at.is_none()),
+        });
+        let settled = self.target().is_some() && self.target() == self.in_use();
+        let next = self.tries.next.filter(|_| !settled);
+        [trial, next, self.again.at].into_iter().flatten().min()
+    }
+
+    /// When the caller must call `tick`, unless a call before that was asked for already.
+    pub fn arm(&mut self) -> Option<Instant> {
+        let due = self.due()?;
+        if self.armed.is_some_and(|at| at <= due) {
+            return None;
+        }
+        self.armed = Some(due);
+        self.armed
+    }
+
+    /// Reads PipeWire, and puts the sound where it belongs when it is not there. What fails is
+    /// tried again (`due`).
+    fn look(&mut self) -> Result<(), String> {
         let snap = match self.pw.snapshot() {
             Ok(snap) => snap,
             Err(err) => {
-                // The boot read failed (PipeWire not up): nobody was told anything yet, and the
-                // watcher's first good read must report what it finds (T-360).
-                self.read_once = true;
+                self.again.later(self.now());
                 return Err(err);
             }
         };
-        let before = self.current();
-        let mut changes = self.apply(snap);
-        self.publish();
-        if changes.any() {
-            let after = self.current();
-            changes.revision = before.revision != after.revision;
-            changes.pending = before.pending != after.pending;
+        let mut good = self.apply(snap);
+        let on_trial = |t: &Trial| {
+            t.leaving.is_none() && !t.by_hand && self.in_use() == Some(t.output.as_str())
+        };
+        if self.trial.as_ref().is_some_and(on_trial) {
+            // WirePlumber may bring the output's old mute back only now.
+            good &= self.make_audible();
         }
-        changes.ended = self.take_ended();
-        Ok(changes)
+        if good {
+            self.again = Again::default();
+        } else {
+            self.again.later(self.now());
+        }
+        Ok(())
     }
 
     /// Remembers that the console has used this output, so a later switch to it keeps the volume
@@ -513,87 +662,16 @@ impl<P: PipeWire> Audio<P> {
         }
     }
 
-    fn apply(&mut self, mut snap: Snapshot) -> Changes {
-        let mut changes = Changes::default();
-        // The first read that shows an output takes over the state; an empty list (PipeWire or
-        // WirePlumber not settled yet at boot) waits, so the policy still runs once outputs exist.
-        // A sink without an output (the card list not read yet) waits too: the policy ranks outputs.
-        let nothing_yet = snap.outputs.is_empty();
-        let first = !self.loaded && !nothing_yet;
-        if first {
-            self.loaded = true;
-        }
+    /// Takes over what PipeWire says and puts the sound where it belongs. `false`: a switch was
+    /// made and what came of it could not be read.
+    fn apply(&mut self, mut snap: Snapshot) -> bool {
+        self.decide(&snap);
+        let known = self.reach(&mut snap);
 
-        let old_default = self.default.clone();
-        let connected = |id: &str| snap.sinks.iter().any(|s| s.id == id);
-        let default_gone = !first && old_default.as_deref().is_some_and(|d| !connected(d));
-        let plugged: BTreeSet<String> = snap
-            .outputs
-            .iter()
-            .filter(|o| o.is_plugged_headset())
-            .map(|o| o.id.clone())
-            .collect();
-        let headset = snap
-            .outputs
-            .iter()
-            .rev()
-            .find(|o| o.is_plugged_headset() && !self.plugged.contains(&o.id));
-        // The saved output is usable now and was not before: back from a reboot, a TV switched on late.
-        let usable = |outputs: &[Output]| {
-            self.choice.saved.as_deref().is_some_and(|saved| {
-                outputs
-                    .iter()
-                    .any(|o| o.id == saved && o.available != Avail::No)
-            })
-        };
-        let saved_returned = !first && usable(&snap.outputs) && !usable(&self.outputs);
-
-        let mut default = snap.default.clone().filter(|d| connected(d));
-        self.previous.retain(|p| connected(p));
-
-        // Where the policy wants the default, if not where PipeWire has it.
-        let theirs = default.clone();
-        if first || saved_returned {
-            // A default WirePlumber remembered (even one that does not exist this boot) never decides.
-            self.follow_policy(&snap.outputs, &mut default);
-        } else if let Some(h) = headset {
-            if h.node.is_none() || h.node != default {
-                if let Ok(node) = self.activate_output(h) {
-                    default = Some(node);
-                }
-            }
-        } else if default_gone && self.trial.is_some() {
-            self.back_to_before(&snap.outputs, &mut default);
-        } else if default_gone && usable(&snap.outputs) {
-            self.follow_policy(&snap.outputs, &mut default);
-        } else if default_gone {
-            match self.previous.pop() {
-                Some(target) => {
-                    if self.pw.set_default(&target).is_ok() {
-                        default = Some(target);
-                    }
-                }
-                None => self.follow_policy(&snap.outputs, &mut default),
-            }
-        } else if default != old_default
-            && self.not_wanted(&snap.outputs, default.as_deref(), usable(&snap.outputs))
-        {
-            // Not our doing: a sound card that was reset comes back on the profile WirePlumber picks.
-            log::info("the sound was moved to another output: back to the one that was chosen");
-            self.follow_policy(&snap.outputs, &mut default);
-        }
-        if default != theirs {
-            // The switch changed the sinks, the volume and the mute: what is shown is what is now.
-            if let Ok(now) = self.pw.snapshot() {
-                snap = now;
-            }
-        }
-        let connected = |id: &str| snap.sinks.iter().any(|s| s.id == id);
-
-        let live = default
-            .as_ref()
-            .and_then(|d| snap.outputs.iter().find(|o| o.node.as_ref() == Some(d)))
-            .map(|o| (o.id.clone(), o.kind));
+        let default = snap
+            .default
+            .filter(|d| snap.sinks.iter().any(|s| s.id == *d));
+        let live = output_of(&snap.outputs, default.as_deref()).map(|o| (o.id.clone(), o.kind));
         // Before T-360 the first start set 100 % whatever the output was; headphones get 40 % now.
         if !self.first_start_done && default.is_some() {
             let volume = start_volume(live.as_ref().map(|l| l.1));
@@ -607,42 +685,10 @@ impl<P: PipeWire> Audio<P> {
             self.mark_seen(&id);
         }
 
-        // A change we didn't make (or PipeWire's own pick) keeps the old default as "previous".
-        if let (Some(old), Some(new)) = (&old_default, &default) {
-            if old != new && connected(old) {
-                self.previous.retain(|p| p != old);
-                self.previous.push(old.clone());
-            }
-        }
-        // The sound left the output on trial: there is nothing to ask any more.
-        let left = |t: &mut Trial| default.as_deref() != Some(t.node.as_str());
-        if let Some(trial) = self.trial.take_if(left) {
-            self.previous.retain(|p| *p != trial.node);
-            self.ended = Some(Ended::Replaced);
-        }
-
-        if default != old_default {
-            changes.default = Some(default.clone().unwrap_or_default());
-        }
-        if self.sinks != snap.sinks {
-            changes.sinks = true;
-        }
-        if self.outputs != snap.outputs || changes.default.is_some() || saved_returned {
-            changes.outputs = true;
-        }
-        if self.volume != snap.volume || self.muted != snap.muted || self.playing != snap.playing {
-            changes.props = true;
-        }
         let default_source = snap
             .default_source
             .filter(|d| snap.sources.iter().any(|s| s.id == *d));
-        if self.sources != snap.sources || self.default_source != default_source {
-            changes.inputs = true;
-        }
         let input_muted = default_source.is_some() && snap.input_muted;
-        if self.input_muted != input_muted {
-            changes.input_props = true;
-        }
         for (what, was, is) in [
             ("sound", self.muted, snap.muted),
             ("microphone", self.input_muted, input_muted),
@@ -656,74 +702,200 @@ impl<P: PipeWire> Audio<P> {
         self.input_muted = input_muted;
         self.sinks = snap.sinks;
         self.outputs = snap.outputs;
-        self.plugged = plugged;
         self.default = default;
         self.volume = snap.volume.min(100);
         self.muted = snap.muted;
         self.playing = snap.playing;
-        if !std::mem::replace(&mut self.read_once, true) {
-            changes = Changes::default();
-        }
-        changes
+        self.end_trial();
+        known
     }
 
-    /// Whether a default the service did not choose must not stand: the saved output can be used
-    /// and is another one, or the player rejected this one and there is a better one.
-    fn not_wanted(&self, outputs: &[Output], default: Option<&str>, saved_usable: bool) -> bool {
-        let Some(now) = outputs
+    /// The id of the output the sound is on.
+    fn in_use(&self) -> Option<&str> {
+        output_of(&self.outputs, self.default.as_deref()).map(|o| o.id.as_str())
+    }
+
+    /// The id of the output the sound should be on now.
+    fn target(&self) -> Option<&str> {
+        match &self.trial {
+            Some(t) if t.leaving.is_none() => Some(t.output.as_str()),
+            _ => self.wanted.as_deref(),
+        }
+    }
+
+    /// Where the sound belongs, now that PipeWire looks like this.
+    fn decide(&mut self, snap: &Snapshot) {
+        let outputs = &snap.outputs;
+        // An empty list (PipeWire or WirePlumber not settled yet at boot) waits, so what is
+        // plugged in when the first outputs appear is no "new headset".
+        let first = !self.loaded && !outputs.is_empty();
+        self.loaded |= first;
+        let plugged = outputs.iter().filter(|o| o.is_plugged_headset());
+        let plugged: BTreeSet<String> = plugged.map(|o| o.id.clone()).collect();
+        let known = std::mem::replace(&mut self.plugged, plugged);
+
+        // The card that went is back: the sound goes where it was, whatever else came with it.
+        let back = self.away.as_deref().and_then(|a| card_of(outputs, a));
+        let back = back.map(str::to_owned);
+        let away = self.away.take_if(|_| back.is_some());
+        let returned = away.filter(|a| usable(outputs, a));
+        let headset = outputs
             .iter()
-            .find(|o| default.is_some() && o.node.as_deref() == default)
-        else {
-            return false;
-        };
-        if saved_usable {
-            return self.choice.saved.as_deref() != Some(now.id.as_str());
-        }
-        self.choice.rejected.contains(&now.id)
-            && rank(outputs, None, &self.choice.rejected)
-                .first()
-                .is_some_and(|best| best.id != now.id)
-    }
+            .rev()
+            .filter(|o| !first && back.as_deref() != Some(o.card_id()))
+            .find(|o| o.is_plugged_headset() && !known.contains(&o.id))
+            .map(|o| o.id.clone());
+        // Usable now and not before: a TV switched on late.
+        let saved = self.choice.saved.clone().filter(|s| usable(outputs, s));
+        let saved_came = saved.clone().filter(|s| !usable(&self.outputs, s));
 
-    /// Puts the default on the output that was in use before the trial, else where the policy says.
-    fn back_to_before(&mut self, outputs: &[Output], default: &mut Option<String>) {
-        let before = self.trial.as_ref().and_then(|t| t.before.clone());
-        let before = outputs
-            .iter()
-            .find(|o| Some(&o.id) == before.as_ref() && o.available != Avail::No);
-        match before.map(|o| self.activate_output(o)) {
-            Some(Ok(node)) => *default = Some(node),
-            _ => self.follow_policy(outputs, default),
+        if let Some(id) = returned.or(saved_came.filter(|_| !first)).or(headset) {
+            if self.target() != Some(id.as_str()) {
+                self.leave(Ended::Replaced);
+            }
+            self.want(id);
+        } else if self.wanted.as_deref().is_none_or(|w| !usable(outputs, w)) {
+            let gone = self.wanted.take();
+            if let Some(gone) = gone.filter(|w| card_of(outputs, w).is_none()) {
+                self.away = Some(gone);
+            }
+            self.wanted = self.stand_in(outputs);
+        } else if let Some(theirs) = self.moved_by_hand(snap, saved.as_deref()) {
+            self.want(theirs);
         }
-    }
-
-    /// Reads PipeWire after a switch of our own, so that the state is what is in use now.
-    fn settle(&mut self) {
-        if let Ok(snap) = self.pw.snapshot() {
-            self.apply(snap);
+        let lost = |t: &Trial| !usable(outputs, &t.output);
+        if self.trial.as_ref().is_some_and(lost) {
+            self.leave(Ended::Replaced);
         }
     }
 
-    /// The default is `node` now; the old one is remembered as "previous".
-    fn moved_to(&mut self, node: String) {
-        if let Some(old) = self.default.take() {
+    /// Someone made another output the default while nothing else changed (`wpctl set-default`),
+    /// and the player has not said otherwise: that is where the sound belongs then. A sound card
+    /// that was reset and comes back on an output of WirePlumber's choice is no such thing.
+    fn moved_by_hand(&self, snap: &Snapshot, saved: Option<&str>) -> Option<String> {
+        let now = output_of(&snap.outputs, snap.default.as_deref())?;
+        let settled = self.in_use().is_some() && self.in_use() == self.wanted.as_deref();
+        let same = self.outputs == snap.outputs && self.sinks == snap.sinks;
+        let free = saved.is_none() && self.trial.is_none();
+        let theirs = settled && same && free && self.in_use() != Some(now.id.as_str());
+        (theirs && !self.choice.rejected.contains(&now.id)).then(|| now.id.clone())
+    }
+
+    /// The output to use when the wanted one cannot be: the player's choice, else the one
+    /// before, else where the policy says.
+    fn stand_in(&self, outputs: &[Output]) -> Option<String> {
+        let saved = self.choice.saved.iter();
+        let before = self.previous.iter().rev();
+        let before = before.filter(|p| !self.choice.rejected.contains(*p));
+        let known = saved.chain(before).find(|id| usable(outputs, id)).cloned();
+        known.or_else(|| {
+            let ranked = rank(outputs, None, &self.choice.rejected);
+            let best = ranked.first().filter(|o| o.available != Avail::No);
+            best.map(|o| o.id.clone())
+        })
+    }
+
+    /// The sound belongs on `id` now; the output before is remembered as "previous".
+    fn want(&mut self, id: String) {
+        self.away = None;
+        self.tries = Tries::default();
+        if let Some(old) = self.wanted.take() {
             self.previous.retain(|p| *p != old);
             self.previous.push(old);
         }
-        self.previous.retain(|p| *p != node);
-        self.default = Some(node);
+        self.previous.retain(|p| *p != id);
+        self.wanted = Some(id);
     }
 
-    /// Puts the default where the policy table says (the first output that can be activated).
-    fn follow_policy(&mut self, outputs: &[Output], default: &mut Option<String>) {
-        for o in rank(outputs, self.choice.saved.as_deref(), &self.choice.rejected) {
-            if o.node.is_some() && o.node == *default {
-                return;
+    /// Puts the sound on the wanted output when it is on another one, and reads again what came
+    /// of it. A try that fails is made again after a while (`RETRY`), as is one that something
+    /// else undoes; then the console waits for the next event. `false`: nothing could be read.
+    fn reach(&mut self, snap: &mut Snapshot) -> bool {
+        let target = self.target().map(str::to_owned);
+        let live = output_of(&snap.outputs, snap.default.as_deref()).map(|o| o.id.clone());
+        // With no output that can be used, any that gives sound at all will do.
+        let there = live.is_some() && (target.is_none() || live == target);
+        if there || snap.outputs.is_empty() || !self.may_try(&target, &snap.outputs) {
+            return true;
+        }
+        let find = |id: &str| snap.outputs.iter().find(|o| o.id == id);
+        let done = match target.as_deref().and_then(find).cloned() {
+            Some(o) => self.activate_output(&o).is_ok(),
+            None => false,
+        };
+        if !done && live.is_none() {
+            // Better another output than none; the wanted one is tried again.
+            let saved = self.choice.saved.as_deref();
+            for o in rank(&snap.outputs, saved, &self.choice.rejected) {
+                if target.as_deref() != Some(o.id.as_str()) && self.activate_output(o).is_ok() {
+                    break;
+                }
             }
-            if let Ok(node) = self.activate_output(o) {
-                *default = Some(node);
-                return;
+        }
+        let after = self.now();
+        self.tries.last = Some(after);
+        self.tries.next = RETRY.get(self.tries.count).map(|wait| after + *wait);
+        self.tries.count += 1;
+        // The switch changed the sinks, the volume and the mute: what is shown is what is now.
+        match self.pw.snapshot() {
+            Ok(now) => {
+                *snap = now;
+                true
             }
+            Err(_) => false,
+        }
+    }
+
+    /// Whether the sound may be moved to `target` now.
+    fn may_try(&mut self, target: &Option<String>, outputs: &[Output]) -> bool {
+        let now = self.now();
+        let there: Vec<_> = outputs
+            .iter()
+            .map(|o| (o.id.clone(), o.available))
+            .collect();
+        let tries = &self.tries;
+        let calm = tries.last.is_some_and(|last| now >= last + CALM);
+        if calm || tries.target != *target || tries.there != there {
+            self.tries = Tries {
+                target: target.clone(),
+                there,
+                ..Tries::default()
+            };
+        }
+        if self.tries.count < RETRY.len() {
+            return self.tries.next.is_none_or(|next| now >= next);
+        }
+        if self.tries.next.take().is_some() {
+            log::warn(&format!(
+                "the sound cannot be put on {}: tried {} times, waiting for a change",
+                target.as_deref().unwrap_or("any output"),
+                RETRY.len()
+            ));
+        }
+        false
+    }
+
+    /// The change on trial goes back to the wanted output. The first reason counts.
+    fn leave(&mut self, how: Ended) {
+        let end = self.now() + LEAVE;
+        if let Some(trial) = &mut self.trial {
+            trial.leaving.get_or_insert((how, end));
+        }
+    }
+
+    /// A trial is over when the sound is where it belongs again, and not before: the player is
+    /// told what is true. Without that output it ends once the sound has left the one on trial.
+    fn end_trial(&mut self) {
+        let Some(trial) = &self.trial else { return };
+        let Some((how, end)) = trial.leaving else {
+            return;
+        };
+        let live = self.in_use();
+        let back = live.is_some() && live == self.wanted.as_deref();
+        let lost = self.now() >= end && live != Some(trial.output.as_str());
+        if back || lost {
+            self.ended = Some(if back { how } else { Ended::Replaced });
+            self.trial = None;
         }
     }
 
@@ -749,7 +921,6 @@ impl<P: PipeWire> Audio<P> {
             // first volume. A failed write leaves it unseen, so the next switch tries again.
             let volume = start_volume(Some(o.kind));
             if self.pw.set_volume(volume).is_ok() {
-                self.volume = volume;
                 self.mark_seen(&o.id);
             }
         }
@@ -763,7 +934,7 @@ impl<P: PipeWire> Audio<P> {
             .map(|o| {
                 (
                     o,
-                    o.node.is_some() && o.node == self.default,
+                    self.in_use() == Some(o.id.as_str()),
                     self.choice.saved.as_deref() == Some(o.id.as_str()),
                 )
             })
@@ -773,45 +944,51 @@ impl<P: PipeWire> Audio<P> {
     /// Moves the sound to an output on trial (RUY-1626): it is the default at once, can be heard
     /// (not muted, not under [`AUDIBLE_VOLUME`]) and plays the test tone; `keep_output` within
     /// [`CONFIRM`] makes it the choice, anything else goes back. The output in use already is
-    /// only remembered. `now` is read after the switch, which can take seconds.
-    pub fn set_output(&mut self, id: &str, now: impl Fn() -> Instant) -> Status {
-        let status = self.try_output(id, now);
+    /// only remembered.
+    pub fn set_output(&mut self, id: &str) -> Status {
+        let status = self.try_output(id);
         self.publish();
         status
     }
 
-    fn try_output(&mut self, id: &str, now: impl Fn() -> Instant) -> Status {
+    fn try_output(&mut self, id: &str) -> Status {
         if self.trial.is_some() {
             return Status::Busy;
         }
         let Some(out) = self.outputs.iter().find(|o| o.id == id).cloned() else {
             return Status::UnknownOutput;
         };
-        if out.node.is_some() && out.node == self.default {
-            return self.remember(id);
+        if self.in_use() == Some(id) {
+            let status = self.remember(id);
+            if status == Status::Ok {
+                self.want(id.to_owned());
+            }
+            return status;
+        }
+        if out.available == Avail::No {
+            return Status::Inactive;
         }
         let before = self
-            .outputs
-            .iter()
-            .find(|o| o.node.is_some() && o.node == self.default)
-            .map(|o| o.id.clone());
+            .in_use()
+            .and_then(|b| self.outputs.iter().find(|o| o.id == b));
+        let before_name = before.map(|o| o.name.clone()).unwrap_or_default();
         let node = match self.activate_output(&out) {
             Ok(node) => node,
             Err(_) if out.node.is_none() => return Status::Inactive,
             Err(_) => return Status::Failed,
         };
-        self.moved_to(node.clone());
         self.trial = Some(Trial {
-            output: id.to_owned(),
-            node: node.clone(),
-            before,
-            until: now() + CONFIRM,
+            output: out.id,
+            name: out.name,
+            before_name,
+            until: self.now() + CONFIRM,
+            by_hand: false,
+            leaving: None,
         });
-        self.settle();
-        if self.trial.is_none() {
+        let _ = self.look();
+        if self.trial.as_ref().is_none_or(|t| t.leaving.is_some()) {
             return Status::Ok; // a headset was plugged in this very moment
         }
-        self.make_audible();
         if let Err(err) = self.pw.play_tone(&node) {
             log::warn(&format!("the test sound could not be played: {err}"));
         }
@@ -820,7 +997,8 @@ impl<P: PipeWire> Audio<P> {
 
     /// An old mute or a volume near zero that WirePlumber kept for the output would make the
     /// chosen output silent.
-    fn make_audible(&mut self) {
+    /// `false` when that failed.
+    fn make_audible(&mut self) -> bool {
         if self.muted && self.pw.set_muted(false).is_ok() {
             self.muted = false;
             log::mute("sound", false, "a chosen output is not left muted");
@@ -828,6 +1006,7 @@ impl<P: PipeWire> Audio<P> {
         if self.volume < AUDIBLE_VOLUME && self.pw.set_volume(AUDIBLE_VOLUME).is_ok() {
             self.volume = AUDIBLE_VOLUME;
         }
+        !self.muted && self.volume >= AUDIBLE_VOLUME
     }
 
     /// Makes `id` the player's choice, and a valid-ELD HDMI output the policy would have picked
@@ -849,61 +1028,67 @@ impl<P: PipeWire> Audio<P> {
         Status::Ok
     }
 
-    /// The player hears the sound: the output on trial is the choice. When it cannot be saved the
-    /// trial goes on, so it still goes back.
+    /// The player hears the sound: the output on trial is the choice, and it can be heard. When
+    /// it is not in use, stays muted or cannot be saved the trial goes on, so it still goes back.
     pub fn keep_output(&mut self) -> Status {
-        let Some(id) = self.trial.as_ref().map(|t| t.output.clone()) else {
-            return Status::NoPending;
-        };
-        let status = self.remember(&id);
-        if status == Status::Ok {
-            self.trial = None;
-            self.ended = Some(Ended::Kept);
-        }
+        let status = self.try_keep();
         self.publish();
         status
     }
 
-    /// Back to the output before. `no_sound`: the player says nothing was heard, which an HDMI
-    /// output keeps as its mark (a monitor without speakers announces itself like a TV).
-    pub fn revert_output(&mut self, no_sound: bool) -> Status {
-        self.go_back(Ended::Reverted, no_sound)
-    }
-
-    /// Goes back when the time of the trial is up.
-    pub fn expire_output(&mut self, now: Instant) -> Status {
-        match &self.trial {
-            Some(t) if now >= t.until => self.go_back(Ended::Timeout, false),
-            _ => Status::NoPending,
-        }
-    }
-
-    fn go_back(&mut self, how: Ended, no_sound: bool) -> Status {
-        let Some(trial) = self.trial.clone() else {
+    fn try_keep(&mut self) -> Status {
+        let live = self.in_use().map(str::to_owned);
+        let Some(trial) = &mut self.trial else {
             return Status::NoPending;
         };
-        let hdmi = |o: &Output| o.id == trial.output && o.kind == OutKind::Hdmi;
-        if no_sound && self.outputs.iter().any(hdmi) {
-            self.mark_silent(&trial.output);
+        // An answer that comes while the way back is refused still counts.
+        let leaving = trial
+            .leaving
+            .take_if(|_| live.as_ref() == Some(&trial.output));
+        let id = trial.output.clone();
+        let read = self.look();
+        if self.trial.is_none() {
+            return Status::NoPending;
         }
-        // Its sink may have come or gone since: the nodes are read again.
-        let outputs = match self.pw.snapshot() {
-            Ok(snap) => snap.outputs,
-            Err(_) => self.outputs.clone(),
-        };
-        let mut default = self.default.clone();
-        self.back_to_before(&outputs, &mut default);
-        self.trial = None;
-        if let Some(node) = default {
-            self.moved_to(node);
+        let kept = read.is_ok()
+            && self.in_use() == Some(id.as_str())
+            && self.make_audible()
+            && self.remember(&id) == Status::Ok;
+        if kept {
+            self.trial = None;
+            self.want(id);
+            self.ended = Some(Ended::Kept);
+            return Status::Ok;
         }
-        self.previous.retain(|p| *p != trial.node);
-        self.settle();
-        self.ended = Some(how);
-        self.publish();
-        Status::Ok
+        if let (Some(trial), Some(leaving)) = (&mut self.trial, leaving) {
+            trial.leaving.get_or_insert(leaving);
+        }
+        Status::Failed
     }
 
+    /// Back to the output before. `no_sound`: the player says nothing was heard, which an HDMI
+    /// output keeps as its mark (a monitor without speakers announces itself like a TV).
+    /// "failed": it could not go back yet, and the console goes on trying.
+    pub fn revert_output(&mut self, no_sound: bool) -> Status {
+        let Some(id) = self.trial.as_ref().map(|t| t.output.clone()) else {
+            return Status::NoPending;
+        };
+        let hdmi = |o: &Output| o.id == id && o.kind == OutKind::Hdmi;
+        if no_sound && self.outputs.iter().any(hdmi) {
+            self.mark_silent(&id);
+        }
+        self.leave(Ended::Reverted);
+        self.tries = Tries::default();
+        let _ = self.look();
+        self.publish();
+        match self.trial {
+            None => Status::Ok,
+            Some(_) => Status::Failed,
+        }
+    }
+
+    /// The output is never picked by itself again until the player keeps it: not as the saved
+    /// choice, nor as the one before.
     fn mark_silent(&mut self, id: &str) {
         self.choice.silent.insert(id.to_owned());
         self.choice.rejected.insert(id.to_owned());
@@ -968,13 +1153,11 @@ impl<P: PipeWire> Audio<P> {
             return Status::Failed;
         }
         self.choice = reset;
-        let outputs = self.outputs.clone();
-        let mut default = self.default.clone();
-        self.follow_policy(&outputs, &mut default);
-        if let Some(node) = default.filter(|d| self.default.as_ref() != Some(d)) {
-            self.moved_to(node);
-            self.settle();
+        let best = rank(&self.outputs, None, &self.choice.rejected);
+        if let Some(best) = best.first().map(|o| o.id.clone()) {
+            self.want(best);
         }
+        let _ = self.look();
         Status::Ok
     }
 
@@ -1008,6 +1191,7 @@ impl<P: PipeWire> Audio<P> {
         match self.pw.set_volume(volume) {
             Ok(()) => {
                 self.volume = volume;
+                self.set_by_hand();
                 self.publish();
                 Status::Ok
             }
@@ -1019,10 +1203,18 @@ impl<P: PipeWire> Audio<P> {
         match self.pw.set_muted(muted) {
             Ok(()) => {
                 self.muted = muted;
+                self.set_by_hand();
                 self.publish();
                 Status::Ok
             }
             Err(_) => Status::Failed,
+        }
+    }
+
+    /// What the player sets during a trial is not corrected.
+    fn set_by_hand(&mut self) {
+        if let Some(trial) = &mut self.trial {
+            trial.by_hand = true;
         }
     }
 
@@ -1217,6 +1409,10 @@ pub struct FakePipeWire {
     pub source_writes: u32,
     /// Make every write fail (to test the "failed" status).
     pub broken: bool,
+    /// How many of the next moves to an output are refused (a card whose access is not back yet).
+    pub refuse: u32,
+    /// How often the sound was asked to move to an output.
+    pub moves: u32,
     /// Make every read fail (PipeWire not up yet at boot).
     pub read_fails: bool,
     /// A sound card with profiles; when set it decides `sinks` and `outputs` (T-347).
@@ -1256,6 +1452,8 @@ impl FakePipeWire {
             source_mutes: BTreeMap::new(),
             source_writes: 0,
             broken: false,
+            refuse: 0,
+            moves: 0,
             read_fails: false,
             card: None,
             volume_writes: 0,
@@ -1310,6 +1508,13 @@ impl FakePipeWire {
             }
         }
         self.outputs = Some(outputs);
+    }
+
+    fn refused(&mut self) -> bool {
+        self.moves += 1;
+        let refused = self.broken || self.refuse > 0;
+        self.refuse = self.refuse.saturating_sub(1);
+        refused
     }
 
     /// Moves the card to the profile and route, keeping each route's volume as WirePlumber does.
@@ -1381,7 +1586,7 @@ impl PipeWire for FakePipeWire {
     }
 
     fn set_default(&mut self, id: &str) -> Result<(), String> {
-        if self.broken || !self.sinks.iter().any(|s| s.id == id) {
+        if self.refused() || !self.sinks.iter().any(|s| s.id == id) {
             return Err("refused".to_owned());
         }
         self.default = Some(id.to_owned());
@@ -1396,7 +1601,7 @@ impl PipeWire for FakePipeWire {
     }
 
     fn switch_to(&mut self, output: &Output) -> Result<String, String> {
-        if self.broken {
+        if self.refused() {
             return Err("refused".to_owned());
         }
         let profile = self
@@ -1490,7 +1695,7 @@ mod tests {
     impl Audio<FakePipeWire> {
         /// The player's choice in one step: the switch, and "Keep" when it is asked.
         fn choose(&mut self, id: &str) -> Status {
-            match self.set_output(id, Instant::now) {
+            match self.set_output(id) {
                 Status::Ok => match self.keep_output() {
                     Status::NoPending => Status::Ok,
                     status => status,
@@ -2476,6 +2681,34 @@ mod tests {
         a
     }
 
+    /// A time that passes only when the test says so.
+    struct Time(Arc<Mutex<Instant>>);
+
+    impl Time {
+        fn now(&self) -> Instant {
+            *self.0.lock().unwrap()
+        }
+
+        /// Lets the time pass as the adapter does: `tick` whenever something is due.
+        fn pass(&self, a: &mut Audio<FakePipeWire>, wait: Duration) {
+            let end = self.now() + wait;
+            a.armed = None;
+            while let Some(due) = a.arm().filter(|due| *due <= end) {
+                assert!(due > self.now(), "a tick that asks for itself again");
+                *self.0.lock().unwrap() = due;
+                a.tick();
+            }
+            *self.0.lock().unwrap() = end;
+        }
+    }
+
+    fn clock(a: &mut Audio<FakePipeWire>) -> Time {
+        let now = Arc::new(Mutex::new(Instant::now()));
+        let time = now.clone();
+        a.clock = Arc::new(move || *time.lock().unwrap());
+        Time(now)
+    }
+
     fn in_use(a: &Audio<FakePipeWire>) -> Vec<String> {
         let rows = a.current().outputs.into_iter();
         rows.filter(|r| r.is_default).map(|r| r.output.id).collect()
@@ -2490,8 +2723,9 @@ mod tests {
     fn a_change_plays_the_tone_and_is_saved_only_when_kept() {
         let dir = tempfile::tempdir().unwrap();
         let mut a = dell(dir.path());
-        let now = Instant::now();
-        assert_eq!(a.set_output("card:tv", || now), Status::Ok);
+        let time = clock(&mut a);
+        let now = time.now();
+        assert_eq!(a.set_output("card:tv"), Status::Ok);
         assert_eq!(in_use(&a), ["card:tv"]);
         assert_eq!(a.pw.tones, ["card.hdmi"]);
         assert!(saved_file(dir.path()).saved.is_none(), "not kept yet");
@@ -2501,7 +2735,7 @@ mod tests {
         assert_eq!(p.seconds_left(now + Duration::from_millis(14_100)), 1);
         assert_eq!(p.seconds_left(now + CONFIRM), 0);
         // One question at a time.
-        assert_eq!(a.set_output("card:spk", || now), Status::Busy);
+        assert_eq!(a.set_output("card:spk"), Status::Busy);
         assert_eq!(a.reset_choice(), Status::Busy);
         assert_eq!(a.keep_output(), Status::Ok);
         assert_eq!(a.take_ended(), Some(Ended::Kept));
@@ -2509,7 +2743,8 @@ mod tests {
         assert_eq!(saved_file(dir.path()).saved.as_deref(), Some("card:tv"));
         assert_eq!(a.keep_output(), Status::NoPending);
         assert_eq!(a.revert_output(true), Status::NoPending);
-        assert_eq!(a.expire_output(now + CONFIRM), Status::NoPending);
+        time.pass(&mut a, CONFIRM);
+        assert_eq!(a.take_ended(), None);
         assert_eq!(in_use(&a), ["card:tv"]);
     }
 
@@ -2517,12 +2752,12 @@ mod tests {
     fn an_unanswered_change_goes_back_when_its_time_is_up() {
         let dir = tempfile::tempdir().unwrap();
         let mut a = dell(dir.path());
-        let now = Instant::now();
-        a.set_output("card:tv", || now);
-        let early = now + CONFIRM - Duration::from_millis(1);
-        assert_eq!(a.expire_output(early), Status::NoPending);
+        let time = clock(&mut a);
+        a.set_output("card:tv");
+        assert_eq!(a.arm(), Some(time.now() + CONFIRM));
+        time.pass(&mut a, CONFIRM - Duration::from_millis(1));
         assert_eq!(in_use(&a), ["card:tv"]);
-        assert_eq!(a.expire_output(now + CONFIRM), Status::Ok);
+        time.pass(&mut a, Duration::from_millis(1));
         assert_eq!(a.take_ended(), Some(Ended::Timeout));
         assert_eq!(in_use(&a), ["card:spk"]);
         let c = saved_file(dir.path());
@@ -2538,7 +2773,7 @@ mod tests {
         let mut a = card_audio(FakePipeWire::with_card(card), dir.path());
         a.refresh().unwrap();
         a.choose("card:spk");
-        a.set_output("card:tv", Instant::now);
+        a.set_output("card:tv");
         assert_eq!(a.revert_output(true), Status::Ok);
         assert_eq!(a.take_ended(), Some(Ended::Reverted));
         assert_eq!(in_use(&a), ["card:spk"]);
@@ -2560,11 +2795,11 @@ mod tests {
     fn going_back_marks_nothing_without_the_players_word_nor_a_speaker() {
         let dir = tempfile::tempdir().unwrap();
         let mut a = dell(dir.path());
-        a.set_output("card:tv", Instant::now);
+        a.set_output("card:tv");
         assert_eq!(a.revert_output(false), Status::Ok);
         assert!(silent(&a).is_empty());
         a.choose("card:tv");
-        a.set_output("card:spk", Instant::now);
+        a.set_output("card:spk");
         assert_eq!(a.revert_output(true), Status::Ok);
         assert!(silent(&a).is_empty(), "only HDMI lies about its speakers");
         assert_eq!(in_use(&a), ["card:tv"]);
@@ -2587,22 +2822,22 @@ mod tests {
     fn a_change_that_cannot_be_saved_still_goes_back() {
         let dir = tempfile::tempdir().unwrap();
         let mut a = dell(dir.path());
-        let now = Instant::now();
-        a.set_output("card:tv", || now);
+        let time = clock(&mut a);
+        a.set_output("card:tv");
         // A folder where the file belongs: the save fails.
         let file = dir.path().join("outputs.toml");
         let _ = std::fs::remove_file(&file);
         std::fs::create_dir_all(file.join("x")).unwrap();
         assert_eq!(a.keep_output(), Status::Failed);
         assert!(a.current().pending.is_some());
-        assert_eq!(a.expire_output(now + CONFIRM), Status::Ok);
+        time.pass(&mut a, CONFIRM);
         assert_eq!(in_use(&a), ["card:spk"]);
     }
 
     #[test]
     fn a_headset_plugged_in_during_the_question_ends_it() {
         let mut a = started();
-        a.set_output("analog-0", Instant::now);
+        a.set_output("analog-0");
         a.pw.sinks.push(headset("hs", Kind::Usb));
         let c = a.refresh().unwrap();
         assert_eq!(c.ended, Some(Ended::Replaced));
@@ -2621,7 +2856,7 @@ mod tests {
         a.pw.sinks.push(headset("hdmi-1", Kind::Hdmi));
         a.refresh().unwrap();
         a.choose("analog-0");
-        a.set_output("hdmi-1", Instant::now);
+        a.set_output("hdmi-1");
         a.pw.sinks.retain(|s| s.id != "hdmi-1");
         a.pw.default = Some("hdmi-0".to_owned());
         let c = a.refresh().unwrap();
@@ -2634,7 +2869,7 @@ mod tests {
         let mut a = started();
         a.pw.sinks.push(headset("hs", Kind::Usb));
         a.refresh().unwrap();
-        a.set_output("analog-0", Instant::now);
+        a.set_output("analog-0");
         a.pw.sinks.retain(|s| s.id != "hs");
         a.refresh().unwrap();
         assert_eq!(a.revert_output(false), Status::Ok);
@@ -2646,7 +2881,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut a = dell(dir.path());
         a.choose("card:spk");
-        a.set_output("card:tv", Instant::now);
+        a.set_output("card:tv");
         let mut b = card_audio(a.pw.clone(), dir.path());
         b.refresh().unwrap();
         assert!(b.current().pending.is_none());
@@ -2693,14 +2928,16 @@ mod tests {
     #[test]
     fn an_output_marked_without_sound_is_not_picked_again_until_it_is_kept() {
         let mut a = started();
+        let time = clock(&mut a);
         let moved = |a: &mut Audio<FakePipeWire>, to: &str| {
             a.pw.default = Some(to.to_owned());
             a.refresh().unwrap();
         };
         moved(&mut a, "analog-0");
-        a.set_output("hdmi-0", Instant::now);
+        a.set_output("hdmi-0");
         assert_eq!(a.revert_output(true), Status::Ok);
         moved(&mut a, "hdmi-0");
+        time.pass(&mut a, RETRY[0]);
         assert_eq!(in_use(&a), ["analog-0"]);
         a.choose("hdmi-0");
         assert_eq!(in_use(&a), ["hdmi-0"]);
@@ -2733,10 +2970,12 @@ mod tests {
     fn an_output_without_sound_that_the_card_comes_back_on_is_left_again() {
         let dir = tempfile::tempdir().unwrap();
         let mut a = dell(dir.path());
-        a.set_output("card:tv", Instant::now);
+        let time = clock(&mut a);
+        a.set_output("card:tv");
         a.revert_output(true);
         card_comes_back(&mut a, "hdmi", "tv");
         a.refresh().unwrap();
+        time.pass(&mut a, RETRY[0]);
         assert_eq!(in_use(&a), ["card:spk"]);
     }
 
@@ -2756,11 +2995,172 @@ mod tests {
     fn a_call_knows_everything_it_changed() {
         let mut a = started();
         let before = a.current();
-        a.set_output("analog-0", Instant::now);
+        a.set_output("analog-0");
         let c = Changes::between(&before, &a.current());
         assert!(c.sinks && c.outputs && c.revision && c.pending);
         assert_eq!(c.default.as_deref(), Some("analog-0"));
         assert!(!c.inputs && !c.input_props && !c.props);
         assert!(!Changes::between(&before, &before).any());
+    }
+
+    // --- RUY-1626 round 2: where the sound belongs is kept until it is there ---
+
+    /// The card back on HDMI after a restart of the compositor, the speaker being the choice.
+    fn back_on_hdmi(dir: &std::path::Path) -> (Audio<FakePipeWire>, Time) {
+        let mut a = dell(dir);
+        let time = clock(&mut a);
+        a.choose("card:spk");
+        card_comes_back(&mut a, "hdmi", "tv");
+        a.pw.moves = 0;
+        (a, time)
+    }
+
+    #[test]
+    fn a_refused_way_back_to_the_saved_output_is_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut a, time) = back_on_hdmi(dir.path());
+        a.pw.refuse = 1;
+        a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["card:tv"], "shown as it is");
+        time.pass(&mut a, RETRY[0]);
+        assert_eq!(a.pw.default.as_deref(), Some("card.analog"));
+        assert_eq!(in_use(&a), ["card:spk"]);
+        assert_eq!(a.arm(), None, "nothing left to do");
+    }
+
+    #[test]
+    fn the_tries_end_and_the_next_event_begins_them_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut a, time) = back_on_hdmi(dir.path());
+        a.pw.broken = true;
+        a.refresh().unwrap();
+        // The events of our own switches make no more of them.
+        for _ in 0..5 {
+            a.refresh().unwrap();
+        }
+        assert_eq!(a.pw.moves, 1);
+        time.pass(&mut a, Duration::from_secs(600));
+        assert_eq!(a.pw.moves as usize, RETRY.len());
+        assert_eq!(a.arm(), None);
+        a.pw.broken = false;
+        a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["card:spk"]);
+    }
+
+    #[test]
+    fn a_new_output_begins_the_tries_again_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut a, time) = back_on_hdmi(dir.path());
+        a.pw.broken = true;
+        a.refresh().unwrap();
+        time.pass(&mut a, Duration::from_secs(62));
+        assert_eq!(a.arm(), None);
+        a.pw.broken = false;
+        a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["card:tv"], "too soon after our own tries");
+        a.pw.card.as_mut().unwrap().profiles[1].ports[0].2 = Avail::Yes;
+        a.pw.sync_card();
+        a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["card:spk"]);
+    }
+
+    #[test]
+    fn a_fight_over_the_output_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut a, time) = back_on_hdmi(dir.path());
+        for _ in 0..200 {
+            card_comes_back(&mut a, "hdmi", "tv");
+            a.refresh().unwrap();
+            time.pass(&mut a, Duration::from_millis(500));
+        }
+        // Two rounds at the most in 100 s: the second one only after a time without a try.
+        assert!(a.pw.moves as usize <= 4 * RETRY.len(), "{}", a.pw.moves);
+    }
+
+    #[test]
+    fn a_change_is_over_only_when_the_output_before_is_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        let time = clock(&mut a);
+        a.set_output("card:tv");
+        a.pw.refuse = 2;
+        time.pass(&mut a, CONFIRM);
+        assert_eq!(a.take_ended(), None, "it has not gone back");
+        assert!(a.current().pending.is_some());
+        assert_eq!(in_use(&a), ["card:tv"]);
+        time.pass(&mut a, RETRY[0] + RETRY[1]);
+        assert_eq!(a.take_ended(), Some(Ended::Timeout));
+        assert!(a.current().pending.is_none());
+        assert_eq!(in_use(&a), ["card:spk"]);
+    }
+
+    #[test]
+    fn a_change_that_cannot_go_back_can_still_be_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        let time = clock(&mut a);
+        a.set_output("card:tv");
+        a.pw.refuse = 1;
+        assert_eq!(a.revert_output(false), Status::Failed);
+        assert!(a.current().pending.is_some());
+        assert_eq!(a.keep_output(), Status::Ok);
+        assert_eq!(a.take_ended(), Some(Ended::Kept));
+        time.pass(&mut a, CALM);
+        assert_eq!(in_use(&a), ["card:tv"]);
+    }
+
+    #[test]
+    fn a_failed_read_is_made_again_until_it_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut a, time) = back_on_hdmi(dir.path());
+        a.pw.read_fails = true;
+        assert!(a.refresh().is_err());
+        time.pass(&mut a, Duration::from_secs(600));
+        assert_eq!(in_use(&a), ["card:spk"], "nothing is known yet");
+        assert_eq!(a.pw.moves, 0);
+        a.pw.read_fails = false;
+        time.pass(&mut a, RETRY[RETRY.len() - 1]);
+        assert_eq!(a.pw.default.as_deref(), Some("card.analog"));
+        assert_eq!(in_use(&a), ["card:spk"]);
+        assert_eq!(a.arm(), None);
+    }
+
+    /// The card gone, as it is for some seconds when the compositor restarts.
+    fn card_gone(a: &mut Audio<FakePipeWire>) -> Option<FakeCard> {
+        let card = a.pw.card.take();
+        a.pw.sinks.clear();
+        a.pw.outputs = Some(Vec::new());
+        a.pw.default = None;
+        a.refresh().unwrap();
+        card
+    }
+
+    #[test]
+    fn a_card_that_goes_during_the_question_ends_it_on_the_output_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        let time = clock(&mut a);
+        a.set_output("card:tv");
+        let card = card_gone(&mut a);
+        time.pass(&mut a, Duration::from_secs(5));
+        assert_eq!(a.take_ended(), None, "no sound anywhere yet");
+        a.pw.card = card;
+        card_comes_back(&mut a, "hdmi", "tv");
+        let c = a.refresh().unwrap();
+        assert_eq!(c.ended, Some(Ended::Replaced));
+        assert_eq!(in_use(&a), ["card:spk"]);
+    }
+
+    #[test]
+    fn a_card_that_stays_away_does_not_leave_the_question_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        let time = clock(&mut a);
+        a.set_output("card:tv");
+        card_gone(&mut a);
+        time.pass(&mut a, LEAVE);
+        assert_eq!(a.take_ended(), Some(Ended::Replaced));
+        assert!(a.current().pending.is_none());
+        assert_eq!(a.arm(), None);
     }
 }
