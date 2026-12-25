@@ -2690,6 +2690,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_output_marked_without_sound_is_not_picked_again_until_it_is_kept() {
+        let mut a = started();
+        let moved = |a: &mut Audio<FakePipeWire>, to: &str| {
+            a.pw.default = Some(to.to_owned());
+            a.refresh().unwrap();
+        };
+        moved(&mut a, "analog-0");
+        a.set_output("hdmi-0", Instant::now);
+        assert_eq!(a.revert_output(true), Status::Ok);
+        moved(&mut a, "hdmi-0");
+        assert_eq!(in_use(&a), ["analog-0"]);
+        a.choose("hdmi-0");
+        assert_eq!(in_use(&a), ["hdmi-0"]);
+    }
+
     /// Both sinks stay and only the default moves, as with HDMI on a card of its own.
     #[test]
     fn a_default_moved_off_the_saved_output_goes_back_to_it() {
