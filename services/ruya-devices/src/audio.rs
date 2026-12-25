@@ -211,8 +211,8 @@ pub const CONFIRM: Duration = Duration::from_secs(15);
 /// The least a chosen output plays at: below it the test sound could not be told from silence.
 pub const AUDIBLE_VOLUME: u32 = 30;
 
-/// The waits after each try to put the sound where it belongs; after the last one the console
-/// stops trying until something happens. A read that failed is tried again for as long as it
+/// The waits after each try to put the sound on an output; after the last one the console leaves
+/// that output until it appears anew or the player makes a choice (`Tries`). A read that failed is tried again for as long as it
 /// fails, at the last of these waits.
 pub const RETRY: [Duration; 8] = [
     Duration::from_millis(250),
@@ -225,9 +225,14 @@ pub const RETRY: [Duration; 8] = [
     Duration::from_secs(30),
 ];
 
-/// This long after the last try an event begins a new round of tries. What our own switches
-/// cause comes sooner, so the console and WirePlumber cannot fight over the output for ever.
+/// An output that held the sound this long after the last try has its tries back. What undoes our
+/// own switches comes sooner, so the console and WirePlumber cannot fight over it for ever.
 pub const CALM: Duration = Duration::from_secs(60);
+
+/// How often an output that appears anew begins its tries again without a calm time in between;
+/// then it must stay for [`CALM`] first. Under the number of tries, so that the output that
+/// stands in for one that comes and goes never runs out of them first.
+const RETURNS: usize = 4;
 
 /// How long a change that is going back may wait for the output before, when the sound has left
 /// the output on trial already: then there is nothing to ask any more.
@@ -249,16 +254,40 @@ struct Trial {
     leaving: Option<(Ended, Instant)>,
 }
 
-/// The tries to put the sound on one output.
+/// The tries to put the sound on one output. They count for that output whatever happens to
+/// others, so events cannot begin them again: only its own return, a calm time or the player can.
 #[derive(Debug, Default)]
 struct Tries {
-    /// What they are for: the output, and the outputs there were. Something else begins anew.
-    target: Option<String>,
-    there: Vec<(String, Avail)>,
     count: usize,
+    /// How often it appeared anew without a calm time in between.
+    returns: usize,
+    /// The last try or return.
     last: Option<Instant>,
-    /// When the next one may be made; `None` when they are used up.
+    /// When the next one may be made; `None`: at once, or never when they are used up.
     next: Option<Instant>,
+}
+
+impl Tries {
+    fn calm(&self, now: Instant) -> bool {
+        self.last.is_some_and(|last| now >= last + CALM)
+    }
+
+    /// The output is there again.
+    fn returned(&mut self, now: Instant) {
+        if self.calm(now) {
+            self.returns = 0;
+        }
+        self.returns += 1;
+        self.count = 0;
+        self.last = Some(now);
+        self.next = (self.returns > RETURNS).then(|| now + CALM);
+    }
+
+    fn made(&mut self, now: Instant) {
+        self.last = Some(now);
+        self.next = RETRY.get(self.count).map(|wait| now + *wait);
+        self.count += 1;
+    }
 }
 
 /// Reads PipeWire again after a read or a write that failed.
@@ -404,7 +433,8 @@ pub struct Audio<P: PipeWire> {
     /// The ids that were wanted earlier, most recent last; for when the wanted one goes away.
     previous: Vec<String>,
     trial: Option<Trial>,
-    tries: Tries,
+    /// Per output (`None`: any that gives sound). Empty after a choice of the player.
+    tries: BTreeMap<Option<String>, Tries>,
     again: Again,
     /// When the adapter will call `tick`.
     armed: Option<Instant>,
@@ -443,7 +473,7 @@ impl<P: PipeWire> Audio<P> {
             away: None,
             previous: Vec::new(),
             trial: None,
-            tries: Tries::default(),
+            tries: BTreeMap::new(),
             again: Again::default(),
             armed: None,
             clock: Arc::new(Instant::now),
@@ -610,9 +640,14 @@ impl<P: PipeWire> Audio<P> {
             // Only what a read can end: not while the sound is still on it, nor before the read.
             Some((_, end)) => Some(end).filter(|_| !on(t) && self.again.at.is_none()),
         });
-        // Only when a read now would make that try: nothing is known while reads fail.
+        // Only when a read then would make that try: nothing is known while reads fail.
         let tries = self.again.at.is_none() && self.misplaced(&self.outputs, self.in_use());
-        let next = self.tries.next.filter(|_| tries);
+        let counts = |id: Option<&str>| match id {
+            Some(_) => id == self.target(),
+            None => self.in_use().is_none(),
+        };
+        let next = self.tries.iter().filter(|(id, _)| counts(id.as_deref()));
+        let next = next.filter_map(|(_, t)| t.next).min().filter(|_| tries);
         [trial, next, self.again.at].into_iter().flatten().min()
     }
 
@@ -737,6 +772,14 @@ impl<P: PipeWire> Audio<P> {
         let plugged: BTreeSet<String> = plugged.map(|o| o.id.clone()).collect();
         let known = std::mem::replace(&mut self.plugged, plugged);
 
+        let now = self.now();
+        for (id, tries) in &mut self.tries {
+            let anew = |id: &String| usable(outputs, id) && !usable(&self.outputs, id);
+            if id.as_ref().is_some_and(anew) {
+                tries.returned(now);
+            }
+        }
+
         // The card that went is back: the sound goes where it was, whatever else came with it. A TV
         // may announce itself a moment after its card.
         let returned = self.away.take_if(|a| usable(outputs, a));
@@ -799,7 +842,6 @@ impl<P: PipeWire> Audio<P> {
     /// The sound belongs on `id` now; the output before is remembered as "previous".
     fn want(&mut self, id: String) {
         self.away = None;
-        self.tries = Tries::default();
         if let Some(old) = self.wanted.take() {
             self.previous.retain(|p| *p != old);
             self.previous.push(old);
@@ -818,21 +860,20 @@ impl<P: PipeWire> Audio<P> {
 
     /// Puts the sound on the wanted output when it is on another one, and reads again what came
     /// of it. A try that fails is made again after a while (`RETRY`), as is one that something
-    /// else undoes; then the console waits for the next event. `false`: nothing could be read.
+    /// else undoes; then the console leaves that output (`may_try`). `false`: nothing could be read.
     fn reach(&mut self, snap: &mut Snapshot) -> bool {
         let target = self.target().map(str::to_owned);
         let live = output_of(&snap.outputs, snap.default.as_deref()).map(|o| o.id.clone());
-        if !self.misplaced(&snap.outputs, live.as_deref()) || !self.may_try(&target, &snap.outputs)
-        {
+        if !self.misplaced(&snap.outputs, live.as_deref()) {
             return true;
         }
         let find = |id: &str| snap.outputs.iter().find(|o| o.id == id);
-        let done = match target.as_deref().and_then(find).cloned() {
-            Some(o) => self.activate_output(&o).is_ok(),
-            None => false,
-        };
-        if !done && live.is_none() {
-            // Better another output than none; the wanted one is tried again.
+        let wanted = target.as_deref().and_then(find);
+        let wanted = wanted.filter(|_| self.may_try(&target, live.is_some()));
+        let done = wanted.is_some_and(|o| self.activate_output(o).is_ok());
+        // Better another output than none, also while the wanted one waits for its next try.
+        let any = !done && live.is_none() && self.may_try(&None, false);
+        if any {
             let saved = self.choice.saved.as_deref();
             for o in rank(&snap.outputs, saved, &self.choice.rejected) {
                 if target.as_deref() != Some(o.id.as_str()) && self.activate_output(o).is_ok() {
@@ -841,9 +882,14 @@ impl<P: PipeWire> Audio<P> {
             }
         }
         let after = self.now();
-        self.tries.last = Some(after);
-        self.tries.next = RETRY.get(self.tries.count).map(|wait| after + *wait);
-        self.tries.count += 1;
+        if any {
+            self.tries.entry(None).or_default().made(after);
+        }
+        if wanted.is_some() {
+            self.tries.entry(target).or_default().made(after);
+        } else if !any {
+            return true;
+        }
         // The switch changed the sinks, the volume and the mute: what is shown is what is now.
         match self.pw.snapshot() {
             Ok(now) => {
@@ -854,28 +900,21 @@ impl<P: PipeWire> Audio<P> {
         }
     }
 
-    /// Whether the sound may be moved to `target` now.
-    fn may_try(&mut self, target: &Option<String>, outputs: &[Output]) -> bool {
+    /// Whether the sound may be moved to `target` now. One that used up its tries is left alone,
+    /// because each of them can interrupt what plays (`live`).
+    fn may_try(&mut self, target: &Option<String>, live: bool) -> bool {
         let now = self.now();
-        let there: Vec<_> = outputs
-            .iter()
-            .map(|o| (o.id.clone(), o.available))
-            .collect();
-        let tries = &self.tries;
-        let calm = tries.last.is_some_and(|last| now >= last + CALM);
-        if calm || tries.target != *target || tries.there != there {
-            self.tries = Tries {
-                target: target.clone(),
-                there,
-                ..Tries::default()
-            };
+        let held = target.is_some() && self.in_use() == target.as_deref();
+        let tries = self.tries.entry(target.clone()).or_default();
+        if tries.calm(now) && (held || !live) {
+            *tries = Tries::default();
         }
-        if self.tries.count < RETRY.len() {
-            return self.tries.next.is_none_or(|next| now >= next);
+        if tries.count < RETRY.len() {
+            return tries.next.is_none_or(|next| now >= next);
         }
-        if self.tries.next.take().is_some() {
+        if tries.next.take().is_some() {
             log::warn(&format!(
-                "the sound cannot be put on {}: tried {} times, waiting for a change",
+                "the sound cannot be put on {}: tried {} times, waiting until it appears anew or is chosen",
                 target.as_deref().unwrap_or("any output"),
                 RETRY.len()
             ));
@@ -886,8 +925,10 @@ impl<P: PipeWire> Audio<P> {
     /// The change on trial goes back to the wanted output. The first reason counts.
     fn leave(&mut self, how: Ended) {
         let end = self.now() + LEAVE;
-        if let Some(trial) = &mut self.trial {
-            trial.leaving.get_or_insert((how, end));
+        if let Some(trial) = self.trial.as_mut().filter(|t| t.leaving.is_none()) {
+            trial.leaving = Some((how, end));
+            // The player made the change, so the way back is tried whatever was given up before.
+            self.tries.clear();
         }
     }
 
@@ -969,6 +1010,7 @@ impl<P: PipeWire> Audio<P> {
         if self.in_use() == Some(id) {
             let status = self.remember(id);
             if status == Status::Ok {
+                self.tries.clear();
                 self.want(id.to_owned());
             }
             return status;
@@ -985,6 +1027,7 @@ impl<P: PipeWire> Audio<P> {
             Err(_) if out.node.is_none() => return Status::Inactive,
             Err(_) => return Status::Failed,
         };
+        self.tries.clear();
         self.trial = Some(Trial {
             output: out.id,
             name: out.name,
@@ -1064,6 +1107,7 @@ impl<P: PipeWire> Audio<P> {
             && self.remember(&id) == Status::Ok;
         if kept {
             self.trial = None;
+            self.tries.clear();
             self.want(id);
             self.ended = Some(Ended::Kept);
             return Status::Ok;
@@ -1086,7 +1130,7 @@ impl<P: PipeWire> Audio<P> {
             self.mark_silent(&id);
         }
         self.leave(Ended::Reverted);
-        self.tries = Tries::default();
+        self.tries.clear();
         let _ = self.look();
         self.publish();
         match self.trial {
@@ -1161,6 +1205,7 @@ impl<P: PipeWire> Audio<P> {
             return Status::Failed;
         }
         self.choice = reset;
+        self.tries.clear();
         let best = rank(&self.outputs, None, &self.choice.rejected);
         if let Some(best) = best.first().map(|o| o.id.clone()) {
             self.want(best);
@@ -3044,10 +3089,9 @@ mod tests {
         assert_eq!(a.arm(), None, "nothing left to do");
     }
 
-    #[test]
-    fn the_tries_end_and_the_next_event_begins_them_again() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut a, time) = back_on_hdmi(dir.path());
+    /// The saved speaker refused until the console has stopped trying, a while ago.
+    fn given_up(dir: &std::path::Path) -> (Audio<FakePipeWire>, Time) {
+        let (mut a, time) = back_on_hdmi(dir);
         a.pw.broken = true;
         a.refresh().unwrap();
         // The events of our own switches make no more of them.
@@ -3059,23 +3103,84 @@ mod tests {
         assert_eq!(a.pw.moves as usize, RETRY.len());
         assert_eq!(a.arm(), None);
         a.pw.broken = false;
+        (a, time)
+    }
+
+    fn set_port(a: &mut Audio<FakePipeWire>, profile: usize, available: Avail) {
+        a.pw.card.as_mut().unwrap().profiles[profile].ports[0].2 = available;
+        a.pw.sync_card();
         a.refresh().unwrap();
-        assert_eq!(in_use(&a), ["card:spk"]);
     }
 
     #[test]
-    fn a_new_output_begins_the_tries_again_at_once() {
+    fn the_tries_end_and_a_game_or_another_output_begins_no_more() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut a, time) = back_on_hdmi(dir.path());
+        let (mut a, time) = given_up(dir.path());
+        for i in 0..10 {
+            a.pw.playing = !a.pw.playing;
+            a.refresh().unwrap();
+            set_port(&mut a, 1, [Avail::Yes, Avail::Unknown][i % 2]);
+            time.pass(&mut a, CALM);
+        }
+        assert_eq!(a.pw.moves as usize, RETRY.len());
+        assert_eq!(in_use(&a), ["card:tv"]);
+    }
+
+    #[test]
+    fn an_output_that_appears_anew_or_is_chosen_begins_the_tries_again() {
+        let dir = tempfile::tempdir().unwrap();
+        // Its port, its card, the player.
+        for how in 0..3 {
+            let (mut a, _time) = given_up(dir.path());
+            match how {
+                0 => {
+                    set_port(&mut a, 0, Avail::No);
+                    set_port(&mut a, 0, Avail::Unknown);
+                }
+                1 => {
+                    let card = card_gone(&mut a);
+                    a.pw.card = card;
+                    card_comes_back(&mut a, "hdmi", "tv");
+                    a.refresh().unwrap();
+                }
+                _ => {
+                    a.choose("card:spk");
+                    card_comes_back(&mut a, "hdmi", "tv");
+                    a.refresh().unwrap();
+                }
+            }
+            assert_eq!(in_use(&a), ["card:spk"], "{how}");
+        }
+    }
+
+    #[test]
+    fn a_change_that_is_over_goes_back_to_an_output_that_was_given_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = with_headphones(dir.path(), "spk");
+        let time = clock(&mut a);
+        a.choose("card:spk");
+        card_comes_back(&mut a, "hdmi", "tv");
         a.pw.broken = true;
         a.refresh().unwrap();
-        time.pass(&mut a, Duration::from_secs(62));
-        assert_eq!(a.arm(), None);
+        time.pass(&mut a, Duration::from_secs(600));
         a.pw.broken = false;
+        assert_eq!(a.set_output("card:hp"), Status::Ok);
+        time.pass(&mut a, CONFIRM);
+        assert_eq!(a.take_ended(), Some(Ended::Timeout));
+        assert_eq!(in_use(&a), ["card:spk"]);
+    }
+
+    /// Without any sound there is nothing to interrupt.
+    #[test]
+    fn with_no_sound_at_all_an_event_after_a_calm_minute_begins_the_tries_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut a, time) = back_on_hdmi(dir.path());
+        a.pw.default = None;
+        a.pw.broken = true;
         a.refresh().unwrap();
-        assert_eq!(in_use(&a), ["card:tv"], "too soon after our own tries");
-        a.pw.card.as_mut().unwrap().profiles[1].ports[0].2 = Avail::Yes;
-        a.pw.sync_card();
+        time.pass(&mut a, Duration::from_secs(600));
+        assert!(in_use(&a).is_empty());
+        a.pw.broken = false;
         a.refresh().unwrap();
         assert_eq!(in_use(&a), ["card:spk"]);
     }
@@ -3083,14 +3188,53 @@ mod tests {
     #[test]
     fn a_fight_over_the_output_ends() {
         let dir = tempfile::tempdir().unwrap();
+        // The other output's availability changes with every event, or not.
+        for flips in [false, true] {
+            let (mut a, time) = back_on_hdmi(dir.path());
+            for i in 0..1000 {
+                if flips {
+                    let available = [Avail::Yes, Avail::Unknown][i % 2];
+                    a.pw.card.as_mut().unwrap().profiles[1].ports[0].2 = available;
+                }
+                card_comes_back(&mut a, "hdmi", "tv");
+                a.refresh().unwrap();
+                time.pass(&mut a, Duration::from_millis(500));
+            }
+            // Each try moves the profile and the default.
+            assert_eq!(a.pw.moves as usize, 2 * RETRY.len(), "flips: {flips}");
+        }
+    }
+
+    #[test]
+    fn an_undone_switch_that_had_held_begins_the_tries_again() {
+        let dir = tempfile::tempdir().unwrap();
         let (mut a, time) = back_on_hdmi(dir.path());
-        for _ in 0..200 {
+        for i in 0..3 * RETRY.len() {
             card_comes_back(&mut a, "hdmi", "tv");
             a.refresh().unwrap();
-            time.pass(&mut a, Duration::from_millis(500));
+            assert_eq!(in_use(&a), ["card:spk"], "{i}");
+            time.pass(&mut a, CALM);
         }
-        // Two rounds at the most in 100 s: the second one only after a time without a try.
-        assert!(a.pw.moves as usize <= 4 * RETRY.len(), "{}", a.pw.moves);
+    }
+
+    #[test]
+    fn a_saved_output_that_comes_and_goes_is_left_until_it_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        let time = clock(&mut a);
+        a.choose("card:tv");
+        let mut last = 0;
+        for i in 0..200 {
+            set_port(&mut a, 1, [Avail::No, Avail::Yes][i % 2]);
+            time.pass(&mut a, Duration::from_secs(1));
+            if i == 20 {
+                last = a.pw.moves;
+            }
+        }
+        assert_eq!(a.pw.moves, last, "it stops");
+        assert_eq!(in_use(&a), ["card:spk"], "on the one that stays");
+        time.pass(&mut a, CALM);
+        assert_eq!(in_use(&a), ["card:tv"], "steady for a minute");
     }
 
     #[test]
@@ -3466,5 +3610,20 @@ mod tests {
         assert_eq!(a.pw.moves, 2, "not before its wait is over");
         time.pass(&mut a, RETRY[0]);
         assert_eq!(in_use(&a), ["card:spk"]);
+    }
+
+    #[test]
+    fn another_output_sounds_while_the_wanted_one_waits_for_its_next_try() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = with_choice(dell_pw(Some("spk-node")), dir.path());
+        let time = clock(&mut a);
+        // The TV is the table's pick and cannot be used: its next try is due in a moment.
+        a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["spk"]);
+        a.pw.default = None;
+        a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["spk"], "not silent until then");
+        time.pass(&mut a, Duration::from_secs(600));
+        assert_eq!(a.arm(), None);
     }
 }

@@ -158,7 +158,7 @@
       internal speaker; else whatever exists. An absent saved output is skipped, never forgotten: it
       becomes the default again when it returns. A sound card that is reset comes back on the output
       that was in use before. A switch PipeWire refuses, or something else undoes, is tried again for
-      about a minute, and then at the next change of the sound graph.
+      about a minute, and then only when that output appears anew or the player makes a choice.
     -->
     <method name="ListOutputs">
       <arg name="outputs" type="aa{sv}" direction="out"/>
