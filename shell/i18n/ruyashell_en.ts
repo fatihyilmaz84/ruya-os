@@ -3769,6 +3769,54 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>HubTabs</name>
+    <message>
+        <location filename="../qml/HubTabs.qml" line="+31"/>
+        <source>%1, new</source>
+        <translation>%1, new</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1, downloading</source>
+        <translation>%1, downloading</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Apps</source>
+        <translation>Apps</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Notifications</source>
+        <translation>Notifications</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Downloads</source>
+        <translation>Downloads</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Performance</source>
+        <translation>Performance</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Audio</source>
+        <translation>Audio</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Controllers</source>
+        <translation>Controllers</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Settings &amp; power</source>
+        <translation>Settings &amp; power</translation>
+    </message>
+</context>
+<context>
     <name>ImportSheet</name>
     <message>
         <location filename="../qml/ImportSheet.qml" line="+109"/>

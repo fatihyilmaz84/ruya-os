@@ -3754,6 +3754,54 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>HubTabs</name>
+    <message>
+        <location filename="../qml/HubTabs.qml" line="+31"/>
+        <source>%1, new</source>
+        <translation>%1, yeni</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1, downloading</source>
+        <translation>%1, indiriliyor</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Apps</source>
+        <translation>Uygulamalar</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Notifications</source>
+        <translation>Bildirimler</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Downloads</source>
+        <translation>İndirmeler</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Performance</source>
+        <translation>Performans</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Audio</source>
+        <translation>Ses</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Controllers</source>
+        <translation>Kontrolcüler</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Settings &amp; power</source>
+        <translation>Ayarlar ve güç</translation>
+    </message>
+</context>
+<context>
     <name>ImportSheet</name>
     <message>
         <location filename="../qml/ImportSheet.qml" line="+109"/>

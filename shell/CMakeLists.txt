@@ -280,6 +280,7 @@ qt_add_qml_module(ruyashell
         qml/PowerCard.qml
         qml/PointerCatcher.qml
         qml/HubPause.qml
+        qml/HubTabs.qml
         qml/QuickMenu.qml
         qml/HubGameCard.qml
         qml/RunningStrip.qml
