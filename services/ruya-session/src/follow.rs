@@ -1007,6 +1007,8 @@ mod tests {
         scopes: Mutex<RunScopes>,
         sent: RefCell<Vec<UnitEvent>>,
         sweeps: RefCell<Vec<Sweep>>,
+        /// How many events had been sent when each sweep of a run ran.
+        sent_at_sweep: RefCell<Vec<usize>>,
         stops: RefCell<Vec<Stop>>,
         late: RefCell<Vec<Late>>,
         probes: RefCell<Vec<ProbeRequest>>,
@@ -1021,6 +1023,10 @@ mod tests {
             &self.scopes
         }
         fn sweep(&self, sweeps: Vec<Sweep>) {
+            let sent = self.sent.borrow().len();
+            self.sent_at_sweep
+                .borrow_mut()
+                .extend(sweeps.iter().map(|_| sent));
             self.sweeps.borrow_mut().extend(sweeps);
         }
         fn stop(&self, stop: &Stop) {
@@ -1591,6 +1597,9 @@ mod tests {
         removed(&mut link, SCOPE);
         assert_eq!(drain(&mut w, &mut link, &sink), [run_exited(0)]);
         assert_eq!(sink.sweeps.borrow().len(), 1);
+        // The attach and the launch's end alone had been sent: the core, which may start the app
+        // again at its end, hears of that only after the sweep (RUY-2311).
+        assert_eq!(*sink.sent_at_sweep.borrow(), [2]);
         assert_eq!(link.spawns, 0, "no systemctl show");
         assert_eq!(link.connects, 1);
         // The listing after Subscribe and the read of the new scope: nothing else was looked at.
@@ -1635,6 +1644,7 @@ mod tests {
         );
         assert_eq!(*sink.sent.borrow(), [launch_failed(UNIT)]);
         assert_eq!(sink.sweeps.borrow().len(), 1);
+        assert_eq!(*sink.sent_at_sweep.borrow(), [0], "swept before its end");
         assert_eq!(sink.runs().scope_of(UNIT), None, "never attached");
         assert_eq!(link.spawns, 0);
         assert!(!w.step(&mut link, &sink), "nothing is left to follow");
@@ -1660,6 +1670,12 @@ mod tests {
         );
         assert!(sink.stops.borrow().is_empty());
         assert!(!deliver(&sink, run_exited(3), link.now()).held);
+        let before = sink.sent.borrow().len() - 1;
+        assert_eq!(
+            *sink.sent_at_sweep.borrow(),
+            [before],
+            "swept before its end"
+        );
         assert_eq!(*sink.sent.borrow(), [run_exited(3)]);
     }
 

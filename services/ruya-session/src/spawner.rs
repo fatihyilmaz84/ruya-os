@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::steam_tool::{exec_start_pre, STEAM_APP_ID};
 use async_channel::Sender;
@@ -519,8 +519,9 @@ pub enum Answer {
 pub struct Killed {
     /// The units and scopes it thawed first.
     pub thawed: Vec<String>,
-    /// The manager gave no answer: nothing says that the kill was carried out.
-    pub silent: bool,
+    /// The manager says that it carried out the kill. Not when it refused it (a unit that had gone
+    /// already, or a manager that cannot be reached) or gave no answer.
+    pub done: bool,
 }
 
 /// The kill of a run (`unit`, see `kill_target`, and `scopes`) or of a child instance (`None` and
@@ -530,9 +531,8 @@ pub struct Killed {
 /// RUY-2311, `launch_command_in`). Only what the manager says is frozen is thawed, since it refuses
 /// a unit that is stopping (the kill after a `Stop`'s grace); all of it when the manager refuses to
 /// say. `run` runs one `systemctl`, bounded: the kill follows whatever was refused before it. A
-/// manager that is silent gets no further call (`Killed::silent`): the kill is then PID 1's
-/// (`outside_targets`). An error is a bad name (nothing was run); user, app and every scope are
-/// validated.
+/// manager that is silent gets no further call. A kill that is not `Killed::done` is PID 1's
+/// (`kill_app_until`). An error is a bad name (nothing was run); user, app and every scope are validated.
 pub fn thaw_and_kill(
     user: &str,
     unit: Option<&str>,
@@ -549,10 +549,7 @@ pub fn thaw_and_kill(
     let states = match run(&query) {
         Answer::Said(text) => Some(parse_show(&text)),
         Answer::Refused => None,
-        Answer::Silent => {
-            killed.silent = true;
-            return Ok(killed);
-        }
+        Answer::Silent => return Ok(killed),
     };
     let frozen = |name: &str| {
         states.as_ref().is_none_or(|units| {
@@ -571,13 +568,10 @@ pub fn thaw_and_kill(
                 killed.thawed.extend(frozen_scopes);
             }
             Answer::Refused => {}
-            Answer::Silent => {
-                killed.silent = true;
-                return Ok(killed);
-            }
+            Answer::Silent => return Ok(killed),
         }
     }
-    killed.silent = run(&kill) == Answer::Silent;
+    killed.done = matches!(run(&kill), Answer::Said(_));
     Ok(killed)
 }
 
@@ -605,19 +599,146 @@ pub fn outside_targets(
     present.iter().filter(|n| named(n)).cloned().collect()
 }
 
+/// How long one `systemctl` of `Stop`, the kill or a sweep may take: a manager that does not
+/// answer must not hold up its user's watch (a sweep runs on it) or a `Stop` for long.
+pub const SYSTEMCTL_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long the calls of one kill to the user's manager may take together, the listing of the
+/// scopes included. What it has not done by then is PID 1's.
+pub const MANAGER_KILL_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long the calls of one kill to PID 1 may take together, however many cgroups the run has.
+pub const PID1_KILL_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long the processes of the cgroups PID 1 has killed get to go, all of them together.
+pub const GONE_LIMIT: Duration = Duration::from_secs(2);
+
+/// What a kill needs of the system (`systemd.rs`; a fake with its own clock in the tests).
+pub trait KillOs {
+    fn now(&self) -> Instant;
+    /// Runs one `systemctl` for at most `limit`.
+    fn systemctl(&self, args: &[String], limit: Duration) -> Answer;
+    /// The uid of `user` and the names of the cgroups in its `app_slice`, read from the kernel.
+    fn app_cgroups(&self, user: &str) -> Result<(u32, Vec<String>), String>;
+    /// Has the cgroup `name` in the `app_slice` of `uid` a process? One that is gone has none; one
+    /// that cannot be read may.
+    fn lives(&self, uid: u32, name: &str) -> bool;
+    /// A moment before `lives` is asked again.
+    fn pause(&self);
+}
+
+/// One `systemctl` within `SYSTEMCTL_LIMIT` and before `until`; none, and so `Silent`, after it.
+fn systemctl_until(os: &dyn KillOs, args: &[String], until: Instant) -> Answer {
+    let left = until.saturating_duration_since(os.now());
+    if left.is_zero() {
+        return Answer::Silent;
+    }
+    os.systemctl(args, left.min(SYSTEMCTL_LIMIT))
+}
+
+/// The kill of the run `unit` of `app_id` in `user`'s manager: lists the app's scopes, then
+/// `kill_app_until`. A manager that cannot list them is asked nothing more: a kill of the unit alone
+/// would leave the app, which is in its scope, so PID 1 does it all (`kill_outside`). `listed` is
+/// told once whether there was a scope to name, and says whether the unit has ended already
+/// (`kill_target`). An error, logged too, when something may still live. Over within
+/// `MANAGER_KILL_LIMIT`, `PID1_KILL_LIMIT` and `GONE_LIMIT`.
+pub fn kill_run(
+    os: &dyn KillOs,
+    user: &str,
+    unit: &str,
+    app_id: &str,
+    listed: impl FnOnce(bool) -> bool,
+) -> Result<(), String> {
+    let until = os.now() + MANAGER_KILL_LIMIT;
+    let list = list_scopes_command(user, app_id)?;
+    if let Answer::Said(out) = systemctl_until(os, &list, until) {
+        let scopes = app_scopes(app_id, &out);
+        let ended = listed(!scopes.is_empty());
+        let named = kill_target(unit, &scopes, ended);
+        return kill_app_until(os, user, named, app_id, &scopes, until);
+    }
+    let killed = kill_outside(os, user, Some(unit), app_id, &[]);
+    listed(killed.iter().flatten().any(|name| name != unit));
+    killed.map(|_| ())
+}
+
+/// The kill of a child instance's `scopes`, or of the ones that came late: `kill_run` without a
+/// unit and a listing, with the same bounds.
+pub fn kill_scopes(
+    os: &dyn KillOs,
+    user: &str,
+    app_id: &str,
+    scopes: &[String],
+) -> Result<(), String> {
+    kill_app_until(
+        os,
+        user,
+        None,
+        app_id,
+        scopes,
+        os.now() + MANAGER_KILL_LIMIT,
+    )
+}
+
+/// The kill as `thaw_and_kill` does it, before `until`; what it thawed is in the journal. Whatever
+/// the manager says to it but that it is done (it refused, or gave no answer), `kill_outside`
+/// follows and what still lives is the judge: a unit that had merely gone already is no error.
+fn kill_app_until(
+    os: &dyn KillOs,
+    user: &str,
+    unit: Option<&str>,
+    app_id: &str,
+    scopes: &[String],
+    until: Instant,
+) -> Result<(), String> {
+    let run = |args: &[String]| systemctl_until(os, args, until);
+    let killed = thaw_and_kill(user, unit, app_id, scopes, run)
+        .inspect_err(|err| eprintln!("ruya-session: no kill of {app_id} of {user}: {err}"))?;
+    if !killed.thawed.is_empty() {
+        eprintln!(
+            "ruya-session: thawed {} (before the kill)",
+            killed.thawed.join(" ")
+        );
+    }
+    if !killed.done {
+        kill_outside(os, user, unit, app_id, scopes)?;
+    }
+    Ok(())
+}
+
+/// The kill that the user's manager did not carry out (RUY-2311): it is stuck, cannot be reached,
+/// or refused. The cgroups are read from the kernel (`outside_targets`) and killed by PID 1
+/// (`kill_through_pid1`), which frees a manager that waits for a process in one of them. The
+/// cgroups it killed; an error, logged too, when one still has a process.
+fn kill_outside(
+    os: &dyn KillOs,
+    user: &str,
+    unit: Option<&str>,
+    app_id: &str,
+    scopes: &[String],
+) -> Result<Vec<String>, String> {
+    eprintln!("ruya-session: the manager of {user} did not kill {app_id}: PID 1 does");
+    os.app_cgroups(user)
+        .and_then(|(uid, present)| {
+            let targets = outside_targets(unit, app_id, scopes, &present);
+            kill_through_pid1(os, uid, &targets)?;
+            Ok(targets)
+        })
+        .inspect(|done| match done.as_slice() {
+            [] => eprintln!("ruya-session: nothing of {app_id} of {user} was left to kill"),
+            _ => eprintln!("ruya-session: PID 1 killed {}", done.join(" ")),
+        })
+        .inspect_err(|err| eprintln!("ruya-session: no kill of {app_id} of {user}: {err}"))
+}
+
 /// SIGKILL to everything in `targets` (`outside_targets`) without the user's manager: PID 1 kills
 /// the cgroup, which is inside its own `user@<uid>.service`, frozen or not. That also frees a
-/// manager that waits for a process it started in there. `run` runs one `systemctl`, bounded;
-/// `lives` says whether a cgroup still has a process. What still lives after it is the error, not
-/// the call's own failure: PID 1 refuses a cgroup that went meanwhile.
-pub fn kill_through_pid1(
-    uid: u32,
-    targets: &[String],
-    mut run: impl FnMut(&[String]),
-    lives: impl Fn(&str) -> bool,
-) -> Result<(), String> {
+/// manager that waits for a process it started in there. What still lives `GONE_LIMIT` after it is
+/// the error, not a call's own failure: PID 1 refuses a cgroup that went meanwhile.
+fn kill_through_pid1(os: &dyn KillOs, uid: u32, targets: &[String]) -> Result<(), String> {
+    let until = os.now() + PID1_KILL_LIMIT;
     for target in targets {
-        run(&[
+        let kill = [
             "systemctl".to_owned(),
             "--no-pager".to_owned(),
             "--no-ask-password".to_owned(),
@@ -626,17 +747,23 @@ pub fn kill_through_pid1(
             "--kill-whom=cgroup".to_owned(),
             format!("--kill-subgroup={APP_SLICE}/{target}"),
             format!("user@{uid}.service"),
-        ]);
+        ];
+        systemctl_until(os, &kill, until);
     }
-    let left: Vec<&str> = targets
-        .iter()
-        .map(String::as_str)
-        .filter(|t| lives(t))
-        .collect();
-    if left.is_empty() {
-        Ok(())
-    } else {
-        Err(format!("PID 1 did not end {}", left.join(" ")))
+    let gone_by = os.now() + GONE_LIMIT;
+    loop {
+        let left: Vec<&str> = targets
+            .iter()
+            .map(String::as_str)
+            .filter(|t| os.lives(uid, t))
+            .collect();
+        if left.is_empty() {
+            return Ok(());
+        }
+        if os.now() >= gone_by {
+            return Err(format!("PID 1 did not end {}", left.join(" ")));
+        }
+        os.pause();
     }
 }
 
@@ -2058,7 +2185,11 @@ struct FakeState {
     fail_freeze: bool,
     fail_thaw: bool,
     fail_kill: bool,
-    fail_kill_later: bool,
+    /// The units whose kill starts, and then does not end them.
+    unkillable: HashSet<String>,
+    /// The kills that never say how they went.
+    silent_kills: Vec<Sender<Result<(), String>>>,
+    hang_kills: bool,
     fail_forward: bool,
     calls: Vec<String>,
     /// Who asked for each `stop`, in order.
@@ -2267,9 +2398,15 @@ impl FakeSpawner {
         self
     }
 
-    /// `kill` starts, but does not end the run: neither the manager nor PID 1 does it (RUY-2311).
-    pub fn failing_kill_later(self) -> Self {
-        self.lock().fail_kill_later = true;
+    /// The kill of `unit` starts, but does not end it: neither the manager nor PID 1 does (RUY-2311).
+    pub fn failing_kill_later(self, unit: &str) -> Self {
+        self.lock().unkillable.insert(unit.to_owned());
+        self
+    }
+
+    /// `kill` starts and never says how it went.
+    pub fn hanging_kill(self) -> Self {
+        self.lock().hang_kills = true;
         self
     }
 
@@ -2410,7 +2547,11 @@ impl Spawner for FakeSpawner {
             return Err("fake kill failure".to_owned());
         }
         let (went, outcome) = async_channel::bounded(1);
-        if state.fail_kill_later {
+        if state.hang_kills {
+            state.silent_kills.push(went);
+            return Ok(outcome);
+        }
+        if state.unkillable.contains(unit) {
             let _ = went.try_send(Err("fake: it still lives".to_owned()));
             return Ok(outcome);
         }
@@ -4057,7 +4198,7 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
             "thaw" if !thaws => Answer::Refused,
             _ => Answer::Said(String::new()),
         });
-        assert!(!killed.silent);
+        assert!(killed.done);
         (calls, killed.thawed)
     }
 
@@ -4159,7 +4300,7 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
                 "show" => Answer::Said(format!("Id={KILL_UNIT}\nFreezerState=frozen\n")),
                 _ => Answer::Said(String::new()),
             });
-            assert!(killed.silent, "{silent}");
+            assert!(!killed.done, "{silent}");
             assert_eq!(calls.len(), asked, "{silent}: {calls:?}");
         }
     }
@@ -4198,26 +4339,195 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
         assert!(outside_targets(None, KILL_APP, &foreign, &present).is_empty());
     }
 
+    use super::{
+        kill_run, kill_scopes, kill_through_pid1, KillOs, GONE_LIMIT, MANAGER_KILL_LIMIT,
+        PID1_KILL_LIMIT,
+    };
+    use std::cell::{Cell, RefCell};
+    use std::time::Instant;
+
+    /// A user's manager, PID 1 and the kernel for a whole kill, with a clock of their own.
+    struct FakeKillOs {
+        start: Instant,
+        /// What has passed since `start`.
+        passed: Cell<Duration>,
+        /// What the manager answers to each verb; a silent one takes the call's whole bound.
+        answer: fn(&str) -> Answer,
+        /// What a call takes that is answered.
+        takes: Duration,
+        /// The cgroups there are, each with a process.
+        alive: RefCell<Vec<String>>,
+        /// PID 1's kill ends what it names.
+        pid1_works: bool,
+        /// The verb of every call, and for PID 1's the cgroup.
+        calls: RefCell<Vec<String>>,
+    }
+
+    impl FakeKillOs {
+        fn new(answer: fn(&str) -> Answer, alive: &[&str]) -> Self {
+            FakeKillOs {
+                start: Instant::now(),
+                passed: Cell::default(),
+                answer,
+                takes: Duration::from_millis(10),
+                alive: RefCell::new(alive.iter().map(|a| (*a).to_owned()).collect()),
+                pid1_works: true,
+                calls: RefCell::default(),
+            }
+        }
+        fn pass(&self, time: Duration) {
+            self.passed.set(self.passed.get() + time);
+        }
+        /// The kill of the run of `KILL_UNIT`, whose unit has not ended.
+        fn kill_run(&self) -> Result<(), String> {
+            super::kill_run(self, "ruya-p1", KILL_UNIT, KILL_APP, |_| false)
+        }
+    }
+
+    impl KillOs for FakeKillOs {
+        fn now(&self) -> Instant {
+            self.start + self.passed.get()
+        }
+        fn systemctl(&self, args: &[String], limit: Duration) -> Answer {
+            assert!(!limit.is_zero(), "a call with no time left: {args:?}");
+            if let Some(name) = args
+                .iter()
+                .find_map(|a| a.strip_prefix("--kill-subgroup=app.slice/"))
+            {
+                self.calls.borrow_mut().push(format!("pid1 {name}"));
+                self.pass(self.takes.min(limit));
+                if self.pid1_works {
+                    self.alive.borrow_mut().retain(|a| a != name);
+                }
+                return Answer::Said(String::new());
+            }
+            self.calls.borrow_mut().push(args[4].clone());
+            let answer = (self.answer)(&args[4]);
+            let silent = answer == Answer::Silent || self.takes > limit;
+            self.pass(if silent { limit } else { self.takes });
+            if silent {
+                Answer::Silent
+            } else {
+                answer
+            }
+        }
+        fn app_cgroups(&self, user: &str) -> Result<(u32, Vec<String>), String> {
+            assert_eq!(user, "ruya-p1");
+            Ok((1001, self.alive.borrow().clone()))
+        }
+        fn lives(&self, uid: u32, name: &str) -> bool {
+            assert_eq!(uid, 1001);
+            self.alive.borrow().iter().any(|a| a == name)
+        }
+        fn pause(&self) {
+            self.pass(Duration::from_millis(20));
+        }
+    }
+
+    /// A manager that answers everything but refuses the kill; its one scope is `KILL_SCOPE`.
+    fn refuses_the_kill(verb: &str) -> Answer {
+        match verb {
+            "list-units" => Answer::Said(format!("{KILL_SCOPE} loaded active running x\n")),
+            "kill" => Answer::Refused,
+            _ => Answer::Said(String::new()),
+        }
+    }
+
     #[test]
-    fn the_kill_from_outside_is_judged_by_what_still_lives() {
-        use super::kill_through_pid1;
+    fn a_refused_kill_is_judged_by_what_still_lives() {
+        // Review of RUY-2311: the user's bus was gone, systemctl's kill exited 1, the app lived on
+        // and Kill said "ok". PID 1 kills then.
+        let asked = ["list-units", "show", "kill"];
+        let outside = [format!("pid1 {KILL_UNIT}"), format!("pid1 {KILL_SCOPE}")];
+        let os = FakeKillOs::new(refuses_the_kill, &[KILL_UNIT, KILL_SCOPE]);
+        assert_eq!(os.kill_run(), Ok(()));
+        assert_eq!(os.calls.borrow()[..3], asked);
+        assert_eq!(os.calls.borrow()[3..], outside);
+        assert!(os.alive.borrow().is_empty());
+        // PID 1 does not end it either: never "ok".
+        let mut os = FakeKillOs::new(refuses_the_kill, &[KILL_UNIT, KILL_SCOPE]);
+        os.pid1_works = false;
+        let left = format!("PID 1 did not end {KILL_UNIT} {KILL_SCOPE}");
+        assert_eq!(os.kill_run(), Err(left));
+        // Refused because it had gone already: that is no failure, and there is nothing to kill.
+        let os = FakeKillOs::new(refuses_the_kill, &[]);
+        assert_eq!(os.kill_run(), Ok(()));
+        assert_eq!(*os.calls.borrow(), asked);
+        // The scopes of a child instance go the same way, and no other cgroup with them.
+        let os = FakeKillOs::new(refuses_the_kill, &[KILL_UNIT, KILL_SCOPE, KILL_SCOPE_2]);
+        let child = [KILL_SCOPE_2.to_owned()];
+        assert_eq!(kill_scopes(&os, "ruya-p1", KILL_APP, &child), Ok(()));
+        assert_eq!(*os.alive.borrow(), [KILL_UNIT, KILL_SCOPE]);
+        // A kill that the manager carried out is not repeated.
+        let os = FakeKillOs::new(|_| Answer::Said(String::new()), &[KILL_UNIT]);
+        assert_eq!(os.kill_run(), Ok(()));
+        assert_eq!(*os.calls.borrow(), asked);
+    }
+
+    #[test]
+    fn a_kill_whose_scopes_cannot_be_listed_reaches_them_all_the_same() {
+        // The app is in its scope: a kill of the unit alone would leave it.
+        for answer in [|_: &str| Answer::Refused, |_: &str| Answer::Silent] {
+            let os = FakeKillOs::new(answer, &[KILL_UNIT, KILL_SCOPE]);
+            let mut found = None;
+            let killed = kill_run(&os, "ruya-p1", KILL_UNIT, KILL_APP, |any| {
+                found = Some(any);
+                false
+            });
+            assert_eq!(killed, Ok(()));
+            assert_eq!(found, Some(true), "a scope was reached");
+            assert_eq!(os.calls.borrow()[0], "list-units");
+            assert_eq!(os.calls.borrow().len(), 3, "asked nothing more");
+            assert!(os.alive.borrow().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_kill_is_over_in_time_however_slow_its_calls_and_many_its_cgroups() {
+        let scopes: Vec<String> = (1..40)
+            .map(|n| format!("app-flatpak-{KILL_APP}-{n}.scope"))
+            .collect();
+        let alive: Vec<&str> = scopes.iter().map(String::as_str).collect();
+        let most = MANAGER_KILL_LIMIT + PID1_KILL_LIMIT + GONE_LIMIT + Duration::from_millis(20);
+        for takes in [100, 2_600, 4_900, 60_000].map(Duration::from_millis) {
+            let mut os = FakeKillOs::new(refuses_the_kill, &alive);
+            os.takes = takes;
+            os.pid1_works = false;
+            assert!(os.kill_run().is_err());
+            assert!(os.passed.get() <= most, "{takes:?}: {:?}", os.passed.get());
+        }
+    }
+
+    #[test]
+    fn the_kill_from_outside_names_each_cgroup_to_pid_1() {
+        struct Named(RefCell<Vec<String>>);
+        impl KillOs for Named {
+            fn now(&self) -> Instant {
+                Instant::now()
+            }
+            fn systemctl(&self, args: &[String], _: Duration) -> Answer {
+                self.0.borrow_mut().push(args.join(" "));
+                Answer::Refused
+            }
+            fn app_cgroups(&self, _: &str) -> Result<(u32, Vec<String>), String> {
+                Err("not asked".to_owned())
+            }
+            fn lives(&self, _: u32, _: &str) -> bool {
+                false
+            }
+            fn pause(&self) {}
+        }
         let targets = [KILL_UNIT.to_owned(), KILL_SCOPE.to_owned()];
-        let mut ran = Vec::new();
-        let went = kill_through_pid1(1001, &targets, |args| ran.push(args.join(" ")), |_| false);
-        assert_eq!(went, Ok(()));
+        let os = Named(RefCell::default());
+        // Refused, and nothing lives: PID 1 refuses a cgroup that has just gone.
+        assert_eq!(kill_through_pid1(&os, 1001, &targets), Ok(()));
         assert_eq!(
-            ran,
+            *os.0.borrow(),
             [KILL_UNIT, KILL_SCOPE].map(|name| format!(
                 "systemctl --no-pager --no-ask-password kill --signal=SIGKILL --kill-whom=cgroup \
                  --kill-subgroup=app.slice/{name} user@1001.service"
             ))
         );
-        // One that still has a process: the kill failed, and says of what.
-        let went = kill_through_pid1(1001, &targets, |_| (), |name| name == KILL_SCOPE);
-        assert_eq!(went, Err(format!("PID 1 did not end {KILL_SCOPE}")));
-        // Nothing is there any more: nothing to do, and nothing lives.
-        let went = kill_through_pid1(1001, &[], |args| panic!("ran {args:?}"), |_| true);
-        assert_eq!(went, Ok(()));
     }
 
     #[test]

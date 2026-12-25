@@ -156,9 +156,6 @@ impl X11Os for Fake {
     }
     fn make_private_dir(&mut self, path: &Path) -> io::Result<()> {
         self.dirs.insert(path.to_path_buf(), 0o700);
-        if let Some(p) = path.parent() {
-            self.dirs.insert(p.to_path_buf(), 0o700);
-        }
         Ok(())
     }
     fn write_private(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -180,6 +177,7 @@ impl X11Os for Fake {
             return Ok(false);
         }
         self.took.push(path.to_path_buf());
+        self.files.insert(path.to_path_buf(), (Vec::new(), 0o600));
         Ok(true)
     }
     fn remove_file(&mut self, path: &Path) {

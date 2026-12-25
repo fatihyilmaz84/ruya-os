@@ -4671,6 +4671,24 @@ mod tests {
     }
 
     #[test]
+    fn the_kill_of_a_parent_fails_when_that_of_its_child_does() {
+        // RUY-2311: the parent's own kill comes last and works; the game may still live.
+        let all_killed = |s: &mut Session<FakeSpawner, ProfileSnapshot>, unit: &str| {
+            assert_eq!(s.kill(unit, Some("p1"), Instant::now()), Status::Ok);
+            let kills = s.take_kills();
+            (
+                kills.len(),
+                futures_lite::future::block_on(crate::spawner::all_killed(kills)),
+            )
+        };
+        let (mut s, steam, _) = steam_with_game(FakeSpawner::new());
+        assert_eq!(all_killed(&mut s, &steam), (2, true));
+        let (mut s, steam, child) = steam_with_game(FakeSpawner::new());
+        s.spawner = s.spawner.observer().failing_kill_later(&child);
+        assert_eq!(all_killed(&mut s, &steam), (2, false));
+    }
+
+    #[test]
     fn a_frozen_child_is_thawed_before_the_stop_of_its_parent() {
         let (mut s, steam, child) = steam_with_game(FakeSpawner::new());
         assert_eq!(s.freeze(&child, Some("p1"), Instant::now()), Status::Ok);

@@ -239,7 +239,8 @@ pub enum End {
 pub trait X11Os {
     fn exists(&self, path: &Path) -> bool;
     fn read(&self, path: &Path) -> Option<String>;
-    /// Creates the directory (and missing parents) with mode 0700, also when it exists.
+    /// Creates the directory with mode 0700, also when it exists. Its parent must be there and is
+    /// left as it is (`/run/user/<uid>` is not ours).
     fn make_private_dir(&mut self, path: &Path) -> io::Result<()>;
     /// Writes the file with mode 0600.
     fn write_private(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()>;
@@ -465,12 +466,16 @@ pub fn start_server(
         return None;
     }
     let dir = instance_dir(Path::new(runtime), app_id);
+    let parent = dir.parent().unwrap_or(&dir);
     // A directory left by a run whose cleanup never ran (ruya-session was not there to see its
     // end) goes first.
     if os.exists(&dir) {
         cleanup(os, &dir);
     }
-    if let Err(err) = os.make_private_dir(&dir) {
+    let made = os
+        .make_private_dir(parent)
+        .and_then(|()| os.make_private_dir(&dir));
+    if let Err(err) = made {
         os.log(&format!("cannot make {}: {err}", dir.display()));
         return None;
     }
@@ -719,10 +724,13 @@ mod linux {
             Some(text)
         }
         fn make_private_dir(&mut self, path: &Path) -> io::Result<()> {
-            DirBuilder::new().recursive(true).mode(0o700).create(path)?;
-            if let Some(parent) = path.parent() {
-                std::fs::set_permissions(parent, Permissions::from_mode(0o700))?;
-            }
+            DirBuilder::new()
+                .mode(0o700)
+                .create(path)
+                .or_else(|err| match err.kind() {
+                    io::ErrorKind::AlreadyExists => Ok(()),
+                    _ => Err(err),
+                })?;
             std::fs::set_permissions(path, Permissions::from_mode(0o700))
         }
         fn write_private(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -1047,6 +1055,25 @@ mod linux {
         }
 
         #[test]
+        fn a_private_directory_leaves_the_one_it_is_in_alone() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let mode =
+                |path: &Path| std::fs::metadata(path).expect("stat").permissions().mode() & 0o777;
+            let set = |path: &Path, mode| {
+                std::fs::set_permissions(path, Permissions::from_mode(mode)).expect("chmod");
+            };
+            set(dir.path(), 0o755);
+            let own = dir.path().join("ruya-x11-locks");
+            let mut os = LinuxOs::default();
+            os.make_private_dir(&own).expect("made");
+            assert_eq!((mode(dir.path()), mode(&own)), (0o755, 0o700));
+            // One that is there already, too open, is made private.
+            set(&own, 0o755);
+            os.make_private_dir(&own).expect("there");
+            assert_eq!((mode(dir.path()), mode(&own)), (0o755, 0o700));
+        }
+
+        #[test]
         fn the_lock_of_a_run_is_its_alone_and_no_child_keeps_it() {
             let dir = tempfile::tempdir().expect("tempdir");
             let path = dir.path().join("lock");
@@ -1055,9 +1082,15 @@ mod linux {
             let child = run.spawn(&sh("exec sleep 30"), &[]).expect("spawn");
             let mut cleanup = LinuxOs::default();
             assert!(!cleanup.lock(&path).expect("held"), "the run lives");
-            // app-run dies while its satellite lives on for a moment.
+            // app-run dies while its satellite lives on for a moment. A child that another test of
+            // this process is starting has every descriptor until its exec, so not at once: but
+            // long before our own child ends.
             run.lock = None;
-            assert!(cleanup.lock(&path).expect("free"), "the child kept it");
+            let t0 = Instant::now();
+            while !cleanup.lock(&path).expect("free") {
+                assert!(t0.elapsed() < Duration::from_secs(10), "the child kept it");
+                std::thread::sleep(Duration::from_millis(10));
+            }
             run.stop_child(child, Duration::from_secs(1));
         }
 
@@ -1649,6 +1682,7 @@ mod tests {
         os.locked.clear();
         run_cleanup(&mut os, APP, Some(RUNTIME));
         assert!(!os.exists(&d) && !os.exists(&socket_path(2)));
+        assert!(os.exists(&lock), "the lock it holds is not removed");
     }
 
     #[test]
@@ -1659,6 +1693,13 @@ mod tests {
         os.locked.insert(lock.clone(), 3);
         assert_eq!(helper(&mut os), End::Code(0));
         assert_eq!(os.took, std::slice::from_ref(&lock));
+        // The end of the run removed its directory, not the lock: a new file under that name would
+        // be free while this one is still held.
+        assert!(!os.exists(&dir()) && os.exists(&lock));
+        // Only our own folders were made or changed, never the runtime directory itself.
+        let ours = Path::new(RUNTIME);
+        assert!(!os.exists(ours));
+        assert_eq!(os.dirs.get(&ours.join("ruya-x11-locks")), Some(&0o700));
         // It never gets it: no server, no app, and nothing of the other's is touched.
         let mut os = Fake::new();
         os.make_private_dir(&dir()).expect("dir");
