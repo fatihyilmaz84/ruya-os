@@ -431,7 +431,7 @@ Item {
             start()
             downTo("continue")
             const racer = playRacer()
-            tc.shell.openNotificationSource({ appId: "org.example.Puzzle" })
+            tc.shell.goToAppOfNotification({ appId: "org.example.Puzzle" }, "")
             verify(tc.shell.launching)
             tryVerify(() => Session.running.length === 2)
             Session.mockEndFromOutside(Session.running.find(r => r.appId === "org.example.Racer").instance)
@@ -554,7 +554,7 @@ Item {
             downTo("continue")
             const id = find("homeColumn").currentId
             const racer = playRacer()
-            tc.shell.openNotificationSource({ appId: "org.example.Puzzle" })
+            tc.shell.goToAppOfNotification({ appId: "org.example.Puzzle" }, "")
             verify(tc.shell.launching)
             if (data.fails) {
                 tc.shell.endLaunch(true)

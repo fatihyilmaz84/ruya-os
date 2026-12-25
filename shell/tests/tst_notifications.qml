@@ -16,6 +16,15 @@ Item {
         Shell { anchors.fill: parent; version: "test"; focus: true }
     }
 
+    // A window of an app that takes every key, like a game.
+    Component {
+        id: windowComponent
+        Item {
+            property string appId
+            Keys.onPressed: event => event.accepted = true
+        }
+    }
+
     TestCase {
         id: tc
         name: "Notifications"
@@ -96,7 +105,7 @@ Item {
             tryVerify(() => sheet() !== null && sheet().activeFocus, 2000, "the centre has the focus")
         }
 
-        // The centre on the bell's page (NotificationCentreView), and its parts (the Hub's sheet has a copy of them).
+        // The centre on the bell's page (NotificationCentreView), and its parts.
         function sheet() {
             const page = find("page_notifications")
             return page ? findChild(page, "centreView") : null
@@ -154,6 +163,15 @@ Item {
         }
 
         // ---- screenshot helpers (above the tests: dev.ps1 shots gives a shotsDir line to the test before it) ----
+
+        // The window of an app that is starting: it takes the keys, and the shell answers what opened it.
+        function openWindow(appId) {
+            tryVerify(() => (tc.shell.launchState?.instance ?? "") !== "", 5000, appId + " is starting")
+            const app = createTemporaryObject(windowComponent, host, { appId: appId })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000, appId + " is in front")
+            return app
+        }
 
         // The toasts only: the keyed states stay (the pinned restart notice is part of the picture).
         function dropToasts() {
@@ -296,14 +314,16 @@ Item {
             const pinned = rowTitled("Restarting in 2 minutes")
             verify(findChild(pinned, "notificationPin").visible, "a pinned item shows the pin")
             verify(!findChild(pinned, "notificationDot").visible)
-            compare(hintText(), "accept Restart now, back Back, tabPrev_tabNext Sections", "one action, no Clear: no menu")
-            verify(!findChild(pinned, "notificationOptionsMark").visible, "and no mark of one")
+            compare(hintText(), "accept Restart now, options Options, back Back, tabPrev_tabNext Sections", "Clear all is in its menu")
+            verify(findChild(pinned, "notificationOptionsMark").visible, "and the mark says so")
             compare(findChild(rowTitled("Just now"), "notificationTime").text, "Just now")
             compare(findChild(rowTitled("Two minutes ago"), "notificationTime").text, "2 min ago")
             compare(findChild(rowTitled("Three hours ago"), "notificationTime").text, TimeZone.formatClock(tc.t0 - 3 * 3600000))
             compare(findChild(rowTitled("Yesterday's"), "notificationTime").text, "Yesterday")
             keyClick(Qt.Key_Menu)
-            verify(!menu().shown, "the options button does nothing on it")
+            tryVerify(() => menu().shown, 2000)
+            compare(menuIds(), "action:0,clearAll", "it can not be cleared itself")
+            keyClick(Qt.Key_Escape)
             compare(NotificationCentre.count, 5)
             verify(rowFocused("Restarting in 2 minutes"))
             // The source ends it: it goes, and the focus moves on to the next row.
@@ -380,18 +400,22 @@ Item {
             openCentre()
             tryVerify(() => rowFocused("Click me"))
             keyClick(Qt.Key_Return)                          // its "restart"
+            const evil = openWindow("org.example.Evil")
             tryVerify(() => itemTitled("Click me") === undefined, 2000, "handed back to the app: the item went")
             compare(NotificationCentre.mockCalls("invoke"), invoked + 1)
             verify(!find("overlayPowerConfirm").shown, "no power confirmation")
             compare(Power.actionCount, restarts, "no restart")
-            verify(centreOpen(), "the centre stays")
-            tryVerify(() => rowFocused("And me"))
+            tryVerify(() => Session.running.length === 1)
+            Session.mockEndFromOutside(Session.running[0].instance)
+            tc.shell.removeApp(evil)
+            tryVerify(() => Session.running.length === 0)
+            tryVerify(() => centreOpen() && rowFocused("And me"), 2000, "back on the page")
+            tryCompare(findChild(sheet(), "centreAcceptGuard"), "running", false)
             keyClick(Qt.Key_Return)                          // its "settings:storage"
+            openWindow("org.example.Evil")
             tryVerify(() => itemTitled("And me") === undefined, 2000, "handed back too")
             compare(NotificationCentre.mockCalls("invoke"), invoked + 2)
             compare(tc.shell.currentPage, "notifications", "no Settings page opened")
-            verify(centreOpen())
-            tryVerify(() => part("centreQuiet").activeFocus)
         }
 
         // Review round 2: a pinned item's title is a safety notice: it wraps to two lines, never cut.
@@ -434,9 +458,14 @@ Item {
             keyClick(Qt.Key_Right)
             verify(rowFocused("Match found"), "Left and Right do nothing in the list")
             keyClick(Qt.Key_Return)
-            tryVerify(() => itemTitled("Match found") === undefined, 2000, "Join runs and clears the item")
-            verify(centreOpen(), "an app's action leaves the centre open")
-            tryVerify(() => rowFocused("Older"), 2000, "the focus moves to the next row")
+            verify(tc.shell.launching, "Join takes the player to the app, which starts")
+            wait(50)
+            verify(itemTitled("Match found") !== undefined, "it has not got the action yet")
+            const app = openWindow("org.example.Game")
+            tryVerify(() => itemTitled("Match found") === undefined, 2000, "it has: the item is cleared")
+            compare(NotificationCentre.mockCalls("invoke"), 1)
+            tc.shell.removeApp(app)
+            tryVerify(() => centreOpen() && rowFocused("Older"), 2000, "back on the page, on the next row")
         }
 
         // Where the focus goes when its item is cleared from the menu: the one now at its place, else the one before, else
@@ -516,18 +545,27 @@ Item {
             tryVerify(() => tc.shell.launchState === null, 5000, "and it failed")
         }
 
-        // Open, on an item with an app and no action, clears it as any action does; one that is pinned stays. When the launch
-        // fails the focus is in the list, on the next item.
-        function test_open_clears_the_item() {
+        // Open, on an item with an app and no action, clears it as any action does once the app is there; one that is pinned
+        // stays. When the launch fails the item is there for another try, with the focus.
+        function test_open_clears_the_item_data() { return [{ tag: "it starts" }, { tag: "it fails", fails: true }] }
+        function test_open_clears_the_item(data) {
             post("Older", tc.t0 - 60000)
             post("Gone app", tc.t0, { appId: "org.example.Other" })
             openCentre()
             tryVerify(() => rowFocused("Gone app"))
             compare(hintText(), "accept Open, options Options, back Back, tabPrev_tabNext Sections")
             keyClick(Qt.Key_Return)
-            tryVerify(() => itemTitled("Gone app") === undefined, 2000, "cleared")
-            failLaunch()
-            tryVerify(() => rowFocused("Older"), 2000, "the focus is on the next item")
+            if (data.fails) {
+                failLaunch()
+                wait(50)
+                verify(itemTitled("Gone app") !== undefined)
+                tryVerify(() => rowFocused("Gone app"), 2000)
+            } else {
+                const app = openWindow("org.example.Other")
+                tryVerify(() => itemTitled("Gone app") === undefined, 2000, "cleared")
+                tc.shell.removeApp(app)
+                tryVerify(() => rowFocused("Older"), 2000, "the focus is on the next item")
+            }
             compare(tc.shell.focusRepairs, 0)
         }
         function test_open_keeps_a_pinned_item() {
@@ -539,7 +577,9 @@ Item {
             const record = (op, id, answer) => asked.push(op)
             NotificationCentre.finished.connect(record)
             keyClick(Qt.Key_Return)
-            failLaunch()
+            const app = openWindow("org.example.Other")
+            wait(50)
+            tc.shell.removeApp(app)
             NotificationCentre.finished.disconnect(record)
             verify(itemTitled("Pinned app") !== undefined)
             compare(asked.indexOf("dismiss"), -1, "it was not even asked")
@@ -552,7 +592,7 @@ Item {
             tryVerify(() => rowFocused("Race starts"))
             verify(tc.shell.launchApp("org.example.Other", "Other", null), "a launch that starts")
             verify(!tc.shell.launchApp("org.example.Racer", "Racer", null), "a second one is refused")
-            tc.shell.openNotificationSource(itemTitled("Race starts"))
+            tc.shell.goToAppOfNotification(itemTitled("Race starts"), "")
             failLaunch()
             verify(itemTitled("Race starts") !== undefined)
             tryVerify(() => rowFocused("Race starts"), 2000)
@@ -574,6 +614,7 @@ Item {
             sheet().actionRequested.connect(record)
             choose("action:1")
             compare(got, ["later"])
+            openWindow("org.example.Game")
             tryVerify(() => itemTitled("Match found") === undefined, 2000, "it ran and cleared the item")
         }
 
@@ -607,6 +648,39 @@ Item {
         }
 
 
+        // An A straight after a clear is not meant for the row that has the focus then; Up or Down chooses one.
+        function test_a_second_a_after_a_clear_does_nothing_data() {
+            return [{ tag: "Clear, then an item", choice: "clear", older: true }, { tag: "Clear, then Quiet mode", choice: "clear" },
+                    { tag: "Clear all, then Quiet mode", choice: "clearAll", older: true },
+                    { tag: "Clear all, then a pinned one", choice: "clearAll", older: true, pinned: true }]
+        }
+        function test_a_second_a_after_a_clear_does_nothing(data) {
+            if (data.older)
+                post("Older", tc.t0 - 60000, { source: "devices", actions: [{ id: "settings:storage", label: "Open Settings" }] })
+            if (data.pinned)
+                Notifications.keep("pin", "Update ready", "warning", "", "", { pinned: true, actions: [{ id: "restart", label: "Restart now" }] })
+            post("Newer", tc.t0)
+            openCentre()
+            if (data.pinned)
+                keyClick(Qt.Key_Down)
+            tryVerify(() => rowFocused("Newer"))
+            openMenu()
+            choose(data.choice)
+            tryVerify(() => itemTitled("Newer") === undefined, 2000)
+            const guarded = findChild(sheet(), "centreAcceptGuard")
+            verify(guarded.running)
+            keyClick(Qt.Key_Return)
+            verify(guarded.running, "that A was within its time")
+            wait(50)
+            const quiet = !data.pinned && (data.choice === "clearAll" || !data.older)
+            compare(quietFocused(), quiet)
+            verify(centreOpen() && !NotificationCentre.quiet && !find("overlayPowerConfirm").shown, "it did nothing")
+            keyClick(Qt.Key_Down)
+            verify(!guarded.running)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => quiet ? NotificationCentre.quiet : data.pinned ? find("overlayPowerConfirm").shown : !centreOpen(), 2000, "a wanted one acts")
+        }
+
         function test_clear_all_empties_the_list() {
             post("One", tc.t0 - 2000)
             post("Two", tc.t0 - 1000)
@@ -630,9 +704,10 @@ Item {
             tryVerify(() => itemTitled("The console is too hot") !== undefined)
             openCentre()
             tryVerify(() => rowFocused("The console is too hot"))
-            compare(hintText(), "back Back, tabPrev_tabNext Sections", "a pinned item without an action")
-            keyClick(Qt.Key_Menu)
-            verify(!menu().shown)
+            compare(hintText(), "options Options, back Back, tabPrev_tabNext Sections", "a pinned item without an action")
+            openMenu()
+            compare(menuIds(), "clearAll", "its menu has what there is to clear")
+            keyClick(Qt.Key_Escape)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
             tryVerify(() => rowFocused("One"))
@@ -641,6 +716,9 @@ Item {
             tryVerify(() => NotificationCentre.count === 1, 2000, "Clear all clears")
             compare(NotificationCentre.items[0].title, "The console is too hot", "the pinned item stays")
             tryVerify(() => rowFocused("The console is too hot"), 2000, "and has the focus")
+            compare(hintText(), "back Back, tabPrev_tabNext Sections", "nothing to clear: no menu")
+            keyClick(Qt.Key_Menu)
+            verify(!menu().shown)
             Notifications.remove("thermal-critical")
             tryVerify(() => NotificationCentre.count === 0)
             tryVerify(() => quietFocused(), 2000, "the last row went: Quiet mode")

@@ -9,7 +9,7 @@
 //!   **foreign until marked**. `ruya-inputd` marks each device it makes (`/run/ruya-input/own/inputN`,
 //!   right after `UI_DEV_CREATE`, removed before `UI_DEV_DESTROY`); root vouches for one of its own
 //!   (`/run/ruya-input-trusted/inputN`: the VM and Dell checks' stand-in pads and keyboards), which
-//!   is then treated as hardware. The udev rules (70/71/74) test the same files at every event, so a
+//!   is then treated as hardware. The udev rules (69) test the same files at every event, so a
 //!   device processed before its marker is foreign at `add` and own at the next event: an own
 //!   device can be briefly foreign, never the reverse. Kernel input numbers are never reused, so a
 //!   stale marker can name no other device.
@@ -20,8 +20,8 @@
 //!   is). The udev rules (69) say which: `own` when its `HID_PHYS` starts with `ruya-input/`,
 //!   else `trusted`. Until they have, it is `Unjudged` and nobody reads it: udevd gives the node to
 //!   `ruya-input` before it writes the verdict down, so an own pad can be opened before it is known.
-//! - **A foreign device** reaches neither the shell (no `uaccess`, `LIBINPUT_IGNORE_DEVICE`, no
-//!   `power-switch`) nor `ruya-inputd`'s pad reader. A **foreign device** (Steam's virtual pad) is
+//! - **A foreign device** reaches neither the shell (no `uaccess`, `LIBINPUT_IGNORE_DEVICE`), nor logind
+//!   (never `power-switch`, so no power, sleep or lid switch), nor `ruya-inputd`'s pad reader. A **foreign device** (Steam's virtual pad) is
 //!   attributed to the profile that held `/dev/uinput` when it appeared, and only that profile's
 //!   user may open it, only while that profile is signed in. One that appears within `HANDOVER`
 //!   of a profile change is attributed to nobody (it may be the previous profile's): closed for

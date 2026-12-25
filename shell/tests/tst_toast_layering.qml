@@ -58,7 +58,7 @@ Item {
 
         function checkOrder(label) {
             const t = find("toastLayer").z
-            const below = ["modalLayer", "profilePicker", "setup", "systemPanel", "notificationSheet",
+            const below = ["modalLayer", "profilePicker", "setup", "systemPanel",
                            "overlayPowerConfirm", "thermalPolicy"]
             for (let i = 0; i < below.length; ++i)
                 verify(t > find(below[i]).z, label + ": toasts (" + t + ") above " + below[i] + " (" + find(below[i]).z + ")")

@@ -92,15 +92,16 @@
 #                          probe looks at /dev/bus/usb; the override's devices entries are read in any order
 #   - vm-input-check.sh    the `uinput` mode (RUY-1063): no probe or no vm_uinput_trust.py fails, the probe gets both
 #                          profiles with the module next to it, a probe FAIL fails; the same for `match` (RUY-2301),
-#                          whose judgments test-vm-input-probe.py provokes one by one
+#                          whose judgments test-vm-input-probe.py provokes one by one, as it does those of `uinput`'s power keys (RUY-2313)
 #   - (RUY-1342) vm-platform-probe.py's `helper` reads the queued refusal after a send that got EPIPE or
 #                          ECONNRESET (test-vm-platform-probe.py); vm-session-check.sh restart waits for the unit to be
 #                          inactive (wait_unit_gone), not for ListRunning; vm-play-check.sh launch-windows asks
 #                          Input1.PreparePads before its first launch (prepare_pads); vm-roms-check.sh judges the top
 #                          mount of the view only, and its fd step prints the entry's own OpenEntry journal lines
-#   - the input udev rules (RUY-1063, RUY-2301, test-udev-input-rules.py): pads made through /dev/uhid,
+#   - the input udev rules (RUY-1063, RUY-2301, RUY-2313, test-udev-input-rules.py): pads made through /dev/uhid,
 #                          /dev/uinput, ruya-inputd's marked devices, foreign ones (a phys ruya-input/pad1 included), foreign at add and own after the marker, root's
-#                          vouched-for stand-ins and hardware, each with its origin, owner, mode, tags and RUN
+#                          vouched-for stand-ins and hardware, each with its origin, owner, mode, tags and RUN;
+#                          a foreign device is never a power switch, the console's buttons, lid and remotes are
 # Needs bash and python3 (python on Windows). Exit 0 = all pass.
 set -u
 self="${BASH_SOURCE[0]}"
@@ -6791,7 +6792,7 @@ if tool == "busctl":
             sys.exit(0)
         job = {"id": "job-1", "state": "finished", "status": "ok", "moved": 0, "bytes": 0, "done": 0, "problems": [], "part": "",
                "location": "internal" if "mv_place" in bugs else to}
-        slowed = open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() == "30000000"
+        slowed = open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() not in ("", "0")
         slowed = slowed or os.path.exists(os.path.join(rt, "pull-wait")) and "mv_unread" not in bugs
         if os.path.exists(os.path.join(rt, "drive-ro")) and "mv_ro_takes" not in bugs:
             job.update(status="failed", reason="drive-read-only")
@@ -6914,7 +6915,7 @@ if tool == "busctl":
             if (sets or found) and "ck_no_job" not in bugs:
                 job = {"id": "job-1", "kind": "rom-check", "state": "finished", "status": "ok", "moved": 0, "bytes": 0, "done": 0, "added": 0,
                        "problems": found, "part": "", "location": eid}
-                if open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() == "30000000":
+                if open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() not in ("", "0"):
                     job.update(state="running", status="", done=7)
                     if "ck_unread" in bugs:
                         found.extend([("RuyaOS/ROMs/nes/x", "unreadable", "unreadable")] * 2)
@@ -8636,7 +8637,7 @@ for name in exFAT FAT "clean NTFS"; do
 done
 for want in "PASS: exFAT, a file of 4 GiB, the move is refused with no-space" "PASS: clean NTFS, a file of 4 GiB, the move is refused with no-space" \
     "PASS: FAT, a file of 4 GiB stays and is a problem" "PASS: FAT, its reason is too-big" "PASS: exFAT, the copy was read back from the drive itself" \
-    "PASS: FAT, the copy was read back from the drive itself" "measured: clean NTFS, the move read 1024 KiB from the drive itself; the big game has 1024 KiB" \
+    "PASS: FAT, the copy was read back from the drive itself" "measured: clean NTFS, the move read 1026 KiB from the drive itself; the big game has 1024 KiB" \
     "measured: clean NTFS, a rename, then fsync of its folder, then the drive pulled out: it has ruya-check-new-fsync" \
     "measured: clean NTFS, a rename, then nothing of its folder, then the drive pulled out: it has ruya-check-new-nothing" "ALL CHECKS PASSED"; do
     expect_contains "roms drive-move: $want" "$out" "$want"

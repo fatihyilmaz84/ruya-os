@@ -1,7 +1,7 @@
 # ruya-inputd (user ruya-input) reads the physical pads (06-input.md section 3). A RUN program,
 # in a file after 73-seat-late.rules: logind's uaccess builtin there flushes named ACL entries,
 # so this entry is added after it, at every event, and both entries stay. ruya-inputd's own
-# devices and foreign ones (RUYA_INPUT_ORIGIN, 70-ruya-input.rules) are ruya-input's already and
+# devices and foreign ones (RUYA_INPUT_ORIGIN, 69-ruya-input-origin.rules) are ruya-input's already and
 # never read as pads; a device root vouched for ("trusted") is treated as hardware.
 ACTION=="remove", GOTO="ruya_input_acl_end"
 SUBSYSTEM!="input", GOTO="ruya_input_acl_end"

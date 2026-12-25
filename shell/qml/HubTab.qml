@@ -26,6 +26,8 @@ FocusScope {
     property var foot: null
     // Optional, (key, at) => key: which row gets the focus when the row `key`, at place `at`, has gone. null: the row now there.
     property var focusAfter: null
+    // Optional: the row the focus comes to when the player enters the rows, "" for the first one.
+    property string firstKey: ""
 
     // The list: its rows' keys, where the focus stands in it, and what the buttons do there.
     readonly property alias list: list
@@ -35,6 +37,8 @@ FocusScope {
 
     // Up on the first row.
     signal upRequested()
+    // A key was used in the rows; LB, RB and Back are the Hub's.
+    signal keyUsed()
 
     focus: true
 
@@ -46,10 +50,12 @@ FocusScope {
         rows: tab.rows
         foot: tab.foot
         focusAfter: tab.focusAfter
+        firstKey: tab.firstKey
         heading: tab.heading
         overhang: tab.overhang
         onBar: tab.onBar
         anchoredKey: tab.optionsKey
         onUpRequested: tab.upRequested()
+        onKeyUsed: tab.keyUsed()
     }
 }
