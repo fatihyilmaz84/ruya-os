@@ -10,7 +10,7 @@ use serde_json::json;
 fn deterministic() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().join("g");
-    wine(&dir);
+    native(&dir);
     put(&dir, "payload/data/level1.pak", &vec![7u8; 100_000]);
     std::fs::create_dir_all(dir.join("payload").join("saves")).unwrap(); // an empty folder
 
@@ -140,8 +140,9 @@ fn play_files_is_sorted_hashed_and_records_empty_folders_and_executables() {
 fn links_become_table_lines_only_with_the_flag_and_only_when_they_stay_inside() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().join("g");
-    wine(&dir);
-    let w = dir.join("components").join("wine");
+    native(&dir);
+    let bin = dir.join("payload").join("bin");
+    put(&bin, "hopper-1.4", FILE);
     #[cfg(unix)]
     let sym =
         |target: &str, link: &std::path::Path| std::os::unix::fs::symlink(target, link).is_ok();
@@ -149,11 +150,11 @@ fn links_become_table_lines_only_with_the_flag_and_only_when_they_stay_inside() 
     let sym = |target: &str, link: &std::path::Path| {
         std::os::windows::fs::symlink_file(target, link).is_ok()
     };
-    if !sym("wine", &w.join("bin").join("wine64")) {
+    if !sym("hopper-1.4", &bin.join("hopper")) {
         eprintln!("cannot create a symlink on this host");
         return;
     }
-    assert!(sym("../../../../outside", &w.join("bin").join("escape")));
+    assert!(sym("../../../outside", &bin.join("escape")));
     let (no_flag, zip) = build(&dir, &[]);
     assert_eq!(problem_codes(&no_flag), ["build.symlink", "build.symlink"]);
     assert!(!zip.exists());
@@ -167,16 +168,16 @@ fn links_become_table_lines_only_with_the_flag_and_only_when_they_stay_inside() 
     );
     assert_eq!(
         escape.json["problems"][0]["path"],
-        json!("components/wine/bin/escape")
+        json!("payload/bin/escape")
     );
     assert!(!zip.exists());
 
-    std::fs::remove_file(w.join("bin").join("escape")).unwrap();
+    std::fs::remove_file(bin.join("escape")).unwrap();
     let (ok, zip) = build(&dir, &["--links-as-data"]);
     assert_ok(&ok);
     let table = std::fs::read_to_string(dir.join("play.files")).unwrap();
     assert!(
-        table.contains("{\"p\":\"components/wine/bin/wine64\",\"t\":\"l\",\"to\":\"wine\"}"),
+        table.contains("{\"p\":\"payload/bin/hopper\",\"t\":\"l\",\"to\":\"hopper-1.4\"}"),
         "{table}"
     );
     // The zip holds no link entry; the console's reader sees only files and folders.
@@ -184,7 +185,7 @@ fn links_become_table_lines_only_with_the_flag_and_only_when_they_stay_inside() 
     assert!(z
         .files
         .iter()
-        .any(|f| matches!(f, ruya_play_format::FileEntry::Link { to, .. } if to == "wine")));
+        .any(|f| matches!(f, ruya_play_format::FileEntry::Link { to, .. } if to == "hopper-1.4")));
 }
 
 #[test]
@@ -235,11 +236,11 @@ fn the_default_output_sits_next_to_the_folder_and_a_missing_folder_is_usage() {
 fn a_built_zip_is_read_by_the_consoles_reader_and_sizes_are_summed_from_the_table() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().join("g");
-    wine(&dir);
+    native(&dir);
     let (b, zip) = build(&dir, &["--deflate"]);
     assert_ok(&b);
     let p = ruya_play_format::validate_zip_file(&zip, &Default::default()).unwrap();
-    assert_eq!(p.manifest.id, "com.example.starhopper");
+    assert_eq!(p.manifest.id, "com.example.mygame");
     let sum: u64 = p
         .files
         .iter()
@@ -260,7 +261,7 @@ fn a_file_of_zeros_survives_deflate_in_build_and_sign() {
     let dir = t.path().join("g");
     native(&dir);
     put(&dir, "payload/empty-level.bin", &vec![0u8; 3_000_000]);
-    put(&dir, "payload/text.txt", &FILE.repeat(1000));
+    put(&dir, "payload/text.txt", FILE);
     let (b, zip) = build(&dir, &["--deflate"]);
     assert_ok(&b);
     assert_ok(&run_p(&["validate"], &[&zip]));

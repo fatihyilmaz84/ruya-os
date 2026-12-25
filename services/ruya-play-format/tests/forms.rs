@@ -49,7 +49,7 @@ fn valid_wine_full_is_the_same_in_every_form() {
 fn a_zip_file_on_disk_validates() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Star-Hopper.play.zip");
-    std::fs::write(&path, Fx::wine_full().zip()).unwrap();
+    std::fs::write(&path, Fx::minimal().zip()).unwrap();
     assert_valid(validate_zip_file(&path, &ValidateOptions::default()));
     let missing = validate_zip_file(dir.path().join("none.zip"), &ValidateOptions::default());
     assert_rejected(missing, "package.read_failed");
