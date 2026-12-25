@@ -748,7 +748,7 @@ Item {
             const id = Wallpapers.mockPlantCorrupt()     // its file, made a good picture first
             const file = decodeURIComponent(Wallpapers.user[0].source.toString()).replace(/^file:\/\//, "").replace(/^\/(?=[A-Za-z]:)/, "")
             const good = grabImage(find("backdrop"))
-            good.save(file)
+            good.save(file) // not a screenshot: the wallpaper file under test
             verify(loadable(Wallpapers.user[0].source))
             setWallpaper(id)
             const pictures = find("wallpaperPictures")
@@ -769,7 +769,7 @@ Item {
                 compare(toastTexts().length, 0, "and nothing is said")
             }
 
-            good.save(file)
+            good.save(file) // not a screenshot: the wallpaper file under test
             pictures.dpr /= 4
             tryCompare(pictures, "settled", true, tc.slowMs)
             compare(find("wallpaperLayer").covering, true, "it is back")
