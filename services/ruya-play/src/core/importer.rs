@@ -202,6 +202,14 @@ pub struct InspectReport {
     pub rom_system: Option<String>,
 }
 
+impl InspectReport {
+    /// Why `Inspect` number `name` refused the package, for the journal: a job's own lines
+    /// ([`jobs::problem_log_lines`]). None for a package that Install would take.
+    pub fn log_lines(&self, name: &str) -> Vec<String> {
+        jobs::problem_log_lines(name, self.verdict, &self.problems)
+    }
+}
+
 struct State {
     counter: u64,
     jobs: Vec<JobRecord>,
@@ -1408,7 +1416,7 @@ impl Importer {
             }
             Front::Checked(passed) => {
                 let p = *passed;
-                self.keep_preview(name);
+                self.keep_preview(name.clone());
                 let update = self.update_of(Some(&p.checked.inspection), p.checked.installed_build);
                 InspectReport {
                     rom_system: self.rom_system(&p.checked.inspection),
@@ -1425,6 +1433,9 @@ impl Importer {
                 }
             }
         };
+        for line in report.log_lines(&name) {
+            eprintln!("{line}");
+        }
         (MethodStatus::Ok, Some(report))
     }
 

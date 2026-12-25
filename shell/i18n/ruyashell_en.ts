@@ -3758,7 +3758,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HubPause</name>
     <message>
-        <location filename="../qml/HubPause.qml" line="+173"/>
+        <location filename="../qml/HubPause.qml" line="+202"/>
         <source>Could not resume the game</source>
         <translation>Could not resume the game</translation>
     </message>
@@ -5877,7 +5877,12 @@ This can&apos;t be undone.</translation>
         <translation>Try again.</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+21"/>
+        <source>This package isn&apos;t finished. Build it with ruya-pack, or get a finished copy from the developer.</source>
+        <translation>This package isn&apos;t finished. Build it with ruya-pack, or get a finished copy from the developer.</translation>
+    </message>
+    <message>
+        <location line="+32"/>
         <source>Undo the last update</source>
         <translation>Undo the last update</translation>
     </message>
@@ -5887,7 +5892,7 @@ This can&apos;t be undone.</translation>
         <translation>The game goes back to how it was before. Saved games and settings stay on this console.</translation>
     </message>
     <message>
-        <location line="-83"/>
+        <location line="-86"/>
         <source>Close the game to roll it back.</source>
         <translation>Close the game to roll it back.</translation>
     </message>
@@ -5932,7 +5937,7 @@ This can&apos;t be undone.</translation>
         <translation>It can&apos;t be installed. Get a fresh copy from the developer.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+8"/>
         <source>This game is not signed, so it may not have this permission: %1. Ask the developer for a signed version.</source>
         <translation>This game is not signed, so it may not have this permission: %1. Ask the developer for a signed version.</translation>
     </message>
@@ -6458,7 +6463,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PowerConfirm</name>
     <message>
-        <location filename="../qml/PowerConfirm.qml" line="+34"/>
+        <location filename="../qml/PowerConfirm.qml" line="+40"/>
         <source>Restart now?</source>
         <translation>Restart now?</translation>
     </message>
@@ -6469,12 +6474,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="-18"/>
-        <location line="+95"/>
+        <location line="+131"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-95"/>
+        <location line="-131"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -6512,7 +6517,7 @@ This can&apos;t be undone.</translation>
         <translation>Power</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <location line="+26"/>
         <location line="+9"/>
         <location line="+9"/>
@@ -7931,7 +7936,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1100"/>
+        <location filename="../qml/Shell.qml" line="+1104"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -7947,7 +7952,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+512"/>
+        <location line="+516"/>
         <source>Could not close the running app</source>
         <translation>Could not close the running app</translation>
     </message>
@@ -7990,7 +7995,7 @@ This can&apos;t be undone.</translation>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2853"/>
+        <location line="-2857"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -8010,7 +8015,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart to finish.</translation>
     </message>
     <message>
-        <location line="+345"/>
+        <location line="+349"/>
         <source>The game could not be closed</source>
         <translation>The game could not be closed</translation>
     </message>
@@ -8148,7 +8153,7 @@ This can&apos;t be undone.</translation>
         <translation>Options</translation>
     </message>
     <message>
-        <location line="+263"/>
+        <location line="+265"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>The chosen sound theme can&apos;t be used</translation>
     </message>
@@ -8158,12 +8163,12 @@ This can&apos;t be undone.</translation>
         <translation>The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-327"/>
+        <location line="-329"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2763"/>
+        <location line="-2767"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -8178,7 +8183,7 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+408"/>
+        <location line="+412"/>
         <location line="+103"/>
         <source>Running app</source>
         <translation>Running app</translation>
@@ -8202,7 +8207,7 @@ This can&apos;t be undone.</translation>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="+250"/>
+        <location line="+252"/>
         <source>mock services</source>
         <translation>mock services</translation>
     </message>

@@ -68,7 +68,7 @@ Item {
             Profiles.resetMockForTests("seeded")
             tryVerify(() => Profiles.profiles.length === 3)
             tryCompare(Profiles, "activeProfile", "")
-            tryVerify(() => Play.sources.length === 15)
+            tryVerify(() => Play.sources.length === 16)
         }
 
         function cleanup() {
@@ -148,7 +148,7 @@ Item {
             start("admin")
             tc.shell.openPage("installSources", {})
             tryCompare(tc.shell, "currentPage", "installSources")
-            tryVerify(() => find("sourcesList").count === 15, 2000)
+            tryVerify(() => find("sourcesList").count === 16, 2000)
             const drive = find("sourcesDrive")
             compare(drive.text.indexOf("GAME DISK"), 0, "English: " + drive.text)
             DeviceSettings.language = "tr"
@@ -163,7 +163,7 @@ Item {
             tc.shell.openPage("installSources", {})
             tryCompare(tc.shell, "currentPage", "installSources")
             const list = find("sourcesList")
-            tryVerify(() => list.count === 15, 2000)
+            tryVerify(() => list.count === 16, 2000)
             tryVerify(() => list.activeFocus, 2000, "the list has the focus")
             compare(list.currentIndex, 0)
             compare(find("sourcesDrive").text.indexOf("GAME DISK"), 0, "the drive's label heads its rows")
@@ -198,7 +198,7 @@ Item {
             tryVerify(() => find("sourcesEmpty").visible, 2000)
             compare(find("sourcesEmptyHelp").text, "Copy a .play folder, or a .zip of one, to a USB drive, then plug it in.")
             Play.mockSetDriveMounted(true)
-            tryVerify(() => find("sourcesList").visible && find("sourcesList").count === 15, 2000, "the list fills in")
+            tryVerify(() => find("sourcesList").visible && find("sourcesList").count === 16, 2000, "the list fills in")
             tryVerify(() => find("sourcesList").activeFocus, 2000, "and takes the focus")
         }
 
@@ -240,7 +240,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "installSources")
             compare(find("page_installSources").drive, "vol-stick", "only that drive")
-            tryVerify(() => find("sourcesList").count === 15, 2000)
+            tryVerify(() => find("sourcesList").count === 16, 2000)
         }
 
         // ---- The package page ----
@@ -332,6 +332,23 @@ Item {
             closePackage()
             openPackage("broken")
             compare(find("installBlocked").text, "This package is damaged or incomplete. Copy it to the USB drive again.")
+        }
+
+        // RUY-2268: a folder `ruya-pack build` never ran on is a perfect copy, so another copy changes nothing.
+        function test_a_package_that_was_never_built_is_not_called_damaged() {
+            start("admin")
+            openPackage("unbuilt")
+            verify(find("installButton").dimmed, "Install is dimmed")
+            compare(find("installBlocked").text,
+                    "This package isn't finished. Build it with ruya-pack, or get a finished copy from the developer.")
+            compare(shown(), "back Back", "nothing to select")
+            // Only the first problem decides; the damaged words stay for a file that is missing or differs.
+            const refused = (...codes) => PlayCopy.blockReason({ verdict: "invalid-package",
+                problems: codes.map(c => ({ code: c, path: "play.files", message: "" })) })
+            const damaged = "This package is damaged or incomplete. Copy it to the USB drive again."
+            compare(refused("package.hash_mismatch"), damaged)
+            compare(refused("package.missing_file"), damaged)
+            compare(refused("package.no_manifest", "package.no_table"), damaged)
         }
 
         function test_the_unverified_package_is_blocked_until_developer_mode_is_on() {
@@ -1436,7 +1453,7 @@ Item {
                 start("admin")
                 tc.shell.openPage("installSources", {})
                 tryCompare(tc.shell, "currentPage", "installSources")
-                tryVerify(() => find("sourcesList").count === 15, 2000)
+                tryVerify(() => find("sourcesList").count === 16, 2000)
                 clearToasts()
                 settle()
                 shot("120-install-sources-" + lang)
@@ -1493,6 +1510,11 @@ Item {
                 openPackage("rawunverified")
                 settle()
                 shot("127b-install-package-refused-" + lang)
+                closePackage()
+
+                openPackage("unbuilt")
+                settle()
+                shot("127c-install-package-unbuilt-" + lang)
                 closePackage()
 
                 openPackage("flaky")
