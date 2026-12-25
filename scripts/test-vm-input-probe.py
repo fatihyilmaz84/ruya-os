@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Host test of scripts/vm-input-probe.py's signal listener (RUY-594) and of its players helpers (RUY-121:
 JoinPlayer's (su) reply, a u argument, ListPlayers' busctl JSON) and its seathold helpers (RUY-627: a seat's
-row, the removes in udevadm monitor's output) and its `match` step with each FAIL provoked (RUY-2301): Bus reads a signal's member from the
+row, the removes in udevadm monitor's output) and its `match` step and `uinput`'s power keys with each FAIL provoked (RUY-2301, RUY-2313): Bus reads a signal's member from the
 header, and `listen` prints "heard <member>" for Input1's signals and "bus <member>" for the bus's own, and
 nothing for a method reply. The VM check (vm-input-check.sh signals) relies on that split. Run by
 scripts/test-vm-checks.sh. Prints "    ok   ..." and "    FAIL ..." lines like that script; exit 1 on a failure."""
@@ -484,6 +484,121 @@ for case, broken, needle in (
         ("a node stays behind", {"left": [("/dev/hidraw3", "hidraw")]}, "FAIL: nodes left")):
     n, text = run_match(match_world(**broken))
     check("match FAILS when " + case, n >= 1 and any(needle in l for l in text.splitlines() if l.startswith("FAIL:")), text)
+
+
+# The tags of a node: `seat` gives nobody access, any other tag counts, one a rule took away again included.
+def tags_of(text, **kw):
+    saved = probe.subprocess
+    probe.subprocess = types.SimpleNamespace(run=lambda cmd, **k: types.SimpleNamespace(stdout=text, returncode=0))
+    try:
+        return probe.udev_tags("/dev/hidraw3", **kw), probe.match_state("/dev/hidraw3")["tags"]
+    finally:
+        probe.subprocess = saved
+
+
+now, state = tags_of("TAGS=:seat:\nCURRENT_TAGS=:seat:\n")
+check("a node with the tag seat alone has no tag that gives access", now == {"seat"} and state == [], (now, state))
+now, state = tags_of("TAGS=:seat:security-device:\nCURRENT_TAGS=:seat:security-device:\n")
+check("a tag the probe does not know counts as one that gives access", state == ["security-device"], (now, state))
+now, state = tags_of("TAGS=:seat:power-switch:\nCURRENT_TAGS=:seat:\n")
+check("a tag a rule set and took away is not a current one, and match still names it", now == {"seat"} and state == ["power-switch"], (now, state))
+
+
+# RUY-2313: check_power_keys on a fake console, like run_match. `takes`: the nodes logind opens; `tagged`: the (node, action)
+# that udev made a power switch; the journal lines follow from who presses what while logind holds it.
+KBD_NODE, BTN_NODE, ROOT_NODE, OWN_NODE = ("/dev/input/event%d" % n for n in (40, 41, 42, 0))
+
+
+def power_world(**broken):
+    world = {"own": OWN_NODE, "own tags": {"power-switch", "uaccess"}, "takes": {OWN_NODE, ROOT_NODE}, "props": {}, "tags": {},
+             "refused": None, "inhibits": True, "origin": "foreign", "deaf to": None, "going": "b false"}
+    world.update(broken)
+    return world
+
+
+def run_power(world):
+    clock, action, inhibited = [0.0], ["add"], [False]
+    journal, pressed = [], []
+
+    class Held:
+        def __init__(self, kind, user=None, seconds=0):
+            self.kind, self.said = kind, "refused EACCES"
+            self.node = None if world["refused"] == (kind, user) else ROOT_NODE if user is None else \
+                KBD_NODE if kind == "keyboard" else BTN_NODE
+
+        def press(self):
+            pressed.append((self.node, inhibited[0]))
+            if self.node in world["takes"]:
+                journal.extend(t for t in probe.LOGIND_TAKES[:1 if self.kind == "keyboard" else 3] if t != world["deaf to"])
+
+        def close(self):
+            pass
+
+    class Inhibited:
+        def __init__(self):
+            inhibited[0] = world["inhibits"]
+
+        def up(self):
+            return inhibited[0]
+
+        def close(self):
+            inhibited[0] = False
+
+    def run(cmd, **kw):
+        if cmd[:2] == ["udevadm", "trigger"]:
+            action[0] = cmd[2].split("=")[1]
+        return types.SimpleNamespace(stdout="", returncode=0)
+
+    stubs = {
+        "HeldDevice": Held, "KeysInhibited": Inhibited,
+        "node_by": lambda attr, value: (world["own"], "input0") if value == "Power Button" else (None, None),
+        "logind_holds": lambda node: node in world["takes"],
+        "logind_property": lambda name: world["going"] if name.startswith("Preparing") else 's "sleep%s"' % (":" + probe.HANDLE_KEYS if inhibited[0] else ""),
+        "udev_tags": lambda node, ever=False: world["own tags"] if node == OWN_NODE else world["tags"].get((node, action[0]), set()),
+        "udev_props": lambda node: dict({"RUYA_INPUT_ORIGIN": world["origin"]}, **world["props"].get(node, {})),
+        "journal_since": lambda since, unit="ruya-inputd": "\n".join(journal),
+        "subprocess": types.SimpleNamespace(run=run),
+        "time": types.SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda t: clock.__setitem__(0, clock[0] + t),
+                                      strftime=lambda f: "now"),
+    }
+    saved = {k: getattr(probe, k) for k in stubs}
+    lines = []
+    try:
+        for k, v in stubs.items():
+            setattr(probe, k, v)
+        with contextlib.redirect_stdout(io.StringIO()):
+            probe.check_power_keys(lambda cond, good, wrong: lines.append("PASS: " + good if cond else "FAIL: " + wrong), "ruya-p1")
+    finally:
+        for k, v in saved.items():
+            setattr(probe, k, v)
+    return lines, pressed
+
+
+lines, pressed = run_power(power_world())
+check("the power keys pass on a console where only its own and root's buttons are logind's",
+      len(lines) > 15 and not [l for l in lines if l.startswith("FAIL:")], lines)
+check("the foreign keys are pressed with and without the inhibitor, root's only with it",
+      sorted(set(pressed)) == [(KBD_NODE, False), (KBD_NODE, True), (BTN_NODE, False), (BTN_NODE, True), (ROOT_NODE, True)], pressed)
+own_only = {OWN_NODE, ROOT_NODE}
+for case, broken, needle in (
+        ("the console's own power button has no tag", {"own tags": {"uaccess"}}, "FAIL: the console's own power button"),
+        ("logind does not hold the console's own power button", {"takes": {ROOT_NODE}}, "FAIL: the console's own power button"),
+        ("there is no power button", {"own": None}, "FAIL: the console's own power button None"),
+        ("the profile cannot make the buttons", {"refused": ("buttons", "ruya-p1")}, "FAIL: ruya-p1 could not make a uinput buttons"),
+        ("root's buttons cannot be made", {"refused": ("buttons", None)}, "FAIL: logind does not open root's own buttons"),
+        ("a foreign keyboard keeps ID_INPUT_KEY", {"props": {KBD_NODE: {"ID_INPUT_KEY": "1"}}}, "FAIL: add: the foreign keyboard"),
+        ("foreign buttons keep ID_INPUT_SWITCH", {"props": {BTN_NODE: {"ID_INPUT_SWITCH": "1"}}}, "FAIL: add: the foreign buttons"),
+        ("foreign buttons had the tag at change", {"tags": {(BTN_NODE, "change"): {"power-switch"}}}, "FAIL: change: the foreign buttons"),
+        ("a foreign device is not judged foreign", {"origin": ""}, "FAIL: add: the foreign keyboard"),
+        ("logind holds a foreign keyboard", {"takes": own_only | {KBD_NODE}}, "FAIL: logind holds the foreign " + KBD_NODE),
+        ("logind takes a foreign lid", {"takes": own_only | {BTN_NODE}}, "FAIL: logind logged 'Lid closed' 2 times, not 1: it takes"),
+        ("logind misses root's sleep key", {"deaf to": "Suspend key pressed"}, "FAIL: logind logged 'Suspend key pressed' 0 times, not 1: it misses"),
+        ("logind cannot be inhibited", {"inhibits": False}, "FAIL: logind is not inhibited"),
+        ("the console is going to sleep", {"going": "b true"}, "FAIL: PreparingForShutdown, PreparingForSleep")):
+    lines, pressed = run_power(power_world(**broken))
+    check("the power keys FAIL when " + case, any(l.startswith(needle) for l in lines), lines)
+    if "foreign" in case or "inhibited" in case:
+        check("... and no key is pressed without the inhibitor", all(i for _, i in pressed), pressed)
 
 
 def run_pad_rows(listing_by_call):

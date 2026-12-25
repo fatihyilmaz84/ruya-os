@@ -88,14 +88,18 @@
 # `uinput` (RUY-1063, 06 section 3 rule 1) with the shell running (like `nodes`): /dev/uinput opens read-write for the
 # signed-in profile's user only, for the other profile's after a switch, for neither when locked (no named entry then); a
 # keyboard and a pad with phys ruya-input/pad1 that the profile user makes are foreign (RUYA_INPUT_ORIGIN=foreign,
-# ruya-input's, that user's ACL entry only and none while the other profile is signed in, no ruya-shell entry, no uaccess
-# or power-switch tag, LIBINPUT_IGNORE_DEVICE=1) and ruya-inputd logs no "using" line for them; after a restart of
+# ruya-input's, that user's ACL entry only and none while the other profile is signed in, no ruya-shell entry, no tag
+# that gives access, LIBINPUT_IGNORE_DEVICE=1) and ruya-inputd logs no "using" line for them; a keyboard with KEY_POWER and
+# a set of buttons (KEY_POWER, KEY_SLEEP, the lid) that user makes are never a power switch to udev (at add, a second add,
+# change), logind opens neither and logs no key of theirs, while it holds the console's own power button and the same
+# buttons vouched for by root (RUY-2313; pressed while logind is inhibited, then again without, only when all that
+# passed); after a restart of
 # ruya-inputd its navigation keyboard has its marker (/run/ruya-input/own/inputN), RUYA_INPUT_ORIGIN=own and uaccess,
 # the shell holds the new node open, and a virtual pad made in the route app carries the marker too. Run it alone.
 # `match` (RUY-2301, 06 section 3) with the shell running: pads made through /dev/uhid (vm_uhid_pad.py next to this script).
 # /dev/uhid is root:ruya-input 0660 and opens for ruya-input, not for a profile user or ruya-shell; uhid, hid_playstation and
 # hid_nintendo are loaded; every node of a stand-in DualSense with HID_PHYS ruya-input/check (pad, motion, touchpad, headset
-# jack, mouse, hidraw) is ruya-input's, 0600, own, untagged at add and after a change, nobody else opens it, ruya-inputd does
+# jack, mouse, hidraw) is ruya-input's, 0600, own, no tag that gives access, at add and after a change, nobody else opens it, ruya-inputd does
 # not read it and logind does not watch it; two more stand-ins (root's with another phys, one on the Bluetooth bus whose name
 # spells our phys) are hardware that ruya-inputd reads. RUY-2305 extends it with the service's own pads. Run it alone.
 # `nodes` (RUY-446) checks the virtual pad node (phys ruya-input/pad<n>) the way 06 section 3 rule 3 says: ruya-input's,
