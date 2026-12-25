@@ -392,7 +392,7 @@ A Windows game keeps its saves in a Wine **prefix**, a fake `C:` drive. The cons
 - **A new prefix** is your `run.prefix.template` copied (links as links), then the launcher adds `dosdevices` (`c:` and `z:`); without a template the runner creates the prefix on the first run, with `run.prefix.arch` as `WINEARCH`.
 - **First-run setup** (`run.setup[]`) runs commands such as a Visual C++ redistributable **once per prefix, at the first launch, inside the sandbox with the game's own permissions**; never at install time and never as root. While they run the player sees the launch splash, which does not say that a step is running (after 20 seconds it reads Still starting and offers Close). Each step times out after 10 minutes; a failed step is reported, not ignored: the game does not start, the journal names the step, and the next launch runs it again. The player sees "<name> could not start" with "Its setup did not finish. Try again." ([below](#when-your-game-does-not-start)). There is **no network** at setup (no `winetricks` downloads): ship the redistributable in the package. The sample's step, `setup.exe`, does nothing and exits `0`, to show the field.
 - Under Wine the `Z:` drive is the sandbox's root, not the host's. The Flatpak sandbox limits files, not Wine's drive mapping.
-- **32-bit Windows programs** need `"multiarch": true` (below); without it the sandbox kills them. The console mounts the runtime's 32-bit libraries (`org.freedesktop.Platform.Compat.i386` and `GL32`) for every `wine` and `proton` package; the permission is what lets 32-bit code run (the folder is reserved, see [Layout](#layout)). *The generated metadata is verified on the host; the mounts on a console are pending: `vm-play-check.sh launch-windows` runs a 32-bit command-line program of the sample on the console's GE-Proton, offline, and the lead's VM run has not happened yet.*
+- **32-bit Windows programs** need `"multiarch": true` (below); without it the sandbox kills them. `ruya-pack validate` and `build` warn (`run.needs_multiarch`) when `run.command` or a setup step starts a 32-bit `.exe` of the package and the permission is missing; many installers, also some of 64-bit redistributables, are 32-bit programs. The console mounts the runtime's 32-bit libraries (`org.freedesktop.Platform.Compat.i386` and `GL32`) for every `wine` and `proton` package; the permission is what lets 32-bit code run (the folder is reserved, see [Layout](#layout)). *The generated metadata is verified on the host; the mounts on a console are pending: `vm-play-check.sh launch-windows` runs a 32-bit command-line program of the sample on the console's GE-Proton, offline, and the lead's VM run has not happened yet.*
 - Windows packages show through X11 on the console's compositor; you do not need to do anything for it.
 
 ## What the launcher guarantees
@@ -634,6 +634,7 @@ Common ones first:
 - `sig.*`: the package was changed after signing; build and sign again.
 - `trust.needs_developer_mode`: an unsigned package; sign it or turn on developer mode on the console.
 - `ceiling.refused`: an unsigned package asked for a high-risk permission.
+- `run.needs_multiarch` (a warning): the program is a 32-bit one; ask for `permissions.multiarch`, or the console's sandbox kills it.
 
 <!-- catalogue:start -->
 
@@ -792,6 +793,7 @@ Common ones first:
 | `run.exit_code` | Declare exit codes 1 to 124 as plain digits ("42", not "042"): 0 is always a normal end, and 125 and above are the console's. |
 | `run.game_placeholder_without_writable` | List the folders the game writes into in run.writable, or use ${payload} and prefix:, data: or config: instead of ${game} and game:. |
 | `run.lib_i386_reserved` | Move the files out of lib/i386-linux-gnu/ (for example below payload/): a wine or proton package gets the runtime's 32-bit libraries mounted there. |
+| `run.needs_multiarch` | Set permissions.multiarch to true in play.json, or ship the 64-bit program: the console's sandbox kills 32-bit code without that permission. |
 | `run.placeholder_component` | Fix the run block of play.json (05 section 6.3). |
 | `run.rom_placeholder_without_requires` | Name the game whose ROM ${rom} is in requires.rom, or take ${rom} out of the commands. |
 | `run.unknown_key` | Fix the run block of play.json (05 section 6.3). |
