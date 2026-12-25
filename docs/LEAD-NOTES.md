@@ -6,14 +6,13 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, keep-alive, `lead-clock.ps1 -
 
 ## State after lead-114 (Opus 5.6, 2026-12-25)
 
-- **Pushed:** up to train 26 (9ddb7fe4), GitHub CI green. **Train 27** is local `main`: 2289, 2033, 2240, 2292, 449, 2290 (service half), 2300, 2301, 2309, 2034, 2308, 2311. It needs the gate and a Linux shell run (`shell/**` changed), then the push: `git log origin/main` says whether that happened.
+- **Pushed:** up to train 26 (9ddb7fe4), GitHub CI green. **Train 27** is local `main`: 2289, 2033, 2240, 2292, 449, 2290 (service half), 2300, 2301, 2309, 2034, 2307, 2308, 2311. It needs the gate and a Linux shell run (`shell/**` changed), then the push: `git log origin/main` says whether that happened.
 - **Lanes** (worktrees in `D:\dev\RuyaOS-worktrees`; the ticket's last comment has the exact state):
 
 | Ticket | Worktree, branch | What it needs |
 |---|---|---|
 | **RUY-1626 sound (urgent, 4th time)** | RUY-1626, t/RUY-1626-sound-output | builder finishing; then an Opus code review, UX and design review. Cause: the shell kept an old output list and showed "Speakers" while HDMI was in use; the service adopted what a card reset came back on. The missed event is **not proven**: after 0.0.135 restart the compositor on the Dell several times (tell the owner) and compare `ListOutputs`, the screen and the sound each time |
 | RUY-2312 + 2315 Store catalog | ADR-A25, t/RUY-2312-store-catalog | round 2 with the builder; then an Opus delta review |
-| RUY-2307 Move refuses | RUY-1877, t/RUY-2307-move-refuses | round 2 (room to the console); then a delta review |
 | RUY-2296 Storage games | RUY-2205, t/RUY-2296-storage-games | round 3 (answers per call); then a delta review |
 | RUY-2035 Notifications tab | RUY-2200, t/RUY-2035-hub-notifications | builder finishing; then code, design and UX review |
 
