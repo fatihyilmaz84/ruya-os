@@ -31,7 +31,8 @@ use std::time::{Duration, Instant};
 
 /// How often what is left is looked at after a stop.
 const LOOK: Duration = Duration::from_millis(100);
-/// How often without one (a launcher that handed over to its game: hours).
+/// How often it is asked without one whether anything is left (a launcher that handed over to its
+/// game: hours).
 const LOOK_HANDED_OVER: Duration = Duration::from_millis(500);
 
 /// How long the end of the game's stderr is waited for once the game has ended: it is there already,
@@ -222,10 +223,11 @@ fn end_the_rest(os: &dyn LaunchOs, server: &Server) {
                 }
             }
         }
-        // Nothing is ended blind: without the list a server may be running.
-        let procs = processes().ok();
-        let runs = procs.as_ref().is_none_or(|p| server_runs(server, me, p));
         let stopped = STOPPED.load(Ordering::Relaxed);
+        // Only a stop lets anything be ended, so only then is the list read. Nothing is ended blind:
+        // without the list a server may be running.
+        let procs = stopped.then(processes).and_then(Result::ok);
+        let runs = procs.as_ref().is_none_or(|p| server_runs(server, me, p));
         if rest.over(Instant::now(), runs, stopped) {
             let left: Vec<&Proc> = procs.iter().flatten().filter(|p| p.parent == me).collect();
             for p in &left {

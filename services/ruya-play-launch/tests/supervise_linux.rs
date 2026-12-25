@@ -321,6 +321,33 @@ fn a_game_its_launcher_handed_over_to_plays_to_its_end() {
     }
 }
 
+/// The game's starter has ended, then its server crashed and the game with it. Nothing tells that
+/// from a game that starts itself again, so the helper stays until the player's stop.
+#[test]
+fn what_a_crashed_server_left_stays_until_the_stop() {
+    let s = Scripts::new(&[
+        ("game", "./play.exe & exit 0"),
+        (
+            "play.exe",
+            &format!("./winedevice.exe & ./wineserver &\n{BOTH_UP}\nkill -9 $(cat server)"),
+        ),
+        ("wineserver", SERVER),
+        ("winedevice.exe", HELPER),
+    ]);
+    let mut launcher = s.launch();
+    line_of(&s.path("up"));
+    // Longer than a stop would give it.
+    thread::sleep(Duration::from_secs(3));
+    assert!(!runs(&s.path("server")));
+    assert!(runs(&s.path("helper")), "{:?}", s.journal());
+    assert!(launcher.0.try_wait().expect("ours").is_none());
+    launcher.stop();
+    let (status, took) = launcher.end();
+    assert_eq!(status, Some(0), "the starter's own end");
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    assert!(!runs(&s.path("helper")));
+}
+
 #[test]
 fn a_normal_end_has_the_games_own_status() {
     let s = Scripts::new(&[("game", "exit 42")]);

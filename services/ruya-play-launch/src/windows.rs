@@ -10,15 +10,14 @@
 //! stop timeout.
 //!
 //! So the rule is about the server, not about names of helpers: **once the program the launcher
-//! started has ended and no `wineserver` is left, no Windows program can still run**, and what is left
-//! is ended with SIGKILL, [`AFTER_STOP`] later. While a server runs, nothing is touched: a launcher that
-//! handed over to the game and ended is a game that still runs.
+//! started has ended and no `wineserver` is left, no Windows program can still run**, and after a Stop
+//! what is left is ended with SIGKILL, [`AFTER_STOP`] later. While a server runs, nothing is touched: it
+//! may still write the registry.
 //!
-//! **A game is never taken for ended in doubt.** A server is known by any name it can have
-//! ([`Server`]). Without a stop, one that is not there may still come: a start script that is slow, a
-//! game that starts itself again. So then nothing is ended unless a server was seen and has been gone
-//! for [`WITHOUT_STOP`]. That costs nothing: a server whose last program ends by itself ends its
-//! helpers too, and only one that crashed leaves them. A stop always ends them.
+//! **Without a Stop nothing is ended.** A server that is not there may still come, and no time says
+//! that it will not: a start script that is slow, a game that starts itself again, either of them
+//! paused meanwhile. A server whose last program ends by itself ends its helpers too, so only one that
+//! crashed leaves them; the game then counts as running until the player stops it.
 //!
 //! A native game, an emulator and an engine have no such sign: a process that is left there may be
 //! the game itself, started by a script, or be saving. They are `exec`ed as before and end when their
@@ -30,8 +29,6 @@ use std::time::{Duration, Instant};
 /// After a stop: how long what is left may take to end by itself, once the program and the server
 /// have ended.
 pub const AFTER_STOP: Duration = Duration::from_secs(1);
-/// Without a stop: how long the server must have been gone. As long as systemd waits after a stop.
-pub const WITHOUT_STOP: Duration = Duration::from_secs(30);
 
 /// What the names of Wine's own server programs start with (`wineserver`, `wineserver64`).
 const SERVER: &str = "wineserver";
@@ -113,33 +110,19 @@ pub fn server_runs(server: &Server, me: i32, procs: &[Proc]) -> bool {
 /// What is left of the game once the program the launcher started has ended.
 #[derive(Debug, Default)]
 pub struct Rest {
-    /// A server ran at one of the looks.
-    seen: bool,
-    /// The game was stopped.
-    stopped: bool,
-    /// Since when no server has run; after a stop, not from before it.
+    /// Since when the game has been stopped and no server has run.
     since: Option<Instant>,
 }
 
 impl Rest {
     /// Whether what is left is ended now: `server` says whether a server runs at `now`, `stopped`
-    /// whether the game was told to stop.
+    /// whether the game was told to stop. Never without a stop.
     pub fn over(&mut self, now: Instant, server: bool, stopped: bool) -> bool {
-        if server {
-            self.seen = true;
+        if server || !stopped {
             self.since = None;
             return false;
         }
-        if stopped && !self.stopped {
-            self.stopped = true;
-            self.since = None;
-        }
-        let grace = match (self.stopped, self.seen) {
-            (true, _) => AFTER_STOP,
-            (false, true) => WITHOUT_STOP,
-            (false, false) => return false,
-        };
-        now.duration_since(*self.since.get_or_insert(now)) >= grace
+        now.duration_since(*self.since.get_or_insert(now)) >= AFTER_STOP
     }
 }
 
@@ -241,22 +224,24 @@ mod tests {
     }
 
     #[test]
-    fn without_a_stop_a_game_is_not_taken_for_ended_in_doubt() {
+    fn without_a_stop_nothing_is_ever_ended() {
         let t = Instant::now();
         let at = |s: u64| t + Duration::from_secs(s);
-        // No server yet, or one whose name says nothing: never ended.
         let mut rest = Rest::default();
+        // No server yet, or one whose name says nothing.
         assert!(!rest.over(at(0), false, false));
         assert!(!rest.over(at(7_200), false, false));
-        // It runs for hours, goes, and comes again within the time.
+        // The game starts itself again and is paused for an hour before the new server is there.
         assert!(!rest.over(at(7_201), true, false));
-        assert!(!rest.over(at(14_000), false, false));
-        assert!(!rest.over(at(14_029), false, false));
-        assert!(!rest.over(at(14_030), true, false));
-        // It goes for good: it crashed, and what it left ends too.
-        assert!(!rest.over(at(14_031), false, false));
-        assert!(!rest.over(at(14_060), false, false));
-        assert!(rest.over(at(14_061), false, false));
+        assert!(!rest.over(at(7_202), false, false));
+        assert!(!rest.over(at(10_802), false, false), "just thawed");
+        assert!(!rest.over(at(10_803), false, false));
+        assert!(!rest.over(at(10_804), true, false));
+        // The server crashed: what it left stays, until the stop.
+        assert!(!rest.over(at(10_805), false, false));
+        assert!(!rest.over(at(18_000), false, false));
+        assert!(!rest.over(at(18_001), false, true));
+        assert!(rest.over(at(18_002), false, true));
     }
 
     #[test]
