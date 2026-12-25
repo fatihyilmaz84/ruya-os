@@ -6,7 +6,7 @@
 #    signed-in profile's user (Steam Input makes its own pads there; owner decision RUY-1061 a,
 #    ADR-024 amendment), none while nobody is signed in, and sets it again after every udev event
 #    on the node (this MODE masks the entry). So a profile can make input devices: what it makes
-#    is foreign (below) and reaches neither the shell nor ruya-inputd's pad reader.
+#    is foreign (69-ruya-input-origin.rules) and reaches neither the shell nor ruya-inputd's pad reader.
 KERNEL=="uinput", SUBSYSTEM=="misc", OWNER="ruya-input", MODE="0600", OPTIONS+="static_node=uinput"
 
 # 1b. /dev/uhid, for ruya-inputd's pads that match the controller (RUY-2301): root stays the owner
@@ -17,27 +17,14 @@ KERNEL=="uhid", SUBSYSTEM=="misc", OWNER="root", GROUP="ruya-input", MODE="0660"
 SUBSYSTEM!="input", GOTO="ruya_input_end"
 KERNEL!="event*", GOTO="ruya_input_end"
 
-# A pad of ours made through /dev/uhid: 69-ruya-input-uhid.rules has done everything.
+# 69-ruya-input-origin.rules has said who made the device (RUYA_INPUT_ORIGIN). It has done everything for
+# a pad of ours made through /dev/uhid and for a foreign device; a parentless device (made through
+# uinput) that is neither ours nor vouched for by root gets nothing here.
 DEVPATH=="/devices/virtual/misc/uhid/*", ENV{RUYA_INPUT_ORIGIN}=="own", GOTO="ruya_input_end"
-
-# A parentless input device (/devices/virtual/input/inputN) was made through uinput, and nothing
-# in sysfs or udev names its creator; its phys is whatever the creator wrote. It is FOREIGN unless
-# a marker names its input device ($id, the KERNELS match): /run/ruya-input/own/inputN, which
-# ruya-inputd writes right after it makes the device and removes before it destroys it, or
-# /run/ruya-input-trusted/inputN, which only root can write (a device root made and vouches for:
-# the VM and Dell checks' stand-in pads and keyboards), and which makes it hardware. The test runs
-# at every event: a device processed before its marker is foreign at "add" and own at the next
-# event (an own device is briefly foreign, never the reverse; input numbers are never reused).
 DEVPATH!="/devices/virtual/input/*", GOTO="ruya_input_physical"
-SUBSYSTEMS=="input", KERNELS=="input[0-9]*", TEST=="/run/ruya-input/own/$id", ENV{RUYA_INPUT_ORIGIN}="own", GOTO="ruya_input_own"
-SUBSYSTEMS=="input", KERNELS=="input[0-9]*", TEST=="/run/ruya-input-trusted/$id", ENV{RUYA_INPUT_ORIGIN}="trusted", GOTO="ruya_input_physical"
-
-# Foreign (a profile's, Steam's virtual pad, or ours before its marker): ruya-input's, mode 0600,
-# not for the shell's libinput, and 71-ruya-input-pad.rules takes the uaccess and power-switch
-# tags away (no ruya-shell ACL, no power key to logind). ruya-inputd never reads it; a foreign pad
-# gets one ACL entry from it, for the profile that held /dev/uinput when it appeared, while that
-# profile is signed in. Keyboards and mice reach nothing (RUY-1090 routes them into the game).
-ENV{RUYA_INPUT_ORIGIN}="foreign", OWNER="ruya-input", MODE="0600", ENV{LIBINPUT_IGNORE_DEVICE}="1", GOTO="ruya_input_end"
+ENV{RUYA_INPUT_ORIGIN}=="own", GOTO="ruya_input_own"
+ENV{RUYA_INPUT_ORIGIN}=="trusted", GOTO="ruya_input_physical"
+GOTO="ruya_input_end"
 
 LABEL="ruya_input_own"
 # 3. Virtual pads (ruya-inputd's, phys ruya-input/pad<n>): owned by ruya-input, mode 0600, and no

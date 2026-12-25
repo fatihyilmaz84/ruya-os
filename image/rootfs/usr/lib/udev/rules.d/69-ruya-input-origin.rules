@@ -1,0 +1,48 @@
+# Who made an input device (RUYA_INPUT_ORIGIN; 06-input.md section 3, RUY-1063, RUY-2301, RUY-2313). Before
+# systemd's 70-power-switch.rules and 70-uaccess.rules, which turn ID_INPUT_* into the tags power-switch and
+# uaccess; after 60-input-id.rules, which sets ID_INPUT_*. A device that must not be a power switch never
+# gets that tag: its ID_INPUT_KEY and ID_INPUT_SWITCH are emptied here. No later file takes the tag away
+# instead, because logind can still see a tag that a rule took away.
+SUBSYSTEM!="input|hidraw", GOTO="ruya_input_origin_end"
+
+# 1. A parentless input device (/devices/virtual/input/inputN) was made through uinput, and nothing
+# in sysfs or udev names its creator; its phys is whatever the creator wrote. It is FOREIGN unless
+# a marker names its input device ($id, the KERNELS match): /run/ruya-input/own/inputN, which
+# ruya-inputd writes right after it makes the device and removes before it destroys it, or
+# /run/ruya-input-trusted/inputN, which only root can write (a device root made and vouches for:
+# the VM and Dell checks' stand-in pads and keyboards), and which makes it hardware. The test runs
+# at every event: a device processed before its marker is foreign at "add" and own at the next
+# event (an own device is briefly foreign, never the reverse; input numbers are never reused).
+DEVPATH!="/devices/virtual/input/*", GOTO="ruya_input_origin_uhid"
+KERNEL!="event*", GOTO="ruya_input_origin_end"
+SUBSYSTEMS=="input", KERNELS=="input[0-9]*", TEST=="/run/ruya-input/own/$id", ENV{RUYA_INPUT_ORIGIN}="own", GOTO="ruya_input_origin_end"
+SUBSYSTEMS=="input", KERNELS=="input[0-9]*", TEST=="/run/ruya-input-trusted/$id", ENV{RUYA_INPUT_ORIGIN}="trusted", GOTO="ruya_input_origin_end"
+
+# Foreign (a profile's, Steam's virtual pad, or ours before its marker): ruya-input's, mode 0600, not
+# for the shell's libinput, and never a power, sleep or lid switch: logind takes only devices with the
+# tag power-switch. The console's real buttons, a lid, a USB or Bluetooth remote and an HDMI-CEC or
+# infrared receiver have a parent device and are not matched. ID_INPUT_JOYSTICK stays (games find the
+# pad by it); 71-ruya-input-pad.rules takes the uaccess tag that comes of it away. ruya-inputd never
+# reads the device; it gives its node one ACL entry, for the profile that held /dev/uinput when it
+# appeared, while that profile is signed in. Keyboards and mice reach nothing (RUY-1090 routes them
+# into the game).
+ENV{RUYA_INPUT_ORIGIN}="foreign", OWNER="ruya-input", MODE="0600", ENV{LIBINPUT_IGNORE_DEVICE}="1", ENV{ID_INPUT_KEY}="", ENV{ID_INPUT_SWITCH}="", GOTO="ruya_input_origin_end"
+
+LABEL="ruya_input_origin_uhid"
+# 2. A HID device under /devices/virtual/misc/uhid was made through /dev/uhid. bluetoothd makes one for
+# every Bluetooth LE pad, always on the Bluetooth bus (the kernel names it 0005:...): hardware, not
+# matched here, and its name is the remote device's own words. One on the USB bus (0003:...) was made
+# by root or ruya-inputd: no remote device can choose that bus in this place.
+DEVPATH!="/devices/virtual/misc/uhid/0003:*", GOTO="ruya_input_origin_end"
+
+# Made by root (a check's stand-in for a USB pad), which vouches for it: hardware, unless the next
+# rule says it is ours. ruya-inputd reads no device of this place before one of the two verdicts is there.
+ENV{RUYA_INPUT_ORIGIN}="trusted"
+
+# Ours: HID_PHYS starts with ruya-input/, as a line of its own (a name cannot stand in for it). No
+# marker is needed: only root and ruya-input open /dev/uhid. Every node of the device, hidraw,
+# touchpad, headset jack and mouse node included: ruya-input's, mode 0600, not for the shell's libinput,
+# neither tag.
+SUBSYSTEMS=="hid", ATTRS{uevent}==e"*\nHID_PHYS=ruya-input/*", ENV{RUYA_INPUT_ORIGIN}="own", OWNER="ruya-input", MODE="0600", ENV{LIBINPUT_IGNORE_DEVICE}="1", ENV{ID_INPUT_JOYSTICK}="", ENV{ID_INPUT_KEY}="", ENV{ID_INPUT_SWITCH}=""
+
+LABEL="ruya_input_origin_end"

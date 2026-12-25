@@ -32,13 +32,17 @@
       uaccess, a ruya-input/kbm* node ruya-inputd did not make has none (RUY-1063; vm-input-check.sh nodes runs it)
   python3 vm-input-probe.py uinput --user ruya-p1 --profile p1 --other ruya-p2
       (root; RUY-1063) /dev/uinput opens for the signed-in profile's user only; a keyboard and a pad (phys
-      ruya-input/pad1) that user makes are foreign (no uaccess, power-switch or ruya-shell entry, its ACL entry
-      only while signed in, never read by ruya-inputd); after a restart the navigation keyboard and a virtual pad
+      ruya-input/pad1) that user makes are foreign (no tag that gives access, no ruya-shell entry, its ACL entry
+      only while signed in, never read by ruya-inputd); a keyboard and a set of power, sleep and lid buttons it
+      makes are never a power switch to logind, the same buttons vouched for by root and the console's own
+      power button are (RUY-2313; the buttons are pressed under a logind inhibitor first); after a restart the navigation keyboard and a virtual pad
       carry ruya-inputd's marker (vm-input-check.sh uinput runs it, with the shell up)
-  python3 vm-input-probe.py mkdev keyboard|pad [--send] [--seconds S]
-      (a profile user; RUY-1063) makes a uinput keyboard (digits, arrows, Enter, KEY_POWER) or a pad with phys
+  python3 vm-input-probe.py mkdev keyboard|buttons|pad [--send] [--seconds S] [--trusted]
+      (a profile user; RUY-1063) makes a uinput keyboard (digits, arrows, Enter, KEY_POWER), buttons (KEY_POWER,
+      KEY_SLEEP, the lid switch; --trusted: by root, which vouches for them, RUY-2313) or a pad with phys
       ruya-input/pad1 and holds it until the time ran out or its stdin closes (a caller gives it a stdin it holds open: a
-      background job of a script has /dev/null, an end of file at once); --send presses each key once (the Dell's negative check)
+      background job of a script has /dev/null, an end of file at once); --send presses each key once (the Dell's negative check),
+      and so does each line "press" on stdin
 Root's stand-in devices are vouched for with vm_uinput_trust.py, which must be next to this script.
   python3 vm-input-probe.py navpad [--settle S] [--lefts N] [--rights M] [--start K] [--join PROFILE]
       (root; RUY-410) a uinput pad that, S seconds after it is ready, taps the D-pad left N times and
@@ -82,7 +86,7 @@ import time
 FIXTURE_NS = "test.ruyaos.fixture"
 VM_CHECK_APP = FIXTURE_NS + ".VmCheck"
 
-EV_SYN, EV_KEY, EV_ABS, EV_FF, EV_UINPUT = 0, 1, 3, 0x15, 0x0101
+EV_SYN, EV_KEY, EV_ABS, EV_SW, EV_FF, EV_UINPUT = 0, 1, 3, 5, 0x15, 0x0101
 UI_FF_UPLOAD, UI_FF_ERASE = 1, 2
 FF_RUMBLE = 0x50
 BTN_SOUTH, BTN_EAST, BTN_MODE = 0x130, 0x131, 0x13C
@@ -91,8 +95,10 @@ BTN_START = 0x13B
 KEYS = [0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x13A, 0x13B, 0x13C, 0x13D, 0x13E]
 ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y = 0, 1, 2, 3, 4, 5, 0x10, 0x11
 KEY_ENTER, KEY_ESC, KEY_HOMEPAGE = 28, 1, 172
+KEY_SLEEP, SW_LID = 142, 0
 
 UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_ABSBIT, UI_SET_FFBIT = 0x40045564, 0x40045565, 0x40045567, 0x4004556B
+UI_SET_SWBIT = 0x4004556D
 UI_DEV_SETUP, UI_ABS_SETUP, UI_SET_PHYS = 0x405C5503, 0x401C5504, 0x4008556C
 UI_DEV_CREATE, UI_DEV_DESTROY = 0x5501, 0x5502
 UI_BEGIN_FF_UPLOAD, UI_END_FF_UPLOAD = 0xC06855C8, 0x406855C9
@@ -1367,13 +1373,17 @@ def cmd_owner(args):
     return fails
 
 
-def udev_tags(node):
-    """The CURRENT_TAGS of `node` from udev's database."""
+# The only tag that gives nobody access: systemd's 71-seat.rules sets it on every hidraw node.
+HARMLESS_TAGS = {"seat"}
+
+
+def udev_tags(node, ever=False):
+    """The tags of `node` in udev's database: those it has now (CURRENT_TAGS), or with `ever` also those a rule set
+    and took away again (TAGS)."""
     out = subprocess.run(["udevadm", "info", "-q", "property", "-n", node], capture_output=True, text=True).stdout
     tags = set()
     for line in out.splitlines():
-        # CURRENT_TAGS only: TAGS keeps every tag a rule ever added, a removed one included.
-        if line.startswith("CURRENT_TAGS="):
+        if line.startswith("TAGS=" if ever else "CURRENT_TAGS="):
             tags |= {t for t in line.split("=", 1)[1].split(":") if t}
     return tags
 
@@ -1466,32 +1476,50 @@ def cmd_nodes(args):
 KEY_1, KEY_0, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_POWER = 2, 11, 103, 108, 105, 106, 116
 FOREIGN_KEYS = list(range(KEY_1, KEY_0 + 1)) + [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_ENTER, KEY_POWER]
 FOREIGN_KBD = "RuyaOS Check Foreign Keyboard"
+FOREIGN_BUTTONS = "RuyaOS Check Foreign Buttons"
 FOREIGN_PAD = "RuyaOS Check Foreign Pad"
 
 
+def press_keys(fd, keys, switches):
+    """Presses and releases every key, then closes and opens every switch."""
+    for kind, codes in ((EV_KEY, keys), (EV_SW, switches)):
+        for code in codes:
+            for v in (1, 0):
+                os.write(fd, EVENT.pack(0, 0, kind, code, v) + EVENT.pack(0, 0, EV_SYN, 0, 0))
+                time.sleep(0.05)
+
+
 def cmd_mkdev(args):
-    """As a profile user (RUY-1063): makes a uinput keyboard (digits, arrows, Enter, KEY_POWER) or a pad
-    with phys ruya-input/pad1 through /dev/uinput, prints "made <sysname> <node>" (or "refused <errno>"),
-    with --send presses every key of the keyboard once after --settle seconds and prints "sent", and holds
-    the device until --seconds ran out or stdin closes."""
+    """As a profile user (RUY-1063): makes a uinput keyboard (digits, arrows, Enter, KEY_POWER), a set of buttons
+    (KEY_POWER, KEY_SLEEP and the lid switch, RUY-2313) or a pad with phys ruya-input/pad1 through /dev/uinput,
+    prints "made <sysname> <node>" (or "refused <errno>"), with --send presses every key of the keyboard once
+    after --settle seconds and prints "sent", does the same at each line "press" on stdin, and holds the device until
+    --seconds ran out or stdin closes. --trusted (root): root vouches for the device, so it is hardware."""
+    trust = trusted_uinput() if args.trusted else None
+    vouched, dev, keys, switches = None, None, [], []
     try:
         if args.kind == "pad":
             dev = FakePad(0x1234, 0x567B, "ruya-input/pad1", FOREIGN_PAD, trusted=False)
             fd = dev.fd
         else:
+            name, keys, switches = {"keyboard": (FOREIGN_KBD, FOREIGN_KEYS, []),
+                                    "buttons": (FOREIGN_BUTTONS, [KEY_POWER, KEY_SLEEP], [SW_LID])}[args.kind]
             fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
-            fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
-            for code in FOREIGN_KEYS:
-                fcntl.ioctl(fd, UI_SET_KEYBIT, code)
+            for ev, setbit, codes in ((EV_KEY, UI_SET_KEYBIT, keys), (EV_SW, UI_SET_SWBIT, switches)):
+                if codes:
+                    fcntl.ioctl(fd, UI_SET_EVBIT, ev)
+                for code in codes:
+                    fcntl.ioctl(fd, setbit, code)
             fcntl.ioctl(fd, UI_SET_PHYS, b"ruya-input/kbm1\0")
-            name = FOREIGN_KBD.encode().ljust(80, b"\0")
+            name = (name.replace("Foreign", "Trusted") if trust else name).encode().ljust(80, b"\0")
             fcntl.ioctl(fd, UI_DEV_SETUP, struct.pack("HHHH80sI", 0x03, 0x1209, 0x0003, 1, name, 0))
             fcntl.ioctl(fd, UI_DEV_CREATE)
-            dev = None
     except OSError as e:
         print(f"refused {errno.errorcode.get(e.errno, e.errno)}", flush=True)
         return
     try:
+        if trust:
+            vouched = trust.trust(fd)
         buf = bytearray(64)
         fcntl.ioctl(fd, 0x8040552C, buf)  # UI_GET_SYSNAME
         sysname = bytes(buf).split(b"\0", 1)[0].decode()
@@ -1499,18 +1527,53 @@ def cmd_mkdev(args):
         print(f"made {sysname} /dev/input/{os.path.basename(ev[0]) if ev else '?'}", flush=True)
         if args.send and dev is None:
             time.sleep(args.settle)
-            for code in FOREIGN_KEYS:
-                for v in (1, 0):
-                    os.write(fd, EVENT.pack(0, 0, EV_KEY, code, v) + EVENT.pack(0, 0, EV_SYN, 0, 0))
-                    time.sleep(0.05)
+            press_keys(fd, keys, switches)
             print("sent", flush=True)
-        r, _, _ = select.select([sys.stdin], [], [], args.seconds)
+        end = time.monotonic() + args.seconds
+        while select.select([sys.stdin], [], [], max(0, end - time.monotonic()))[0]:
+            line = sys.stdin.readline()
+            if not line:
+                break
+            if line.strip() == "press":
+                press_keys(fd, keys, switches)
+                print("sent", flush=True)
     finally:
+        if vouched:
+            trust.untrust(vouched)
         if dev:
             dev.close()
         else:
             fcntl.ioctl(fd, UI_DEV_DESTROY)
             os.close(fd)
+
+
+class HeldDevice:
+    """A `mkdev` in a process of its own, as `user` (None: root, which vouches for it). `node` is None when it
+    could not be made, and `said` tells why."""
+
+    def __init__(self, kind, user=None, seconds=120):
+        run = [sys.executable, os.path.abspath(__file__), "mkdev", kind, "--seconds", str(seconds)]
+        self.proc = subprocess.Popen(["runuser", "-u", user, "--", *run] if user else [*run, "--trusted"],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.said = self.proc.stdout.readline().strip()
+        made = self.said.split() if self.said.startswith("made ") else [None] * 3
+        self.sysname, self.node = made[1], made[2]
+
+    def press(self):
+        """Every key and switch once; back when the kernel has them."""
+        try:
+            self.proc.stdin.write("press\n")
+            self.proc.stdin.flush()
+        except (OSError, ValueError):
+            return False
+        return self.proc.stdout.readline().strip() == "sent"
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(5)
+        except (OSError, subprocess.TimeoutExpired):
+            self.proc.kill()
 
 
 def opens_as(user, node):
@@ -1530,12 +1593,144 @@ def journal_since(since, unit="ruya-inputd"):
                           capture_output=True, text=True).stdout
 
 
+LOGIND = ("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager")
+# What logind (systemd 259) logs when it takes KEY_POWER, KEY_SLEEP and a closing lid, also while it is inhibited.
+LOGIND_TAKES = ("Power key pressed", "Suspend key pressed", "Lid closed")
+HANDLE_KEYS = "handle-power-key:handle-suspend-key:handle-lid-switch"
+
+
+def logind_property(name):
+    return subprocess.run(["busctl", "get-property", *LOGIND, name], capture_output=True, text=True).stdout.strip()
+
+
+def holds_open(pid, node):
+    """Whether the process `pid` has `node` open."""
+    try:
+        return any(os.path.realpath(f"/proc/{pid}/fd/{f}") == node for f in os.listdir(f"/proc/{pid}/fd"))
+    except OSError:
+        return False
+
+
+def logind_holds(node):
+    pid = subprocess.run(["systemctl", "show", "-p", "MainPID", "--value", "systemd-logind"],
+                         capture_output=True, text=True).stdout.strip()
+    return holds_open(pid, node)
+
+
+class KeysInhibited:
+    """While it is up logind logs the power key, the sleep key and the lid but does not act on them."""
+
+    def __init__(self):
+        self.proc = subprocess.Popen(["systemd-inhibit", f"--what={HANDLE_KEYS}", "--mode=block", "--who=vm-input-check",
+                                      "--why=the check presses the power key", "cat"], stdin=subprocess.PIPE)
+
+    def up(self):
+        return bool(wait_for(lambda: set(HANDLE_KEYS.split(":")) <= set(re.findall("[a-z-]+", logind_property("BlockInhibited"))), 5))
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait(5)
+
+
+def check_power_keys(expect, user):
+    """RUY-2313 (06 section 3 rule 1): no device `user` makes is the console's power, sleep or lid switch. A keyboard
+    with KEY_POWER and a set of buttons (KEY_POWER, KEY_SLEEP, the lid) never get udev's ID_INPUT_KEY,
+    ID_INPUT_SWITCH or the tag power-switch, at add, at a replayed add (coldplug) and at change, and logind does not
+    open them. The console's own power button, and the same buttons when root vouches for them, are open: so the
+    check can fail. Then the keys are pressed, the foreign ones first: logind's journal must name each key once,
+    for root's buttons. First with logind inhibited, so an image that takes them says so and stays up; only when it
+    did not, once more without the inhibitor."""
+    since = time.strftime("%Y-%m-%d %H:%M:%S")
+
+    def settle():
+        subprocess.run(["udevadm", "settle", "--timeout=10"])
+
+    def taken():
+        log = journal_since(since, "systemd-logind")
+        return {t: log.count(t) for t in LOGIND_TAKES}
+
+    own = node_by("name", "Power Button")[0]
+    expect(own and "power-switch" in udev_tags(own) and logind_holds(own),
+           f"the console's own power button {own} is logind's",
+           f"the console's own power button {own}: tags {sorted(udev_tags(own)) if own else []}, or logind does not hold it open")
+    clean = True
+
+    def judge(cond, good, wrong):
+        nonlocal clean
+        clean = clean and bool(cond)
+        expect(cond, good, wrong)
+
+    def press(d):
+        if not d.press():
+            judge(False, "", f"the keys of {d.node} were not pressed: the counts below prove nothing")
+
+    held, guard = [], None
+    try:
+        for kind in ("keyboard", "buttons"):
+            d = HeldDevice(kind, user)
+            held.append(d)
+            if not d.node:
+                expect(False, "", f"{user} could not make a uinput {kind}: {d.said!r}")
+                return
+            for action in ("add", "a second add", "change"):
+                if action != "add":
+                    subprocess.run(["udevadm", "trigger", f"--action={action.split()[-1]}", f"--name-match={d.node}"])
+                settle()
+                pr, tags = udev_props(d.node), udev_tags(d.node, ever=True)
+                left = sorted({"ID_INPUT_KEY", "ID_INPUT_SWITCH"} & set(pr))
+                judge(pr.get("RUYA_INPUT_ORIGIN") == "foreign" and not left and "power-switch" not in tags,
+                      f"{action}: the foreign {kind} {d.node} was never a power switch to udev",
+                      f"{action}: the foreign {kind} {d.node}: origin {pr.get('RUYA_INPUT_ORIGIN')!r}, {left}, tags ever set {sorted(tags)}")
+        foreign = list(held)
+        # Made last: when logind has it, it has seen the events of the foreign ones.
+        control = HeldDevice("buttons")
+        held.append(control)
+        seen = control.node and wait_for(lambda: logind_holds(control.node), 5)
+        judge(seen, f"logind opens the same buttons when root vouches for them ({control.node})",
+              f"logind does not open root's own buttons ({control.said!r}): the checks on the foreign ones prove nothing")
+        if not control.node:
+            return
+        for d in foreign:
+            judge(not logind_holds(d.node), f"logind does not open the foreign {d.node}", f"logind holds the foreign {d.node} open")
+        for inhibited in (True, False):
+            if not inhibited:
+                if not clean:
+                    print("the keys are not pressed without the inhibitor: a check above failed", flush=True)
+                    return
+                guard.close()
+                freed = wait_for(lambda: "handle-power-key" not in logind_property("BlockInhibited"), 5)
+                expect(freed, "the inhibitor is gone", "handle-power-key is still inhibited: the second round proves less")
+                for d in foreign:
+                    press(d)
+            guard = KeysInhibited()
+            if not guard.up():
+                expect(False, "", f"logind is not inhibited ({logind_property('BlockInhibited')}): no key pressed")
+                return
+            if inhibited:
+                for d in foreign:
+                    press(d)
+            press(control)
+            want = 1 if inhibited else 2
+            wait_for(lambda: all(n >= want for n in taken().values()), 5)
+            for text, n in taken().items():
+                judge(n == want, f"logind takes {text!r} from root's buttons only ({'inhibited' if inhibited else 'not inhibited'})",
+                      f"logind logged {text!r} {n} times, not {want}: " + ("it takes the foreign one" if n > want else "it misses root's"))
+        going = [logind_property(p) for p in ("PreparingForShutdown", "PreparingForSleep")]
+        expect(going == ["b false"] * 2, "the console neither sleeps nor shuts down", f"PreparingForShutdown, PreparingForSleep: {going}")
+    finally:
+        for d in held:
+            d.close()
+        if guard:
+            guard.close()
+
+
 def cmd_uinput(args):
     """RUY-1063 (06 section 3 rule 1), with the shell UP (the ruya-shell ACL entry could not fail without it):
     /dev/uinput opens for the signed-in profile's user only, for the other after a switch, for neither after a
     lock; a keyboard and a pad (phys ruya-input/pad1) that profile makes are foreign: ruya-input's, its user's
-    ACL entry only while it is signed in, no ruya-shell entry, no uaccess or power-switch tag,
-    LIBINPUT_IGNORE_DEVICE=1, and ruya-inputd never reads them; after a restart of ruya-inputd its navigation
+    ACL entry only while it is signed in, no ruya-shell entry, no tag that gives access,
+    LIBINPUT_IGNORE_DEVICE=1, and ruya-inputd never reads them; none of its devices is a power, sleep or lid switch
+    (check_power_keys); after a restart of ruya-inputd its navigation
     keyboard and a virtual pad carry its marker (own) and the shell holds the new navigation node open."""
     fails = 0
 
@@ -1580,25 +1775,23 @@ def cmd_uinput(args):
         time.sleep(2.2)
         # 2. Criteria 3 and 7: what the profile makes is foreign.
         for kind, name in (("keyboard", FOREIGN_KBD), ("pad", FOREIGN_PAD)):
-            p = subprocess.Popen(["runuser", "-u", me, "--", sys.executable, os.path.abspath(__file__), "mkdev", kind,
-                                  "--seconds", "60"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-            held.append(p)
-            line = p.stdout.readline().strip()
-            if not line.startswith("made "):
-                bad(f"{me} could not make a uinput {kind}: {line!r}")
+            d = HeldDevice(kind, me)
+            held.append(d)
+            if not d.node:
+                bad(f"{me} could not make a uinput {kind}: {d.said!r}")
                 continue
-            _, sysname, node = line.split()
+            sysname, node = d.sysname, d.node
             subprocess.run(["udevadm", "settle", "--timeout=10"])
             wait_for(lambda: acl_users(node)[1] == [me], 3)
             owner, named = acl_users(node)
             pr = udev_props(node)
-            tags = udev_tags(node)
+            tags = udev_tags(node) - HARMLESS_TAGS
             expect(pr.get("RUYA_INPUT_ORIGIN") == "foreign", f"{kind} {sysname}: RUYA_INPUT_ORIGIN=foreign",
                    f"{kind} {sysname}: origin {pr.get('RUYA_INPUT_ORIGIN')!r}")
             expect(owner == "ruya-input", f"{kind} {node} is ruya-input's", f"{kind} {node}: owner {owner}")
             expect(named == [me], f"{kind} {node}: the ACL names {me} only", f"{kind} {node}: named {named}")
             expect("ruya-shell" not in named, f"{kind} {node}: no ruya-shell entry", f"{kind} {node}: ruya-shell entry")
-            expect(not ({"uaccess", "power-switch"} & tags), f"{kind} {node}: no uaccess or power-switch tag",
+            expect(not tags, f"{kind} {node}: no tag that gives access",
                    f"{kind} {node}: tags {sorted(tags)}")
             expect(pr.get("LIBINPUT_IGNORE_DEVICE") == "1", f"{kind} {node}: LIBINPUT_IGNORE_DEVICE=1",
                    f"{kind} {node}: LIBINPUT_IGNORE_DEVICE {pr.get('LIBINPUT_IGNORE_DEVICE')!r}")
@@ -1617,10 +1810,10 @@ def cmd_uinput(args):
                "ruya-inputd logged 'using' for a foreign device")
         names = [d.get("name") for d in (devices() or [])]
         expect(FOREIGN_PAD not in names, "ListDevices does not list the foreign pad", f"ListDevices lists {names}")
-        for p in held:
-            p.stdin.close()
-            p.wait(5)
+        for d in held:
+            d.close()
         held = []
+        check_power_keys(expect, me)
         # 3. Criterion 8: after a restart the navigation keyboard and a virtual pad are ruya-inputd's own.
         restarted = time.strftime("%Y-%m-%d %H:%M:%S")
         subprocess.run(["systemctl", "restart", "ruya-inputd"], check=False)
@@ -1635,8 +1828,7 @@ def cmd_uinput(args):
         expect(udev_props(nav_node).get("RUYA_INPUT_ORIGIN") == "own" and "uaccess" in udev_tags(nav_node),
                f"{nav_node}: RUYA_INPUT_ORIGIN=own with the uaccess tag", f"{nav_node}: {udev_props(nav_node).get('RUYA_INPUT_ORIGIN')!r}, tags {sorted(udev_tags(nav_node))}")
         spid = subprocess.run(["pgrep", "-u", "ruya-shell", "-x", "ruya-shell"], capture_output=True, text=True).stdout.split()
-        held_open = spid and wait_for(lambda: any(os.path.realpath(os.path.join(f"/proc/{spid[0]}/fd", f)) == nav_node
-                                                   for f in os.listdir(f"/proc/{spid[0]}/fd")), 5)
+        held_open = spid and wait_for(lambda: holds_open(spid[0], nav_node), 5)
         expect(held_open, f"the shell holds the new navigation node {nav_node} open (it navigates)",
                f"the shell does not hold {nav_node} open")
         # The shell sends its route again to the new service; the probe's route must come after it.
@@ -1658,12 +1850,8 @@ def cmd_uinput(args):
                f"the virtual pad {vsys} has its marker and RUYA_INPUT_ORIGIN=own",
                f"the virtual pad {vsys}: marker {os.path.isfile(f'/run/ruya-input/own/{vsys}')}, origin {udev_props(vnode).get('RUYA_INPUT_ORIGIN')!r}")
     finally:
-        for p in held:
-            try:
-                p.stdin.close()
-                p.wait(5)
-            except (OSError, subprocess.TimeoutExpired):
-                p.kill()
+        for d in held:
+            d.close()
         if bus:
             bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
             bus.close()
@@ -1685,7 +1873,7 @@ def match_state(node):
     acl = [l for l in subprocess.run(["getfacl", "-pcE", node], capture_output=True, text=True).stdout.splitlines() if l]
     pr = udev_props(node)
     return {"owner": acl_users(node)[0], "acl": sorted(acl), "origin": pr.get("RUYA_INPUT_ORIGIN", ""),
-            "tags": sorted(udev_tags(node) & {"uaccess", "power-switch"}), "libinput": pr.get("LIBINPUT_IGNORE_DEVICE", "")}
+            "tags": sorted(udev_tags(node, ever=True) - HARMLESS_TAGS), "libinput": pr.get("LIBINPUT_IGNORE_DEVICE", "")}
 
 
 def uhid_node():
@@ -1709,7 +1897,7 @@ def cmd_match(args):
     """RUY-2301 (06 section 3), with the shell UP: /dev/uhid is root:ruya-input 0660 and opens for ruya-input
     only, the drivers of the matched pads are loaded, and every node (pad, motion, touchpad, headset jack,
     mouse, hidraw) of a USB DualSense made through it with HID_PHYS ruya-input/... is ruya-input's, 0600, own,
-    untagged, at add and after a change; no profile and not the shell opens one, ruya-inputd does not read it
+    without a tag that gives access, at add and after a change; no profile and not the shell opens one, ruya-inputd does not read it
     and logind does not watch it. Two pads show that this can fail: root's USB one with another phys, and one
     as bluetoothd makes it whose name spells our phys, are hardware and ruya-inputd reads them."""
     fails = 0
@@ -1754,7 +1942,7 @@ def cmd_match(args):
                 subprocess.run(["udevadm", "settle", "--timeout=10"])
             for node, name in own:
                 state = match_state(node)
-                expect(state == MATCH_LOCKED, f"{action}: {node} ({name}) is ruya-input's, 0600, own, untagged", f"{action}: {node} ({name}): {state}")
+                expect(state == MATCH_LOCKED, f"{action}: {node} ({name}) is ruya-input's, 0600, own, no tag that gives access", f"{action}: {node} ({name}): {state}")
         for user in (args.user, args.other, "ruya-shell"):
             opened = [node for node, _ in own if opens_as(user, node)[0]]
             expect(own and not opened, f"{user} opens no node of our pad", f"{user} opens {opened or 'nothing, but there was no node'}")
@@ -2549,10 +2737,11 @@ def main():
     o.add_argument("node")
     o.add_argument("--write", action="store_true", help="open read-write (uinput)")
     md = sub.add_parser("mkdev")
-    md.add_argument("kind", choices=["keyboard", "pad"])
+    md.add_argument("kind", choices=["keyboard", "buttons", "pad"])
     md.add_argument("--seconds", type=float, default=60)
     md.add_argument("--send", action="store_true", help="press every key once (keyboard)")
     md.add_argument("--settle", type=float, default=1.5)
+    md.add_argument("--trusted", action="store_true", help="root vouches for the device (root)")
     ui = sub.add_parser("uinput")
     ui.add_argument("--user", required=True)
     ui.add_argument("--profile", required=True)

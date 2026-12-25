@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Host fixtures for the input udev rules (06-input.md section 3, RUY-1063, RUY-2301): 69-ruya-input-uhid.rules,
+"""Host fixtures for the input udev rules (06-input.md section 3, RUY-1063, RUY-2301, RUY-2313): 69-ruya-input-origin.rules,
 70-ruya-input.rules, 71-ruya-input-pad.rules and 74-ruya-input-acl.rules, run in file order with stand-ins for systemd's
 70-power-switch.rules and 70-uaccess.rules, by a small evaluator of the udev syntax these files use
 (match and parent-match keys, e"..." strings with their escapes, TEST with $id, ENV, TAG+= and TAG-=, OWNER, MODE, RUN, GOTO/LABEL).
 Each fixture is one event on a device chain with the marker files that exist; the outcome (origin,
-owner, mode, tags, LIBINPUT_IGNORE_DEVICE, the RUN programs) is compared with what the spec says.
+owner, mode, tags, tags ever set, ID_INPUT_KEY and _SWITCH, LIBINPUT_IGNORE_DEVICE, static nodes, the RUN programs) is compared with what the spec says.
 Prints PASS:/FAIL: lines and exits 1 on a failure. Run by test-vm-checks.sh.
 """
 import fnmatch
@@ -67,6 +67,7 @@ class Event:
         # also after TAG-= (udevd leaves it in the message's CURRENT_TAGS).
         self.ever = set()
         self.tags, self.owner, self.group, self.mode, self.run = set(), "root", None, None, []
+        self.options = []
 
     def run_file(self, lines):
         label = None
@@ -139,13 +140,15 @@ class Event:
                 self.mode = val
             elif key.startswith("RUN"):
                 self.run.append(val)
+            elif key == "OPTIONS":
+                self.options.append(val)
             elif key == "GOTO":
                 goto = val
         return goto
 
 
 def evaluate(action, chain, env, files=()):
-    order = ["69-ruya-input-uhid.rules", POWER_SWITCH, "70-ruya-input.rules", UACCESS, "71-ruya-input-pad.rules", "74-ruya-input-acl.rules"]
+    order = ["69-ruya-input-origin.rules", POWER_SWITCH, "70-ruya-input.rules", UACCESS, "71-ruya-input-pad.rules", "74-ruya-input-acl.rules"]
     ev = Event(action, chain, env, files)
     for f in order:
         text = f if f.endswith('"') else open(os.path.join(RULES, f), encoding="utf-8").read()
@@ -189,6 +192,7 @@ OWN = "/run/ruya-input/own/"
 TRUSTED = "/run/ruya-input-trusted/"
 PAD = {"ID_INPUT": "1", "ID_INPUT_JOYSTICK": "1"}
 KBD = {"ID_INPUT": "1", "ID_INPUT_KEY": "1", "ID_INPUT_KEYBOARD": "1"}
+LID = {"ID_INPUT": "1", "ID_INPUT_SWITCH": "1"}
 SETFACL = "/usr/bin/setfacl -m u:ruya-input:rw $devnode"
 
 
@@ -213,6 +217,50 @@ def expect(name, ev, origin, owner, mode, tags_in=(), tags_out=(), libinput_igno
     ok(name) if not problems else bad(f"{name}: {'; '.join(problems)}")
 
 
+def never_a_switch(name, ev, ever=()):
+    """logind takes no power, sleep or lid switch from the device: no rule ever gave it the tag, and nothing
+    that asks for the tag is left. `ever`: the other tags a rule may have set on the way."""
+    left = [k for k in ("ID_INPUT_KEY", "ID_INPUT_SWITCH") if ev.env.get(k)]
+    ok(f"{name}: never a power switch") if not left and ev.ever == set(ever) else bad(
+        f"{name}: {left} left, tagged {sorted(ev.ever)} on the way, not {sorted(ever)}")
+
+
+def switch_checks():
+    """RUY-2313: a foreign device is never the console's power, sleep or lid switch; the console's own and its remotes are."""
+    both = {**KBD, **LID}
+    # At add (also the replayed one of a device that was there before udevd: coldplug) and at change.
+    for action in ("add", "change"):
+        for what, env in (("keyboard", KBD), ("lid", LID), ("device with keys and a lid", both)):
+            ev = evaluate(action, chain_virtual(46, 36, "ruya-input/kbm1"), env)
+            name = f"a foreign {what} at {action}"
+            expect(f"{name}: ruya-input's, 0600, no tag, not for libinput", ev, "foreign", "ruya-input", "0600",
+                   tags_out=("uaccess", "power-switch"), libinput_ignore=True, run=[])
+            never_a_switch(name, ev)
+        ev = evaluate(action, chain_virtual(47, 37), {**PAD, **both})
+        never_a_switch(f"a foreign pad with keys and a lid at {action}", ev, ever=("uaccess",))
+        ok(f"a foreign pad at {action} loses uaccess and is still a joystick to a game") if (
+            not ev.tags and ev.env.get("ID_INPUT_JOYSTICK") == "1") else bad(f"a foreign pad at {action}: {sorted(ev.tags)}, {ev.env}")
+    ev = evaluate("change", chain_virtual(48, 38), both, {TRUSTED + "input48"})
+    expect("keys and a lid root vouched for are the console's", ev, "trusted", "root", None, tags_in=("uaccess", "power-switch"))
+
+    # Hardware has a parent device, so it does not sit in /devices/virtual/input.
+    acpi = "/devices/LNXSYSTM:00/"
+    for what, parent, env in (
+            ("the ACPI power button (fixed)", acpi + "LNXPWRBN:00", KBD),
+            ("the ACPI power button (control method)", acpi + "LNXSYBUS:00/PNP0C0C:00", KBD),
+            ("a laptop's lid", acpi + "LNXSYBUS:00/PNP0C0D:00", LID),
+            ("a power button on a platform device", "/devices/platform/PNP0C0C:00", KBD),
+            ("an HDMI-CEC adapter's remote", "/devices/pci0000:00/0000:00:14.0/usb1/1-3/1-3:1.0/tty/ttyACM0/serio0/rc/rc0", KBD),
+            ("an infrared receiver", "/devices/pci0000:00/0000:00:1f.0/PNP0C32:00/rc/rc1", KBD),
+            ("a USB remote", "/devices/pci0000:00/0000:00:14.0/usb1/1-4/1-4:1.0/0003:1915:1025.0004", KBD),
+            ("a Bluetooth LE remote", UHID + "0005:2B54:1600.0005", KBD)):
+        for action in ("add", "change"):
+            dev = f"{parent}/input/input7"
+            ev = evaluate(action, [{"subsystem": "input", "kernel": "event6", "devpath": f"{dev}/event6"},
+                                   {"subsystem": "input", "kernel": "input7", "devpath": dev}], env)
+            expect(f"{what} at {action} keeps power-switch", ev, "", "root", None, tags_in=("uaccess", "power-switch"), run=[])
+
+
 UHID = "/devices/virtual/misc/uhid/"
 USB_DS = "/devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.3/0003:054C:0CE6.0009"
 DS = "0003:0000054C:00000CE6"
@@ -222,6 +270,7 @@ DS_NODES = [
     ("motion", "event21", "input", {"ID_INPUT": "1", "ID_INPUT_ACCELEROMETER": "1"}),
     ("touchpad", "event22", "input", {"ID_INPUT": "1", "ID_INPUT_TOUCHPAD": "1"}),
     ("headset jack", "event23", "input", {"ID_INPUT": "1", "ID_INPUT_SWITCH": "1"}),
+    ("keys", "event24", "input", KBD),
     ("touchpad's mouse", "mouse0", "input", {"ID_INPUT": "1", "ID_INPUT_TOUCHPAD": "1"}),
     ("hidraw", "hidraw3", "hidraw", {}),
 ]
@@ -234,6 +283,8 @@ def uhid_checks():
         ev = evaluate(action, misc, {})
         expect(f"/dev/uhid is root's, 0660 ({action})", ev, "", "root", "0660")
         ok(f"/dev/uhid's group is ruya-input ({action})") if ev.group == "ruya-input" else bad(f"/dev/uhid's group: {ev.group}")
+        # The node devtmpfs makes before the module is loaded has the same owner and mode.
+        ok(f"/dev/uhid is a static node ({action})") if ev.options == ["static_node=uhid"] else bad(f"/dev/uhid's options: {ev.options}")
 
     # Ours, every node, at add and at change. The tags are never set, not set and taken away.
     ours = hid_uevent(DS, "DualSense Wireless Controller", "ruya-input/pad1", "02:52:59:55:41:01")
@@ -277,6 +328,7 @@ def main():
     expect("/dev/uinput is ruya-input's, mode 0600", ev, "", "ruya-input", "0600")
     text = open(os.path.join(RULES, "70-ruya-input.rules"), encoding="utf-8").read()
     uinput = [l for l in parse(text) if ("KERNEL", "==", "uinput") in l]
+    ok("/dev/uinput is a static node") if ev.options == ["static_node=uinput"] else bad(f"/dev/uinput's options: {ev.options}")
     ok("the uinput line sets no GROUP") if uinput and not any(k == "GROUP" for k, _, _ in uinput[0]) else bad(
         f"the uinput line: {uinput}")
 
@@ -322,6 +374,7 @@ def main():
     ev = evaluate("add", chain_usb(6, 5, "usbhid"), KBD)
     expect("a USB keyboard: uaccess and power-switch", ev, "", "root", None, tags_in=("uaccess", "power-switch"))
     uhid_checks()
+    switch_checks()
     # A uhid device (a Bluetooth LE pad through BlueZ) has a parent: hardware.
     uhid = [
         {"subsystem": "input", "kernel": "event20", "devpath": "/devices/virtual/misc/uhid/0005:045E:0B13.0001/input/input30/event20"},
