@@ -3,7 +3,7 @@ import QtQuick
 import RuyaShell
 
 // The notification centre as a sheet (RUY-413, RUY-414, 02 §1 System UI, 04 §5 "Centre sheet"): a modal sheet on the
-// right edge over a `scrim`, opened from the Hub's Notifications panel (the bell's own centre is its section page,
+// right edge over a `scrim`, opened from the Hub's Notifications tab (the bell's own centre is its section page,
 // NotificationsPage, RUY-1136). 800 u wide, full height, the left corners `radiusL` (the right ones lie past the
 // screen edge), padding `spaceXl` on the left and the safe area right and top; `glassOpaque` with `GlassLayers` and
 // the panel shadow on every tier (like the Hub, nothing is blurred behind it). It slides in from the right over

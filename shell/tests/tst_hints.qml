@@ -206,7 +206,7 @@ Item {
             signInAsAda()
             keyClick(Qt.Key_HomePage)
             tryCompare(find("systemPanel"), "open", true)
-            compare(tc.shown(), "accept Open|back Close", "nothing runs, so the focus opens on the panel icons (RUY-2032)")
+            compare(tc.shown(), "back Close|tabPrev_tabNext Tabs", "nothing runs, so the focus is on the tab bar and A has nothing to go to (RUY-2033)")
             verify(!find("hintBar").activeFocus)
             keyClick(Qt.Key_Escape)
             tryCompare(find("systemPanel"), "open", false)

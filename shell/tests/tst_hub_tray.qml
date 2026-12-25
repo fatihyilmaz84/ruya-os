@@ -239,6 +239,22 @@ Item {
             verify(!glyphs.visible || leftOf(glyphs) >= edge, "and so are the glyphs that lead it")
         }
 
+        // Two players and a muted microphone: who plays is in the Controllers tab, so the glyph stays longer than their chips.
+        function test_the_muted_microphone_outlasts_the_other_players_data() {
+            return [{ tag: "150 %", percent: 150, shown: true }, { tag: "200 %", percent: 200, shown: false }]
+        }
+        function test_the_muted_microphone_outlasts_the_other_players(data) {
+            setSize(data.percent, 0.05)
+            openShell()
+            secondPlayer()
+            Audio.toggleInputMute()
+            tryVerify(() => Audio.inputMuted, 2000)
+            openHub()
+            compare(find("hubTrayMicMuted").visible, data.shown)
+            const form = tray().fit
+            verify(data.shown || (!form.players && !form.network), "without room for it nothing else but the clock and the avatar is there")
+        }
+
         // The room shrinks a step at a time: each item goes only when those before it have gone, and none comes back.
         function test_it_gives_way_in_order() {
             openShell(2560, 1080)                        // a page with room for everything
@@ -247,7 +263,7 @@ Item {
             tryVerify(() => Batteries.chips.length > 0 && tray().fit.name && tray().fit.players && tray().chipCount > 0, 2000)
             const page = tray().fitTray()
             compare(tray().fitOverHub(page, 5000), page, "with room it is the page's")
-            const order = ["battery", "name", "players", "glyphs", "avatar", "clock"]
+            const order = ["battery", "name", "players", "network", "mic", "avatar", "clock"]
             const gone = []
             let chips = page.chips
             for (let room = 2000; room >= 0; room -= 2) {

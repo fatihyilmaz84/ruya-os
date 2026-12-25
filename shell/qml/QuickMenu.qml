@@ -2,22 +2,16 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// The quick menu, the Quick Hub (04 §5, 02-shell §1.4/§1.5/§1.6, T-147, T-448, T-471): what Guide opens. A
-// 640 px panel on the left over a scrim, over the live app, the open page or Home. One screen, no scroll,
-// at most four focus stops (layout A, owner 2026-11-12; no Volume row since RUY-2032):
-//   over an app: the game card (the app's art, title and "Paused · 12 min": the Resume control, focus first),
-//   Home | Close game (one row, Left/Right between them), the running strip (one art tile per other running
-//   app, Left/Right along it, Accept switches to it; absent when nothing else runs) and the panel icons
-//   (Audio, Controllers, Performance, Notifications, Power: Left/Right between them, Accept opens the panel).
-//   Without an app: the strip and the icons; focus on the first that exists. The Hub sets no volume (owner,
-//   2026-12-21): the volume keys do, with the volume OSD beside it, and Settings > Audio.
-// The clock, network, batteries and players are not here: the shell's status tray stands beside the panel (RUY-2033).
-// Power (its icon) swaps the list for the power choices (Sleep, Restart, Turn off
-// as logind allows, then Switch profile and Back); a power choice asks the shell to do it
-// (`powerRequested`). Modal: every key is taken here. The rows are tables, one file each (HubAppsTab, HubAudioTab, ...:
-// HubTab); HubRowList shows them, has the focus and acts on the keys of a row. Here: the frame, which table shows, and Back
-// or Guide, which close (Back leaves a panel or the power choices first). The fill is `glassOpaque` on every tier until the
-// blurred glass of the quick menu is built (B-003, 04 §3.6).
+// The Ruya Hub (02 §1.6, 04 §5.11, RUY-2033): what Guide opens. One fixed panel on the left over a scrim, over the live app, the
+// open page or Home: the tab bar, the name of the tab on screen and one region with that tab's rows. The frame has the same size
+// on every tab and never scrolls; the region does. Which tabs there are is HubTabs'; each tab is one HubTab file (HubAppsTab,
+// HubAudioTab, ...), and only the one on screen exists. The clock, network, batteries and players are not here: the shell's
+// status tray stands beside the panel.
+//
+// Focus: one FocusScope with two places, the bar and the region (whose tab has the list). LB/RB step the tabs from both; the
+// focus goes to the new tab's first row, or stays on the bar when the player went up to it; a tab without a row leaves it on the
+// bar. From the bar the way down is always to the first row. Back closes the Hub from everywhere, as Guide does. Modal: every
+// key is taken here. A power choice asks the shell to do it (`powerRequested`). The fill is `glassOpaque` on every tier until the blurred glass of the Hub is built (B-003, 04 §3.6).
 Item {
     id: menu
 
@@ -29,16 +23,171 @@ Item {
     property bool open: false
     // Open and at rest: the fade and the slide have ended (the open-time probe, T-455).
     readonly property bool settled: open && opacity === 1 && slide.x === 0
-    // The power choices instead of the actions.
-    property bool powerMode: false
     // The Hold ring stands where the panel is (02 §1.4b): the panel slides out, the scrim stays.
     property bool stepsAside: false
-    // The panel shown in place of the Quick Hub's content ("" = the Quick Hub itself; T-450, 02 §1.6).
-    // To add a panel: give it a HubTab, and list it in `panelIds`, `panelTabs` and `iconOf` (below).
-    property string panelId: ""
+
+    // The app in front, or null: { appId, title, picture, started, frozen } (started: unix seconds;
+    // frozen: Session1 froze it, T-457, so the game card says "Paused").
+    property var app: null
+    // The other running apps (T-467): [{ appId, title, picture, hasWindow }], the running strip's tiles.
+    // One with no window yet (hasWindow false) says so in its name.
+    property var others: []
+
+    readonly property bool hasApp: app !== null
+    // What the app in front is (the shell's `frontKind`, RUY-1856): "game", "app", or "" while that cannot be said yet; until
+    // then no tab goes for it. Read only while `hasApp`.
+    property string appKind: "game"
+    readonly property alias panel: panel
+
+    signal closeRequested()           // Back or the game card (Resume)
+    signal homeRequested()
+    signal closeGameRequested()
+    signal switchToRequested(string appId)
+    signal powerRequested(string action)    // suspend | restart | poweroff | switch (PowerChoices)
+    signal settingsRequested(string category) // a tab's link to Settings: the shell leaves the Hub and opens it ("" its first)
+    // The Notifications tab (RUY-414): "See all" opens the centre sheet above the Hub; A on an item runs its
+    // first action (Shell.runNotificationAction) or opens its source (Shell.openNotificationSource).
+    signal notificationsRequested()
+    signal notificationActionRequested(var item, string action)
+    signal notificationOpenRequested(var item)
+
+    // The panel's right edge while it stands: what the Hub leaves free beside it (the tray, the volume OSD).
+    readonly property real panelRight: marginX + panel.width
+
+    // ---- the tabs ------------------------------------------------------------------------------------------
+    HubTabs {
+        id: tabs
+        hasApp: menu.hasApp
+        frontIsGame: menu.appKind !== "app"
+        quietMode: NotificationCentre.quiet
+        unread: NotificationCentre.unreadCount
+        // The bar writes its own index on Left/Right, so the two follow each other by hand. The index moves without the tab
+        // when another tab comes or goes.
+        onCurrentIndexChanged: bar.currentIndex = currentIndex
+        onCurrentChanged: if (menu.tab !== null) menu.showCurrentTab()      // null while the Hub is being built
+    }
+    readonly property string currentTab: tabs.current
+    readonly property HubTab tab: region.item as HubTab
     // Where every open starts, nowhere deeper: the player has not gone on in it (the lost pad's Hub may close by itself).
-    readonly property bool onFirstTab: panelId === "" && !powerMode
-    // 0 -> 1 while the rows change between the Hub and a panel (the cross-fade; a cut under reduced motion).
+    readonly property bool onFirstTab: currentTab === "apps"
+    // The bar has the focus, or gets it back when what lies over the Hub closes.
+    readonly property bool onBar: bar.focus
+    // The player went to the bar himself (Up, or Left/Right on it); else the focus is there for want of a row.
+    property bool barChosen: false
+
+    readonly property var tabComponents: ({ apps: appsTab, notifications: notificationsTab, performance: performanceTab, audio: audioTab,
+                                            controllers: controllersTab, power: powerTab })
+    Component {
+        id: appsTab
+        HubAppsTab {
+            u: menu.u
+            active: menu.open
+            heading: menu.regionHeading
+            onBar: menu.onBar
+            app: menu.app
+            others: menu.others
+            appIsGame: menu.appKind === "game"
+            onResumeRequested: menu.closeRequested()
+            onHomeRequested: menu.homeRequested()
+            onCloseGameRequested: menu.closeGameRequested()
+            onSwitchToRequested: appId => menu.switchToRequested(appId)
+        }
+    }
+    Component {
+        id: notificationsTab
+        HubNotificationsTab {
+            u: menu.u
+            active: menu.open
+            heading: menu.regionHeading
+            onBar: menu.onBar
+            onNotificationsRequested: menu.notificationsRequested()
+            onNotificationActionRequested: (item, action) => menu.notificationActionRequested(item, action)
+            onNotificationOpenRequested: item => menu.notificationOpenRequested(item)
+        }
+    }
+    Component {
+        id: performanceTab
+        HubPerformanceTab {
+            u: menu.u
+            active: menu.open
+            heading: menu.regionHeading
+            onBar: menu.onBar
+        }
+    }
+    Component {
+        id: audioTab
+        HubAudioTab {
+            u: menu.u
+            active: menu.open
+            heading: menu.regionHeading
+            onBar: menu.onBar
+        }
+    }
+    Component {
+        id: controllersTab
+        HubControllersTab {
+            u: menu.u
+            active: menu.open
+            heading: menu.regionHeading
+            onBar: menu.onBar
+            onSettingsRequested: category => menu.settingsRequested(category)
+        }
+    }
+    Component {
+        id: powerTab
+        HubPowerTab {
+            u: menu.u
+            active: menu.open
+            heading: menu.regionHeading
+            onBar: menu.onBar
+            onSettingsRequested: category => menu.settingsRequested(category)
+            onPowerRequested: action => menu.powerRequested(action)
+        }
+    }
+
+    // The region gets the tab that HubTabs names, sliding in from the side of the step; a tab that took the place of one that
+    // went (no side) is there at once. The rows that go take the focus with them, so `keeper` holds it meanwhile.
+    function showCurrentTab() {
+        const inRegion = region.focus
+        if (inRegion)
+            keeper.focus = true
+        region.sourceComponent = tabComponents[tabs.current]
+        if (inRegion)
+            focusRows()
+        if (tabs.direction === 0)
+            endSwap()
+        else
+            swapAnimation.restart()
+    }
+    // The focus on the tab's current row, else on the bar.
+    function focusRows() {
+        barChosen = false
+        if (tab.hasRows)
+            region.focus = true
+        else
+            bar.focus = true
+    }
+    // From the bar into the rows: the first one, wherever the list stood (rows may have come over it meanwhile).
+    function enterRows() {
+        tab.list.toFirst()
+        focusRows()
+    }
+    function step(delta) {
+        if (!tabs.step(delta))
+            return
+        if (!onBar)                          // the bar has its own sound
+            Sfx.navigate()
+        else if (!barChosen)
+            focusRows()
+    }
+    function backToFirstTab() {
+        tabs.reset()
+        endSwap()
+        tab.restart()
+        focusRows()
+    }
+
+    // 0 -> 1 while the region changes (a cut under reduced motion).
     property real swap: 1
     NumberAnimation {
         id: swapAnimation
@@ -50,246 +199,75 @@ Item {
         easing.type: Easing.Bezier
         easing.bezierCurve: Theme.easeSnap
     }
-
-    // The app in front, or null: { appId, title, picture, started, frozen } (started: unix seconds;
-    // frozen: Session1 froze it, T-457, so the game card says "Paused").
-    property var app: null
-    // The other running apps (T-467): [{ appId, title, picture, hasWindow }], the running strip's tiles.
-    // One with no window yet (hasWindow false) says so in its name.
-    property var others: []
-
-    readonly property bool hasApp: app !== null
-    // The app in front is a game (the shell's `frontIsGame`, RUY-1856); read only while `hasApp`.
-    property bool appIsGame: true
-    readonly property alias panel: panel
-
-    signal closeRequested()           // Back or the game card (Resume)
-    signal homeRequested()
-    signal closeGameRequested()
-    signal switchToRequested(string appId)
-    signal powerRequested(string action)    // suspend | restart | poweroff | switch (PowerChoices)
-    signal settingsRequested(string category) // a panel's link to Settings: the shell leaves the Hub and opens it
-    // The Notifications panel (RUY-414): "See all" opens the centre sheet above the Hub; A on an item runs its
-    // first action (Shell.runNotificationAction) or opens its source (Shell.openNotificationSource).
-    signal notificationsRequested()
-    signal notificationActionRequested(var item, string action)
-    signal notificationOpenRequested(var item)
-
-    // The panel's right edge while it stands: what the Hub leaves free beside it (the tray, the volume OSD).
-    readonly property real panelRight: marginX + panel.width
-
-    // ---- the rows (T-471) ----------------------------------------------------------------------------------
-    // The tables. The Quick Hub is the Apps tab's rows and the panel icons under them.
-    HubAppsTab {
-        id: appsTab
-        u: menu.u
-        active: menu.open && menu.onFirstTab
-        app: menu.app
-        others: menu.others
-        appIsGame: menu.appIsGame
-        artFit: menu.artFit
-        onResumeRequested: menu.closeRequested()
-        onHomeRequested: menu.homeRequested()
-        onCloseGameRequested: menu.closeGameRequested()
-        onSwitchToRequested: appId => menu.switchToRequested(appId)
-    }
-    HubAudioTab {
-        id: audioTab
-        active: menu.open && menu.panelId === "audio"
-        onChoiceAnswered: (key, id, status) => list.answerChoice(key, id, status)
-        onChoicesRefreshed: list.settleChoices()
-    }
-    HubControllersTab {
-        id: controllersTab
-        active: menu.open && menu.panelId === "controllers"
-        onSettingsRequested: category => menu.settingsRequested(category)
-    }
-    HubPerformanceTab {
-        id: performanceTab
-        active: menu.open && menu.panelId === "performance"
-    }
-    HubNotificationsTab {
-        id: notificationsTab
-        active: menu.open && menu.panelId === "notifications"
-        onNotificationsRequested: menu.notificationsRequested()
-        onNotificationActionRequested: (item, action) => menu.notificationActionRequested(item, action)
-        onNotificationOpenRequested: item => menu.notificationOpenRequested(item)
-    }
-    HubPowerTab {
-        id: powerTab
-        objectName: "hubPowerTab"
-        active: menu.open && menu.powerMode
-        onPowerRequested: action => menu.powerRequested(action)
-    }
-    readonly property var panelTabs: ({ audio: audioTab, controllers: controllersTab, performance: performanceTab,
-                                        notifications: notificationsTab, power: powerTab })
-    // The panel or the power choices that show now, or null on the Quick Hub.
-    readonly property HubTab openTab: powerMode ? powerTab : panelId !== "" ? (panelTabs[panelId] ?? null) : null
-
-    // The panel icons, in order (02 §1.6): the panels that exist, then Power (the power choices).
-    // The Performance icon is there while the numbers can be shown: over Home or over a game, not over an app
-    // (`appIsGame`, RUY-1856: the overlay is drawn only over games, so its switch is offered where it counts).
-    readonly property var panelIds: ["audio", "controllers"].concat(hasApp && !appIsGame ? [] : ["performance"], ["notifications"])
-    readonly property var iconIds: [...panelIds, "power"]
-    property int iconCol: 0
-    readonly property var iconsRow: ({
-        key: "panels", kind: "custom", component: iconsComponent,
-        controls: () => iconIds.map(id => ({ key: "panel:" + id, label: panelTabs[id].title, verb: qsTr("Open"), activate: () => menu.openPanel(id) })),
-        column: () => menu.iconCol, setColumn: at => { menu.iconCol = at } })
-    readonly property var rows: powerMode ? [...powerTab.rows, { key: "back", label: qsTr("Back"), kind: "action", verb: qsTr("Select"),
-                                                                 activate: () => menu.closePanel() }]
-                                : openTab ? openTab.rows : [...appsTab.rows, iconsRow]
-    Component {
-        id: iconsComponent
-        HubIconRow {
-            objectName: "hubIconRow"
-            width: parent?.width ?? 0
-            u: menu.u
-            items: menu.iconIds.map(id => ({ key: "panel:" + id, icon: menu.iconOf(id), label: menu.panelTabs[id].title,
-                                             badge: id === "notifications" && NotificationCentre.unreadCount > 0 }))
-            currentIndex: menu.iconCol
-            focused: (parent as HubRowContent)?.focused ?? false
-        }
-    }
-    // A panel icon's glyph.
-    function iconOf(id) {
-        switch (id) {
-        case "audio": return "volume_up"
-        case "controllers": return "sports_esports"
-        case "performance": return "monitoring"
-        case "notifications": return "notifications"
-        case "power": return "power_settings_new"
-        }
-        return ""
+    function endSwap() {
+        swapAnimation.stop()
+        swap = 1
     }
 
-    // Where the focus is: the list's (HubRowList).
-    readonly property alias itemKeys: list.itemKeys
-    readonly property alias currentRow: list.currentRow
-    // The control that has the focus ("" while the list is empty).
-    readonly property alias currentKey: list.currentKey
-    // The column of the focused row (0 in a row of one control).
-    readonly property int currentColumn: list.columnIn(currentRow)
-    function controlsOf(row) { return list.controlsOf(row) }
-    function rowKeyOf(key) { return list.rowKeyOf(key) }
-    function columnOf(key) { return Math.max(0, list.controlsOf(list.rowKeyOf(key)).indexOf(key)) }
-    function activate(key) { list.activate(key) }
-
-    function openPanel(id) {
-        if (id === "power")
-            powerMode = true
-        else
-            panelId = id
-        list.toFirst()
-        if (id === "power")
+    Connections {
+        target: menu.tab
+        function onUpRequested() {
+            menu.barChosen = true
+            bar.focus = true
             Sfx.navigate()
-        else
-            swapAnimation.restart()
+        }
+        function onHasRowsChanged() {
+            if (region.focus)
+                menu.focusRows()
+        }
     }
-    // Back in a panel or the power choices: the Quick Hub again, with the focus on the icon that was opened.
-    function closePanel() {
-        const id = powerMode ? "power" : panelId
-        powerMode = false
-        panelId = ""
-        iconCol = Math.max(0, iconIds.indexOf(id))
-        list.toRow("panels")
-        if (id !== "power")
-            swapAnimation.restart()
-    }
-    // The focus on the row with this key of the open panel (the sheet over the Hub closed; a row that has gone leaves it where
-    // it is).
+
+    // Where the focus is in the tab's rows (HubRowList).
+    readonly property var itemKeys: tab?.list.itemKeys ?? []
+    readonly property string currentRow: tab?.list.currentRow ?? ""
+    // The control that has the focus ("" on the bar).
+    readonly property string currentKey: onBar ? "" : (tab?.currentKey ?? "")
+
+    // The focus on the row with this key (the sheet over the Hub closed; a row that has gone leaves it where it is).
     function focusRowKey(key) {
-        list.toRow(key)
-        list.takeFocus()
+        tab.list.toRow(key)
+        focusRows()
+        takeFocus()
     }
-    // The focus on the row the Hub stands on.
-    function takeFocus() { list.takeFocus() }
+    // The focus back where the Hub had it.
+    function takeFocus() { frame.forceActiveFocus() }
 
     // What the buttons do on the focused control: the hint bar's list (02 §1.6). B resumes on the game card too, but the verb is
-    // shown once (RUY-401).
-    readonly property var hints: currentKey === "resume" ? list.hints
-        : [...list.hints, { action: "back", text: !onFirstTab ? qsTr("Back") : (hasApp ? qsTr("Resume") : qsTr("Close")) }]
-
-    // ---- the Hub at large UI sizes (RUY-401) ----------------------------------------------------------------
-    // The Hub never scrolls. Above 100 % UI size the game card's art and the running strip's tiles shrink to
-    // `artFit` (1 = full size) until the rows fit the room; the text and the focus ring keep the UI size.
-    // The line under the strip and under the icon row for the focused item's name opens with the focus, so the
-    // fit counts it as open (`nameFull`): the art does not change when the focus moves.
-    property real artFit: 1
-    readonly property real artFitMin: 0.35
-    readonly property real nameFull: Theme.spaceXs * u + nameProbe.implicitHeight
-    // The text of the game card is as tall as it is (a two-line title and the state), whatever the art does.
-    readonly property real cardInfoHeight: appsTab.cardInfoHeight
-    // The art's heights at full size: the card's, and a tile's.
-    readonly property real cardArtNominal: Theme.cardArtHeight(256 * u) // token-ok: the Hub, 04 §5.6
-    readonly property real tileNominal: Theme.cardArtHeight((list.width - 2 * Theme.spaceM * u - 2 * Theme.spaceS * u) / 3) // token-ok: the Hub, 04 §5.6
-    // What does not scale (the card's padding, the pills, the strip's margins, the name line, the gaps).
-    readonly property real fixedHeight: {
-        const pill = Theme.buttonHeight * u
-        return (hasApp ? 2 * Theme.spaceS * u + pill : 0) + (others.length > 0 ? 2 * Theme.spaceS * u : 0) + pill
-               + nameFull + Math.max(0, itemKeys.length - 1) * Theme.spaceS * u
-    }
-    // What changes the room or the rows: the fit is worked out again (a function of these alone, no loop).
-    readonly property string fitKey: [list.room, list.width, u, hasApp, others.length, powerMode, panelId, itemKeys.length,
-                                      Math.round(cardInfoHeight), Math.round(nameFull)].join("|")
-    onFitKeyChanged: refit()
-    function refit() {
-        if (powerMode || panelId !== "" || list.width <= 0)
-            return
-        const room = list.room - fixedHeight
-        const card = hasApp ? cardArtNominal : 0
-        const tiles = others.length > 0 ? tileNominal : 0
-        let fit = 1
-        if (card + tiles > room) {
-            fit = room / (card + tiles)
-            // The card is never shorter than its text: past that, the tiles take all that is left.
-            if (hasApp && fit * card < cardInfoHeight && tiles > 0)
-                fit = (room - cardInfoHeight) / tiles
-        }
-        fit = Math.max(artFitMin, Math.min(1, fit))
-        if (Math.abs(fit - artFit) > 0.001)
-            artFit = fit
-    }
-    Text {
-        id: nameProbe
+    // shown once (RUY-401). The tabs' hint is the one that goes where the others need the room.
+    readonly property var ownHints: [
+        ...(!onBar ? (tab?.hints ?? []) : tab?.hasRows ? [{ action: "accept", text: qsTr("Select") }] : []),
+        ...(currentKey === "resume" ? [] : [{ action: "back", text: hasApp ? qsTr("Resume") : qsTr("Close") }])
+    ]
+    readonly property var hints: hintProbe.implicitWidth <= width - 2 * marginX ? hintProbe.hints : ownHints
+    HintBar {
+        id: hintProbe
         visible: false
-        text: "Ag"
-        font.pixelSize: Theme.typeCaption * menu.u
-        font.weight: Theme.weightDemiBold
+        u: menu.u
+        hints: [...menu.ownHints, { actions: ["tabPrev", "tabNext"], text: qsTr("Tabs") }]
     }
 
-    // Opens the menu on its first row: the game card over an app, else the running strip, else the icons.
-    // Nothing of an earlier visit is remembered (every row starts on its first control). Called by the shell after it
-    // has noted where the focus was.
+    // Opens the Hub on its first tab: the game card over an app, else the first row there is, else the bar. Nothing of an
+    // earlier visit is remembered. Called by the shell after it has noted where the focus was.
     function present() {
-        powerMode = false
-        panelId = ""
-        iconCol = 0
-        appsTab.reset()
-        list.restart()
-        list.takeFocus()
+        backToFirstTab()
+        takeFocus()
     }
 
     anchors.fill: parent
     opacity: open ? 1 : 0
     visible: open || opacity > 0       // from the open itself: the catcher takes input before the fade's first frame
     Behavior on opacity { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
-    onPanelIdChanged: list.forgetChoices()
-    // Modal: nothing leaks to what lies underneath. The rows' own keys are the list's; holding Back is not a second press.
+    // The first tab is there again before the next Guide, but not while the panel is still seen leaving.
+    onVisibleChanged: if (!visible && tab !== null) backToFirstTab()
+    // Modal: nothing leaks to what lies underneath. The rows' and the bar's own keys are theirs; holding Back is not a second press.
     Keys.onPressed: event => {
         event.accepted = true
-        if (event.isAutoRepeat || !BackKey.isBackOrBackspace(event.key))
-            return
-        if (onFirstTab) {
-            menu.closeRequested()
-        } else {
-            Sfx.back()
-            menu.closePanel()
-        }
+        if (event.key === Qt.Key_PageDown || event.key === Qt.Key_PageUp)
+            step(event.key === Qt.Key_PageDown ? 1 : -1)
+        else if (!event.isAutoRepeat && BackKey.isBackOrBackspace(event.key))
+            closeRequested()
     }
     onOpenChanged: {
-        powerMode = false
-        panelId = ""
         if (open)
             Sfx.open()
         else
@@ -327,12 +305,11 @@ Item {
             id: panel
             objectName: "guidePanel"
             readonly property real pad: Theme.spaceL * menu.u
-            // The room the panel may take: inside the safe area, above the hint bar.
-            readonly property real room: menu.height - 2 * menu.marginY - menu.bottomReserve
             x: menu.marginX
-            y: menu.marginY + (room - height) / 2
-            width: 640 * menu.u
-            height: content.height + 2 * pad
+            y: menu.marginY
+            width: 760 * menu.u
+            // Inside the safe area, above the hint bar.
+            height: menu.height - 2 * menu.marginY - menu.bottomReserve
             radius: Theme.radiusL * menu.u
             color: Theme.glassOpaque
 
@@ -344,48 +321,74 @@ Item {
                 grain: false            // opaque until B-003: nothing is blurred behind it
             }
 
-            Column {
-                id: content
-                x: panel.pad
-                y: panel.pad
-                width: panel.width - 2 * panel.pad
-                spacing: Theme.spaceM * menu.u
+            // The Hub's controls: the focus is on the bar or in the region.
+            FocusScope {
+                id: frame
+                objectName: "systemActions"
+                anchors { fill: parent; margins: panel.pad }
 
-                // A panel's title row (T-450; the power choices' too): not focusable.
-                Item {
-                    id: panelTitleText
-                    visible: menu.openTab !== null
-                    width: parent.width
-                    height: visible ? panelTitle.implicitHeight : 0
-                    opacity: menu.swap
-                    Text {
-                        id: panelTitle
-                        objectName: "hubPanelTitle"
-                        width: parent.width
-                        textFormat: Text.PlainText
-                        text: menu.openTab?.title ?? ""
-                        color: Theme.text
-                        font.pixelSize: Theme.typeTitle * menu.u
-                        font.weight: Theme.weightDemiBold
+                Item { id: keeper }
+
+                TabBar {
+                    id: bar
+                    objectName: "hubTabBar"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    maximumWidth: parent.width
+                    u: menu.u
+                    onPanel: true
+                    keys: tabs.keys
+                    labels: tabs.labels
+                    icons: tabs.icons
+                    badgeKeys: tabs.badgeKeys
+                    badgeLabels: tabs.badgeLabels
+                    canAccept: menu.tab?.hasRows ?? false
+                    onCurrentIndexChanged: {
+                        if (currentIndex === tabs.currentIndex)
+                            return
+                        menu.barChosen = true
+                        tabs.step(currentIndex - tabs.currentIndex)
                     }
+                    onActivated: menu.enterRows()
+                    onDownRequested: {
+                        if (!canAccept)
+                            return
+                        Sfx.navigate()
+                        menu.enterRows()
+                    }
+                    onStepRequested: direction => menu.step(direction)
+                    onBackRequested: menu.closeRequested()
                 }
 
-                // The Quick Hub fits without scrolling at the default UI size (T-471); a panel with many rows (pads) may not.
-                HubRowList {
-                    id: list
+                // At a large UI size the region would be too low for a row and its fades: the name goes into it, as its first
+                // line, and scrolls away.
+                HubTabName {
+                    id: tabName
+                    objectName: "hubPanelTitle"
+                    readonly property real below: y + height + Theme.spaceS * menu.u
+                    readonly property bool fits: frame.height - below >= 320 * menu.u // token-ok: the Hub, 04 §5.11
+                    y: bar.height + Theme.spaceM * menu.u
                     width: parent.width
                     u: menu.u
-                    live: menu.open
-                    rows: menu.rows
-                    focusAfter: menu.openTab?.focusAfter ?? null
-                    // The room under the title.
-                    room: panel.room - 2 * panel.pad - (panelTitleText.visible ? panelTitleText.height + Theme.spaceM * menu.u : 0)
-                    // Changing from the Hub to a panel and back: the rows fade in and slide by `pageSlide`
-                    // (both are 0 under reduced motion, so it is a cut).
+                    text: tabs.nameOf(tabs.current)
+                    visible: fits
                     opacity: menu.swap
-                    transform: Translate { x: (1 - menu.swap) * Theme.pageSlide * menu.u }
+                }
+
+                Loader {
+                    id: region
+                    objectName: "hubRegion"
+                    focus: true
+                    y: tabName.fits ? tabName.below : tabName.y
+                    width: parent.width
+                    height: parent.height - y
+                    sourceComponent: appsTab
+                    opacity: menu.swap
+                    transform: Translate {
+                        x: (1 - menu.swap) * Theme.pageSlide * menu.u * tabs.direction * (region.LayoutMirroring.enabled ? -1 : 1)
+                    }
                 }
             }
         }
     }
+    readonly property string regionHeading: tabName.fits ? "" : tabName.text
 }

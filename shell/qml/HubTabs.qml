@@ -9,7 +9,7 @@ import QtQuick
 QtObject {
     id: tabs
 
-    // An app is in front (under the Hub), and it is a game (the shell's `frontIsGame`; read only while `hasApp`).
+    // An app is in front (under the Hub), and it is a game (or may be, `QuickMenu.appKind`; read only while `hasApp`).
     property bool hasApp: false
     property bool frontIsGame: true
     property bool quietMode: false

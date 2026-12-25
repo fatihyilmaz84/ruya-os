@@ -202,7 +202,7 @@ Item {
             compare(tc.shell.quickMenuOthers.map(o => o.appId).sort(), ["org.example.Puzzle", "org.example.Racer"])
             compare(tc.shell.quickMenuOthers.find(o => o.appId === "org.example.Racer").hasWindow, true)
             compare(tc.shell.quickMenuOthers.find(o => o.appId === "org.example.Puzzle").hasWindow, false)
-            const keys = find("systemPanel").controlsOf("running")      // the running strip (T-471)
+            const keys = find("systemPanel").tab.list.controlsOf("running")      // the running strip (T-471)
             verify(keys.includes("to:org.example.Racer"), "a tile for the game with a window")
             verify(keys.includes("to:org.example.Puzzle"), "and one for the game without")
             compare(find("systemPanel").currentRow, "running", "the first row is the running strip")

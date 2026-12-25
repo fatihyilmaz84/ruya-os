@@ -5,7 +5,6 @@ import RuyaShell
 // drawn over the game by PerformanceReadout (T-469), not here: the Hub freezes the game. The switch is per profile.
 HubTab {
     id: tab
-    title: qsTr("Performance")
     readonly property bool overlayOn: DeviceSettings.performanceOverlayProfiles[Profiles.activeProfile] === true
     rows: [
         // Only over games (RUY-1856): the row says so, and the tab is not offered over an app.

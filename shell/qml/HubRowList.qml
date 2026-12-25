@@ -3,9 +3,10 @@ import QtQuick
 import RuyaShell
 
 // The Ruya Hub's list of rows (04 §5 "Quick menu", 02 §1.6): it shows `rows`, has the focus, and acts on the keys of a row
-// (Up/Down between rows, Left/Right inside one, Accept, Start). Every other key (Back) goes on to its owner. It is as high as its
-// rows, at most `room`: past that it scrolls, the current row stays in view and clear of the fades, and a fade at the edge that
-// hides rows says there are more.
+// (Up/Down between rows, Left/Right inside one, Accept, Start). Every other key goes on to its owner; Up on the first row is
+// `upRequested()`. It fills the height it gets: rows that do not fit scroll, the current row stays in view and clear of the
+// fades, and a fade at the edge that hides rows says there are more. `heading` is a line over the rows that scrolls with them
+// and never has the focus (the tab's name at large UI sizes, "" for none).
 //
 // A row is a descriptor, the one place its behaviour is written:
 //   { key, label, kind: "toggle" | "choice" | "slider" | "info" | "action" | "item" | "custom",
@@ -22,7 +23,7 @@ import RuyaShell
 //       leaves it }
 // The hints, the delegate, Accept and Left/Right all derive from `kind`. Descriptors hold no texts that move: the delegate reads
 // `value()` in a binding. No row is a slider today: the kind waits for a game's own settings (RUY-407).
-Item {
+FocusScope {
     id: box
     objectName: "hubListBox"
 
@@ -30,9 +31,17 @@ Item {
     property var rows: []
     // HubTab.focusAfter of the tab whose rows these are.
     property var focusAfter: null
-    property real room: 0
-    // The Hub is open: moving the focus sounds only then.
-    property bool live: false
+    property string heading: ""
+    // The focus is on the tab bar over the list: no row has it, and the list shows its top.
+    property bool onBar: false
+    onOnBarChanged: actions.reveal()
+    // How high the heading stands over the rows, with its gap.
+    readonly property real headingHeight: actions.headerItem ? (actions.headerItem as Item).height : 0
+
+    signal upRequested()
+    // Other rows are there, and the current one is chosen.
+    signal rebuilt()
+
     readonly property alias contentHeight: actions.contentHeight
 
     // The list's model holds the keys alone. Assigning a new array resets the current index, so it is replaced only when the keys
@@ -46,9 +55,6 @@ Item {
         settleChoices()
     }
 
-    implicitHeight: Math.min(actions.contentHeight, room)
-    height: implicitHeight
-
     function rebuild() {
         const next = rows.map(r => r.key)
         if (JSON.stringify(next) === JSON.stringify(itemKeys))
@@ -61,10 +67,12 @@ Item {
         const kept = next.indexOf(current)
         const at = kept < 0 && current !== "" && focusAfter ? next.indexOf(focusAfter(current, was)) : kept
         actions.currentIndex = at >= 0 ? at : Math.min(Math.max(0, was), next.length - 1)
+        rebuilt()
     }
     function toFirst() {
         actions.currentIndex = 0
         actions.positionViewAtBeginning()
+        actions.reveal()
     }
     // The rows as if new, on the first one.
     function restart() {
@@ -78,7 +86,6 @@ Item {
         if (at >= 0)
             actions.currentIndex = at
     }
-    function takeFocus() { actions.forceActiveFocus() }
 
     // ---- rows and their controls ---------------------------------------------------------------------------------------
     function rowOf(key) { return rows.find(r => r.key === key) ?? null }
@@ -176,7 +183,8 @@ Item {
 
     ListView {
         id: actions
-        objectName: "systemActions"
+        objectName: "hubRows"
+        focus: true
         Accessible.role: Accessible.List
         Accessible.name: currentItem ? currentItem.Accessible.name : qsTr("Ruya Hub")
 
@@ -185,32 +193,57 @@ Item {
         interactive: false
         keyNavigationEnabled: true
         clip: true
+        cacheBuffer: 4000 * box.u           // the lists are short: with every row there the content's height is no estimate
         model: box.itemKeys
+        header: Item {
+            width: actions.width
+            height: box.heading !== "" ? name.height + Theme.spaceS * box.u : 0
+            HubTabName {
+                id: name
+                objectName: "hubPanelTitleInRegion"
+                // Whole or not at all: the first row may need its room.
+                visible: box.heading !== "" && actions.contentY <= actions.originY + 0.5
+                width: parent.width
+                u: box.u
+                text: box.heading
+            }
+        }
 
         // Brings the current row into view and keeps it clear of the fade at the edge that hides
-        // rows (`spaceL` high, T-450): it is never drawn under a fade it could have been moved from.
+        // rows (`spaceL` high, T-450): it is never drawn under a fade it could have been moved from. The first row
+        // shows what stands over it when both have room; a row too high to clear both fades stands in the middle,
+        // one higher than the region shows its end (the running strip: its name is there, over it only room for the ring).
         function reveal() {
-            if (currentIndex < 0)
-                return
-            positionViewAtIndex(currentIndex, ListView.Contain)
-            const item = itemAtIndex(currentIndex)
-            if (!item || contentHeight <= height)
+            const item = currentItem
+            if (!item)
                 return
             const fade = Theme.spaceL * box.u
-            if (item.y - contentY < fade)
-                contentY = Math.max(originY, item.y - fade)
-            else if (item.y + item.height - contentY > height - fade)
-                contentY = Math.min(originY + contentHeight - height, item.y + item.height + fade - height)
+            let y = contentY
+            if (box.onBar)
+                y = originY
+            else if (currentIndex === 0 && item.y + item.height - originY <= height)
+                y = originY
+            else if (item.height + 2 * fade > height)
+                y = item.y + Math.max(item.height - height, (item.height - height) / 2)
+            else if (item.y - y < fade)
+                y = item.y - fade
+            else if (item.y + item.height - y > height - fade)
+                y = item.y + item.height + fade - height
+            contentY = Math.max(originY, Math.min(originY + contentHeight - height, y))
         }
-        // The panel's height or the rows' heights change after the row was placed (the game card
-        // grows when "Paused" arrives): put the current row clear of the fades again.
+        // The current row's place decides. A row is current before the view has laid it out, at 0 or at an estimate: its real
+        // place comes with the layout, as a change of its y. A row may grow, too (the game card when "Paused" arrives).
+        onCurrentItemChanged: reveal()
+        Connections {
+            target: actions.currentItem
+            function onYChanged() { actions.reveal() }
+            function onHeightChanged() { actions.reveal() }
+        }
         onHeightChanged: reveal()
         onContentHeightChanged: reveal()
-        onCurrentIndexChanged: {
-            reveal()
-            if (box.live)
-                Sfx.navigate()
-        }
+        onOriginYChanged: reveal()
+        // Not while the Hub is closed, nor for a list that is only being built.
+        onCurrentIndexChanged: if (activeFocus) Sfx.navigate()
         // A held A acts once: what it opened may have put another row under it (Power: Sleep).
         Keys.onReturnPressed: event => ControlState.once(event, () => box.activate(box.currentKey))
         Keys.onEnterPressed: event => ControlState.once(event, () => box.activate(box.currentKey))
@@ -222,6 +255,8 @@ Item {
             event.accepted = true
             if (event.key === Qt.Key_Down) {
                 incrementCurrentIndex()
+            } else if (event.key === Qt.Key_Up && currentIndex <= 0) {
+                box.upRequested()
             } else if (event.key === Qt.Key_Up) {
                 if (row?.leftUp)
                     row.leftUp()
@@ -255,12 +290,19 @@ Item {
         }
     }
 
+    // A fade's height: no more than the gap between the region's edge and the focused row, so that its ring is whole.
+    readonly property real gapAbove: (actions.currentItem?.y ?? 0) - actions.contentY
+    readonly property real gapBelow: actions.height - gapAbove - (actions.currentItem?.height ?? 0)
+    function fadeHeight(gap) {
+        const full = Theme.spaceL * u
+        return onBar ? full : Math.max(0, Math.min(full, gap))
+    }
     Rectangle {
         objectName: "hubMoreAbove"
         readonly property bool needed: actions.contentY > actions.originY + 1
         visible: needed
         anchors { left: parent.left; right: parent.right; top: parent.top }
-        height: Theme.spaceL * box.u
+        height: box.fadeHeight(box.gapAbove)
         gradient: Gradient {
             GradientStop { position: 0.0; color: Theme.glassOpaque }
             GradientStop { position: 1.0; color: Qt.alpha(Theme.glassOpaque, 0) }
@@ -271,7 +313,7 @@ Item {
         readonly property bool needed: actions.contentY + actions.height < actions.originY + actions.contentHeight - 1
         visible: needed
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: Theme.spaceL * box.u
+        height: box.fadeHeight(box.gapBelow)
         gradient: Gradient {
             GradientStop { position: 0.0; color: Qt.alpha(Theme.glassOpaque, 0) }
             GradientStop { position: 1.0; color: Theme.glassOpaque }

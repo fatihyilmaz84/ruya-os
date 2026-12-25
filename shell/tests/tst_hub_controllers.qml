@@ -132,10 +132,7 @@ Item {
         // The Hub, then the Controllers panel; the focus is on its first row.
         function openControllers() {
             openHub()
-            HubKeys.goTo(tc, "panel:controllers")
-            keyClick(Qt.Key_Return)
-            tryCompare(find("systemPanel"), "panelId", "controllers")
-            tryCompare(find("systemPanel"), "swap", 1)
+            HubKeys.goTo(tc, "controllers:player:1")
             verify(find("systemActions").activeFocus)
         }
 
@@ -163,27 +160,39 @@ Item {
 
         // ---- the entry, in the order of the spec -----------------------------------------------------------
 
-        function test_the_entry_sits_between_audio_and_performance_and_back_returns_to_it() {
+        function test_the_tab_sits_after_performance_and_audio_and_back_closes_the_hub() {
             start()
             const app = playRacer()
             openHub()
-            const keys = find("systemPanel").controlsOf("panels")       // the panel icons (T-471)
-            verify(keys.indexOf("panel:audio") < keys.indexOf("panel:controllers"))
-            verify(keys.indexOf("panel:controllers") < keys.indexOf("panel:performance"))
-            HubKeys.goTo(tc, "panel:controllers")
-            compare(find("quickMenuItem_panel:controllers").Accessible.name, "Controllers")
-            keyClick(Qt.Key_Return)
-            tryCompare(find("systemPanel"), "panelId", "controllers")
+            compare(find("hubTabBar").keys.slice(2, 5), ["performance", "audio", "controllers"])
+            HubKeys.openTab(tc, "controllers")
             compare(find("hubPanelTitle").text, "Controllers")
-            verify(!find("hubGameCard"), "the panel replaces the game card")
-            // Back: the Quick Hub again, the focus on the entry that was opened; the Hub stays open.
+            verify(!find("hubGameCard"), "the tab replaces the game card")
+            compare(focusedKey(), "controllers:player:1", "who plays goes first")
             keyClick(Qt.Key_Escape)
-            tryCompare(find("systemPanel"), "panelId", "")
-            verify(find("systemPanel").open)
-            compare(focusedKey(), "panel:controllers")
-            verify(find("quickMenuItem_panel:controllers").focused)
+            tryVerify(() => app.activeFocus && !find("systemPanel").open, 2000, "Back resumes the game")
+        }
+
+        // Who plays (RUY-2033): each seated player with their controller, first in the tab, at every UI size.
+        function test_the_players_go_first_with_their_controllers() {
+            start()
+            tryVerify(() => Input.players.length === 1)
+            openControllers()
+            const pad = id => ControllerPads.controllers().find(c => c.id === id).name
+            const first = Input.players[0]
+            compare(rowName("controllers:player:1"), first.device_id === "" ? "Ada, Player 1" : "Ada, Player 1 · " + pad(first.device_id))
+            const other = Input.devices.find(d => d.id !== first.device_id).id
+            Input.mockSeatHoldMs(60000)
+            Input.joinPlayer(other, "p1")
+            tryVerify(() => Input.players.length === 2, 2000)
+            compare(find("systemPanel").itemKeys.slice(0, 2), ["controllers:player:1", "controllers:player:2"])
+            tryVerify(() => find("quickMenuItem_controllers:player:2") !== null)
+            compare(rowName("controllers:player:2"), "Player One, Player 2 · " + pad(other))
+            compare(focusedKey(), "controllers:player:1", "the focus did not move")
+            Input.mockRemoveDevice(other)
+            tryVerify(() => rowName("controllers:player:2") === "Player One, Player 2 · Controller disconnected", 2000, "the seat is held")
+            Input.mockResetDevices()
             keyClick(Qt.Key_Escape)
-            tryVerify(() => app.activeFocus && !find("systemPanel").open, 2000, "Back in the Hub resumes the game")
         }
 
         // ---- two pads: their battery and connection -----------------------------------------------------------
@@ -201,8 +210,8 @@ Item {
             tryVerify(() => find("quickMenuItem_controllers:settings") !== null, 2000, "the rows are built")
             tryVerify(() => padKeys().every(k => find("quickMenuItem_" + k) !== null), 2000, "every pad row is built")
             compare(padKeys().length, 3)
-            compare(find("systemPanel").itemKeys.length, 4, "three pads and Controller settings")
-            compare(find("systemPanel").itemKeys[3], "controllers:settings")
+            compare(find("systemPanel").itemKeys.length, 5, "the player, three pads and Controller settings")
+            compare(find("systemPanel").itemKeys[4], "controllers:settings")
             compare(rowName("controllers:pad:aa:00:00:00:00:04"), "Wireless Controller, Battery 80 % · Bluetooth")   // connected pads of one name: the number, not the address (RUY-743)
             compare(rowName("controllers:pad:aa:00:00:00:00:05"), "Wireless Controller 2, Battery 55 % · Bluetooth")
             compare(rowName("controllers:pad:usb-1"), "Xbox Controller, Battery full · USB")
@@ -212,10 +221,10 @@ Item {
             compare(findChild(find("quickMenuItem_controllers:pad:aa:00:00:00:00:05"), "hubInfoIcon").name, "pad_dualshock4")
             // The readings are in `text`, never `textDim` (04 §7), and take focus so Up/Down walk them.
             compare(findChild(find("quickMenuItem_controllers:pad:usb-1"), "hubInfoValue").color, Theme.text)
-            compare(focusedKey(), padKeys()[0], "the focus lands on the first pad")
-            compare(hintVerbs(), "back Back", "a reading has nothing to press")
+            HubKeys.goTo(tc, padKeys()[0])
+            compare(hintVerbs(), "back Close", "a reading has nothing to press")
             keyClick(Qt.Key_Return)
-            compare(find("systemPanel").panelId, "controllers", "Accept on a reading does nothing")
+            compare(find("systemPanel").currentTab, "controllers", "Accept on a reading does nothing")
             keyClick(Qt.Key_Escape)
         }
 
@@ -298,7 +307,7 @@ Item {
             noPads()
             openControllers()
             compare(padKeys().length, 0)
-            compare(find("systemPanel").itemKeys, ["controllers:none", "controllers:settings"])
+            compare(find("systemPanel").itemKeys, ["controllers:player:1", "controllers:none", "controllers:settings"])
             const line = find("quickMenuItem_controllers:none")
             compare(line.Accessible.name, "No controllers connected.")
             compare(findChild(line, "hubInfoLabel").text, "No controllers connected.")
@@ -314,8 +323,10 @@ Item {
             start()
             Bluetooth.mockTwoPads()
             openControllers()
-            for (const k of find("systemPanel").itemKeys)
-                verify(k.startsWith("controllers:pad:") || k === "controllers:settings" || k === "controllers:none", k)
+            for (const k of find("systemPanel").itemKeys) {
+                verify(k.startsWith("controllers:player:") || k.startsWith("controllers:pad:") || k === "controllers:settings", k)
+                compare(find("systemPanel").tab.list.rowOf(k).kind, k === "controllers:settings" ? "action" : "info", k + ": players and pads are only read")
+            }
             keyClick(Qt.Key_Escape)
         }
 
@@ -333,7 +344,7 @@ Item {
             Bluetooth.mockGamepad(false, "usb-1", "Xbox Controller", "xbox", "usb")
             tryVerify(() => padKeys().length === 2, 2000, "the pad's row is gone")
             verify(find("systemActions").activeFocus, "the list still has the focus")
-            compare(find("systemPanel").panelId, "controllers", "still in the panel")
+            compare(find("systemPanel").currentTab, "controllers", "still in the panel")
             compare(focusedKey(), "controllers:settings", "the focus moved to the next row, not out of the panel")
             verify(find("quickMenuItem_controllers:settings").focused)
             // A Bluetooth pad disconnects while another row has the focus: the focus stays where it was.
@@ -346,12 +357,12 @@ Item {
             verify(find("systemActions").activeFocus)
             // The last one goes: the one line appears and the focus is still in the panel.
             Bluetooth.disconnectDevice("AA:00:00:00:00:05")
-            tryVerify(() => find("systemPanel").itemKeys.indexOf("controllers:none") === 0, 2000)
-            compare(find("systemPanel").panelId, "controllers")
+            tryVerify(() => find("systemPanel").itemKeys.includes("controllers:none"), 2000)
+            compare(find("systemPanel").currentTab, "controllers")
             verify(find("systemActions").activeFocus)
             verify(["controllers:none", "controllers:settings"].indexOf(focusedKey()) >= 0)
             keyClick(Qt.Key_Escape)
-            tryCompare(find("systemPanel"), "panelId", "")
+            tryVerify(() => !find("systemPanel").open)
         }
 
         // A pad that connects while the panel is open appears, the focus does not move.
@@ -359,8 +370,7 @@ Item {
             start()
             noPads()
             openControllers()
-            keyClick(Qt.Key_Down)
-            compare(focusedKey(), "controllers:settings")
+            HubKeys.goTo(tc, "controllers:settings")
             Bluetooth.mockGamepad(true, "usb-1", "Xbox Controller", "xbox", "usb")
             tryVerify(() => padKeys().length === 1, 2000)
             compare(focusedKey(), "controllers:settings", "the focus stays on the row it was on")
@@ -375,6 +385,7 @@ Item {
             plugIn("usb-1", "Xbox Controller", "xbox")
             Batteries.mockSet("up-1", 55, "discharging", "controller", "Xbox Wireless Controller", "xbox")
             openControllers()
+            HubKeys.goTo(tc, "controllers:pad:usb-1")
             compare(rowName("controllers:pad:usb-1"), "Xbox Controller, Battery 55 % · USB")
             Batteries.mockSet("up-1", 14, "discharging")
             tryCompare(find("quickMenuItem_controllers:pad:usb-1"), "objectName", "quickMenuItem_controllers:pad:usb-1")
@@ -390,7 +401,7 @@ Item {
             const app = playRacer()
             openControllers()
             HubKeys.goTo(tc, "controllers:settings")
-            compare(hintVerbs(), "accept Open|back Back")
+            compare(hintVerbs(), "accept Open|back Resume")
             keyClick(Qt.Key_Return)
             tryVerify(() => !find("systemPanel").open, 2000, "the Hub closes")
             tryVerify(() => find("page_settings") !== null, 2000, "Settings opens")
@@ -461,7 +472,7 @@ Item {
             tryVerify(() => app.activeFocus, 2000, "the app takes the focus")
             Input.mockPadButton(xbox, "guide")             // short: opens the Hub
             tryVerify(() => find("systemActions").activeFocus, 2000, "player 1's Guide opens the Hub")
-            compare(find("systemPanel").powerMode, false)
+            verify(find("systemPanel").onFirstTab)
             Input.mockPadButton(xbox, "guide")             // short again: closes it
             tryVerify(() => app.activeFocus && !find("systemPanel").open, 2000, "the game has the focus again")
             Input.mockPadButton(dualSense, "guide")
@@ -504,12 +515,7 @@ Item {
             tryVerify(() => app.activeFocus, 2000)
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("quickMenuItem_resume").focused, 2000)
-            HubKeys.goTo(tc, "panel:controllers")
-            wait(300)
-            grabImage(tc.shell).save(shotsDir + "/hub-controllers-1-entry.png")
-            keyClick(Qt.Key_Return)
-            tryCompare(find("systemPanel"), "panelId", "controllers")
-            tryCompare(find("systemPanel"), "swap", 1)
+            HubKeys.goTo(tc, "controllers:player:1")
             wait(500)
             grabImage(tc.shell).save(shotsDir + "/hub-controllers-2-pads.png")
             HubKeys.goTo(tc, "controllers:settings")
@@ -520,7 +526,7 @@ Item {
             Bluetooth.mockGamepad(false, "usb-1", "Xbox Controller", "xbox", "usb")
             Bluetooth.disconnectDevice("AA:00:00:00:00:04")
             Bluetooth.disconnectDevice("AA:00:00:00:00:05")
-            tryVerify(() => find("systemPanel").itemKeys.indexOf("controllers:none") === 0, 2000)
+            tryVerify(() => find("systemPanel").itemKeys.includes("controllers:none"), 2000)
             wait(500)
             grabImage(tc.shell).save(shotsDir + "/hub-controllers-4-none.png")
         }

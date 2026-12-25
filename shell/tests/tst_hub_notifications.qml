@@ -136,10 +136,8 @@ Item {
         }
 
         function openPanel() {
-            HubKeys.goTo(tc, "panel:notifications")
-            keyClick(Qt.Key_Return)
-            tryCompare(menu(), "panelId", "notifications")
-            tryCompare(menu(), "swap", 1)
+            HubKeys.goTo(tc, "notifications:quiet")
+            compare(menu().itemKeys[0], "notifications:quiet", "the first row")
         }
 
         function itemTitled(title) { return NotificationCentre.items.find(i => i.title === title) }
@@ -192,8 +190,8 @@ Item {
             openHub()
             // Every Hub open shows the game as paused (the panel is opened over the frozen game).
             tryVerify(() => Session.running.length === 1 && Session.running[0].frozen === true, 2000, "the game is frozen")
-            verify(find("hubIconDot_panel:notifications").visible, "unread items: the icon carries a dot")
-            // A: the panel opens, the focus lands on Quiet mode.
+            verify(findChild(find("hubTabBar"), "navDot_notifications").visible, "unread items: the tab carries a dot")
+            // RB: the tab, the focus lands on Quiet mode.
             openPanel()
             compare(focusedKey(), "notifications:quiet", "focus lands on Quiet mode")
             verify(find("quickMenuItem_notifications:quiet").focused)
@@ -202,7 +200,7 @@ Item {
             compare(menu().itemKeys, ["notifications:quiet", ...order, "notifications:clear", "notifications:all"],
                     "Quiet mode, the items (pinned first), Clear all, See all")
             compare(NotificationCentre.items[0].title, "Restarting soon", "pinned first")
-            compare(hintText(), "accept Toggle, back Back")
+            compare(hintText(), "accept Toggle, back Resume, tabPrev_tabNext Tabs")
             // Quiet mode toggles by A.
             keyClick(Qt.Key_Return)
             tryCompare(NotificationCentre, "quiet", true)
@@ -213,7 +211,7 @@ Item {
             keyClick(Qt.Key_Down)
             compare(focusedKey(), order[0])
             verify(find("quickMenuItem_" + order[0]).focused)
-            compare(hintText(), "back Back", "a pinned item without an action: nothing to press")
+            compare(hintText(), "back Resume, tabPrev_tabNext Tabs", "a pinned item without an action: nothing to press")
             keyClick(Qt.Key_Menu)
             wait(50)
             compare(NotificationCentre.count, 4, "Start does not clear a pinned item")
@@ -221,7 +219,7 @@ Item {
             keyClick(Qt.Key_Down)
             compare(focusedKey(), order[1])
             compare(find("quickMenuItem_" + order[1]).Accessible.name, "Newest plain, Just now")
-            compare(hintText(), "accept Clear, options Clear, back Back")
+            compare(hintText(), "accept Clear, options Clear, back Resume, tabPrev_tabNext Tabs")
             keyClick(Qt.Key_Menu)
             tryCompare(NotificationCentre, "count", 3)
             tryVerify(() => itemTitled("Newest plain") === undefined)
@@ -229,7 +227,7 @@ Item {
             verify(find("quickMenuItem_" + order[2]).focused)
             // The app's item: A runs its first action (the item goes: Invoke), the age reads "1 min ago".
             compare(find("quickMenuItem_" + order[2]).Accessible.name, "Match found, 1 min ago · Ready in 30 s")
-            compare(hintText(), "accept Join, options Clear, back Back")
+            compare(hintText(), "accept Join, options Clear, back Resume, tabPrev_tabNext Tabs")
             keyClick(Qt.Key_Return)
             tryCompare(NotificationCentre, "count", 2)
             compare(NotificationCentre.mockCalls("invoke"), 1)
@@ -260,12 +258,9 @@ Item {
             tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub has the focus back")
             compare(focusedKey(), "notifications:all", "on See all")
             verify(find("quickMenuItem_notifications:all").focused)
-            compare(menu().panelId, "notifications")
+            compare(menu().currentTab, "notifications")
             verify(Session.running[0].frozen === true)
-            // Back: the panel closes to the icon row on its icon; Back: the Hub closes and the game is thawed.
-            keyClick(Qt.Key_Escape)
-            tryCompare(menu(), "panelId", "")
-            compare(focusedKey(), "panel:notifications")
+            // Back: the Hub closes and the game is thawed.
             keyClick(Qt.Key_Escape)
             tryCompare(menu(), "open", false)
             tryVerify(() => Session.running[0].frozen === false, 2000, "the game thaws")
@@ -281,7 +276,7 @@ Item {
             openHub()
             openPanel()
             HubKeys.goTo(tc, "notifications:clear")
-            compare(hintText(), "accept Clear all, back Back")
+            compare(hintText(), "accept Clear all, back Close, tabPrev_tabNext Tabs")
             keyClick(Qt.Key_Return)
             tryCompare(NotificationCentre, "count", 1)
             compare(NotificationCentre.items[0].pinned, true)
@@ -293,7 +288,7 @@ Item {
         function test_empty_panel_has_no_see_all() {
             start()
             openHub()
-            verify(!find("hubIconDot_panel:notifications").visible, "nothing unread: no dot")
+            verify(!findChild(find("hubTabBar"), "navDot_notifications").visible, "nothing unread: no dot")
             openPanel()
             compare(menu().itemKeys, ["notifications:quiet", "notifications:none"], "No notifications, and no See all (0)")
             tryVerify(() => find("quickMenuItem_notifications:none") !== null, 2000)
@@ -302,7 +297,7 @@ Item {
             keyClick(Qt.Key_Down)
             compare(focusedKey(), "notifications:none", "the reading can be reached")
             keyClick(Qt.Key_Escape)
-            tryCompare(menu(), "panelId", "")
+            tryCompare(menu(), "open", false)
         }
 
         // Down to Clear in the menu of the sheet's focused item, an app-less one without an action: its first row.
@@ -342,7 +337,7 @@ Item {
             keyClick(Qt.Key_Escape)
             tryVerify(() => !sheet().shown, 2000)
             tryVerify(() => find("systemActions").activeFocus, 2000)
-            verify(menu().itemKeys.indexOf(focusedKey() === "" ? "x" : menu().rowKeyOf(focusedKey())) >= 0, "the focus is on a row")
+            verify(menu().itemKeys.includes(focusedKey()), "the focus is on a row")
             compare(menu().itemKeys.indexOf("notifications:all"), -1)
             compare(tc.shell.focusRepairs, 0)
         }
@@ -356,7 +351,7 @@ Item {
             openPanel()
             keyClick(Qt.Key_Down)
             compare(focusedKey(), "notifications:n:" + NotificationCentre.items[0].id)
-            compare(hintText(), "back Back", "no A hint")
+            compare(hintText(), "back Close, tabPrev_tabNext Tabs", "no A hint")
             const selects = SoundPlayer.selectCount
             keyClick(Qt.Key_Return)
             wait(100)
@@ -373,7 +368,7 @@ Item {
             openHub()
             openPanel()
             keyClick(Qt.Key_Down)
-            compare(hintText(), "accept Open, options Clear, back Back")
+            compare(hintText(), "accept Open, options Clear, back Close, tabPrev_tabNext Tabs")
             keyClick(Qt.Key_Return)
             tryCompare(launchedSpy, "count", 1)
             tryCompare(menu(), "open", false)
@@ -396,7 +391,7 @@ Item {
             openHub()
             openPanel()
             verify(tc.shell.launchApp("org.example.Other", "Other", null))
-            menu().activate("notifications:n:" + NotificationCentre.items[0].id)
+            menu().tab.list.activate("notifications:n:" + NotificationCentre.items[0].id)
             failLaunch()
             compare(NotificationCentre.count, 1)
         }
@@ -474,7 +469,7 @@ Item {
             openHub()
             openPanel()
             keyClick(Qt.Key_Down)
-            compare(hintText(), "accept Open Settings, options Clear, back Back")
+            compare(hintText(), "accept Open Settings, options Clear, back Close, tabPrev_tabNext Tabs")
             keyClick(Qt.Key_Return)
             tryCompare(menu(), "open", false)
             tryCompare(tc.shell, "currentPage", "settings")
@@ -800,13 +795,10 @@ Item {
             playRacer(pictureAppComponent)
             openHub()
             tryVerify(() => Session.running.length === 1 && Session.running[0].frozen === true, 2000)
-            HubKeys.goTo(tc, "panel:notifications")
             wait(300)
             waitForRendering(tc.shell)
-            grabImage(tc.shell).save(dir + "hub-notifications-1-icon" + suffix + ".png")
-            keyClick(Qt.Key_Return)
-            tryCompare(menu(), "panelId", "notifications")
-            tryCompare(menu(), "swap", 1)
+            grabImage(tc.shell).save(dir + "hub-notifications-1-dot" + suffix + ".png")
+            openPanel()
             wait(500)
             waitForRendering(tc.shell)
             grabImage(tc.shell).save(dir + "hub-notifications-2-panel" + suffix + ".png")
@@ -831,7 +823,6 @@ Item {
             tryVerify(() => !find("centreOptions").shown, 2000)
             keyClick(Qt.Key_Escape)
             tryVerify(() => !sheet().shown, 2000)
-            keyClick(Qt.Key_Escape)
             keyClick(Qt.Key_Escape)
             tryCompare(menu(), "open", false)
             // The empty panel: "No notifications", no See all (RUY-638).

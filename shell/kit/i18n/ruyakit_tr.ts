@@ -59,7 +59,7 @@
     <message>
         <location line="-28"/>
         <location line="+28"/>
-        <location line="+10"/>
+        <location line="+11"/>
         <location line="+177"/>
         <location line="+87"/>
         <source>Clear all</source>
@@ -86,9 +86,9 @@
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-234"/>
+        <location line="-235"/>
         <location line="+47"/>
-        <location line="+239"/>
+        <location line="+240"/>
         <location line="+5"/>
         <source>Search</source>
         <translation>Ara</translation>
@@ -168,7 +168,7 @@
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+197"/>
+        <location line="+203"/>
         <source>on</source>
         <translation>açık</translation>
     </message>
@@ -478,7 +478,7 @@
 <context>
     <name>TextEntry</name>
     <message>
-        <location filename="../qml/TextEntry.qml" line="+64"/>
+        <location filename="../qml/TextEntry.qml" line="+67"/>
         <location line="+3"/>
         <source>Delete</source>
         <translation>Sil</translation>
@@ -505,14 +505,14 @@
         <translation>İptal etmek için Geri&apos;ye basın</translation>
     </message>
     <message>
-        <location line="+93"/>
+        <location line="+120"/>
         <source>Space</source>
         <translation>Boşluk</translation>
     </message>
     <message>
-        <location line="-98"/>
+        <location line="-125"/>
         <location line="+3"/>
-        <location line="+96"/>
+        <location line="+123"/>
         <source>Done</source>
         <translation>Bitti</translation>
     </message>

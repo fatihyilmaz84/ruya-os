@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// Running strip (04 §5, 02 §1.6, T-471): the Quick Hub's row of the other running apps, one art tile each
+// Running strip (04 §5, 02 §1.6, T-471): the Apps tab's row of the other running apps, one art tile each
 // (AppArt, the Library card's 16:9 crop; three across the panel, `spaceS` apart), with the name of the
 // focused tile under it. One focus stop: the owner's list has the focus, `currentIndex` is the tile
 // Left/Right stand on, and the owner handles Accept (Switch to). More than three tiles scroll sideways
@@ -16,16 +16,12 @@ Item {
     property var apps: []
     property int currentIndex: 0
     property bool focused: false        // the row has the focus
-    // 1 = three tiles across the strip; less at a large UI size (RUY-401): the tiles shrink, centred, so the
-    // Hub fits without scrolling. The name and the focus ring keep the UI size.
-    property real fit: 1
 
     // Room round the tiles for the focused one's scale and ring: `spaceM` at the sides (a tile grows into it
     // by half its scale and the whole ring), `spaceS` above and below (a tile is shorter than it is wide).
     readonly property real edgeX: Theme.spaceM * u
     readonly property real edgeY: Theme.spaceS * u
-    readonly property real fullTileWidth: (width - 2 * edgeX - 2 * view.spacing) / 3
-    readonly property real tileWidth: fullTileWidth * fit
+    readonly property real tileWidth: (width - 2 * edgeX - 2 * view.spacing) / 3
     readonly property real tileHeight: Theme.cardArtHeight(tileWidth) // token-ok: the Hub, 04 §5.6
     readonly property alias view: view
 
@@ -49,7 +45,7 @@ Item {
         orientation: ListView.Horizontal
         interactive: false
         clip: true
-        leftMargin: strip.edgeX + 1.5 * (strip.fullTileWidth - strip.tileWidth)
+        leftMargin: strip.edgeX
         rightMargin: leftMargin
         spacing: Theme.spaceS * strip.u
         model: strip.apps

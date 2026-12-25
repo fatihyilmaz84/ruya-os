@@ -326,6 +326,30 @@ Item {
             compare(outer.leaked, [Qt.Key_Up], "Up is the owner's")
         }
 
+        // Nothing under the current tab to go to: Accept is taken, silent and does nothing (the Hub's empty tab, RUY-2033).
+        function test_tabbar_accept_with_nothing_to_go_to() {
+            const bar = makeBar()
+            bar.canAccept = false
+            const sounds = SoundPlayer.selectCount
+            keyClick(Qt.Key_Return)
+            compare(activatedSpy.count, 0)
+            compare(SoundPlayer.selectCount, sounds)
+            compare(outer.leaked.length, 0, "the key is taken all the same")
+            bar.canAccept = true
+            keyClick(Qt.Key_Return)
+            compare(activatedSpy.count, 1)
+        }
+
+        // A key held on from an earlier press is not a second press.
+        function test_tabbar_accept_and_back_act_once_per_press() {
+            makeBar()
+            keySender.hold(host.Window.window, Qt.Key_Return, 4)
+            compare(activatedSpy.count, 1)
+            keySender.hold(host.Window.window, Qt.Key_Escape, 4)
+            compare(backSpy.count, 1)
+            compare(outer.leaked.length, 0, "the repeats are taken")
+        }
+
         function test_tabbar_ring_sits_outside_the_selected_pill() {
             const bar = makeBar()
             const glide = findChild(bar, "navGlide")

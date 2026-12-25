@@ -37,9 +37,7 @@ Item {
         }
         return null
     }
-    readonly property string displayName: record ? record.name
-                                          : guest ? (guest.number <= 1 ? qsTr("Guest") : qsTr("Guest %1").arg(guest.number))
-                                          : Profiles.nameOf(chip.profileId)
+    readonly property string displayName: ControllerPads.playerName(chip.profileId)
     readonly property color tint: record ? record.avatar : guest ? guest.avatar : Theme.glass
 
     width: Theme.statusAvatarSize * u

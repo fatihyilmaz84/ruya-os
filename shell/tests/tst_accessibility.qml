@@ -627,8 +627,16 @@ Item {
             signInAsAda()
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
-            walk(Qt.Key_Down, 6, "guide")
-            walk(Qt.Key_Right, 6, "guide")
+            walk(Qt.Key_Right, 6, "guide, the tabs")
+            // Every row of every tab (RUY-2033), from the last tab back to the first one with rows.
+            for (const tab of ["power", "controllers", "audio", "performance", "notifications"]) {
+                compare(find("systemPanel").currentTab, tab)
+                walk(Qt.Key_Down, 7, "guide, " + tab)
+                verify(find("hubRows").activeFocus)
+                walk(Qt.Key_Up, 7, "guide, " + tab)
+                verify(find("hubTabBar").activeFocus)
+                keyClick(Qt.Key_PageUp)
+            }
             keyClick(Qt.Key_Escape)
             tryVerify(() => find("homePlay").activeFocus)
         }

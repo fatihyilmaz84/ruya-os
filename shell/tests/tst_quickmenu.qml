@@ -4,10 +4,9 @@ import RuyaShell
 import "support"
 import "HubKeys.js" as HubKeys
 
-// The Quick Hub (T-448, T-471, 02 §1.6): what Guide opens. One screen, no scroll, at most four focus stops:
-// the game card (Resume, focus first), Home | Close game, the running strip
-// (art tiles of the other running apps) and the panel icons (Audio, Controllers, Performance, Notifications, Power).
-// Without a game: the strip and the icons. No Volume row (RUY-2032). Controller keys only. Signs in as "Ada" (p2).
+// The Ruya Hub over an app and over Home (02 §1.6): what Guide opens, its Apps tab (the game card with Resume, Home | Close
+// game, the running strip) and its Settings & power tab. The frame, its tabs and their keys are tst_hub_frame's. Controller keys
+// only. Signs in as "Ada" (p2).
 Item {
     id: host
     width: 1280
@@ -186,14 +185,13 @@ Item {
             openHub()
             verify(!games.hopper.activeFocus)
             const menu = find("systemPanel")
-            compare(menu.itemKeys, ["resume", "leave", "running", "panels"],
-                    "the game card, Home | Close game, the strip, the icons: four focus stops")
-            compare(find("systemActions").count, 4)
+            compare(menu.itemKeys, ["resume", "leave", "running"], "the game card, Home | Close game, the strip: three focus stops")
+            compare(find("hubRows").count, 3)
             compare(focusedKey(), "resume")
             verify(find("quickMenuItem_resume").focused, "the game card has the focus on every open")
             compare(find("hubGameCard").title, "Pixel Hopper", "the game in front")
             // Down reaches every row in that order, one key press each, each on its first control.
-            for (const key of ["home", "to:org.example.Racer", "panel:audio"]) {
+            for (const key of ["home", "to:org.example.Racer"]) {
                 keyClick(Qt.Key_Down)
                 compare(focusedKey(), key)
                 verify(find("quickMenuItem_" + key).focused, key + " has the focus ring")
@@ -204,7 +202,7 @@ Item {
                 }
             }
             keyClick(Qt.Key_Down)
-            compare(focusedKey(), "panel:audio", "the last row stays")
+            compare(focusedKey(), "to:org.example.Racer", "the last row stays")
             // Back closes the Hub and gives the game its focus.
             keyClick(Qt.Key_Escape)
             tryVerify(() => games.hopper.activeFocus && !menu.open, 2000, "Back leaves the Hub")
@@ -250,18 +248,12 @@ Item {
             verify(find("quickMenuItem_to:org.example.Puzzle").focused && !find("quickMenuItem_to:org.example.Racer").focused)
             keyClick(Qt.Key_Right)
             compare(focusedKey(), "to:org.example.Puzzle", "the strip stops at its end")
-            // The icons: Audio, Controllers, Performance, Notifications, Power, and it stops there.
-            keyClick(Qt.Key_Down)
-            for (const key of ["panel:controllers", "panel:performance", "panel:notifications", "panel:power", "panel:power"]) {
-                keyClick(Qt.Key_Right)
-                compare(focusedKey(), key)
-                verify(find("quickMenuItem_" + key).focused)
-            }
+            compare(find("systemPanel").currentTab, "apps", "and no Left/Right in a row changes the tab")
             // Up and Down again: each row kept its column while the Hub is open.
             keyClick(Qt.Key_Up)
-            compare(focusedKey(), "to:org.example.Puzzle")
-            keyClick(Qt.Key_Up)
             compare(focusedKey(), "closeGame")
+            keyClick(Qt.Key_Down)
+            compare(focusedKey(), "to:org.example.Puzzle")
             // A new open starts every row on its first control.
             keyClick(Qt.Key_Escape)
             tryVerify(() => games.hopper.activeFocus, 2000)
@@ -270,12 +262,10 @@ Item {
             compare(focusedKey(), "home")
             keyClick(Qt.Key_Down)
             compare(focusedKey(), "to:org.example.Racer")
-            keyClick(Qt.Key_Down)
-            compare(focusedKey(), "panel:audio")
             keyClick(Qt.Key_Escape)
         }
 
-        // At most four focus stops and no scrolling, at the sizes a TV is driven at (layout A, owner 2026-11-12).
+        // The Apps tab does not scroll at the sizes a TV is driven at (100 % UI size).
         // Until its last row exists a ListView's `contentHeight` is an estimate from the rows it has.
         function allRowsBuilt(list) {
             tryVerify(() => list.itemAtIndex(list.count - 1) !== null, 2000, "the last of " + list.count + " rows is built")
@@ -289,9 +279,9 @@ Item {
             openHub()
             compare(tc.shell.height, data.parentItem.height)
             const menu = find("systemPanel")
-            const list = find("systemActions")
+            const list = find("hubRows")
             const panel = find("guidePanel")
-            compare(list.count, 4, "the full Hub (a game, two others) is measured")
+            compare(list.count, 3, "the full tab (a game, two others) is measured")
             tryCompare(menu, "settled", true)
             allRowsBuilt(list)
             verify(list.contentHeight <= list.height + 0.5, "the rows fit: " + list.contentHeight + " in " + list.height)
@@ -324,12 +314,9 @@ Item {
             tryVerify(() => NotificationCentre.count === 6, 2000)
             openHub()
             const menu = find("systemPanel")
-            HubKeys.goTo(tc, "panel:notifications")
-            keyClick(Qt.Key_Return)
-            tryCompare(menu, "panelId", "notifications")
-            tryCompare(menu, "swap", 1)
+            HubKeys.goTo(tc, "notifications:quiet")
             tryCompare(menu, "settled", true)
-            const list = find("systemActions")
+            const list = find("hubRows")
             compare(menu.itemKeys.length, 7, "Quiet mode, four items, Clear all, See all")
             compare(list.count, 7)
             allRowsBuilt(list)
@@ -347,7 +334,6 @@ Item {
                 verify(y >= -0.5 && y + row.height <= list.height + 0.5, menu.itemKeys[i] + " lies inside the list")
             }
             keyClick(Qt.Key_Escape)
-            keyClick(Qt.Key_Escape)
             Notifications.remove("fit-pinned")
             NotificationCentre.mockReset()
         }
@@ -357,14 +343,14 @@ Item {
             openHub()
             const menu = find("systemPanel")
             compare(menu.hasApp, false)
-            compare(menu.itemKeys, ["panels"], "nothing runs: the icons")
+            compare(menu.itemKeys, [], "nothing runs: no rows")
+            verify(find("hubAppsEmpty").visible, "the tab says so")
             verify(!find("quickMenuItem_resume") && !find("hubGameCard"), "no game card")
             verify(!find("quickMenuItem_home") && !find("quickMenuItem_closeGame"), "no Home | Close game")
             verify(!find("quickMenuItem_running"), "no strip")
             tryVerify(() => find("statusTray").visible, 2000, "the status tray is there")
-            compare(focusedKey(), "panel:audio", "the focus starts on the first row there is")
-            verify(find("quickMenuItem_panel:audio").focused)
-            compare(hintVerbs(), "accept Open|back Close")
+            verify(find("hubTabBar").activeFocus, "the focus is on the tab bar")
+            compare(hintVerbs(), "back Close")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !menu.open)
             tryVerify(() => find("homePlay").activeFocus, 2000, "Back returns to Play")
@@ -378,7 +364,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen && !find("systemPanel").open, 2000, "Home")
             openHub()
-            compare(find("systemPanel").itemKeys, ["running", "panels"])
+            compare(find("systemPanel").itemKeys, ["running"])
             compare(focusedKey(), "to:org.example.Racer", "the focus starts on the strip")
             verify(find("quickMenuItem_to:org.example.Racer").focused)
             verify(nameOffsetFrom("org.example.Racer") < 2, "the name is under the tile on the first open: " + nameOffsetFrom("org.example.Racer"))
@@ -439,107 +425,53 @@ Item {
             start()
             playRacer()
             openHub()
-            compare(find("systemPanel").itemKeys, ["resume", "leave", "panels"])
+            compare(find("systemPanel").itemKeys, ["resume", "leave"])
             verify(!find("quickMenuItem_running") && !find("hubRunningStrip"), "no strip when nothing else runs")
             keyClick(Qt.Key_Escape)
         }
 
-        // ---- the panel icons ------------------------------------------------------------------------------
+        // ---- the Settings & power tab -----------------------------------------------------------------------
 
-        function test_the_panel_icons_open_their_panels_and_back_returns_to_the_icon_data() {
-            return [{ tag: "audio", title: "Audio", icon: "volume_up" },
-                    { tag: "controllers", title: "Controllers", icon: "sports_esports" },
-                    { tag: "performance", title: "Performance", icon: "monitoring" },
-                    { tag: "power", title: "Power", icon: "power_settings_new" }]
-        }
-        function test_the_panel_icons_open_their_panels_and_back_returns_to_the_icon(data) {
+        // Settings first and Switch profile second, so that a stray A never puts the console to sleep (RUY-2033).
+        function test_the_power_tab_starts_with_settings() {
             start()
-            const app = playRacer()
             openHub()
+            HubKeys.goTo(tc, "settings")
             const menu = find("systemPanel")
-            const key = "panel:" + data.tag
-            HubKeys.goTo(tc, key)
-            const icon = find("quickMenuItem_" + key)
-            compare(icon.Accessible.name, data.title)
-            compare(findChild(icon, "hubIconGlyph").name, data.icon)
-            verify(findChild(icon, "hubIconGlyph").known, "the glyph is in the icon table")
-            const name = find("hubIconName")
-            verify(name.visible)
-            compare(name.text, data.title, "the focused icon's name is under it")
-            compare(hintVerbs(), "accept Open|back Resume")
+            compare(menu.itemKeys, ["settings", "switch", "suspend", "restart", "poweroff"])
+            compare(find("hubPanelTitle").text, "Settings & power")
+            compare(hintVerbs(), "accept Open|back Close")
             keyClick(Qt.Key_Return)
-            if (data.tag === "power")
-                tryCompare(menu, "powerMode", true)
-            else
-                tryCompare(menu, "panelId", data.tag)
-            compare(find("hubPanelTitle").text, data.title)
-            verify(find("hubPanelTitle").visible)
-            verify(find("systemActions").activeFocus)
-            compare(find("systemActions").currentIndex, 0, "the panel's first row")
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => menu.panelId === "" && !menu.powerMode, 2000, "Back leaves the panel")
-            verify(menu.open, "and only the panel")
-            compare(focusedKey(), key, "the focus is back on the icon")
-            verify(find("quickMenuItem_" + key).focused)
-            verify(find("systemActions").activeFocus)
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => app.activeFocus && !menu.open, 2000)
+            tryVerify(() => !menu.open && find("page_settings") !== null, 2000, "A opens Settings and leaves the Hub")
+            compare(tc.shell.currentPage, "settings")
         }
 
-        function test_power_still_opens_the_choices_and_back_returns_to_the_hub() {
+        // A power question lies over the Hub: LB/RB do not reach the tabs, B returns to the row, and a B held on from there does
+        // not go on to close the Hub.
+        function test_back_from_a_power_question_returns_to_its_row() {
             start()
             openHub()
-            HubKeys.goTo(tc, "panel:power")
-            keyClick(Qt.Key_Return)
-            const menu = find("systemPanel")
-            tryCompare(menu, "powerMode", true)
-            verify(find("systemActions").activeFocus)
-            compare(menu.itemKeys.slice(-2), ["switch", "back"], "Switch profile is the last choice, before Back")
-            HubKeys.goTo(tc, "back")
-            keyClick(Qt.Key_Return)                          // the Back row
-            tryCompare(menu, "powerMode", false)
-            compare(focusedKey(), "panel:power", "the focus is on the icon that was opened")
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => !menu.open)
-        }
-
-        // A held A acts once (RUY-2033): it opens the power choices and does not go on to press the first of them.
-        function test_a_held_a_opens_the_power_choices_and_presses_none() {
-            start()
-            openHub()
-            const actions = Power.actionCount
-            HubKeys.goTo(tc, "panel:power")
-            keySender.hold(host.Window.window, Qt.Key_Return, 4)
-            compare(find("systemPanel").powerMode, true)
-            verify(!find("overlayPowerConfirm").shown)
-            compare(Power.actionCount, actions, "nothing was chosen")
-            keyClick(Qt.Key_Escape)
-            keyClick(Qt.Key_Escape)
-        }
-
-        // A held Back is one press (RUY-2033): it leaves the panel or the power choices and does not go on to close the Hub.
-        function test_a_held_back_leaves_one_level_data() { return [{ tag: "audio" }, { tag: "power" }] }
-        function test_a_held_back_leaves_one_level(data) {
-            start()
-            openHub()
-            const menu = find("systemPanel")
-            HubKeys.goTo(tc, "panel:" + data.tag)
-            keyClick(Qt.Key_Return)
-            verify(!menu.onFirstTab)
+            Power.mockSetCapabilities("yes", "yes", "yes")
+            HubKeys.goTo(tc, "restart")
+            find("overlayPowerConfirm").open("restart")
+            tryVerify(() => find("overlayPowerConfirm").activeFocus, 2000)
+            keyClick(Qt.Key_PageUp)
+            keyClick(Qt.Key_PageDown)
+            compare(find("systemPanel").currentTab, "power", "the tab stays")
             keySender.hold(host.Window.window, Qt.Key_Escape, 4)
-            verify(menu.onFirstTab, "it left " + data.tag)
-            verify(menu.open, "the Hub stays open")
-            compare(focusedKey(), "panel:" + data.tag)
-            verify(find("systemActions").activeFocus)
+            tryVerify(() => !find("overlayPowerConfirm").shown, 2000)
+            verify(find("systemPanel").open, "the Hub stays open")
+            compare(focusedKey(), "restart")
+            tryVerify(() => find("systemActions").activeFocus && find("quickMenuItem_restart").focused, 2000)
             keyClick(Qt.Key_Escape)
-            tryVerify(() => !menu.open)
+            tryVerify(() => !find("systemPanel").open)
         }
 
         // logind withdraws choices while the Hub shows them: the focus never lands on Restart, which the next A would do.
         function test_a_power_row_that_goes_never_hands_the_focus_to_restart_data() {
             return [{ tag: "Sleep goes", from: "suspend", can: ["no", "yes", "yes"], to: "poweroff" },
                     { tag: "Sleep goes, only Restart left", from: "suspend", can: ["no", "yes", "no"], to: "switch" },
-                    { tag: "Turn off goes", from: "poweroff", can: ["yes", "yes", "no"], to: "switch" },
+                    { tag: "Turn off goes", from: "poweroff", can: ["yes", "yes", "no"], to: "suspend" },
                     { tag: "another goes", from: "restart", can: ["no", "yes", "yes"], to: "restart" },
                     { tag: "all go, from Sleep", from: "suspend", can: ["no", "no", "no"], to: "switch" },
                     { tag: "all go, from Turn off", from: "poweroff", can: ["no", "no", "no"], to: "switch" }]
@@ -568,7 +500,7 @@ Item {
             tryCompare(Power, "lastAction", "poweroff")
         }
 
-        function test_switch_profile_is_in_the_power_panel() {
+        function test_switch_profile_is_in_the_power_tab() {
             start()
             openHub()
             HubKeys.goTo(tc, "switch")
@@ -587,9 +519,8 @@ Item {
             const menu = find("systemPanel")
             const controls = []
             for (const row of menu.itemKeys)
-                controls.push(...menu.controlsOf(row))
-            compare(controls, ["resume", "home", "closeGame", "to:org.example.Racer", "to:org.example.Puzzle",
-                               "panel:audio", "panel:controllers", "panel:performance", "panel:notifications", "panel:power"],
+                controls.push(...menu.tab.list.controlsOf(row))
+            compare(controls, ["resume", "home", "closeGame", "to:org.example.Racer", "to:org.example.Puzzle"],
                     "nothing else: no Recent, no tiles, no Display, no Switch profile, no Volume")
             for (const gone of ["quickTile_wifi", "quickTile_bluetooth", "quickTile_mute", "quickTile_mic",
                                 "quickMenuItem_panel:display", "quickMenuItem_switch", "quickMenuItem_close",
@@ -637,8 +568,6 @@ Item {
             compare(hintVerbs(), "accept Close game|back Resume")
             HubKeys.goTo(tc, "to:org.example.Racer")
             compare(hintVerbs(), "accept Switch|back Resume")
-            HubKeys.goTo(tc, "panel:controllers")
-            compare(hintVerbs(), "accept Open|back Resume")
             keyClick(Qt.Key_Escape)
         }
 
@@ -703,10 +632,14 @@ Item {
             compare(close.text, "Uygulamayı kapat")
             const home = find("quickMenuItem_home")
             const pill = find("quickMenuItem_closeGame")
+            const row = find("hubLeaveRow")
+            verify(!close.truncated && !find("hubLeaveLabel_home").truncated, "both are whole in the Hub's frame")
+            // The frame's 688 u have room for the label in its half (RUY-2033): the rule shows in a narrower row.
+            row.width = 568 * tc.shell.u
             verify(!close.truncated)
             verify(!find("hubLeaveLabel_home").truncated)
             verify(pill.width > home.width)
-            fuzzyCompare(home.width + pill.width + Theme.spaceS * tc.shell.u, find("hubLeaveRow").width, 1)
+            fuzzyCompare(home.width + pill.width + Theme.spaceS * tc.shell.u, row.width, 1)
             keyClick(Qt.Key_Escape)
         }
 
@@ -745,15 +678,10 @@ Item {
 
         // ---- the layout at large UI sizes, alone in its frame (RUY-401; from tst_hub_pause, RUY-2033) ------------------
 
-        // RUY-401: the Hub never scrolls at 100, 125 and 150 % UI size (u = the 1080p unit x the size): the game
-        // card's art and the strip's tiles shrink, the rows lie inside the list, with the focus on any row.
-        // Without the Volume row (RUY-2032) the art shrinks from 150 % with two other apps on. At 200 % that Hub is more
-        // than a 1080p screen holds at the UI size's text (the text and the pills keep their size): the art is at its
-        // smallest there and the list scrolls (the next test).
-        function test_fits_at_every_ui_size_data() {
-            return [{ tag: "100 %", scale: 1, others: 2, shrinks: false }, { tag: "125 %", scale: 1.25, others: 2, shrinks: false },
-                    { tag: "150 %, a game alone", scale: 1.5, others: 0, shrinks: false },
-                    { tag: "150 %", scale: 1.5, others: 2, shrinks: true }]
+        // The frame stays and the region scrolls (RUY-2033): at every UI size (u = the 1080p unit x the size) each row is seen whole
+        // with the focus on it, and nothing in it shrinks.
+        function test_each_row_is_seen_whole_at_every_ui_size_data() {
+            return [{ tag: "100 %", scale: 1 }, { tag: "125 %", scale: 1.25 }, { tag: "150 %", scale: 1.5 }, { tag: "200 %", scale: 2 }]
         }
         function hubAt(scale, others) {
             const u = scale                                   // 1080p: the unit is 1 at 100 %
@@ -769,53 +697,26 @@ Item {
             tryCompare(menu, "settled", true)
             return menu
         }
-        function test_fits_at_every_ui_size(data) {
-            const menu = hubAt(data.scale, data.others)
-            const list = findChild(menu, "systemActions")
-            const more = findChild(menu, "hubMoreBelow")
-            tryCompare(list, "count", data.others > 0 ? 4 : 3)
-            for (let step = 0; step < list.count; ++step) {     // the focus on every row: the name line is open in two of them
-                tryVerify(() => list.contentHeight <= list.height + 0.5, 3000,
-                          "the rows fit at row " + step + ": " + list.contentHeight + " in " + list.height)
-                verify(!more.needed, "no scroll cue at row " + step)
-                for (let i = 0; i < list.count; ++i) {
-                    // (the list builds its rows as it grows: until then `contentHeight` is an estimate)
-                    tryVerify(() => list.itemAtIndex(i) !== null, 2000, "row " + i + " is built")
-                    const row = list.itemAtIndex(i)
-                    // (the name line opens over focusMs: the row and the list settle together)
-                    tryVerify(() => row.mapToItem(list, 0, 0).y >= -0.5 && row.mapToItem(list, 0, 0).y + row.height <= list.height + 0.5,
-                              2000, menu.itemKeys[i] + " lies inside the list at row " + step)
-                }
-                keyClick(Qt.Key_Down)
+        function wholeIn(list) {
+            const y = list.currentItem.mapToItem(list, 0, 0).y
+            return y >= -0.5 && y + list.currentItem.height <= list.height + 0.5
+        }
+        function test_each_row_is_seen_whole_at_every_ui_size(data) {
+            const menu = hubAt(data.scale, 2)
+            const list = findChild(menu, "hubRows")
+            tryCompare(list, "count", 3)
+            for (const key of [Qt.Key_Down, Qt.Key_Down, Qt.Key_Up, Qt.Key_Up]) {
+                tryVerify(() => wholeIn(list), 3000, menu.currentRow + " lies inside the region")
+                keyClick(key)
             }
-            if (data.shrinks) {
-                verify(menu.artFit < 1 && menu.artFit > menu.artFitMin, "the art shrank at " + data.tag + ": " + menu.artFit)
-                // No more than it had to: with the focus on the icons (their name line open) the rows take the whole room.
-                const room = findChild(menu, "hubListBox").room
-                tryVerify(() => Math.abs(room - list.contentHeight) < 2, 2000, "the rows take " + list.contentHeight + " of " + room)
-            } else {
-                compare(menu.artFit, 1, "nothing shrinks at " + data.tag)
-            }
-            verify(findChild(menu, "hubCardArt").width <= 256 * data.scale + 0.5)
+            compare(menu.currentRow, "resume")
+            tryVerify(() => wholeIn(list), 3000, "Resume again")
+            compare(findChild(menu, "hubCardArt").width, 256 * data.scale, "the art keeps its size")
+            tryCompare(findChild(menu, "hubRunningStrip"), "nameLine", 0, 2000, "the strip's name line has closed")
+            tryCompare(findChild(menu, "hubMoreBelow"), "needed", data.scale > 1.25, 2000, "what has no room scrolls")
         }
 
-        // RUY-401: where even the smallest art does not make the rows fit, the art is at its smallest and the
-        // list scrolls as before: the focused row is reachable (the game with two other apps at 200 %).
-        function currentRowInView(list) {
-            const r = list.itemAtIndex(list.currentIndex)
-            return r && r.mapToItem(list, 0, 0).y + r.height <= list.height + 0.5
-        }
-        function test_the_art_is_at_its_smallest_where_the_rows_do_not_fit() {
-            const menu = hubAt(2, 2)
-            const list = findChild(menu, "systemActions")
-            tryCompare(menu, "artFit", menu.artFitMin)
-            for (let step = 0; step < 4; ++step)
-                keyClick(Qt.Key_Down)
-            compare(menu.currentRow, "panels")
-            tryVerify(() => currentRowInView(list), 3000, "the icon row is in view")
-        }
-
-        // RUY-401: the line for the focused item's name takes no height while neither row has the focus.
+        // RUY-401: the line for the focused tile's name takes no height while the strip has no focus.
         function test_the_name_line_is_closed_until_a_row_has_focus() {
             const menu = createTemporaryObject(menuComponent, host, {
                 others: [{ appId: "org.example.A", title: "Alpha", picture: "", hasWindow: true },
@@ -823,26 +724,18 @@ Item {
             verify(menu)
             menu.present()
             tryCompare(menu, "settled", true)
-            tryVerify(() => findChild(menu, "hubIconRow") !== null && findChild(menu, "hubRunningStrip") !== null, 2000)
+            tryVerify(() => findChild(menu, "hubRunningStrip") !== null, 2000)
             const strip = findChild(menu, "hubRunningStrip")
-            const icons = findChild(menu, "hubIconRow")
             compare(menu.currentKey, "resume", "the game card has the focus")
             compare(strip.nameLine, 0)
-            compare(icons.nameLine, 0)
             compare(strip.height, strip.view.height, "no gap under the tiles")
-            compare(icons.height, icons.button, "no gap under the icons")
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
             compare(menu.currentRow, "running")
             tryVerify(() => strip.nameLine > 0 && strip.nameLine === strip.nameFull, 2000, "the strip shows the name")
             verify(findChild(menu, "hubRunningName").visible)
-            compare(icons.nameLine, 0)
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Down)
-            compare(menu.currentRow, "panels")
-            tryCompare(icons, "nameLine", icons.nameFull, 2000)
+            keyClick(Qt.Key_Up)
             tryCompare(strip, "nameLine", 0, 2000)
-            verify(findChild(menu, "hubIconName").visible)
             keyClick(Qt.Key_Escape)
         }
 
@@ -892,7 +785,7 @@ Item {
             verify(menu)
             menu.present()
             compare(menu.currentKey, "resume")
-            compare(menu.hints.map(h => (h.action ?? h.actions.join("_")) + " " + h.text), ["accept Resume"])
+            compare(menu.hints.map(h => (h.action ?? h.actions.join("_")) + " " + h.text), ["accept Resume", "tabPrev_tabNext Tabs"])
             let closed = 0
             menu.closeRequested.connect(() => ++closed)
             keyClick(Qt.Key_Escape)
@@ -942,12 +835,12 @@ Item {
             HubKeys.goTo(tc, "to:org.example.Puzzle")
             wait(400)
             grabImage(tc.shell).save(shotsDir + "/hub-2-strip.png")
-            HubKeys.goTo(tc, "panel:performance")
+            HubKeys.goTo(tc, "performance:overlay")
             wait(400)
-            grabImage(tc.shell).save(shotsDir + "/hub-4-icons.png")
+            grabImage(tc.shell).save(shotsDir + "/hub-4-performance.png")
             HubKeys.openPower(tc)
             wait(600)
-            grabImage(tc.shell).save(shotsDir + "/hub-5-power-panel.png")
+            grabImage(tc.shell).save(shotsDir + "/hub-5-power-tab.png")
         }
 
         // The largest UI size, in Turkish, over an app: "Uygulamayı kapat" beside "Ana ekran".
@@ -1012,7 +905,7 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             start()
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_panel:audio").focused, 2000)
+            tryVerify(() => find("hubTabBar").activeFocus, 2000)
             wait(800)
             grabImage(tc.shell).save(shotsDir + "/hub-3-no-app.png")
         }
@@ -1034,7 +927,7 @@ Item {
                     launchedSpy.clear()
                     start()
                     keyClick(Qt.Key_HomePage)
-                    tryVerify(() => find("quickMenuItem_panel:audio").focused, 2000)
+                    tryVerify(() => find("hubTabBar").activeFocus, 2000)
                     wait(800)
                     grabImage(tc.shell).save(shotsDir + "/hub-novolume-empty-" + tag + ".png")
                     keyClick(Qt.Key_Escape)

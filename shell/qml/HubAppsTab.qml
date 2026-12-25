@@ -3,7 +3,7 @@ import QtQuick
 import RuyaShell
 
 // The Apps tab's rows (02 §1.6): over an app the game card (its Resume control) and Home | Close game, then the running strip
-// while other apps run.
+// while other apps run. With nothing running it has no rows and says so.
 HubTab {
     id: tab
 
@@ -14,9 +14,6 @@ HubTab {
     // The app in front is a game; read only while there is one.
     property bool appIsGame: true
     readonly property bool hasApp: app !== null
-    // How large the card's art and the tiles are drawn (1 = full size, RUY-401), and what the owner works it out from.
-    property real artFit: 1
-    property real cardInfoHeight: 0
 
     signal resumeRequested()
     signal homeRequested()
@@ -59,10 +56,62 @@ HubTab {
         const at = others.findIndex(o => o.appId === runningId)
         return at >= 0 ? at : Math.max(0, Math.min(runningCol, others.length - 1))
     }
-    function reset() {
+    // The app of the focused tile has come to the front (a game that was starting): the game card is its place now. Asked
+    // when the app changes and when the rows have followed it: the strip still has the tile then, `others` comes after `app`.
+    function followTile() {
+        if (list.currentRow === "running" && others[runningIndex]?.appId === app?.appId)
+            list.toRow("resume")
+    }
+    onAppChanged: followTile()
+    Connections {
+        target: tab.list
+        function onRebuilt() { tab.followTile() }
+    }
+    function restart() {
         leaveCol = 0
         runningCol = 0
         runningId = ""
+        list.restart()
+    }
+
+    // Nothing runs: words in the middle of what the tab's name leaves, no focus stop. The glyph goes where they have no room.
+    Column {
+        id: nothing
+        objectName: "hubAppsEmpty"
+        readonly property real room: tab.height - tab.list.headingHeight
+        readonly property real words: title.implicitHeight + spacing + line.implicitHeight
+        visible: !tab.hasRows
+        y: tab.list.headingHeight + Math.max(0, (room - height) / 2)
+        width: parent.width
+        spacing: Theme.spaceM * tab.u
+        Icon {
+            objectName: "hubAppsEmptyIcon"
+            visible: nothing.words + nothing.spacing + Theme.iconL * tab.u <= nothing.room
+            anchors.horizontalCenter: parent.horizontalCenter
+            u: tab.u
+            name: "apps"
+            size: Theme.iconL
+            color: Theme.textDim
+        }
+        Text {
+            id: title
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: qsTr("No app running")
+            color: Theme.text
+            font.pixelSize: Theme.typeBody * tab.u
+            font.weight: Theme.weightDemiBold
+        }
+        Text {
+            id: line
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: qsTr("An app you start shows up here.")
+            color: Theme.text
+            font.pixelSize: Theme.typeCaption * tab.u
+        }
     }
 
     readonly property var leaveIds: ["home", "closeGame"]           // the pills' model: it never changes, their words do
@@ -95,6 +144,7 @@ HubTab {
     // How long the app has been running, read again every 15 s while the tab is shown.
     property real now: Date.now() / 1000
     Timer {
+        objectName: "hubAppsClock"
         interval: 15000
         repeat: true
         running: tab.active && tab.hasApp
@@ -114,9 +164,6 @@ HubTab {
             stateText: tab.appState
             paused: tab.paused
             focused: (parent as HubRowContent)?.focused ?? false
-            fit: tab.artFit
-            onInfoHeightChanged: tab.cardInfoHeight = infoHeight
-            Component.onCompleted: tab.cardInfoHeight = infoHeight
         }
     }
     // Home | Close game: two pills of half the row, `spaceS` apart. A label too long for its half takes the room
@@ -188,7 +235,6 @@ HubTab {
                                          name: tab.runningName(o), label: tab.switchLabel(o) }))
             currentIndex: tab.runningIndex
             focused: (parent as HubRowContent)?.focused ?? false
-            fit: tab.artFit
             onCurrentCentreChanged: tab.stripCentre = currentCentre
             onWidthChanged: tab.stripWidth = width
             Component.onCompleted: {

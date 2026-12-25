@@ -1805,6 +1805,16 @@ This can&apos;t be undone.</translation>
         <translation>Player %1</translation>
     </message>
     <message>
+        <location line="+9"/>
+        <source>Guest</source>
+        <translation>Guest</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Guest %1</source>
+        <translation>Guest %1</translation>
+    </message>
+    <message>
         <location line="+11"/>
         <source>Controller disconnected</source>
         <translation>Controller disconnected</translation>
@@ -3651,7 +3661,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HubAppsTab</name>
     <message>
-        <location filename="../qml/HubAppsTab.qml" line="+28"/>
+        <location filename="../qml/HubAppsTab.qml" line="+25"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
@@ -3666,7 +3676,17 @@ This can&apos;t be undone.</translation>
         <translation>Switch</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+57"/>
+        <source>No app running</source>
+        <translation>No app running</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>An app you start shows up here.</source>
+        <translation>An app you start shows up here.</translation>
+    </message>
+    <message>
+        <location line="+9"/>
         <source>Home</source>
         <translation>Home</translation>
     </message>
@@ -3719,12 +3739,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HubAudioTab</name>
     <message>
-        <location filename="../qml/HubAudioTab.qml" line="+7"/>
-        <source>Audio</source>
-        <translation>Audio</translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location filename="../qml/HubAudioTab.qml" line="+8"/>
         <source>Output</source>
         <translation>Output</translation>
     </message>
@@ -3769,12 +3784,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HubControllersTab</name>
     <message>
-        <location filename="../qml/HubControllersTab.qml" line="+11"/>
-        <source>Controllers</source>
-        <translation>Controllers</translation>
-    </message>
-    <message>
-        <location line="+4"/>
+        <location filename="../qml/HubControllersTab.qml" line="+17"/>
         <source>No controllers connected.</source>
         <translation>No controllers connected.</translation>
     </message>
@@ -3784,7 +3794,13 @@ This can&apos;t be undone.</translation>
         <translation>Controller settings</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+6"/>
+        <source>Controller disconnected</source>
+        <translation>Controller disconnected</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <location line="+7"/>
         <source>%1 · %2</source>
         <translation>%1 · %2</translation>
     </message>
@@ -3801,21 +3817,11 @@ This can&apos;t be undone.</translation>
 </context>
 <context>
     <name>HubIconRow</name>
-    <message>
-        <location filename="../qml/HubIconRow.qml" line="+44"/>
-        <source>%1, new</source>
-        <translation>%1, new</translation>
-    </message>
 </context>
 <context>
     <name>HubNotificationsTab</name>
     <message>
-        <location filename="../qml/HubNotificationsTab.qml" line="+13"/>
-        <source>Notifications</source>
-        <translation>Notifications</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location filename="../qml/HubNotificationsTab.qml" line="+15"/>
         <source>Quiet mode</source>
         <translation>Quiet mode</translation>
     </message>
@@ -3884,12 +3890,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HubPerformanceTab</name>
     <message>
-        <location filename="../qml/HubPerformanceTab.qml" line="+8"/>
-        <source>Performance</source>
-        <translation>Performance</translation>
-    </message>
-    <message>
-        <location line="+4"/>
+        <location filename="../qml/HubPerformanceTab.qml" line="+11"/>
         <source>Show over games</source>
         <translation>Show over games</translation>
     </message>
@@ -3922,9 +3923,9 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HubPowerTab</name>
     <message>
-        <location filename="../qml/HubPowerTab.qml" line="+10"/>
-        <source>Power</source>
-        <translation>Power</translation>
+        <location filename="../qml/HubPowerTab.qml" line="+12"/>
+        <source>Settings</source>
+        <translation>Settings</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -3944,7 +3945,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HubRowList</name>
     <message>
-        <location filename="../qml/HubRowList.qml" line="+123"/>
+        <location filename="../qml/HubRowList.qml" line="+124"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -3980,7 +3981,7 @@ This can&apos;t be undone.</translation>
         <translation>Clear</translation>
     </message>
     <message>
-        <location line="+54"/>
+        <location line="+55"/>
         <source>Ruya Hub</source>
         <translation>Ruya Hub</translation>
     </message>
@@ -4036,7 +4037,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HubTrayGlyphs</name>
     <message>
-        <location filename="../qml/HubTrayGlyphs.qml" line="+24"/>
+        <location filename="../qml/HubTrayGlyphs.qml" line="+32"/>
         <source>Not connected</source>
         <translation>Not connected</translation>
     </message>
@@ -6724,17 +6725,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PlayerChip</name>
     <message>
-        <location filename="../qml/PlayerChip.qml" line="+41"/>
-        <source>Guest %1</source>
-        <translation>Guest %1</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Guest</source>
-        <translation>Guest</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location filename="../qml/PlayerChip.qml" line="+48"/>
         <source>%1, player %2</source>
         <translation>%1, player %2</translation>
     </message>
@@ -7273,30 +7264,24 @@ This can&apos;t be undone.</translation>
 <context>
     <name>QuickMenu</name>
     <message>
-        <location filename="../qml/QuickMenu.qml" line="+211"/>
+        <location filename="../qml/QuickMenu.qml" line="+221"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-72"/>
+        <location line="+7"/>
+        <source>Tabs</source>
+        <translation>Tabs</translation>
+    </message>
+    <message>
+        <location line="-8"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="-2"/>
-        <source>Open</source>
-        <translation>Open</translation>
-    </message>
-    <message>
-        <location line="+74"/>
+        <location line="+1"/>
         <source>Close</source>
         <translation>Close</translation>
-    </message>
-    <message>
-        <location line="-72"/>
-        <location line="+72"/>
-        <source>Back</source>
-        <translation>Back</translation>
     </message>
 </context>
 <context>
@@ -8076,7 +8061,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1106"/>
+        <location filename="../qml/Shell.qml" line="+1112"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -8130,12 +8115,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-256"/>
         <location line="+261"/>
-        <location line="+1325"/>
+        <location line="+1326"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2912"/>
+        <location line="-2913"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -8276,7 +8261,7 @@ This can&apos;t be undone.</translation>
         <translation>Last update undone</translation>
     </message>
     <message>
-        <location line="+990"/>
+        <location line="+991"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -8293,7 +8278,7 @@ This can&apos;t be undone.</translation>
         <translation>Options</translation>
     </message>
     <message>
-        <location line="+265"/>
+        <location line="+266"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>The chosen sound theme can&apos;t be used</translation>
     </message>
@@ -8303,12 +8288,12 @@ This can&apos;t be undone.</translation>
         <translation>The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-329"/>
+        <location line="-330"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2822"/>
+        <location line="-2823"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -8335,7 +8320,7 @@ This can&apos;t be undone.</translation>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+1267"/>
+        <location line="+1268"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>
@@ -8347,7 +8332,7 @@ This can&apos;t be undone.</translation>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="+252"/>
+        <location line="+253"/>
         <source>mock services</source>
         <translation>mock services</translation>
     </message>

@@ -116,8 +116,10 @@ Item {
             const there = surface === "card" ? card().shown : surface === "hub" ? hub().open : tc.shell.currentPage === "power"
             if (!there)
                 openSurface(surface)
-            if (surface === "hub" && !hub().powerMode)
-                HubKeys.openPower(tc)
+            if (surface === "hub") {
+                HubKeys.goTo(tc, action)
+                return
+            }
             for (let i = 0; i < 4; ++i)
                 keyClick(Qt.Key_Up)
             for (let i = 0; i < 4 && !rowReady(surface, action); ++i)
