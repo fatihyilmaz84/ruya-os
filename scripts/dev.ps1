@@ -552,20 +552,60 @@ function Test-CargoDeny {
     Pop-Location
 }
 
-# "Name::test_x" for every test function in shell\tests that saves a screenshot
-# (`shotsDir + "/...`; Name = the file's TestCase name), so `shots` runs only those.
-function Get-ScreenshotFunctions([string]$Dir = (Join-Path $Repo "shell\tests"), [string[]]$Only = @()) {
-    $fns = @()
+# What `shots` runs and what it would miss, from the files of a test folder (RUY-2286). Selected: "Case::test_x" for
+# every test that reaches a `shotsDir + "/` in its own body or in a function of its file that it calls (Case = the
+# file's TestCase name). Unselected: each test that reaches a `.save(` and is not selected, and each function with a
+# `.save(` that no test calls: its pictures would silently not be written. A save that is no screenshot (a fixture
+# picture a test writes for itself) says `// not a screenshot` on its line.
+function Get-ShotsPlan([string]$Dir, [string[]]$Only = @()) {
+    $selected = @(); $unselected = @()
     foreach ($file in Get-ChildItem $Dir -Filter *.qml) {
         if ($Only.Count -gt 0 -and $Only -notcontains $file.BaseName) { continue }
-        $case = $null; $fn = $null
+        $case = $null; $id = $null; $lastId = $null; $fn = $null; $end = $null; $n = 0
+        $bodies = [ordered]@{}; $saves = @{}; $quoted = @{}
         foreach ($line in Get-Content -LiteralPath $file.FullName -Encoding UTF8) {
-            if (-not $case -and $line -match '^\s+name:\s*"(\w+)"') { $case = $Matches[1] }
-            if ($line -match '\bfunction (test_\w+)\s*\(') { $fn = $Matches[1] }
-            if ($fn -and $case -and $line -match 'shotsDir \+ "/' -and $fns -notcontains "${case}::$fn") { $fns += "${case}::$fn" }
+            $n++
+            # Without its comment; a // inside a string stays.
+            $code = if ($line.Contains("//")) { $line -replace '^((?:[^"''`/]|"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|`(?:\\.|[^`\\])*`|/(?!/))*)//.*$', '$1' } else { $line }
+            if (-not $case -and $code -match '^\s*id:\s*(\w+)') { $lastId = $Matches[1] }
+            if (-not $case -and $code -match '^\s+name:\s*"(\w+)"') { $case = $Matches[1]; $id = $lastId }
+            if (-not $fn -and $code -match '^(\s*)function\s+(\w+)\s*\(') {
+                $fn = $Matches[2]; $end = "^$($Matches[1])\}"
+                if (-not $bodies.Contains($fn)) { $bodies[$fn] = New-Object System.Text.StringBuilder }
+                # A function on one line ends here.
+                if ($code.Contains("{") -and $code.Split("{").Count -eq $code.Split("}").Count) { $end = "" }
+            }
+            $isSave = $code.Contains(".save(") -and $line -notmatch '//\s*not a screenshot'
+            if (-not $fn) {
+                if ($isSave) { $unselected += "$($file.Name):$n (a .save( outside any function)" }
+                continue
+            }
+            [void]$bodies[$fn].AppendLine($code)
+            if ($isSave) { $saves[$fn] = $true }
+            if ($code -match 'shotsDir \+ "/') { $quoted[$fn] = $true }
+            if ($end -eq "" -or $code -match $end) { $fn = $null }
         }
+        # A call is `name(` or `<the TestCase's id>.name(`; another object's method of the same name is none.
+        $call = if ($id) { "(?:(?<![\w.])$id\.|(?<![\w.]))(\w+)\s*\(" } else { '(?<![\w.])(\w+)\s*\(' }
+        $calls = @{}
+        foreach ($k in @($bodies.Keys)) {
+            $calls[$k] = @([regex]::Matches($bodies[$k].ToString(), $call) | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -cne $k -and $bodies.Contains($_) } | Select-Object -Unique)
+        }
+        $called = @{}
+        foreach ($test in @($bodies.Keys | Where-Object { $_ -clike "test_*" -and $_ -cnotlike "*_data" })) {
+            $reach = @{ $test = $true }; $todo = New-Object System.Collections.Stack; $todo.Push($test)
+            while ($todo.Count -gt 0) { foreach ($c in $calls[$todo.Pop()]) { if (-not $reach.ContainsKey($c)) { $reach[$c] = $true; $todo.Push($c) } } }
+            foreach ($k in $reach.Keys) { $called[$k] = $true }
+            if ($case -and @($reach.Keys | Where-Object { $quoted[$_] })) { $selected += "${case}::$test" }
+            elseif (@($reach.Keys | Where-Object { $saves[$_] })) { $unselected += "$($file.Name): $test" }
+        }
+        foreach ($k in @($saves.Keys | Where-Object { -not $called[$_] })) { $unselected += "$($file.Name): $k (no test calls it)" }
     }
-    return $fns
+    return [pscustomobject]@{ Selected = $selected; Unselected = $unselected }
+}
+
+function Get-ScreenshotFunctions([string]$Dir = (Join-Path $Repo "shell\tests"), [string[]]$Only = @()) {
+    return (Get-ShotsPlan $Dir $Only).Selected
 }
 
 # RUY-511: `shots tst_a tst_b.qml,tst_c` -> the file base names that exist in <Dir>; the rest is Unknown.
@@ -613,6 +653,80 @@ function Test-ShotsFilterAndRetry {
     $selLost = @(Get-LostActivationFailures $lost)
     $selPlain = @(Get-LostActivationFailures $plain)
     Record "shots retry selection self-check (a lost-activation failure is selected; an ordinary failure, even beside a lost-activation warning, is not)" ($selLost.Count -eq 1 -and $selLost[0] -eq "WindowLostFixture::test_the_window_loses_activation_mid_test" -and $selPlain.Count -eq 0)
+}
+
+function Test-ShotsFreshness {
+    Add-Type -AssemblyName System.Drawing
+    $dir = Join-Path $Repo "output\shots-fresh-fixture"
+    Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dir "tst_c.qml"), (@'
+TestCase {
+    id: tc
+    name: "Tc"
+    function shots(dir) {
+        grabImage(tc).save(dir + "helper.png")
+    }
+    function lost() { grabImage(tc).save(tc.where + "lost.png") }
+    function uncalled() {
+        grabImage(tc).save(shotsDir + "/uncalled.png")
+    }
+    function test_before() {
+        verify(true) // shots(shotsDir + "/") is what the next one does
+    }
+    function test_through_a_helper() {
+        tc.shots(shotsDir + "/")
+    }
+    function test_unselected() {
+        lost()
+        other.uncalled()
+    }
+    function test_fixture() {
+        grabImage(tc).save(late) // not a screenshot
+    }
+}
+'@))
+    $plan = Get-ShotsPlan $dir
+    Record "shots selection self-check (a test is run through the helper it calls; a picture no run test writes is named)" (
+        ($plan.Selected -join ",") -ceq "Tc::test_through_a_helper" -and
+        (($plan.Unselected | Sort-Object) -join ",") -ceq "tst_c.qml: test_unselected,tst_c.qml: uncalled (no test calls it)")
+
+    $png = New-Object System.Drawing.Bitmap 4, 4
+    $script:shotTime = [datetime]::UtcNow.AddHours(-1)
+    function Write-Shot([string]$Name) {
+        $png.Save((Join-Path $dir "$Name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        $script:shotTime = $script:shotTime.AddSeconds(1)
+        (Get-Item -LiteralPath (Join-Path $dir "$Name.png")).LastWriteTimeUtc = $script:shotTime
+    }
+    function Get-Review([string[]]$Writes, [string]$At) {
+        $before = Get-ShotTimes $dir
+        foreach ($n in $Writes) { Write-Shot $n }
+        Save-ReviewCopies $dir $before $At 6>$null
+        $in = @(Get-ChildItem (Join-Path $dir "review") -Filter *.png | ForEach-Object { $_.BaseName } | Sort-Object) -join ","
+        $old = @(Get-Content -LiteralPath (Join-Path $dir "review\OLDER.txt") -ErrorAction SilentlyContinue | Sort-Object) -join ","
+        return "$in|$old"
+    }
+    $got = @(
+        Get-Review @("a", "b", "c") "1111"
+        Get-Review @("a") "2222"
+        Get-Review @("b") "2222"
+        Get-Review @("c") "2222 + uncommitted changes"
+    )
+    # Written by something else than `shots`, after its line in SHOTS-BY.txt.
+    Write-Shot "a"
+    $got += Get-Review @() "2222"
+    $png.Dispose()
+    $want = @(
+        "a,b,c|"
+        "a|b.png: 1111,c.png: 1111"
+        "a,b|c.png: 1111"
+        "c|a.png: 2222,b.png: 2222"
+        "b|a.png: unknown commit,c.png: 2222 + uncommitted changes"
+    )
+    $ok = ($got -join "`n") -ceq ($want -join "`n")
+    if (-not $ok) { Write-Host "    review\ per run: $($got -join '; ')" -ForegroundColor Yellow }
+    Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+    Record "shots review self-check (review holds what this commit wrote; an older picture is listed with its commit)" $ok
 }
 
 # T-463: the offscreen Qt Quick tests, one process per test file (the runner takes one -input), $Shards of
@@ -1663,12 +1777,37 @@ function Run-QmlTests([string]$ShotsDir, [string]$InputFile, [string[]]$ShotFile
 
 # Half-size copies (960x540) in <dir>\review: an AI reviewer reads these instead of the full
 # 1920x1080 PNGs, at about a quarter of the image tokens, for every turn they stay in context.
-function Save-ReviewCopies([string]$Dir) {
+# review\ holds only what belongs to $At (RUY-2286): what this run wrote (not in $Before, Get-ShotTimes from before
+# the run, or changed since) and what an earlier run wrote at the same commit with a clean tree. Every other picture
+# is listed in review\OLDER.txt with the commit that wrote it. SHOTS-BY.txt remembers that, one "name|time|commit" per
+# picture; a file that changed since its line was written is of an unknown commit.
+function Get-ShotTimes([string]$Dir) {
+    $times = @{}
+    foreach ($f in Get-ChildItem $Dir -Filter *.png -ErrorAction SilentlyContinue) { $times[$f.Name] = "$($f.LastWriteTimeUtc.Ticks)" }
+    return $times
+}
+function Save-ReviewCopies([string]$Dir, [hashtable]$Before, [string]$At) {
     Add-Type -AssemblyName System.Drawing
     $out = Join-Path $Dir "review"
     New-Item -ItemType Directory -Force $out | Out-Null
-    Remove-Item (Join-Path $out "*.png") -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $out "*.png"), (Join-Path $out "OLDER.txt") -ErrorAction SilentlyContinue
+    $by = Join-Path $Dir "SHOTS-BY.txt"
+    $known = @{}
+    foreach ($line in Get-Content -LiteralPath $by -Encoding UTF8 -ErrorAction SilentlyContinue) {
+        $name, $time, $commit = $line.Split("|")
+        $known[$name] = @($time, $commit)
+    }
+    $lines = @(); $older = @()
     foreach ($f in Get-ChildItem $Dir -Filter *.png) {
+        $time = "$($f.LastWriteTimeUtc.Ticks)"
+        $written = $Before[$f.Name] -ne $time
+        $commit = if ($written) { $At } elseif ($known[$f.Name] -and $known[$f.Name][0] -eq $time) { $known[$f.Name][1] }
+        if ($commit) { $lines += "$($f.Name)|$time|$commit" }
+        # "+ uncommitted changes" names no one state of the code.
+        if (-not $written -and ($commit -ne $At -or $At -like "* *")) {
+            $older += "$($f.Name): $(if ($commit) { $commit } else { 'unknown commit' })"
+            continue
+        }
         $src = [System.Drawing.Image]::FromFile($f.FullName)
         $w = [int]($src.Width / 2); $h = [int]($src.Height / 2)
         $dst = New-Object System.Drawing.Bitmap $w, $h
@@ -1677,6 +1816,11 @@ function Save-ReviewCopies([string]$Dir) {
         $g.DrawImage($src, 0, 0, $w, $h)
         $dst.Save((Join-Path $out $f.Name), [System.Drawing.Imaging.ImageFormat]::Png)
         $g.Dispose(); $dst.Dispose(); $src.Dispose()
+    }
+    Set-Content -LiteralPath $by -Value $lines -Encoding utf8
+    if ($older) {
+        Set-Content -LiteralPath (Join-Path $out "OLDER.txt") -Value $older -Encoding utf8
+        Write-Host "    $($older.Count) picture(s) not written at $At are left out of review\ (listed in review\OLDER.txt)"
     }
 }
 
@@ -2581,15 +2725,21 @@ function Test-GreenMarker {
         if ($left -ne $wantLeft) { $script:gmProblems += "the records after a verdict: $left, wanted $wantLeft" }
 
         # ---- RUY-2176: another program has the file open. $release says when it lets go: in the first wait between two
-        # tries, or never; no clock decides. A write that could not replace the file is what the next read finds.
+        # tries, or never; no clock decides (RUY-2286): the time limit is out of reach, and when it never lets go, the
+        # first wait ends the trying (-Scope 1 is Invoke-FileTries' own). A write that could not replace the file is what
+        # the next read finds.
         $script:waits = 0
-        function Start-Sleep([int]$Milliseconds) { $script:waits++; if ($release) { $holder.Dispose() } }
+        function Start-Sleep([int]$Milliseconds) { $script:waits++; if ($release) { $holder.Dispose() } else { Set-Variable PartRecordsTrySec 0 -Scope 1 } }
+        # A first try slower than any short time limit (a busy PC) is still followed by a wait.
+        $release = $false; $PartRecordsTrySec = 60; $script:slow = 0
+        try { Invoke-FileTries { if (-not $script:slow++) { [Threading.Thread]::Sleep(200) }; throw "held" } } catch { }
+        if ($script:waits -ne 1) { $script:gmProblems += "a slow first try on a file held all the time: $($script:waits) waits, wanted 1" }
         $red = @([pscustomobject]@{ Part = "rust"; Tree = $state.Tree; State = $hash; Green = $false })
         foreach ($c in @("write", $true, "Read"), @("read", $true, "None"), @("write", $false, "Read"), @("read", $false, "None")) {
             $does, $release, $share = $c
             $what = "a $does while the file is held $(if ($release) { 'for a moment' } else { 'all the time' })"
             [IO.File]::WriteAllText($file, (Get-Text @((Rec rust -1), (Rec qt -2))), $utf8)
-            $script:waits = 0; $PartRecordsTrySec = if ($release) { 60 } else { 0.05 }
+            $script:waits = 0
             $holder = [IO.File]::Open($file, "Open", "Read", $share)
             try {
                 if ($does -eq "write") { Set-PartVerdicts $file $red 6>$null }
@@ -2611,7 +2761,7 @@ function Test-GreenMarker {
         }
         # An older green text beside it that cannot be written over is not the red one: the caller must know.
         foreach ($f in $file, (Get-JsonTemp $file)) { [IO.File]::WriteAllText($f, (Get-Text @(Rec rust -1)), $utf8) }
-        $release = $false; $PartRecordsTrySec = 0.05
+        $release = $false
         $holder = [IO.File]::Open((Get-JsonTemp $file), "Open", "Read", "Read")
         try { Set-PartVerdicts $file $red 6>$null; $script:gmProblems += "a red verdict that an older green text beside the records hides is no error" } catch { } finally { $holder.Dispose() }
         Remove-Item -LiteralPath (Get-JsonTemp $file)
@@ -3830,6 +3980,7 @@ function Test-ScriptSelfChecks {
     Test-VmLintVerdict
     Step "Shots filter and retry self-check (RUY-511)"
     Test-ShotsFilterAndRetry
+    Test-ShotsFreshness
     Test-StageTimesFormat
     Test-NativeCapture
     Test-NativeCaptureStalls
@@ -4442,13 +4593,24 @@ if ($Command -eq "shots" -and $TestNames.Count -gt 0) {
         Write-Host ("    " + ((Get-ChildItem $testDir -Filter tst_*.qml | ForEach-Object { $_.BaseName }) -join ", "))
         exit 2
     }
-    foreach ($b in $sel.Files) {
-        if (@(Get-ScreenshotFunctions $testDir @($b)).Count -eq 0) {
+    $ShotFiles = @($sel.Files)
+}
+# RUY-2286: a picture no selected function writes stays what an earlier run left: stop before anything is built.
+if ($Command -eq "shots") {
+    $shotDirs = @($NamedTestsDir)
+    if (-not $AppRow -and $ShotFiles.Count -eq 0) { $shotDirs += @($Apps | ForEach-Object { Get-AppTestDir $_ }) }
+    $unselected = @($shotDirs | ForEach-Object { (Get-ShotsPlan $_ $ShotFiles).Unselected })
+    if ($unselected) {
+        Write-Host "These save a picture, but 'shots' does not run them (no shotsDir + `"/`" in the test or in what it calls):" -ForegroundColor Red
+        Write-Host "    $($unselected -join "`n    ")" -ForegroundColor Red
+        exit 1
+    }
+    foreach ($b in $ShotFiles) {
+        if (@(Get-ScreenshotFunctions $NamedTestsDir @($b)).Count -eq 0) {
             Write-Host "$b has no screenshot function (none saves to shotsDir)." -ForegroundColor Red
             exit 2
         }
     }
-    $ShotFiles = @($sel.Files)
 }
 
 # One catch around every mode (RUY-2051); the switch keeps its indentation. PowerShell only prints a statement-
@@ -4589,6 +4751,7 @@ switch ($Command) {
                         # Start empty: a screenshot no test writes any more must not be reviewed as current.
                         # A filtered run keeps the others' PNGs: only the ones its functions write are replaced.
                         if ($ShotFiles.Count -eq 0 -and -not $AppRow) { Remove-Item (Join-Path $Repo "output\shell-shots\*.png") -ErrorAction SilentlyContinue }
+                        $shotsBefore = Get-ShotTimes (Join-Path $Repo "output\shell-shots")
                         if (-not $AppRow) {
                             Step "Qt Quick tests with screenshots"
                             Run-QmlTests (Join-Path $Repo "output\shell-shots") $null $ShotFiles
@@ -4609,13 +4772,13 @@ switch ($Command) {
                                 }
                             }
                         }
-                        Save-ReviewCopies (Join-Path $Repo "output\shell-shots")
-                        Write-Host "    screenshots: $(Join-Path $Repo 'output\shell-shots') (half size for review: review\)"
                         # Which code the PNGs show (lead-30: review shots older than the last commit were
                         # reviewed twice): the commit, and "+ uncommitted changes" when the tree was dirty.
                         $shotHead = (& git -C $Repo rev-parse --short=8 HEAD 2>$null)
                         $shotDirty = (& git -C $Repo status --porcelain --untracked-files=no 2>$null)
                         $shotAt = if ($shotDirty) { "$shotHead + uncommitted changes" } else { "$shotHead" }
+                        Save-ReviewCopies (Join-Path $Repo "output\shell-shots") $shotsBefore $shotAt
+                        Write-Host "    screenshots: $(Join-Path $Repo 'output\shell-shots') (half size for review: review\)"
                         Set-Content -Path (Join-Path $Repo "output\shell-shots\review\SHOTS-AT.txt") -Value $shotAt -Encoding utf8
                         Write-Host "    shots taken at: $shotAt (review\SHOTS-AT.txt; a reviewer compares it with the branch head)"
                     }
