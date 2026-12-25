@@ -168,7 +168,8 @@
                         earlier change of one of its games in another place is not finished (the
                         service does that by itself, at its next start at the latest)
     "unavailable"       (ADR-048 A42 point 7) OpenEntry: the entry is on a drive that is not there now, or
-                        its folder is gone from it (its record says `available` false); Delete: the drive
+                        its folder is gone from it (its record says `available` false), or a member's
+                        file is; Delete: the drive
                         of one of the ids is not there, or left meanwhile, and nothing was deleted; Move:
                         the drive of the target is not there
     "unsupported"       AddLocation: the volume is not vfat, exfat or ntfs, or its file system has no UUID
@@ -321,9 +322,12 @@
          open or that check, no fd is returned and the status is "failed" (the journal names the
          member and why). An entry on a drive (LOCATIONS above) is opened below the drive's own
          folder by the same walk and rule, each fd on the very mount that was seen when the drive
-         was attached, and each member must have the size the index says ("failed" otherwise); its
-         bytes are not hashed again, so its sha1 is what was true when it was filed. A drive that
-         is not there, or another one mounted under its name, is "unavailable". The service keeps
+         was attached, and each member must have the size the index says ("failed" otherwise, as for
+         a link or a member that cannot be read); its bytes are not hashed again, so its sha1 is
+         what was true when it was filed. A drive that is not there, another one mounted under its
+         name, or one that no longer has a member or its folder is "unavailable", and the service
+         looks at the drive again (its record can still say `available` true: the look lists the
+         folders, not the files). The service keeps
          no fd after its reply. Statuses: "ok", "invalid-argument", "not-found", "unavailable",
          "failed". -->
     <method name="OpenEntry">

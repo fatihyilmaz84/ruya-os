@@ -424,9 +424,9 @@ pub fn free_on(drives: &impl DriveSource, at: &Mounted) -> Option<u64> {
 /// Why no fd of an entry on a drive is handed out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DriveFault {
-    /// The drive that was attached is not there: `unavailable`.
+    /// The drive that was attached is not there, or has a member (or its folder) no more: `unavailable`.
     Away(String),
-    /// It is, and a member does not open or is not what the index says: `failed`.
+    /// A member is there and does not open, or is not what the index says: `failed`.
     Member(String),
 }
 
@@ -455,10 +455,15 @@ impl<V: std::ops::Deref<Target = ViewOpener>, S: DriveSource> Doors for EntryDoo
 
     fn on_drive(&self, at: &Mounted, members: &[Below]) -> Result<Vec<ViewFd>, DriveFault> {
         let drive = open_attached(&self.drives, at).map_err(DriveFault::Away)?;
-        let home = drive
-            .home()
-            .map_err(|e| DriveFault::Member(format!("{HOME}: {}", plain(&e.to_string()))))?;
-        open_below(&home, members).map_err(|why| DriveFault::Member(plain(&why)))
+        let fault = |missing: bool, why: String| match missing {
+            true => DriveFault::Away(why),
+            false => DriveFault::Member(why),
+        };
+        let home = drive.home().map_err(|e| {
+            let why = format!("{HOME}: {}", plain(&e.to_string()));
+            fault(e.kind() == io::ErrorKind::NotFound, why)
+        })?;
+        open_below(&home, members).map_err(|e| fault(e.missing, plain(&e.why)))
     }
 }
 
@@ -887,6 +892,17 @@ pub(crate) mod tests {
         vec![entry_json(2, "nes", "On the drive", 1)]
     }
 
+    /// [`game`] on the drive STICK, mount 7, looked at: the location is attached.
+    fn attached_stick() -> (Shared, Drives, Mounted) {
+        let c = shared(&game());
+        let drives = Drives::new();
+        drives.mount("STICK", 7, &marker(PLACE), &[("nes", id(2))]);
+        see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
+        look_at(&c, &drives);
+        let at = c.read().unwrap().presence().at(PLACE).unwrap().mounted();
+        (c, drives, at)
+    }
+
     pub(crate) fn see(shared: &Shared, volumes: &[Volume]) -> News {
         shared
             .change_presence(|p| p.see(volumes, Path::new(MEDIA)))
@@ -1065,12 +1081,7 @@ pub(crate) mod tests {
     /// no figure is of it, and the next look reads its marker.
     #[test]
     fn another_drive_at_the_same_name_is_not_the_attached_one() {
-        let c = shared(&game());
-        let drives = Drives::new();
-        drives.mount("STICK", 7, &marker(PLACE), &[("nes", id(2))]);
-        see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
-        look_at(&c, &drives);
-        let at = c.read().unwrap().presence().at(PLACE).unwrap().mounted();
+        let (c, drives, at) = attached_stick();
         assert_eq!(open_attached(&drives, &at).map(|d| d.mount), Ok(7));
         drives.mount("STICK", 8, &marker(&id(9)), &[]);
         assert!(open_attached(&drives, &at).is_err());
@@ -1436,6 +1447,47 @@ pub(crate) mod tests {
             panic!("it can pass");
         };
         assert!(!why.contains('\n') && why.len() < 300, "{why}");
+    }
+
+    /// What the drive has no more is `unavailable`'s; what is there and is not the file known is `failed`'s.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_member_that_is_gone_is_away_and_a_wrong_one_is_not() {
+        let (_c, drives, at) = attached_stick();
+        let home = drives.home("STICK");
+        let folder = home.join("nes").join(id(2));
+        let doors = EntryDoors {
+            view: Arc::new(ViewOpener::new(&home)),
+            drives,
+        };
+        let member = Below {
+            path: layout::member_path(&systems(), "nes", &id(2), "m0.nes").unwrap(),
+            size: 5,
+        };
+        let open = || {
+            let opened = doors.on_drive(&at, std::slice::from_ref(&member));
+            opened.map(|_| ()).unwrap_err()
+        };
+        let file = folder.join("m0.nes");
+        std::fs::write(&file, "123456").unwrap();
+        let size = open();
+        assert!(matches!(size, DriveFault::Member(_)), "{size:?}");
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink("elsewhere", &file).unwrap();
+        let link = open();
+        assert!(matches!(link, DriveFault::Member(_)), "{link:?}");
+        std::fs::remove_file(&file).unwrap();
+        let gone = open();
+        assert!(matches!(gone, DriveFault::Away(_)), "the file: {gone:?}");
+        std::fs::remove_dir_all(&folder).unwrap();
+        let gone = open();
+        assert!(matches!(gone, DriveFault::Away(_)), "its folder: {gone:?}");
+        std::fs::remove_dir_all(&home).unwrap();
+        let gone = open();
+        assert!(
+            matches!(gone, DriveFault::Away(_)),
+            "the console's folder: {gone:?}"
+        );
     }
 
     /// No fd on a drive outlives a call: not a look's, not a refused open's, not a figure's; an

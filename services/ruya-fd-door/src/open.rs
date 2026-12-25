@@ -95,25 +95,39 @@ pub struct Below {
     pub size: u64,
 }
 
-/// Every one of `members` below `folder`, in order, or an error (which one and why) and no fd: opened
+/// Why [`open_below`] hands out no fd.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BelowError {
+    /// The member, or a folder on its path, is not there. Every other refusal is `false`.
+    pub missing: bool,
+    /// Which member and why, for a log.
+    pub why: String,
+}
+
+/// Every one of `members` below `folder`, in order, or an error and no fd: opened
 /// as [`ViewOpener`] opens them, on the mount `folder` is on, and each exactly as big as it says (a
 /// file that was changed elsewhere is not the one the service knows). `folder` is the caller's to
 /// check: the module docs.
 #[cfg(target_os = "linux")]
-pub fn open_below(folder: &ruya_fs::Dir, members: &[Below]) -> Result<Vec<ViewFd>, String> {
+pub fn open_below(folder: &ruya_fs::Dir, members: &[Below]) -> Result<Vec<ViewFd>, BelowError> {
     members
         .iter()
-        .map(|m| imp::open_sized(folder, m).map_err(|e| format!("{}: {e}", m.path.display())))
+        .map(|m| {
+            imp::open_sized(folder, m).map_err(|e| BelowError {
+                missing: e.is_missing(),
+                why: format!("{}: {e}", m.path.display()),
+            })
+        })
         .collect()
 }
 
 /// Off Linux there are no fds to hand out.
 #[cfg(not(target_os = "linux"))]
-pub fn open_below(folder: &ruya_fs::Dir, _members: &[Below]) -> Result<Vec<ViewFd>, String> {
-    Err(format!(
-        "{}: read-only fds are Linux only",
-        folder.path().display()
-    ))
+pub fn open_below(folder: &ruya_fs::Dir, _members: &[Below]) -> Result<Vec<ViewFd>, BelowError> {
+    Err(BelowError {
+        missing: false,
+        why: format!("{}: read-only fds are Linux only", folder.path().display()),
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -157,6 +171,13 @@ mod imp {
         Refused(Refusal),
         /// It has another size than the caller knows ([`Below`]).
         Size { is: u64, known: u64 },
+    }
+
+    impl MemberError {
+        /// The open met nothing where the member, or a folder on its path, should be.
+        pub(super) fn is_missing(&self) -> bool {
+            matches!(self, MemberError::Open(e) if e.kind() == io::ErrorKind::NotFound)
+        }
     }
 
     impl fmt::Display for MemberError {
@@ -271,6 +292,7 @@ mod tests {
     use super::*;
     use crate::fdrule::{may_leave, FileKind, FileStat, Refusal};
     use rustix::fs::{self as rfs, Mode, OFlags};
+    use rustix::io::Errno;
     use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 
     const ENTRY: &str = "0123456789abcdef0123456789abcdef";
@@ -368,7 +390,11 @@ mod tests {
                 "{err:?}"
             );
             let set = open_below(&etc, &[passwd(size), passwd(off)]);
-            assert!(set.unwrap_err().starts_with("passwd: "));
+            let refused = set.unwrap_err();
+            assert!(
+                refused.why.starts_with("passwd: ") && !refused.missing,
+                "{refused:?}"
+            );
         }
     }
 
@@ -398,6 +424,29 @@ mod tests {
                 other => panic!("{}: {other:?}", path.display()),
             }
         }
+    }
+
+    /// Only nothing there is `missing`: not a link, not another kind of thing, not a read that failed.
+    #[test]
+    fn only_a_member_that_is_not_there_is_missing() {
+        let (dir, root, entry) = view();
+        let base = dir.path().join("view");
+        std::fs::create_dir(base.join(&entry).join("folder.nes")).unwrap();
+        symlink("folder.nes", base.join(&entry).join("link.nes")).unwrap();
+        let refused = |path: PathBuf| {
+            let e = open_below(&root, &[Below { path, size: 3 }]).map(drop);
+            e.unwrap_err()
+        };
+        for path in [entry.join("gone.nes"), PathBuf::from("snes/gone/a.nes")] {
+            let e = refused(path);
+            assert!(e.missing, "{e:?}");
+        }
+        for path in [entry.join("folder.nes"), entry.join("link.nes")] {
+            let e = refused(path);
+            assert!(!e.missing, "{e:?}");
+        }
+        let read = MemberError::Open(std::io::Error::from_raw_os_error(Errno::IO.raw_os_error()));
+        assert!(!read.is_missing());
     }
 
     /// `..` out of the view and an absolute path are refused by their names, before any open
