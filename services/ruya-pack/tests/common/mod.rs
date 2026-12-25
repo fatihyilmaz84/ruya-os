@@ -33,8 +33,9 @@ pub fn run_p(a: &[&str], paths: &[&Path]) -> Outcome {
     ruya_pack::run(&v, &ctx())
 }
 
-/// A stand-in's text: a zip of one-byte files looks like malware to Windows' virus scanner, which
-/// then blocks the package a test builds (os error 225).
+/// A stand-in's text: a zip of one-byte files, or of files that only start like a program (`MZ`,
+/// `ELF`), looks like malware to Windows' virus scanner, which then blocks the package a test builds
+/// (os error 225).
 pub const LICENCE: &[u8] = b"A stand-in for a licence text, written by a test of ruya-pack.\n";
 pub const FILE: &[u8] = b"A stand-in for a file of the game, written by a test of ruya-pack.\n";
 
@@ -97,16 +98,8 @@ pub fn wine_with(dir: &Path, edit: impl FnOnce(&mut Value), licence_text: bool, 
         serde_json::to_string_pretty(&m).unwrap().as_bytes(),
     );
     put(dir, "art/icon.png", &icon());
-    put(
-        dir,
-        "payload/StarHopper.exe",
-        b"MZ A stand-in for the game: no program.\n",
-    );
-    put(
-        dir,
-        "components/wine/bin/wine",
-        b"\x7fELF A stand-in for Wine: no program.\n",
-    );
+    put(dir, "payload/StarHopper.exe", FILE);
+    put(dir, "components/wine/bin/wine", FILE);
     put(
         dir,
         "components/wine/bin/wineserver",
