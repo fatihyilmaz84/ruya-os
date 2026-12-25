@@ -8860,13 +8860,14 @@ for t in busctl systemctl id nsenter flatpak sync; do
     printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$sr/fake.py" "$t" > "$sr/bin/$t"
 done
 printf '#!/bin/sh\nexit 0\n' > "$sr/bin/chown"
+printf '#!/bin/sh\nexit 0\n' > "$sr/bin/ldd"   # the runtime is made of $rtroot, not of this host's libraries
 # setpriv <options> [--] <command> and runuser -u <user> -- <command>: the command
 printf '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do case "$1" in --) shift; break ;; -u) shift 2 ;; -*) shift ;; *) break ;; esac; done\nexec "$@"\n' > "$sr/bin/setpriv"
 cp "$sr/bin/setpriv" "$sr/bin/runuser"
 chmod +x "$sr/bin/"*
 saves_runs() { # <mode>: FAKE_BUG in the environment; keeps what the mode before it left
     FAKE_WORLD="$sr/world" SAVES_HOMES="$sr/world/homes" SAVES_CGROUPS="$sr/world/cgroup" SAVES_PROC="$sr/world/proc" SAVES_SHM="$sr/world/shm" \
-        SAVES_SYSRQ="$sr/world/sysrq" SAVES_VENDOR="$sr/world/vendor" SAVES_WORK="$sr/world/work" SAVES_DEPLOYS="$sr/world/deploys" SAVES_BIG=1000 PATH="$sr/bin:$shims:$PATH" \
+        SAVES_SYSRQ="$sr/world/sysrq" SAVES_VENDOR="$sr/world/vendor" SAVES_WORK="$sr/world/work" SAVES_DEPLOYS="$sr/world/deploys" SAVES_BIG=1000 RT_SRC_ROOT="$rtroot/src" PATH="$sr/bin:$shims:$PATH" \
         SAVES_RUN_WAIT=2 bash "$here/vm-saves-check.sh" "$1" 2>&1  # vmt-wait: RUY-146 the fake answers at once; only a withheld event waits it out
 }
 fresh_world() {
