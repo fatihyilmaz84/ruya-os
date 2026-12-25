@@ -94,6 +94,9 @@ async fn run(case: &Json) {
         if let Some(times) = step["times"].as_u64() {
             view["query"] = json!(view["query"].as_str().unwrap().repeat(times as usize));
         }
+        if let Some(count) = step["systems"].as_u64() {
+            view["system"] = json!((0..count).map(|n| format!("s{n}")).collect::<Vec<_>>());
+        }
         let page = step["page"].as_str().unwrap();
         let status = set(&client, "p1", page, &record(&view)).await;
         assert_eq!(status, step["status"], "{at}");
@@ -106,6 +109,17 @@ async fn run(case: &Json) {
         assert_eq!(heard, want, "ViewsChanged, {at}");
     }
     assert_eq!(views(&client, "p2").await.1, json!({}), "another profile's");
+}
+
+/// Every system the image names can be chosen at once, and "pc" with them.
+#[test]
+fn every_system_of_the_image_can_be_chosen() {
+    let file = include_str!("../../../image/rootfs/usr/share/ruyaos/systems.toml");
+    let named = ruya_systems::Systems::parse(file).unwrap().list().len();
+    assert!(
+        MAX_SYSTEMS > named,
+        "{named} systems and pc, at most {MAX_SYSTEMS}"
+    );
 }
 
 /// What the cases do not say: a key or a type that is not the record's, and a malformed profile.

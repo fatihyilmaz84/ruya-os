@@ -7,7 +7,7 @@
 #include <QStringList>
 
 // The alphabetical order of the UI language (RUY-1913): "Çay" stands between "Cep" and "Dama" in Turkish and before "Cep" in
-// English. QML's `localeCompare` cannot be used for it: it follows the system's locale. LanguageLoader sets the default
+// English, and numbers count as numbers ("Mario 2" before "Mario 10", RUY-1914). QML's `localeCompare` cannot be used for it: it follows the system's locale. LanguageLoader sets the default
 // QLocale to the UI language, so a binding that calls this reads the language too (`DeviceSettings.language` in the shell,
 // `ThemeSource.language` in an app), or it keeps the old order.
 //

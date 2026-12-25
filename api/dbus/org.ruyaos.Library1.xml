@@ -389,11 +389,12 @@
 
   View record (a{sv}), keys (GetViews, SetView):
     source       as   the chosen sources, in the caller's order: at most 8, none twice (default: none)
-    system       as   the chosen systems: at most 64, none twice (default: none)
+    system       as   the chosen systems: at most 256, none twice (default: none)
     query        s    the search words: at most 100 characters, no control character (default: "")
     sort         s    "played" (the default), "name" or "added"
     size         s    the card size: "medium" (the default) or "small"
   GetViews serves every key. A key SetView is not given has its default.
+  A reader passes over a page or a key it does not know and takes an unknown value as the default.
 
   Status strings (stable API):
     "ok"         done
@@ -760,7 +761,8 @@
       <arg name="status" type="s" direction="out"/>
     </method>
 
-    <!-- What GetViews answers for `profile` changed; sent before SetView's answer. -->
+    <!-- What GetViews answers for `profile` changed through SetView (the profile's deletion sends none);
+         sent before SetView's answer. -->
     <signal name="ViewsChanged">
       <arg name="profile" type="s"/>
     </signal>

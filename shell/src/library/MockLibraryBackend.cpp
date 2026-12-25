@@ -1369,7 +1369,7 @@ bool validView(const QString &page, const LibraryView &view)
     const QList<uint> query = view.query.toUcs4();
     const auto isControl = [](uint c) { return QChar::category(c) == QChar::Other_Control; };
     return QStringList{QStringLiteral("games"), QStringLiteral("apps")}.contains(page)
-        && validList(view.source, 8) && validList(view.system, 64)
+        && validList(view.source, 8) && validList(view.system, 256)
         && query.size() <= 100 && std::none_of(query.cbegin(), query.cend(), isControl)
         && QStringList{QStringLiteral("played"), QStringLiteral("name"), QStringLiteral("added")}.contains(view.sort)
         && QStringList{QStringLiteral("medium"), QStringLiteral("small")}.contains(view.size);

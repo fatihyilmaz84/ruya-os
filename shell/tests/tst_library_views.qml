@@ -65,6 +65,8 @@ Item {
                 const set = Object.assign({}, step.set)
                 if (step.times !== undefined)
                     set.query = set.query.repeat(step.times)
+                if (step.systems !== undefined)
+                    set.system = Array.from({ length: step.systems }, (_, i) => "s" + i)
                 compare(Library.mockStoreView("p1", step.page, set), step.status, at)
                 settled()
                 compare(changed.count, step.changed ? 1 : 0, "ViewsChanged, " + at)

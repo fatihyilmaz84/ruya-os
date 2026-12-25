@@ -522,6 +522,21 @@ Item {
             compare(Collator.compare("cep", "Cep"), 0)
         }
 
+        function test_numbers_in_names_count_as_numbers_data() {
+            return [{ tag: "en" }, { tag: "tr" }]
+        }
+        function test_numbers_in_names_count_as_numbers(data) {
+            hooks.setLanguage(data.tag)
+            compare(Collator.ranks(["Mario 10", "Mario 2", "32X", "4X"]).join(), "3,2,1,0")
+            verify(Collator.compare("Mario 2", "Mario 10") < 0)
+        }
+
+        // Many of one name: every one has the same place, on every run.
+        function test_equal_names_have_one_place() {
+            const names = Array.from({ length: 200 }, (_, i) => i % 2 ? "Super Mario 64" : "super mario 64")
+            compare(Collator.ranks(names), names.map(() => 0))
+        }
+
         // HintShade at 720p and 1080p: full width along the bottom, from spaceXxl above the content's bottom
         // edge (safe area + glyphSize + spaceM), clear through hintShadeMid to the opaque background at the hint
         // bar's top, opaque below; it shows while the bar has hints.

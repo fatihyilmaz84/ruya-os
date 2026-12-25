@@ -24,8 +24,8 @@ pub const SORTS: [&str; 3] = ["played", "name", "added"];
 pub const SIZES: [&str; 2] = ["medium", "small"];
 /// The most chosen sources.
 pub const MAX_SOURCES: usize = 8;
-/// The most chosen systems.
-pub const MAX_SYSTEMS: usize = 64;
+/// The most chosen systems: above what `systems.toml` names, and "pc" (tests/views.rs holds it there).
+pub const MAX_SYSTEMS: usize = 256;
 /// The most characters of the search words.
 pub const MAX_QUERY: usize = 100;
 /// The most characters of a source or a system.

@@ -1,5 +1,5 @@
 {
- "about": "The library views of org.ruyaos.Library1 (RUY-1914) as cases, run by ruya-library (tests/views.rs, over D-Bus) and by the shell's mock (tst_library_views.qml): a difference between the two fails one of them. Each case starts with a profile that changed nothing. A step is a SetView of `page` (`set`; a key it leaves out has its default, `times` repeats the query's text) with its `status` and whether ViewsChanged follows (`changed`), or what GetViews answers (`views`).",
+ "about": "The library views of org.ruyaos.Library1 (RUY-1914) as cases, run by ruya-library (tests/views.rs, over D-Bus) and by the shell's mock (tst_library_views.qml): a difference between the two fails one of them. Each case starts with a profile that changed nothing. A step is a SetView of `page` (`set`; a key it leaves out has its default, `times` repeats the query's text, `systems` chooses that many made-up systems) with its `status` and whether ViewsChanged follows (`changed`), or what GetViews answers (`views`).",
  "cases": [
   { "name": "each page has its own view", "steps": [
     {"views": {}},
@@ -32,10 +32,12 @@
     {"page": "games", "set": {"query": "a\nb"}, "status": "invalid", "changed": false},
     {"page": "games", "set": {"query": "ş"}, "times": 101, "status": "invalid", "changed": false},
     {"page": "games", "set": {"source": ["a", "b", "c", "d", "e", "f", "g", "h", "i"]}, "status": "invalid", "changed": false},
+    {"page": "games", "set": {}, "systems": 257, "status": "invalid", "changed": false},
     {"views": {"games": {"source": [], "system": [], "query": "x", "sort": "played", "size": "medium"}}}
   ]},
   { "name": "the bounds themselves are allowed", "steps": [
     {"page": "games", "set": {"source": ["a", "b", "c", "d", "e", "f", "g", "h"], "system": ["abcdefghijklmnopqrstuvwxyz012345", "a_b-c"]}, "status": "ok", "changed": true},
+    {"page": "apps", "set": {}, "systems": 256, "status": "ok", "changed": true},
     {"page": "apps", "set": {"query": "ş"}, "times": 100, "status": "ok", "changed": true},
     {"page": "apps", "set": {"query": "🍵"}, "times": 100, "status": "ok", "changed": true}
   ]}
