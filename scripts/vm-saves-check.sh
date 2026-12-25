@@ -156,7 +156,7 @@ check_life() {
     if [ "$new" != "$old" ] && [ "$new" -gt 0 ] 2>/dev/null; then pass "in a new process"; else bad "the process is '$new', was '$old'"; fi
     expect "which knows nothing of the first" "$(call ruya-shell ListGames suu vm-saves-a 0 1)" '"no-profile"'
     # Two faults are looked for: an answer cut off by the end of the process (about one in five, before RUY-2243's fix),
-    # and the call that starts the process lost before it listens (RUY-2309: 1 in 16 with this load, hardly ever without).
+    # and the call that starts the process lost before it listens (RUY-2309: about 1 in 10 with this load, 1 in 400 without).
     pids=()
     for ((i = 0; i < load; i++)); do
         while kill -0 "$$" 2>/dev/null; do :; done &
