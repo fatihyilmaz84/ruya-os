@@ -1172,6 +1172,21 @@ Item {
             compare(recordOf(instance).frozen, false)
         }
 
+        // The splash goes as the main window comes: the game has a window all along, so it is not thawed in between.
+        function test_a_window_replaced_at_once_under_the_hub_leaves_the_game_paused() {
+            start()
+            const instance = launchOther("org.example.Puzzle", "Block Puzzle")
+            openHub()
+            const splash = windowComes("org.example.Puzzle")
+            tryVerify(() => recordOf(instance).frozen === true, 2000, "paused with its splash")
+            tc.shell.removeApp(splash)
+            splash.destroy()
+            windowComes("org.example.Puzzle")
+            wait(100)
+            compare(Session.mockCalls(), ["freeze " + instance])
+            verify(recordOf(instance).frozen, "still paused")
+        }
+
         // A window whose app is not known may be the paused game's: the game waits on.
         function test_a_paused_game_waits_while_a_windows_app_is_unknown() {
             start()

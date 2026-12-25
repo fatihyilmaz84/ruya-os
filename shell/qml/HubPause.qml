@@ -32,8 +32,9 @@ import RuyaShell
 //
 // Without a window nothing waits for the player (RUY-2285): a game that is starting opens and closes windows (a Windows
 // game's setup), and one of them under the Hub had it frozen for good, for no Resume reaches a game that is never in front.
-// So a whole this object froze whose last window went runs on (`runWindowless`), also under the open Hub, and is paused
-// again as its next window comes. One the sleep froze waits all the same (ADR-051): its Running card and Switch to resume it.
+// So a whole this object froze whose last window went runs on (`runWindowless`), also under the open Hub. Under a pausing
+// overlay it is paused again as its next window comes; behind Home that window comes to the front, running. One the sleep
+// froze waits all the same (ADR-051): its Running card and Switch to resume it.
 //
 // The belt (T-464): an app that waits, was seen frozen (`paused`) and runs again while another app or Home is in front is frozen
 // again (`rebelt`). Shell never makes a frozen app the front app by itself (Shell.fallbackFront).

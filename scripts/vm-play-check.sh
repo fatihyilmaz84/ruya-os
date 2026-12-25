@@ -1677,7 +1677,7 @@ prepare_pads() {
 }
 # --- prepare_pads end
 
-# hold_pad: the "physical" pad of the winebus check (vm-input-probe.py, 1200 s), there before the profile signs in, as a
+# hold_pad: the "physical" pad of the winebus check (vm-input-probe.py, 3600 s: longer than the late launches take), there before the profile signs in, as a
 # player's is. One that comes while a profile is signed in is a new controller: the shell asks "Who's playing?" for it,
 # and that prompt, which nobody here answers, pauses the game behind it as soon as it has a window (RUY-2285).
 # seat_pad: once lprof is signed in the pad becomes its player 1 (the shell would do it on the pad's first press).
@@ -1691,7 +1691,7 @@ hold_pad() {
     lpadt="$(date +%s)"
     : > "$work/pad.cmd"
     : > "$work/pad.log"
-    python3 "$pdir/vm-input-probe.py" pad 1200 --commands "$work/pad.cmd" > "$work/pad.log" 2>&1 &
+    python3 "$pdir/vm-input-probe.py" pad 3600 --commands "$work/pad.cmd" > "$work/pad.log" 2>&1 &
     lpad=$!
     until grep -qE '^pad (id|not listed)' "$work/pad.log" || [ "$n" -ge 15 ]; do sleep 1; n=$((n + 1)); done
     grep -q '^pad id ' "$work/pad.log" || { bad "the held pad is not in Input1's device list ($(head -2 "$work/pad.log" | tr '\n' ' '))"; return 1; }

@@ -4689,7 +4689,7 @@ hp_run() { # <the probe's lines> <Ruya Input's journal>: hold_pad, the sign-in, 
     echo "cmd: $(cat "$w/pad.cmd" 2>/dev/null)"
 }
 got="$(hp_run "$(printf 'pad ready /dev/input/event9\npad id usb-1')" "ruya-inputd: navigator usb-10")"
-expect_contains "launch-windows: nobody is signed in when the pad comes" "$got" "calls: busctl --system call P /P P Lock;probe pad 1200 --commands $tmp/hp/pad.cmd;"
+expect_contains "launch-windows: nobody is signed in when the pad comes" "$got" "calls: busctl --system call P /P P Lock;probe pad 3600 --commands $tmp/hp/pad.cmd;"
 expect_contains "launch-windows: hold_pad returns 0 for a listed pad" "$got" "rc=0"
 expect_contains "launch-windows: seat_pad seats it as the profile's player" "$got" "cmd: join p7"
 expect_contains "launch-windows: seat_pad waits until Ruya Input has the profile's seat" "$got" "looks=2"
