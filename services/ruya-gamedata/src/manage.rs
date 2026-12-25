@@ -10,7 +10,7 @@
 //! leaves every entry whole (the start-up sweep, `pending::sweep`, keeps a set the index names);
 //! after it, the sweep removes every folder the index no longer names, a half-removed one included.
 //! An fd an app holds stays valid: a file goes with its last fd. A folder that cannot be removed now
-//! is left to the next start (the plan kept).
+//! is left to a later look, or the next start (the plan kept, `Shared::settle_inside_soon`).
 //!
 //! **Delete of a set on a drive** (ADR-048 A42, `drive_sets.rs`): the plan names it with its location;
 //! its folder is put aside under its hidden name (`<system>/.<id>`, one rename) and the drive flushed;
@@ -46,10 +46,9 @@
 //! written); a fetch that was running for the old match stores nothing (its precondition).
 
 use std::collections::HashSet;
-use std::sync::MutexGuard;
 
 use crate::art::ArtStore;
-use crate::collection::{IndexWrite, Shared};
+use crate::collection::{IndexWrite, Shared, Turn};
 use crate::drive_sets::{self, DriveSets};
 use crate::fsio::{SetFolders, StateStore};
 use crate::ident::Tables;
@@ -94,7 +93,7 @@ impl Fix {
 /// `Unavailable` when the drive of one of the entries is
 /// not there, or left meanwhile (nothing removed, ADR-048 A42 point 7); `Failed` when the index could
 /// not be read, the plan or the index could not be written or a set on a drive not put aside (logged;
-/// nothing removed, or the next start or attach finishes). The removed entries' art goes last (module
+/// nothing removed, or a later look or the next start finishes). The removed entries' art goes last (module
 /// docs), before the folders on drives, which can take long.
 pub fn delete<C: SetFolders, S: DriveSource>(
     shared: &Shared,
@@ -120,7 +119,7 @@ pub fn delete<C: SetFolders, S: DriveSource>(
         // An entry came to a drive since it was asked: another change ran.
         return Err(Status::Busy);
     }
-    plan.write_for(store, &on_drives, "Delete")?;
+    plan.write_for(shared, store, &on_drives, "Delete")?;
     drop(job);
 
     let mut work = drive_sets::work(shared, drives, &on_drives, DriveSets::put_aside);
@@ -174,7 +173,7 @@ fn remove_sets<C: SetFolders>(
     art: &ArtStore,
     plan: &Plan,
     sets: &[PendingSet],
-    job: MutexGuard<'_, ()>,
+    job: Turn<'_>,
 ) -> Result<Vec<String>, Status> {
     if sets.is_empty() {
         return Ok(Vec::new());
@@ -185,7 +184,7 @@ fn remove_sets<C: SetFolders>(
         .cloned()
         .collect();
     if !inside.is_empty() {
-        plan.write_for(store, &inside, "Delete")?;
+        plan.write_for(shared, store, &inside, "Delete")?;
     }
     let removed: Vec<String> = sets.iter().map(|s| s.id.clone()).collect();
     let change = Change {
@@ -197,21 +196,21 @@ fn remove_sets<C: SetFolders>(
         IndexWrite::NotWritten(why) => {
             eprintln!("ruya-gamedata: Delete: {why}; nothing removed");
             if !inside.is_empty() {
-                plan.end(store);
+                plan.end(shared, store);
             }
             return Err(Status::Failed);
         }
         IndexWrite::Unknown(why) => {
-            // index.json may no longer name them: the plan stays, the next start (the next attach
-            // after it for those on drives) removes what it does not name and keeps the rest.
-            eprintln!("ruya-gamedata: Delete: {why}; the sets are left to the next start");
+            // index.json may no longer name them: the plan stays, and the look after the next good
+            // write, or the next start (the next attach after it for those on drives), removes what it does not name and keeps the rest.
+            eprintln!("ruya-gamedata: Delete: {why}; the sets are left as they are for now");
             return Err(Status::Failed);
         }
     }
     let mut left = false;
     for s in &inside {
         if let Err(e) = fs.remove_set(&s.dir, &s.id) {
-            // No entry names it any more; the plan keeps it for the next start's sweep.
+            // No entry names it any more; the plan keeps it for the look that is asked for below.
             eprintln!(
                 "ruya-gamedata: Delete: {}/{} not removed now: {e}",
                 s.dir, s.id
@@ -222,9 +221,15 @@ fn remove_sets<C: SetFolders>(
     if !left && !inside.is_empty() {
         // Before the plan forgets them: a folder a power cut brought back would stay for ever.
         match fs.flush_moves(&dirs_of(&inside)) {
-            Ok(()) => plan.end(store),
-            Err(e) => eprintln!("ruya-gamedata: Delete: not flushed, the plan stays: {e}"),
+            Ok(()) => plan.end(shared, store),
+            Err(e) => {
+                eprintln!("ruya-gamedata: Delete: not flushed, the plan stays: {e}");
+                left = true;
+            }
         }
+    }
+    if left {
+        shared.settle_inside_soon();
     }
     if art.remove(&removed).is_err() {
         eprintln!("ruya-gamedata: Delete: some art is left to the next start's sweep");

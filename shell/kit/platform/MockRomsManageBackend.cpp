@@ -735,6 +735,7 @@ bool MockRomsManageBackend::answer(const QString &status)
         const QVariantMap j{{QStringLiteral("id"), jobId},
                             {QStringLiteral("kind"), QStringLiteral("rom-import")},
                             {QStringLiteral("title"), QStringLiteral("USB drive")},
+                            {QStringLiteral("location"), QStringLiteral("internal")},
                             {QStringLiteral("state"), QStringLiteral("running")},
                             {QStringLiteral("status"), QString()},
                             {QStringLiteral("reason"), QString()},
@@ -751,6 +752,8 @@ bool MockRomsManageBackend::answer(const QString &status)
                             {QStringLiteral("duplicates"), 0u},
                             {QStringLiteral("not_games"), 0u},
                             {QStringLiteral("problems"), 0u},
+                            {QStringLiteral("moved"), 0u},
+                            {QStringLiteral("bytes_moved"), qulonglong(0)},
                             {QStringLiteral("mine"), true}};
         m_jobs.append(j);
         send("JobChanged", {j});

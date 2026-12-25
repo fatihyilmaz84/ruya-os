@@ -168,6 +168,8 @@ pub(crate) struct Faulty {
     pub(crate) fail_with: io::ErrorKind,
     pub(crate) die_at: Option<usize>,
     pub(crate) cleanup_fails: bool,
+    /// A new set gets to its place, and then its flush fails.
+    pub(crate) commit_fails: bool,
     removes: usize,
     pub(crate) die_at_remove: Option<usize>,
     /// The process dies before the n-th move (1: the first).
@@ -185,7 +187,7 @@ pub(crate) struct Faulty {
 }
 
 impl Faulty {
-    fn new(root: &Path) -> Faulty {
+    pub(crate) fn new(root: &Path) -> Faulty {
         Faulty {
             inner: CollectionDir::open(root).unwrap(),
             creates: 0,
@@ -193,6 +195,7 @@ impl Faulty {
             fail_with: io::ErrorKind::Other,
             die_at: None,
             cleanup_fails: false,
+            commit_fails: false,
             removes: 0,
             die_at_remove: None,
             die_before_move: None,
@@ -263,7 +266,11 @@ impl CollectionFs for Faulty {
         self.inner.close_set(set)
     }
     fn commit_set(&mut self, set: OpenSet, dir: &str, id: &str) -> io::Result<()> {
-        self.inner.commit_set(set, dir, id)
+        self.inner.commit_set(set, dir, id)?;
+        match self.commit_fails {
+            true => Err(io::Error::other("cannot flush")),
+            false => Ok(()),
+        }
     }
 }
 
@@ -580,6 +587,9 @@ impl World {
         if swept.in_doubt {
             self.collection.doubt_index();
         }
+        if swept.again {
+            self.collection.settle_inside_later();
+        }
         self.fs = Faulty::new(self.coll.path());
         self.store.pending_dies_at = None;
         self.store.index_dies = false;
@@ -670,24 +680,29 @@ impl World {
 
     /// The drive of [`Self::on_a_drive`] is attached, with every set on it.
     pub(crate) fn plug_in(&self) {
-        let v = volume("sdb1", PLACE_UUID, "STICK");
-        let news = self.collection.change_presence(|p| {
-            p.see(std::slice::from_ref(&v), Path::new(MEDIA));
-            let at = crate::locations::Attached {
-                seen: crate::locations::Seen {
-                    volume: v.id.clone(),
-                    fs_uuid: v.fs_uuid.clone(),
-                    folder: "STICK".to_owned(),
-                },
-                mount: 7,
-                read_only: false,
-                gone: Default::default(),
-                in_doubt: false,
-            };
-            p.attach(PLACE, at);
-        });
-        assert!(news.unwrap().locations);
+        assert!(plug_into(&self.collection).locations);
     }
+}
+
+/// The drive STICK of [`PLACE`], mounted as 7, is attached with every set on it, and nothing looked at it.
+pub(crate) fn plug_into(shared: &Shared) -> crate::locations::News {
+    let v = volume("sdb1", PLACE_UUID, "STICK");
+    let news = shared.change_presence(|p| {
+        p.see(std::slice::from_ref(&v), Path::new(MEDIA));
+        let at = crate::locations::Attached {
+            seen: crate::locations::Seen {
+                volume: v.id.clone(),
+                fs_uuid: v.fs_uuid.clone(),
+                folder: "STICK".to_owned(),
+            },
+            mount: 7,
+            read_only: false,
+            gone: Default::default(),
+            in_doubt: false,
+        };
+        p.attach(PLACE, at);
+    });
+    news.unwrap()
 }
 
 pub(crate) fn id(n: u8) -> String {

@@ -57,6 +57,7 @@ GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
         emit locationDrivesFinished(call, status, records(drives));
     });
     connect(m_backend.get(), &GameDataBackend::addLocationFinished, this, &GameData::addLocationFinished);
+    connect(m_backend.get(), &GameDataBackend::moveFinished, this, &GameData::moveFinished);
     connect(m_backend.get(), &GameDataBackend::removeLocationFinished, this, &GameData::removeLocationFinished);
     connect(m_backend.get(), &GameDataBackend::locationsChanged, this, &GameData::locationsChanged);
     connect(m_backend.get(), &GameDataBackend::jobsListed, this, &GameData::onJobsListed);
@@ -286,6 +287,13 @@ quint64 GameData::removeLocation(const QString &location)
 {
     const quint64 call = ++m_calls;
     m_backend->removeLocation(call, location);
+    return call;
+}
+
+quint64 GameData::move(const QVariantMap &filter, const QString &location)
+{
+    const quint64 call = ++m_calls;
+    m_backend->move(call, filter, location, activeProfile());
     return call;
 }
 

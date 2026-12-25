@@ -18,7 +18,8 @@ class Profiles;
 // counts and lists the ROM collection's entries (what the ROM door's card and picker show, A11.3),
 // reads the systems with their counts, and imports from a drive: the preview scan, Import, the
 // import jobs, ImportAvailable and the locations' free space (RUY-1492; the import sheet's state
-// is ImportSession's); and it adds and removes the locations on drives (RUY-2235, A42.1). Backend: RUYA_SERVICES picks it (ServicesChoice.h).
+// is ImportSession's); and it adds and removes the locations on drives (RUY-2235, A42.1)
+// and moves entries between the locations (RUY-2277, A42.8). Backend: RUYA_SERVICES picks it (ServicesChoice.h).
 //
 // Every call returns its number and its result signal repeats it, so a caller finds its own answer
 // (the manager requests and the import sheet share this singleton). A status is the XML's: "ok",
@@ -32,7 +33,7 @@ class GameData : public QObject
     QML_SINGLETON
 
     Q_PROPERTY(bool mock READ isMock CONSTANT)
-    // The import jobs (ListJobs read once when the singleton is made, then JobChanged), oldest
+    // The import and move jobs (ListJobs read once when the singleton is made, then JobChanged), oldest
     // first, each gameDataJobRecord(): the Job record in camelCase with `service` "gamedata" and
     // `mine` (started for the active profile; recomputed when it changes).
     Q_PROPERTY(QVariantList jobs READ jobs NOTIFY jobsChanged)
@@ -104,6 +105,11 @@ public:
     // RemoveLocation: the console forgets the location and its games; no file is deleted, and it works while the drive
     // is away. Answered by removeLocationFinished.
     Q_INVOKABLE quint64 removeLocation(const QString &location);
+    // Move for the active profile (the player confirmed): the entries `filter` takes (listManagedEntries' filter, and
+    // `location`, `state`) go to `location`, "internal" or a drive's, as a job of kind "rom-move". Those that are there
+    // already are left out; none left: "ok" with no job. A game a job cannot move stays where it is (jobProblems).
+    // Answered by moveFinished.
+    Q_INVOKABLE quint64 move(const QVariantMap &filter, const QString &location);
     // The job `id` as `jobs` shows it, or an empty map.
     Q_INVOKABLE QVariantMap job(const QString &id) const;
 
@@ -125,8 +131,8 @@ public:
     // { op: "list", filter, offset, limit }, { op: "systems" }, { op: "scan", volume },
     // { op: "scanResult", scan }, { op: "cancelScan", scan }, { op: "import", volume, owner, args },
     // { op: "listJobs" }, { op: "jobProblems", job }, { op: "cancelJob", job, profile, admin }, { op: "importAvailable" },
-    // { op: "locations" }, { op: "locationDrives" }, { op: "addLocation", volume, owner } or
-    // { op: "removeLocation", location }.
+    // { op: "locations" }, { op: "locationDrives" }, { op: "addLocation", volume, owner },
+    // { op: "removeLocation", location } or { op: "move", filter, location, owner }.
     Q_INVOKABLE QVariantList mockCalls() const;
     // What the next scans find: { result, systems, incomplete, problems } (MockGameDataBackend::setScan).
     Q_INVOKABLE void mockSetScan(const QVariantMap &scan);
@@ -140,7 +146,7 @@ public:
     // The drives that are plugged in: volume id -> what the drive is ("free", "read-only", "unsupported", "twin",
     // "no-space", "failed": MockGameDataBackend::setDrives). A location's drive that is not among them is away.
     Q_INVOKABLE void mockSetDrives(const QVariantMap &drives);
-    // The free bytes of "internal" in ListLocations.
+    // The free bytes of "internal" in ListLocations; a move to it refuses the games that do not fit ("no-space").
     Q_INVOKABLE void mockSetFree(double bytes);
     Q_INVOKABLE void mockSetImportAvailable(bool available);
     // The next jobs end "failed" with `reason` ("" : "ok"); a held job waits for mockStepJob(); an
@@ -179,6 +185,8 @@ signals:
     // `location`: the new location's id, or the one the drive already was; "" unless "ok".
     void addLocationFinished(quint64 call, const QString &status, const QString &location);
     void removeLocationFinished(quint64 call, const QString &status);
+    // `job`: the job's id; "" when every entry is there already, and unless "ok".
+    void moveFinished(quint64 call, const QString &status, const QString &job);
     // A drive's location was added or removed, its drive came or went, or the service started again: read listLocations
     // again, and what lists entries with their `available`.
     void locationsChanged();

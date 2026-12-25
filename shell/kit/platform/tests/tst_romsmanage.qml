@@ -439,12 +439,12 @@ TestCase {
         verify(jobSpy.signalArguments[0][0].mine)
         const jobs = ask("listJobs")[2]
         compare(jobs.length, 1)
-        compare(Object.keys(jobs[0]).sort(), ["added", "bytes_added", "bytes_done", "bytes_total", "duplicates", "eta_s", "finished", "id", "kind",
-                                              "mine", "not_games", "percent", "phase", "problems", "rate_bps", "reason", "started",
+        compare(Object.keys(jobs[0]).sort(), ["added", "bytes_added", "bytes_done", "bytes_moved", "bytes_total", "duplicates", "eta_s", "finished", "id", "kind",
+                                              "location", "mine", "moved", "not_games", "percent", "phase", "problems", "rate_bps", "reason", "started",
                                               "state", "status", "title"])
-        compare(jobs[0].bytes_added, 0)
+        compare([jobs[0].bytes_added, jobs[0].bytes_moved, jobs[0].moved], [0, 0, 0])
         compare([jobs[0].added, jobs[0].duplicates, jobs[0].not_games, jobs[0].problems], [0, 0, 0, 0], "counted once it finished")
-        compare(jobs[0].phase, "scan")
+        compare([jobs[0].phase, jobs[0].location], ["scan", "internal"])
         compare(ask("cancelJob", job)[1], "ok")
         tryCompare(jobSpy, "count", 2)
         compare(jobSpy.signalArguments[1][0].state, "finished")

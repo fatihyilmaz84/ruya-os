@@ -9,6 +9,9 @@ Item {
     width: 320
     height: 240
 
+    // Its target is set where it is used: naming GameData here would make it before initTestCase looks.
+    SignalSpy { id: addedSpy; signalName: "addLocationFinished" }
+
     TestCase {
         id: tc
         name: "RunningWork"
@@ -266,6 +269,24 @@ Item {
                 Update.check()
                 tryCompare(Update, "state", "checking")
                 break
+            case "move":
+            case "move ended":
+                GameData.mockHoldJob(true)
+                Profiles.switchTo("p2", "")
+                tryCompare(Profiles, "activeProfile", "p2")
+                GameData.mockSetDrives({ "vol-usb": "free" })
+                addedSpy.target = GameData
+                addedSpy.clear()
+                GameData.addLocation("vol-usb")
+                tryCompare(addedSpy, "count", 1)
+                GameData.move({ system: "psx" }, addedSpy.signalArguments[0][2])
+                tryVerify(() => GameData.jobs.length === 1 && GameData.jobs[0].state === "running", 2000)
+                if (what === "move ended") {
+                    GameData.mockHoldJob(false)
+                    GameData.mockStepJob()
+                    tryVerify(() => GameData.jobs[0].state === "finished", 3000)
+                }
+                break
             case "app and import":
                 make("app")
                 make("import")
@@ -337,6 +358,10 @@ Item {
                 { tag: "Play verify", ends: [task], sleep: [taskWaits] },
                 { tag: "import", ends: [importEnds], sleep: [importWaits] },
                 { tag: "import ended", ends: [], sleep: [] },
+                { tag: "move",
+                  ends: [["A ROM move is running and has to start again.", "Süren ROM taşıma işleminin baştan başlaması gerekecek."]],
+                  sleep: [["A ROM move is running. It waits until the console wakes.", "Bir ROM taşıma işlemi sürüyor. Konsol uyanana kadar bekler."]] },
+                { tag: "move ended", ends: [], sleep: [] },
                 { tag: "scan", ends: [], sleep: [] },
                 { tag: "update",
                   ends: [["An update is downloading. It goes on later.", "Bir güncelleme indiriliyor. Daha sonra devam eder."]],

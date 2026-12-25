@@ -999,7 +999,7 @@ Every grid or row of items shows the Cover card of §5.9. This replaces "Apps st
 | | **With "Room" (125 to 200 %):** the line belongs to the foot of the screen, the rule to its head, so neither moves the other: the title and the bar give way above, the line stays. With (c) the caption has one line of about 20 letters, less at 200 %, and the line is where the name is read. The Options menu, a dialog or the Hub takes the focus and the line with it, while the risen grid stays; both are there again when the focus is back. |
 | | **On the hint shade:** the shade starts `spaceXxl` over the content's foot (y 898 at 1080p) and is opaque at the hint bar's top (y 986), so the line's box lies in its lower half, over `peekOpacity` cards that fade out. All of it is in `u` from the foot of the screen: the same picture at 100 to 200 %, at 720p and at every overscan. |
 
-### 5.14 Power card (approved by the owner 2026-12-22; built; not built: the ROM move's sentences, which come with the move (RUY-1420); RUY-2090, canvas "RuyaOS Power Card", https://claude.ai/artifact/V2gPSKW3Wdh6csGAan9Fc1, exported to `docs/design/power-card/`)
+### 5.14 Power card (approved by the owner 2026-12-22; built; the ROM move's sentences RUY-2277; RUY-2090, canvas "RuyaOS Power Card", https://claude.ai/artifact/V2gPSKW3Wdh6csGAan9Fc1, exported to `docs/design/power-card/`)
 
 What it does, when it asks and where it opens are in `02` §1.4b. All sizes in `u`. Existing tokens and components, but for the additions at the end.
 
@@ -1021,7 +1021,7 @@ What it does, when it asks and where it opens are in `02` §1.4b. All sizes in `
 
 **Accessible.** The sheet is a `Menu` named "Power" / "Güç", each row a `MenuItem` named by its label, as the Options menu.
 
-**Copy** (new strings, or new words for old ones; built, RUY-2115, RUY-2250 and RUY-2118, but for the ROM move)
+**Copy** (new strings, or new words for old ones; built, RUY-2115, RUY-2250 and RUY-2118; the ROM move's RUY-2277)
 
 | Where | EN | TR |
 |---|---|---|

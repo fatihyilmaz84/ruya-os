@@ -32,7 +32,7 @@ use ruya_gamedata::collection::{Collection, Shared, Work};
 use ruya_gamedata::covers::Covers;
 use ruya_gamedata::dbus::{Folders, GameDataIface, ImportPlaces, BUS_NAME, OBJECT_PATH};
 use ruya_gamedata::fetch::Helper;
-use ruya_gamedata::fsio::{self, CollectionDir, StateDir};
+use ruya_gamedata::fsio::{self, CollectionDir, SetFolders, StateDir, StateStore};
 use ruya_gamedata::ident::Identifier;
 use ruya_gamedata::index::{self, Index};
 use ruya_gamedata::jobs::{self, Change};
@@ -82,11 +82,11 @@ fn close_to_peers() -> Result<(), Box<dyn Error>> {
 
 /// What an import left when the service stopped: the sets `pending.json` names (`pending::sweep`;
 /// `index` only when it read cleanly) and the job folders in staging (`pending::sweep_staging`). A
-/// folder that is not there (a development machine) is skipped without a word. Whether the index is in
-/// doubt (`pending::Swept::in_doubt`).
-fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) -> bool {
+/// folder that is not there (a development machine) is skipped without a word. What the sweep says of the
+/// index and of what it left (`pending::Swept`).
+fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) -> pending::Swept {
     let (state, collection) = (&folders.state, &folders.collection);
-    let in_doubt = match (CollectionDir::open(collection), StateDir::open(state)) {
+    let swept = match (CollectionDir::open(collection), StateDir::open(state)) {
         (Ok(mut fs), Ok(mut store)) => {
             let swept = pending::sweep(&mut fs, &mut store, index);
             if swept.named > 0 {
@@ -95,13 +95,16 @@ fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) -> bool {
                     swept.named, swept.unlisted
                 );
             }
-            swept.in_doubt
+            swept
         }
         (Err(e), _) | (_, Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
             eprintln!("ruya-gamedata: not swept: {e}");
-            true
+            pending::Swept {
+                in_doubt: true,
+                ..Default::default()
+            }
         }
-        _ => false,
+        _ => pending::Swept::default(),
     };
     match ruya_fs::Dir::open(stage) {
         Ok(dir) => {
@@ -118,7 +121,7 @@ fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) -> bool {
         }
         Err(_) => {}
     }
-    in_doubt
+    swept
 }
 
 /// The art folder's stale files, removed at the start (`ArtStore::sweep`; `entries`, the index's
@@ -166,18 +169,21 @@ fn announce_locations(connection: &zbus::Connection, news: News) {
 }
 
 /// The thread that looks for the locations' drives (`locations::run`, ADR-048 A42), each time
-/// `shared` is asked to; it carries out what the plan in the folder `state` names on them.
+/// `shared` is asked to; it carries out what the plan in the folder `state` names on them, and in the
+/// collection once an index that was in doubt is sure again.
 fn look_for_locations(
     connection: &zbus::Connection,
     shared: std::sync::Arc<Shared>,
     drives: MediaDrives,
     state: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    let mut store = match StateDir::open(state) {
-        Ok(store) => store,
+    let folders = CollectionDir::open(&drives.collection)
+        .and_then(|fs| StateDir::open(state).map(|store| (fs, store)));
+    let (mut fs, mut store) = match folders {
+        Ok(folders) => folders,
         Err(e) => {
-            // Without it there is no index, and so no location to look for.
-            eprintln!("ruya-gamedata: no drive is looked for: the state folder does not open: {e}");
+            // Without them there is no index, and so no location to look for.
+            eprintln!("ruya-gamedata: no drive is looked for: the collection or its state does not open: {e}");
             return Ok(());
         }
     };
@@ -193,7 +199,11 @@ fn look_for_locations(
         .spawn(move || {
             let announce = |news| shared.tell(news);
             let retry_after = &locations::RETRY_AFTER;
-            locations::run(&asked, &shared, &drives, &mut store, retry_after, &announce);
+            let left = (
+                &mut fs as &mut dyn SetFolders,
+                &mut store as &mut dyn StateStore,
+            );
+            locations::run(&asked, &shared, &drives, left, retry_after, &announce);
         })?;
     Ok(())
 }
@@ -268,7 +278,7 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
         art: path_from("RUYA_GAMEDATA_ART", art::ART_DIR),
         art_view: path_from("RUYA_GAMEDATA_ART_VIEW", art::ART_VIEW_DIR),
     };
-    let in_doubt = sweep(
+    let swept = sweep(
         &folders,
         &path_from("RUYA_GAMEDATA_STAGE", fsio::STAGE_DIR),
         index.as_ref().ok().filter(|_| clean),
@@ -294,8 +304,12 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
         folders,
     )
     .with_places(places);
-    if in_doubt {
+    if swept.in_doubt {
         iface.shared().doubt_index();
+    }
+    if swept.again {
+        // For the first look at the drives, which is asked for once Devices1 is followed.
+        iface.shared().settle_inside_later();
     }
     sweep_art(&iface.art(), entries.as_ref());
     let covers = Covers::new(

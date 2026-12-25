@@ -89,6 +89,7 @@ use std::time::{Duration, Instant};
 use std::collections::HashMap as Map;
 
 use futures_lite::StreamExt;
+use ruya_jobs::record::ROM_MOVE;
 use ruya_platform::dbus::{BUS_NAME, OBJECT_PATH};
 use ruya_platform::lifecycle::INTERFACE;
 use ruya_platform::mock::APP_ENV;
@@ -602,26 +603,41 @@ fn text_of<'a>(record: &'a Map<String, OwnedValue>, key: &str) -> &'a str {
 }
 
 /// A ManageJob record as `<id>:<state>:<mine>:<added>,<duplicates>,<not_games>,<problems>,<bytes_added>`
-/// (`?` for a `mine` that is no boolean, a count that is no `u` and bytes that are no `t`).
+/// (`?` for a `mine` that is no boolean, a count that is no `u` and bytes that are no `t`); a move's as
+/// `<id>:<state>:<mine>:<location>:<moved>,<problems>,<bytes_moved>`.
 fn job_words(job: &Map<String, OwnedValue>) -> String {
     let mine = job
         .get("mine")
         .and_then(|v| bool::try_from(&**v).ok())
         .map_or_else(|| "?".to_owned(), |b| b.to_string());
-    let counts = ["added", "duplicates", "not_games", "problems"].map(|key| {
+    let count = |key: &str| {
         job.get(key)
             .and_then(|v| u32::try_from(&**v).ok())
             .map_or_else(|| "?".to_owned(), |n| n.to_string())
-    });
-    let bytes = job
-        .get("bytes_added")
-        .and_then(|v| u64::try_from(&**v).ok())
-        .map_or_else(|| "?".to_owned(), |n| n.to_string());
+    };
+    let bytes = |key: &str| {
+        job.get(key)
+            .and_then(|v| u64::try_from(&**v).ok())
+            .map_or_else(|| "?".to_owned(), |n| n.to_string())
+    };
+    if text_of(job, "kind") == ROM_MOVE {
+        return format!(
+            "{}:{}:{mine}:{}:{},{},{}",
+            text_of(job, "id"),
+            text_of(job, "state"),
+            text_of(job, "location"),
+            count("moved"),
+            count("problems"),
+            bytes("bytes_moved")
+        );
+    }
+    let counts = ["added", "duplicates", "not_games", "problems"].map(count);
     format!(
-        "{}:{}:{mine}:{},{bytes}",
+        "{}:{}:{mine}:{},{}",
         text_of(job, "id"),
         text_of(job, "state"),
-        counts.join(",")
+        counts.join(","),
+        bytes("bytes_added")
     )
 }
 

@@ -81,7 +81,7 @@ impl Job {
             finished: self.finished,
             detail: None,
             path: None,
-            import: None,
+            rom: None,
         }
         .dict();
         let text = |s: String| OwnedValue::from(Str::from(s));

@@ -44,17 +44,17 @@
 //! **Cancel** is looked at before each read of 256 KiB and between the steps. The sets that are
 //! copied whole by then are moved, the one that is not is removed.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
-use std::sync::MutexGuard;
 use std::time::{Duration, Instant};
 
 use ruya_fs::Dir;
 use ruya_ids::ROM_RESERVE_BYTES;
 
-use crate::collection::{CopyGuard, IndexWrite, Shared};
+use crate::collection::{CopyGuard, IndexWrite, Shared, Turn};
 use crate::drive_sets::{self, holds_only, DriveSets};
 use crate::fsio::{CollectionFs, SetFolders, StateStore};
 use crate::index::{Change, Entry};
@@ -102,6 +102,10 @@ pub struct Limits {
     /// How long the end of a batch goes on at one drive once the job is cancelled. A job that is not takes the
     /// time it needs: a set that stays planned cannot be in the next batch.
     pub settle: Duration,
+    /// How long the end of a batch waits for `Shared::job` to take its sets out of the plan: other calls hold
+    /// it for a moment only, as no import runs beside a move. For a drive's sets a cancelled job does not wait.
+    /// What is not out of the plan then is the next look's, on the drives and in the console alike.
+    pub clear: Duration,
 }
 
 impl Limits {
@@ -112,13 +116,9 @@ impl Limits {
         time: Duration::from_secs(30),
         poll: Duration::from_millis(250),
         settle: SETTLE_TIME,
+        clear: Duration::from_secs(10),
     };
 }
-
-/// How long the end of a batch waits for `Shared::job` to take its sets out of the plan: other calls hold
-/// it for a moment only, as no import runs beside a move. For a drive's sets a cancelled job does not wait,
-/// as the next look does the rest; for the console's it does, as only the next start would.
-const CLEAR_WAIT: Duration = Duration::from_secs(10);
 
 /// What a move tells while it runs. No lock that another call waits for is held then.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +135,9 @@ pub enum Told {
         /// The name of its first file, and of the one the problem is about ("": of the whole set).
         file: String,
         member: String,
+        /// The bytes of [`Told::Bytes`] that were not told of it, and will not be: with them every entry a job
+        /// that ends [`Ended::Done`] was given is told twice its size.
+        left: u64,
     },
 }
 
@@ -233,6 +236,8 @@ struct Planned {
     /// Its system folder.
     dir: String,
     state: State,
+    /// What [`Told::Bytes`] said of it so far.
+    told: Cell<u64>,
 }
 
 /// The planned sets of a batch, and the guard that keeps a look from them.
@@ -322,7 +327,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
                 break;
             };
             if let Some(lost) = self.lost(asked.place()) {
-                self.refuse(&asked, lost, "");
+                self.refuse(&asked, lost, "", 0);
                 continue;
             }
             // As it is now: its title or its system may be another one since the call.
@@ -337,8 +342,9 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
                     dir: layout::folder_of(&entry.system).to_owned(),
                     entry,
                     state: State::Waiting,
+                    told: Cell::new(0),
                 }),
-                _ => self.refuse(&asked, Problem::Changed, ""),
+                _ => self.refuse(&asked, Problem::Changed, "", 0),
             }
         }
         self.leave_foreign(&mut batch)?;
@@ -364,12 +370,12 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
                 .iter()
                 .map(|s| pending_set(s, self.target_place()))
                 .collect();
-            plan.write_for(self.job.store, &sets, "a move")
+            plan.write_for(shared, self.job.store, &sets, "a move")
                 .map_err(failed)?;
         }
         drop(job);
         for entry in &unfinished {
-            self.refuse(entry, Problem::Changed, "");
+            self.refuse(entry, Problem::Changed, "", 0);
         }
         Ok((!batch.is_empty()).then_some((batch, guard)))
     }
@@ -398,11 +404,11 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
                         "ruya-gamedata: a move: {}/{} is at the target already, and not ours",
                         set.dir, set.entry.id
                     );
-                    self.refuse(&set.entry, Problem::CopyFailed, "");
+                    self.refuse(&set.entry, Problem::CopyFailed, "", 0);
                 }
                 Err(e) => match self.write_fault(&e, String::new()) {
                     Fault::Target(lost) => return Err(Ended::Failed(lost.code())),
-                    _ => self.refuse(&set.entry, Problem::CopyFailed, ""),
+                    _ => self.refuse(&set.entry, Problem::CopyFailed, "", 0),
                 },
             }
         }
@@ -444,11 +450,17 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
         let entry = &set.entry;
         let from = self.source_folder(set)?;
         let target = self.target.as_ref().map(|(_, at)| at.clone());
+        let tell = |told: Told| {
+            if let Told::Bytes(n) = &told {
+                set.told.set(set.told.get() + n);
+            }
+            (self.job.tell)(told);
+        };
         let broke = match target {
             None => {
                 let need = entry.bytes().saturating_add(ROM_RESERVE_BYTES);
                 has_room((self.job.free_bytes)(), need)?;
-                copy_into(self.job.fs, &from, set, self.job.control, self.job.tell)
+                copy_into(self.job.fs, &from, set, self.job.control, &tell)
             }
             Some(at) => {
                 let (drive, mut to) = self.open(&at).map_err(Fault::Target)?;
@@ -458,7 +470,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
                 has_room(space.map(|s| s.free), room_on_a_drive(entry, block))?;
                 // The set's own handles are the only ones on the drive.
                 drop(drive);
-                copy_into(&mut to, &from, set, self.job.control, self.job.tell)
+                copy_into(&mut to, &from, set, self.job.control, &tell)
             }
         };
         broke.map_err(|broke| match broke {
@@ -651,9 +663,10 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
 
     /// `sources` in the plan beside the target's sets, then the index with `entries`. Under `Shared::job`.
     fn write(&mut self, sources: &[PendingSet], entries: Vec<Entry>) -> Switched {
+        let shared = self.job.shared;
         let store = &mut *self.job.store;
         let planned = Plan::read(&*store, "a move")
-            .and_then(|plan| plan.write_for(&mut *store, sources, "a move"));
+            .and_then(|plan| plan.write_for(shared, &mut *store, sources, "a move"));
         if planned.is_err() {
             return Switched::NotWritten;
         }
@@ -661,14 +674,14 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
             replaced: entries,
             ..Change::default()
         };
-        match self.job.shared.write(change, store) {
+        match shared.write(change, store) {
             IndexWrite::Written => Switched::Done,
             IndexWrite::NotWritten(why) => {
                 eprintln!("ruya-gamedata: a move: {why}; the games stay where they are");
                 Switched::NotWritten
             }
             IndexWrite::Unknown(why) => {
-                eprintln!("ruya-gamedata: a move: {why}; both copies are left to the next start");
+                eprintln!("ruya-gamedata: a move: {why}; both copies stay for now");
                 Switched::NotWritten
             }
         }
@@ -677,7 +690,8 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
     /// Steps 7 and 8, and the way back of what did not move: every planned set of `batch` (`ids`) is put
     /// where the index says, first at the sources, then at the target. What cannot be done now stays planned.
     /// While nobody knows what the index file has (`Shared::index_is_sure`) that is all of it: both copies stay for
-    /// the next start. The news of the drives' presence, to be told once the locks are let go.
+    /// the look after the next good write, or the next start. The news of the drives' presence, to be told once
+    /// the locks are let go.
     fn settle(&mut self, batch: &[Planned], ids: &[String]) -> Vec<crate::locations::News> {
         let mut sides: Vec<Side> = Vec::new();
         let sources: BTreeSet<Option<&str>> = batch.iter().map(|s| s.entry.place()).collect();
@@ -708,7 +722,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
             let (control, limits) = (self.job.control, self.job.limits);
             let stop = || control.cancelled() && begun.elapsed() >= limits.settle;
             // `placing` stays held: whoever else wants it for a change needs `job` as well.
-            let job = || wait_for_job(shared, limits.poll, &|| control.cancelled());
+            let job = || wait_for_job(shared, &limits, &|| control.cancelled());
             let store = &mut *self.job.store;
             let settled =
                 drive_sets::settle(shared, store, &place, &mut fs, Some(&ids), &stop, &job);
@@ -717,13 +731,15 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
         news
     }
 
+    /// The planned sets of `ids` in the console; a look is asked for when that cannot be done now.
     fn settle_inside(&mut self, ids: &[String]) {
         let shared = self.job.shared;
-        let Some(job) = wait_for_job(shared, self.job.limits.poll, &|| false) else {
-            return;
-        };
-        pending::settle_inside(shared, self.job.fs, self.job.store, ids);
-        drop(job);
+        let is_settled = wait_for_job(shared, &self.job.limits, &|| false).is_some_and(|_job| {
+            pending::settle_inside(shared, self.job.fs, self.job.store, Some(ids))
+        });
+        if !is_settled {
+            shared.settle_inside_soon();
+        }
     }
 
     /// The half copied set is removed from the target. A failure is only logged: it is planned.
@@ -872,10 +888,11 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
             true => (Problem::Changed, String::new()),
             false => (problem, member),
         };
-        self.refuse(&set.entry, problem, &member);
+        self.refuse(&set.entry, problem, &member, set.told.get());
     }
 
-    fn refuse(&self, entry: &Entry, problem: Problem, member: &str) {
+    /// `entry` stays where it is; `told` bytes were told of it.
+    fn refuse(&self, entry: &Entry, problem: Problem, member: &str, told: u64) {
         eprintln!(
             "ruya-gamedata: a move: {} stays where it is: {}",
             entry.id,
@@ -886,22 +903,23 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
             problem,
             file: entry.members[0].name.clone(),
             member: member.to_owned(),
+            left: entry.bytes().saturating_mul(2).saturating_sub(told),
         });
     }
 }
 
-/// `Shared::job` for the end of a batch, asked for every `poll` until [`CLEAR_WAIT`] is over or `stop` says
+/// `Shared::job` for the end of a batch, asked for until [`Limits::clear`] is over or `stop` says
 /// so; `None`: the sets stay planned.
 fn wait_for_job<'s>(
     shared: &'s Shared,
-    poll: Duration,
+    limits: &Limits,
     stop: &dyn Fn() -> bool,
-) -> Option<MutexGuard<'s, ()>> {
+) -> Option<Turn<'s>> {
     let begun = Instant::now();
     loop {
         match shared.try_job() {
             Ok(job) => return Some(job),
-            Err(_) if begun.elapsed() < CLEAR_WAIT && !stop() => std::thread::sleep(poll),
+            Err(_) if begun.elapsed() < limits.clear && !stop() => std::thread::sleep(limits.poll),
             Err(_) => {
                 eprintln!("ruya-gamedata: a move: its sets stay planned: another change runs");
                 return None;
@@ -1118,7 +1136,7 @@ fn copy_into<T: CollectionFs>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
@@ -1149,16 +1167,16 @@ mod tests {
     /// A console with three games in it and two drives, each with a location and files of the player's: a set
     /// of three discs (an m3u, three cues, three tracks), a file with a header its hash leaves out, and
     /// a small file.
-    struct Bench {
-        w: World,
-        drives: Drives,
+    pub(crate) struct Bench {
+        pub(crate) w: World,
+        pub(crate) drives: Drives,
         control: Arc<Control>,
-        limits: Limits,
+        pub(crate) limits: Limits,
         /// The files of each game.
         games: BTreeMap<String, Files>,
-        discs: String,
-        headed: String,
-        small: String,
+        pub(crate) discs: String,
+        pub(crate) headed: String,
+        pub(crate) small: String,
         /// The player's files on each drive.
         players: Files,
     }
@@ -1179,11 +1197,15 @@ mod tests {
             StateDir::open(self.state).unwrap()
         }
 
-        /// Devices1 lists nothing, then the drives again, and they are looked at.
+        /// Devices1 lists nothing, then the drives again, and they are looked at; what is left in the
+        /// console is settled too.
         fn look(&self) -> bool {
             see(self.shared, &[]);
             see(self.shared, &self.listed);
-            look(self.shared, self.drives, &mut self.store(), &|_| ())
+            let mut fs = CollectionDir::open(self.collection).unwrap();
+            self.shared.settle_inside_later();
+            pending::settle_left(self.shared, &mut fs, &mut self.store())
+                | look(self.shared, self.drives, &mut self.store(), &|_| ())
         }
 
         fn delete(&self, id: &str) -> Result<Vec<String>, Status> {
@@ -1231,7 +1253,7 @@ mod tests {
     }
 
     impl Bench {
-        fn new() -> Bench {
+        pub(crate) fn new() -> Bench {
             let tracks = [bytes(300_000, 1), bytes(700, 2), bytes(800, 3)];
             let discs: [(&str, &[u8]); 7] = [
                 ("Game.m3u", b"D1.cue\nD2.cue\nD3.cue\n"),
@@ -1374,12 +1396,14 @@ mod tests {
                 .collect()
         }
 
-        /// The mounted drives are listed and looked at, until no look is due.
-        fn attach(&mut self) {
+        /// The mounted drives are listed and looked at as `locations::run` does it, until no look is due.
+        pub(crate) fn attach(&mut self) {
             self.drives.on_open(|_, _| ());
             see(&self.w.collection, &self.listed());
+            let w = &mut self.w;
             for _ in 0..4 {
-                if !look(&self.w.collection, &self.drives, &mut self.w.store, &|_| ()) {
+                let is_left = pending::settle_left(&w.collection, &mut w.fs, &mut w.store);
+                if !look(&w.collection, &self.drives, &mut w.store, &|_| ()) && !is_left {
                     return;
                 }
             }
@@ -1448,7 +1472,7 @@ mod tests {
         /// The console and both drives hold every game once, whole, where the index has it, and nothing else but
         /// the player's files, not even an empty folder of a set; the plan is empty, memory and file agree
         /// and every game can be opened. Where each game is.
-        fn whole(&self, what: &str) -> BTreeMap<String, Option<String>> {
+        pub(crate) fn whole(&self, what: &str) -> BTreeMap<String, Option<String>> {
             let index = self.w.reread();
             assert_eq!(index.len(), self.games.len(), "{what}: a game is lost");
             for place in [None, STICK, STICK2] {
@@ -1839,24 +1863,30 @@ mod tests {
     }
 
     /// Test 6: the drive is listed again and looked at, at every moment of the copy and of the read-back: the copy is
-    /// left alone, and what the plan names otherwise at the drive is settled all the same.
+    /// left alone, on the drive and in the console.
     #[test]
     fn a_look_during_a_copy_leaves_it_alone() {
-        let all = {
-            let mut b = Bench::new();
-            let (discs, headed) = (b.discs.clone(), b.headed.clone());
-            b.run(&[&discs, &headed], STICK).1.len()
-        };
-        for at in 1..all {
-            let mut b = Bench::new();
-            let (discs, headed) = (b.discs.clone(), b.headed.clone());
-            let (ended, told) = b.run_with(&[&discs, &headed], STICK, &|with, n, _| {
-                if n == at {
-                    assert!(!with.look(), "no other look is due");
+        for (from, to) in [(None, STICK), (STICK, None)] {
+            let all = {
+                let mut b = Bench::small_at(from);
+                let (discs, headed) = (b.discs.clone(), b.headed.clone());
+                b.run(&[&discs, &headed], to).1.len()
+            };
+            for at in 1..all {
+                let what = format!("to {to:?}, looked at {at}");
+                let mut b = Bench::small_at(from);
+                let (discs, headed) = (b.discs.clone(), b.headed.clone());
+                let (ended, told) = b.run_with(&[&discs, &headed], to, &|with, n, _| {
+                    if n == at {
+                        assert!(!with.look(), "no other look is due");
+                    }
+                });
+                assert_eq!((ended, refused(&told)), (Ended::Done, vec![]), "{what}");
+                let places = b.whole(&what);
+                for id in [&discs, &headed] {
+                    assert_eq!(places[id].as_deref(), to, "{what}");
                 }
-            });
-            assert_eq!((ended, refused(&told)), (Ended::Done, vec![]), "at {at}");
-            b.are_at(&[&discs, &headed], STICK, &format!("looked at {at}"));
+            }
         }
     }
 
@@ -2431,7 +2461,7 @@ mod tests {
         }
     }
 
-    /// Longer than a move of a test takes, and shorter than [`CLEAR_WAIT`].
+    /// Longer than a move of a test takes, and shorter than [`Limits::clear`].
     const TOO_LONG: Duration = Duration::from_secs(5);
 
     /// Test 12: cancelled while another change of the drives has the lock: the job does not wait for it. Nothing
@@ -2498,7 +2528,7 @@ mod tests {
                 let looking = shared.try_placing_to_look().unwrap();
                 has.send(()).unwrap();
                 std::thread::sleep(Duration::from_millis(100));
-                seen.send(shared.is_copied_to(PLACE, &id)).unwrap();
+                seen.send(shared.is_copied_to(Some(PLACE), &id)).unwrap();
                 drop(looking);
             });
             had.recv().unwrap();
@@ -2506,7 +2536,7 @@ mod tests {
         assert!(saw.recv().unwrap(), "a look would have removed the copy");
         assert_eq!(ended, Ended::Done);
         b.are_at(&[&small], STICK, "waited");
-        assert!(!b.w.collection.is_copied_to(PLACE, &small));
+        assert!(!b.w.collection.is_copied_to(Some(PLACE), &small));
     }
 
     /// `then` runs once: at the first open of a drive after the index was written, which is the end of a batch.
@@ -2541,6 +2571,98 @@ mod tests {
             assert!(held.lock().unwrap().take().is_some(), "job was never held");
             assert_eq!((ended, refused(&told)), (Ended::Done, vec![]), "{to:?}");
             b.are_at(&strs(&all), to, "waited");
+        }
+    }
+
+    /// Counts the looks that are asked for from now on.
+    fn count_looks(b: &Bench) -> Arc<std::sync::atomic::AtomicUsize> {
+        let looks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let asked = Arc::clone(&looks);
+        b.w.collection.on_look(Box::new(move || {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }));
+        looks
+    }
+
+    /// `job` is held for longer than the end of a batch waits, or the console's folders are not flushed: the sets
+    /// that stay planned in the console are settled by a look that is asked for, without a restart, and the
+    /// game can move again.
+    #[test]
+    fn a_console_that_is_not_settled_at_the_end_of_a_batch_is_looked_at() {
+        for is_held in [true, false] {
+            let what = format!("held: {is_held}");
+            let mut b = Bench::at(STICK);
+            let small = b.small.clone();
+            let looks = count_looks(&b);
+            let held = Arc::new(std::sync::Mutex::new(None));
+            if is_held {
+                b.limits.clear = Duration::from_millis(5);
+                let (shared, holds) = (Arc::clone(&b.w.collection), Arc::clone(&held));
+                at_the_end_of_a_batch(&b, move || {
+                    *holds.lock().unwrap() = Some(hold(&shared, "job", 2 * TOO_LONG));
+                });
+            } else {
+                // The first is the rename's.
+                b.w.fs.fail_next_flush(2);
+            }
+            assert_eq!(b.run(&[&small], None).0, Ended::Done, "{what}");
+            assert_eq!(held.lock().unwrap().is_some(), is_held);
+            let is_console = |s: &PendingSet| s.location.is_none();
+            assert!(b.w.pending().iter().any(is_console), "{what}");
+            looks.store(0, std::sync::atomic::Ordering::SeqCst);
+            assert!(b.w.collection.take_left_inside(), "{what}");
+            b.w.collection.settle_inside_later();
+            drop(held.lock().unwrap().take());
+            let asked = looks.load(std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(asked, usize::from(is_held), "{what}");
+            b.attach();
+            assert_eq!(b.whole(&what)[&small], None);
+            assert_eq!(b.run(&[&small], STICK).0, Ended::Done);
+            assert_eq!(b.whole(&what)[&small].as_deref(), STICK);
+        }
+    }
+
+    /// The review of RUY-2277: a Move to the console leaves its plan, a SetSystem goes well, and the way back
+    /// ends with nobody knowing the index. The game has two planned sets then, and the first of them alone would
+    /// take the folder that the second is to rename.
+    #[test]
+    fn two_planned_sets_of_a_game_do_not_lose_it() {
+        for is_restarted in [false, true] {
+            let mut b = Bench::at(STICK);
+            let small = b.small.clone();
+            // The plan, the sources, the drive's end, the console's.
+            b.w.store.fail_at_next_pending_write(4);
+            assert_eq!(b.run(&[&small], None).0, Ended::Done);
+            assert_eq!(b.w.pending().len(), 1);
+            let file = |b: &mut Bench, system: &str| {
+                let (w, ids) = (&mut b.w, [small.clone()]);
+                let shared = Arc::clone(&w.collection);
+                set_system(
+                    &shared,
+                    &w.art,
+                    &mut w.fs,
+                    &b.drives,
+                    &mut w.store,
+                    &ids,
+                    system,
+                )
+            };
+            assert!(file(&mut b, "psx").is_ok());
+            b.w.store.index_flush_fails = true;
+            assert_eq!(file(&mut b, "nes"), Err(Status::Failed));
+            b.w.store.index_flush_fails = false;
+            assert_eq!(b.w.pending().len(), 2);
+            if is_restarted {
+                b.w.restart();
+            } else {
+                let written = b.w.collection.write(Change::default(), &mut b.w.store);
+                assert_eq!(written, IndexWrite::Written);
+            }
+            b.attach();
+            assert_eq!(b.whole("two sets")[&small], None);
+            // The file had the new one; memory the old one, which the good write wrote.
+            let system = b.w.reread().get(&small).unwrap().system.clone();
+            assert_eq!(system, if is_restarted { "nes" } else { "psx" });
         }
     }
 
@@ -2671,12 +2793,47 @@ mod tests {
             assert_eq!(b.run(&[&small], to).0, Ended::Done);
             assert!(b.w.collection.index_is_sure());
             b.attach();
-            b.listed_whole("the next write");
-            b.w.restart();
-            b.attach();
-            let places = b.whole("the next write");
-            assert_eq!(places[&headed].as_deref(), from, "as memory had it");
-            assert_eq!(places[&small].as_deref(), to);
+            // Without a restart: the look settles the console and the drives.
+            for what in ["the next write", "restarted"] {
+                let places = b.whole(what);
+                assert_eq!(places[&headed].as_deref(), from, "as memory had it");
+                assert_eq!(places[&small].as_deref(), to);
+                b.w.restart();
+                b.attach();
+            }
+        }
+    }
+
+    /// An index write of unknown end, then one that fails before it touched the file: the file is as unknown as
+    /// before, and nothing is removed by what is in memory until the service starts again.
+    #[test]
+    fn an_index_write_that_fails_after_an_unknown_one_leaves_the_index_unsure() {
+        for (from, to) in [(None, STICK), (STICK, None), (STICK, STICK2)] {
+            for lost in [true, false] {
+                let what = format!("{from:?} to {to:?}, the new index is lost: {lost}");
+                let mut b = Bench::at(from);
+                let (headed, small) = (b.headed.clone(), b.small.clone());
+                let old = b.w.store.read_index().unwrap().unwrap();
+                b.w.store.index_flush_fails = true;
+                b.run(&[&headed], to);
+                b.w.store.index_flush_fails = false;
+                b.w.store.index_fails = true;
+                let (ended, _) = b.run(&[&small], to);
+                assert_eq!(ended, Ended::Failed(REASON_COLLECTION), "{what}");
+                b.w.store.index_fails = false;
+                assert!(!b.w.collection.index_is_sure(), "{what}");
+                b.attach();
+                if lost {
+                    b.w.store.write_index(&old).unwrap();
+                }
+                b.listed_whole(&what);
+                b.w.restart();
+                b.attach();
+                let places = b.whole(&what);
+                let want = if lost { from } else { to };
+                assert_eq!(places[&headed].as_deref(), want, "{what}");
+                assert_eq!(places[&small].as_deref(), from, "{what}");
+            }
         }
     }
 

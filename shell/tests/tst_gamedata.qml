@@ -317,6 +317,115 @@ Item {
             compare(ask("removeLocation", "internal")[0], "invalid-argument")
         }
 
+        // ---- moving games between the locations (RUY-2277, ADR-048 A42.8) ------------------------------------------------
+
+        // A drive's location, and the move `filter` to `location` as its job, held at its start.
+        function drive() {
+            signIn("p1", "1234")
+            GameData.mockSetDrives({ "vol-a": "free" })
+            return ask("addLocation", "vol-a")[1]
+        }
+        function moves(filter, location) {
+            GameData.mockHoldJob(true)
+            const [status, id] = ask("move", filter, location)
+            compare(status, "ok")
+            verify(id !== "")
+            tryVerify(() => GameData.job(id).state === "running", 2000)
+            return id
+        }
+        function step(times) {
+            for (let i = 0; i < times; ++i)
+                GameData.mockStepJob()
+        }
+        function held(location) {
+            return ask("listLocations")[1].find(l => l.id === location)
+        }
+
+        function test_a_move_is_a_job_that_brings_games_to_the_drive_and_back() {
+            const there = drive()
+            const filter = { ids: [e1, e2, e3] }
+            const bytes = (4 + 700 + 32) * 1024 * 1024
+            const id = moves(filter, there)
+            const call = GameData.mockCalls().find(c => c.op === "move")
+            compare([call.filter.ids.length, call.location, call.owner], [3, there, "p1"], "for the active profile")
+            let job = GameData.job(id)
+            compare([job.kind, job.title, job.location, job.phase, job.mine, job.bytesTotal, job.moved],
+                    ["rom-move", "Mock drive", there, "copy", true, bytes, 0])
+            compare(ask("move", filter, "internal")[0], "busy", "one job at a time")
+            step(2)
+            compare(held(there).entries, 2, "the first batch is there while the rest is copied")
+            compare([GameData.job(id).state, GameData.job(id).moved], ["running", 0], "the counts come with the end")
+            step(1)
+            job = GameData.job(id)
+            compare([job.state, job.status, job.moved, job.bytesMoved, job.problems, job.added], ["finished", "ok", 3, bytes, 0, 0])
+            compare([held(there).entries, held(there).bytes, held("internal").entries], [3, bytes, total - 3])
+
+            compare(ask("move", filter, there), ["ok", ""], "every game is there already: no job")
+            const back = moves({ location: there }, "internal")
+            compare([GameData.job(back).title, GameData.job(back).location], ["", "internal"])
+            step(3)
+            compare([GameData.job(back).moved, held(there).entries, held("internal").entries], [3, 0, total])
+        }
+
+        // Each game that does not fit stays, with its name; the smaller ones go.
+        function test_a_move_leaves_the_games_that_do_not_fit() {
+            const there = drive()
+            moves({ ids: [e1, e2, e3] }, there)
+            step(3)
+            GameData.mockSetFree(100 * 1024 * 1024)
+            const id = moves({ ids: [e1, e2, e3] }, "internal")
+            step(3)
+            compare([GameData.job(id).status, GameData.job(id).moved, GameData.job(id).problems], ["ok", 2, 1])
+            const problems = ask("jobProblems", id)[1]
+            compare(problems.map(p => [p.file, p.member, p.reason, p.code].join("|")), ["mock-racer.iso||no-space|no-space"])
+            compare(held(there).entries, 1)
+        }
+
+        // The drive leaves, the player stops it, the service starts again: what is moved by then stays moved, and is counted.
+        function test_a_move_that_does_not_come_to_its_end_data() {
+            return [{ tag: "drive-gone", status: "failed", reason: "drive-gone" },
+                    { tag: "cancelled", status: "cancelled", reason: "" },
+                    { tag: "interrupted", status: "failed", reason: "interrupted" }]
+        }
+        function test_a_move_that_does_not_come_to_its_end(data) {
+            const there = drive()
+            const id = moves({ ids: [e1, e2, e3] }, there)
+            step(2)
+            if (data.tag === "drive-gone") {
+                GameData.mockSetDrives({})
+                step(1)
+            } else if (data.tag === "cancelled") {
+                compare(ask("cancelJob", id)[0], "ok")
+            } else {
+                GameData.mockRestart()
+            }
+            tryVerify(() => GameData.known && GameData.job(id).state === "finished", 2000)
+            const job = GameData.job(id)
+            compare([job.kind, job.location, job.status, job.reason, job.moved], ["rom-move", there, data.status, data.reason, 2])
+            verify(job.bytesMoved > 0 && job.bytesMoved < job.bytesTotal)
+            compare([held(there).entries, held("internal").entries], [2, total - 2], "no game is lost")
+            step(1)
+            compare(held(there).entries, 2, "nothing goes on")
+        }
+
+        function test_what_a_move_refuses() {
+            const there = drive()
+            const absent = "0".repeat(31) + "9"
+            compare(ask("move", {}, "elsewhere"), ["invalid-argument", ""])
+            compare(ask("move", { colour: "red" }, there), ["invalid-argument", ""])
+            compare(ask("move", {}, absent), ["not-found", ""])
+            GameData.mockSetDrives({ "vol-a": "read-only" })
+            compare(ask("move", {}, there), ["read-only", ""])
+            GameData.mockSetDrives({})
+            compare(ask("move", {}, there), ["unavailable", ""])
+            GameData.mockSetDrives({ "vol-a": "free" })
+            compare(ask("move", { ids: [absent] }, there), ["ok", ""], "no such game: no job")
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            compare(ask("move", {}, there), ["not-allowed", ""])
+            compare(GameData.jobs.length, 0)
+        }
+
         // What AddLocation refuses comes as the service's word, with no location and nothing changed.
         function test_a_drive_that_cannot_be_a_location_data() {
             return ["read-only", "unsupported", "twin", "no-space", "failed"].map(word => ({ tag: word }))

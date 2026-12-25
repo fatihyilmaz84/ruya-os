@@ -20,21 +20,23 @@
 //! reads the plan again under it. To drop what is settled the plan is read anew under `job`
 //! (`Shared::try_job`).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::collection::Shared;
+use crate::drive_sets::holds_only;
 use crate::fsio::{SetFolders, StateStore, PENDING_FILE};
 use crate::index::Index;
 use crate::layout::{self, NEEDS_SYSTEM_DIR};
 use crate::status::Status;
 
 /// One planned set of `pending.json`: a set an import fills or a Delete removes is at `<dir>/<id>`
-/// (the sweep removes it when the index does not place its entry there); a set SetSystem moves (`from`) goes from
-/// `<from>/<id>` to `<dir>/<id>` (the sweep puts it where the index says).
+/// (it goes when the index does not place its entry there); a set SetSystem moves (`from`) goes from
+/// `<from>/<id>` to `<dir>/<id>`. An entry can have several, of changes whose end was not written: they are
+/// settled together ([`settle_set`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingSet {
@@ -48,6 +50,11 @@ pub struct PendingSet {
 }
 
 impl PendingSet {
+    /// Whether it is in the internal collection.
+    fn is_inside(&self) -> bool {
+        self.location.is_none()
+    }
+
     /// Whether it is at the location `place`.
     pub(crate) fn is_at(&self, place: &str) -> bool {
         self.location.as_deref() == Some(place)
@@ -100,7 +107,7 @@ fn read_sets(store: &dyn StateStore) -> Result<Vec<PendingSet>, String> {
 }
 
 /// The plan of the running change (an import job, a Delete, a SetSystem), in `pending.json`: the
-/// sets an earlier change or the sweep kept for the next start, which every write keeps.
+/// sets an earlier change or the sweep kept for a look or the next start, which every write keeps.
 pub(crate) struct Plan {
     kept: Vec<PendingSet>,
 }
@@ -153,48 +160,71 @@ impl Plan {
         self.kept.len() == before || clear_pending(store, &self.kept)
     }
 
-    /// Write the kept sets and `own`, before anything of `own` is touched.
-    pub(crate) fn write(&self, store: &mut dyn StateStore, own: &[PendingSet]) -> io::Result<()> {
-        let pending: Vec<PendingSet> = self.kept.iter().chain(own).cloned().collect();
-        store.write_pending(&pending_text(&pending))
+    /// Write the kept sets and `own`, before anything of `own` is touched; one that is kept already is not
+    /// written twice, or a call that is made again and again while nothing can be settled would let the file
+    /// grow. A write that reports an error may have happened: a look is asked for, or `own` would stay planned
+    /// though nothing is changed.
+    pub(crate) fn write(
+        &self,
+        shared: &Shared,
+        store: &mut dyn StateStore,
+        own: &[PendingSet],
+    ) -> io::Result<()> {
+        let new = own.iter().filter(|s| !self.kept.contains(s));
+        let pending: Vec<PendingSet> = self.kept.iter().chain(new).cloned().collect();
+        let written = store.write_pending(&pending_text(&pending));
+        if written.is_err() {
+            shared.settle_inside_soon();
+        }
+        written
     }
 
     /// [`Self::write`] for the call `what`: `Failed` (logged) when it is not written.
     pub(crate) fn write_for(
         &self,
+        shared: &Shared,
         store: &mut dyn StateStore,
         own: &[PendingSet],
         what: &str,
     ) -> Result<(), Status> {
-        self.write(store, own).map_err(|e| {
+        self.write(shared, store, own).map_err(|e| {
             eprintln!("ruya-gamedata: {what}: {PENDING_FILE} not written, nothing changed: {e}");
             Status::Failed
         })
     }
 
-    /// The change is done (or wholly taken back): `pending.json` back to the kept sets.
-    pub(crate) fn end(&self, store: &mut dyn StateStore) {
-        clear_pending(store, &self.kept);
+    /// The change is done (or wholly taken back): `pending.json` back to the kept sets. When it cannot be
+    /// written a look is asked for ([`Shared::settle_inside_soon`]): a set that stays named keeps its game
+    /// from being moved.
+    pub(crate) fn end(&self, shared: &Shared, store: &mut dyn StateStore) {
+        if !clear_pending(store, &self.kept) {
+            shared.settle_inside_soon();
+        }
     }
 
-    /// The change of sets that moved is done: `pending.json` back to the kept sets, without an
-    /// earlier move of a set of `moved` (its folder is where this change put it and the index
-    /// says), and with the moves of `left`, whose folders are not where the index says.
+    /// The change of sets that moved in the internal collection is done: `pending.json` back to the kept sets,
+    /// without an earlier move there of a set of `moved` (its folder is where this change put it and the index
+    /// says; what is planned of it on a drive stays), and with the moves of `left`, whose folders are not where the index says: a look is asked for
+    /// that puts them there.
     pub(crate) fn end_moves(
         &self,
+        shared: &Shared,
         store: &mut dyn StateStore,
         moved: &[PendingSet],
         left: &[PendingSet],
     ) {
         let over: HashSet<&str> = moved.iter().map(|s| s.id.as_str()).collect();
-        let kept = |s: &&PendingSet| s.from.is_none() || !over.contains(s.id.as_str());
+        let is_over = |s: &PendingSet| s.is_inside() && s.from.is_some();
+        let kept = |s: &&PendingSet| !is_over(s) || !over.contains(s.id.as_str());
         let sets: Vec<PendingSet> = self.kept.iter().filter(kept).chain(left).cloned().collect();
-        clear_pending(store, &sets);
+        if !clear_pending(store, &sets) || !left.is_empty() {
+            shared.settle_inside_soon();
+        }
     }
 }
 
 /// Write `pending.json` back to `kept` (the sets an earlier change or the sweep left for the next
-/// start; empty when there are none). A failure is logged: the next start finds every set it
+/// start; empty when there are none). A failure is logged: the next settling finds every set it
 /// names in the index, or removes it, and empties it then. Whether it is written.
 fn clear_pending(store: &mut dyn StateStore, kept: &[PendingSet]) -> bool {
     store
@@ -212,24 +242,21 @@ pub struct Swept {
     pub unlisted: usize,
     /// The sets a SetSystem moved whose folder is now where the index says (`PendingSet::from`).
     pub moved: usize,
-    /// `pending.json` was kept for the next start (why, logged).
+    /// `pending.json` still names sets of the internal collection (why, logged).
     pub kept: bool,
+    /// Another try may settle those (`Shared::settle_inside_later`): the index and the plan are known, and a
+    /// folder or the plan was not written.
+    pub again: bool,
     /// The index that was read could not be flushed: a power cut can bring an older one back, so nothing was
     /// removed by it, and nothing may be (`Shared::doubt_index`).
     pub in_doubt: bool,
 }
 
-/// The start-up sweep of the sets a change left (module docs): every set `pending.json` names loses
-/// its hidden folder `<dir>/.<id>` (never in the index), and its folder `<dir>/<id>` when `index`
-/// does not place its entry there, in the internal collection and in that folder (an import's set the index
-/// never got, a Delete's set the index no longer names, a set that was moved to a drive or was not moved
-/// from one). A set a SetSystem moved is put where `index` says: its folder renamed back to `<from>`
-/// or on to `<dir>` (`SetFolders::move_set`, the folders flushed once after all of them); when `index` no longer places it in the internal collection (a Delete after a
-/// move the plan kept), both `<from>/<id>` and `<dir>/<id>` are removed, as for any set the index
-/// does not name. `index` is `Some` only when the
-/// index read cleanly (the file read, and no entry left out): with a corrupt or partly read index
-/// nothing but hidden folders is removed or moved and `pending.json` is kept, so a sweep can never
-/// take a listed entry. A `pending.json` that does not read is kept and nothing is removed.
+/// The start-up sweep of the sets a change left (module docs): every set `pending.json` names in the
+/// internal collection is put where `index` says ([`settle_sets`]), and leaves the plan. `index` is `Some`
+/// only when the index read cleanly (the file read, and no entry left out): with a corrupt or partly read index
+/// nothing but hidden folders (`<dir>/.<id>`, never in the index) is removed and `pending.json` is kept, so a
+/// sweep can never take a listed entry. A `pending.json` that does not read is kept and nothing is removed.
 /// The same goes for an index that cannot be flushed first ([`Swept::in_doubt`]): the process before this
 /// one can have ended between the index's rename and its flush.
 /// Nothing outside what it names is ever looked at. A set on a drive stays in `pending.json` until its
@@ -256,70 +283,40 @@ pub fn sweep<C: SetFolders>(
         eprintln!("ruya-gamedata: sweep: the index is not flushed, no set is removed by it: {e}");
         (swept.in_doubt, index) = (true, None);
     }
-    let (sets, on_drives): (Vec<PendingSet>, Vec<PendingSet>) =
-        sets.into_iter().partition(|s| s.location.is_none());
-    let planned = on_drives.len();
-    let has = |place: &str| index.is_none_or(|i| i.places().iter().any(|p| p.id == place));
-    let on_drives: Vec<PendingSet> = on_drives
-        .into_iter()
-        .filter(|s| s.location.as_deref().is_some_and(has))
-        .collect();
-    if sets.is_empty() && on_drives.len() == planned {
-        return swept;
-    }
-    let mut all_done = true;
-    let mut changed_in: BTreeSet<&str> = BTreeSet::new();
-    for s in &sets {
-        if let Some(from) = &s.from {
-            let Some(index) = index else { continue };
-            changed_in.extend([from.as_str(), s.dir.as_str()]);
-            match sweep_move(fs, index, from, s) {
-                Ok(Settled::Moved) => swept.moved += 1,
-                Ok(Settled::Removed) => swept.unlisted += 1,
-                Err(why) => {
-                    eprintln!("ruya-gamedata: sweep: {}/{}: {why}", s.dir, s.id);
-                    all_done = false;
-                }
-            }
-            continue;
-        }
-        changed_in.insert(&s.dir);
-        match fs.remove_set(&s.dir, &layout::temp_set_name(&s.id)) {
-            Ok(()) => swept.named += 1,
-            Err(e) => {
-                eprintln!("ruya-gamedata: sweep: {}/.{} not removed: {e}", s.dir, s.id);
-                all_done = false;
+    let Some(index) = index else {
+        for s in sets.iter().filter(|s| s.is_inside() && s.from.is_none()) {
+            match fs.remove_set(&s.dir, &layout::temp_set_name(&s.id)) {
+                Ok(()) => swept.named += 1,
+                Err(e) => eprintln!("ruya-gamedata: sweep: {}/.{} not removed: {e}", s.dir, s.id),
             }
         }
-        let Some(index) = index else { continue };
-        if is_inside(index, &s.id, &s.dir) {
-            continue;
-        }
-        match fs.remove_set(&s.dir, &s.id) {
-            Ok(()) => swept.unlisted += 1,
-            Err(e) => {
-                eprintln!("ruya-gamedata: sweep: {}/{} not removed: {e}", s.dir, s.id);
-                all_done = false;
-            }
-        }
-    }
-    if !changed_in.is_empty() {
-        // Before the plan forgets them: a removed folder a power cut brought back would stay for ever.
-        if let Err(e) = fs.flush_moves(&changed_in) {
-            eprintln!("ruya-gamedata: sweep: the sets' folders are not flushed: {e}");
-            all_done = false;
-        }
-    }
-    if index.is_none() {
+        swept.kept = sets.iter().any(PendingSet::is_inside);
         eprintln!(
             "ruya-gamedata: the index did not read cleanly or is not flushed: {PENDING_FILE} is kept, no set folder is removed"
         );
-        swept.kept = true;
-    } else if all_done {
-        clear_pending(store, &on_drives);
-    } else {
-        swept.kept = true;
+        return swept;
+    };
+    let inside: Vec<&PendingSet> = sets.iter().filter(|s| s.is_inside()).collect();
+    let folders = folders_inside(index, &inside);
+    let (over, is_flushed) = settle_sets(fs, &inside, &folders);
+    for s in inside.iter().filter(|s| over.contains(&s.id)) {
+        let folder = folders.get(&s.id);
+        swept.named += usize::from(s.from.is_none());
+        match s.from {
+            Some(_) if folder.is_some() => swept.moved += 1,
+            None if folder == Some(&s.dir) => {}
+            _ => swept.unlisted += 1,
+        }
     }
+    let has = |place: &str| index.places().iter().any(|p| p.id == place);
+    let stays = |s: &&PendingSet| match s.location.as_deref() {
+        None => !is_flushed || !over.contains(&s.id),
+        Some(place) => has(place),
+    };
+    let left: Vec<PendingSet> = sets.iter().filter(stays).cloned().collect();
+    let is_written = left.len() == sets.len() || clear_pending(store, &left);
+    swept.again = !is_written || left.iter().any(PendingSet::is_inside);
+    swept.kept = swept.again;
     swept
 }
 
@@ -329,105 +326,221 @@ pub(crate) fn dirs_of<'s>(sets: impl IntoIterator<Item = &'s PendingSet>) -> BTr
     sets.into_iter().flat_map(both).collect()
 }
 
-/// Whether `index` places the entry `id` in the internal collection, in the system folder `dir`: then the
-/// folder there is its set. One whose entry is on a drive now was moved there (`relocate.rs`).
-fn is_inside(index: &Index, id: &str, dir: &str) -> bool {
-    index
-        .get(id)
-        .is_some_and(|e| e.place().is_none() && layout::folder_of(&e.system) == dir)
+/// The system folder of the internal collection where `index` places the entry `id`: the folder there is its
+/// set. `None` for no entry, and for one that is on a drive now: it was moved there (`relocate.rs`).
+fn folder_inside<'i>(index: &'i Index, id: &str) -> Option<&'i str> {
+    let entry = index.get(id).filter(|e| e.place().is_none())?;
+    Some(layout::folder_of(&entry.system))
 }
 
-/// Put the planned sets of the entries `ids` in the internal collection where the index says, as the next
-/// start's [`sweep`] would: each loses its hidden folder, and its folder unless the index places the entry
-/// there; then the plan drops them. What cannot be done now is left to that start. The caller holds
-/// `Shared::job`.
-pub(crate) fn settle_inside<C: SetFolders>(
-    shared: &Shared,
-    fs: &mut C,
-    store: &mut dyn StateStore,
-    ids: &[String],
-) {
-    let Ok(plan) = Plan::read(&*store, "a move") else {
-        return;
-    };
-    let planned: Vec<(PendingSet, bool)> = {
-        let Ok(c) = shared.read() else { return };
-        let Ok(index) = c.index() else { return };
-        if !shared.index_is_sure() {
-            return;
+/// [`folder_inside`] of the entries `sets` are of, by id; one that is not in it has no set there.
+fn folders_inside(index: &Index, sets: &[&PendingSet]) -> HashMap<String, String> {
+    let folder = |s: &&PendingSet| Some((s.id.clone(), folder_inside(index, &s.id)?.to_owned()));
+    sets.iter().filter_map(folder).collect()
+}
+
+/// Whose the folders are that the plan names and that are not the entry's set ([`settle_set`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Others<'a> {
+    /// The internal collection's: nobody else writes there, so they go. A hidden folder there is a copy that
+    /// did not get to its place, never the set.
+    Ours,
+    /// On a drive, which may have been at a PC since: beside the set they stay. When the index has the entry
+    /// somewhere else, a folder goes only while it holds nothing but the entry's files, which these are (none
+    /// when no entry has the id: then it goes). A hidden folder may be the set, which a Delete put aside.
+    Players(&'a [String]),
+}
+
+/// Put the set of the entry `id` where the index says, at one place (`fs`): in the system folder `folder`, or
+/// nowhere there. `planned` are **all** the sets the plan names of it at that place, settled together: a set of
+/// an earlier change that could not leave the plan can name the folder that a later one is to rename. So nothing
+/// is removed before the set is in its folder. Whether it is there now. It can be done again at any step, and lasts once the folders are flushed.
+pub(crate) fn settle_set<F: SetFolders + ?Sized>(
+    fs: &mut F,
+    id: &str,
+    planned: &[&PendingSet],
+    folder: Option<&str>,
+    others: Others<'_>,
+) -> io::Result<bool> {
+    let hidden = layout::temp_set_name(id);
+    // Where the plan says something of it may be: a SetSystem's two folders, or another change's and the hidden
+    // one in it.
+    let named: BTreeSet<(&str, &str)> = planned
+        .iter()
+        .flat_map(|s| match &s.from {
+            Some(from) => [(from.as_str(), id), (s.dir.as_str(), id)],
+            None => [(s.dir.as_str(), id), (s.dir.as_str(), hidden.as_str())],
+        })
+        .collect();
+    let Some(folder) = folder else {
+        for (dir, name) in named {
+            if let Others::Players(files @ [_, ..]) = others {
+                let is_ours = match set_at(fs, dir, name)? {
+                    Some(set) => holds_only(&set, files)?,
+                    None => true,
+                };
+                if !is_ours {
+                    eprintln!(
+                        "ruya-gamedata: {dir}/{name} on a drive holds other files now: it stays"
+                    );
+                    continue;
+                }
+            }
+            fs.remove_set(dir, name)?;
         }
-        let sets = plan
-            .kept
-            .iter()
-            .filter(|s| s.location.is_none() && s.from.is_none() && ids.contains(&s.id));
-        sets.map(|s| (s.clone(), is_inside(index, &s.id, &s.dir)))
-            .collect()
+        return Ok(false);
     };
-    let mut over: Vec<&PendingSet> = Vec::new();
-    for (s, is_inside) in &planned {
-        let mut cleared = fs.remove_set(&s.dir, &layout::temp_set_name(&s.id));
-        if !is_inside {
-            cleared = cleared.and_then(|()| fs.remove_set(&s.dir, &s.id));
+    let mut is_there = set_at(fs, folder, id)?.is_some();
+    if !is_there {
+        let mut found = Vec::new();
+        for (dir, name) in &named {
+            let may_be_it = *name == id || matches!(others, Others::Players(_));
+            if may_be_it && set_at(fs, dir, name)?.is_some() {
+                found.push((*dir, *name));
+            }
         }
-        match cleared {
-            Ok(()) => over.push(s),
-            Err(e) => eprintln!(
-                "ruya-gamedata: {}/{} is left to the next start: {e}",
-                s.dir, s.id
-            ),
+        match found[..] {
+            [] => {}
+            [(dir, name)] => {
+                if name != id {
+                    fs.place_set(dir, id)?;
+                }
+                if dir != folder {
+                    fs.move_set(dir, folder, id)?;
+                }
+                is_there = true;
+            }
+            _ => {
+                return Err(io::Error::other(
+                    "it is in two places, and neither is its own",
+                ))
+            }
+        }
+    }
+    if matches!(others, Others::Ours) {
+        for (dir, name) in named {
+            if (dir, name) != (folder, id) {
+                fs.remove_set(dir, name)?;
+            }
+        }
+    }
+    Ok(is_there)
+}
+
+/// The folder `<dir>/<name>`, `None` when nothing is there; an error for anything else at that name.
+fn set_at<F: SetFolders + ?Sized>(
+    fs: &mut F,
+    dir: &str,
+    name: &str,
+) -> io::Result<Option<ruya_fs::Dir>> {
+    match fs.open_set(dir, name) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        set => set.map(Some),
+    }
+}
+
+/// Put the planned `sets` of the internal collection where the index says (`folders`, [`folders_inside`]), the
+/// sets of each entry together ([`settle_set`]), and flush their folders: the one way for the start's [`sweep`]
+/// and for [`settle_inside`]. The ids that are settled, and whether that is flushed: then alone their sets may
+/// leave the plan. Why one is not is logged.
+fn settle_sets<F: SetFolders + ?Sized>(
+    fs: &mut F,
+    sets: &[&PendingSet],
+    folders: &HashMap<String, String>,
+) -> (HashSet<String>, bool) {
+    let mut by_id: BTreeMap<&str, Vec<&PendingSet>> = BTreeMap::new();
+    for s in sets {
+        by_id.entry(&s.id).or_default().push(s);
+    }
+    let mut over = HashSet::new();
+    let mut dirs: BTreeSet<&str> = BTreeSet::new();
+    for (id, planned) in by_id {
+        let folder = folders.get(id).map(String::as_str);
+        match settle_set(fs, id, &planned, folder, Others::Ours) {
+            Ok(_) => {
+                over.insert(id.to_owned());
+                dirs.extend(dirs_of(planned));
+                dirs.extend(folder);
+            }
+            Err(e) => eprintln!("ruya-gamedata: {id} in the collection stays planned: {e}"),
         }
     }
     if over.is_empty() {
-        return;
+        return (over, true);
     }
-    match fs.flush_moves(&dirs_of(over.iter().copied())) {
-        Ok(()) => drop(plan.forget(store, |s| over.contains(&s))),
-        Err(e) => eprintln!("ruya-gamedata: the collection is not flushed, the plan stays: {e}"),
+    // Before the plan forgets them: a removed folder a power cut brought back would stay for ever.
+    let flushed = fs.flush_moves(&dirs);
+    if let Err(e) = &flushed {
+        eprintln!("ruya-gamedata: the collection is not flushed, the plan stays: {e}");
     }
+    (over, flushed.is_ok())
 }
 
-/// A SetSystem's move between `<from>/<id>` and `<dir>/<id>` made to agree with `index`: the
-/// folder renamed to the system the index names (from wherever of the two it is); both folders
-/// removed when the index no longer names the entry. An entry the index names under a third
-/// folder is left as it is (an error: the plan is kept, nothing is guessed).
-fn sweep_move<C: SetFolders>(
+/// Put the planned sets of the entries `ids` (`None`: of all) in the internal collection where the index says,
+/// as the next start's [`sweep`] would ([`settle_sets`]); then the plan drops
+/// them. What cannot be done now stays planned; whether nothing does. The sets a running move copies are
+/// passed over. The caller holds `Shared::job`, and `Shared::placing` unless `ids` are its own.
+pub(crate) fn settle_inside<C: SetFolders + ?Sized>(
+    shared: &Shared,
     fs: &mut C,
-    index: &Index,
-    from: &str,
-    s: &PendingSet,
-) -> Result<Settled, String> {
-    let Some(entry) = index.get(&s.id).filter(|e| e.place().is_none()) else {
-        // No entry names it here any more (a Delete after the move, or it is on a drive now): neither
-        // folder is a set.
-        for dir in [from, s.dir.as_str()] {
-            fs.remove_set(dir, &s.id)
-                .map_err(|e| format!("{dir}/{} not removed: {e}", s.id))?;
+    store: &mut dyn StateStore,
+    ids: Option<&[String]>,
+) -> bool {
+    let Ok(plan) = Plan::read(&*store, "the planned sets") else {
+        return false;
+    };
+    let is_asked = |s: &&PendingSet| match ids {
+        Some(ids) => ids.contains(&s.id),
+        None => !shared.is_copied_to(None, &s.id),
+    };
+    let inside = plan.kept.iter().filter(|s| s.is_inside());
+    let planned: Vec<&PendingSet> = inside.filter(is_asked).collect();
+    let folders = {
+        let Ok(c) = shared.read() else { return false };
+        let Ok(index) = c.index() else { return false };
+        // As the start's: with an entry left out nobody knows which sets are not listed.
+        if !shared.index_is_sure() || (ids.is_none() && index.has_left_out()) {
+            return false;
         }
-        return Ok(Settled::Removed);
+        folders_inside(index, &planned)
     };
-    let want = layout::folder_of(&entry.system);
-    let other = if want == s.dir {
-        from
-    } else if want == from {
-        s.dir.as_str()
-    } else {
-        return Err(format!("the index files it under {want:?}: left as it is"));
-    };
-    moved_already(fs.move_set(other, want, &s.id))
-        .map(|()| Settled::Moved)
-        .map_err(|e| format!("not moved to {want}: {e}"))
+    let (over, is_flushed) = settle_sets(fs, &planned, &folders);
+    let is_all = planned.iter().all(|s| over.contains(&s.id));
+    is_flushed && plan.forget(store, |s| s.is_inside() && over.contains(&s.id)) && is_all
 }
 
-/// What the sweep did with a planned move.
-enum Settled {
-    /// The folder is where the index says.
-    Moved,
-    /// The index no longer names the entry: both folders are gone.
-    Removed,
+/// What the plan names in the internal collection, settled without a restart: due once an index write
+/// succeeds after one of unknown end, which had every change leave its sets where they were
+/// (`Shared::write`). For the thread that looks for the drives, on each look. Whether another try may do
+/// what this one could not; when a lock is taken whoever lets go of it asks for the next look.
+pub(crate) fn settle_left(
+    shared: &Shared,
+    fs: &mut dyn SetFolders,
+    store: &mut dyn StateStore,
+) -> bool {
+    if !shared.take_left_inside() {
+        return false;
+    }
+    // A move renames its copies into place under `placing` alone, before the index names them.
+    let placing = shared.try_placing_to_look().ok();
+    let job = placing.as_ref().and_then(|_| shared.job_or_look_later());
+    if job.is_none() {
+        shared.settle_inside_later();
+        return false;
+    }
+    if settle_inside(shared, fs, store, None) {
+        return false;
+    }
+    // One of unknown end again: the next good one asks.
+    let is_due = shared.index_is_sure();
+    if is_due {
+        shared.settle_inside_later();
+    }
+    is_due
 }
 
-/// A move whose source is not there is one that happened already (the take-back and the sweep,
-/// which may run after the rename): `Ok`. Any other answer as it is.
+/// A move whose source is not there is one that happened already (the take-back): `Ok`. Any other answer as
+/// it is.
 pub(crate) fn moved_already(moved: io::Result<()>) -> io::Result<()> {
     match moved {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
