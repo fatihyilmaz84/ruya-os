@@ -690,6 +690,42 @@ Item {
             tryVerify(() => child(app.page, "needsSystem").activeFocus)
         }
 
+        // One answer with every reason (RUY-2239): a file on a drive that is not there is no copy and did not fail. Each row says its
+        // own, and the focus goes to Choose a system, also when nothing failed.
+        function test_a_drive_that_is_away_is_no_copy() {
+            const ids = putFiles(4)
+            const app = openNeeds()
+            tryVerify(() => row(app, 1).activeFocus)
+            const answer = kept => {
+                app.page.focusRow(0)
+                if (app.page.chosenCount < app.page.files)
+                    press(Qt.Key_Return)
+                RomsManage.mockHold("SetSystem", true)
+                fileUnder(app, "PlayStation")
+                RomsManage.setSystemFinished(app.page.filing.call, "ok", kept)
+                RomsManage.mockHold("SetSystem", false)
+                tryVerify(() => app.page.result !== null)
+            }
+            answer([{ id: ids[0], reason: "failed" }, { id: ids[1], reason: "duplicate", twin: beta, twin_title: "Beta" }, { id: ids[2], reason: "unavailable" }])
+            const r = app.page.result
+            compare([r.filed, r.failed, r.away, r.copies], [1, 1, 1, 1])
+            compare(app.page.lineParts, ["1 game added to PlayStation.", "1 file was not added.", "1 file is on a drive that is not connected.",
+                                         "This file is a copy of a game you have."])
+            compare(line(app), "1 file is on a drive that is not connected. This file is a copy of a game you have.", "the first sentences give way")
+            compare(child(app.page, "needsLine").color, Theme.errorText)
+            const at = id => row(app, app.page.rows.findIndex(f => f.id === id))
+            compare(at(ids[2]).detail, "The drive is not connected.")
+            compare(at(ids[2]).detailColor, Theme.warningText)
+            compare(at(ids[1]).detail, "You already have this game: “Beta”.")
+            compare(at(ids[0]).detailColor, Theme.errorText)
+            tryVerify(() => child(app.page, "needsSystem").activeFocus)
+
+            answer([{ id: ids[0], reason: "unavailable" }, { id: ids[1], reason: "duplicate", twin: beta, twin_title: "Beta" }, { id: ids[2], reason: "unavailable" }])
+            compare(line(app), "2 files are on a drive that is not connected. This file is a copy of a game you have.")
+            compare(child(app.page, "needsLine").color, Theme.warningText)
+            tryVerify(() => child(app.page, "needsSystem").activeFocus)
+        }
+
         // While it works: the line in the sheet says so and A does nothing; B closes the picker, the page says it, and the answer
         // still comes there.
         function test_working_and_back() {
@@ -1283,6 +1319,10 @@ Item {
                 { name: "copies", n: 22, sizes: small, prepare: () => twins([0, 1]), finish: app => shotAnswered(app, true) },
                 { name: "copy", n: 1, prepare: () => twins([0]), finish: app => shotAnswered(app, true) },
                 { name: "mixed", n: 22, prepare: () => { twins([0]); RomsManage.mockKeep([idOf(1)]) }, finish: app => shotAnswered(app, true) },
+                { name: "away", n: 22, sizes: small, prepare: () => RomsManage.mockHold("SetSystem", true), finish: app => {
+                      choose(app, 22, true); fileUnder(app, "PlayStation")
+                      RomsManage.setSystemFinished(app.page.filing.call, "ok", [0, 1, 2].map(i => ({ id: idOf(i), reason: "unavailable" })))
+                      tryVerify(() => app.page.result !== null) } },
                 { name: "busy", n: 22, sizes: small, prepare: () => RomsManage.mockFail("SetSystem", "busy"), finish: app => shotAnswered(app) },
                 { name: "deleted", n: 22, sizes: small, finish: app => {
                       choose(app, 3); press(Qt.Key_Right); press(Qt.Key_Left); press(Qt.Key_Return)
