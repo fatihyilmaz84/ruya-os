@@ -154,9 +154,12 @@ Item {
                 .filter(h => h).map(h => h.verb).join("|")
         }
 
-        function start(section, scenario) {
+        // `prepare`: what is done before the sign-in.
+        function start(section, scenario, prepare) {
             tc.section = section
             Library.resetMockForTests(scenario)
+            if (prepare)
+                prepare()
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
             tc.shell = createTemporaryObject(shellComponent, host)
@@ -168,14 +171,28 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(Profiles, "activeProfile", "p2")
             tryVerify(() => find("homePlay").activeFocus || find("homeDetails").activeFocus, 5000, "Home has the focus after sign-in")
+            open(section)
+            if (!prepare)
+                tryVerify(() => grid().activeFocus && grid().count > 0, 5000, "the grid has focus")
+        }
+        // From Home.
+        function open(section) {
+            tc.section = section
             for (let i = 0; i < (section === "apps" ? 2 : 1); ++i)
                 keyClick(Qt.Key_PageDown)
             tryCompare(tc.shell, "currentPage", section)
-            tryVerify(() => grid().activeFocus && grid().count > 0, 5000, "the grid has focus")
         }
+        function goHome() {
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "")
+        }
+        function store(section, view) {
+            compare(Library.mockStoreView("p2", section, Object.assign(LibraryQuery.defaults(), view)), "ok")
+        }
+        function stored(section) { return LibraryQuery.choice(Library.mockStoredViews("p2")[section]) }
 
-        // From the grid's top row to the Search field, types `words` and finishes with Start.
-        function search(words) {
+        // From the grid's top row (or Clear filters) to the Search field, and its keyboard.
+        function openSearch() {
             if (!bar().activeFocus)
                 keyClick(Qt.Key_Up)
             tryVerify(() => bar().activeFocus)
@@ -184,6 +201,10 @@ Item {
             verify(part("filterSearch").activeFocus, "Search is the bar's first item")
             keyClick(Qt.Key_Return)
             tryVerify(() => entry() !== null && entry().activeFocus, 2000, "the keyboard is up")
+        }
+        // Types `words` and finishes with Start.
+        function search(words) {
+            openSearch()
             type(words)
             keyClick(Qt.Key_Menu)
             verify(!entry().shown)
@@ -229,6 +250,20 @@ Item {
             verify(part("filterSearch").activeFocus)
         }
 
+        // The keyboard takes no more words than can be stored.
+        function test_the_words_that_can_be_typed_can_be_stored() {
+            const longest = "a".repeat(LibraryQuery.longestQuery)
+            start("games", "", () => store("games", { query: longest }))
+            tryVerify(() => clearButton().activeFocus)
+            openSearch()
+            keyClick("b")
+            compare(entry().text, longest)
+            keyClick(Qt.Key_Backspace)
+            keyClick("b")
+            keyClick(Qt.Key_Menu)
+            tryVerify(() => stored("games").query === longest.slice(1) + "b", 1000, "stored")
+        }
+
         function test_nothing_matches_has_a_way_out_data() { return test_both_pages_data() }
         function test_nothing_matches_has_a_way_out(data) {
             start(data.tag, data.scenario)
@@ -264,10 +299,96 @@ Item {
 
         // The result was empty before the page had the focus: the page opens on Clear filters.
         function test_a_page_that_opens_with_no_match_starts_on_clear_filters() {
-            start("games", "")
-            page().choice = LibraryQuery.changed(page().choice, "query", "qqq")
-            page().toContent()
+            start("games", "", () => store("games", { query: "qqq" }))
             tryVerify(() => clearButton().activeFocus)
+        }
+
+        // ---- remembered per profile and page (RUY-1914; what is sent and what wins: tst_library_views.qml) ----
+
+        function test_each_page_opens_as_the_player_left_it() {
+            start("games", "manygames")
+            search("een")
+            page().choose(LibraryQuery.changed(page().choice, "size", "small"))
+            const ids = grid().ids
+            verify(ids.length > 1)
+            goHome()
+            open("apps")
+            compare(page().choice, LibraryQuery.defaults(), "Apps has its own")
+            page().choose(LibraryQuery.changed(page().choice, "sort", "name"))
+            goHome()
+            open("games")
+            compare([grid().ids, grid().columns, part("filterSearch").text], [ids, 7, "een"])
+            tryVerify(() => grid().activeFocus && grid().currentIndex === 0)
+            tryVerify(() => stored("games").query === "een" && stored("games").size === "small" && stored("apps").sort === "name")
+            page().clearFilters()
+            tryVerify(() => stored("games").query === "" && stored("games").size === "small", 2000, "the words go, the size stays")
+        }
+
+        // The profile's view is read late: until then the page shows no card, then the player's own from the first one on.
+        function test_no_default_view_before_the_players() {
+            start("games", "manygames", () => {
+                store("games", { sort: "name", size: "small", query: "een" })
+                Library.mockHoldViews(true)
+            })
+            tryVerify(() => find("gamesLoading").visible && find("gamesLoading").activeFocus)
+            compare([bar().visible, grid().visible, grid().count, noMatch().visible], [false, false, 0, false])
+            shownSpy.target = page()
+            shownSpy.clear()
+            Library.mockViewsDelayed("p2", 0)
+            tryVerify(() => grid().activeFocus && grid().count > 1)
+            compare([shownSpy.count, grid().currentIndex, page().choice.sort, grid().columns], [1, 0, "name", 7])
+            verify(bar().visible && !find("gamesLoading").visible)
+        }
+
+        // Another player under an open page, with the keyboard up: nothing of the one before stays, nor becomes theirs.
+        function test_a_profile_change_under_the_page() {
+            start("games", "manygames")
+            compare(Library.mockStoreView("p1", "games", { sort: "name" }), "ok")
+            search("nine")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => entry().activeFocus)
+            shownSpy.target = page()
+            shownSpy.clear()
+            Library.profile = "p1"
+            verify(!entry().shown)
+            compare([page().choice, grid().count, bar().visible], [LibraryQuery.defaults(), 0, false], "at once")
+            tryVerify(() => grid().activeFocus && grid().count > 1)
+            compare(page().choice.sort, "name")
+            compare(shownSpy.count, 2, "none, then p1's")
+            keyClick(Qt.Key_Menu)
+            compare(LibraryQuery.choice(Library.mockStoredViews("p1").games).query, "")
+            compare(stored("games").query, "nine")
+        }
+
+        // The drive with the chosen system goes and comes back: the filter does nothing meanwhile, and is there again.
+        function test_a_system_that_goes_and_comes_back_keeps_its_filter() {
+            start("games", "roms")
+            const psx = Library.games.find(g => g.romSystem === "psx").id + ""
+            page().choose(LibraryQuery.toggled(page().choice, "system", "psx"))
+            compare(grid().ids, [psx])
+            Library.mockRemoveItem(psx)
+            tryVerify(() => grid().count === Library.games.length && grid().count > 1)
+            tryVerify(() => !part("filterChip_system_psx"), 1000, "no chip")
+            goHome()
+            open("games")
+            Library.mockAddRom(psx, "Ashen Odyssey", "psx", "aa")
+            tryVerify(() => grid().ids.length === 1 && grid().ids[0] === psx)
+            tryVerify(() => part("filterChip_system_psx"))
+        }
+
+        // Toggles in the sheet, faster than the service: it ends with the last state.
+        function test_fast_toggles_end_with_the_last() {
+            start("games", "roms")
+            Library.mockViewSetDelayMs(40)
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("filterSheetRow_source_rom").activeFocus)
+            for (let i = 0; i < 7; ++i)
+                keyClick(Qt.Key_Return)
+            compare(page().choice.source, ["rom"])
+            tryVerify(() => Library.mockPendingReplies() === 0)
+            compare(stored("games").source, ["rom"])
+            verify(Library.mockViewSetCalls() <= 7)
         }
 
         // The one match goes by itself (an uninstall elsewhere), and a match comes.

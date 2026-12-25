@@ -39,6 +39,8 @@ public:
     void unpinItem(const QString &profile, const QString &item) override;
     void movePin(const QString &profile, const QString &item, uint index) override;
     void setItemHidden(const QString &profile, const QString &item, bool hidden) override;
+    void getViews(const QString &profile) override;
+    void setView(const QString &profile, const QString &page, const LibraryView &view) override;
 
 private:
     // Calls a Library1 method with args; done gets whether it answered with at least outArgs

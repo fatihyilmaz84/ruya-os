@@ -2,7 +2,6 @@
 //! contract's order, each answer, and whether `HomeChanged` follows with the profile's id. The cases
 //! (`api/cases/library-home.json`) are the ones the shell's mock is tested with too.
 
-use futures_lite::{future, StreamExt};
 use ruya_library::dbus::{LibraryIface, Sources, OBJECT_PATH};
 use serde_json::Value as Json;
 use zbus::export::serde::Serialize;
@@ -10,7 +9,7 @@ use zbus::zvariant::{DynamicType, OwnedValue};
 use zbus::{Connection, MessageStream};
 
 mod common;
-use common::{served, steam_read, Lister};
+use common::{served, signalled, steam_read, Lister};
 
 const CASES: &str = include_str!("../../../api/cases/library-home.json");
 const INTERFACE: &str = "org.ruyaos.Library1";
@@ -101,23 +100,6 @@ impl Bus {
         }
     }
 
-    /// The profiles `HomeChanged` named since the last look. A signal is sent before its call's
-    /// answer, so after an answer every one of them is here.
-    async fn home_changed(&mut self) -> Vec<String> {
-        let mut profiles = Vec::new();
-        while let Some(Some(message)) = future::poll_once(self.messages.next()).await {
-            let message = message.unwrap();
-            if message
-                .header()
-                .member()
-                .is_some_and(|m| m == "HomeChanged")
-            {
-                profiles.push(message.body().deserialize().unwrap());
-            }
-        }
-        profiles
-    }
-
     /// `GetHome` as a `home` step writes it.
     async fn home(&self, profile: &str) -> Json {
         type Record = std::collections::HashMap<String, OwnedValue>;
@@ -157,7 +139,11 @@ async fn run(case: &Json, items: Vec<String>) {
             // An installation call changes the list, which ItemsChanged tells.
             let changed = step["changed"].as_bool().unwrap_or(false);
             let want: &[&str] = if changed { &["p1"] } else { &[] };
-            assert_eq!(bus.home_changed().await, want, "HomeChanged, {at}");
+            assert_eq!(
+                signalled(&mut bus.messages, "HomeChanged").await,
+                want,
+                "HomeChanged, {at}"
+            );
         } else if let Some(gone) = step["gone"].as_str() {
             bus.items.retain(|i| i != gone);
             bus.read_sources().await;

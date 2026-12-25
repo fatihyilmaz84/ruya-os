@@ -310,6 +310,71 @@ struct LibraryHome
     }
 };
 
+// How a profile left one page of the library (Library1 "View record", RUY-1914). The default is what a page that was never
+// changed shows. The keys are the same in QML and on the wire.
+struct LibraryView
+{
+    QStringList source;
+    QStringList system;
+    QString query;
+    QString sort = QStringLiteral("played");
+    QString size = QStringLiteral("medium");
+
+    bool operator==(const LibraryView &o) const
+    {
+        return source == o.source && system == o.system && query == o.query && sort == o.sort && size == o.size;
+    }
+    bool operator!=(const LibraryView &o) const { return !(*this == o); }
+
+    QVariantMap toVariant() const
+    {
+        return {
+            {QStringLiteral("source"), source},
+            {QStringLiteral("system"), system},
+            {QStringLiteral("query"), query},
+            {QStringLiteral("sort"), sort},
+            {QStringLiteral("size"), size},
+        };
+    }
+    // A key that is not there has its default.
+    static LibraryView fromVariant(const QVariantMap &v)
+    {
+        LibraryView view;
+        view.source = v.value(QStringLiteral("source")).toStringList();
+        view.system = v.value(QStringLiteral("system")).toStringList();
+        view.query = v.value(QStringLiteral("query")).toString();
+        view.sort = v.value(QStringLiteral("sort"), view.sort).toString();
+        view.size = v.value(QStringLiteral("size"), view.size).toString();
+        return view;
+    }
+};
+
+// A profile's views by page ("games", "apps"): a page whose view is the default one is absent.
+class LibraryViews
+{
+public:
+    LibraryView value(const QString &page) const { return m_views.value(page); }
+    void set(const QString &page, const LibraryView &view)
+    {
+        if (view == LibraryView())
+            m_views.remove(page);
+        else
+            m_views.insert(page, view);
+    }
+    bool operator==(const LibraryViews &o) const { return m_views == o.m_views; }
+
+    QVariantMap toVariant() const
+    {
+        QVariantMap out;
+        for (auto it = m_views.cbegin(); it != m_views.cend(); ++it)
+            out.insert(it.key(), it->toVariant());
+        return out;
+    }
+
+private:
+    QMap<QString, LibraryView> m_views;
+};
+
 // Transport behind the Library QML singleton: org.ruyaos.Library1 over D-Bus, or a mock.
 // Results arrive asynchronously through signals.
 class LibraryBackend : public QObject
@@ -362,6 +427,10 @@ public:
     virtual void unpinItem(const QString &profile, const QString &item) = 0;
     virtual void movePin(const QString &profile, const QString &item, uint index) = 0;
     virtual void setItemHidden(const QString &profile, const QString &item, bool hidden) = 0;
+    // RUY-1914, the profile's library views. getViews answers with viewsAnswered; setView (all of the page's view) with
+    // viewSet, after viewsChanged when the views changed.
+    virtual void getViews(const QString &profile) = 0;
+    virtual void setView(const QString &profile, const QString &page, const LibraryView &view) = 0;
 
 signals:
     // The list of `profile`. status: "ok"; "reading" (ADR-065: the items known so far, a first read has not ended, and
@@ -394,6 +463,11 @@ signals:
                           bool hidden);
     // Library1 HomeChanged.
     void homeChanged(const QString &profile);
+    // views: empty unless status is "ok". status here and in viewSet: a Library1 status string.
+    void viewsAnswered(const QString &profile, const QString &status, const LibraryViews &views);
+    void viewSet(const QString &profile, const QString &page, const QString &status);
+    // Library1 ViewsChanged.
+    void viewsChanged(const QString &profile);
 
 protected:
     // Replies can arrive out of order: number each ListItems request when it is sent and report a
@@ -427,7 +501,15 @@ protected:
         if (m_homeSeq.accept(request))
             emit homeAnswered(profile, status, home);
     }
-    // MatchRom replies, the same way: the newest question is the one that counts (one package page asks at a time).
+    // GetViews replies: only the newest request's counts. A change of the views asks again, so an answer to an older request
+    // may be from before it.
+    quint64 beginViewsRequest() { return m_viewsSeq.begin(); }
+    void deliverViews(quint64 request, const QString &profile, const QString &status, const LibraryViews &views)
+    {
+        if (m_viewsSeq.acceptLatest(request))
+            emit viewsAnswered(profile, status, views);
+    }
+    // MatchRom replies, the same way as the others: the newest question is the one that counts (one package page asks at a time).
     quint64 beginMatchRequest() { return m_matchSeq.begin(); }
     void deliverMatch(quint64 request, const QString &system, const QStringList &sha1s, const QString &status,
                       const QStringList &entries)
@@ -441,5 +523,6 @@ private:
     RequestSequence m_runnersSeq;
     RequestSequence m_imageAppsSeq;
     RequestSequence m_homeSeq;
+    RequestSequence m_viewsSeq;
     RequestSequence m_matchSeq;
 };

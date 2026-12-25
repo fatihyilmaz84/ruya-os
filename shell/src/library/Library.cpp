@@ -39,6 +39,8 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
     connect(m_backend.get(), &LibraryBackend::itemsChanged, this, [this] {
         m_backend->listItems(m_profile);
         readHome(); // which pins and hidden items are served, and under which ids, follows the list
+        if (m_viewsFailed)
+            readViews();
     });
     connect(m_backend.get(), &LibraryBackend::rescanFinished, this, &Library::rescanned);
     connect(m_backend.get(), &LibraryBackend::runnersListed, this, [this](const QList<LibraryRunner> &runners) {
@@ -120,6 +122,38 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
                 if (profile == m_profile)
                     emit homeCallFinished(call, target, status, hidden);
             });
+    connect(m_backend.get(), &LibraryBackend::viewsAnswered, this,
+            [this](const QString &profile, const QString &status, LibraryViews views) {
+                if (profile != m_profile)
+                    return;
+                m_viewsFailed = status != QLatin1String("ok");
+                if (m_viewsFailed && m_viewsLoaded)
+                    return;
+                for (auto write = m_viewWrites.cbegin(); write != m_viewWrites.cend(); ++write) {
+                    if (write.key().first == profile)
+                        views.set(write.key().second, write->view);
+                }
+                setViews(views, true);
+            });
+    connect(m_backend.get(), &LibraryBackend::viewsChanged, this, [this](const QString &profile) {
+        if (profile == m_profile)
+            readViews();
+    });
+    connect(m_backend.get(), &LibraryBackend::viewSet, this,
+            [this](const QString &profile, const QString &page, const QString &status) {
+                const auto write = m_viewWrites.find({profile, page});
+                if (write == m_viewWrites.end())
+                    return;
+                const bool stored = status == QLatin1String("ok");
+                if (!stored)
+                    qWarning("ruya-shell: the view of %s was not stored: %s", qPrintable(page), qPrintable(status));
+                if (write->view != write->sent)
+                    sendView(profile, page);
+                else if (stored || profile != m_profile)
+                    m_viewWrites.erase(write);
+                else
+                    write->open = false;
+            });
     m_backend->listItems(m_profile);
     m_backend->listRunners();
     m_backend->listImageApps();
@@ -177,10 +211,14 @@ void Library::setProfile(const QString &profile)
     setItemsLoaded(false);      // first: a Home without rows and a library that is whole read as an empty one
     setHome(LibraryHome(), false);
     m_waitingHome.reset();
+    m_viewWrites.removeIf([](ViewWrites::iterator write) { return !write->open; });
+    m_viewsFailed = false;
+    setViews(LibraryViews(), profile.isEmpty());
     emit profileChanged();
     followUsage();
     m_backend->listItems(profile);
     readHome();
+    readViews();
 }
 
 void Library::setItemsLoaded(bool loaded)
@@ -207,6 +245,43 @@ void Library::setHome(const LibraryHome &home, bool loaded)
     for (const LibraryHomeRow &r : home.rows)
         m_homeRows.append(QVariantMap{{QStringLiteral("id"), r.id}, {QStringLiteral("hidden"), r.hidden}});
     emit homeChanged();
+}
+
+void Library::readViews()
+{
+    if (!m_profile.isEmpty())
+        m_backend->getViews(m_profile);
+}
+
+void Library::setViews(const LibraryViews &views, bool loaded)
+{
+    if (views == m_views && loaded == m_viewsLoaded)
+        return;
+    m_views = views;
+    m_viewsLoaded = loaded;
+    emit viewsChanged();
+}
+
+void Library::setView(const QString &page, const QVariantMap &view)
+{
+    const LibraryView next = LibraryView::fromVariant(view);
+    if (m_profile.isEmpty() || next == m_views.value(page))
+        return;
+    ViewWrite &write = m_viewWrites[{m_profile, page}];
+    write.view = next;
+    if (!write.open)
+        sendView(m_profile, page);
+    LibraryViews views = m_views;
+    views.set(page, next);
+    setViews(views, m_viewsLoaded);
+}
+
+void Library::sendView(const QString &profile, const QString &page)
+{
+    ViewWrite &write = m_viewWrites[{profile, page}];
+    write.sent = write.view;
+    write.open = true;
+    m_backend->setView(profile, page, write.sent);
 }
 
 void Library::setHomeRowHidden(const QString &row, bool hidden)
@@ -292,6 +367,48 @@ void Library::mockSetHomeRows(const QString &profile, const QVariantList &rows)
         list.append({m.value(QStringLiteral("id")).toString(), m.value(QStringLiteral("hidden")).toBool()});
     }
     mock->setHomeRows(profile, list);
+}
+
+void Library::mockViewsDelayed(const QString &profile, int ms)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->getViewsDelayed(profile, ms);
+}
+
+void Library::mockHoldViews(bool hold)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->holdViews(hold);
+}
+
+void Library::mockFailViewCalls(const QStringList &calls)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->setFailingViewCalls(calls);
+}
+
+void Library::mockViewSetDelayMs(int ms)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->setViewSetDelayMs(ms);
+}
+
+QString Library::mockStoreView(const QString &profile, const QString &page, const QVariantMap &view)
+{
+    auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get());
+    return mock ? mock->storeView(profile, page, LibraryView::fromVariant(view)) : QString();
+}
+
+QVariantMap Library::mockStoredViews(const QString &profile) const
+{
+    auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get());
+    return mock ? mock->storedViews(profile).toVariant() : QVariantMap();
+}
+
+int Library::mockViewSetCalls() const
+{
+    auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get());
+    return mock ? mock->viewSetCalls() : 0;
 }
 
 void Library::rebuild(bool listed)

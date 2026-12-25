@@ -6,15 +6,16 @@ use std::path::Path;
 use ruya_contract_test::profiles1::Profiles1;
 use ruya_library::added::ADDED_FILE;
 use ruya_library::choices::CONSOLE_FILE;
-use ruya_library::dbus::{follow_profiles, LibraryIface, Sources, OBJECT_PATH};
+use ruya_library::dbus::{follow_profiles, Dict, LibraryIface, Sources, OBJECT_PATH};
 use serde_json::Value as Json;
 use zbus::object_server::InterfaceRef;
+use zbus::zvariant::Value;
 use zbus::Connection;
 
 mod common;
 use common::{listed, steam_read, Lister};
 
-/// The library of a console where p1, p2 and `all-profiles` (a valid id) have a Home, Steam games
+/// The library of a console where p1, p2 and `all-profiles` (a valid id) have a Home, a view, Steam games
 /// a copy moved aside and a write that never ended, and the console its Play with layer with a copy.
 struct Library {
     iface: InterfaceRef<LibraryIface>,
@@ -56,6 +57,8 @@ impl Library {
                 assert!(lib
                     .change_home(profile, |home, _| home.set_row_hidden("continue", true))
                     .unwrap());
+                let view = Dict::from([("query".to_owned(), Value::from("x").try_into().unwrap())]);
+                assert_eq!(lib.set_page_view(profile, "games", &view), Ok(true));
             });
             library.write(&format!("{profile}.json.corrupt-1700000000"), "{");
             library.write(&format!("{profile}.json.tmp"), "{");
@@ -121,6 +124,8 @@ impl Library {
                 want.1,
                 "{profile}'s Home, {at}"
             );
+            let views = self.with(|lib| lib.views(profile)).unwrap();
+            assert_eq!(!views.is_empty(), want.1, "{profile}'s views, {at}");
         }
         let console = std::fs::read_to_string(self.state.path().join(CONSOLE_FILE));
         assert_eq!(console.unwrap(), CONSOLE, "{at}");

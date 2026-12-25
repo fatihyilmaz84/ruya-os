@@ -301,6 +301,11 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_temporaryGuests.clear();
     m_homes.clear();
     m_failingHome.clear();
+    m_views.clear();
+    m_failingViews.clear();
+    m_holdViews = false;
+    m_viewSetDelayMs = 0;
+    m_viewSetCalls = 0;
     listRunners();
     setImageApps(scenario == QLatin1String("firstparty") ? QStringList{QStringLiteral("org.ruyaos.RomManager")} : QStringList());
     // "art:<dir>": the default library, each item with a picture from <dir> (tests only, T-281).
@@ -1350,6 +1355,69 @@ void MockLibraryBackend::setItemHidden(const QString &profile, const QString &it
 {
     changeHome(profile, QStringLiteral("SetItemHidden"), item, hidden,
                [&](MockHomeLayout &home, const MockHomeLayout::Holders &seen) { return home.setItemHidden(item, hidden, seen); });
+}
+
+namespace {
+// ruya-library's bounds of a view (views.rs); api/cases/library-views.json holds both to them.
+bool validView(const QString &page, const LibraryView &view)
+{
+    const auto validList = [](const QStringList &list, int most) {
+        static const QRegularExpression value(QStringLiteral("\\A[a-z0-9_-]{1,32}\\z"));
+        return list.size() <= most && QSet<QString>(list.cbegin(), list.cend()).size() == list.size()
+            && std::all_of(list.cbegin(), list.cend(), [&](const QString &v) { return value.match(v).hasMatch(); });
+    };
+    const QList<uint> query = view.query.toUcs4();
+    const auto isControl = [](uint c) { return QChar::category(c) == QChar::Other_Control; };
+    return QStringList{QStringLiteral("games"), QStringLiteral("apps")}.contains(page)
+        && validList(view.source, 8) && validList(view.system, 64)
+        && query.size() <= 100 && std::none_of(query.cbegin(), query.cend(), isControl)
+        && QStringList{QStringLiteral("played"), QStringLiteral("name"), QStringLiteral("added")}.contains(view.sort)
+        && QStringList{QStringLiteral("medium"), QStringLiteral("small")}.contains(view.size);
+}
+}
+
+void MockLibraryBackend::getViews(const QString &profile)
+{
+    if (m_holdViews)
+        beginViewsRequest();        // sent, and never answered
+    else
+        getViewsDelayed(profile, 0);
+}
+
+void MockLibraryBackend::getViewsDelayed(const QString &profile, int ms)
+{
+    const quint64 request = beginViewsRequest();
+    const QString status = m_failingViews.contains(QLatin1String("GetViews")) ? QStringLiteral("failed")
+        : validProfileId(profile)                                              ? QStringLiteral("ok")
+                                                                               : QStringLiteral("invalid");
+    const LibraryViews views = status == QLatin1String("ok") ? m_views.value(profile) : LibraryViews();
+    ++m_pending;
+    QTimer::singleShot(ms, this, [this, request, profile, status, views] {
+        --m_pending;
+        deliverViews(request, profile, status, views);
+    });
+}
+
+QString MockLibraryBackend::storeView(const QString &profile, const QString &page, const LibraryView &view)
+{
+    if (!validProfileId(profile) || !validView(page, view))
+        return QStringLiteral("invalid");
+    if (m_views.value(profile).value(page) != view) {
+        m_views[profile].set(page, view);
+        emit viewsChanged(profile);
+    }
+    return QStringLiteral("ok");
+}
+
+void MockLibraryBackend::setView(const QString &profile, const QString &page, const LibraryView &view)
+{
+    ++m_viewSetCalls;
+    ++m_pending;
+    QTimer::singleShot(m_viewSetDelayMs, this, [this, profile, page, view] {
+        --m_pending;
+        const bool fails = m_failingViews.contains(QLatin1String("SetView"));
+        emit viewSet(profile, page, fails ? QStringLiteral("failed") : storeView(profile, page, view));
+    });
 }
 
 void MockLibraryBackend::rescan(const QString &)
