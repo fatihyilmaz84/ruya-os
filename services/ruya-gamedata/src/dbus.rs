@@ -21,22 +21,25 @@ use zbus::zvariant::{OwnedValue, Value};
 
 use ruya_fd_door::open::ViewOpener;
 use ruya_ids::ArtRole;
-use ruya_jobs::record::{ROM_IMPORT, ROM_MOVE, STATUS_FAILED};
+use ruya_jobs::record::{ROM_CHECK, ROM_IMPORT, ROM_MOVE, STATUS_FAILED};
+use ruya_systems::Systems;
 
 use crate::art::{ArtStore, Tokens};
 use crate::changes::ChangedIds;
+use crate::check;
+use crate::check_job::{self, CheckJob};
 use crate::collection::{self, Candidate, Collection, Location, Shared, SystemCount};
 use crate::fsio::{CollectionDir, StateDir};
 use crate::ident::{self, Tables};
 use crate::import::{self, HelperRun, ImportArgs, ImportIo};
-use crate::index::{Entry, EntryState, Filter, ManageFilter, INTERNAL_LOCATION};
+use crate::index::{Entry, EntryState, Filter, ManageFilter, Place, INTERNAL_LOCATION};
 use crate::jobs::{
     now_secs, on_own_thread, Change, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_COLLECTION, REASON_HELPER,
 };
-use crate::location_changes::{self, DriveRow};
+use crate::location_changes::{self, Added, DriveRow, Found};
 #[cfg(target_os = "linux")]
 use crate::locations::EntryDoors;
-use crate::locations::{self, DriveSource, MediaDrives, News, Reach};
+use crate::locations::{self, DriveSource, MediaDrives, Mounted, News, Reach};
 use crate::manage::{self, Fix};
 use crate::missed::Missed;
 use crate::move_job::{self, Asked, MoveJob};
@@ -285,20 +288,35 @@ impl GameDataIface {
         }
     }
 
-    /// AddLocation on `volumes`, after its checks: the status, the location's id, and what to
-    /// announce. Blocking, for as long as the drive takes.
-    fn add_location_on(&self) -> impl FnOnce(&[Volume], &str) -> (String, String, News) + Send {
-        let (shared, jobs) = (self.shared(), self.jobs());
-        let (drives, state) = (self.drives(), self.folders.state.clone());
-        move |volumes, volume| {
-            let added = location_changes::candidate(volumes, &drives.media, volume).and_then(|v| {
-                let mut store = open_state("AddLocation", &state)?;
-                location_changes::add(&shared, &jobs, &drives, &mut store, &v)
+    /// AddLocation on `volumes` for the profile `owner`, after its checks: the reply (the status, the
+    /// location's id and its check's), and what to announce, also of a location whose check did not start.
+    /// Blocking, for as long as the drive takes; the check goes on by itself, and `announce` is told the ids
+    /// of each of its batches.
+    fn add_location_on(
+        &self,
+        announce: impl Fn(Vec<String>) + Send + 'static,
+    ) -> impl FnOnce(&[Volume], &str, &str) -> ((String, String, String), News) + Send {
+        let start = CheckStart {
+            shared: self.shared(),
+            jobs: self.jobs(),
+            state: self.folders.state.clone(),
+            drives: self.drives(),
+            socket: self.places.socket.clone(),
+        };
+        move |volumes, volume, owner| {
+            let mut announce = Some(announce);
+            let mut check = |place: &Place, at, found| {
+                // Called once at most.
+                let announce = announce.take().ok_or(Status::Failed)?;
+                launch_check(start.clone(), owner, place, at, found, announce).map(|(job, _)| job)
+            };
+            let media = &start.drives.media;
+            let added = location_changes::candidate(volumes, media, volume).and_then(|v| {
+                let mut store = open_state("AddLocation", &start.state)?;
+                let (shared, jobs) = (&start.shared, &start.jobs);
+                location_changes::add(shared, jobs, &start.drives, &mut store, &v, &mut check)
             });
-            match added {
-                Ok(added) => (Status::Ok.as_str().to_owned(), added.location, added.news),
-                Err(status) => (status.as_str().to_owned(), String::new(), News::default()),
-            }
+            added_reply(added)
         }
     }
 
@@ -653,6 +671,27 @@ fn locations_in(
     reply(located())
 }
 
+/// AddLocation's reply, and what to announce: the location whose check did not start is there all the same.
+fn added_reply(added: Result<Added, Status>) -> ((String, String, String), News) {
+    let refused = |status: Status| (status.as_str().to_owned(), String::new(), String::new());
+    match added {
+        Ok(added) => match added.job {
+            Ok(job) => (
+                (Status::Ok.as_str().to_owned(), added.location, job),
+                added.news,
+            ),
+            Err(why) => {
+                eprintln!(
+                    "ruya-gamedata: AddLocation: the location is added, its check does not start: {}",
+                    why.as_str()
+                );
+                (refused(Status::Failed), added.news)
+            }
+        },
+        Err(status) => (refused(status), News::default()),
+    }
+}
+
 fn remove_location_in(
     shared: &Shared,
     jobs: &Jobs,
@@ -967,6 +1006,62 @@ fn launch_move(
         }
     };
     let thread = on_own_thread(&jobs, &shared, ("move", &job), REASON_COLLECTION, work)?;
+    Ok((job, thread))
+}
+
+/// What a check's start needs off the bus's executor.
+#[derive(Clone)]
+struct CheckStart {
+    shared: Arc<Shared>,
+    jobs: Arc<Jobs>,
+    state: PathBuf,
+    drives: MediaDrives,
+    /// The import helper's socket.
+    socket: PathBuf,
+}
+
+/// Start the check of what was `found` at the location `place`, on the drive attached as `at`, for `owner`,
+/// as [`launch_move`] starts a move.
+fn launch_check(
+    start: CheckStart,
+    owner: &str,
+    place: &Place,
+    at: Mounted,
+    found: Found,
+    announce: impl Fn(Vec<String>) + Send + 'static,
+) -> Result<(String, std::thread::JoinHandle<()>), Status> {
+    let (shared, jobs) = (Arc::clone(&start.shared), Arc::clone(&start.jobs));
+    let goes = (place.name.as_str(), place.id.as_str());
+    let (job, control) = jobs.start(ROM_CHECK, owner, goes, 0, now_secs())?;
+    let asked = check_job::Asked {
+        location: place.id.clone(),
+        at,
+        found,
+    };
+    let id = job.clone();
+    let work = move || {
+        let Ok(mut store) = open_state("a check", &start.state) else {
+            let reason = REASON_COLLECTION;
+            start.jobs.finish(&id, STATUS_FAILED, reason, now_secs());
+            return;
+        };
+        let run = CheckJob {
+            shared: &start.shared,
+            jobs: &start.jobs,
+            id: &id,
+            control: &control,
+            drives: &start.drives,
+            store: &mut store,
+            announce: &announce,
+            limits: check_job::Limits::SERVICE,
+            index_cap: crate::index::MAX_INDEX,
+        };
+        let mut ask = |home: &ruya_fs::Dir, sets, systems: &Systems, told: &mut check::Told<'_>| {
+            check::ask(&start.socket, &control, home, sets, systems, told)
+        };
+        run.run(&mut ask, asked, &now_secs);
+    };
+    let thread = on_own_thread(&jobs, &shared, ("rom-check", &job), REASON_COLLECTION, work)?;
     Ok((job, thread))
 }
 
@@ -1375,7 +1470,7 @@ macro_rules! gamedata_interface {
             }
 
             /// Off the executor after its checks and one `ListVolumes` of Devices1; announced, then
-            /// answered. There is nothing to check yet, so no job (RUY-2238).
+            /// answered. The check's thread announces each batch.
             async fn add_location(
                 &self,
                 #[zbus(connection)] connection: &zbus::Connection,
@@ -1395,11 +1490,14 @@ macro_rules! gamedata_interface {
                         return refused(Status::NotFound);
                     }
                 };
-                let add = self.add_location_on();
-                let (status, location, news) =
-                    blocking::unblock(move || add(&volumes, &volume)).await;
+                let connection = connection.clone();
+                let add = self.add_location_on(move |added| {
+                    announce_blocking(&connection, ChangedIds { added, ..ChangedIds::default() });
+                });
+                let (reply, news) =
+                    blocking::unblock(move || add(&volumes, &volume, &owner)).await;
                 Self::announce_locations(&emitter, news).await;
-                (status, location, String::new())
+                reply
             }
 
             /// As `fix_match`.
@@ -1862,6 +1960,23 @@ mod tests {
         crate::testsupport::volume("v1", "6257-3969", "STICK")
     }
 
+    /// The job that `started` for p1, the only one, once its thread is over: what its record has under `keys`.
+    fn ended<const N: usize>(
+        iface: &GameDataIface,
+        started: Result<(String, std::thread::JoinHandle<()>), Status>,
+        keys: [&str; N],
+    ) -> [String; N] {
+        let (id, thread) = started.unwrap();
+        thread.join().unwrap();
+        let listed = iface.jobs().list().unwrap();
+        let [(owner, record)] = &listed[..] else {
+            panic!("one job: {listed:?}")
+        };
+        let text = |key: &str| <&str>::try_from(&*record[key]).unwrap().to_owned();
+        assert_eq!((owner.as_str(), text("id")), ("p1", id));
+        keys.map(text)
+    }
+
     /// Move, the path the bus method takes from its checks on: the job is in the table with its owner and
     /// its title when the call is answered, a second one is `Busy`, and its thread ends it when the collection does
     /// not open and when the target's drive is gone by then.
@@ -1884,17 +1999,80 @@ mod tests {
             };
             let announce = |_: Vec<String>| panic!("nothing moved");
             let start = launch_move(iface.move_start(), "p1", asked, announce);
-            let (id, thread) = start.unwrap();
-            thread.join().unwrap();
-            let listed = iface.jobs().list().unwrap();
-            let [(owner, record)] = &listed[..] else {
-                panic!("one job: {listed:?}")
-            };
-            let text = |key: &str| <&str>::try_from(&*record[key]).unwrap().to_owned();
-            assert_eq!((owner.as_str(), text("id")), ("p1", id));
-            let words = ["kind", "title", "state", "status", "reason"].map(text);
+            let words = ended(
+                &iface,
+                start,
+                ["kind", "title", "state", "status", "reason"],
+            );
             assert_eq!(words, ["rom-move", "STICK", "finished", "failed", reason]);
         }
+    }
+
+    /// AddLocation whose check does not start is `failed`, and the location is announced: it is there.
+    #[test]
+    fn a_location_whose_check_did_not_start_is_announced() {
+        let news = News {
+            locations: true,
+            ..News::default()
+        };
+        let added = |job| {
+            Ok(Added {
+                location: "l".into(),
+                news: news.clone(),
+                job,
+            })
+        };
+        let reply = |words: [&str; 3]| words.map(str::to_owned).into();
+        let ok = (reply(["ok", "l", "job-1"]), news.clone());
+        assert_eq!(added_reply(added(Ok("job-1".into()))), ok);
+        let failed = (reply(["failed", "", ""]), news.clone());
+        assert_eq!(added_reply(added(Err(Status::Busy))), failed);
+        let refused = (reply(["read-only", "", ""]), News::default());
+        assert_eq!(added_reply(Err(Status::ReadOnly)), refused);
+    }
+
+    /// AddLocation's check, as the bus method starts it: a job of its owner with the location's name and id,
+    /// which its thread ends when the drive is gone by then.
+    #[test]
+    fn a_check_is_a_job_that_its_thread_ends() {
+        use crate::testsupport::{PLACE, PLACE_UUID};
+        let state = tempfile::tempdir().unwrap();
+        let iface = iface_in(state.path());
+        let start = CheckStart {
+            shared: iface.shared(),
+            jobs: iface.jobs(),
+            state: iface.folders.state.clone(),
+            drives: iface.drives(),
+            socket: iface.places.socket.clone(),
+        };
+        let place = Place {
+            id: PLACE.to_owned(),
+            name: "STICK".to_owned(),
+            fs_uuid: PLACE_UUID.to_owned(),
+        };
+        let at = Mounted {
+            folder: "STICK".to_owned(),
+            mount: 7,
+        };
+        let announce = |_: Vec<String>| panic!("nothing is filed");
+        let started = launch_check(
+            start.clone(),
+            "p1",
+            &place,
+            at.clone(),
+            Found::default(),
+            announce,
+        );
+        let words = ended(
+            &iface,
+            started,
+            ["kind", "title", "location", "status", "reason"],
+        );
+        assert_eq!(words, ["rom-check", "STICK", PLACE, "failed", "drive-gone"]);
+        // While another job runs there is no second one.
+        let _running = iface.jobs().start(ROM_IMPORT, "p1", ("", "internal"), 0, 0);
+        let again = launch_check(start, "p1", &place, at, Found::default(), announce);
+        assert_eq!(again.err(), Some(Status::Busy));
     }
 
     #[test]

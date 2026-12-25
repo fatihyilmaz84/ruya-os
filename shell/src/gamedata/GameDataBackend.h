@@ -95,8 +95,9 @@ signals:
     void importAvailableFinished(quint64 call, const QString &status, bool available);
     void locationsFinished(quint64 call, const QString &status, const QList<QVariantMap> &locations);
     void locationDrivesFinished(quint64 call, const QString &status, const QList<QVariantMap> &drives);
-    // `location`: the location's id, also of one that was there; empty unless "ok".
-    void addLocationFinished(quint64 call, const QString &status, const QString &location);
+    // `location`: the location's id, also of one that was there; `job`: the check of the games that are on the drive
+    // already, empty when there are none. Both empty unless "ok".
+    void addLocationFinished(quint64 call, const QString &status, const QString &location, const QString &job);
     void removeLocationFinished(quint64 call, const QString &status);
     // `job`: empty when every entry is there already, and unless "ok".
     void moveFinished(quint64 call, const QString &status, const QString &job);

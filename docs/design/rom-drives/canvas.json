@@ -1,0 +1,540 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-25T12:00:00Z"
+ },
+ "title": "RuyaOS Games on a Drive",
+ "launch": {
+  "view": "canvas",
+  "page": "storage"
+ },
+ "pages": [
+  {
+   "id": "storage",
+   "name": "1 Settings > Storage"
+  },
+  {
+   "id": "cards",
+   "name": "2 The cards: add, remove, move"
+  },
+  {
+   "id": "manager",
+   "name": "3 ROM Manager"
+  },
+  {
+   "id": "unplug",
+   "name": "4 Eject and unplug"
+  },
+  {
+   "id": "jobs",
+   "name": "5 Jobs"
+  }
+ ],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": -1700,
+   "w": 1920,
+   "h": 1270,
+   "title": "Main: every board is this component (state, lang, size, theme)",
+   "page": "storage"
+  },
+  "Storage.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage",
+   "page": "storage"
+  },
+  "Storage-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage-tr",
+   "page": "storage"
+  },
+  "Storage-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 847,
+   "title": "Storage-720",
+   "page": "storage"
+  },
+  "Storage-150.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage-150",
+   "page": "storage"
+  },
+  "Storage-free.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage-free",
+   "page": "storage"
+  },
+  "Storage-menu.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage-menu",
+   "page": "storage"
+  },
+  "Storage-menu-tr.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage-menu-tr",
+   "page": "storage"
+  },
+  "Storage-cant.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage-cant",
+   "page": "storage"
+  },
+  "Storage-away.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage-away",
+   "page": "storage"
+  },
+  "Storage-check.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage-check",
+   "page": "storage"
+  },
+  "Storage-checked.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage-checked",
+   "page": "storage"
+  },
+  "Add.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Add",
+   "page": "cards"
+  },
+  "Add-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Add-tr",
+   "page": "cards"
+  },
+  "Add-busy.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Add-busy",
+   "page": "cards"
+  },
+  "Add-failed.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Add-failed",
+   "page": "cards"
+  },
+  "Add-choose.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Add-choose",
+   "page": "cards"
+  },
+  "Add-choose-tr.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Add-choose-tr",
+   "page": "cards"
+  },
+  "Add-choose-200.dc.html": {
+   "x": 4000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Add-choose-200",
+   "page": "cards"
+  },
+  "Remove.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Remove",
+   "page": "cards"
+  },
+  "Remove-tr.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Remove-tr",
+   "page": "cards"
+  },
+  "Remove-tr-200.dc.html": {
+   "x": 4000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Remove-tr-200",
+   "page": "cards"
+  },
+  "Move.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Move",
+   "page": "cards"
+  },
+  "Move-tr.dc.html": {
+   "x": 2000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Move-tr",
+   "page": "cards"
+  },
+  "Move-tr-200.dc.html": {
+   "x": 4000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Move-tr-200",
+   "page": "cards"
+  },
+  "Move-one.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Move-one",
+   "page": "cards"
+  },
+  "Move-long.dc.html": {
+   "x": 0,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Move-long",
+   "page": "cards"
+  },
+  "Move-room.dc.html": {
+   "x": 0,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Move-room",
+   "page": "cards"
+  },
+  "Move-open.dc.html": {
+   "x": 0,
+   "y": 12600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Move-open",
+   "page": "cards"
+  },
+  "Rm-storage.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-storage",
+   "page": "manager"
+  },
+  "Rm-storage-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-storage-tr",
+   "page": "manager"
+  },
+  "Rm-storage-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 847,
+   "title": "Rm-storage-720",
+   "page": "manager"
+  },
+  "Rm-storage-200.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-storage-200",
+   "page": "manager"
+  },
+  "Rm-storage-empty.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-storage-empty",
+   "page": "manager"
+  },
+  "Rm-storage-failed.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-storage-failed",
+   "page": "manager"
+  },
+  "Rm-place.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-place",
+   "page": "manager"
+  },
+  "Rm-place-away.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-place-away",
+   "page": "manager"
+  },
+  "Rm-place-away-tr.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-place-away-tr",
+   "page": "manager"
+  },
+  "Rm-choose.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-choose",
+   "page": "manager"
+  },
+  "Rm-choose-200.dc.html": {
+   "x": 2000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-choose-200",
+   "page": "manager"
+  },
+  "Rm-target.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-target",
+   "page": "manager"
+  },
+  "Rm-target-tr.dc.html": {
+   "x": 2000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-target-tr",
+   "page": "manager"
+  },
+  "Rm-target-tr-200.dc.html": {
+   "x": 4000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-target-tr-200",
+   "page": "manager"
+  },
+  "Rm-game.dc.html": {
+   "x": 0,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-game",
+   "page": "manager"
+  },
+  "Rm-game-away.dc.html": {
+   "x": 0,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-game-away",
+   "page": "manager"
+  },
+  "Rm-game-away-tr.dc.html": {
+   "x": 2000,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-game-away-tr",
+   "page": "manager"
+  },
+  "Rm-stop.dc.html": {
+   "x": 0,
+   "y": 12600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Rm-stop",
+   "page": "manager"
+  },
+  "Result.dc.html": {
+   "x": 0,
+   "y": 14000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Result",
+   "page": "manager"
+  },
+  "Result-tr.dc.html": {
+   "x": 2000,
+   "y": 14000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Result-tr",
+   "page": "manager"
+  },
+  "Result-200.dc.html": {
+   "x": 4000,
+   "y": 14000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Result-200",
+   "page": "manager"
+  },
+  "Result-check.dc.html": {
+   "x": 0,
+   "y": 15400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Result-check",
+   "page": "manager"
+  },
+  "Eject-game.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Eject-game",
+   "page": "unplug"
+  },
+  "Eject-game-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Eject-game-tr",
+   "page": "unplug"
+  },
+  "Eject-move.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Eject-move",
+   "page": "unplug"
+  },
+  "Pulled-game.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Pulled-game",
+   "page": "unplug"
+  },
+  "Pulled-game-tr.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Pulled-game-tr",
+   "page": "unplug"
+  },
+  "Page-away.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Page-away",
+   "page": "unplug"
+  },
+  "Grid-away.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Grid-away",
+   "page": "unplug"
+  },
+  "Grid-away-tr.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Grid-away-tr",
+   "page": "unplug"
+  },
+  "Grid-back.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Grid-back",
+   "page": "unplug"
+  },
+  "Jobs.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Jobs",
+   "page": "jobs"
+  },
+  "Jobs-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Jobs-tr",
+   "page": "jobs"
+  },
+  "Jobs-menu.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Jobs-menu",
+   "page": "jobs"
+  }
+ }
+}

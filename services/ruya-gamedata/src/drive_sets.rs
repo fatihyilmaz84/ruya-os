@@ -252,7 +252,7 @@ pub(crate) fn holds_only(set: &Dir, members: &[String]) -> io::Result<bool> {
 }
 
 /// A file macOS or Windows makes by itself: nothing of the player's is in it.
-fn is_litter(name: &str) -> bool {
+pub(crate) fn is_litter(name: &str) -> bool {
     let made = [".DS_Store", "desktop.ini", "Thumbs.db"];
     name.starts_with("._") || made.iter().any(|n| n.eq_ignore_ascii_case(name))
 }

@@ -1047,6 +1047,7 @@ What it does, when it asks and where it opens are in `02` §1.4b. All sizes in `
 | A `.play` install runs | An installation is running and has to start again. | Süren kurulumun baştan başlaması gerekecek. |
 | A ROM import runs | An import is running and has to start again. | Süren içe aktarmanın baştan başlaması gerekecek. |
 | A ROM move runs | A ROM move is running and has to start again. | Süren ROM taşıma işleminin baştan başlaması gerekecek. |
+| A ROM check runs | A ROM check is running and has to start again. | Süren ROM denetiminin baştan başlaması gerekecek. |
 | The OS update downloads | An update is downloading. It goes on later. | Bir güncelleme indiriliyor. Daha sonra devam eder. |
 | A removal, a check, a rollback or any other job runs | A task is running and has to start again. | Süren bir işin baştan başlaması gerekecek. |
 | Several jobs, of any kind | Several tasks are running and have to start again. | Süren birkaç işin baştan başlaması gerekecek. |
@@ -1054,6 +1055,7 @@ What it does, when it asks and where it opens are in `02` §1.4b. All sizes in `
 | Sleep, a `.play` install runs | An installation is running. It waits until the console wakes. | Bir kurulum sürüyor. Konsol uyanana kadar bekler. |
 | Sleep, a ROM import runs | An import is running. It waits until the console wakes. | Bir içe aktarma sürüyor. Konsol uyanana kadar bekler. |
 | Sleep, a ROM move runs | A ROM move is running. It waits until the console wakes. | Bir ROM taşıma işlemi sürüyor. Konsol uyanana kadar bekler. |
+| Sleep, a ROM check runs | A ROM check is running. It waits until the console wakes. | Bir ROM denetimi sürüyor. Konsol uyanana kadar bekler. |
 | Sleep, the OS update downloads | An update is downloading. It waits until the console wakes. | Bir güncelleme indiriliyor. Konsol uyanana kadar bekler. |
 | Sleep, any other job runs | A task is running. It waits until the console wakes. | Bir iş sürüyor. Konsol uyanana kadar bekler. |
 | Sleep, several jobs | Several tasks are running. They wait until the console wakes. | Birkaç iş sürüyor. Konsol uyanana kadar bekler. |
@@ -1212,6 +1214,65 @@ The frame is the ROM Manager's (§5.6 "Frame"): everything starts at the left ed
 - **`SlotPicker`**: a new kit component, because games show it too (`08` §2.8).
 - **A picture slot at the start of `SettingRow`** (128 x 72): a deleted save is recognised by its picture, and the row's icon slot takes a glyph only.
 - **The undo line**: an app on RuyaKit has no toast (§8), and the result of an act has to be named with its undo without moving the page or the focus. A kit part, because the ROM Manager's deletes could use it.
+
+### 5.18 Games on a drive (*approved by the owner, 2026-12-25: "the designs are fine"*; planned, not built; RUY-2240, boards and the sentence for every answer in `docs/design/rom-drives/`; behaviour in `02-shell.md` 1.12)
+
+**Storage pane.** A drive's row and its Options menu stay as they are.
+
+| Drive | Menu, in order | Under the row (indent 36, fact rows 84) |
+|---|---|---|
+| can be used | Use for games…, Packages on this drive, Rescan, divider, Eject | as today |
+| in use | Look for new games, Packages on this drive, Rescan, divider, Stop using for games…, Eject | Games: "214 games · 18.4 GB" from `ListLocations`, in place of the scan's number |
+| in use, check running | the same with Stop looking first | "Looking for games", bar 260 (120 from 150 %), percent; then Games |
+| in use, check ended with problems | as in use | a focusable row "3 games were not added", chevron; A opens the result sheet |
+| can't be used | without Use for games; the menu's note says why | as today |
+| not connected | no menu: A opens the remove card, hint "Stop using…" | value "Not connected"; Games with the last known numbers |
+
+Drives that are not connected stand after the connected drives in use, before the others.
+
+**Cards.** `DialogCard`, 1020 wide at most, radius L, padding 48 and 60. In order: title (Title), the facts (Body, `text`), what
+happens (Body, `textDim`), "Asked by <app>." (Caption, only for an app's request), buttons 76 high, at least 300 wide.
+Cancel is first and has the focus; B is Cancel.
+
+| Card | Second button | Kind |
+|---|---|---|
+| Use SANDISK for games? | Use for games | secondary |
+| Stop using SANDISK for games? | Stop using | danger |
+| Move 120 games to SANDISK? | Move | secondary |
+| Not enough room on …, Close … first | none | |
+| "…" is open (eject) | Close game and eject | danger |
+| Games are being moved to … (eject) | Stop and eject; the first is Keep moving | secondary |
+| … was unplugged | Close game; the first is Keep playing | danger |
+
+While the drive is prepared both buttons are dimmed, the second reads "Setting up…" and keeps the focus, B does nothing.
+A refusal stays on the card: title "… can't be used for games", its sentence, Close (focus) and, where it can help, Try
+again. At 200 %: title 40, padding 32 and 40, gap 20, and the move card leaves out how a move works.
+
+**Drive list for an app's request.** `GlassSheet` 1296, rows 112 high, 16 apart, two lines. Drives that can't be used are dimmed
+with the reason as second line; they take the focus and do nothing. One usable drive and no other: straight to the card.
+
+**ROM Manager.** Tabs: Systems, Storage, Import, Settings.
+
+- *Storage:* rows 1200 x 112. A running move or check first (`RomJobRow`, 140), then This console, the places with "214
+  games · 18.4 GB" and their free space, "Not connected" or "Read-only", then "Use a drive for games…" (84), then
+  the ended jobs under "Moves and checks". First focus: This console.
+- *A place:* title is its name; Move games…, Stop using for games… (not for the console) and the facts in one line 84 high;
+  the cover grid 24 under it with the system as second line. Away: the Unavailable pill on each, Move games… dimmed.
+- *Choose what moves:* the Needs-a-system page. "All games" first, check marks, footer "2 of 1,070 chosen · 1.9 GB" and
+  Choose where (primary). Also from a system's page with "Move games…" beside its Default app row.
+- *Choose where:* `GlassSheet` 996, rows 112; every place but the one the games are on; "Another drive…" last.
+- *A game:* "Stored on" is the first row of Details, full width (1200), A Move. With no drive it is a fact row. Away: Play and Delete…
+  dimmed, one line for both.
+
+**Result of a move or a check:** the import's result sheet. Header "116 games moved", "To SANDISK · 9.1 GB · 5 min ago", "4 games
+stay where they were"; then "Not moved" with file name and sentence.
+
+**Card and page of a game whose drive is away.** The Unavailable pill as it is; the card's second line is "On SANDISK" in
+place of the system; the page's line is "Connect SANDISK to play this game.". On return pill and line fade (the
+standard short fade; none with reduced motion). Order, scroll and focus do not change.
+
+**Jobs.** `usb` plate, title is the target's name, line "Moving games · 3.6 of 9.6 GB · 24 MB/s · 5 min left" or "Looking for games
+· …". Menu: Details, divider, Stop moving or Stop looking.
 
 ## 6. Writing
 

@@ -60,7 +60,9 @@ use crate::fsio::{CollectionFs, SetFolders, StateStore};
 use crate::index::{Change, Entry};
 use crate::jobs::{Control, REASON_COLLECTION};
 use crate::layout;
-use crate::locations::{open_attached, plain, DriveSource, Mounted, OpenDrive, SETTLE_TIME};
+use crate::locations::{
+    open_answering, open_attached, plain, DriveSource, Mounted, OpenDrive, SETTLE_TIME,
+};
 use crate::mover::{copy_hashing, problems};
 use crate::pending::{self, PendingSet, Plan};
 use crate::status::Status;
@@ -757,16 +759,9 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
         }
     }
 
-    /// `take`, a lock, asked for until it is there; `None` when the job is cancelled before.
+    /// [`Control::turn`], also once when the job is cancelled already: what is copied can still move.
     fn turn<T>(&self, take: impl Fn() -> Result<T, Status>) -> Option<T> {
-        loop {
-            // Also once when it is cancelled already: what is copied can still move.
-            match take() {
-                Ok(lock) => return Some(lock),
-                Err(_) if self.job.control.cancelled() => return None,
-                Err(_) => std::thread::sleep(self.job.limits.poll),
-            }
-        }
+        self.job.control.turn(self.job.limits.poll, take)
     }
 
     fn target_place(&self) -> Option<&str> {
@@ -783,18 +778,16 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
 
     /// The drive attached as `at`, which can be written to, and its folders.
     fn open(&self, at: &Mounted) -> Result<(OpenDrive, DriveSets<'a, S>), Problem> {
-        let gone = |why: String| {
-            eprintln!("ruya-gamedata: a move: a drive is lost: {why}");
-            Problem::DriveGone
-        };
-        let drive = open_attached(self.job.drives, at).map_err(gone)?;
-        if drive.read_only {
-            eprintln!("ruya-gamedata: a move: nothing can be written to a drive");
-            return Err(Problem::DriveReadOnly);
-        }
-        let home = drive.home().map_err(|e| gone(plain(&e.to_string())))?;
+        let drive = usable(open_attached(self.job.drives, at))?;
+        let home = drive.home().map_err(|e| gone(&plain(&e.to_string())))?;
         let sets = DriveSets::new(self.job.drives, at.clone(), home);
         Ok((drive, sets))
+    }
+
+    /// After a read or a write that failed on the drive attached as `at`: why the drive is lost. Else the fault
+    /// is the set's.
+    fn still_there(&self, at: &Mounted) -> Result<(), Problem> {
+        usable(open_answering(self.job.drives, at)).map(drop)
     }
 
     /// How the location `place` is attached now.
@@ -824,7 +817,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
         use io::ErrorKind::{InvalidData, InvalidInput, NotADirectory, NotFound};
         self.log(&set.entry.id, "not read", e);
         if let Some(Some(Ok(at))) = set.entry.place().map(|place| self.sources.get(place)) {
-            if let Err(lost) = self.open(at) {
+            if let Err(lost) = self.still_there(at) {
                 return Fault::Source(lost);
             }
         }
@@ -840,7 +833,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
         use io::ErrorKind::{FileTooLarge, QuotaExceeded, ReadOnlyFilesystem, StorageFull};
         self.log("the target", "not written", e);
         if let Some((_, at)) = &self.target {
-            if let Err(lost) = self.open(at) {
+            if let Err(lost) = self.still_there(at) {
                 return Fault::Target(lost);
             }
             if e.kind() == ReadOnlyFilesystem {
@@ -976,6 +969,21 @@ fn is_drive_name(name: &str) -> bool {
     !name.contains(['"', '*', ':', '<', '>', '?', '|'])
         && !name.ends_with(['.', ' '])
         && !is_device_name(name)
+}
+
+fn gone(why: &str) -> Problem {
+    eprintln!("ruya-gamedata: a move: a drive is lost: {why}");
+    Problem::DriveGone
+}
+
+/// The drive that was `opened`, which must be one that can be written to.
+fn usable(opened: Result<OpenDrive, String>) -> Result<OpenDrive, Problem> {
+    let drive = opened.map_err(|why| gone(&why))?;
+    if drive.read_only {
+        eprintln!("ruya-gamedata: a move: nothing can be written to a drive");
+        return Err(Problem::DriveReadOnly);
+    }
+    Ok(drive)
 }
 
 /// The files of `entry` can be on a drive whose files have at most `largest` bytes.
@@ -3009,6 +3017,59 @@ pub(crate) mod tests {
         let away = Ended::Failed("drive-gone");
         assert_eq!(b.run(&[&small], None).0, away, "the source");
         assert_eq!(b.run(&[&headed], STICK2), (away, vec![]), "the target");
+    }
+
+    /// A drive that was pulled and whose mount is still there reads as a folder without the file (FAT), and nothing
+    /// is written to it: that is the drive's, not the set's. The job ends, or goes on with other sources.
+    #[test]
+    fn a_dead_drive_under_its_mount_is_a_lost_one() {
+        for (from, to, dead) in [
+            (STICK, None, 7),
+            (STICK, STICK2, 7),
+            (STICK2, STICK, 7),
+            (None, STICK, 7),
+        ] {
+            for is_dead in [false, true] {
+                let mut b = Bench::at(from);
+                let (discs, small) = (b.discs.clone(), b.small.clone());
+                let is_source = from == STICK;
+                let file = b.folder(&discs, from).join("D3.bin");
+                match is_source {
+                    true => std::fs::rename(&file, b.w.state.path().join("aside")).unwrap(),
+                    false => b.drives.flush_fails.set(true),
+                }
+                if is_dead {
+                    b.drives.dead.borrow_mut().insert(dead);
+                }
+                let (ended, told) = b.run(&[&discs, &small], to);
+                let what = format!("{from:?} to {to:?}, {is_dead}");
+                let code = |id: &str| {
+                    let mut all = refused(&told).into_iter();
+                    all.find(|r| r.0 == id).map(|r| r.1)
+                };
+                match (is_source, is_dead) {
+                    (true, false) => {
+                        assert_eq!(ended, Ended::Done, "{what}");
+                        let codes = (code(&discs), code(&small));
+                        assert_eq!(codes, (Some("source-changed"), None), "{what}");
+                    }
+                    (true, true) => {
+                        assert_eq!(ended, Ended::Failed("drive-gone"), "{what}");
+                        let gone = Some("drive-gone");
+                        assert_eq!((code(&discs), code(&small)), (gone, gone), "{what}");
+                    }
+                    (false, false) => {
+                        assert_eq!(ended, Ended::Done, "{what}");
+                        let failed = Some("copy-failed");
+                        assert_eq!((code(&discs), code(&small)), (failed, failed), "{what}");
+                    }
+                    (false, true) => {
+                        assert_eq!(ended, Ended::Failed("drive-gone"), "{what}");
+                        assert_eq!((code(&discs), code(&small)), (None, None), "{what}");
+                    }
+                }
+            }
+        }
     }
 
     /// No fd is held on a drive between two sets, so it can be ejected there.

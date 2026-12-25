@@ -69,7 +69,8 @@ Item {
     // A whole row is 442 u high (04 §5.7). Where even the highest place is too low for it (150 %), its covers shrink.
     readonly property real cardsTop: (60 + Theme.spaceXs) * u // token-ok: the title's height, component-local, 04 §5.7
     readonly property real nameHeight: Theme.cardCoverCaption(1) * u
-    readonly property real cardWidth: Math.max(1, Math.min(Theme.cardWidthCoverSmall,
+    // Nothing before the shell has a size (`u` 0).
+    readonly property real cardWidth: u <= 0 ? 0 : Math.max(1, Math.min(Theme.cardWidthCoverSmall,
         Math.floor((clearBottom - topLimit - cardsTop - nameHeight) / u / Theme.cardCoverHeight(1)))) * u
     readonly property real rowHeight: cardsTop + Theme.cardCoverHeight(cardWidth) + nameHeight
     readonly property real wholeRowHeight: cardsTop + Theme.cardCoverHeight(Theme.cardWidthCoverSmall * u) + nameHeight

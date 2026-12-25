@@ -1,4 +1,4 @@
-//! GameData1's jobs, imports and moves (ADR-048 A12.1 point 5, A12.2 point 1; RUY-1384, RUY-2277): the job table, who
+//! GameData1's jobs, imports, moves and checks (ADR-048 A12.1 point 5, A12.2 point 1; RUY-1384, RUY-2277, RUY-2289): the job table, who
 //! may cancel a job, and the record served for one.
 //!
 //! **The table** ([`JobTable`]) holds the running job (one at a time: a second `Import` or `Move` is `busy`)
@@ -27,7 +27,8 @@
 //! [`RomJob::copied`], the long part) and `add` (the mover puts them into the collection:
 //! [`RomJob::adding`]). A move is in `copy` from its start to its end ([`RomJob::copied`]), and what it
 //! moved ([`RomJob::moved_batch`]) is written to the table batch by batch, so a job the service stopped
-//! under still counts it (a lower bound). An import's `bytes_total` is what the scan found of the chosen groups, from the job's
+//! under still counts it (a lower bound). A check of a drive's games (`check_job.rs`) is in `scan` from its
+//! start to its end, with a rate ([`RomJob::read`]). An import's `bytes_total` is what the scan found of the chosen groups, from the job's
 //! start on, or 0 until `add` for an import without one; it never shrinks, `bytes_done` never
 //! passes it nor goes back, and `percent` is their share, 100 only for a job that ended `ok`. Its `reason` says why a job ended `failed`:
 //! [`REASON_INTERRUPTED`], [`REASON_NO_SPACE`] (/var holds no more than the 2 GiB reserve, or the
@@ -36,7 +37,7 @@
 //! `stage-failed` and `drive-unreadable`, [`REASON_HELPER`] (the helper could not be reached, refused
 //! the request, broke its wire or stopped answering) and [`REASON_COLLECTION`] (the collection's free
 //! space could not be read, or the mover or the move could not read the index or write it or the
-//! collection's plan). A move also ends for its drives (`relocate::Ended`).
+//! collection's plan). A move and a check also end for their drives (`relocate::Problem::DriveGone`).
 //!
 //! [`Jobs`] is the table as the bus calls and the job's thread share it: one lock for the table
 //! (held for memory only), one for the file (a save holds it, not the table's), the running job's
@@ -49,7 +50,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -94,19 +95,19 @@ pub const REASON_COLLECTION: &str = "collection-failed";
 pub const MAX_TITLE: usize = 64;
 const MAX_WORD: usize = 32;
 
-/// One import or move job.
+/// One import, move or check job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RomJob {
     /// `job-<n>`.
     pub id: String,
     /// One of `ruya_jobs::record::ROM_JOB_KINDS`.
     pub kind: &'static str,
-    /// The profile that started it (`Import`'s or `Move`'s `owner`): never served.
+    /// The profile that started it (the `owner` of `Import`, `Move` or `AddLocation`): never served.
     pub owner: String,
-    /// The drive it imports from or the location it moves to: its label ("" when it has none fit to
+    /// The drive it imports from, the location it moves to or the one it checks: its label ("" when it has none fit to
     /// show, and for the internal collection).
     pub title: String,
-    /// The location its games go to (`index::is_location`): the internal collection for an import.
+    /// The location its games go to, a check's are at (`index::is_location`): the internal collection for an import.
     pub location: String,
     /// `Running` or `Finished`.
     pub state: State,
@@ -118,7 +119,7 @@ pub struct RomJob {
     pub phase: &'static str,
     pub bytes_done: u64,
     pub bytes_total: u64,
-    /// The copy's rate and the seconds it leaves, 0 while unknown and outside [`PHASE_COPY`]; not
+    /// The rate of the copy, or of what a check reads, and the seconds it leaves, 0 while unknown; not
     /// kept across a restart (no job runs on).
     pub rate_bps: u64,
     pub eta_s: u32,
@@ -259,17 +260,29 @@ impl RomJob {
     /// are not in it) and is no measure of speed: a refused file is behind it at once, uncopied.
     pub fn copied(&mut self, bytes: u64, copied: u64, rate: &mut Rate, now_ms: u64) {
         self.phase = PHASE_COPY;
+        self.read(bytes, copied, rate, now_ms);
+    }
+
+    /// [`Self::copied`] in the phase the job is in: a check reads and copies nothing.
+    pub fn read(&mut self, bytes: u64, read: u64, rate: &mut Rate, now_ms: u64) {
         let most = match self.bytes_total {
             0 => u64::MAX,
             total => total,
         };
         self.bytes_done = self.bytes_done.max(bytes.min(most));
-        rate.sample(now_ms, copied);
+        rate.sample(now_ms, read);
         self.rate_bps = rate.bps(now_ms);
         self.eta_s = eta_s(
             self.bytes_total.saturating_sub(self.bytes_done),
             self.rate_bps,
         );
+    }
+
+    /// `ids` more entries with `bytes` in their files are in the collection now.
+    pub fn added_batch(&mut self, ids: usize, bytes: u64) {
+        let ids = u32::try_from(ids).unwrap_or(u32::MAX);
+        self.added = self.added.saturating_add(ids);
+        self.bytes_added = self.bytes_added.saturating_add(bytes);
     }
 
     /// `ids` more entries with `bytes` in their files are at the move's location now.
@@ -585,6 +598,22 @@ impl Control {
         if let Ok(interrupt) = self.interrupt.lock() {
             if let Some(stop) = interrupt.as_ref() {
                 stop();
+            }
+        }
+    }
+
+    /// `take`, a lock of the collection, asked for every `poll` until it is there; `None` when the job is
+    /// cancelled before. It is asked for once when it is cancelled already: what is done can still be kept.
+    pub(crate) fn turn<T>(
+        &self,
+        poll: Duration,
+        take: impl Fn() -> Result<T, Status>,
+    ) -> Option<T> {
+        loop {
+            match take() {
+                Ok(lock) => return Some(lock),
+                Err(_) if self.cancelled() => return None,
+                Err(_) => std::thread::sleep(poll),
             }
         }
     }

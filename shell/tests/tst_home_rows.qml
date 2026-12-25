@@ -166,6 +166,39 @@ Item {
             compare(seen.fades, 2, "the first card's and the last card's")
         }
 
+        // The GUI thread is busy: a slow frame.
+        function spin(ms) {
+            const from = Date.now()
+            while (Date.now() - from < ms) {}
+        }
+
+        // On a busy PC a key can come between the end of a fade and the turn of what waited for it: the frame that ends the fade
+        // takes longer than the wait. The hero then rests on what was asked last, and the older one is never shown (RUY-2292).
+        function test_a_key_right_after_a_slow_last_frame_of_a_fade_wins() {
+            start("covers:" + artFixtures)
+            keyClick(Qt.Key_Down)
+            tryVerify(() => find("homeRow_continue").focused)
+            tryVerify(() => heroAtRest(), 3000)
+            Theme.motionFactor = 1.0            // the subject is the end of a fade
+            const hero = find("heroArt")
+            const seen = watchHero()
+            const slowFrame = () => { if (!hero.fading) spin(60) }
+            hero.fadingChanged.connect(slowFrame)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)
+            verify(hero.fading && hero.queued !== null, "the second card waits for the first one's fade")
+            while (hero.fading)
+                wait(30)
+            hero.fadingChanged.disconnect(slowFrame)
+            const older = hero.queued?.id
+            compare(older, tc.shell.heroItem.id, "the fade has ended, the second card still waits")
+            keyClick(Qt.Key_Right)
+            verify(tc.shell.heroItem.id !== older)
+            tryVerify(() => heroAtRest(), 2 * Theme.tintMs + 2000)
+            compare(heroFront().appId, tc.shell.heroItem.id, "the last card's item")
+            compare([seen.fades, seen.pops.join()], [2, ""], "the first card's and the last card's")
+        }
+
         // A picture that could not be read (artwork that arrives after the library named it) is asked for again at the next
         // library change, in its place, without a fade.
         function test_a_picture_that_arrives_late_is_shown_at_the_next_library_change() {

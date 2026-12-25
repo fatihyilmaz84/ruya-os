@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import scan zips signature ntfs room progress access drive-access drive-attach drive-location drive-change drive-move drive-door manage ident art default-app clean seed seedids seedart
+# modes: check service policy fd inplace xdev import scan zips signature ntfs room progress access drive-access drive-attach drive-location drive-change drive-move drive-check drive-door manage ident art default-app clean seed seedids seedart
 # needs: profile check policy drive-door default-app
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # needs: stick check import scan zips signature
@@ -182,12 +182,23 @@
 #            sha1 are the same. The drive is slowed (as progress does) and pulled out (its scsi device is deleted: nothing is
 #            unmounted or flushed) while the big game is copied from it, to it, and while the copy is read back, and in the
 #            moment the index names the new place; the service is killed (SIGKILL) while it copies either way; a move is
-#            cancelled; a file of 4 GiB that is all hole is refused (FAT: too-big) and the drive is made read-only. After each,
+#            cancelled; a file of 4 GiB that is all hole is refused (FAT: too-big) and the drive is made read-only. Then the drive
+#            is pulled out while $many_n small games are copied from it: the job ends drive-gone and blames no game. After each,
 #            with the drive in: the index has the game once, that copy is whole and opens, nothing of it is anywhere else, the
 #            plan is empty and the player's files are the same. A killed job is known as interrupted. The copy's read-back is
 #            counted at the disk (judged on exFAT and FAT, printed on NTFS), and on NTFS it is printed whether the fsync of
 #            a folder is enough for a rename in it. This runs in the unit itself, so its syscall filter has what the move
 #            needs (fadvise, syncfs). It cannot prove what a drive's own write cache does: this disk has none
+#   drive-check  a drive that holds games already is added (ADR-048 A42.11, RUY-2289): an exFAT and an NTFS volume in turn,
+#            with the games of drive-move moved to it. RemoveLocation, then AddLocation answers the same location and a job,
+#            whose real helper reads them: they are listed under the same ids, whole, and open. Beside them lie a set whose
+#            id a game of the console has, the hidden folder of a cut change, a folder of no system and (NTFS) a link in a
+#            set's place, and an empty folder in one's: each is one problem by its code. The service sees the drive's device in
+#            /sys, by which it tells a pulled drive from a bad file. Added again there is no job but for those. The drive slowed, the
+#            check is cancelled, the drive pulled out while it is read (the job ends drive-gone and calls no game unreadable)
+#            and the service killed, and the drive pulled out once more with $many_n small games on it, which must not be named
+#            in the moment before its mount goes; added again after each, the games are all there. The import helper's user cannot write
+#            to a set's folder it holds. Every file and folder of the drive is the same after each step
 #   drive-door  what an app that reads ROMs sees of a drive (ADR-048 A42.1, RUY-2239; not part of check: it installs
 #            vm-platform-check.sh's fixture apps and sources that file for them, so that file and the probes it names must be
 #            next to this one, as the queue copies them): drive-attach's exFAT volume with its one game, and two sandboxed
@@ -327,6 +338,11 @@ mg_set="$(id_of 24)"; mg_one="$(id_of 25)"; mg_copy="$(id_of 98)"
 sc_dup="$(id_of 30)"
 # drive-access and drive-attach (drive-location: the location): the entry whose file is on the drive, and the location there.
 dr_one="$(id_of 35)"; dr_place="$(id_of 36)"; dr_two="$(id_of 37)"; dr_other="$(id_of 38)"
+# drive-check: a cut change's hidden folder, a link and an empty folder in a set's place.
+ck_cut="$(id_of 40)"; ck_link="$(id_of 41)"; ck_empty="$(id_of 42)"
+# drive-move and drive-check: $many_n small games. Their ids have a start of their own, which unplant removes.
+many_ids=c0ffeecb
+many_n="${ROMS_MANY:-200}"
 # art: an entry with box art (its token), one without, and an id no entry has.
 art_one="$(id_of 31)"; art_none="$(id_of 32)"; art_ghost="$(id_of 33)"
 art_token=c0ffee01; snap_token=c0ffee03; title_token=c0ffee04
@@ -498,7 +514,7 @@ unplant() {
     for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$seed_big" "$mg_set" "$mg_one" "$mg_copy" "$id_unknown" "$id_known" "$sc_dup" "$dr_one" "$dr_two" "$dr_other" "$art_one" "$art_none"; do
         rm -rf "${coll:?}/$sys/$id" "${coll:?}/$sys/.$id" "${coll:?}/$needs/$id"
     done
-    rm -rf "${coll:?}/$sys/$seed_cover_ids"* "${art_dir:?}/$seed_cover_ids"*
+    rm -rf "${coll:?}/$sys/$seed_cover_ids"* "${art_dir:?}/$seed_cover_ids"* "${coll:?}/$sys/$many_ids"* "${coll:?}/$sys/.$many_ids"*
     # art: the planted file and its temp name (ruya_ids::art_temp_name), when DeleteArtwork did not remove them.
     rm -f "${art_dir:?}/$art_one-"* "${art_dir:?}/$seed_one-"* "${art_dir:?}/$seed_c8-"*
     rm -rf "${coll:?}/$seed_sys/$seed_c8" "${coll:?}/$seed_sys/$seed_c8b"
@@ -2672,7 +2688,7 @@ ram_pull() { ram_slot_find && echo 1 > "$ram_out" && wait_for "$roms_wait" ram_u
 ram_back() { echo '- - -' > "$sys_dir/class/scsi_host/host${ram_slot%%:*}/scan" && ram_mounted "$1"; }
 # disk_read_kib: what was read from the disk itself since it was plugged in.
 disk_read_kib() { awk '{ print int($3 / 2) }' "$sys_dir/block/$(basename "$(ram_disk)")/stat" 2>/dev/null; }
-# $move_job_of <job>, ListJobs' JSON on stdin: "<kind> <state> <status> <reason> <phase> moved=.. bytes_moved=.. problems=.. location=.. <bytes_done>".
+# $move_job_of <job>, ListJobs' JSON on stdin: "<kind> <state> <status> <reason> <phase> moved=.. bytes_moved=.. problems=.. location=.. added=.. <bytes_done>".
 move_job_of='
 import json, sys
 try:
@@ -2683,7 +2699,7 @@ for owner, rec in jobs:
     get = lambda k: rec.get(k, {}).get("data", "-")
     if get("id") == sys.argv[1]:
         print(get("kind"), get("state"), get("status") or "-", get("reason") or "-", get("phase"),
-              *("%s=%s" % (k, get(k)) for k in ("moved", "bytes_moved", "problems", "location")), get("bytes_done"))
+              *("%s=%s" % (k, get(k)) for k in ("moved", "bytes_moved", "problems", "location", "added")), get("bytes_done"))
 '
 move_look() { mv_said="$(busctl --system --json=short call "$dest" "$opath" "$dest" ListJobs 2>/dev/null | bus_json "$move_job_of" "$mv_job")"; }
 move_ended() { move_look; case "$mv_said" in *" finished "*) return 0 ;; esac; return 1; }
@@ -2702,11 +2718,14 @@ move_whole() {
     wait_for "$imp_wait" move_ended
     expect "$1, the job ends ok" "$mv_said" "^rom-move finished ok - copy moved=$3 bytes_moved=[0-9]+ problems=0 location=$2 "
 }
-# move_running <when> <location> <bytes>: the big game's move from or to the slowed drive, more than so many bytes in.
+# move_running <when> <location> <bytes> [<id>...]: the big game's move (or those games') from or to the slowed drive, more
+# than so many bytes in.
 move_running() {
+    local -a ids=("${@:4}")
+    [ "${#ids[@]}" != 0 ] || ids=("$dr_one")
     wait_for "$roms_wait" slow_disk || { bad "$1, the drive is not slowed"; return 1; }
     echo 3 > "$drop_caches"
-    move_start "$1" "$2" "$dr_one" || return 1
+    move_start "$1" "$2" "${ids[@]}" || return 1
     wait_for "$imp_wait" move_begun "$3"
     case "$mv_said" in "rom-move running "*) pass "$1, the game is being copied (${mv_said##* } bytes)" ;; *) bad "$1, the job is '$mv_said', want it running: nothing is cut short"; return 1 ;; esac
 }
@@ -2783,6 +2802,56 @@ move_listed_cut() {
     echo "info: $1, the job: $mv_said"
     ram_back "$mv_kind" || return 1
     move_one "$1" "$3" "$dr_two"
+}
+# many_plant: the small games on the drive, one file each that says which it is.
+many_plant() {
+    as ruya-shell sh -c 'umask 022; n=0; while [ "$n" -lt "$3" ]; do d="$1/$2$(printf %024x "$n")"; { mkdir -p "$d" && printf "ruya-check-many-%s" "$n" > "$d/many.nes"; } || exit 1; n=$((n + 1)); done' \
+        sh "$ram_mp/RuyaOS/ROMs/$sys" "$many_ids" "$many_n" || { bad "ruya-shell cannot write the small games to $ram_mp"; return 1; }
+}
+# many_are <when>: each of them is in the index once, whole at that place, and nowhere else.
+many_are() {
+    expect "$1, each small game is listed once, whole, and nowhere else" "$(python3 -I - "$index" "$many_ids" "$sys" "$coll" "$ram_mp/RuyaOS/ROMs" 2>&1 <<'PY' | tr -d '\r'
+import json, os, sys
+path, ids, system, inside, drive = sys.argv[1:]
+there = {(root, n.lstrip(".")): n for root in (inside, drive) if os.path.isdir(os.path.join(root, system))
+         for n in os.listdir(os.path.join(root, system)) if n.lstrip(".").startswith(ids)}
+listed = [(drive if e.get("location") else inside, e["id"]) for e in json.load(open(path, encoding="utf-8"))["entries"] if e["id"].startswith(ids)]
+def is_whole(root, one):
+    try:
+        with open(os.path.join(root, system, one, "many.nes"), encoding="utf-8") as f:
+            return f.read() == "ruya-check-many-%d" % int(one[len(ids):], 16)
+    except (OSError, ValueError):
+        return False
+print("listed=%d games=%d whole=%d elsewhere=%d" % (len(listed), len({one for _, one in listed}), sum(is_whole(*at) for at in listed), len(set(there) - set(listed))))
+PY
+)" "^listed=$many_n games=$many_n whole=$many_n elsewhere=0\$"
+}
+# lost_said <when> <since>: how the service saw that the drive was gone: its mount no longer opened, or its device was silent.
+lost_said() { echo "info: $1, $unit says: $(journalctl -u "$unit" --since "$2" -o cat --no-pager 2>&1 | tr -d '\r' | grep -a ' is lost: ' | sort | uniq -c | paste -sd';')"; }
+# move_many <the volume's name>: the drive is pulled out while many small games are copied from it: none of them is to blame.
+move_many() {
+    local when="$1, many small games" said since n
+    local -a ids=()
+    for ((n = 0; n < many_n; n++)); do ids+=("$many_ids$(printf %024x "$n")"); done
+    many_plant || return 1
+    drive_forgotten "$when"
+    check_start "$when, added" || return 1
+    wait_for "$imp_wait" move_ended
+    many_are "$when, added"
+    since="$(now)"
+    move_running "$when, pulled out" internal 0 "${ids[@]}" || { fast_disk; return 1; }
+    ram_pull || { bad "$when, pulled out, the drive is still listed"; return 1; }
+    wait_for "$imp_wait" move_ended
+    lost_said "$when, pulled out" "$since"
+    expect "$when, pulled out, the job says so" "$mv_said" '^rom-move finished failed drive-gone copy '
+    said="$(job_problems "$mv_job")"
+    if [[ "$said" == "STATE ok "* ]] && ! echo "$said" | grep '^PROBLEM ' | grep -qv '|drive-gone$'; then pass "$when, pulled out, no game is blamed"
+    else bad "$when, pulled out, a game is blamed: '$(echo "$said" | tr '\n' ' ')'"; fi
+    wait_for "$roms_wait" fast_disk
+    ram_back "$mv_kind" || return 1
+    wait_for "$roms_wait" move_settled "$dr_two"
+    many_are "$when, plugged in again"
+    drive_kept "$when, plugged in again"
 }
 # move_measures <name>: whether the fsync of a folder is enough for a rename in it to outlast a pull, beside a rename with none
 # (when that one lasts too, this drive shows nothing). It is printed, not judged: the service flushes the file system too.
@@ -2885,23 +2954,154 @@ move_steps() {
         mount -i -o remount,rw "$ram_mp" || bad "$1, the drive stays read-only"
         move_one "$1, read-only" internal "$dr_one"
     else bad "$1, the drive cannot be made read-only"; fi
+    move_many "$1" || return
     case "$mv_kind" in exfat|vfat) ;; *) move_measures "$1" ;; esac
 }
-check_drive_move() {
+# on_move_drives <steps> <kind>...: the steps on each such volume, which has room for the games.
+on_move_drives() {
     # The console keeps a reserve free (ruya_ids::ROM_RESERVE_BYTES, 2 GiB); 128 MiB for the copy's folder and the index.
     local free need=$((2048 + 2 * mv_mib + 128))
-    echo "--- drive-move: games move between the console and a drive (ADR-048 A42.8, RUY-2277)"
     put_helpers || { bad "cannot copy the probe to $helpers"; return; }
     free="$(df -BM --output=avail "$coll" | tail -1 | tr -dc '0-9')"
     if [ "$free" -lt "$need" ]; then bad "$free MiB free for the collection, $need MiB needed"; return; fi
     backup_index
-    for mv_kind in exfat vfat clean; do
+    for mv_kind in "${@:2}"; do
         ram_ready "$mv_kind" $((2 * mv_mib + 32)) || continue
-        move_steps "$(ram_name "$mv_kind")"
+        "$1" "$(ram_name "$mv_kind")"
         wait_for "$roms_wait" fast_disk
         ram_unplug
     done
     unplant
+}
+check_drive_move() {
+    echo "--- drive-move: games move between the console and a drive (ADR-048 A42.8, RUY-2277)"
+    on_move_drives move_steps exfat vfat clean
+}
+
+# drive-check (RUY-2289, ADR-048 A42.11), with drive-move's games and helpers.
+# check_tree: every file and folder of the drive, names and bytes.
+check_tree() { (cd "$ram_mp" && { find . -print; find . -type f -exec sha1sum {} +; } | sort); }
+# check_beside: what is on the drive beside the two games: a set with the id of a game of the console, a cut change, a folder of
+# no system, an empty one in a set's place and, where the file system has links, one in a set's place.
+check_beside() {
+    as ruya-shell sh -c 'umask 022; mkdir -p "$1/$2" "$1/$3" "$1/$4" "$1/Photos" && printf ruya-check-theirs > "$1/$2/theirs.nes" && printf ruya-check-cut > "$1/$3/cut.nes" && printf ruya-check-photo > "$1/Photos/two.jpg"' \
+        sh "$ram_mp/RuyaOS/ROMs" "$sys/$dr_other" "$sys/.$ck_cut" "$sys/$ck_empty" || return 1
+    case "$mv_kind" in exfat|vfat) ;; *) as ruya-shell ln -s "$dr_one" "$ram_mp/RuyaOS/ROMs/$sys/$ck_link" ;; esac
+}
+# check_start <when> [plugged]: AddLocation answers the location it was, and the job of its check in $mv_job.
+check_start() {
+    local dr_said=""
+    if [ "${2:-}" = plugged ]; then wait_for "$roms_wait" drive_taken "$ram_vid"; else drive_taken "$ram_vid"; fi
+    mv_job="$(echo "$dr_said" | sed -n "s/^sss \"ok\" \"$dr_place\" \"\(job-[0-9]*\)\"\$/\1/p")"
+    if [ -n "$mv_job" ]; then pass "$1, AddLocation answers the same location and a job"
+    else bad "$1, AddLocation answers '$dr_said', want ok, $dr_place and a job"; return 1; fi
+}
+# check_same <when>: nothing on the drive changed.
+check_same() {
+    if [ "$(check_tree)" = "$ck_tree" ]; then pass "$1, every file and folder of the drive is the same"
+    else bad "$1, the drive changed: $(diff <(echo "$ck_tree") <(check_tree) | head -5 | tr '\n' ' ')"; fi
+}
+# check_whole <when> <added> [plugged]: such a check ends ok with so many games added, and both are there.
+check_whole() {
+    check_start "$1" "${3:-}" || return 1
+    wait_for "$imp_wait" move_ended
+    expect "$1, the job ends ok" "$mv_said" "^rom-check finished ok - scan moved=0 bytes_moved=0 problems=$ck_problems location=$dr_place added=$2 "
+    move_one "$1" "$dr_place" "$dr_one" "$dr_two"
+    check_same "$1"
+}
+# check_running <when>: the location forgotten, and its check begun on the slowed drive.
+check_running() {
+    drive_forgotten "$1"
+    wait_for "$roms_wait" slow_disk || { bad "$1, the drive is not slowed"; return 1; }
+    echo 3 > "$drop_caches"
+    check_start "$1" || return 1
+    wait_for "$imp_wait" move_begun 0
+    case "$mv_said" in "rom-check running "*) pass "$1, the games are being read (${mv_said##* } bytes)" ;; *) bad "$1, the job is '$mv_said', want it running: nothing is cut short"; return 1 ;; esac
+}
+# check_cut <when> <how it ends> [<added>]: what the job is after it was cut short, the drive fast and in again. It has no more
+# problems than a check that was not.
+check_cut() {
+    expect "$1, the job says so" "$mv_said" "^rom-check finished $2 scan moved=0 bytes_moved=0 problems=[0-$ck_problems] location=$dr_place added=${3:-[01]} "
+    check_same "$1"
+}
+# check_pulled <when> [<added>]: the drive is pulled out while its check runs: the job ends drive-gone, and no game is to blame.
+check_pulled() {
+    local said since
+    since="$(now)"
+    ram_pull || { bad "$1, the drive is still listed"; return 1; }
+    wait_for "$imp_wait" move_ended
+    lost_said "$1" "$since"
+    wait_for "$roms_wait" fast_disk
+    ram_back "$mv_kind" || return 1
+    check_cut "$1" 'failed drive-gone' "${2:-}"
+    said="$(job_problems "$mv_job")"
+    # By its code: "unreadable" is the reason of others too. A folder that does not read looks empty on FAT.
+    if [[ "$said" == "STATE ok "* ]] && ! echo "$said" | grep -vF "/$ck_empty|" | grep -qE '\|(unreadable|not-one-game)$'; then pass "$1, no game is called unreadable"
+    else bad "$1, a game of the drive is called unreadable: '$(echo "$said" | tr '\n' ' ')'"; fi
+    wait_for "$roms_wait" drive_location_present True
+}
+# check_steps <the volume's name>
+check_steps() {
+    local dl_files ck_tree ck_problems=4 mv_job="" mv_said="" mv_one mv_two said
+    drive_players "$1" && drive_marked || return
+    dl_files="$(drive_files)"
+    move_plant || { bad "$unit did not answer after the restart with three games and a location in its index"; return; }
+    mv_one="$(move_sums "$coll" "$dr_one")"; mv_two="$(move_sums "$coll" "$dr_two")"
+    wait_for "$roms_wait" drive_location_present True
+    move_whole "$1, to the drive" "$dr_place" 2 "$dr_one" "$dr_two" || return
+    check_beside || { bad "$1, ruya-shell cannot write to the drive"; return; }
+    case "$mv_kind" in exfat|vfat) ;; *) ck_problems=5 ;; esac
+    ck_tree="$(check_tree)"
+    # Without it the service would take each problem of a drive for its pull (ruya-gamedata volume::is_listed).
+    if nsenter -t "$(main_pid)" -m test -h "/sys/dev/block/$(stat -c '%Hd:%Ld' "$ram_mp" | tr -d '\r')"; then pass "$1, the service sees the drive's device"
+    else bad "$1, the service does not see the drive's device $(stat -c '%Hd:%Ld' "$ram_mp") in /sys/dev/block"; fi
+
+    drive_forgotten "$1, removed"
+    expect "$1, removed, its games left the list" "$(move_places "$dr_one")" '^$'
+    check_same "$1, removed"
+    check_whole "$1, added again" 2 || return
+    said="$(job_problems "$mv_job")"
+    expect "$1, the id of the console's game is taken" "$said" "^PROBLEM RuyaOS/ROMs/$sys/$dr_other/theirs.nes\|\|failed\|id-taken\$"
+    expect "$1, that game is the console's still" "$(move_places "$dr_other")" '^internal$'
+    expect "$1, a cut change is left alone" "$said" "^PROBLEM RuyaOS/ROMs/$sys/\.$ck_cut\|\|failed\|unfinished-change\$"
+    expect "$1, a folder of no system is told" "$said" '^PROBLEM RuyaOS/ROMs/Photos\|\|unsupported\|unknown-system$'
+    expect "$1, an empty folder is told" "$said" "^PROBLEM RuyaOS/ROMs/$sys/$ck_empty\|\|bad-set\|not-one-game\$"
+    [ "$ck_problems" = 4 ] || expect "$1, a link is not followed" "$said" "^PROBLEM RuyaOS/ROMs/$sys/$ck_link\|\|[a-z-]+\|link-or-device\$"
+    expect "$1, the import helper's user reads a set and changes nothing" \
+        "$(probe drive-refuses "$imp_user" "$stage_group" "$ram_mp/RuyaOS/ROMs/$sys/$dr_two" disc.cue | tr -d '\r')" "^HANDED mkdir=EACCES create=EACCES write=EACCES unlink=EACCES read=ok "
+    check_whole "$1, asked again" 0 || return
+
+    check_running "$1, cancelled" || { fast_disk; return; }
+    expect "$1, CancelJob answers ok" "$(shell_call CancelJob ssb "$mv_job" check true)" '^s "ok"$'
+    wait_for "$imp_wait" move_ended
+    wait_for "$roms_wait" fast_disk
+    check_cut "$1, cancelled" 'cancelled -'
+    check_whole "$1, after a cancel" '[12]' || return
+
+    check_running "$1, pulled out" || { fast_disk; return; }
+    check_pulled "$1, pulled out" || return
+    check_whole "$1, plugged in again" '[12]' plugged || return
+
+    check_running "$1, killed" || { fast_disk; return; }
+    systemctl kill -s KILL "$unit"
+    wait_for "$roms_wait" fast_disk
+    restart_unit || { bad "$1, killed, $unit did not answer after the restart"; return; }
+    move_look
+    check_cut "$1, killed" 'failed interrupted'
+    wait_for "$roms_wait" drive_location_present True
+    check_whole "$1, after the service was killed" '[12]' plugged || return
+
+    # All that is left is refused at once, in the moment before the mount of the pulled drive goes.
+    many_plant || return
+    ck_tree="$(check_tree)"
+    check_running "$1, many small games" || { fast_disk; return; }
+    check_pulled "$1, many small games, pulled out" '[0-9]+' || return
+    check_whole "$1, many small games, plugged in again" '[0-9]+' plugged || return
+    many_are "$1, many small games, plugged in again"
+}
+check_drive_check() {
+    echo "--- drive-check: a drive that holds games already is added (ADR-048 A42.11, RUY-2289)"
+    on_move_drives check_steps exfat clean
 }
 
 # drive-door (RUY-2239, ADR-048 A42.1). The apps' side is vm-platform-check.sh's fixture apps and helpers. That file and this one
@@ -3129,8 +3329,8 @@ clean) dd_killed; { [ -d "$index_backup" ] || [ -d "$work/ident-backup" ]; } && 
 seedart) seed_art; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|drive-door|manage|ident|art) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|drive-door|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|drive-check|drive-door|manage|ident|art) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|drive-check|drive-door|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -3150,6 +3350,7 @@ esac
 [ "$mode" = check ] || [ "$mode" = drive-location ] && check_drive_location
 [ "$mode" = check ] || [ "$mode" = drive-change ] && check_drive_change
 [ "$mode" = check ] || [ "$mode" = drive-move ] && check_drive_move
+[ "$mode" = check ] || [ "$mode" = drive-check ] && check_drive_check
 [ "$mode" = drive-door ] && check_drive_door
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage
 [ "$mode" = check ] || [ "$mode" = ident ] && check_ident
