@@ -25,6 +25,9 @@ signals:
     // logind's Can* answers: "yes", "no", "challenge" or "na".
     void capabilities(const QString &suspend, const QString &restart, const QString &poweroff);
     void finished(const QString &action, bool ok, const QString &error);
+    // logind prepares a sleep or a shutdown, whoever asked for it (true, before it answers the call), and is back from the
+    // sleep or gave it up (false). It refuses another action in between.
+    void preparing(bool under);
 
 protected:
     // Every press of Guide asks, and an older refresh() can end after a newer one (a call that timed out: "na"): each is

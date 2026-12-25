@@ -1443,6 +1443,31 @@ out="$(runadopt "$(a_json true)" running)"
 expect_contains "judge_adopted_frozen: a thawed unit fails" "$out" "FAIL: the unit of ruya-app-ruya-p1-a.service has FreezerState 'running' after the restart, not frozen"
 out="$(runadopt "$(a_json true)" '')"
 expect_contains "judge_adopted_frozen: an unread FreezerState fails" "$out" "FAIL: the unit of ruya-app-ruya-p1-a.service has FreezerState '' after the restart, not frozen"
+# RUY-2118 services-lost: what the shell says while a service is away and once it is back, on a log a fake systemctl writes.
+worksrc="$tmp/work-probe.sh"
+sed -n '/^# --- work_probe begin/,/^# --- work_probe end/p' "$here/vm-session-check.sh" > "$worksrc"
+[ -s "$worksrc" ] && pass "vm-session-check.sh has the work_probe block" || fail "no work_probe block in vm-session-check.sh"
+runlost() { # <line at the stop> <line at the start>
+    mkdir -p "$tmp/work"; echo "work-probe: session=known apps=a restart=asks" > "$tmp/work/work.log"
+    bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; sleep() { :; }; work='$tmp/work'; . '$worksrc'
+systemctl() { case \"\$1\" in stop) echo \"\$said1\";; start) echo \"\$said2\";; esac >> \"\$work/work.log\"; }
+said1=\"\$1\" said2=\"\$2\"
+lost_and_back ruya-session 'session=unknown .*restart=asks' 'session=known apps=a restart=asks'" _ "$@" 2>&1
+}
+out="$(runlost "work-probe: session=unknown apps=a restart=asks" "work-probe: session=known apps=a restart=asks")"
+[ "$(printf '%s\n' "$out" | grep -c '^PASS: ')" = 2 ] && ! printf '%s\n' "$out" | grep -q '^FAIL: ' \
+    && pass "services-lost: not known while it is away and known again passes" || fail "services-lost: $out"
+out="$(runlost "" "work-probe: session=known apps=a restart=asks")"
+expect_contains "services-lost: a shell that goes on saying what it knew fails" "$out" "FAIL: ruya-session is away: the shell says that it does not know: not within 20 s; the shell's last word: work-probe: session=known"
+out="$(runlost "work-probe: session=unknown apps=a restart=asks" "")"
+expect_contains "services-lost: a shell that never asks again fails" "$out" "FAIL: ruya-session is back: the shell knows again, and what it says is right: not within 60 s"
+out="$(runlost $'work-probe: session=known apps=a restart=asks\nwork-probe: session=unknown apps=a restart=asks' "")"
+expect_contains "services-lost: what the shell said before it lost the service is not its word once it is back" "$out" "FAIL: ruya-session is back"
+out="$(runlost "work-probe: session=unknown apps=a restart=asks" "work-probe: session=known apps= restart=acts")"
+expect_contains "services-lost: a shell that lost the app fails" "$out" "FAIL: ruya-session is back"
+grep -q '^# modes:.* services-lost ' "$here/vm-session-check.sh" && grep -q '^services-lost)$' "$here/vm-session-check.sh" \
+    && grep -q '"vm-session-check.sh services-lost"' "$here/vm-queue.ps1" \
+    && pass "vm-session-check.sh services-lost is a mode, and in the queue's default list" || fail "vm-session-check.sh services-lost is not a mode of the script and of the queue"
 # RUY-1838: the frozen-adopt mode is listed (header, usage, queue) and runs what the ticket asks, in order.
 grep -q '^# modes:.* frozen-adopt ' "$here/vm-session-check.sh" && grep -q '^frozen-adopt)$' "$here/vm-session-check.sh" \
     && pass "vm-session-check.sh has the frozen-adopt mode" || fail "vm-session-check.sh: no frozen-adopt mode"
@@ -1517,9 +1542,9 @@ grep -q 'printf .%s\\n. "$prev" | judge_clean_end "the shutdown" "$puid"' "$here
     && pass "vm-session-check.sh shutdown-verify judges the previous boot's journal" || fail "vm-session-check.sh shutdown-verify: the journal is not judged"
 grep -q 'prev="$(journalctl -b -1 ' "$here/vm-session-check.sh" \
     && pass "vm-session-check.sh shutdown-verify reads the boot that went down" || fail "vm-session-check.sh shutdown-verify: not the previous boot"
-grep -q 'bash /root/$($halves.script) shutdown"' "$here/vm-reboot-check.ps1" \
-    && grep -q 'bash /root/$($halves.script) shutdown-verify"' "$here/vm-reboot-check.ps1" \
-    && grep -q 'if ($Shutdown) { $halves = @{ script = "vm-session-check.sh"' "$here/vm-reboot-check.ps1" \
+grep -q 'bash /root/$($halves.script) $($halves.mode)"' "$here/vm-reboot-check.ps1" \
+    && grep -q 'bash /root/$($halves.script) $($halves.mode)-verify"' "$here/vm-reboot-check.ps1" \
+    && grep -q 'if ($Shutdown) { $halves = @{ script = "vm-session-check.sh"; mode = "shutdown";' "$here/vm-reboot-check.ps1" \
     && pass "vm-reboot-check.ps1 -Shutdown runs both halves around the reboot" || fail "vm-reboot-check.ps1: the shutdown halves are not run"
 
 # --- vm-input-check.sh shutdown: a frozen game keeps its pads while the system goes down (RUY-1238) ------------
@@ -1559,7 +1584,7 @@ expect_contains "judge_shutdown_pads: a unit that ended before the shutdown fail
 grep -q 'journalctl -b -1 --no-pager -o short-unix 2>/dev/null | judge_shutdown_pads "$unit_ts"' "$here/vm-input-check.sh" \
     && grep -q 'unit_ts="$(journalctl -b -1 _SYSTEMD_USER_UNIT="$inst" + USER_UNIT="$inst" ' "$here/vm-input-check.sh" \
     && pass "vm-input-check.sh shutdown-verify judges the previous boot's journal against the game's unit" || fail "vm-input-check.sh shutdown-verify: not the previous boot or not the game's unit"
-grep -q 'if ($PadShutdown) {' "$here/vm-reboot-check.ps1" && grep -q 'script = "vm-input-check.sh"; files = @("vm-input-check.sh", "vm-input-probe.py"' "$here/vm-reboot-check.ps1" \
+grep -q 'if ($PadShutdown) {' "$here/vm-reboot-check.ps1" && grep -q 'script = "vm-input-check.sh"; mode = "shutdown"; files = @("vm-input-check.sh", "vm-input-probe.py"' "$here/vm-reboot-check.ps1" \
     && pass "vm-reboot-check.ps1 -PadShutdown runs vm-input-check.sh's halves with the probe" || fail "vm-reboot-check.ps1: -PadShutdown does not run vm-input-check.sh's halves"
 
 # --- vm-session-check.sh check: the app unit's limits (RUY-855) ------------------------------------
@@ -1821,6 +1846,30 @@ for want in 'case "$(dl_call PauseJob s "$job")"' 'case "$(dl_call ResumeJob s "
     'sha256sum -c --quiet "$dwork/$dapp.sha256"' 'never_decreasing 3' 'GetDownloadStats u 1'; do
     grep -qF "$want" "$here/vm-store-check.sh" && pass "vm-store-check.sh downloads: $want" || fail "vm-store-check.sh downloads lacks: $want"
 done
+# RUY-2118 reboot-jobs: what became of each job over a reboot, judged on a ListJobs answer.
+jobssrc="$tmp/judge-jobs.sh"
+sed -n '/^listed_job() {$/,/^}$/p; /^# --- judge_jobs begin/,/^# --- judge_jobs end/p' "$here/vm-store-check.sh" > "$jobssrc"
+runjobs() { # <ListJobs answer>: the second half's three jobs
+    bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; . '$jobssrc'
+judge_jobs \"\$1\" job-1 'the paused install' 'paused - restarted' job-2 'the install that ran' 'finished failed interrupted' job-3 'the install that was queued' 'finished failed interrupted'" _ "$1" 2>&1 | tr -d '\r'
+}
+jobrec() { printf '{"id":{"type":"s","data":"%s"},"state":{"type":"s","data":"%s"},"status":{"type":"s","data":"%s"},"reason":{"type":"s","data":"%s"}}' "$@"; }
+jobsof() { local IFS=,; printf '{"type":"aa{sv}","data":[[%s]]}' "$*"; }
+gone2="$(jobrec job-2 finished failed interrupted)"; gone3="$(jobrec job-3 finished failed interrupted)"
+out="$(runjobs "$(jobsof "$(jobrec job-1 paused '' restarted)" "$gone2" "$gone3")")"
+[ "$(printf '%s\n' "$out" | grep -c '^PASS: ')" = 3 ] && ! printf '%s\n' "$out" | grep -q '^FAIL: ' \
+    && pass "vm-store-check.sh reboot-jobs-verify: paused, interrupted, interrupted passes" || fail "vm-store-check.sh reboot-jobs-verify: $out"
+out="$(runjobs "$(jobsof "$(jobrec job-1 finished failed interrupted)" "$gone2" "$gone3")")"
+expect_contains "vm-store-check.sh reboot-jobs-verify: a paused job that did not stay fails" "$out" "FAIL: the paused install (job-1) is listed 'finished failed interrupted'"
+out="$(runjobs "$(jobsof "$(jobrec job-1 paused '' restarted)" "$gone2" "$(jobrec job-3 queued '' '')")")"
+expect_contains "vm-store-check.sh reboot-jobs-verify: a queued job that is still queued fails" "$out" "FAIL: the install that was queued (job-3) is listed 'queued - -'"
+out="$(runjobs "$(jobsof "$gone2")")"
+expect_contains "vm-store-check.sh reboot-jobs-verify: a job that is gone fails" "$out" "FAIL: the install that was queued (job-3) is listed 'not at all'"
+for want in 'dl_serve 1000000' "\$1 == \"paused\"" 'boot_id) $paused $runs $waits" > "$dwork/reboot-jobs"' '[ "$boot" != "$(cat /proc/sys/kernel/random/boot_id)" ]'; do
+    grep -qF "$want" "$here/vm-store-check.sh" && pass "vm-store-check.sh reboot-jobs: $want" || fail "vm-store-check.sh reboot-jobs lacks: $want"
+done
+grep -q 'if ($Jobs) { $halves = @{ script = "vm-store-check.sh"; mode = "reboot-jobs"; files = @("vm-store-check.sh") } }' "$here/vm-reboot-check.ps1" \
+    && pass "vm-reboot-check.ps1 -Jobs runs both halves of vm-store-check.sh reboot-jobs" || fail "vm-reboot-check.ps1: -Jobs does not run reboot-jobs"
 # RUY-744 perms: the sandbox probe counts the interfaces other than lo in /proc/net/dev. It runs here on a
 # canned file in its place: lo alone is no network (a withdrawal shows), lo and one more is one.
 sed -n '/cat > "\$pwork\/app\/files\/bin\/probe" <<.EOF./,/^EOF$/p' "$here/vm-store-check.sh" | sed '1d;$d' > "$tmp/perms-probe.sh"
@@ -10865,7 +10914,7 @@ echo "$run_block" | grep -q 'bad "Freeze of $linst: $out"' && pass "play: a refu
 echo "== vm-reboot-check.ps1 -PadShutdown preconditions (RUY-1318) =="
 rb="$here/vm-reboot-check.ps1"
 grep -qF 'flatpak info --system $waylandApp >/dev/null 2>&1 && echo installed' "$rb" && grep -q 'if (($hasApp | Out-String) -notmatch "installed") {' "$rb" && grep -q "FAIL: -PadShutdown needs the Wayland test app" "$rb" && grep -q "not 'display-clean'" "$rb" \
-    && [ "$(grep -n 'FAIL: -PadShutdown needs' "$rb" | head -1 | cut -d: -f1)" -lt "$(grep -n 'bash /root/$($halves.script) shutdown"' "$rb" | head -1 | cut -d: -f1)" ] \
+    && [ "$(grep -n 'FAIL: -PadShutdown needs' "$rb" | head -1 | cut -d: -f1)" -lt "$(grep -n 'bash /root/$($halves.script) $($halves.mode)"' "$rb" | head -1 | cut -d: -f1)" ] \
     && [ "$(grep -n 'FAIL: -PadShutdown needs' "$rb" | head -1 | cut -d: -f1)" -lt "$(grep -n 'systemctl reboot' "$rb" | head -1 | cut -d: -f1)" ] \
     && pass "vm-reboot-check.ps1 -PadShutdown asks the guest for the Wayland test app before the first half and the reboot" || fail "vm-reboot-check.ps1 -PadShutdown has no precondition check before the reboot"
 ! grep -q 'then display-clean' "$here/vm-input-check.sh" && [ "$(grep -c "display' first and not display-clean, which removes it" "$here/vm-input-check.sh")" = 2 ] \

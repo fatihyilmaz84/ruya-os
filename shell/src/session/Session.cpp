@@ -14,6 +14,8 @@ Session::Session(std::unique_ptr<SessionBackend> backend, QObject *parent)
         QVariantList list;
         for (const RunningApp &a : apps)
             list.append(a.toVariant());
+        if (list == m_running)
+            return;             // every press of Guide reads it: what shows the running apps is not built again for nothing
         m_running = list;
         emit runningChanged();
     });

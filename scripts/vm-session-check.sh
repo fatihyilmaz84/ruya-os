@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check clean display display-clean duplicate-id frozen-adopt frozen-kill kill restart security shutdown shutdown-verify sleep steam-pause
+# modes: check clean display display-clean duplicate-id frozen-adopt frozen-kill kill restart security services-lost shutdown shutdown-verify sleep steam-pause
 # signs-out: shutdown
 # Checks ruya-session (org.ruyaos.Session1, T-162) inside a running VM, as root. It builds a tiny
 # local Flatpak repository (one runtime made of the guest's own bash and sleep, two command-line
@@ -7,7 +7,7 @@
 # creates a profile through Profiles1 if there is none, and drives Launch / Stop over the system
 # bus as ruya-shell. Copy and run (boot with plain smoke-test.ps1 -Keep):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-session-check.sh scripts/vm-session-probe.qml scripts/vm_pw_probe.py root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|frozen-kill|frozen-adopt|shutdown|shutdown-verify|sleep|security|display|display-clean|duplicate-id|clean|steam-pause]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|frozen-kill|frozen-adopt|shutdown|shutdown-verify|sleep|security|services-lost|display|display-clean|duplicate-id|clean|steam-pause]
 # `frozen-kill` (ADR-052, RUY-1551) launches the sleeper as a profile that is not signed in (it locks the console when
 # that profile is, and signs it in again at the end), waits until ruya-session froze it, SIGKILLs its scopes and
 # checks that the run ends: AppExited "killed" within 10 s, no FrozenChanged(false) before it, ListRunning without it,
@@ -37,6 +37,10 @@
 # previous boot's journal: ruya-session stopped the game before the shutdown and saw it end, the game
 # wrote its file, and there is no SIGKILL of the profile's manager and no "Cannot stop frozen unit".
 # Like `restart` they need a profile; `shutdown` installs the test apps, `shutdown-verify` removes them.
+# `services-lost` (RUY-2118; also needs vm-work-probe.qml in /root) stops and starts ruya-session and ruya-update, one after
+# the other, under a shell that runs (`ruya-shell --load`, offscreen, its own D-Bus clients) with an app open, and reads what
+# that shell then says runs: "not known" while the service is away, so a Restart asks (and a Sleep only for ruya-update, which
+# has jobs), and what the service says once it is back, with the app still open. Needs a profile, like `kill`.
 # `duplicate-id` (RUY-1644, ADR-048 A15.6; needs an image with the installation `ruyaos` and a profile, like `restart`)
 # installs into /var, from a local repository, a fixture under the id of the image's own app ($image_app), launches
 # that id through Session1 and reads the instance's record (lib/vm-flatpak-rt.sh, fp_*): PASS when its app-path is
@@ -970,6 +974,29 @@ profile_and_test_apps() {
             && ok "test apps installed" || { tail -n 5 "${CHECK_TMP:-/tmp}/ruya-flatpak-install.log"; bad "flatpak install of the test apps failed"; exit 1; }
     fi
 }
+# --- work_probe begin (test-vm-checks.sh sources these lines)
+# wait_work <label> <regex> <seconds>: waits for a line of the shell's work probe ($work/work.log) after line $work_mark that
+# matches, and moves the mark to it: what is waited for next must come later.
+wait_work() {
+    local n=0 at
+    while :; do   # vmt-wait: RUY-2050 a counted poll
+        at="$(tail -n +"$((work_mark + 1))" "$work/work.log" | grep -a -n -E "work-probe: .*$2" | head -1 | cut -d: -f1)"
+        [ -n "$at" ] && break
+        [ "$n" -ge "$3" ] && { bad "$1: not within $3 s; the shell's last word: $(grep -a "work-probe: " "$work/work.log" | tail -1)"; return 1; }
+        sleep 1; n=$((n + 1))
+    done
+    work_mark=$((work_mark + at))
+    ok "$1"
+}
+# lost_and_back <unit> <regex while it is away> <regex once it is back>
+lost_and_back() {
+    work_mark="$(wc -l < "$work/work.log")"
+    systemctl stop "$1" || bad "systemctl stop $1"
+    wait_work "$1 is away: the shell says that it does not know" "$2" 20
+    systemctl start "$1" || bad "systemctl start $1"
+    wait_work "$1 is back: the shell knows again, and what it says is right" "$3" 60
+}
+# --- work_probe end
 # --- sleep_stage begin (test-vm-checks.sh sources these lines)
 # stage_sleep <cgroup dir> <yes|no> (ADR-051): lets the VM suspend and makes systemd-suspend.service run a
 # stub instead of systemd-sleep. The stub logs what systemd-sleep would find of the app in <cgroup dir>
@@ -1510,6 +1537,34 @@ frozen-kill)
     kill_frozen_run "$finst"
     kill "$mon" 2>/dev/null
     frozen_sign_in
+    drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
+    ;;
+services-lost)
+    [ -f "$here/vm-work-probe.qml" ] || { bad "$here/vm-work-probe.qml is missing: copy it next to this script"; exit 1; }
+    echo "--- a profile, an app that runs, and a shell that says what runs"
+    profile_and_test_apps
+    ensure_signed_in || exit 1
+    mkdir -p "$work" && chmod 755 "$work"
+    cp "$here/vm-work-probe.qml" "$work/work-probe.qml" && chmod 644 "$work/work-probe.qml"
+    : > "$work/work.log"; chmod 666 "$work/work.log"
+    work_mark=0
+    as_shell env XDG_RUNTIME_DIR="/run/user/$uid" QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 \
+        timeout 600 ruya-shell --load "$work/work-probe.qml" > "$work/work.log" 2>&1 &
+    wait_work "nothing runs: Restart and Sleep would act at once" "mock=false session=known update=known jobs=known apps= count=0 restart=acts sleep=acts" 60
+    out="$(launch "$sleeper" "$pid")"; inst="$(echo "$out" | unit_of)"
+    [ -n "$inst" ] && ok "Launch answered ok ($inst)" || bad "Launch: $out"
+    wait_work "the app is open: Restart would ask, Sleep not" "session=known update=known jobs=known apps=${sleeper//./[.]} count=0 restart=asks sleep=acts" 30
+
+    echo "--- each service goes away and comes back under that shell"
+    lost_and_back ruya-session "session=unknown .*restart=asks sleep=acts" "session=known update=known jobs=known apps=${sleeper//./[.]} count=0 restart=asks sleep=acts"
+    lost_and_back ruya-update "update=unknown jobs=unknown .*restart=asks sleep=asks" "session=known update=known jobs=known apps=${sleeper//./[.]} count=0 restart=asks sleep=acts"
+    if [ -n "$inst" ]; then
+        work_mark="$(wc -l < "$work/work.log")"
+        stop_app "$inst" >/dev/null
+        wait_work "the app is closed: Restart would act at once again" "session=known update=known jobs=known apps= count=0 restart=acts sleep=acts" 30
+    fi
+    pkill -u ruya-shell -f "$work/work-probe.qml" 2>/dev/null
+    grep -a "work-probe: " "$work/work.log" | tail -20
     drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     ;;
 frozen-adopt)

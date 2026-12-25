@@ -564,8 +564,8 @@ Item {
         }
 
         // The race of a ListRunning reply computed before the stop that arrives after AppStopping (RUY-1235's
-        // review): it says "running" again until the next refresh. The hold was taken on the signal, so the
-        // reply does not drop it: still "overlay" with the instance, never "app" or "shell", until the exit.
+        // review): the record stays "stopping" (RUY-2118) and the hold is not dropped: still "overlay" with the
+        // instance, never "app" or "shell", until the exit.
         function test_a_listing_from_before_the_stop_does_not_drop_the_hold() {
             start()
             signIn(1, "p2")
@@ -576,7 +576,8 @@ Item {
             Session.mockListRunningLate(300)             // computed now: the game "running"
             Session.mockStopAll()
             tryVerify(() => recordOf(run.instance).state === "stopping", 2000, "AppStopping: the game is stopping")
-            tryVerify(() => recordOf(run.instance).state === "running", 2000, "the late reply says running again")
+            tryVerify(() => Session.known, 2000, "the late reply is there")
+            compare(recordOf(run.instance).state, "stopping", "it is older than the signal")
             holdsNow(run.instance, "the hold outlives the stale reply")
             tryVerify(() => recordOf(run.instance) === undefined, 5000, "the game quit")
             onlyHeldUntilExit(from, run.instance, "no app, shell or locked route between the stop and the exit")

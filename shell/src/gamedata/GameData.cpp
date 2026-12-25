@@ -135,6 +135,8 @@ void GameData::rebuildJobs()
     QVariantList view;
     for (const GameDataJob &job : m_book.jobs())
         view.append(gameDataJobRecord(job, profile));
+    if (view == m_jobsView)
+        return;             // every press of Guide reads the list again
     m_jobsView = view;
     emit jobsChanged();
 }

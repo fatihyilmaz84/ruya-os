@@ -14,8 +14,8 @@
 //
 // Running records are plain objects: { instance, appId, item, parent, profile, started, state, frozen,
 // frozenBy }. `frozen` and `frozenBy` ("pause" | "profile" | "sleep", "" while not frozen; ADR-051) follow
-// FrozenChanged together and `state` becomes "stopping" on AppStopping, all in place; a later
-// ListRunning reply replaces the whole list (one computed before a stop can say "running" again).
+// FrozenChanged together and `state` becomes "stopping" on AppStopping, all in place. A ListRunning reply
+// replaces the whole list, but not what those two signals said after it was asked for (SessionBackend.h).
 // `item` is the Library1 item id ("flatpak:<appId>", or "steam:<appid>" for a Steam game) and `parent`
 // the instance of the Steam instance a game runs under ("" for every other record), ADR-041.
 class Session : public SessionSignals
@@ -111,7 +111,7 @@ public:
     // each run ends later with AppExited, as a Stop of it would (mockStopDelay, mockIgnoreStop).
     Q_INVOKABLE void mockStopAll();
     // A ListRunning reply computed now reaches this client after `ms` (RUY-1238): the race of a reply that
-    // crosses a stop, whose "running" overwrites the "stopping" AppStopping set until the next refresh.
+    // crosses a stop or a freeze.
     Q_INVOKABLE void mockListRunningLate(int ms);
     // Every ListRunning from now on fails after `ms` (a service that hangs, or refuses at once with 0); a negative number:
     // it answers again (also after mockReset).

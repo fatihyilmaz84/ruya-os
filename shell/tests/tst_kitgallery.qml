@@ -470,6 +470,9 @@ Item {
             fuzzyCompare(dialog.textMax, dialog.contentMax, 0.01, "the screen is narrower than 1100 u")
             dialog.column.width = 2000                    // content that would not fit
             verify(dialog.panel.width <= 1280 - 2 * Theme.spaceXl * 2 + 0.5, "the card stays on the screen: " + dialog.panel.width)
+            dialog.u = 1                                  // the safe area is the wider margin
+            fuzzyCompare(dialog.room, 1280 * (1 - 2 * Theme.safeArea), 0.01)
+            dialog.u = 2
             dialog.fitToScreen = false
             fuzzyCompare(dialog.panel.width, 2000 + 120 * 2, 0.01, "without it the card follows its content")
         }

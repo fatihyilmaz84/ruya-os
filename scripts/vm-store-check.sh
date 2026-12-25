@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# modes: check clean downloads playmanaged security perms
+# modes: check clean downloads playmanaged reboot-jobs reboot-jobs-verify security perms
 # Checks ruya-store (org.ruyaos.Store1, T-134) inside a running VM, as root. It builds a tiny signed
 # Flatpak repository (one runtime, one app, no download), adds it through the service and drives
 # install / uninstall over the system bus. Copy and run:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-store-check.sh root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-store-check.sh [check|downloads|playmanaged|perms|security|clean]
+# `reboot-jobs` and `reboot-jobs-verify` (RUY-2118) are the two halves of `vm-reboot-check.ps1 -Jobs`: a paused, a running and
+# a queued install go down with the system, and the next boot says what became of each.
 # Works with or without a saved profile: "AddRemote by the shell" is forbidden when no admin profile
 # is active, and allowed (then undone) when one is (the service asks Profiles1 for the active one).
 # RUY-679: it removes a leftover test runtime of another check (vm-session-check) first.
@@ -332,6 +334,50 @@ dl_clean() {
     rm -rf "$dwork"
 }
 
+# dl_serve <bytes per second>: the test repository built and served at that rate, its remote added, its apps in the Store, and
+# the Store's signals written to $dwork/signals.log ($dmon). Exits when a step fails; dl_clean runs on every exit from here on.
+dl_serve() {
+    dl_clean
+    dl_repo && ok "download test repository built (three apps, 120, 80 and 60 MB)" || { bad "cannot build the download test repository"; dl_clean; exit 1; }
+    trap dl_clean EXIT
+    rm -f "$dwork/served"
+    dserver="$(serve_throttled "$dwork" "$dport" "$1" "$dwork/served" "$dwork/sent")" \
+        || { bad "cannot serve the throttled remote on port $dport"; exit 1; }
+    # AddRemote takes https: and file: only; the throttled remote is plain http on localhost, added by root.
+    flatpak remote-add --system --gpg-import="$dwork/key.gpg" "$dremote" "http://127.0.0.1:$dport/repo" \
+        && ok "the throttled remote is added" || { bad "flatpak remote-add of the throttled remote"; exit 1; }
+    # The Store reads the remotes' apps at start: restart it so its catalogue has the test apps.
+    systemctl restart ruya-store
+    n=0
+    until dl_call Search sa{sv} "TestDownload" 0 | grep -q "$dapp2" || [ "$n" -ge 120 ]; do sleep 1; n=$((n + 1)); done
+    dl_call Search sa{sv} "TestDownload" 0 | grep -q "$dapp2" && ok "the Store lists the test apps" || { bad "the Store never listed the test apps"; exit 1; }
+    : > "$dwork/signals.log"
+    busctl --system --json=short monitor "$svc" > "$dwork/signals.log" 2>&1 &
+    dmon=$!
+    sleep 2
+}
+
+# dl_install <app>: Install, and the job's id in $newjob; exits when it is refused.
+dl_install() {
+    local out
+    out="$(dl_call Install s "$1")"
+    newjob="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    [ -n "$newjob" ] && ok "Install of $1 queued $newjob" || { bad "Install of $1: $out"; exit 1; }
+}
+
+# --- judge_jobs begin (test-vm-checks.sh sources these lines)
+# judge_jobs <ListJobs answer> <job> <what it is> <state status reason> [<job> <what> <wanted>]...: each job is listed like that.
+judge_jobs() {
+    local answer="$1" got
+    shift
+    while [ "$#" -ge 3 ]; do
+        got="$(printf '%s' "$answer" | listed_job "$1")"
+        [ "$got" = "$3" ] && ok "$2 is listed '$3'" || bad "$2 ($1) is listed '${got:-not at all}', not '$3'"
+        shift 3
+    done
+}
+# --- judge_jobs end
+
 dl_call() { as_shell busctl --system call "$svc" "$path" "$ifc" "$@" 2>&1; }
 
 # dl_wait <job> <seconds> <awk condition on the job_records columns>: waits until a JobChanged of the job
@@ -458,23 +504,7 @@ downloads)
     # boundary is OSTree's check at fetch. GetDownloadStats counts today's bytes; the service's RSS is printed
     # before and after three transactions.
     echo "flatpak: $(flatpak --version)"
-    dl_clean
-    dl_repo && ok "download test repository built (three apps, 120, 80 and 60 MB)" || { bad "cannot build the download test repository"; dl_clean; exit 1; }
-    trap dl_clean EXIT
-    : > "$dwork/served"; rm -f "$dwork/served"
-    dserver="$(serve_throttled "$dwork" "$dport" 3000000 "$dwork/served" "$dwork/sent")"         || { bad "cannot serve the throttled remote on port $dport"; dl_clean; exit 1; }
-    # AddRemote takes https: and file: only; the throttled remote is plain http on localhost, added by root.
-    flatpak remote-add --system --gpg-import="$dwork/key.gpg" "$dremote" "http://127.0.0.1:$dport/repo" \
-        && ok "the throttled remote is added" || { bad "flatpak remote-add of the throttled remote"; exit 1; }
-    # The Store reads the remotes' apps at start: restart it so its catalogue has the test apps.
-    systemctl restart ruya-store
-    n=0
-    until dl_call Search sa{sv} "TestDownload" 0 | grep -q "$dapp2" || [ "$n" -ge 120 ]; do sleep 1; n=$((n + 1)); done
-    dl_call Search sa{sv} "TestDownload" 0 | grep -q "$dapp2" && ok "the Store lists the test apps" || { bad "the Store never listed the test apps"; exit 1; }
-    : > "$dwork/signals.log"
-    busctl --system --json=short monitor "$svc" > "$dwork/signals.log" 2>&1 &
-    dmon=$!
-    sleep 2
+    dl_serve 3000000
     rss_before="$(store_rss)"
 
     echo "--- bytes and rate"
@@ -584,6 +614,47 @@ downloads)
     case "$(dl_call GetDownloadStats u 0)" in 'saa{sv} "invalid" 0') ok "GetDownloadStats 0: invalid";; *) bad "GetDownloadStats 0";; esac
     [ -s /var/lib/ruya-store/downloads.json ] && ok "the ledger is in the state directory" || bad "/var/lib/ruya-store/downloads.json is missing"
     private_files /var/lib/ruya-store/downloads.json
+    trap - EXIT
+    dl_clean
+    ;;
+reboot-jobs)
+    # RUY-2118: before the reboot of `vm-reboot-check.ps1 -Jobs`: one install paused by the player, one that runs and one that
+    # waits for it, from the throttled remote. The running one has 80 MB to fetch at 1 MB/s, so the system goes down under it.
+    dl_serve 1000000
+    dl_install "$dapp"; paused="$newjob"
+    dl_wait "$paused" 60 '$1 == "running" && $3 > 2000000' && ok "the first install fetches" || bad "the first install never fetched 2 MB"
+    case "$(dl_call PauseJob s "$paused")" in 's "ok"') ok "PauseJob";; *) bad "PauseJob";; esac
+    dl_wait "$paused" 20 '$1 == "paused"' || bad "the job never reported paused"
+    dl_install "$dapp2"; runs="$newjob"
+    dl_wait "$runs" 60 '$1 == "running" && $3 > 2000000' && ok "the second install fetches" || bad "the second install never fetched 2 MB"
+    dl_install "$dapp3"; waits="$newjob"
+    dl_wait "$waits" 20 '$1 == "queued"' || bad "the third install was never queued"
+    answer="$(as_shell busctl --system --json=short call "$svc" "$path" "$ifc" ListJobs 2>/dev/null)"
+    judge_jobs "$answer" "$paused" "the paused install" "paused - -" "$runs" "the running install" "running - -" "$waits" "the queued install" "queued - -"
+    echo "$(cat /proc/sys/kernel/random/boot_id) $paused $runs $waits" > "$dwork/reboot-jobs"
+    kill "$dmon" 2>/dev/null
+    if [ "$fail" = 0 ]; then
+        sync
+        trap - EXIT             # the server goes down with the system, under the running install; the second half cleans up
+    fi
+    ;;
+reboot-jobs-verify)
+    # RUY-2118: on the next boot. The running and the queued install are over ("interrupted"), the paused one is still paused
+    # (what it fetched went with the boot: "restarted"), nothing of the three is installed and Flatpak's repository is whole.
+    read -r boot paused runs waits < "$dwork/reboot-jobs" 2>/dev/null
+    [ -n "${waits:-}" ] || { bad "no $dwork/reboot-jobs: the first half (reboot-jobs) did not pass on the boot before this one"; dl_clean; exit 1; }
+    trap dl_clean EXIT
+    [ "$boot" != "$(cat /proc/sys/kernel/random/boot_id)" ] && ok "the system was restarted" || { bad "this is still the boot of the first half"; exit 1; }
+    n=0
+    until answer="$(as_shell busctl --system --json=short call "$svc" "$path" "$ifc" ListJobs 2>/dev/null)" && [ -n "$answer" ] || [ "$n" -ge 60 ]; do sleep 1; n=$((n + 1)); done
+    judge_jobs "$answer" "$paused" "the paused install" "paused - restarted" "$runs" "the install that ran" "finished failed interrupted" \
+        "$waits" "the install that was queued" "finished failed interrupted"
+    for id in "$dapp" "$dapp2" "$dapp3"; do
+        flatpak list --system --app --columns=application | grep -qx "$id" && bad "$id is installed" || ok "$id is not installed"
+    done
+    ostree fsck --repo=/var/lib/flatpak/repo > "$dwork/fsck.log" 2>&1 \
+        && ok "ostree fsck --repo=/var/lib/flatpak/repo is clean" || bad "ostree fsck: $(tail -3 "$dwork/fsck.log" | tr '\n' ';')"
+    case "$(dl_call CancelJob s "$paused")" in 's "ok"') ok "CancelJob of the paused install";; *) bad "CancelJob of the paused install";; esac
     trap - EXIT
     dl_clean
     ;;

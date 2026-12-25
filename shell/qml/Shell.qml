@@ -766,8 +766,10 @@ FocusScope {
     // A hold is over: the power card opens in place of the Hub, an Options menu and a power question, over anything else.
     function openPowerCard() {
         const question = powerQuestion()
-        if (question)
+        if (question) {
             question.close()
+            RunningWork.refresh()           // not on the press: the open question would say for a moment that it does not know
+        }
         optionsMenu.dismiss()
         if (powerCard.shown)
             return                          // the question was the card's: it is back on its row
@@ -784,7 +786,7 @@ FocusScope {
     // What a power choice does, on the card and in the Hub.
     function choosePower(id) {
         if (id !== "switch") {
-            powerConfirm.open(id)           // Cancel gives the focus back to the choices
+            powerConfirm.request(id)        // when it asks, Cancel gives the focus back to the choices
             return
         }
         closePowerCard()                    // first, so the game's Thaw goes out while the profile is signed in (T-457)
@@ -804,6 +806,8 @@ FocusScope {
             if (!powerCard.shown)           // under the card the ROM door card is held already
                 guideOverRomDoor = romDoor.shown
             Power.refresh()                 // what the card and the Hub may offer; also when nothing was allowed so far
+            if (!powerQuestion())
+                RunningWork.refresh()       // and whether they must ask: answered before the card is there
         }
         guideHold.press(key, autoRepeat)
     }
@@ -1293,7 +1297,8 @@ FocusScope {
     // `art`: the splash's picture, as splashArt() gives it, or nothing.
     // `item`: a ROM's id, with appId "" (PlayWith names the app, onPlayWithAnswered) or, while it runs, its app; "" or
     // omitted otherwise.
-    // True when it starts or comes to the front; false when it may not now (another launch, an app that is closing).
+    // True when it starts or comes to the front; false when it may not now (another launch, an app that is closing, a console
+    // that goes down).
     function launchApp(appId, title, art, item) {
         if (!signedIn || launchState)
             return false
@@ -1301,15 +1306,18 @@ FocusScope {
             sayStillClosing(title)
             return false
         }
+        // Already on screen behind Home or the menu: it is brought back. A ROM that does not run has no app here: its app's
+        // window may be playing another ROM, and LaunchItem's "already-running" tells (launchAnswered).
+        // Nothing new starts once the console goes down (02 §1.4b).
+        const open = windowOf(appId)
+        if (!open && Power.busy)
+            return false
         dropCloseScreen()               // another game is started from the Hub while one closes: its splash takes over
         const rom = item ?? ""
         // From the Hub or over another app the place stays: the game started from Home may come in front again.
         const fromHome = !systemPanel.open && !focusedApp
         if (fromHome)
             gameReturn = homePlaceOf({ item: rom, appId: appId })
-        // Already on screen behind Home or the menu: bring it back. A ROM that does not run has no app here: its app's
-        // window may be playing another ROM, and LaunchItem's "already-running" tells (launchAnswered).
-        const open = windowOf(appId)
         if (open) {
             focusApp(open.item)
             return true
@@ -4085,8 +4093,10 @@ FocusScope {
                 optionsMenu.dismiss()           // Guide closes the Options menu and opens the Hub (02 §1.7)
                 if (home.shown && !root.closingScreen && !root.launching)   // a splash or the closing screen has the focus: Home's place is known
                     root.rememberHomeFocus()
-                if (!guideHold.active)
-                    Power.refresh()             // the press of Guide has asked already
+                if (!guideHold.active) {        // the press of Guide has asked already
+                    Power.refresh()
+                    RunningWork.refresh()
+                }
                 present()
             } else {
                 root.focusCurrent()      // the app, else the page if one is open, else Home
@@ -4103,7 +4113,7 @@ FocusScope {
         onPowerRequested: action => root.choosePower(action)
     }
 
-    // Confirmation for the power choices of the card and the Hub (the Power page has its own instance in the modal layer).
+    // The gate of the power choices of the card and the Hub (the Power page has its own instance in the modal layer).
     // Above the Hub, below the volume OSD; the card gives way to it.
     PowerConfirm {
         id: powerConfirm

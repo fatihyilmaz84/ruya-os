@@ -7403,7 +7403,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+7"/>
         <source>Several tasks are running. They wait until the console wakes.</source>
-        <translation>Birkaç iş sürüyor. Konsol uyanana kadar beklerler.</translation>
+        <translation>Birkaç iş sürüyor. Konsol uyanana kadar bekler.</translation>
     </message>
     <message>
         <location line="+1"/>

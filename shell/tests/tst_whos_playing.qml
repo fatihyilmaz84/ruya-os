@@ -850,7 +850,7 @@ Item {
         }
         // Over what lies over the Hub: the power dialog and the notifications are not inside the Hub, and get the keys back.
         function test_the_heat_notice_over_a_layer_of_the_hub_data() {
-            return [{ tag: "power dialog", layer: "overlayPowerConfirm", open: hub => hub.powerRequested("poweroff") },
+            return [{ tag: "power dialog", layer: "overlayPowerConfirm", open: () => tc.shell.runNotificationAction({ id: 1, source: "updates" }, "restart") },
                     { tag: "notifications", layer: "notificationSheet", open: hub => hub.notificationsRequested() }]
         }
         function test_the_heat_notice_over_a_layer_of_the_hub(data) {

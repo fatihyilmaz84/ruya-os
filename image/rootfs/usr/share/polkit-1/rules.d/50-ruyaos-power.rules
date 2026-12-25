@@ -1,6 +1,6 @@
 // The shell (user ruya-shell) may suspend, restart and power off the machine through
 // systemd-logind without a prompt: nobody is there to type a password on a TV. The shell asks
-// for a confirmation itself (PowerConfirm.qml) and calls logind with interactive=false.
+// first itself when something would be lost (PowerConfirm.qml) and calls logind with interactive=false.
 //
 // Exactly these action ids, only for exactly this user. Other users (profile users, running
 // Flatpak apps) keep the default policy, which refuses them or asks for admin authentication.

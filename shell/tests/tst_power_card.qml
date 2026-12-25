@@ -59,6 +59,7 @@ Item {
             DeviceSettings.pauseGamesInHub = true
             Library.resetMockForTests("")
             Session.mockReset()
+            Store.mockReset()
             Power.mockReset()
             Input.mockFail(false)
             Input.mockResetDevices()
@@ -88,6 +89,13 @@ Item {
             guideDown()
             tryVerify(() => ready(), 3000, "the card opens and has the focus")
             guideUp()
+        }
+
+        // A download that does not end: with it Sleep, Restart and Turn off all ask (RUY-2118; tst_power_asks: when they do not).
+        function downloads() {
+            Store.install("org.example.Racer")
+            tryVerify(() => Store.queue.some(j => j.state === "running"), 3000, "a download runs")
+            Store.mockPauseJobs(true)
         }
 
         function startAtPicker() {
@@ -415,9 +423,9 @@ Item {
                 keySender.press(w, Qt.Key_Return, true)
             keySender.release(w, Qt.Key_Return)
             wait(50)
-            verify(!question().shown && ready(), "Sleep is not chosen")
+            verify(!question().shown && ready() && Power.actionCount === 0, "Sleep is not chosen")
             keyClick(Qt.Key_Return)
-            tryVerify(() => question().shown, 2000, "a new press is")
+            tryCompare(Power, "actionCount", 1, 2000, "a new press is")
         }
 
         // ---- choosing --------------------------------------------------------------------------------------------
@@ -433,6 +441,7 @@ Item {
         function test_the_question_and_cancel(data) {
             start()
             const run = playRacer()
+            downloads()
             holdGuide()
             choose(data.tag)
             tryVerify(() => question().shown && find("powerCancel").activeFocus, 2000, "it asks, on Cancel")
@@ -463,6 +472,7 @@ Item {
             start()
             DeviceSettings.pauseGamesInHub = data.pause
             const run = playRacer()
+            downloads()
             holdGuide()
             choose("suspend")
             confirm()
@@ -482,6 +492,7 @@ Item {
                 start()
             else
                 startAtPicker()
+            downloads()
             const on = focusItem()
             holdGuide()
             choose("suspend")
@@ -506,6 +517,7 @@ Item {
         function test_a_hold_over_a_power_question_cancels_it_data() { return [{ tag: "card" }, { tag: "hub" }, { tag: "page" }] }
         function test_a_hold_over_a_power_question_cancels_it(data) {
             start()
+            downloads()
             let asks = question()
             if (data.tag === "card") {
                 holdGuide()
@@ -672,6 +684,7 @@ Item {
             start()
             const dialog = createTemporaryObject(dialogComponent, find("modalLayer"))
             dialog.open("custom")
+            downloads()
             holdGuide()
             if (data.asks) {
                 choose("restart")
@@ -780,6 +793,7 @@ Item {
         function test_the_heat_notice_over_the_card_data() { return [{ tag: "card", asks: false }, { tag: "question", asks: true }] }
         function test_the_heat_notice_over_the_card(data) {
             start()
+            downloads()
             holdGuide()
             if (data.asks) {
                 choose("restart")
@@ -814,6 +828,8 @@ Item {
                 start()
             const run = data.ground === "game" ? playRacer() : null
             Session.mockIgnoreStop(true)                // the heat notice stops the game; it is still there
+            if (has("question"))
+                downloads()
             if (data.ground === "Hub") {
                 openHub()
                 tc.shell.choosePower("poweroff")        // as the row of its power choices
@@ -920,7 +936,7 @@ Item {
             verify(Qt.colorEqual(glyph.color, Theme.inkLight))
             verify(Qt.colorEqual(shade.gradient.stops[3].color, Themes.byKey("dreamglass").background))
             verify(Qt.colorEqual(find("versionTag").color, Theme.inkLight), "the version tag lies on the shade too")
-            keyClick(Qt.Key_Return)
+            choose("restart")
             tryVerify(() => question().shown, 2000)
             verify(!bar.dark, "under the question the theme's own")
             verify(Qt.colorEqual(shade.gradient.stops[3].color, Theme.background))
