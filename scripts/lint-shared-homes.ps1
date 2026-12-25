@@ -115,6 +115,7 @@ $Rules = @(
     @{
         Name = "fd-maker"; Home = $null; Marker = $null
         Allow = @{
+            "ruya-play-launch/src/supervise.rs" = "a Windows game's stderr (RUY-2272): the game's processes write it, the launcher reads it; it never reaches the bus"
             "ruya-session/src/x11.rs" = "app-run's instance-id pipe (a child process writes it, app-run reads it) and its barrier pipe (ADR-060: its write end goes only to the user manager's notify socket, whose close answers BARRIER=1); neither reaches the bus"
             "ruya-update/src/bootc.rs" = "bootc's progress pipe (fd 3 of the child): the service reads it; it never reaches the bus"
         }
