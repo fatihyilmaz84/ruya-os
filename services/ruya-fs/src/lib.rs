@@ -964,7 +964,9 @@ impl Dir {
     }
 
     /// Flush everything on the file system this folder is on (`syncfs`): cheaper than an `fsync` of
-    /// each after many new files (a version of a game's data, RUY-2207). Nothing off Linux.
+    /// each after many new files (a version of a game's data, RUY-2207). On FAT and exFAT the last writes
+    /// may still be in the drive's own write cache after it; a [`Self::sync`] of any folder there empties
+    /// that too (RUY-2237). Nothing off Linux.
     pub fn sync_file_system(&self) -> io::Result<()> {
         self.inner.sync_file_system()
     }

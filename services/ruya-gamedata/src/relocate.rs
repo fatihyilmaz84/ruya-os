@@ -2649,7 +2649,7 @@ mod tests {
                 let (ended, told) = b.run(&strs(&all), to);
                 b.w.store.index_flush_fails = false;
                 assert_eq!(ended, Ended::Failed(REASON_COLLECTION), "{what}");
-                assert_eq!(moved(&told), [[""; 0]; 0], "{what}");
+                assert!(moved(&told).is_empty(), "{what}");
                 assert!(!b.w.collection.index_is_sure(), "{what}");
                 b.attach();
                 assert_eq!(b.w.pending().len(), 2 * all.len(), "{what}");
