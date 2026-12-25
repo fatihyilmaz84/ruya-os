@@ -185,19 +185,26 @@ pub const TONE_CAP: f64 = 0.8;
 /// The tone's own level, never above [`TONE_CAP`].
 const TONE_LEVEL: f64 = 0.4;
 
-/// A 0.4 s, 440 Hz tone as a 16-bit stereo 48 kHz WAV file, faded at both ends (no click):
-/// what `TestOutput` plays.
+/// The test sound in tenths of a second: how long, and whether it is the tone. A TV that has to
+/// wake its audio first loses the beginning, so the tone comes twice, 1.2 s apart (RUY-1626).
+const TONE_PARTS: [(u32, bool); 4] = [(4, false), (4, true), (8, false), (4, true)];
+
+/// Two 440 Hz tones of 0.4 s in 2 s as a 16-bit stereo 48 kHz WAV file, each faded at both ends
+/// (no click): what `TestOutput` and a change of output play.
 pub fn tone_wav() -> Vec<u8> {
     const RATE: u32 = 48_000;
-    let frames = RATE * 2 / 5;
-    let mut data = Vec::with_capacity(frames as usize * 4);
-    for i in 0..frames {
-        let t = f64::from(i) / f64::from(RATE);
-        let fade = (f64::from(i.min(frames - 1 - i)) / 2_400.0).min(1.0);
-        let v = (t * 440.0 * std::f64::consts::TAU).sin() * fade * TONE_LEVEL.min(TONE_CAP);
-        let s = (v * f64::from(i16::MAX)) as i16;
-        for _ in 0..2 {
-            data.extend_from_slice(&s.to_le_bytes());
+    let mut data = Vec::new();
+    for (tenths, tone) in TONE_PARTS {
+        let frames = RATE / 10 * tenths;
+        for i in 0..frames {
+            let t = f64::from(i) / f64::from(RATE);
+            let fade = (f64::from(i.min(frames - 1 - i)) / 2_400.0).min(1.0);
+            let level = if tone { TONE_LEVEL.min(TONE_CAP) } else { 0.0 };
+            let v = (t * 440.0 * std::f64::consts::TAU).sin() * fade * level;
+            let s = (v * f64::from(i16::MAX)) as i16;
+            for _ in 0..2 {
+                data.extend_from_slice(&s.to_le_bytes());
+            }
         }
     }
     let mut wav = Vec::with_capacity(44 + data.len());
@@ -341,6 +348,17 @@ mod tests {
             "peak {peak}"
         );
         assert!(peak > 1000, "still audible");
+    }
+
+    #[test]
+    fn the_test_tone_comes_again_after_a_tv_had_time_to_wake() {
+        let w = tone_wav();
+        let frames = w[44..].as_chunks::<4>().0;
+        assert_eq!(frames.len(), 2 * 48_000, "2 s");
+        let loud = |from: usize, to: usize| frames[from..to].iter().any(|f| f != &[0; 4]);
+        assert!(loud(0, 48_000), "the first one within a second");
+        assert!(loud(76_000, 96_000), "and one after more than 1.5 s");
+        assert!(!loud(39_000, 76_000), "two tones, not one long one");
     }
 
     #[test]

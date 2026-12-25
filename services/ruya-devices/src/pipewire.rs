@@ -695,6 +695,14 @@ mod linux {
             }
         }
 
+        /// The sound moves on: what is left of the tone must not come out of the next output.
+        fn stop_tone(&mut self) {
+            if let Some(mut child) = self.tone.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+
         fn poll<T>(&mut self, mut probe: impl FnMut(&str) -> Option<T>) -> Result<T, String> {
             let until = Instant::now() + SETTLE;
             loop {
@@ -768,6 +776,7 @@ mod linux {
         }
 
         fn set_default(&mut self, id: &str) -> Result<(), String> {
+            self.stop_tone();
             let object = object_id(id)?;
             run("wpctl", &["set-default", &object.to_string()])?;
             // `wpctl` only asks; the volume, the mute and the tone that follow are for the new one.
@@ -784,7 +793,7 @@ mod linux {
                 .arg(&file)
                 .spawn()
                 .map_err(|e| format!("pw-play: {e}"))?;
-            // Kept so the next call (or a profile restore) waits for it: under half a second.
+            // Kept so the next call (or a profile restore) waits for it: 2 s at the most.
             self.tone = Some(child);
             Ok(())
         }
@@ -794,6 +803,7 @@ mod linux {
         }
 
         fn switch_to(&mut self, output: &Output) -> Result<String, String> {
+            self.stop_tone();
             let (card, port) = (output.card.as_str(), output.port.as_str());
             let plan = plan_switch(&run("pw-dump", &[])?, card, port)?;
             if let Some(profile) = plan.profile {

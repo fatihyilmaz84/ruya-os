@@ -3163,4 +3163,188 @@ mod tests {
         assert!(a.current().pending.is_none());
         assert_eq!(a.arm(), None);
     }
+
+    /// The Dell card with headphones in the jack, on the speaker; both play on `card.analog`.
+    fn with_headphones(dir: &std::path::Path, route: &str) -> Audio<FakePipeWire> {
+        let mut card = headphone_card();
+        card.route = route.to_owned();
+        let mut a = card_audio(FakePipeWire::with_card(card), dir);
+        a.refresh().unwrap();
+        a
+    }
+
+    fn set_jack(a: &mut Audio<FakePipeWire>, available: Avail) {
+        a.pw.card.as_mut().unwrap().profiles[0].ports[1].2 = available;
+        a.pw.sync_card();
+    }
+
+    #[test]
+    fn outputs_that_share_a_sink_are_told_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = with_headphones(dir.path(), "spk");
+        a.choose("card:spk");
+        assert_eq!(in_use(&a), ["card:spk"]);
+        // The card comes back on the same sink with the other route.
+        card_comes_back(&mut a, "analog", "hp");
+        a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["card:spk"]);
+        assert_eq!(a.pw.card.as_ref().unwrap().route, "spk");
+    }
+
+    #[test]
+    fn a_change_whose_route_falls_back_on_the_same_sink_goes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = with_headphones(dir.path(), "spk");
+        a.choose("card:spk");
+        a.set_output("card:hp");
+        set_jack(&mut a, Avail::No);
+        a.pw.move_card("analog", "spk");
+        assert_eq!(a.keep_output(), Status::NoPending, "nobody hears them");
+        assert_eq!(a.take_ended(), Some(Ended::Replaced));
+        assert_eq!(in_use(&a), ["card:spk"]);
+        assert_eq!(saved_file(dir.path()).saved.as_deref(), Some("card:spk"));
+    }
+
+    #[test]
+    fn headphones_plugged_into_the_speakers_card_are_shown_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        assert_eq!(in_use(&a), ["card:spk"]);
+        set_jack(&mut a, Avail::Yes);
+        let c = a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["card:hp"]);
+        assert!(c.outputs && c.revision);
+        set_jack(&mut a, Avail::No);
+        a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["card:spk"]);
+    }
+
+    #[test]
+    fn a_card_reset_brings_back_the_output_that_was_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        for (saved, used) in [
+            ("card:spk", "card:hp"),
+            ("card:hp", "card:hp"),
+            ("card:hp", "card:spk"),
+        ] {
+            let mut a = with_headphones(dir.path(), "spk");
+            a.choose(saved);
+            a.want(used.to_owned());
+            a.refresh().unwrap();
+            assert_eq!(in_use(&a), [used]);
+            let card = card_gone(&mut a);
+            a.pw.card = card;
+            card_comes_back(&mut a, "hdmi", "tv");
+            a.refresh().unwrap();
+            assert_eq!(in_use(&a), [used], "saved: {saved}");
+        }
+    }
+
+    #[test]
+    fn headphones_pulled_while_the_card_was_away_do_not_come_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = with_headphones(dir.path(), "hp");
+        assert_eq!(in_use(&a), ["card:hp"]);
+        let card = card_gone(&mut a);
+        a.pw.card = card;
+        set_jack(&mut a, Avail::No);
+        card_comes_back(&mut a, "hdmi", "tv");
+        a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["card:spk"]);
+        // Plugged in again they are a headset like any other.
+        set_jack(&mut a, Avail::Yes);
+        a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["card:hp"]);
+    }
+
+    #[test]
+    fn a_mute_that_comes_back_late_is_undone_during_the_question_and_when_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        a.set_output("card:tv");
+        (a.pw.muted, a.pw.volume) = (true, 0);
+        a.refresh().unwrap();
+        assert_eq!((a.pw.muted, a.pw.volume), (false, AUDIBLE_VOLUME));
+        (a.pw.muted, a.pw.volume) = (true, 0);
+        assert_eq!(a.keep_output(), Status::Ok);
+        assert_eq!((a.pw.muted, a.pw.volume), (false, AUDIBLE_VOLUME));
+        assert_eq!((a.muted(), a.volume()), (false, AUDIBLE_VOLUME));
+    }
+
+    #[test]
+    fn what_the_player_sets_during_the_question_stands_until_it_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        a.set_output("card:tv");
+        a.set_muted(true);
+        a.set_volume(10);
+        a.refresh().unwrap();
+        assert_eq!((a.pw.muted, a.pw.volume), (true, 10));
+        assert_eq!(a.keep_output(), Status::Ok);
+        assert_eq!((a.pw.muted, a.pw.volume), (false, AUDIBLE_VOLUME));
+    }
+
+    #[test]
+    fn an_output_that_stays_muted_is_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        let time = clock(&mut a);
+        a.set_output("card:tv");
+        a.pw.muted = true;
+        a.pw.broken = true;
+        a.refresh().unwrap();
+        assert_eq!(a.arm(), Some(time.now() + RETRY[0]), "tried again");
+        assert_eq!(a.keep_output(), Status::Failed);
+        assert!(a.current().pending.is_some());
+        assert!(saved_file(dir.path()).saved.is_none());
+        a.pw.broken = false;
+        assert_eq!(a.keep_output(), Status::Ok);
+        assert!(!a.pw.muted);
+    }
+
+    #[test]
+    fn no_sound_forgets_a_saved_choice_only_when_it_is_that_output() {
+        let dir = tempfile::tempdir().unwrap();
+        for (saved, left) in [("card:tv", None), ("card:spk", Some("card:spk"))] {
+            let mut a = with_headphones(dir.path(), "hp");
+            a.choose(saved);
+            a.want("card:hp".to_owned());
+            a.refresh().unwrap();
+            a.set_output("card:tv");
+            assert_eq!(a.revert_output(true), Status::Ok);
+            assert_eq!(saved_file(dir.path()).saved.as_deref(), left);
+            assert_eq!(silent(&a), ["card:tv"]);
+            // Pulled out: never the TV, though it was used before.
+            set_jack(&mut a, Avail::No);
+            a.refresh().unwrap();
+            assert_eq!(in_use(&a), ["card:spk"]);
+        }
+    }
+
+    #[test]
+    fn going_back_without_a_verdict_forgets_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = with_headphones(dir.path(), "hp");
+        let time = clock(&mut a);
+        a.choose("card:tv");
+        a.want("card:hp".to_owned());
+        a.refresh().unwrap();
+        let kept = saved_file(dir.path());
+        a.set_output("card:tv");
+        a.revert_output(false);
+        assert_eq!(saved_file(dir.path()), kept);
+        a.set_output("card:tv");
+        time.pass(&mut a, CONFIRM);
+        assert_eq!(in_use(&a), ["card:hp"]);
+        assert_eq!(saved_file(dir.path()), kept);
+        assert_eq!(kept.saved.as_deref(), Some("card:tv"));
+    }
+
+    #[test]
+    fn an_unplugged_output_cannot_be_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        assert_eq!(a.set_output("card:hp"), Status::Inactive);
+        assert!(a.current().pending.is_none());
+    }
 }
