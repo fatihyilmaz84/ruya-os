@@ -1,0 +1,930 @@
+import QtQuick
+import QtTest
+import RuyaShell
+import "SettingsNav.js" as SettingsNav
+
+// Settings -> Storage, games on a drive (RUY-2296, 04 section 5.18, 02 section 1.12) against the mocks of Storage and
+// GameData: the menu, the rows and the note for each state of a drive; the card (use, stop using) with its PIN step and
+// every answer; a call that takes long, whose card or pane was left, or whose drive was pulled; the rows that change in
+// place; the check with its progress, its end and its result sheet; what one opening costs. "Ada" is a standard profile,
+// "Player One" the admin (PIN 1234).
+Item {
+    id: host
+    width: 1280
+    height: 720
+
+    SignalSpy { id: addedSpy; target: Storage; signalName: "driveAdded" }
+
+    Component {
+        id: shellComponent
+        Shell { anchors.fill: parent; version: "test"; focus: true }
+    }
+    // The card as an app's request will show it (RUY-2290).
+    Component {
+        id: cardComponent
+        GameDriveCard { anchors.fill: parent; u: 1 }
+    }
+
+    TestCase {
+        id: tc
+        name: "StorageGames"
+        when: windowShown
+
+        property Shell shell: null
+        readonly property string stick: "storageVol_vol-stick"
+        readonly property string hex: "0123456789abcdef0123456789abcdef"
+
+        function find(name) { return findChild(tc.shell, name) }
+        function row(name) { const r = find(name); return r !== null && r.visible ? r : null }
+
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            Storage.mockReset()
+            addedSpy.clear()
+            GameData.mockReset()
+            tryVerify(() => Storage.volumes.length === 2)
+            GameDrives.locations = []
+            GameDrives.locationsKnown = false
+            GameDrives.driveStates = {}
+            GameDrives.statesFailed = false
+            GameDrives.volumeOf = {}
+            GameDrives.adding = {}
+            GameDrives.leaving = {}
+            GameDrives.settled = {}
+            GameDrives.shownFor = ""
+            Profiles.switchTo("p2", "")             // plug("added") adds the drive as somebody
+            tryCompare(Profiles, "activeProfile", "p2")
+        }
+
+        function cleanup() {
+            GameData.mockFault("")
+            GameData.mockReplyDelay(0)
+            DeviceSettings.language = "en"
+            Display.setUiScale(0)
+            clearToasts()
+            if (tc.shell)
+                tc.shell.destroy()
+            tc.shell = null
+            wait(0)
+            tryVerify(() => GameDrives.followers === 0)
+        }
+
+        function clearToasts() {
+            while (Notifications.model.count > 0)
+                Notifications.dismiss(Notifications.model.get(0).toastId)
+            Notifications.pending = []
+        }
+        function toasts() {
+            const out = []
+            for (let i = 0; i < Notifications.model.count; ++i)
+                out.push(Notifications.model.get(i).text + "|" + Notifications.model.get(i).detail)
+            return out
+        }
+
+        // Signs in and opens Settings > Storage.
+        function start(who) {
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tc.shell = shellComponent.createObject(host)
+            verify(tc.shell)
+            tc.shell.forceActiveFocus()
+            tryVerify(() => Profiles.profiles.length === 3)
+            tryVerify(() => find("profileList").activeFocus, 2000)
+            const id = who === "admin" ? "p1" : who === "guest" ? "p3" : "p2"
+            Profiles.switchTo(id, who === "admin" ? "1234" : "")
+            tryCompare(Profiles, "activeProfile", id)
+            tryVerify(() => find("homePlay") !== null && find("homePlay").activeFocus, 3000)
+            openStorage()
+            clearToasts()
+        }
+        function openStorage() {
+            keyClick(Qt.Key_Up)
+            for (let i = 0; i < 5; ++i)
+                keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "settings")
+            tryVerify(() => find("categoryList").activeFocus, 2000)
+            SettingsNav.select(tc, "storage")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => find("paneStorage").visible)
+            tryVerify(() => find("storageInternal").activeFocus, 2000)
+        }
+        // A stick that is `state`; "added": it holds games already (`facts`).
+        function plug(state, facts) {
+            GameData.mockSetDriveFacts("vol-stick", Object.assign({ name: "Ruya Stick" }, facts ?? {}))
+            GameData.mockSetDrives({ "vol-stick": state === "added" ? "free" : state })
+            Storage.mockPlugStick()
+            tryVerify(() => Storage.volumes.length === 3)
+            tryCompare(addedSpy, "count", 1, 3000)      // or its toast comes in the middle of a test
+            clearToasts()
+            if (state === "added")
+                GameData.addLocation("vol-stick")
+        }
+        function unplug() {
+            GameData.mockSetDrives({})
+            Storage.eject("vol-stick")
+            tryVerify(() => Storage.volumes.length === 2)
+        }
+        function location() { return GameDrives.locationOn("vol-stick") }
+        function used() { tryVerify(() => location() !== "" && GameDrives.record(location()) !== undefined, 3000, "the stick is in use") }
+
+        function goTo(name) {
+            tryVerify(() => row(name) !== null, 3000, name + " exists")
+            for (let i = 0; i < 25 && !find(name).activeFocus; ++i)
+                keyClick(Qt.Key_Down)
+            for (let i = 0; i < 25 && !find(name).activeFocus; ++i)
+                keyClick(Qt.Key_Up)
+            tryVerify(() => find(name).activeFocus, 2000, name + " has the focus")
+        }
+        function menu() { return find("optionsMenu") }
+        function menuIds() { return menu().rows.map(r => (r.divider ? "/" : "") + r.id).join() }
+        function openMenu() {
+            goTo(tc.stick)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => menu().shown && menu().activeFocus, 2000, "the menu is open")
+        }
+        function closeMenu() {
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !menu().shown)
+        }
+        function choose(action) {
+            openMenu()
+            for (let i = 0; i < 8 && menu().rows[menu().current].id !== action; ++i)
+                keyClick(Qt.Key_Down)
+            compare(menu().rows[menu().current].id, action)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !menu().shown)
+        }
+        function card() { return find("storageGameDriveCard") }
+        function cardOpen(step) { tryVerify(() => card() !== null && card().shown && card().step === step, 3000, "the card is at " + step) }
+        function text(name) { return findChild(card(), name).text }
+        function button(name) { return findChild(card(), name) }
+        function press(name) {
+            if (!button(name).activeFocus)
+                keyClick(name === "gameDriveGo" ? Qt.Key_Right : Qt.Key_Left)
+            tryVerify(() => button(name).activeFocus, 1000, name + " has the focus")
+            keyClick(Qt.Key_Return)
+        }
+        function enterPin(pin) {
+            tryVerify(() => find("gameDrivePinPad").shown, 2000, "the PIN pad is open")
+            for (const ch of pin)
+                keyClick(Qt.Key_0 + Number(ch))
+            keyClick(Qt.Key_Enter)
+        }
+        function calls(op) { return GameData.mockCalls().filter(c => c.op === op).length }
+        function hints() {
+            return ControlState.resolveHints(host.Window.activeFocusItem, find("paneStorage").hints).map(h => h.text).join()
+        }
+        // The names of the rows under the stick, from top to bottom as they are drawn.
+        function rowsOf(id) {
+            return Array.from(find("storageInternal").parent.children)
+                .filter(c => c.visible && (c.objectName ?? "").startsWith("storageScan_" + id + "_"))
+                .sort((a, b) => a.y - b.y).map(r => r.label + "=" + r.value)
+        }
+
+        // ---- the menu, its note and the rows, per state ----
+        function test_menu_and_note_data() {
+            const erase = "Can't be used for games: its format is not supported. Formatting it as exFAT on a computer erases it."
+            return [
+                { tag: "free", state: "free", menu: "use,packages,rescan,/eject", note: "" },
+                { tag: "added", state: "added", menu: "look,packages,rescan,/stopUsing,eject", note: "" },
+                { tag: "unsupported", state: "unsupported", menu: "packages,rescan,/eject", note: erase },
+                { tag: "read-only", state: "read-only", menu: "packages,rescan,/eject",
+                  note: "Can't be used for games: it is read-only. Turn off its lock switch, then plug it in again." },
+                { tag: "twin", state: "twin", menu: "packages,rescan,/eject",
+                  note: "This is a copy of a drive you already use for games. Unplug one of the two." },
+                { tag: "failed", state: "free", fault: "failed", menu: "packages,rescan,/eject",
+                  note: "Games can't be set up on drives right now." },
+                { tag: "guest", state: "free", who: "guest", menu: "packages,rescan,/eject", note: "" },
+                { tag: "guest and a drive in use", state: "added", who: "guest", menu: "packages,rescan,/eject", note: "" }
+            ]
+        }
+        function test_menu_and_note(data) {
+            if (data.fault)
+                GameData.mockFault(data.fault)
+            plug(data.state)
+            start(data.who ?? "standard")
+            if (data.state === "added" && !data.who)
+                used()
+            else if (!data.who)
+                tryVerify(() => GameDrives.stateOf("vol-stick") === (data.fault ?? data.state))
+            tryVerify(() => Storage.scans["vol-stick"] !== undefined && Storage.scans["vol-stick"].state !== "running")
+            openMenu()
+            compare(menuIds(), data.menu)
+            compare(find("paneStorage").volumeNote("vol-stick"), data.note)
+            closeMenu()
+            compare(row("storageScan_vol-stick_check"), null)
+            if (data.who === "guest") {
+                compare(calls("locations") + calls("locationDrives"), 0, "a guest's pane does not ask")
+                verify(!rowsOf("vol-stick").some(r => r.startsWith("Games=") && r.includes("None")))
+            }
+        }
+
+        function test_games_row_takes_the_place_of_the_scans_number() {
+            plug("added", { entries: 214, bytes: 18400000000 })
+            start()
+            used()
+            tryCompare(row("storageScan_vol-stick_cat:games"), "value", "214 games · 18.4 GB")
+            compare(rowsOf("vol-stick").filter(r => r.startsWith("Games=")).length, 1, "one number of games")
+            compare(rowsOf("vol-stick")[0], "Games=214 games · 18.4 GB", "first")
+        }
+        function test_no_games_yet() {
+            plug("added")
+            start()
+            used()
+            tryCompare(row("storageScan_vol-stick_cat:games"), "value", "None yet")
+            compare(row("storageScan_vol-stick_none"), null)
+        }
+
+        // ---- what an opening costs ----
+        function test_one_read_of_each_per_opening_and_per_change() {
+            plug("added")
+            start()
+            used()
+            tryVerify(() => GameDrives.locationsCall === 0 && GameDrives.drivesCall === 0)
+            compare(calls("locations"), 1)
+            compare(calls("locationDrives"), 1)
+            // Many changes while one read is on its way: one more read, not one each.
+            GameData.mockReplyDelay(100)
+            for (let i = 0; i < 5; ++i)
+                GameDrives.refresh()
+            tryVerify(() => GameDrives.locationsCall === 0 && GameDrives.drivesCall === 0, 2000)
+            compare(calls("locations"), 3)
+            compare(calls("locationDrives"), 3)
+        }
+        function test_the_count_follows_the_library() {
+            plug("added", { entries: 3, bytes: 1000000 })
+            start()
+            used()
+            GameData.mockSetDriveFacts("vol-stick", { name: "Ruya Stick", entries: 4, bytes: 1000000 })
+            const drives = calls("locationDrives")
+            GameData.entriesChanged()
+            tryCompare(row("storageScan_vol-stick_cat:games"), "value", "4 games · 1 MB")
+            compare(calls("locationDrives"), drives, "the drives are not asked for a game")
+        }
+
+        // ---- using a drive ----
+        function test_admin_uses_a_drive_without_a_pin() {
+            plug("free")
+            start("admin")
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            choose("use")
+            cardOpen("ask")
+            tryVerify(() => button("gameDriveCancel").activeFocus, 1000, "Cancel first")
+            compare(text("gameDriveTitle"), "Use Ruya Stick for games?")
+            compare(button("gameDriveGo").text, "Use for games")
+            verify(!button("gameDriveAsker").visible)
+            GameData.mockReplyDelay(300)
+            press("gameDriveGo")
+            cardOpen("busy")
+            compare(button("gameDriveGo").text, "Setting up…")
+            verify(button("gameDriveGo").activeFocus && button("gameDriveGo").dimmed && button("gameDriveCancel").dimmed)
+            compare(card().modalHints.length, 0)
+            keyClick(Qt.Key_Return)                     // a second press
+            keyClick(Qt.Key_Escape)                     // and Back
+            verify(card().shown && card().busy, "nothing happens while the call runs")
+            tryVerify(() => !card().shown, 3000)
+            compare(calls("addLocation"), 1)
+            used()
+            tryVerify(() => row(tc.stick).activeFocus, 2000, "the drive's row has the focus again")
+            compare(toasts().length, 0, "the rows say it")
+        }
+        function test_a_standard_profile_needs_an_admins_pin() {
+            plug("free")
+            start()
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            choose("use")
+            cardOpen("ask")
+            press("gameDriveGo")
+            cardOpen("pin")
+            enterPin("9999")
+            wait(50)
+            compare(calls("addLocation"), 0, "a wrong PIN asks the service nothing")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !card().shown)
+            compare(calls("addLocation"), 0)
+            tryVerify(() => row(tc.stick).activeFocus)
+            choose("use")
+            cardOpen("ask")
+            press("gameDriveGo")
+            enterPin("1234")
+            tryVerify(() => !card().shown, 3000)
+            compare(calls("addLocation"), 1)
+            used()
+        }
+        function test_cancel_and_back_ask_nothing_data() { return [{ tag: "Cancel", key: Qt.Key_Return }, { tag: "Back", key: Qt.Key_Escape }] }
+        function test_cancel_and_back_ask_nothing(data) {
+            plug("free")
+            start("admin")
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            choose("use")
+            cardOpen("ask")
+            tryVerify(() => button("gameDriveCancel").activeFocus)
+            keyClick(data.key)
+            tryVerify(() => !card().shown)
+            compare(calls("addLocation"), 0)
+            tryVerify(() => row(tc.stick).activeFocus)
+        }
+
+        function test_add_refusals_data() {
+            return [
+                { tag: "unsupported", retry: false, says: "Its format is not supported. Formatting it as exFAT on a computer erases it." },
+                { tag: "read-only", retry: false, says: "It is read-only. Turn off its lock switch, then plug it in again." },
+                { tag: "twin", retry: false, says: "This is a copy of a drive you already use for games. Unplug one of the two." },
+                { tag: "not-found", retry: false, says: "The drive is no longer connected." },
+                { tag: "no-space", retry: true, says: "There is no room left on the drive. Delete something on it first." },
+                { tag: "limit-reached", retry: false, says: "16 drives are in use for games. Stop using one of them first." },
+                { tag: "busy", retry: true, says: "The game library is busy. Try again in a moment." },
+                { tag: "not-allowed", retry: false, says: "This profile can't change drives for games." },
+                { tag: "invalid-argument", retry: true, says: "The drive could not be prepared. Try again. If that does not help, check it on a computer." },
+                { tag: "failed", retry: true, says: "The drive could not be prepared. Try again. If that does not help, check it on a computer." }
+            ]
+        }
+        function test_add_refusals(data) {
+            plug("free")
+            start("admin")
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            choose("use")
+            cardOpen("ask")
+            GameData.mockFault(data.tag)
+            press("gameDriveGo")
+            cardOpen("refused")
+            compare(text("gameDriveTitle"), "Ruya Stick can't be used for games")
+            compare(text("gameDriveFacts"), data.says)
+            compare(button("gameDriveGo").visible, data.retry)
+            compare(text("gameDriveCancel"), "Close")
+            tryVerify(() => button("gameDriveCancel").activeFocus)
+            compare(toasts().length, 0)
+            GameData.mockFault("")
+            if (data.retry) {
+                press("gameDriveGo")                    // no second PIN, no second question
+                tryVerify(() => !card().shown, 3000)
+                compare(calls("addLocation"), 2)
+                used()
+            } else {
+                keyClick(Qt.Key_Return)
+                tryVerify(() => !card().shown)
+                compare(calls("addLocation"), 1)
+            }
+        }
+
+        // The pane was left while the call ran: the answer is a toast, and until then nothing asks twice.
+        function test_an_answer_after_the_pane_was_left_data() {
+            return [{ tag: "refused", fault: "no-space", toast: "Ruya Stick not set up|There is no room left on the drive. Delete something on it first." },
+                    { tag: "ok", fault: "", toast: "" }]
+        }
+        function test_an_answer_after_the_pane_was_left(data) {
+            plug("free")
+            start("admin")
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            choose("use")
+            cardOpen("ask")
+            GameData.mockFault(data.fault)
+            GameData.mockReplyDelay(400)
+            press("gameDriveGo")
+            cardOpen("busy")
+            tc.shell.destroy()
+            tc.shell = null
+            tryCompare(GameDrives, "followers", 0)
+            compare(GameDrives.pending("vol-stick"), "add")
+            verify(!GameDrives.add("vol-stick", "Ruya Stick", "add"), "the call that is on its way is the one")
+            compare(calls("addLocation"), 1)
+            tryVerify(() => GameDrives.pending("vol-stick") === "", 3000)
+            compare(toasts().join(), data.toast)
+        }
+        function test_the_drive_is_pulled_while_the_call_runs() {
+            plug("free")
+            start("admin")
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            choose("use")
+            cardOpen("ask")
+            GameData.mockReplyDelay(300)
+            GameData.mockFault("not-found")
+            press("gameDriveGo")
+            cardOpen("busy")
+            unplug()
+            cardOpen("refused")
+            compare(text("gameDriveFacts"), "The drive is no longer connected.")
+            GameData.mockFault("")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !card().shown)
+            tryVerify(() => find("paneStorage").activeFocus, 2000, "its row is gone; the pane has the focus")
+        }
+
+        // ---- a drive that goes and comes ----
+        function test_rows_change_in_place_when_the_drive_goes_and_comes() {
+            plug("added", { entries: 214, bytes: 18400000000 })
+            start()
+            used()
+            const id = location()
+            goTo(tc.stick)
+            const item = find(tc.stick)
+            unplug()
+            tryVerify(() => row("storageAway_" + id) !== null, 2000, "it keeps its row")
+            const away = row("storageAway_" + id)
+            verify(away === item, "the same row")
+            verify(away.activeFocus, "with the focus")
+            compare(away.label, "Ruya Stick")
+            compare(away.value, "Not connected")
+            compare(hints(), "Stop using…,Back")
+            verify(away.y < row("storageVol_vol-internal").y, "before the drives without games")
+            tryCompare(row("storageScan_" + id + "_cat:games"), "value", "214 games · 18.4 GB")
+            GameData.mockSetDrives({ "vol-stick": "free" })
+            Storage.mockPlugStick()
+            tryVerify(() => row(tc.stick) === item && item.entryKind === "volume", 2000, "and is back in the same row")
+            verify(item.activeFocus)
+        }
+        function test_a_new_drive_with_games_leaves_the_focus() {
+            plug("free")
+            start()
+            goTo("storageVol_vol-old")
+            GameData.addLocation("vol-stick")
+            used()
+            tryVerify(() => row(tc.stick).y < row("storageVol_vol-internal").y, 2000, "drives with games come first")
+            verify(row("storageVol_vol-old").activeFocus)
+        }
+        function test_a_failed_read_keeps_what_is_shown() {
+            plug("added", { entries: 2, bytes: 1000000 })
+            start()
+            used()
+            GameData.mockFault("failed")
+            GameDrives.refresh()
+            tryVerify(() => GameDrives.statesFailed)
+            compare(row("storageScan_vol-stick_cat:games").value, "2 games · 1 MB")
+        }
+
+        // At a big UI size the state is on a line of its own: "Bağlı değil" cut after "Bağlı" says the opposite.
+        function test_the_words_are_whole_at_a_big_size_data() {
+            const out = []
+            for (const lang of ["en", "tr"])
+                for (const scale of [100, 150, 200])
+                    out.push({ tag: lang + " " + scale, lang: lang, scale: scale })
+            return out
+        }
+        function test_the_words_are_whole_at_a_big_size(data) {
+            plug("added", { entries: 214, bytes: 18400000000 })
+            start("admin")
+            used()
+            GameData.mockSetCheck({ problems: problems() })
+            choose("look")
+            tryVerify(() => row("storageScan_vol-stick_result") !== null, 3000)
+            DeviceSettings.language = data.lang
+            Display.setUiScale(data.scale === 100 ? 0 : data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            const result = row("storageScan_vol-stick_result")
+            waitForRendering(tc.shell)
+            for (const part of ["label", "detail"])
+                verify(!findChild(result, part) || !findChild(result, part).truncated, part + ": " + findChild(result, part)?.text)
+            const id = location()
+            unplug()
+            tryVerify(() => row("storageAway_" + id) !== null, 2000)
+            const away = row("storageAway_" + id)
+            waitForRendering(tc.shell)
+            const state = findChild(away, data.scale === 100 ? "value" : "detail")
+            compare(state.text, data.lang === "tr" ? "Bağlı değil" : "Not connected")
+            verify(!state.truncated, "the state is whole")
+            compare(away.accessibleValue + away.detail, state.text)
+        }
+
+        // ---- not using it any more ----
+        function test_stop_using() {
+            plug("added", { entries: 214, bytes: 18400000000 })
+            start()
+            used()
+            choose("stopUsing")
+            cardOpen("ask")
+            tryVerify(() => button("gameDriveCancel").activeFocus, 1000, "Cancel first")
+            compare(text("gameDriveTitle"), "Stop using Ruya Stick for games?")
+            compare(text("gameDriveFacts"), "Its 214 games leave the library, for every profile.")
+            press("gameDriveGo")
+            enterPin("1234")
+            tryVerify(() => !card().shown, 3000)
+            compare(calls("removeLocation"), 1)
+            tryVerify(() => location() === "" && row("storageScan_vol-stick_cat:games") !== null || rowsOf("vol-stick").length > 0)
+            tryVerify(() => row(tc.stick) !== null && row(tc.stick).activeFocus, 2000)
+            compare(toasts().join(), "Ruya Stick no longer used|Its files stay on the drive.")
+        }
+        function test_stop_using_a_drive_without_games() {
+            plug("added")
+            start("admin")
+            used()
+            choose("stopUsing")
+            cardOpen("ask")
+            verify(!button("gameDriveFacts").visible)
+            compare(text("gameDriveBody"), "Nothing on the drive changes.")
+        }
+        function test_stop_using_a_drive_that_is_away() {
+            plug("added", { entries: 1, bytes: 1000000 })
+            start("admin")
+            used()
+            const id = location()
+            unplug()
+            goTo("storageAway_" + id)
+            keyClick(Qt.Key_Return)
+            cardOpen("ask")
+            compare(text("gameDriveFacts"), "Its 1 game leaves the library, for every profile.")
+            press("gameDriveGo")
+            tryVerify(() => !card().shown, 3000)
+            tryVerify(() => row("storageAway_" + id) === null, 2000)
+            tryVerify(() => find("paneStorage").activeFocus, 2000)
+            verify(find("paneStorage").focusedRowIndex() >= 0, "a row has the focus")
+        }
+        function test_remove_refusals_data() {
+            return [{ tag: "busy", says: "Games on it are being moved or checked. Wait until that is done, or stop it." },
+                    { tag: "invalid-argument", says: "This could not be saved. Try again." },
+                    { tag: "failed", says: "This could not be saved. Try again." }]
+        }
+        function test_remove_refusals(data) {
+            plug("added")
+            start("admin")
+            used()
+            choose("stopUsing")
+            cardOpen("ask")
+            GameData.mockFault(data.tag)
+            press("gameDriveGo")
+            cardOpen("refused")
+            compare(text("gameDriveTitle"), "Ruya Stick is still in use for games")
+            compare(text("gameDriveFacts"), data.says)
+            verify(button("gameDriveGo").visible)
+            GameData.mockFault("")
+            press("gameDriveGo")
+            tryVerify(() => !card().shown, 3000)
+            compare(calls("removeLocation"), 2)
+        }
+        function test_remove_of_one_that_is_gone_is_done() {
+            plug("added")
+            start("admin")
+            used()
+            choose("stopUsing")
+            cardOpen("ask")
+            GameData.mockFault("not-found")
+            press("gameDriveGo")
+            tryVerify(() => !card().shown, 3000)
+            GameData.mockFault("")
+            compare(toasts()[0], "Ruya Stick no longer used|Its files stay on the drive.")
+        }
+
+        // ---- the check ----
+        function problems() {
+            return [{ file: "RuyaOS/ROMs/psx/" + tc.hex, member: "", reason: "", code: "member-missing" },
+                    { file: "RuyaOS/ROMs/snes/Holiday.zip", member: "", reason: "", code: "not-one-game" },
+                    { file: "RuyaOS/ROMs/snes/New.sfc", member: "", reason: "", code: "brand-new-code" }]
+        }
+        function test_check_shows_its_progress_and_its_result() {
+            plug("added", { entries: 5, bytes: 1000000 })
+            start("admin")
+            used()
+            GameData.mockSetCheck({ added: 212, bytes: 18400000000, duplicates: 1, problems: problems() })
+            GameData.mockHoldJob(true)
+            choose("look")
+            tryVerify(() => row("storageScan_vol-stick_check") !== null, 2000)
+            verify(!card().shown, "nothing to ask")
+            const line = row("storageScan_vol-stick_check")
+            compare(line.label, "Looking for games")
+            tryCompare(line, "value", "0 %")
+            GameData.mockStepJob()
+            tryCompare(line, "value", "60 %")
+            verify(row("storageScan_vol-stick_check") === line, "the same row")
+            fuzzyCompare(line.fraction, 0.6, 0.001)
+            openMenu()
+            compare(menuIds(), "stopLooking,packages,rescan,/stopUsing,eject")
+            closeMenu()
+            GameData.mockStepJob()
+            tryVerify(() => row("storageScan_vol-stick_result") !== null, 2000)
+            compare(row("storageScan_vol-stick_check"), null)
+            compare(row("storageScan_vol-stick_result").label, "3 games were not added")
+
+            goTo("storageScan_vol-stick_result")
+            compare(hints(), "Open,Back")
+            keyClick(Qt.Key_Return)
+            const sheet = find("storageResultSheet")
+            tryVerify(() => sheet.shown && sheet.view === "result", 2000)
+            compare(sheet.outcome.title, "212 games added")
+            compare(sheet.outcome.lines.map(l => l.text)[1], "3 problems · 1 already in the library")
+            verify(sheet.outcome.lines[0].text.startsWith("Ruya Stick · 18.4 GB · "))
+            compare(sheet.outcome.listTitle, "Not added · showing 3 of 4")
+            tryCompare(findChild(sheet, "importSheetProblem_0"), "label", "A PlayStation game")
+            compare(findChild(sheet, "importSheetProblem_1").label, "Holiday.zip")
+            compare(sheet.outcome.reasonOf(problems()[1]), "This folder does not hold exactly one game.")
+            compare(sheet.outcome.detailsOf(problems()[1]), "")
+            compare(sheet.outcome.detailsOf(problems()[2]), "brand-new-code")
+            tryVerify(() => findChild(sheet, "importSheetProblem_0").activeFocus)
+            compare(calls("jobProblems"), 1)
+            compare(calls("cancel"), 0, "a result is no import: nothing of a scan is dropped")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown)
+            tryVerify(() => row("storageScan_vol-stick_result").activeFocus, 2000)
+        }
+        function test_the_result_goes_when_the_drive_is_checked_again() {
+            plug("added")
+            start("admin")
+            used()
+            GameData.mockSetCheck({ problems: problems() })
+            choose("look")
+            tryVerify(() => row("storageScan_vol-stick_result") !== null, 3000)
+            GameData.mockSetCheck({})
+            clearToasts()
+            choose("look")
+            tryVerify(() => row("storageScan_vol-stick_result") === null, 3000)
+            tryVerify(() => toasts().join() === "Ruya Stick: no new games|", 2000)
+        }
+        function test_the_result_goes_with_an_eject() {
+            plug("added")
+            start("admin")
+            used()
+            GameData.mockSetCheck({ problems: problems() })
+            choose("look")
+            tryVerify(() => row("storageScan_vol-stick_result") !== null, 3000)
+            const id = location()
+            Storage.eject("vol-stick")
+            GameData.mockSetDrives({})
+            tryVerify(() => row("storageAway_" + id) !== null, 2000)
+            GameData.mockSetDrives({ "vol-stick": "free" })
+            Storage.mockPlugStick()
+            tryVerify(() => row(tc.stick) !== null, 2000)
+            compare(row("storageScan_vol-stick_result"), null)
+        }
+        function test_result_messages_data() {
+            return [{ tag: "resultNone", set: { problems: [], total: 2 }, says: "There were no problems.", retry: false },
+                    { tag: "resultFailed", fault: "failed", set: { total: 2 }, says: "The files can't be listed right now.", retry: true },
+                    { tag: "resultGone", fault: "not-found", set: { total: 2 }, says: "This result is no longer kept.", retry: false }]
+        }
+        function test_result_messages(data) {
+            plug("added")
+            start("admin")
+            used()
+            GameData.mockSetCheck(data.set)
+            choose("look")
+            goTo("storageScan_vol-stick_result")
+            GameData.mockFault(data.fault ?? "")
+            keyClick(Qt.Key_Return)
+            const sheet = find("storageResultSheet")
+            tryVerify(() => sheet.shown && sheet.view === data.tag, 2000)
+            compare(sheet.messageText(), data.says)
+            GameData.mockFault("")
+            if (data.retry) {
+                keyClick(Qt.Key_Return)
+                tryVerify(() => sheet.view === "resultNone", 2000, "Try again reads it again")
+            }
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown)
+        }
+        // The sheet is an import's too: a result that is opened and closed leaves a scan that runs elsewhere alone.
+        function test_a_result_drops_no_scan() {
+            plug("added")
+            start("admin")
+            used()
+            GameData.mockSetCheck({ problems: problems() })
+            choose("look")
+            goTo("storageScan_vol-stick_result")
+            GameData.mockHoldScan(true)
+            ImportSession.start("vol-stick")
+            tryCompare(ImportSession, "state", "scanning")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("storageResultSheet").shown && find("storageResultSheet").view === "result", 2000)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !find("storageResultSheet").shown)
+            compare(ImportSession.state, "scanning")
+            ImportSession.cancel()
+        }
+        function test_a_check_that_fails_data() {
+            return [{ tag: "drive-gone", says: "The drive was unplugged. 0 games were added." },
+                    { tag: "interrupted", says: "The console was turned off before it was done." },
+                    { tag: "collection-failed", says: "The game library couldn't be saved. Restart the console, then try again." },
+                    { tag: "failed", says: "The check stopped unexpectedly. Try again." }]
+        }
+        function test_a_check_that_fails(data) {
+            plug("added")
+            start("admin")
+            used()
+            GameData.mockSetCheck({ added: 3 })
+            GameData.mockJobFailure(data.tag)
+            choose("look")
+            tryVerify(() => row("storageScan_vol-stick_result") !== null, 3000)
+            compare(row("storageScan_vol-stick_result").label, "The check did not finish")
+            goTo("storageScan_vol-stick_result")
+            keyClick(Qt.Key_Return)
+            const sheet = find("storageResultSheet")
+            tryVerify(() => sheet.shown && sheet.view !== "resultLoading", 2000)
+            compare(sheet.outcome.title, "The check did not finish")
+            compare(sheet.outcome.lines[0].text, data.says)
+            verify(sheet.outcome.lines[0].warn)
+        }
+        function test_stop_looking() {
+            plug("added")
+            start()
+            used()
+            GameData.mockSetCheck({ problems: problems() })
+            GameData.mockHoldJob(true)
+            choose("look")
+            enterPin("1234")
+            tryVerify(() => row("storageScan_vol-stick_check") !== null, 2000)
+            choose("stopLooking")
+            tryVerify(() => row("storageScan_vol-stick_check") === null, 3000, "its own check, no PIN")
+            compare(row("storageScan_vol-stick_result"), null, "stopped by the player: nothing to tell")
+        }
+        function test_only_the_starter_and_an_admin_stop_a_check() {
+            plug("added")
+            start("admin")
+            used()
+            GameData.mockSetCheck({ problems: problems() })
+            GameData.mockHoldJob(true)
+            choose("look")
+            tryVerify(() => row("storageScan_vol-stick_check") !== null, 2000)
+            Profiles.switchTo("p2", "")
+            tryCompare(Profiles, "activeProfile", "p2")
+            verify(!GameDrives.mayStop(GameDrives.check(location())))
+            verify(!find("paneStorage").volumeOptionRows("vol-stick").some(r => r.id === "stopLooking" || r.id === "look"))
+            GameData.mockStepJob()
+            GameData.mockStepJob()
+            tryVerify(() => GameDrives.check(location()).state === "finished", 2000)
+            compare(GameDrives.result(location()), null, "its files are not another profile's")
+        }
+        function test_look_refused_is_a_toast() {
+            plug("added")
+            start("admin")
+            used()
+            openMenu()
+            GameData.mockFault("busy")
+            for (let i = 0; i < 8 && menu().rows[menu().current].id !== "look"; ++i)
+                keyClick(Qt.Key_Down)
+            compare(menu().rows[menu().current].id, "look")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => toasts().join() === "Ruya Stick not searched|The game library is busy. Try again in a moment.", 2000)
+            verify(find("paneStorage").activeFocus)
+        }
+
+        // Every code of a check that the contract names has a sentence, and none is shown as it is.
+        function test_every_problem_code_has_a_sentence() {
+            for (const code of ["not-one-game", "member-missing", "link-or-device", "unreadable", "index-full", "duplicate",
+                                "unfinished-change", "bad-folder", "id-taken", "unknown-system", "too-many-files", "took-too-long"])
+                verify(GameDriveText.problem(code).length > 10, code)
+            compare(GameDriveText.problem("brand-new-code"), "")
+        }
+
+        // ---- the card, for an app and at the largest size ----
+        function test_the_card_names_the_app_that_asks_and_fits_data() {
+            const out = []
+            for (const lang of ["en", "tr"])
+                for (const scale of [100, 150, 200])
+                    out.push({ tag: lang + " " + scale, lang: lang, scale: scale })
+            return out
+        }
+        function test_the_card_names_the_app_that_asks_and_fits(data) {
+            DeviceSettings.language = data.lang
+            Display.setUiScale(data.scale === 100 ? 0 : data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            const card = createTemporaryObject(cardComponent, host, { u: Theme.uiScale * 720 / 1080, appName: "ROM Manager" })
+            for (const open of [() => card.openAdd("vol-stick", "A drive with a long name on it"),
+                                () => card.openRemove("l", "A drive with a long name on it", 214)]) {
+                open()
+                waitForRendering(card)
+                tryVerify(() => findChild(card, "gameDriveAsker").visible)
+                verify(findChild(card, "gameDriveAsker").text.includes("ROM Manager"))
+                const panel = findChild(card, "gameDrivePanel")
+                const at = panel.mapToItem(host, 0, 0)
+                verify(at.y >= 0 && at.y + panel.height <= host.height, "the card fits: " + at.y + " + " + panel.height)
+                const go = findChild(card, "gameDriveGo")
+                const inside = go.mapToItem(panel, 0, 0)
+                verify(inside.x >= 0 && inside.x + go.width <= panel.width, "its buttons are in it")
+                keyClick(Qt.Key_Escape)
+                tryVerify(() => !card.shown)
+            }
+        }
+        function test_a_drive_without_a_label() {
+            compare(GameDriveText.driveName(""), "USB drive")
+            compare(GameDriveText.driveName("<b>X</b>"), "<b>X</b>")
+        }
+
+        // ---- screenshots ----
+        // One look: which language, UI size and height; the names of the files say which.
+        readonly property var looks: [["", "en", 100, 1080], ["-tr", "tr", 100, 1080], ["-720", "en", 100, 720], ["-150", "en", 150, 1080],
+                                      ["-200", "en", 200, 1080], ["-200-tr", "tr", 200, 1080]]
+        function look(shot) {
+            host.width = shot[3] * 16 / 9
+            host.height = shot[3]
+            DeviceSettings.language = shot[1]
+            Display.setUiScale(shot[2] === 100 ? 0 : shot[2])
+            tryCompare(Theme, "uiScale", shot[2] / 100)
+        }
+        function settle() {
+            tryVerify(() => Storage.scans["vol-stick"] === undefined || Storage.scans["vol-stick"].state !== "running")
+            clearToasts()
+            wait(700)                                   // fades and glides
+        }
+        function endLooks() {
+            host.width = 1280
+            host.height = 720
+        }
+        function problemShots() {
+            return problems().slice(0, 2).concat([{ file: "RuyaOS/ROMs/snes/Kart (USA).sfc", member: "", reason: "", code: "unfinished-change" },
+                                                  { file: "RuyaOS/ROMs/snes/Star.sfc", member: "", reason: "", code: "duplicate" }])
+        }
+
+        function test_zz_screenshots_drive() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            plug("added", { name: "SANDISK", entries: 214, bytes: 18400000000 })
+            Storage.mockSetLabel("vol-stick", "SANDISK")
+            start("admin")
+            used()
+            GameData.mockSetCheck({ added: 212, bytes: 18400000000, duplicates: 1, problems: problemShots() })
+            GameData.mockHoldJob(true)
+            choose("look")
+            GameData.mockStepJob()
+            tryCompare(row("storageScan_vol-stick_check"), "value", "60 %")
+            for (const shot of tc.looks) {
+                look(shot)
+                goTo(tc.stick)
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/27-storage-games-check" + shot[0] + ".png")
+            }
+            look(tc.looks[0])
+            goTo("storageInternal")                     // the pane follows the focus, not a new size
+            openMenu()
+            settle()
+            grabImage(tc.shell).save(shotsDir + "/27-storage-games-menu-check.png")
+            closeMenu()
+            GameData.mockStepJob()
+            tryVerify(() => row("storageScan_vol-stick_result") !== null, 2000)
+            for (const shot of tc.looks) {
+                look(shot)
+                goTo("storageScan_vol-stick_result")
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/27-storage-games-checked" + shot[0] + ".png")
+                keyClick(Qt.Key_Return)
+                tryVerify(() => find("storageResultSheet").shown && find("storageResultSheet").view === "result", 2000)
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/27-storage-games-result" + shot[0] + ".png")
+                keyClick(Qt.Key_Escape)
+                tryVerify(() => !find("storageResultSheet").shown)
+            }
+            for (const shot of tc.looks) {
+                look(shot)
+                openMenu()
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/27-storage-games-menu" + shot[0] + ".png")
+                closeMenu()
+                choose("stopUsing")
+                cardOpen("ask")
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/27-storage-games-remove" + shot[0] + ".png")
+                keyClick(Qt.Key_Escape)
+                tryVerify(() => !card().shown)
+            }
+            const id = location()
+            unplug()
+            for (const shot of tc.looks) {
+                look(shot)
+                goTo("storageAway_" + id)
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/27-storage-games-away" + shot[0] + ".png")
+            }
+            endLooks()
+        }
+
+        function test_zz_screenshots_add() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            plug("free")
+            Storage.mockSetLabel("vol-stick", "SANDISK")
+            start("admin")
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            for (const shot of tc.looks) {
+                look(shot)
+                openMenu()
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/27-storage-games-menu-free" + shot[0] + ".png")
+                closeMenu()
+                choose("use")
+                cardOpen("ask")
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/27-storage-games-add" + shot[0] + ".png")
+                GameData.mockReplyDelay(4000)
+                GameData.mockFault("no-space")
+                press("gameDriveGo")
+                cardOpen("busy")
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/27-storage-games-add-busy" + shot[0] + ".png")
+                tryVerify(() => card().step === "refused", 8000)
+                GameData.mockReplyDelay(0)
+                GameData.mockFault("")
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/27-storage-games-add-refused" + shot[0] + ".png")
+                keyClick(Qt.Key_Escape)
+                tryVerify(() => !card().shown)
+            }
+            GameData.mockSetDrives({ "vol-stick": "unsupported" })
+            GameDrives.refresh()                        // another drive would come with another list of volumes
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "unsupported")
+            for (const shot of tc.looks) {
+                look(shot)
+                openMenu()
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/27-storage-games-cant" + shot[0] + ".png")
+                closeMenu()
+            }
+            endLooks()
+        }
+    }
+}

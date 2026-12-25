@@ -35,7 +35,6 @@ Page {
     readonly property var added: info && info.updateKnown === true ? (info.permissionsAdded ?? []) : []
     readonly property bool addsHighRisk: added.some(p => p.risk === "high")
     readonly property string addedText: added.map(p => PlayTrust.permissionWords(p.key, p.words)).join(", ")
-    readonly property bool isAdmin: (Profiles.active.role ?? "") === "admin"
     readonly property string blocked: PlayCopy.blockReason(info)
     readonly property var trust: PlayTrust.describe(info)
     // Of an unread package only a refusal by its signature or the block list is known.
@@ -136,18 +135,7 @@ Page {
     }
 
     function confirmed() {
-        if (isAdmin) {
-            start()
-            return
-        }
-        const admin = Profiles.profiles.find(p => p.role === "admin")
-        if (!admin) {
-            Sfx.error()
-            Notifications.show(ProfileStatus.describe("not-allowed", 0, 0), "error")
-            toContent()
-            return
-        }
-        pad.verifyAdmin(qsTr("Enter an admin's PIN"), admin.id)
+        pad.approve()
     }
 
     function start() {

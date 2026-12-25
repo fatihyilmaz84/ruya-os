@@ -60,6 +60,7 @@ GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
     connect(m_backend.get(), &GameDataBackend::moveFinished, this, &GameData::moveFinished);
     connect(m_backend.get(), &GameDataBackend::removeLocationFinished, this, &GameData::removeLocationFinished);
     connect(m_backend.get(), &GameDataBackend::locationsChanged, this, &GameData::locationsChanged);
+    connect(m_backend.get(), &GameDataBackend::entriesChanged, this, &GameData::entriesChanged);
     connect(m_backend.get(), &GameDataBackend::jobsListed, this, &GameData::onJobsListed);
     connect(m_backend.get(), &GameDataBackend::jobChanged, this, [this](const GameDataJob &job) {
         m_book.changed(job);
@@ -348,6 +349,18 @@ void GameData::mockSetDrives(const QVariantMap &drives)
 {
     if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
         mock->setDrives(drives);
+}
+
+void GameData::mockSetDriveFacts(const QString &volume, const QVariantMap &facts)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->setDriveFacts(volume, facts);
+}
+
+void GameData::mockSetCheck(const QVariantMap &check)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->setCheck(check);
 }
 
 void GameData::mockSetFree(double bytes)

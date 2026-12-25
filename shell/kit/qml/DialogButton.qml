@@ -13,6 +13,8 @@ import RuyaKit
 //   maxWidth    pixels (not design units: an owner passes a width it measured). The pill stops there and the label
 //               elides on the right, the full text stays the accessible name. An owner that stacks its pills sets
 //               `width` to the full content width instead
+//   dimmed      unavailable for now (the action runs): the label drops to `disabledOpacity`, the focus stays, Accept does
+//               nothing. The hint bar's resolver then names no A (ControlState.resolveHints)
 //   activated() Accept (Return, Enter, or the pad's A key): plays the select sound, then emits
 //
 // Focused, either kind draws the ring (`focusRingWidth`, `focusRing`); at rest the border is a hairline `glassBorder`.
@@ -25,6 +27,7 @@ FocusScope {
     property string text
     property string kind: "neutral"
     property bool fixedWidth: false
+    property bool dimmed: false
     property real maxWidth: Infinity
 
     readonly property bool danger: kind === "danger"
@@ -63,13 +66,15 @@ FocusScope {
             elide: Text.ElideRight
             textFormat: Text.PlainText
             text: button.text
-            color: Theme.text
+            color: Qt.alpha(Theme.text, button.dimmed ? Theme.disabledOpacity : 1)
             font.pixelSize: Theme.typeHeadline * button.u
             font.weight: Theme.weightDemiBold
         }
     }
 
     function accept() {
+        if (dimmed)
+            return
         Sfx.select()
         activated()
     }

@@ -36,7 +36,7 @@ set_property(DIRECTORY kit PROPERTY QT_EXCLUDE_FROM_TRANSLATION ON)
 # Everything except main() and the kit is a static QML module, so the app and the tests share it.
 qt_add_library(ruyashell STATIC)
 
-set_source_files_properties(qml/SoundPlayer.qml qml/PowerChoices.qml qml/Notifications.qml qml/DeviceIcons.qml qml/ControllerPads.qml qml/GameControls.qml qml/BluetoothText.qml qml/SoundThemeText.qml qml/ProfileStatus.qml qml/DurationText.qml qml/ArtRoles.qml qml/DisplayText.qml qml/ThermalText.qml qml/DriveHealth.qml qml/PlayTrust.qml qml/PlayCopy.qml qml/NamedToasts.qml qml/RunnerText.qml qml/InstallationText.qml qml/PortCopy.qml qml/GameOptions.qml qml/PermissionText.qml qml/AppName.qml qml/IdleClock.qml qml/SearchText.qml qml/LibraryQuery.qml qml/TextTemplate.qml qml/GamePageText.qml qml/RunningWork.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/SoundPlayer.qml qml/PowerChoices.qml qml/Notifications.qml qml/DeviceIcons.qml qml/ControllerPads.qml qml/GameControls.qml qml/BluetoothText.qml qml/SoundThemeText.qml qml/ProfileStatus.qml qml/DurationText.qml qml/ArtRoles.qml qml/DisplayText.qml qml/ThermalText.qml qml/DriveHealth.qml qml/PlayTrust.qml qml/PlayCopy.qml qml/NamedToasts.qml qml/RunnerText.qml qml/InstallationText.qml qml/PortCopy.qml qml/GameOptions.qml qml/PermissionText.qml qml/AppName.qml qml/IdleClock.qml qml/SearchText.qml qml/LibraryQuery.qml qml/TextTemplate.qml qml/GamePageText.qml qml/RunningWork.qml qml/GameDrives.qml qml/GameDriveText.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(ruyashell
     URI RuyaShell
@@ -270,6 +270,11 @@ qt_add_qml_module(ruyashell
         qml/UninstallConfirm.qml
         qml/RomDoorDialog.qml
         qml/ManageConfirm.qml
+        qml/GameDrives.qml
+        qml/GameDriveText.qml
+        qml/GameDriveCard.qml
+        qml/JobResult.qml
+        qml/ProblemList.qml
         qml/AccessCard.qml
         qml/AccessPicker.qml
         qml/ImportSheet.qml

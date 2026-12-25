@@ -21,6 +21,8 @@ import RuyaKit
 //                hint bar's band (screen height - safe area - glyphSize - spaceM, the bound the Options menu and
 //                TextSheet keep to) and, where it is taller (stacked buttons at a big UI size), scaled down about its
 //                centre until it fits (1 whenever it already does), so it never covers the hint bar
+//   compact      less air, for a card with much text at the largest UI size (04 §5.18): 20 u between
+//                the parts, 40 u each side and 32 u above and below; the owner makes its title `compactTitle`
 //   above        items over the card, filling the dialog (a PIN pad that replaces it)
 //   panel, column           the card and the content's column, for an owner that names or measures them
 FocusScope {
@@ -34,6 +36,8 @@ FocusScope {
     property bool scrimShown: true
     property bool cardShown: true
     property bool fitAboveHints: false
+    property bool compact: false
+    readonly property real compactTitle: 40     // token-ok: component-local, 04 §5.18 (the title's size of a compact card)
     property real cardScale: fitAboveHints ? Math.min(1, (bandBottom - bandTop) / (column.height + 2 * paddingY)) : 1
     property real cardShift: fitAboveHints ? (bandTop + bandBottom) / 2 - height / 2 : 0
 
@@ -42,8 +46,8 @@ FocusScope {
     readonly property alias panel: panel
     readonly property alias column: column
 
-    readonly property real paddingX: 60 * u // token-ok: component-local, 04 §5 "Dialog card"
-    readonly property real paddingY: Theme.spaceXl * u
+    readonly property real paddingX: (compact ? 40 : 60) * u // token-ok: component-local, 04 §5 "Dialog card", 5.18
+    readonly property real paddingY: (compact ? 32 : Theme.spaceXl) * u // token-ok: component-local, 04 §5.18
     // The screen's width the card may take: all of it, or (fitToScreen) the width minus `spaceXl` each side, never past
     // the safe area.
     readonly property real room: fitToScreen ? width - 2 * Math.max(Theme.spaceXl * u, Theme.safeArea * width) : Infinity
@@ -84,7 +88,7 @@ FocusScope {
         anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: parent.verticalCenter; verticalCenterOffset: dialog.cardShift }
         scale: dialog.cardScale
         visible: dialog.cardShown
-        spacing: Theme.spaceL * dialog.u
+        spacing: (dialog.compact ? 20 : Theme.spaceL) * dialog.u // token-ok: component-local, 04 §5.18
     }
 
     Item {

@@ -319,6 +319,8 @@ void MockGameDataBackend::reset()
     m_scan = HeldScan();
     m_unplugged.clear();
     m_drives.clear();
+    m_driveFacts.clear();
+    m_check.clear();
     m_locations.clear();
     m_locationCount = 0;
     m_free = 64 * 1024 * MiB;
@@ -463,6 +465,8 @@ void MockGameDataBackend::deleteEntries(quint64 call, const QStringList &ids)
                 removed.append(id);
             }
         }
+        if (!removed.isEmpty())
+            announceEntries();
     }
     later([this, call, status, removed] { emit deleteFinished(call, status, removed); });
 }
@@ -959,6 +963,8 @@ void MockGameDataBackend::nextStep()
         }
         m_placed += step.placed;
         job->record = step.record;
+        if (!step.placed.isEmpty())
+            announceEntries();
     }
     emit jobChanged(GameDataJob(*job));
     if (!m_holdJob && !m_steps.isEmpty())
@@ -1080,11 +1086,14 @@ void MockGameDataBackend::listLocations(quint64 call)
                           {QStringLiteral("bytes"), inside.bytes},
                           {QStringLiteral("free"), m_free}});
         for (const DriveLocation &location : std::as_const(m_locations)) {
-            const Held there = held.value(location.id);
+            const QVariantMap facts = m_driveFacts.value(location.volume);
+            Held there = held.value(location.id);
+            there.entries = facts.value(QStringLiteral("entries"), there.entries).toUInt();
+            there.bytes = facts.value(QStringLiteral("bytes"), there.bytes).toULongLong();
             const bool present = m_drives.contains(location.volume);
             const bool readOnly = m_drives.value(location.volume).toString() == QLatin1String("read-only");
             locations.append({{QStringLiteral("id"), location.id},
-                              {QStringLiteral("name"), QStringLiteral("Mock drive")},
+                              {QStringLiteral("name"), nameOf(location)},
                               {QStringLiteral("kind"), QStringLiteral("drive")},
                               {QStringLiteral("present"), present},
                               {QStringLiteral("read_only"), readOnly},
@@ -1110,6 +1119,16 @@ void MockGameDataBackend::setDrives(const QVariantMap &drives)
 void MockGameDataBackend::announceLocations()
 {
     QTimer::singleShot(0, this, [this] { emit locationsChanged(); });
+}
+
+void MockGameDataBackend::announceEntries()
+{
+    QTimer::singleShot(0, this, [this] { emit entriesChanged(); });
+}
+
+QString MockGameDataBackend::nameOf(const DriveLocation &location) const
+{
+    return m_driveFacts.value(location.volume).value(QStringLiteral("name"), QStringLiteral("Mock drive")).toString();
 }
 
 const MockGameDataBackend::DriveLocation *MockGameDataBackend::locationOn(const QString &volume) const
@@ -1170,7 +1189,7 @@ void MockGameDataBackend::addLocation(quint64 call, const QString &volume, const
             announceLocations();
         }
         location = locationOn(volume)->id;
-        if (!m_left.value(volume).isEmpty()) {
+        if (!m_left.value(volume).isEmpty() || !m_check.isEmpty()) {
             startCheck(call, *locationOn(volume), owner);
             return;
         }
@@ -1186,12 +1205,18 @@ void MockGameDataBackend::startCheck(quint64 call, const DriveLocation &location
         ids.append(record.value(QStringLiteral("id")).toString());
         counts.bytesAdded += bytesOf(record);
     }
-    counts.added = quint32(ids.size());
-    const quint64 bytes = counts.bytesAdded;
+    const QList<QVariantMap> problems = recordList(m_check.value(QStringLiteral("problems")));
+    counts.added = quint32(ids.size()) + m_check.value(QStringLiteral("added")).toUInt();
+    counts.bytesAdded += m_check.value(QStringLiteral("bytes")).toULongLong();
+    counts.duplicates = m_check.value(QStringLiteral("duplicates")).toUInt();
+    const auto isDuplicate = [](const QVariantMap &p) { return p.value(QStringLiteral("code")).toString() == QLatin1String("duplicate"); };
+    counts.problems = m_check.value(QStringLiteral("total"), problems.size() - std::count_if(problems.cbegin(), problems.cend(), isDuplicate)).toUInt();
+    // The files that are refused are read too, so there is always something to read.
+    const quint64 bytes = std::max<quint64>(counts.bytesAdded, MiB);
     const QString job = QStringLiteral("job-%1").arg(++m_jobCount);
     const auto at = [&](const QString &state, const QString &status, const QString &reason, quint64 done,
                         const JobCounts &counts = {}) {
-        return jobRecord(job, RomCheck, QStringLiteral("Mock drive"), location.id, state, status, reason,
+        return jobRecord(job, RomCheck, nameOf(location), location.id, state, status, reason,
                          QStringLiteral("scan"), done, bytes, counts);
     };
     const QString running = QStringLiteral("running");
@@ -1202,6 +1227,7 @@ void MockGameDataBackend::startCheck(quint64 call, const DriveLocation &location
         const QStringList firstBatch = ids.mid(0, (ids.size() + 1) / 2);
         m_steps.append({at(running, QString(), QString(), bytes * 60 / 100), firstBatch});
         m_steps.append({at(finished, QStringLiteral("ok"), QString(), bytes, counts), ids.mid(firstBatch.size())});
+        m_jobProblems.insert(job, problems.mid(0, MaxProblems));
     } else {
         m_steps.append({at(finished, QStringLiteral("failed"), m_jobFailure, bytes * 15 / 100), {}});
     }
@@ -1240,6 +1266,7 @@ void MockGameDataBackend::removeLocation(quint64 call, const QString &location)
             });
             m_locations.erase(it);
             m_places.removeIf([&location](const auto &at) { return at.value() == location; });
+            announceEntries();
             announceLocations();
         }
     }
