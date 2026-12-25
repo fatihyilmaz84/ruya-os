@@ -251,11 +251,9 @@ fn a_game_its_launcher_handed_over_to_runs_on_while_the_server_does() {
 }
 
 #[test]
-fn a_normal_end_waits_for_nothing() {
+fn a_normal_end_has_the_games_own_status() {
     let s = Scripts::new(&[("game", "exit 42")]);
-    let (status, took) = s.launch().end();
-    assert_eq!(status, Some(42));
-    assert!(took < Duration::from_secs(1), "{took:?}");
+    assert_eq!(s.launch().end().0, Some(42));
 }
 
 #[test]

@@ -21,9 +21,15 @@ pub const CHARS: usize = 256;
 /// The most bytes of a line kept: more than is told, since cutting a path makes a line shorter.
 const RAW: usize = 4 * CHARS;
 
+/// The status of a game that SIGTERM ended.
+const BY_STOP: u8 = 128 + 15;
+
 /// Whether a game that ended with `status` after `took` gets its last lines told: it ended with an
-/// error, not in a way its package declares normal (`exit_ok`), not by a stop, and soon.
+/// error, not in a way its package declares normal (`exit_ok`), not by a stop, and soon. `stopped`
+/// says that the launcher was told to stop; the game may be told first and be gone before that, so
+/// an end by SIGTERM is a stop too.
 pub fn worth_telling(status: u8, exit_ok: &BTreeSet<u8>, stopped: bool, took: Duration) -> bool {
+    let stopped = stopped || status == BY_STOP;
     status != 0 && !exit_ok.contains(&status) && !stopped && took <= WINDOW
 }
 
@@ -242,7 +248,8 @@ mod tests {
         assert!(worth_telling(139, &ok, false, WINDOW));
         assert!(!worth_telling(0, &ok, false, soon));
         assert!(!worth_telling(3, &ok, false, soon), "declared normal");
-        assert!(!worth_telling(143, &ok, true, soon), "a stop");
+        assert!(!worth_telling(1, &ok, true, soon), "a stop");
+        assert!(!worth_telling(143, &ok, false, soon), "told before us");
         assert!(!worth_telling(99, &ok, false, WINDOW + soon), "it ran");
     }
 }
