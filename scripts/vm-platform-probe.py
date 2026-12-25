@@ -8,7 +8,8 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
                 RUY-1455); then the calls an app must not reach (Manage, NotifyLifecycle, the shell-only
                 services), each "refused <what> <error name>" or "REACHED <what> <reply>"; when roms.json is
                 beside LOG, the ROM door's flow of vm-platform-check.sh roms (`roms` below, RUY-1307), and when
-                covers.json is, its box art flows (`covers` below, RUY-2140); then
+                covers.json is, its box art flows (`covers` below, RUY-2140), and when drive.json is, a game on a
+                drive that goes and comes (`drive` below, RUY-2239); then
                 "listening" and every message that arrives, "signal <interface>.<member> <value_ms>"; on
                 Stopping it calls SaveDone ("savedone <status>"); when the check makes "askheld" beside LOG
                 it removes it and lists what it holds again, "held ..." (its first call to a restarted
@@ -299,6 +300,34 @@ def covers(rp, conn, data, log):
     log.write("drained %d %d %s\n" % (replies, got, how))
 
 
+def drive(rp, conn, data, log):
+    """vm-roms-check.sh drive-door (RUY-2239, ADR-048 A42.1), on `conn`: what drive.json in the app's data folder names.
+    "drive ready", then for each file `step-1` to `step-3` the check makes: the first page of ListRoms of `system`
+    ("listed-<n> <status>", and for the entry `open` in it " <available, true or false> <its record's keys, sorted>"),
+    OpenRom of `missing` ("missing-<n> <status>") and of `open` ("step-<n> <status> <count> <name=sha1,...>")."""
+    args = json.load(open(os.path.join(data, "drive.json")))
+    log.write("drive ready\n")
+    for n in "123":
+        if not wait_file(os.path.join(data, "step-" + n), 300):
+            log.write("no step-%s\n" % n)
+            return
+        try:
+            (status, records), _ = conn.call(DEST, PATH, ROMS, "ListRoms", "suu", (args["system"], 0, 500))
+        except rp.DBusError as e:
+            status, records = "error %s" % e.name, []
+        words = [status]
+        for record in map(dict, records):
+            if record["id"][1] == args["open"]:
+                words += [str(record["available"][1]).lower(), ",".join(sorted(record))]
+        log.write("listed-%s %s\n" % (n, " ".join(words)))
+        status, members = open_rom(rp, conn, args["missing"])
+        log.write("missing-%s %s\n" % (n, status))
+        close_all(members)
+        status, members = open_rom(rp, conn, args["open"])
+        log.write("step-%s %s %d %s\n" % (n, status, len(members), members_line(members)))
+        close_all(members)
+
+
 def app(log_path):
     log = open(log_path, "a", buffering=1)
     data = os.path.dirname(log_path)
@@ -327,6 +356,9 @@ def app(log_path):
     if os.path.exists(os.path.join(data, "covers.json")):
         rp = roms_probe()
         covers(rp, rp.Conn(), data, log)
+    if os.path.exists(os.path.join(data, "drive.json")):
+        rp = roms_probe()
+        drive(rp, rp.Conn(), data, log)
     log.write("listening\n")
     ask = os.path.join(data, "askheld")
     end = time.monotonic() + 900
