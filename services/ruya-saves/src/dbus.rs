@@ -2,7 +2,6 @@
 //! the time. The bus policy names the callers; the methods of ruya-session alone are checked here as
 //! well, by the caller's uid.
 
-use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -10,7 +9,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use async_io::Timer;
 use async_lock::Mutex;
 use event_listener::Event;
-use futures_lite::future::{or, race, zip};
+use futures_lite::future::{or, zip};
+use ruya_bus::call::within;
 use ruya_flatpak::maker::{installed_apps, Apps, InstalledRow};
 use ruya_flatpak::valid_session_app_id;
 use ruya_ids::{valid_entry_id, MAX_PAGE};
@@ -52,15 +52,6 @@ fn now() -> Now {
     }
 }
 
-/// `asked`, or `None` after [`ASKED`].
-async fn within<T>(asked: impl Future<Output = Option<T>>) -> Option<T> {
-    race(asked, async {
-        Timer::after(ASKED).await;
-        None
-    })
-    .await
-}
-
 /// The present, when systemd calls the console's clock synchronised; not known is not trusted.
 async fn trusted_time(connection: &Connection) -> Option<i64> {
     const TIMEDATE: &str = "org.freedesktop.timedate1";
@@ -75,7 +66,7 @@ async fn trusted_time(connection: &Connection) -> Option<i64> {
         let value: OwnedValue = reply.await.ok()?.body().deserialize().ok()?;
         bool::try_from(value).ok()
     };
-    within(asked).await?.then(|| now().time)
+    within(ASKED, asked).await??.then(|| now().time)
 }
 
 /// The installed apps, their commits and makers. A plain call: a proxy's cache would ask for properties, which the
@@ -94,7 +85,7 @@ async fn apps(connection: &Connection) -> Option<Apps> {
             reply.await.ok()?.body().deserialize().ok()?;
         installed_apps(&status, rows)
     };
-    within(asked).await
+    within(ASKED, asked).await?
 }
 
 impl Shared {
