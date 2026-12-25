@@ -1346,6 +1346,44 @@ rm -f "$tmp/n"
 expect_contains "steam_scope_game: exit 3 is retried until decided" "$(sg late.scope)" "70"
 expect_contains "steam_scope_game: always undecided is ?" "$(sg stuck.scope)" "?"
 
+# --- vm-session-check.sh: AppStarted is Session1's signal, the app's process follows it (RUY-2281) ---
+# ruya-session calls Saves1.AppStarted(profile, app) before the app starts, and a monitor of its bus name sees that call.
+# The fake monitor shows the call too, unless a match asks for signals, and the signal when $as/started is there.
+as="$tmp/app-started"; mkdir -p "$as/bin"
+sed -n '/^# --- session_signals begin/,/^# --- session_signals end/p' "$here/vm-session-check.sh" > "$as/lib.sh"
+[ -s "$as/lib.sh" ] && pass "vm-session-check.sh has the session_signals block" || fail "no session_signals block in vm-session-check.sh"
+cat > "$as/bin/busctl" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+    *"--match type='signal',path='/org/ruyaos/Session1',interface='org.ruyaos.Session1'"*) ;;
+    *) echo '{"type":"method_call","interface":"org.ruyaos.Saves1","member":"AppStarted","payload":{"data":["p1","test.App"]}}' ;;
+esac
+[ -e "$AS/started" ] && echo '{"type":"signal","interface":"org.ruyaos.Session1","member":"AppStarted","payload":{"data":["unit","test.App"]}}'
+exit 0
+EOF
+# The process is there from the third look on; never with $as/dead.
+cat > "$as/bin/pgrep" <<'EOF'
+#!/usr/bin/env bash
+echo x >> "$AS/looks"
+[ ! -e "$AS/dead" ] && [ "$(wc -l < "$AS/looks")" -ge 3 ] && echo 42
+EOF
+printf '#!/usr/bin/env bash\nexit 0\n' > "$as/bin/sleep"
+chmod +x "$as/bin/"*
+as_run() { # <commands>
+    AS="$as" PATH="$as/bin:$PATH" bash -c 'svc=org.ruyaos.Session1; path=/org/ruyaos/Session1; ifc=org.ruyaos.Session1; work="$AS"
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; wait_report() { echo "wait $1"; }
+        . "$1"; . "$2"; eval "$3"' _ "$here/lib/vm-wait.sh" "$as/lib.sh" "$1" 2>&1
+}
+as_wait='start_monitor; wait "$mon"; wait_sig "\"member\":\"AppStarted\".*test.App" 2'
+expect_contains "session check: the call of Saves1.AppStarted is not taken for the signal" "$(as_run "$as_wait")" "wait bad"
+touch "$as/started"
+expect_contains "session check: the signal AppStarted ends the wait" "$(as_run "$as_wait")" "wait ok"
+expect_contains "session check: the app's process may come after AppStarted" "$(as_run 'app_process ruya-p1')" "PASS: the app's process runs as ruya-p1"
+touch "$as/dead"
+expect_contains "session check: an app without a process is a FAIL" "$(as_run 'wait_for() { shift; "$@"; }; app_process ruya-p1')" "FAIL: no sleep process of ruya-p1"
+[ "$(grep -c '^    app_process "\$user"$' "$here/vm-session-check.sh")" = 2 ] && pass "vm-session-check.sh check and restart wait for the process" || fail "vm-session-check.sh: check and restart do not both use app_process"
+grep -qF -- "monitor --match \"type='signal',path='\$path',interface='\$ifc'\"" "$here/vm-sample-check.sh" && pass "vm-sample-check.sh listens to signals only" || fail "vm-sample-check.sh takes ruya-session's calls for its signals"
+
 # --- vm-session-check.sh display: the refused client (RUY-679) -------------------------------------
 # Passes on AppExited, or on the unit frozen with "its profile is not signed in"; fails on neither.
 echo '{"member":"AppExited","x":"'"${fixture_ns}"'.TestWaylandClient"}' > "$tmp/drop-work/signals.log"
@@ -4241,8 +4279,10 @@ FAIL libbad.so.1: OSError: version V_1.10.0 not found
 ok libother.so.2" ] && pass "vm-play-check.sh libprobe: each library in its own child, an abort is a FAIL line and the next one is still tried" || fail "libprobe: '$out'"
 [ "$(cat "$lp/seen")" = "/app/runners/R/files/lib/x86_64-linux-gnu:/runtime" ] && pass "vm-play-check.sh libprobe: the runner's x86_64-linux-gnu folder comes first in LD_LIBRARY_PATH" || fail "libprobe: LD_LIBRARY_PATH is '$(cat "$lp/seen")'"
 # The signals of Session1 as `busctl --json=short monitor` prints them: one object per line, the arguments in
-# payload.data. Two apps, two exits of the first, a line that is no JSON and a signal of another member.
+# payload.data. Two apps, two exits of the first, a line that is no JSON, a signal of another member and ruya-session's call of
+# Saves1.AppStarted, whose second argument is the app as well (RUY-2281).
 cat > "$lp/signals.log" <<'EOF'
+{"type":"method_call","interface":"org.ruyaos.Saves1","member":"AppStarted","payload":{"signature":"ss","data":["p1","play.a"]}}
 {"type":"signal","interface":"org.ruyaos.Session1","member":"AppStarted","payload":{"signature":"ss","data":["ruya-app-ruya-p1-play.a.service","play.a"]}}
 Monitoring bus message stream.
 {"type":"signal","interface":"org.ruyaos.Session1","member":"AppExited","payload":{"signature":"ssis","data":["ruya-app-ruya-p1-play.b.service","play.b",7,"crashed"]}}
