@@ -6,15 +6,15 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, keep-alive, `lead-clock.ps1 -
 
 ## State after lead-114 (Opus 5.6, 2026-12-25)
 
-- **Pushed:** up to train 26 (9ddb7fe4), GitHub CI green. **Train 27** is local `main`: 2289, 2033, 2240, 2292, 449, 2290 (service half), 2300, 2301, 2309, 2034, 2307, 2308, 2311, 2296, 1626. It needs the gate and a Linux shell run (`shell/**` changed), then the push: `git log origin/main` says whether that happened.
+- **Pushed:** up to train 27 (afef1622): 2289, 2033, 2240, 2292, 449, 2290 (service half), 2300, 2301, 2309, 2034, 2307, 2308, 2311, 2296, 1626. Gate and Linux shell run green on that commit; GitHub CI: `gh run list -L 3`. The tickets stay In Review until their VM evidence on 0.0.135.
 - **Lanes** (worktrees in `D:\dev\RuyaOS-worktrees`; the ticket's last comment has the exact state):
 
 | Ticket | Worktree, branch | What it needs |
 |---|---|---|
 | **RUY-1626 sound (urgent, 4th time)** | merged after four rounds | The wanted output is a state with bounded tries (a random walk is in the tests). Not proven on the Dell: with 0.0.135 restart the compositor ten times with Speakers saved, then with HDMI and with headphones, and compare ListOutputs, the Hub's Audio tab and the running card. RUY-2320 is the follow-up |
-| RUY-2312 + 2315 Store catalog | ADR-A25, t/RUY-2312-store-catalog | round 3 not started, small: the six points in the last verdict; then a delta review |
+| RUY-2312 + 2315 Store catalog | ADR-A25, t/RUY-2312-store-catalog | round 3 (six points) started 2026-12-25 22:40; then a delta review |
 | RUY-2296 Storage games | merged | VM: `drive-door` with 0.0.135 |
-| RUY-2035 Notifications tab | RUY-2200, t/RUY-2035-hub-notifications | built; needs code (Opus), design and UX review; two lead decisions on the ticket |
+| RUY-2035 Notifications tab | RUY-2200, t/RUY-2035-hub-notifications | code (Opus), design and UX review started 2026-12-25 22:40; two lead decisions on the ticket |
 
 - **Read `output/LEAD-NOTES-114-local.md` first** (not in git, this repository is public): branches that are never merged or pushed, and what stays inside the project.
 
@@ -36,12 +36,13 @@ Maker as "Made by" / "Yapımcı" in Information (blocks 2156); controller suppor
 - A script that presses keys names the item it presses (`vm_walk.py`) and puts everything back (`vm_console_state.py`).
 - Every Opus review of the day found something real ("ok" for a kill that failed, a move without room, an answer for the wrong drive). Do not skip them.
 - Agents wait only with `scripts/wait-for.sh` (their cache lasts 5 minutes); a fresh agent for a small round 2 is cheaper than resuming one over about 200k tokens.
+- A test that must do things *before* a late answer holds the answer (`mockDelayPidAnswers(-1)`), it does not race a timer. A wrapper passes the real exit code on: I called a red Linux run green once.
 - At most five builders: at 100 % CPU `dev.ps1 docs` took 14 minutes instead of 3.
 
 ## Quality signals (earlier rows are in `git log -p docs/LEAD-NOTES.md`)
 
 | Date | Range reviewed | Tasks | Findings (fixed / filed) | `dev.ps1 test` | VM |
 |---|---|---|---|---|---|
-| 2026-12-23 to 25 (lead-113, 114) | 523124e7..train 27 | trains 14 to 27, images up to 0.0.134 | lost D-Bus calls at a service's start (2309), a kill that hung a frozen run (2300, 2311), stops of 30 s (now 1.9 s), the list above | green on 9ddb7fe4, Windows, Linux and CI; train 27: see the gate log | 0.0.134: 38 of 46, the rest judged alone; open: NOSUCH.dll (2308), firstparty icon (1863) |
+| 2026-12-23 to 25 (lead-113, 114) | 523124e7..train 27 | trains 14 to 27, images up to 0.0.134 | lost D-Bus calls at a service's start (2309), a kill that hung a frozen run (2300, 2311), stops of 30 s (now 1.9 s), the list above | green on afef1622, Windows and Linux | 0.0.134: 38 of 46, the rest judged alone; open: NOSUCH.dll (2308), firstparty icon (1863) |
 
 Paper Plane cursor: 23098.
