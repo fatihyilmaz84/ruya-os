@@ -14,7 +14,7 @@ import RuyaKit
 //                  sheet's place, Cancel focused). RomFiling files them in calls of 500. B closes the picker while it works; the
 //                  answer still comes to the page
 //   after it       the filed files leave, and those that were gone. A "failed" one stays, chosen, with its reason; so do a copy
-//                  of a game the system has ("duplicate") and a file whose drive is not connected ("unavailable"). The focus goes
+//                  of a game the system has ("duplicate") and a file that is not on a connected drive ("unavailable"). The focus goes
 //                  to Choose a system when a file failed or was not there, or the call was refused, to Delete… when only copies are left over, else to the first file. A refusal ("busy") keeps what was
 //                  not asked for chosen
 //   Delete…        the shell's confirm card (RomRemoval, one for each 500 files)
@@ -299,7 +299,7 @@ RomPage {
         if (result.failed > 0)
             parts.push(qsTr("%Ln file(s) were not added.", "", result.failed))
         if (result.away > 0)
-            parts.push(qsTr("%Ln file(s) are on a drive that is not connected.", "", result.away))
+            parts.push(qsTr("%Ln file(s) are not on a connected drive.", "", result.away))
         if (result.copies > 0)
             parts.push(result.copies === 1 ? qsTr("This file is a copy of a game you have.") : qsTr("%Ln file(s) are copies of games you have.", "", result.copies))
         return parts.length > 0 ? parts : [resting]
@@ -390,7 +390,7 @@ RomPage {
                 label: file.name
                 labelElide: Text.ElideMiddle
                 detail: reason === "" ? file.detail : reason === "duplicate" ? page.twinSentence(page.notes[file.id].twin_title ?? "")
-                    : reason === "unavailable" ? qsTr("The drive is not connected.") : page.wentWrong
+                    : reason === "unavailable" ? qsTr("Not on a connected drive.") : page.wentWrong
                 detailColor: reason === "" ? Theme.text : reason === "duplicate" || reason === "unavailable" ? Theme.warningText : Theme.errorText
                 opacity: index === list.peekIndex && !activeFocus ? Theme.peekOpacity : 1
                 onActivated: page.toggle(index)

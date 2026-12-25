@@ -360,9 +360,14 @@
                                 playlist. The import counted them; never derived from the names
            available  b         the entry can be opened now; always true for the internal
                                 collection, false for an entry on a drive that is not connected
-                                or no longer has it. No signal tells that it changed: list again
-                                when the list is shown, on Lifecycle's Resume and after an
-                                OpenRom that found the drive gone (ADR-048 A42.1)
+                                or no longer has it. It is what the console knew at its last
+                                look at the drive: OpenRom can still answer unavailable. No
+                                signal tells that it changed: list again when the list is
+                                shown, on Lifecycle's Resume, after an OpenRom that answered
+                                unavailable and on the player's own Retry (no Resume comes
+                                when the drive returns). A "pick" or "hash" request that ends
+                                "ok" does not promise that the game can be opened now
+                                (ADR-048 A42.1)
            identified b         it matched a row of its system's identification table; false:
                                 the title is the file's stem and region is absent
            art        s         the version token of the entry's box art (1 to 16 characters of
@@ -407,8 +412,16 @@
          "too-many-fds" (only for a set the instance may open), "unavailable" (the instance may open the
          entry, by any grant, but the entry's drive is not connected or no longer has the game: which of the two is
          not told, so do not promise that plugging a drive in helps; no fd came), "busy", "rate-limited", "failed" (also a
-         file that is there but is not the one the console imported). Fds from before a drive was pulled out
-         do not come back with it: a read of them fails; close them and call OpenRom again. -->
+         file whose size changed or that breaks the file rule).
+
+         What "ok" promises: each file has the size the record says and passes the file rule. For a
+         game on a drive the record's hashes are from when it was filed and are not checked again:
+         hash the bytes yourself when it matters.
+
+         After a drive was pulled out, reads of its fds may fail, and data already cached may still
+         read. Do not mmap a ROM on a drive, or expect SIGBUS. Close the fds as soon as you are
+         done: an open fd blocks Eject. Old fds never work again, also when the drive is back: call
+         OpenRom again. -->
     <method name="OpenRom">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
@@ -659,8 +672,9 @@
            reason      s  why it was not filed: "duplicate" (an entry of `system` has exactly the
                           same member sha1s, as they are under `system`, whatever the file names; of two such entries in `ids`
                           the first is filed and the second is its duplicate, or takes its reason
-                          when the first fails), "not-found" (no such entry), "unavailable" (its
-                          drive is not there) or "failed" (it could not be moved: it is where it was)
+                          when the first fails), "not-found" (no such entry), "unavailable" (no
+                          connected drive has it: away, or a file is gone) or
+                          "failed" (it could not be moved: it is where it was)
            twin        s  the id of that other entry, the lowest when several; absent unless
                           `reason` is "duplicate"
            twin_title  s  that entry's display title; absent unless `reason` is "duplicate"
@@ -716,7 +730,9 @@
       <arg name="request" type="s" direction="out"/>
     </method>
 
-    <!-- Where the collection lives: today "internal" only.
+    <!-- Where the collection lives: "internal" first, then each location on a drive that the
+         console's admin added, also while its drive is away. No screen of the console adds one
+         yet, so today the answer is "internal" alone.
 
          Location record (a{sv}), keys:
            id       s  "internal", or 32 lowercase hex digits

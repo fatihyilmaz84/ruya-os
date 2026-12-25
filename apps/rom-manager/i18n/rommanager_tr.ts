@@ -617,9 +617,9 @@
     </message>
     <message numerus="yes">
         <location line="+2"/>
-        <source>%Ln file(s) are on a drive that is not connected.</source>
+        <source>%Ln file(s) are not on a connected drive.</source>
         <translation>
-            <numerusform>%Ln dosya, bağlı olmayan bir sürücüde.</numerusform>
+            <numerusform>%Ln dosya bağlı bir sürücüde değil.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -720,8 +720,8 @@
     </message>
     <message>
         <location line="+2"/>
-        <source>The drive is not connected.</source>
-        <translation>Sürücü bağlı değil.</translation>
+        <source>Not on a connected drive.</source>
+        <translation>Bağlı bir sürücüde değil.</translation>
     </message>
 </context>
 <context>

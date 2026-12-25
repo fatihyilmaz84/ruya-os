@@ -716,23 +716,40 @@ Item {
             answer([{ id: ids[0], reason: "failed" }, { id: ids[1], reason: "duplicate", twin: beta, twin_title: "Beta" }, { id: ids[2], reason: "unavailable" }])
             const r = app.page.result
             compare([r.filed, r.failed, r.away, r.copies], [1, 1, 1, 1])
-            compare(app.page.lineParts, ["1 game added to PlayStation.", "1 file was not added.", "1 file is on a drive that is not connected.",
+            compare(app.page.lineParts, ["1 game added to PlayStation.", "1 file was not added.", "1 file is not on a connected drive.",
                                          "This file is a copy of a game you have."])
-            compare(line(app), "1 file is on a drive that is not connected. This file is a copy of a game you have.", "the first sentences give way")
+            compare(line(app), "1 file was not added. 1 file is not on a connected drive. This file is a copy of a game you have.", "the first sentence gives way")
             compare(child(app.page, "needsLine").color, Theme.errorText)
             const at = id => row(app, app.page.rows.findIndex(f => f.id === id))
-            compare(at(ids[2]).detail, "The drive is not connected.")
+            compare(at(ids[2]).detail, "Not on a connected drive.")
             compare(at(ids[2]).detailColor, Theme.warningText)
             compare(at(ids[1]).detail, "You already have this game: “Beta”.")
             compare(at(ids[0]).detailColor, Theme.errorText)
             tryVerify(() => child(app.page, "needsSystem").activeFocus)
             wait(150)                                      // the list was read again (EntriesChanged)
             compare([app.page.files, app.page.chosenCount], [3, 3], "the kept files stay, chosen")
-            compare(at(ids[2]).detail, "The drive is not connected.")
+            compare(at(ids[2]).detail, "Not on a connected drive.")
 
             answer([{ id: ids[0], reason: "unavailable" }, { id: ids[1], reason: "duplicate", twin: beta, twin_title: "Beta" }, { id: ids[2], reason: "unavailable" }])
-            compare(line(app), "2 files are on a drive that is not connected. This file is a copy of a game you have.")
+            compare(line(app), "2 files are not on a connected drive. This file is a copy of a game you have.")
             compare(child(app.page, "needsLine").color, Theme.warningText)
+            tryVerify(() => child(app.page, "needsSystem").activeFocus)
+        }
+
+        // A reason the page does not know is a file that was not added, never a copy.
+        function test_a_reason_the_page_does_not_know_counts_as_failed() {
+            const ids = putFiles(2)
+            const app = openNeeds()
+            tryVerify(() => row(app, 1).activeFocus)
+            app.page.focusRow(0)
+            press(Qt.Key_Return)
+            answerKept(app, [{ id: ids[0], reason: "a-new-word" }])
+            const r = app.page.result
+            compare([r.failed, r.away, r.copies], [1, 0, 0])
+            compare(app.page.lineParts[app.page.lineParts.length - 1], "1 file was not added.")
+            const at = row(app, app.page.rows.findIndex(f => f.id === ids[0]))
+            compare(at.detail, app.page.wentWrong)
+            compare(at.detailColor, Theme.errorText)
             tryVerify(() => child(app.page, "needsSystem").activeFocus)
         }
 

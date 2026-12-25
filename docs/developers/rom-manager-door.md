@@ -111,7 +111,7 @@ Requests, which return `ok` and a request id at once; the shell shows its own ca
   | `ok` | the shell took the act: the game is starting, or the picker is shown. Whether the game then runs is the shell's to show | nothing |
   | `not-found` | the console's Games do not list the entry (yet) | say the game is not ready, and list your entries again |
   | `no-app` | no installed app plays the entry, neither one of its system nor a port made for it | show your own sentence (the shell shows nothing); ask `HasApp` again after this answer, and when the page is shown again |
-  | `unavailable` | a file of the entry is on a drive that is absent | say the game's drive is not connected |
+  | `unavailable` | a file of the entry is not on a connected drive (the drive is away, or no longer has it) | say the game is not on a connected drive |
   | `failed` | nothing started: your app was not the one in front (behind a game or Home, under the shell's menu, the screen covered), another game is starting or a play is being decided, or an error | say it did not start; the player may press Play again |
   | `cancelled` | the request ended without an answer of the shell: after 600 s, when your profile is no longer the active one, or when `roms.manage` is denied | do not show it as a refusal by the player |
 

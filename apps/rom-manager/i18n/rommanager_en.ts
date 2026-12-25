@@ -629,10 +629,10 @@
     </message>
     <message numerus="yes">
         <location line="+2"/>
-        <source>%Ln file(s) are on a drive that is not connected.</source>
+        <source>%Ln file(s) are not on a connected drive.</source>
         <translation>
-            <numerusform>%Ln file is on a drive that is not connected.</numerusform>
-            <numerusform>%Ln files are on a drive that is not connected.</numerusform>
+            <numerusform>%Ln file is not on a connected drive.</numerusform>
+            <numerusform>%Ln files are not on a connected drive.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -735,8 +735,8 @@
     </message>
     <message>
         <location line="+2"/>
-        <source>The drive is not connected.</source>
-        <translation>The drive is not connected.</translation>
+        <source>Not on a connected drive.</source>
+        <translation>Not on a connected drive.</translation>
     </message>
 </context>
 <context>
