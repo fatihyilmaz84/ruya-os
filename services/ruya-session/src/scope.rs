@@ -212,6 +212,8 @@ struct Run {
     late: Option<Ask>,
     /// The last Stop was the player's or the shell's (`StopBy::Player`).
     by_player: bool,
+    /// See `RunScopes::has_x_server`.
+    x_server: bool,
     next_at: Instant,
     misses: u32,
     /// Is a look in flight (between `plan` and `apply`)?
@@ -372,8 +374,8 @@ impl Run {
 }
 
 /// A run has ended: every scope of `app_id` left in `user`'s manager is to be stopped and its
-/// `failed` state cleared (`spawner::sweep_commands`) before the end reaches the core, so a
-/// relaunch can never be caught by it. One app runs once per profile user, so the app's scopes
+/// `failed` state cleared (`spawner::sweep_commands`), and what its X server left removed, before
+/// the end reaches the core, so a relaunch can never be caught by it. One app runs once per profile user, so the app's scopes
 /// in that manager all belong to the run that ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sweep {
@@ -382,6 +384,9 @@ pub struct Sweep {
     /// The run ended after a Stop of the player: a scope of which nothing runs yet is ended
     /// without a SIGTERM (`stop_setup`).
     pub by_player: bool,
+    /// The run may have left the files of its private X server (`RunScopes::has_x_server`):
+    /// `x11-cleanup` removes them.
+    pub x_server: bool,
 }
 
 /// The scopes of a run that showed up after its Stop or Kill had listed them (RUY-2097): the same
@@ -535,6 +540,7 @@ impl RunScopes {
                 commands: 0,
                 late: None,
                 by_player: false,
+                x_server: false,
                 next_at: now,
                 misses: 0,
                 queried: false,
@@ -553,6 +559,14 @@ impl RunScopes {
     pub fn follow_children(&mut self, unit: &str) {
         if let Some(run) = self.runs.get_mut(unit) {
             run.children = true;
+        }
+    }
+
+    /// The run has a private X server (X11 mode), or may have one (an adopted run, whose mode is
+    /// not known here): its sweep cleans up after it (`Sweep::x_server`, RUY-2311).
+    pub fn has_x_server(&mut self, unit: &str) {
+        if let Some(run) = self.runs.get_mut(unit) {
+            run.x_server = true;
         }
     }
 
@@ -768,6 +782,7 @@ impl RunScopes {
                 user: run.user,
                 app_id: run.app_id,
                 by_player: run.by_player,
+                x_server: run.x_server,
             });
         }
     }
@@ -2339,6 +2354,7 @@ pub(crate) mod tests {
     fn sweep() -> Sweep {
         Sweep {
             by_player: false,
+            x_server: false,
             user: USER.to_owned(),
             app_id: APP.to_owned(),
         }
@@ -2420,6 +2436,39 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_run_with_an_x_server_is_cleaned_up_after_once_however_it_ends() {
+        // RUY-2311: the cleanup is the sweep's, after the end and before the core hears of it.
+        let now = t0();
+        let cleaned = Sweep {
+            x_server: true,
+            ..sweep()
+        };
+        // The unit's end while the game's scope lives: nothing yet; the scope's end: once.
+        let (mut scopes, mut mgr) = attached(now);
+        scopes.has_x_server(UNIT);
+        assert_eq!(scopes.on_unit_event(exited(9), now), None);
+        assert!(scopes.take_sweeps().is_empty(), "the game lives");
+        mgr.set(gone_scope(SCOPE));
+        round(&mut scopes, &mut mgr, now + WATCH_EVERY);
+        assert_eq!(scopes.take_sweeps(), std::slice::from_ref(&cleaned));
+        assert_eq!(scopes.on_unit_event(exited(9), now), Some(exited(9)));
+        assert!(scopes.take_sweeps().is_empty(), "a second end of it");
+        // The manager stops answering (it crashed): the end is given up, and cleaned up after.
+        let (mut scopes, mut mgr) = attached(now);
+        scopes.has_x_server(UNIT);
+        assert_eq!(scopes.on_unit_event(exited(1), now), None);
+        mgr.down = true;
+        for n in 1..=MAX_MISSES {
+            round(&mut scopes, &mut mgr, now + WATCH_EVERY * n);
+        }
+        assert_eq!(scopes.take_sweeps(), [cleaned]);
+        // The next run of the app has no X server: nothing of the last one sticks.
+        scopes.begin(UNIT, USER, APP, now);
+        assert_eq!(scopes.on_unit_event(exited(0), now), Some(exited(0)));
+        assert_eq!(scopes.take_sweeps(), [sweep()]);
+    }
+
+    #[test]
     fn stop_also_stops_the_scope() {
         use crate::spawner::control_command;
         // Every scope of the app the manager lists, by exact name (`app_scopes`), next to the
@@ -2464,14 +2513,14 @@ pub(crate) mod tests {
 
     #[test]
     fn the_kill_of_a_run_whose_unit_ended_names_only_its_scopes() {
-        use crate::spawner::{kill_target, thaw_and_kill, KILL_VERB};
+        use crate::spawner::{kill_target, thaw_and_kill, Answer, KILL_VERB};
         // The last `systemctl` of the kill, in a manager where nothing is frozen.
         let kill_command = |scopes: &[String], unit_ended: bool| {
             let mut last = Vec::new();
             let unit = kill_target(UNIT, scopes, unit_ended);
             thaw_and_kill(USER, unit, APP, scopes, |args| {
                 last = args.to_vec();
-                Some(String::new())
+                Answer::Said(String::new())
             })
             .map(|_| last)
         };

@@ -862,6 +862,11 @@ out="$(python3 "$here/test-vm-x11-client.py" 2>&1)"; rc=$?
 echo "$out"
 fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
 [ "$rc" = 0 ] && pass "test-vm-x11-client.py exit 0" || fail "test-vm-x11-client.py exit $rc"
+echo "vm_walk.py and vm_console_state.py: no key where the focus is not known, the console left as it was (RUY-2308)"
+out="$(python3 "$here/test-vm-walk.py" 2>&1)"; rc=$?
+echo "$out"
+fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
+[ "$rc" = 0 ] && pass "test-vm-walk.py exit 0" || fail "test-vm-walk.py exit $rc"
 echo "vm-input-probe.py: the signal listener (RUY-594)"
 out="$(python3 "$here/test-vm-input-probe.py" 2>&1)"; rc=$?
 echo "$out"
@@ -882,10 +887,10 @@ out="$(python3 "$here/test-dell-perf-stats.py" 2>&1)"; rc=$?
 echo "$out"
 fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
 [ "$rc" = 0 ] && pass "test-dell-perf-stats.py exit 0" || fail "test-dell-perf-stats.py exit $rc"
-for s in dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh lib/dell-common.sh lib/dell-cost.sh; do
+for s in dell-glass-check.sh dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh lib/dell-common.sh lib/dell-cost.sh; do
     bash -n "$here/$s" 2>/dev/null && pass "$s parses" || fail "$s does not parse"
 done
-for s in dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh; do
+for s in dell-glass-check.sh dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh; do
     grep -q 'lib/dell-common.sh' "$here/$s" && ! grep -q '^r() {' "$here/$s" && pass "$s uses lib/dell-common.sh, not its own ssh helper"         || fail "$s has its own ssh helper or does not source lib/dell-common.sh"
 done
 out="$(bash "$here/dell-perf-bench.sh" --compare 2>&1)"
@@ -1522,26 +1527,32 @@ printf '%s\n' "$k_other" "$k_thaw" > "$tmp/killed.log"
 out="$(runkill)"
 expect_contains "judge_killed_end: another instance's AppExited does not count" "$out" "FAIL: no AppExited for ruya-app-ruya-p1-a.service in the signals"
 expect_contains "judge_killed_end: no AppExited returns 1" "$out" "rc=1"
-# RUY-2300: Session1.Kill of a frozen X11 app. A fake manager that, killed while the unit is frozen, stops answering (the
-# Dell: it waits for the ExecStopPost it started in the frozen cgroup) unless the service thawed the unit first.
+# RUY-2300 and RUY-2311: the end of a frozen X11 app. A fake manager that stops answering when a process of the unit dies
+# while it is frozen and the unit has an ExecStopPost (it waits for the one it started in the frozen cgroup).
 kfxsrc="$tmp/kill-frozen-x11.sh"
 { sed -n '/^# --- judge_killed_end begin/,/^# --- judge_killed_end end/p' "$here/vm-session-check.sh"
   sed -n '/^# --- wait_fstate begin/,/^# --- wait_unit_gone end/p' "$here/vm-session-check.sh"
   sed -n '/^# --- kill_frozen_x11 begin/,/^# --- kill_frozen_x11 end/p' "$here/vm-session-check.sh"; } > "$kfxsrc"
-runkfx() { # <yes|no: the service thaws before the kill> [the unit's ExecStopPost]
-    rm -rf "$tmp/kfx"; mkdir -p "$tmp/kfx"
-    KFX_THAWS="$1" KFX_POST="${2-x11-cleanup}" bash -c '
+runkfx() { # <kill|die>_frozen_x11 <yes|no: the service thaws before the kill> <the unit's ExecStopPost> <yes|no: the sweep cleans up>
+    rm -rf "$tmp/kfx"; mkdir -p "$tmp/kfx/run/1001/ruya-x11/x.App" "$tmp/kfx/x"
+    KFX_THAWS="$2" KFX_POST="$3" KFX_CLEANS="$4" bash -c '
 ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; sleep() { :; }
-work="$1/kfx"; user=ruya-p1 pid=p1 x11_sleeper=x.App; : > "$work/signals.log"
+work="$1/kfx"; user=ruya-p1 pid=p1 x11_sleeper=x.App run_user="$work/run" x11_sockets="$work/x"; : > "$work/signals.log"
+echo 4 > "$work/run/1001/ruya-x11/x.App/display"
+python3 -c "import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])" "$work/x/X4"
 launch() { echo "{\"member\":\"AppStarted\",\"data\":[\"u.service\",\"x.App\"]}" >> "$work/signals.log"; echo u.service; }
 unit_of() { cat; }
 wait_sig() { grep -E -q "$1" "$work/signals.log" && ok "$3" || { bad "$3"; return 1; }; }
 fstate() { [ -e "$work/frozen" ] && echo frozen || echo running; }
 freeze_app() { touch "$work/frozen"; echo "s \"ok\""; }
+dies() { [ ! -e "$work/frozen" ] || [ -z "$KFX_POST" ] || touch "$work/stuck"; }
+kill() { echo "kill $*" >> "$work/sc.log"; dies; }
 kill_app() {
     echo "s \"ok\""
-    if [ "$KFX_THAWS" = no ]; then touch "$work/stuck"; return; fi
-    rm -f "$work/frozen"; echo "{\"member\":\"AppExited\",\"data\":[\"u.service\",\"x.App\",9,\"killed\"]}" >> "$work/signals.log"
+    [ "$KFX_THAWS" = no ] || rm -f "$work/frozen"
+    dies; [ ! -e "$work/stuck" ] || return
+    [ "$KFX_CLEANS" = no ] || rm -rf "$work/run/1001/ruya-x11/x.App" "$work/x/X4"
+    echo "{\"member\":\"AppExited\",\"data\":[\"u.service\",\"x.App\",9,\"killed\"]}" >> "$work/signals.log"
 }
 timeout() { shift; "$@"; }
 id() { echo 1001; }
@@ -1554,27 +1565,40 @@ systemctl() {
         "kill -s "*) ;;
         "kill "*) rm -f "$work/stuck";;
         *ControlGroup*) echo "/user.slice/user-1001.slice/user@1001.service/app.slice/u.service";;
-        *ExecStopPost*) echo "ExecStopPost=$KFX_POST";;
+        *ExecStopPost*) [ -z "$KFX_POST" ] || echo "ExecStopPost=$KFX_POST";;
+        *MainPID*) echo 77;;
         *is-active*) echo inactive;;
         *"-p Version"*) [ ! -e "$work/stuck" ];;
     esac
 }
-. "$2"; . "$3"; trap - EXIT; kill_frozen_x11; echo "rc=$? held=$held_shell"; grep "^systemctl kill" "$work/sc.log"' _ "$tmp" "$trapsrc" "$kfxsrc" 2>&1
+. "$2"; . "$3"; trap - EXIT; "$4"; echo "rc=$? held=$held_shell"; grep -E "^(systemctl )?kill" "$work/sc.log"' _ "$tmp" "$trapsrc" "$kfxsrc" "$1" 2>&1
 }
-out="$(runkfx yes)"
-expect_contains "kill_frozen_x11: a kill that thaws first leaves the manager answering" "$out" "PASS: the manager of ruya-p1 answers"
-expect_contains "kill_frozen_x11: and ends killed" "$out" "PASS: reason killed"
+kfx_post="{ path=/usr/bin/ruya-session ; argv[]=/usr/bin/ruya-session x11-cleanup x.App }"
+kfx_held=$'systemctl kill -s STOP ruya-compositor@tty1\nsystemctl kill -s CONT ruya-compositor@tty1'
+out="$(runkfx kill_frozen_x11 yes "" yes)"
+expect_contains "kill_frozen_x11: a good run: the manager answers" "$out" "PASS: the manager of ruya-p1 answers"
+expect_contains "kill_frozen_x11: and it ends killed" "$out" "PASS: reason killed"
+expect_contains "kill_frozen_x11: and its X server leaves nothing" "$out" "PASS: nothing of its X server is left"
 expect_lacks "kill_frozen_x11: a good run has no FAIL" "$out" "FAIL"
-expect_lacks "kill_frozen_x11: a good run kills nothing through PID 1" "$out" "--kill-subgroup"
-expect_contains "kill_frozen_x11: the shell is held, then released" "$out" $'rc=0 held=no\nsystemctl kill -s STOP ruya-compositor@tty1\nsystemctl kill -s CONT ruya-compositor@tty1'
-out="$(runkfx no)"
-expect_contains "kill_frozen_x11: a kill without the thaw fails: no AppExited" "$out" "FAIL: AppExited of the frozen app after Kill"
-expect_contains "kill_frozen_x11: and the manager that hangs is named, with its state" "$out" "FAIL: the manager of ruya-p1 gives no answer within 5 s (Ds kernel_clone)"
-expect_contains "kill_frozen_x11: a hung manager is freed through PID 1" "$out" "systemctl kill --signal=SIGKILL --kill-whom=cgroup --kill-subgroup=app.slice/u.service user@1001.service"
-expect_contains "kill_frozen_x11: a hung manager returns 1" "$out" "rc=1 held=no"
-out="$(runkfx yes "")"
-expect_contains "kill_frozen_x11: a unit without an ExecStopPost proves nothing" "$out" "FAIL: its unit has no ExecStopPost: the Kill below tests nothing"
-for want in 'ensure_signed_in && flatpak install' '        kill_frozen_x11' 'drop_test_apps "$x11_sleeper" "$wclient"'; do
+expect_contains "kill_frozen_x11: the shell is held, then released, and nothing goes through PID 1" "$out" "rc=0 held=no"$'\n'"$kfx_held"
+out="$(runkfx kill_frozen_x11 no "" yes)"
+expect_contains "kill_frozen_x11: a kill without the thaw fails" "$out" "FAIL: no 'thawed u.service ... (before the kill)' line"
+out="$(runkfx kill_frozen_x11 yes "$kfx_post" yes)"
+expect_contains "kill_frozen_x11: a unit with an ExecStopPost fails" "$out" "FAIL: its unit has a process for its end: ExecStopPost="
+out="$(runkfx kill_frozen_x11 yes "" no)"
+expect_contains "kill_frozen_x11: what the X server left fails, by name" "$out" "FAIL: its X server left $tmp/kfx/run/1001/ruya-x11/x.App $tmp/kfx/x/X4"
+out="$(runkfx die_frozen_x11 yes "" yes)"
+expect_contains "die_frozen_x11: its main process is killed" "$out" $'\nkill -KILL 77\n'
+expect_contains "die_frozen_x11: a good run: the manager answers, and the app can be ended" "$out" "PASS: the manager of ruya-p1 answers
+PASS: Kill answered ok
+PASS: AppExited of the frozen app after Kill
+PASS: nothing of its X server is left"
+expect_lacks "die_frozen_x11: a good run has no FAIL" "$out" "FAIL"
+out="$(runkfx die_frozen_x11 yes "$kfx_post" yes)"
+expect_contains "die_frozen_x11: the manager that hangs is named, with its state" "$out" "FAIL: the manager of ruya-p1 gives no answer within 5 s (Ds kernel_clone)"
+expect_contains "die_frozen_x11: a hung manager is freed through PID 1" "$out" "systemctl kill --signal=SIGKILL --kill-whom=cgroup --kill-subgroup=app.slice/u.service user@1001.service"
+expect_contains "die_frozen_x11: a hung manager returns 1, the shell released" "$out" "rc=1 held=no"
+for want in 'ensure_signed_in && flatpak install' '        kill_frozen_x11' '        die_frozen_x11' 'drop_test_apps "$x11_sleeper" "$wclient"'; do
     printf '%s\n' "$fk_src" | grep -q -F "$want" && pass "frozen-kill runs: $want" || fail "frozen-kill does not run: $want"
 done
 grep -q -F '[ "$id" = "$x11_sleeper" ] && sockets=(--socket=x11)' "$here/vm-session-check.sh" \
@@ -4156,6 +4180,21 @@ mdrun() { # mdrun <parent exists: 0|1> [leftover file in a drive's mount point]:
 [ "$(mdrun 0)" = "parent=gone usb=gone" ] && pass "play: the run removes /run/media/ruya-shell when it made it (udisks makes it 0750 with an ACL)" || fail "play: the run left the 0755 mount-point parent behind: $(mdrun 0)"
 [ "$(mdrun 1)" = "parent=present usb=gone" ] && pass "play: the run keeps a /run/media/ruya-shell that was there before it" || fail "play: the run removed a mount-point parent it did not make: $(mdrun 1)"
 [ "$(mdrun 0 left)" = "parent=present usb=present" ] && pass "play: a mount point that is not empty (still mounted) stays, with its parent" || fail "play: the run removed a non-empty mount point or its parent: $(mdrun 0 left)"
+# RUY-2308: the watcher sees a winedevice that holds the pad for half a second only, and no other holder of the node.
+ww="$tmp/winebus"; mkdir -p "$ww/sys/event6/device" "$ww/sys/event7/device" "$ww/proc/41/fd" "$ww/proc/42/fd" "$ww/proc/self"
+echo usb-0000:00:14.0-1/input0 > "$ww/sys/event6/device/phys"; echo ruya-input/pad1 > "$ww/sys/event7/device/phys"
+echo "7f00-7f01 r-xp /app/runners/x/winebus.so" > "$ww/proc/41/maps"; ln -s /dev/input/event6 "$ww/proc/41/fd/5"    # winebus, the physical pad
+echo "7f00-7f01 r-xp /usr/bin/other" > "$ww/proc/42/maps"; echo other > "$ww/proc/42/comm"; ln -s /dev/input/event7 "$ww/proc/42/fd/3"
+sed -n '/^# --- watch_winebus begin/,/^# --- watch_winebus end/p' "$here/vm-play-check.sh" > "$ww/watch.sh"; echo 'watch_winebus "$@"' >> "$ww/watch.sh"
+bash "$ww/watch.sh" "$ww/out" 1 "$ww/proc" "$ww/sys"
+[ ! -s "$ww/out" ] && [ "$(cat "$ww/out.others")" = "other (42)" ] && pass "play: the winebus watcher takes neither a physical pad nor another holder, and names that one" \
+    || fail "play: the winebus watcher said '$(cat "$ww/out")', others '$(cat "$ww/out.others")'"
+rm "$ww/out.others"; bash "$ww/watch.sh" "$ww/out" 20 "$ww/proc" "$ww/sys" & wwpid=$!
+n=0; until [ -s "$ww/out.others" ] || [ "$n" -ge 200 ]; do "$real_sleep" 0.1; n=$((n + 1)); done
+mkdir -p "$ww/new/fd"; echo "7f00-7f01 r-xp /app/runners/x/winebus.so" > "$ww/new/maps"; ln -s /dev/input/event7 "$ww/new/fd/9"
+mv "$ww/new" "$ww/proc/43"; "$real_sleep" 0.5; mv "$ww/proc/43" "$ww/new"
+kill "$wwpid" 2>/dev/null; wait "$wwpid" 2>/dev/null
+[ "$(cat "$ww/out")" = "43 /dev/input/event7" ] && pass "play: the winebus watcher sees a winedevice that lived half a second" || fail "play: the winebus watcher missed a winedevice of half a second: '$(cat "$ww/out")'"
 # RUY-1373: launch-windows prints the virtual pads and inputd's journal when no winebus process held one.
 pd="$tmp/pad-diag"; mkdir -p "$pd/shims" "$pd/sys/event3/device" "$pd/sys/event4/device"
 echo ruya-input/pad0 > "$pd/sys/event3/device/phys"; echo "Ruya Virtual Pad" > "$pd/sys/event3/device/name"; echo usb-0000:00:14.0-1/input0 > "$pd/sys/event4/device/phys"
@@ -13856,9 +13895,10 @@ if tool == "probe":
 if tool == "key":
     # Return in the manager: it opens the system, and the kit's words about the cover are in the app's log (art, RUY-1800).
     if "key_fails" in bugs:
-        sys.exit(1)
+        print("NOT RUN: the focus is on 'homePlay', not on 'app:.*': return was not pressed")
+        sys.exit(2)
     st["keys"] = st.get("keys", 0) + 1
-    seen = args == ["return"] and any(i["app"] == MANAGER for i in st["inst"].values()) and st["keys"] >= (2 if "key_early" in bugs else 1)
+    seen = args[:1] == ["--since"] and args[2:] == ["return@app:.*"] and any(i["app"] == MANAGER for i in st["inst"].values()) and st["keys"] >= (2 if "key_early" in bugs else 1)
     if seen and "art_silent" not in bugs:
         words = "the box art of %s: it is no webp picture" % ID if "no_webp" in bugs else "box art: the first cover is decoded (webp, 200 x 300)"
         st["journal"].append([st["clock"], "ruya-platform-binding: " + words])
@@ -14067,7 +14107,7 @@ grep -q '"keys": 1' "$rmx/art/state.json" && grep -q '"inst": {}' "$rmx/art/stat
     && pass "rom manager art: one press, and the app and the entry are gone at the end" || fail "rom manager art: $(head -c 400 "$rmx/art/state.json")"
 for case in "seed_fails:FAIL: the seed failed: FAIL: cannot write the index" \
     "no_apphost:FAIL: nothing of the app's host in its log" \
-    "key_fails:FAIL: the key could not be injected" \
+    "key_fails:FAIL: the key was not pressed: NOT RUN: the focus is on 'homePlay'" \
     "art_silent:in the app's log after 2 presses of Return: " \
     "no_webp:in the app's log after 1 presses of Return: ruya-platform-binding: the box art of $rm_id: it is no webp picture" \
     "hub_left:FAIL: a Hub is open over Home"; do

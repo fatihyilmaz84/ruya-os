@@ -42,9 +42,11 @@
 # runs). --compare shows every number of both files with the noise band, the larger run-to-run spread:
 # a change inside it is "within noise".
 # Nothing is changed that is not put back: the drop-in, the shell restart, the pad and /var/tmp/dell-perf
-# are undone by a trap at exit (also on an error, Ctrl-C or a lost ssh), and every app is stopped. The
+# are undone at every end (also on an error or Ctrl-C), and sound, look, profile and apps are compared with the
+# start (check_begin of lib/dell-common.sh; NOT RUN while an app is running). The
 # shell restarts at the start and at the end (the signed-in profile stays). The pad leaves player 1's seat
-# held for 60 s, as an unplugged pad does. Exit 0 done, 2 NOT RUN.
+# held for 60 s, as an unplugged pad does. Exit 0 done, 1 the console
+# is not as it was, 2 NOT RUN.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PY="$(command -v python3 || command -v python)"
@@ -53,7 +55,8 @@ if [ "${1:-}" = "--compare" ]; then
     exec "$PY" -I "$HERE/dell-perf-stats.py" compare "$2" "$3"
 fi
 HOST="${1:-192.168.178.109}"
-. "$HERE/lib/dell-common.sh"   # SSHO, r, BUS, SESSION, active, signin, stop_apps, shell_cost, image_version, perflog_*
+. "$HERE/lib/dell-common.sh"   # SSHO, r, BUS, SESSION, active, signin, stop_apps, shell_cost, image_version, perflog_*, check_begin, not_run
+CHECK_NAME="DELL PERF BENCH"
 RUNS="${RUYA_PERF_RUNS:-3}"
 WINDOW="${RUYA_PERF_WINDOW:-30}"
 SETTLE="${RUYA_PERF_SETTLE:-20}"
@@ -64,8 +67,8 @@ D=/var/tmp/dell-perf
 DROPIN=perf-bench.conf
 OUT="$HERE/../output/perf"
 
-r 'pgrep -x ruya-shell >/dev/null' || { echo "DELL PERF BENCH NOT RUN: the Dell is not reachable or ruya-shell is not running"; exit 2; }
-[ -n "$PY" ] || { echo "DELL PERF BENCH NOT RUN: no python3 on this host"; exit 2; }
+r 'pgrep -x ruya-shell >/dev/null' || not_run "the Dell is not reachable or ruya-shell is not running"
+[ -n "$PY" ] || not_run "no python3 on this host"
 stats() { "$PY" -I "$HERE/dell-perf-stats.py" "$@"; }
 image="$(image_version)"
 label="${2:-${image:-dell}}"
@@ -73,23 +76,21 @@ mkdir -p "$OUT"
 work="$(mktemp -d)"
 runs="$work/runs.tsv"; : > "$runs"
 
-restore() {
-    trap - EXIT INT TERM
+undo() {
     r "[ -f $D/lat.pid ] && kill \$(cat $D/lat.pid) 2>/dev/null; true"
     stop_apps
     perflog_dropin_rm "$DROPIN"
     r "systemctl restart ruya-compositor@tty1; rm -rf $D"
     rm -rf "$work"
 }
-trap restore EXIT
-trap 'exit 130' INT TERM
+check_begin undo
 
 r "mkdir -p $D"
 for f in "$HERE"/vm-input-probe.py "$HERE"/vm_*.py "$HERE"/dell-perf-latency.py; do r "cat > $D/$(basename "$f")" < "$f"; done   # vm_*.py: what the probe imports (vm_dbus, vm_uinput_trust)
 perflog_dropin_add "$DROPIN"
 r "systemctl restart ruya-compositor@tty1"
 sleep 12
-[ -n "$(active)" ] || signin || { echo "DELL PERF BENCH NOT RUN: nobody is signed in and no profile can be signed in (a PIN: set RUYA_PIN)"; exit 2; }
+[ -n "$(active)" ] || signin || not_run "nobody is signed in and no profile can be signed in (a PIN: set RUYA_PIN)"
 profile="$(active)"
 echo "Dell $HOST, image $image, profile $profile, label $label: $RUNS runs of supertuxkart, play ($PLAY_APP), home; window $WINDOW s"
 
