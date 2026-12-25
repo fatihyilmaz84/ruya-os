@@ -189,6 +189,7 @@ Item {
                     keyClick(Qt.Key_Down)
                     tryVerify(() => rowWhole(), 2000, key + ": " + hub().currentKey)
                 }
+                verify(rows.contentY <= Math.max(rows.originY, rows.originY + rows.contentHeight - rows.height) + 0.5, key + ": nothing empty under the last row")
             }
         }
 
@@ -599,9 +600,10 @@ Item {
 
         // ---- Screenshots (dev.ps1 shots) ---------------------------------------------------------------------------------
 
-        function shot(name) {
+        // `path` without its end; each function below names `shotsDir` itself (dev.ps1 finds them by it).
+        function shot(path) {
             wait(500)
-            grabImage(tc.shell).save(shotsDir + "/hub-frame-" + name + ".png")
+            grabImage(tc.shell).save(path + ".png")
         }
         function again(lang, percent, overscan, width, height) {
             if (tc.shell)
@@ -623,12 +625,13 @@ Item {
         function test_zz_screenshots_tabs() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
+            const to = shotsDir + "/hub-frame-"
             for (const lang of ["en", "tr"]) {
                 for (const size of [[1920, 1080], [1280, 720]]) {
                     const tag = "-" + lang + "-" + size[1]
                     again(lang, 100, 0.05, size[0], size[1])
                     openHub()
-                    shot("empty" + tag)
+                    shot(to + "empty" + tag)
                     keyClick(Qt.Key_Escape)
                     tryVerify(() => find("homePlay").activeFocus, 2000)
                     notes()
@@ -638,27 +641,28 @@ Item {
                     openHub()
                     for (const tab of host.six) {
                         HubKeys.openTab(tc, tab)
-                        shot(tab + tag)
+                        shot(to + tab + tag)
                     }
                     keyClick(Qt.Key_Up)
-                    shot("bar" + tag)
+                    shot(to + "bar" + tag)
                     HubKeys.goTo(tc, "home")
                     keyClick(Qt.Key_Return)
                     tryVerify(() => !tc.shell.appOpen && !hub().visible, 2000)
                     openHub()
-                    shot("behind-home" + tag)
+                    shot(to + "behind-home" + tag)
                 }
             }
         }
         function test_zz_screenshots_sizes() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
+            const to = shotsDir + "/hub-frame-"
             for (const lang of ["en", "tr"]) {
                 for (const percent of [125, 150, 200]) {
                     const tag = "-" + percent + "-" + lang
                     again(lang, percent, 0.05)
                     openHub()
-                    shot("empty" + tag)
+                    shot(to + "empty" + tag)
                     keyClick(Qt.Key_Escape)
                     tryVerify(() => find("homePlay").activeFocus, 2000)
                     notes()
@@ -668,25 +672,26 @@ Item {
                     openHub()
                     for (const tab of host.six) {
                         HubKeys.openTab(tc, tab)
-                        shot(tab + tag)
+                        shot(to + tab + tag)
                     }
                     HubKeys.goTo(tc, "restart")
-                    shot("power-scrolled" + tag)
+                    shot(to + "power-scrolled" + tag)
                 }
             }
         }
         function test_zz_screenshots_edges_and_daylight() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
+            const to = shotsDir + "/hub-frame-"
             for (const edge of [0, 0.1]) {
                 for (const percent of [100, 200]) {
                     again("en", percent, edge)
                     play("org.example.Racer")
                     openHub()
-                    shot("apps-edge-" + edge * 100 + "-" + percent)
+                    shot(to + "apps-edge-" + edge * 100 + "-" + percent)
                     HubKeys.openTab(tc, "audio")
                     Audio.setVolume(45)
-                    shot("audio-osd-edge-" + edge * 100 + "-" + percent)
+                    shot(to + "audio-osd-edge-" + edge * 100 + "-" + percent)
                 }
             }
             again("en", 100, 0.05)
@@ -697,10 +702,10 @@ Item {
             openHub()
             for (const tab of host.six) {
                 HubKeys.openTab(tc, tab)
-                shot("daylight-" + tab)
+                shot(to + "daylight-" + tab)
             }
             keyClick(Qt.Key_Up)
-            shot("daylight-bar")
+            shot(to + "daylight-bar")
         }
     }
 }
