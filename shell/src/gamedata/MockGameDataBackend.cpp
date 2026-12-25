@@ -1,5 +1,6 @@
 #include "MockGameDataBackend.h"
 
+#include "GameDataFilter.h"
 #include "GameDataImport.h"
 #include "ProfileId.h"
 
@@ -324,6 +325,8 @@ void MockGameDataBackend::reset()
     m_locations.clear();
     m_locationCount = 0;
     m_free = 64 * 1024 * MiB;
+    m_leftDuringMove = 0;
+    m_open.clear();
     m_available = false;
     m_jobFailure.clear();
     m_holdJob = false;
@@ -515,6 +518,12 @@ void MockGameDataBackend::list(quint64 call, const QVariantMap &filter, quint32 
             // A page past the end is "ok" and empty.
             const qsizetype first = qMin<qsizetype>(offset, taken.size());
             page = taken.mid(first, qsizetype(qMin(limit, MaxPage)));
+            for (QVariantMap &record : page) {
+                const QString place = placeOf(record.value(QStringLiteral("id")).toString());
+                record.insert(QStringLiteral("location"), place);
+                if (targetStatus(place) == QLatin1String("unavailable"))
+                    record.insert(QStringLiteral("available"), false);
+            }
         } else {
             status = QStringLiteral("invalid-argument");
         }
@@ -842,23 +851,84 @@ void MockGameDataBackend::startJob(const QString &owner, const QVariantMap &firs
     }
 }
 
-QString MockGameDataBackend::moveStatus(const QString &location, const QString &owner) const
+QString MockGameDataBackend::targetStatus(const QString &location) const
 {
-    if (owner.isEmpty())
-        return QStringLiteral("not-allowed");
-    if (!validProfileId(owner) || (location != Internal && !validHex(location, 32)))
+    if (location == Internal)
+        return QStringLiteral("ok");
+    if (!validHex(location, 32))
         return QStringLiteral("invalid-argument");
-    if (location != Internal) {
-        const auto drive = std::find_if(m_locations.cbegin(), m_locations.cend(),
-                                        [&location](const DriveLocation &l) { return l.id == location; });
-        if (drive == m_locations.cend())
-            return QStringLiteral("not-found");
-        if (!m_drives.contains(drive->volume))
-            return QStringLiteral("unavailable");
-        if (m_drives.value(drive->volume).toString() == QLatin1String("read-only"))
-            return QStringLiteral("read-only");
+    const auto drive = std::find_if(m_locations.cbegin(), m_locations.cend(),
+                                    [&location](const DriveLocation &l) { return l.id == location; });
+    if (drive == m_locations.cend())
+        return QStringLiteral("not-found");
+    if (!m_drives.contains(drive->volume))
+        return QStringLiteral("unavailable");
+    return m_drives.value(drive->volume).toString() == QLatin1String("read-only") ? QStringLiteral("read-only") : QStringLiteral("ok");
+}
+
+quint64 MockGameDataBackend::freeAt(const QString &location) const
+{
+    if (location == Internal)
+        return m_free;
+    if (targetStatus(location) != QLatin1String("ok"))
+        return 0;
+    const auto drive = std::find_if(m_locations.cbegin(), m_locations.cend(),
+                                    [&location](const DriveLocation &l) { return l.id == location; });
+    return m_driveFacts.value(drive->volume).value(QStringLiteral("free"), DriveFree).toULongLong();
+}
+
+MockGameDataBackend::MoveTally MockGameDataBackend::tallyOf(const QList<QVariantMap> &taken, const QString &location) const
+{
+    constexpr quint64 Block = 4096;
+    MoveTally tally;
+    for (const QVariantMap &record : taken) {
+        const QString place = placeOf(record.value(QStringLiteral("id")).toString());
+        if (place == location)
+            continue;
+        const QString source = targetStatus(place);     // its drive can be read and written to, or why not
+        if (source == QLatin1String("read-only")) {
+            ++tally.readOnly;
+            tally.staying.append({record, QStringLiteral("drive-read-only")});
+            continue;
+        }
+        if (source != QLatin1String("ok")) {
+            ++tally.away;
+            tally.staying.append({record, QStringLiteral("drive-gone")});
+            continue;
+        }
+        tally.from = tally.entries == 0 || tally.from == place ? place : QString();
+        ++tally.entries;
+        tally.bytes += bytesOf(record);
+        tally.need += (bytesOf(record) + Block - 1) / Block * Block + Block;
+        tally.going.append(record);
     }
-    return jobRunning() ? QStringLiteral("busy") : QStringLiteral("ok");
+    return tally;
+}
+
+void MockGameDataBackend::countMove(quint64 call, const QVariantMap &filter, const QString &location)
+{
+    m_calls.append(QVariantMap{{QStringLiteral("op"), QStringLiteral("countMove")},
+                               {QStringLiteral("filter"), filter},
+                               {QStringLiteral("location"), location}});
+    QList<QVariantMap> taken;
+    QString status = m_fault;
+    if (status.isEmpty())
+        status = takes(filter, &taken, true) ? targetStatus(location) : QStringLiteral("invalid-argument");
+    const MoveTally t = status == QLatin1String("ok") ? tallyOf(taken, location) : MoveTally();
+    const QVariantMap count = gameDataMoveCount(t.entries, t.bytes, t.need, t.away, t.readOnly, t.from);
+    later([this, call, status, count] { emit countMoveFinished(call, status, count); });
+}
+
+QString MockGameDataBackend::moveStatus(const MoveTally &tally, const QString &location) const
+{
+    if (jobRunning())
+        return QStringLiteral("busy");
+    if (tally.entries == 0)
+        return tally.staying.isEmpty() ? QStringLiteral("ok") : QStringLiteral("unavailable");
+    if (std::any_of(tally.going.cbegin(), tally.going.cend(),
+                    [this](const QVariantMap &r) { return m_open.contains(r.value(QStringLiteral("id")).toString()); }))
+        return QStringLiteral("in-use");
+    return tally.need > freeAt(location) ? QStringLiteral("no-space") : QStringLiteral("ok");
 }
 
 void MockGameDataBackend::move(quint64 call, const QVariantMap &filter, const QString &location, const QString &owner)
@@ -867,39 +937,53 @@ void MockGameDataBackend::move(quint64 call, const QVariantMap &filter, const QS
                                {QStringLiteral("filter"), filter},
                                {QStringLiteral("location"), location},
                                {QStringLiteral("owner"), owner}});
-    QString status = m_fault.isEmpty() ? moveStatus(location, owner) : m_fault;
-    QList<QVariantMap> taken;
-    // A malformed filter is said before what the target is, an empty owner before both.
-    if (m_fault.isEmpty() && !owner.isEmpty() && !takes(filter, &taken, true))
-        status = QStringLiteral("invalid-argument");
+    // An empty owner is said before anything, a malformed filter before what the target is.
+    QString status = m_fault;
+    MoveTally tally;
+    if (status.isEmpty()) {
+        QList<QVariantMap> taken;
+        if (owner.isEmpty())
+            status = QStringLiteral("not-allowed");
+        else if (!validProfileId(owner) || !takes(filter, &taken, true))
+            status = QStringLiteral("invalid-argument");
+        else
+            status = targetStatus(location);
+        if (status == QLatin1String("ok")) {
+            tally = tallyOf(taken, location);
+            status = moveStatus(tally, location);
+        }
+    }
     QString job;
     if (status == QLatin1String("ok")) {
-        // As the service: a game that does not fit is refused, and smaller ones after it still go.
-        quint64 bytes = 0;
-        quint64 room = location == Internal ? m_free : DriveFree;
+        // As the service: a game that has no room any more is refused, and smaller ones after it still go.
+        const quint64 bytes = tally.bytes;
+        quint64 room = m_leftDuringMove > 0 ? m_leftDuringMove : freeAt(location);
         QStringList going;
         QList<QVariantMap> problems;
         JobCounts counts;
-        for (const QVariantMap &record : std::as_const(taken)) {
-            const QString id = record.value(QStringLiteral("id")).toString();
-            if (placeOf(id) == location)
-                continue;
+        const auto refuse = [&counts, &problems](const QVariantMap &record, const QString &code) {
+            const QVariantMap first = record.value(QStringLiteral("members")).toList().value(0).toMap();
+            if (++counts.problems <= MaxProblems)
+                problems.append(problemRecord(first.value(QStringLiteral("name")).toString(), QString(), code, code));
+        };
+        for (const auto &[record, code] : std::as_const(tally.staying))
+            refuse(record, code);
+        for (const QVariantMap &record : std::as_const(tally.going)) {
             const quint64 size = bytesOf(record);
-            bytes += size;
             if (size <= room) {
                 room -= size;
-                going.append(id);
+                going.append(record.value(QStringLiteral("id")).toString());
                 counts.bytesMoved += size;
-            } else if (++counts.problems <= MaxProblems) {
-                const QString noSpace = QStringLiteral("no-space");
-                const QVariantMap first = record.value(QStringLiteral("members")).toList().value(0).toMap();
-                problems.append(problemRecord(first.value(QStringLiteral("name")).toString(), QString(), noSpace, noSpace));
+            } else {
+                refuse(record, QStringLiteral("no-space"));
             }
         }
-        if (bytes > 0) {
+        if (tally.entries > 0) {
             counts.moved = quint32(going.size());
             job = QStringLiteral("job-%1").arg(++m_jobCount);
-            const QString title = location == Internal ? QString() : QStringLiteral("Mock drive");
+            const auto target = std::find_if(m_locations.cbegin(), m_locations.cend(),
+                                             [&location](const DriveLocation &l) { return l.id == location; });
+            const QString title = target == m_locations.cend() ? QString() : nameOf(*target);
             const auto at = [&job, &title, &location, bytes](const QString &state, const QString &status, const QString &reason,
                                                   quint64 done, const JobCounts &counts = {}) {
                 return jobRecord(job, RomMove, title, location, state, status, reason, QStringLiteral("copy"), done, bytes, counts);
@@ -1100,7 +1184,7 @@ void MockGameDataBackend::listLocations(quint64 call)
                               {QStringLiteral("entries"), there.entries},
                               {QStringLiteral("needs_system"), there.needsSystem},
                               {QStringLiteral("bytes"), there.bytes},
-                              {QStringLiteral("free"), present && !readOnly ? DriveFree : quint64(0)}});
+                              {QStringLiteral("free"), freeAt(location.id)}});
         }
     }
     later([this, call, status, locations] { emit locationsFinished(call, status, locations); });

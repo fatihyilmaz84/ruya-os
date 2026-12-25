@@ -4,11 +4,17 @@ import RuyaShell
 
 // The words about games on a drive (04 §5.18, `docs/design/rom-drives/README.md` "Copy"): one sentence for every code of
 // GameData1's LocationDrives, AddLocation, RemoveLocation and JobProblems (of a check) and for how a check ended. The one
-// mapping: the Storage pane, GameDriveCard, the toasts and the result sheet read it, and never show a code themselves.
+// mapping: the Storage pane, GameDriveCard, an app's drive list, the toasts and the result sheet read it, and never show a code
+// themselves.
 QtObject {
     // A drive's name in a sentence of its own: plain text from outside, capped; a drive without a label has a stand-in.
     function driveName(label) {
         return (label ?? "") === "" ? qsTr("USB drive") : Notifications.named(label)
+    }
+
+    // The room of a drive that is plugged in.
+    function room(free, size) {
+        return qsTr("%1 free of %2").arg(Storage.formatBytes(free)).arg(Storage.formatBytes(size))
     }
 
     // "214 games · 18.4 GB", of a ListLocations record.
@@ -30,6 +36,89 @@ QtObject {
         case "failed": return qsTr("Games can't be set up on drives right now.")
         }
         return ""
+    }
+
+    // Why a drive of an app's drive list can't be chosen: as cannotUse, and "added" for one that holds games.
+    function cannotChoose(state) {
+        switch (state) {
+        case "added": return qsTr("Already used for games")
+        case "read-only": return qsTr("Read-only. Turn off its lock switch, then plug it in again.")
+        case "twin": return qsTr("A copy of a drive you already use. Unplug one of the two.")
+        case "unsupported": return addRefusal(state).text
+        }
+        return cannotUse(state)
+    }
+
+    // The question to move games, and why they can't be moved now (GameDriveCard "move"): { title, facts, body, left, go }, `go`
+    // "" when there is nothing to answer but Cancel. `m` is what the service counted:
+    //   state     "ask", "room" (they don't fit) or "open" (one of them is open)
+    //   count, bytes, need   of the games that would go (CountMove)
+    //   to, toName, free     where: "internal" or a location's id, its label, its free bytes
+    //   from, fromName       "internal", a location's id, or "" for several places
+    //   title, discs         of the game, when it is one and its record was read
+    //   away, readonly       how many games stay because of their drive
+    //   open      { count, title, app, elsewhere }: the open games, the title of the first, the app that has them ("" for more
+    //             than one app, or when it is not known), whether another profile's app has one
+    function moveWords(m) {
+        const here = m.to === "internal"
+        const drive = driveName(m.toName)
+        // A drive without a label is "the drive"; a long name is in the title once, and the sentences say "the drive".
+        const label = m.toName ?? ""
+        const named = label !== "" && label.length <= 30
+        const free = Storage.formatBytes(m.free)
+        const room = here ? qsTr("This console has %1 free.").arg(free) : named ? qsTr("%1 has %2 free.").arg(drive).arg(free)
+                                                                                : qsTr("The drive has %1 free.").arg(free)
+        if (m.state === "open")
+            return openWords(m)
+        if (m.state === "room") {
+            const one = m.count === 1
+            return {
+                title: here ? qsTr("Not enough room on this console") : label === "" ? qsTr("Not enough room on the drive") : qsTr("Not enough room on %1").arg(drive),
+                facts: [qsTr("These %n game(s) need %1.", "", m.count).arg(Storage.formatBytes(m.need)), room].join(" "),
+                body: one ? (here ? qsTr("Free up space on this console.") : qsTr("Free up space on the drive."))
+                          : here ? qsTr("Choose fewer games, or free up space on this console.") : qsTr("Choose fewer games, or free up space on the drive."),
+                left: "", go: ""
+            }
+        }
+        const title = m.count === 1 ? Notifications.named(m.title ?? "") : ""
+        const size = Storage.formatBytes(m.bytes)
+        const what = title !== "" && m.discs > 1 ? qsTr("%n disc(s), %1", "The discs of a game and their size", m.discs).arg(size) : size
+        const from = m.from === "" ? qsTr("%1 from several places.", "A size, and where it comes from").arg(what)
+            : m.from === "internal" ? qsTr("%1 from this console.", "A size, and where it comes from").arg(what)
+            : (m.fromName ?? "") === "" ? qsTr("%1 from the drive.", "A size, and where it comes from").arg(what)
+            : qsTr("%1 from %2.", "A size, and the drive it comes from").arg(what).arg(driveName(m.fromName))
+        const one = here ? qsTr("Move “%1” to this console?") : label === "" ? qsTr("Move “%1” to the drive?") : qsTr("Move “%1” to %2?")
+        const many = here ? qsTr("Move %n game(s) to this console?", "", m.count)
+            : label === "" ? qsTr("Move %n game(s) to the drive?", "", m.count) : qsTr("Move %n game(s) to %1?", "", m.count).arg(drive)
+        return {
+            title: title !== "" ? (here || label === "" ? one.arg(title) : one.arg(title).arg(drive)) : many,
+            facts: [from, room].join(" "),
+            body: m.count === 1 ? qsTr("The game is copied and checked before its old copy goes. You can keep playing.")
+                                : qsTr("Each game is copied and checked before its old copy goes. You can keep playing."),
+            left: [m.away > 0 ? qsTr("%n more are not on a connected drive. They stay where they are.", "", m.away) : "",
+                   m.readonly > 0 ? qsTr("%n more are on a drive that is read-only. They stay there.", "", m.readonly) : ""].filter(t => t !== "").join(" "),
+            go: qsTr("Move", "Move games to another place")
+        }
+    }
+    function openWords(m) {
+        const o = m.open
+        if (o.app !== "") {
+            const title = Notifications.named(o.title)
+            return {
+                title: qsTr("Close %1 first").arg(o.app),
+                facts: o.count > 1 ? qsTr("It has %n of these games open.", "", o.count)
+                    : m.count === 1 ? qsTr("It has “%1” open.").arg(title)
+                    : qsTr("It has “%1” open, one of the %n game(s) to move.", "", m.count).arg(title),
+                body: m.count === 1 ? qsTr("Press Guide to go to it, then move the game again.") : qsTr("Press Guide to go to it, then move the games again."),
+                left: "", go: ""
+            }
+        }
+        return {
+            title: o.count > 0 ? qsTr("%n game(s) are open", "", o.count) : qsTr("A game is open"),
+            facts: o.elsewhere ? qsTr("An app of another profile has a game open that you want to move.") : qsTr("A game can't be moved while an app has it open."),
+            body: m.count === 1 ? qsTr("Close it, then move the game again.") : qsTr("Close what is open, then move the games again."),
+            left: "", go: ""
+        }
     }
 
     // AddLocation's refusal: { text, retry } (`retry`: asking again can help).

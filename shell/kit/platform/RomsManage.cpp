@@ -28,6 +28,12 @@ RomsManage::RomsManage(std::unique_ptr<DoorBackend> backend, QObject *parent)
                     emit setSystemFinished(call, status, v.value(0).toList());
                 else if (member == QLatin1String("Delete"))
                     emit deleteEntriesFinished(call, status, v.value(0).toString());
+                else if (member == QLatin1String("Move"))
+                    emit moveFinished(call, status, v.value(0).toString());
+                else if (member == QLatin1String("AddLocation"))
+                    emit addLocationFinished(call, status, v.value(0).toString());
+                else if (member == QLatin1String("RemoveLocation"))
+                    emit removeLocationFinished(call, status, v.value(0).toString());
                 else if (member == QLatin1String("StartImport"))
                     emit startImportFinished(call, status, v.value(0).toString());
                 else if (member == QLatin1String("Play"))
@@ -125,6 +131,21 @@ int RomsManage::setSystem(const QStringList &ids, const QString &system)
 int RomsManage::deleteEntries(const QStringList &ids)
 {
     return send("Delete", {ids});
+}
+
+int RomsManage::move(const QVariantMap &filter, const QString &location, const QVariantMap &args)
+{
+    return send("Move", {filter, location, args});
+}
+
+int RomsManage::addLocation(const QVariantMap &args)
+{
+    return send("AddLocation", {args});
+}
+
+int RomsManage::removeLocation(const QString &location, const QVariantMap &args)
+{
+    return send("RemoveLocation", {location, args});
 }
 
 int RomsManage::startImport(const QVariantMap &args)

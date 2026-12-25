@@ -19,8 +19,9 @@ import RuyaShell
 //                           ask's token, 0 when one is on its way for the drive. `held`: a card waits for the answer
 //   remove(location, name)  RemoveLocation for a card, as add(); removing(location)
 //   asking(volume)          the ask that is on its way for the drive at `volume`, or undefined: its `how`, and `held`
-//   answered(token, status) the answer of an ask, for the card that holds its token; the status is "not-found" when the drive
-//                           went before it was "ok"
+//   answered(token, status, job)  the answer of an ask, for the card that holds its token; the status is "not-found" when the
+//                           drive went before it was "ok"; `job` is the check an add started, else ""
+//   reading                 a read of what is above is on its way
 //   release(token)          its card is gone: the answer is a toast
 //   sayRefusal(how, name, status)  the toast for a drive that was not set up ("add") or not searched ("look")
 //   check(location)         the newest check of a location, a Job record, or null
@@ -50,12 +51,13 @@ QtObject {
     property var settled: ({})          // ids of checks that have nothing more to tell
 
     signal changed()
-    signal answered(real token, string status)
+    signal answered(real token, string status, string job)
 
     // ---- reading ----
     property int followers: 0
     property real locationsCall: 0
     property real drivesCall: 0
+    readonly property bool reading: locationsCall !== 0 || drivesCall !== 0
     property bool locationsAgain: false
     property bool drivesAgain: false
 
@@ -179,7 +181,7 @@ QtObject {
             sayRefusal(asked.how, asked.name, told)
         }
         changed()
-        answered(call, told)
+        answered(call, told, job)
     }
     // Whether who asked for it is the one a toast would be read by now.
     function stillHere(asked) {
@@ -208,7 +210,7 @@ QtObject {
                                     GameDriveText.removeRefusal(status).text, { answersPlayer: true })
         }
         changed()
-        answered(call, gone ? "ok" : status)
+        answered(call, gone ? "ok" : status, "")
     }
 
     // ---- the check ----

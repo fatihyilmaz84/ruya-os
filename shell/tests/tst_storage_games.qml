@@ -289,7 +289,7 @@ Item {
             tryVerify(() => button("gameDriveCancel").activeFocus, 1000, "Cancel first")
             compare(text("gameDriveTitle"), "Use Ruya Stick for games?")
             compare(button("gameDriveGo").text, "Use for games")
-            compare(text("gameDriveFacts"), "You can play games from it.")
+            compare(text("gameDriveFacts"), "You can move games to it and play them from it.")
             verify(!button("gameDriveAsker").visible)
             GameData.mockReplyDelay(300)
             press("gameDriveGo")

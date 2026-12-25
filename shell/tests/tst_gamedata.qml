@@ -389,12 +389,12 @@ Item {
             compare([GameData.job(back).moved, held(there).entries, held("internal").entries], [3, 0, total])
         }
 
-        // Each game that does not fit stays, with its name; the smaller ones go.
+        // Something else fills the target while it runs: each game that does not fit stays, with its name; the smaller ones go.
         function test_a_move_leaves_the_games_that_do_not_fit() {
             const there = drive()
             moves({ ids: [e1, e2, e3] }, there)
             step(3)
-            GameData.mockSetFree(100 * 1024 * 1024)
+            GameData.mockFillDuringMove(100 * 1024 * 1024)
             const id = moves({ ids: [e1, e2, e3] }, "internal")
             step(3)
             compare([GameData.job(id).status, GameData.job(id).moved, GameData.job(id).problems], ["ok", 2, 1])
@@ -505,10 +505,49 @@ Item {
             compare(ask("move", {}, there), ["unavailable", ""])
             GameData.mockSetDrives({ "vol-a": "free" })
             compare(ask("move", { ids: [absent] }, there), ["ok", ""], "no such game: no job")
+            // All or nothing (RUY-2307): no room for all of them, or one that is open.
+            GameData.mockSetDriveFacts("vol-a", { free: 100 * 1024 * 1024 })
+            compare(ask("move", { ids: [e1, e2] }, there), ["no-space", ""])
+            GameData.mockSetOpen([e1])
+            compare(ask("move", { ids: [e1, e2] }, there), ["in-use", ""], "an open game is said before the room")
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
             compare(ask("move", {}, there), ["not-allowed", ""])
             compare(GameData.jobs.length, 0)
+        }
+
+        // RUY-2290: CountMove's values as the card reads them: what would go, from where, and what stays on a drive that is away or
+        // read-only. A call of its own changes nothing.
+        function test_what_a_move_would_move() {
+            const there = drive()
+            const MiB = 1024 * 1024
+            const count = (filter, location) => ask("countMove", filter, location)
+            let [status, c] = count({ ids: [e1, e2, e3] }, there)
+            compare([status, c.entries, c.bytes, c.away, c.readonly, c.from], ["ok", 3, 736 * MiB, 0, 0, "internal"])
+            verify(c.need > c.bytes, "the room is more than the files' bytes")
+            const none = { entries: 0, bytes: 0, need: 0, away: 0, readonly: 0, from: "" }
+            for (const [filter, location, word] of [[{}, "elsewhere", "invalid-argument"], [{ colour: "red" }, there, "invalid-argument"],
+                                                    [{}, "0".repeat(31) + "9", "not-found"]])
+                compare(count(filter, location), [word, none])
+            compare(GameData.jobs.length, 0)
+
+            moves({ ids: [e1, e2] }, there)
+            step(3)
+            compare(count({ ids: [e1, e2, e3] }, there)[1].entries, 1, "what is there already is in no number")
+            c = count({ ids: [e1, e2, e3] }, "internal")[1]
+            compare([c.entries, c.from], [2, there])
+            GameData.mockSetDrives({ "vol-a": "free", "vol-b": "free" })
+            const other = ask("addLocation", "vol-b")[1]
+            c = count({ ids: [e1, e3] }, other)[1]
+            compare([c.entries, c.from], [2, ""], "from several places")
+            GameData.mockSetDrives({ "vol-a": "read-only", "vol-b": "free" })
+            c = count({ ids: [e1, e2, e3] }, other)[1]
+            compare([c.entries, c.readonly, c.away, c.from], [1, 2, 0, "internal"])
+            compare(count({}, there), ["read-only", none])
+            GameData.mockSetDrives({ "vol-b": "free" })
+            c = count({ ids: [e1, e2] }, other)[1]
+            compare([c.entries, c.readonly, c.away, c.from], [0, 0, 2, ""])
+            compare(ask("move", { ids: [e1, e2] }, other), ["unavailable", ""], "none can go now")
         }
 
         // What AddLocation refuses comes as the service's word, with no location and nothing changed.

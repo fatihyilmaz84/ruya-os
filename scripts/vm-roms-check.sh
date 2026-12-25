@@ -215,8 +215,7 @@
 #            of the shell's card (RUY-2290), has the game while its drive is in and counts it as away when it is out. Then the
 #            ROM Manager, launched for the signed-in admin, asks for a Move of the game to the console, twice, and root plays
 #            the shell: refused, it hears cancelled and nothing moved; confirmed, it hears ok with the job, and the game is
-#            whole in the console and gone from the drive. While the door does not serve the drives' three requests each is
-#            UnknownMethod, and the Move says SKIP; one served without the others is a FAIL. Apps, key and drive are
+#            whole in the console and gone from the drive. Apps, key and drive are
 #            removed at the end and on exit; after a drive-door that was killed, `clean` removes the apps and, with a profile signed in, the key
 #   manage   the ROM Manager's members (ADR-048 A12.2; RUY-1366, RUY-1399): every member GameData1.xml marks
 #            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, CountMove, LocationDrives, AddLocation, RemoveLocation, Import, Scan,
@@ -3222,7 +3221,7 @@ dd_remove() {
     busctl --system call "$dest" "$opath" "$manage" ClearPermission sss "$pid" "$appa" "roms.$sys" >/dev/null 2>&1
     for app in "$appa" "$appb"; do rm -f "$(dd_data "$app")"/drive.json "$(dd_data "$app")"/step-[123] "$(log_of "$app")"; done
     drop_apps
-    rm -f "$dd_insts" "$dd_mgr" "$dd_serves" "$dd_said"
+    rm -f "$dd_insts" "$dd_mgr" "$dd_said"
 }
 dd_close() { [ "$dd_up" = 0 ] || { dd_up=0; dd_side dd_remove; }; }
 # dd_killed: `clean` after a drive-door that was killed ($dd_insts is there from before its apps are installed until
@@ -3233,27 +3232,18 @@ dd_killed() {
       if signed_in >/dev/null; then dd_remove; else drop_apps; rm -f "$dd_insts"; fail=0; fi
       exit "$fail" ) || fail=1
 }
-# The requests of the games on drives (RUY-2290). $dd_mgr: the ROM Manager's instance folder; $dd_serves: yes, no or
-# half, whether the door serves them; $dd_said: what its probe has said; the shell's part is root's.
+# A Move the ROM Manager asks for (RUY-2290; vm-platform-check.sh manage has what each request of the games on drives judges).
+# $dd_mgr: the ROM Manager's instance folder; $dd_said: what its probe has said; the shell's part is root's.
 dd_mgr="$work/door-manager"
-dd_serves="$work/door-serves"
 dd_said="$work/door-said"
-dd_unserved="error org.freedesktop.DBus.Error.UnknownMethod"
 dd_manager() {
-    local out serves
+    local out
     . "$here/lib/vm-flatpak-rt.sh" || { bad "lib/vm-flatpak-rt.sh must be next to this script"; return; }   # fp_*, rt_init
     uid="$(id -u "$user")"
     out="$(role_of "$pid")"
     [ "$out" = admin ] || { bad "$pid is '$out': the ROM Manager's requests need the admin vm-goto.ps1 signs in"; return; }
     rm_launch || return
     echo "$inst" >> "$dd_insts"; echo "$dir" > "$dd_mgr"
-    out="$(mg_ask "$user" "$dir" drives | sed -n 's/^manage //p' | paste -sd, -)"
-    case "$out" in
-    "Move $dd_unserved,AddLocation $dd_unserved,RemoveLocation $dd_unserved") serves=no; ok "the door serves none of Move, AddLocation and RemoveLocation yet: each is UnknownMethod" ;;
-    "Move invalid-argument,AddLocation invalid-argument,RemoveLocation invalid-argument") serves=yes; ok "the ROM Manager's Move, AddLocation and RemoveLocation judge their arguments" ;;
-    *) serves=half; bad "Move, AddLocation and RemoveLocation of the ROM Manager: '$out', want each UnknownMethod or each invalid-argument" ;;
-    esac
-    echo "$serves" > "$dd_serves"
 }
 # dd_ask <when>: the ROM Manager asks for a Move of the game to the console and waits for the answer.
 dd_ask() {
@@ -3289,7 +3279,6 @@ dd_home() {
 drive_door_requests() {
     local sum
     dd_side dd_manager || return
-    if [ "$(cat "$dd_serves")" = no ]; then echo "SKIP: a Move the ROM Manager asks for, refused and confirmed: the door does not serve it yet (RUY-2290)"; dd_home "A ended"; return; fi
     sum="$(move_sums "$(move_root "$dr_place")" "$dr_one")"
     dd_side dd_ask "refused" || return
     dd_side dd_answer "refused" cancelled || return

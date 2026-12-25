@@ -20,7 +20,7 @@ On every member, in this order, before any argument is read:
 4. Defence in depth: the instance's `.flatpak-info` says it was started from the image's read-only installation with the options the console passes, and nothing else (no extra filesystem, no development build, no extension the image did not ship, neither of the runtime nor of the app's own extension points such as `org.ruyaos.Platform`).
 5. The profile is no guest.
 6. The `roms.manage` permission is allowed for that profile and app ([Permissions and sandbox](permissions-and-sandbox.md#the-consoles-own-permissions-per-profile)): allowed while unset, and an admin may deny it.
-7. For the changing members (`org.ruyaos.Platform1.RomsManage.FixMatch`, `org.ruyaos.Platform1.RomsManage.SetSystem`, `org.ruyaos.Platform1.RomsManage.SetSetting`, `org.ruyaos.Platform1.RomsManage.Delete`, `org.ruyaos.Platform1.RomsManage.DeleteArtwork`, and the planned `Move`, `AddLocation` and `RemoveLocation`) the profile is an admin.
+7. For the changing members (`org.ruyaos.Platform1.RomsManage.FixMatch`, `org.ruyaos.Platform1.RomsManage.SetSystem`, `org.ruyaos.Platform1.RomsManage.SetSetting`, `org.ruyaos.Platform1.RomsManage.Delete`, `org.ruyaos.Platform1.RomsManage.DeleteArtwork`, `org.ruyaos.Platform1.RomsManage.Move`, `org.ruyaos.Platform1.RomsManage.AddLocation` and `org.ruyaos.Platform1.RomsManage.RemoveLocation`) the profile is an admin.
 
 Anything else is `not-allowed`, the same answer for every reason, so a refused app learns nothing about the collection or the admission.
 
@@ -117,7 +117,7 @@ Requests, which return `ok` and a request id at once; the shell shows its own ca
 
 - `org.ruyaos.Platform1.RomsManage.ChooseDefaultApp` `(system s)` (anyone admitted but a guest; experimental): the player chooses the default app of the system in the shell's own Play-with picker, shown over your app: it waits until your app is the one shown and never pulls the player out of a game or Home. You never name or receive an app. The response is `ok` when the choice is stored, `cancelled` when the player went back or left for the Store without a choice on its way, and also after 600 s, a profile switch or a lock, `failed` when it could not be stored or the library did not answer. Whatever the response, read `DefaultApp` again: a choice may have been stored before a `cancelled` or a `failed`. A system no installed app plays is no refusal: the picker says so. The call itself is `invalid-argument` for an id that is no system of the console and `failed` when the library did not answer (nothing was opened).
 
-One request per instance at a time (`busy`); a request ends with the shell's answer, after 600 s, with its instance, when its profile is no longer the active one (a switch or a lock) or is removed, or when `roms.manage` is denied (`cancelled`). A request only an admin may make (`Delete`, and the planned ones on drives) ends `not-allowed` when the profile stops being an admin before the console has answered.
+One request per instance at a time (`busy`); a request ends with the shell's answer, after 600 s, with its instance, when its profile is no longer the active one (a switch or a lock) or is removed, or when `roms.manage` is denied (`cancelled`). A request only an admin may make (`Delete`, and the three on drives) ends `not-allowed` when the profile stops being an admin before the console has answered.
 
 Neither a `cancelled` that comes because your profile left the active seat (a switch or a lock) nor such a `not-allowed` proves that nothing ran: the player may have confirmed by then. A delete or a move may have run, a location may have been added or removed, and an import that was started may go on. List entries, jobs and locations again (`ListEntries`, `ListJobs`, `ListLocations`) before you tell the player nothing happened. A door that knows the action is running is planned (RUY-1756).
 
@@ -132,7 +132,7 @@ Signals reach only a manager instance that called `Register` (the lifecycle inte
 - `org.ruyaos.Platform1.RomsManage.ImportAvailableChanged`: a drive came or the last one went.
 - `org.ruyaos.Platform1.RomsManage.LocationsChanged` (experimental): call `ListLocations` again, because the `present` or `read_only` of a location changed, a location was added or removed, or the console's collection service started again. The games whose `available` changed come in `EntriesChanged`.
 
-Declared and planned, not served yet (a call is the D-Bus error `UnknownMethod`): the three requests for games on drives (RUY-2290). They are served together, once the shell has a card for each; until then only the shape below is fixed, and it is experimental. All three are for an admin, take `args a{sv}` (no key exists yet: send it empty, any key is `invalid-argument`), answer `(status s, request s)` and end with one `ManageResponse`:
+The three requests for games on drives (experimental). The console asks the player on a card of its own over your app. All three are for an admin, take `args a{sv}` (no key exists yet: send it empty, any key is `invalid-argument`), answer `(status s, request s)` and end with one `ManageResponse`:
 
 - `org.ruyaos.Platform1.RomsManage.Move` `(filter a{sv}, location s, args a{sv})`: asks to move the games `filter` selects (as `ListEntries` takes it) to `location`, an id of `ListLocations` or `internal`. Which games those are is decided when the player confirms. The console's card counts them itself. `ManageResponse` tells:
 
@@ -155,7 +155,7 @@ No record of the door carries a path, a mount or a volume; every record is rebui
 
 ## A manager in QML (experimental)
 
-`RomsManage` of the QML module `RuyaPlatform` has a method for each member above but `OpenArt` (use `artUrl`, [below](#box-art-in-a-qml-manager-experimental)) and the planned ones. A method returns a call number, and `<name>Finished(call, status, ...)` answers it.
+`RomsManage` of the QML module `RuyaPlatform` has a method for each member above but `OpenArt` (use `artUrl`, [below](#box-art-in-a-qml-manager-experimental)). A method returns a call number, and `<name>Finished(call, status, ...)` answers it.
 
 - **Wait for the `*Finished` of a member before you call it again.** Every call, of every member, spends the same budget: a burst of 10, then 2 a second. A call over it answers `rate-limited` and changes nothing. So do not call in a loop or once for each key repeat, and after `rate-limited` wait before you try again.
 - **Show the strings of a record as plain text** (`textFormat: Text.PlainText`): titles, regions, names and file names come from files and databases, and a QML `Text` reads markup by default. `CoverCard` already does this for its texts.

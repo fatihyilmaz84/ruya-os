@@ -106,9 +106,15 @@ public:
     // RemoveLocation: the console forgets the location and its games; no file is deleted, and it works while the drive
     // is away. Answered by removeLocationFinished.
     Q_INVOKABLE quint64 removeLocation(const QString &location);
+    // CountMove: what move() of the same would move, for the card that asks the player: `count` is { entries, bytes, need,
+    // away, readonly, from }. `need`, never `bytes`, is what a location's `free` is compared with; `away` and `readonly`
+    // are entries that stay where they are; `from` is the one location the entries are at, "" for several. From the
+    // service's index alone: no drive is asked. Answered by countMoveFinished.
+    Q_INVOKABLE quint64 countMove(const QVariantMap &filter, const QString &location);
     // Move for the active profile (the player confirmed): the entries `filter` takes (listManagedEntries' filter, and
     // `location`, `state`) go to `location`, "internal" or a drive's, as a job of kind "rom-move". Those that are there
-    // already are left out; none left: "ok" with no job. A game a job cannot move stays where it is (jobProblems).
+    // already are left out; none left: "ok" with no job. While one is open, or not all have room there, none moves:
+    // "in-use", "no-space". A game a job cannot move stays where it is (jobProblems).
     // Answered by moveFinished.
     Q_INVOKABLE quint64 move(const QVariantMap &filter, const QString &location);
     // The job `id` as `jobs` shows it, or an empty map.
@@ -133,7 +139,7 @@ public:
     // { op: "scanResult", scan }, { op: "cancelScan", scan }, { op: "import", volume, owner, args },
     // { op: "listJobs" }, { op: "jobProblems", job }, { op: "cancelJob", job, profile, admin }, { op: "importAvailable" },
     // { op: "locations" }, { op: "locationDrives" }, { op: "addLocation", volume, owner },
-    // { op: "removeLocation", location } or { op: "move", filter, location, owner }.
+    // { op: "removeLocation", location }, { op: "countMove", filter, location } or { op: "move", filter, location, owner }.
     Q_INVOKABLE QVariantList mockCalls() const;
     // What the next scans find: { result, systems, incomplete, problems } (MockGameDataBackend::setScan).
     Q_INVOKABLE void mockSetScan(const QVariantMap &scan);
@@ -149,12 +155,16 @@ public:
     Q_INVOKABLE void mockSetDrives(const QVariantMap &drives);
     // Another drive, with nothing on it, has the volume id `volume` now; the location that was on it is away.
     Q_INVOKABLE void mockSwapDrive(const QString &volume);
-    // What a location on `volume` is: { name, entries, bytes }, each only when given (MockGameDataBackend::setDriveFacts).
+    // What a location on `volume` is: { name, entries, bytes, free }, each only when given (MockGameDataBackend::setDriveFacts).
     Q_INVOKABLE void mockSetDriveFacts(const QString &volume, const QVariantMap &facts);
     // What the next checks find beside the games: { added, bytes, duplicates, problems } (MockGameDataBackend::setCheck).
     Q_INVOKABLE void mockSetCheck(const QVariantMap &check);
-    // The free bytes of "internal" in ListLocations; a move to it refuses the games that do not fit ("no-space").
+    // The free bytes of "internal" in ListLocations; a move to it that needs more is "no-space".
     Q_INVOKABLE void mockSetFree(double bytes);
+    // The entries `ids` are open in an app: a move of one of them is "in-use".
+    Q_INVOKABLE void mockSetOpen(const QStringList &ids);
+    // Something else fills the target while the next moves run: the games past `bytes` stay ("no-space" problems); 0 ends it.
+    Q_INVOKABLE void mockFillDuringMove(double bytes);
     Q_INVOKABLE void mockSetImportAvailable(bool available);
     // The next jobs end "failed" with `reason` ("" : "ok"); a held job waits for mockStepJob(); an
     // overtaking job's first JobChanged comes before the Import reply.
@@ -193,6 +203,7 @@ signals:
     // are on the drive, "" when there are none the console does not know. Both "" unless "ok".
     void addLocationFinished(quint64 call, const QString &status, const QString &location, const QString &job);
     void removeLocationFinished(quint64 call, const QString &status);
+    void countMoveFinished(quint64 call, const QString &status, const QVariantMap &count);
     // `job`: the job's id; "" when every entry is there already, and unless "ok".
     void moveFinished(quint64 call, const QString &status, const QString &job);
     // A drive's location was added or removed, its drive came or went, or the service started again: read listLocations

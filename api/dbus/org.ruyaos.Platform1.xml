@@ -22,7 +22,7 @@
                                     player answers in the shell, and the app lists and opens what it
                                     was given as read-only fds. Same permission, same identity.
     org.ruyaos.Platform1.RomsManage public, first-party only (every element tagged experimental,
-                                    Since 0, the planned ones too; ADR-048 A12, A12.1, A12.2,
+                                    Since 0; ADR-048 A12, A12.1, A12.2,
                                     A15.5 with amendments k.6, l and m.5; opened by RUY-1390): the
                                     manager door the ROM Manager app uses to read and change the
                                     console's one ROM collection. Same permission, identity and
@@ -555,7 +555,7 @@
          the app's) and answers what HasApp and DefaultApp declare: no app id, no kind, no count and
          never a port (ADR-048 A17.3, A31.4).
 
-         Requests (StartImport, Delete, Play, ChooseDefaultApp; planned: Move, AddLocation,
+         Requests (StartImport, Delete, Play, ChooseDefaultApp, Move, AddLocation,
          RemoveLocation) return (status, request) at once;
          the shell shows its own card, sheet or picker over the app (not frozen: ADR-048 A12.4 as
          amended; Play has none), executes the action itself (through GameData1; Play through its
@@ -710,8 +710,7 @@
       <arg name="request" type="s" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet: a call is the D-Bus error UnknownMethod; it is served
-         together with the shell's card, RUY-2290): an admin's request to move games to `location`,
+    <!-- An admin's request to move games to `location`,
          "internal" or the id of a location (ListLocations). `filter` is ListEntries' (its keys, forms
          and limits; every key given must hold): an empty one takes the whole collection, and there
          is no limit but the 500 of `ids`. An entry that needs a system is moved too. `args`: no key
@@ -761,8 +760,7 @@
     </method>
 
     <!-- Where the collection lives: "internal" first, then each location on a drive that the
-         console's admin added, also while its drive is away. No screen of the console adds one
-         yet, so today the answer is "internal" alone.
+         console's admin added, also while its drive is away.
 
          Location record (a{sv}), keys:
            id       s  "internal", or 32 lowercase hex digits
@@ -785,7 +783,7 @@
       <arg name="locations" type="aa{sv}" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet, as Move): an admin's request to use a drive for
+    <!-- An admin's request to use a drive for
          games. The player chooses the drive on the shell's own card: the app names none and is told nothing of the
          drives that are plugged in. `args`: no key exists yet, any is "invalid-argument".
          The answer: "ok" and the request id, "not-an-app", "invalid-argument", "not-allowed", "busy"
@@ -803,7 +801,7 @@
       <arg name="request" type="s" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet, as Move): an admin's request to stop using the
+    <!-- An admin's request to stop using the
          location `location` for games (32 lowercase hex digits; "internal" is "invalid-argument"). Its entries leave the
          collection, with the titles and matches that were chosen for them; every file stays on the
          drive. `args`: no key exists yet, any is "invalid-argument".
@@ -1060,9 +1058,10 @@
     <!-- The outcome of the instance's request, sent to its connections alone, always after the
          request's call replied its id. `status`: "ok", "cancelled", "not-allowed",
          "invalid-argument", "not-found", "busy", "no-app" (Play only), "unavailable" (Play and Delete: a drive is
-         absent, and nothing was deleted; planned, Move: the target's drive is, or no game can be moved now), "read-only" (planned, Move
+         absent, and nothing was deleted; Move: the target's drive is, or no game can be moved now), "read-only" (Move
          only) or "failed"; treat one you do not know as "failed". `job` is the id of
-         the job the action started, else "" (of today's actions StartImport starts one). A "cancelled" after the profile left the
+         the job the action started (StartImport always; Move and AddLocation when there was something to do),
+         else "". A "cancelled" after the profile left the
          active seat (a switch or a lock), and a "not-allowed" after it stopped being an admin, do not say
          the action did not run. A delete or a move may have run, a location may have been added or removed: list entries, jobs and
          locations again. An import that was started may still run too. -->
@@ -1587,9 +1586,10 @@
          `action` "start-import" (args: location s; the import sheet), "delete" (args: ids as;
          the confirm card), "play" (args: id s; no card: the shell's launch path),
          "choose-default-app" (args: system s, one Library1 knows; the Play-with picker for the
-         system, the choice stored with Library1.SetPlayWith) or, planned (no app can ask yet),
+         system, the choice stored with Library1.SetPlayWith),
          "move" (args: filter a{sv}, what GameData1's CountMove and Move take, only the keys the app
-         gave; location s), "add-location" (no args) and "remove-location" (args: location s). Every
+         gave; location s; the move card), "add-location" (no args; the player chooses the drive) or
+         "remove-location" (args: location s; the card to stop using it). Every
          key of args is written. Sent
          once per request, as a broadcast that the bus policy lets only root and ruya-shell
          receive; the shell executes the action itself and answers with AnswerManage. -->
@@ -1648,8 +1648,8 @@
            request  s      the request id
            profile  s      the profile of the app that asked
            app      s      the app id
-           action   s      "start-import", "delete", "play", "choose-default-app"; planned:
-                           "move", "add-location", "remove-location"
+           action   s      "start-import", "delete", "play", "choose-default-app", "move",
+                           "add-location", "remove-location"
            args     a{sv}  the action's arguments, every key written (as ManageRequested)
 
          "ok", "not-allowed", "failed". -->

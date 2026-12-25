@@ -1350,15 +1350,70 @@ const MANAGE_CALLS: &[(&str, &str)] = &[
     (IMPORT_AVAILABLE, "import-available"),
     (MANAGE_OPEN_ART, "manage-art x"),
     (DELETE_ARTWORK, "delete-artwork"),
+    (MOVE, "move x {}"),
+    (ADD_LOCATION, r#"add-location {"bogus":"x"}"#),
+    (REMOVE_LOCATION, "remove-location x"),
 ];
 
-/// The declared members of the manager door that are not built: each call is the D-Bus error
-/// UnknownMethod.
-const MANAGE_PLANNED: &[(&str, &str)] = &[
-    (MOVE, "Move"),
-    (ADD_LOCATION, "AddLocation"),
-    (REMOVE_LOCATION, "RemoveLocation"),
-];
+/// RUY-2290: a drive is added, a game asked to it, and the drive removed, each through the shell, which
+/// is shown the checked arguments; the app hears one answer, with a job only for the move.
+fn asks_for_drives(ctx: &Ctx, m: &mut App) -> Result<(), String> {
+    let refused = Status::InvalidArgument;
+    ctx.roms(m, "move 0 /media/usb {}", MOVE, refused)?;
+    ctx.roms(m, r#"add-location 0 {"volume":"x"}"#, ADD_LOCATION, refused)?;
+    ctx.roms(m, "remove-location 0 internal", REMOVE_LOCATION, refused)?;
+    let shown = |ctx: &Ctx, reply: &str, action: &str, args: usize| -> Result<String, String> {
+        let request = request_id(reply)?;
+        let want = (
+            request.clone(),
+            PROFILE.to_owned(),
+            action.to_owned(),
+            String::new(),
+            args,
+        );
+        let waiting = ctx.manage_waiting()?;
+        if waiting == [want.clone()] {
+            Ok(request)
+        } else {
+            Err(format!(
+                "the shell is shown {waiting:?}, expected [{want:?}]"
+            ))
+        }
+    };
+
+    let asked = ctx.roms(m, "add-location 0 {}", ADD_LOCATION, Status::Ok)?;
+    let request = shown(ctx, &asked, "add-location", 0)?;
+    let job = ctx.answer_manage(&request, Status::Ok)?;
+    let changed = "LocationsChanged".to_owned();
+    let ended = format!("ManageResponse {request} ok -");
+    ctx.signals_are(m, 0, &[ended, changed.clone()])?;
+    let listed = ctx.roms(m, "locations 0", LIST_LOCATIONS, Status::Ok)?;
+    let drive = match listed.strip_prefix("internal|") {
+        Some(drive) if job.is_empty() => drive.to_owned(),
+        _ => {
+            return Err(format!(
+                "the drive was added: job {job:?}, locations {listed}"
+            ))
+        }
+    };
+
+    let ask = format!(r#"move 0 {drive} {{"ids":["{ONE}"]}}"#);
+    let request = shown(ctx, &ctx.roms(m, &ask, MOVE, Status::Ok)?, "move", 2)?;
+    let job = ctx.answer_manage(&request, Status::Ok)?;
+    let ended = format!("ManageResponse {request} ok {job}");
+    let runs = format!("JobChanged {job}:running:true:{drive}:0,0,0");
+    ctx.signals_are(m, 0, &[ended, runs])?;
+    ctx.mock_ok("FinishJob", &(job.as_str(), "cancelled"))?;
+    let stopped = format!("JobChanged {job}:finished:true:{drive}:0,0,0");
+    ctx.signal(m, 0, &stopped)?;
+
+    let ask = format!("remove-location 0 {drive}");
+    let asked = ctx.roms(m, &ask, REMOVE_LOCATION, Status::Ok)?;
+    let request = shown(ctx, &asked, "remove-location", 1)?;
+    ctx.answer_manage(&request, Status::Ok)?;
+    let ended = format!("ManageResponse {request} ok -");
+    ctx.signals_are(m, 0, &[ended, changed])
+}
 
 const CASES: &[Case] = &[
     Case {
@@ -3265,16 +3320,20 @@ const CASES: &[Case] = &[
         },
     },
     Case {
-        name: "the-planned-manager-members-are-not-built",
-        covers: &[MOVE, ADD_LOCATION, REMOVE_LOCATION],
+        name: "the-manager-asks-for-the-games-on-drives",
+        covers: &[
+            MOVE,
+            ADD_LOCATION,
+            REMOVE_LOCATION,
+            MANAGE_RESPONSE,
+            LIST_LOCATIONS,
+            LOCATIONS_CHANGED,
+        ],
         run: |ctx| {
             let mut m = ctx.registered_manager()?;
-            for (_, member) in MANAGE_PLANNED {
-                let got = m.peer.command(&format!("planned 0 {member}"))?;
-                if got != "error org.freedesktop.DBus.Error.UnknownMethod" {
-                    return Err(format!("{member} answered {got:?}; it is declared only"));
-                }
-            }
+            let result = asks_for_drives(ctx, &mut m);
+            ctx.set_drive_location("none", "")?;
+            result?;
             ctx.fenced(&mut m)
         },
     },
@@ -3301,19 +3360,20 @@ const CASES: &[Case] = &[
             IMPORT_AVAILABLE,
             MANAGE_OPEN_ART,
             DELETE_ARTWORK,
+            MOVE,
+            ADD_LOCATION,
+            REMOVE_LOCATION,
         ],
         run: |ctx| {
-            // Third-party apps the console launched: the launch record is not enough. Half the
-            // calls each, within the caller's burst.
-            let (mut a, mut b) = (ctx.app()?, ctx.app()?);
-            for app in [&mut a, &mut b] {
-                ctx.launch(app, "", Status::Ok)?;
+            // Third-party apps the console launched: the launch record is not enough. Each makes as
+            // many calls as the caller's burst allows (Platform1.xml, Limits: 10).
+            for calls in MANAGE_CALLS.chunks(10) {
+                let mut app = ctx.app()?;
+                ctx.launch(&app, "", Status::Ok)?;
                 app.peer.open()?;
-            }
-            let half = MANAGE_CALLS.len().div_ceil(2);
-            for (i, (element, command)) in MANAGE_CALLS.iter().enumerate() {
-                let app = if i < half { &mut a } else { &mut b };
-                ctx.roms(app, &on_zero(command), element, Status::NotAllowed)?;
+                for (element, command) in calls {
+                    ctx.roms(&mut app, &on_zero(command), element, Status::NotAllowed)?;
+                }
             }
             // An unsandboxed caller is no app at all.
             let mut peer = Peer::spawn(UNSANDBOXED)?;
@@ -3352,6 +3412,9 @@ const CASES: &[Case] = &[
             LIST_SYSTEMS,
             START_IMPORT,
             MANAGE_RESPONSE,
+            MOVE,
+            ADD_LOCATION,
+            REMOVE_LOCATION,
         ],
         run: |ctx| {
             let mut m = ctx.launched_manager()?;
@@ -3368,6 +3431,11 @@ const CASES: &[Case] = &[
                 )?;
                 let delete = format!(r#"delete 0 ["{ONE}"]"#);
                 ctx.roms(&mut m, &delete, DELETE, Status::NotAllowed)?;
+                let refused = Status::NotAllowed;
+                ctx.roms(&mut m, "move 0 internal {}", MOVE, refused)?;
+                ctx.roms(&mut m, "add-location 0 {}", ADD_LOCATION, refused)?;
+                let remove = format!("remove-location 0 {MISSING}");
+                ctx.roms(&mut m, &remove, REMOVE_LOCATION, refused)?;
                 // Admitted for the rest: reads, and an import (anyone admitted may ask).
                 ctx.roms(&mut m, "systems 0", LIST_SYSTEMS, Status::Ok)?;
                 let asked = ctx.roms(&mut m, "import 0 {}", START_IMPORT, Status::Ok)?;

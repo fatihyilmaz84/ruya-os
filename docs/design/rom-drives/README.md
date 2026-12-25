@@ -161,7 +161,8 @@ Contract:
 
 - `CountMove` (RUY-2290, RUY-2307, built) has `need`, the room to compare with a location's `free`, and `from` (one location, or several) for "from this console", and its `entries` and
   `bytes` leave out the games counted in `away`, as the boards assume. It also counts `readonly`, the games on a drive
-  that cannot be written to, and `away` has those whose folder is gone from a connected drive: no board has words for either.
+  that cannot be written to, and `away` has those whose folder is gone from a connected drive. No board has words for either;
+  the built card says both in a line of its own (`04-design-system.md` 5.18).
 - `ShowImport` (RUY-2058) must also open the result of a move or a check: an app never gets `JobProblems`.
 - A check's problem can name a 32-character folder. The sheet then says "A PlayStation game"; the first file's name
   from the service would be better.

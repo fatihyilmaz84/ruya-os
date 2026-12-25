@@ -70,7 +70,7 @@ SettingsPane {
 
     function freeText() {
         return internalKnown()
-            ? roomText(internal.freeBytes, internal.totalBytes)
+            ? GameDriveText.room(internal.freeBytes, internal.totalBytes)
             : "—"
     }
 
@@ -431,7 +431,7 @@ SettingsPane {
     function volumeValue(fs, mounted, readOnly, free, size) {
         if (!mounted)
             return notMounted(fs)
-        const parts = [Storage.filesystemName(fs), roomText(free, size)]
+        const parts = [Storage.filesystemName(fs), GameDriveText.room(free, size)]
         if (readOnly)
             parts.push(qsTr("Read-only"))
         return parts.join(" · ")
@@ -441,9 +441,6 @@ SettingsPane {
     function volumeBrief(fs, mounted, readOnly, free) {
         return !mounted ? notMounted(fs) : readOnly ? qsTr("Read-only")
                         : qsTr("%1 free", "The free space of a drive, a size").arg(Storage.formatBytes(free))
-    }
-    function roomText(free, size) {
-        return qsTr("%1 free of %2").arg(Storage.formatBytes(free)).arg(Storage.formatBytes(size))
     }
 
     property string ejectingId         // the volume being ejected, "" if none

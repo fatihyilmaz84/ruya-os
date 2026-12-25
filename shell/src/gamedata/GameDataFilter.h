@@ -6,7 +6,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
-// The filter of GameData1's ListEntries, CountEntries, ManageList and Move as it goes on the wire: `ids` and `sha1s`
+// The filter of GameData1's ListEntries, CountEntries, ManageList, CountMove and Move as it goes on the wire: `ids` and `sha1s`
 // are `as` (ruya-gamedata refuses another type; `system` is already the `s` a QString is). A QML
 // caller's array is a QVariantList, which QtDBus would send as `av`, so the two list keys are
 // converted first; any other key is left as it came, and the service refuses an unknown one.
@@ -29,4 +29,11 @@ inline QVariantMap gameDataWireFilter(const QVariantMap &filter)
 inline QVariantList gameDataListArguments(const QVariantMap &filter, quint32 offset, quint32 limit)
 {
     return {gameDataWireFilter(filter), QVariant::fromValue(offset), QVariant::fromValue(limit)};
+}
+
+// CountMove's values as QML gets them, by the names of the contract.
+inline QVariantMap gameDataMoveCount(quint32 entries, quint64 bytes, quint64 need, quint32 away, quint32 readonly, const QString &from)
+{
+    return {{QStringLiteral("entries"), entries}, {QStringLiteral("bytes"), bytes}, {QStringLiteral("need"), need},
+            {QStringLiteral("away"), away}, {QStringLiteral("readonly"), readonly}, {QStringLiteral("from"), from}};
 }

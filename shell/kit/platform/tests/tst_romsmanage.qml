@@ -4,7 +4,7 @@ import RuyaPlatform
 
 // RuyaPlatform's RomsManage on its mock backend (RUY-1407): the mock reproduces ruya-platform's manager
 // door (services/ruya-platform/src/roms_manage.rs): the gate before the arguments (an admitted caller,
-// no guest, an admin for FixMatch, Delete and SetSetting), one open request per instance, ManageResponse
+// no guest, an admin for what changes the collection), one open request per instance, ManageResponse
 // only after the call replied its id, the signals only after Lifecycle.Register. Status words reach the
 // app unchanged (the app's copy names the problem).
 TestCase {
@@ -16,6 +16,7 @@ TestCase {
     readonly property string gamma: "c3000000000000000000000000000003"
     readonly property string dump: "d4000000000000000000000000000004"
     readonly property string mystery: "e5000000000000000000000000000005"
+    readonly property string drive: "d0".repeat(16)   // the mock's one location on a drive
 
     SignalSpy {
         id: entriesSpy
@@ -79,7 +80,8 @@ TestCase {
             ["setSystem", [mystery], "psx"],
             ["deleteEntries", [alpha]], ["startImport", {}], ["play", alpha], ["hasApp", alpha], ["defaultApp", "nes"],
             ["chooseDefaultApp", "nes"], ["listLocations"], ["getSettings"],
-            ["setSetting", "artwork", false], ["listJobs"], ["cancelJob", "job"], ["importAvailable"], ["deleteArtwork"]
+            ["setSetting", "artwork", false], ["listJobs"], ["cancelJob", "job"], ["importAvailable"], ["deleteArtwork"],
+            ["move", {}, "internal", {}], ["addLocation", {}], ["removeLocation", drive, {}]
         ]
     }
 
@@ -238,6 +240,9 @@ TestCase {
         compare(ask("deleteEntries", [alpha])[1], "not-allowed")
         compare(ask("setSetting", "artwork", false)[1], "not-allowed")
         compare(ask("deleteArtwork")[1], "not-allowed")
+        compare(ask("move", {}, "internal", {})[1], "not-allowed")
+        compare(ask("addLocation", {})[1], "not-allowed")
+        compare(ask("removeLocation", drive, {})[1], "not-allowed")
         compare(ask("fixMatch", dump, {})[1], "not-allowed", "the role comes before the arguments")
         compare(ask("listSystems")[1], "ok")
         compare(ask("startImport", {})[1], "ok")
@@ -349,6 +354,53 @@ TestCase {
         compare(ask("deleteEntries", [alpha])[1], "ok", "free again once answered")
         compare(ask("startImport", { location: "/media/usb" })[1], "invalid-argument", "no path, an opaque location id")
         compare(ask("startImport", { drive: "x" })[1], "invalid-argument")
+    }
+
+    // RUY-2290 (ADR-048 A42.1): the three requests of the games on drives: their forms, what the shell is shown, the words
+    // each may end with, and what an "ok" does.
+    function test_the_requests_of_the_games_on_drives() {
+        registerConnection()
+        const refused = [["move", { colour: "red" }, "internal", {}], ["move", {}, "/media/usb", {}], ["move", {}, "internal", { fast: true }],
+                         ["addLocation", { volume: "x" }], ["removeLocation", "internal", {}], ["removeLocation", drive, { all: true }]]
+        for (const call of refused)
+            compare(ask(...call)[1], "invalid-argument", JSON.stringify(call))
+        compare(RomsManage.mockOpenRequest(), "", "nothing opened")
+
+        let heard = 0
+        // Ends the open request; the job of its response.
+        const answered = (status) => {
+            verify(RomsManage.mockAnswer(status), status)
+            tryCompare(responseSpy, "count", ++heard)
+            compare(responseSpy.signalArguments[heard - 1][1], status)
+            return responseSpy.signalArguments[heard - 1][2]
+        }
+        const places = () => ask("listLocations")[2].map(l => l.id)
+
+        compare(ask("addLocation", {})[1], "ok")
+        compare(RomsManage.mockOpenAction(), { action: "add-location", ids: [] })
+        for (const word of ["unavailable", "read-only", "not-found", "no-app"])
+            verify(!RomsManage.mockAnswer(word), "an add does not say " + word)
+        compare(answered("ok"), "")
+        compare(places(), ["internal", drive])
+
+        compare(ask("move", { ids: [alpha] }, drive, {})[1], "ok")
+        compare(RomsManage.mockOpenAction(), { action: "move", ids: [], filter: { ids: [alpha] }, location: drive })
+        verify(!RomsManage.mockAnswer("no-app"))
+        const job = answered("ok")
+        const jobs = ask("listJobs")[2]
+        compare(jobs.map(j => [j.id, j.kind, j.location, j.state]), [[job, "rom-move", drive, "running"]])
+        compare(ask("move", {}, "internal", {})[1], "ok")
+        compare(answered("ok"), "", "all of it is there already")
+        compare(ask("move", {}, drive, {})[1], "ok")
+        compare(answered("read-only"), "")
+
+        verify(RomsManage.mockFire("drive-location", { state: "present", ids: [alpha] }))
+        compare(ask("removeLocation", drive, {})[1], "ok")
+        compare(RomsManage.mockOpenAction(), { action: "remove-location", ids: [], location: drive })
+        verify(!RomsManage.mockAnswer("unavailable"))
+        compare(answered("ok"), "")
+        compare(places(), ["internal"])
+        compare(ask("listEntries", { ids: [alpha] }, 0, 1)[2], [], "its games left the collection")
     }
 
     // Play (RUY-1416): a request of any admitted non-guest, a standard profile's included; the shell is shown "play" with
