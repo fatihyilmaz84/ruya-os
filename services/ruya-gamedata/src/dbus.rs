@@ -277,13 +277,13 @@ impl GameDataIface {
         Ok(asked)
     }
 
-    /// CountMove: (status, entries, bytes, away, from), `move_job::counted` of ManageList's filter; the
+    /// CountMove: (status, entries, bytes, away, readonly, from), `move_job::counted` of ManageList's filter; the
     /// numbers are 0 and `from` "" with another status than "ok". In memory, as `move_check`.
     pub fn count_move_reply(
         &self,
         filter: &HashMap<String, OwnedValue>,
         location: &str,
-    ) -> (String, u32, u64, u32, String) {
+    ) -> (String, u32, u64, u32, u32, String) {
         let counted = manage_filter_of(filter)
             .and_then(|filter| move_job::counted(&*self.read()?, &filter, location));
         let (status, c) = match counted {
@@ -291,7 +291,7 @@ impl GameDataIface {
             Err(status) => (status, Counted::default()),
         };
         let status = status.as_str().to_owned();
-        (status, c.entries, c.bytes, c.away, c.from)
+        (status, c.entries, c.bytes, c.away, c.readonly, c.from)
     }
 
     /// Move, after its checks: what starts its job, blocking for the job table's write.
@@ -1439,7 +1439,7 @@ macro_rules! gamedata_interface {
                 &self,
                 filter: HashMap<String, OwnedValue>,
                 location: String,
-            ) -> (String, u32, u64, u32, String) {
+            ) -> (String, u32, u64, u32, u32, String) {
                 self.count_move_reply(&filter, &location)
             }
 

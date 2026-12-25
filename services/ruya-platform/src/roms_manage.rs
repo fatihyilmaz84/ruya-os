@@ -603,16 +603,17 @@ const ANSWERS: &[Status] = &[
     Status::Failed,
 ];
 
-/// May a request of `op` end with `status`, one of [`ANSWERS`]? `read-only` is a move's target alone, and
-/// why the shell could not add a drive is the player's to know, never the app's (ADR-048 A42.1).
+/// May a request of `op` end with `status`, one of [`ANSWERS`]? What the contract gives each request on
+/// drives; why the shell could not add a drive is the player's to know, never the app's (ADR-048 A42.1).
+/// `read-only` is a move's alone.
 fn ends_with(op: Op, status: Status) -> bool {
+    use Status::*;
+    let common = matches!(status, Ok | Cancelled | NotAllowed | Busy | Failed);
     match op {
-        Op::AddLocation => matches!(
-            status,
-            Status::Ok | Status::Cancelled | Status::NotAllowed | Status::Busy | Status::Failed
-        ),
-        Op::Move => true,
-        _ => status != Status::ReadOnly,
+        Op::AddLocation => common,
+        Op::RemoveLocation => common || matches!(status, InvalidArgument | NotFound),
+        Op::Move => common || matches!(status, InvalidArgument | NotFound | Unavailable | ReadOnly),
+        _ => status != ReadOnly,
     }
 }
 
@@ -3748,7 +3749,6 @@ pub(crate) mod tests {
         let none = Args::new();
         let id = drive();
         let common = ["cancelled", "not-allowed", "busy", "failed"];
-        let more = ["not-found", "invalid-argument", "unavailable"];
         let long = "j".repeat(MAX_JOB_ID + 1);
         for (n, asked) in drive_requests(&none, &id).into_iter().enumerate() {
             let (moves, adds) = (n == 0, n == 1);
@@ -3774,11 +3774,14 @@ pub(crate) mod tests {
                 assert!(ends(status, ""), "{n} {status}");
                 assert!(!ends(status, "job-1"), "{n} {status}");
             }
-            for status in more {
+            for status in ["not-found", "invalid-argument"] {
                 assert_eq!(ends(status, ""), !adds, "{n} {status}");
             }
-            assert_eq!(ends("read-only", ""), moves, "{n}");
-            for word in ["twin", "unsupported", "no-space", "limit-reached"] {
+            // `unavailable`: the target's drive is, or none of the games can be moved now.
+            for status in ["unavailable", "read-only"] {
+                assert_eq!(ends(status, ""), moves, "{n} {status}");
+            }
+            for word in ["no-app", "twin", "unsupported", "no-space", "limit-reached"] {
                 assert!(!ends(word, ""), "{n} {word}");
             }
         }

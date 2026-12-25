@@ -1416,7 +1416,7 @@ fn count_move_takes_moves_filter_and_refuses_as_move_does() {
     let iface = iface(state.path());
     let none = dict(&[]);
     let from = |place: &str| dict(&[("location", Value::from(place.to_owned()))]);
-    let refused = |status: &str| (status.to_owned(), 0, 0, 0, String::new());
+    let refused = |status: &str| (status.to_owned(), 0, 0, 0, 0, String::new());
     let nothing = refused("ok");
     assert_eq!(iface.count_move_reply(&none, "internal"), nothing);
     let sha1s = dict(&[("sha1s", Value::from(vec!["a".repeat(40)]))]);

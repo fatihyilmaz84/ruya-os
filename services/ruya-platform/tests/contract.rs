@@ -992,7 +992,7 @@ fn the_drive_requests_are_declared_as_the_design_has_them() {
     let theirs = parse(&read_contract("org.ruyaos.GameData1.xml")).expect("GameData1 parses");
     assert_eq!(
         theirs["org.ruyaos.GameData1"]["method CountMove"],
-        "(in:a{sv}, in:s, out:s, out:u, out:t, out:u, out:s)"
+        "(in:a{sv}, in:s, out:s, out:u, out:t, out:u, out:u, out:s)"
     );
 }
 

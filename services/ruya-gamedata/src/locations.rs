@@ -816,6 +816,8 @@ pub(crate) mod tests {
         pub(crate) dir: tempfile::TempDir,
         pub(crate) mounts: RefCell<BTreeMap<String, u64>>,
         pub(crate) read_only: std::cell::Cell<bool>,
+        /// The folders of the drives nothing can be written to while the others can.
+        pub(crate) locked: RefCell<BTreeSet<String>>,
         /// What [`OpenDrive::largest_file`] is.
         pub(crate) largest_file: std::cell::Cell<u64>,
         /// What is free, when a test says so; else what is free where the folders are.
@@ -841,6 +843,7 @@ pub(crate) mod tests {
                 dir: tempfile::tempdir().unwrap(),
                 mounts: RefCell::default(),
                 read_only: Default::default(),
+                locked: RefCell::default(),
                 largest_file: u64::MAX.into(),
                 free: Default::default(),
                 opened: RefCell::default(),
@@ -894,7 +897,7 @@ pub(crate) mod tests {
             Ok(OpenDrive {
                 mount: mount.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?,
                 root: Dir::open(&self.dir.path().join(folder))?,
-                read_only: self.read_only.get(),
+                read_only: self.read_only.get() || self.locked.borrow().contains(folder),
                 largest_file: self.largest_file.get(),
             })
         }

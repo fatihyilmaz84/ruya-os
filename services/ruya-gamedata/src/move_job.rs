@@ -104,21 +104,30 @@ pub struct Counted {
     pub bytes: u64,
     /// The entries that stay where they are, because no connected drive has them.
     pub away: u32,
+    /// The entries that stay where they are, because nothing can be written to their drive.
+    pub readonly: u32,
     /// The one location `entries` are at; "" when there are several, or no entries.
     pub from: String,
 }
 
-/// The entries [`asked`] takes for the same `filter` and `location`, counted; refused as that is.
+/// The entries [`asked`] takes for the same `filter` and `location`, counted by what the job does with them as
+/// the drives are now (`relocate` refuses those of a drive that is away or read-only); refused as that is.
 pub fn counted(c: &Collection, filter: &ManageFilter, location: &str) -> Result<Counted, Status> {
     let (entries, _) = selected(c, filter, location)?;
     let (here, away): (Vec<&Entry>, Vec<&Entry>) =
         entries.into_iter().partition(|e| c.reach(e).is_here());
+    let locked = |e: &&Entry| {
+        let at = e.place().and_then(|id| c.presence().at(id));
+        at.is_some_and(|at| at.read_only)
+    };
+    let (readonly, moves): (Vec<&Entry>, Vec<&Entry>) = here.into_iter().partition(locked);
     let count = |entries: &[&Entry]| u32::try_from(entries.len()).unwrap_or(u32::MAX);
-    let from: BTreeSet<&str> = here.iter().map(|e| e.location()).collect();
+    let from: BTreeSet<&str> = moves.iter().map(|e| e.location()).collect();
     Ok(Counted {
-        entries: count(&here),
-        bytes: bytes_of(here.iter().copied()),
+        entries: count(&moves),
+        bytes: bytes_of(moves.iter().copied()),
         away: count(&away),
+        readonly: count(&readonly),
         from: match from.first() {
             Some(one) if from.len() == 1 => (*one).to_owned(),
             _ => String::new(),
@@ -559,6 +568,7 @@ mod tests {
             assert!(moves > 0, "{what}: nothing would be moved");
             let every = ManageFilter::new(None, None, None, None).unwrap();
             let c = counted(&c, &every, PLACE2).unwrap();
+            assert_eq!(c.readonly, 0, "{what}");
             (c.entries, c.away, c.from)
         };
         let all = |from: &str, entries, away| (entries, away, from.to_owned());
@@ -576,5 +586,85 @@ mod tests {
         assert_eq!(agree(&b, "gone"), all(INTERNAL_LOCATION, 2, 1));
         change(&|p| p.detach(PLACE, &at.seen));
         assert_eq!(agree(&b, "away"), all(INTERNAL_LOCATION, 2, 1));
+    }
+
+    /// The card's numbers are what the job then does (RUY-2290): of one selection with a game that can go, one
+    /// that is at the target already and one on another drive, for each way that drive can be. The job moves
+    /// `entries` and `bytes`, and its problems are the `away` and `readonly` ones.
+    #[test]
+    fn the_count_is_what_the_job_moves() {
+        type Prepare = fn(&mut Bench);
+        let ways: [(&str, Prepare, [u32; 3], &[&str]); 4] = [
+            ("there", |_| (), [2, 0, 0], &[]),
+            (
+                "away",
+                |b| {
+                    b.drives.mounts.borrow_mut().remove("STICK");
+                },
+                [1, 1, 0],
+                &["drive-gone"],
+            ),
+            (
+                "read-only",
+                |b| {
+                    b.drives.locked.borrow_mut().insert("STICK".into());
+                },
+                [1, 0, 1],
+                &["drive-read-only"],
+            ),
+            (
+                "folder gone",
+                |b| {
+                    let set = b.drives.home("STICK").join("nes").join(&b.small);
+                    std::fs::remove_dir_all(set).unwrap();
+                },
+                [1, 1, 0],
+                &["source-changed"],
+            ),
+        ];
+        for (what, prepare, [entries, away, readonly], problems) in ways {
+            let mut b = Bench::new();
+            let (small, headed) = (b.small.clone(), b.headed.clone());
+            for (id, to) in [(&small, PLACE), (&headed, PLACE2)] {
+                let asked = asked_for(&b, &[id], to).unwrap().unwrap();
+                run(&mut b, asked, &nothing);
+            }
+            prepare(&mut b);
+            // The drives are plugged in again, so that the service sees them as they are now.
+            crate::locations::tests::see(&b.w.collection, &[]);
+            b.attach();
+            let every = ManageFilter::new(None, None, None, None).unwrap();
+            let count =
+                |b: &Bench, to: &str| counted(&b.w.collection.read().unwrap(), &every, to).unwrap();
+            let told = count(&b, PLACE2);
+            assert_eq!(
+                (told.entries, told.away, told.readonly),
+                (entries, away, readonly),
+                "{what}"
+            );
+            let from = if entries == 1 { INTERNAL_LOCATION } else { "" };
+            assert_eq!(told.from, from, "{what}");
+
+            let asked = asked_for(&b, &[], PLACE2).unwrap().unwrap();
+            let job = run(&mut b, asked, &nothing).job;
+            assert_eq!(job.status, STATUS_OK, "{what}");
+            let moved = (u64::from(told.entries), told.bytes);
+            assert_eq!((job.moved.into(), job.bytes_moved), moved, "{what}");
+            let named = job.refusals.named().iter();
+            let named: Vec<&str> = named.map(|p| p.code.name()).collect();
+            assert_eq!(named, problems, "{what}");
+
+            // Only the game that cannot go is left: `entries` is 0, and a job moves nothing.
+            let left = count(&b, PLACE2);
+            assert_eq!(
+                (left.entries, left.bytes, left.from.as_str()),
+                (0, 0, ""),
+                "{what}"
+            );
+            assert_eq!((left.away, left.readonly), (away, readonly), "{what}");
+            if let Some(asked) = asked_for(&b, &[], PLACE2).unwrap() {
+                assert_eq!(run(&mut b, asked, &nothing).job.moved, 0, "{what}");
+            }
+        }
     }
 }

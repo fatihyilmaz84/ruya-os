@@ -852,7 +852,7 @@ check_manage() {
         "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Delete as 1 "$ghost")" '^sas "ok" 0$'
     # No location has that form: with a real one an empty filter would move the player's games.
     expect "ruya-shell may call Move (no such form of a location)" "$(shell_call Move 'a{sv}ssa{sv}' 0 nowhere p1 0)" '^ss "invalid-argument" ""$'
-    expect "ruya-shell may call CountMove (no such form of a location)" "$(shell_call CountMove 'a{sv}s' 0 nowhere)" '^sutus "invalid-argument" 0 0 0 ""$'
+    expect "ruya-shell may call CountMove (no such form of a location)" "$(shell_call CountMove 'a{sv}s' 0 nowhere)" '^sutuus "invalid-argument" 0 0 0 0 ""$'
     expect "ruya-shell may call LocationDrives" "$(shell_call LocationDrives)" '^saa\{sv\} "ok"'
     expect "ruya-shell may call AddLocation (no such volume)" "$(shell_call AddLocation 'ssa{sv}' vol p1 0)" '^sss "not-found" "" ""$'
     expect "ruya-shell may call RemoveLocation (no such location)" "$(shell_call RemoveLocation 'sa{sv}' "$ghost" 0)" '^s "not-found"$'
@@ -3228,8 +3228,8 @@ dd_answer() {
     out="$(grep '^response ' "$dd_said")"
     [ "$out" = "$want" ] && ok "$1, the ROM Manager hears $2${3:+ and the job}" || bad "$1, the ROM Manager heard '$out', want '$want'"
 }
-# dd_counts <when> <entries, bytes, away and from>: the shell's CountMove of the game to the console.
-dd_counts() { expect "$1, CountMove says so" "$(shell_call CountMove 'a{sv}s' 1 ids as 1 "$dr_one" internal)" "^sutus \"ok\" $2\$"; }
+# dd_counts <when> <entries, bytes, away, readonly and from>: the shell's CountMove of the game to the console.
+dd_counts() { expect "$1, CountMove says so" "$(shell_call CountMove 'a{sv}s' 1 ids as 1 "$dr_one" internal)" "^sutuus \"ok\" $2\$"; }
 drive_door_requests() {
     local sum
     dd_side dd_manager || return
@@ -3250,13 +3250,13 @@ drive_door_steps() {
     want="ok 1 drive.nes=$(printf ruya-check-drive | sha1sum | cut -d' ' -f1)"
     dd_side dd_launch || return
     dd_side dd_step 1 "with the drive in" true "$want" || return
-    dd_counts "with the drive in" "1 16 0 \"$dr_place\""
+    dd_counts "with the drive in" "1 16 0 0 \"$dr_place\""
     # A pull flushes nothing: what drive_home wrote has to be on the disk.
     sync -f "$ram_mp"
     ram_pull || { bad "the drive that was pulled out is still listed"; return; }
     drive_is_away "pulled out"
     dd_side dd_step 2 "pulled out" false "unavailable 0"
-    dd_counts "pulled out" '0 0 1 ""'
+    dd_counts "pulled out" '0 0 1 0 ""'
     ram_back exfat || return
     drive_is_there "plugged in again" || return
     dd_side dd_step 3 "plugged in again" true "$want"

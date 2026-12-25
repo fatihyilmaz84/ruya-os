@@ -897,20 +897,28 @@
     </method>
 
     <!-- What a Move of `filter` to `location` would move, for the card the shell asks the player with: the same
-         filter and the same rules as Move, so the numbers are of the entries that Move takes at that moment
-         (the job resolves the filter again). An entry at `location` already is in none of them.
+         filter and the same rules as Move, which resolves the filter again. An entry at `location` already
+         is in none of the numbers. The job of a Move also takes the `away` and `readonly` entries, which only
+         become its problems, or go after all when their drive can be used again by then.
            entries  the entries that would be moved, those that need a system too
-           bytes    the bytes of their files. A drive needs somewhat more, by its cluster size
+           bytes    the bytes of their files. Not what they need on a drive, which is more (whole clusters,
+                    and folders): never compare it with a location's `free`
            away     the entries that stay where they are, because no connected drive has them (their
                     drive is away, or their folder is gone from it); not in `entries` or `bytes`
+           readonly the entries that stay where they are, because nothing can be written to the drive they
+                    are on; not in `entries` or `bytes`
            from     the one location the `entries` are at, "internal" or a location's id; "" when they are at
                     several, and when `entries` is 0
-         From the index in memory: no drive is asked and a job that runs does not matter. The shell
-         holds the owner's two rules (2026-12-25) with it before it calls Move: a selection with an
-         open game is not moved (CountMove of the filter with `ids` the ones Platform1's HeldOpen has
-         open, those of the filter's own `ids` when it has them), and one with more `bytes` than
-         ListLocations' `free` is not started. Move itself refuses neither: a game without room is one of
-         its job's problems.
+         From the index in memory: no drive is asked and a job that runs does not matter.
+         With `entries` 0 there is nothing to ask the player. When `away` and `readonly` are 0 too, everything is
+         there already or the filter takes nothing: Move answers "ok" without a job. Else none of the games can be
+         moved now: the shell opens no card, does not call Move and answers a manager's request with
+         "unavailable".
+         The owner's two rules (2026-12-25), no move of a selection with an open game and none that
+         has no room for all of it, will be Move's own (*planned*, RUY-2307). Until then Move refuses neither: a
+         game without room is one of its job's problems. Whether a game of the selection is open is told by
+         CountMove of the filter with `ids` the ones Platform1's HeldOpen has open (those of the
+         filter's own `ids`, when it has them); when there is none, nothing is open: do not call.
 
          Statuses: "ok", "invalid-argument", "not-found" (no such location), "unavailable" (its drive is
          not there), "read-only" (nothing can be written to it), "failed" (the index could not be
@@ -923,6 +931,7 @@
       <arg name="entries" type="u" direction="out"/>
       <arg name="bytes" type="t" direction="out"/>
       <arg name="away" type="u" direction="out"/>
+      <arg name="readonly" type="u" direction="out"/>
       <arg name="from" type="s" direction="out"/>
     </method>
 

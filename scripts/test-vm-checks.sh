@@ -6568,7 +6568,7 @@ if tool == "busctl":
         asked = [e for e in doc["entries"] if e["id"] in ids and e.get("location", "internal") != to]
         here = [e for e in asked if there or "location" not in e or "cm_away" in bugs]
         froms = {e.get("location", "internal") for e in here}
-        print('sutus "ok" %d %d %d "%s"' % (len(here), sum(m["size"] for e in here for m in e["members"]), len(asked) - len(here),
+        print('sutuus "ok" %d %d %d 0 "%s"' % (len(here), sum(m["size"] for e in here for m in e["members"]), len(asked) - len(here),
                                             froms.pop() if len(froms) == 1 else ""))
         sys.exit(0)
     if member == "Move" and place and who == "ruya-shell":
@@ -7048,7 +7048,7 @@ if tool == "busctl":
         elif member == "LocationDrives":
             print('saa{sv} "ok" 0')
         elif member != "Delete":
-            print({"Move": 'ss "invalid-argument" ""', "CountMove": 'sutus "invalid-argument" 0 0 0 ""'}.get(member, "Call failed: Unknown method '%s'" % member))
+            print({"Move": 'ss "invalid-argument" ""', "CountMove": 'sutuus "invalid-argument" 0 0 0 0 ""'}.get(member, "Call failed: Unknown method '%s'" % member))
         else:
             import json, shutil
             rest = args[args.index(member) + 1:]
