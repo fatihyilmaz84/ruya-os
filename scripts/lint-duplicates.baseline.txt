@@ -8,7 +8,7 @@ services/ruya-devices/src/audio.rs | services/ruya-devices/src/audio.rs | 98  # 
 services/ruya-devices/src/battery.rs | services/ruya-devices/src/battery.rs | 93  # debt
 services/ruya-devices/src/bluetooth.rs | services/ruya-devices/src/bluetooth.rs | 96  # debt
 services/ruya-devices/src/bluez.rs | services/ruya-devices/src/udisks.rs | 122  # debt
-services/ruya-devices/src/dbus.rs | services/ruya-devices/src/dbus.rs | 770  # debt
+services/ruya-devices/src/dbus.rs | services/ruya-devices/src/dbus.rs | 583  # debt
 services/ruya-devices/src/dbus.rs | services/ruya-session/src/dbus.rs | 85  # debt
 services/ruya-devices/src/display.rs | services/ruya-devices/src/output_policy.rs | 81  # debt
 services/ruya-devices/src/drive_scan.rs | services/ruya-devices/src/drive_scan.rs | 197  # debt
@@ -32,9 +32,9 @@ services/ruya-update/src/service.rs | services/ruya-update/src/service.rs | 81  
 shell/qml/AppDetailPage.qml | shell/qml/InstallPackagePage.qml | 96  # debt
 shell/qml/BatteryListModal.qml | shell/qml/ThermalNotice.qml | 84  # debt
 shell/qml/InstallConfirmSheet.qml | shell/qml/InstallPackagePage.qml | 81  # debt
-shell/src/audio/DBusAudioBackend.cpp | shell/src/audio/DBusAudioBackend.cpp | 267  # debt
+shell/src/audio/DBusAudioBackend.cpp | shell/src/audio/DBusAudioBackend.cpp | 178  # debt
 shell/src/audio/DBusAudioBackend.cpp | shell/src/battery/DBusBatteryBackend.cpp | 171  # debt
-shell/src/audio/DBusAudioBackend.cpp | shell/src/bluetooth/DBusBluetoothBackend.cpp | 115  # debt
+shell/src/audio/DBusAudioBackend.cpp | shell/src/bluetooth/DBusBluetoothBackend.cpp | 80  # debt
 shell/src/audio/DBusAudioBackend.cpp | shell/src/library/DBusLibraryBackend.cpp | 90  # debt
 shell/src/battery/DBusBatteryBackend.cpp | shell/src/bluetooth/DBusBluetoothBackend.cpp | 203  # debt
 shell/src/battery/DBusBatteryBackend.cpp | shell/src/performance/DBusPerformanceBackend.cpp | 87  # debt
