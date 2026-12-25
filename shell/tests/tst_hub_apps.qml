@@ -477,6 +477,9 @@ Item {
             verify(run(host.puzzle) !== undefined, "the list still has it")
             compare(hub().itemKeys, [host.hopper, host.racer, "home"])
             compare(hub().currentKey, host.racer)
+            Session.mockEndFromOutside(run(host.hopper).instance)
+            tryVerify(() => !hub().itemKeys.includes(host.hopper), 1000, "the one in front too")
+            compare(hub().itemKeys, [host.racer, "home"])
         }
         // The heat notice comes over an open Options menu and closes the apps, so the menu too: the notice keeps the focus. OK
         // gives it back to the menu while that is still there, else to the Hub.
@@ -899,6 +902,8 @@ Item {
                     if (size[1] === 1080 && lang === "tr") {        // no art; both times at their longest
                         hub().apps = tc.shell.hubApps.map(a => Object.assign({}, a, { art: null, ledgerId: "org.example.Racer", started: Date.now() / 1000 - 10 * 3600 + 60 }))
                         Usage.mockSetData("p2", [{ appId: "org.example.Racer", start: 1000, seconds: 10 * 3600 - 60, day: "2026-12-01" }], "2026-12-25")
+                        Usage.mockTouch("p2")
+                        tryVerify(() => rowText("app:org.example.Player", "hubAppTime").includes("9 sa 59 dk kullanıldı"), 2000)
                         shot(to + "no-art-longest-time" + tag)
                     }
                 }
