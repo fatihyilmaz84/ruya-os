@@ -366,11 +366,8 @@ mod serve {
                         .into(),
                 );
             }
-            connection
-                .request_name(BUS_NAME)
-                .await
-                .map_err(|e| format!("{BUS_NAME} is taken on this bus: {e}"))?;
-            connection.request_name(MOCK_BUS_NAME).await?;
+            ruya_bus::take_name(&connection, BUS_NAME).await?;
+            ruya_bus::take_name(&connection, MOCK_BUS_NAME).await?;
             let apps: Vec<String> = scenario
                 .apps
                 .iter()

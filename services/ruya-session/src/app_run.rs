@@ -291,37 +291,34 @@ pub enum Subcommand {
     },
     /// `x11-cleanup <app id>`
     Cleanup { app_id: String },
-    /// `app-run` or `x11-cleanup` with the wrong arguments: exit with this message.
+    /// Anything else: exit with this message.
     Bad(String),
-    /// Anything else: the service (`--session` and the env overrides are `run()`'s).
-    Service,
 }
 
-/// Reads the argv (`args[0]` is the program).
-pub fn subcommand(args: &[String]) -> Subcommand {
+/// Reads the program's first argument, `verb`, and what follows it.
+pub fn subcommand(verb: &str, args: &[String]) -> Subcommand {
     match args {
-        [_, verb, flag, app_id, app_args @ ..] if verb == SUBCOMMAND && flag == X11_FLAG => {
+        [flag, app_id, app_args @ ..] if verb == SUBCOMMAND && flag == X11_FLAG => {
             Subcommand::AppRun {
                 mode: DisplayMode::X11,
                 app_id: app_id.clone(),
                 app_args: app_args.to_vec(),
             }
         }
-        [_, verb, app_id, app_args @ ..] if verb == SUBCOMMAND && app_id != X11_FLAG => {
+        [app_id, app_args @ ..] if verb == SUBCOMMAND && app_id != X11_FLAG => {
             Subcommand::AppRun {
                 mode: DisplayMode::Wayland,
                 app_id: app_id.clone(),
                 app_args: app_args.to_vec(),
             }
         }
-        [_, verb, app_id] if verb == X11_CLEANUP => Subcommand::Cleanup {
+        [app_id] if verb == X11_CLEANUP => Subcommand::Cleanup {
             app_id: app_id.clone(),
         },
-        [_, verb, ..] if verb == SUBCOMMAND || verb == X11_CLEANUP => Subcommand::Bad(format!(
+        _ => Subcommand::Bad(format!(
             "usage: ruya-session app-run [--x11] <app id> [launch args] | x11-cleanup <app id> (got {} arguments)",
-            args.len() - 1
+            args.len() + 1
         )),
-        _ => Subcommand::Service,
     }
 }
 
@@ -524,7 +521,7 @@ mod tests {
                 Vec::new()
             };
             assert_eq!(
-                subcommand(args),
+                subcommand(&args[1], &args[2..]),
                 Subcommand::AppRun {
                     mode,
                     app_id: APP.to_owned(),
@@ -533,29 +530,23 @@ mod tests {
             );
         }
         assert_eq!(
-            subcommand(&argv(&["rs", "x11-cleanup", APP])),
+            subcommand("x11-cleanup", &argv(&[APP])),
             Subcommand::Cleanup {
                 app_id: APP.to_owned()
             }
         );
-        // A malformed call is refused, never the service (RUY-801 review).
-        for bad in [
-            &["rs", "x11-cleanup", APP, "x"][..],
-            &["rs", "app-run"],
-            &["rs", "app-run", "--x11"],
+        // A malformed call is refused (RUY-801 review), and so is the X11 helper of before.
+        for (verb, bad) in [
+            ("x11-cleanup", &[APP, "x"][..]),
+            ("app-run", &[]),
+            ("app-run", &["--x11"]),
+            ("x11-run", &[APP]),
         ] {
             assert!(
-                matches!(subcommand(&argv(bad)), Subcommand::Bad(_)),
-                "{bad:?}"
+                matches!(subcommand(verb, &argv(bad)), Subcommand::Bad(_)),
+                "{verb} {bad:?}"
             );
         }
-        // The X11 helper of before is gone: its name is the service's (which refuses it).
-        assert_eq!(
-            subcommand(&argv(&["rs", "x11-run", APP])),
-            Subcommand::Service
-        );
-        assert_eq!(subcommand(&argv(&["rs"])), Subcommand::Service);
-        assert_eq!(subcommand(&argv(&["rs", "--session"])), Subcommand::Service);
     }
 
     #[test]

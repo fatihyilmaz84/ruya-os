@@ -16,6 +16,7 @@ ruya-flatpak = { path = "../ruya-flatpak" }  # the one app-id grammar and its 12
 ruya-pads = { path = "../ruya-pads" }  # the controller model table (RUY-491)
 ruya-fs = { path = "../ruya-fs" }  # a volume file read once, never through a link, a FIFO or a device (RUY-911)
 zbus = { version = "5", default-features = false, features = ["async-io"] }
+ruya-bus = { path = "../ruya-bus" }  # the arguments, and serving as the only process of its name (RUY-2270)
 futures-lite = "2"
 async-io = "2"  # timers; already in the tree through zbus
 blocking = "1"  # runs the blocking NetworkManager calls off the executor; already in the tree through zbus

@@ -722,6 +722,60 @@ out="$(SEC_INPUT_CHECK="$sec/sig/vm-input-check.sh" bash "$here/vm-security-chec
 expect_contains "signals runs vm-input-check.sh signals" "$out" "ran signals step: signals"
 [ "$rc" = 3 ] && pass "signals passes the step's exit status on" || fail "signals: exit $rc, wanted 3"
 
+# --- one instance of each service (RUY-2270) ---
+echo "vm-security-check.sh instance: a second start of a service"
+inst="$sec/inst"; mkdir -p "$inst/bin" "$inst/usr" "$inst/policy"
+touch "$inst/policy/org.ruyaos.Play1.conf" "$inst/policy/org.ruyaos.Input1.conf"
+printf '#!/bin/sh\nexit "${FAKE_START:-0}"\n' > "$inst/bin/systemctl"
+# the owner is in a file, so that a fake service can take the name over
+cat > "$inst/bin/busctl" <<'SHIMEOF'
+#!/bin/sh
+for a in "$@"; do name="$a"; done
+[ "$name" = "${FAKE_UNOWNED:-}" ] && exit 1
+cat "$FAKE_OWNER"
+SHIMEOF
+cat > "$inst/usr/ruya-play" <<'SHIMEOF'
+#!/bin/sh
+me="$(basename "$0")"; name=org.ruyaos.Play1; [ "$me" = ruya-inputd ] && name=org.ruyaos.Input1
+case "${1:-}" in
+"${FAKE_IGNORES:-none}") ;;
+--help) echo "usage: $me [--session]"; exit 0 ;;
+"") ;;
+*) echo "usage: $me [--session]" >&2; exit 2 ;;
+esac
+[ -n "${FAKE_TAKES:-}" ] && { echo '{"type":"s","data":[":1.99"]}' > "$FAKE_OWNER"; [ "$FAKE_TAKES" = serves ] && exit 0; }
+echo "$me: fatal: already running: $name has an owner" >&2
+exit 1
+SHIMEOF
+cp "$inst/usr/ruya-play" "$inst/usr/ruya-inputd"
+chmod +x "$inst"/bin/* "$inst"/usr/*
+runinst() {
+    echo '{"type":"s","data":[":1.7"]}' > "$inst/owner"
+    FAKE_OWNER="$inst/owner" SEC_BINDIR="${BINDIR:-$inst/usr}" SEC_BUSPOLICY="${BUS:-$inst/policy}" PATH="$inst/bin:$PATH" \
+        bash "$here/vm-security-check.sh" instance 2>&1
+}
+out="$(runinst)"; rc=$?
+expect_contains "a second start is refused: PASS" "$out" "PASS: instance: ruya-play: a second start: exit 1, org.ruyaos.Play1 keeps its owner"
+expect_contains "Input1 is ruya-inputd's" "$out" "PASS: instance: ruya-inputd: --help: exit 0"
+[ "$rc" = 0 ] && pass "instance: exit 0" || fail "instance: exit $rc: $out"
+out="$(FAKE_TAKES=serves runinst)"; rc=$?
+expect_contains "a second start that serves: FAIL" "$out" "FAIL: instance: ruya-play: a second start: exit 0, wanted 1"
+[ "$rc" = 1 ] && pass "instance: a failure is exit 1" || fail "instance with a failure: exit $rc"
+out="$(FAKE_TAKES=refused runinst)"
+expect_contains "a second start that takes the name: FAIL" "$out" "FAIL: instance: ruya-inputd: a second start changed the owner of org.ruyaos.Input1"
+out="$(FAKE_IGNORES=--help runinst)"
+expect_contains "--help that starts the service: FAIL" "$out" "FAIL: instance: ruya-play: --help: exit 1, wanted 0"
+out="$(FAKE_IGNORES=--no-such-argument runinst)"
+expect_contains "an unknown argument that starts the service: FAIL" "$out" "FAIL: instance: ruya-play: an unknown argument: exit 1, wanted 2"
+out="$(FAKE_UNOWNED=org.ruyaos.Play1 runinst)"
+expect_contains "a service that does not run: FAIL, not a skip" "$out" "FAIL: instance: ruya-play: org.ruyaos.Play1 has no owner"
+out="$(FAKE_START=1 runinst)"
+expect_contains "ruya-saves that does not start: FAIL" "$out" "FAIL: instance: ruya-saves does not start"
+out="$(BINDIR="$inst/none" runinst)"
+expect_contains "no program: FAIL" "$out" "FAIL: instance: org.ruyaos.Play1: no program"
+out="$(BUS="$sec/bus/empty" runinst)"
+expect_contains "no service at all: FAIL" "$out" "FAIL: instance: no org.ruyaos.*.conf in"
+
 # --- the X11 assertions (RUY-436, ADR-034 point 5) ---
 echo "vm-security-check.sh: the X11 isolation assertions"
 out="$(runsec)"

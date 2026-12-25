@@ -15,6 +15,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_lite::future::block_on;
+use ruya_bus::args::{Mode, Start, Usage};
+use ruya_bus::Instance;
 use ruya_play::core::deps::{NoHooks, RuyaPlayArt, SystemClock};
 use ruya_play::core::helper::{self, HelperDeps};
 use ruya_play::core::reconcile;
@@ -40,17 +43,26 @@ const PUBLISH: &str = "/run/ruya-play/inspect";
 /// How often the mounts are looked at for `SourcesChanged`.
 const MOUNT_POLL: Duration = Duration::from_secs(2);
 
+const HELPER: &str = "--helper";
+const HELPER_ARGV: &str = "--helper-argv";
+const USAGE: Usage = Usage {
+    text: "usage: ruya-play [--session | --helper | --helper-argv <source path>]\n\
+           Serves org.ruyaos.Play1 on the system bus; --session: on the session bus, for development.\n\
+           --helper: one request on standard input, as the service starts it in its unit.\n\
+           --helper-argv: prints the command line of that unit.",
+    modes: &[Mode::alone(HELPER), Mode::with_args(HELPER_ARGV)],
+};
+
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--helper") {
-        std::process::exit(helper_main());
-    }
-    if let Some(i) = args.iter().position(|a| a == "--helper-argv") {
+    let session = match USAGE.read() {
+        Start::Service { session } => session,
+        Start::Mode { word: HELPER, .. } => std::process::exit(helper_main()),
         // For vm-play-check.sh: the helper unit's command line for a probe job reading `source`,
         // one argument per line, so the check can start the same sandbox around a probe.
-        std::process::exit(print_helper_argv(args.get(i + 1).map(String::as_str)));
-    }
-    let session = args.iter().any(|a| a == "--session");
+        Start::Mode { args, .. } => {
+            std::process::exit(print_helper_argv(args.first().map(String::as_str)))
+        }
+    };
     if let Err(err) = run(session) {
         eprintln!("ruya-play: fatal: {err}");
         std::process::exit(1);
@@ -359,6 +371,7 @@ fn systems() -> Option<Systems> {
 }
 
 fn run(session: bool) -> Result<(), Box<dyn Error>> {
+    let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
     let root = root_dir(session);
     std::fs::create_dir_all(&root)?;
     let env: Arc<dyn Environment> = Arc::new(SystemEnvironment);
@@ -400,20 +413,13 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
     let recommitter = importer.clone();
     let (events, receiver) = async_channel::unbounded();
     watch_mounts(env.clone(), events.clone());
-    futures_lite::future::block_on(async {
-        let builder = if session {
-            zbus::connection::Builder::session()?
-        } else {
-            zbus::connection::Builder::system()?
-        };
-        let connection = builder
-            .name(BUS_NAME)?
-            .serve_at(OBJECT_PATH, PlayIface::new(importer, env, events, session))?
-            .build()
-            .await?;
+    let iface = PlayIface::new(importer, env, events, session);
+    block_on(async {
+        instance.serve_at(OBJECT_PATH, iface).await?;
+        instance.take_name().await?;
         eprintln!("ruya-play: serving {BUS_NAME}");
         recommit(recommitter, recommits);
-        forward(connection, receiver).await;
-        Ok::<(), Box<dyn Error>>(())
+        let signals = forward(instance.connection().clone(), receiver);
+        Err(instance.until_lost(signals).await.into())
     })
 }

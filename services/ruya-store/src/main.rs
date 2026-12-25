@@ -8,7 +8,10 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
+use futures_lite::future::block_on;
+use ruya_bus::args::session_or_end;
 use ruya_bus::notify::Notifier;
+use ruya_bus::Instance;
 use ruya_store::dbus::{
     forward, spawn_start, spawn_ticker, DynFlatpak, StoreIface, BUS_NAME, OBJECT_PATH,
 };
@@ -20,8 +23,12 @@ use ruya_systems::{Systems, SYSTEMS_FILE};
 /// must not keep the console from starting (`ruya-compositor` is ordered after this service).
 const FLOORS_WAIT: Duration = Duration::from_secs(30);
 
+const USAGE: &str = "usage: ruya-store [--session]\n\
+     Serves org.ruyaos.Store1 on the system bus; --session: on the session bus, for development.";
+
 fn main() {
-    if let Err(err) = run() {
+    let session = session_or_end(USAGE);
+    if let Err(err) = run(session) {
         eprintln!("ruya-store: fatal: {err}");
         std::process::exit(1);
     }
@@ -101,8 +108,8 @@ fn report_ready(floors: mpsc::Receiver<()>) {
     });
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let session = std::env::args().any(|a| a == "--session");
+fn run(session: bool) -> Result<(), Box<dyn Error>> {
+    let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
     let store = match jobs_file() {
         Some(path) => Store::with_jobs_file(flatpak(session), path),
         None => Store::new(flatpak(session)),
@@ -114,28 +121,20 @@ fn run() -> Result<(), Box<dyn Error>> {
             .with_console(&console_version()),
     );
     let (events, receiver) = async_channel::unbounded();
-    spawn_ticker(store.clone(), events.clone());
-    // The first read of the catalogue can take a while (remotes are asked over the network):
-    // the name is taken first and clients are told when the lists are ready. A failing flatpak
-    // leaves an empty store, not a dead service.
-    let (floors_done, floors) = mpsc::channel();
-    spawn_start(store.clone(), events.clone(), move || {
-        let _ = floors_done.send(());
-    });
-
-    futures_lite::future::block_on(async {
-        let builder = if session {
-            zbus::connection::Builder::session()?
-        } else {
-            zbus::connection::Builder::system()?
-        };
-        let connection = builder
-            .name(BUS_NAME)?
-            .serve_at(OBJECT_PATH, StoreIface::new(store, events, session))?
-            .build()
-            .await?;
+    let iface = StoreIface::new(store.clone(), events.clone(), session);
+    block_on(async {
+        instance.serve_at(OBJECT_PATH, iface).await?;
+        instance.take_name().await?;
+        spawn_ticker(store.clone(), events.clone());
+        // The first read of the catalogue can take a while (remotes are asked over the network):
+        // the name is taken first and clients are told when the lists are ready. A failing flatpak
+        // leaves an empty store, not a dead service.
+        let (floors_done, floors) = mpsc::channel();
+        spawn_start(store, events, move || {
+            let _ = floors_done.send(());
+        });
         report_ready(floors);
-        forward(connection, receiver).await;
-        Ok::<(), Box<dyn Error>>(())
+        let signals = forward(instance.connection().clone(), receiver);
+        Err(instance.until_lost(signals).await.into())
     })
 }

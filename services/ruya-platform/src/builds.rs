@@ -245,11 +245,7 @@ impl AppList {
 
 /// `work`'s result, or `None` after [`READ_LIMIT`].
 pub(crate) async fn within_limit<T>(work: impl Future<Output = T>) -> Option<T> {
-    futures_lite::future::or(async { Some(work.await) }, async {
-        async_io::Timer::after(READ_LIMIT).await;
-        None
-    })
-    .await
+    ruya_bus::call::within(READ_LIMIT, work).await
 }
 
 /// ruya-library's answers in the tests of the door.

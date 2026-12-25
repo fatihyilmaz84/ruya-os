@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
+use futures_lite::future::block_on;
+use ruya_bus::args::{Mode, Start, Usage};
+use ruya_bus::Instance;
 use ruya_flatpak::installation::{self, Fingerprint};
 use ruya_flatpak::Installation;
 use ruya_library::dbus::{
@@ -32,11 +35,19 @@ use zbus::{MatchRule, MessageStream};
 /// Steam games below `$HOME` and exits 0. It has no bus and writes nothing.
 const PROFILE_SCAN: &str = "profile-scan";
 
+const USAGE: Usage = Usage {
+    text: "usage: ruya-library [--session | profile-scan]\n\
+           Serves org.ruyaos.Library1 on the system bus; --session: on the session bus, for development.\n\
+           profile-scan: prints the Steam games below $HOME.",
+    modes: &[Mode::alone(PROFILE_SCAN)],
+};
+
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some(PROFILE_SCAN) {
-        profile_scan();
-    }
-    if let Err(err) = run() {
+    let session = match USAGE.read() {
+        Start::Service { session } => session,
+        Start::Mode { .. } => profile_scan(),
+    };
+    if let Err(err) = run(session) {
         eprintln!("ruya-library: fatal: {err}");
         std::process::exit(1);
     }
@@ -81,8 +92,8 @@ fn lister(session: bool) -> Box<dyn AppLister> {
     )
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let session = std::env::args().any(|a| a == "--session");
+fn run(session: bool) -> Result<(), Box<dyn Error>> {
+    let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
     // Looked at before the first scan, so an install in between is seen by the watcher.
     let root = std::env::var_os("RUYA_FLATPAK_ROOT")
         .map(PathBuf::from)
@@ -120,17 +131,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         iface
     };
 
-    futures_lite::future::block_on(async {
-        let builder = if session {
-            zbus::connection::Builder::session()?
-        } else {
-            zbus::connection::Builder::system()?
-        };
-        let connection = builder
-            .name(BUS_NAME)?
-            .serve_at(OBJECT_PATH, iface)?
-            .build()
-            .await?;
+    block_on(async {
+        instance.serve_at(OBJECT_PATH, iface).await?;
+        instance.take_name().await?;
+        let connection = instance.connection();
         // `--session` lists fixed demo apps: nothing to watch.
         if !session {
             let connection = connection.clone();
@@ -162,9 +166,8 @@ fn run() -> Result<(), Box<dyn Error>> {
                 futures_lite::future::block_on(follow_profiles(&connection));
             });
         }
-        follow_gamedata(&connection, &rom_wanted).await;
-        std::future::pending::<()>().await;
-        Ok::<(), Box<dyn Error>>(())
+        let follow = follow_gamedata(connection, &rom_wanted);
+        Err(instance.until_lost(follow).await.into())
     })
 }
 

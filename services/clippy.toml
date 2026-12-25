@@ -5,4 +5,8 @@ disallowed-methods = [
     # seccomp filter answers openat2 with ENOSYS, because it cannot read openat2's mode. Open below
     # a folder with ruya_fs::Dir (open_file_on_mount for the fd door) instead.
     { path = "rustix::fs::openat2", reason = "RestrictSUIDSGID answers openat2 with ENOSYS; use ruya_fs::Dir (open_file_on_mount)", allow-invalid = true },
+    # RUY-2270: with zbus's default flags the next one who asks for the name takes it from the running service.
+    { path = "zbus::Connection::request_name", reason = "a second start would take the name over; use ruya_bus::Instance", allow-invalid = true },
+    { path = "zbus::Connection::request_name_with_flags", reason = "one place asks for a name; use ruya_bus::Instance", allow-invalid = true },
+    { path = "zbus::connection::Builder::name", reason = "a second start would take the name over; use ruya_bus::Instance", allow-invalid = true },
 ]

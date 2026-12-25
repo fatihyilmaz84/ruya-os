@@ -23,6 +23,9 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
+use futures_lite::future::block_on;
+use ruya_bus::args::session_or_end;
+use ruya_bus::Instance;
 use ruya_fd_door::open::ViewOpener;
 use ruya_gamedata::art;
 use ruya_gamedata::collection::{Collection, Shared, Work};
@@ -44,8 +47,13 @@ use ruya_gamedata::{devices, volume};
 use ruya_systems::{Systems, SYSTEMS_FILE};
 use zbus::object_server::SignalEmitter;
 
+const USAGE: &str =
+    "usage: ruya-gamedata [--session]\n\
+     Serves org.ruyaos.GameData1 on the system bus; --session: on the session bus, for development.";
+
 fn main() {
-    if let Err(err) = run() {
+    let session = session_or_end(USAGE);
+    if let Err(err) = run(session) {
         eprintln!("ruya-gamedata: fatal: {err}");
         std::process::exit(1);
     }
@@ -225,9 +233,9 @@ fn follow_devices(
     Ok(())
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
+fn run(session: bool) -> Result<(), Box<dyn Error>> {
     close_to_peers()?;
-    let session = std::env::args().any(|a| a == "--session");
+    let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
     let systems = Systems::read(&path_from("RUYA_GAMEDATA_SYSTEMS", SYSTEMS_FILE))?;
     let state = path_from("RUYA_GAMEDATA_STATE", index::STATE_DIR);
     let (index, clean) = match Index::read(&state, &systems) {
@@ -308,10 +316,14 @@ fn run() -> Result<(), Box<dyn Error>> {
         iface.places().media.clone(),
     );
 
-    let connection = ruya_bus::serve(session, BUS_NAME, OBJECT_PATH, iface)?;
-    announce_jobs(&connection, &jobs)?;
-    look_for_locations(&connection, shared.clone(), drives, &state_folder)?;
-    follow_devices(&connection, shared.clone(), importable, scans, media)?;
+    block_on(async {
+        instance.serve_at(OBJECT_PATH, iface).await?;
+        instance.take_name().await
+    })?;
+    let connection = instance.connection();
+    announce_jobs(connection, &jobs)?;
+    look_for_locations(connection, shared.clone(), drives, &state_folder)?;
+    follow_devices(connection, shared.clone(), importable, scans, media)?;
     let (wake, wakes) = std::sync::mpsc::channel::<Work>();
     shared.on_wake(Box::new(move |work| {
         // The thread ends only with the process: a send cannot fail but at exit.
@@ -332,7 +344,5 @@ fn run() -> Result<(), Box<dyn Error>> {
         })?;
     shared.wake_unidentified();
     shared.wake_art_all();
-    futures_lite::future::block_on(std::future::pending::<()>());
-    drop(connection);
-    Ok(())
+    Err(block_on(instance.lost()).into())
 }

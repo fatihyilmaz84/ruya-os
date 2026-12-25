@@ -47,7 +47,7 @@ param(
         "vm-session-check.sh services-lost",
         "vm-x11-check.sh",
         "vm-sounds-check.sh",
-        "vm-security-check.sh", "vm-swap-check.sh", "vm-gaming-check.sh",
+        "vm-security-check.sh", "vm-security-check.sh instance", "vm-swap-check.sh", "vm-gaming-check.sh",
         "vm-devices-check.sh bluetooth", "vm-devices-check.sh twopads", "vm-devices-check.sh inputd", "vm-devices-check.sh system",
         "vm-audio-check.sh", "vm-devices-check.sh sound",
         "vm-library-check.sh steam",

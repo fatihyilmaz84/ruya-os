@@ -23,6 +23,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_executor::Executor;
+use futures_lite::future::block_on;
+use ruya_bus::args::{Mode, Start, Usage};
+use ruya_bus::Instance;
 use ruya_flatpak::reserved::{ImageExtensions, RESERVED_REFS};
 use ruya_flatpak::IMAGE_ROOT;
 use ruya_platform::dbus::{
@@ -46,11 +49,19 @@ const DEFAULT_DIR: &str = "/var/lib/ruyaos/platform";
 /// The argument of `--check-instance`.
 const CHECK_INSTANCE: &str = "--check-instance";
 
+const USAGE: Usage = Usage {
+    text: "usage: ruya-platform [--session | --check-instance]\n\
+           Serves org.ruyaos.Platform1 on the system bus; --session: on the session bus, for development.\n\
+           --check-instance: the manager door's verdict on a .flatpak-info on standard input.",
+    modes: &[Mode::alone(CHECK_INSTANCE)],
+};
+
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some(CHECK_INSTANCE) {
-        std::process::exit(run_check_instance());
-    }
-    if let Err(err) = run() {
+    let session = match USAGE.read() {
+        Start::Service { session } => session,
+        Start::Mode { .. } => std::process::exit(run_check_instance()),
+    };
+    if let Err(err) = run(session) {
         eprintln!("ruya-platform: fatal: {err}");
         std::process::exit(1);
     }
@@ -97,8 +108,9 @@ fn readers() -> (Box<dyn Procfs>, Box<dyn Users>) {
     );
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let session = std::env::args().any(|a| a == "--session");
+fn run(session: bool) -> Result<(), Box<dyn Error>> {
+    let bus = ruya_bus::bus(session)?.method_timeout(Duration::from_secs(10));
+    let instance = block_on(Instance::open(bus, BUS_NAME))?;
     let dir = std::env::var_os("RUYA_PLATFORM_DIR").map_or_else(
         || {
             if session {
@@ -144,28 +156,19 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     // The ROM door's work after a reply was sent runs here, beside the watchers.
     let after = Arc::new(Executor::new());
-    futures_lite::future::block_on(after.run(async {
-        let builder = if session {
-            zbus::connection::Builder::session()?
-        } else {
-            zbus::connection::Builder::system()?
-        };
-        let connection = builder
-            .method_timeout(Duration::from_secs(10))
-            .build()
-            .await?;
+    block_on(after.run(async {
         // GameData1 is called on this same connection, so the objects are served once it exists.
+        let connection = instance.connection();
         let gd = Arc::new(GameDataClient::new(connection.clone()));
         let library = Arc::new(LibraryClient::new(connection.clone()));
         // The builds the stored permissions are compared with (ADR-064).
         let apps = Arc::new(app_list(connection.clone()));
         let (opened, wake) = async_channel::bounded(1);
-        let server = connection.object_server();
-        server
-            .at(OBJECT_PATH, LifecycleIface::new(core.clone()))
+        instance
+            .serve_at(OBJECT_PATH, LifecycleIface::new(core.clone()))
             .await?;
-        server
-            .at(
+        instance
+            .serve_at(
                 OBJECT_PATH,
                 ManageIface::new(
                     core.clone(),
@@ -176,8 +179,8 @@ fn run() -> Result<(), Box<dyn Error>> {
                 ),
             )
             .await?;
-        server
-            .at(
+        instance
+            .serve_at(
                 OBJECT_PATH,
                 RomsIface::new(
                     core.clone(),
@@ -191,8 +194,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         // The manager door, open to the image's manager apps (RUY-1390): its forwarded
         // members go to GameData1 through the same client, and GameData1's signals reach the
         // admitted manager apps through its one follower (ADR-048 A12.2 point 5, RUY-1677).
-        server
-            .at(
+        instance
+            .serve_at(
                 OBJECT_PATH,
                 RomsManageIface::new(
                     core.clone(),
@@ -205,8 +208,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             .await?;
         // The saves door, open to the image's Saves app, and its one follower of Saves1 (ADR-067 point 4, RUY-2208).
         let saves = Arc::new(SavesClient::new(connection.clone()));
-        server
-            .at(
+        instance
+            .serve_at(
                 OBJECT_PATH,
                 SavesManageIface::new(core.clone(), saves, library),
             )
@@ -257,9 +260,8 @@ fn run() -> Result<(), Box<dyn Error>> {
                 PROFILES_FIRST_WAIT.as_secs()
             );
         }
-        connection.request_name(BUS_NAME).await?;
-        watch_requests(connection.clone(), core, gd, after.clone(), wake).await;
-        std::future::pending::<()>().await;
-        Ok::<(), Box<dyn Error>>(())
+        instance.take_name().await?;
+        let requests = watch_requests(connection.clone(), core, gd, after.clone(), wake);
+        Err(instance.until_lost(requests).await.into())
     }))
 }

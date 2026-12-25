@@ -139,6 +139,24 @@ fn the_not_served_list_names_contract_interfaces() {
     }
 }
 
+/// RUY-2270: no second start takes a service's name, for every service there is.
+#[test]
+fn every_service_is_tested_to_run_once() {
+    let services: std::collections::BTreeSet<String> = served().into_values().collect();
+    let untested: Vec<&String> = services
+        .iter()
+        .filter(|krate| {
+            let test = services_dir().join(krate).join("tests/one_instance.rs");
+            !fs::read_to_string(test).is_ok_and(|t| t.contains("assert_one_instance("))
+        })
+        .collect();
+    assert!(services.len() > 10, "the services were read: {services:?}");
+    assert!(
+        untested.is_empty(),
+        "no tests/one_instance.rs: {untested:?}"
+    );
+}
+
 /// A parser that read nothing would make every comparison pass: each real interface has members.
 #[test]
 fn every_contract_interface_parses_to_members() {

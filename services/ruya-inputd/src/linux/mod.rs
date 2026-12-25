@@ -17,13 +17,14 @@ use std::time::{Duration, Instant};
 
 use evdev::uinput::{VirtualDevice, VirtualDeviceBuilder};
 use evdev::{AbsoluteAxisType, AttributeSet, Device, EventType, FFEffectType, InputEvent, Key};
+use futures_lite::future::block_on;
 use ruya_bus::notify::{watchdog_interval, Notifier};
 
 use crate::accounts::PasswdAccounts;
 use crate::acl;
 use crate::book::{Book, DirStore};
 use crate::caps::{self, Part, Probe};
-use crate::dbus::{serve, DynBackend, Shared};
+use crate::dbus::{first_look, instance, serve, DynBackend, Look, Opened, Shared};
 use crate::identity::{self, Hardware};
 use crate::mapping::{KeyEvent, NavKey};
 use crate::marks::Marks;
@@ -31,11 +32,14 @@ use crate::nodes::{Ignored, Node};
 use crate::origin::{self, ORIGIN_PROPERTY, OWN_DIR};
 use crate::owners::Owners;
 use crate::pad::{code, Normalizer, OutEvent, PadLayout, Range, Rumble};
-use crate::routing::{Backend, Created, PadInfo, PadKey, Router, VirtualId, VirtualSpec};
+use crate::routing::{Backend, Created, Notice, PadInfo, PadKey, Router, VirtualId, VirtualSpec};
 use crate::udev::{database_properties, parse_monitor_message};
 use sys::UinputPad;
 
 const RESCAN_INTERVAL: Duration = Duration::from_secs(2);
+/// How long the start waits for the bus to say whether another process serves Input1. A running bus says it in
+/// milliseconds; at boot the socket is there before the bus is (`After=dbus.socket`), and a bus can hang.
+const FIRST_LOOK: Duration = Duration::from_secs(1);
 const TICK: Duration = Duration::from_millis(500);
 /// The tick while a button test runs: held-back axis values go out within half their interval.
 const TEST_TICK: Duration = Duration::from_millis(16);
@@ -748,7 +752,48 @@ fn run_ff(shared: Arc<Shared>, calls: mpsc::Receiver<FfCall>) {
     }
 }
 
+/// Why Input1 is not served, when only a new process can help: another one has the name, or the bus is lost.
+fn is_final(why: &ruya_bus::Error) -> bool {
+    use ruya_bus::Error::{AlreadyRunning, Bus, Lost};
+    match why {
+        AlreadyRunning(_) | Lost(_) => true,
+        Bus(_) => false,
+    }
+}
+
+/// Serves Input1, once the first look has its answer. A bus that cannot be used is asked again: the navigation keys
+/// need none. Another process of the name ends this one, however late the bus says so.
+fn serve_input1(
+    first: Result<Opened, Look>,
+    shared: &Arc<Shared>,
+    notices: &async_channel::Receiver<Notice>,
+) -> ! {
+    let mut opened = first.unwrap_or_else(block_on);
+    loop {
+        let why = match opened {
+            Ok(instance) => block_on(serve(&instance, shared.clone(), notices.clone())),
+            Err(why) => why,
+        };
+        if is_final(&why) {
+            eprintln!("ruya-inputd: fatal: {why}");
+            std::process::exit(1);
+        }
+        eprintln!("ruya-inputd: Input1 not served: {why}; retrying in 5 s");
+        thread::sleep(Duration::from_secs(5));
+        opened = block_on(instance(false));
+    }
+}
+
 pub fn run() -> io::Result<()> {
+    // First of all: the wipe below would take the devices' marks from a running service.
+    let first = block_on(first_look(Box::pin(instance(false)), FIRST_LOOK));
+    match &first {
+        Ok(Err(why)) if is_final(why) => return Err(io::Error::other(why.to_string())),
+        Ok(_) => {}
+        Err(_) => {
+            eprintln!("ruya-inputd: the bus does not answer; the navigation keys start without it")
+        }
+    }
     let notifier = Notifier::from_env();
     let (ff_tx, ff_rx) = mpsc::channel();
     let physicals: Physicals = Arc::default();
@@ -817,14 +862,7 @@ pub fn run() -> io::Result<()> {
     }
     {
         let shared = shared.clone();
-        thread::spawn(move || loop {
-            let result =
-                futures_lite::future::block_on(serve(true, shared.clone(), notices.clone()));
-            if let Err(err) = result {
-                eprintln!("ruya-inputd: Input1 not served: {err}; retrying in 5 s");
-            }
-            thread::sleep(Duration::from_secs(5));
-        });
+        thread::spawn(move || serve_input1(first, &shared, &notices));
     }
 
     let mut scanner = Scanner {
