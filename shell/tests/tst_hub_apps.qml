@@ -629,6 +629,25 @@ Item {
             verify(app)
         }
 
+        // Steam without a window of its own, its game with one: they do not start any more.
+        function test_the_window_of_a_steam_game_is_steams_too() {
+            start()
+            play("org.example.Puzzle")
+            const steamId = "com.valvesoftware.Steam"
+            Session.launch(steamId, "p2")
+            tryVerify(() => run("app:" + steamId)?.state === "running", 2000)
+            const game = Session.mockStartChild(run("app:" + steamId).instance, "steam:70")
+            tryVerify(() => Session.running.some(r => r.instance === game && r.state === "running"), 2000)
+            openHub()
+            compare(tc.shell.hubApps.find(a => a.appId === steamId).starting, true)
+            const app = createTemporaryObject(appComponent, host, { appId: "steam_app_70", pid: Session.mockPidOf(game) })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => tc.shell.windowedInstances.includes(game), 2000)
+            compare(tc.shell.hubApps.find(a => a.appId === steamId).starting, false)
+            tc.shell.removeApp(app)
+            compare(tc.shell.hubApps.find(a => a.appId === steamId).starting, false, "nor when it has gone")
+        }
+
         // ---- the texts --------------------------------------------------------------------------------------------------
 
         function test_the_state_is_paused_only_when_session1_says_so() {
@@ -638,6 +657,15 @@ Item {
             tryVerify(() => run(host.hopper).frozen === true, 2000)
             compare(rowText(host.hopper, "hubAppState"), "Paused")
             compare(rowText(host.racer, "hubAppState"), "Running", "a game nothing froze runs on behind")
+        }
+        // A frozen one says so, also before its first window (the sleep freezes those too).
+        function test_paused_goes_before_starting() {
+            start()
+            openHub()
+            const state = more => { hub().apps = [HubKeys.appRecord("org.example.Racer", "Turbo Racer", more)]; return rowText(host.racer, "hubAppState") }
+            compare(state({ frozen: true, starting: true }), "Paused")
+            compare(state({ frozen: false, starting: true }), "Starting")
+            compare(state({ frozen: false, starting: false }), "Running")
         }
         // Before its first window it is starting, and A says that it is not ready; one whose window has closed runs.
         function test_an_app_without_a_window_yet_is_starting() {
