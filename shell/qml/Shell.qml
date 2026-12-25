@@ -1591,11 +1591,13 @@ FocusScope {
             rows.push({ key: key, appId: appId, instance: run ? run.instance : "", itemId: found.id ?? "",
                         title: appId !== "" ? titleOfRun(played) : qsTr("Running app"), art: found.art ?? null, game: found.kind === "game",
                         front: front, frozen: own !== "" && mine.some(r => (r.instance === own || r.parent === own) && r.frozen === true),
-                        starting: run !== undefined && !windowedInstances.includes(run.instance) && windowOf(appId) === undefined,
+                        starting: run !== undefined && !windowedInstances.includes(run.instance)
+                                  && !shownApps.some(w => appIdOf(w) === appId && !outlived(w)),
                         started: run ? run.started : Date.now() / 1000,
                         ledgerId: notGuest && InstallationText.romOf(found) === "" ? appId : "" })
         }
-        if (quickMenuApp && !outlived(recordOf(focusedApp)))
+        const inFront = quickMenuApp ? recordOf(focusedApp) : undefined         // none while its window goes
+        if (inFront && !outlived(inFront))
             add(quickMenuApp.appId, mine.find(r => r.instance === quickMenuApp.instance), true)
         const used = r => Math.max(lastUsedAt[hubKeyOf(r.appId)] ?? 0, r.started)
         for (const run of mine.filter(r => (r.parent ?? "") === "").sort((a, b) => used(b) - used(a)))

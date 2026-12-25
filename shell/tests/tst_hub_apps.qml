@@ -667,6 +667,26 @@ Item {
             compare(state({ frozen: false, starting: true }), "Starting")
             compare(state({ frozen: false, starting: false }), "Running")
         }
+        // Started again while its old window is still there: that window is not its own.
+        function test_an_app_started_again_is_starting_under_its_old_window() {
+            start()
+            const old = play("org.example.Racer")
+            play("org.example.Puzzle")
+            tryVerify(() => tc.shell.apps.every(r => r.instance !== ""), 2000, "whose windows they are is known")
+            const first = run(host.racer).instance
+            Session.mockEndFromOutside(first)
+            tryVerify(() => run(host.racer) === undefined, 2000)
+            Session.launch("org.example.Racer", "p2")
+            tryVerify(() => run(host.racer)?.state === "running" && run(host.racer).instance !== first, 2000)
+            openHub()
+            tryVerify(() => HubKeys.rowOf(tc, host.racer) !== null, 2000)
+            compare(rowText(host.racer, "hubAppState"), "Starting")
+            tc.shell.removeApp(old)
+            compare(rowText(host.racer, "hubAppState"), "Starting", "and when it has gone")
+            const app = createTemporaryObject(appComponent, host, { appId: "org.example.Racer", pid: Session.mockPidOf(run(host.racer).instance) })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => rowText(host.racer, "hubAppState") === "Running", 2000, "its own window")
+        }
         // Before its first window it is starting, and A says that it is not ready; one whose window has closed runs.
         function test_an_app_without_a_window_yet_is_starting() {
             start()
