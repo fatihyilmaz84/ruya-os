@@ -33,6 +33,7 @@ Item {
         ToastLayer { width: 1920; height: 460; u: 1; marginX: 96; marginY: 54 }
     }
 
+    SignalSpy { id: adjustedSpy; target: Audio; signalName: "adjusted" }
     SignalSpy { id: joinSpy; target: Input; signalName: "joinFinished" }
 
     TestCase {
@@ -302,7 +303,9 @@ Item {
         // ---- the volume OSD ----------------------------------------------------------------------------------------------
 
         function showOsd() {
+            adjustedSpy.clear()
             Audio.setVolume(Audio.volume === 40 ? 45 : 40)
+            tryCompare(adjustedSpy, "count", 1)          // it may show already: the press has arrived
             tryCompare(osd(), "opacity", 1, 2000, "the OSD shows")
         }
         function osdGone() { tryVerify(() => !osd().visible, 5000, "the OSD has gone") }

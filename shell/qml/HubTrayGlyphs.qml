@@ -7,7 +7,7 @@ Row {
     id: glyphs
 
     property real u: 1
-    readonly property bool micMuted: Audio.inputMuted && Audio.inputs.length > 0
+    readonly property bool micMuted: Audio.inputMuted       // false while there is no microphone (Devices1)
     // How wide it is while it shows (a hidden Row has no width).
     readonly property real fullWidth: network.width + (micMuted ? spacing + mic.width : 0)
 
