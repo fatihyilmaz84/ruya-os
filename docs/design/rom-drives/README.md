@@ -1,8 +1,8 @@
 # Games on a drive
 
-Boards for RUY-2240 (2026-12-25): games (ROMs) that live on a USB or second drive (ADR-048 A42). **A proposal: the owner
-has not approved it and nothing here is built.** The text for the specs is in `spec-proposal.md`, the three builder
-tickets are in `tickets.md`, the sentences for every answer are below under Copy.
+Boards for RUY-2240 (2026-12-25): games (ROMs) that live on a USB or second drive (ADR-048 A42). **Approved by the owner
+on 2026-12-25 with the recommended answer to all five questions; nothing here is built yet.** The rules are in `04-design-system.md` 5.18 and
+`02-shell.md` 1.12, the builder tickets are in Paper Plane, the sentences for every answer are below under Copy.
 
 This folder is **repo only**: it is on no canvas on claude.ai. Drives, games and apps are invented, the covers are
 coloured cards with a letter.
