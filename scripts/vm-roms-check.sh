@@ -2811,7 +2811,7 @@ move_listed_cut() {
 }
 # many_plant: the small games on the drive, one file each that says which it is.
 many_plant() {
-    as ruya-shell sh -c 'umask 022; n=0; while [ "$n" -lt "$3" ]; do d="$1/$2$(printf %024x "$n")"; { mkdir -p "$d" && printf "ruya-check-many-%s" "$n" > "$d/many.nes"; } || exit 1; n=$((n + 1)); done' \
+    as ruya-shell sh -c 'umask 022; for n in $(seq 0 "$(($3 - 1))"); do d="$1/$2$(printf %024x "$n")"; { mkdir -p "$d" && printf "ruya-check-many-%s" "$n" > "$d/many.nes"; } || exit 1; done' \
         sh "$ram_mp/RuyaOS/ROMs/$sys" "$many_ids" "$many_n" || { bad "ruya-shell cannot write the small games to $ram_mp"; return 1; }
 }
 # many_are <when>: each of them is in the index once, whole at that place, and nowhere else.
