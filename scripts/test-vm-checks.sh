@@ -1521,6 +1521,63 @@ printf '%s\n' "$k_other" "$k_thaw" > "$tmp/killed.log"
 out="$(runkill)"
 expect_contains "judge_killed_end: another instance's AppExited does not count" "$out" "FAIL: no AppExited for ruya-app-ruya-p1-a.service in the signals"
 expect_contains "judge_killed_end: no AppExited returns 1" "$out" "rc=1"
+# RUY-2300: Session1.Kill of a frozen X11 app. A fake manager that, killed while the unit is frozen, stops answering (the
+# Dell: it waits for the ExecStopPost it started in the frozen cgroup) unless the service thawed the unit first.
+kfxsrc="$tmp/kill-frozen-x11.sh"
+{ sed -n '/^# --- judge_killed_end begin/,/^# --- judge_killed_end end/p' "$here/vm-session-check.sh"
+  sed -n '/^# --- wait_fstate begin/,/^# --- wait_unit_gone end/p' "$here/vm-session-check.sh"
+  sed -n '/^# --- kill_frozen_x11 begin/,/^# --- kill_frozen_x11 end/p' "$here/vm-session-check.sh"; } > "$kfxsrc"
+runkfx() { # <yes|no: the service thaws before the kill> [the unit's ExecStopPost]
+    rm -rf "$tmp/kfx"; mkdir -p "$tmp/kfx"
+    KFX_THAWS="$1" KFX_POST="${2-x11-cleanup}" bash -c '
+ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; sleep() { :; }
+work="$1/kfx"; user=ruya-p1 pid=p1 x11_sleeper=x.App; : > "$work/signals.log"
+launch() { echo "{\"member\":\"AppStarted\",\"data\":[\"u.service\",\"x.App\"]}" >> "$work/signals.log"; echo u.service; }
+unit_of() { cat; }
+wait_sig() { grep -E -q "$1" "$work/signals.log" && ok "$3" || { bad "$3"; return 1; }; }
+fstate() { [ -e "$work/frozen" ] && echo frozen || echo running; }
+freeze_app() { touch "$work/frozen"; echo "s \"ok\""; }
+kill_app() {
+    echo "s \"ok\""
+    if [ "$KFX_THAWS" = no ]; then touch "$work/stuck"; return; fi
+    rm -f "$work/frozen"; echo "{\"member\":\"AppExited\",\"data\":[\"u.service\",\"x.App\",9,\"killed\"]}" >> "$work/signals.log"
+}
+timeout() { shift; "$@"; }
+id() { echo 1001; }
+ps() { echo "Ds kernel_clone"; }
+journalctl() { [ "$KFX_THAWS" = no ] || echo "ruya-session: thawed u.service app-x-1.scope (before the kill)"; }
+systemctl() {
+    echo "systemctl $*" >> "$work/sc.log"
+    case "$*" in
+        *"show user@1001.service"*) echo 42;;
+        "kill -s "*) ;;
+        "kill "*) rm -f "$work/stuck";;
+        *ControlGroup*) echo "/user.slice/user-1001.slice/user@1001.service/app.slice/u.service";;
+        *ExecStopPost*) echo "ExecStopPost=$KFX_POST";;
+        *is-active*) echo inactive;;
+        *"-p Version"*) [ ! -e "$work/stuck" ];;
+    esac
+}
+. "$2"; . "$3"; trap - EXIT; kill_frozen_x11; echo "rc=$? held=$held_shell"; grep "^systemctl kill" "$work/sc.log"' _ "$tmp" "$trapsrc" "$kfxsrc" 2>&1
+}
+out="$(runkfx yes)"
+expect_contains "kill_frozen_x11: a kill that thaws first leaves the manager answering" "$out" "PASS: the manager of ruya-p1 answers"
+expect_contains "kill_frozen_x11: and ends killed" "$out" "PASS: reason killed"
+expect_lacks "kill_frozen_x11: a good run has no FAIL" "$out" "FAIL"
+expect_lacks "kill_frozen_x11: a good run kills nothing through PID 1" "$out" "--kill-subgroup"
+expect_contains "kill_frozen_x11: the shell is held, then released" "$out" $'rc=0 held=no\nsystemctl kill -s STOP ruya-compositor@tty1\nsystemctl kill -s CONT ruya-compositor@tty1'
+out="$(runkfx no)"
+expect_contains "kill_frozen_x11: a kill without the thaw fails: no AppExited" "$out" "FAIL: AppExited of the frozen app after Kill"
+expect_contains "kill_frozen_x11: and the manager that hangs is named, with its state" "$out" "FAIL: the manager of ruya-p1 gives no answer within 5 s (Ds kernel_clone)"
+expect_contains "kill_frozen_x11: a hung manager is freed through PID 1" "$out" "systemctl kill --signal=SIGKILL --kill-whom=cgroup --kill-subgroup=app.slice/u.service user@1001.service"
+expect_contains "kill_frozen_x11: a hung manager returns 1" "$out" "rc=1 held=no"
+out="$(runkfx yes "")"
+expect_contains "kill_frozen_x11: a unit without an ExecStopPost proves nothing" "$out" "FAIL: its unit has no ExecStopPost: the Kill below tests nothing"
+for want in 'ensure_signed_in && flatpak install' '        kill_frozen_x11' 'drop_test_apps "$x11_sleeper" "$wclient"'; do
+    printf '%s\n' "$fk_src" | grep -q -F "$want" && pass "frozen-kill runs: $want" || fail "frozen-kill does not run: $want"
+done
+grep -q -F '[ "$id" = "$x11_sleeper" ] && sockets=(--socket=x11)' "$here/vm-session-check.sh" \
+    && pass "the X11 sleeper has the x11 socket alone" || fail "vm-session-check.sh: the X11 sleeper is not built with the x11 socket"
 # judge_adopted_frozen: what the restarted ruya-session lists of an adopted frozen run, and its unit's FreezerState.
 runadopt() { printf '%s' "$1" | bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; . '$killsrc'; judge_adopted_frozen ruya-app-ruya-p1-a.service $2; echo \"rc=\$?\"" 2>&1; }
 a_json() { printf '{"type":"aa{sv}","data":[[{"instance":{"type":"s","data":"ruya-app-ruya-p1-a.service"},"frozen":{"type":"b","data":%s}}]]}' "$1"; }
