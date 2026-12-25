@@ -1,5 +1,5 @@
 //! GameData1's `Move` as a job (ADR-048 A42 points 8 to 10, RUY-2277): what a call moves ([`asked`], from
-//! the index in memory alone), and the job on its own thread ([`MoveJob`]), which has the engine
+//! the index in memory alone; [`counted`] is the same for the player's card), and the job on its own thread ([`MoveJob`]), which has the engine
 //! (`relocate.rs`) do it and writes down in the job table what the engine tells.
 //!
 //! **Progress.** A byte counts half when it is copied and half when it is read back; what is not copied of
@@ -10,6 +10,7 @@
 //! service stopped under still counts it.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::io;
 use std::time::Instant;
 
@@ -18,7 +19,7 @@ use ruya_jobs::record::{STATUS_CANCELLED, STATUS_FAILED, STATUS_OK};
 
 use crate::collection::{Collection, Shared};
 use crate::fsio::{CollectionFs, StateStore};
-use crate::index::{is_location, Entry, ManageFilter, INTERNAL_LOCATION};
+use crate::index::{is_location, Entry, ManageFilter, Place, INTERNAL_LOCATION};
 use crate::jobs::{Control, Jobs};
 use crate::locations::DriveSource;
 use crate::relocate::{relocate, Ended, Limits, Move, Told};
@@ -45,27 +46,26 @@ impl Asked {
 
     /// The bytes of the files of every entry.
     pub fn bytes(&self) -> u64 {
-        self.entries
-            .iter()
-            .fold(0, |sum, e| sum.saturating_add(e.bytes()))
+        bytes_of(&self.entries)
     }
 }
 
-/// The entries of `filter` that are not at `location`, in the index's order; `None` when there are none.
-/// `InvalidArgument` for a location of neither form, `Failed` for an index that could not be read,
-/// `NotFound` for a location that is not there, `Unavailable` when its drive is not and `ReadOnly` when
-/// nothing can be written to it. One pass over the index, and no drive is asked.
-pub fn asked(
-    c: &Collection,
+/// The entries of `filter` that are not at `location`, in the index's order, and that location; `None` is the
+/// internal collection. `InvalidArgument` for a location of neither form, `Failed` for an index that could not
+/// be read, `NotFound` for a location that is not there, `Unavailable` when its drive is not and `ReadOnly`
+/// when nothing can be written to it. One pass over the index, and no drive is asked. The one answer to which
+/// games a move is about: [`asked`] and [`counted`] both take it.
+fn selected<'a>(
+    c: &'a Collection,
     filter: &ManageFilter,
     location: &str,
-) -> Result<Option<Asked>, Status> {
+) -> Result<(Vec<&'a Entry>, Option<&'a Place>), Status> {
     if !is_location(location) {
         return Err(Status::InvalidArgument);
     }
     let index = c.index()?;
-    let (target, title) = match location {
-        INTERNAL_LOCATION => (None, String::new()),
+    let target = match location {
+        INTERNAL_LOCATION => None,
         id => {
             let place = index.places().iter().find(|p| p.id == id);
             let place = place.ok_or(Status::NotFound)?;
@@ -73,17 +73,73 @@ pub fn asked(
             if at.read_only {
                 return Err(Status::ReadOnly);
             }
-            (Some(place.id.clone()), place.name.clone())
+            Some(place)
         }
     };
     let is_here = |e: &Entry| c.reach(e).is_here();
-    let goes = |e: &&Entry| e.place() != target.as_deref() && filter.takes(e, &is_here);
-    let entries: Vec<Entry> = index.all().iter().filter(goes).cloned().collect();
-    Ok((!entries.is_empty()).then_some(Asked {
-        entries,
-        target,
-        title,
+    let at = target.map(|place| place.id.as_str());
+    let goes = |e: &&Entry| e.place() != at && filter.takes(e, &is_here);
+    Ok((index.all().iter().filter(goes).collect(), target))
+}
+
+/// What a move of `filter` to `location` moves, `None` when nothing has to; refused as [`selected`] says.
+pub fn asked(
+    c: &Collection,
+    filter: &ManageFilter,
+    location: &str,
+) -> Result<Option<Asked>, Status> {
+    let (entries, target) = selected(c, filter, location)?;
+    Ok((!entries.is_empty()).then(|| Asked {
+        entries: entries.into_iter().cloned().collect(),
+        target: target.map(|place| place.id.clone()),
+        title: target.map(|place| place.name.clone()).unwrap_or_default(),
     }))
+}
+
+/// `CountMove`: what the player is told before a move.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Counted {
+    /// The entries that would be moved, and the bytes of their files.
+    pub entries: u32,
+    pub bytes: u64,
+    /// The entries that stay where they are, because no connected drive has them.
+    pub away: u32,
+    /// The entries that stay where they are, because nothing can be written to their drive.
+    pub readonly: u32,
+    /// The one location `entries` are at; "" when there are several, or no entries.
+    pub from: String,
+}
+
+/// The entries [`asked`] takes for the same `filter` and `location`, counted by what the job does with them as
+/// the drives are now (`relocate` refuses those of a drive that is away or read-only); refused as that is.
+pub fn counted(c: &Collection, filter: &ManageFilter, location: &str) -> Result<Counted, Status> {
+    let (entries, _) = selected(c, filter, location)?;
+    let (here, away): (Vec<&Entry>, Vec<&Entry>) =
+        entries.into_iter().partition(|e| c.reach(e).is_here());
+    let locked = |e: &&Entry| {
+        let at = e.place().and_then(|id| c.presence().at(id));
+        at.is_some_and(|at| at.read_only)
+    };
+    let (readonly, moves): (Vec<&Entry>, Vec<&Entry>) = here.into_iter().partition(locked);
+    let count = |entries: &[&Entry]| u32::try_from(entries.len()).unwrap_or(u32::MAX);
+    let from: BTreeSet<&str> = moves.iter().map(|e| e.location()).collect();
+    Ok(Counted {
+        entries: count(&moves),
+        bytes: bytes_of(moves.iter().copied()),
+        away: count(&away),
+        readonly: count(&readonly),
+        from: match from.first() {
+            Some(one) if from.len() == 1 => (*one).to_owned(),
+            _ => String::new(),
+        },
+    })
+}
+
+/// The bytes of the files of `entries`.
+fn bytes_of<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> u64 {
+    entries
+        .into_iter()
+        .fold(0, |sum, e| sum.saturating_add(e.bytes()))
 }
 
 /// The job `id` of the table, which runs, and what its engine works on.
@@ -437,5 +493,178 @@ mod tests {
         presence(&|p| p.detach(PLACE, &at.seen));
         assert_eq!(asked_for(&b, &[], PLACE), Err(Status::Unavailable));
         assert_eq!(b.drives.opens.get(), opens, "a drive was opened");
+    }
+
+    /// The card's numbers are the job's (RUY-2290): for every filter and target, `counted` and `asked` name the
+    /// same entries or refuse alike, with the games that need a system and without those at the target. The ones
+    /// no connected drive has are `away` alone, and `from` is one place or none.
+    #[test]
+    fn the_count_is_of_the_entries_a_move_takes() {
+        let mut b = Bench::new();
+        let small = b.small.clone();
+        let there = asked_for(&b, &[&small], PLACE).unwrap().unwrap();
+        run(&mut b, there, &nothing);
+        // `of`: (entries, away, from) of every entry's move to the other drive.
+        let agree = |b: &Bench, what: &str| {
+            let c = b.w.collection.read().unwrap();
+            let texts = |list: &[&str]| -> Vec<Option<String>> {
+                let some = list.iter().map(|s| Some((*s).to_owned()));
+                std::iter::once(None).chain(some).collect()
+            };
+            let ids = [
+                None,
+                Some(vec![small.clone()]),
+                Some(vec![small.clone(), b.discs.clone(), "9".repeat(32)]),
+                Some(vec!["9".repeat(32)]),
+            ];
+            let states = [
+                None,
+                Some(EntryState::Unidentified),
+                Some(EntryState::NeedsSystem),
+                Some(EntryState::Unavailable),
+            ];
+            let mut moves = 0;
+            for system in texts(&["nes", "psx"]) {
+                for ids in &ids {
+                    for place in texts(&[INTERNAL_LOCATION, PLACE, PLACE2]) {
+                        for state in states {
+                            let filter = ManageFilter::new(
+                                system.clone(),
+                                ids.clone(),
+                                place.clone(),
+                                state,
+                            )
+                            .unwrap();
+                            for to in [INTERNAL_LOCATION, PLACE, PLACE2, &"9".repeat(32), "STICK"] {
+                                let asked = asked(&c, &filter, to);
+                                let counted = counted(&c, &filter, to);
+                                let what = format!("{what}: {filter:?} to {to}");
+                                let (asked, counted) = match (asked, counted) {
+                                    (Ok(asked), Ok(counted)) => (asked, counted),
+                                    (asked, counted) => {
+                                        assert_eq!(asked.err(), counted.err(), "{what}");
+                                        continue;
+                                    }
+                                };
+                                let all = asked.map(|a| a.entries).unwrap_or_default();
+                                let (here, away): (Vec<Entry>, Vec<Entry>) =
+                                    all.into_iter().partition(|e| c.reach(e).is_here());
+                                let n = |list: &[Entry]| list.len() as u32;
+                                let bytes: u64 = here.iter().map(Entry::bytes).sum();
+                                assert_eq!(
+                                    (counted.entries, counted.bytes, counted.away),
+                                    (n(&here), bytes, n(&away)),
+                                    "{what}"
+                                );
+                                let one = here.first().map_or("", Entry::location);
+                                let one = here.iter().all(|e| e.location() == one).then_some(one);
+                                assert_eq!(counted.from, one.unwrap_or_default(), "{what}");
+                                moves += here.len() + away.len();
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(moves > 0, "{what}: nothing would be moved");
+            let every = ManageFilter::new(None, None, None, None).unwrap();
+            let c = counted(&c, &every, PLACE2).unwrap();
+            assert_eq!(c.readonly, 0, "{what}");
+            (c.entries, c.away, c.from)
+        };
+        let all = |from: &str, entries, away| (entries, away, from.to_owned());
+        assert_eq!(agree(&b, "all there"), all("", 3, 0), "from two places");
+
+        let shared = Arc::clone(&b.w.collection);
+        let at = shared.read().unwrap().presence().at(PLACE).unwrap().clone();
+        let change = |change: &dyn Fn(&mut crate::locations::Presence)| {
+            shared.change_presence(|p| change(p)).unwrap();
+        };
+        // Its folder is gone from the drive that is there, then the drive is away.
+        let mut gone = at.clone();
+        gone.gone.insert(small.clone());
+        change(&|p| p.attach(PLACE, gone.clone()));
+        assert_eq!(agree(&b, "gone"), all(INTERNAL_LOCATION, 2, 1));
+        change(&|p| p.detach(PLACE, &at.seen));
+        assert_eq!(agree(&b, "away"), all(INTERNAL_LOCATION, 2, 1));
+    }
+
+    /// The card's numbers are what the job then does (RUY-2290): of one selection with a game that can go, one
+    /// that is at the target already and one on another drive, for each way that drive can be. The job moves
+    /// `entries` and `bytes`, and its problems are the `away` and `readonly` ones.
+    #[test]
+    fn the_count_is_what_the_job_moves() {
+        type Prepare = fn(&mut Bench);
+        let ways: [(&str, Prepare, [u32; 3], &[&str]); 4] = [
+            ("there", |_| (), [2, 0, 0], &[]),
+            (
+                "away",
+                |b| {
+                    b.drives.mounts.borrow_mut().remove("STICK");
+                },
+                [1, 1, 0],
+                &["drive-gone"],
+            ),
+            (
+                "read-only",
+                |b| {
+                    b.drives.locked.borrow_mut().insert("STICK".into());
+                },
+                [1, 0, 1],
+                &["drive-read-only"],
+            ),
+            (
+                "folder gone",
+                |b| {
+                    let set = b.drives.home("STICK").join("nes").join(&b.small);
+                    std::fs::remove_dir_all(set).unwrap();
+                },
+                [1, 1, 0],
+                &["source-changed"],
+            ),
+        ];
+        for (what, prepare, [entries, away, readonly], problems) in ways {
+            let mut b = Bench::new();
+            let (small, headed) = (b.small.clone(), b.headed.clone());
+            for (id, to) in [(&small, PLACE), (&headed, PLACE2)] {
+                let asked = asked_for(&b, &[id], to).unwrap().unwrap();
+                run(&mut b, asked, &nothing);
+            }
+            prepare(&mut b);
+            // The drives are plugged in again, so that the service sees them as they are now.
+            crate::locations::tests::see(&b.w.collection, &[]);
+            b.attach();
+            let every = ManageFilter::new(None, None, None, None).unwrap();
+            let count =
+                |b: &Bench, to: &str| counted(&b.w.collection.read().unwrap(), &every, to).unwrap();
+            let told = count(&b, PLACE2);
+            assert_eq!(
+                (told.entries, told.away, told.readonly),
+                (entries, away, readonly),
+                "{what}"
+            );
+            let from = if entries == 1 { INTERNAL_LOCATION } else { "" };
+            assert_eq!(told.from, from, "{what}");
+
+            let asked = asked_for(&b, &[], PLACE2).unwrap().unwrap();
+            let job = run(&mut b, asked, &nothing).job;
+            assert_eq!(job.status, STATUS_OK, "{what}");
+            let moved = (u64::from(told.entries), told.bytes);
+            assert_eq!((job.moved.into(), job.bytes_moved), moved, "{what}");
+            let named = job.refusals.named().iter();
+            let named: Vec<&str> = named.map(|p| p.code.name()).collect();
+            assert_eq!(named, problems, "{what}");
+
+            // Only the game that cannot go is left: `entries` is 0, and a job moves nothing.
+            let left = count(&b, PLACE2);
+            assert_eq!(
+                (left.entries, left.bytes, left.from.as_str()),
+                (0, 0, ""),
+                "{what}"
+            );
+            assert_eq!((left.away, left.readonly), (away, readonly), "{what}");
+            if let Some(asked) = asked_for(&b, &[], PLACE2).unwrap() {
+                assert_eq!(run(&mut b, asked, &nothing).job.moved, 0, "{what}");
+            }
+        }
     }
 }

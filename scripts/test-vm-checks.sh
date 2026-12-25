@@ -6101,6 +6101,31 @@ def apps_running():
     return open(door_apps).read().split() if os.path.exists(door_apps) else []
 def door_log(app):
     return os.path.join(rt, "home", ".var", "app", app, "data", "platform.log")
+if tool == "manager":
+    # RUY-2290 (drive-door): the ROM Manager's probe, its words after its user and folder. dd_open: the door serves the drives'
+    # requests; dd_half: AddLocation alone; dd_deaf: it hears no answer; dd_no_job: the answer has no job.
+    import time
+    calls_p, requests = os.path.join(rt, "door-calls"), os.path.join(rt, "door-requests")
+    request = ""
+    for word in sys.argv[2:]:
+        if word == "drives":
+            for member in ("Move", "AddLocation", "RemoveLocation"):
+                serves = "dd_open" in bugs or ("dd_half" in bugs and member == "AddLocation")
+                print("manage %s %s" % (member, "invalid-argument" if serves else "error org.freedesktop.DBus.Error.UnknownMethod"), flush=True)
+        elif word.startswith("Move="):
+            open(requests, "a").write("x")
+            request = "request-%d" % os.path.getsize(requests)
+            print("manage Move ok " + request, flush=True)
+        elif word.startswith("response="):
+            end, said = time.monotonic() + float(word[len("response="):]), []
+            while not said and time.monotonic() < end:
+                calls = open(calls_p, encoding="utf-8").read().splitlines() if os.path.exists(calls_p) else []
+                said = [c.split()[1:] for c in calls if c.split()[:2] == ["AnswerManage", request]]
+                time.sleep(0.02)
+            if "dd_no_job" in bugs:
+                said = [s[:2] for s in said]
+            print("response none" if "dd_deaf" in bugs or not said else "response " + " ".join(said[0]), flush=True)
+    sys.exit(0)
 if tool == "doorapp":
     # door_failed: OpenRom answers failed for the absent drive; door_tells: B learns that the game is on one; door_leaks: the
     # record has the location; door_stays: available stays true; door_lost: the game does not open again; door_signal: A is
@@ -6556,6 +6581,17 @@ if tool == "busctl":
                 sys.exit(0)
             print(json.dumps(var("saa{sv}", ["ok", [{"file": var("s", "large.nes"), "member": var("s", "large.nes"), "reason": var("s", "too-large"), "code": var("s", c)}
                                                     for c in job["problems"]]])))
+        sys.exit(0)
+    if member == "CountMove" and place and who == "ruya-shell":
+        # RUY-2290: of the ids, those that are not there already. cm_away: the drive that is out counts as in.
+        rest = args[args.index(member) + 1:]
+        doc = json.load(open(os.path.join(rt, "state", "index.json"), encoding="utf-8"))
+        ids, to = rest[5:5 + int(rest[4])], rest[-1]
+        asked = [e for e in doc["entries"] if e["id"] in ids and e.get("location", "internal") != to]
+        here = [e for e in asked if there or "location" not in e or "cm_away" in bugs]
+        froms = {e.get("location", "internal") for e in here}
+        print('sutuus "ok" %d %d %d 0 "%s"' % (len(here), sum(m["size"] for e in here for m in e["members"]), len(asked) - len(here),
+                                            froms.pop() if len(froms) == 1 else ""))
         sys.exit(0)
     if member == "Move" and place and who == "ruya-shell":
         # mv_two_copies: the old copy stays; mv_half: the new one is cut off; mv_plan_left: the plan stays; mv_touches: a file of
@@ -7025,7 +7061,7 @@ if tool == "busctl":
     elif member == "OpenEntry":
         allowed = who in ("root", "ruya-shell", "ruya-platform") or (who == "ruya-library" and "library_open" in bugs)
         print('sa(sh) "invalid-argument" 0' if allowed else denied)
-    elif member in ("Delete", "Move", "LocationDrives", "AddLocation", "RemoveLocation"):
+    elif member in ("Delete", "Move", "CountMove", "LocationDrives", "AddLocation", "RemoveLocation"):
         # RUY-1399: the shell's members (org.ruyaos.Caller "shell"); Move of a word that is no location.
         allowed = (who == "root" or (who == "ruya-shell" and "shell_denied" not in bugs)
                    or (who == "ruya-platform" and member == "Delete" and "platform_delete" in bugs))
@@ -7034,7 +7070,7 @@ if tool == "busctl":
         elif member == "LocationDrives":
             print('saa{sv} "ok" 0')
         elif member != "Delete":
-            print({"Move": 'ss "invalid-argument" ""'}.get(member, "Call failed: Unknown method '%s'" % member))
+            print({"Move": 'ss "invalid-argument" ""', "CountMove": 'sutuus "invalid-argument" 0 0 0 0 ""'}.get(member, "Call failed: Unknown method '%s'" % member))
         else:
             import json, shutil
             rest = args[args.index(member) + 1:]
@@ -8456,11 +8492,16 @@ signed_in() { pid=p1; user=ruya-p1; home="$rt/home"; }
 runuser() { while [ "\$1" != -- ]; do shift; done; shift; "\$@"; }
 setup_apps() { case ",\${FAKE_BUG:-}," in *,door_no_apps,*) bad "flatpak install of the test apps failed"; return 1 ;; esac; ok "test apps installed"; }
 drop_apps() { echo dropped >> "$rt/door-calls"; }
+role_of() { case ",\${FAKE_BUG:-}," in *,dd_standard,*) echo standard ;; *) echo admin ;; esac; }
+rm_launch() { inst=ruya-app-manager.service; dir="$rt/manager"; echo "rm_launch" >> "$rt/door-calls"; ok "Launch the ROM Manager"; }
+mg_ask() { shift 2; "$realpy" "$rt/fake.py" manager "\$@"; }
 wait_line() { "$realpy" "$rt/fake.py" doorapp; grep -qsE "\$2" "\$(log_of "\$1")"; }
 SHIMEOF
 printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
 mkdir -p "$rt/sys/class/scsi_device/3:0:0:0/device" "$rt/sys/class/scsi_host/host3"
-door() { rm -rf "$rt/home" "$rt/door-apps" "$rt/door-calls" "$rt/pulled"; ROMS_PLAT_CHECK="$rt/plat-check.sh" roms drive-door; }
+# What the fake Move reads: a disk that is not slowed.
+mkdir -p "$rt/scsi_debug" "$rt/sys/block/ntfs-disk"; : > "$rt/scsi_debug/ndelay"; echo "1 0 100 0 0" > "$rt/sys/block/ntfs-disk/stat"
+door() { rm -rf "$rt/home" "$rt/door-apps" "$rt/door-calls" "$rt/door-requests" "$rt/pulled" "$rt/move-job"; ROMS_PLAT_CHECK="$rt/plat-check.sh" roms drive-door; }
 out="$(door)"
 for want in "at the service's start, the game is available" "with the drive in, A's ListRoms has the game with available true and no key but" \
     "with the drive in, A's OpenRom of the game: ok 1 drive.nes=" "with the drive in, B, without a grant, is not-allowed for the game as for" \
@@ -8468,9 +8509,12 @@ for want in "at the service's start, the game is available" "with the drive in, 
     "pulled out, A's OpenRom of the game: unavailable 0" "pulled out, A's OpenRom of an id no entry has: not-allowed" \
     "pulled out, B, without a grant, is not-allowed for the game as for" "plugged in again, the game is available" \
     "plugged in again, A's ListRoms has the game with available true and no key but" "plugged in again, A's OpenRom of the game: ok 1 drive.nes=" \
-    "no signal told A that" "no signal told B that"; do
+    "no signal told A that" "no signal told B that" "with the drive in, CountMove says so" "pulled out, CountMove says so" \
+    "the door serves none of Move, AddLocation and RemoveLocation yet"; do
     expect_contains "roms drive-door: $want" "$out" "PASS: $want"
 done
+expect_contains "roms drive-door: a door that is shut skips the Move, and says so" "$out" "SKIP: a Move the ROM Manager asks for"
+grep -q '^AnswerManage' "$rt/door-calls" && fail "roms drive-door: answered a request nobody could make" || pass "roms drive-door: a door that is shut is asked for no Move"
 expect_contains "roms drive-door: ends passed" "$out" "ALL CHECKS PASSED"
 expect_lacks "roms drive-door: no FAIL when all is well" "$out" "FAIL"
 [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/door-instances" ] && [ ! -s "$rt/door-apps" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
@@ -8487,6 +8531,28 @@ for case in "door_no_apps:FAIL: flatpak install of the test apps failed" "door_r
     expect_contains "roms drive-door: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
     [ "$(tail -n 1 "$rt/door-calls")" = dropped ] && [ ! -e "$rt/ntfs-disk" ] \
         && pass "roms drive-door: ${case%%:*} leaves no app and no disk" || fail "roms drive-door: ${case%%:*} left an app or the disk"
+done
+# RUY-2290: a door that serves the three requests: a Move refused, then one confirmed.
+out="$(FAKE_BUG=dd_open door)"
+for want in "the ROM Manager's Move, AddLocation and RemoveLocation judge their arguments" "refused, the ROM Manager's Move is a request" \
+    "refused, the ROM Manager hears cancelled" "refused, the game is where it was" "confirmed, the ROM Manager's Move is a request" \
+    "confirmed, the job ends ok" "confirmed, the ROM Manager hears ok and the job" "confirmed, the index has the game in the console" \
+    "confirmed, the game in the console is whole" "confirmed, nothing of it is left on the drive"; do
+    expect_contains "roms drive-door, served: $want" "$out" "PASS: $want"
+done
+expect_contains "roms drive-door, served: ends passed" "$out" "ALL CHECKS PASSED"
+expect_lacks "roms drive-door, served: nothing is skipped" "$out" "SKIP"
+[ "$(grep '^AnswerManage' "$rt/door-calls" | paste -sd, -)" = "AnswerManage request-1 cancelled ,AnswerManage request-2 ok job-1" ] \
+    && [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/door-manager" ] && [ "$(tail -n 1 "$rt/door-calls")" = dropped ] \
+    && pass "roms drive-door, served: each request is answered once and nothing is left" || fail "roms drive-door, served: $(cat "$rt/door-calls")"
+for case in "dd_half:FAIL: Move, AddLocation and RemoveLocation of the ROM Manager: 'Move error" "dd_standard:FAIL: p1 is 'standard'" \
+    "cm_away:FAIL: pulled out, CountMove says so" "dd_open,dd_deaf:FAIL: refused, the ROM Manager heard 'response none'" \
+    "dd_open,dd_no_job:FAIL: confirmed, the ROM Manager heard 'response request-2 ok'" \
+    "dd_open,mv_refused:FAIL: confirmed, Move answers" "dd_open,mv_two_copies:FAIL: confirmed, nothing of it is left on the drive" \
+    "dd_open,mv_half:FAIL: confirmed, the game in the console is not what it was"; do
+    out="$(FAKE_BUG="${case%%:*}" door)"
+    expect_contains "roms drive-door: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "roms drive-door: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 # A drive-door that was killed: its file of instances is there. `clean` takes the apps and the key; without that file it
 # touches no app (vm-platform-check.sh calls it with its own installed).
@@ -8555,7 +8621,7 @@ printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
 out="$(roms manage)"
 for want in "PASS: ruya-platform may not call CountEntries" "PASS: ruya-platform may not call EntriesOn" "PASS: ruya-platform may not call Delete" \
     "PASS: ruya-platform may not call Move" "PASS: ruya-platform may not call AddLocation" "PASS: ruya-platform may not call RemoveLocation" \
-    "PASS: ruya-platform may not call Import" "PASS: ruya-shell may call Delete" "PASS: ruya-shell may call Move" "PASS: ruya-platform may not call LocationDrives" "PASS: ruya-shell may call LocationDrives" \
+    "PASS: ruya-platform may not call Import" "PASS: ruya-shell may call Delete" "PASS: ruya-shell may call Move" "PASS: ruya-platform may not call CountMove" "PASS: ruya-shell may call CountMove" "PASS: ruya-platform may not call LocationDrives" "PASS: ruya-shell may call LocationDrives" \
     "PASS: ruya-shell may call AddLocation" "PASS: ruya-shell may call RemoveLocation" \
     "PASS: ruya-platform may call ManageList" "PASS: ruya-platform may call ManageSystems" "PASS: ruya-platform may call Candidates" \
     "PASS: ruya-platform may call GetSettings" "PASS: ruya-platform may call SetSetting" "PASS: ruya-platform may call ListLocations" \

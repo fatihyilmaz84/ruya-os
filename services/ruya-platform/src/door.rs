@@ -548,6 +548,8 @@ impl Platform {
         if !self.active.is_empty() && self.active != active && !gone.contains(&self.active) {
             self.registry.profile_left(&self.active);
         }
+        self.registry
+            .admins_read(&|profile| known.admins.contains(profile));
         self.by_instance.forget_full(now);
         let removed = match self.store.retain(&known.ids) {
             Ok(removed) => removed,

@@ -310,6 +310,7 @@ pub fn args_dict(args: &Args) -> Dict {
                 ArgValue::Str(s) => Value::from(s.clone()),
                 ArgValue::Bool(b) => Value::from(*b),
                 ArgValue::Strs(l) => Value::from(l.clone()),
+                ArgValue::Dict(d) => Value::from(args_dict(d)),
                 ArgValue::Other => return None,
             };
             OwnedValue::try_from(value).ok().map(|v| (key.clone(), v))

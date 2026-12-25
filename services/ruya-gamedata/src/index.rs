@@ -68,7 +68,7 @@
 //! systems.toml stops listing comes back). The index keeps no crc32 or md5 (identification matches
 //! the primary member's sha1 alone): a record's hashes hold the sha1 only.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -1153,8 +1153,9 @@ pub struct Held {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filter {
     system: Option<String>,
-    sha1s: Option<Vec<String>>,
-    ids: Option<Vec<String>>,
+    // Sets: every entry of the index is looked up in them.
+    sha1s: Option<HashSet<String>>,
+    ids: Option<HashSet<String>>,
 }
 
 impl Filter {
@@ -1182,7 +1183,12 @@ impl Filter {
                 }
             }
         }
-        Ok(Filter { system, sha1s, ids })
+        let set = |list: Option<Vec<String>>| list.map(HashSet::from_iter);
+        Ok(Filter {
+            system,
+            sha1s: set(sha1s),
+            ids: set(ids),
+        })
     }
 
     /// An entry that needs a system is taken by no filter (module docs).
@@ -2212,6 +2218,18 @@ pub(crate) mod tests {
             ids_of(index.page(&Filter::default(), 0, 500)),
             [id(2), id(3)]
         );
+    }
+
+    /// Each entry of the index is looked up in a filter's ids and sha1s: they are sets, whatever the order and
+    /// the repeats of the call.
+    #[test]
+    fn a_filters_ids_and_sha1s_are_sets() {
+        let list = |of: &[String]| Some(of.to_vec());
+        let ids = |of: &[String]| ManageFilter::new(None, list(of), None, None).unwrap();
+        let sha1s = |of: &[String]| Filter::new(None, list(of), None).unwrap();
+        assert_eq!(ids(&[id(1), id(2)]), ids(&[id(2), id(1), id(2)]));
+        assert_ne!(ids(&[id(1), id(2)]), ids(&[id(1)]));
+        assert_eq!(sha1s(&[sha(1), sha(2)]), sha1s(&[sha(2), sha(1), sha(1)]));
     }
 
     #[test]
