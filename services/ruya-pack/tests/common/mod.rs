@@ -33,11 +33,13 @@ pub fn run_p(a: &[&str], paths: &[&Path]) -> Outcome {
     ruya_pack::run(&v, &ctx())
 }
 
-/// A stand-in's text: a zip of one-byte files, or of files that only start like a program (`MZ`,
-/// `ELF`), looks like malware to Windows' virus scanner, which then blocks the package a test builds
-/// (os error 225).
-pub const LICENCE: &[u8] = b"A stand-in for a licence text, written by a test of ruya-pack.\n";
-pub const FILE: &[u8] = b"A stand-in for a file of the game, written by a test of ruya-pack.\n";
+/// What the packages of these tests hold: the repository's own texts, ordinary files of ordinary
+/// size. A package whose "programs" are a dozen bytes is unlike anything a developer builds, and
+/// Windows' virus scanner took such zips for malware (os error 225, RUY-2294). So a test that is
+/// not about the zip checks the folder ([`table`], then `validate`), and one that is builds from
+/// these.
+pub const LICENCE: &[u8] = include_bytes!("../../../../LICENSES/Apache-2.0.txt");
+pub const FILE: &[u8] = include_bytes!("../../../../LICENSES/GPL-3.0-or-later.txt");
 
 pub fn put(dir: &Path, rel: &str, bytes: &[u8]) {
     let path = rel.split('/').fold(dir.to_path_buf(), |a, c| a.join(c));
@@ -100,22 +102,26 @@ pub fn wine_with(dir: &Path, edit: impl FnOnce(&mut Value), licence_text: bool, 
     put(dir, "art/icon.png", &icon());
     put(dir, "payload/StarHopper.exe", FILE);
     put(dir, "components/wine/bin/wine", FILE);
-    put(
-        dir,
-        "components/wine/bin/wineserver",
-        b"\x7fELF A stand-in for Wine's server: no program.\n",
-    );
+    put(dir, "components/wine/bin/wineserver", FILE);
     if licence_text {
-        put(
-            dir,
-            "licences/wine-LGPL-2.1.txt",
-            b"GNU LESSER GENERAL PUBLIC LICENSE ...",
-        );
+        put(dir, "licences/wine-LGPL-2.1.txt", LICENCE);
     }
 }
 
-pub fn wine(dir: &Path) {
-    wine_with(dir, |_| {}, true, true);
+/// Write the `play.files` of the package folder `dir`, as `build` does, and no zip: a folder with
+/// its table is a package too (05 section 4), and every rule but the zip's own runs on it.
+pub fn table(dir: &Path) {
+    let mut reply = ruya_pack::Reply::default();
+    let table = ruya_pack::build::table(dir, false, &Default::default(), &mut reply)
+        .unwrap_or_else(|_| panic!("cannot read {}", dir.display()))
+        .unwrap_or_else(|| panic!("{:?}", reply.problems));
+    std::fs::write(dir.join("play.files"), table.text()).unwrap();
+}
+
+/// `validate` on the package folder `dir` with a fresh table.
+pub fn validate_folder(dir: &Path) -> Outcome {
+    table(dir);
+    run_p(&["validate"], &[dir])
 }
 
 /// Build `dir` into `<dir>.play.zip` next to it.
