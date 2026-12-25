@@ -403,7 +403,7 @@ Item {
                     shot("app-" + percent + "-" + lang)
                     osdGone()
                     Audio.toggleInputMute()
-                    tryVerify(() => find("hubTrayMicMuted").visible, 2000)
+                    tryCompare(Audio, "inputMuted", true)       // (at 200 % its glyph has given way)
                     shot("app-muted-" + percent + "-" + lang)
                     Notifications.show(lang === "en" ? "Controller battery low" : "Kontrolcü pili zayıf", "warning", "", "", "", { urgency: "critical" })
                     shot("app-toast-" + percent + "-" + lang)
