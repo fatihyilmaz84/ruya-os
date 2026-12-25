@@ -771,6 +771,18 @@ Item {
             wait(50)
             compare(NotificationCentre.mockCalls("markRead"), 0)
         }
+        // And while an item's app starts: nobody is there to go to it, and the item is there at the next sign-in.
+        function test_a_lock_while_the_app_starts() {
+            start()
+            item({ action: true }, "org.example.Racer")
+            openTab()
+            keyClick(Qt.Key_Return)
+            verify(tc.shell.launching)
+            Profiles.lock()
+            tryVerify(() => Profiles.activeProfile === "" && !tc.shell.launching, 2000)
+            wait(50)
+            compare(NotificationCentre.mockCalls("invoke"), 0)
+        }
 
         // The launch the splash is for fails in its launcher (Session1 LaunchFailed, then the app's end).
         function failLaunch() {
