@@ -2,7 +2,7 @@ import QtQuick
 import RuyaShell
 
 // The bell's section (RUY-1136, RUY-2138, 04 §5.5 "Notifications page"): the last key of the section nav opens the notification
-// centre as a page (NotificationCentreView, the same content as the Hub's sheet) with the focused item's cover beside it. Up
+// centre as a page (NotificationCentreView, the items and the rows of the Hub's tab) with the focused item's cover beside it. Up
 // from the top goes to the nav, LB/RB step the section, Back goes Home as from any section. A picked action or an app to open
 // goes to the Shell (`actionRequested`, `appRequested`), and so does an item's Options menu (`surfaceOptions`).
 Page {
@@ -41,10 +41,7 @@ Page {
             u: page.u
             // Shown while it is the page on top and no app covers it: items that arrive then are new and seen.
             active: page.enabled
-            showTitle: false
-            opaque: false
             placeWidth: page.place
-            backText: qsTr("Back")
             optionsOpenFor: page.optionsOpenFor
             onActionRequested: (item, action) => page.actionRequested(item, action)
             onOpenRequested: item => page.appRequested(item)

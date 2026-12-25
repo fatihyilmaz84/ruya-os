@@ -304,11 +304,13 @@ qt_add_qml_module(ruyashell
         qml/HubAudioTab.qml
         qml/HubControllersTab.qml
         qml/HubAppRow.qml
+        qml/AcceptGuard.qml
+        qml/HubEmpty.qml
         qml/RunningWork.qml
         qml/HubNotificationsTab.qml
         qml/NotificationRow.qml
         qml/NotificationCentreView.qml
-        qml/NotificationSheet.qml
+        qml/NotificationItems.qml
         qml/SideCover.qml
         qml/NotificationsPage.qml
         qml/NotificationsPane.qml

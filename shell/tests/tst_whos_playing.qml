@@ -849,10 +849,9 @@ Item {
             verify(find("thermalNoticeOk").activeFocus, "the notice keeps the focus, not " + focusItem())
             tc.shell.removeApp(racer.app)
         }
-        // Over what lies over the Hub: the power dialog and the notifications are not inside the Hub, and get the keys back.
+        // Over what lies over the Hub: the power dialog is not inside the Hub, and gets the keys back.
         function test_the_heat_notice_over_a_layer_of_the_hub_data() {
-            return [{ tag: "power dialog", layer: "overlayPowerConfirm", open: () => tc.shell.runNotificationAction({ id: 1, source: "updates" }, "restart") },
-                    { tag: "notifications", layer: "notificationSheet", open: hub => hub.notificationsRequested() }]
+            return [{ tag: "power dialog", layer: "overlayPowerConfirm", open: () => tc.shell.runNotificationAction({ id: 1, source: "updates" }, "restart") }]
         }
         function test_the_heat_notice_over_a_layer_of_the_hub(data) {
             signIn()
@@ -878,10 +877,11 @@ Item {
                 Notifications.show(text, "info")
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemPanel").open && find("systemActions").activeFocus, 2000, "the Hub")
-            find("systemPanel").notificationsRequested()
-            tryVerify(() => inside(focusItem(), "notificationSheet") && focusItem().visible, 2000, "the sheet has the focus")
+            const hub = find("systemPanel")
+            keyClick(Qt.Key_PageDown)
             keyClick(Qt.Key_Down)
-            tryVerify(() => focusItem().objectName.startsWith("centreRow_"), 2000, "on a row, not " + focusItem())
+            const key = hub.currentKey
+            verify(key.startsWith("notifications:n:"), "on an item, not " + key)
             overheat()
             wait(50)
             if (data.cools)
@@ -890,10 +890,9 @@ Item {
                 keyClick(Qt.Key_Return)
             tryVerify(() => !find("thermalNotice").shown, 2000, "the notice goes")
             wait(50)
-            verify(inside(focusItem(), "notificationSheet"), "back in the sheet, not " + focusItem())
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => inside(focusItem(), "systemPanel"), 2000, "B closes the sheet, not " + focusItem())
-            verify(find("systemPanel").open)
+            verify(inside(focusItem(), "systemPanel"), "back in the Hub, not " + focusItem())
+            compare(hub.currentKey, key, "on the item it was on")
+            verify(hub.open)
             compare(tc.shell.focusRepairs, 0)
         }
         // A refused Stop leaves the game in front: the pads are the shell's while the notice is up, else none could answer it.

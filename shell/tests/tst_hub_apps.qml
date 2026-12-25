@@ -335,6 +335,21 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => games.racer.activeFocus && !hub().open, 2000, "it switches")
         }
+        // Up or Down after it chooses a row: A is meant for that one.
+        function test_rule_3_a_wanted_press_after_close_acts() {
+            start()
+            const games = threeGames()
+            openHub()
+            HubKeys.openOptions(tc, host.puzzle, "close")
+            keyClick(Qt.Key_Return)
+            compare(hub().currentKey, host.racer)
+            verify(findChild(tc.shell, "hubAcceptGuard").running)
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Down)
+            compare(hub().currentKey, host.racer)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => games.racer.activeFocus && !hub().open, 2000, "it switches")
+        }
         // The service would not stop it: it is listed again.
         function test_rule_3_a_refused_close_brings_the_row_back() {
             start()
@@ -450,6 +465,24 @@ Item {
             verify(!menu().shown)
             compare(hub().currentKey, data.next)
             tryVerify(() => HubKeys.rowOf(tc, data.next).focused, 2000)
+        }
+        // An app ends as the player presses A on its row: the row that takes its place does nothing with that press.
+        function test_rule_6_a_press_as_an_app_ends_does_not_switch() {
+            start()
+            const games = threeGames()
+            openHub()
+            HubKeys.goTo(tc, host.puzzle)
+            const guard = findChild(tc.shell, "hubAcceptGuard")
+            guard.interval = 60000                      // that moment lasts until the test ends it, on a slow machine too
+            Session.mockEndFromOutside(run(host.puzzle).instance)
+            games.puzzle.destroy()
+            tryVerify(() => !hub().itemKeys.includes(host.puzzle), 2000)
+            keyClick(Qt.Key_Return)
+            wait(50)
+            verify(hub().open && tc.shell.focusedApp === games.hopper, "nothing was switched to")
+            guard.stop()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => games.racer.activeFocus && !hub().open, 2000)
         }
         function test_rule_6_the_only_app_ends_in_its_menu() {
             start()
@@ -596,6 +629,25 @@ Item {
             verify(app)
         }
 
+        // Steam without a window of its own, its game with one: they do not start any more.
+        function test_the_window_of_a_steam_game_is_steams_too() {
+            start()
+            play("org.example.Puzzle")
+            const steamId = "com.valvesoftware.Steam"
+            Session.launch(steamId, "p2")
+            tryVerify(() => run("app:" + steamId)?.state === "running", 2000)
+            const game = Session.mockStartChild(run("app:" + steamId).instance, "steam:70")
+            tryVerify(() => Session.running.some(r => r.instance === game && r.state === "running"), 2000)
+            openHub()
+            compare(tc.shell.hubApps.find(a => a.appId === steamId).starting, true)
+            const app = createTemporaryObject(appComponent, host, { appId: "steam_app_70", pid: Session.mockPidOf(game) })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => tc.shell.windowedInstances.includes(game), 2000)
+            compare(tc.shell.hubApps.find(a => a.appId === steamId).starting, false)
+            tc.shell.removeApp(app)
+            compare(tc.shell.hubApps.find(a => a.appId === steamId).starting, false, "nor when it has gone")
+        }
+
         // ---- the texts --------------------------------------------------------------------------------------------------
 
         function test_the_state_is_paused_only_when_session1_says_so() {
@@ -605,6 +657,35 @@ Item {
             tryVerify(() => run(host.hopper).frozen === true, 2000)
             compare(rowText(host.hopper, "hubAppState"), "Paused")
             compare(rowText(host.racer, "hubAppState"), "Running", "a game nothing froze runs on behind")
+        }
+        // A frozen one says so, also before its first window (the sleep freezes those too).
+        function test_paused_goes_before_starting() {
+            start()
+            openHub()
+            const state = more => { hub().apps = [HubKeys.appRecord("org.example.Racer", "Turbo Racer", more)]; return rowText(host.racer, "hubAppState") }
+            compare(state({ frozen: true, starting: true }), "Paused")
+            compare(state({ frozen: false, starting: true }), "Starting")
+            compare(state({ frozen: false, starting: false }), "Running")
+        }
+        // Started again while its old window is still there: that window is not its own.
+        function test_an_app_started_again_is_starting_under_its_old_window() {
+            start()
+            const old = play("org.example.Racer")
+            play("org.example.Puzzle")
+            tryVerify(() => tc.shell.apps.every(r => r.instance !== ""), 2000, "whose windows they are is known")
+            const first = run(host.racer).instance
+            Session.mockEndFromOutside(first)
+            tryVerify(() => run(host.racer) === undefined, 2000)
+            Session.launch("org.example.Racer", "p2")
+            tryVerify(() => run(host.racer)?.state === "running" && run(host.racer).instance !== first, 2000)
+            openHub()
+            tryVerify(() => HubKeys.rowOf(tc, host.racer) !== null, 2000)
+            compare(rowText(host.racer, "hubAppState"), "Starting")
+            tc.shell.removeApp(old)
+            compare(rowText(host.racer, "hubAppState"), "Starting", "and when it has gone")
+            const app = createTemporaryObject(appComponent, host, { appId: "org.example.Racer", pid: Session.mockPidOf(run(host.racer).instance) })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => rowText(host.racer, "hubAppState") === "Running", 2000, "its own window")
         }
         // Before its first window it is starting, and A says that it is not ready; one whose window has closed runs.
         function test_an_app_without_a_window_yet_is_starting() {

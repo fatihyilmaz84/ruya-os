@@ -140,7 +140,7 @@ Item {
             verify(tray().visible)
             compare([tray().x, tray().y, tray().width], place, "where it is on a page")
             compare(find("statusClock").text, TimeZone.clockText)
-            verify(tray().z > hub().z && tray().z < 20.5, "above the Hub, under the notification sheet")
+            verify(tray().z > hub().z && tray().z < 20.5, "above the Hub")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !hub().open && hub().opacity < 0.95, 2000)
             verify(hub().visible)
@@ -149,14 +149,6 @@ Item {
             tryVerify(() => !hub().visible, 2000)
             verify(!tray().visible, "no tray over the app")
             verify(app.activeFocus)
-        }
-
-        function test_under_the_notification_sheet() {
-            openShell()
-            openHub()
-            hub().notificationsRequested()
-            tryVerify(() => find("notificationSheet").shown, 2000)
-            verify(tray().z < find("notificationSheet").z)
         }
 
         function test_the_network_and_the_muted_microphone_lead_it_and_the_bell_stays() {

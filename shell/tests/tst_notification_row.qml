@@ -126,6 +126,7 @@ Item {
         }
         function test_the_focused_row_shows_its_whole_text(data) {
             const row = rowOf(tc.longTr, { width: data.width, fresh: data.fresh === true, hasOptions: data.hasOptions === true })
+            compare(placeOf(row, "notificationBadge").y, 24, "in the middle of a row of two lines")
             const title = findChild(row, "notificationTitle"), body = findChild(row, "notificationBody")
             compare(row.implicitHeight, 112)
             compare([title.lineCount, body.lineCount], [1, 1])
@@ -138,6 +139,7 @@ Item {
             if (cut)
                 compare(row.implicitHeight, 184, "two lines of each")
             compare(placeOf(row, "notificationTitle").y, top, "the first line stays where it was")
+            compare(placeOf(row, "notificationBadge").y, 24, "and so does the badge")
             const foot = placeOf(row, "notificationBody").y + body.lineCount * row.detailLine
             verify(foot <= row.implicitHeight - top, "inside the row: " + foot)
             verify(placeOf(row, "notificationTitle").x + title.width <= placeOf(row, "notificationTime").x, "clear of the time")
@@ -211,6 +213,10 @@ Item {
             const place = placeOf(row, "notificationCover")
             compare(place.x + place.width / 2, 24 + 32, "in the middle of the slot")
             compare(place.y + place.height / 2, 56)
+            row.item = Object.assign({}, row.item, { body: Array(40).fill("Installed").join(" ") })
+            row.focused = true
+            tryCompare(row, "height", 112 + 2 * row.lineStep)
+            compare(placeOf(row, "notificationCover"), place, "and it stays there in a row that grows")
         }
 
         function test_an_item_whose_app_is_gone_has_the_badge() {
