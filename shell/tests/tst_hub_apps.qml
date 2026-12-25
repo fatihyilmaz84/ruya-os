@@ -913,7 +913,6 @@ Item {
                     again(lang, size[0], size[1])
                     boards(to, "-" + lang + "-" + size[0] + "-edge-" + size[1] * 100)
                     if (lang === "en" && size[0] === 200) {
-                        openHub()
                         for (const tab of bar().keys.slice(1)) {
                             HubKeys.openTab(tc, tab)
                             shot(to + "200-tab-" + tab)
