@@ -312,3 +312,40 @@ fn rewrite_zip(
     drop(source); // the zip is still open for reading; Windows cannot replace an open file
     pkg::check_and_put_in_place(&tmp, path)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ruya_play_format::MemorySource;
+
+    /// The new zip is read back before it takes the old one's place (RUY-2280): one the console's
+    /// reader refuses, here for a name that is in it twice, leaves the package as it was.
+    #[test]
+    fn a_new_zip_the_reader_refuses_does_not_replace_the_old_one() {
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let path = dir.path().join("game.play.zip");
+        let rewrite = |source: MemorySource| {
+            std::fs::write(&path, b"the old package").expect("the old package");
+            let source = Box::new(source);
+            rewrite_zip(&path, source, &[], b"{}", false, &mut Reply::default())
+        };
+        let mut good = MemorySource::new();
+        good.add_file("play.json", b"A stand-in for a manifest.\n".to_vec());
+        let mut twice = good.clone();
+        twice.add_file("play.json", b"A stand-in for a manifest.\n".to_vec());
+
+        match rewrite(twice) {
+            Err(OpenError::Problems(p)) => assert_eq!(p[0].code, "zip.duplicate_entry"),
+            _ => panic!("the reader refuses it"),
+        }
+        assert_eq!(
+            std::fs::read(&path).expect("still there"),
+            b"the old package"
+        );
+        let left = std::fs::read_dir(dir.path()).expect("the folder").count();
+        assert_eq!(left, 1, "nothing else is left");
+
+        assert!(rewrite(good).is_ok());
+        assert_ne!(std::fs::read(&path).expect("replaced"), b"the old package");
+    }
+}

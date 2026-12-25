@@ -573,6 +573,12 @@ fn missing_manifest_and_table() {
         validate(&m, &ValidateOptions::default()),
         "package.no_table",
     );
+    // It was built once: a file is missing (RUY-2280).
+    m.add_file("play.sig", b"{}".to_vec());
+    assert_rejected(
+        validate(&m, &ValidateOptions::default()),
+        "package.missing_file",
+    );
 }
 
 #[test]

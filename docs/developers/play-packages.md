@@ -643,14 +643,14 @@ Every command prints problems as `error[<code>] at <path>: <message>` followed b
 Common ones first:
 
 - `art.too_small`: the placeholder icon from `init` is still there; use an image of at least 512x512.
-- `package.no_table` or `package.hash_mismatch`: run `ruya-pack build` again; `play.files` must match the folder.
+- `package.no_table` or `package.hash_mismatch`: run `ruya-pack build` again; `play.files` must match the folder. A package that has a `play.sig` but no `play.files` was built once and lost a file, so it is `package.missing_file`.
 - `path.case_collision`: two files differ only by letter case; rename one.
 - `resolve.no_system_runner`, `resolve.system_too_old`: the OS's Wine or Proton does not satisfy `min`; lower `min`, or bundle a copy and use `prefer-system` or `newest`.
 - `licence.text_missing` and `licence.source_missing`: see "Legal duties".
 - `sig.*`: the package was changed after signing; build and sign again.
 - `trust.needs_developer_mode`: an unsigned package; sign it or turn on developer mode on the console.
 - `ceiling.refused`: an unsigned package asked for a high-risk permission.
-- `run.needs_multiarch` (a warning): the program is a 32-bit one; ask for `permissions.multiarch`, or the console's sandbox kills it.
+- `run.needs_multiarch` (a warning): the program is a 32-bit one; ask for `permissions.multiarch`, or the console's sandbox kills it. With `run.prefix.arch: "win32"` that is every .NET program too, also one built for any processor.
 
 <!-- catalogue:start -->
 

@@ -269,11 +269,20 @@ pub fn validate(source: &dyn Source, opts: &ValidateOptions) -> Result<Package, 
         );
     }
     if table_entry.is_none() && !by_path.contains_key("play.files") {
-        problems.add(
-            codes::PACKAGE_NO_TABLE,
-            "play.files",
-            "The package has no play.files at its root.",
-        );
+        // Only a built package is signed: with a signature the table was there and is lost, without
+        // one it was never made.
+        let (code, message) = if by_path.contains_key("play.sig") {
+            (
+                codes::PACKAGE_MISSING_FILE,
+                "The package is signed, but its play.files is missing.",
+            )
+        } else {
+            (
+                codes::PACKAGE_NO_TABLE,
+                "The package has no play.files at its root.",
+            )
+        };
+        problems.add(code, "play.files", message);
     }
     if let Some(e) = manifest_entry {
         if e.size > limits::MAX_MANIFEST_BYTES {

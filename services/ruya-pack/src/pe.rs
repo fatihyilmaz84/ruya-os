@@ -26,9 +26,10 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
 
 /// Whether the program that starts with `head` (its first [`HEAD_BYTES`]) runs as a 32-bit
 /// process: a PE32 file for i386. A .NET program built for any processor has that header too, but
-/// Windows and Wine run it as a 64-bit process, so it is none.
-pub fn is_32_bit(head: &[u8]) -> bool {
-    pe32_i386(head).is_some_and(|pe| !clr_flags(head, pe).is_some_and(any_cpu))
+/// Windows and Wine run it as a 64-bit process, so it is none, except in a 32-bit prefix (`win32`),
+/// where nothing else can run.
+pub fn is_32_bit(head: &[u8], win32: bool) -> bool {
+    pe32_i386(head).is_some_and(|pe| win32 || !clr_flags(head, pe).is_some_and(any_cpu))
 }
 
 fn any_cpu(clr_flags: u32) -> bool {
@@ -99,25 +100,31 @@ mod tests {
 
     #[test]
     fn the_machine_decides() {
-        assert!(is_32_bit(&program(0x014c, 0x010b, None)));
-        assert!(!is_32_bit(&program(0x8664, 0x020b, None)), "x86_64");
-        assert!(!is_32_bit(&program(0xaa64, 0x020b, None)), "arm64");
-        assert!(!is_32_bit(&program(0x014c, 0x020b, None)), "no such file");
-        assert!(!is_32_bit(&program(0x01c4, 0x010b, None)), "32-bit ARM");
+        assert!(is_32_bit(&program(0x014c, 0x010b, None), false));
+        assert!(!is_32_bit(&program(0x8664, 0x020b, None), false), "x86_64");
+        assert!(!is_32_bit(&program(0xaa64, 0x020b, None), false), "arm64");
+        assert!(
+            !is_32_bit(&program(0x014c, 0x020b, None), false),
+            "no such file"
+        );
+        assert!(
+            !is_32_bit(&program(0x01c4, 0x010b, None), false),
+            "32-bit ARM"
+        );
         for other in [&b""[..], b"MZ", b"#!/bin/sh\n", b"\x7fELF"] {
-            assert!(!is_32_bit(other), "{other:?}");
+            assert!(!is_32_bit(other, false), "{other:?}");
         }
         let mut no_mz = program(0x014c, 0x010b, None);
         no_mz[0] = b'N';
-        assert!(!is_32_bit(&no_mz));
+        assert!(!is_32_bit(&no_mz, false));
         let mut no_pe = program(0x014c, 0x010b, None);
         no_pe[0x80] = b'N';
-        assert!(!is_32_bit(&no_pe), "an MS-DOS program");
+        assert!(!is_32_bit(&no_pe, false), "an MS-DOS program");
     }
 
     #[test]
     fn a_net_program_is_32_bit_only_when_it_says_so() {
-        let net = |flags| is_32_bit(&program(0x014c, 0x010b, Some(flags)));
+        let net = |flags| is_32_bit(&program(0x014c, 0x010b, Some(flags)), false);
         assert!(!net(0x1), "any processor");
         assert!(!net(0x9), "any processor, signed");
         assert!(net(0x3), "x86");
@@ -126,11 +133,19 @@ mod tests {
     }
 
     #[test]
+    fn a_32_bit_prefix_runs_every_i386_program_as_32_bit() {
+        let any = program(0x014c, 0x010b, Some(0x1));
+        assert!(is_32_bit(&any, true), "any processor");
+        assert!(is_32_bit(&program(0x014c, 0x010b, None), true));
+        assert!(!is_32_bit(&program(0x8664, 0x020b, None), true), "x86_64");
+    }
+
+    #[test]
     fn a_cut_off_or_lying_header_is_read_within_bounds() {
         let whole = program(0x014c, 0x010b, Some(0x1));
         for n in 0..whole.len() {
             // Up to the magic it is no program yet; the rest never panics.
-            let said = is_32_bit(&whole[..n]);
+            let said = is_32_bit(&whole[..n], false);
             assert!(!said || n >= 0x9a, "{n}");
         }
         for at in [
@@ -142,11 +157,11 @@ mod tests {
         ] {
             let mut b = whole.clone();
             b[at..at + 4].fill(0xff);
-            is_32_bit(&b);
+            is_32_bit(&b, false);
         }
         let mut sections = whole.clone();
         sections[0x86..0x88].fill(0xff);
         sections[0x98 + 224 + 12] = 0xff;
-        is_32_bit(&sections);
+        is_32_bit(&sections, false);
     }
 }
