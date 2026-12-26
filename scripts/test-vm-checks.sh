@@ -6722,6 +6722,49 @@ if tool == "busctl":
             job.update(now, state="finished")
             json.dump(job, open(job_p, "w", encoding="utf-8"))
         return job
+    # The move of these games, done: the files, the index, and what was read from the disk.
+    def move_files(job, doc, asked, to):
+        path, plan_p = (os.path.join(rt, "state", n) for n in ("index.json", "pending.json"))
+        media = os.path.join(os.environ["ROMS_MEDIA"], "NTFS")
+        roots = {"internal": os.path.join(rt, "coll"), doc["locations"][0]["id"]: os.path.join(media, "RuyaOS", "ROMs")}
+        disk = open(os.path.join(rt, "ntfs-disk"), "rb").read(8)[3:]
+        for e in asked:
+            size = sum(m["size"] for m in e["members"])
+            if size >= 1 << 32 and "mv_large" not in bugs:
+                job["problems"].append("too-big" if disk == b"MSDOS" else "no-space")
+                continue
+            old, new = (os.path.join(roots[at], e["system"], e["id"]) for at in (e.get("location", "internal"), to))
+            if size < 1 << 32:
+                shutil.copytree(old, new)
+                if "mv_half" in bugs:
+                    os.truncate(os.path.join(new, e["members"][0]["name"]), 7)
+                if "mv_two_copies" not in bugs:
+                    shutil.rmtree(old)
+            e.pop("location", None)
+            if to != "internal":
+                e["location"] = to
+            job.update(moved=job["moved"] + 1, bytes=job["bytes"] + size, done=job["done"] + size)
+        stat_p = os.path.join(rt, "sys", "block", "ntfs-disk", "stat")
+        read = int(open(stat_p).read().split()[2]) + (0 if "mv_cached" in bugs else job["bytes"] // 512)
+        open(stat_p, "w").write("1 0 %d 0 0\n" % read)
+        if "mv_touches" in bugs:
+            open(os.path.join(media, "Photos", "one.jpg"), "a").write("!")
+        for at in (path, os.path.join(rt, "loaded-index")):
+            json.dump(doc, open(at, "w", encoding="utf-8"))
+        if "mv_plan_left" in bugs:
+            json.dump({"version": 1, "sets": [{"dir": "nes", "id": "x", "location": to}]}, open(plan_p, "w", encoding="utf-8"))
+    # A move that is still running when the disk is fast again goes on to its end: its part goes, its plan too.
+    def move_goes_on():
+        job = json.load(open(job_p, encoding="utf-8")) if os.path.exists(job_p) else {}
+        slow = open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() not in ("", "0")
+        if job.get("state") != "running" or "ids" not in job or slow or os.path.exists(os.path.join(rt, "pull-wait")):
+            return
+        shutil.rmtree(job["part"], ignore_errors=True)
+        os.remove(os.path.join(rt, "state", "pending.json"))
+        doc = json.load(open(os.path.join(rt, "state", "index.json"), encoding="utf-8"))
+        job.update(state="finished", status="ok", done=0, part="")
+        move_files(job, doc, [e for e in doc["entries"] if e["id"] in job["ids"]], job["location"])
+        json.dump(job, open(job_p, "w", encoding="utf-8"))
     def drive_pulls():
         sysfs = os.path.join(rt, "sys", "class")
         out, back = (os.path.join(sysfs, *p) for p in (("scsi_device", "3:0:0:0", "device", "delete"), ("scsi_host", "host3", "scan")))
@@ -6760,7 +6803,10 @@ if tool == "busctl":
             print('s "ok"')
         else:
             open(os.path.join(rt, "door-calls"), "a", newline="\n").write("%s %s\n" % (member, " ".join(rest)))
-            print('s "%s"' % ("failed" if "door_refused" in bugs and member == "SetPermission" else "ok"))
+            # Once the game has moved, the shell's own card finds nothing left to move and has answered the request.
+            moved = os.path.exists(job_p) and json.load(open(job_p, encoding="utf-8"))["state"] == "finished"
+            late = member == "AnswerManage" and rest[1] == "ok" and moved
+            print('s "%s"' % ("failed" if "door_refused" in bugs and member == "SetPermission" else "invalid-argument" if late else "ok"))
         open(door_apps, "w", newline="\n").write("".join(app + "\n" for app in running))
         sys.exit(0)
     if "org.ruyaos.Devices1" in args:
@@ -6907,6 +6953,8 @@ if tool == "busctl":
             print('saa{sv} "ok" 1 2 "id" s "%s" "available" b %s' % (e["id"], "true" if up else "false"))
             if there and (not up or plan and stays):
                 print('withheld: "available" b true')   # the line the check waits for (ADR-058)
+    if member == "ListJobs":
+        move_goes_on()
     if member in ("ListJobs", "JobProblems", "CancelJob") and os.path.exists(job_p):
         job = json.load(open(job_p, encoding="utf-8"))
         if member == "CancelJob":
@@ -6984,36 +7032,11 @@ if tool == "busctl":
         elif slowed:
             # Its part at the new place, and the plan that names it.
             e = asked[0]
-            job.update(state="running", status="", done=e["members"][0]["size"] * 3 // 4, part=os.path.join(roots[to], e["system"], "." + e["id"]))
+            job.update(state="running", status="", ids=ids, done=e["members"][0]["size"] * 3 // 4, part=os.path.join(roots[to], e["system"], "." + e["id"]))
             os.makedirs(job["part"], exist_ok=True)
             json.dump({"version": 1, "sets": [{"dir": e["system"], "id": e["id"], "location": to}]}, open(plan_p, "w", encoding="utf-8"))
         else:
-            disk = open(os.path.join(rt, "ntfs-disk"), "rb").read(8)[3:]
-            for e in asked:
-                size = sum(m["size"] for m in e["members"])
-                if size >= 1 << 32 and "mv_large" not in bugs:
-                    job["problems"].append("too-big" if disk == b"MSDOS" else "no-space")
-                    continue
-                old, new = (os.path.join(roots[at], e["system"], e["id"]) for at in (e.get("location", "internal"), to))
-                if size < 1 << 32:
-                    shutil.copytree(old, new)
-                    if "mv_half" in bugs:
-                        os.truncate(os.path.join(new, e["members"][0]["name"]), 7)
-                    if "mv_two_copies" not in bugs:
-                        shutil.rmtree(old)
-                e.pop("location", None)
-                if to != "internal":
-                    e["location"] = to
-                job.update(moved=job["moved"] + 1, bytes=job["bytes"] + size, done=job["done"] + size)
-            stat_p = os.path.join(rt, "sys", "block", "ntfs-disk", "stat")
-            read = int(open(stat_p).read().split()[2]) + (0 if "mv_cached" in bugs else job["bytes"] // 512)
-            open(stat_p, "w").write("1 0 %d 0 0\n" % read)
-            if "mv_touches" in bugs:
-                open(os.path.join(media, "Photos", "one.jpg"), "a").write("!")
-            for at in (path, os.path.join(rt, "loaded-index")):
-                json.dump(doc, open(at, "w", encoding="utf-8"))
-            if "mv_plan_left" in bugs:
-                json.dump({"version": 1, "sets": [{"dir": "nes", "id": "x", "location": to}]}, open(plan_p, "w", encoding="utf-8"))
+            move_files(job, doc, asked, to)
         json.dump(job, open(job_p, "w", encoding="utf-8"))
         print('ss "ok" "job-1"')
         sys.exit(0)

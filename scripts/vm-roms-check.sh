@@ -3273,11 +3273,18 @@ dd_answer() {
 dd_counts() { expect "$1, CountMove says so" "$(shell_call CountMove 'a{sv}s' 1 ids as 1 "$dr_one" internal)" "^suttuus \"ok\" $2\$"; }
 dd_moves() { shell_call Move 'a{sv}ssa{sv}' 1 ids as 1 "$dr_one" internal check 0; }
 dd_closed() { mv_said="$(dd_moves)"; [[ "$mv_said" != 'ss "in-use" '* || "$mv_said" == *'withheld: '* ]]; }
-# dd_home <when>: the game goes to the console, as soon as the service knows that A, which had it open, ended.
+# dd_home <when>: the game starts for the console, as soon as the service knows that A, which had it open, ended. The drive is
+# slowed: the shell's own card reads the request again when the game has moved and answers it too, without a job, so the
+# answer of dd_answer has to come while the job runs, as the shell's does.
 dd_home() {
+    wait_for "$roms_wait" slow_disk 150000000 || { bad "$1, the drive is not slowed"; return 1; }
+    echo 3 > "$drop_caches"
     wait_for "$roms_wait" dd_closed
     mv_job="$(echo "$mv_said" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     [ -n "$mv_job" ] || { bad "$1, Move answers '$(echo "$mv_said" | head -n 1)', want ok and a job"; return 1; }
+}
+# dd_homed <when>: that job ends well.
+dd_homed() {
     wait_for "$imp_wait" move_ended
     expect "$1, the job ends ok" "$mv_said" '^rom-move finished ok - copy moved=1 bytes_moved=[0-9]+ problems=0 location=internal '
 }
@@ -3289,8 +3296,9 @@ drive_door_requests() {
     dd_side dd_answer "refused" cancelled || return
     expect "refused, the game is where it was" "$(move_places "$dr_one")" "^$dr_place\$"
     dd_side dd_ask "confirmed" || return
-    dd_home "confirmed" || return
-    dd_side dd_answer "confirmed" ok "$mv_job" || return
+    dd_home "confirmed" && dd_side dd_answer "confirmed" ok "$mv_job" || { fast_disk; return; }
+    wait_for "$roms_wait" fast_disk
+    dd_homed "confirmed"
     expect "confirmed, the index has the game in the console" "$(move_places "$dr_one")" '^internal$'
     if [ -n "$sum" ] && [ "$(move_sums "$coll" "$dr_one")" = "$sum" ]; then pass "confirmed, the game in the console is whole"; else bad "confirmed, the game in the console is not what it was"; fi
     expect "confirmed, nothing of it is left on the drive" "$(move_sums "$(move_root "$dr_place")" "$dr_one")" '^$'
