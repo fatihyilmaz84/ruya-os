@@ -179,6 +179,6 @@ Components:
   isn't a kit part.
 - The icon subset has no `eject` glyph. The boards use `usb`.
 - The ROM Manager's state panel as built has a "Details: failed" line. `Rm-storage-failed` leaves it out, as no code is
-  to be on screen; whether the other pages follow is for 7c.
+  to be on screen; the Storage tab as built leaves it out (RUY-2298), the other pages still have it.
 - At 200 % the move card is full: the sentence on how a move works is left out there (`Move-tr-200`). With an app's name
   or a drive name that takes a third line it has to scroll.

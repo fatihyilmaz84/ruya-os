@@ -2,8 +2,8 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaKit
 
-// The Settings tab (04 §5.6 "Settings", RUY-1412, RM-4): the artwork switch, Delete downloaded artwork, the storage
-// figures and the credits, in the kit's SettingsPane (a column 1100 u wide from the content area's top left).
+// The Settings tab (04 §5.6 "Settings", RUY-1412, RM-4): the artwork switch, Delete downloaded artwork, Remove all
+// files that need a system and the credits, in the kit's SettingsPane (a column 1100 u wide from the content area's top left).
 //
 //   switch     "Download artwork and game info", the first stop. A flips it at once and asks the door (RomSettings
 //              keeps the state: optimistic, sprung back when the door refuses, one call at a time); a refusal is the
@@ -20,8 +20,6 @@ import RuyaKit
 //              app none. The row's value is the outcome: "Removing…", "Removed", "Admin only" (a refusal: dimmed from then
 //              on, the error cue, no card) or "Could not remove"; the player saying no is no outcome. It sits with the other
 //              admin action; the page of these files (RomNeedsPage) deletes chosen ones.
-//   storage    fact rows from ListLocations' `internal` record, "–" while it has not answered: Games (the entries that have
-//              a system), Needs a system (only while some do), Space used, Free space
 //   credits    the libretro attribution
 //
 // Up from the switch (the first row) goes to the tab pill: the pane takes every Up itself, so the row hands it to the
@@ -33,7 +31,7 @@ RomPage {
 
     title: qsTr("Settings")
     firstStop: artworkRow
-    // The tab has its own doors (GetSettings, ListLocations, SetSetting): a ListSystems that fails, or a library with no
+    // The tab has its own doors (GetSettings, SetSetting): a ListSystems that fails, or a library with no
     // game, does not cover it (RUY-1588). Only a profile the app refuses gets the panel.
     condition: library.problem === "not-allowed" ? "not-allowed" : "ready"
     // What A does in the pane: Change, while the pane has the focus and its hints (the focused row's own, by kind: a fact
@@ -44,8 +42,6 @@ RomPage {
 
     // The column's width (04 §5.6 "Settings": 1100 u at 1080p).
     readonly property real columnWidth: 1100 * u     // token-ok: component-local, 04 §5.6 "Settings"
-    // The storage figure of a record that is missing.
-    readonly property string noFigure: "–"
     // The delete row's value: what the last DeleteArtwork did, "" while the row has nothing to say.
     readonly property string deleteValue: {
         if (settings.notAdmin)
@@ -69,21 +65,6 @@ RomPage {
     // What a refusal of SetSetting says (04 §5.6: a status the player cannot act on is one sentence).
     readonly property string problemText: settings.problem === "" ? "" : qsTr("Could not change this. Try again.")
 
-    // A figure written for the UI language. It passes through qsTr so the binding runs again when the language
-    // changes (Format is not reactive; the frame's library size does the same).
-    function figureText(key) {
-        const record = settings.internal
-        if (!record)
-            return noFigure
-        return key === "entries" ? countText(record[key]) : writtenText(Format.bytes(record[key]))
-    }
-    function countText(count) {
-        return writtenText(Number(count).toLocaleString(Qt.locale(), "f", 0))
-    }
-    function writtenText(written) {
-        return qsTr("%1", "A storage figure, a count or a size, already written for the language").arg(written)
-    }
-
     // The notes and the caption come and go in the pane's column: lay it out again at once. A real window can keep a
     // column filled late unlaid, with the view one row high (SettingsPane.reflow; offscreen it does not show).
     // `reflows` counts the calls, for the test.
@@ -96,21 +77,17 @@ RomPage {
         target: page.settings
         function onArtworkChanged() { Qt.callLater(page.relayoutPane) }
         function onProblemChanged() { Qt.callLater(page.relayoutPane) }
-        // The remove row and the Needs a system line come and go with the pile.
-        function onInternalChanged() { Qt.callLater(page.relayoutPane) }
+        // The remove row comes and goes with the pile.
+        function onNeedsSystemChanged() { Qt.callLater(page.relayoutPane) }
         function onRemoveResultChanged() { Qt.callLater(page.relayoutPane) }
     }
 
-    // The tab opens on what the door holds now, and the figures follow the collection while it is open.
+    // The tab opens on what the door holds now, and the remove row follows the collection while it is open.
     Component.onCompleted: {
-        settings.shownBy = page
         settings.reload()
         Qt.callLater(relayoutPane)
     }
-    Component.onDestruction: {
-        if (settings && settings.shownBy === page)      // the app's object may be gone first when the whole app is torn down
-            settings.shownBy = null
-    }
+    onVisibleChanged: settings?.follow(page, visible)       // the app's object may be gone first when the whole app is torn down
 
     SettingsPane {
         id: pane
@@ -196,42 +173,6 @@ RomPage {
                 else
                     page.settings.removeNeedsSystem()
             }
-        }
-
-        GroupLabel {
-            objectName: "storageLabel"
-            u: page.u
-            text: qsTr("Storage")
-        }
-        SettingRow {
-            objectName: "storageGames"
-            kind: "info"
-            u: page.u
-            label: qsTr("Games")
-            value: page.figureText("entries")
-        }
-        // The files the import could not place (A11.6): a line of their own, none while there are none (A20 point 8).
-        SettingRow {
-            objectName: "storageNeedsSystem"
-            kind: "info"
-            u: page.u
-            visible: page.settings.needsSystem > 0
-            label: qsTr("Needs a system")
-            value: page.countText(page.settings.needsSystem)
-        }
-        SettingRow {
-            objectName: "storageUsed"
-            kind: "info"
-            u: page.u
-            label: qsTr("Space used")
-            value: page.figureText("bytes")
-        }
-        SettingRow {
-            objectName: "storageFree"
-            kind: "info"
-            u: page.u
-            label: qsTr("Free space")
-            value: page.figureText("free")
         }
 
         GroupLabel {

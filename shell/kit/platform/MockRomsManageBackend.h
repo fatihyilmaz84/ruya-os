@@ -44,9 +44,12 @@ public:
 
     // Tests only.
     // "entries-changed" (value: {added, removed, changed}), "job-changed" (value: a ManageJob record,
-    // kept by its id), "locations-changed", "import-available" (value: whether a drive is mounted), "drive-location"
-    // (value: {state, ids}: a location on a drive, "present", "read-only" or "absent", with the entries `ids` on it, or
-    // "none"; LocationsChanged, and EntriesChanged for the entries that changed their location).
+    // kept by its id; one that ends a move of answer() "ok" puts the games at their new place), "locations-changed",
+    // "import-available" (value: whether a drive is mounted), "drive-location" (value: {state, id, name, free, ids}: a
+    // location on a drive, "present", "read-only" or "absent", or "none": it goes, and its entries are inside. `id`, 32 hex
+    // digits, tells several apart, without it the mock's own; `ids` are the entries on it. What is left out stays as it was,
+    // at first "Mock drive" with 64 GiB free and no entry. LocationsChanged, and EntriesChanged for the entries that changed
+    // their location or their `available`).
     // False for an unknown event or state.
     bool fire(const QString &event, const QVariant &value);
     // The caller's profile role: "admin" (the default), "standard" or "guest". False for another word.
@@ -135,8 +138,18 @@ private:
     // empty ("list again").
     void sendEntriesChanged(QStringList added, QStringList removed, QStringList changed);
     void flushResponses();
+    struct Drive
+    {
+        QString id;
+        QString name;
+        QString state;   // "present" | "read-only" | "absent"
+        qulonglong free = 0;
+    };
     bool setDriveLocation(const QVariantMap &value);
-    QVariantMap locationRecord(const QString &id) const;
+    Drive *drive(const QString &id);
+    bool place(QVariantMap &entry, const QString &location);
+    void finishMove(const QString &job);
+    QVariantMap locationRecord(const QString &id);
     QVariantMap *entry(const QString &id);
     QVariantMap *job(const QString &id);
     QVariantList candidatesFor(const QVariantMap &entry, const QString &query) const;
@@ -151,7 +164,8 @@ private:
     QVariantMap m_settings;
     QList<QVariantMap> m_jobs;
     bool m_importAvailable = false;
-    QString m_drive;                            // the drive location's state; "": there is none
+    QList<Drive> m_drives;                      // the locations on drives, in the order they were added
+    QHash<QString, Request> m_moves;            // by job: the moves that run
     Request m_open;
     QSet<QString> m_replied;                    // requests whose call replied its id
     QList<Response> m_outbox;                   // responses waiting for that reply

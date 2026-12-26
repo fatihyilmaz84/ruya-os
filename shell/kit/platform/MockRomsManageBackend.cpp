@@ -29,7 +29,8 @@ const QString InvalidArgument = QStringLiteral("invalid-argument");
 const QString NotFound = QStringLiteral("not-found");
 const QString Busy = QStringLiteral("busy");
 const QString Internal = QStringLiteral("internal");
-const QString DriveLocation = QStringLiteral("d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0");   // the mock's one location on a drive
+const QString Absent = QStringLiteral("absent");
+const QString DriveLocation = QStringLiteral("d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0");   // the location AddLocation makes, and "drive-location" when it names none
 
 // Whether the request `action` may end with `status` (roms_manage.rs ends_with; Platform1.xml, ManageResponse).
 bool endsWith(const QString &action, const QString &status)
@@ -237,8 +238,9 @@ void MockRomsManageBackend::reset()
               row(sha('c'), QStringLiteral("Gamma Saga"), QStringLiteral("psx"), QStringLiteral("Japan"))};
     m_settings = {{QStringLiteral("artwork"), true}};
     m_jobs.clear();
+    m_moves.clear();
     m_importAvailable = false;
-    m_drive.clear();
+    m_drives.clear();
     m_open = Request();
     m_replied.clear();
     m_outbox.clear();
@@ -583,8 +585,8 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
         if (!scripted.isEmpty())
             return scripted;
         QVariantList locations{locationRecord(Internal)};
-        if (!m_drive.isEmpty())
-            locations.append(locationRecord(DriveLocation));
+        for (const Drive &drive : std::as_const(m_drives))
+            locations.append(locationRecord(drive.id));
         values = {QVariant(locations)};
         return Ok;
     }
@@ -798,7 +800,7 @@ bool MockRomsManageBackend::answer(const QString &status)
         return false;
     // As on a console: an "ok" for a location that is not there is not taken, and the request waits for its "not-found".
     if (status == Ok && (m_open.action == QLatin1String("move") || m_open.action == QLatin1String("remove-location"))
-        && m_open.location != Internal && (m_open.location != DriveLocation || m_drive.isEmpty()))
+        && m_open.location != Internal && !drive(m_open.location))
         return false;
     const Request request = m_open;
     m_open = Request();
@@ -832,12 +834,13 @@ bool MockRomsManageBackend::answer(const QString &status)
             jobId = hexId(++m_nextId);
             startJob(jobId, QStringLiteral("rom-move"), locationRecord(request.location).value(QStringLiteral("name")).toString(),
                      request.location, QStringLiteral("copy"));
+            m_moves.insert(jobId, request);
         }
     } else if (status == Ok && request.action == QLatin1String("add-location")) {
-        setDriveLocation({{QStringLiteral("state"), QStringLiteral("present")}, {QStringLiteral("ids"), idsAt(DriveLocation)}});
+        setDriveLocation({{QStringLiteral("state"), QStringLiteral("present")}});
     } else if (status == Ok && request.action == QLatin1String("remove-location")) {
         remove(idsAt(request.location));
-        setDriveLocation({{QStringLiteral("state"), QStringLiteral("none")}});
+        setDriveLocation({{QStringLiteral("id"), request.location}, {QStringLiteral("state"), QStringLiteral("none")}});
     }
     m_outbox.append({request.id, status, jobId});
     flushResponses();
@@ -893,6 +896,8 @@ bool MockRomsManageBackend::fire(const QString &event, const QVariant &value)
             *known = j;
         else
             m_jobs.append(j);
+        if (j.value(QStringLiteral("status")) == Ok)
+            finishMove(j.value(QStringLiteral("id")).toString());
         send("JobChanged", {j});
         return true;
     }
@@ -911,39 +916,81 @@ bool MockRomsManageBackend::fire(const QString &event, const QVariant &value)
     return false;
 }
 
-// {state, ids}: the location on a drive is `state` and holds the entries `ids`; every other entry is inside.
+// {state, id, name, free, ids}: the location `id` on a drive (the mock's own without one) is `state`; what the value leaves
+// out stays as it was. With `ids` it holds those entries, and one it held before is inside again.
 bool MockRomsManageBackend::setDriveLocation(const QVariantMap &value)
 {
-    static const QStringList states = {QStringLiteral("none"), QStringLiteral("present"), QStringLiteral("read-only"),
-                                       QStringLiteral("absent")};
+    static const QStringList states = {QStringLiteral("none"), QStringLiteral("present"), QStringLiteral("read-only"), Absent};
     const QString state = value.value(QStringLiteral("state")).toString();
-    if (!states.contains(state))
+    const QString id = value.value(QStringLiteral("id"), DriveLocation).toString();
+    if (!states.contains(state) || !isEntryId(id))
         return false;
-    m_drive = state == states.first() ? QString() : state;
-    const QStringList ids = m_drive.isEmpty() ? QStringList() : value.value(QStringLiteral("ids")).toStringList();
-    QStringList moved;
-    for (QVariantMap &e : m_entries) {
-        const QString id = e.value(QStringLiteral("id")).toString();
-        const QString location = ids.contains(id) ? DriveLocation : Internal;
-        if (e.value(QStringLiteral("location")) == location && location == Internal)
-            continue;   // what the test gave it (an incomplete set) stays
-        if (e.value(QStringLiteral("location")) != location)
-            moved.append(id);
-        e.insert(QStringLiteral("location"), location);
-        e.insert(QStringLiteral("available"), location == Internal || m_drive != QLatin1String("absent"));
+    const bool gone = state == states.first();
+    const bool named = value.contains(QStringLiteral("ids"));
+    const QStringList ids = gone ? QStringList() : named ? value.value(QStringLiteral("ids")).toStringList() : idsAt(id);
+    if (gone) {
+        m_drives.removeIf([&id](const Drive &d) { return d.id == id; });
+    } else {
+        if (!drive(id))
+            m_drives.append({id, QStringLiteral("Mock drive"), QString(), 64ull * 1024 * 1024 * 1024});
+        Drive *known = drive(id);
+        known->state = state;
+        known->name = value.value(QStringLiteral("name"), known->name).toString();
+        known->free = value.value(QStringLiteral("free"), known->free).toULongLong();
     }
-    if (!moved.isEmpty())
-        sendEntriesChanged({}, {}, moved);
+    QStringList changed;
+    for (QVariantMap &e : m_entries) {
+        const bool here = ids.contains(e.value(QStringLiteral("id")).toString());
+        if (!here && e.value(QStringLiteral("location")) != id)
+            continue;   // of another place, as the test gave it (an incomplete set too)
+        if (place(e, here ? id : Internal))
+            changed.append(e.value(QStringLiteral("id")).toString());
+    }
+    if (!changed.isEmpty())
+        sendEntriesChanged({}, {}, changed);
     send("LocationsChanged", {});
     return true;
 }
 
-// The Location record of `id`: the entries that are there, counted; a drive that is away or read-only has no room.
-QVariantMap MockRomsManageBackend::locationRecord(const QString &id) const
+// Puts the entry at `location`; whether that changed the entry: its place, or whether it can be opened (its drive came or went).
+bool MockRomsManageBackend::place(QVariantMap &entry, const QString &location)
 {
-    const bool internal = id == Internal;
-    const bool present = internal || m_drive != QLatin1String("absent");
-    const bool readOnly = !internal && m_drive == QLatin1String("read-only");
+    const Drive *on = drive(location);
+    const bool available = !on || on->state != Absent;
+    const bool changed = entry.value(QStringLiteral("location")) != location || entry.value(QStringLiteral("available")) != available;
+    entry.insert(QStringLiteral("location"), location);
+    entry.insert(QStringLiteral("available"), available);
+    return changed;
+}
+
+// The move `job` ended "ok": the games it was asked for are at their new place, but those of a drive that is away.
+void MockRomsManageBackend::finishMove(const QString &job)
+{
+    if (!m_moves.contains(job))
+        return;
+    const Request move = m_moves.take(job);
+    QStringList changed;
+    for (const QVariantMap &e : taken(move.filter)) {
+        const QString id = e.value(QStringLiteral("id")).toString();
+        if (e.value(QStringLiteral("available")).toBool() && place(*entry(id), move.location))
+            changed.append(id);
+    }
+    if (!changed.isEmpty())
+        sendEntriesChanged({}, {}, changed);
+}
+
+MockRomsManageBackend::Drive *MockRomsManageBackend::drive(const QString &id)
+{
+    const auto it = std::find_if(m_drives.begin(), m_drives.end(), [&id](const Drive &d) { return d.id == id; });
+    return it == m_drives.end() ? nullptr : &*it;
+}
+
+// The Location record of `id`: the entries that are there, counted; a drive that is away or read-only has no room.
+QVariantMap MockRomsManageBackend::locationRecord(const QString &id)
+{
+    const Drive *on = drive(id);
+    const bool present = !on || on->state != Absent;
+    const bool readOnly = on && on->state == QLatin1String("read-only");
     qulonglong bytes = 0;
     uint games = 0;
     uint needsSystem = 0;
@@ -955,14 +1002,14 @@ QVariantMap MockRomsManageBackend::locationRecord(const QString &id) const
             bytes += m.toMap().value(QStringLiteral("size")).toULongLong();
     }
     return {{QStringLiteral("id"), id},
-            {QStringLiteral("name"), internal ? QString() : QStringLiteral("Mock drive")},
-            {QStringLiteral("kind"), internal ? Internal : QStringLiteral("drive")},
+            {QStringLiteral("name"), on ? on->name : QString()},
+            {QStringLiteral("kind"), on ? QStringLiteral("drive") : Internal},
             {QStringLiteral("present"), present},
             {QStringLiteral("read_only"), readOnly},
             {QStringLiteral("entries"), games},
             {QStringLiteral("needs_system"), needsSystem},
             {QStringLiteral("bytes"), bytes},
-            {QStringLiteral("free"), present && !readOnly ? qulonglong(64) * 1024 * 1024 * 1024 : 0}};
+            {QStringLiteral("free"), !on ? 64ull * 1024 * 1024 * 1024 : present && !readOnly ? on->free : 0}};
 }
 
 QVariantMap *MockRomsManageBackend::entry(const QString &id)

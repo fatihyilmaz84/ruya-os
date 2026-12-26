@@ -179,18 +179,8 @@ QtObject {
         return ""
     }
 
-    // Why a check ended before it was done, of a Job record; "" for one that ended "ok".
+    // Why a check ended before it was done, of a Job record; "" for one that ended "ok" (the ROM Manager says the same words).
     function ended(job) {
-        if (job.status === "ok" || job.state !== "finished")
-            return ""
-        if (job.status === "cancelled")
-            return qsTr("Stopped. %n game(s) were added.", "", job.added)
-        switch (job.reason) {
-        case "interrupted": return qsTr("The console was turned off before it was done.")
-        case "drive-gone": return qsTr("The drive was unplugged. %n game(s) were added.", "", job.added)
-        case "drive-read-only": return qsTr("The drive can't be written to any more.")
-        case "collection-failed": return qsTr("The game library couldn't be saved. Restart the console, then try again.")
-        }
-        return qsTr("The search stopped unexpectedly. Try again.")
+        return job.state === "finished" ? ImportWords.ended("rom-check", job.status, job.reason, job.added) : ""
     }
 }

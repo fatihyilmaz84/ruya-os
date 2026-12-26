@@ -1,9 +1,14 @@
 import QtQuick
+import RuyaKit
 import RuyaPlatform
 
-// What the app knows of the manager's settings and the storage figures (RUY-1412, RM-4), one object the Settings tab
-// reads (the sibling of RomLibrary): GetSettings (the `artwork` switch), SetSetting, and ListLocations' `internal`
-// record (entries, bytes, free). The page never calls the door itself.
+// What the app knows of the manager's settings and of the places the games are at (RUY-1412, RM-4; RUY-2298), one object
+// the pages read (the sibling of RomLibrary): GetSettings (the `artwork` switch), SetSetting, and ListLocations. A page never
+// calls them itself.
+//
+// The places: `locations` are ListLocations' records as they were read last, `locationsProblem` says that the last read was
+// refused (the records then stay, a failure is never "no drive", and while a page shows them they are read again: RomAgain). What a place is called and what is said of it is here, once,
+// for every page that names one: `placeName`, `away`, `holds`, `room`.
 //
 // The switch is optimistic: `setArtwork(b)` shows `b` at once and asks the door; "ok" keeps it, any other word
 // springs it back to what it was and is the page's caption (`problem`, the status word as the door sent it). One call
@@ -37,11 +42,12 @@ QtObject {
     // A call only an admin may make has answered "not-allowed" (see above): this profile is no admin.
     property bool notAdmin: false
 
-    // ListLocations' records ({ id, entries, needs_system, bytes, free, ... }), none while it has not answered "ok".
-    // `entries` counts the games (the entries that have a system); `needs_system` the others.
+    // ListLocations' records ({ id, name, present, read_only, entries, needs_system, bytes, free, ... }), "internal" first.
+    // `entries` counts the games (the entries that have a system); `needs_system` the others; `bytes` is of both.
     property var locations: []
-    // The console's own storage, null while no answer has it: the storage figures.
-    readonly property var internal: locations.find(l => l.id === "internal") ?? null
+    // An answer "ok" has come, and the word of a refusal that came since ("failed" or "not-allowed", else "").
+    property bool locationsLoaded: false
+    property string locationsProblem: ""
     // How many entries need a system, on the console and on every drive: the pile RomNeedsPage and Remove all list.
     readonly property int needsSystem: locations.reduce((sum, l) => sum + (l.needs_system ?? 0), 0)
 
@@ -67,16 +73,55 @@ QtObject {
     // The page ListEntries serves.
     readonly property int chunk: 500
 
-    // The page on screen that shows the figures (the Settings tab, the Systems tab with its row), null when none does: only then
-    // do they follow the collection. A page sets it when it shows, and clears it when it goes and it is still the one.
+    // The page on screen that shows something of the places, null when none does: only then do they follow the collection.
     property Item shownBy: null
 
-    // Reads both again each time the Settings tab opens.
+    // `page` came on screen (`on`: the places are read) or left it.
+    function follow(page, on) {
+        if (on) {
+            shownBy = page
+            readStorage()
+        } else if (shownBy === page) {
+            shownBy = null
+        }
+    }
+
+    // The record of the place `id`, null when there is none.
+    function place(id) {
+        return locations.find(l => l.id === id) ?? null
+    }
+
+    // What a place is called: `label` is a drive's own, "" when it has none.
+    function nameOf(id, label) {
+        return id === "internal" ? qsTr("This console") : label !== "" ? label : qsTr("USB drive")
+    }
+    function placeName(id) {
+        return nameOf(id, place(id)?.name ?? "")
+    }
+
+    // The place is known, and its drive is not connected.
+    function away(id) {
+        return place(id)?.present === false
+    }
+
+    // "214 games · 18.4 GB", and after it the files there that need a system, which are no games yet but take their room.
+    function holds(record) {
+        const parts = [qsTr("%Ln game(s)", "How many games are at a place", record.entries), Format.bytes(record.bytes)]
+        if (record.needs_system > 0)
+            parts.push(qsTr("%Ln need(s) a system", "Files at a place, after its games and their size", record.needs_system))
+        return parts.join(" · ")
+    }
+
+    // What there is to say of the room there.
+    function room(record) {
+        return !record.present ? qsTr("Not connected") : record.read_only ? qsTr("Read-only") : qsTr("%1 free", "The free space at a place").arg(Format.bytes(record.free))
+    }
+
+    // The Settings tab opens: it says nothing of what was done before, and reads the settings again.
     function reload() {
         deleteResult = ""
         removeResult = ""
         readSettings()
-        readStorage()
     }
 
     function readSettings() {
@@ -84,7 +129,8 @@ QtObject {
     }
 
     function readStorage() {
-        settings.settle.stop()       // a read made now covers the signals that are waiting
+        settings.settle.stop()       // a read made now covers the signals that are waiting, and the retry
+        settings.again.stop()
         locationsCall = RomsManage.listLocations()
     }
 
@@ -185,7 +231,15 @@ QtObject {
             if (call !== settings.locationsCall)
                 return
             settings.locationsCall = 0
-            settings.locations = status === "ok" ? locations : []
+            settings.locationsProblem = status === "ok" ? "" : status === "not-allowed" ? status : "failed"
+            if (status !== "ok") {
+                if (settings.locationsLoaded && settings.shownBy)
+                    settings.again.refused()
+                return
+            }
+            settings.again.answered()
+            settings.locationsLoaded = true
+            settings.locations = locations
         }
 
         // The figures follow the collection and its locations while a page shows them.
@@ -197,6 +251,13 @@ QtObject {
         function onLocationsChanged() {
             if (settings.shownBy)
                 settings.settle.restart()
+        }
+    }
+
+    property RomAgain again: RomAgain {
+        onTriggered: {
+            if (settings.shownBy)
+                settings.readStorage()
         }
     }
 

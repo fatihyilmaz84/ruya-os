@@ -4,12 +4,62 @@
 <context>
     <name>RomCancelDialog</name>
     <message>
-        <location filename="../qml/RomCancelDialog.qml" line="+29"/>
+        <location filename="../qml/RomCancelDialog.qml" line="+35"/>
+        <source>Stop moving games?</source>
+        <translation>Oyun taşıma durdurulsun mu?</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Games that have arrived stay on this console. The others stay where they are.</source>
+        <translation>Taşınmış oyunlar bu konsolda kalır. Diğerleri oldukları yerde kalır.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Games that have arrived stay on %1. The others stay where they are.</source>
+        <translation>Taşınmış oyunlar %1 sürücüsünde kalır. Diğerleri oldukları yerde kalır.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Games that have arrived stay on the drive. The others stay where they are.</source>
+        <translation>Taşınmış oyunlar sürücüde kalır. Diğerleri oldukları yerde kalır.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Keep moving</source>
+        <translation>Taşımaya devam et</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Stop moving</source>
+        <translation>Durdur</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Stop looking for games?</source>
+        <translation>Oyun araması durdurulsun mu?</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Games that were found stay in the library.</source>
+        <translation>Bulunan oyunlar kitaplıkta kalır.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Keep looking</source>
+        <translation>Aramaya devam et</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Stop looking</source>
+        <translation>Aramayı durdur</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Cancel this import?</source>
         <translation>Bu içe aktarma iptal edilsin mi?</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+1"/>
         <source>If you cancel now, no game from %1 is added.</source>
         <translation>Şimdi iptal ederseniz %1 sürücüsünden hiçbir oyun eklenmez.</translation>
     </message>
@@ -24,7 +74,7 @@
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+0"/>
         <source>Cancel import</source>
         <translation>İçe aktarmayı iptal et</translation>
     </message>
@@ -122,7 +172,7 @@
 <context>
     <name>RomGamePage</name>
     <message>
-        <location filename="../qml/RomGamePage.qml" line="+93"/>
+        <location filename="../qml/RomGamePage.qml" line="+98"/>
         <source>ROM Manager can&apos;t load this game.</source>
         <translation>ROM Yöneticisi bu oyunu yükleyemiyor.</translation>
     </message>
@@ -142,7 +192,17 @@
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+8"/>
+        <source>Connect %1 to play or delete this game.</source>
+        <translation>Oynamak ya da silmek için %1 sürücüsünü takın.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This game is no longer on %1.</source>
+        <translation>Bu oyun artık %1 sürücüsünde değil.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Can&apos;t play: some of its files are missing.</source>
         <translation>Oynatılamıyor: bazı dosyaları eksik.</translation>
     </message>
@@ -231,12 +291,12 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+337"/>
+        <location line="+340"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Eşleşmeyi düzeltmeyi ya da oyunu silmeyi yalnızca bir yönetici yapabilir.</translation>
     </message>
     <message>
-        <location line="-329"/>
+        <location line="-330"/>
         <source>Games doesn&apos;t list this game yet. Try again in a moment.</source>
         <translation>Oyunlar bu oyunu henüz listelemiyor. Biraz sonra yeniden deneyin.</translation>
     </message>
@@ -251,12 +311,12 @@
         <translation>Bu konsolda henüz %1 oyunlarını oynatan bir uygulama yok.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-9"/>
         <source>Connect this game&apos;s drive.</source>
         <translation>Oyunun sürücüsünü takın.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+11"/>
         <source>The console can&apos;t start this game now. Try again.</source>
         <translation>Konsol bu oyunu şu an başlatamıyor. Yeniden deneyin.</translation>
     </message>
@@ -266,7 +326,7 @@
         <translation>Bu sayfa güncel olmayabilir. Güncellemek için oyunu yeniden açın.</translation>
     </message>
     <message>
-        <location line="+309"/>
+        <location line="+310"/>
         <source>Not identified</source>
         <translation>Tanınmadı</translation>
     </message>
@@ -319,7 +379,7 @@
 <context>
     <name>RomImportPage</name>
     <message>
-        <location filename="../qml/RomImportPage.qml" line="+38"/>
+        <location filename="../qml/RomImportPage.qml" line="+28"/>
         <location line="+6"/>
         <source>Import</source>
         <translation>İçe aktar</translation>
@@ -335,12 +395,7 @@
         <translation>Oyun dosyalarınızın bulunduğu bir USB sürücü takın. İçindeki tüm klasörler aranır ve içindeki hiçbir şey çalıştırılmaz.</translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>Only the profile that started this import, or an admin, can cancel it.</source>
-        <translation>Bu içe aktarmayı yalnızca başlatan profil ya da bir yönetici iptal edebilir.</translation>
-    </message>
-    <message>
-        <location line="+108"/>
+        <location line="+32"/>
         <source>Import from USB</source>
         <translation>USB’den içe aktar</translation>
     </message>
@@ -350,7 +405,7 @@
         <translation>Bir sürücü takılı. Neyin kopyalanacağını siz seçersiniz.</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+17"/>
         <source>Imports</source>
         <translation>İçe aktarmalar</translation>
     </message>
@@ -358,19 +413,32 @@
 <context>
     <name>RomJobRow</name>
     <message>
-        <location filename="../qml/RomJobRow.qml" line="+36"/>
-        <source>USB drive</source>
-        <translation>USB sürücü</translation>
+        <location filename="../qml/RomJobRow.qml" line="+41"/>
+        <source>To this console</source>
+        <comment>A row&apos;s title: where games are moved to</comment>
+        <translation>Bu konsola</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+56"/>
+        <source>To the USB drive</source>
+        <comment>A row&apos;s title: where games are moved to</comment>
+        <translation>USB sürücüye</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>To %1</source>
+        <comment>A row&apos;s title: the drive games are moved to</comment>
+        <translation>%1 sürücüsüne</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+72"/>
         <source>%1 %</source>
         <comment>A job&apos;s progress in percent</comment>
         <translation>%%1</translation>
     </message>
     <message>
-        <location line="-47"/>
+        <location line="-63"/>
         <source>The import was interrupted. Start it again.</source>
         <translation>İçe aktarma yarıda kesildi. Yeniden başlatın.</translation>
     </message>
@@ -399,13 +467,48 @@
         <source>Some files could not be copied. Try again.</source>
         <translation>Bazı dosyalar kopyalanamadı. Yeniden deneyin.</translation>
     </message>
+    <message numerus="yes">
+        <location line="+7"/>
+        <source>%Ln game(s) moved</source>
+        <translation>
+            <numerusform>%Ln oyun taşındı</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%Ln stayed</source>
+        <comment>Games that a move left where they were</comment>
+        <translation>
+            <numerusform>%Ln oyun yerinde kaldı</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%Ln game(s) added</source>
+        <translation>
+            <numerusform>%Ln oyun eklendi</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="+6"/>
+        <location line="+0"/>
+        <source>No new games</source>
+        <translation>Yeni oyun yok</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%Ln problem(s)</source>
+        <comment>What a search for games could not add</comment>
+        <translation>
+            <numerusform>%Ln sorun</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>another profile started it</source>
         <translation>başka bir profil başlattı</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>Done</source>
         <translation>Bitti</translation>
     </message>
@@ -416,9 +519,22 @@
     </message>
 </context>
 <context>
+    <name>RomJobRows</name>
+    <message>
+        <location filename="../qml/RomJobRows.qml" line="+40"/>
+        <source>Only the profile that started this import, or an admin, can cancel it.</source>
+        <translation>Bu içe aktarmayı yalnızca başlatan profil ya da bir yönetici iptal edebilir.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Only the profile that started this, or an admin, can stop it.</source>
+        <translation>Bunu yalnızca başlatan profil ya da bir yönetici durdurabilir.</translation>
+    </message>
+</context>
+<context>
     <name>RomJobs</name>
     <message>
-        <location filename="../qml/RomJobs.qml" line="+115"/>
+        <location filename="../qml/RomJobs.qml" line="+131"/>
         <source>just now</source>
         <translation>şimdi</translation>
     </message>
@@ -475,6 +591,11 @@
         <translation>Ayarlar</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>Storage</source>
+        <translation>Depolama</translation>
+    </message>
+    <message>
         <location line="+15"/>
         <source>Back</source>
         <translation>Geri</translation>
@@ -485,7 +606,7 @@
         <translation>Sekmeler</translation>
     </message>
     <message>
-        <location line="+213"/>
+        <location line="+216"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -551,7 +672,7 @@
         <translation>Ayrıntılar: %1</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+28"/>
         <source>%1 · %2</source>
         <comment>A file&apos;s second line: its discs, then its size</comment>
         <translation>%1 · %2</translation>
@@ -584,7 +705,7 @@
         <translation>%1 · %2</translation>
     </message>
     <message>
-        <location line="+176"/>
+        <location line="+178"/>
         <source>Working…</source>
         <translation>Çalışıyor…</translation>
     </message>
@@ -640,7 +761,7 @@
         <translation>Buradaki dosyaların hepsi oyun olmayabilir. Gerekmeyenleri silin.</translation>
     </message>
     <message>
-        <location line="+141"/>
+        <location line="+142"/>
         <source>%1 / %2</source>
         <comment>How many files are chosen, of how many</comment>
         <translation>%1 / %2</translation>
@@ -689,12 +810,12 @@
         <translation>Bu dosyaların hepsinin ait olduğu sistemi seçin.</translation>
     </message>
     <message>
-        <location line="-338"/>
+        <location line="-342"/>
         <source>It can&apos;t be moved back to this list.</source>
         <translation>Bu listeye geri taşınamaz.</translation>
     </message>
     <message>
-        <location line="+375"/>
+        <location line="+379"/>
         <source>They can&apos;t be moved back to this list.</source>
         <translation>Dosyalar bu listeye geri taşınamaz.</translation>
     </message>
@@ -719,7 +840,7 @@
         <translation>Ekle</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="-201"/>
         <source>Not on a connected drive.</source>
         <translation>Bağlı bir sürücüde değil.</translation>
     </message>
@@ -819,9 +940,107 @@
     </message>
 </context>
 <context>
+    <name>RomPlacePage</name>
+    <message>
+        <location filename="../qml/RomPlacePage.qml" line="+36"/>
+        <source>No games here yet.</source>
+        <translation>Burada henüz oyun yok.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>ROM Manager can&apos;t load these games.</source>
+        <translation>ROM Yöneticisi bu oyunları yükleyemiyor.</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Open</source>
+        <translation>Aç</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Details</source>
+        <translation>Ayrıntılar</translation>
+    </message>
+    <message>
+        <location line="+72"/>
+        <source>Stop using for games…</source>
+        <translation>Oyunlar için kullanmayı bırak…</translation>
+    </message>
+    <message>
+        <location line="+39"/>
+        <source>This profile can&apos;t change drives for games.</source>
+        <translation>Bu profil oyun sürücülerini değiştiremez.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This could not be saved. Try again.</source>
+        <translation>Bu kaydedilemedi. Yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Not connected. Connect it to play or delete these games.</source>
+        <translation>Bağlı değil. Bu oyunları oynamak ya da silmek için bağlayın.</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Needs a system</source>
+        <translation>Sistem gerekiyor</translation>
+    </message>
+</context>
+<context>
+    <name>RomSettings</name>
+    <message>
+        <location filename="../qml/RomSettings.qml" line="+96"/>
+        <source>This console</source>
+        <translation>Bu konsol</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>USB drive</source>
+        <translation>USB sürücü</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+13"/>
+        <source>%Ln game(s)</source>
+        <comment>How many games are at a place</comment>
+        <translation>
+            <numerusform>%Ln oyun</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%Ln need(s) a system</source>
+        <comment>Files at a place, after its games and their size</comment>
+        <translation>
+            <numerusform>%Ln dosyaya sistem gerekiyor</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Not connected</source>
+        <translation>Bağlı değil</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Read-only</source>
+        <translation>Salt okunur</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>%1 free</source>
+        <comment>The free space at a place</comment>
+        <translation>%1 boş</translation>
+    </message>
+</context>
+<context>
     <name>RomSettingsPage</name>
     <message>
-        <location filename="../qml/RomSettingsPage.qml" line="+34"/>
+        <location filename="../qml/RomSettingsPage.qml" line="+32"/>
         <source>Settings</source>
         <translation>Ayarlar</translation>
     </message>
@@ -831,7 +1050,7 @@
         <translation>Değiştir</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+10"/>
         <source>Deleting…</source>
         <translation>Siliniyor…</translation>
     </message>
@@ -866,13 +1085,7 @@
         <translation>Bu değiştirilemedi. Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+9"/>
-        <source>%1</source>
-        <comment>A storage figure, a count or a size, already written for the language</comment>
-        <translation>%1</translation>
-    </message>
-    <message>
-        <location line="+44"/>
+        <location line="+39"/>
         <source>Download artwork and game info</source>
         <translation>Görselleri ve oyun bilgilerini indir</translation>
     </message>
@@ -897,12 +1110,7 @@
         <translation>Sistem gerektiren tüm dosyaları kaldır</translation>
     </message>
     <message>
-        <location line="+29"/>
-        <source>Needs a system</source>
-        <translation>Sistem gerekiyor</translation>
-    </message>
-    <message>
-        <location line="+39"/>
+        <location line="+32"/>
         <source>Delete downloaded artwork?</source>
         <translation>İndirilen görseller silinsin mi?</translation>
     </message>
@@ -923,33 +1131,13 @@
         <translation>Sil</translation>
     </message>
     <message>
-        <location line="-204"/>
+        <location line="-154"/>
         <location line="+10"/>
         <source>Admin only</source>
         <translation>Yalnızca yönetici</translation>
     </message>
     <message>
-        <location line="+137"/>
-        <source>Storage</source>
-        <translation>Depolama</translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>Games</source>
-        <translation>Oyunlar</translation>
-    </message>
-    <message>
-        <location line="+16"/>
-        <source>Space used</source>
-        <translation>Kullanılan alan</translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>Free space</source>
-        <translation>Boş alan</translation>
-    </message>
-    <message>
-        <location line="+7"/>
+        <location line="+123"/>
         <source>Credits</source>
         <translation>Katkılar</translation>
     </message>
@@ -965,6 +1153,60 @@
         <location filename="../qml/RomSheet.qml" line="+181"/>
         <source>Working…</source>
         <translation>Çalışıyor…</translation>
+    </message>
+</context>
+<context>
+    <name>RomStoragePage</name>
+    <message>
+        <location filename="../qml/RomStoragePage.qml" line="+34"/>
+        <source>Storage</source>
+        <translation>Depolama</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Stop…</source>
+        <translation>Durdur…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Open</source>
+        <translation>Aç</translation>
+    </message>
+    <message>
+        <location line="+117"/>
+        <source>Use a drive for games…</source>
+        <translation>Oyunlar için sürücü kullan…</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Admin only</source>
+        <translation>Yalnızca yönetici</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>This profile can&apos;t change drives for games.</source>
+        <translation>Bu profil oyun sürücülerini değiştiremez.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>No drive was added.</source>
+        <translation>Sürücü eklenmedi.</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Games can also live on a USB drive. Plug one in to use it.</source>
+        <translation>Oyunlar bir USB sürücüde de durabilir. Kullanmak için bir sürücü takın.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Moves and searches</source>
+        <comment>The last jobs that moved games, or looked for games on a drive</comment>
+        <translation>Taşımalar ve aramalar</translation>
     </message>
 </context>
 <context>
@@ -993,7 +1235,7 @@
 <context>
     <name>RomSystemPage</name>
     <message>
-        <location filename="../qml/RomSystemPage.qml" line="+61"/>
+        <location filename="../qml/RomSystemPage.qml" line="+58"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
@@ -1023,7 +1265,7 @@
         <translation>Ayrıntılar: %1</translation>
     </message>
     <message>
-        <location line="+111"/>
+        <location line="+100"/>
         <source>Default app</source>
         <translation>Varsayılan uygulama</translation>
     </message>
@@ -1058,7 +1300,7 @@
         <translation>Henüz seçilmedi</translation>
     </message>
     <message numerus="yes">
-        <location line="+66"/>
+        <location line="+47"/>
         <source>%n disc(s)</source>
         <comment>A game card&apos;s second line: how many discs the set has</comment>
         <translation>
@@ -1079,7 +1321,7 @@
         <translation>Aç</translation>
     </message>
     <message numerus="yes">
-        <location line="+72"/>
+        <location line="+68"/>
         <source>%Ln file(s) need a system</source>
         <comment>The row over the systems</comment>
         <translation>
