@@ -154,6 +154,17 @@ function Test-Self {
     if ($r.Code -ne 0) { $script:problems += "output as a link: exit $($r.Code): $($r.Said)" }
     Assert-Paths "output as a link" $outside @("output\other.ps1")
 
+    # Remove-Links itself: a read-only link and one in a folder below go, what they point to stays.
+    $links = Join-Path $fx "links"
+    Set-File (Join-Path $links "deep\own.txt")
+    Set-Junction (Join-Path $links "read-only") $outside
+    [IO.File]::SetAttributes((Join-Path $links "read-only"), [IO.FileAttributes]::ReadOnly)
+    Set-Junction (Join-Path $links "deep\linked") $outside
+    $gone = @(Remove-Links $links)
+    if ($gone.Count -ne 2) { $script:problems += "Remove-Links: removed '$gone', want the two links" }
+    Assert-Paths "Remove-Links" $links @("deep\own.txt") @("read-only", "deep\linked")
+    Assert-Paths "Remove-Links" $outside @("target.txt", "output\other.ps1")
+
     if ($script:problems) {
         Say "self-test FAILED:"
         $script:problems | ForEach-Object { Write-Host "    $_" -ForegroundColor Yellow }

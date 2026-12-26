@@ -32,7 +32,8 @@ if ($Leftovers) {
     $found = @(Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue | Where-Object { $known -notcontains $_.FullName.TrimEnd('\') })
     if ($found.Count -eq 0) { Say "no leftover folders under $Root"; exit 0 }
     foreach ($f in $found) {
-        if ($Remove) { Remove-Links $f.FullName | ForEach-Object { Say "removed link $_" }; Remove-Item -LiteralPath $f.FullName -Recurse -Force -ErrorAction SilentlyContinue; Say "removed leftover $($f.Name)" }
+        if ($Remove -and ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Remove-Link $f; Say "removed link $($f.FullName)" }
+        elseif ($Remove) { Remove-Links $f.FullName | ForEach-Object { Say "removed link $_" }; Remove-Item -LiteralPath $f.FullName -Recurse -Force -ErrorAction SilentlyContinue; Say "removed leftover $($f.Name)" }
         else { Say "leftover (not a worktree): $($f.FullName)" }
     }
     Say "D: $(FreeGB) GB free"
