@@ -926,10 +926,12 @@ mod tests {
                         began.send(()).unwrap();
                         // It lasts until the change has answered, however slow that is, or waits for it:
                         // that one goes on then, and fails the test.
-                        let is_running = || ended.recv_timeout(Duration::from_millis(5));
-                        while is_running() == Err(mpsc::RecvTimeoutError::Timeout)
-                            && !shared.has_waited.load(Ordering::SeqCst)
-                        {}
+                        let tick = Duration::from_millis(5);
+                        while !shared.has_waited.load(Ordering::SeqCst) {
+                            if ended.recv_timeout(tick) != Err(mpsc::RecvTimeoutError::Timeout) {
+                                break;
+                            }
+                        }
                     });
                     has_begun.recv().unwrap();
                 }
