@@ -173,6 +173,12 @@ QtObject {
     readonly property real iconM: 40
     readonly property real iconL: 64
     readonly property real typeHero: 96
+    // `text` with every digit the shipped Inter's widest, "4" (its digits differ in width and it has no tabular figures,
+    // 04 §5.5): what room is kept for a number that changes, so that no time or count is wider than its room.
+    function widestDigits(text) {
+        return text.replace(/[0-9]/g, "4")
+    }
+
     readonly property real typeDisplay: 64
     readonly property real typeTitle: 48
     readonly property real typeHeadline: 34
