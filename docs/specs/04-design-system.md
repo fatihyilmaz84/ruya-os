@@ -1287,7 +1287,7 @@ profile's app has some of these games open. Close it in that profile, then move 
 says something else, the focus goes back to Cancel; while they are read a Move that was pressed is dimmed and waits.
 
 **Drive list for an app's request** (built, RUY-2290, `ManageDrive.qml`)**.** `GlassSheet` 1296, rows 112 high, 16 apart, two lines. Drives that can't be used are dimmed
-with the reason as second line, which is not dimmed (`SettingControl.detailExplains`) and wraps at a large UI size; they take the focus and have no chevron. Accept on a dimmed drive does nothing and shows no toast: the reason is already on the row, and the hint bar names no A. Cancel or B on the card of a drive that was chosen here is the list again; B on the list cancels. One usable drive and no other: straight to the card. No drive:
+with the reason as second line, which is not dimmed (`SettingControl.detailExplains`) and wraps at a large UI size; they take the focus and have no chevron. Accept on a dimmed drive does nothing and shows no toast: the reason is already on the row, and the hint bar names no A. Cancel or B on the card of a drive that was chosen here is the list again, and so is Close or B on its refusal (RUY-2336; not for a profile that is no admin any more: that ends the request); B on the list cancels. One usable drive and no other: straight to the card. No drive:
 "No drive to use. Connect a USB drive." and Cancel, until one comes.
 
 **ROM Manager.** Tabs: Systems, Storage, Import, Settings.

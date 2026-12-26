@@ -598,7 +598,7 @@ import, and only an admin's; that is asked again when the player confirms. The a
   after Move was pressed; the app hears `cancelled`. Every other refusal closes the card and the app says it; when its request is
   over by then it is the toast "The games were not moved".
 - *Add:* one drive that can be used and no other goes straight to the card, else a list to choose from, and Back on the card of a drive
-  from the list is the list again. The card shows a refusal itself.
+  from the list is the list again. The card shows a refusal itself; closing it is that list again too (RUY-2336), or with no list the end.
 - *Remove:* the card of Storage. A refusal closes it and the app says it.
 
 A request that ends (its time is over, its app closed, another profile) takes its card along, and nothing changes.
