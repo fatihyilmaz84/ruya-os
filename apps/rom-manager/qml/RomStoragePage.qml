@@ -9,7 +9,7 @@ import "modelSync.js" as ModelSync
 //
 //   running    the moves and the searches for games that run (RomJobs.moves, RomJobRows): A Stop… asks first
 //   places     "This console", then every drive that is used for games (RomSettings.locations), also one that is not connected:
-//              what it holds, and its free space, "Not connected" or "Read-only". A opens its page (`pushRequested("place")`)
+//              what it holds (nothing said when that is nothing), and its free space, "Not connected" or "Read-only". A opens its page (`pushRequested("place")`)
 //   add        "Use a drive for games…": the shell lets the player choose one (AddLocation); the app is told nothing of the drives
 //              that are not used for games. A refusal is the caption under the row; a profile known to be no admin has "Admin
 //              only" there, dimmed. Without any drive a note says what this is for (not to a profile that
@@ -35,8 +35,7 @@ RomPage {
     condition: {
         if (library.problem === "not-allowed" || settings.locationsProblem === "not-allowed")
             return "not-allowed"
-        const unread = (!library.known && library.problem !== "") || (!settings.locationsLoaded && settings.locationsProblem !== "")
-        return unread || jobs.failed ? "failed" : "ready"
+        return library.problem !== "" || (!settings.locationsLoaded && settings.locationsProblem !== "") || jobs.failed ? "failed" : "ready"
     }
     stateTexts: ({ failed: { detail: "" } })
     reading: settings.locationsCall !== 0

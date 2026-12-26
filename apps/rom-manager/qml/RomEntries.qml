@@ -19,6 +19,9 @@ import RuyaPlatform
 // EntriesChanged is coalesced: every signal restarts a short timer and the reload is made once, when no signal has come for
 // `quiet` ms. Reading at every signal would supersede the call before each reply could be taken, so a burst (an import, then
 // the identification's passes system after system) would leave the page on its old list until the burst was over.
+//
+// A read that is refused after the first answer forgets no row and is no `problem`: it is made again (RomAgain), and no next page
+// is asked for until then. Only "not-allowed" is a `problem` then too.
 QtObject {
     id: entries
 
@@ -31,8 +34,8 @@ QtObject {
     property var list: []
     // The status word of the last answer ("" before the first), as the service sent it.
     property string status: ""
-    // "failed" or "not-allowed" when the last answer was neither ok nor a reason to wait, else "".
-    readonly property string problem: status === "" || status === "ok" ? "" : (status === "not-allowed" ? "not-allowed" : "failed")
+    // "failed" (nothing was read yet) or "not-allowed" when the last answer was a refusal, else "".
+    readonly property string problem: status === "not-allowed" ? status : status === "" || status === "ok" || loaded ? "" : "failed"
     // The first answer has come.
     property bool loaded: false
     // The last page was full, so the door may hold more.
@@ -52,14 +55,15 @@ QtObject {
     }
 
     function reload() {
-        entries.settle.stop()       // a read made now covers the signals that are waiting
+        entries.settle.stop()       // a read made now covers the signals that are waiting, and the retry
+        entries.again.stop()
         gathered = []
         target = all ? Infinity : Math.max(1, Math.ceil(list.length / pageSize)) * pageSize
         ask(0)
     }
 
     function loadMore() {
-        if (more && call === 0) {
+        if (more && call === 0 && !again.running) {
             gathered = null
             ask(list.length)
         }
@@ -87,9 +91,11 @@ QtObject {
             entries.status = status
             if (status !== "ok") {
                 entries.gathered = null
-                entries.more = false
+                if (entries.loaded)
+                    entries.again.refused()
                 return
             }
+            entries.again.answered()
             const full = records.length === entries.pageSize
             let rows
             if (entries.gathered === null) {
@@ -114,6 +120,8 @@ QtObject {
             entries.settle.restart()
         }
     }
+
+    property RomAgain again: RomAgain { onTriggered: entries.reload() }
 
     property Timer settle: Timer {
         interval: entries.quiet

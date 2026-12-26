@@ -161,8 +161,7 @@ RomPage {
                 })
                 : page.record === null ? ""
                 : page.away ? qsTr("Not connected. Connect it to play or delete these games.")
-                : page.record.entries + page.record.needs_system === 0 ? page.settings.room(page.record)
-                : [page.settings.holds(page.record), page.settings.room(page.record)].join(" · ")
+                : [page.settings.holds(page.record), page.settings.room(page.record)].filter(t => t !== "").join(" · ")
         }
     }
 

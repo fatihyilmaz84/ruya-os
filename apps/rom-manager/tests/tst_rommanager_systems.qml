@@ -579,9 +579,9 @@ Item {
             press(Qt.Key_Escape)
             tryVerify(() => grid.activeFocus)
             compare(title.opacity, 0, "back on the grid as it was left")
-            RomsManage.mockFail("ListEntries", "failed")
+            RomsManage.mockFail("ListEntries", "not-allowed")
             RomsManage.mockPut([{ id: gamma, title: "Changed" }])
-            tryCompare(app.page, "condition", "failed")
+            tryCompare(app.page, "condition", "not-allowed")
             compare(title.opacity, 1, "a state panel has its title")
         }
 
@@ -1414,6 +1414,28 @@ Item {
             press(Qt.Key_Escape)
             compare(app.stack.length, 1)
             compare(app.page.condition, "ready", "the Systems tab is no failed state: it needs no ListEntries")
+        }
+
+        // A re-read that is refused covers no game and gives the next page's read up until it is made again, by itself.
+        function test_a_refused_re_read_keeps_the_games_data() {
+            return [{ tag: "rate-limited" }, { tag: "failed" }]
+        }
+        function test_a_refused_re_read_keeps_the_games(data) {
+            const app = systemsApp()
+            const grid = openSystem(app, "nes")
+            compare(grid.count, 2)
+            const games = app.page.games
+            RomsManage.mockFail("ListEntries", data.tag)
+            RomsManage.mockPut([{ id: idOf(61), title: "New one", system: "nes" }])
+            tryCompare(games, "status", data.tag)
+            compare([app.page.condition, grid.count], ["ready", 2])
+            verify(grid.activeFocus)
+            games.more = true
+            games.loadMore()
+            compare(games.call, 0, "nothing is asked before the retry")
+            RomsManage.mockFail("ListEntries", "")
+            tryCompare(grid, "count", 3, 5000, "the retry")
+            verify(grid.activeFocus)
         }
 
         // The tab roots keep their own sentence.

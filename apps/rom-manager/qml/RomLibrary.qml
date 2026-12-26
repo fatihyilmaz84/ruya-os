@@ -11,6 +11,10 @@ import RuyaPlatform
 // dropped, so a slow answer never replaces a newer one (the late-reply guard of the shell's backends,
 // RequestSequence, for QML: the number a call returned is the only reply taken). A signal of the door that
 // says the same thing (ImportAvailableChanged) cancels the call it overtakes.
+//
+// ListSystems is read again once EntriesChanged has been quiet for a moment (RomEntries' rule: a move or an import sends one per
+// batch). A read that is refused once the systems are known forgets nothing and covers no page: it is made again (RomAgain).
+// Only "not-allowed" takes what is known away.
 QtObject {
     id: library
 
@@ -40,11 +44,11 @@ QtObject {
     // What they hold: entries (a set counts once) and bytes, summed from ListSystems.
     property int games: 0
     property real bytes: 0
-    // ListSystems has been answered "ok" since the app started: a `problem` is then of a later read.
+    // ListSystems has been answered "ok" since the app started.
     property bool known: false
     // The library has answered and holds no game: the first run.
     property bool empty: false
-    // "failed" or "not-allowed" while the door does not let the app in, else "": what every page shows.
+    // "failed" (the first read) or "not-allowed" while the door does not let the app in, else "": what every page shows.
     property string problem: ""
 
     // A drive is plugged in, so an import can start (ImportAvailable, and its signal).
@@ -61,8 +65,10 @@ QtObject {
     property bool reloading: false
 
     // Asks the door again; the answer replaces `phase`, `systems`, `allSystems` and `status`. Called at start, by the failed
-    // state's Try again and when EntriesChanged says the collection changed.
+    // state's Try again and when EntriesChanged said that the collection changed.
     function reload() {
+        library.settle.stop()       // a read made now covers the signals that are waiting, and the retry
+        library.again.stop()
         reloading = true
         listCall = RomsManage.listSystems()
     }
@@ -123,7 +129,10 @@ QtObject {
             if (call !== library.listCall)
                 return
             library.status = status
+            if (status !== "ok" && library.known)
+                library.again.refused()
             if (status === "ok") {
+                library.again.answered()
                 const all = systems.map(library.ofSystem)
                 // `empty` before `systems`: the Systems tab reads both when `systems` changes.
                 library.games = all.reduce((sum, s) => sum + s.entries, 0)
@@ -133,7 +142,7 @@ QtObject {
                 library.known = true
                 library.problem = ""
                 library.phase = "ready"
-            } else {
+            } else if (status === "not-allowed" || !library.known || library.problem !== "") {
                 const phase = status === "not-allowed" ? "not-allowed" : "failed"
                 library.allSystems = []
                 library.systems = []
@@ -161,8 +170,15 @@ QtObject {
         }
 
         function onEntriesChanged() {
-            library.reload()
+            library.settle.restart()
         }
+    }
+
+    property RomAgain again: RomAgain { onTriggered: library.reload() }
+
+    property Timer settle: Timer {
+        interval: 100
+        onTriggered: library.reload()
     }
 
     Component.onCompleted: {

@@ -1287,8 +1287,9 @@ with the reason as second line, which is not dimmed (`SettingControl.detailExpla
   then "Use a drive for games…" / "Oyunlar için sürücü kullan…" (84; `AddLocation`), then the ended jobs under "Moves and searches" / "Taşımalar ve aramalar", read-only. A refusal is the caption under the row; a
   profile that was refused as no admin has "Admin only" there, dimmed. Without a drive a note: "Games can also live on a USB
   drive. Plug one in to use it.". First focus: This console; after a place's page its row, and when that place is gone the row
-  that stands there now. A first read that fails is the failed state (no details line). One refused later covers nothing: the
-  places, the jobs and Stop… stay, and they are read again after 2 s, then at growing intervals up to 1 min. Stop… asks
+  that stands there now. A place with nothing there says its free space alone. A first read that fails is the failed state (no details line). One refused later covers nothing: the
+  places, the jobs and Stop… stay, and they are read again after 2 s, then, each time that read is refused too, after twice as long, up to 1 min. The
+  systems, the library size and the games of a system or a place do the same on every page. Stop… asks
   first, in the words of the kind ("Stop moving games?", "Stop looking for games?"). One `ListLocations` per page shown, whatever the number
   of places; none per place.
 - *A place (built, RUY-2298, but for Move games…;* `RomPlacePage`*):* title is its name; Move games… (planned), Stop using for

@@ -35,6 +35,7 @@ Item {
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            failOnWarning(/TypeError/)          // a delayed call of a picker that went meanwhile
             hooks.setLanguage("en")
             hooks.setUiScale(1)
             hooks.setSafeArea(0.05)
@@ -1021,11 +1022,13 @@ Item {
             verify(child(app, "needsRow").activeFocus, "B goes back")
             press(Qt.Key_Return)
             tryVerify(() => app.pushed && child(app, "tabBar").activeFocus)
-            RomsManage.mockFail("ListEntries", "failed")
             RomsManage.mockHold("ListEntries", false)
-            tryVerify(() => app.page.rows.length === 2 + 1, 2000)      // the held answer was an "ok"
+            tryVerify(() => app.page.rows.length === 2 + 1, 2000)
             tryVerify(() => row(app, 1).activeFocus, 2000, "the first file takes it when they come")
+            press(Qt.Key_Escape)
             RomsManage.mockPut([{ id: idOf(50), system: "" }])
+            RomsManage.mockFail("ListEntries", "failed")
+            press(Qt.Key_Return)
             tryCompare(app.page, "condition", "failed")
             compare(child(app.page, "stateSentence").text, "ROM Manager can't load these files.")
             compare(child(app.page, "stateDetail").text, "Details: failed")
@@ -1354,7 +1357,7 @@ Item {
                       tryVerify(() => RomsManage.mockOpenRequest() !== ""); RomsManage.mockAnswer("ok"); tryCompare(app.page, "files", 19) } },
                 { name: "std", n: 22, sizes: small, finish: app => { app.page.settings.notAdmin = true } },
                 { name: "failed-read", n: 2, finish: app => {
-                      RomsManage.mockFail("ListEntries", "failed"); RomsManage.mockRemove([idOf(0)]); tryCompare(app.page, "condition", "failed") } },
+                      press(Qt.Key_Escape); RomsManage.mockFail("ListEntries", "failed"); press(Qt.Key_Return); tryCompare(app.page, "condition", "failed") } },
                 { name: "empty", n: 1, sizes: small, finish: app => { RomsManage.mockRemove([idOf(0)]); tryCompare(app.page, "condition", "empty") } }
             ]
         }

@@ -471,13 +471,15 @@ Item {
             verify(app.page.ready, "the late failure did not replace the newer answer")
             verify(child(app, "librarySize").visible)
 
-            // And the other way: the old good answer does not hide a newer failure.
+            // And the other way: an old good answer replaces nothing after a newer refusal, which leaves the page as it was.
             RomsManage.mockFail("ListSystems", "failed")
             app.page.library.reload()
             tryCompare(listSpy, "count", 4)
-            tryCompare(app.page, "condition", "failed")
+            tryCompare(app.page.library, "status", "failed")
             RomsManage.listSystemsFinished(listSpy.signalArguments[1][0], "ok", [])
-            compare(app.page.condition, "failed", "the late success did not replace the newer failure")
+            verify(app.page.ready)
+            compare(app.page.library.status, "failed", "the late success was not taken")
+            verify(child(app, "librarySize").visible)
         }
 
         // ---- not allowed --------------------------------------------------------------------------

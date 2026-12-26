@@ -147,6 +147,17 @@ Item {
             compare(hints(app), "Open|Tabs")
         }
 
+        // Nothing is there: only the room, as on the place's own page.
+        function test_an_empty_place_says_its_room_alone() {
+            drive({ ids: [] })
+            const app = makeApp()
+            openStorage(app)
+            const row = child(app, "place_" + one)
+            compare([row.detail, row.value], ["", "44.5 GB free"])
+            drive({ ids: [file] })
+            tryVerify(() => row.detail.startsWith("0 games · "), 2000, "a file that needs a system takes room")
+        }
+
         // Without a drive: the console, the way to add one, and what that is for.
         function test_no_drive_is_the_console_and_a_note() {
             const app = makeApp()
@@ -217,20 +228,43 @@ Item {
             page.jobs.refresh()
             tryVerify(() => locationsSpy.count > 0 && !page.library.reloading && !page.jobs.refreshing)
             compare(locationsSpy.signalArguments[0][1], data.tag)
-            compare([page.library.problem, page.jobs.status], ["failed", data.tag])
+            compare([page.library.problem, page.library.status, page.jobs.status], ["", data.tag, data.tag])
             compare(page.condition, "ready")
             compare(placeIds(app), ["internal", one])
             verify(row.activeFocus, "the same row")
             compare(hints(app), "Stop…|Tabs")
 
-            for (const member of ["ListLocations", "ListJobs"])
+            for (const member of ["ListLocations", "ListSystems", "ListJobs"])
                 RomsManage.mockFail(member, "")
             tryVerify(() => placeIds(app).length === 3, 5000, "the places are read again")
+            tryCompare(page.library, "status", "ok", 5000, "the library")
             tryCompare(page.jobs, "status", "ok", 5000, "and the jobs")
             verify(row.activeFocus)
         }
 
-        // Each refusal in a row waits longer for the next read; an answer ends that.
+        // The profile may not use the app any more: that is said of a later read too, whoever hears it, and nothing stays on screen.
+        function test_a_later_not_allowed_takes_the_page_data() {
+            return [{ tag: "ListSystems" }, { tag: "ListLocations" }]
+        }
+        function test_a_later_not_allowed_takes_the_page(data) {
+            drive()
+            job()
+            const app = makeApp()
+            openStorage(app)
+            RomsManage.mockFail(data.tag, "not-allowed")
+            if (data.tag === "ListSystems")
+                app.page.library.reload()
+            else
+                app.page.settings.readStorage()
+            tryCompare(app.page, "condition", "not-allowed")
+            compare(child(app, "stateSentence").text, "This profile can't use ROM Manager.")
+            tryVerify(() => child(app, "tabBar").activeFocus, 2000, "no stop is left")
+            RomsManage.mockFail(data.tag, "")
+            tryCompare(app.page, "condition", "ready", 5000, "it may again")
+        }
+
+        // Each retry that is refused waits longer for the next one; an answer ends that. A read that a signal asked for is no retry:
+        // however many of them are refused, the wait stays what it was.
         function test_the_wait_grows_while_the_door_refuses() {
             const again = createTemporaryObject(againComponent, host)
             const waits = []
@@ -238,6 +272,12 @@ Item {
                 again.refused()
                 verify(again.running)
                 waits.push(again.interval)
+                for (let k = 0; k < 5; ++k) {
+                    again.stop()                // a signal's read, refused
+                    again.refused()
+                }
+                compare(again.interval, waits[i])
+                again.triggered()
             }
             compare(waits, [2000, 4000, 8000, 16000, 32000, 60000, 60000])
             again.answered()

@@ -104,8 +104,11 @@ QtObject {
         return place(id)?.present === false
     }
 
-    // "214 games · 18.4 GB", and after it the files there that need a system, which are no games yet but take their room.
+    // "214 games · 18.4 GB", and after it the files there that need a system, which are no games yet but take their room; "" with
+    // nothing there.
     function holds(record) {
+        if (record.entries + record.needs_system === 0)
+            return ""
         const parts = [qsTr("%Ln game(s)", "How many games are at a place", record.entries), Format.bytes(record.bytes)]
         if (record.needs_system > 0)
             parts.push(qsTr("%Ln need(s) a system", "Files at a place, after its games and their size", record.needs_system))
