@@ -1190,7 +1190,7 @@
 <context>
     <name>RomStoragePage</name>
     <message>
-        <location filename="../qml/RomStoragePage.qml" line="+30"/>
+        <location filename="../qml/RomStoragePage.qml" line="+31"/>
         <source>Storage</source>
         <translation>Depolama</translation>
     </message>

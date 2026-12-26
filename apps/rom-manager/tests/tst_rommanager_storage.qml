@@ -586,6 +586,21 @@ Item {
             tryVerify(() => child(app, "place_internal").activeFocus, 2000, "the row that stands there now")
         }
 
+        // The second of two jobs ends: the focus is on the row that stands there now, not back at the top.
+        function test_a_second_job_that_ends_keeps_the_place() {
+            job()
+            check({ started: now - 900 })
+            const app = makeApp()
+            openStorage(app)
+            tryVerify(() => jobRows(app, "runningJobs").length === 2)
+            const second = jobRows(app, "runningJobs")[1]
+            compare(second.model.jobId, "c1")
+            second.forceActiveFocus()
+            ended("c1", { kind: "rom-check", added: 3 })
+            tryVerify(() => jobRows(app, "runningJobs").length === 1)
+            tryVerify(() => child(app, "place_internal").activeFocus, 2000, "the row that stands there now")
+        }
+
         // Stop asks first, in the words of the kind; the safe answer has the focus, and Back is it.
         function test_stop_asks_first_data() {
             return [
@@ -713,7 +728,15 @@ Item {
             tryVerify(() => facts.x + facts.width <= app.page.width + 0.5 && !facts.truncated, 2000, "the line is whole")
             verify(facts.x >= button.width || facts.y >= button.height, "clear of the button")
             const first = child(app, "entryCard_" + alpha)
-            tryVerify(() => first.mapToItem(app, 0, 0).y >= facts.mapToItem(app, 0, facts.height).y - 0.5, 2000, "the games are under the head")
+            const under = () => first.mapToItem(app, 0, 0).y >= facts.mapToItem(app, 0, facts.height).y - 0.5
+            const head = child(app, "placeHead")
+            const grid = child(app, "placeGrid")
+            tryVerify(() => grid.activeFocus)
+            // From 150 % there is too little room for a whole card: the games slide up, and the head is gone then, as on a system's page.
+            const slides = data.scale >= 1.5
+            tryVerify(() => under() === !slides && head.opacity === (slides ? 0 : 1), 2000, "the games and the head are never on each other")
+            button.forceActiveFocus()
+            tryVerify(() => under() && head.opacity === 1, 2000, "with the focus in the head the games are under it")
         }
 
         // ---- the shots ------------------------------------------------------------------------------
@@ -721,6 +744,12 @@ Item {
         function hasFocus(app, name) {
             const target = findChild(app, name)
             return target !== null && target.activeFocus
+        }
+
+        function focusLastEnded(app) {
+            const last = jobRows(app, "endedJobs").slice(-1)[0]
+            last.forceActiveFocus()
+            tryVerify(() => last.activeFocus)
         }
 
         function shelf() {
@@ -755,11 +784,7 @@ Item {
                     drives()
                     ended("e1", { moved: 116, problems: 4 })
                     ended("e2", { kind: "rom-check", title: "Family disk", location: two, status: "failed", reason: "drive-gone", added: 3, finished: now - 7200 })
-                }, act: app => {
-                    const last = jobRows(app, "endedJobs")[1]
-                    last.forceActiveFocus()
-                    tryVerify(() => last.activeFocus)
-                } },
+                }, act: app => focusLastEnded(app) },
                 { name: "stop", focus: "", prepare: () => { drives(); job() }, act: app => {
                     jobRows(app, "runningJobs")[0].forceActiveFocus()
                     keyClick(Qt.Key_Return)
