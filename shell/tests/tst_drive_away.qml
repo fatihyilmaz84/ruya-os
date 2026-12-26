@@ -937,6 +937,7 @@ Item {
             quiet()
             clearToasts()
             comeBack()
+            tryVerify(() => GameDriveAway.arrivals.length === 1, 3000, "the drive is announced, and its toast waits")
             compare([gameCard().stateText, gameCard().detail, said.length], ["Unavailable", "On SANDISK", 0], "the library does not have them yet")
             compare(InstallationText.romPlayReason(Library.item(quest)), "Connect SANDISK to play this game.")
             place_(true)
