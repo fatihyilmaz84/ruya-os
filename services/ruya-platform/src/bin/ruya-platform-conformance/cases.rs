@@ -1355,6 +1355,21 @@ const MANAGE_CALLS: &[(&str, &str)] = &[
     (REMOVE_LOCATION, "remove-location x"),
 ];
 
+/// Every member of the manager door is `not-allowed` to the apps `launched` gives, each of which makes
+/// as many calls as the caller's burst allows.
+fn refused_every_manage_call(
+    ctx: &mut Ctx,
+    launched: fn(&mut Ctx) -> Result<App, String>,
+) -> Result<(), String> {
+    for calls in MANAGE_CALLS.chunks(CALLER_RATE.capacity as usize) {
+        let mut app = launched(ctx)?;
+        for (element, command) in calls {
+            ctx.roms(&mut app, &on_zero(command), element, Status::NotAllowed)?;
+        }
+    }
+    Ok(())
+}
+
 /// RUY-2290: a drive is added, a game asked to it, and the drive removed, each through the shell, which
 /// is shown the checked arguments; the app hears one answer, with a job only for the move.
 fn asks_for_drives(ctx: &Ctx, m: &mut App) -> Result<(), String> {
@@ -3365,16 +3380,8 @@ const CASES: &[Case] = &[
             REMOVE_LOCATION,
         ],
         run: |ctx| {
-            // Third-party apps the console launched: the launch record is not enough. Each makes as
-            // many calls as the caller's burst allows (Platform1.xml, Limits: 10).
-            for calls in MANAGE_CALLS.chunks(10) {
-                let mut app = ctx.app()?;
-                ctx.launch(&app, "", Status::Ok)?;
-                app.peer.open()?;
-                for (element, command) in calls {
-                    ctx.roms(&mut app, &on_zero(command), element, Status::NotAllowed)?;
-                }
-            }
+            // Third-party apps the console launched: the launch record is not enough.
+            refused_every_manage_call(ctx, Ctx::launched)?;
             // An unsandboxed caller is no app at all.
             let mut peer = Peer::spawn(UNSANDBOXED)?;
             let n = peer.open()?;
