@@ -45,6 +45,7 @@ Item {
             tryVerify(() => Storage.volumes.length === 2)
             GameDrives.locations = []
             GameDrives.locationsKnown = false
+            GameDrives.locationsFailed = false
             GameDrives.driveStates = {}
             GameDrives.statesFailed = false
             GameDrives.volumeOf = {}
@@ -876,6 +877,27 @@ Item {
             enterPin("1234")
             tryVerify(() => !card().shown, 3000)
             compare(calls("removeLocation"), 1)
+        }
+        // The read a confirmation waits for fails: nothing is removed by the old number, and the card says none.
+        function test_stop_using_after_a_read_that_failed() {
+            plug("added", { entries: 3, bytes: 1000000 })
+            start("admin")
+            used()
+            choose("stopUsing")
+            cardOpen("ask")
+            keyClick(Qt.Key_Right)
+            GameData.mockReplyDelay(100)
+            GameData.mockFault("failed")
+            GameData.entriesChanged()
+            GameData.mockFault("")
+            press("gameDriveGo")
+            verify(card().waiting)
+            tryVerify(() => !card().waiting && card().step === "ask", 2000)
+            compare(calls("removeLocation"), 0)
+            verify(!button("gameDriveFacts").visible, "no number: " + text("gameDriveFacts"))
+            tryVerify(() => button("gameDriveCancel").activeFocus)
+            GameData.entriesChanged()
+            tryVerify(() => text("gameDriveFacts") === "Its 3 games leave the library, for every profile.", 2000)
         }
         function test_stop_using_a_drive_without_games() {
             plug("added")

@@ -673,6 +673,32 @@ Item {
             ended(id, "ok")
         }
 
+        function inHub() {
+            let item = host.Window.activeFocusItem
+            while (item && item !== find("systemPanel"))
+                item = item.parent
+            return item !== null
+        }
+        // The player opens the Hub while the confirmation waits for the numbers: the Hub keeps the focus when they come.
+        function test_the_hub_keeps_the_focus_when_a_confirmation_goes_out() {
+            const there = plug("SANDISK")
+            start()
+            const before = calls("move").length
+            askMove([e1, e2], there)
+            cardUp()
+            GameData.mockReplyDelay(400)
+            GameData.entriesChanged()
+            press("gameDriveGo")
+            verify(card().waiting)
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open && !card().shown && inHub(), 2000)
+            verify(card().waiting, "the numbers are not in yet")
+            tryVerify(() => calls("move").length === before + 1, 2000)
+            verify(inHub())
+            tryVerify(() => answers().length === 1, 2000)
+            verify(inHub())
+        }
+
         // ---- add-location ----
         function plugAll(ids, drives) {
             GameData.mockSetDrives(drives)
@@ -771,6 +797,28 @@ Item {
                 fuzzyCompare(detail.color.a, 1, 0.01)
                 const top = detail.parent.mapFromItem(findChild(row("vol-stick"), "label"), 0, 0).y
                 verify(top >= 0 && detail.y + detail.height <= row("vol-stick").height, "in its row")
+            }
+        }
+        // The size of the UI changes under the list: the drive with the focus is still whole in it.
+        function test_the_focused_drive_is_in_sight_at_every_size() {
+            const all = ["vol-stick", "vol-stick-2", "vol-stick-raw", "vol-card"]
+            plugAll(all, { "vol-stick": "free", "vol-stick-2": "free", "vol-stick-raw": "unsupported", "vol-card": "read-only" })
+            start()
+            ask("add-location")
+            listUp()
+            for (let i = 0; i < 5 && (row("vol-card") === null || !row("vol-card").activeFocus); ++i)
+                keyClick(Qt.Key_Down)
+            const list = find("driveSheetList")
+            const top = () => row("vol-card").mapToItem(list, 0, 0).y
+            for (const [scale, height] of [[150, 720], [200, 720], [100, 1080], [100, 720], [200, 1080], [100, 1080]]) {
+                host.width = height * 16 / 9
+                host.height = height
+                Display.setUiScale(scale === 100 ? 0 : scale)
+                tryCompare(Theme, "uiScale", scale / 100)
+                waitForRendering(list)
+                tryVerify(() => row("vol-card") !== null && row("vol-card").activeFocus, 1000)
+                tryVerify(() => top() >= -0.5 && top() + row("vol-card").height <= list.height + 0.5, 1000,
+                          "whole in the list at " + scale + ", " + height + ": " + top() + " of " + list.height)
             }
         }
         function test_back_on_the_list_is_cancel() {
@@ -950,7 +998,7 @@ Item {
             GameData.addLocation("vol-stick-2")
             tryVerify(() => row("vol-stick") !== null && !row("vol-stick").dimmed && row("vol-stick-2").dimmed, 3000)
             shoot("add-choose")
-            for (let i = 0; i < 5 && !row("vol-card")?.activeFocus; ++i)     // at 200 % the list builds a row when it comes into sight
+            for (let i = 0; i < 5 && (row("vol-card") === null || !row("vol-card").activeFocus); ++i)     // at 200 % the list builds a row when it comes into sight
                 keyClick(Qt.Key_Down)
             verify(row("vol-card").activeFocus)
             shoot("add-choose-dimmed")

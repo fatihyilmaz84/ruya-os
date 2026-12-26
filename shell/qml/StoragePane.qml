@@ -530,8 +530,12 @@ SettingsPane {
         cardSlot.active = true
         return cardSlot.item as GameDriveCard
     }
+    // -1 when the last read failed: the card then says no number, and one the player confirmed before is asked about again.
+    function gamesToRemove(location) {
+        return GameDrives.locationsFailed ? -1 : GameDriveText.gamesOn(GameDrives.record(location))
+    }
     function stopUsing(location, name) {
-        card().openRemove(location, name, GameDriveText.gamesOn(GameDrives.record(location)))
+        card().openRemove(location, name, gamesToRemove(location))
     }
 
     // What the check of a drive did not add: the import sheet's result view.
@@ -577,7 +581,7 @@ SettingsPane {
                 Connections {
                     target: GameDrives
                     enabled: driveCard.opened && driveCard.action === "remove"
-                    function onChanged() { driveCard.recount(GameDriveText.gamesOn(GameDrives.record(driveCard.target))) }
+                    function onChanged() { driveCard.recount(pane.gamesToRemove(driveCard.target)) }
                 }
             }
         }

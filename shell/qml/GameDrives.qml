@@ -43,6 +43,7 @@ QtObject {
     property bool locationsKnown: false
     property var driveStates: ({})           // volume id -> LocationDrives' `state`
     property bool statesFailed: false
+    property bool locationsFailed: false     // the last ListLocations failed: `locations` is what was known before
     property var volumeOf: ({})         // location id -> the volume it is on, "" once that went
     property var leftFrom: ({})         // volume id -> the location that was on it, until another drive is there
     // What is on its way: { token, how, name, by, held, volume, location, games }. `token` is GameData's number of the call, `how`
@@ -267,6 +268,7 @@ QtObject {
             if (call !== self.locationsCall)
                 return
             self.locationsCall = 0
+            self.locationsFailed = status !== "ok"
             // A failed read leaves what was known: the rows of a drive don't come and go with one bad answer.
             if (status === "ok") {
                 self.locations = list.filter(l => l.kind === "drive")

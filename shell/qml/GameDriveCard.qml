@@ -198,13 +198,17 @@ RomDoorDialog {
         }
         send()
     }
+    function focusGo() {
+        if (shown)                          // not from under the Hub
+            goButton.forceActiveFocus()
+    }
     function send() {
         if (mayAct && !mayAct())
             return
         if (counting) {
             waiting = true
             step = "ask"
-            goButton.forceActiveFocus()
+            focusGo()
             return
         }
         if (numbers !== agreed) {
@@ -212,7 +216,7 @@ RomDoorDialog {
             return
         }
         step = "busy"
-        goButton.forceActiveFocus()
+        focusGo()
         asked = action === "move" ? GameDrives.move(filter, target)
             : action === "remove" ? GameDrives.remove(target, driveName) : GameDrives.add(target, driveName, "add", true)
         if (asked === 0)                    // somebody else's is on its way for this drive

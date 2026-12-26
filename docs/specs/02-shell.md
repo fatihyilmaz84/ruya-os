@@ -573,7 +573,8 @@ import, and only an admin's; that is asked again when the player confirms. The a
 - *The numbers* of a move and of a remove are the console's own and are what will move or be removed: the app runs on under the card and
   can file games meanwhile. They are read again on `EntriesChanged` and `LocationsChanged`, one read at a time, and a change during a
   read is read after it. A confirmation during a read waits for it and is sent only when the card still says the same; else
-  the player is asked again. Settings' card to stop using a drive does the same.
+  the player is asked again. Settings' card to stop using a drive does the same; after a
+  read that failed it says no number, and a confirmation that waited for it is asked again.
 - *Move:* with no game that can go there is
   no card. A game that is open, or too little room, is said on the card, with Cancel alone, also when `Move` finds it only
   after Move was pressed; the app hears `cancelled`. Every other refusal closes the card and the app says it; when its request is
