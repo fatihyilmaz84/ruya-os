@@ -2547,8 +2547,10 @@ pub(crate) mod tests {
         }
     }
 
-    /// Longer than a move of a test takes, and shorter than [`Limits::clear`].
-    const TOO_LONG: Duration = Duration::from_secs(5);
+    /// When a test lets go of a lock it holds against a job, so that a job that waits for it fails the test and does
+    /// not hang it: far longer than a move takes on a loaded PC. No test measures the time: a job that did not wait
+    /// ends while the lock is still held.
+    const HANG: Duration = Duration::from_secs(60);
 
     /// Test 12: cancelled while another change of the drives has the lock: the job does not wait for it. Nothing
     /// moves, and the next look clears the drive; the console is cleared at once.
@@ -2559,14 +2561,14 @@ pub(crate) mod tests {
             let small = b.small.clone();
             let shared = Arc::clone(&b.w.collection);
             let held = RefCell::new(None);
-            let begun = Instant::now();
             let (ended, _) = b.run_with(&[&small], to, &|with, n, _| {
                 if n == 2 {
-                    *held.borrow_mut() = Some(hold(&shared, "placing", 2 * TOO_LONG));
+                    *held.borrow_mut() = Some(hold(&shared, "placing", HANG));
                     with.control.cancel();
                 }
             });
-            assert!(begun.elapsed() < TOO_LONG, "it waited");
+            assert!(held.borrow().is_some());
+            assert!(shared.try_placing().is_err(), "it waited");
             assert_eq!(ended, Ended::Cancelled);
             b.listed_whole("cancelled");
             assert_eq!(b.w.pending().is_empty(), to.is_none());
@@ -2685,7 +2687,7 @@ pub(crate) mod tests {
                 b.limits.clear = Duration::from_millis(5);
                 let (shared, holds) = (Arc::clone(&b.w.collection), Arc::clone(&held));
                 at_the_end_of_a_batch(&b, move || {
-                    *holds.lock().unwrap() = Some(hold(&shared, "job", 2 * TOO_LONG));
+                    *holds.lock().unwrap() = Some(hold(&shared, "job", HANG));
                 });
             } else {
                 // The first is the rename's.
@@ -2757,17 +2759,19 @@ pub(crate) mod tests {
     fn a_job_cancelled_at_the_end_of_a_batch_does_not_wait() {
         let mut b = Bench::at(STICK);
         b.limits.time = Duration::ZERO;
+        // A wait that no cancel ends would go on until the lock is let go of.
+        b.limits.clear = 2 * HANG;
         let all = b.all();
         let held = Arc::new(std::sync::Mutex::new(None));
         let (shared, holds) = (Arc::clone(&b.w.collection), Arc::clone(&held));
         let control = Arc::clone(&b.control);
         at_the_end_of_a_batch(&b, move || {
-            *holds.lock().unwrap() = Some(hold(&shared, "job", 2 * TOO_LONG));
+            *holds.lock().unwrap() = Some(hold(&shared, "job", HANG));
             control.cancel();
         });
-        let begun = Instant::now();
         let (ended, told) = b.run(&strs(&all), STICK2);
-        assert!(begun.elapsed() < TOO_LONG, "it waited");
+        assert!(held.lock().unwrap().is_some());
+        assert!(b.w.collection.try_job().is_err(), "it waited");
         assert_eq!(ended, Ended::Cancelled);
         assert_eq!(moved(&told), [[all[0].clone()]], "the batch that was whole");
         b.listed_whole("cancelled");
