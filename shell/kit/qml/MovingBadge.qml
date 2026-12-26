@@ -9,7 +9,7 @@ Badge {
     property int place: 0       // from 1; 0: not known, only the word
     property int count: 0
     // As many digits as the last place has, each the font's widest.
-    readonly property string widest: "4".repeat(String(count).length)
+    readonly property string widest: Theme.widestDigits(String(count))
 
     solid: true
     kind: "info"
