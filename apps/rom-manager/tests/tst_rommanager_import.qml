@@ -103,6 +103,7 @@ Item {
         // The tab opened with the focus where the page takes it (Down from the pill goes to the page's first stop).
         function openImport(app) {
             keyClick(Qt.Key_PageDown)
+            keyClick(Qt.Key_PageDown)
             compare(app.page.title, "Import")
             if (child(app, "tabBar").activeFocus)
                 keyClick(Qt.Key_Down)

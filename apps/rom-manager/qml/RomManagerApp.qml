@@ -12,11 +12,11 @@ import RuyaPlatform
 //   artwork     over the ground, for a page that is the whole screen (`RomPage.ownScreen`, the game page): what it draws behind
 //               itself. Such a page has its own title, so page title and library size are hidden, and it says when the tab bar
 //               gives way (`barShown`)
-//   tab bar     the kit's TabBar at the safe area's top left: Systems, Import, Settings
+//   tab bar     the kit's TabBar at the safe area's top left: Systems, Storage, Import, Settings
 //   library size  at the top right, level with the bar: "1,284 games · 18.4 GB", hidden while there is no game
 //   page title  the kit's PageTitle, the current page's name
 //   pages       a stack in the content area: the current tab's root and the pages pushed over it (one system, a
-//               game). Every page is a RomPage: it has a `title`, its `hints` and `focusFirst()`
+//               place, a game). Every page is a RomPage: it has a `title`, its `hints` and `focusFirst()`
 //   hint bar    the kit's HintBar and HintShade: the page's hints, Back on a pushed page, Tabs always
 //
 // Keys. LB/RB (PageUp/PageDown) switch the tab and stop at the ends (no wrap), from the bar and from a page. Up
@@ -41,11 +41,11 @@ FocusScope {
     readonly property real marginY: height * Theme.safeArea
 
     // The tabs: ids in order and their words (the pill's word and its accessible name).
-    readonly property var tabKeys: ["systems", "import", "settings"]
-    readonly property var tabLabels: [qsTr("Systems"), qsTr("Import"), qsTr("Settings")]
-    readonly property var tabPages: [systemsTab, importTab, settingsTab]
+    readonly property var tabKeys: ["systems", "storage", "import", "settings"]
+    readonly property var tabLabels: [qsTr("Systems"), qsTr("Storage"), qsTr("Import"), qsTr("Settings")]
+    readonly property var tabPages: [systemsTab, storageTab, importTab, settingsTab]
     // The pages a page can push (RomPage.pushRequested), by kind.
-    readonly property var pageKinds: ({ system: systemPage, game: gamePage, needs: needsPage })
+    readonly property var pageKinds: ({ system: systemPage, game: gamePage, needs: needsPage, place: placePage })
 
     // The pages on screen, the tab's root first; only the last one is shown. `page` is that one.
     property var stack: []
@@ -114,7 +114,7 @@ FocusScope {
             tabBar.forceActiveFocus()
     }
 
-    // A page over the current one: `kind` is "system" or "game", `properties` its title and id.
+    // A page over the current one: `kind` is one of `pageKinds`, `properties` its title and id.
     function push(kind, properties) {
         const component = pageKinds[kind]
         if (!component) {
@@ -227,9 +227,11 @@ FocusScope {
     RomSettings { id: romSettings }
 
     Component { id: systemsTab; RomSystemsPage { library: romLibrary; settings: romSettings; u: root.u } }
+    Component { id: storageTab; RomStoragePage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: importTab; RomImportPage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: settingsTab; RomSettingsPage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: systemPage; RomSystemPage { library: romLibrary; u: root.u } }
+    Component { id: placePage; RomPlacePage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: needsPage; RomNeedsPage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: gamePage; RomGamePage { library: romLibrary; settings: romSettings; u: root.u } }
 
@@ -266,7 +268,8 @@ FocusScope {
         anchors.rightMargin: root.marginX
         y: root.marginY
         height: tabBar.height
-        visible: romLibrary.games > 0 && (!root.page || !root.page.ownScreen)
+        // Only where it is clear of the tabs: at 200 % they take its room (§5.18).
+        visible: romLibrary.games > 0 && (!root.page || !root.page.ownScreen) && x >= tabBar.x + tabBar.width + Theme.spaceL * root.u
         verticalAlignment: Text.AlignVCenter
         textFormat: Text.PlainText
         color: Theme.text

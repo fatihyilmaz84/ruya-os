@@ -40,6 +40,8 @@ QtObject {
     // What they hold: entries (a set counts once) and bytes, summed from ListSystems.
     property int games: 0
     property real bytes: 0
+    // ListSystems has been answered "ok" since the app started: a `problem` is then of a later read.
+    property bool known: false
     // The library has answered and holds no game: the first run.
     property bool empty: false
     // "failed" or "not-allowed" while the door does not let the app in, else "": what every page shows.
@@ -89,6 +91,11 @@ QtObject {
         return { id: record.id, name: record.name, entries: record.entries, bytes: record.bytes }
     }
 
+    // What the system `id` is called: ListSystems names every one, the id while that has not come.
+    function systemName(id) {
+        return allSystems.find(s => s.id === id)?.name ?? id
+    }
+
     function byName(a, b) {
         return Collator.compare(a.name, b.name)
     }
@@ -123,6 +130,7 @@ QtObject {
                 library.bytes = all.reduce((sum, s) => sum + s.bytes, 0)
                 library.empty = library.games === 0
                 library.arrange(all)
+                library.known = true
                 library.problem = ""
                 library.phase = "ready"
             } else {

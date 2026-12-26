@@ -2872,7 +2872,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameDriveAway</name>
     <message>
-        <location filename="../qml/GameDriveAway.qml" line="+267"/>
+        <location filename="../qml/GameDriveAway.qml" line="+269"/>
         <source>Drive inserted</source>
         <translation>Drive inserted</translation>
     </message>
@@ -2974,23 +2974,23 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+255"/>
+        <location line="+254"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-255"/>
-        <location line="+255"/>
+        <location line="-254"/>
+        <location line="+254"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-19"/>
+        <location line="-18"/>
         <source>Asked by %1.</source>
         <translation>Asked by %1.</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+30"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
@@ -3057,7 +3057,7 @@ This can&apos;t be undone.</translation>
         <translation>A copy of a drive you already use. Unplug one of the two.</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+24"/>
         <source>This console has %1 free.</source>
         <translation>This console has %1 free.</translation>
     </message>
@@ -3647,47 +3647,11 @@ This can&apos;t be undone.</translation>
         <source>The drive was too slow to read this game.</source>
         <translation>The drive was too slow to read this game.</translation>
     </message>
-    <message numerus="yes">
-        <location line="+10"/>
-        <source>Stopped. %n game(s) were added.</source>
-        <translation>
-            <numerusform>Stopped. %n game was added.</numerusform>
-            <numerusform>Stopped. %n games were added.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The console was turned off before it was done.</source>
-        <translation>The console was turned off before it was done.</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+1"/>
-        <source>The drive was unplugged. %n game(s) were added.</source>
-        <translation>
-            <numerusform>The drive was unplugged. %n game was added.</numerusform>
-            <numerusform>The drive was unplugged. %n games were added.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The drive can&apos;t be written to any more.</source>
-        <translation>The drive can&apos;t be written to any more.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The game library couldn&apos;t be saved. Restart the console, then try again.</source>
-        <translation>The game library couldn&apos;t be saved. Restart the console, then try again.</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The search stopped unexpectedly. Try again.</source>
-        <translation>The search stopped unexpectedly. Try again.</translation>
-    </message>
 </context>
 <context>
     <name>GameDrives</name>
     <message>
-        <location filename="../qml/GameDrives.qml" line="+234"/>
+        <location filename="../qml/GameDrives.qml" line="+239"/>
         <source>Its games are still on the drive.</source>
         <translation>Its games are still on the drive.</translation>
     </message>
@@ -9210,12 +9174,12 @@ This can&apos;t be undone.</translation>
         <location line="-1203"/>
         <location line="+947"/>
         <location line="+261"/>
-        <location line="+1366"/>
+        <location line="+1369"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-3139"/>
+        <location line="-3142"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -9379,7 +9343,7 @@ This can&apos;t be undone.</translation>
         <translation>The volume is 0</translation>
     </message>
     <message>
-        <location line="+612"/>
+        <location line="+615"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -9411,7 +9375,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-3026"/>
+        <location line="-3029"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -9439,7 +9403,7 @@ This can&apos;t be undone.</translation>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+1308"/>
+        <location line="+1311"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>
@@ -9730,12 +9694,12 @@ This can&apos;t be undone.</translation>
 <context>
     <name>StoragePane</name>
     <message>
-        <location filename="../qml/StoragePane.qml" line="+412"/>
+        <location filename="../qml/StoragePane.qml" line="+411"/>
         <source>Not supported</source>
         <translation>Not supported</translation>
     </message>
     <message>
-        <location line="-292"/>
+        <location line="-291"/>
         <location line="+37"/>
         <source>Games</source>
         <translation>Games</translation>
@@ -9846,7 +9810,7 @@ This can&apos;t be undone.</translation>
         <translation>Not connected</translation>
     </message>
     <message>
-        <location line="+215"/>
+        <location line="+214"/>
         <source>Packages on this drive</source>
         <translation>Packages on this drive</translation>
     </message>
@@ -9945,13 +9909,13 @@ This can&apos;t be undone.</translation>
         <translation>System</translation>
     </message>
     <message>
-        <location line="-499"/>
-        <location line="+499"/>
+        <location line="-498"/>
+        <location line="+498"/>
         <source>Other</source>
         <translation>Other</translation>
     </message>
     <message>
-        <location line="-510"/>
+        <location line="-509"/>
         <source>Plug it in again</source>
         <translation>Plug it in again</translation>
     </message>
@@ -9966,7 +9930,7 @@ This can&apos;t be undone.</translation>
         <translation>Nothing found here</translation>
     </message>
     <message>
-        <location line="+503"/>
+        <location line="+502"/>
         <source>Drives</source>
         <translation>Drives</translation>
     </message>

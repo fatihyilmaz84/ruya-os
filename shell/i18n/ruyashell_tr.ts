@@ -2860,7 +2860,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameDriveAway</name>
     <message>
-        <location filename="../qml/GameDriveAway.qml" line="+267"/>
+        <location filename="../qml/GameDriveAway.qml" line="+269"/>
         <source>Drive inserted</source>
         <translation>Sürücü takıldı</translation>
     </message>
@@ -2960,23 +2960,23 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+255"/>
+        <location line="+254"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-255"/>
-        <location line="+255"/>
+        <location line="-254"/>
+        <location line="+254"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-19"/>
+        <location line="-18"/>
         <source>Asked by %1.</source>
         <translation>İsteyen: %1.</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+30"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
@@ -3042,7 +3042,7 @@ Bu geri alınamaz.</translation>
         <translation>Kullandığınız bir sürücünün kopyası. İkisinden birini çıkarın.</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+24"/>
         <source>This console has %1 free.</source>
         <translation>Bu konsolda %1 boş.</translation>
     </message>
@@ -3619,45 +3619,11 @@ Bu geri alınamaz.</translation>
         <source>The drive was too slow to read this game.</source>
         <translation>Sürücü bu oyunu okumak için çok yavaştı.</translation>
     </message>
-    <message numerus="yes">
-        <location line="+10"/>
-        <source>Stopped. %n game(s) were added.</source>
-        <translation>
-            <numerusform>Durduruldu. %n oyun eklendi.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The console was turned off before it was done.</source>
-        <translation>Bitmeden konsol kapandı.</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+1"/>
-        <source>The drive was unplugged. %n game(s) were added.</source>
-        <translation>
-            <numerusform>Sürücünün bağlantısı kesildi. %n oyun eklendi.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The drive can&apos;t be written to any more.</source>
-        <translation>Sürücüye artık yazılamıyor.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The game library couldn&apos;t be saved. Restart the console, then try again.</source>
-        <translation>Oyun kitaplığı kaydedilemedi. Konsolu yeniden başlatıp deneyin.</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The search stopped unexpectedly. Try again.</source>
-        <translation>Arama beklenmedik şekilde durdu. Yeniden deneyin.</translation>
-    </message>
 </context>
 <context>
     <name>GameDrives</name>
     <message>
-        <location filename="../qml/GameDrives.qml" line="+234"/>
+        <location filename="../qml/GameDrives.qml" line="+239"/>
         <source>Its games are still on the drive.</source>
         <translation>Oyunları hâlâ sürücüde.</translation>
     </message>
@@ -9138,12 +9104,12 @@ Bu geri alınamaz.</translation>
         <location line="-1203"/>
         <location line="+947"/>
         <location line="+261"/>
-        <location line="+1366"/>
+        <location line="+1369"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-3139"/>
+        <location line="-3142"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -9307,7 +9273,7 @@ Bu geri alınamaz.</translation>
         <translation>Ses düzeyi 0</translation>
     </message>
     <message>
-        <location line="+612"/>
+        <location line="+615"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -9339,7 +9305,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-3026"/>
+        <location line="-3029"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -9367,7 +9333,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+1308"/>
+        <location line="+1311"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
@@ -9658,12 +9624,12 @@ Bu geri alınamaz.</translation>
 <context>
     <name>StoragePane</name>
     <message>
-        <location filename="../qml/StoragePane.qml" line="+412"/>
+        <location filename="../qml/StoragePane.qml" line="+411"/>
         <source>Not supported</source>
         <translation>Desteklenmiyor</translation>
     </message>
     <message>
-        <location line="-292"/>
+        <location line="-291"/>
         <location line="+37"/>
         <source>Games</source>
         <translation>Oyunlar</translation>
@@ -9772,7 +9738,7 @@ Bu geri alınamaz.</translation>
         <translation>Bağlı değil</translation>
     </message>
     <message>
-        <location line="+215"/>
+        <location line="+214"/>
         <source>Packages on this drive</source>
         <translation>Bu sürücüdeki paketler</translation>
     </message>
@@ -9871,13 +9837,13 @@ Bu geri alınamaz.</translation>
         <translation>Sistem</translation>
     </message>
     <message>
-        <location line="-499"/>
-        <location line="+499"/>
+        <location line="-498"/>
+        <location line="+498"/>
         <source>Other</source>
         <translation>Diğer</translation>
     </message>
     <message>
-        <location line="-510"/>
+        <location line="-509"/>
         <source>Plug it in again</source>
         <translation>Yeniden takın</translation>
     </message>
@@ -9892,7 +9858,7 @@ Bu geri alınamaz.</translation>
         <translation>Burada bir şey bulunamadı</translation>
     </message>
     <message>
-        <location line="+503"/>
+        <location line="+502"/>
         <source>Drives</source>
         <translation>Sürücüler</translation>
     </message>

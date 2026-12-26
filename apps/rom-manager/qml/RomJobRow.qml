@@ -2,13 +2,14 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaKit
 
-// One import job on the Import tab (04 §5.6 "Import", RUY-1411): a glass row 140 u high with the SettingControl's
-// own fill, focus ring and rim (`cornerRadius` `radiusL`), drawn from one entry of the page's row model:
+// One job on the Import tab (04 §5.6 "Import", RUY-1411) or the Storage tab (§5.18, RUY-2298): a glass row 140 u high with the
+// SettingControl's own fill, focus ring and rim (`cornerRadius` `radiusL`), drawn from one entry of RomJobRows' model:
 //
 //   left      the glyph (`usb` while it runs, `check_circle` filled for a job that ended ok, `warning` in
 //             `warningText` for one that failed, `info` for one that was cancelled)
-//   middle    the drive's label `typeBody` DemiBold ("USB drive" when the drive has none), the line `typeCaption`, and
-//             for a job that runs a `ProgressBar` (empty while the drive is still looked at)
+//   middle    the title `typeBody` DemiBold: the drive's label ("USB drive" when the drive has none), for a move where the games
+//             go ("To SANDISK", "To this console"), the line `typeCaption`, and for a job that runs a `ProgressBar` (empty while an
+//             import's drive is still looked at)
 //   right     the percent `typeBody` DemiBold, while the job runs and its percent is known
 //
 // The line of a job that runs is the kit's ImportWords ("Copying · 1.2 GB of 3.2 GB · 38 MB/s · 1 min left", "Looking
@@ -17,23 +18,29 @@ import RuyaKit
 // added nothing: what was refused or there already is no size of its own), "Cancelled · yesterday",
 // or for one that failed the named problem in one sentence (`problemOf`: the service's `reason`; a word this app
 // does not know reads as the stage that failed, never as the word itself).
+// A move says "Moving games · ..." and ends "116 games moved · 4 stayed · 5 min ago"; a check says "Looking for games · ..." and
+// ends "212 games added · 3 problems · 5 min ago". One that stopped says why, in ImportWords' words (`ended`).
 //
 // Accept emits `activated()` once per press (a key held down repeats nothing); what it means is the page's.
 SettingControl {
     id: row
 
-    // The entry of the page's row model: jobId, title, state, status, reason, phase, percent, bytesDone, bytesTotal,
-    // rate, eta, started, finished, bytesAdded, mine (RomJobs.ofJob).
+    // The entry of the row model: the job's record (RomJobs.ofJob).
     required property var model
-    // The jobs object, for the clock the ages read against.
+    // The jobs object, for the clock the ages read against, and the settings, for what a place is called.
     required property RomJobs jobs
+    required property RomSettings settings
 
+    readonly property bool isImport: model.kind === "rom-import"
     readonly property bool running: model.state === "running"
-    // The drive is still looked at.
-    readonly property bool scanning: running && model.phase === "scan"
+    // An import's drive is still looked at: how much there is is not known.
+    readonly property bool scanning: running && isImport && model.phase === "scan"
     readonly property bool failed: !running && model.status !== "ok" && model.status !== "cancelled"
-    // What the drive is called (the dialog says it too).
-    readonly property string driveName: model.title !== "" ? model.title : qsTr("USB drive")
+    // The drive, or where a move goes, running or ended.
+    readonly property string title: model.kind !== "rom-move" ? settings.nameOf(isImport ? "" : model.location, model.title)
+        : model.location === "internal" ? qsTr("To this console", "A row's title: where games are moved to")
+        : model.title === "" ? qsTr("To the USB drive", "A row's title: where games are moved to")
+        : qsTr("To %1", "A row's title: the drive games are moved to").arg(model.title)
     readonly property string percentText: running && !scanning && model.bytesTotal > 0 ? qsTr("%1 %", "A job's progress in percent").arg(model.percent) : ""
     readonly property string line: running ? runningLine() : endedLine()
     readonly property string glyph: running ? "usb" : failed ? "warning" : model.status === "ok" ? "check_circle" : "info"
@@ -53,16 +60,32 @@ SettingControl {
         }
     }
 
+    function doneLine() {
+        const parts = []
+        if (model.kind === "rom-move") {
+            parts.push(qsTr("%Ln game(s) moved", "", model.moved))
+            if (model.problems > 0)
+                parts.push(qsTr("%Ln stayed", "Games that a move left where they were", model.problems))
+        } else {
+            parts.push(model.added > 0 ? qsTr("%Ln game(s) added", "", model.added) : qsTr("No new games"))
+            if (model.problems > 0)
+                parts.push(qsTr("%Ln problem(s)", "What a search for games could not add", model.problems))
+        }
+        return parts
+    }
+
     function runningLine() {
-        const line = ImportWords.line(model.phase, model.bytesDone, model.bytesTotal, model.rate, model.eta)
+        const line = ImportWords.line(model.phase, model.bytesDone, model.bytesTotal, model.rate, model.eta, model.kind)
         return model.mine ? line : [line, qsTr("another profile started it")].join(" · ")
     }
 
     function endedLine() {
+        if (!isImport && model.status !== "ok")
+            return ImportWords.ended(model.kind, model.status, model.reason, model.kind === "rom-move" ? model.moved : model.added)
         if (failed)
             return problemOf(model.reason)
-        const parts = [model.status === "ok" ? qsTr("Done") : qsTr("Cancelled")]
-        if (model.status === "ok" && model.bytesAdded > 0)
+        const parts = !isImport ? doneLine() : [model.status === "ok" ? qsTr("Done") : qsTr("Cancelled")]
+        if (isImport && model.status === "ok" && model.bytesAdded > 0)
             parts.push(Format.bytes(model.bytesAdded))
         if (model.finished > 0)
             parts.push(jobs.ago(model.finished, jobs.now))
@@ -72,7 +95,7 @@ SettingControl {
     height: 140 * u // token-ok: component-local, 04 §5.6 "Import"
     cornerRadius: Theme.radiusL * u
     labelVisible: false
-    label: driveName
+    label: title
     detail: line
     accessibleValue: percentText
 
@@ -109,7 +132,7 @@ SettingControl {
             width: parent.width
             elide: Text.ElideRight
             textFormat: Text.PlainText      // a drive's own label: never markup
-            text: row.driveName
+            text: row.title
             color: Theme.text
             font.pixelSize: Theme.typeBody * row.u
             font.weight: Theme.weightDemiBold

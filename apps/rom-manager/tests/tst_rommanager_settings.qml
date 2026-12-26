@@ -5,8 +5,8 @@ import RuyaPlatform
 import RomManager
 
 // The ROM Manager's Settings tab (RUY-1412, RM-4): the artwork switch (optimistic, sprung back on a refusal, one call
-// at a time), the roles, Delete downloaded artwork (the confirm card, then DeleteArtwork; RUY-1842), the storage figures
-// and the credits, on the mock backends. The screenshots (EN and TR, 720p and 1080p) are `dev.ps1 shots`'
+// at a time), the roles, Delete downloaded artwork (the confirm card, then DeleteArtwork; RUY-1842), Remove all files that
+// need a system and the credits, on the mock backends. The screenshots (EN and TR, 720p and 1080p) are `dev.ps1 shots`'
 // (rommanager-settings-<state>-*.png).
 Item {
     id: host
@@ -54,7 +54,7 @@ Item {
             tryVerify(() => app.page !== null, 2000, "the first page is made")
             tryCompare(registerSpy, "count", 1)
             const tabs = child(app, "tabBar")
-            tabs.currentIndex = 2
+            tabs.currentIndex = 3
             tryCompare(app.page, "title", "Settings")
             tabs.forceActiveFocus()
             keyClick(Qt.Key_Down)
@@ -100,12 +100,12 @@ Item {
             verify(!child(app, "artworkProblem").visible)
             compare(hintTexts(app).join("|"), "Change|Tabs")
             compare(child(app, "creditsNote").text, "Game names and regions come from the libretro database (CC BY-SA 4.0).")
-            compare(child(app, "storageLabel").text, "Storage")
+            verify(!findChild(app, "storageLabel"), "the figures are the Storage tab's (RUY-2298)")
             compare(child(app, "creditsLabel").text, "Credits")
         }
 
-        // A row that does something says Change, the delete row (live for an admin) too; a fact names no A (the
-        // resolver, ADR-054): Tabs only, and a dimmed row the same (test_a_refused_delete_...).
+        // A row that does something says Change, the delete row (live for an admin) too; a dimmed row names no A
+        // (test_a_refused_delete_...).
         function test_only_a_row_that_acts_says_change() {
             const app = openSettings()
             settled(app)
@@ -119,9 +119,7 @@ Item {
             verify(child(app, "removeNeedsSystemRow").activeFocus, "the remove row follows (the mock holds one entry that needs a system)")
             compare(hintTexts(app).join("|"), "Change|Tabs", "a live row names its A")
             keyClick(Qt.Key_Down)
-            verify(child(app, "storageGames").activeFocus)
-            compare(hintTexts(app).join("|"), "Tabs", "a fact names no A")
-            keyClick(Qt.Key_Up)
+            verify(child(app, "removeNeedsSystemRow").activeFocus, "the last stop")
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)
             verify(child(app, "artworkRow").activeFocus)
@@ -255,7 +253,6 @@ Item {
             verify(row.visible && row.checked, "the switch shows its current state")
             verify(!remove.dimmed)
             compare(remove.value, "", "nothing says it is not an admin before the door does")
-            compare(child(app, "storageGames").value, "4", "the facts are read as they are")
 
             const reads = getSpy.count
             keyClick(Qt.Key_Return)
@@ -434,7 +431,7 @@ Item {
 
             const tabs = child(app, "tabBar")
             tabs.currentIndex = 0
-            tabs.currentIndex = 2
+            tabs.currentIndex = 3
             tryCompare(app.page, "title", "Settings")
             compare(child(app, "deleteArtworkRow").value, "", "a new visit starts clean")
         }
@@ -517,51 +514,6 @@ Item {
             verify(!settings.notAdmin)
         }
 
-        // ---- the storage figures ------------------------------------------------------------------
-
-        // Games, Space used and Free space from ListLocations' `internal`; EntriesChanged and LocationsChanged read them
-        // again while the tab is open.
-        function test_storage_figures_follow_the_door() {
-            const app = openSettings()
-            settled(app)
-            compare(child(app, "storageGames").label, "Games")
-            compare(child(app, "storageGames").value, "4", "the games: the entries that have a system")
-            compare(child(app, "storageUsed").label, "Space used")
-            compare(child(app, "storageUsed").value, Format.bytes(app.page.library.bytes))
-            compare(child(app, "storageFree").label, "Free space")
-            compare(child(app, "storageFree").value, "68.7 GB")
-
-            RomsManage.mockClear()
-            tryCompare(child(app, "storageGames"), "value", "0")
-            compare(child(app, "storageUsed").value, "0 bytes")
-
-            const reads = locationsSpy.count
-            verify(RomsManage.mockFire("locations-changed"))
-            tryVerify(() => locationsSpy.count > reads, 2000, "LocationsChanged reads again")
-        }
-
-        // The call failing, or no `internal` record: "–" in place of each figure, nothing hidden and no caption.
-        function test_storage_shows_a_dash_when_it_cannot_be_read() {
-            RomsManage.mockFail("ListLocations", "failed")
-            const app = openSettings()
-            tryVerify(() => locationsSpy.count >= 1)
-            for (const name of ["storageGames", "storageUsed", "storageFree"]) {
-                verify(child(app, name).visible, name + " stays")
-                compare(child(app, name).value, "–")
-            }
-            verify(!child(app, "artworkProblem").visible)
-
-            RomsManage.mockFail("ListLocations", "")
-            verify(RomsManage.mockFire("locations-changed"))
-            tryCompare(child(app, "storageGames"), "value", "4")
-
-            // An answer without `internal` reads the same.
-            const settings = app.page.settings
-            settings.readStorage()
-            RomsManage.listLocationsFinished(settings.locationsCall, "ok", [{ id: "0123456789abcdef0123456789abcdef", entries: 3 }])
-            compare(child(app, "storageGames").value, "–")
-        }
-
         // ---- the entries that need a system (RUY-1907, ADR-048 A20 point 8) ---------------------------
 
         // The mock's own entry that needs a system, and `n` more (ids "f000...<from>"): the pile.
@@ -594,39 +546,25 @@ Item {
             return open.ids
         }
 
-        // 4 games and 22 entries that need a system: the games count only the first, the pile has its own line, and an
-        // empty pile has none (nor the remove row).
-        function test_settings_counts_games_and_the_pile_apart() {
-            pile(21)
-            const app = openSettings()
-            settled(app)
-            compare(child(app, "storageGames").label, "Games")
-            tryCompare(child(app, "storageGames"), "value", "4")
-            const line = child(app, "storageNeedsSystem")
-            verify(line.visible)
-            compare(line.label, "Needs a system")
-            tryCompare(line, "value", "22")
-            verify(child(app, "removeNeedsSystemRow").visible)
-
-            RomsManage.mockRemove(pileIds(21, 1))
-            tryCompare(line, "value", "1")
-            RomsManage.mockPut([{ id: mockPileId, system: "nes" }])             // the last one gets a system
-            tryVerify(() => !line.visible, 2000, "an empty pile shows no line")
-            verify(!child(app, "removeNeedsSystemRow").visible, "and no remove row")
-            compare(child(app, "storageGames").value, "5")
+        // The files that need a system on this console and on every drive, connected or not (RUY-2235).
+        function pileCount(app) {
+            return app.page.settings.needsSystem
         }
 
-        // RUY-2235: the pile is everywhere, so its count is too; the storage figures are the console's own.
-        function test_the_pile_counts_the_files_on_a_drive_too() {
+        // The remove row stands while some file needs a system, wherever it is, and goes with the last one.
+        function test_the_remove_row_follows_the_pile() {
             pile(3)
-            verify(RomsManage.mockFire("drive-location", { state: "present", ids: pileIds(2, 1).concat("a1000000000000000000000000000001") }))
+            verify(RomsManage.mockFire("drive-location", { state: "absent", ids: pileIds(3, 1) }))
             const app = openSettings()
             settled(app)
-            tryCompare(child(app, "storageNeedsSystem"), "value", "4")
-            compare(child(app, "storageGames").value, "3", "the fourth game is on the drive")
-            verify(RomsManage.mockFire("drive-location", { state: "absent", ids: pileIds(3, 1) }))
-            tryCompare(child(app, "storageGames"), "value", "4")
-            compare(child(app, "storageNeedsSystem").value, "4", "unplugged, they still need one")
+            const row = child(app, "removeNeedsSystemRow")
+            tryVerify(() => pileCount(app) === 4, 2000, "unplugged, they still need one")
+            verify(row.visible)
+            RomsManage.mockRemove(pileIds(3, 1))
+            tryVerify(() => pileCount(app) === 1)
+            verify(row.visible)
+            RomsManage.mockPut([{ id: mockPileId, system: "nes" }])             // the last one gets a system
+            tryVerify(() => !row.visible, 2000, "no file is left")
         }
 
         // Admin: A asks Delete for the whole pile and the shell asks the player (the mock's open request is its card); the
@@ -649,7 +587,7 @@ Item {
             verify(RomsManage.mockAnswer("cancelled"))
             tryCompare(row, "value", "", 2000, "the player's no says nothing")
             verify(!row.dimmed)
-            compare(child(app, "storageNeedsSystem").value, "22", "nothing was deleted")
+            compare(pileCount(app), 22, "nothing was deleted")
             verify(row.activeFocus)
 
             keyClick(Qt.Key_Return)
@@ -657,8 +595,8 @@ Item {
             compare(ids.length, 22)
             verify(RomsManage.mockAnswer("ok"))
             tryCompare(row, "value", "Removed")
-            tryVerify(() => !child(app, "storageNeedsSystem").visible, 2000, "the line goes with the pile")
-            compare(child(app, "storageGames").value, "4", "the games stay")
+            tryVerify(() => pileCount(app) === 0, 2000, "the pile is gone")
+            compare(app.page.library.games, 4, "the games stay")
             verify(row.visible && row.activeFocus, "the focus stays on the row, which says what happened")
             compare(removeSpy.count, 2, "one Delete per ask")
         }
@@ -690,7 +628,7 @@ Item {
             pile(1202)
             const app = openSettings()
             const row = onRemoveRow(app)
-            tryCompare(child(app, "storageNeedsSystem"), "value", (1203).toLocaleString(Qt.locale(), "f", 0))
+            tryVerify(() => pileCount(app) === 1203)
             keyClick(Qt.Key_Return)
             const sizes = []
             for (let i = 0; i < 3; ++i) {
@@ -703,7 +641,7 @@ Item {
             tryCompare(row, "value", "Removed")
             compare(removeSpy.count, 3)
             verify(removeSpy.signalArguments.every(a => a[1] === "ok"))
-            tryVerify(() => !child(app, "storageNeedsSystem").visible, 2000, "the pile is empty")
+            tryVerify(() => pileCount(app) === 0, 2000, "the pile is empty")
         }
 
         // The player's no on the second chunk stops the removal: no third ask, the rest stays.
@@ -720,7 +658,7 @@ Item {
             tryCompare(row, "value", "")
             compare(RomsManage.mockOpenRequest(), "", "no third ask after a no")
             compare(removeSpy.count, 2)
-            tryCompare(child(app, "storageNeedsSystem"), "value", (703).toLocaleString(Qt.locale(), "f", 0))
+            tryVerify(() => pileCount(app) === 703)
         }
 
         // The door failing: the row says so, stays live, and the next try goes through.
@@ -739,14 +677,13 @@ Item {
             tryCompare(row, "value", "Removed")
         }
 
-        // The needs-system line, the remove row and its outcomes in Turkish.
+        // The remove row and its outcomes in Turkish.
         function test_the_needs_system_rows_speak_turkish() {
             const app = openSettings()
             const row = onRemoveRow(app)
             hooks.setLanguage("tr")
             tryCompare(app.page, "title", "Ayarlar")
             compare(row.label, "Sistem gerektiren tüm dosyaları kaldır")
-            compare(child(app, "storageNeedsSystem").label, "Sistem gerekiyor")
             keyClick(Qt.Key_Return)
             askedIds()
             compare(row.value, "Kaldırılıyor…")
@@ -760,7 +697,7 @@ Item {
 
         // ---- the keys -----------------------------------------------------------------------------
 
-        // Down walks the switch, Delete and the fact rows (the pane scrolls with the focus); Up from the switch goes to
+        // Down walks the switch, Delete and Remove all (the pane scrolls with the focus); Up from the switch goes to
         // the tab pill and Down returns to it.
         function test_focus_order_and_the_way_to_the_tab_pill() {
             const app = openSettings()
@@ -778,7 +715,7 @@ Item {
             verify(child(app, "artworkRow").activeFocus, "Down returns to the row it left")
             keyClick(Qt.Key_Back)
             verify(child(app, "artworkRow").activeFocus, "Back at a tab root does nothing")
-            compare(tabs.currentIndex, 2)
+            compare(tabs.currentIndex, 3)
         }
 
         // The column is laid out again whenever the off note or the refusal caption shows or hides (a real window left
@@ -808,7 +745,7 @@ Item {
             child(app, "artworkRow").toggle()
         }
 
-        // The credits are owed to the player: with the focus on the last fact the whole note is inside the pane's view,
+        // The credits are owed to the player: with the focus on the last row the whole note is inside the pane's view,
         // at 1080p and at 720p.
         function test_the_credits_note_scrolls_into_view() {
             for (const size of [{ w: 1920, h: 1080 }, { w: 1280, h: 720 }]) {
@@ -819,7 +756,7 @@ Item {
                 const note = child(app, "creditsNote")
                 for (let i = 0; i < 6; ++i)
                     keyClick(Qt.Key_Down)
-                verify(child(app, "storageFree").activeFocus, "the last fact has the focus")
+                verify(child(app, "removeNeedsSystemRow").activeFocus, "the last row has the focus")
                 tryVerify(() => note.mapToItem(pane.viewport, 0, note.height).y <= pane.viewport.height + 0.5,
                           2000, size.h + ": the whole credits note is in view")
                 app.destroy()
@@ -841,11 +778,6 @@ Item {
             compare(child(app, "artworkProblem").text, "Bu değiştirilemedi. Yeniden deneyin.")
             compare(child(app, "deleteArtworkRow").label, "İndirilen görselleri sil")
             compare(child(app, "deleteArtworkRow").value, "Yalnızca yönetici")
-            compare(child(app, "storageLabel").text, "Depolama")
-            compare(child(app, "storageGames").label, "Oyunlar")
-            compare(child(app, "storageUsed").label, "Kullanılan alan")
-            compare(child(app, "storageFree").label, "Boş alan")
-            tryCompare(child(app, "storageFree"), "value", "68,7 GB")   // the figures follow the language too
             compare(child(app, "creditsLabel").text, "Katkılar")
             compare(child(app, "creditsNote").text, "Oyun adları ve bölgeleri libretro veritabanından gelir (CC BY-SA 4.0).")
             compare(hintTexts(app).join("|"), "Değiştir|Sekmeler")
@@ -891,7 +823,7 @@ Item {
                 { name: "settings-off", prepare: () => {}, act: true },
                 { name: "settings-standard", prepare: () => RomsManage.mockRole("standard"), act: true },
                 { name: "settings-refused", prepare: () => RomsManage.mockFail("SetSetting", "failed"), act: true },
-                // The focus on the last fact: the pane has scrolled, the Credits group and its note are in view.
+                // The focus on the last row: the pane has scrolled, the Credits group and its note are in view.
                 { name: "settings-end", prepare: () => {}, act: false, end: true, only1080: true },
                 // The focus on the delete row, live for an admin: the hint bar names A Change (RUY-1842).
                 { name: "settings-delete", prepare: () => {}, act: false, onDelete: true, only1080: true },
@@ -901,10 +833,9 @@ Item {
                 { name: "settings-delete-refused", prepare: () => RomsManage.mockRole("standard"), act: false, onDelete: true, confirm: true, refuse: true, only1080: true },
                 // The row after Delete: "Deleted".
                 { name: "settings-delete-done", prepare: () => {}, act: false, onDelete: true, confirm: true, accept: true, only1080: true },
-                // 4 games and 22 files that need a system (RUY-1907): the focus on the remove row, then on the Needs a system line,
-                // then the row after A (Removing…, the shell's card is up over the app) and after a standard profile's refusal.
+                // 4 games and 22 files that need a system (RUY-1907): the focus on the remove row, then
+                // the row after A (Removing…, the shell's card is up over the app) and after a standard profile's refusal.
                 { name: "settings-needs-row", prepare: () => pile(21), act: false, downs: 2, stop: "removeNeedsSystemRow" },
-                { name: "settings-needs-line", prepare: () => pile(21), act: false, downs: 4, stop: "storageNeedsSystem" },
                 { name: "settings-needs-removing", prepare: () => pile(21), act: false, downs: 2, stop: "removeNeedsSystemRow", press: "removing", only1080: true },
                 { name: "settings-needs-refused", prepare: () => { pile(21); RomsManage.mockRole("standard") }, act: false, downs: 2, stop: "removeNeedsSystemRow", press: "refused", only1080: true }
             ]
@@ -952,7 +883,7 @@ Item {
                     if (setup.end) {
                         for (let i = 0; i < 6; ++i)
                             keyClick(Qt.Key_Down)
-                        verify(child(app, "storageFree").activeFocus)
+                        verify(child(app, "removeNeedsSystemRow").activeFocus)
                     }
                     for (const lang of ["en", "tr"]) {
                         hooks.setLanguage(lang)
