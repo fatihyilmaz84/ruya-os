@@ -41,7 +41,7 @@ use crate::sensors::Sensors;
 use crate::udev::{database_properties, parse_monitor_message};
 use crate::uhid::{self, Latest};
 use ruya_pads::uhid::UhidDevice;
-use sensing::Reading;
+use sensing::{Reading, Sensing};
 use sys::{UhidPort, UinputPad};
 
 const RESCAN_INTERVAL: Duration = Duration::from_secs(2);
@@ -108,8 +108,8 @@ struct Physical {
     file: Option<File>,
     /// Its HID device in sysfs, where its sensors are.
     hid: Option<PathBuf>,
-    /// Its sensors are read now.
-    reading: Option<Arc<Reading>>,
+    /// Its sensors are read now; gone with the pad, also when that goes without `stop_sensors`.
+    reading: Option<Sensing>,
 }
 
 type Physicals = Arc<Mutex<HashMap<PadKey, Physical>>>;
@@ -449,7 +449,7 @@ impl Backend for LinuxBackend {
         };
         match Reading::new(hid).map(Arc::new) {
             Ok(reading) => {
-                physical.reading = Some(reading.clone());
+                physical.reading = Some(Sensing(reading.clone()));
                 let _ = self.wake.send(Wake::Sensors { pad, run, reading });
             }
             Err(err) => eprintln!("ruya-inputd: no motion from pad {pad}: {err}"),
@@ -457,9 +457,8 @@ impl Backend for LinuxBackend {
     }
 
     fn stop_sensors(&mut self, pad: PadKey) {
-        let mut physicals = lock(&self.physicals);
-        if let Some(reading) = physicals.get_mut(&pad).and_then(|p| p.reading.take()) {
-            reading.end();
+        if let Some(physical) = lock(&self.physicals).get_mut(&pad) {
+            physical.reading = None;
         }
     }
 }
@@ -1074,7 +1073,7 @@ pub fn run() -> io::Result<()> {
             scanner.scan();
             for pad in lock(&scanner.physicals).values() {
                 if let Some(reading) = &pad.reading {
-                    reading.look_again();
+                    reading.0.look_again();
                 }
             }
             last_scan = Some(now);

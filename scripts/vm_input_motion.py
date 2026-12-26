@@ -6,9 +6,11 @@ RUYA_MATCH_PADS=1 from a drop-in in /run meanwhile and is restarted without it a
 everything it knows of the machine comes through a Console, which test-vm-input-motion.py replaces. The shell and
 the compositor must be stopped: the check sets the route itself. Copy this file next to vm-input-probe.py.
 """
+import contextlib
 import fcntl
 import os
 import select
+import signal
 import struct
 import subprocess
 import time
@@ -31,17 +33,74 @@ FINGERS = [(100, 200), (1919, 1079)]
 UNTOUCHED = ([None, None], False)
 
 
+STOPS = [getattr(signal, name) for name in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, name)]
+
+
+@contextlib.contextmanager
+def putting_back():
+    """Gives the block a list for the steps that undo what it does; they run last first when it is over, however it
+    ends, and each also when another fails (it raises or returns False). A stop signal ends the block like an error;
+    once the steps run it is ignored, by the programs they start too."""
+    undo, over = [], False
+
+    def stop(number, _frame):
+        nonlocal over
+        # Raised once: a second one would end the way out of the block before the steps.
+        if not over:
+            over = True
+            raise SystemExit(f"FAIL: interrupted by signal {number}")
+
+    before = [(s, signal.signal(s, stop)) for s in STOPS]
+    failed = []
+    try:
+        try:
+            yield undo
+        finally:
+            over = True
+    finally:
+        for s in STOPS:
+            signal.signal(s, signal.SIG_IGN)
+        for step in reversed(undo):
+            try:
+                if step() is False:
+                    failed.append("a step says no")
+            except Exception as err:  # noqa: BLE001 - the other steps still have to run
+                failed.append(repr(err))
+        for s, handler in before:
+            signal.signal(s, handler)
+        if failed:
+            raise SystemExit(f"FAIL: not everything was put back: {'; '.join(failed)}")
+
+
 class Console:
     """The machine: a stand-in as the physical pad, ruya-inputd's route, and both pads' nodes."""
 
     def __init__(self, probe, profile, period=0.01, each=None):
         self.probe, self.profile = probe, profile
         self.bus = probe.Bus()
-        self.stand_in = probe.uhid_stand_in(PHYS, MAC, name=NAME, period=period, each=each)
+        self.make = lambda: probe.uhid_stand_in(PHYS, MAC, name=NAME, period=period, each=each)
+        self.plug()
+
+    def plug(self):
+        self.stand_in = self.make()
         self.pad = self.stand_in.pad
 
+    def unplug(self):
+        """Whether ruya-inputd has seen the pad go."""
+        self.pull()
+
+        def gone():
+            rows = self.probe.devices()
+            return rows is not None and all(d.get("name") != NAME for d in rows)
+        return self.probe.wait_for(gone, 5)
+
+    def pull(self):
+        stand_in, self.stand_in = self.stand_in, None
+        if stand_in:
+            stand_in.close()
+
     def close(self):
-        self.stand_in.close()
+        self.pull()
         self.bus.close()
 
     def restart(self, matched):
@@ -50,8 +109,9 @@ class Console:
             os.makedirs(os.path.dirname(DROP_IN), exist_ok=True)
             with open(DROP_IN, "w") as f:
                 f.write("[Service]\nEnvironment=RUYA_MATCH_PADS=1\n")
-        elif os.path.exists(DROP_IN):
-            os.unlink(DROP_IN)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(DROP_IN)
         subprocess.run(["systemctl", "daemon-reload"], check=True)
         subprocess.run(["systemctl", "restart", "ruya-inputd"], check=True)
         return self.probe.wait_for(lambda: self.probe.devices() is not None, 10)
@@ -99,11 +159,18 @@ class Console:
         """For each node the frames of the next `seconds`: (when, the pad's clock or None, {axis: value})."""
         return read_frames(self.probe, nodes, time.monotonic() + seconds)
 
+    def service_pid(self):
+        return subprocess.run(["systemctl", "show", "-p", "MainPID", "--value", "ruya-inputd"],
+                              capture_output=True, text=True).stdout.strip()
+
     def reads(self, node):
         """Whether ruya-inputd has the node open."""
-        pid = subprocess.run(["systemctl", "show", "-p", "MainPID", "--value", "ruya-inputd"],
-                             capture_output=True, text=True).stdout.strip()
-        return self.probe.holds_open(pid, node)
+        return self.probe.holds_open(self.service_pid(), node)
+
+    def load(self):
+        """How many threads and open descriptors ruya-inputd has."""
+        pid = self.service_pid()
+        return tuple(len(os.listdir(f"/proc/{pid}/{kind}")) for kind in ("task", "fd"))
 
     def close_to_service(self, node):
         """Takes ruya-input's entry away, as before udev has seen the node."""
@@ -222,6 +289,18 @@ def check(c, expect):
     expect(closed and shows(TURNED, 5), "a motion node that opens late is read as soon as it does",
            f"a motion node that opens late: {'never read' if closed else 'it was open before its entry, so this proves nothing'}, {c.motion(ours[0])}")
 
+    # The pad goes in the game, twice: with its threads and descriptors gone each time, both leave the same behind.
+    seen = [c.unplug()]
+    c.sleep(1)
+    first = c.load()
+    c.plug()
+    seen.append(c.route("app") == "ok" and c.within(5, lambda: all(map(c.reads, c.nodes(ours=False) or [None]))))
+    seen.append(c.unplug())
+    same = c.within(3, lambda: c.load() == first)
+    expect(all(seen) and same, f"a pad that goes in the game leaves nothing behind (threads, descriptors: {first})",
+           f"a pad that goes in the game (went, read again, went: {seen}): {first} threads and descriptors, {c.load()} after the second time")
+    c.plug()
+
     c.restart(False)
     said = c.seat()
     said = c.route("app") if said == "ok" else said
@@ -239,11 +318,8 @@ def run(probe, args):
         print(f"PASS: {good}" if cond else f"FAIL: {wrong}", flush=True)
         return cond
 
-    c = Console(probe, args.profile)
-    try:
+    with putting_back() as undo:
+        c = Console(probe, args.profile)
+        undo += [c.close, lambda: c.restart(False)]
         check(c, expect)
-    finally:
-        if os.path.exists(DROP_IN):
-            c.restart(False)
-        c.close()
     return fails

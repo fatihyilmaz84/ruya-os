@@ -25,9 +25,14 @@ that second in ms, rounded to 0.01. Over the measured window [t1, t2):
 An image from before the intervals line has fps but no frame-time numbers.
 """
 import json
+import os
 import re
 import statistics
 import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # `python -I` leaves it out
+from vm_stats import rank  # noqa: E402
 
 FRAMES = re.compile(r"^(\d+\.\d+) .*perf-frames fps=(\d+) full=(\d) commits=(\d+) meanMs=([\d.]+) p99Ms=([\d.]+)(?: low1=(-?\d+) low01=(-?\d+))?")
 INTERVALS = re.compile(r"^(\d+\.\d+) .*perf-frame-intervals ([\d.,]+)")
@@ -54,12 +59,6 @@ METRICS = {
 }
 
 LOWS = ("fps_low1", "fps_low01")
-
-
-def rank(sorted_values, p):
-    """Nearest-rank percentile (ceil(p * n)-th of the sorted values), in integers of 1/1000."""
-    n = len(sorted_values)
-    return sorted_values[max(1, -(-n * round(p * 1000) // 1000)) - 1]
 
 
 def frames(text, t1, t2, launch):

@@ -2,9 +2,14 @@
 """Host test of scripts/vm_input_motion.py (RUY-2332): its judgments on a fake console, each FAIL provoked, the bytes
 its stand-in sends, and the numbers dell-motion-latency.py makes of what it reads. Run by scripts/test-vm-checks.sh.
 Prints "    ok   ..." and "    FAIL ..." lines like that script; exit 1 on a failure."""
+import contextlib
 import importlib.util
+import io
 import os
+import signal
+import subprocess
 import sys
+import tempfile
 import types
 
 sys.dont_write_bytecode = True
@@ -49,7 +54,7 @@ class Fake:
         self.broken, self.matched, self.at, self.now = broken, None, "shell", 0.0
         self.pad = vm_uhid_pad.DualSense("usb", bytes(6))
         self.entry = self.entry_at_start = True
-        self.old, self.old_click = [], False
+        self.old, self.old_click, self.plugged, self.left = [], False, True, 0
 
     def restart(self, matched):
         self.matched, self.at = matched or self.broken == "stays on", "shell"
@@ -122,10 +127,23 @@ class Fake:
             return True
         if self.broken == "one node" and node == self.THEIRS[1]:
             return False
+        if self.broken == "not read again" and self.left:
+            return False
         found = self.entry or self.broken == "entry stays"
         if self.broken == "looks once":
             found = found and self.entry_at_start
         return self.at == "app" and self.matched and (found or node != self.THEIRS[0])
+
+    def unplug(self):
+        self.plugged = False
+        self.left += 1
+        return self.broken != "stays listed"
+
+    def plug(self):
+        self.plugged = True
+
+    def load(self):
+        return (9 + self.left * (self.broken == "leaves a thread"), 30 + self.left * (self.broken == "leaves a descriptor"))
 
     def close_to_service(self, node):
         assert node == self.THEIRS[0]
@@ -179,6 +197,10 @@ for broken, needle in (
         ("old touches", "touches from before the game was back"),
         ("looks once", "a motion node that opens late: never read"),
         ("entry stays", "it was open before its entry"),
+        ("stays listed", "went, read again, went: [False, True, False]"),
+        ("not read again", "went, read again, went: [True, False, True]"),
+        ("leaves a thread", "(10, 30) threads and descriptors, (11, 30)"),
+        ("leaves a descriptor", "(9, 31) threads and descriptors, (9, 32)"),
         ("stays on", "switched off: ok")):
     lines = run(broken)
     check(f"motion FAILS with '{broken}'", any(l.startswith("FAIL") and needle in l for l in lines), [l for l in lines if l.startswith("FAIL")])
@@ -198,18 +220,116 @@ check("each frame is paired by its turn rate, the edges left out",
       195 <= len(ms) <= 201 and lost == 0 and abs(ms[0] - 0.2) < 1e-6 and abs(ms[-1] - 3.2) < 1e-6, (len(ms), lost, ms[:1], ms[-1:]))
 check("a frame that never comes is counted", dell.pair(there, ours[:60] + ours[61:])[1] == 1)
 check("nothing read, nothing measured", dell.pair([], []) == ([], 0))
-check("p99 is the nearest rank", [dell.percentile(list(range(1, 101)), p) for p in (50, 99, 100)] == [50, 99, 100])
+check("p99 is the nearest rank", [dell.rank(list(range(1, 101)), p) for p in (0.5, 0.99, 1)] == [50, 99, 100])
 fine = [0.2] * 1900
-good = {"played": 1.5, "held": 0.3, "off": 0.2}
+good = {"a": 1.5, "held": 0.3, "off": 0.2}
 check("the limits hold", [l[:4] for l in dell.verdict({"a": (fine, 0)}, good)] == ["PASS"] * 4)
 for case, latency, cpu, needle in (
         ("slow", ([0.2] * 1800 + [1.2] * 100, 0), good, "FAIL: a: added latency p99 1.200"),
         ("a lost report", (fine, 1), good, "1 lost"),
         ("too few reports", (fine[:900], 0), good, "FAIL: a: every report arrived (900"),
-        ("busy while played", (fine, 0), dict(good, played=3.1), "FAIL: played: 3.10"),
+        ("busy while played", (fine, 0), dict(good, a=3.1), "FAIL: a: 3.10"),
         ("busy while held", (fine, 0), dict(good, held=0.6), "FAIL: held: +0.40")):
     said = [l for l in dell.verdict({"a": latency}, cpu) if l.startswith("FAIL")]
     check(f"the measurement FAILS when {case}", len(said) == 1 and needle in said[0], said)
+
+
+# --- everything is put back, wherever it is interrupted: at each systemctl call before it does its work, after it, at
+# every one from there on (a second signal while things are put back), and when it fails ----------------------------
+class Systemd:
+    """systemctl on a console whose shell runs; `how` happens at call number `at`."""
+
+    def __init__(self, at, how):
+        self.at, self.how, self.calls = at, how, 0
+        self.shell, self.unit_matched, self.runs_matched = True, False, False
+
+    def run(self, argv, check=False, **_kw):
+        assert argv[0] == "systemctl" and check, argv
+        self.calls += 1
+        now = self.calls == self.at or self.how == "again and again" and self.calls > self.at > 0
+        if now and self.how == "fails":
+            raise subprocess.CalledProcessError(1, argv)
+        if now and self.how != "after":
+            signal.raise_signal(signal.SIGTERM)
+        if argv[1:] == ["daemon-reload"]:
+            self.unit_matched = os.path.exists(motion.DROP_IN)
+        elif argv[1:] == ["restart", "ruya-inputd"]:
+            self.runs_matched = self.unit_matched
+        else:
+            assert argv[1] in ("stop", "start") and argv[2] == "ruya-compositor@tty1", argv
+            self.shell = argv[1] == "start"
+        if now and self.how == "after":
+            signal.raise_signal(signal.SIGTERM)
+
+    def as_before(self):
+        return (self.shell, self.unit_matched, self.runs_matched, os.path.exists(motion.DROP_IN)) == (True, False, False, False)
+
+
+class Probe:
+    """vm-input-probe.py where every call goes well."""
+    SVC = PATH = IFC = VM_CHECK_APP = ""
+
+    class Bus:
+        def call(self, *_a):
+            return "ok"
+
+        def close(self):
+            pass
+
+    def uhid_stand_in(self, *_a, **_kw):
+        return types.SimpleNamespace(pad=None, close=lambda: None)
+
+    def join_by_name(self, *_a):
+        return "ok", 1
+
+    def devices(self):
+        return [{"name": motion.NAME, "routed": True}]
+
+    def wait_for(self, fn, _seconds):
+        return fn()
+
+
+def twice(c, _expect):
+    c.restart(True)
+    c.restart(False)
+
+
+def measured():
+    with motion.putting_back() as undo:
+        dell.measure(Probe(), "p5", undo)
+
+
+real, tmp = subprocess.run, tempfile.TemporaryDirectory()
+motion.DROP_IN = os.path.join(tmp.name, "drop-in", "90.conf")
+motion.Console.nodes = lambda self, ours: ["ours" if ours else "theirs"] * 2
+motion.Console.frames = lambda self, nodes, seconds: ([], [])
+motion.check, dell.core_percent, dell.time = twice, lambda _s: 1.0, types.SimpleNamespace(sleep=lambda _s: None)
+for name, act in (("dell-motion-latency.py", measured),
+                  ("the step motion", lambda: motion.run(Probe(), types.SimpleNamespace(profile="p1")))):
+    def play(at, how):
+        systemd = Systemd(at, how)
+        subprocess.run = systemd.run
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                act()
+            return systemd, None
+        except (SystemExit, subprocess.CalledProcessError) as err:
+            return systemd, err
+        finally:
+            subprocess.run = real
+    whole, err = play(0, "")
+    check(f"{name}: a whole run puts everything back", err is None and whole.as_before() and whole.calls >= 6, (err, whole.__dict__))
+    undoing = whole.calls - (3 if act is measured else 2)   # the last calls are the putting back itself
+    for how in ("before", "after", "again and again", "fails"):
+        bad = []
+        for at in range(1, (undoing if how == "fails" else whole.calls) + 1):
+            systemd, err = play(at, how)
+            if not systemd.as_before() or (err is None) == (at <= undoing):
+                bad.append((at, repr(err), systemd.__dict__))
+        check(f"{name}: put back when interrupted at any of its calls ({how})", not bad, bad)
+    _, err = play(whole.calls, "fails")
+    check(f"{name}: says so when something could not be put back", "not everything was put back" in str(err), err)
+tmp.cleanup()
 
 print("some checks FAILED" if fails else "all checks passed")
 sys.exit(1 if fails else 0)

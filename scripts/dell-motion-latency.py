@@ -4,23 +4,22 @@ vm-input-probe.py and vm_*.py:
 
   python3 dell-motion-latency.py [profile, default p5]
 
-About a minute, nobody needed, but nobody may play: it stops the shell (`ruya-compositor@tty1`) and restarts
-ruya-inputd with matched pads (a drop-in in /run), and at its end takes the drop-in away and starts both again, also
-when it is interrupted (SIGINT, SIGTERM, a closed connection). A stand-in DualSense that root makes (vm_uhid_pad.py)
+About a minute and a half, nobody needed, but nobody may play: it stops the shell (`ruya-compositor@tty1`) and
+restarts ruya-inputd with matched pads (a drop-in in /run), and at its end takes the drop-in away and starts both
+again, also when it is interrupted (SIGINT, SIGTERM, SIGHUP) or an error ends it. A stand-in DualSense that root makes (vm_uhid_pad.py)
 sends 250 reports a second, as <profile>'s player 1.
 
 Latency: every report has a turn rate of its own, so each frame of the stand-in's motion node is found again on the
-virtual pad's; the added latency is the kernel's time stamp there minus the one here, on one clock. Measured with a
-pad that only turns and with one whose button changes in every other report.
+virtual pad's; the added latency is the kernel's time stamp there minus the one here, on one clock.
 CPU: `usage_usec` of ruya-inputd's cgroup over 15 s each while the pad is played, held (`overlay`) and with matched
 pads switched off, in percent of one core.
+Played is measured twice: a pad that only turns, and one whose button also changes with every report.
 
 Prints one line per measurement, then PASS or FAIL for each limit of 06 section 9: added latency p99 at most 1 ms, at
 most 3 % of one core while played, no measurable extra while held (0.3 %, below what the stand-in's own ups and downs
 make). Exit code 1 when one fails or could not be measured."""
 import importlib.util
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -29,6 +28,7 @@ sys.dont_write_bytecode = True
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import vm_input_motion as motion  # noqa: E402
+from vm_stats import rank  # noqa: E402
 
 RATE, LATENCY_S, CPU_S = 250, 8, 15
 LIMIT_MS, LIMIT_PLAYED, LIMIT_HELD = 1.0, 3.0, 0.3
@@ -55,13 +55,9 @@ def pair(there, ours):
     return found, len(sent) - len(found)
 
 
-def percentile(values, p):
-    """The nearest rank of sorted `values`."""
-    return values[max(0, -(-len(values) * p // 100) - 1)]
-
-
 def verdict(latencies, cpu):
-    """The lines of the limits. `latencies`: name -> (sorted ms, lost); `cpu`: name -> percent of one core."""
+    """The lines of the limits. `latencies`: how it is played -> (sorted ms, lost); `cpu`: the same
+    names, `held` and `off` -> percent of one core."""
     lines = []
 
     def limit(cond, text):
@@ -71,8 +67,8 @@ def verdict(latencies, cpu):
         enough = len(ms) >= RATE * LATENCY_S // 2
         limit(enough and not lost, f"{name}: every report arrived ({len(ms)} measured, {lost} lost)")
         if enough:
-            limit(percentile(ms, 99) <= LIMIT_MS, f"{name}: added latency p99 {percentile(ms, 99):.3f} ms, at most {LIMIT_MS:g}")
-    limit(cpu["played"] <= LIMIT_PLAYED, f"played: {cpu['played']:.2f} % of one core, at most {LIMIT_PLAYED:g}")
+            limit(rank(ms, 0.99) <= LIMIT_MS, f"{name}: added latency p99 {rank(ms, 0.99):.3f} ms, at most {LIMIT_MS:g}")
+        limit(cpu[name] <= LIMIT_PLAYED, f"{name}: {cpu[name]:.2f} % of one core, at most {LIMIT_PLAYED:g}")
     extra = cpu["held"] - cpu["off"]
     limit(extra <= LIMIT_HELD, f"held: {extra:+.2f} % beside matched pads switched off, at most {LIMIT_HELD:g}")
     return lines
@@ -89,7 +85,8 @@ def core_percent(seconds):
     return (usage() - before) / (time.monotonic() - start) / 1e4
 
 
-def measure(probe, profile):
+def measure(probe, profile, undo):
+    """The lines of the limits. What puts the machine back goes on `undo` before it is needed."""
     count, buttons = 0, False
 
     def each(pad):
@@ -98,7 +95,10 @@ def measure(probe, profile):
         pad.gyro = (turn(count), 0, 0)
         pad.set_button("r3", buttons and count % 2 == 0)
 
+    undo.append(lambda: subprocess.run(["systemctl", "start", "ruya-compositor@tty1"], check=True))
+    subprocess.run(["systemctl", "stop", "ruya-compositor@tty1"], check=True)
     console = motion.Console(probe, profile, period=1 / RATE, each=each)
+    undo += [console.close, lambda: console.restart(False)]
 
     def play(matched):
         for step in (lambda: "ok" if console.restart(matched) else "ruya-inputd does not answer", console.seat, lambda: console.route("app")):
@@ -107,32 +107,27 @@ def measure(probe, profile):
                 sys.exit(f"FAIL: not measured: {said}")
 
     latencies, cpu = {}, {}
-    try:
-        play(True)
-        nodes = [(console.nodes(ours) or [None])[0] for ours in (False, True)]
-        if None in nodes:
-            sys.exit(f"FAIL: not measured: no motion node ({nodes})")
+    play(True)
+    nodes = [(console.nodes(ours) or [None])[0] for ours in (False, True)]
+    if None in nodes:
+        sys.exit(f"FAIL: not measured: no motion node ({nodes})")
+    for buttons, name in ((False, "turning"), (True, "turning, a button in every report")):
         time.sleep(1)
-        cpu["played"] = core_percent(CPU_S)
-        for buttons, name in ((False, "turning"), (True, "turning, a button in every other report")):
-            ms, lost = latencies[name] = pair(*console.frames(nodes, LATENCY_S))
-            if ms:
-                print(f"{name}: added latency p50={percentile(ms, 50):.3f} p90={percentile(ms, 90):.3f} "
-                      f"p99={percentile(ms, 99):.3f} max={ms[-1]:.3f} ms, n={len(ms)}, lost={lost}", flush=True)
-        buttons = False
-        said = console.route("overlay")
-        if said != "ok":
-            sys.exit(f"FAIL: not measured: overlay: {said}")
-        time.sleep(1)
-        cpu["held"] = core_percent(CPU_S)
-        play(False)
-        time.sleep(1)
-        cpu["off"] = core_percent(CPU_S)
-    finally:
-        if os.path.exists(motion.DROP_IN):
-            console.restart(False)
-        console.close()
-    print("ruya-inputd, percent of one core: " + ", ".join(f"{k} {v:.2f}" for k, v in cpu.items()), flush=True)
+        cpu[name] = core_percent(CPU_S)
+        ms, lost = latencies[name] = pair(*console.frames(nodes, LATENCY_S))
+        if ms:
+            print(f"{name}: added latency p50={rank(ms, 0.5):.3f} p90={rank(ms, 0.9):.3f} "
+                  f"p99={rank(ms, 0.99):.3f} max={ms[-1]:.3f} ms, n={len(ms)}, lost={lost}", flush=True)
+    buttons = False
+    said = console.route("overlay")
+    if said != "ok":
+        sys.exit(f"FAIL: not measured: overlay: {said}")
+    time.sleep(1)
+    cpu["held"] = core_percent(CPU_S)
+    play(False)
+    time.sleep(1)
+    cpu["off"] = core_percent(CPU_S)
+    print("ruya-inputd, percent of one core: " + "; ".join(f"{k} {v:.2f}" for k, v in cpu.items()), flush=True)
     return verdict(latencies, cpu)
 
 
@@ -142,13 +137,8 @@ def main():
     spec = importlib.util.spec_from_file_location("vm_input_probe", os.path.join(here, "vm-input-probe.py"))
     probe = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(probe)
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, lambda *_: sys.exit("FAIL: interrupted"))
-    subprocess.run(["systemctl", "stop", "ruya-compositor@tty1"], check=True)
-    try:
-        lines = measure(probe, (sys.argv[1:] or ["p5"])[0])
-    finally:
-        subprocess.run(["systemctl", "start", "ruya-compositor@tty1"], check=False)
+    with motion.putting_back() as undo:
+        lines = measure(probe, (sys.argv[1:] or ["p5"])[0], undo)
     print("\n".join(lines))
     sys.exit(1 if any(line.startswith("FAIL") for line in lines) else 0)
 

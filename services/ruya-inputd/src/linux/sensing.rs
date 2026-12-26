@@ -7,6 +7,7 @@ use std::io;
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use super::{sibling, sys, sys_devpath, MOTION, TOUCHPAD};
 use crate::sensors::{Axis, Beat, Event, Node, Reader, Sensors};
@@ -32,7 +33,7 @@ impl Reading {
         })
     }
 
-    pub fn end(&self) {
+    fn end(&self) {
         self.ended.store(true, Ordering::Relaxed);
         self.wake.signal();
     }
@@ -47,18 +48,20 @@ impl Reading {
     /// Hands on every frame of the sensors until `end`.
     pub fn run(&self, mut send: impl FnMut(Sensors, Beat)) {
         let mut reader = Reader::default();
-        self.open_missing(&mut reader, &mut send);
+        let mut woken = true;
         loop {
-            let fd = |node: Option<&EventNode>| node.map_or(sys::NO_FD, EventNode::fd);
-            let fds = [self.wake.fd(), fd(reader.touchpad()), fd(reader.motion())];
-            let [woken, touched, moved] = sys::poll_in(fds, sys::FOREVER);
             if woken {
                 self.wake.clear();
+                // Before a node is opened: it may have ended before its thread ran.
                 if self.ended.load(Ordering::Relaxed) {
                     return;
                 }
                 self.open_missing(&mut reader, &mut send);
             }
+            let fd = |node: Option<&EventNode>| node.map_or(sys::NO_FD, EventNode::fd);
+            let fds = [self.wake.fd(), fd(reader.touchpad()), fd(reader.motion())];
+            let (touched, moved);
+            [woken, touched, moved] = sys::poll_in(fds, sys::FOREVER);
             // A touch goes out with the motion of the same moment.
             if touched {
                 reader.read_touchpad(&mut send);
@@ -87,6 +90,15 @@ impl Reading {
     fn note_missing(&self, reader: &Reader<EventNode>) {
         let missing = reader.motion().is_none() || reader.touchpad().is_none();
         self.missing.store(missing, Ordering::Relaxed);
+    }
+}
+
+/// The owner's hold on a reading: it ends when this is dropped, whatever drops it.
+pub struct Sensing(pub Arc<Reading>);
+
+impl Drop for Sensing {
+    fn drop(&mut self) {
+        self.0.end();
     }
 }
 
@@ -128,5 +140,27 @@ impl Node for EventNode {
 
     fn pressed(&self, key: u16) -> io::Result<bool> {
         sys::key_down(&self.0, key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reading_ends_with_its_owner_before_and_after_its_thread_starts() {
+        for started in [false, true] {
+            let reading = Arc::new(Reading::new("/nonexistent".into()).unwrap());
+            let owner = Sensing(reading.clone());
+            let run = move || reading.run(|_, _| panic!("there is no node"));
+            if started {
+                let thread = std::thread::spawn(run);
+                drop(owner);
+                thread.join().unwrap();
+            } else {
+                drop(owner);
+                run();
+            }
+        }
     }
 }
