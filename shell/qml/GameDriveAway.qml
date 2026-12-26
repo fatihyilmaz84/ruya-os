@@ -252,7 +252,8 @@ QtObject {
     }
 
     // ---- a drive is plugged in ----
-    // The games are back when the service has the location again, a moment after the drive is listed.
+    // The games are back when the service has the location again, a moment after the drive is listed, and the library has them:
+    // the toast never says so beside cards that still say Unavailable.
     property Timer backWait: Timer {
         interval: 5000      // token-ok: how long the toast of a drive waits for the service, no animation
         onTriggered: self.tellArrivals(true)
@@ -269,7 +270,7 @@ QtObject {
         for (const a of arrivals) {
             const volumes = Storage.volumes.filter(v => v.drive === a.drive || v.id === a.drive)
             const records = volumes.map(v => GameDrives.record(GameDrives.holder(v.id))).filter(r => r !== undefined && GameDriveText.gamesOn(r) > 0)
-            const back = records.filter(r => r.present)
+            const back = records.filter(r => r.present && (late || !GameDrives.returning(r.id)))
             if (volumes.length === 0)
                 continue                    // pulled again
             if (back.length < records.length && !late)

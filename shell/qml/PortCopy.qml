@@ -37,6 +37,12 @@ QtObject {
         return undefined
     }
 
+    // The library has the copy `id`, and its files are not there now.
+    function copyAway(id) {
+        const copy = installationOf(id)
+        return copy !== undefined && !InstallationText.isHere(copy)
+    }
+
     function isPort(item) {
         return item?.play === true && item.playRomSystem !== undefined     // Library1 serves play_rom_* for requires.rom only
     }
@@ -52,7 +58,7 @@ QtObject {
             return "unknown"
         if (matches.length === 0)
             return "needs"
-        if (matches.every(id => installationOf(id)?.available === false))
+        if (matches.every(id => copyAway(id)))
             return "absent"
         return matches.length === 1 ? "has" : "several"
     }

@@ -41,6 +41,14 @@ Item {
     property int installPercent: 0
     // Its files are not there now (a ROM set with a member on an absent drive, RUY-144): the pill says so.
     property bool unavailable: facts ? facts.unavailable : false
+    // Unavailable comes at once and goes with the short fade, and so does a `detail` that ends with it (04 §5.18): the files are
+    // back, the card stays where it is.
+    property real unavailableShown: unavailable ? 1 : 0
+    Behavior on unavailableShown {
+        enabled: card.unavailableShown === 1
+        NumberAnimation { duration: Theme.focusMs }
+    }
+    readonly property string unavailableText: qsTr("Unavailable", "A card's state pill: the game's files are not connected")
     // A .play port of a game the player has no copy of yet (requires.rom with no match, RUY-1986, 04 §5.10): the pill says
     // so. It comes last of the states the player can fix: Unavailable wins over it.
     property bool needsCopy: facts ? facts.needsCopy : false
@@ -82,7 +90,7 @@ Item {
     readonly property string stateText: closing ? qsTr("Closing")
                                       : running ? qsTr("Running")
                                       : installing ? qsTr("Install %1 %", "A card's state pill: how much of the install is done").arg(installPercent)
-                                      : unavailable ? qsTr("Unavailable", "A card's state pill: the game's files are not connected")
+                                      : unavailable ? unavailableText
                                       : needsCopy ? qsTr("Copy needed", "A card's state pill: a port that plays the player's own copy of a game, which the player has not added yet")
                                       : unidentified ? qsTr("Not identified", "A card's state pill: the ROM game has no match in the game database yet") : ""
 
@@ -158,11 +166,13 @@ Item {
             // Never wider than the art. The words are chosen to fit the small cover in every language (04 §5.9); where they do
             // not (a large UI size) the state's glyph says it, and the accessible name has the word.
             maxWidth: card.width - 2 * Theme.spaceXs * card.u
-            glyph: card.stateGlyph
+            readonly property bool leaving: card.stateText === "" && card.unavailableShown > 0
+            glyph: leaving ? "link_off" : card.stateGlyph
             u: card.u
-            visible: card.pillOffered && card.stateText.length > 0 && !card.lifted
+            visible: card.pillOffered && (card.stateText.length > 0 || leaving) && !card.lifted
+            opacity: leaving ? card.unavailableShown : 1
             solid: true             // its own opaque fill: readable over any art tint (04 §5)
-            text: card.stateText
+            text: leaving ? card.unavailableText : card.stateText
             kind: card.closing ? "neutral" : card.running ? "success" : card.installing ? "info"
                 : card.unavailable ? "neutral" : card.unidentified ? "warning" : "neutral"
         }

@@ -20,6 +20,8 @@ CardFacts {
     // Its files are absent (a ROM game, RUY-144), or the player's copy a port plays is (RUY-1986).
     unavailable: InstallationText.unavailable(entry) || PortCopy.copyAbsent(itemId)
     needsCopy: PortCopy.needsCopy(itemId)
+    // The drive its files are on, while that is why the pill says Unavailable (04 §5.18): the card's `detail`.
+    readonly property string driveLine: running || closing ? "" : InstallationText.awayLine(entry)
     art: entry.art ?? null
     game: entry.kind === "game"
 }

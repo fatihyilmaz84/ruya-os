@@ -35,19 +35,49 @@ QtObject {
         return qsTr("%1 · %n discs", "A ROM game: its system, then how many discs the set is", discs).arg(system)
     }
 
-    // Why a ROM game's files cannot start now (RUY-144): its drive is absent. "" when they can, and for any other item.
-    // (Which app plays it is Play with's: PlayWithState.statusLine, RUY-1702.)
+    // Why a ROM game's files cannot start now (RUY-144): its drive is absent, or no longer has them (RUY-2330). "" when they
+    // can, and for any other item. (Which app plays it is Play with's: PlayWithState.statusLine, RUY-1702.)
     function romPlayReason(item) {
         if (language === undefined || item?.source !== "rom" || !unavailable(item))
             return ""
-        // One toast line: short enough for its width in Turkish too (04 §6).
-        return qsTr("Connect this game's drive.")
+        const drive = driveOf(item)
+        return drive === "" ? qsTr("Connect this game's drive.")
+             : goneFrom(item) ? qsTr("This game is no longer on %1.", "%1 is a drive that is connected").arg(drive)
+             : qsTr("Connect %1 to play this game.", "%1 is a drive").arg(drive)
     }
 
-    // The installation Play uses has its files missing (a ROM set with a member on an absent drive).
+    // The installation Play uses has its files missing (its drive is absent).
     function unavailable(item) {
         const preferred = preferredOf(item?.installations)
-        return preferred !== undefined && preferred.available === false
+        return preferred !== undefined && !isHere(preferred)
+    }
+
+    // Whether an installation's files are there: Library1's word, and before that comes the pull of its drive.
+    function isHere(installation) {
+        return installation.available !== false && !((installation.location ?? "") !== "" && GameDrives.left(installation.location))
+    }
+
+    // ---- the drive a ROM game is on (04 §5.18) ----
+    // The location of the installation Play uses when that is on a drive, else undefined; connected or not.
+    function driveRecord(item) {
+        const location = preferredOf(item?.installations)?.location ?? ""
+        return location === "" || location === "internal" ? undefined : GameDrives.record(location)
+    }
+    // Its name in a sentence; "" for a game on the console, and while the drive is not known.
+    function driveOf(item) {
+        const drive = driveRecord(item)
+        return language === undefined || drive === undefined ? "" : GameDrives.nameOf(drive.id)
+    }
+    // The drive is connected and the game's folder is gone from it. Not said of a drive that has just come back.
+    function goneFrom(item) {
+        const drive = driveRecord(item)
+        return drive !== undefined && drive.present && !GameDrives.locationsFailed && !GameDrives.left(drive.id)
+               && !GameDrives.returning(drive.id) && unavailable(item)
+    }
+    // A card's second line while the game's drive is away: "On SANDISK".
+    function awayLine(item) {
+        const drive = unavailable(item) && !goneFrom(item) ? driveOf(item) : ""
+        return drive === "" ? "" : qsTr("On %1", "A card's second line: the drive the game is on, which is not connected").arg(drive)
     }
 
     // The ROM entry Play of `item` starts ("rom:<entry-id>": its preferred installation), "" for any other game: the one

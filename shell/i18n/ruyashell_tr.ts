@@ -2860,7 +2860,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameDriveAway</name>
     <message>
-        <location filename="../qml/GameDriveAway.qml" line="+278"/>
+        <location filename="../qml/GameDriveAway.qml" line="+279"/>
         <source>Drive inserted</source>
         <translation>Sürücü takıldı</translation>
     </message>
@@ -3623,7 +3623,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameDrives</name>
     <message>
-        <location filename="../qml/GameDrives.qml" line="+239"/>
+        <location filename="../qml/GameDrives.qml" line="+277"/>
         <source>Its games are still on the drive.</source>
         <translation>Oyunları hâlâ sürücüde.</translation>
     </message>
@@ -3633,7 +3633,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyunlar taşınmadı</translation>
     </message>
     <message>
-        <location line="+107"/>
+        <location line="+111"/>
         <source>Could not stop looking</source>
         <translation>Arama durdurulamadı</translation>
     </message>
@@ -3653,12 +3653,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+16"/>
         <location line="+6"/>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>Source</source>
         <translation>Kaynak</translation>
     </message>
     <message>
-        <location line="-14"/>
+        <location line="-15"/>
         <source>Steam</source>
         <translation>Steam</translation>
     </message>
@@ -3676,6 +3676,12 @@ Bu geri alınamaz.</translation>
         <location line="+5"/>
         <source>System</source>
         <translation>Sistem</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Stored on</source>
+        <comment>A game&apos;s fact: the drive its files are on</comment>
+        <translation>Bulunduğu yer</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4013,7 +4019,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GamePageItem</name>
     <message>
-        <location filename="../qml/GamePageItem.qml" line="+235"/>
+        <location filename="../qml/GamePageItem.qml" line="+236"/>
         <source>The update adds: %1</source>
         <translation>Güncelleme şunları ekliyor: %1</translation>
     </message>
@@ -5451,7 +5457,25 @@ Bu geri alınamaz.</translation>
         <translation>Oyunun sürücüsünü takın.</translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+1"/>
+        <source>This game is no longer on %1.</source>
+        <comment>%1 is a drive that is connected</comment>
+        <translation>Bu oyun artık %1 sürücüsünde değil.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Connect %1 to play this game.</source>
+        <comment>%1 is a drive</comment>
+        <translation>Bu oyunu oynamak için %1 sürücüsünü takın.</translation>
+    </message>
+    <message>
+        <location line="+34"/>
+        <source>On %1</source>
+        <comment>A card&apos;s second line: the drive the game is on, which is not connected</comment>
+        <translation>Sürücü: %1</translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>%1 · %2</source>
         <comment>An installation: its source, then its version or runner</comment>
         <translation>%1 · %2</translation>
@@ -5832,7 +5856,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ManageDrive</name>
     <message>
-        <location filename="../qml/ManageDrive.qml" line="+53"/>
+        <location filename="../qml/ManageDrive.qml" line="+54"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -7735,7 +7759,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PortCopy</name>
     <message>
-        <location filename="../qml/PortCopy.qml" line="+89"/>
+        <location filename="../qml/PortCopy.qml" line="+95"/>
         <source>Connect the drive with your copy of %1.</source>
         <translation>Kendi %1 kopyanızın sürücüsünü takın.</translation>
     </message>

@@ -190,6 +190,30 @@ Item {
             verify(!detail.visible)
         }
 
+        // The drive is back (04 §5.18): the pill and the line that named it fade, and the title has its second line after that.
+        function test_unavailable_comes_at_once_and_fades() {
+            Theme.motionFactor = 1.0                    // the fade is the subject
+            const card = make({ title: host.longTitle })
+            const pill = findChild(card, "artCardPill"), detail = findChild(card, "artCardDetail"), title = findChild(card, "artCardTitle")
+            card.unavailable = true
+            card.detail = "On SANDISK"
+            compare([pill.visible, pill.opacity, detail.visible, detail.opacity], [true, 1, true, 1])
+            card.unavailable = false
+            card.detail = ""
+            compare([pill.text, pill.visible, detail.text, detail.visible, title.lineCount], ["Unavailable", true, "On SANDISK", true, 1])
+            compare(card.Accessible.name, host.longTitle, "a screen reader hears what is true now")
+            tryVerify(() => pill.opacity < 1 && pill.opacity > 0 && detail.opacity === pill.opacity, 1000)
+            card.unavailable = true                     // a loose plug
+            compare([pill.visible, pill.opacity], [true, 1])
+            card.unavailable = false
+            tryVerify(() => !pill.visible && !detail.visible, 1000)
+            compare(title.lineCount, 2)
+            card.unavailable = true
+            card.unavailable = false
+            card.running = true
+            compare([pill.text, pill.opacity], ["Running", 1], "another state is never faded")
+        }
+
         function test_the_one_line_form_draws_the_name_only() {
             const card = make({ width: 224, captionLines: 1, title: host.longTitle, detail: "3 discs" })
             const title = findChild(card, "artCardTitle")

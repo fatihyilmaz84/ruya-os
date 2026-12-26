@@ -23,7 +23,11 @@ CardBase {
     // 2: the Games grid's caption, `cardCaptionHeight` high: the title on up to two lines, or on one with the `detail` under it.
     // 1: the one-line name of Home's rows (04 §5.7), 30 u under the art; the detail is not drawn.
     property int captionLines: 2
-    readonly property bool detailShown: captionLines > 1 && detail.length > 0
+    readonly property bool detailShown: captionLines > 1 && (detail.length > 0 || detailLeaving)
+    // A line that ended with Unavailable: it is drawn until the pill's fade is over.
+    property string lastDetail
+    readonly property bool detailLeaving: detail === "" && lastDetail !== "" && unavailableShown > 0
+    onDetailChanged: if (detail !== "") lastDetail = detail
     // A fixed line box: the font's own metrics differ between hosts.
     readonly property real lineBox: Math.round(Theme.typeCaption * Theme.lineFactor * u)
     readonly property real captionHeight: Theme.cardCoverCaption(captionLines) * u
@@ -55,7 +59,8 @@ CardBase {
         visible: card.detailShown
         anchors { left: parent.left; right: parent.right; top: titleText.top; topMargin: card.lineBox }
         textFormat: Text.PlainText
-        text: card.detail
+        text: card.detailLeaving ? card.lastDetail : card.detail
+        opacity: card.detailLeaving ? card.unavailableShown : 1
         color: card.detailColor
         font.pixelSize: Theme.typeCaption * card.u
         lineHeightMode: Text.FixedHeight

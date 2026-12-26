@@ -30,6 +30,7 @@ GlideBlock {
         if (about.isRom) {    // RUY-144: what the collection knows of the entry; never a path
             add("source", qsTr("Source"), InstallationText.sourceName("rom"))
             add("system", qsTr("System"), about.item.romSystemName)
+            add("stored", qsTr("Stored on", "A game's fact: the drive its files are on"), InstallationText.goneFrom(about.item) ? "" : InstallationText.driveOf(about.item))
             add("region", qsTr("Region"), about.item.romRegion)
             add("discs", qsTr("Discs"), (about.item.romDiscs ?? 1) > 1 ? about.item.romDiscs : "")
             return out

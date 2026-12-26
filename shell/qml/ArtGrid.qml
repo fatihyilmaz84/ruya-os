@@ -101,8 +101,8 @@ CoverGrid {
             Sfx.navigate()
     }
 
-    // A card shows the grid's state and the item's (`LibraryCardState`), the title alone and no detail line (RUY-1870: a ROM
-    // game's system is on the game page and in the filters). A card not whole in the clear zone (cut by the clip above or
+    // A card shows the grid's state and the item's (`LibraryCardState`), the title alone (RUY-1870: a ROM game's system is on
+    // the game page and in the filters) but for a game whose drive is away: the line under it names the drive (RUY-2330). A card not whole in the clear zone (cut by the clip above or
     // reaching into the shade's fade below) is drawn at `peekOpacity`, the scroll cue; the focused card never is: the grid
     // scrolls it into the clear zone.
     delegate: CoverCard {
@@ -116,6 +116,7 @@ CoverGrid {
         width: grid.cardWidth
         captionLines: grid.captionLines
         facts: item
+        detail: item.driveLine
         focused: GridView.isCurrentItem && GridView.view.activeFocus
         anchored: GridView.isCurrentItem && grid.optionsOpenFor === itemId
         optionsOffered: grid.optionsOffered

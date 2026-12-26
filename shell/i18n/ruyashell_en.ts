@@ -2872,7 +2872,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameDriveAway</name>
     <message>
-        <location filename="../qml/GameDriveAway.qml" line="+278"/>
+        <location filename="../qml/GameDriveAway.qml" line="+279"/>
         <source>Drive inserted</source>
         <translation>Drive inserted</translation>
     </message>
@@ -3651,7 +3651,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameDrives</name>
     <message>
-        <location filename="../qml/GameDrives.qml" line="+239"/>
+        <location filename="../qml/GameDrives.qml" line="+277"/>
         <source>Its games are still on the drive.</source>
         <translation>Its games are still on the drive.</translation>
     </message>
@@ -3661,7 +3661,7 @@ This can&apos;t be undone.</translation>
         <translation>The games were not moved</translation>
     </message>
     <message>
-        <location line="+107"/>
+        <location line="+111"/>
         <source>Could not stop looking</source>
         <translation>Could not stop looking</translation>
     </message>
@@ -3681,12 +3681,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="+16"/>
         <location line="+6"/>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>Source</source>
         <translation>Source</translation>
     </message>
     <message>
-        <location line="-14"/>
+        <location line="-15"/>
         <source>Steam</source>
         <translation>Steam</translation>
     </message>
@@ -3704,6 +3704,12 @@ This can&apos;t be undone.</translation>
         <location line="+5"/>
         <source>System</source>
         <translation>System</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Stored on</source>
+        <comment>A game&apos;s fact: the drive its files are on</comment>
+        <translation>Stored on</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4042,7 +4048,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GamePageItem</name>
     <message>
-        <location filename="../qml/GamePageItem.qml" line="+235"/>
+        <location filename="../qml/GamePageItem.qml" line="+236"/>
         <source>The update adds: %1</source>
         <translation>The update adds: %1</translation>
     </message>
@@ -5493,7 +5499,25 @@ This can&apos;t be undone.</translation>
         <translation>Connect this game&apos;s drive.</translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+1"/>
+        <source>This game is no longer on %1.</source>
+        <comment>%1 is a drive that is connected</comment>
+        <translation>This game is no longer on %1.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Connect %1 to play this game.</source>
+        <comment>%1 is a drive</comment>
+        <translation>Connect %1 to play this game.</translation>
+    </message>
+    <message>
+        <location line="+34"/>
+        <source>On %1</source>
+        <comment>A card&apos;s second line: the drive the game is on, which is not connected</comment>
+        <translation>On %1</translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>%1 · %2</source>
         <comment>An installation: its source, then its version or runner</comment>
         <translation>%1 · %2</translation>
@@ -5884,7 +5908,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ManageDrive</name>
     <message>
-        <location filename="../qml/ManageDrive.qml" line="+53"/>
+        <location filename="../qml/ManageDrive.qml" line="+54"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -7794,7 +7818,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PortCopy</name>
     <message>
-        <location filename="../qml/PortCopy.qml" line="+89"/>
+        <location filename="../qml/PortCopy.qml" line="+95"/>
         <source>Connect the drive with your copy of %1.</source>
         <translation>Connect the drive with your copy of %1.</translation>
     </message>
