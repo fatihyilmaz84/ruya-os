@@ -19,7 +19,7 @@ Every D-Bus service of the console answers only the shell and root. That is deli
 Rules that hold for every tier-B capability:
 
 - **One door.** A sandbox gets one bus permission (`--system-talk-name=org.ruyaos.Platform1`). The service behind it identifies the caller (the Flatpak app id and the profile), looks up the per-app permission the player set in Settings > Privacy, rate-limits, sanitises every string and size, and forwards to the private services. The private services stay private.
-- **Least privilege and per profile.** The caller's identity decides, never an argument. An app sees only its own data and the active profile's; nothing leaks between profiles.
+- **Least privilege and per profile.** The caller's identity decides, never an argument. An app sees only its own data and the active profile's; nothing leaks between profiles. The one exception is Players (planned): the people seated in this session, each by their own answer.
 - **Read-only unless the capability is about the app's own data.** An app never writes a setting of the console. One recorded exception: the manager door (`Platform1.RomsManage`, rule 5 below) lets the image's own manager apps change the ROM collection's metadata and its manager setting (`FixMatch`, `SetSystem`, `SetSetting`, admins only); no third-party app gets past its admission (ADR-048 A12.2 point 7, RUY-1390). The saves door (`Platform1.SavesManage`, rule 5 too) changes only which older versions of the player's saves the console keeps (`Keep`, `SetKept`; RUY-2208).
 - **A malicious app is the test case.** Every capability has abuse tests: flood, oversized and malformed input, another app's id, a profile that is not active, a call while the app is not running.
 - **Deprecation before removal**, see Versioning.
@@ -38,6 +38,7 @@ Anything not on this list needs a new line in ADR-022 first (the owner's approva
 | Text input | ask for the on-screen keyboard and get the text | none | whole capability (an `org.freedesktop.portal`-style call or a text-input protocol): unplanned |
 | Display information | read the resolution, refresh rate, safe area, HDR state | none | whole capability, read-only: unplanned |
 | Theme accent | read the accent and the light/dark/glass state to match the shell | none | whole capability, read-only: unplanned |
+| Players (owner, 2026-12-26, ADR-022 amendment) | who plays on which seat: "Player <n>" and a colour without asking; player name, avatar and an ID made for your game after that person's yes | RUY-2362, RUY-2363 | whole capability, read-only: planned |
 | Age rating and parental respect | read "this profile's age limit" to hide content in the app | none (T-211 has the limits, private) | whole capability, read-only flag: unplanned |
 | Storage picker | choose a file or folder on the console or a USB drive | none (portal backend gap, `03` §4.4) | whole capability: unplanned |
 | Content provider (owner, 2026-11-10, ADR-031) | publish its own items (episodes, albums, slots) with progress for Home's "Continue watching" and the console search; open the app at an item | T-420 | whole capability: planned |
@@ -48,7 +49,7 @@ The list is approved, so the lead may now plan the unplanned capabilities (text 
 
 ## Never public
 
-Profiles, PINs and admin actions (the one exception: the manager door's admin members, open only to the image's own manager apps, rule 5); running a program outside the caller's sandbox, **a Windows program included** (an app uses the console's runner by mounting it and starting it itself, [Windows games](windows-games.md); no call starts it for the app, ADR-025); update and rollback; installing, uninstalling and permission overrides; writing any system setting (display mode, network, audio routing, power); telemetry; the shell's own state. If an app needs one of these, the answer is a portal-style *request* that the shell shows to the player (the player decides in the shell), never a call that acts.
+Profiles (except what Players gives: seat, colour and, after that person's yes, player name, avatar and an ID made for your game), PINs and admin actions (the one exception: the manager door's admin members, open only to the image's own manager apps, rule 5); running a program outside the caller's sandbox, **a Windows program included** (an app uses the console's runner by mounting it and starting it itself, [Windows games](windows-games.md); no call starts it for the app, ADR-025); update and rollback; installing, uninstalling and permission overrides; writing any system setting (display mode, network, audio routing, power); telemetry; the shell's own state. If an app needs one of these, the answer is a portal-style *request* that the shell shows to the player (the player decides in the shell), never a call that acts.
 
 ## Tier C: data-only formats
 

@@ -399,6 +399,24 @@ Consequences: lint-kit-boundary rules (g) and (i) change; the 6.12.2 NOTE in `vm
 
 **Consequences.** New service and bus policy (T-352); mock and sample harness for developers (T-353); API level (T-351); lint (T-350); the app-facing parts of T-245, T-246, T-279, T-304, T-306 and T-266 are re-seated behind `Platform1`, and `GameData1` becomes an internal service reached through it; ADR-015 (Accepted with this ADR, owner, 2026-11-08) puts the client bindings in the `org.ruyaos.Platform` runtime extension. Detail and the task audit: [`docs/developers/api-surface.md`](../developers/api-surface.md).
 
+**Amendment: who is playing (`Platform1.Players`) - *Accepted (owner, 2026-12-26: what a game may see and that it asks; details architect, 2026-12-27; planned: RUY-2362, RUY-2363)*.**
+
+*Context.* A game wants to greet its players. Profiles stay tier A. The tier-B rule "an app sees only its own data and the active profile's" has no room for players 2 to 4, who are other profiles (ADR-017).
+
+*Decision.*
+1. **New tier-B capability "Players", read-only.** For each seated player a game gets the seat number, whether the seat's controller is away, "Player <n>" and the profile's colour, without asking. After that person's yes it also gets their player name, avatar picture and an ID made for this game.
+2. **The one exception to "the active profile's only"**: people seated in this session, only while seated, each by their own answer. Nobody else's existence is told.
+3. **Never public, unchanged:** the console name, role, whether a PIN exists, the profile id, unseated profiles, the controller's id, and every write. Without a player name the game sees "Player <n>", never the console name.
+4. **Consent** is the key `player.profile`, ask while unset, stored per (person's profile, app) and bound to the app's build and maker (ADR-064). The person answers on their own controller. The signed-in player never answers for another. A guest is never asked and stays "Player <n>".
+5. **One question per person per run of the app.** A stored no is never asked again; Settings > Privacy changes it.
+6. **The ID** is the first 16 bytes, as 32 lowercase hex digits, of SHA-256 over a random 32-byte key of the profile, a fixed label and the app id. The keys live in ruya-platform's 0700 state folder, are never sent or logged, are not in a save backup, and end with the profile (ADR-062).
+7. **Sources.** ruya-platform reads `Profiles1.ListLooks` (id, role, guest, player name, avatar, colour) and `Input1.ListPlayers`, and follows `Input1.PlayersChanged`. It loses `ListProfiles` and `ListGuests`. The picture goes out as PNG bytes, never a path.
+8. **An own photo later** is not covered by a yes given for a built-in avatar: it needs its own yes.
+
+*Why this holds with a malicious app.* It cannot name a profile, only a seat. It cannot answer the card: the card is the shell's, and the app's virtual pads are neutral under an overlay. Refused, unset and guest look the same in the record. It can ask once per person per run. It cannot compute another app's ID. What remains: two games a person said yes to can match name and picture, and what a game has learned cannot be taken back.
+
+*Rejected.* The shell pushing the players into the door; a file per profile; launch variables; the signed-in player answering for all; a random ID stored per app (a reinstall would lose the person).
+
 ### ADR-023 — Per-profile Wayland sockets: made by the compositor, one per profile user, closed by mode and ACL; each client mapped to a profile by its peer uid — *Accepted (lead, 2026-11-09, T-164)*
 **Question.** An app runs as its profile's Unix user (ADR-004), but the compositor (`ruya-shell`) listened only on `ruya-0` in its own 0700 runtime directory, so a profile's app found no display (Dell, 2026-11-08: SuperTuxKart ended with "No available video device"). Where does a profile's socket live, who makes it, how does the sandbox see it, and how does the compositor know whose window a client is?
 
@@ -1955,3 +1973,11 @@ Amends ADR-028's Rejected list by the owner's answer of 2026-12-23: a player's i
 **Rejected.** One shared folder: two writers, and one emulator's bug damages the other's save. Automatic sync at each save: it needs both apps' state while one runs.
 
 **Consequences.** Only emulators that use the slot format and a listed raw format take part; the first is `sram`.
+
+### ADR-069 — A profile's look has two homes — *Accepted (architect, 2026-12-27; planned: RUY-74, RUY-931)*
+
+*Context.* Name, avatar and colour are needed by services; wallpaper and theme only by the shell. DeviceSettings is per device, with one per-profile map (the performance overlay).
+
+*Decision.* (1) Player name, avatar and colour are in ruya-profiles' record. (2) Wallpaper, dim, theme and the performance overlay are in one shell-owned store, `ProfileSettings`, keyed by profile id, the only place for per-profile shell settings. (3) DeviceSettings keeps the console's wallpaper and theme for the picker, the lock screen, boot, guests and new profiles (the owner confirms the picker's look in RUY-2356). (4) A temporary guest's choices live in memory. (5) The store drops ids that are gone, by ADR-062's rule. (6) `ui.json` carries each profile's own theme; its sound theme stays the console's (amends ADR-015 A4.5's context and the schema's "every value is the console's").
+
+*Rejected.* Profiles1 for wallpaper and theme: a slider would rewrite the PIN file, and no service needs them. One map per setting in DeviceSettings.
