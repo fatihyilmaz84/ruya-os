@@ -70,7 +70,6 @@ systemd-tmpfiles-setup.service systemd (user)
 systemd-tmpfiles-clean.timer  systemd (user)
 fstrim.timer                  SSD trim
 logrotate.timer               rotates /var/log leftovers
-reboot.target                 systemd
 remote-cryptsetup.target      systemd
 remote-fs.target              systemd
 remote-integritysetup.target  systemd

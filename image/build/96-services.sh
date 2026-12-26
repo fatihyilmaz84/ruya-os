@@ -21,7 +21,10 @@ done <"$preset"
 
 # Fedora's OCI remote is not wanted: ruya-flathub-remote.service adds Flathub and deletes `fedora`
 # (03 §6). The stock unit would add `fedora` again on the first boot.
-MASKED="flatpak-add-fedora-repos.service"
+# Ctrl+Alt+Del reaches systemd from any keyboard while no compositor holds the VT, and would restart the
+# console (RUY-2321, 01 §3 rule 19; the burst rule is off in system.conf.d/60-ruyaos-ctrl-alt-del.conf).
+# --force: Fedora ships an /etc link of ctrl-alt-del.target to reboot.target, which a plain mask refuses to replace.
+MASKED="flatpak-add-fedora-repos.service ctrl-alt-del.target"
 for unit in $MASKED; do
-    systemctl mask "$unit"
+    systemctl mask --force "$unit"
 done
