@@ -147,6 +147,17 @@ Item {
             compare(hints(app), "Open|Tabs")
         }
 
+        // Nothing is there: only the room, as on the place's own page.
+        function test_an_empty_place_says_its_room_alone() {
+            drive({ ids: [] })
+            const app = makeApp()
+            openStorage(app)
+            const row = child(app, "place_" + one)
+            compare([row.detail, row.value], ["", "44.5 GB free"])
+            drive({ ids: [file] })
+            tryVerify(() => row.detail.startsWith("0 games · "), 2000, "a file that needs a system takes room")
+        }
+
         // Without a drive: the console, the way to add one, and what that is for.
         function test_no_drive_is_the_console_and_a_note() {
             const app = makeApp()
@@ -217,20 +228,43 @@ Item {
             page.jobs.refresh()
             tryVerify(() => locationsSpy.count > 0 && !page.library.reloading && !page.jobs.refreshing)
             compare(locationsSpy.signalArguments[0][1], data.tag)
-            compare([page.library.problem, page.jobs.status], ["failed", data.tag])
+            compare([page.library.problem, page.library.status, page.jobs.status], ["", data.tag, data.tag])
             compare(page.condition, "ready")
             compare(placeIds(app), ["internal", one])
             verify(row.activeFocus, "the same row")
             compare(hints(app), "Stop…|Tabs")
 
-            for (const member of ["ListLocations", "ListJobs"])
+            for (const member of ["ListLocations", "ListSystems", "ListJobs"])
                 RomsManage.mockFail(member, "")
             tryVerify(() => placeIds(app).length === 3, 5000, "the places are read again")
+            tryCompare(page.library, "status", "ok", 5000, "the library")
             tryCompare(page.jobs, "status", "ok", 5000, "and the jobs")
             verify(row.activeFocus)
         }
 
-        // Each refusal in a row waits longer for the next read; an answer ends that.
+        // The profile may not use the app any more: that is said of a later read too, whoever hears it, and nothing stays on screen.
+        function test_a_later_not_allowed_takes_the_page_data() {
+            return [{ tag: "ListSystems" }, { tag: "ListLocations" }]
+        }
+        function test_a_later_not_allowed_takes_the_page(data) {
+            drive()
+            job()
+            const app = makeApp()
+            openStorage(app)
+            RomsManage.mockFail(data.tag, "not-allowed")
+            if (data.tag === "ListSystems")
+                app.page.library.reload()
+            else
+                app.page.settings.readStorage()
+            tryCompare(app.page, "condition", "not-allowed")
+            compare(child(app, "stateSentence").text, "This profile can't use ROM Manager.")
+            tryVerify(() => child(app, "tabBar").activeFocus, 2000, "no stop is left")
+            RomsManage.mockFail(data.tag, "")
+            tryCompare(app.page, "condition", "ready", 5000, "it may again")
+        }
+
+        // Each retry that is refused waits longer for the next one; an answer ends that. A read that a signal asked for is no retry:
+        // however many of them are refused, the wait stays what it was.
         function test_the_wait_grows_while_the_door_refuses() {
             const again = createTemporaryObject(againComponent, host)
             const waits = []
@@ -238,6 +272,12 @@ Item {
                 again.refused()
                 verify(again.running)
                 waits.push(again.interval)
+                for (let k = 0; k < 5; ++k) {
+                    again.stop()                // a signal's read, refused
+                    again.refused()
+                }
+                compare(again.interval, waits[i])
+                again.triggered()
             }
             compare(waits, [2000, 4000, 8000, 16000, 32000, 60000, 60000])
             again.answered()
@@ -323,7 +363,7 @@ Item {
             return [
                 { tag: "cancelled", status: "cancelled", en: "", tr: "" },
                 { tag: "failed", status: "failed", en: "No drive was added.", tr: "Sürücü eklenmedi." },
-                { tag: "busy", status: "busy", en: "The game library is busy. Try again in a moment.", tr: "" },
+                { tag: "busy", status: "busy", en: "The game library is busy. Try again when that is done.", tr: "Oyun kitaplığı meşgul. Bitince yeniden deneyin." },
                 { tag: "not-allowed", status: "not-allowed", en: "This profile can't change drives for games.", tr: "Bu profil oyun sürücülerini değiştiremez." }
             ]
         }
@@ -374,8 +414,13 @@ Item {
             verify(child(app, "placeFacts").text.startsWith("2 games · "))
             verify(child(app, "placeFacts").text.endsWith(" · 44.5 GB free"))
             keyClick(Qt.Key_Up)
-            verify(child(app, "stopUsing").activeFocus)
+            verify(child(app, "moveGames").activeFocus)
             compare(hints(app), "Select|Back|Tabs")
+            keyClick(Qt.Key_Right)
+            verify(child(app, "stopUsing").activeFocus)
+            keyClick(Qt.Key_Left)
+            verify(child(app, "moveGames").activeFocus)
+            keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Down)
             verify(child(app, "placeGrid").activeFocus)
 
@@ -384,14 +429,18 @@ Item {
             tryVerify(() => child(app, "place_" + one).activeFocus, 2000, "Back returns to the drive's row")
         }
 
-        // The console has nothing to stop using: Up from its games reaches the tab pill.
-        function test_the_console_has_no_button() {
+        // The console has nothing to stop using: its games can be moved, and no more.
+        function test_the_console_is_never_let_go() {
             const app = makeApp()
             openStorage(app)
             const page = openPlace(app, "internal")
             compare(page.title, "This console")
             verify(!child(app, "stopUsing").visible)
             tryVerify(() => child(app, "placeGrid").activeFocus)
+            keyClick(Qt.Key_Up)
+            verify(child(app, "moveGames").activeFocus)
+            keyClick(Qt.Key_Right)
+            verify(child(app, "moveGames").activeFocus, "nothing stands there")
             keyClick(Qt.Key_Up)
             verify(child(app, "tabBar").activeFocus)
         }
@@ -465,7 +514,7 @@ Item {
             const app = makeApp()
             openStorage(app)
             openPlace(app, one)
-            compare(child(app, "placeFacts").text, "Not connected. Connect it to play or delete these games.")
+            compare(child(app, "placeFacts").text, "Not connected. Connect it to play, move or delete these games.")
             verify(child(app, "entryCard_" + alpha).unavailable && child(app, "entryCard_" + gamma).unavailable)
             drive({})
             tryVerify(() => child(app, "placeFacts").text.endsWith(" free"), 2000, "it is back")
@@ -527,7 +576,7 @@ Item {
             return [
                 { tag: "cancelled", status: "cancelled", en: "" },
                 { tag: "failed", status: "failed", en: "This could not be saved. Try again." },
-                { tag: "busy", status: "busy", en: "The game library is busy. Try again in a moment." },
+                { tag: "busy", status: "busy", en: "The game library is busy. Try again when that is done." },
                 { tag: "not-allowed", status: "not-allowed", en: "This profile can't change drives for games." }
             ]
         }
@@ -807,8 +856,8 @@ Item {
             compare(child(app, "addDriveRow").label, "Oyunlar için sürücü kullan…")
             verify(lineOf(jobRows(app, "runningJobs")[0]).startsWith("Oyunlar taşınıyor · "))
             openPlace(app, two)
-            compare(child(app, "stopUsing").text, "Oyunlar için kullanmayı bırak…")
-            compare(child(app, "placeFacts").text, "Bağlı değil. Bu oyunları oynamak ya da silmek için bağlayın.")
+            compare([child(app, "moveGames").text, child(app, "stopUsing").text], ["Oyunları taşı…", "Kullanmayı bırak…"])
+            compare(child(app, "placeFacts").text, "Bağlı değil. Bu oyunları oynamak, taşımak ya da silmek için bağlayın.")
         }
 
         // The places are 1200 x 112 from the content area's left edge; four tabs and the library's size do not touch; the head's
@@ -841,7 +890,10 @@ Item {
             const facts = child(app, "placeFacts")
             const button = child(app, "stopUsing")
             tryVerify(() => facts.x + facts.width <= app.page.width + 0.5 && !facts.truncated, 2000, "the line is whole")
-            verify(facts.x >= button.width || facts.y >= button.height, "clear of the button")
+            const move = child(app, "moveGames")
+            verify(button.x >= move.width || button.y >= move.height, "the two buttons are clear of each other")
+            for (const b of [move, button])
+                verify(b.x + b.width <= app.page.width + 0.5 && (facts.x >= b.x + b.width || facts.y >= b.y + b.height), "the line is clear of " + b.text)
             const first = child(app, "entryCard_" + alpha)
             const under = () => first.mapToItem(app, 0, 0).y >= facts.mapToItem(app, 0, facts.height).y - 0.5
             const head = child(app, "placeHead")

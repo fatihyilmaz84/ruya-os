@@ -81,6 +81,40 @@ Item {
             compare(library.games, 0)
         }
 
+        // A re-read that is refused forgets nothing, and is made again by itself.
+        function test_a_later_refusal_keeps_the_systems_data() {
+            return [{ tag: "rate-limited" }, { tag: "failed" }]
+        }
+        function test_a_later_refusal_keeps_the_systems(data) {
+            const library = makeLibrary()
+            const games = library.games
+            verify(games > 0)
+            RomsManage.mockFail("ListSystems", data.tag)
+            library.reload()
+            tryCompare(library, "reloading", false)
+            compare([library.status, library.problem, library.phase, library.games], [data.tag, "", "ready", games])
+            verify(library.systems.length > 0 && library.allSystems.length > 0)
+            const refused = library.listCall
+            RomsManage.mockFail("ListSystems", "")
+            tryCompare(library, "status", "ok", 5000)
+            verify(library.listCall !== refused)
+        }
+
+        // A move changes the library batch by batch: one read, once the signals are quiet.
+        function test_a_burst_of_signals_is_one_read() {
+            const library = makeLibrary()
+            const before = library.listCall
+            for (let i = 0; i < 10; ++i) {
+                RomsManage.entriesChanged([], [], [])
+                wait(20)
+            }
+            compare(library.listCall, before, "not while they come")
+            tryVerify(() => library.listCall !== before)
+            const read = library.listCall
+            wait(300)
+            compare(library.listCall, read, "one read")
+        }
+
         // The signal of a drive that came overtakes the call asked before it: the older reply, arriving after the signal,
         // is dropped (RUY-1587 item 3: the driveCall guard had no test); the newest call's reply is taken.
         function test_a_drive_signal_overtakes_an_older_reply() {

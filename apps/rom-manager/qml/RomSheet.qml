@@ -8,13 +8,16 @@ import RuyaKit
 //
 // **Little room** (a large UI size: the sheet would reach the hint bar): it fills the width between the margins at most and
 // starts at the top safe area, the sentence gives way (`warning` stays, and then the padding is `spaceL`), and "Working…" or
-// the refusal takes the place of the file's name.
+// the refusal takes the place of the file's name (a long refusal two lines there, which the list gives up).
 //
 //   show(from)       opens it; the focus goes back to `from` when it closes
 //   hide()           closes it and gives the focus back
 //   wanted, room     the height (px) its list wants at most, and what it gets: `wanted`, or what little room leaves
 //   listHeight       the height its list takes now
+//   caption          that line: a refusal, or with a `captionColor` of its own what else there is to say
 //   warning          one more sentence under the first, which stays in little room (what can't be undone)
+//   titlePattern, titleName   a title with a name in it: the pattern has %1 for the name. On a line too short for both the name is
+//                    elided, never the sentence (in Turkish its verb comes last); `title` stays whole, for a screen reader
 //   covered          its question's card is up (RomConfirmDialog): only the scrim shows
 //   prefix           the first part of its texts' object names ("fix": `fixTitle`, `fixCaption`)
 FocusScope {
@@ -26,12 +29,18 @@ FocusScope {
     property Item returnTo: null
     property string prefix: "sheet"
 
-    property string title
+    property string titlePattern: ""
+    property string titleName: ""
+    property string title: titleWith(titleName)
+    function titleWith(name) {
+        return titlePattern === "" ? "" : titlePattern.arg(name)
+    }
     property string file
     property string sub: ""
     property string warning: ""
     property bool working: false
     property string caption: ""
+    property color captionColor: Theme.errorText
 
     property real wanted: 0
     property real listHeight: 0
@@ -48,7 +57,9 @@ FocusScope {
     readonly property real headHeight: titleText.implicitHeight + fileText.implicitHeight + (warning !== "" ? warningText.implicitHeight : 0) + gap
     readonly property bool little: usualTop + 2 * Theme.spaceXl * u + headHeight + (sub !== "" ? subText.implicitHeight : 0) + wanted + gap
                                    + workingText.implicitHeight > bandBottom
-    readonly property real room: little ? bandBottom - marginY - 2 * pad - headHeight : wanted
+    // What a refusal of two lines needs more than the file's name, in whose place it stands.
+    readonly property real secondLine: little && refused ? Math.max(0, captionText.implicitHeight - fileText.implicitHeight) : 0
+    readonly property real room: little ? bandBottom - marginY - 2 * pad - headHeight - secondLine : wanted
     readonly property bool refused: caption !== "" && !working
 
     function show(from) {
@@ -87,6 +98,19 @@ FocusScope {
         shown: sheet.shown
     }
 
+    TextMetrics {
+        id: sentence
+        font: titleText.font
+        text: sheet.titleWith("")
+    }
+    TextMetrics {
+        id: fittedName
+        font: titleText.font
+        text: sheet.titleName
+        elide: Qt.ElideRight
+        elideWidth: Math.max(1, Math.floor(body.width - sentence.advanceWidth) - 1)
+    }
+
     Column {
         id: body
         visible: !sheet.covered
@@ -104,14 +128,15 @@ FocusScope {
                 width: parent.width
                 elide: Text.ElideRight
                 maximumLineCount: 1
-                text: sheet.title
+                textFormat: Text.PlainText      // a game's own name may be in it
+                text: sheet.titlePattern !== "" ? sheet.titleWith(fittedName.elidedText) : sheet.title
                 color: Theme.text
                 font.pixelSize: Theme.typeTitle * sheet.u
                 font.weight: Theme.weightDemiBold
             }
             Item {
                 width: parent.width
-                height: fileText.implicitHeight
+                height: fileText.implicitHeight + sheet.secondLine
 
                 Text {
                     id: fileText
@@ -191,10 +216,10 @@ FocusScope {
             visible: sheet.refused
             wrapMode: Text.Wrap
             elide: Text.ElideRight
-            maximumLineCount: sheet.little ? 1 : 3
+            maximumLineCount: sheet.little ? 2 : 3
             textFormat: Text.PlainText      // a game's own title may be in it
             text: sheet.caption
-            color: Theme.errorText
+            color: sheet.captionColor
             font.pixelSize: Theme.typeCaption * sheet.u
         }
     }

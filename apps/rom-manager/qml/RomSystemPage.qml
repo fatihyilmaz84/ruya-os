@@ -14,7 +14,9 @@ import RuyaPlatform
 // choice is stored; "None installed" (no detail line: the picker A opens says which games no app plays); "Not available"
 // when the door does not say (A reads it again). A opens the shell's picker (ChooseDefaultApp, no app is named here) and
 // the answer is read again after any ManageResponse to it and when the page is shown again. A refusal stands beside the
-// row, which narrows to leave it 360 u, or under the row where the row would get too narrow. Up from the grid's first row
+// row, which narrows to leave it 360 u, or under the row where the row would get too narrow. Beside the row, or under it where the
+// row would get too narrow, stands "Move games…" (RomMovePage with this system's games, 04 §5.18): Right from the row, and Back
+// lands on it. Up from the grid's first row
 // reaches the row, Up from the row the tab pill; while the grid rises over the title (CoverGrid) the row fades with it.
 //
 // The cards are RomGameGrid's, with "2 discs" under a set's title (the page is titled with the system, so a card does not repeat
@@ -36,7 +38,13 @@ import RuyaPlatform
 RomPage {
     id: page
 
+    required property RomSettings settings
+
     property string systemId
+    // The page over this one was opened from "Move games…".
+    property bool fromMove: false
+    // A profile that is no admin asked for a move.
+    property bool moveRefused: false
     // The games the grid shows (the page's tests read the open call).
     readonly property RomEntries games: entries
 
@@ -56,11 +64,12 @@ RomPage {
     // A has a card to open only once the first answer has come (before it the grid is empty); on the row it chooses, or reads
     // again when the answer could not be had (the bar names no A while the row is dimmed: loading).
     readyHints: defaultRow.activeFocus ? [{ action: "accept", text: appState === "failed" ? qsTr("Try again") : qsTr("Select") }]
+        : moveButton.activeFocus ? [{ action: "accept", text: qsTr("Select") }]
         : entries.loaded ? [{ action: "accept", text: qsTr("Details") }] : []
     // A system that holds no game is "empty" (the tab lists every system, RUY-1890): the first run's panel with the system's own
     // sentence, its Import button and the focus on it.
     condition: library.problem !== "" ? library.problem : (entries.problem !== "" ? entries.problem : (entries.loaded && entries.list.length === 0 ? "empty" : "ready"))
-    firstStop: grid
+    firstStop: fromMove ? moveButton : grid
     reading: entries.call !== 0
     headOpacity: ready ? grid.headOpacity : 1
     focusedName: grid.focusedName
@@ -90,8 +99,19 @@ RomPage {
             Sfx.error()
             refused()
         } else {
+            moveRefused = false
             choice.begin(RomsManage.chooseDefaultApp(systemId))
         }
+    }
+
+    function openMove() {
+        fromMove = true
+        pushRequested("move", { systemId: systemId })
+    }
+
+    function focusOn(item) {
+        Sfx.navigate()
+        item.forceActiveFocus()
     }
 
     onRetried: {
@@ -135,21 +155,25 @@ RomPage {
     Item {
         id: rowHead
         objectName: "defaultAppHead"
-        // The row's width, and the refusal's place: beside the row, which leaves it `captionWidth`, or (the row would be
-        // too narrow for its words) under it.
-        readonly property real rowWidth: Math.min(900 * page.u, width)     // token-ok: component-local, 04 §5.6 "One system" (the row's width)
+        // "Move games…" is beside the row, or (the row would be too narrow for its words) under it.
+        readonly property real moveSpan: moveButton.width + Theme.spaceM * page.u
+        readonly property bool moveUnder: width - moveSpan < wordsWidth
+        readonly property real controls: moveUnder ? moveButton.y + moveButton.height : defaultRow.height
+        // The row's width, and the refusal's place: beside the two, where the row leaves it `captionWidth`, or (too narrow again) under
+        // them; beside the button when that has a line of its own.
+        readonly property real rowWidth: Math.min(900 * page.u, moveUnder ? width : width - moveSpan)     // token-ok: component-local, 04 §5.6 "One system" (the row's width)
         readonly property real captionWidth: 360 * page.u     // token-ok: component-local, 04 §5.6 "One system" (the least a refusal gets)
-        readonly property real besideWidth: Math.min(rowWidth, width - captionWidth - Theme.spaceM * page.u)
+        readonly property real besideWidth: Math.min(rowWidth, width - captionWidth - Theme.spaceM * page.u - moveSpan)
         // What the row's words take whole: the label (or the detail) and the value with the chevron, which takes no more
         // than half the row (04 §5).
         readonly property real wordsWidth: Math.max(2 * valueWords.advanceWidth,
             defaultRow.labelLeft + Math.max(defaultRow.labelWanted, detailWords.advanceWidth)
             + valueWords.advanceWidth + (Theme.iconM + Theme.spaceXxs + 2 * Theme.spaceS) * page.u)
-        readonly property bool refused: choice.problem !== ""
-        readonly property bool captionUnder: refused && besideWidth < wordsWidth
+        readonly property bool refused: choice.problem !== "" || page.moveRefused
+        readonly property bool captionUnder: refused && !moveUnder && besideWidth < wordsWidth
 
         width: parent.width
-        height: defaultRow.height + (captionUnder ? caption.height + Theme.spaceXxs * page.u : 0)
+        height: controls + (captionUnder ? caption.height + Theme.spaceXxs * page.u : 0)
         opacity: grid.headOpacity
 
         TextMetrics {
@@ -166,7 +190,7 @@ RomPage {
         SettingRow {
             id: defaultRow
             objectName: "defaultAppRow"
-            width: rowHead.refused && !rowHead.captionUnder ? rowHead.besideWidth : rowHead.rowWidth
+            width: rowHead.refused && !rowHead.captionUnder && !rowHead.moveUnder ? rowHead.besideWidth : rowHead.rowWidth
             u: page.u
             kind: page.appState === "failed" || page.appState === "loading" ? "item" : "page"
             dimmed: page.appState === "loading"
@@ -188,20 +212,47 @@ RomPage {
                 return ""
             }
             onActivated: page.chooseApp()
+            Keys.onRightPressed: page.focusOn(moveButton)
             Keys.onDownPressed: {
-                if (grid.count > 0) {
-                    Sfx.navigate()
-                    grid.forceActiveFocus()
-                }
+                if (rowHead.moveUnder)
+                    page.focusOn(moveButton)
+                else if (grid.count > 0)
+                    page.focusOn(grid)
             }
         }
 
-        // A refused ChooseDefaultApp.
+        SecondaryButton {
+            id: moveButton
+            objectName: "moveGames"
+            x: rowHead.moveUnder ? 0 : defaultRow.width + Theme.spaceM * page.u
+            y: rowHead.moveUnder ? defaultRow.height + Theme.spaceS * page.u : 0
+            u: page.u
+            text: qsTr("Move games…")
+            dimmed: page.settings.notAdmin
+            onAccepted: page.openMove()
+            onBlocked: {
+                Sfx.error()
+                choice.problem = ""
+                page.moveRefused = true
+            }
+            Keys.onLeftPressed: page.focusOn(defaultRow)
+            Keys.onUpPressed: event => {
+                event.accepted = rowHead.moveUnder
+                if (rowHead.moveUnder)
+                    page.focusOn(defaultRow)
+            }
+            Keys.onDownPressed: {
+                if (grid.count > 0)
+                    page.focusOn(grid)
+            }
+        }
+
+        // A refused ChooseDefaultApp, or why "Move games…" does nothing.
         Text {
             id: caption
             objectName: "defaultAppRefusal"
-            x: rowHead.captionUnder ? 0 : defaultRow.width + Theme.spaceM * page.u
-            y: rowHead.captionUnder ? defaultRow.height + Theme.spaceXxs * page.u : (defaultRow.height - height) / 2
+            x: rowHead.captionUnder ? 0 : moveButton.x + rowHead.moveSpan
+            y: rowHead.captionUnder ? rowHead.controls + Theme.spaceXxs * page.u : moveButton.y + (moveButton.height - height) / 2
             width: rowHead.width - x
             visible: rowHead.refused
             textFormat: Text.PlainText
@@ -210,7 +261,7 @@ RomPage {
             elide: Text.ElideRight
             color: Theme.errorText
             font.pixelSize: Theme.typeCaption * page.u
-            text: page.refusalCaption(choice.problem)
+            text: choice.problem !== "" ? page.refusalCaption(choice.problem) : page.moveRefused ? page.moveDenied : ""
         }
     }
 
@@ -225,13 +276,13 @@ RomPage {
             u: page.u
             topPad: Theme.spaceM
             headRoom: page.headRoom + gridPlace.y
-            onTopReached: {
-                Sfx.navigate()
-                defaultRow.forceActiveFocus()
-            }
+            onTopReached: page.focusOn(rowHead.moveUnder ? moveButton : defaultRow)
             entries: page.games
             secondLine: card => card.discs > 1 ? qsTr("%n disc(s)", "A game card's second line: how many discs the set has", card.discs) : ""
-            onOpened: card => page.pushRequested("game", { entryId: card.entryId, title: card.title })
+            onOpened: card => {
+                page.fromMove = false
+                page.pushRequested("game", { entryId: card.entryId, title: card.title })
+            }
         }
     }
 }

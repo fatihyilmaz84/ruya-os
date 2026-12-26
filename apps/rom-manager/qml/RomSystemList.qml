@@ -173,7 +173,7 @@ FocusScope {
     onRowsChanged: {
         if (activeFocus)
             Qt.callLater(() => {
-                if (root.activeFocus && root.count > 0)
+                if (root?.activeFocus && root.count > 0)       // null: the page went before the call came
                     root.focusRow(Math.max(0, root.rows.findIndex(r => r.id === root.focusedId)))
             })
     }

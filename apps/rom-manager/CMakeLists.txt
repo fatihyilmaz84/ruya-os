@@ -70,6 +70,9 @@ qt_add_qml_module(rommanager
         qml/RomSheet.qml
         qml/RomSystemList.qml
         qml/RomFixSheet.qml
+        qml/RomChoice.qml
+        qml/RomMovePage.qml
+        qml/RomMoveSheet.qml
         qml/RomNeedsPage.qml
         qml/RomRemoval.qml
         qml/RomEntry.qml
