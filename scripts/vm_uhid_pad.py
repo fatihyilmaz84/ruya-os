@@ -96,7 +96,7 @@ class DualSense:
         self.buttons = [8, 0, 0, 0]
         self.gyro = (0, 0, 0)  # deg/s
         self.accel = (0, 8192, 0)  # lies flat
-        self.touch = None
+        self.touches = [None, None]
 
     def descriptor(self):
         return dualsense_descriptor(self.bus)
@@ -118,12 +118,10 @@ class DualSense:
         # its own units to one of these.
         struct.pack_into("<6h", body, 15, *[round(g * 16) for g in self.gyro], *self.accel)
         struct.pack_into("<I", body, 27, int(time.monotonic() * 3e6) & 0xFFFFFFFF)
-        if self.touch:
-            x, y = self.touch
-            body[32:36] = bytes([1, x & 0xFF, (x >> 8) | (y & 0xF) << 4, y >> 4])
-        else:
-            body[32] = 0x80
-        body[36] = 0x80
+        for i, finger in enumerate(self.touches):
+            x, y = finger or (0, 0)
+            head = i + 1 if finger else 0x80
+            body[32 + 4 * i:36 + 4 * i] = bytes([head, x & 0xFF, (x >> 8) | (y & 0xF) << 4, y >> 4])
         body[52] = self.battery
         if self.bus == "usb":
             return bytes([1]) + bytes(body)
@@ -325,13 +323,15 @@ def nodes_of(hid):
 
 class StandIn:
     """A pad made through /dev/uhid and kept alive by a thread: it answers the driver's requests and sends
-    a neutral report every 10 ms, so it navigates nothing. `phys` is its HID_PHYS, `name` its HID_NAME."""
+    a report every `period` seconds, neutral unless `pad` is told otherwise, so it navigates nothing. `each(pad)`
+    is called before each report. `phys` is its HID_PHYS, `name` its HID_NAME."""
 
-    def __init__(self, phys, mac, bus="usb", name=None, family="dualsense"):
-        self.phys = phys
+    def __init__(self, phys, mac, bus="usb", name=None, family="dualsense", period=0.01, each=None):
+        self.phys, self.period, self.each = phys, period, each
         pad = FAMILY[family](bus, bytes.fromhex(mac.replace(":", "")))
         pad.name = name or pad.name
         self.name = pad.name
+        self.pad = pad
         self.dev = Uhid(pad, phys)
         self.alive = True
         self.thread = threading.Thread(target=self._serve, args=(pad,), daemon=True)
@@ -342,8 +342,10 @@ class StandIn:
         while self.alive:
             now = time.monotonic()
             if now >= nxt:
+                if self.each:
+                    self.each(pad)
                 self.dev.send(pad.report())
-                nxt = now + 0.01
+                nxt = max(nxt + self.period, now)
             if select.select([self.dev.fd], [], [], max(0, nxt - time.monotonic()))[0]:
                 while self.dev.handle(lambda _msg: None):
                     pass

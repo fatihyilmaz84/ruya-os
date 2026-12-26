@@ -88,7 +88,7 @@ def run_command(pad, words, state, any_button):
     elif words[0] == "gyro":
         pad.gyro = tuple(float(v) for v in words[1:4])
     elif words[0] == "touch":
-        pad.touch = None if words[1] == "off" else (int(words[1]), int(words[2]))
+        pad.touches[0] = None if words[1] == "off" else (int(words[1]), int(words[2]))
     elif words[0] == "battery":
         pad.battery = int(words[1])
     elif words[0] == "neutral":

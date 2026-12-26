@@ -9374,15 +9374,21 @@ mod tests {
         assert!(journal(&mut r).is_empty());
     }
 
-    #[test]
-    fn two_players_nodes_are_told_apart_by_address_and_pad2_waits_for_pad1() {
-        let start = t0();
+    /// Two players in a game, a PlayStation pad each; no node of their DualSenses is there yet.
+    fn two_matched(start: Instant) -> (Router<Fake>, PadKey, PadKey) {
         let mut r = matching();
         let a = r.add_pad(pad("a"), start);
         let b = r.add_pad(pad("b"), start);
         sign_in(&mut r, a, "p1");
         assert_eq!(join(&mut r, b, "p2"), 2);
         app(&mut r, "i1", STK, "p1");
+        (r, a, b)
+    }
+
+    #[test]
+    fn two_players_nodes_are_told_apart_by_address_and_pad2_waits_for_pad1() {
+        let start = t0();
+        let (mut r, a, b) = two_matched(start);
         let (one, two) = (address_of(&r, a), address_of(&r, b));
         assert_ne!(one, two);
         r.backend_mut().take();
@@ -9926,12 +9932,7 @@ mod tests {
     #[test]
     fn two_pads_sensors_do_not_mix() {
         let start = t0();
-        let mut r = matching();
-        let a = r.add_pad(pad("a"), start);
-        let b = r.add_pad(pad("b"), start);
-        sign_in(&mut r, a, "p1");
-        assert_eq!(join(&mut r, b, "p2"), 2);
-        app(&mut r, "i1", STK, "p1");
+        let (mut r, a, b) = two_matched(start);
         for (key, n) in [(a, 20), (b, 30)] {
             let address = address_of(&r, key);
             nodes_appear(&mut r, &address, n, start);

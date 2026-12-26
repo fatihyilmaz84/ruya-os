@@ -95,7 +95,8 @@
 #                          probe looks at /dev/bus/usb; the override's devices entries are read in any order
 #   - vm-input-check.sh    the `uinput` mode (RUY-1063): no probe or no vm_uinput_trust.py fails, the probe gets both
 #                          profiles with the module next to it, a probe FAIL fails; the same for `match` (RUY-2301),
-#                          whose judgments test-vm-input-probe.py provokes one by one, as it does those of `uinput`'s power keys (RUY-2313)
+#                          whose judgments test-vm-input-probe.py provokes one by one, as it does those of `uinput`'s power keys (RUY-2313),
+#                          and its step `motion` with dell-motion-latency.py (RUY-2332, test-vm-input-motion.py)
 #   - (RUY-1342) vm-platform-probe.py's `helper` reads the queued refusal after a send that got EPIPE or
 #                          ECONNRESET (test-vm-platform-probe.py); vm-session-check.sh restart waits for the unit to be
 #                          inactive (wait_unit_gone), not for ListRunning; vm-play-check.sh launch-windows asks
@@ -876,6 +877,11 @@ out="$(python3 "$here/test-vm-input-probe.py" 2>&1)"; rc=$?
 echo "$out"
 fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
 [ "$rc" = 0 ] && pass "test-vm-input-probe.py exit 0" || fail "test-vm-input-probe.py exit $rc"
+echo "vm_input_motion.py and dell-motion-latency.py: a pad's motion and touch on the virtual DualSense (RUY-2332)"
+out="$(python3 "$here/test-vm-input-motion.py" 2>&1)"; rc=$?
+echo "$out"
+fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
+[ "$rc" = 0 ] && pass "test-vm-input-motion.py exit 0" || fail "test-vm-input-motion.py exit $rc"
 echo "vm-platform-probe.py: the helper command reads a refusal after a failed send (RUY-1342)"
 out="$(python3 "$here/test-vm-platform-probe.py" 2>&1)"; rc=$?
 echo "$out"
@@ -2767,7 +2773,7 @@ import os, sys
 here = os.path.dirname(os.path.abspath(__file__))
 with open(os.environ["FAKE_LOG"], "a") as f:
     f.write("probe " + " ".join(sys.argv[1:]) + (" module" if os.path.isfile(os.path.join(here, "vm_uinput_trust.py")) else "") + "\n")
-print("FAIL: stand-in probe" if os.environ.get("FAKE_PROBE_FAIL") else "PASS: stand-in probe")
+print("FAIL: stand-in probe" if os.environ.get("FAKE_PROBE_FAIL") in ("1", sys.argv[1]) else "PASS: stand-in probe")
 SHIMEOF
 cp "$ui/with/vm-input-probe.py" "$ui/nomod/"
 runuinput() { # <dir>
@@ -2799,9 +2805,11 @@ for case in "FAKE_SYSRQ=16|kernel.sysrq is '16'|8" "FAKE_CAD=1|kernel.ctrl-alt-d
     [ "$(grep -c '^int$' "$tmp/uinput.log")" = "$sent" ] && pass "uinput with $setting: $sent signals" || fail "uinput with $setting: $(grep -c '^int$' "$tmp/uinput.log") signals, want $sent"
 done
 # --- vm-input-check.sh match (RUY-2301): the probe gets both profiles' users and vm_uhid_pad.py, a probe FAIL fails ---
-# (its judgments: test-vm-input-probe.py)
+# (its judgments: test-vm-input-probe.py); then the step `motion` with the shell stopped (RUY-2332; its judgments:
+# test-vm-input-motion.py)
 echo "vm-input-check.sh match: the probe gets both profiles' users and vm_uhid_pad.py next to it"
-cp "$here/vm_uhid_pad.py" "$ui/with/"
+cp "$here/vm_uhid_pad.py" "$here/vm_input_motion.py" "$ui/with/"
+printf '#!/bin/sh\nexit 1\n' > "$ui/bin/pgrep"; chmod +x "$ui/bin/pgrep"   # stopped_shell_probe stopped the shell
 sed 's/vm_uinput_trust.py/vm_uhid_pad.py/' "$ui/nomod/vm-input-probe.py" > "$ui/with/vm-input-probe.py"
 runmatch() { # <dir>
     : > "$tmp/match.log"
@@ -2817,6 +2825,14 @@ out="$(runmatch "$ui/with")"; rc=$?
 [ "$rc" = 0 ] && pass "match with a passing probe: exit 0" || fail "match with a passing probe: exit $rc ($out)"
 expect_contains "match runs the probe as p1's user with p2's as the other, the module next to it" "$(cat "$tmp/match.log")" \
     "probe match --user ruya-p1 --other ruya-p2 module"
+expect_contains "match then runs the step motion as p1, the module next to it" "$(tail -1 "$tmp/match.log")" "probe motion --profile p1 module"
+expect_contains "match stops the shell for it and starts it again" "$out" "the compositor is started again"
+[ -z "$(ls "$ui/tmp")" ] && pass "match leaves no directory behind" || fail "match left $(ls "$ui/tmp")"
+out="$(FAKE_PROBE_FAIL=motion runmatch "$ui/with")"; rc=$?
+[ "$rc" = 1 ] && pass "match with a failing motion step: exit 1" || fail "match with a failing motion step: exit $rc"
+mv "$ui/with/vm_input_motion.py" "$ui/"
+expect_contains "match without vm_input_motion.py: FAIL" "$(runmatch "$ui/with")" "vm_input_motion.py is missing: copy it next to this script"
+mv "$ui/vm_input_motion.py" "$ui/with/"
 out="$(FAKE_PROBE_FAIL=1 runmatch "$ui/with")"; rc=$?
 [ "$rc" = 1 ] && pass "match with a failing probe: exit 1" || fail "match with a failing probe: exit $rc"
 # --- vm-input-check.sh players (RUY-121): the second profile is made and removed, the probe gets it ---------

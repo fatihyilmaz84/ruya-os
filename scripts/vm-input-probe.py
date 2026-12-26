@@ -43,6 +43,9 @@
       ruya-input/pad1 and holds it until the time ran out or its stdin closes (a caller gives it a stdin it holds open: a
       background job of a script has /dev/null, an end of file at once); --send presses each key once (the Dell's negative check),
       and so does each line "press" on stdin
+  python3 vm-input-probe.py motion --profile p1
+      (root; RUY-2332) a stand-in DualSense's motion, touch and click arrive on the virtual one, held and switched
+      off nothing is read (vm_input_motion.py; vm-input-check.sh match runs it with the compositor stopped)
 Root's stand-in devices are vouched for with vm_uinput_trust.py, which must be next to this script.
   python3 vm-input-probe.py navpad [--settle S] [--lefts N] [--rights M] [--start K] [--join PROFILE]
       (root; RUY-410) a uinput pad that, S seconds after it is ready, taps the D-pad left N times and
@@ -1975,6 +1978,12 @@ def cmd_match(args):
     return fails
 
 
+def cmd_motion(args):
+    """RUY-2332: the physical pad's motion and touch on our DualSense (vm_input_motion.py, next to this script)."""
+    import vm_input_motion
+    return vm_input_motion.run(sys.modules[__name__], args)
+
+
 def cmd_twoprofiles(args):
     """RUY-545: two pads, two global slots assigned over Input1: pad A's own device profile (South as
     East) and the Nintendo family's (South as LB) for pad B, a pad with Nintendo's vendor id. In `app`
@@ -2746,6 +2755,8 @@ def main():
     ui.add_argument("--user", required=True)
     ui.add_argument("--profile", required=True)
     ui.add_argument("--other", required=True, help="the other profile's user (ruya-p2)")
+    mo = sub.add_parser("motion")
+    mo.add_argument("--profile", required=True)
     ma = sub.add_parser("match")
     ma.add_argument("--user", required=True)
     ma.add_argument("--other", required=True, help="the other profile's user (ruya-p2)")
@@ -2835,6 +2846,8 @@ def main():
         sys.exit(1 if cmd_nodes(args) else 0)
     if args.cmd == "uinput":
         sys.exit(1 if cmd_uinput(args) else 0)
+    if args.cmd == "motion":
+        sys.exit(1 if cmd_motion(args) else 0)
     if args.cmd == "match":
         sys.exit(1 if cmd_match(args) else 0)
     if args.cmd == "hold":
