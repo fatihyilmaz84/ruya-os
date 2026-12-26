@@ -17,8 +17,11 @@ import RuyaPlatform
 //
 // A on a place is Move; the shell's card asks the player and says for itself what does not fit or is open. Then: "ok" with a job
 // closes the sheet, and `running` is true while that job runs; "ok" without one closes it too (`nothingMoved`); "cancelled" leaves
-// the sheet as it was; a refusal is the line under the list, and `refusal` for the page when the sheet has been closed. A
-// profile that turns out to be no admin has the sheet closed (`settings.notAdmin`).
+// the sheet as it was; a refusal is the line under the list. A profile that turns out to be no admin has the sheet closed
+// (`settings.notAdmin`). A second move that is cancelled, refused or has nothing to do leaves the first one running.
+//
+//   news       what the page has to say of it, { text, color } or null: why the last request did nothing (once the sheet is closed),
+//              that nothing had to be moved, or that a move runs. The first two go with forget()
 RomSheet {
     id: sheet
 
@@ -32,17 +35,23 @@ RomSheet {
     readonly property alias moving: move
     readonly property alias adding: add
 
-    // The job of the last move, and whether it still runs.
+    // The job of the last move that started, how many games it moves, and whether it still runs.
     property string job: ""
+    property int jobCount: 0
     readonly property bool running: job !== "" && host.jobs?.find(job)?.state === "running"
-    property int asked: 0           // how many games it was asked for
-    readonly property string runningText: asked === 1 ? qsTr("The game is being moved. The Storage tab shows how far it is.")
+    property int asked: 0           // how many games the open request is for
+    readonly property string runningText: jobCount === 1 ? qsTr("The game is being moved. The Storage tab shows how far it is.")
                                                            : qsTr("The games are being moved. The Storage tab shows how far it is.")
 
     // The last move was asked for and had nothing to do.
     property bool nothingMoved: false
     // Why the last request did nothing.
-    readonly property string refusal: move.problem !== "" ? host.refusalCaption(move.problem, moveWords) : host.addDriveCaption(add.problem)
+    readonly property string refusal: move.problem !== "" ? host.requestCaption(move, moveWords) : host.addDriveCaption(add)
+
+    readonly property var news: !shown && refusal !== "" ? { text: refusal, color: Theme.errorText }
+        : nothingMoved ? { text: qsTr("Nothing had to be moved."), color: Theme.text }
+        : running ? { text: runningText, color: Theme.text }
+        : null
 
     readonly property var modalHints: (usable(list.currentIndex) ? [{ action: "accept", text: qsTr("Select") }] : [])
         .concat([{ action: "back", text: qsTr("Cancel") }])
@@ -50,14 +59,12 @@ RomSheet {
     // The games are on their way.
     signal started()
 
-    // "busy" from the call is another request of this app; from the request, a job that runs.
     readonly property var moveWords: ({
         "not-allowed": host.moveDenied,
         "not-found": qsTr("That drive is no longer used for games."),
         "unavailable": qsTr("These games can't be moved now. Check that the drives are connected and not locked."),
         "read-only": qsTr("The drive is read-only."),
-        "failed": qsTr("The move could not start. Try again."),
-        "busy": move.taken ? qsTr("The game library is busy. Try again when that is done.") : undefined
+        "failed": qsTr("The move could not start. Try again.")
     })
 
     // A drive that is being searched for games: until that is done the library moves nothing.
@@ -102,9 +109,12 @@ RomSheet {
 
     // What the last request came to is not said any more.
     function forget() {
+        forgetRefusal()
+        nothingMoved = false
+    }
+    function forgetRefusal() {
         move.problem = ""
         add.problem = ""
-        nothingMoved = false
     }
 
     function wantedIds() {
@@ -156,7 +166,6 @@ RomSheet {
             before = settings.locations.map(l => l.id)
             add.begin(RomsManage.addLocation({}))
         } else {
-            job = ""
             asked = subject.count
             move.begin(RomsManage.move(subject.filter, id, {}))
         }
@@ -189,11 +198,14 @@ RomSheet {
         onOutcome: (status, job) => {
             if (status !== "ok")
                 return
-            sheet.job = job
-            sheet.nothingMoved = job === ""
             sheet.hide()
-            if (job !== "")
-                sheet.started()
+            if (job === "") {
+                sheet.nothingMoved = true
+                return
+            }
+            sheet.job = job
+            sheet.jobCount = sheet.asked
+            sheet.started()
         }
         onProblemChanged: {
             if (problem === "not-allowed")

@@ -228,7 +228,7 @@
 <context>
     <name>RomGamePage</name>
     <message>
-        <location filename="../qml/RomGamePage.qml" line="+100"/>
+        <location filename="../qml/RomGamePage.qml" line="+101"/>
         <source>ROM Manager can&apos;t load this game.</source>
         <translation>ROM Yöneticisi bu oyunu yükleyemiyor.</translation>
     </message>
@@ -347,12 +347,12 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+350"/>
+        <location line="+358"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Eşleşmeyi düzeltmeyi ya da oyunu silmeyi yalnızca bir yönetici yapabilir.</translation>
     </message>
     <message>
-        <location line="-340"/>
+        <location line="-348"/>
         <source>Games doesn&apos;t list this game yet. Try again in a moment.</source>
         <translation>Oyunlar bu oyunu henüz listelemiyor. Biraz sonra yeniden deneyin.</translation>
     </message>
@@ -377,12 +377,12 @@
         <translation>Konsol bu oyunu şu an başlatamıyor. Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+6"/>
         <source>This page may be out of date. Open the game again to update it.</source>
         <translation>Bu sayfa güncel olmayabilir. Güncellemek için oyunu yeniden açın.</translation>
     </message>
     <message>
-        <location line="+319"/>
+        <location line="+328"/>
         <source>Not identified</source>
         <translation>Tanınmadı</translation>
     </message>
@@ -393,7 +393,7 @@
         <translation>Erişilemiyor</translation>
     </message>
     <message>
-        <location line="-412"/>
+        <location line="-420"/>
         <source>Move</source>
         <translation>Taşı</translation>
     </message>
@@ -403,7 +403,7 @@
         <translation>Oynamak, taşımak ya da silmek için %1 sürücüsünü takın.</translation>
     </message>
     <message>
-        <location line="+408"/>
+        <location line="+416"/>
         <source>Play</source>
         <translation>Oyna</translation>
     </message>
@@ -418,12 +418,12 @@
         <translation>Sil…</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+25"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="+48"/>
+        <location line="+67"/>
         <location line="+9"/>
         <source>Files in this set</source>
         <translation>Bu setteki dosyalar</translation>
@@ -754,11 +754,6 @@
         <translation>En çok 500 oyun ya da hepsini seçebilirsiniz.</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>Nothing had to be moved.</source>
-        <translation>Taşınacak bir şey yoktu.</translation>
-    </message>
-    <message>
         <location line="+1"/>
         <source>Up to 500 at a time, or all of them with “All games”.</source>
         <translation>Bir seferde en çok 500; “Tüm oyunlar” hepsini taşır.</translation>
@@ -772,7 +767,7 @@
 <context>
     <name>RomMoveSheet</name>
     <message>
-        <location filename="../qml/RomMoveSheet.qml" line="+39"/>
+        <location filename="../qml/RomMoveSheet.qml" line="+43"/>
         <source>The game is being moved. The Storage tab shows how far it is.</source>
         <translation>Oyun taşınıyor. İlerlemeyi Depolama sekmesinde görebilirsiniz.</translation>
     </message>
@@ -782,7 +777,12 @@
         <translation>Oyunlar taşınıyor. İlerlemeyi Depolama sekmesinde görebilirsiniz.</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
+        <source>Nothing had to be moved.</source>
+        <translation>Taşınacak bir şey yoktu.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -792,7 +792,7 @@
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+7"/>
         <source>That drive is no longer used for games.</source>
         <translation>Bu sürücü artık oyunlar için kullanılmıyor.</translation>
     </message>
@@ -810,11 +810,6 @@
         <location line="+1"/>
         <source>The move could not start. Try again.</source>
         <translation>Taşıma başlatılamadı. Yeniden deneyin.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The game library is busy. Try again when that is done.</source>
-        <translation>Oyun kitaplığı meşgul. Bitince yeniden deneyin.</translation>
     </message>
     <message>
         <location line="+7"/>
@@ -854,7 +849,7 @@
         <translation>%1 sürücüsünde oyun aranıyor. Bitince taşıyabilirsiniz.</translation>
     </message>
     <message>
-        <location line="+182"/>
+        <location line="+187"/>
         <source>Another drive…</source>
         <translation>Başka bir sürücü…</translation>
     </message>
@@ -1107,7 +1102,12 @@
         <translation>Hâlâ yanıt yok. Biraz sonra yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+38"/>
+        <source>The game library is busy. Try again when that is done.</source>
+        <translation>Oyun kitaplığı meşgul. Bitince yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>This profile can&apos;t move games.</source>
         <translation>Bu profil oyun taşıyamaz.</translation>
     </message>
@@ -1217,7 +1217,7 @@
 <context>
     <name>RomSettings</name>
     <message>
-        <location filename="../qml/RomSettings.qml" line="+96"/>
+        <location filename="../qml/RomSettings.qml" line="+97"/>
         <source>This console</source>
         <translation>Bu konsol</translation>
     </message>

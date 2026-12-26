@@ -228,7 +228,7 @@
 <context>
     <name>RomGamePage</name>
     <message>
-        <location filename="../qml/RomGamePage.qml" line="+100"/>
+        <location filename="../qml/RomGamePage.qml" line="+101"/>
         <source>ROM Manager can&apos;t load this game.</source>
         <translation>ROM Manager can&apos;t load this game.</translation>
     </message>
@@ -349,12 +349,12 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+350"/>
+        <location line="+358"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Only an admin can fix a match or delete a game.</translation>
     </message>
     <message>
-        <location line="-340"/>
+        <location line="-348"/>
         <source>Games doesn&apos;t list this game yet. Try again in a moment.</source>
         <translation>Games doesn&apos;t list this game yet. Try again in a moment.</translation>
     </message>
@@ -379,12 +379,12 @@
         <translation>The console can&apos;t start this game now. Try again.</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+6"/>
         <source>This page may be out of date. Open the game again to update it.</source>
         <translation>This page may be out of date. Open the game again to update it.</translation>
     </message>
     <message>
-        <location line="+319"/>
+        <location line="+328"/>
         <source>Not identified</source>
         <translation>Not identified</translation>
     </message>
@@ -395,7 +395,7 @@
         <translation>Unavailable</translation>
     </message>
     <message>
-        <location line="-412"/>
+        <location line="-420"/>
         <source>Move</source>
         <translation>Move</translation>
     </message>
@@ -405,7 +405,7 @@
         <translation>Connect %1 to play, move or delete this game.</translation>
     </message>
     <message>
-        <location line="+408"/>
+        <location line="+416"/>
         <source>Play</source>
         <translation>Play</translation>
     </message>
@@ -420,12 +420,12 @@
         <translation>Delete…</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+25"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="+48"/>
+        <location line="+67"/>
         <location line="+9"/>
         <source>Files in this set</source>
         <translation>Files in this set</translation>
@@ -766,11 +766,6 @@
         <translation>You can choose up to 500 games, or all of them.</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>Nothing had to be moved.</source>
-        <translation>Nothing had to be moved.</translation>
-    </message>
-    <message>
         <location line="+1"/>
         <source>Up to 500 at a time, or all of them with “All games”.</source>
         <translation>Up to 500 at a time, or all of them with “All games”.</translation>
@@ -784,7 +779,7 @@
 <context>
     <name>RomMoveSheet</name>
     <message>
-        <location filename="../qml/RomMoveSheet.qml" line="+39"/>
+        <location filename="../qml/RomMoveSheet.qml" line="+43"/>
         <source>The game is being moved. The Storage tab shows how far it is.</source>
         <translation>The game is being moved. The Storage tab shows how far it is.</translation>
     </message>
@@ -794,7 +789,12 @@
         <translation>The games are being moved. The Storage tab shows how far it is.</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
+        <source>Nothing had to be moved.</source>
+        <translation>Nothing had to be moved.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -804,7 +804,7 @@
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+7"/>
         <source>That drive is no longer used for games.</source>
         <translation>That drive is no longer used for games.</translation>
     </message>
@@ -822,11 +822,6 @@
         <location line="+1"/>
         <source>The move could not start. Try again.</source>
         <translation>The move could not start. Try again.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The game library is busy. Try again when that is done.</source>
-        <translation>The game library is busy. Try again when that is done.</translation>
     </message>
     <message>
         <location line="+7"/>
@@ -867,7 +862,7 @@
         <translation>%1 is being searched for games. Move them when that is done.</translation>
     </message>
     <message>
-        <location line="+182"/>
+        <location line="+187"/>
         <source>Another drive…</source>
         <translation>Another drive…</translation>
     </message>
@@ -1127,7 +1122,12 @@
         <translation>Still no answer. Try again in a moment.</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+38"/>
+        <source>The game library is busy. Try again when that is done.</source>
+        <translation>The game library is busy. Try again when that is done.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>This profile can&apos;t move games.</source>
         <translation>This profile can&apos;t move games.</translation>
     </message>
@@ -1238,7 +1238,7 @@
 <context>
     <name>RomSettings</name>
     <message>
-        <location filename="../qml/RomSettings.qml" line="+96"/>
+        <location filename="../qml/RomSettings.qml" line="+97"/>
         <source>This console</source>
         <translation>This console</translation>
     </message>

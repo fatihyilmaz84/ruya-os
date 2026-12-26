@@ -229,11 +229,18 @@ FocusScope {
             "not-allowed": qsTr("This profile can't import games.")
         })
     }
+    // The same for a request the shell answers (RomRequest): "busy" from the call is another request of this app; once the door
+    // has taken the call, a job that runs.
+    function requestCaption(request, own) {
+        return refusalCaption(request.problem, Object.assign({
+            "busy": request.taken ? qsTr("The game library is busy. Try again when that is done.") : undefined
+        }, own))
+    }
     // A profile that is no admin asked for a move.
     readonly property string moveDenied: qsTr("This profile can't move games.")
-    // Why no drive was added (AddLocation).
-    function addDriveCaption(problem) {
-        return refusalCaption(problem, {
+    // Why no drive was added: `request` is AddLocation's.
+    function addDriveCaption(request) {
+        return requestCaption(request, {
             "not-allowed": qsTr("This profile can't change drives for games."),
             "failed": qsTr("No drive was added.")       // the shell has told the player why
         })

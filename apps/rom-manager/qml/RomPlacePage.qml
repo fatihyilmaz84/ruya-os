@@ -200,7 +200,7 @@ RomPage {
             elide: Text.ElideRight
             color: request.problem !== "" || page.moveRefused ? Theme.errorText : Theme.text
             font.pixelSize: Theme.typeBody * page.u
-            text: request.problem !== "" ? page.refusalCaption(request.problem, {
+            text: request.problem !== "" ? page.requestCaption(request, {
                     "not-allowed": qsTr("This profile can't change drives for games."),
                     "failed": qsTr("This could not be saved. Try again.")
                 })

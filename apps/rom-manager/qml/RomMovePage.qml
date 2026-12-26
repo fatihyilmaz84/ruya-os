@@ -131,13 +131,7 @@ RomPage {
             return { text: moveDenied, color: Theme.text }
         if (limited)
             return { text: qsTr("You can choose up to 500 games, or all of them."), color: Theme.warningText }
-        if (!sheet.shown && sheet.refusal !== "")
-            return { text: sheet.refusal, color: Theme.errorText }
-        if (sheet.running)
-            return { text: sheet.runningText, color: Theme.text }
-        if (sheet.nothingMoved)
-            return { text: qsTr("Nothing had to be moved."), color: Theme.text }
-        return { text: qsTr("Up to 500 at a time, or all of them with “All games”."), color: Theme.text }
+        return sheet.news ?? { text: qsTr("Up to 500 at a time, or all of them with “All games”."), color: Theme.text }
     }
 
     onVisibleChanged: settings?.follow(page, visible)       // the app's object may be gone first when the whole app is torn down

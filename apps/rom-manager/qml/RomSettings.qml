@@ -7,7 +7,8 @@ import RuyaPlatform
 // calls them itself.
 //
 // The places: `locations` are ListLocations' records as they were read last, `locationsProblem` says that the last read was
-// refused (the records then stay, a failure is never "no drive", and while a page shows them they are read again: RomAgain). What a place is called and what is said of it is here, once,
+// refused (the records then stay, a failure is never "no drive", and while a page shows them they are read again: RomAgain; the
+// first read too, as only the Storage tab has a state that says it failed). What a place is called and what is said of it is here, once,
 // for every page that names one: `placeName`, `away`, `stuck`, `holds`, `room`, `cannotTake`.
 //
 // The switch is optimistic: `setArtwork(b)` shows `b` at once and asks the door; "ok" keeps it, any other word
@@ -248,7 +249,7 @@ QtObject {
             settings.locationsCall = 0
             settings.locationsProblem = status === "ok" ? "" : status === "not-allowed" ? status : "failed"
             if (status !== "ok") {
-                if (settings.locationsLoaded && settings.shownBy)
+                if (settings.shownBy)
                     settings.again.refused()
                 return
             }

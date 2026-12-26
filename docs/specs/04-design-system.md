@@ -1284,10 +1284,12 @@ with the reason as second line, which is not dimmed (`SettingControl.detailExpla
   title is where the games go, running or ended: "To SANDISK" / "SANDISK sürücüsüne", "To this console" / "Bu konsola", "To the
   USB drive" / "USB sürücüye"; a check's is the drive), then This console, the places with "214 games · 18.4 GB" (" · 3 need a
   system" after it: those files are no games, and `bytes` counts them) and their free space, "Not connected" or "Read-only",
-  then "Use a drive for games…" / "Oyunlar için sürücü kullan…" (84; `AddLocation`), then the ended jobs under "Moves and searches" / "Taşımalar ve aramalar", read-only. A refusal is the caption under the row; a
+  then "Use a drive for games…" / "Oyunlar için sürücü kullan…" (84; `AddLocation`), then the ended jobs under "Moves and searches" / "Taşımalar ve aramalar", read-only. A refusal is the caption under the row ("busy" once the shell has asked is a job that runs: "The game library is busy. Try again when
+  that is done." / "Oyun kitaplığı meşgul. Bitince yeniden deneyin.", as for Move and Stop using for games…); a
   profile that was refused as no admin has "Admin only" there, dimmed. Without a drive a note: "Games can also live on a USB
   drive. Plug one in to use it.". First focus: This console; after a place's page its row, and when that place is gone the row
-  that stands there now. A place with nothing there says its free space alone. A first read that fails is the failed state (no details line). One refused later covers nothing: the
+  that stands there now. A place with nothing there says its free space alone. A first read that fails is the failed state (no details line), and is made again by itself
+  too, as the pages that also show places (a game, Choose where) have no such state. One refused later covers nothing: the
   places, the jobs and Stop… stay, and they are read again after 2 s, then, each time that read is refused too, after twice as long, up to 1 min. The
   systems, the library size and the games of a system or a place do the same on every page. Stop… asks
   first, in the words of the kind ("Stop moving games?", "Stop looking for games?"). One `ListLocations` per page shown, whatever the number
@@ -1308,7 +1310,9 @@ with the reason as second line, which is not dimmed (`SettingControl.detailExpla
   games, or all of them." in `warningText`. Rows: the system (on a system's page the place, when there are several) and the size; a
   game that is not on a connected drive, or on a read-only one, is dimmed with that reason and can't be chosen, and one that
   becomes so while it is chosen is left out. Footer "2 of 1,070 chosen · 1.9 GB" and Choose where (primary). After a move has
-  started nothing is chosen and the line says that the Storage tab shows how far it is; with no game left the page goes. A profile
+  started nothing is chosen and the line under the footer says "The games are being moved. The Storage tab shows how far it is." / "Oyunlar taşınıyor.
+  İlerlemeyi Depolama sekmesinde görebilirsiniz." (one game: "The game is…" / "Oyun taşınıyor…") as long as it runs, also when a second
+  move is cancelled or refused; with no game left the page goes. A profile
   that is no admin gets facts and the sentence.
 - *Choose where (built, RUY-2334;* `RomMoveSheet`*):* `GlassSheet` 996 (`RomSheet`), rows 112; every place but the one the games are all on,
   each with its free space; one that can't take them is dimmed with the reason ("Not enough room: 900 MB free", "Not connected",
@@ -1317,8 +1321,11 @@ with the reason as second line, which is not dimmed (`SettingControl.detailExpla
   searched the caption says to move the games after that. Refusals are the caption, in the words of
   `docs/design/rom-drives/README.md`; cancelled says nothing.
 - *A game (built, RUY-2334):* "Stored on" is the first row of Details, full width (1200), A Move opens Choose where for it. A fact row with one place
-  only, or when the game can't leave (away, a read-only drive, a profile that is no admin). Away: Play and Delete… dimmed, one
-  line for all three. **Cost** of the three: the choice is one `ListEntries` for each 500 games, the next ones as the focus nears
+  only, or when the game can't leave (away, a read-only drive, a profile that is no admin). What Move came to is a line under the
+  row (`typeCaption`, wraps, `spaceXs` under it), where the focus is and so on the screen at 200 % too: "The game is being moved. The Storage tab
+  shows how far it is." while it runs, "Nothing had to be moved." / "Taşınacak bir şey yoktu.", or the refusal in `errorText`. The
+  header's status lines say none of it, so one screen never says it twice. A caption is of the last try: Play, Delete… and Move clear
+  each other's. Away: Play and Delete… dimmed, one line for all three. **Cost** of the three: the choice is one `ListEntries` for each 500 games, the next ones as the focus nears
   the end, and one `ListLocations`; the sheet asks nothing. Tests: `tst_rommanager_move.qml`; shots `rommanager-move-*`.
 
 **Answers that no card shows** are toasts, with the sentence as detail: "SANDISK no longer used" (Its games are still on the drive.),

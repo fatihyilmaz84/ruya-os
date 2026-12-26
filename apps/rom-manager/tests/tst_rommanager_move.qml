@@ -385,7 +385,9 @@ Item {
 
         function test_another_drive_is_not_added_data() {
             return [{ tag: "cancelled", status: "cancelled", text: "", tr: "" },
-                    { tag: "failed", status: "failed", text: "No drive was added.", tr: "Sürücü eklenmedi." }]
+                    { tag: "failed", status: "failed", text: "No drive was added.", tr: "Sürücü eklenmedi." },
+                    { tag: "a job runs", status: "busy", text: "The game library is busy. Try again when that is done.", tr: "Oyun kitaplığı meşgul. Bitince yeniden deneyin." },
+                    { tag: "another request", call: true, status: "busy", text: "The game library is busy. Try again in a moment.", tr: "Oyun kitaplığı meşgul. Biraz sonra yeniden deneyin." }]
         }
         function test_another_drive_is_not_added(data) {
             const ids = shelf(1)
@@ -393,11 +395,15 @@ Item {
             const page = fromSystem(app, "psx")
             pick(page, ids[0])
             const sheet = where(app, page)
+            if (data.call)
+                RomsManage.mockFail("AddLocation", data.status)
             keyClick(Qt.Key_Return)
-            openAction()
-            verify(RomsManage.mockAnswer(data.status))
+            if (!data.call) {
+                openAction()
+                verify(RomsManage.mockAnswer(data.status))
+            }
+            tryCompare(sheet, "caption", data.text)
             tryCompare(sheet, "working", false)
-            compare(sheet.caption, data.text)
             hooks.setLanguage("tr")
             compare(sheet.caption, data.tr)
             verify(sheet.shown && child(sheet, "moveAnother").activeFocus)
@@ -452,6 +458,57 @@ Item {
             hooks.setLanguage("en")
             pick(page, ids[0])
             verify(line(page).startsWith("Up to 500"))
+        }
+
+        // The places could not be read before the choice opened: they are read again by themselves, and Choose where has them.
+        function test_places_that_could_not_be_read_are_read_again() {
+            const ids = shelf(1)
+            drive({})
+            RomsManage.mockFail("ListLocations", "failed")
+            const app = makeApp()
+            app.page.pushRequested("move", { systemId: "psx" })
+            tryVerify(() => app.stack.length === 2 && app.page.games.loaded && app.page.choice.list.activeFocus)
+            const page = app.page
+            tryCompare(page.settings, "locationsProblem", "failed")
+            verify(!page.settings.locationsLoaded)
+            pick(page, ids[0])
+            const sheet = where(app, page)
+            compare(sheet.ids, [""])
+            RomsManage.mockFail("ListLocations", "")
+            tryVerify(() => sheet.ids.includes(one), 5000, "without a signal or a press")
+        }
+
+        // A second move that starts nothing leaves the first one running, and the page still says so, once what came of the second has
+        // been read.
+        function test_a_second_move_leaves_the_first_running_data() {
+            return [{ tag: "cancelled", status: "cancelled", text: "" }, { tag: "refused", status: "busy", text: "The game library is busy. Try again when that is done." }]
+        }
+        function test_a_second_move_leaves_the_first_running(data) {
+            const ids = shelf(3)
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            pick(page, ids[0])
+            pick(page, ids[1])
+            const sheet = where(app, page)
+            keyClick(Qt.Key_Return)
+            openAction()
+            verify(RomsManage.mockAnswer("ok"))
+            const running = "The games are being moved. The Storage tab shows how far it is."
+            tryVerify(() => !sheet.shown && line(page) === running)
+            const job = sheet.job
+            pick(page, ids[2])
+            where(app, page)
+            keyClick(Qt.Key_Return)
+            openAction()
+            verify(RomsManage.mockAnswer(data.status))
+            tryCompare(sheet, "working", false)
+            compare([sheet.job, sheet.running], [job, true])
+            keyClick(Qt.Key_Escape)
+            tryCompare(sheet, "shown", false)
+            compare(line(page), data.text !== "" ? data.text : running)
+            pick(page, ids[2])
+            compare(line(page), running, "two games: the first move's own words")
         }
 
         // Every other answer, of the call and of the request: its sentence in the sheet, which stays with the choice as it was.
@@ -601,7 +658,21 @@ Item {
             return app.page
         }
 
-        // "Stored on" moves this game; a move that runs is a line on the page.
+        // From the game's page to the sheet, on "Stored on".
+        function whereOne(app, page) {
+            child(page, "gameFact_stored").forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            const sheet = child(app, "moveSheet")
+            tryVerify(() => sheet.shown && page.modal)
+            return sheet
+        }
+        // What the page says under "Stored on", "" for nothing.
+        function moveLine(page) {
+            const line = child(page, "gameMoveLine")
+            return line.visible ? line.text : ""
+        }
+
+        // "Stored on" moves this game; that it is being moved is a line under the row, and the header does not say it too.
         function test_one_game_from_stored_on() {
             RomsManage.mockPut([game(1)])
             drive({})
@@ -623,8 +694,102 @@ Item {
             verify(RomsManage.mockAnswer("ok"))
             tryCompare(sheet, "shown", false)
             tryVerify(() => row.activeFocus, 2000, "the focus is back on the row")
-            tryCompare(child(page, "gameMoving"), "text", "The game is being moved. The Storage tab shows how far it is.")
-            verify(child(page, "gameMoving").visible)
+            const running = "The game is being moved. The Storage tab shows how far it is."
+            tryVerify(() => moveLine(page) === running)
+            verify(child(page, "gameMoveLine").y >= row.y + row.height && child(page, "gameFact_file").y >= child(page, "gameMoveLine").y + child(page, "gameMoveLine").height,
+                   "between the row and the next facts")
+
+            // Another one that the player leaves, or that is refused, starts nothing: the first still runs.
+            whereOne(app, page)
+            keyClick(Qt.Key_Return)
+            openAction()
+            verify(RomsManage.mockAnswer("cancelled"))
+            tryCompare(sheet, "working", false)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown)
+            compare(moveLine(page), running)
+            check({ id: sheet.job, kind: "rom-move", title: "SANDISK", location: one, state: "finished", status: "ok", finished: 2000 })
+            tryVerify(() => moveLine(page) === "", 2000, "it is done")
+        }
+
+        // The line is on the screen with the focus on its row, at every size, and whole.
+        function test_the_line_of_stored_on_is_seen_data() {
+            return test_geometry_data()
+        }
+        function test_the_line_of_stored_on_is_seen(data) {
+            hooks.setUiScale(data.ui)
+            hooks.setLanguage(data.lang)
+            RomsManage.mockPut([game(1)])
+            drive({})
+            const app = makeApp(data.w, data.h)
+            const page = openGame(app, game(1).id, "Game 0001")
+            const sheet = whereOne(app, page)
+            RomsManage.mockFail("Move", "unavailable")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => sheet.caption !== "")
+            const said = sheet.caption
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown && child(page, "gameFact_stored").activeFocus)
+            compare(moveLine(page), said)
+            const line = child(page, "gameMoveLine"), viewport = child(page, "gameViewport")
+            verify(!line.truncated)
+            tryVerify(() => Math.abs(viewport.column.y + viewport.offset) < 0.5, 2000, "the glide has landed")
+            const top = line.mapToItem(viewport, 0, 0).y
+            verify(top >= 0 && top + line.height <= viewport.viewHeight + 0.5, [top, line.height, viewport.viewHeight].join())
+            const next = child(page, "gameFact_file")
+            verify(next.y >= line.y + line.height, "clear of the next fact")
+        }
+
+        // Moved there, or gone, while the shell asked: the page says so, and the change of the library that it came with does not take
+        // that away.
+        function test_nothing_had_to_be_moved_for_one_game() {
+            RomsManage.mockPut([game(1)])
+            drive({})
+            const app = makeApp()
+            const page = openGame(app, game(1).id, "Game 0001")
+            const sheet = whereOne(app, page)
+            keyClick(Qt.Key_Return)
+            openAction()
+            drive({ ids: [game(1).id] })
+            tryVerify(() => sheet.subject.from === one)
+            verify(RomsManage.mockAnswer("ok"))
+            tryCompare(sheet, "shown", false)
+            compare(moveLine(page), "Nothing had to be moved.")
+            entriesSpy.clear()
+            RomsManage.mockPut([game(1, { region: "Europe" })])
+            tryVerify(() => entriesSpy.count > 0, 2000, "the game is read again")
+            hooks.setLanguage("tr")
+            compare(moveLine(page), "Taşınacak bir şey yoktu.")
+            hooks.setLanguage("en")
+            whereOne(app, page)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown)
+            compare(moveLine(page), "", "until the next try")
+        }
+
+        // A caption is of the last try: Play's, Delete's and Move's never stand side by side, and none hides a newer one.
+        function test_the_last_try_has_the_word() {
+            RomsManage.mockPut([game(1)])
+            drive({})
+            const app = makeApp()
+            const page = openGame(app, game(1).id, "Game 0001")
+            const refusal = () => child(page, "gameRefusal").visible ? child(page, "gameRefusal").text : ""
+            const wrong = "Something went wrong. Try again."
+            for (const button of [{ name: "gamePlay", member: "Play", text: "The console can't start this game now. Try again." },
+                                  { name: "gameDelete", member: "Delete", text: wrong }]) {
+                RomsManage.mockFail(button.member, "failed")
+                child(page, button.name).forceActiveFocus()
+                keyClick(Qt.Key_Return)
+                tryVerify(() => refusal() === button.text, 2000, button.name)
+                compare(moveLine(page), "", button.name + " clears what Move came to")
+                const sheet = whereOne(app, page)
+                RomsManage.mockFail("Move", "failed")
+                keyClick(Qt.Key_Return)
+                tryVerify(() => sheet.caption !== "")
+                keyClick(Qt.Key_Escape)
+                tryVerify(() => !sheet.shown)
+                compare([refusal(), moveLine(page)], ["", "The move could not start. Try again."])
+            }
         }
 
         // Refused: the reason in the sheet, and on the page when the sheet is closed.
@@ -644,6 +809,11 @@ Item {
             keyClick(Qt.Key_Escape)
             tryVerify(() => !sheet.shown && child(page, "gameFact_stored").activeFocus)
             compare(app.stack.length, 2)
+            compare(moveLine(page), "The drive is read-only.")
+            verify(Qt.colorEqual(child(page, "gameMoveLine").color, Theme.errorText))
+            drive({ state: "read-only" })
+            RomsManage.mockPut([game(1, { region: "Europe" })])
+            tryVerify(() => moveLine(page) === "", 2000, "the library changed: it was of the state before")
         }
 
         // A fact row, no more: with one place only, and for a game that can't leave its place.

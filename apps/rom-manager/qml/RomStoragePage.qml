@@ -177,7 +177,7 @@ RomPage {
             objectName: "addDriveCaption"
             u: page.u
             visible: addRow.visible && request.problem !== ""
-            text: page.addDriveCaption(request.problem)
+            text: page.addDriveCaption(request)
         }
         SettingNote {
             objectName: "noDriveNote"

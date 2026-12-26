@@ -30,7 +30,8 @@ import RuyaPlatform
 //               request is open does nothing. Dimmed too while the game's drive is not connected (the place's `present`,
 //               RomSettings.away; §5.18), with one line for Play, Stored on and Delete: "Connect SANDISK to play, move or delete this game."
 //   Stored on   the first row of Details, 1200 u: where the game is. With another place to move it to, and when it can leave this one,
-//               A opens Choose where for this game (RomMoveSheet, 04 §5.18); else it is a fact. A move that runs is a status line
+//               A opens Choose where for this game (RomMoveSheet, 04 §5.18); else it is a fact. What Move came to, or that the
+//               game is being moved, is a line under the row, where the focus is, and not in the header
 //   Details     flat fact rows, two columns: File (a set: Discs and Files), Matched as ("No match"), Size, Region, Fingerprint
 //               (the primary member's SHA-1, grouped by four), Added. The rows are focus stops, as the shell's game page has them
 //               (A does nothing on a fact): the page is taller than the screen, and a row the focus cannot reach is a row the
@@ -203,7 +204,6 @@ RomPage {
     })
     readonly property string refusalText: starting.problem !== "" ? (starting.problem === "no-app" && noApp ? "" : refusalCaption(starting.problem, playWords))
         : refusal !== "" ? refusalCaption(refusal, refusalWords)
-        : moveSheet !== null && !moveSheet.shown && moveSheet.refusal !== "" ? moveSheet.refusal
         : !reader.stale ? ""
         : reader.status === "not-allowed" ? refusalCaption(reader.status, {})
         : qsTr("This page may be out of date. Open the game again to update it.")
@@ -224,12 +224,19 @@ RomPage {
 
     // ---- the actions ----
 
+    // A caption is of the last try: a new one clears what the others came to.
+    function forgetTries() {
+        removal.problem = ""
+        starting.problem = ""
+        moveSheet?.forget()
+    }
+
     function askDelete() {
         if (removal.open) {
             refuse()
             return
         }
-        starting.problem = ""                   // a caption is of the last try
+        forgetTries()
         removal.begin(RomsManage.deleteEntries([entryId]))
     }
 
@@ -238,7 +245,7 @@ RomPage {
             refuse()
             return
         }
-        removal.problem = ""
+        forgetTries()
         starting.begin(RomsManage.play(entryId))
     }
 
@@ -268,6 +275,7 @@ RomPage {
 
     // Choose where, for this game.
     function openMove(row) {
+        forgetTries()
         moveSlot.active = true
         moveSheet?.open(row)
     }
@@ -395,12 +403,13 @@ RomPage {
     Connections {
         target: RomsManage
 
-        // The collection changed: a refusal on screen was of the state before.
+        // The collection changed: a refusal on screen was of the state before. That nothing had to be moved stays: the change
+        // is what made it so.
         function onEntriesChanged() {
             removal.problem = ""
             starting.problem = ""
             if (page.moveSheet !== null && !page.moveSheet.shown)
-                page.moveSheet.forget()
+                page.moveSheet.forgetRefusal()
         }
 
         function onDeleteEntriesFinished(call, status, request) {
@@ -537,7 +546,6 @@ RomPage {
             status: [
                 { name: "gameAdminOnly", shown: page.notAdmin && page.refusal !== "not-allowed", text: qsTr("Only an admin can fix a match or delete a game.") },
                 { name: "gameNoApp", shown: reader.loaded && page.noApp, text: page.playWords["no-app"] },
-                { name: "gameMoving", shown: page.moveSheet?.running === true, text: page.moveSheet?.runningText ?? "" },
                 { name: "gameMissing", shown: page.unavailable, tone: "warning", text: page.missingLine() },
                 { name: "gameRefusal", shown: page.refusalText !== "", tone: "error", text: page.refusalText }
             ]
@@ -558,15 +566,34 @@ RomPage {
             objectName: "gameDetails"
             u: page.u
             heading: qsTr("Details")
-            rows: page.factModel.map((key, i) => factRepeater.count > i ? factRepeater.itemAt(i) : null)
+            rows: page.factModel.map((key, i) => factRepeater.count > i ? factRepeater.itemAt(i) : null).concat([moveLine])
             visible: reader.loaded
 
             Item {
                 id: factArea
                 width: parent.width
-                // Stored on stands clear of the facts while it is a pill.
-                readonly property real storedGap: page.movable ? Theme.spaceM * page.u : 0
-                height: page.factRows * Theme.rowHeight * page.u + storedGap
+                // Stored on stands clear of the facts while it is a pill, and so does its line.
+                readonly property real storedGap: page.movable || moveLine.visible ? Theme.spaceM * page.u : 0
+                // What stands between Stored on and the facts under it.
+                readonly property real underStored: (moveLine.visible ? moveLine.height : 0) + storedGap
+                height: page.factRows * Theme.rowHeight * page.u + underStored
+
+                Text {
+                    id: moveLine
+                    objectName: "gameMoveLine"
+                    readonly property var news: page.moveSheet?.news ?? null
+                    y: Theme.rowHeight * page.u
+                    width: Math.min(1200 * page.u, parent.width)       // token-ok: as wide as Stored on, 04 §5.18 "A game"
+                    visible: news !== null
+                    topPadding: Theme.spaceXs * page.u
+                    leftPadding: Theme.spaceL * page.u
+                    rightPadding: Theme.spaceL * page.u
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: news?.text ?? ""
+                    color: news?.color ?? Theme.text
+                    font.pixelSize: Theme.typeCaption * page.u
+                }
 
                 Repeater {
                     id: factRepeater
@@ -579,7 +606,7 @@ RomPage {
                         readonly property var shown: page.facts.find(f => f.key === modelData) ?? ({})
                         objectName: "gameFact_" + modelData
                         x: place.column * (half + Theme.spaceM * page.u)
-                        y: place.row * height + (place.row > 0 ? factArea.storedGap : 0)
+                        y: place.row * height + (place.row > 0 ? factArea.underStored : 0)
                         u: page.u
                         kind: shown.opens === true ? "page" : "info"
                         ruleBelow: true
