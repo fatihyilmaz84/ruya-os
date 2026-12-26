@@ -318,7 +318,7 @@ try {
     } elseif ($noVerdict) {
         Write-Host "dev.ps1 $Mode ended NOT RUN (the lines above say why): nothing was proven"; $badName = $true
     } elseif ($notRun) {
-        Write-Host "test-vm-checks.sh could not run in Linux (the FAIL line above names the fix): nothing was tested"; $badName = $true
+        Write-Host "test-vm-checks.sh could not run in Linux (the FAIL or NOT RUN line above says why): nothing was tested"; $badName = $true
     } elseif ($badName) {
         if (-not $rust) { Write-Host "a -Test name is not $(if ($Mode -eq 'kit') { 'a kit runner (the line above lists them)' } else { 'a file in ' + $(if ($appName) { "apps\$appName\tests" } else { 'shell\tests' }) }): nothing was tested" }
     } elseif ($buildBroke) {

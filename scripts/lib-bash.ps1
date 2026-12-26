@@ -162,9 +162,16 @@ function Invoke-LinuxBash([string]$Script, [hashtable]$Environment = @{}, [strin
     # Not into the pipeline: the script's own output is what the caller reads and compares.
     $p.Notes | ForEach-Object { Write-Host $_ }
     $lost = ""
-    Invoke-WslBash $Distro $User $Script -EnvArgs $envArgs | ForEach-Object { if ($_ -match $LinuxNoAnswerCodes) { $lost = $_ }; $_ }
+    $red = @()
+    Invoke-WslBash $Distro $User $Script -EnvArgs $envArgs | ForEach-Object {
+        if ($_ -match $LinuxNoAnswerCodes) { $lost = $_ }
+        if ($_ -cmatch '^\s*FAIL ') { $red += $_.Trim() }
+        $_
+    }
     if ($LASTEXITCODE -eq -1) {
         $noAnswer = Get-LinuxNoAnswer $lost
+        # What was red before WSL dropped out stays said on the verdict's line.
+        if ($noAnswer -and $red) { $noAnswer += "; before that it printed $($red.Count) FAIL line(s), the first: $($red[0])" }
         if ($noAnswer) { $noAnswer } else { "    FAIL Linux bash: wsl.exe ended with its launcher's error (-1) during the run (WSL shut down?); run again" }
         $global:LASTEXITCODE = -1
     }

@@ -1288,7 +1288,7 @@ exit 0
         $problems = @()
         if ($code -ne 2) { $problems += "exit $code, want 2" }
         if ($text -notmatch '(?m)^\s+FAIL Linux bash: \S+ lacks ruya-no-such-command \(ruya-no-such-package\)') { $problems += "no 'FAIL Linux bash: ... lacks' line" }
-        if ($text -notmatch '(?m)^test-vm-checks\.sh could not run in Linux \(the FAIL line above names the fix\): nothing was tested\s*$') { $problems += "no 'could not run in Linux' line" }
+        if ($text -notmatch '(?m)^test-vm-checks\.sh could not run in Linux \(the FAIL or NOT RUN line above says why\): nothing was tested\s*$') { $problems += "no 'could not run in Linux' line" }
         if ($text -match '(?m)^(NOT )?CAUGHT') { $problems += "a verdict was printed for a child that did not run" }
         if ([IO.File]::ReadAllText($target) -ne "value=good`n") { $problems += "the file was not restored" }
         if ($problems) { $ok = $false; Write-Host "    vmchecks child that could not run: $($problems -join '; '), output:`n$text" -ForegroundColor Yellow }
@@ -1613,6 +1613,7 @@ function Test-LinuxNoAnswer {
     $cases = @(
         @{ Name = "no answer before the run"; Check = @($timeout, -1); Run = @("", 0); Code = -1; Want = $notRun; Flag = "WSAETIMEDOUT" },
         @{ Name = "no answer in the run"; Check = @("", 0); Run = @($timeout, -1); Code = -1; Want = "$timeout|$notRun"; Flag = "WSAETIMEDOUT" },
+        @{ Name = "no answer after two red lines"; Check = @("", 0); Run = @(@("    FAIL first case", "    FAIL second", $timeout), -1); Code = -1; Want = "    FAIL first case|    FAIL second|$timeout|$notRun; before that it printed 2 FAIL line(s), the first: FAIL first case"; Flag = "WSAETIMEDOUT" },
         @{ Name = "another launcher error"; Check = @("", 0); Run = @("gone", -1); Code = -1; Want = "gone|    FAIL Linux bash: wsl.exe ended with its launcher's error (-1) during the run (WSL shut down?); run again"; Flag = "" },
         @{ Name = "a red script"; Check = @("", 0); Run = @("    FAIL WSAETIMEDOUT in a fixture", 7); Code = 7; Want = "    FAIL WSAETIMEDOUT in a fixture"; Flag = "" }
     )

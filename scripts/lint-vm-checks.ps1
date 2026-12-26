@@ -866,7 +866,7 @@ if ($Quick) {
     $out = @(Invoke-LinuxBash (Join-Path $Scripts "test-vm-checks.sh"))
     $code = $LASTEXITCODE
     $out | ForEach-Object { Write-Host "    $_" }
-    if ($code -eq -1) { $problems.Add("scripts/test-vm-checks.sh could not run in Linux (see the FAIL line above)") }
+    if ($code -eq -1) { $problems.Add("scripts/test-vm-checks.sh could not run in Linux (see the FAIL or NOT RUN line above)") }
     elseif ($code -ne 0) { $problems.Add("scripts/test-vm-checks.sh failed (see above)") }
 }
 
