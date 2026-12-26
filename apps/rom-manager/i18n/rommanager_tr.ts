@@ -414,6 +414,24 @@
     <name>RomJobRow</name>
     <message>
         <location filename="../qml/RomJobRow.qml" line="+41"/>
+        <source>To this console</source>
+        <comment>A row&apos;s title: where games are moved to</comment>
+        <translation>Bu konsola</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>To the USB drive</source>
+        <comment>A row&apos;s title: where games are moved to</comment>
+        <translation>USB sürücüye</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>To %1</source>
+        <comment>A row&apos;s title: the drive games are moved to</comment>
+        <translation>%1 sürücüsüne</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <location line="+72"/>
         <source>%1 %</source>
         <comment>A job&apos;s progress in percent</comment>
@@ -516,7 +534,7 @@
 <context>
     <name>RomJobs</name>
     <message>
-        <location filename="../qml/RomJobs.qml" line="+125"/>
+        <location filename="../qml/RomJobs.qml" line="+131"/>
         <source>just now</source>
         <translation>şimdi</translation>
     </message>
@@ -654,7 +672,7 @@
         <translation>Ayrıntılar: %1</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+28"/>
         <source>%1 · %2</source>
         <comment>A file&apos;s second line: its discs, then its size</comment>
         <translation>%1 · %2</translation>
@@ -687,7 +705,7 @@
         <translation>%1 · %2</translation>
     </message>
     <message>
-        <location line="+177"/>
+        <location line="+178"/>
         <source>Working…</source>
         <translation>Çalışıyor…</translation>
     </message>
@@ -969,7 +987,7 @@
         <translation>Bağlı değil. Bu oyunları oynamak ya da silmek için bağlayın.</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+18"/>
         <source>Needs a system</source>
         <translation>Sistem gerekiyor</translation>
     </message>
@@ -1140,12 +1158,12 @@
 <context>
     <name>RomStoragePage</name>
     <message>
-        <location filename="../qml/RomStoragePage.qml" line="+31"/>
+        <location filename="../qml/RomStoragePage.qml" line="+34"/>
         <source>Storage</source>
         <translation>Depolama</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+16"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -1162,7 +1180,7 @@
     <message>
         <location line="+117"/>
         <source>Use a drive for games…</source>
-        <translation>Bir sürücüyü oyunlar için kullan…</translation>
+        <translation>Oyunlar için sürücü kullan…</translation>
     </message>
     <message>
         <location line="+3"/>

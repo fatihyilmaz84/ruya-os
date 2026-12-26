@@ -417,6 +417,24 @@
     <name>RomJobRow</name>
     <message>
         <location filename="../qml/RomJobRow.qml" line="+41"/>
+        <source>To this console</source>
+        <comment>A row&apos;s title: where games are moved to</comment>
+        <translation>To this console</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>To the USB drive</source>
+        <comment>A row&apos;s title: where games are moved to</comment>
+        <translation>To the USB drive</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>To %1</source>
+        <comment>A row&apos;s title: the drive games are moved to</comment>
+        <translation>To %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <location line="+72"/>
         <source>%1 %</source>
         <comment>A job&apos;s progress in percent</comment>
@@ -523,7 +541,7 @@
 <context>
     <name>RomJobs</name>
     <message>
-        <location filename="../qml/RomJobs.qml" line="+125"/>
+        <location filename="../qml/RomJobs.qml" line="+131"/>
         <source>just now</source>
         <translation>just now</translation>
     </message>
@@ -665,7 +683,7 @@
         <translation>Details: %1</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+28"/>
         <source>%1 · %2</source>
         <comment>A file&apos;s second line: its discs, then its size</comment>
         <translation>%1 · %2</translation>
@@ -700,7 +718,7 @@
         <translation>%1 · %2</translation>
     </message>
     <message>
-        <location line="+177"/>
+        <location line="+178"/>
         <source>Working…</source>
         <translation>Working…</translation>
     </message>
@@ -988,7 +1006,7 @@
         <translation>Not connected. Connect it to play or delete these games.</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+18"/>
         <source>Needs a system</source>
         <translation>Needs a system</translation>
     </message>
@@ -1161,12 +1179,12 @@
 <context>
     <name>RomStoragePage</name>
     <message>
-        <location filename="../qml/RomStoragePage.qml" line="+31"/>
+        <location filename="../qml/RomStoragePage.qml" line="+34"/>
         <source>Storage</source>
         <translation>Storage</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+16"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>

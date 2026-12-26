@@ -7,8 +7,8 @@ import RuyaKit
 //
 //   left      the glyph (`usb` while it runs, `check_circle` filled for a job that ended ok, `warning` in
 //             `warningText` for one that failed, `info` for one that was cancelled)
-//   middle    the drive's label `typeBody` DemiBold ("USB drive" when the drive has none; a move's is the place the games go
-//             to, "This console" too), the line `typeCaption`, and for a job that runs a `ProgressBar` (empty while an
+//   middle    the title `typeBody` DemiBold: the drive's label ("USB drive" when the drive has none), for a move where the games
+//             go ("To SANDISK", "To this console"), the line `typeCaption`, and for a job that runs a `ProgressBar` (empty while an
 //             import's drive is still looked at)
 //   right     the percent `typeBody` DemiBold, while the job runs and its percent is known
 //
@@ -36,8 +36,11 @@ SettingControl {
     // An import's drive is still looked at: how much there is is not known.
     readonly property bool scanning: running && isImport && model.phase === "scan"
     readonly property bool failed: !running && model.status !== "ok" && model.status !== "cancelled"
-    // What the drive is called (the dialog says it too).
-    readonly property string driveName: settings.nameOf(isImport ? "" : model.location, model.title)
+    // The drive, or where a move goes, running or ended.
+    readonly property string title: model.kind !== "rom-move" ? settings.nameOf(isImport ? "" : model.location, model.title)
+        : model.location === "internal" ? qsTr("To this console", "A row's title: where games are moved to")
+        : model.title === "" ? qsTr("To the USB drive", "A row's title: where games are moved to")
+        : qsTr("To %1", "A row's title: the drive games are moved to").arg(model.title)
     readonly property string percentText: running && !scanning && model.bytesTotal > 0 ? qsTr("%1 %", "A job's progress in percent").arg(model.percent) : ""
     readonly property string line: running ? runningLine() : endedLine()
     readonly property string glyph: running ? "usb" : failed ? "warning" : model.status === "ok" ? "check_circle" : "info"
@@ -92,7 +95,7 @@ SettingControl {
     height: 140 * u // token-ok: component-local, 04 §5.6 "Import"
     cornerRadius: Theme.radiusL * u
     labelVisible: false
-    label: driveName
+    label: title
     detail: line
     accessibleValue: percentText
 
@@ -129,7 +132,7 @@ SettingControl {
             width: parent.width
             elide: Text.ElideRight
             textFormat: Text.PlainText      // a drive's own label: never markup
-            text: row.driveName
+            text: row.title
             color: Theme.text
             font.pixelSize: Theme.typeBody * row.u
             font.weight: Theme.weightDemiBold

@@ -7,14 +7,14 @@ import RuyaPlatform
 // for games. The frame creates it with `placeId`; its title is the place's name.
 //
 //   head     "Stop using for games…" (a drive's, connected or not: RemoveLocation, the shell asks the player) and beside it, or
-//            under it where that leaves too little room, one line on the place: "214 games · 18.4 GB · 44.5 GB free", or that the
+//            under it where that leaves too little room, one line on the place: "214 games · 18.4 GB · 44.5 GB free" ("44.5 GB free" with nothing there), or that the
 //            drive is not connected and what that means. A refusal takes the line's place, in `errorText`. A profile known to be no
 //            admin has the button dimmed; Accept then says why there
 //   grid     everything at the place (RomGameGrid, ListEntries by `location`) with the system under each title. A opens a game; a
-//            file that needs a system opens the page where it gets one. All of a drive that is away say Unavailable
+//            file that needs a system opens the page where it gets one, on that file. All of a drive that is away say Unavailable
 //
-// The page opens on the first game; Up from the first row reaches the button, Up again the tab pill. With nothing there the
-// state panel says so under the head. A game that leaves (a move, a delete) gives the focus to the one in its place. When the
+// The page opens on the first card: a file that needs a system when there is one (the door lists those first). Up from the first
+// row reaches the button, Up again the tab pill. With nothing there the state panel says so under the head. A game that leaves (a move, a delete) gives the focus to the one in its place. When the
 // place itself goes the page asks the frame to take it away, with a game's page that is over it (`popRequested`).
 RomPage {
     id: page
@@ -161,6 +161,7 @@ RomPage {
                 })
                 : page.record === null ? ""
                 : page.away ? qsTr("Not connected. Connect it to play or delete these games.")
+                : page.record.entries + page.record.needs_system === 0 ? page.settings.room(page.record)
                 : [page.settings.holds(page.record), page.settings.room(page.record)].join(" · ")
         }
     }
@@ -186,7 +187,7 @@ RomPage {
                 Sfx.navigate()
                 stopButton.forceActiveFocus()
             }
-            onOpened: card => card.systemId === "" ? page.pushRequested("needs", {})
+            onOpened: card => card.systemId === "" ? page.pushRequested("needs", { openOn: card.entryId })
                                                    : page.pushRequested("game", { entryId: card.entryId, title: card.title })
         }
     }

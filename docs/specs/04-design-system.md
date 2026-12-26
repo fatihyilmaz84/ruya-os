@@ -1280,20 +1280,24 @@ with the reason as second line, which is not dimmed (`SettingControl.detailExpla
 
 **ROM Manager.** Tabs: Systems, Storage, Import, Settings.
 
-- *Storage (built, RUY-2298;* `RomStoragePage`*):* rows 1200 x 112. A running move or check first (`RomJobRows`, 140), then
-  This console, the places with "214 games · 18.4 GB" (" · 3 need a system" after it: those files are no games, and `bytes`
-  counts them) and their free space, "Not connected" or "Read-only", then "Use a drive for games…" (84; `AddLocation`), then
-  the ended jobs under "Moves and searches" / "Taşımalar ve aramalar", read-only. A refusal is the caption under the row; a
+- *Storage (built, RUY-2298;* `RomStoragePage`*):* rows 1200 x 112. A running move or check first (`RomJobRows`, 140; a move's
+  title is where the games go, running or ended: "To SANDISK" / "SANDISK sürücüsüne", "To this console" / "Bu konsola", "To the
+  USB drive" / "USB sürücüye"; a check's is the drive), then This console, the places with "214 games · 18.4 GB" (" · 3 need a
+  system" after it: those files are no games, and `bytes` counts them) and their free space, "Not connected" or "Read-only",
+  then "Use a drive for games…" / "Oyunlar için sürücü kullan…" (84; `AddLocation`), then the ended jobs under "Moves and searches" / "Taşımalar ve aramalar", read-only. A refusal is the caption under the row; a
   profile that was refused as no admin has "Admin only" there, dimmed. Without a drive a note: "Games can also live on a USB
   drive. Plug one in to use it.". First focus: This console; after a place's page its row, and when that place is gone the row
-  that stands there now. A read that fails is the failed state (no details line) and forgets no place. Stop… asks first, in the
-  words of the kind ("Stop moving games?", "Stop looking for games?"). One `ListLocations` per page shown, whatever the number
+  that stands there now. A first read that fails is the failed state (no details line). One refused later covers nothing: the
+  places, the jobs and Stop… stay, and they are read again after 2 s, then at growing intervals up to 1 min. Stop… asks
+  first, in the words of the kind ("Stop moving games?", "Stop looking for games?"). One `ListLocations` per page shown, whatever the number
   of places; none per place.
 - *A place (built, RUY-2298, but for Move games…;* `RomPlacePage`*):* title is its name; Move games… (planned), Stop using for
   games… (not for the console; `RemoveLocation`) and the facts in one line 84 high, under the button where that leaves them
   less than two lines; a refusal takes the facts' place; the cover grid (`RomGameGrid`, one system's page has it too) 24 under
-  it with the system as second line, "Needs a system" for a file without one (A opens those files' page). Away: the Unavailable
-  pill on each, and "Not connected. Connect it to play or delete these games.". The page goes with its place.
+  it with the system as second line, "Needs a system" for a file without one (A opens those files' page, on that file).
+  With nothing there the facts are the free space alone. Away: the Unavailable pill on each, and "Not connected. Connect it to play or delete these games.". The page goes with its place.
+  From 150 % the grid slides up over the head while a card has the focus, as on one system's page; Up from the first row brings
+  back the button and the facts. Away, each card's Unavailable pill carries the state meanwhile.
 - *Choose what moves:* the Needs-a-system page. "All games" first, check marks, footer "2 of 1,070 chosen · 1.9 GB" and
   Choose where (primary). Also from a system's page with "Move games…" beside its Default app row.
 - *Choose where:* `GlassSheet` 996, rows 112; every place but the one the games are on; "Another drive…" last.

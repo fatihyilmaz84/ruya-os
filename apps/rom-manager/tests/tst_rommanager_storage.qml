@@ -418,6 +418,31 @@ Item {
             tryCompare(app.page, "title", "Needs a system")
         }
 
+        // The page of the files that need a system opens on the file that was chosen here, wherever it is in the pile.
+        function test_a_file_opens_on_its_row() {
+            const files = []
+            for (let i = 0; i < 30; ++i)
+                files.push({ id: "e" + String(i).padStart(31, "0"), title: "File " + String(i).padStart(2, "0"), system: "" })
+            RomsManage.mockPut(files)
+            drive({ ids: files.map(f => f.id) })
+            const app = makeApp()
+            openStorage(app)
+            openPlace(app, one)
+            const grid = child(app, "placeGrid")
+            tryVerify(() => grid.activeFocus && grid.count === 30)
+            grid.currentIndex = grid.indexOfKey("entryId", files[20].id)
+            keyClick(Qt.Key_Return)
+            compare(app.stack.length, 3)
+            const list = child(app, "needsList")
+            tryVerify(() => list.currentItem !== null && list.currentItem.activeFocus, 2000, "a row has the focus")
+            compare(app.page.rows[list.currentIndex].id, files[20].id)
+            const top = list.currentItem.mapToItem(list, 0, 0).y
+            verify(top >= -0.5 && top + list.currentItem.height <= list.height + 0.5, "the row is in view")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => grid.activeFocus)
+            compare(grid.items.get(grid.currentIndex).entryId, files[20].id, "Back is on the file's card")
+        }
+
         // An empty drive says so, and can still be let go.
         function test_an_empty_place() {
             drive({ ids: [] })
@@ -427,7 +452,8 @@ Item {
             tryCompare(page, "condition", "empty")
             compare(child(page, "stateSentence").text, "No games here yet.")
             verify(!child(page, "stateButton").visible)
-            tryVerify(() => child(app, "stopUsing").activeFocus || child(app, "tabBar").activeFocus)
+            compare(child(app, "placeFacts").text, "44.5 GB free", "nothing is there: only the room")
+            tryVerify(() => child(app, "stopUsing").activeFocus, 2000, "the page opens on the button")
             child(app, "tabBar").forceActiveFocus()
             keyClick(Qt.Key_Down)
             verify(child(app, "stopUsing").activeFocus, "Down reaches the button")
@@ -572,9 +598,52 @@ Item {
             const said = {}
             for (const row of jobRows(app, "runningJobs"))
                 said[row.model.jobId] = [findChild(row, "jobTitle").text, lineOf(row), findChild(row, "jobBar").visible]
-            compare(said.m1, ["SANDISK", "Moving games · 3.6 GB of 9.6 GB · 5 min left", true])
+            compare(said.m1, ["To SANDISK", "Moving games · 3.6 GB of 9.6 GB · 5 min left", true])
             compare(said.c1, ["USB drive", "Looking for games · 1 GB of 4 GB", true])
-            compare(said.m2[0], "This console", "a move to the console")
+            compare(said.m2[0], "To this console", "a move to the console")
+        }
+
+        // A move's row says where the games go, running and ended; a search's names its drive.
+        function test_a_row_says_where_the_games_go_data() {
+            return [
+                { tag: "a drive", over: {}, en: "To SANDISK", tr: "SANDISK sürücüsüne" },
+                { tag: "no label", over: { title: "" }, en: "To the USB drive", tr: "USB sürücüye" },
+                { tag: "the console", over: { location: "internal", title: "" }, en: "To this console", tr: "Bu konsola" },
+                { tag: "a search", over: { kind: "rom-check" }, en: "SANDISK", tr: "SANDISK" }
+            ]
+        }
+        function test_a_row_says_where_the_games_go(data) {
+            job(data.over)
+            ended("e1", data.over)
+            const app = makeApp()
+            openStorage(app)
+            const rows = jobRows(app, "runningJobs").concat(jobRows(app, "endedJobs"))
+            compare(rows.length, 2)
+            const titles = () => rows.map(r => findChild(r, "jobTitle").text)
+            compare(titles(), [data.en, data.en])
+            hooks.setLanguage("tr")
+            tryVerify(() => titles().every(t => t === data.tr), 2000, titles().join())
+        }
+
+        // The row that adds a drive is whole at every size, also beside "Admin only".
+        function test_the_add_row_is_whole_data() {
+            const out = []
+            for (const lang of ["en", "tr"])
+                for (const scale of [1, 1.5, 2])
+                    out.push({ tag: lang + " " + scale, lang: lang, scale: scale })
+            return out
+        }
+        function test_the_add_row_is_whole(data) {
+            hooks.setLanguage(data.lang)
+            hooks.setUiScale(data.scale)
+            const app = makeApp()
+            keyClick(Qt.Key_PageDown)
+            const row = child(app, "addDriveRow")
+            app.page.settings.notAdmin = true
+            tryVerify(() => row.visible && row.value !== "")
+            waitForRendering(app)
+            verify(!findChild(row, "label").truncated, findChild(row, "label").text)
+            verify(!findChild(row, "value").truncated, findChild(row, "value").text)
         }
 
         function test_ended_jobs_say_what_they_did_data() {
@@ -735,7 +804,7 @@ Item {
             verify(child(app, "place_" + one).detail.startsWith("1 oyun · "))
             verify(child(app, "place_" + one).detail.endsWith(" · 1 dosyaya sistem gerekiyor"))
             compare([child(app, "place_" + two).label, child(app, "place_" + two).value], ["USB sürücü", "Bağlı değil"])
-            compare(child(app, "addDriveRow").label, "Bir sürücüyü oyunlar için kullan…")
+            compare(child(app, "addDriveRow").label, "Oyunlar için sürücü kullan…")
             verify(lineOf(jobRows(app, "runningJobs")[0]).startsWith("Oyunlar taşınıyor · "))
             openPlace(app, two)
             compare(child(app, "stopUsing").text, "Oyunlar için kullanmayı bırak…")
