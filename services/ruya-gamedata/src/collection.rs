@@ -72,6 +72,9 @@ pub struct Shared {
     /// ([`Turn`]). Held while `job` is let go of, and while [`Shared::job_or_look_later`] tries it: so a try
     /// that fails is always seen by the one that kept it from the lock, and one that does not owes nothing.
     look_is_owed: Mutex<bool>,
+    /// Somebody found `job` held in [`Shared::job`] and waits for it, or did.
+    #[cfg(test)]
+    pub(crate) has_waited: AtomicBool,
     /// The identification thread's one channel (`ident.rs`, ADR-056): told the systems of the
     /// unidentified entries a write added or changed (RUY-1418: an import's new entries, a
     /// SetSystem's entries filed under another system) and the covers to fetch (RUY-1797); none
@@ -198,6 +201,8 @@ impl Shared {
             unsure: AtomicBool::new(false),
             left_inside: AtomicBool::new(false),
             look_is_owed: Mutex::new(false),
+            #[cfg(test)]
+            has_waited: AtomicBool::new(false),
             wake: OnceLock::new(),
             look: OnceLock::new(),
             copying: Mutex::new(None),
@@ -389,6 +394,10 @@ impl Shared {
 
     /// The changes' lock for an import job: a second job waits for the first to end.
     pub fn job(&self) -> Result<Turn<'_>, Status> {
+        #[cfg(test)]
+        if try_lock(&self.job).is_err() {
+            self.has_waited.store(true, Ordering::SeqCst);
+        }
         Ok(self.turn(take(&self.job)))
     }
 

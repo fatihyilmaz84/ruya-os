@@ -295,7 +295,7 @@ impl Presence {
 pub struct News {
     /// The entries whose `available` changed, as `EntriesChanged`'s `changed`.
     pub entries: ChangedIds,
-    /// The `present` or `read_only` of a location changed: `LocationsChanged`.
+    /// The `present`, `read_only` or `size` of a location changed: `LocationsChanged`.
     pub locations: bool,
 }
 
@@ -715,7 +715,8 @@ fn attach_on<'a>(
 }
 
 /// Write the size of the drive `seen` to its location `id` in the index, when that has another one; whether
-/// it did. An error, for another look: a change of the collection holds the index, or it was not written.
+/// it did. An error, for another look: it was not written, or a change of the collection holds the index, and
+/// then a look is asked for when that one ends, however long it took.
 fn keep_size(
     shared: &Shared,
     store: &mut dyn StateStore,
@@ -734,7 +735,8 @@ fn keep_size(
         return Ok(false);
     }
     // Read again under the turn of the write: the location may be another drive's, or gone.
-    let _job = shared.try_job().map_err(failed)?;
+    let job = shared.job_or_look_later();
+    let _job = job.ok_or_else(|| failed(Status::Busy))?;
     let Some(place) = outdated().map_err(failed)? else {
         return Ok(false);
     };
@@ -858,7 +860,7 @@ pub fn run(
 #[cfg(test)]
 pub(crate) mod tests {
     use std::cell::RefCell;
-    use std::sync::{mpsc, Arc};
+    use std::sync::{mpsc, Arc, Mutex};
 
     use super::{marker_text as marker, *};
     use crate::changes::MAX_SIGNAL_IDS;
@@ -1058,8 +1060,9 @@ pub(crate) mod tests {
     }
 
     /// RUY-2329: the size Devices1 has for a drive is kept in the index when the drive is attached and has
-    /// another one, told once, and stays while it is away. A look during another change of the collection
-    /// leaves it to the next one, and a drive of a size nobody knows keeps the known one.
+    /// another one, told once, and stays while it is away. An import that holds the collection for longer
+    /// than a look tries asks for a look when it ends, which writes it. A drive of a size nobody knows keeps
+    /// the known one.
     #[test]
     fn the_size_of_a_drive_is_kept_when_it_comes() {
         let c = shared(&game());
@@ -1081,12 +1084,21 @@ pub(crate) mod tests {
             let listed = c.locations(Ok(0), &Default::default()).unwrap();
             (listed[1].size, listed[1].present)
         };
+        let asked = Arc::new(Mutex::new(0));
+        let ask = Arc::clone(&asked);
+        c.on_look(Box::new(move || *ask.lock().unwrap() += 1));
         see(&c, &[sized(64_000_000_000)]);
-        let turn = c.try_job().unwrap();
+        let import = c.job().unwrap();
         assert_eq!(look(), (true, true), "attached, and to be looked at again");
+        for _ in RETRY_AFTER {
+            assert_eq!(look(), (true, false));
+        }
         assert_eq!(size(), (0, true));
-        drop(turn);
+        assert_eq!(*asked.lock().unwrap(), 0, "while the import runs");
+        drop(import);
+        assert_eq!(*asked.lock().unwrap(), 1, "when it ends");
         assert_eq!(look(), (false, true));
+        assert_eq!(*asked.lock().unwrap(), 1, "none is owed any more");
         assert_eq!(size(), (64_000_000_000, true));
         assert_eq!(look(), (false, false), "nothing to write or to tell");
         see(&c, &[]);
