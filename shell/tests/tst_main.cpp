@@ -584,6 +584,15 @@ static QString checkLibraryItemRecord()
     const LibraryItem lonely = libraryItemFromRecord(noPorts);
     if (!lonely.romPorts.isEmpty() || lonely.romSize != 0)
         problem += QStringLiteral(" a ROM without rom_ports or rom_size has some");
+    // An installation says which location a ROM is on (RUY-2329); the other sources have none.
+    const QVariantMap away{{QStringLiteral("id"), QStringLiteral("rom:aa")},
+                           {QStringLiteral("available"), false},
+                           {QStringLiteral("location"), QStringLiteral("internal")}};
+    const QVariantMap placed = libraryInstallationFromRecord(away).toVariant();
+    if (placed.value(QStringLiteral("location")) != QLatin1String("internal") || placed.value(QStringLiteral("available")).toBool())
+        problem += QStringLiteral(" an installation's location or available is not read");
+    if (!libraryInstallationFromRecord({}).location.isEmpty())
+        problem += QStringLiteral(" an installation without a location has one");
     return problem.trimmed();
 }
 

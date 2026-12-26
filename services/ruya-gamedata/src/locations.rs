@@ -26,6 +26,10 @@
 //! ([`Attached::in_doubt`]). It is asked for when that change ends (`collection::Placing`), however long
 //! that took.
 //!
+//! **The size** of a location's drive, Devices1's, is kept in the index ([`keep_size`]), so that two drives
+//! of one name can be told apart while one is away. AddLocation writes it, and a look that attaches the
+//! drive writes it again when it is another one.
+//!
 //! **Presence** is the unique id of the drive's mount (`STATX_MNT_ID_UNIQUE`, `ruya_fs`), as it was when
 //! it was attached. Every open compares it ([`open_attached`]): another drive under the same name, and
 //! the same drive mounted again, have another one. Without such ids (before Linux 6.8) no drive is
@@ -52,13 +56,14 @@ use ruya_fd_door::open::{open_below, Below, Opener, ViewFd, ViewOpener};
 use ruya_fs::{Dir, Space};
 
 use crate::changes::ChangedIds;
-use crate::collection::Shared;
+use crate::collection::{IndexWrite, Shared};
 use crate::drive_sets::{self, DriveSets, Settled};
 use crate::fsio::{SetFolders, StateStore};
-use crate::index::{Entry, Index, Place};
+use crate::index::{Change, Entry, Index, Place, PlaceChange};
 use crate::layout;
 use crate::pending;
 use crate::room::Disk;
+use crate::status::Status;
 use crate::volume::Volume;
 
 /// The console's folder on a drive: the one folder of it the console writes in. The import helper leaves
@@ -125,6 +130,8 @@ pub struct Seen {
     /// The Devices1 volume id.
     pub volume: String,
     pub fs_uuid: String,
+    /// Its total size (`Volume::size`).
+    pub size: u64,
     /// The name of its mount point in the media folder.
     pub folder: String,
 }
@@ -137,6 +144,7 @@ impl Seen {
         Some(Seen {
             volume: volume.id.clone(),
             fs_uuid: volume.fs_uuid.clone(),
+            size: volume.size,
             folder: volume.media_name(media)?.to_owned(),
         })
     }
@@ -287,7 +295,7 @@ impl Presence {
 pub struct News {
     /// The entries whose `available` changed, as `EntriesChanged`'s `changed`.
     pub entries: ChangedIds,
-    /// The `present` or `read_only` of a location changed: `LocationsChanged`.
+    /// The `present`, `read_only` or `size` of a location changed: `LocationsChanged`.
     pub locations: bool,
 }
 
@@ -706,10 +714,50 @@ fn attach_on<'a>(
     Ok(found)
 }
 
+/// Write the size of the drive `seen` to its location `id` in the index, when that has another one; whether
+/// it did. An error, for another look: it was not written, or a change of the collection holds the index, and
+/// then a look is asked for when that one ends, however long it took.
+fn keep_size(
+    shared: &Shared,
+    store: &mut dyn StateStore,
+    id: &str,
+    seen: &Seen,
+) -> Result<bool, String> {
+    let outdated = || -> Result<Option<Place>, Status> {
+        let c = shared.read()?;
+        let its = |p: &&Place| p.id == id && p.fs_uuid == seen.fs_uuid;
+        let place = c.index()?.places().iter().find(its);
+        let is_known = |p: &&Place| seen.size == 0 || p.size == seen.size;
+        Ok(place.filter(|p| !is_known(p)).cloned())
+    };
+    let failed = |status: Status| status.as_str().to_owned();
+    if outdated().map_err(failed)?.is_none() {
+        return Ok(false);
+    }
+    // Read again under the turn of the write: the location may be another drive's, or gone.
+    let job = shared.job_or_look_later();
+    let _job = job.ok_or_else(|| failed(Status::Busy))?;
+    let Some(place) = outdated().map_err(failed)? else {
+        return Ok(false);
+    };
+    let place = Place {
+        size: seen.size,
+        ..place
+    };
+    let change = Change {
+        place: Some(PlaceChange::Put(place)),
+        ..Change::default()
+    };
+    match shared.write(change, store) {
+        IndexWrite::Written => Ok(true),
+        IndexWrite::NotWritten(why) | IndexWrite::Unknown(why) => Err(why),
+    }
+}
+
 /// Look at every location of the index on the volumes Devices1 listed last (module docs), and tell
-/// `announce` what changed, once for each drive; whether a drive did not open or read, or a set the plan
-/// in `store` names there is not settled, so that another look may do it. Blocking, for as long as a
-/// drive takes; no lock another call waits for is held meanwhile.
+/// `announce` what changed, once for each drive; whether a drive did not open or read, a set the plan
+/// in `store` names there is not settled, or its size is not kept, so that another look may do it.
+/// Blocking, for as long as a drive takes; no lock another call waits for is held meanwhile.
 pub fn look(
     shared: &Shared,
     drives: &impl DriveSource,
@@ -746,12 +794,21 @@ pub fn look(
                 }
             }
             let attached = found.is_ok();
+            let is_resized = attached && {
+                let kept = keep_size(shared, store, &place.id, seen);
+                kept.unwrap_or_else(|why| {
+                    eprintln!("ruya-gamedata: the size of a drive is not kept yet: {why}");
+                    unread = true;
+                    false
+                })
+            };
             let news = shared.change_presence(|presence| match &found {
                 Ok(found) => presence.attach_found(&place.id, found.at.clone(), &found.settled),
                 Err(_) => presence.detach(&place.id, seen),
             });
             drop(found);
-            if let Ok(news) = news {
+            if let Ok(mut news) = news {
+                news.locations |= is_resized;
                 announce(news);
             }
             if attached {
@@ -803,7 +860,7 @@ pub fn run(
 #[cfg(test)]
 pub(crate) mod tests {
     use std::cell::RefCell;
-    use std::sync::{mpsc, Arc};
+    use std::sync::{mpsc, Arc, Mutex};
 
     use super::{marker_text as marker, *};
     use crate::changes::MAX_SIGNAL_IDS;
@@ -1000,6 +1057,58 @@ pub(crate) mod tests {
     fn reach(shared: &Shared, n: u8) -> Reach {
         let c = shared.read().unwrap();
         c.reach(c.index().unwrap().get(&id(n)).unwrap())
+    }
+
+    /// RUY-2329: the size Devices1 has for a drive is kept in the index when the drive is attached and has
+    /// another one, told once, and stays while it is away. An import that holds the collection for longer
+    /// than a look tries asks for a look when it ends, which writes it. A drive of a size nobody knows keeps
+    /// the known one.
+    #[test]
+    fn the_size_of_a_drive_is_kept_when_it_comes() {
+        let c = shared(&game());
+        let drives = Drives::new();
+        drives.mount("STICK", 7, &marker(PLACE), &[("nes", id(2))]);
+        let state = tempfile::tempdir().unwrap();
+        let mut store = StateDir::open(state.path()).unwrap();
+        let mut look = || {
+            let news = RefCell::new(Vec::new());
+            let again = look(&c, &drives, &mut store, &|n| news.borrow_mut().push(n));
+            (again, news.into_inner().iter().any(|n| n.locations))
+        };
+        let sized = |size| Volume {
+            size,
+            ..volume("sdb1", PLACE_UUID, "STICK")
+        };
+        let size = || {
+            let c = c.read().unwrap();
+            let listed = c.locations(Ok(0), &Default::default()).unwrap();
+            (listed[1].size, listed[1].present)
+        };
+        let asked = Arc::new(Mutex::new(0));
+        let ask = Arc::clone(&asked);
+        c.on_look(Box::new(move || *ask.lock().unwrap() += 1));
+        see(&c, &[sized(64_000_000_000)]);
+        let import = c.job().unwrap();
+        assert_eq!(look(), (true, true), "attached, and to be looked at again");
+        for _ in RETRY_AFTER {
+            assert_eq!(look(), (true, false));
+        }
+        assert_eq!(size(), (0, true));
+        assert_eq!(*asked.lock().unwrap(), 0, "while the import runs");
+        drop(import);
+        assert_eq!(*asked.lock().unwrap(), 1, "when it ends");
+        assert_eq!(look(), (false, true));
+        assert_eq!(*asked.lock().unwrap(), 1, "none is owed any more");
+        assert_eq!(size(), (64_000_000_000, true));
+        assert_eq!(look(), (false, false), "nothing to write or to tell");
+        see(&c, &[]);
+        assert_eq!(size(), (64_000_000_000, false), "kept while it is away");
+        let text = std::fs::read_to_string(state.path().join("index.json")).unwrap();
+        let (again, _) = Index::parse(&text, &systems()).unwrap();
+        assert_eq!(again.places()[0].size, 64_000_000_000, "after a restart");
+        see(&c, &[sized(0)]);
+        assert_eq!(look(), (false, true));
+        assert_eq!(size(), (64_000_000_000, true));
     }
 
     /// ADR-048 A42 points 4 and 6: the drive with the location's UUID and marker is attached, the

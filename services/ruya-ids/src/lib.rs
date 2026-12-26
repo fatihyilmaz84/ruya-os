@@ -150,6 +150,15 @@ pub const NEEDS_SYSTEM_DIR: &str = "needs-system";
 /// folder of a drive the console writes in.
 pub const LOCATION_HOME: &str = "RuyaOS/ROMs";
 
+/// The location id of the console's own ROM collection (ADR-048 A12.1 point 1).
+pub const INTERNAL_LOCATION: &str = "internal";
+
+/// The id of a location of the ROM collection: [`INTERNAL_LOCATION`], or a drive's, 32 lowercase hex
+/// digits (the entry ids' form). Never a path or a volume.
+pub fn valid_location_id(id: &str) -> bool {
+    id == INTERNAL_LOCATION || valid_entry_id(id)
+}
+
 /// A ROM entry id (ADR-048 A8): what `entry_id_from` makes, `2 * ENTRY_ID_BYTES` lowercase hex
 /// digits, so it is safe as a folder name and inside an item id.
 pub fn valid_entry_id(id: &str) -> bool {
@@ -793,6 +802,25 @@ mod tests {
             "../../etc/passwd/../../../ab",
         ] {
             assert!(!valid_entry_id(bad), "{bad:?}");
+        }
+    }
+
+    /// RUY-2329: the console, or a drive's id; never another word, a path or a volume.
+    #[test]
+    fn a_location_is_the_console_or_an_id() {
+        let drive = "0a".repeat(16);
+        for id in [INTERNAL_LOCATION, &drive] {
+            assert!(valid_location_id(id), "{id}");
+        }
+        for bad in [
+            "",
+            "Internal",
+            "sdb1",
+            "/run/media/x",
+            &drive[1..],
+            &drive.to_uppercase(),
+        ] {
+            assert!(!valid_location_id(bad), "{bad:?}");
         }
     }
 

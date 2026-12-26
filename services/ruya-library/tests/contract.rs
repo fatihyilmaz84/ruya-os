@@ -122,6 +122,7 @@ fn library1_item_records_have_the_documented_keys() {
             members: 3,
             discs: 2,
             available,
+            location: (n == 2).then(|| "d0".repeat(16)),
             sha1: None,
             size: 1 << 33,
             ports: if n == 1 {
@@ -221,7 +222,7 @@ fn baseline() -> serde_json::Value {
 }
 
 /// RUY-144: ruya-library calls GameData1's ListEntries and nothing else of an internal service
-/// (its per-method allow-list): never CountEntries or EntriesOn (the shell's, ADR-048 A11 point 3)
+/// (its per-method allow-list): never CountEntries (the shell's, ADR-048 A11 point 3)
 /// and never OpenEntry (no ROM fd reaches the library). Of Profiles1 it calls ListGuests (the
 /// guest rule of the all-profiles Play with layer, RUY-1413) and, with it, ListProfiles (who
 /// exists, ADR-062), and reads no property. The lint holds the bus policy to this table; this holds
@@ -249,7 +250,7 @@ fn the_library_may_call_list_entries_and_the_two_profile_lists_only() {
     for entry in std::fs::read_dir(src).unwrap() {
         let path = entry.unwrap().path();
         let text = std::fs::read_to_string(&path).unwrap();
-        for member in ["CountEntries", "EntriesOn", "OpenEntry", "ListSystems"] {
+        for member in ["CountEntries", "OpenEntry", "ListSystems"] {
             assert!(
                 !text.contains(member),
                 "{} names GameData1.{member}",

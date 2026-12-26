@@ -356,20 +356,33 @@ fn every_served_table_equals_its_record_block() {
         "ManageEntry holds every Entry key with its signature"
     );
     // GameData1 serves the manager's records with these blocks (RUY-1366): the door's tables
-    // equal them too, so what GameData1 serves is what the door keeps.
-    for (name, table) in [
-        ("ManageEntry", ENTRY_KEYS),
-        ("Location", LOCATION_KEYS),
-        ("Candidate", CANDIDATE_KEYS),
-        ("KeptEntry", KEPT_KEYS),
-        ("Settings", SETTINGS_KEYS),
+    // equal them too, so what GameData1 serves is what the door keeps, but a drive's `size`, which is
+    // the shell's (RUY-2329).
+    for (name, table, own) in [
+        ("ManageEntry", ENTRY_KEYS, None),
+        ("Location", LOCATION_KEYS, Some(("size", "t"))),
+        ("Candidate", CANDIDATE_KEYS, None),
+        ("KeptEntry", KEPT_KEYS, None),
+        ("Settings", SETTINGS_KEYS, None),
     ] {
+        let mut kept = pairs(table);
+        if let Some((key, signature)) = own {
+            assert!(
+                kept.insert((key.to_owned(), signature.to_owned())),
+                "the door's {name} has {key}"
+            );
+        }
         assert_eq!(
             block("org.ruyaos.GameData1.xml", name),
-            pairs(table),
+            kept,
             "GameData1 {name}"
         );
     }
+    // Nor does a job say where a move's games come from.
+    let jobs = block("org.ruyaos.GameData1.xml", "Job");
+    let from = ("from".to_owned(), "s".to_owned());
+    assert!(jobs.contains(&from), "GameData1's Job has from");
+    assert!(!pairs(JOB_KEYS).contains(&from), "the door's has from");
 }
 
 /// What Saves1 serves is what the saves door keeps: each of its tables is Saves1's block, but for the app's name,
@@ -707,8 +720,8 @@ fn pairs(table: Table) -> BTreeSet<(String, String)> {
 
 /// ListRoms serves GameData1's Entry records rebuilt from its table (ADR-048 A10 point 9, A12.2
 /// point 2): both files document the same Entry record, key for key, but `art_snap` and `art_title`,
-/// which are the console's own (A35 point 13): no door's record names them. The table is that
-/// block, each key with its signature.
+/// which are the console's own (A35 point 13): no door's record names them, and `location`, which
+/// only a manager sees (RUY-2329). The table is that block, each key with its signature.
 #[test]
 fn list_roms_documents_gamedata1s_entry_record() {
     let ours = parse_records(&read_contract(FILE)).expect("Platform1 parses");
@@ -724,6 +737,7 @@ fn list_roms_documents_gamedata1s_entry_record() {
             assert!(!table.iter().any(|(key, _)| *key == own), "{name}: {own}");
         }
     }
+    assert!(shared.remove("location").is_some(), "GameData1's location");
     assert_eq!(ours["Entry"], shared);
     assert_eq!(
         block(FILE, "Entry"),

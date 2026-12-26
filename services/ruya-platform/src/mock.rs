@@ -771,6 +771,8 @@ struct MockJob {
     kind: &'static str,
     /// Where its games go: [`INTERNAL`] or [`DRIVE_LOCATION`].
     location: &'static str,
+    /// Where a move's games come from, as GameData1's `from`: the other of the two; "" for an import.
+    from: &'static str,
     state: JobState,
     status: String,
     started: i64,
@@ -782,6 +784,9 @@ const MOCK_FREE: u64 = 64 << 30;
 
 /// The name of the mock's drive.
 const MOCK_DRIVE: &str = "Mock drive";
+
+/// Its total size, also while it is away (128 GiB).
+const MOCK_DRIVE_SIZE: u64 = 128 << 30;
 
 /// What an import of the mock that ended `ok` counts, each count its own number (Platform1Mock.xml's
 /// FinishJob); a job that ended otherwise counts nothing.
@@ -863,6 +868,7 @@ impl MockJob {
             path: None,
             rom: Some(RomJobPart {
                 location: self.location.to_owned(),
+                from: self.from.to_owned(),
                 counts,
             }),
         }
@@ -879,7 +885,6 @@ impl MockEntry {
     fn manage_record(&self) -> ManageRecord {
         let mut record: ManageRecord = self.record().into_iter().collect();
         let extra = [
-            ("location", Value::from(self.location)),
             (
                 "match",
                 Value::from(self.matched.clone().unwrap_or_default()),
@@ -924,6 +929,8 @@ impl MockEntry {
             ("members", Some(Value::from(members))),
             ("discs", Some(Value::from(self.discs))),
             ("available", Some(Value::from(self.available))),
+            // GameData1 has it for the console (RUY-2329); the ROM door tells no app which drive a game is on.
+            ("location", Some(Value::from(self.location))),
             ("identified", Some(Value::from(self.matched.is_some()))),
             // Its cover's token, "" without one (RUY-1798).
             (
@@ -1235,6 +1242,11 @@ impl MockGameData {
                 id: format!("job-{}", m.next_job),
                 kind,
                 location,
+                from: match (kind, location) {
+                    (ROM_MOVE, INTERNAL) => DRIVE_LOCATION,
+                    (ROM_MOVE, _) => INTERNAL,
+                    _ => "",
+                },
                 state: JobState::Running,
                 status: String::new(),
                 started: epoch_now(),
@@ -1632,7 +1644,7 @@ impl GameDataManage for MockGameData {
         let drive = self.with_manage(|m| m.drive)?;
         let present = drive != MockDrive::Absent;
         let read_only = drive == MockDrive::ReadOnly;
-        let mut rows = vec![(INTERNAL, "", INTERNAL, true, false, MOCK_FREE)];
+        let mut rows = vec![(INTERNAL, "", INTERNAL, true, false, MOCK_FREE, 0)];
         if drive != MockDrive::None {
             // GameData1: 0 while nothing can be written there.
             let free = if present && !read_only { MOCK_FREE } else { 0 };
@@ -1643,9 +1655,10 @@ impl GameDataManage for MockGameData {
                 present,
                 read_only,
                 free,
+                MOCK_DRIVE_SIZE,
             ));
         }
-        let record = |(id, name, kind, present, read_only, free)| {
+        let record = |(id, name, kind, present, read_only, free, size)| {
             let here = || entries.iter().filter(|e| e.location == id);
             let needs_system = here().filter(|e| e.system.is_empty()).count();
             let count = u32::try_from(here().count() - needs_system).unwrap_or(u32::MAX);
@@ -1662,6 +1675,7 @@ impl GameDataManage for MockGameData {
                     "bytes",
                     Value::from(here().map(MockEntry::bytes).sum::<u64>()),
                 ),
+                ("size", Value::from(size)),
                 ("free", Value::from(free)),
             ])
         };

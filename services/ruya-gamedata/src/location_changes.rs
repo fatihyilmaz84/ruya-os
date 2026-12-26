@@ -441,9 +441,10 @@ fn add_by_steps(
     };
 
     let place = match &verdict {
-        Verdict::Its(place) | Verdict::Wiped(place) => place.clone(),
-        Verdict::Moved(place) => Place {
+        Verdict::Its(place) => place.clone(),
+        Verdict::Wiped(place) | Verdict::Moved(place) => Place {
             fs_uuid: seen.fs_uuid.clone(),
+            size: seen.size,
             ..place.clone()
         },
         Verdict::Marked(id) => new_place(id.clone(), name, seen),
@@ -528,6 +529,7 @@ fn new_place(id: String, name: &str, seen: &Seen) -> Place {
         id,
         name: name.to_owned(),
         fs_uuid: seen.fs_uuid.clone(),
+        size: seen.size,
     }
 }
 
@@ -622,7 +624,7 @@ mod tests {
 
     use super::*;
     use crate::index::INTERNAL_LOCATION;
-    use crate::jobs::{JOBS_FILE, JOBS_FORMAT};
+    use crate::jobs::{Goes, JOBS_FILE, JOBS_FORMAT};
     use crate::locations::marker_text;
     use crate::locations::tests::{look_at, see, Drives, OTHER_UUID};
     use crate::locations::Reach;
@@ -631,6 +633,9 @@ mod tests {
         art_files, changed, crashed, id, planted, volume, with_art, World, MEDIA, PLACE, PLACE_UUID,
     };
     use ruya_jobs::record::ROM_IMPORT;
+
+    /// The size of a drive that is plugged in.
+    const DRIVE_BYTES: u64 = 64_000_000_000;
 
     /// A console with a needs-system set (`games[0]`) and a nes file (`games[1]`), and its drives.
     struct Bench {
@@ -685,7 +690,10 @@ mod tests {
             std::fs::create_dir_all(self.root(folder)).unwrap();
             let mount = 100 + self.listed.len() as u64;
             self.drives.mounts.borrow_mut().insert(folder.into(), mount);
-            let v = volume(&format!("v-{folder}"), fs_uuid, folder);
+            let v = Volume {
+                size: DRIVE_BYTES,
+                ..volume(&format!("v-{folder}"), fs_uuid, folder)
+            };
             self.listed.push(v.clone());
             see(&self.w.collection, &self.listed);
             v
@@ -843,6 +851,7 @@ mod tests {
             (listed[1].name.as_str(), listed[1].present),
             ("STICK", true)
         );
+        assert_eq!(listed[1].size, DRIVE_BYTES);
         drop(c);
         let rel = |p: &Path| p.strip_prefix(b.root("STICK")).unwrap().to_owned();
         let files: Vec<PathBuf> = tree(&b.root("STICK"))
@@ -1312,7 +1321,9 @@ mod tests {
             assert_eq!(b.places(), [(PLACE.into(), OTHER_UUID.into())]);
             assert_eq!([b.reach(0), b.reach(1)], [Reach::Gone, Reach::Here]);
             assert_eq!(tree(&b.root("COPY")), before);
-            assert_eq!(b.w.reread().places()[0].name, "STICK", "the name it had");
+            let place = b.w.reread().places()[0].clone();
+            assert_eq!(place.name, "STICK", "the name it had");
+            assert_eq!(place.size, DRIVE_BYTES, "the drive it is on now");
         }
     }
 
@@ -1544,7 +1555,7 @@ mod tests {
             .start(
                 ROM_IMPORT,
                 "p1",
-                ("STICK", crate::index::INTERNAL_LOCATION),
+                Goes::to("STICK", crate::index::INTERNAL_LOCATION),
                 0,
                 0,
             )

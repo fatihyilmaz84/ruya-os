@@ -65,6 +65,7 @@ struct LibraryInstallation
     QString version;       // its display version; "" when unknown
     bool available = true; // it can start now
     bool preferred = false; // Play uses it
+    QString location;      // a ROM's place: "internal" or a GameData1 location's id, there or not; "" when not said
 
     QVariantMap toVariant() const
     {
@@ -77,6 +78,7 @@ struct LibraryInstallation
             {QStringLiteral("version"), version},
             {QStringLiteral("available"), available},
             {QStringLiteral("preferred"), preferred},
+            {QStringLiteral("location"), location},
         };
     }
 };

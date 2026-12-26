@@ -35,7 +35,8 @@ class GameData : public QObject
     Q_PROPERTY(bool mock READ isMock CONSTANT)
     // The import, move and check jobs (ListJobs read once when the singleton is made, then JobChanged), oldest
     // first, each gameDataJobRecord(): the Job record in camelCase with `service` "gamedata" and
-    // `mine` (started for the active profile; recomputed when it changes).
+    // `mine` (started for the active profile; recomputed when it changes). A move's games go from `from`, one location
+    // or "" for several, to `location`.
     Q_PROPERTY(QVariantList jobs READ jobs NOTIFY jobsChanged)
     // Whether `jobs` is what the service says: true when the newest read of its job table was answered; false before the
     // first answer, while a read is open, after a failed one and when the service is lost (a job that ran is then
@@ -93,7 +94,8 @@ public:
     Q_INVOKABLE quint64 jobProblems(const QString &job);
     // CancelJob for the active profile (an admin may cancel any job). Answered by cancelJobFinished.
     Q_INVOKABLE quint64 cancelJob(const QString &job);
-    // ListLocations: the Location records (`free` is already net of the import's reserve).
+    // ListLocations: the Location records (`free` is already net of the import's reserve; `size` is the total size of
+    // a location's drive, also while it is away, 0 when it is not known and for the console).
     // Answered by locationsFinished.
     Q_INVOKABLE quint64 listLocations();
     // LocationDrives: { volume, location, state } for each drive that is plugged in: `state` "free", "added",
@@ -155,7 +157,7 @@ public:
     Q_INVOKABLE void mockSetDrives(const QVariantMap &drives);
     // Another drive, with nothing on it, has the volume id `volume` now; the location that was on it is away.
     Q_INVOKABLE void mockSwapDrive(const QString &volume);
-    // What a location on `volume` is: { name, entries, bytes, free }, each only when given (MockGameDataBackend::setDriveFacts).
+    // What a location on `volume` is: { name, entries, bytes, free, size }, each only when given (MockGameDataBackend::setDriveFacts).
     Q_INVOKABLE void mockSetDriveFacts(const QString &volume, const QVariantMap &facts);
     // What the next checks find beside the games: { added, bytes, duplicates, problems } (MockGameDataBackend::setCheck).
     Q_INVOKABLE void mockSetCheck(const QVariantMap &check);

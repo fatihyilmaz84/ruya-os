@@ -72,6 +72,9 @@ pub struct Shared {
     /// ([`Turn`]). Held while `job` is let go of, and while [`Shared::job_or_look_later`] tries it: so a try
     /// that fails is always seen by the one that kept it from the lock, and one that does not owes nothing.
     look_is_owed: Mutex<bool>,
+    /// Somebody found `job` held in [`Shared::job`] and waits for it, or did.
+    #[cfg(test)]
+    pub(crate) has_waited: AtomicBool,
     /// The identification thread's one channel (`ident.rs`, ADR-056): told the systems of the
     /// unidentified entries a write added or changed (RUY-1418: an import's new entries, a
     /// SetSystem's entries filed under another system) and the covers to fetch (RUY-1797); none
@@ -198,6 +201,8 @@ impl Shared {
             unsure: AtomicBool::new(false),
             left_inside: AtomicBool::new(false),
             look_is_owed: Mutex::new(false),
+            #[cfg(test)]
+            has_waited: AtomicBool::new(false),
             wake: OnceLock::new(),
             look: OnceLock::new(),
             copying: Mutex::new(None),
@@ -389,6 +394,10 @@ impl Shared {
 
     /// The changes' lock for an import job: a second job waits for the first to end.
     pub fn job(&self) -> Result<Turn<'_>, Status> {
+        #[cfg(test)]
+        if try_lock(&self.job).is_err() {
+            self.has_waited.store(true, Ordering::SeqCst);
+        }
         Ok(self.turn(take(&self.job)))
     }
 
@@ -605,13 +614,10 @@ pub(crate) fn unidentified_systems<'a>(entries: impl Iterator<Item = &'a Entry>)
     systems.into_iter().map(str::to_owned).collect()
 }
 
-/// The volume id of the internal collection (/var/lib/ruyaos/roms). A Devices1 volume id is a
-/// udisks object path, so none is this.
-pub const INTERNAL_VOLUME: &str = "internal";
-/// The longest volume id `EntriesOn` and `Import` take, in bytes.
+/// The longest volume id `Import`, `Scan` and `AddLocation` take, in bytes.
 pub const MAX_VOLUME_ID: usize = 256;
 
-/// A volume id of `EntriesOn` and `Import`: not empty, at most `MAX_VOLUME_ID` bytes, plain text.
+/// A volume id of `Import`, `Scan` and `AddLocation`: not empty, at most `MAX_VOLUME_ID` bytes, plain text.
 pub fn valid_volume_id(volume: &str) -> bool {
     !volume.is_empty() && volume.len() <= MAX_VOLUME_ID && ruya_ids::plain_text(volume)
 }
@@ -663,6 +669,8 @@ pub struct Location {
     /// How many more need one (ADR-048 A20 point 8): `entries` plus this is every entry.
     pub needs_system: u32,
     pub bytes: u64,
+    /// The drive's total size when it was last there (`Place::size`); 0 for the internal one.
+    pub size: u64,
     pub free: u64,
 }
 
@@ -855,6 +863,7 @@ impl Collection {
                 entries: u32::try_from(held.games).unwrap_or(u32::MAX),
                 needs_system: u32::try_from(held.needs_system).unwrap_or(u32::MAX),
                 bytes: held.bytes,
+                size: 0,
                 free: 0,
             }
         };
@@ -868,6 +877,7 @@ impl Collection {
             Location {
                 present: at.is_some(),
                 read_only: at.is_some_and(|at| at.read_only),
+                size: place.size,
                 free: on_drives.get(&place.id).copied().unwrap_or(0),
                 ..location(&place.id, &place.name, LocationKind::Drive)
             }
@@ -884,33 +894,6 @@ impl Collection {
             .filter(|(_, at)| !at.read_only)
             .map(|(id, at)| (id, at.mounted()))
             .collect()
-    }
-
-    /// The ids of `ids` that name an entry and are on `volume`, each once, in the order asked: the
-    /// internal collection's on [`INTERNAL_VOLUME`], a drive's on the volume its location is attached
-    /// on, and on none while it is away. An entry is at one location, whole, so all its members are on
-    /// that volume. `InvalidArgument` for a volume id that is empty, longer than
-    /// `MAX_VOLUME_ID` or not plain text, for an id that is not an entry id, or for more than
-    /// `MAX_PAGE` ids. An id no entry has, or a volume that holds nothing, is not an error.
-    pub fn entries_on(&self, volume: &str, ids: &[String]) -> Result<Vec<String>, Status> {
-        if !valid_volume_id(volume)
-            || ids.len() > MAX_PAGE
-            || !ids.iter().all(|id| ruya_ids::valid_entry_id(id))
-        {
-            return Err(Status::InvalidArgument);
-        }
-        let index = self.index()?;
-        let volume_of = |entry: &Entry| match entry.place() {
-            None => Some(INTERNAL_VOLUME),
-            Some(place) => self.presence.at(place).map(|at| at.seen.volume.as_str()),
-        };
-        let mut seen = HashSet::new();
-        Ok(ids
-            .iter()
-            .filter(|id| seen.insert(id.as_str()))
-            .filter(|id| index.served(id).and_then(volume_of) == Some(volume))
-            .cloned()
-            .collect())
     }
 
     /// The members of entry `id`, where they are, in the record's order: `InvalidArgument`
@@ -1090,52 +1073,15 @@ mod tests {
         assert_eq!(c.count(&Filter::default()), Ok((2, u64::MAX)));
     }
 
-    #[test]
-    fn entries_on_answers_the_entries_the_volume_holds_in_the_order_asked() {
-        let c = collection(&[entry_json(1, "nes", "A", 1), entry_json(2, "psx", "B", 3)]);
-        // Every entry is in the internal collection and on no other volume (no locations yet).
-        let ask = vec![id(2), id(9), id(1), id(2)];
-        assert_eq!(c.entries_on(INTERNAL_VOLUME, &ask), Ok(vec![id(2), id(1)]));
-        assert_eq!(
-            c.entries_on("/org/freedesktop/UDisks2/block_devices/sdb1", &ask),
-            Ok(vec![])
-        );
-        assert_eq!(c.entries_on(INTERNAL_VOLUME, &[]), Ok(vec![]));
-    }
-
-    #[test]
-    fn entries_on_refuses_what_is_not_of_its_form() {
-        let c = collection(&[entry_json(1, "nes", "A", 1)]);
-        let too_many: Vec<String> = (0..=MAX_PAGE).map(|_| id(1)).collect();
-        let cases: Vec<(String, Vec<String>)> = vec![
-            (String::new(), vec![id(1)]),
-            ("v".repeat(MAX_VOLUME_ID + 1), vec![id(1)]),
-            ("a\x07b".into(), vec![id(1)]),
-            (INTERNAL_VOLUME.into(), vec!["../x".into()]),
-            (INTERNAL_VOLUME.into(), vec!["AB".repeat(16)]),
-            (INTERNAL_VOLUME.into(), too_many),
-        ];
-        for (volume, ids) in cases {
-            assert_eq!(
-                c.entries_on(&volume, &ids),
-                Err(Status::InvalidArgument),
-                "{volume:?} {} ids",
-                ids.len()
-            );
-        }
-        // At the limits it answers.
-        let at_limit: Vec<String> = (0..MAX_PAGE).map(|_| id(1)).collect();
-        assert_eq!(
-            c.entries_on(&"v".repeat(MAX_VOLUME_ID), &at_limit),
-            Ok(vec![])
-        );
-    }
+    /// The size of the drive of [`stick`].
+    const DRIVE_BYTES: u64 = 64_000_000_000;
 
     /// The location [`on_drive`]'s entries are at, and the volume of its drive.
     fn stick() -> (String, Seen) {
         let seen = Seen {
             volume: "usb".into(),
             fs_uuid: "6257-3969".into(),
+            size: DRIVE_BYTES,
             folder: "STICK".into(),
         };
         (id(0xa), seen)
@@ -1146,7 +1092,8 @@ mod tests {
         let (place, seen) = stick();
         let on_drive = on_drive.iter().map(|e| placed(e, &place));
         let entries: Vec<String> = inside.iter().cloned().chain(on_drive).collect();
-        let places = [place_json(&place, "STICK", &seen.fs_uuid)];
+        let known = format!(r#", "size": {DRIVE_BYTES}}}"#);
+        let places = [place_json(&place, "STICK", &seen.fs_uuid).replace('}', &known)];
         let (index, left_out) = Index::parse(&doc_with(&places, &entries), &systems()).unwrap();
         assert!(left_out.is_empty(), "{left_out:?}");
         Collection::new(systems(), Ok(index))
@@ -1158,6 +1105,7 @@ mod tests {
         let volume = Volume {
             id: seen.volume.clone(),
             fs_uuid: seen.fs_uuid.clone(),
+            size: seen.size,
             label: String::new(),
             filesystem: "exfat".into(),
             removable: true,
@@ -1187,26 +1135,36 @@ mod tests {
             .unwrap()
     }
 
-    /// ADR-048 A11 point 3, owner 2026-11-29: a set is on a volume only when ALL its members are.
-    /// A set is never split (A42): all of it is on its location's volume, and on no other one, for as
-    /// long as the drive is attached.
+    /// ADR-048 A11 point 3: which of the games that are open (HeldOpen's ids) are at a drive's location,
+    /// with their titles, before an eject and after a pull alike: the answer is the same while the drive is
+    /// away. A set is one entry of it, and an id no entry has is none.
     #[test]
-    fn a_set_is_on_a_volume_only_when_all_its_members_are() {
+    fn the_open_games_of_a_drive_are_told_there_or_not() {
         let inside = [entry_json(1, "psx", "Three discs", 3)];
         let c = Shared::new(on_drive(
             &inside,
-            &[entry_json(2, "psx", "On the drive", 3)],
+            &[
+                entry_json(2, "psx", "On the drive", 3),
+                entry_json(3, "psx", "Not open", 1),
+            ],
         ));
-        let on = |volume: &str| c.read().unwrap().entries_on(volume, &[id(1), id(2)]);
-        assert_eq!(on(INTERNAL_VOLUME), Ok(vec![id(1)]));
-        assert_eq!(on("usb"), Ok(vec![]), "the drive is away");
-        plug_in(&c, false, &[]);
-        assert_eq!(on("usb"), Ok(vec![id(2)]));
-        assert_eq!(on(INTERNAL_VOLUME), Ok(vec![id(1)]));
-        assert_eq!(on("other"), Ok(vec![]));
-        assert_eq!(on(&stick().0), Ok(vec![]), "a location's id is no volume");
-        unplug(&c);
-        assert_eq!(on("usb"), Ok(vec![]));
+        let open = |location: &str| {
+            let ids = Some(vec![id(1), id(2), id(9)]);
+            let filter = ManageFilter::new(None, ids, Some(location.to_owned()), None).unwrap();
+            let c = c.read().unwrap();
+            let page = c.manage_entries(&filter, 0, 500).unwrap();
+            page.iter().map(|e| e.title.clone()).collect::<Vec<_>>()
+        };
+        let place = stick().0;
+        for turn in ["before it was there", "there", "pulled"] {
+            match turn {
+                "there" => drop(plug_in(&c, false, &[])),
+                "pulled" => drop(unplug(&c)),
+                _ => {}
+            }
+            assert_eq!(open(&place), ["On the drive"], "{turn}");
+            assert_eq!(open(INTERNAL_LOCATION), ["Three discs"], "{turn}");
+        }
     }
 
     /// ADR-048 A42 points 5 to 7: an entry on a drive opens on the mount that was attached, each
@@ -1450,6 +1408,7 @@ mod tests {
             entries: 1,
             needs_system: 1,
             bytes: 40,
+            size: DRIVE_BYTES,
             free: 0,
         };
         assert_eq!(list(&HashMap::new()), away);
@@ -1476,17 +1435,13 @@ mod tests {
         assert!(c.read().unwrap().writable_drives().is_empty());
     }
 
-    /// A11 point 6 (RUY-1310): an entry that needs a system opens for nobody and is on no volume.
+    /// A11 point 6 (RUY-1310): an entry that needs a system opens for nobody.
     #[test]
-    fn an_entry_that_needs_a_system_is_not_opened_or_placed() {
+    fn an_entry_that_needs_a_system_is_not_opened() {
         let c = collection(&[entry_json(1, "", "Disc", 2), entry_json(2, "nes", "A", 1)]);
         let opener = FakeOpener::default();
         assert_eq!(c.open(&opener, &id(1)), Err(Status::NotFound));
         assert!(opener.asked.borrow().is_empty());
-        assert_eq!(
-            c.entries_on(INTERNAL_VOLUME, &[id(1), id(2)]),
-            Ok(vec![id(2)])
-        );
     }
 
     /// The index file in memory, with a write that can fail.
@@ -1590,7 +1545,7 @@ mod tests {
             Err(Status::Failed)
         );
         assert_eq!(c.count(&Filter::default()), Err(Status::Failed));
-        assert_eq!(c.entries_on(INTERNAL_VOLUME, &[id(1)]), Err(Status::Failed));
+
         // The manager's calls too (RUY-1366): `failed`, and nothing is written (they only read).
         assert_eq!(
             c.manage_entries(&ManageFilter::default(), 0, 10)
@@ -1698,6 +1653,7 @@ mod tests {
             entries: 1,
             needs_system: 2,
             bytes: 30,
+            size: 0,
             free: 3 * gib,
         };
         let locations = |free| c.locations(free, &HashMap::new());

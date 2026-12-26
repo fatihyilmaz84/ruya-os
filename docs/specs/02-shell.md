@@ -550,7 +550,7 @@ read on its way is not taken), the drive's open menu closes, and a `GameDriveCar
 next drive. Every `AddLocation` and `RemoveLocation` has a token. The card that asked holds it and shows that answer only; one
 whose card is gone is a toast. What is on its way, and its answer, is for the profile that asked; a guest sees none of it.
 
-**Eject.** Before `Eject` the shell asks `HeldOpen` and `EntriesOn` for the volume, and looks for a move or check that uses it.
+**Eject.** Before `Eject` the shell asks `HeldOpen`, then `ManageList` with those `ids` and the drive's `location` for the open games that are on it, and looks for a move or check that uses it (a job's `from` and `location`).
 
 1. A game of the drive is open in this profile: the card with Close game and eject. It closes the app in the usual way,
    waits for it to end, then ejects.

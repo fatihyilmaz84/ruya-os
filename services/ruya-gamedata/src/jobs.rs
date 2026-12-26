@@ -63,7 +63,7 @@ use ruya_jobs::record::{
 use ruya_jobs::table::{job_number, Line, Loaded, TableFile};
 
 use crate::collection::Shared;
-use crate::index::is_location;
+
 use crate::refusals::{NamedProblem, Refusals};
 use crate::status::Status;
 
@@ -95,6 +95,28 @@ pub const REASON_COLLECTION: &str = "collection-failed";
 pub const MAX_TITLE: usize = 64;
 const MAX_WORD: usize = 32;
 
+/// Where the games of a job go, for its start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Goes<'a> {
+    /// [`RomJob::title`].
+    pub title: &'a str,
+    /// [`RomJob::from`].
+    pub from: &'a str,
+    /// [`RomJob::location`].
+    pub location: &'a str,
+}
+
+impl<'a> Goes<'a> {
+    /// To `location`, and from none.
+    pub fn to(title: &'a str, location: &'a str) -> Goes<'a> {
+        Goes {
+            title,
+            from: "",
+            location,
+        }
+    }
+}
+
 /// One import, move or check job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RomJob {
@@ -107,8 +129,10 @@ pub struct RomJob {
     /// The drive it imports from, the location it moves to or the one it checks: its label ("" when it has none fit to
     /// show, and for the internal collection).
     pub title: String,
-    /// The location its games go to, a check's are at (`index::is_location`): the internal collection for an import.
+    /// The location its games go to, a check's are at (`ruya_ids::valid_location_id`): the internal collection for an import.
     pub location: String,
+    /// The one location a move's games were at when it began; "" for several, and for an import and a check.
+    pub from: String,
     /// `Running` or `Finished`.
     pub state: State,
     /// "" until finished, then `ok`, `failed` or `cancelled`.
@@ -148,6 +172,7 @@ struct Raw {
     owner: String,
     title: String,
     location: String,
+    from: String,
     state: String,
     status: String,
     reason: String,
@@ -193,7 +218,7 @@ impl RomJob {
         id: String,
         kind: &'static str,
         owner: &str,
-        (title, location): (&str, &str),
+        goes: Goes<'_>,
         total: u64,
         now: i64,
     ) -> RomJob {
@@ -201,8 +226,9 @@ impl RomJob {
             id,
             kind,
             owner: owner.to_owned(),
-            title: title.to_owned(),
-            location: location.to_owned(),
+            title: goes.title.to_owned(),
+            location: goes.location.to_owned(),
+            from: goes.from.to_owned(),
             state: State::Running,
             status: String::new(),
             reason: String::new(),
@@ -348,6 +374,7 @@ impl RomJob {
             path: None,
             rom: Some(RomJobPart {
                 location: self.location.clone(),
+                from: self.from.clone(),
                 counts: self.counts(),
             }),
         }
@@ -361,6 +388,7 @@ impl RomJob {
             owner: self.owner.clone(),
             title: self.title.clone(),
             location: self.location.clone(),
+            from: self.from.clone(),
             state: self.state.as_str().to_owned(),
             status: self.status.clone(),
             reason: self.reason.clone(),
@@ -404,7 +432,8 @@ impl RomJob {
         let fields_ok = job_number(&raw.id).is_some()
             && ruya_ids::valid_profile_id(&raw.owner)
             && word_ok(&raw.title, MAX_TITLE)
-            && is_location(&raw.location)
+            && ruya_ids::valid_location_id(&raw.location)
+            && (raw.from.is_empty() || ruya_ids::valid_location_id(&raw.from))
             && word_ok(&raw.reason, MAX_WORD);
         if !status_ok || !fields_ok {
             return None;
@@ -421,6 +450,7 @@ impl RomJob {
             owner: raw.owner,
             title: raw.title,
             location: raw.location,
+            from: raw.from,
             state,
             status: raw.status,
             reason: raw.reason,
@@ -505,7 +535,7 @@ impl JobTable {
         &mut self,
         kind: &'static str,
         owner: &str,
-        (title, location): (&str, &str),
+        goes: Goes<'_>,
         total: u64,
         now: i64,
     ) -> Result<&RomJob, Status> {
@@ -517,7 +547,7 @@ impl JobTable {
             format!("job-{}", self.counter),
             kind,
             owner,
-            (title, location),
+            goes,
             total,
             now,
         ));
@@ -708,21 +738,18 @@ impl Jobs {
         saved
     }
 
-    /// Start a job of `total` bytes (0: not known), with its title and the location its games go to, for `owner` (`Busy` while one runs): it is saved with its owner before it is
+    /// Start a job of `total` bytes (0: not known), with its title and where its games go, for `owner` (`Busy` while one runs): it is saved with its owner before it is
     /// answered (`Failed`, and no job, when the table cannot be written).
     pub fn start(
         &self,
         kind: &'static str,
         owner: &str,
-        (title, location): (&str, &str),
+        goes: Goes<'_>,
         total: u64,
         now: i64,
     ) -> Result<(String, Arc<Control>), Status> {
         let mut table = self.table()?;
-        let id = table
-            .start(kind, owner, (title, location), total, now)?
-            .id
-            .clone();
+        let id = table.start(kind, owner, goes, total, now)?.id.clone();
         let control = Arc::new(Control::default());
         *self.running.lock().map_err(poisoned)? = Some(Arc::clone(&control));
         let snapshot = (table.counter(), table.jobs().to_vec());
@@ -893,7 +920,7 @@ pub(crate) mod tests {
                 counted.fetch_add(1, Ordering::SeqCst);
             }));
             let (id, _) = jobs
-                .start(ROM_MOVE, "p1", ("", INTERNAL_LOCATION), 9, NOW)
+                .start(ROM_MOVE, "p1", Goes::to("", INTERNAL_LOCATION), 9, NOW)
                 .unwrap();
             let (table, of) = (Arc::clone(&jobs), id.clone());
             let work = move || {
@@ -916,7 +943,7 @@ pub(crate) mod tests {
             assert_eq!(looks.load(Ordering::SeqCst), 1);
             assert!(shared.take_left_inside(), "the console's sets wait too");
             assert!(jobs
-                .start(ROM_IMPORT, "p1", ("", INTERNAL_LOCATION), 0, NOW)
+                .start(ROM_IMPORT, "p1", Goes::to("", INTERNAL_LOCATION), 0, NOW)
                 .is_ok());
         }
     }
@@ -944,7 +971,7 @@ pub(crate) mod tests {
             id.to_owned(),
             ROM_IMPORT,
             "p1",
-            ("STICK", INTERNAL_LOCATION),
+            Goes::to("STICK", INTERNAL_LOCATION),
             0,
             NOW,
         );
@@ -984,7 +1011,7 @@ pub(crate) mod tests {
             }
         }
         let mut t = JobTable::default();
-        t.start(ROM_IMPORT, "p1", ("", INTERNAL_LOCATION), 0, NOW)
+        t.start(ROM_IMPORT, "p1", Goes::to("", INTERNAL_LOCATION), 0, NOW)
             .unwrap();
         assert_eq!(t.problems("job-1"), Ok(&[][..]));
         assert_eq!(t.problems("job-2"), Err(Status::NotFound));
@@ -1010,6 +1037,11 @@ pub(crate) mod tests {
             ("no count", "\"not_games\"", "\"other\""),
             ("no count of a move", "\"moved\"", "\"other\""),
             ("no location", "\"internal\"", "\"/run/media\""),
+            (
+                "from no location",
+                "\"from\":\"\"",
+                "\"from\":\"/run/media\"",
+            ),
             ("no kind of ours", "\"rom-import\"", "\"install\""),
             (
                 "a problem that is not counted",
@@ -1020,7 +1052,13 @@ pub(crate) mod tests {
         {
             let jobs = Jobs::load(table_in(dir.path()), NOW);
             let (id, _) = jobs
-                .start(ROM_IMPORT, "p1", ("STICK", INTERNAL_LOCATION), 0, NOW)
+                .start(
+                    ROM_IMPORT,
+                    "p1",
+                    Goes::to("STICK", INTERNAL_LOCATION),
+                    0,
+                    NOW,
+                )
                 .unwrap();
             jobs.update(&id, true, |j| *j = told("job-1"));
         }
@@ -1051,7 +1089,7 @@ pub(crate) mod tests {
             "job-3".into(),
             ROM_IMPORT,
             "p1",
-            ("STICK", INTERNAL_LOCATION),
+            Goes::to("STICK", INTERNAL_LOCATION),
             0,
             NOW,
         );
@@ -1083,19 +1121,19 @@ pub(crate) mod tests {
     fn a_second_import_is_busy() {
         let mut t = JobTable::default();
         assert_eq!(
-            t.start(ROM_IMPORT, "p1", ("A", INTERNAL_LOCATION), 0, NOW)
+            t.start(ROM_IMPORT, "p1", Goes::to("A", INTERNAL_LOCATION), 0, NOW)
                 .unwrap()
                 .id,
             "job-1"
         );
         assert_eq!(
-            t.start(ROM_IMPORT, "p2", ("B", INTERNAL_LOCATION), 0, NOW)
+            t.start(ROM_IMPORT, "p2", Goes::to("B", INTERNAL_LOCATION), 0, NOW)
                 .unwrap_err(),
             Status::Busy
         );
         t.get_mut("job-1").unwrap().finish(STATUS_OK, "", NOW);
         assert_eq!(
-            t.start(ROM_IMPORT, "p2", ("B", INTERNAL_LOCATION), 0, NOW)
+            t.start(ROM_IMPORT, "p2", Goes::to("B", INTERNAL_LOCATION), 0, NOW)
                 .unwrap()
                 .id,
             "job-2"
@@ -1108,7 +1146,7 @@ pub(crate) mod tests {
     #[test]
     fn who_may_cancel_is_the_owner_or_an_admin() {
         let mut t = JobTable::default();
-        t.start(ROM_IMPORT, "p1", ("A", INTERNAL_LOCATION), 0, NOW)
+        t.start(ROM_IMPORT, "p1", Goes::to("A", INTERNAL_LOCATION), 0, NOW)
             .unwrap();
         assert_eq!(t.may_cancel("job-1", "p1", false), Ok(true));
         assert_eq!(t.may_cancel("job-1", "p2", true), Ok(true));
@@ -1132,7 +1170,13 @@ pub(crate) mod tests {
         {
             let jobs = Jobs::load(table_in(dir.path()), NOW);
             let (id, _) = jobs
-                .start(ROM_IMPORT, "p7", ("STICK", INTERNAL_LOCATION), 0, NOW)
+                .start(
+                    ROM_IMPORT,
+                    "p7",
+                    Goes::to("STICK", INTERNAL_LOCATION),
+                    0,
+                    NOW,
+                )
                 .unwrap();
             assert_eq!(id, "job-1");
             jobs.update(&id, true, |j| {
@@ -1175,7 +1219,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             again
-                .start(ROM_IMPORT, "p1", ("", INTERNAL_LOCATION), 0, NOW)
+                .start(ROM_IMPORT, "p1", Goes::to("", INTERNAL_LOCATION), 0, NOW)
                 .unwrap()
                 .0,
             "job-2",
@@ -1188,7 +1232,7 @@ pub(crate) mod tests {
             id.to_owned(),
             ROM_IMPORT,
             "p1",
-            ("", INTERNAL_LOCATION),
+            Goes::to("", INTERNAL_LOCATION),
             0,
             NOW,
         );
@@ -1246,13 +1290,19 @@ pub(crate) mod tests {
         let mut t = JobTable::default();
         for n in 0..20 {
             let id = t
-                .start(ROM_IMPORT, "p1", ("", INTERNAL_LOCATION), 0, NOW + n)
+                .start(
+                    ROM_IMPORT,
+                    "p1",
+                    Goes::to("", INTERNAL_LOCATION),
+                    0,
+                    NOW + n,
+                )
                 .unwrap()
                 .id
                 .clone();
             t.get_mut(&id).unwrap().finish(STATUS_OK, "", NOW + n);
         }
-        t.start(ROM_IMPORT, "p1", ("", INTERNAL_LOCATION), 0, NOW)
+        t.start(ROM_IMPORT, "p1", Goes::to("", INTERNAL_LOCATION), 0, NOW)
             .unwrap();
         assert_eq!(t.jobs().len(), KEEP_FINISHED + 1);
         assert_eq!(t.jobs()[0].id, "job-5");
@@ -1267,7 +1317,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (jobs, seen) = recorded(dir.path());
         let (id, control) = jobs
-            .start(ROM_IMPORT, "p1", ("S", INTERNAL_LOCATION), 0, NOW)
+            .start(ROM_IMPORT, "p1", Goes::to("S", INTERNAL_LOCATION), 0, NOW)
             .unwrap();
         jobs.update(&id, false, |j| j.bytes_done = 7);
         assert_eq!(jobs.cancel(&id, "p2", false), Status::NotAllowed);

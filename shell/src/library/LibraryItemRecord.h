@@ -11,3 +11,5 @@
 // Keys a record lacks keep the item's defaults: `play_rom_size` missing is 0, a port without `play_rom_system` does not
 // require a ROM, the `rom_*` keys are read only for a ROM (RUY-144, RUY-1985).
 LibraryItem libraryItemFromRecord(const QVariantMap &d);
+// One of its `installations` (the Installation record).
+LibraryInstallation libraryInstallationFromRecord(const QVariantMap &d);

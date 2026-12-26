@@ -143,19 +143,6 @@ LibraryCandidate toCandidate(const QVariantMap &d)
     return c;
 }
 
-LibraryInstallation toInstallation(const QVariantMap &d)
-{
-    LibraryInstallation i;
-    i.id = d.value(QStringLiteral("id")).toString();
-    i.source = d.value(QStringLiteral("source")).toString();
-    i.launch = d.value(QStringLiteral("launch")).toString();
-    i.play = d.value(QStringLiteral("play")).toBool();
-    i.runner = d.value(QStringLiteral("runner")).toString();
-    i.version = d.value(QStringLiteral("version")).toString();
-    i.available = d.value(QStringLiteral("available"), true).toBool();
-    i.preferred = d.value(QStringLiteral("preferred")).toBool();
-    return i;
-}
 
 LibraryItem toItem(const QVariantMap &d)
 {
@@ -217,12 +204,27 @@ LibraryItem toItem(const QVariantMap &d)
     }
     const QVariant installs = d.value(QStringLiteral("installations"));
     if (installs.canConvert<QDBusArgument>())
-        i.installations = records<LibraryInstallation>(installs, toInstallation);
+        i.installations = records<LibraryInstallation>(installs, libraryInstallationFromRecord);
     i.confidence = d.value(QStringLiteral("confidence"), i.confidence).toString();
     i.suggestions = d.value(QStringLiteral("suggestions")).toStringList();
     return i;
 }
 } // namespace
+
+LibraryInstallation libraryInstallationFromRecord(const QVariantMap &d)
+{
+    LibraryInstallation i;
+    i.id = d.value(QStringLiteral("id")).toString();
+    i.source = d.value(QStringLiteral("source")).toString();
+    i.launch = d.value(QStringLiteral("launch")).toString();
+    i.play = d.value(QStringLiteral("play")).toBool();
+    i.runner = d.value(QStringLiteral("runner")).toString();
+    i.version = d.value(QStringLiteral("version")).toString();
+    i.available = d.value(QStringLiteral("available"), true).toBool();
+    i.preferred = d.value(QStringLiteral("preferred")).toBool();
+    i.location = d.value(QStringLiteral("location")).toString();
+    return i;
+}
 
 LibraryItem libraryItemFromRecord(const QVariantMap &d)
 {

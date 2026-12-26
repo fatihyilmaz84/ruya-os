@@ -186,6 +186,7 @@ pub fn rom(n: u8) -> Item {
             members: 1,
             discs: 1,
             available: true,
+            location: Some(ruya_ids::INTERNAL_LOCATION.into()),
             sha1: None,
             size: 0,
             ports: Vec::new(),

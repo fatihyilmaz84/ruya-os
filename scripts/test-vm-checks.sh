@@ -6822,7 +6822,8 @@ if tool == "busctl":
         inside = {"id": var("s", "internal"), "present": var("b", True)}
         drive = {"id": var("s", place["id"]), "present": var("b", there), "read_only": var("b", False),
                  "entries": var("u", len(json.load(open(os.path.join(rt, "state", "index.json"), encoding="utf-8")).get("entries", []))),
-                 "free": var("t", 1 << 20 if there and "attach_no_free" not in bugs else 0)}
+                 "free": var("t", 1 << 20 if there and "attach_no_free" not in bugs else 0),
+                 "size": var("t", 0 if "attach_size_lost" in bugs and not there else 1 << 26)}
         print(json.dumps(var("saa{sv}", ["ok", [inside] if "attach_unlisted" in bugs and not there else [inside, drive]])))
         sys.exit(0)
     def drive_change():
@@ -6898,7 +6899,7 @@ if tool == "busctl":
             json.dump({"version": 1, "sets": []}, open(os.path.join(rt, "state", "pending.json"), "w", encoding="utf-8"))
             print('s "ok"')
         elif member == "ListJobs":
-            rec = {k: var("s", job.get(k, "")) for k in ("id", "state", "status", "reason", "location")}
+            rec = {k: var("s", job.get(k, "")) for k in ("id", "state", "status", "reason", "location", "from")}
             rec.update(kind=var("s", job.get("kind", "rom-move")), phase=var("s", "scan" if "kind" in job else "copy"), added=var("u", job.get("added", 0)), moved=var("u", job["moved"]), problems=var("u", len(job["problems"])),
                        bytes_moved=var("t", job["bytes"]), bytes_done=var("t", job["done"]))
             print(json.dumps(var("sa(sa{sv})", ["ok", [["check", rec]]])))
@@ -6958,6 +6959,8 @@ if tool == "busctl":
             sys.exit(0)
         job = {"id": "job-1", "state": "finished", "status": "ok", "moved": 0, "bytes": 0, "done": 0, "problems": [], "part": "",
                "location": "internal" if "mv_place" in bugs else to}
+        places = {e.get("location") or "internal" for e in asked}
+        job["from"] = places.pop() if len(places) == 1 and "mv_no_from" not in bugs else ""
         slowed = open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() not in ("", "0")
         slowed = slowed or os.path.exists(os.path.join(rt, "pull-wait")) and "mv_unread" not in bugs
         if os.path.exists(os.path.join(rt, "drive-ro")) and "mv_ro_takes" not in bugs:
@@ -7402,9 +7405,9 @@ if tool == "busctl":
     elif member == "CancelJob":
         rest = args[args.index(member) + 1:]
         print('s "ok"' if rest[2] == "check" or "cancel_any" in bugs else 's "not-allowed"')
-    elif member in ("CountEntries", "EntriesOn"):
+    elif member == "CountEntries":
         allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_shell_only" in bugs) or (who == "ruya-library" and "library_shell_only" in bugs)
-        print(denied if not allowed else 'sut "ok" 0 0' if member == "CountEntries" else 'sas "ok" 0')
+        print('sut "ok" 0 0' if allowed else denied)
     elif member == "OpenEntry":
         allowed = who in ("root", "ruya-shell", "ruya-platform") or (who == "ruya-library" and "library_open" in bugs)
         rest = args[args.index(member) + 1:]
@@ -8065,9 +8068,9 @@ done
 out="$(roms policy)"
 for want in "PASS: root may call ListSystems" "PASS: ruya-shell may call ListSystems" "PASS: ruya-platform may call ListEntries" \
     "PASS: ruya-platform may call OpenEntry" "PASS: ruya-platform may call SetHeld" "PASS: ruya-platform may not call ListSystems" "PASS: ruya-p1 (a profile user) may not call GameData1" \
-    "PASS: a sandbox cannot reach GameData1" "PASS: ruya-shell may call CountEntries" "PASS: ruya-shell may call EntriesOn" \
-    "PASS: ruya-platform may not call CountEntries" "PASS: ruya-platform may not call EntriesOn" \
-    "PASS: ruya-library may call ListEntries" "PASS: ruya-library may not call CountEntries" "PASS: ruya-library may not call EntriesOn" \
+    "PASS: a sandbox cannot reach GameData1" "PASS: ruya-shell may call CountEntries" \
+    "PASS: ruya-platform may not call CountEntries" \
+    "PASS: ruya-library may call ListEntries" "PASS: ruya-library may not call CountEntries" \
     "PASS: ruya-library may not call OpenEntry" "PASS: ruya-library may not call ListSystems" \
     "PASS: ruya-platform may call ListJobs" "PASS: ruya-platform may call CancelJob" "PASS: ruya-platform may call ImportAvailable" \
     "PASS: ruya-platform may not call Import" "PASS: ruya-platform may not call Delete" "ALL CHECKS PASSED"; do
@@ -8676,7 +8679,7 @@ expect_lacks "roms drive-attach: no FAIL when all is well" "$out" "FAIL"
     && pass "roms drive-attach: the disk, the kept volume and the planted index are gone afterwards" || fail "roms drive-attach: left the disk, the kept volume or its index"
 for case in "attach_never:FAIL: at the service's start, the game is not available" "attach_no_free:FAIL: at the service's start, its location is present" \
     "attach_writable:FAIL: at the service's start, that fd does not reopen" "attach_stays:FAIL: unplugged, the game is" \
-    "attach_unlisted:FAIL: unplugged, its location is listed" "attach_fault:FAIL: unplugged, OpenEntry is unavailable" \
+    "attach_unlisted:FAIL: unplugged, its location is listed" "attach_size_lost:FAIL: unplugged, its location is listed" "attach_fault:FAIL: unplugged, OpenEntry is unavailable" \
     "attach_deletes:FAIL: unplugged, Delete is unavailable" "attach_any:FAIL: with a volume formatted again, the game is" \
     "attach_silent:FAIL: the drive went, came and went"; do
     roms_case drive-attach "$case"
@@ -8826,7 +8829,7 @@ for case in "mv_refused:FAIL: exFAT, to the drive, Move answers" "mv_two_copies,
     "mv_large,mv_ro_takes:FAIL: FAT, a file of 4 GiB stays and is a problem" "mv_large,mv_ro_takes:FAIL: FAT, read-only, the move is refused" \
     "mv_blames,ck_few:FAIL: exFAT, many small games, pulled out, a game is blamed" \
     "mv_blames,ck_few:FAIL: exFAT, many small games, plugged in again, each small game is listed once" \
-    "mv_place:FAIL: exFAT, to the drive, the job ends ok"; do
+    "mv_place:FAIL: exFAT, to the drive, the job ends ok" "mv_no_from:FAIL: exFAT, back to the console, the job ends ok"; do
     roms_case drive-move "$case"
     rm -rf "$rt/pulled" "$rt/drive-ro"
 done
@@ -8999,7 +9002,7 @@ rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" "$rt/scsi_debug" "$rt/drop_ca
 #@@ section roms-manage uses roms-fake
 printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
 out="$(roms manage)"
-for want in "PASS: ruya-platform may not call CountEntries" "PASS: ruya-platform may not call EntriesOn" "PASS: ruya-platform may not call Delete" \
+for want in "PASS: ruya-platform may not call CountEntries" "PASS: ruya-platform may not call Delete" \
     "PASS: ruya-platform may not call Move" "PASS: ruya-platform may not call AddLocation" "PASS: ruya-platform may not call RemoveLocation" \
     "PASS: ruya-platform may not call Import" "PASS: ruya-shell may call Delete" "PASS: ruya-shell may call Move" "PASS: ruya-platform may not call CountMove" "PASS: ruya-shell may call CountMove" "PASS: ruya-platform may not call LocationDrives" "PASS: ruya-shell may call LocationDrives" \
     "PASS: ruya-shell may call AddLocation" "PASS: ruya-shell may call RemoveLocation" \

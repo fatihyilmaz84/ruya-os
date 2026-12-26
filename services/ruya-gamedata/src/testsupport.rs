@@ -655,6 +655,7 @@ pub(crate) fn volume(id: &str, fs_uuid: &str, folder: &str) -> crate::volume::Vo
     crate::volume::Volume {
         id: id.to_owned(),
         fs_uuid: fs_uuid.to_owned(),
+        size: 0,
         label: "STICK".to_owned(),
         filesystem: "exfat".into(),
         removable: true,
@@ -696,6 +697,7 @@ pub(crate) fn with_a_place() -> Shared {
         id: PLACE.to_owned(),
         name: "STICK".to_owned(),
         fs_uuid: PLACE_UUID.to_owned(),
+        size: 0,
     };
     let index = Index::default().with_change(crate::index::Change {
         place: Some(crate::index::PlaceChange::Put(place)),
@@ -713,6 +715,7 @@ pub(crate) fn plug_into(shared: &Shared) -> crate::locations::News {
             seen: crate::locations::Seen {
                 volume: v.id.clone(),
                 fs_uuid: v.fs_uuid.clone(),
+                size: v.size,
                 folder: "STICK".to_owned(),
             },
             mount: 7,

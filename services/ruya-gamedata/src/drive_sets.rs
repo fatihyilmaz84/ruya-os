@@ -553,6 +553,7 @@ fn placed_at<'i>(
 mod tests {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::path::PathBuf;
+    use std::sync::atomic::Ordering;
     use std::sync::{mpsc, Arc, Mutex};
     use std::time::Duration;
 
@@ -923,8 +924,14 @@ mod tests {
                     std::thread::spawn(move || {
                         let _job = shared.job().unwrap();
                         began.send(()).unwrap();
-                        // A change that waits for it goes on after a while, and fails the test.
-                        let _ = ended.recv_timeout(Duration::from_secs(5));
+                        // It lasts until the change has answered, however slow that is, or waits for it:
+                        // that one goes on then, and fails the test.
+                        let tick = Duration::from_millis(5);
+                        while !shared.has_waited.load(Ordering::SeqCst) {
+                            if ended.recv_timeout(tick) != Err(mpsc::RecvTimeoutError::Timeout) {
+                                break;
+                            }
+                        }
                     });
                     has_begun.recv().unwrap();
                 }

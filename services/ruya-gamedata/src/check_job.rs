@@ -738,7 +738,7 @@ mod tests {
     use super::*;
     use crate::index::{Index, MAX_INDEX};
     use crate::jobs::tests::{recorded, NOW};
-    use crate::jobs::{Change as JobChange, RomJob, PHASE_SCAN};
+    use crate::jobs::{Change as JobChange, Goes, RomJob, PHASE_SCAN};
     use crate::locations::tests::{see, Drives, OTHER_UUID};
     use crate::locations::{marker_text, Attached, Seen};
     use crate::pending::{pending_text, PendingSet};
@@ -922,6 +922,7 @@ mod tests {
                 seen: Seen {
                     volume: "v".into(),
                     fs_uuid: OTHER_UUID.into(),
+                    size: 0,
                     folder: "STICK".into(),
                 },
                 mount,
@@ -970,7 +971,7 @@ mod tests {
             let table = tempfile::tempdir().unwrap();
             let (jobs, seen) = recorded(table.path());
             let (job, control) = jobs
-                .start(ROM_CHECK, "p1", ("STICK", PLACE), 0, NOW)
+                .start(ROM_CHECK, "p1", Goes::to("STICK", PLACE), 0, NOW)
                 .unwrap();
             self.control = control;
             let before = self.tree();
@@ -1664,7 +1665,7 @@ mod tests {
             let table = tempfile::tempdir().unwrap();
             let (jobs, _) = recorded(table.path());
             let (job, control) = jobs
-                .start(ROM_CHECK, "p1", ("STICK", PLACE), 0, NOW)
+                .start(ROM_CHECK, "p1", Goes::to("STICK", PLACE), 0, NOW)
                 .unwrap();
             let run = CheckJob {
                 shared: &b.w.collection,

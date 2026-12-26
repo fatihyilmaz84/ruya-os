@@ -85,6 +85,8 @@ pub struct Volume {
     /// The UUID of its file system; "" when it is not known. With the id it says which drive this is:
     /// a drive that takes another's place gets the same id.
     pub fs_uuid: String,
+    /// Its total size in bytes; 0 when it is not known. Only ever shown.
+    pub size: u64,
     pub label: String,
     /// Its file system by Devices1's name; "" when it is not known.
     pub filesystem: String,
@@ -105,6 +107,12 @@ fn flag(record: &HashMap<String, OwnedValue>, key: &str) -> Option<bool> {
     record.get(key).and_then(|v| bool::try_from(&**v).ok())
 }
 
+/// The number of a key Devices1 gives as `x`; `None` for a negative one too.
+fn count(record: &HashMap<String, OwnedValue>, key: &str) -> Option<u64> {
+    let number = record.get(key).and_then(|v| i64::try_from(&**v).ok())?;
+    u64::try_from(number).ok()
+}
+
 impl Volume {
     /// The volume of one record; `None` when a key the service reads is missing or of another
     /// type (such a volume is never importable).
@@ -112,6 +120,7 @@ impl Volume {
         Some(Volume {
             id: text(record, "id")?,
             fs_uuid: text(record, "fs_uuid").unwrap_or_default(),
+            size: count(record, "size_bytes").unwrap_or_default(),
             label: text(record, "label").unwrap_or_default(),
             filesystem: text(record, "filesystem").unwrap_or_default(),
             removable: flag(record, "removable")?,
@@ -400,6 +409,20 @@ mod tests {
         assert!(available(&volumes, media()));
         assert!(!available(&volumes[..1], media()));
         assert!(!available(&[], media()));
+    }
+
+    /// A size that is missing, negative or of another type is not known; the volume is used all the same.
+    #[test]
+    fn a_volumes_size_is_devices1s() {
+        let size = |value: Option<Value<'static>>| {
+            let mut r = record("v1", true, true, "/run/media/ruya-shell/STICK");
+            r.extend(value.map(|v| ("size_bytes".to_owned(), OwnedValue::try_from(v).unwrap())));
+            Volume::of(&r).unwrap().size
+        };
+        assert_eq!(size(Some(Value::from(64_000_000_000i64))), 64_000_000_000);
+        for unknown in [None, Some(Value::from(-1i64)), Some(Value::from("64"))] {
+            assert_eq!(size(unknown), 0);
+        }
     }
 
     /// ADR-048 A42 point 2: of what may be imported from, three hold a location.

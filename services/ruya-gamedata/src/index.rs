@@ -42,12 +42,13 @@
 //!
 //! An entry whose `system` is `""` needs a system (ADR-048 A11 point 6: its extension names no
 //! system, or several): it is kept in the index and its files in the folder `needs-system/`
-//! (`layout::NEEDS_SYSTEM_DIR`), but it is no entry of `ListEntries`, `CountEntries`, `EntriesOn`
+//! (`layout::NEEDS_SYSTEM_DIR`), but it is no entry of `ListEntries`, `CountEntries`
 //! or `OpenEntry` (the A10 record's `system` is always a systems.toml id, and no app or Library
 //! item can use it) until the player gives it one; the ROM Manager lists it (A12, `needs-system`).
 //!
 //! `locations` (absent: none) are the folders the console owns on drives (ADR-048 A42 point 6):
-//! `{"id": "<32 hex>", "name": "<the drive's label>", "fs_uuid": "6257-3969"}`, at most
+//! `{"id": "<32 hex>", "name": "<the drive's label>", "fs_uuid": "6257-3969", "size": 64000000000}` (`size`:
+//! the drive's bytes when it was last there; absent or 0: not known), at most
 //! [`MAX_PLACES`], each id and each file system UUID once. An entry's `location` (absent: the internal
 //! collection) is the id of the one it is on; the entry is laid out there as inside. Whether a drive is
 //! there now is never in this file: `locations.rs` keeps it in memory. A location that breaks a rule is
@@ -94,8 +95,8 @@ pub const MAX_REGION: usize = 64;
 /// The most entries one page has, and the most sha1s or ids a filter names (`ruya_ids::MAX_PAGE`,
 /// the one number the door shares).
 pub const MAX_PAGE: usize = ruya_ids::MAX_PAGE;
-/// The location id of the internal collection (/var/lib/ruyaos/roms; ADR-048 A12.1 point 1).
-pub const INTERNAL_LOCATION: &str = "internal";
+/// The location id of the internal collection, /var/lib/ruyaos/roms.
+pub use ruya_ids::INTERNAL_LOCATION;
 /// The most locations on drives (ADR-048 A42 point 2).
 pub const MAX_PLACES: usize = 16;
 /// The longest file system UUID, in bytes (ext4's is 36; vfat's 9, exfat's 9, ntfs' 16).
@@ -110,6 +111,8 @@ pub struct Place {
     pub name: String,
     /// The UUID of its file system: which drive may be opened.
     pub fs_uuid: String,
+    /// The drive's total size when it was last there, by Devices1; 0 while it is not known.
+    pub size: u64,
 }
 
 impl Place {
@@ -482,6 +485,8 @@ struct PlaceDoc {
     id: String,
     name: String,
     fs_uuid: String,
+    #[serde(default)]
+    size: u64,
 }
 
 impl PlaceDoc {
@@ -490,6 +495,7 @@ impl PlaceDoc {
             id: p.id.clone(),
             name: p.name.clone(),
             fs_uuid: p.fs_uuid.clone(),
+            size: p.size,
         }
     }
 }
@@ -769,6 +775,7 @@ fn check_place(doc: PlaceDoc, before: &[Place]) -> Result<Place, String> {
         id: doc.id,
         name: doc.name,
         fs_uuid: doc.fs_uuid,
+        size: doc.size,
     })
 }
 
@@ -1246,12 +1253,6 @@ impl EntryState {
     }
 }
 
-/// Whether `word` is the form of a location: [`INTERNAL_LOCATION`] or 32 lowercase hex digits (the entry
-/// ids' form).
-pub fn is_location(word: &str) -> bool {
-    word == INTERNAL_LOCATION || ruya_ids::valid_entry_id(word)
-}
-
 /// The filter of `ManageList` (ADR-048 A12.8): `ListEntries`' `system` and `ids` with their
 /// rules, plus `location` and `state`; every key given must hold. Unlike [`Filter`] it takes the
 /// entries that need a system.
@@ -1263,16 +1264,16 @@ pub struct ManageFilter {
 }
 
 impl ManageFilter {
-    /// `InvalidArgument` for what `Filter::new` refuses, and for a location that is neither
-    /// [`INTERNAL_LOCATION`] nor a location id (32 lowercase hex digits, the entry ids' form; one
-    /// that names no location takes nothing).
+    /// `InvalidArgument` for what `Filter::new` refuses, and for a location that is not one's id
+    /// (`ruya_ids::valid_location_id`; one that names no location takes nothing).
     pub fn new(
         system: Option<String>,
         ids: Option<Vec<String>>,
         location: Option<String>,
         state: Option<EntryState>,
     ) -> Result<ManageFilter, Status> {
-        if location.as_deref().is_some_and(|l| !is_location(l)) {
+        let is_id = ruya_ids::valid_location_id;
+        if location.as_deref().is_some_and(|l| !is_id(l)) {
             return Err(Status::InvalidArgument);
         }
         Ok(ManageFilter {
@@ -2336,10 +2337,12 @@ pub(crate) mod tests {
     /// the next start would leave out is not taken.
     #[test]
     fn a_change_adds_moves_and_drops_a_location() {
+        // A place the file gives no size has none.
         let place = |n: u8, name: &str, uuid: &str| Place {
             id: id(n),
             name: name.into(),
             fs_uuid: uuid.into(),
+            size: if n == 0xc { 64_000_000_000 } else { 0 },
         };
         let change = |place| Change {
             place: Some(place),

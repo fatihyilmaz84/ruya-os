@@ -165,6 +165,9 @@
     available    b    its files are there now: a ROM's GameData1 "available" (false when any member
                       of its set is on a drive that is absent: the set opens whole or not at all);
                       always true for the other sources until games on other drives (RUY-139)
+    location     s    a ROM's GameData1 "location": "internal", or the id of the drive's location it is
+                      at (GameData1.ListLocations has its name and size), also while that drive is away;
+                      absent for the other sources, and for a ROM whose entry does not say
     preferred    b    Play uses it
 
   A .play app (RUY-852) is a Flatpak app "play.<id>" that ruya-play installed; ruya-library reads its

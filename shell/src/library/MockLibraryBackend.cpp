@@ -21,6 +21,9 @@ bool hasSteamGames(const QString &profile)
     return profiles.contains(profile);
 }
 
+// The location a ROM that is not available is on: a drive that is away.
+const QString MockDrive = QStringLiteral("d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0");
+
 // lastPlayed: in the scenario; reset() moves it to the play record, but for a Steam game.
 LibraryItem item(const char *id, const char *kind, const char *title, qlonglong lastPlayed)
 {
@@ -898,6 +901,8 @@ QList<LibraryItem> MockLibraryBackend::gamesOf(const QString &profile) const
             i.version = m_versions.value(m.id);
             i.available = !m_unavailable.contains(m.id);
             i.preferred = n == preferred;
+            if (m.source == QLatin1String("rom"))
+                i.location = i.available ? QStringLiteral("internal") : MockDrive;
             game.installations.append(i);
         }
         games.append(game);

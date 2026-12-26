@@ -83,8 +83,8 @@ use {
 
 pub const INTERFACE: &str = "org.ruyaos.Platform1.RomsManage";
 
-/// The console's own collection, the one location of v1 (A12.1 point 1).
-pub const INTERNAL: &str = "internal";
+/// The console's own collection (A12.1 point 1).
+pub use ruya_ids::INTERNAL_LOCATION as INTERNAL;
 
 // ---- the records' tables (A12.8, A12.1, A12.2); each equals its block of Platform1.xml ----
 
@@ -424,11 +424,10 @@ fn entry_ids(ids: &[String]) -> Result<Vec<String>, Status> {
     Ok(ids.to_vec())
 }
 
-/// A location id: `internal`, or 32 lowercase hex from ruya-ids (the entry ids' form; A12
-/// point 2). Never a path or a volume.
+/// A location id (`ruya_ids::valid_location_id`, A12 point 2).
 fn location_id(s: &str) -> Result<String, Status> {
     let s = arg(s, MAX_ROM_ID)?;
-    if s == INTERNAL || valid_entry_id(s) {
+    if ruya_ids::valid_location_id(s) {
         Ok(s.to_owned())
     } else {
         Err(Status::InvalidArgument)
@@ -3910,12 +3909,14 @@ pub(crate) mod tests {
         job
     }
 
-    /// Keys of a drive that no record of a door has (ADR-048 A42.1).
+    /// Keys of a drive that no record of a door has (ADR-048 A42.1); GameData1 serves the shell the last two.
     const DRIVE_FACTS: &[(&str, &str)] = &[
         ("mount_point", "/run/media/ruya-p1/USB"),
         ("volume_id", "vol-1"),
         ("fs_uuid", "6257-3969"),
         ("label", "USB"),
+        ("from", "abababababababababababababababab"),
+        ("size", "64000000000"),
     ];
 
     /// A job record is rebuilt from the allow-list: every other key of a full ruya-jobs record

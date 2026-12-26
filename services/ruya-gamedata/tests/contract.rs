@@ -21,7 +21,7 @@ use ruya_gamedata::dbus::{
     settings_record, Dict, Folders, GameDataIface,
 };
 use ruya_gamedata::index::{Filter, Index, ManageFilter};
-use ruya_gamedata::jobs::PHASES;
+use ruya_gamedata::jobs::{Goes, PHASES};
 use ruya_gamedata::location_changes::DriveState;
 use ruya_gamedata::locations::Reach;
 use ruya_gamedata::refusals::NamedProblem;
@@ -50,6 +50,7 @@ fn stick() -> Volume {
     Volume {
         id: "v1".to_owned(),
         fs_uuid: "6257-3969".to_owned(),
+        size: 0,
         label: "STICK".to_owned(),
         filesystem: "exfat".into(),
         removable: true,
@@ -322,31 +323,6 @@ fn count_entries_takes_the_list_filter_and_answers_the_set_once() {
     }
 }
 
-/// EntriesOn over the bus's types: the internal collection's volume holds every entry, no other
-/// volume holds any, and the answer is ids only.
-#[test]
-fn entries_on_answers_ids_only_for_the_internal_volume() {
-    let state = tempfile::tempdir().unwrap();
-    let iface = iface(state.path());
-    let ask = vec![ENTRY_B.to_owned(), "0".repeat(32), ENTRY_A.to_owned()];
-    assert_eq!(
-        iface.entries_on_reply("internal", &ask),
-        ("ok".into(), vec![ENTRY_B.to_owned(), ENTRY_A.to_owned()])
-    );
-    assert_eq!(
-        iface.entries_on_reply("/org/freedesktop/UDisks2/block_devices/sdb1", &ask),
-        ("ok".into(), vec![])
-    );
-    assert_eq!(
-        iface.entries_on_reply("", &ask),
-        ("invalid-argument".into(), vec![])
-    );
-    assert_eq!(
-        iface.entries_on_reply("internal", &["../x".to_owned()]),
-        ("invalid-argument".into(), vec![])
-    );
-}
-
 /// A method the contract marks `org.ruyaos.Caller` "shell" (ADR-048 A11 point 3, A12.2 point 4)
 /// is root's and the shell's: no per-method allow-list of security-baseline.json (ruya-platform's,
 /// ruya-library's, ruya-link's) may name it. The marked members are read from the contract, never
@@ -537,7 +513,7 @@ fn the_calls_for_a_drive_keep_the_contract() {
     );
     iface
         .jobs()
-        .start(ROM_IMPORT, "p1", ("STICK", "internal"), 0, 0)
+        .start(ROM_IMPORT, "p1", Goes::to("STICK", "internal"), 0, 0)
         .unwrap();
     assert_eq!(check("v1", "p1", &none), Err(Status::Busy));
     assert_eq!(remove(ENTRY_A, &none), "busy");
@@ -607,6 +583,7 @@ fn the_manager_serves_the_v1_values() {
         entries: 4,
         needs_system: 7,
         bytes: 5,
+        size: 8,
         free: 6,
     };
     assert_eq!(text(&location_record(&drive), "kind"), "drive");
@@ -615,6 +592,8 @@ fn the_manager_serves_the_v1_values() {
         u32::try_from(&*location_record(&drive)["needs_system"]).unwrap(),
         7
     );
+    let number = |k: &str| u64::try_from(&*location_record(&drive)[k]).unwrap();
+    assert_eq!(["bytes", "free", "size"].map(number), [5, 6, 8]);
     assert_eq!(
         manage_record(served[0], &Tokens::default(), Reach::Here).len(),
         15
@@ -735,7 +714,7 @@ fn no_served_manager_record_names_a_path_a_mount_a_volume_or_a_dir() {
     records.push(iface.settings_reply().1);
     iface
         .jobs()
-        .start(ROM_IMPORT, "p1", ("STICK", "internal"), 0, 0)
+        .start(ROM_IMPORT, "p1", Goes::to("STICK", "internal"), 0, 0)
         .unwrap();
     records.extend(
         iface
@@ -1177,12 +1156,12 @@ fn delete_artwork_removes_the_art_only_and_names_the_entries() {
     );
 }
 
-/// GameData1's Job record block is the ROM Manager's job allow-list without `mine`
+/// GameData1's Job record block is the ROM Manager's job allow-list without `mine` and with `from`
 /// (`ruya_jobs::record::gamedata_job_keys`, ADR-048 A12.2 point 1), key for key and signature for
 /// signature; and the records ListJobs serves (a running job, a finished one) have exactly its
 /// keys, never the owner.
 #[test]
-fn the_job_record_is_the_rom_job_keys_without_mine() {
+fn the_job_record_is_the_rom_job_keys_without_mine_and_with_from() {
     let records = parse_records(&read_contract(FILE)).expect("the contract parses");
     let block: BTreeMap<String, String> = records["Job"]
         .iter()
@@ -1197,15 +1176,27 @@ fn the_job_record_is_the_rom_job_keys_without_mine() {
     let iface = iface(state.path());
     let jobs = iface.jobs();
     let (first, _) = jobs
-        .start(ROM_IMPORT, "p1", ("STICK", "internal"), 0, 1_764_460_800)
+        .start(
+            ROM_IMPORT,
+            "p1",
+            Goes::to("STICK", "internal"),
+            0,
+            1_764_460_800,
+        )
         .unwrap();
     jobs.finish(&first, "ok", "", 1_764_460_900);
     let (second, _) = jobs
-        .start(ROM_MOVE, "p2", ("", "internal"), 0, 1_764_461_000)
+        .start(ROM_MOVE, "p2", Goes::to("", "internal"), 0, 1_764_461_000)
         .unwrap();
     jobs.finish(&second, "failed", "drive-gone", 1_764_461_100);
-    jobs.start(ROM_CHECK, "p1", ("STICK", ENTRY_A), 0, 1_764_461_200)
-        .unwrap();
+    jobs.start(
+        ROM_CHECK,
+        "p1",
+        Goes::to("STICK", ENTRY_A),
+        0,
+        1_764_461_200,
+    )
+    .unwrap();
     let (status, listed) = iface.list_jobs_reply();
     assert_eq!((status.as_str(), listed.len()), ("ok", 3));
     assert_eq!(
@@ -1243,7 +1234,13 @@ fn job_problems_serves_scan_problem_records_and_list_jobs_only_counts() {
     let iface = iface(state.path());
     let jobs = iface.jobs();
     let (id, _) = jobs
-        .start(ROM_IMPORT, "p1", ("STICK", "internal"), 0, 1_764_460_800)
+        .start(
+            ROM_IMPORT,
+            "p1",
+            Goes::to("STICK", "internal"),
+            0,
+            1_764_460_800,
+        )
         .unwrap();
     jobs.update(&id, false, |job| {
         job.added = 4;
@@ -1335,7 +1332,7 @@ fn import_refuses_what_is_not_of_its_form_a_corrupt_index_and_a_second_job() {
     );
     iface
         .jobs()
-        .start(ROM_IMPORT, "p2", ("", "internal"), 0, 0)
+        .start(ROM_IMPORT, "p2", Goes::to("", "internal"), 0, 0)
         .unwrap();
     assert_eq!(check("v1", "p1", &none), Some("busy"));
     let broken = iface_with(
@@ -1383,7 +1380,7 @@ fn move_refuses_what_is_not_of_its_form_and_leaves_out_what_is_there() {
     assert_eq!(check(&none, ENTRY_A, "p1", &none), Err(Status::NotFound));
     iface
         .jobs()
-        .start(ROM_IMPORT, "p1", ("", "internal"), 0, 0)
+        .start(ROM_IMPORT, "p1", Goes::to("", "internal"), 0, 0)
         .unwrap();
     assert_eq!(check(&none, "internal", "p1", &none), Err(Status::Busy));
     let systems = Systems::parse(SYSTEMS).unwrap();
@@ -1433,7 +1430,8 @@ fn count_move_takes_moves_filter_and_refuses_as_move_does() {
         assert_eq!(moved.err().map(|s| s.as_str()), Some(status), "{location}");
     }
     let job = iface.jobs();
-    job.start(ROM_IMPORT, "p1", ("", "internal"), 0, 0).unwrap();
+    job.start(ROM_IMPORT, "p1", Goes::to("", "internal"), 0, 0)
+        .unwrap();
     assert_eq!(iface.count_move_reply(&none, "internal"), nothing);
     let systems = Systems::parse(SYSTEMS).unwrap();
     let broken = Collection::new(systems, Err("index.json: not JSON".into()));
@@ -1450,7 +1448,7 @@ fn cancel_job_applies_the_owner_rule_and_import_is_unavailable_at_first() {
     let iface = iface(state.path());
     let (id, control) = iface
         .jobs()
-        .start(ROM_IMPORT, "p1", ("", "internal"), 0, 0)
+        .start(ROM_IMPORT, "p1", Goes::to("", "internal"), 0, 0)
         .unwrap();
     assert_eq!(iface.cancel_job_reply(&id, "", true), "not-allowed");
     assert_eq!(iface.cancel_job_reply(&id, "p2", false), "not-allowed");
@@ -1710,7 +1708,7 @@ fn scan_refuses_a_bad_volume_a_running_job_and_a_corrupt_index() {
     }
     let (job, _) = iface
         .jobs()
-        .start(ROM_IMPORT, "p1", ("", "internal"), 0, 0)
+        .start(ROM_IMPORT, "p1", Goes::to("", "internal"), 0, 0)
         .unwrap();
     assert_eq!(check("v1"), Some("busy"), "an import job runs");
     iface.jobs().finish(&job, "ok", "", 1);

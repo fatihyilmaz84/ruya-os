@@ -68,14 +68,19 @@ pub const ROM_JOB_KEYS: &[(&str, &str)] = &[
     (ROM_JOB_MINE, "b"),
 ];
 
+/// The key of a GameData1 record that [`ROM_JOB_KEYS`] has not: where a move's games come from
+/// ([`RomJobPart::from`]) is for the console's own screens.
+pub const ROM_JOB_FROM: &str = "from";
+
 /// The keys of GameData1's job record (`ListJobs`, `JobChanged`): [`ROM_JOB_KEYS`] without
-/// [`ROM_JOB_MINE`], each with its signature (ADR-048 A12.2 point 1: a GameData1 record carries
-/// neither the owner nor `mine`).
+/// [`ROM_JOB_MINE`] and with [`ROM_JOB_FROM`], each with its signature (ADR-048 A12.2 point 1: a GameData1
+/// record carries neither the owner nor `mine`).
 pub fn gamedata_job_keys() -> impl Iterator<Item = (&'static str, &'static str)> {
     ROM_JOB_KEYS
         .iter()
         .copied()
         .filter(|(key, _)| *key != ROM_JOB_MINE)
+        .chain([(ROM_JOB_FROM, "s")])
 }
 
 /// Where a job is (`state`). Each service uses the states it has: Play's jobs never pause, the
@@ -141,6 +146,8 @@ pub struct RomCounts {
 pub struct RomJobPart {
     /// Where its games go: `internal`, or the id of the location on a drive (opaque, never a path).
     pub location: String,
+    /// Where a move's games come from, in the same words; "" for several places, and for the other kinds.
+    pub from: String,
     pub counts: RomCounts,
 }
 
@@ -226,8 +233,14 @@ impl JobRecord {
         if let Some(path) = &self.path {
             put("path", text(path));
         }
-        if let Some(RomJobPart { location, counts }) = &self.rom {
+        if let Some(RomJobPart {
+            location,
+            from,
+            counts,
+        }) = &self.rom
+        {
             put("location", text(location));
+            put(ROM_JOB_FROM, text(from));
             put("added", OwnedValue::from(counts.added));
             put("bytes_added", OwnedValue::from(counts.bytes_added));
             put("duplicates", OwnedValue::from(counts.duplicates));
@@ -241,7 +254,7 @@ impl JobRecord {
 
     /// The record as GameData1 serves it (`ListJobs`, `JobChanged`): [`Self::dict`] with only the
     /// keys of [`gamedata_job_keys`] (their signatures are [`Self::dict`]'s, which the test
-    /// `the_gamedata_record_is_the_rom_keys_without_mine` holds to the allow-list's).
+    /// `the_gamedata_record_is_the_rom_keys_without_mine_and_with_from` holds to the allow-list's).
     pub fn gamedata_dict(&self) -> Dict {
         self.dict()
             .into_iter()
@@ -332,15 +345,16 @@ mod tests {
                 assert_eq!(d[*key].value_signature().to_string(), *sig, "{key}");
             }
         }
-        for never in ["source", "app", "position", "detail", "path"] {
+        for never in ["source", "app", "position", "detail", "path", ROM_JOB_FROM] {
+            assert!(d.contains_key(never), "{never}: the record has it");
             assert!(ROM_JOB_KEYS.iter().all(|(k, _)| *k != never), "{never}");
         }
     }
 
-    /// GameData1's record is the ROM Manager's keys without `mine`, each with its signature, and
-    /// no extra or other common key, whatever the record holds.
+    /// GameData1's record is the ROM Manager's keys without `mine` and with `from`, each with its
+    /// signature, and no extra or other common key, whatever the record holds.
     #[test]
-    fn the_gamedata_record_is_the_rom_keys_without_mine() {
+    fn the_gamedata_record_is_the_rom_keys_without_mine_and_with_from() {
         let mut r = record();
         r.detail = Some("why".to_owned());
         r.path = Some("/run/media/x".to_owned());
@@ -353,11 +367,12 @@ mod tests {
         let mut want: Vec<(String, String)> = ROM_JOB_KEYS
             .iter()
             .filter(|(k, _)| *k != ROM_JOB_MINE)
+            .chain(&[("from", "s")])
             .map(|(k, s)| ((*k).to_owned(), (*s).to_owned()))
             .collect();
         want.sort();
         assert_eq!(served, want);
-        assert_eq!(gamedata_job_keys().count(), ROM_JOB_KEYS.len() - 1);
+        assert_eq!(gamedata_job_keys().count(), ROM_JOB_KEYS.len());
         assert_eq!(ROM_JOB_KINDS, ["rom-import", "rom-move", "rom-check"]);
     }
 
@@ -372,6 +387,7 @@ mod tests {
         assert_eq!(&*d["path"], &Value::from("/run/media/x.play"));
         r.rom = Some(RomJobPart {
             location: "internal".to_owned(),
+            from: "ab".repeat(16),
             counts: RomCounts {
                 added: 1,
                 bytes_added: 5,
@@ -383,8 +399,9 @@ mod tests {
             },
         });
         let d = r.dict();
-        assert_eq!(d.len(), 28);
+        assert_eq!(d.len(), 29);
         assert_eq!(&*d["location"], &Value::from("internal"));
+        assert_eq!(&*d["from"], &Value::from("ab".repeat(16)));
         assert_eq!(&*d["bytes_added"], &Value::from(5u64));
         assert_eq!(&*d["bytes_moved"], &Value::from(7u64));
         for (key, n) in [
