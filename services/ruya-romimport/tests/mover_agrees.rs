@@ -16,7 +16,7 @@ use ruya_gamedata::collection::{Collection, Shared};
 use ruya_gamedata::fsio::{CollectionDir, StagedStat, Staging, StateDir};
 use ruya_gamedata::import::{staged, Ending};
 use ruya_gamedata::index::{Entry, Index, Place, MAX_INDEX};
-use ruya_gamedata::jobs::{Jobs, JOBS_FILE, JOBS_FORMAT};
+use ruya_gamedata::jobs::{Goes, Jobs, JOBS_FILE, JOBS_FORMAT};
 use ruya_gamedata::location_changes::{self, Found};
 use ruya_gamedata::locations::{DriveSource, Mounted, OpenDrive, HOME, MARKER};
 use ruya_gamedata::mover::{self, Job, Outcome, Problem, StagedEntry};
@@ -491,6 +491,7 @@ fn added(stick: &Stick, home: &FakeDrive) -> (Vec<Entry>, String) {
     let volume = Volume {
         id: "v".into(),
         fs_uuid: "6257-3969".into(),
+        size: 0,
         label: "STICK".into(),
         filesystem: "exfat".into(),
         removable: true,
@@ -511,7 +512,7 @@ fn added(stick: &Stick, home: &FakeDrive) -> (Vec<Entry>, String) {
             at,
             found,
         });
-        let goes = (place.name.as_str(), place.id.as_str());
+        let goes = Goes::to(&place.name, &place.id);
         Ok(jobs.start(ROM_CHECK, "p1", goes, 0, 0)?.0)
     };
     let place = location_changes::add(&shared, &jobs, stick, &mut store, &candidate, &mut start)
