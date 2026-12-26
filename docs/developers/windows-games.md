@@ -150,6 +150,8 @@ def main(argv):
 
 **Wine** (`kind` `wine`). The entry gives two programs, `wine` and `wineserver`. Start `<runner folder>/<entry.wine> <your program> ...` with `WINEPREFIX` set to a folder in your data (the launcher uses `$XDG_DATA_HOME/prefix`), `WINELOADER` to the `wine` path and `WINESERVER` to the `wineserver` path. Set `WINEARCH` (for example `win64`) only on the start that creates the prefix. Nothing in this paragraph has been exercised from a Flatpak app yet: test it on a console.
 
+**Keep Wine off hidraw** *(experimental, RUY-2338)*. No app can open a hidraw node on the console, and Wine and Proton ignore a PlayStation pad they mean to read there. For Proton the console sets `PROTON_DISABLE_HIDRAW=1` in your app's environment: pass it on, as `dict(os.environ)` above does. Plain Wine has no such variable: once, right after you create a prefix, run `wine reg add 'HKLM\System\CurrentControlSet\Services\WineBus' /v DisableHidraw /t REG_DWORD /d 1 /f` and then `wineserver -w`, before you start the game. The console does this for the prefixes of `.play` games.
+
 **The prefix, per profile.** Every profile is a Unix user, so `$XDG_DATA_HOME` is already the profile's own folder of your app, `~/.var/app/<your-app-id>/data/` ([Saves and data](saves-and-data.md)): a prefix there is per profile and per app, exactly like the console's own `.play` prefixes (`proton/pfx` for Proton, `prefix` for Wine). Keep it in the data folder, not the cache: a game's saves live inside it. A prefix is created by the first start and takes a moment; do not delete it to "fix" a game without telling the player.
 
 ## When a runner goes away

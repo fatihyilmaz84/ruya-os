@@ -2870,9 +2870,30 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>GameDriveAway</name>
+    <message>
+        <location filename="../qml/GameDriveAway.qml" line="+278"/>
+        <source>Drive inserted</source>
+        <translation>Drive inserted</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%1 (and %n more)</source>
+        <translation>
+            <numerusform>%1 (and %n more)</numerusform>
+            <numerusform>%1 (and %n more)</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Open Settings</source>
+        <translation>Open Settings</translation>
+    </message>
+</context>
+<context>
     <name>GameDriveCard</name>
     <message>
-        <location filename="../qml/GameDriveCard.qml" line="+74"/>
+        <location filename="../qml/GameDriveCard.qml" line="+90"/>
         <source>%1 is still in use for games</source>
         <translation>%1 is still in use for games</translation>
     </message>
@@ -2953,18 +2974,18 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+246"/>
+        <location line="+254"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-246"/>
-        <location line="+246"/>
+        <location line="-254"/>
+        <location line="+254"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-19"/>
+        <location line="-18"/>
         <source>Asked by %1.</source>
         <translation>Asked by %1.</translation>
     </message>
@@ -2982,7 +3003,7 @@ This can&apos;t be undone.</translation>
         <translation>USB drive</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+12"/>
         <source>%1 free of %2</source>
         <translation>%1 free of %2</translation>
     </message>
@@ -3036,7 +3057,7 @@ This can&apos;t be undone.</translation>
         <translation>A copy of a drive you already use. Unplug one of the two.</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+24"/>
         <source>This console has %1 free.</source>
         <translation>This console has %1 free.</translation>
     </message>
@@ -3240,6 +3261,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message numerus="yes">
         <location line="+5"/>
+        <location line="+31"/>
         <source>%n game(s) are open</source>
         <translation>
             <numerusform>%n game is open</numerusform>
@@ -3247,18 +3269,18 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="-31"/>
         <source>A game is open</source>
         <translation>A game is open</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+34"/>
+        <location line="+118"/>
         <source>A game can&apos;t be moved while an app has it open.</source>
         <translation>A game can&apos;t be moved while an app has it open.</translation>
     </message>
     <message>
-        <location line="-33"/>
+        <location line="-117"/>
         <source>Another profile&apos;s app has this game open.</source>
         <translation>Another profile&apos;s app has this game open.</translation>
     </message>
@@ -3288,7 +3310,224 @@ This can&apos;t be undone.</translation>
         <translation>Close what is open, then move the games again.</translation>
     </message>
     <message>
+        <location line="+21"/>
+        <source>%1 was unplugged</source>
+        <translation>%1 was unplugged</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>“%1” plays from this drive and may stop working. Save now if you can.</source>
+        <translation>“%1” plays from this drive and may stop working. Save now if you can.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n game(s) play from this drive and may stop working. Save now if you can.</source>
+        <translation>
+            <numerusform>%n game plays from this drive and may stop working. Save now if you can.</numerusform>
+            <numerusform>%n games play from this drive and may stop working. Save now if you can.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>To go on, connect the drive and start the game again.</source>
+        <translation>To go on, connect the drive and start the game again.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>To go on, connect the drive and start the games again.</source>
+        <translation>To go on, connect the drive and start the games again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Keep playing</source>
+        <translation>Keep playing</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Close game</source>
+        <translation>Close game</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Close games</source>
+        <translation>Close games</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>“%1” is open</source>
+        <translation>“%1” is open</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Another profile has a game from %1 open.</source>
+        <translation>Another profile has a game from %1 open.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Another profile has games from %1 open.</source>
+        <translation>Another profile has games from %1 open.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Close it in that profile, then eject the drive again.</source>
+        <translation>Close it in that profile, then eject the drive again.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Close them in that profile, then eject the drive again.</source>
+        <translation>Close them in that profile, then eject the drive again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <location line="+9"/>
+        <location line="+13"/>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <location line="-17"/>
+        <source>%1 is playing it from %2.</source>
+        <comment>An app, and the drive the game is on</comment>
+        <translation>%1 is playing it from %2.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>It is played from %1.</source>
+        <translation>It is played from %1.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Close the game before you take the drive. Unsaved progress may be lost.</source>
+        <translation>Close the game before you take the drive. Unsaved progress may be lost.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Close the games before you take the drive. Unsaved progress may be lost.</source>
+        <translation>Close the games before you take the drive. Unsaved progress may be lost.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Close game and eject</source>
+        <translation>Close game and eject</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Close games and eject</source>
+        <translation>Close games and eject</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1 is being searched for games</source>
+        <translation>%1 is being searched for games</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Games are being moved to %1</source>
+        <translation>Games are being moved to %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Games are being moved from %1</source>
+        <translation>Games are being moved from %1</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Games are being moved</source>
+        <translation>Games are being moved</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Some of them may come from %1.</source>
+        <translation>Some of them may come from %1.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Another profile has a search on it running.</source>
+        <translation>Another profile has a search on it running.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Another profile has this move running.</source>
+        <translation>Another profile has this move running.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Wait until it is done, or stop it in that profile. Then eject the drive again.</source>
+        <translation>Wait until it is done, or stop it in that profile. Then eject the drive again.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>If you eject it now, the search stops. Games it has found stay in your library.</source>
+        <translation>If you eject it now, the search stops. Games it has found stay in your library.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>If you eject it now, the move stops. Games that have arrived stay on the drive; the others stay where they are.</source>
+        <translation>If you eject it now, the move stops. Games that have arrived stay on the drive; the others stay where they are.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>If you eject the drive now, the move stops. Games that have arrived stay there; the others stay where they are.</source>
+        <translation>If you eject the drive now, the move stops. Games that have arrived stay there; the others stay where they are.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Keep looking</source>
+        <translation>Keep looking</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Keep moving</source>
+        <translation>Keep moving</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Back</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Stop and eject</source>
+        <translation>Stop and eject</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>%1 is still in use. Close what uses it and try again.</source>
+        <translation>%1 is still in use. Close what uses it and try again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>That drive is no longer connected.</source>
+        <translation>That drive is no longer connected.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Could not eject %1.</source>
+        <translation>Could not eject %1.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>This drive&apos;s format is not supported. Format it as exFAT on a computer to use it here.</source>
+        <translation>This drive&apos;s format is not supported. Format it as exFAT on a computer to use it here.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+5"/>
+        <source>%n game(s) are back</source>
+        <translation>
+            <numerusform>%n game is back</numerusform>
+            <numerusform>%n games are back</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>%n game(s) can&apos;t be played now</source>
+        <translation>
+            <numerusform>%n game can&apos;t be played now</numerusform>
+            <numerusform>%n games can&apos;t be played now</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>Its format is not supported. Formatting it as exFAT on a computer erases it.</source>
         <translation>Its format is not supported. Formatting it as exFAT on a computer erases it.</translation>
     </message>
@@ -3412,7 +3651,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameDrives</name>
     <message>
-        <location filename="../qml/GameDrives.qml" line="+212"/>
+        <location filename="../qml/GameDrives.qml" line="+239"/>
         <source>Its games are still on the drive.</source>
         <translation>Its games are still on the drive.</translation>
     </message>
@@ -3422,9 +3661,14 @@ This can&apos;t be undone.</translation>
         <translation>The games were not moved</translation>
     </message>
     <message>
-        <location line="+99"/>
+        <location line="+107"/>
         <source>Could not stop looking</source>
         <translation>Could not stop looking</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Could not stop moving</source>
+        <translation>Could not stop moving</translation>
     </message>
 </context>
 <context>
@@ -5531,22 +5775,14 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ManageConfirm</name>
     <message>
-        <location filename="../qml/ManageConfirm.qml" line="+286"/>
+        <location filename="../qml/ManageConfirm.qml" line="+279"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-145"/>
+        <location line="-138"/>
         <source>Delete “%1”?</source>
         <translation>Delete “%1”?</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+7"/>
-        <source>%1 and %n more</source>
-        <translation>
-            <numerusform>%1 and %n more</numerusform>
-            <numerusform>%1 and %n more</numerusform>
-        </translation>
     </message>
     <message numerus="yes">
         <location line="+40"/>
@@ -5654,7 +5890,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+435"/>
+        <location line="+433"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -6048,18 +6284,30 @@ This can&apos;t be undone.</translation>
         <translation>%1 not set up</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+2"/>
+        <source>%1 was unplugged</source>
+        <comment>A drive that holds games was pulled out; %1 is its name</comment>
+        <translation>%1 was unplugged</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 was not ejected</source>
+        <comment>The player chose to wait for a game of the drive; %1 is the drive&apos;s name</comment>
+        <translation>%1 was not ejected</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Try again.</source>
         <translation>Try again.</translation>
     </message>
     <message>
-        <location line="-4"/>
+        <location line="-6"/>
         <source>%1 not searched</source>
         <comment>A drive could not be searched for new games; %1 is its name</comment>
         <translation>%1 not searched</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+7"/>
         <source>It is playing another game. Close it first.</source>
         <translation>It is playing another game. Close it first.</translation>
     </message>
@@ -8877,7 +9125,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1119"/>
+        <location filename="../qml/Shell.qml" line="+1120"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -8893,17 +9141,17 @@ This can&apos;t be undone.</translation>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+618"/>
+        <location line="+620"/>
         <source>Could not close the running app</source>
         <translation>Could not close the running app</translation>
     </message>
     <message>
-        <location line="+99"/>
+        <location line="+125"/>
         <source>Could not force quit the game</source>
         <translation>Could not force quit the game</translation>
     </message>
     <message>
-        <location line="+340"/>
+        <location line="+342"/>
         <source>The screen did not answer, so the previous resolution is back</source>
         <translation>The screen did not answer, so the previous resolution is back</translation>
     </message>
@@ -8929,15 +9177,15 @@ This can&apos;t be undone.</translation>
         <translation>Play</translation>
     </message>
     <message>
-        <location line="-1175"/>
-        <location line="+919"/>
+        <location line="-1203"/>
+        <location line="+947"/>
         <location line="+261"/>
-        <location line="+1346"/>
+        <location line="+1378"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-3089"/>
+        <location line="-3151"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -8962,13 +9210,13 @@ This can&apos;t be undone.</translation>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+161"/>
+        <location line="+163"/>
         <source>Switch to</source>
         <translation>Switch to</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+1185"/>
+        <location line="+1213"/>
         <source>App options</source>
         <translation>App options</translation>
     </message>
@@ -9001,20 +9249,20 @@ This can&apos;t be undone.</translation>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="-1173"/>
-        <location line="+926"/>
+        <location line="-1201"/>
+        <location line="+954"/>
         <location line="+250"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="-1724"/>
+        <location line="-1754"/>
         <source>Could not switch the audio output</source>
         <translation>Could not switch the audio output</translation>
     </message>
     <message>
-        <location line="+547"/>
-        <location line="+1181"/>
+        <location line="+549"/>
+        <location line="+1209"/>
         <source>Close app</source>
         <translation>Close app</translation>
     </message>
@@ -9101,7 +9349,7 @@ This can&apos;t be undone.</translation>
         <translation>The volume is 0</translation>
     </message>
     <message>
-        <location line="+592"/>
+        <location line="+624"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -9118,7 +9366,7 @@ This can&apos;t be undone.</translation>
         <translation>Options</translation>
     </message>
     <message>
-        <location line="+270"/>
+        <location line="+273"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>The chosen sound theme can&apos;t be used</translation>
     </message>
@@ -9128,12 +9376,12 @@ This can&apos;t be undone.</translation>
         <translation>The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-336"/>
+        <location line="-348"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2976"/>
+        <location line="-3029"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -9148,20 +9396,20 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+430"/>
+        <location line="+432"/>
         <location line="+27"/>
         <location line="+160"/>
         <source>Running app</source>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1114"/>
+        <location line="+1142"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+1288"/>
+        <location line="+1320"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>
@@ -9173,7 +9421,7 @@ This can&apos;t be undone.</translation>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="+257"/>
+        <location line="+260"/>
         <source>mock services</source>
         <translation>mock services</translation>
     </message>
@@ -9453,31 +9701,11 @@ This can&apos;t be undone.</translation>
     <name>StoragePane</name>
     <message>
         <location filename="../qml/StoragePane.qml" line="+411"/>
-        <source>%1 is still in use. Close what uses it and try again.</source>
-        <translation>%1 is still in use. Close what uses it and try again.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>That drive is no longer connected.</source>
-        <translation>That drive is no longer connected.</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Could not eject %1.</source>
-        <translation>Could not eject %1.</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>This drive&apos;s format is not supported. Format it as exFAT on a computer to use it here.</source>
-        <translation>This drive&apos;s format is not supported. Format it as exFAT on a computer to use it here.</translation>
-    </message>
-    <message>
-        <location line="+6"/>
         <source>Not supported</source>
         <translation>Not supported</translation>
     </message>
     <message>
-        <location line="-305"/>
+        <location line="-291"/>
         <location line="+37"/>
         <source>Games</source>
         <translation>Games</translation>
@@ -9588,7 +9816,7 @@ This can&apos;t be undone.</translation>
         <translation>Not connected</translation>
     </message>
     <message>
-        <location line="+240"/>
+        <location line="+214"/>
         <source>Packages on this drive</source>
         <translation>Packages on this drive</translation>
     </message>
@@ -9598,7 +9826,7 @@ This can&apos;t be undone.</translation>
         <translation>Stop using…</translation>
     </message>
     <message>
-        <location line="-339"/>
+        <location line="-327"/>
         <source>Ejected</source>
         <comment>The state of a drive that is still in its reader</comment>
         <translation>Ejected</translation>
@@ -9616,7 +9844,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 free</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="+18"/>
         <source>Stop looking</source>
         <translation>Stop looking</translation>
     </message>
@@ -9641,13 +9869,13 @@ This can&apos;t be undone.</translation>
         <translation>Why</translation>
     </message>
     <message>
-        <location line="-328"/>
+        <location line="-316"/>
         <location line="+6"/>
         <source>Read-only</source>
         <translation>Read-only</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+27"/>
         <source>Rescan</source>
         <translation>Rescan</translation>
     </message>
@@ -9687,13 +9915,13 @@ This can&apos;t be undone.</translation>
         <translation>System</translation>
     </message>
     <message>
-        <location line="-524"/>
-        <location line="+524"/>
+        <location line="-498"/>
+        <location line="+498"/>
         <source>Other</source>
         <translation>Other</translation>
     </message>
     <message>
-        <location line="-535"/>
+        <location line="-509"/>
         <source>Plug it in again</source>
         <translation>Plug it in again</translation>
     </message>
@@ -9708,7 +9936,7 @@ This can&apos;t be undone.</translation>
         <translation>Nothing found here</translation>
     </message>
     <message>
-        <location line="+528"/>
+        <location line="+502"/>
         <source>Drives</source>
         <translation>Drives</translation>
     </message>
@@ -10534,6 +10762,18 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>TextTemplate</name>
+    <message numerus="yes">
+        <location filename="../qml/TextTemplate.qml" line="+15"/>
+        <source>%1 and %n more</source>
+        <comment>Names of games, and how many are left out</comment>
+        <translation>
+            <numerusform>%1 and %n more</numerusform>
+            <numerusform>%1 and %n more</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>ThermalNotice</name>
     <message>
         <location filename="../qml/ThermalNotice.qml" line="+48"/>
@@ -10664,31 +10904,17 @@ This can&apos;t be undone.</translation>
         <translation>Back up your saves · %1</translation>
     </message>
     <message>
-        <location line="+11"/>
-        <source>Drive inserted</source>
-        <translation>Drive inserted</translation>
-    </message>
-    <message numerus="yes">
         <location line="+1"/>
-        <source>%1 (and %n more)</source>
-        <translation>
-            <numerusform>%1 (and %n more)</numerusform>
-            <numerusform>%1 (and %n more)</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="-11"/>
-        <location line="+13"/>
         <source>Open Settings</source>
         <translation>Open Settings</translation>
     </message>
     <message>
-        <location line="-37"/>
+        <location line="-24"/>
         <source>%1% left</source>
         <translation>%1% left</translation>
     </message>
     <message numerus="yes">
-        <location line="+343"/>
+        <location line="+340"/>
         <source>%n more in Notifications</source>
         <translation>
             <numerusform>%n more in Notifications</numerusform>

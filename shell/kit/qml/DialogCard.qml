@@ -58,7 +58,7 @@ FocusScope {
     readonly property real bandTop: Theme.bandTop(height)
     readonly property real bandBottom: Theme.bandBottom(height, u)
 
-    visible: opacity > 0
+    visible: shown || opacity > 0       // from its first moment, when the fade is still at 0: Keys.forwardTo passes over what is not visible
     opacity: shown ? 1 : 0
     enabled: shown
     Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }

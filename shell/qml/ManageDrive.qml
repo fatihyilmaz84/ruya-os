@@ -207,17 +207,15 @@ FocusScope {
         if (reading || readAgain())
             return
         const to = record(asked.args.location)
-        const open = openGames.map(e => e.id)
-        const holders = held.filter(h => h.ids.some(id => open.includes(id)))
-        const mine = holders.filter(h => h.profile === asked.profile)
-        const one = holders.length === mine.length && new Set(mine.map(h => h.app)).size === 1
+        const by = GameDrives.whoHas(held, openGames, asked.profile)
+        const nameOf = place => (place?.name ?? "") === "" ? "" : GameDriveText.nameAmong(place, locations)
         const numbers = {
-            state: open.length > 0 || stopped === "in-use" ? "open" : count.need > to.free || stopped === "no-space" ? "room" : "ask",
+            state: openGames.length > 0 || stopped === "in-use" ? "open" : count.need > to.free || stopped === "no-space" ? "room" : "ask",
             count: count.entries, bytes: count.bytes, need: count.need, away: count.away, readonly: count.readonly,
-            to: to.id, toName: to.name, free: to.free, from: count.from, fromName: record(count.from)?.name ?? "",
+            to: to.id, toName: nameOf(to), toLong: (to.name ?? "").length > 30, free: to.free, from: count.from, fromName: nameOf(record(count.from)),
             title: game?.title ?? "", discs: game?.discs ?? 1,
-            open: { count: open.length, title: openGames[0]?.title ?? "", elsewhere: mine.length < holders.length,
-                    app: one ? (titleOf ? titleOf(mine[0].app) : mine[0].app) : "" }
+            open: { count: openGames.length, title: openGames[0]?.title ?? "", elsewhere: by.elsewhere,
+                    app: by.app !== "" && titleOf ? titleOf(by.app) : by.app }
         }
         if (card.opened)
             card.again(numbers)

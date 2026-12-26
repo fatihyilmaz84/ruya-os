@@ -1,5 +1,7 @@
 #include "DBusStorageBackend.h"
 
+#include "DBusValues.h"
+
 #include <QDBusArgument>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -194,7 +196,7 @@ void DBusStorageBackend::eject(const QString &id)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("Eject"));
     msg << id;
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg, ruya::dbus::DriveFlushMs), this); // unmounting flushes the drive
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         QDBusPendingReply<QString> reply = *w;

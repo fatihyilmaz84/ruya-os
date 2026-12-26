@@ -16,7 +16,7 @@ Rectangle {
     property real u: 1
     // The bottom margin under the hint bar (the safe area's share of the height).
     property real marginY: 0
-    // How far it starts above the hint bar's band. The shell takes it to 0 over a panel that stands on that band (the Hub).
+    // How far it starts above the hint bar's band. The shell takes it to 0 over what stands on that band (the Hub's panel, a dialog card).
     property real rise: Theme.spaceXxl * u
     // Over a game's picture: dark on every theme, as its bar (04 §5.14).
     readonly property bool dark: hintBar !== null && hintBar.dark

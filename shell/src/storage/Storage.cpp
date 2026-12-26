@@ -29,11 +29,11 @@ Storage::Storage(std::unique_ptr<StorageBackend> backend, QObject *parent)
     connect(m_backend.get(), &StorageBackend::volumeAdded, this, [this](const QString &id) { m_pendingAdded.insert(id); });
     connect(m_backend.get(), &StorageBackend::volumesListed, this, [this](const QList<StorageVolume> &list) {
         // An id is a place (udisks' path of the partition): the next drive can get it, also within one list.
-        QStringList gone;
+        QList<StorageVolume> gone;
         for (const StorageVolume &before : std::as_const(m_listed)) {
             const bool stays = std::any_of(list.cbegin(), list.cend(), [&](const StorageVolume &v) { return sameVolume(before, v); });
             if (!stays)
-                gone.append(before.id);
+                gone.append(before);
         }
         m_listed = list;
         QVariantList out;
@@ -51,12 +51,15 @@ Storage::Storage(std::unique_ptr<StorageBackend> backend, QObject *parent)
                 {QStringLiteral("readOnly"), v.readOnly},
             });
         }
+        const auto left = [&](const QString &id) {
+            return std::any_of(gone.cbegin(), gone.cend(), [&](const StorageVolume &v) { return v.id == id; });
+        };
         // A scan is of the volume as it was: gone with the volume, and with anything that changes it
         // (free space, mount point), as the service drops it too.
         bool scansDropped = false;
         for (auto it = m_scans.begin(); it != m_scans.end();) {
             const auto now = std::find_if(list.cbegin(), list.cend(), [&](const StorageVolume &v) { return v.id == it.key(); });
-            const bool same = now != list.cend() && !gone.contains(it.key())
+            const bool same = now != list.cend() && !left(it.key())
                 && m_scanned.value(it.key()) == QVariantList{now->mountPoint, now->sizeBytes, now->freeBytes, now->readOnly};
             if (same) {
                 ++it;
@@ -67,14 +70,20 @@ Storage::Storage(std::unique_ptr<StorageBackend> backend, QObject *parent)
             }
         }
         m_volumes = out;
-        for (const QString &id : std::as_const(gone))
-            emit volumeGone(id); // before the list's own signal: nobody takes the next drive for this one
+        // Before the list's own signal: nobody takes the next drive for this one. The mark alone does not tell an eject: Eject
+        // can fail after the unmount (no power-off), and a restarted shell has no marks. An eject that takes longer than its
+        // answer's deadline still counts as a pull: the service lists no unmounted drive in between.
+        for (const StorageVolume &v : std::as_const(gone)) {
+            const bool marked = m_ejected.remove(v.id);
+            emit volumeGone(v.id, marked || !v.mounted);
+        }
         emit volumesChanged();
         if (scansDropped)
             emit scansChanged(); // after the list: a client has the new rows by then
         for (const StorageVolume &v : list) {
             if (!m_pendingAdded.remove(v.id))
                 continue;
+            m_ejected.remove(v.id); // plugged in again: that eject is over
             // A drive without an id (an old service) is its own group.
             const QString drive = v.drive.isEmpty() ? v.id : v.drive;
             auto it = std::find_if(m_arrivals.begin(), m_arrivals.end(), [&](const Arrival &a) { return a.drive == drive; });
@@ -139,7 +148,14 @@ Storage::Storage(std::unique_ptr<StorageBackend> backend, QObject *parent)
         });
         emit scansChanged();
     });
-    connect(m_backend.get(), &StorageBackend::finished, this, &Storage::finished);
+    connect(m_backend.get(), &StorageBackend::finished, this, [this](const QString &op, const QString &id, const QString &status) {
+        if (op == QLatin1String("eject") && status != QLatin1String("ok")) {
+            const QStringList stayed = volumesOfDrive(id);
+            for (const QString &volume : stayed)
+                m_ejected.remove(volume);
+        }
+        emit finished(op, id, status);
+    });
     m_internal = unknownInternal();
     m_backend->refresh();
     m_backend->refreshUsage();
@@ -242,8 +258,24 @@ QString Storage::filesystemName(const QString &filesystem)
     return filesystem;
 }
 
+QStringList Storage::volumesOfDrive(const QString &id) const
+{
+    const auto it = std::find_if(m_listed.cbegin(), m_listed.cend(), [&](const StorageVolume &v) { return v.id == id; });
+    QStringList out;
+    if (it == m_listed.cend())
+        return out;
+    for (const StorageVolume &v : m_listed) {
+        if (v.id == id || (!it->drive.isEmpty() && v.drive == it->drive))
+            out.append(v.id);
+    }
+    return out;
+}
+
 void Storage::eject(const QString &id)
 {
+    const QStringList leaving = volumesOfDrive(id);
+    for (const QString &volume : leaving)
+        m_ejected.insert(volume);
     m_backend->eject(id);
 }
 
@@ -323,6 +355,7 @@ void Storage::mockReset(bool plugStick)
     m_arrivals.clear();
     m_groupTimer.stop();
     m_pendingAdded.clear();
+    m_ejected.clear();
     if (!m_scans.isEmpty()) {
         m_scans.clear();
         m_scanned.clear();
@@ -457,6 +490,12 @@ void Storage::mockSwapVolume(const QString &id, const QString &label)
 {
     if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
         mock->swapVolume(id, label);
+}
+
+void Storage::mockFailPowerOff(bool fail)
+{
+    if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
+        mock->failPowerOff(fail);
 }
 
 void Storage::mockSetFree(const QString &id, double freeBytes)

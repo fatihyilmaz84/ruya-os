@@ -122,6 +122,18 @@ drive name is "the drive". In Turkish a drive name never takes a suffix: "SANDIS
 | `too-many-files` | This game has too many files. | Bu oyunda çok fazla dosya var. |
 | `took-too-long` | The drive was too slow to read this game. | Sürücü bu oyunu okumak için çok yavaştı. |
 
+**Another profile's game or job in the way of an eject** (the card with Cancel alone, RUY-2297)
+
+| What | EN | TR |
+|---|---|---|
+| a game | Another profile has a game from SANDISK open. Close it in that profile, then eject the drive again. | Başka bir profilde SANDISK sürücüsünden bir oyun açık. O profilde kapatın, sonra sürücüyü yeniden çıkarın. |
+| a move | Another profile has this move running. | Bu taşımayı başka bir profil başlattı. |
+| a check | Another profile has a search on it running. | Bu aramayı başka bir profil başlattı. |
+| both jobs | Wait until it is done, or stop it in that profile. Then eject the drive again. | Bitmesini bekleyin ya da o profilde durdurun. Sonra sürücüyü yeniden çıkarın. |
+
+The toast of a pull is "SANDISK was unplugged", in Turkish "SANDISK bağlı değil": the board's "bağlantısı kesildi" (the card's title) leaves a
+long drive name no room in a toast.
+
 **A job that stopped** (`reason`, on its row and as the first line of its result)
 
 | Code | EN | TR |

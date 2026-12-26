@@ -141,13 +141,6 @@ RomDoorDialog {
         return qsTr("Delete “%1”?").arg(name)
     }
 
-    // The first three names, then how many more.
-    function namesText() {
-        const names = ordered.slice(0, 3).map(nameOf).join(", ")
-        const more = count - Math.min(3, ordered.length)
-        return more > 0 ? qsTr("%1 and %n more", "", more).arg(names) : names
-    }
-
     function present() {
         cancelButton.forceActiveFocus()
     }
@@ -205,7 +198,7 @@ RomDoorDialog {
         maximumLineCount: 2
         elide: Text.ElideRight
         textFormat: Text.PlainText
-        text: card.namesText()
+        text: TextTemplate.names(card.ordered.map(card.nameOf), card.count)
         color: Theme.text
         font.pixelSize: Theme.typeBody * card.u
     }

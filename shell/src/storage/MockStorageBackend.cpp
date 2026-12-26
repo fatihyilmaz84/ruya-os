@@ -220,7 +220,7 @@ void MockStorageBackend::doEject(const QString &id)
         for (Entry &e : m_entries) {
             if (e.vol.drive != drive)
                 continue;
-            if (drive == QLatin1String(CardDrive)) {
+            if (drive == QLatin1String(CardDrive) || m_failPowerOff) {
                 e.vol.mounted = false;
                 e.vol.mountPoint.clear();
                 e.vol.freeBytes = 0;
@@ -230,6 +230,8 @@ void MockStorageBackend::doEject(const QString &id)
         }
         dropScans(drive);
         publish();
+        if (m_failPowerOff)
+            status = QStringLiteral("failed");
     }
     answer(QStringLiteral("eject"), id, status);
 }
@@ -323,6 +325,7 @@ void MockStorageBackend::reset(bool plugStick)
 void MockStorageBackend::initState()
 {
     m_holdEject = false;
+    m_failPowerOff = false;
     m_heldEjects.clear();
     m_ejectCalls = 0;
     m_saved.clear();

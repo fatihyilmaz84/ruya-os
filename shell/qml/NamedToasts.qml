@@ -39,6 +39,8 @@ QtObject {
     readonly property string noLongerUsed: qsTr("%1 no longer used", "A drive that held games is not used for them any more; %1 is its name")
     readonly property string notSetUp: qsTr("%1 not set up", "A drive could not be used for games; %1 is its name")
     readonly property string notSearched: qsTr("%1 not searched", "A drive could not be searched for new games; %1 is its name")
+    readonly property string unplugged: qsTr("%1 was unplugged", "A drive that holds games was pulled out; %1 is its name")
+    readonly property string notEjected: qsTr("%1 was not ejected", "The player chose to wait for a game of the drive; %1 is the drive's name")
     readonly property string nothingNew: qsTr("%1: no new games", "A drive was searched for new games; %1 is its name")
 
     // The next steps that go in the detail line under a title (04 section 6); the compact card has no detail line.
@@ -73,5 +75,5 @@ QtObject {
     readonly property var all: [stillClosing, busy, alreadyOpen, running, notReady, couldNotStart, crashed, couldNotClose, couldNotStop,
                                 didNotClose, notChanged, hidden, notRemoved, uninstalled, couldNotJoin, notSavedFor, connected,
                                 disconnected, batteryLow, soundMovedTo, soundBackOn, soundTheme, rolledBackTo, profileCreated, profileDeleted,
-                                importingFrom, noLongerUsed, notSetUp, notSearched, nothingNew]
+                                importingFrom, noLongerUsed, notSetUp, notSearched, unplugged, notEjected, nothingNew]
 }

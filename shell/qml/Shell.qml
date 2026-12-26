@@ -528,8 +528,8 @@ FocusScope {
             target.forceActiveFocus()
         else if (closeOffersForceQuit)
             launchSplash.focusForceQuit()           // back from the Hub to a stuck close (RUY-736)
-        else if (romDoor.shown)
-            romDoor.focusCard()                     // a ROM door card over the app in front, or over its launch splash, has the keys (RUY-1736, RUY-1940)
+        else if (frontCard())
+            frontCard().focusCard()                 // a card over what is in front has the keys (RUY-1736, RUY-1940, RUY-2297)
         else if (launchState || closeState)
             launchSplash.forceActiveFocus()         // input to the shell is locked while an app starts or closes
         else if (focusedApp)
@@ -761,10 +761,11 @@ FocusScope {
     property bool guideOverRomDoor: false
 
     // `item` belongs to a dialog, the PIN pad or the keyboard: a short press of Guide does nothing there, and Back on the power
-    // card returns to it. Not the Options menu nor a ROM door card: the Hub opens over those.
+    // card returns to it. Not the Options menu nor a frontCard(): the Hub opens over those.
     function inDialog(item) {
         return hasAncestor(item, powerConfirm)
-            || (hasAncestor(item, modalLayer) && !hasAncestor(item, optionsMenu) && !hasAncestor(item, romDoor))
+            || (hasAncestor(item, modalLayer) && !hasAncestor(item, optionsMenu) && !hasAncestor(item, romDoor)
+                && !hasAncestor(item, driveLeave))
     }
     function dialogHasKeys() {
         return inDialog(activeItem)
@@ -920,9 +921,9 @@ FocusScope {
         instance: root.quickMenuApp ? root.quickMenuApp.instance : ""
         appId: root.quickMenuApp ? root.quickMenuApp.appId : ""
         frozen: root.quickMenuApp ? root.quickMenuApp.frozen : false
-        // A ROM door card over the app (RUY-1736) holds its pads too: the app is not frozen, but the card has the input.
+        // A card over the app (frontCard()) holds its pads too: the app is not frozen, but the card has the input.
         // The heat notice has the input too: when the Stop is refused the game stays in front and only a pad can answer it.
-        overlay: root.overlayUp() || root.trialAsks() || thermalPolicy.noticeShown || IdleClock.covered || romDoor.shown
+        overlay: root.overlayUp() || root.trialAsks() || thermalPolicy.noticeShown || IdleClock.covered || root.frontCard() !== null
         heldInstance: root.heldGame ? root.heldGame.instance : ""
         heldAppId: root.heldGame ? root.heldGame.appId : ""
         heldInFront: root.stopHeldInFront
@@ -1517,8 +1518,10 @@ FocusScope {
             root.instanceArrived(pid, status, instance)
         }
         function onStopFinished(instance, status) {
-            if (status !== "ok" && status !== "unknown-instance")
+            if (status !== "ok" && status !== "unknown-instance") {
                 Notifications.show(qsTr("The game could not be closed"), "error", "", "", NamedToasts.tryAgain)
+                GameDriveAway.gaveUp(instance)
+            }
             if (status !== "ok")                // nothing is closing (T-458): "unknown-instance" is that nothing runs
                 root.stopRefused(instance)
         }
@@ -1823,10 +1826,36 @@ FocusScope {
             Notifications.showNamed(NamedToasts.couldNotClose, title, "warning")
             return
         }
+        closeBehind(run.instance, appId, title, art)
+    }
+    // Closes an app that is not in front: the closing screen is over the screen the player is on.
+    function closeBehind(instance, appId, title, art) {
         if (home.shown)
             homeSavedFocus = Window.activeFocusItem         // the card, back from the closing screen
-        startClose(run.instance, appId, title, art)
+        startClose(instance, appId, title, art)
         focusCurrent()                  // the closing screen takes the focus
+    }
+
+    // The player closes these apps on the card of a drive (RUY-2297). The closing screen shows one of them, the one in front when it is
+    // among them; the others end behind it.
+    function closeForDrive(instances) {
+        const front = appOpen && quickMenuApp ? quickMenuApp.instance : ""
+        const mine = instances.map(i => Session.running.find(r => r.instance === i)).filter(r => r !== undefined)
+        const shown = mine.find(r => r.instance === front) ?? mine[0]
+        for (const run of mine) {
+            if (run !== shown)
+                askToClose(run.instance)
+        }
+        if (!shown)
+            return
+        const art = splashArt(itemOfRun(shown))
+        if (shown.instance !== front) {
+            closeBehind(shown.instance, shown.appId, titleOfRun(shown), art)
+            return
+        }
+        startClose(shown.instance, shown.appId, titleOfRun(shown), art)
+        sendAppsHome()
+        focusCurrent()                  // no Hub closes here to do it
     }
 
     // ---- The closing screen (T-458, RUY-736, 02 §1.5) ----
@@ -1889,6 +1918,7 @@ FocusScope {
                 Notifications.show(qsTr("Could not force quit the game"), "error")
             if (st && st.instance === instance)
                 root.endClose()                 // Home, the game still closing
+            GameDriveAway.gaveUp(instance)
         }
     }
     Timer {
@@ -1901,6 +1931,7 @@ FocusScope {
                 if (!Session.running.some(r => r.instance === c.instance))
                     continue
                 root.closingInstances = root.closingInstances.filter(i => i !== c.instance)
+                GameDriveAway.gaveUp(c.instance)
                 Notifications.showNamed(NamedToasts.didNotClose, c.title, "warning", "", "", NamedToasts.restartIfRunning)
             }
         }
@@ -3927,12 +3958,7 @@ FocusScope {
         }
         // The card went away: the focus goes back to the app (or what is on top now) unless something took it
         // (the Hub, another modal).
-        onReleased: {
-            const w = root.Window.window
-            const f = w ? w.activeFocusItem : null
-            if (!systemPanel.open && (f === null || f === root || (w && f === w.contentItem) || root.hasAncestor(f, romDoor)))
-                root.focusCurrent()
-        }
+        onReleased: root.cardReleased(romDoor, null)
         // "Still starting" never takes the keys from a card over the splash (RUY-1940): its count pauses while a card
         // is up and starts afresh after it. Once the splash says it, a card that comes leaves it as it is.
         onShownChanged: {
@@ -3943,6 +3969,34 @@ FocusScope {
             else
                 launchStillTimer.restart()
         }
+    }
+    // The card about a drive with games that is ejected or was pulled (RUY-2297, 02 §1.12): over the app in front, Home or a page.
+    DriveLeaveCard {
+        id: driveLeave
+        objectName: "driveLeave"
+        parent: modalLayer
+        width: parent ? parent.width : 0
+        height: parent ? parent.height : 0
+        u: root.u
+        canShow: root.signedIn && !root.setupActive && !root.launching && !thermalPolicy.noticeShown && root.frontUncovered() && !root.modalShown(driveLeave)
+        titleOf: appId => root.titleOfApp(appId)
+        onReleased: target => root.cardReleased(driveLeave, target)
+    }
+    Connections {
+        target: GameDriveAway
+        function onCloseAsked(instances) { root.closeForDrive(instances) }
+    }
+    // The card over what is in front that has the keys: the ROM door's or the drive's, never both; else null. A function: a card
+    // that goes away says so before a binding on its `shown` has followed.
+    function frontCard() {
+        return romDoor.shown ? romDoor : driveLeave.shown ? driveLeave : null
+    }
+    // One of them went away: the focus goes to `target` (what had it before the card) or to what is on top now, unless something took it.
+    function cardReleased(card, target) {
+        const w = Window.window
+        const f = w ? w.activeFocusItem : null
+        if (!systemPanel.open && (f === null || f === root || (w && f === w.contentItem) || hasAncestor(f, card)))
+            focusCurrent(appOpen || hasAncestor(target, systemPanel) ? null : target)
     }
     // The app in front for the ROM door (RUY-1770, RUY-1940): { appId, instance }, or null for none.
     //   - During a launch, the app being launched, once Session1 answered "ok" with its instance (a ROM's: once
@@ -4144,6 +4198,15 @@ FocusScope {
         }
         return [{ action: "back", text: qsTr("Cancel") }]
     }
+    // The focus is in a dialog card that may reach down to the hint band.
+    readonly property bool cardOnBand: {
+        for (let p = activeItem; p; p = p.parent) {
+            if (p.fitAboveHints !== undefined)
+                return p.fitAboveHints
+        }
+        return false
+    }
+
     // The hint bar shows what the screen on top declares through the one resolver (ADR-054, ControlState.resolveHints):
     // a page, a row or a modal declares `hints` and `dimmed`, never a filtered copy.
     // While Guide's ring shows nothing else can be pressed, so there are none.
@@ -4169,8 +4232,8 @@ FocusScope {
             return systemPanel.hints
         if (powerConfirm.shown)           // the centre's Restart now asks here (RUY-413)
             return powerConfirm.modalHints
-        if (romDoor.shown)                  // a ROM door card over the app in front or its launch splash (RUY-1736, RUY-1940)
-            return romDoor.modalHints
+        if (frontCard())
+            return frontCard().modalHints
         if (launching || closingScreen)
             return launchSplash.hints
         if (appOpen)
@@ -4223,8 +4286,8 @@ FocusScope {
         z: 29.5
         u: root.u
         marginY: root.marginY
-        // The Hub's panel stands on the hint band: the shade ends there, and its last row is as bright as the others.
-        rise: systemPanel.open ? 0 : Theme.spaceXxl * root.u
+        // The Hub's panel and a dialog card stand on the hint band: the shade ends there, and their foot is as bright as the rest.
+        rise: systemPanel.open || root.cardOnBand ? 0 : Theme.spaceXxl * root.u
         Behavior on rise { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         hintBar: hintBar
     }
@@ -4288,7 +4351,10 @@ FocusScope {
             root.endLaunch(true)
         }
         onForceQuitRequested: root.forceQuit()
-        onWaitRequested: root.endClose()        // Wait at Home: the card says Closing until the end
+        onWaitRequested: {                      // Wait at Home: the card says Closing until the end
+            GameDriveAway.waitChosen(root.closeState?.instance ?? "")
+            root.endClose()
+        }
     }
 
     // The performance overlay (T-469): the Hub's switch for the signed-in profile, a game in front (not Home,

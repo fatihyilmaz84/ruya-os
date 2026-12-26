@@ -248,7 +248,7 @@ SettingsPane {
 
     // The name of a drive with games: its label now, or the one it had when it was added.
     function driveLabel(location) {
-        return GameDriveText.driveName(GameDrives.record(location)?.name)
+        return GameDrives.nameOf(location)
     }
 
     function syncRows() {
@@ -312,7 +312,7 @@ SettingsPane {
         if (!visible || scanRunning())
             return
         const first = focusedVolume()
-        const wanted = Storage.volumes.filter(v => v.removable && v.mounted && v.id !== ejectingId && needsScan(v.id, retryBusy))
+        const wanted = Storage.volumes.filter(v => v.removable && v.mounted && !GameDriveAway.leaving(v.id) && needsScan(v.id, retryBusy))
         wanted.sort((a, b) => (b.id === first) - (a.id === first))
         if (wanted.length > 0) {
             scanPending = wanted[0].id
@@ -337,7 +337,7 @@ SettingsPane {
     // while that drive is being scanned already (the menu's note says so).
     function rescanBlocked(id) {
         const e = Storage.scans[id]
-        return id === ejectingId || scanPending === id || (e !== undefined && e.state === "running")
+        return GameDriveAway.leaving(id) || scanPending === id || (e !== undefined && e.state === "running")
     }
 
     function rescan(id) {
@@ -405,27 +405,13 @@ SettingsPane {
         return v ? v.label : ""
     }
 
-    // The single mapping from a service status to text.
-    function statusText(status, label) {
-        switch (status) {
-        case "busy": return qsTr("%1 is still in use. Close what uses it and try again.").arg(label)
-        case "unknown-volume": return qsTr("That drive is no longer connected.")
-        case "unsupported": return unsupportedText()
-        }
-        return qsTr("Could not eject %1.").arg(label)
-    }
-
-    function unsupportedText() {
-        return qsTr("This drive's format is not supported. Format it as exFAT on a computer to use it here.")
-    }
-
     // What a volume that is listed but not mounted is, and what helps: its format is none of ours, or it was ejected and is
     // still there (a card in its reader).
     function notMounted(fs) {
         return fs === "unknown" ? qsTr("Not supported") : qsTr("Ejected", "The state of a drive that is still in its reader")
     }
     function notMountedText(id) {
-        return volumeById(id)?.filesystem === "unknown" ? unsupportedText() : qsTr("Plug it in again to use it.", "A drive that was ejected")
+        return volumeById(id)?.filesystem === "unknown" ? GameDriveText.unsupported() : qsTr("Plug it in again to use it.", "A drive that was ejected")
     }
 
     function volumeValue(fs, mounted, readOnly, free, size) {
@@ -441,18 +427,6 @@ SettingsPane {
     function volumeBrief(fs, mounted, readOnly, free) {
         return !mounted ? notMounted(fs) : readOnly ? qsTr("Read-only")
                         : qsTr("%1 free", "The free space of a drive, a size").arg(Storage.formatBytes(free))
-    }
-
-    property string ejectingId         // the volume being ejected, "" if none
-
-    function ejectVolume(id) {
-        if (id === ejectingId)
-            return                     // already ejecting: a second Accept or a key repeat does nothing
-        ejectingId = id
-        Storage.cancelScan(id)         // a walk of the drive must not keep it busy
-        if (scanPending === id)
-            scanPending = ""
-        Storage.eject(id)
     }
 
     // ---- A mounted removable drive's Options menu (RUY-1178): Page.surfaceOptions ----
@@ -520,7 +494,7 @@ SettingsPane {
             rescan(id)
             break
         case "eject":
-            ejectVolume(id)
+            GameDriveAway.eject(id)     // it asks first when a game or a job uses the drive
             break
         }
     }
@@ -631,19 +605,19 @@ SettingsPane {
     }
 
     Connections {
+        target: GameDriveAway
+        function onEjectsChanged() {
+            if (GameDriveAway.leaving(pane.scanPending))
+                pane.scanPending = ""
+            pane.pumpScan(false)        // one that stayed after all: its numbers are wanted again
+        }
+    }
+
+    Connections {
         target: Storage
         function onVolumeGone(id) {
             if (id === pane.menuVolume)
                 pane.menuDriveGone = true
-        }
-        function onFinished(op, id, status) {
-            if (op === "eject" && id === pane.ejectingId) {
-                pane.ejectingId = ""
-                pane.pumpScan(false)   // it stayed (busy): its numbers are wanted again
-            }
-            if (status === "ok")
-                return
-            Notifications.show(pane.statusText(status, pane.labelOf(id)), "warning")
         }
         function onVolumesChanged() {
             pane.syncRows()
@@ -754,7 +728,7 @@ SettingsPane {
                     return locId !== "" ? "away" : "unmounted"
                 if (!removable)
                     return "fixed"
-                return pane.ejectingId === volId ? "ejecting" : "menu"
+                return GameDriveAway.leaving(volId) ? "ejecting" : "menu"
             }
             // A fact has no hint for A; every other mode is a row A acts on.
             kind: rowMode === "result" ? "page" : rowMode === "unmounted" || rowMode === "menu" || rowMode === "away" ? "item" : "info"
@@ -781,7 +755,7 @@ SettingsPane {
                 if (rowMode === "unmounted")
                     Notifications.show(pane.notMountedText(volId), "warning")
                 else if (rowMode === "away")
-                    pane.stopUsing(locId, GameDrives.record(locId)?.name ?? "")
+                    pane.stopUsing(locId, GameDrives.record(locId) ? pane.driveLabel(locId) : "")
                 else if (rowMode === "result")
                     pane.showResult(locId)
             }

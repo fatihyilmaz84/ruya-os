@@ -318,6 +318,32 @@ fn proton_outside_steam_has_a_game_id_of_zero_that_nothing_overrides() {
 }
 
 #[test]
+fn nothing_of_a_package_puts_proton_back_on_hidraw() {
+    // RUY-2338: PROTON_* passes the deny table, and GE-Proton drops PROTON_DISABLE_HIDRAW for
+    // either of the two fallbacks.
+    let fallbacks = [
+        "PROTON_STEAMINPUT_FALLBACK",
+        "PROTON_STEAMINPUT_XINPUT_FALLBACK",
+    ];
+    let mut os = proton_os(None);
+    let mut m: serde_json::Value =
+        serde_json::from_slice(os.read("/app/play.json").unwrap()).unwrap();
+    m["run"]["env"] = json!({
+        "PROTON_DISABLE_HIDRAW": "0", fallbacks[0]: "1", fallbacks[1]: "1", "PROTON_LOG": "1"
+    });
+    os.file("/app/play.json", m.to_string());
+    let cmd = launch(&mut os, &[]).unwrap();
+    assert_eq!(os.runs.len(), 1, "the setup step, and no registry step");
+    for env in [&cmd.env, &os.runs[0].env] {
+        assert_eq!(env["PROTON_DISABLE_HIDRAW"], "1");
+        for name in fallbacks {
+            assert!(!env.contains_key(name), "{name}");
+        }
+        assert_eq!(env["PROTON_LOG"], "1", "the rest of run.env passes");
+    }
+}
+
+#[test]
 fn run_env_cannot_set_the_steam_game_id_names() {
     // They are not names the grammar allows (capital letters only), so with PWD and UMU_ID in the
     // deny table no package gets between the launcher and what protonfixes reads.
@@ -408,6 +434,172 @@ fn a_system_runner_of_another_kind_is_refused() {
 
 // ---- prefix and setup ----
 
+const REG_ADD: [&str; 11] = [
+    "/app/components/wine/bin/wine",
+    "reg",
+    "add",
+    r"HKLM\System\CurrentControlSet\Services\WineBus",
+    "/v",
+    "DisableHidraw",
+    "/t",
+    "REG_DWORD",
+    "/d",
+    "1",
+    "/f",
+];
+
+/// The runs after the registry step that a new or rebuilt wine prefix starts with (RUY-2338).
+fn after_registry(os: &FakeOs) -> &[ruya_play_launch::os::Command] {
+    assert_eq!(args_of(&os.runs[0]), REG_ADD);
+    assert_eq!(
+        args_of(&os.runs[1]),
+        ["/app/components/wine/bin/wineserver", "-w"]
+    );
+    &os.runs[2..]
+}
+
+fn registry_runs(os: &FakeOs) -> usize {
+    os.runs.iter().filter(|c| args_of(c) == REG_ADD).count()
+}
+
+#[test]
+fn a_wine_prefix_is_kept_off_hidraw_once_when_it_is_made() {
+    // From a template, and made by the registry step itself (then with the package's arch).
+    for prefix in [
+        json!({"arch": "win64", "template": "payload/prefix-template", "epoch": 1}),
+        json!({"arch": "win64", "epoch": 1}),
+    ] {
+        let mut g = Game::wine();
+        g.set("/run/prefix", prefix);
+        let mut os = g.install();
+        launch(&mut os, &[]).unwrap();
+        assert_eq!(after_registry(&os).len(), 2, "then the setup step");
+        for run in &os.runs[..2] {
+            assert_eq!(run.env["WINEPREFIX"], PREFIX);
+            assert_eq!(run.env["WINEARCH"], "win64");
+        }
+        // What Wine makes of a prefix without a template.
+        os.dir(&format!("{PREFIX}/drive_c"));
+        os.runs.clear();
+        launch(&mut os, &[]).unwrap();
+        assert!(os.runs.is_empty(), "not at the next launch: {:?}", os.runs);
+    }
+}
+
+#[test]
+fn a_rebuilt_wine_prefix_is_kept_off_hidraw_again() {
+    let mut os = played_once();
+    update_to_epoch(&mut os, 2);
+    // A failure in the new prefix is not hidden by the old one's success.
+    os.runs.clear();
+    os.on_run("DisableHidraw", Exit::Code(1), Duration::from_secs(5));
+    launch(&mut os, &[]).unwrap();
+    assert_eq!(registry_runs(&os), 1);
+    assert!(!state(&os).hidraw_off);
+    os.rules.clear();
+    os.runs.clear();
+    launch(&mut os, &[]).unwrap();
+    assert_eq!(registry_runs(&os), 1);
+    after_registry(&os);
+    assert!(state(&os).hidraw_off);
+}
+
+#[test]
+fn a_failed_registry_step_is_a_log_line_and_the_game_starts() {
+    for (needle, exit, took, why) in [
+        ("DisableHidraw", Exit::Code(1), 5, "ended with code 1"),
+        (
+            "DisableHidraw",
+            Exit::Signal(6),
+            5,
+            "was stopped by signal 6",
+        ),
+        (
+            "wineserver",
+            Exit::Code(0),
+            11 * 60,
+            "did not finish within 10 minutes",
+        ),
+    ] {
+        let mut g = Game::wine();
+        g.set("/run/setup", json!([]));
+        let mut os = g.install();
+        os.on_run(needle, exit, Duration::from_secs(took));
+        let cmd = launch(&mut os, &[]).unwrap();
+        assert_eq!(args_of(&cmd)[1], "/app/payload/Hop.exe");
+        let want = format!("the prefix is not kept off hidraw: the registry step {why}");
+        assert!(os.lines.borrow().contains(&want), "{:?}", os.lines);
+        let s = state(&os);
+        assert_eq!((s.setup_failed, s.launch_failed), (None, None));
+        assert!(!s.hidraw_off, "not recorded as done: {why}");
+
+        // The next launch tries again, in the prefix as it is, and the one after that does not.
+        os.rules.clear();
+        os.runs.clear();
+        launch(&mut os, &[]).unwrap();
+        assert!(after_registry(&os).is_empty(), "{:?}", os.runs);
+        assert!(!os.runs[0].env.contains_key("WINEARCH"));
+        assert!(state(&os).hidraw_off);
+        os.runs.clear();
+        launch(&mut os, &[]).unwrap();
+        assert!(os.runs.is_empty(), "{:?}", os.runs);
+    }
+}
+
+/// Wine fills a new prefix within the first try, so that one has the time of a setup step; a step
+/// that hangs costs the player 2 minutes at a later launch, not 10.
+#[test]
+fn a_registry_step_that_is_tried_again_has_a_limit_of_its_own() {
+    let failed = |os: &FakeOs| {
+        let lines = os.lines.borrow();
+        let line = lines.iter().find(|l| l.contains("off hidraw"));
+        line.map(|l| l.rsplit("the registry step ").next().unwrap().to_string())
+    };
+    let mut os = Game::wine().install();
+    os.on_run("DisableHidraw", Exit::Code(0), Duration::from_secs(9 * 60));
+    launch(&mut os, &[]).unwrap();
+    assert_eq!(failed(&os), None, "9 minutes are enough in a new prefix");
+
+    let mut os = Game::wine().install();
+    os.on_run("DisableHidraw", Exit::Code(1), Duration::from_secs(5));
+    launch(&mut os, &[]).unwrap();
+    os.rules.clear();
+    os.lines.borrow_mut().clear();
+    os.on_run("DisableHidraw", Exit::Code(0), Duration::from_secs(3 * 60));
+    launch(&mut os, &[]).unwrap();
+    let why = failed(&os);
+    assert_eq!(why.as_deref(), Some("did not finish within 2 minutes"));
+    assert!(!state(&os).hidraw_off);
+}
+
+/// A Stop or a power cut ends the launcher while the step runs: the file is the one saved when the
+/// prefix was made.
+#[test]
+fn a_registry_step_cut_off_by_a_stop_runs_at_the_next_launch() {
+    let mut os = played_once();
+    let mut s = state(&os);
+    assert!(s.hidraw_off);
+    s.new_prefix(1);
+    s.runner = None;
+    os.file(STATE, s.to_bytes());
+    os.runs.clear();
+    launch(&mut os, &[]).unwrap();
+    assert_eq!(after_registry(&os).len(), 2, "then the once step, again");
+    assert!(state(&os).hidraw_off);
+}
+
+/// The value is saved as set before the setup steps: one that fails does not repeat it.
+#[test]
+fn a_failed_setup_step_does_not_undo_the_registry_step() {
+    let mut os = Game::wine().install();
+    os.on_run("vc.exe", Exit::Code(3), Duration::from_secs(5));
+    launch(&mut os, &[]).unwrap_err();
+    assert!(state(&os).hidraw_off);
+    os.runs.clear();
+    launch(&mut os, &[]).unwrap_err();
+    assert_eq!(registry_runs(&os), 0);
+}
+
 #[test]
 fn a_new_prefix_is_the_template_copied_with_dosdevices() {
     let mut os = Game::wine().install();
@@ -449,7 +641,7 @@ fn setup_runs_once() {
     );
     let mut os = g.install();
     launch(&mut os, &[]).unwrap();
-    let first: Vec<Vec<String>> = os.runs.iter().map(|c| c.argv.clone()).collect();
+    let first: Vec<Vec<String>> = after_registry(&os).iter().map(|c| c.argv.clone()).collect();
     assert_eq!(
         first,
         vec![
@@ -508,7 +700,11 @@ fn a_failed_setup_is_reported_and_the_game_does_not_start() {
     );
     assert_eq!(s.setup_failed.unwrap().message, err.message);
     assert!(s.setup_done.is_empty());
-    assert_eq!(os.runs.len(), 1, "no wineserver -w after a failed step");
+    assert_eq!(
+        after_registry(&os).len(),
+        1,
+        "no wineserver -w after a failed step"
+    );
 
     // The next launch runs the step again; passing clears the failure.
     os.rules.clear();
@@ -528,7 +724,11 @@ fn a_setup_step_that_runs_too_long_is_a_failure() {
     let err = launch(&mut os, &[]).unwrap_err();
     assert_eq!(err.code, "launch.setup_failed");
     assert!(err.message.contains("10 minutes"), "{}", err.message);
-    assert_eq!(os.runs.len(), 2, "the step and its wait share one deadline");
+    assert_eq!(
+        after_registry(&os).len(),
+        2,
+        "the step and its wait share one deadline"
+    );
 }
 
 #[test]
@@ -585,7 +785,11 @@ fn an_epoch_rebuild_keeps_the_saves() {
     );
     let s = state(&os);
     assert_eq!((s.epoch, s.backup_of), (2, None));
-    assert_eq!(os.runs.len(), 2, "setup runs again for the new prefix");
+    assert_eq!(
+        after_registry(&os).len(),
+        2,
+        "setup runs again for the new prefix"
+    );
 }
 
 /// Only the newest backup is kept (05 §6.3): the rebuild from epoch 2 removes `epoch-1-backup`

@@ -5110,19 +5110,25 @@ echo "$got" | grep -q 'FAIL: launches is 1 after the rollback, not 4' && echo "$
 grep -c 'launch_windows_rollback "\$app"' "$here/vm-play-check.sh" | grep -qx 1 && [ "$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh" | grep -A1 'launch_windows_rollback' | tail -1 | sed 's/^ *//')" = 'offline off "$work" && lrouted=0 || bad "the default routes could not be restored"' ] && pass "vm-play-check.sh launch-windows runs the rollback step inside its offline window, no new mode" || fail "vm-play-check.sh: the rollback step is not called once before the routes come back"
 # RUY-2272 and RUY-2273: the last step of launch-windows against a stubbed world: a game that dies while it loads and
 # says why, then the Stop of a running one. A clock of its own: `date +%s` reads $w/clock, which a Stop moves.
-lwe_run() { # <good|slow|silent|home|chatty|nohelper>: the step's output, then its exit code
+lwe_run() { # <good|slow|silent|home|chatty|nohelper|undone|noenv>: the step's output, then its exit code
     local w="$tmp/lwe" m="$1"
     rm -rf "$w"; mkdir -p "$w/state/incoming" "$w/work"; echo 100 > "$w/clock"
     : > "$w/journal"; [ "$m" = chatty ] && echo "ruya-play-launch: | err: chatter" > "$w/journal"
+    mkdir -p "$w/proc/7"
+    case "$m" in
+        undone) printf 'A=1\0PROTON_DISABLE_HIDRAW=0\0SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0\0' ;;
+        noenv) printf 'A=1\0' ;;
+        *) printf 'A=1\0PROTON_DISABLE_HIDRAW=1\0SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0\0' ;;
+    esac > "$w/proc/7/environ"
     (
-        fail=0; state="$w/state"; work="$w/work"; lprof=p7
+        fail=0; state="$w/state"; work="$w/work"; lprof=p7; sysproc="$w/proc"
         ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
         date() { cat "$w/clock"; }
         journalctl() { cat "$w/journal"; }
         pgrep() { echo "pgrep $*" >> "$w/log"; echo 7; }
         sleep() { SECONDS=$((SECONDS + 30)); }
         install() { cp "$3" "$4"; }
-        install_wait() { python3 -c 'import json, sys, zipfile; m = json.loads(zipfile.ZipFile(sys.argv[1]).read("play.json")); print("install", m["build"], m["run"]["command"][0])' "$1" | tr -d '\r' >> "$w/log"; echo ok; }
+        install_wait() { python3 -c 'import json, sys, zipfile; m = json.loads(zipfile.ZipFile(sys.argv[1]).read("play.json")); print("install", m["build"], m["run"]["command"][0], *("%s=%s" % e for e in sorted(m["run"].get("env", {}).items())))' "$1" | tr -d '\r' >> "$w/log"; echo ok; }
         start_app() { echo "start $2" >> "$w/log"; }
         expect_exit() {
             echo "exit $2 $4" >> "$w/log"
@@ -5133,7 +5139,7 @@ lwe_run() { # <good|slow|silent|home|chatty|nohelper>: the step's output, then i
             esac
         }
         stop_wait() { echo "stop $2" >> "$w/log"; [ "$m" = slow ] && echo 131 > "$w/clock" || echo 102 > "$w/clock"; }
-        eval "$(sed -n '/^bump_build() {/,/^}/p; /^patch_manifest() {/,/^}/p; /^up_within() {/,/^}/p; /^told_lines() {/p; /^launch_windows_ends() {/,/^}/p' "$here/vm-play-check.sh")"
+        eval "$(sed -n '/^bump_build() {/,/^}/p; /^patch_manifest() {/,/^}/p; /^up_within() {/,/^}/p; /^told_lines() {/p; /^pad_env_checks() {/,/^}/p; /^launch_windows_ends() {/,/^}/p' "$here/vm-play-check.sh")"
         if [ "$m" = nohelper ]; then pad_helper() { return 1; }; else pad_helper() { return 0; }; fi
         launch_windows_ends play.x "$lwe_pkg" 6 then
         echo "rc=$? fail=$fail"
@@ -5149,7 +5155,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("payload/Program/check.exe", exe)
 PY
 got="$(lwe_run good)"
-[ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && [ "$(tr '\n' ',' < "$tmp/lwe/log")" = 'install 6 ${game}/Program/check.exe,start 6,exit 6 [1-9]* crashed,install 7 ${game}/Program/hello.exe,start 7,pgrep -x hello.exe,stop 7,start 8,stop 8,' ] \
+[ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && [ "$(tr '\n' ',' < "$tmp/lwe/log")" = 'install 6 ${game}/Program/check.exe,start 6,exit 6 [1-9]* crashed,install 7 ${game}/Program/hello.exe PROTON_DISABLE_HIDRAW=0 PROTON_STEAMINPUT_FALLBACK=1,start 7,pgrep -x hello.exe,pgrep -x hello.exe,stop 7,start 8,stop 8,' ] \
     && pass "launch-windows end step: a good world passes: the game without its DLL (6), the Stop (7), a start right after (8)" || fail "launch-windows end step: '$got', calls '$(tr '\n' ',' < "$tmp/lwe/log")'"
 got="$(python3 -c '
 import hashlib, json, sys, zipfile
@@ -5161,6 +5167,45 @@ expect_contains "launch-windows end step: a Stop that took systemd's timeout FAI
 expect_contains "launch-windows end step: a journal without the reason FAILs" "$(lwe_run silent)" "FAIL: the journal does not name NOSUCH.dll"
 expect_contains "launch-windows end step: a path of the player's home FAILs" "$(lwe_run home)" "FAIL: a line has a path of the player's home"
 expect_contains "launch-windows end step: lines of a normal game FAIL" "$(lwe_run chatty)" "FAIL: the journal has lines of a normal game"
+# RUY-2338: the running game's environment, whatever its package asks for.
+got="$(lwe_run good)"
+expect_contains "launch-windows end step: the running game is kept off hidraw" "$got" "PASS: the game has PROTON_DISABLE_HIDRAW=1"
+expect_contains "launch-windows end step: the running game gets positional buttons" "$got" "PASS: the game has SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0"
+expect_contains "launch-windows end step: a package that undid the variable FAILs" "$(lwe_run undone)" "FAIL: the game has 'PROTON_DISABLE_HIDRAW=0', want PROTON_DISABLE_HIDRAW=1"
+expect_contains "launch-windows end step: a game without the variables FAILs" "$(lwe_run noenv)" "FAIL: the game has 'no SDL_GAMECONTROLLER_USE_BUTTON_LABELS', want SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0"
+grep -q '"PROTON_DISABLE_HIDRAW", "1"' "$here/../services/ruya-play-launch/src/plan.rs" && grep -q '"SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0"' "$here/../services/ruya-session/src/spawner.rs" && pass "launch-windows wants the two variables the services set" || fail "the services and pad_env_checks disagree on the variables"
+# RUY-2338: the plain Wine step: what is installed, the launch, the registry value as Wine writes system.reg.
+lww_run() { # <good|other|zero|proton|crash>: the step's output, then its exit code
+    local w="$tmp/lww" m="$1" key='System\\ControlSet001\\Services\\winebus' value=00000001
+    rm -rf "$w"; mkdir -p "$w/state/incoming" "$w/work" "$w/data/prefix" "$w/data/.ruya-play"
+    [ "$m" = other ] && key='System\\ControlSet001\\Services\\winebusx'
+    [ "$m" = zero ] && value=00000000
+    printf '%s\n' 'WINE REGISTRY Version 2' '' '[Software\\Wine] 1766000000' '"DisableHidraw"=dword:00000007' '' "[$key] 1766000000" '#time=1dc0000000000' \
+        '"Description"="Wine HID bus driver"' "\"DisableHidraw\"=dword:$value" '' > "$w/data/prefix/system.reg"
+    if [ "$m" = proton ]; then got=proton-ge; else got=wine; fi
+    echo "{\"epoch\": 1, \"setup_done\": [\"first-run\"], \"runner\": {\"source\": \"system\", \"family\": \"$got\", \"version\": \"11.0\"}}" > "$w/data/.ruya-play/state.json"
+    (
+        fail=0; state="$w/state"; work="$w/work"
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
+        journalctl() { echo "ruya-play-launch: the prefix is not kept off hidraw: the registry step ended with code 1"; }
+        install() { cp "$3" "$4"; }
+        install_wait() { python3 -c 'import json, sys, zipfile; m = json.loads(zipfile.ZipFile(sys.argv[1]).read("play.json")); c = m["components"]; print("install", m["build"], m["run"]["runner"], m["run"]["component"], len(c), c[0]["id"], c[0]["type"], c[0]["source"], m["run"]["command"][0])' "$1" | tr -d '\r' >> "$w/log"; echo ok; }
+        start_app() { echo "start $2" >> "$w/log"; }
+        expect_exit() { echo "exit $2 $4" >> "$w/log"; [ "$m" != crash ]; }
+        eval "$(sed -n '/^patch_manifest() {/,/^}/p; /^launcher_state() {/,/^}/p; /^winebus_value() {/,/^}/p; /^launch_windows_wine() {/,/^}/p' "$here/vm-play-check.sh")"
+        launch_windows_wine play.x "$lwe_pkg" 9 8 "$w/data"
+        echo "rc=$? fail=$fail"
+    ) 2>&1 | tr -d '\r'
+}
+got="$(lww_run good)"
+[ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && echo "$got" | grep -qx 'PASS: the prefix has WineBus DisableHidraw=1' && [ "$(tr '\n' ',' < "$tmp/lww/log")" = 'install 8 wine wine 1 wine wine system ${game}/Program/check.exe,start 9,exit 9 0 quit,' ] \
+    && pass "launch-windows Wine step: a good world passes: the sample on the OS's Wine, the value in its prefix" || fail "launch-windows Wine step: '$got', calls '$(tr '\n' ',' < "$tmp/lww/log")'"
+expect_contains "launch-windows Wine step: the value under another key FAILs, quoting the launcher" "$(lww_run other)" "FAIL: WineBus DisableHidraw is 'not there' in $tmp/lww/data/prefix/system.reg: ruya-play-launch: the prefix is not kept off hidraw"
+expect_contains "launch-windows Wine step: the value 0 FAILs" "$(lww_run zero)" "FAIL: WineBus DisableHidraw is 'dword:00000000'"
+expect_contains "launch-windows Wine step: a launch on Proton FAILs" "$(lww_run proton)" "want the runner system/wine"
+expect_contains "launch-windows Wine step: a crash stops the step" "$(lww_run crash)" "rc=1"
+grep -q '"DisableHidraw",' "$here/../services/ruya-play-launch/src/plan.rs" && grep -q '"the prefix is not kept off hidraw: ' "$here/../services/ruya-play-launch/src/lib.rs" && grep -qF 'launch_windows_wine "$app" "$work/launchwindows-next.play.zip" 9 "$((next + 3))" "$data"' "$here/vm-play-check.sh" \
+    && pass "launch-windows runs the Wine step, on the names the launcher uses" || fail "the launcher and launch_windows_wine disagree, or the step is not called"
 got="$(lwe_run nohelper)"
 echo "$got" | grep -q '^NOTE: no winedevice.exe' && [ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && pass "launch-windows end step: a start without the pad helper is a NOTE, not a proof" || fail "launch-windows end step: no helper: '$got'"
 grep -q 'ruya-play-launch: {line}' "$here/../services/ruya-play-launch/src/linux.rs" && grep -qF 'os.log(&format!("| {line}"))' "$here/../services/ruya-play-launch/src/supervise.rs" && pass "launch-windows looks for the lines as the launcher writes them (ruya-play-launch: | ...)" || fail "the launcher's lines and told_lines disagree"
@@ -6815,6 +6860,26 @@ if tool == "busctl":
         open(door_apps, "w", newline="\n").write("".join(app + "\n" for app in running))
         sys.exit(0)
     if "org.ruyaos.Devices1" in args:
+        # RUY-2297 (drive-eject): Eject is busy while a process has a file of the drive open or the job runs; then the volume is
+        # unmounted until the disk is plugged in again. eject_never_busy: it goes at once; eject_held: it stays busy.
+        plugs = open(os.path.join(rt, "modprobe-log")).read() if os.path.exists(os.path.join(rt, "modprobe-log")) else ""
+        if "Eject" in args:
+            import glob
+            files = os.path.realpath(os.path.join(os.environ["ROMS_MEDIA"], "NTFS")) + "/"
+            def is_open(link):
+                try:
+                    return os.readlink(link).startswith(files)
+                except OSError:
+                    return False
+            job = json.load(open(job_p, encoding="utf-8")) if os.path.exists(job_p) else {}
+            busy = job.get("state") == "running" or any(is_open(f) for f in glob.glob("/proc/[0-9]*/fd/*"))
+            if (busy and "eject_never_busy" not in bugs) or ("eject_held" in bugs and job.get("status") == "cancelled"):
+                print('s "busy"')
+            else:
+                open(os.path.join(rt, "ejected"), "w").write(plugs)
+                print('s "ok"')
+            sys.exit(0)
+        ejected = os.path.exists(os.path.join(rt, "ejected")) and open(os.path.join(rt, "ejected")).read() == plugs
         # RUY-1745: a stick unmounted under the service (the scan's unplug) is not listed until it is mounted again.
         gone = "no_stick" in bugs or os.path.exists(os.path.join(rt, "unplugged"))
         vols = [] if gone else [{"id": var("s", "stick-1"), "removable": var("b", True), "mounted": var("b", True),
@@ -6832,7 +6897,7 @@ if tool == "busctl":
         if disk[3:8] in (b"EXFAT", b"MSDOS"):
             # RUY-2233 (drive-access): as mkfs.exfat and mkfs.vfat mark theirs.
             open(os.path.join(rt, "ntfs-seen"), "a").write(disk[3:8].decode().lower() + "\n")
-            vols.append({"id": var("s", "ram-1"), "label": var("s", ram_label), "removable": var("b", True), "mounted": var("b", True),
+            vols.append({"id": var("s", "ram-1"), "label": var("s", ram_label), "removable": var("b", True), "mounted": var("b", not ejected),
                          "fs_uuid": var("s", "" if "drive_no_uuid" in bugs else disk_uuid() or "6257-3969"), "mount_point": var("s", os.environ["ROMS_MEDIA"] + "/NTFS")})
         # ntfs_lingers: the volume that went is listed, unmounted, for a few looks more, until Devices1 has heard of it.
         old_p = os.path.join(rt, "ntfs-old")
@@ -8074,7 +8139,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" "${GD_GROUPS:-955 968}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/move-job" "$rt/drive-ro" "$rt/drive-restarted" "$rt/opened" "$rt/pull-wait" "$rt/exfat-made" "$rt/loc-made" "$rt/loc-late"; rm -rf "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/move-job" "$rt/drive-ro" "$rt/drive-restarted" "$rt/opened" "$rt/pull-wait" "$rt/exfat-made" "$rt/loc-made" "$rt/loc-late" "$rt/ejected"; rm -rf "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
@@ -8878,6 +8943,28 @@ for case in "mv_refused:FAIL: exFAT, to the drive, Move answers" "mv_two_copies,
     rm -rf "$rt/pulled" "$rt/drive-ro"
 done
 rm -rf "$rt/ntfs-disk" "$rt/pulled" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/state/pending.json" "$rt/scsi_debug" "$rt/drop_caches" "$rt/sys" "$rt/move-job"
+
+#@@ section roms-drive-eject uses roms-fake
+# RUY-2297: drive-eject, Eject is busy while a game of the drive is open and while one is moved to it, and goes after the move.
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+mkdir -p "$rt/scsi_debug" "$rt/sys/class/scsi_device/3:0:0:0/device" "$rt/sys/class/scsi_host/host3" "$rt/sys/block/ntfs-disk"
+: > "$rt/drop_caches"; : > "$rt/scsi_debug/ndelay"; echo "1 0 100 0 0" > "$rt/sys/block/ntfs-disk/stat"
+out="$(roms drive-eject)"
+for want in "exFAT, a file of a game is open, Eject is busy" "exFAT, a file of a game is open, the volume stays mounted" \
+    "exFAT, a move to the drive, Eject is busy" "exFAT, a move to the drive, the volume stays mounted" "exFAT, a move to the drive, it runs on" \
+    "exFAT, a move to the drive, it ends cancelled" "exFAT, after the move Eject is busy no more" "exFAT, after the move the volume is not mounted" \
+    "exFAT, after the move the big game is whole in the console"; do
+    expect_contains "roms drive-eject: $want" "$out" "PASS: $want"
+done
+expect_contains "roms drive-eject: ends passed" "$out" "ALL CHECKS PASSED"
+expect_lacks "roms drive-eject: no FAIL when all is well" "$out" "FAIL"
+[ ! -e "$rt/ntfs-disk" ] && [ ! -d "$rt/coll/nes" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
+    && pass "roms drive-eject: the disk, the games and the planted index are gone afterwards" || fail "roms drive-eject: left the disk, its games or its index"
+for case in "eject_never_busy:FAIL: exFAT, a file of a game is open, Eject is busy" "eject_held:FAIL: exFAT, after the move Eject answers" \
+    "eject_held:FAIL: exFAT, after the move the volume is still mounted"; do
+    roms_case drive-eject "$case"
+done
+rm -rf "$rt/ntfs-disk" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/state/pending.json" "$rt/scsi_debug" "$rt/drop_caches" "$rt/sys" "$rt/move-job" "$rt/ejected"
 
 #@@ section roms-drive-check uses roms-fake
 # RUY-2289: drive-check, an exFAT and an NTFS drive with games on it are added, and every way the check is cut short.

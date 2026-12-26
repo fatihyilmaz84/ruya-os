@@ -12,6 +12,13 @@ QtObject {
         return (label ?? "") === "" ? qsTr("USB drive") : Notifications.named(label)
     }
 
+    // The same with the drive's size when another one of `drives` has its name: "SANDISK (64 GB)". `drive` and `drives` are
+    // { id, name, size } (ListLocations' records are such); a size of 0 is not known and not said.
+    function nameAmong(drive, drives) {
+        const twin = (drive.size ?? 0) > 0 && drives.some(d => d.id !== drive.id && (d.name ?? "") === (drive.name ?? ""))
+        return Notifications.namedWithTail(driveName(drive.name), twin ? " (" + Storage.formatBytes(drive.size) + ")" : "", 30)
+    }
+
     // The room of a drive that is plugged in.
     function room(free, size) {
         return qsTr("%1 free of %2").arg(Storage.formatBytes(free)).arg(Storage.formatBytes(size))
@@ -53,7 +60,8 @@ QtObject {
     // "" when there is nothing to answer but Cancel. `m` is what the service counted:
     //   state     "ask", "room" (they don't fit) or "open" (one of them is open)
     //   count, bytes, need   of the games that would go (CountMove)
-    //   to, toName, free     where: "internal" or a location's id, its label, its free bytes
+    //   to, toName, free     where: "internal" or a location's id, its name (nameAmong; "" without a label), its free bytes
+    //   toLong               the name was cut
     //   from, fromName       "internal", a location's id, or "" for several places
     //   title, discs         of the game, when it is one and its record was read
     //   away, readonly       how many games stay because of their drive
@@ -64,7 +72,7 @@ QtObject {
         const drive = driveName(m.toName)
         // A drive without a label is "the drive"; a long name is in the title once, and the sentences say "the drive".
         const label = m.toName ?? ""
-        const named = label !== "" && label.length <= 30
+        const named = label !== "" && label.length <= 30 && !m.toLong
         const free = Storage.formatBytes(m.free)
         const room = here ? qsTr("This console has %1 free.").arg(free) : named ? TextTemplate.fill(qsTr("%1 has %2 free."), drive, free)
                                                                                 : qsTr("The drive has %1 free.").arg(free)
@@ -123,6 +131,90 @@ QtObject {
                 : m.count === 1 ? qsTr("Close it, then move the game again.") : qsTr("Close what is open, then move the games again."),
             left: "", go: ""
         }
+    }
+
+    // The cards about a drive that leaves (GameDriveCard "leave"): { title, facts, body, go, kind, safe, back }, `go` "" where
+    // there is nothing to do but wait; `safe` is the first button and `back` the hint of B. `a` says:
+    //   state     before an eject: "game" (this profile has a game of the drive open), "elsewhere" (another one has) or "job" (a
+    //             move or a check uses it); "pulled": the drive went while this profile's game runs
+    //   drive     its name (nameAmong)
+    //   count, titles    the open games
+    //   app       the name of the app that has them, "" for more than one
+    //   check     the job is a check, else a move
+    //   way       of a move: "to" or "from" the drive, "" when it takes games from several places
+    //   mayStop   the job may be stopped by this profile
+    function leaveWords(a) {
+        const one = a.count === 1
+        if (a.state === "job")
+            return jobWords(a)
+        if (a.state === "pulled")
+            return {
+                title: qsTr("%1 was unplugged").arg(a.drive),
+                facts: one ? qsTr("“%1” plays from this drive and may stop working. Save now if you can.").arg(Notifications.named(a.titles[0]))
+                           : qsTr("%n game(s) play from this drive and may stop working. Save now if you can.", "", a.count),
+                body: one ? qsTr("To go on, connect the drive and start the game again.") : qsTr("To go on, connect the drive and start the games again."),
+                safe: qsTr("Keep playing"), back: qsTr("Keep playing"), go: one ? qsTr("Close game") : qsTr("Close games"), kind: "danger"
+            }
+        const title = one ? qsTr("“%1” is open").arg(Notifications.named(a.titles[0])) : qsTr("%n game(s) are open", "", a.count)
+        if (a.state === "elsewhere")
+            return {
+                title: title,
+                facts: one ? qsTr("Another profile has a game from %1 open.").arg(a.drive) : qsTr("Another profile has games from %1 open.").arg(a.drive),
+                body: one ? qsTr("Close it in that profile, then eject the drive again.") : qsTr("Close them in that profile, then eject the drive again."),
+                safe: qsTr("Cancel"), back: qsTr("Cancel"), go: "", kind: "danger"
+            }
+        return {
+            title: title,
+            facts: !one ? TextTemplate.names(a.titles.map(t => Notifications.named(t)), a.count)
+                : a.app !== "" ? TextTemplate.fill(qsTr("%1 is playing it from %2.", "An app, and the drive the game is on"), a.app, a.drive)
+                : qsTr("It is played from %1.").arg(a.drive),
+            body: one ? qsTr("Close the game before you take the drive. Unsaved progress may be lost.")
+                      : qsTr("Close the games before you take the drive. Unsaved progress may be lost."),
+            safe: qsTr("Cancel"), back: qsTr("Cancel"), go: one ? qsTr("Close game and eject") : qsTr("Close games and eject"), kind: "danger"
+        }
+    }
+    function jobWords(a) {
+        const title = a.check ? qsTr("%1 is being searched for games").arg(a.drive)
+            : a.way === "to" ? qsTr("Games are being moved to %1").arg(a.drive)
+            : a.way === "from" ? qsTr("Games are being moved from %1").arg(a.drive) : qsTr("Games are being moved")
+        const some = !a.check && a.way === "" ? qsTr("Some of them may come from %1.").arg(a.drive) : ""
+        if (!a.mayStop)
+            return {
+                title: title,
+                facts: [a.check ? qsTr("Another profile has a search on it running.") : qsTr("Another profile has this move running."), some].filter(t => t !== "").join(" "),
+                body: qsTr("Wait until it is done, or stop it in that profile. Then eject the drive again."),
+                safe: qsTr("Cancel"), back: qsTr("Cancel"), go: "", kind: "neutral"
+            }
+        return {
+            title: title,
+            facts: some,
+            body: a.check ? qsTr("If you eject it now, the search stops. Games it has found stay in your library.")
+                : a.way === "to" ? qsTr("If you eject it now, the move stops. Games that have arrived stay on the drive; the others stay where they are.")
+                : qsTr("If you eject the drive now, the move stops. Games that have arrived stay there; the others stay where they are."),
+            safe: a.check ? qsTr("Keep looking") : qsTr("Keep moving"), back: qsTr("Back"), go: qsTr("Stop and eject"), kind: "neutral"
+        }
+    }
+
+    // Why a drive was not ejected, by Devices1's status.
+    function ejectRefusal(status, name) {
+        switch (status) {
+        case "busy": return qsTr("%1 is still in use. Close what uses it and try again.").arg(name)
+        case "unknown-volume": return qsTr("That drive is no longer connected.")
+        case "unsupported": return unsupported()
+        }
+        return qsTr("Could not eject %1.").arg(name)
+    }
+    function unsupported() {
+        return qsTr("This drive's format is not supported. Format it as exFAT on a computer to use it here.")
+    }
+
+    // Under "Drive inserted": the drive of games that were away is back.
+    function areBack(drive, count) {
+        return [drive, qsTr("%n game(s) are back", "", count)].join(" · ")
+    }
+    // Under "SANDISK was unplugged"; "" for a drive without games.
+    function goneWith(count) {
+        return count > 0 ? qsTr("%n game(s) can't be played now", "", count) : ""
     }
 
     // AddLocation's refusal: { text, retry } (`retry`: asking again can help).

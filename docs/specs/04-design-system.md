@@ -289,7 +289,7 @@ A **toast that names a thing from outside** (game, app, device: "%1 could not st
 | Screen saver | `ScreenSaver.qml` (T-202) | built | Full-screen overlay at z 100 above the OSD and dialogs: `saverGround`, installed apps' art at `saverArtOpacity` drifting and cross-fading every `saverSlideMs` (High and Balanced; none in Performance, one still frame under reduced motion), a `typeDisplay` DemiBold hh:mm clock in `saverText` that takes a new place every minute inside the safe area (burn-in safe). Never a focus ring, never takes focus, no hint bar; the first input only wakes it and is eaten (`KeyRouter.swallowInput`). The dark stage (`off`, `sleep`) is a black frame with no timers. |
 | Ambient loop | `AmbientLoop.qml` (T-227) | built | Non-visual: the ambient bed of the active sound theme (02 §5.3), two cross-faded `MediaPlayer`s, each with a `PlayerSound` (02 §5), faded in/out over the 800 ms of `SoundThemes` and ducked under UI cues; plays on Home and pages, stops under an app, the saver and the dark screen. Timing is audio timing (§3.9), not a design token; reduced motion does not shorten it |
 | Sound theme text | `SoundThemeText.qml` (singleton, T-294) | built | `describe(problems)`: the first problem of the sound-theme checker (`SoundThemeCheck.cpp`, English, names files) as one plain line for the player, translated ("A cue is louder than allowed", "The theme.json file has a mistake"); never a path or a file name. Shown as the value of the "Can't use “Name”" row in Settings -> Audio and in the toast of a copy the checker refuses. The wording is matched on the checker's text; `tst_sounds.qml` runs every refused fixture through it. |
-| Mode confirm | `TrialConfirm.qml` (the dialog), `ModeConfirm.qml` (T-198), `OutputConfirm.qml` (RUY-1626: "Do you hear the sound?", the output's name, **No sound** and **I hear it**, B "Go back" without an answer) | built | A dialog card (above): title `typeTitle` ("Keep this resolution?"), the mode line `typeHeadline` DemiBold ("1920 × 1080, 60 Hz"), the countdown sentence `typeBody` `textDim` ("... comes back in 15 seconds.", `%n` plural), then `SecondaryButton` **Revert** and `PrimaryButton` **Keep**. **Default focus is Revert**: the screen may show nothing, so a blind A goes back; Keep needs Right then A. Accept is ignored for the first second after it appears (`Display.acceptGraceMs`); B and the countdown reaching zero revert at once. A refused Keep shows an error toast and the countdown goes on. Hint bar: A names the focused button (Revert / Keep), B Revert. Layer L5 (z 40). Accepts every key |
+| Mode confirm | `TrialConfirm.qml` (the dialog), `ModeConfirm.qml` (T-198), `OutputConfirm.qml` (RUY-1626: "Do you hear the sound?", the output's name, **No sound** and **I hear it**, B "Go back" without an answer) | built | A dialog card (above): title `typeTitle` ("Keep this resolution?"), the mode line `typeHeadline` DemiBold ("1920 × 1080, 60 Hz"), the countdown sentence `typeBody` `textDim` ("... comes back in 15 seconds.", `%n` plural), then `SecondaryButton` **Revert** and `PrimaryButton` **Keep**. **Default focus is Revert**: the screen may show nothing, so a blind A goes back; Keep needs Right then A. Accept is ignored for the first second after it appears (`AcceptGuard`; the mode's is `Display.acceptGraceMs`); B and the countdown reaching zero revert at once. A refused Keep shows an error toast and the countdown goes on. Hint bar: A names the focused button (Revert / Keep), B Revert. Layer L5 (z 40). Accepts every key |
 | Heat mark | inline in `SystemPane.qml` (health rows) and `SettingsPage.qml` (category) (T-200) | built | A round mark `spaceM` across in `warningText` (warm) or `errorText` (hot, critical), only while the level is not normal; the word ("Warm", "Hot", "Critical") sits next to it in the same colour, so colour is never the only signal. Normal shows nothing. `ThermalText.qml` has the words and colours |
 | Drive mark | inline in `SystemPane.qml` (the "Drive" health rows) and `SettingsPage.qml` (category); `DriveHealth.qml` has the verdicts, words and colours (RUY-737) | built | The same round mark as the heat mark and the word beside it, for a drive whose SMART says "Check soon" (`warningText`) or "Failing" (`errorText`); "Good" shows no mark. The row's second line is the drive's model. The System category in Settings carries the mark while a drive is not good (the more severe colour when heat marks it too). |
 | Heat notice | `ThermalNotice.qml` (T-200) | built | Modal card like Dialog buttons, title `typeTitle` in `errorText`, one "OK" pill (focused first) that only hides it; a seconds countdown in the text; accepts every key |
@@ -907,7 +907,7 @@ What each tab does, the keys and the navigation map are in `02` §1.6. Existing 
 
 **The list and Home (built, RUY-2034; `HubRowList.foot`).** The list is 546 high: three rows and the top of a fourth under the fade. Under it, at the region's bottom, **Home**: 688 × 76, a Hub pill with the `home` glyph (`iconM`), `spaceS`, and the label, centred. It does not scroll. Without the button (Home lies under the Hub) the list has the whole 646. With the focus on Home the list stays on its last row. **At large UI sizes** a fixed Home needs a region of **324** (a row, its two fades, `spaceM` and Home); where the region is lower (200 % on a 1080p screen, and 150 % with a wide edge) Home is the list's last row and scrolls with the others, the same keys, whole when it has the focus.
 
-**The hint shade ends at the panel (built, RUY-2034).** While the Hub is open the shell's `HintShade` starts at the hint band, where the panel ends, and not `spaceXxl` above it (`rise` 0, over `overlayMs`): the panel's last row and its ring are as bright as the others at every size.
+**The hint shade ends at the panel (built, RUY-2034).** While the Hub is open the shell's `HintShade` starts at the hint band, where the panel ends, and not `spaceXxl` above it (`rise` 0, over `overlayMs`): the panel's last row and its ring are as bright as the others at every size. The same while a dialog card that stands on the band (`DialogCard.fitAboveHints`) has the focus (`Shell.cardOnBand`, RUY-2297).
 
 **Options menu over the Hub (built, RUY-2034).** The `OptionsMenu` sheet as built (560 wide, `glassOpaque`; kind `listRow` with the panel as `besideItem`), `spaceM` right of the panel (x 880), its top on the row's top, moved up when it would pass the hint bar. Where the screen has no room there (large UI sizes) it stands at the right safe edge, over the panel's end. Where the sheet stands over the panel (large UI sizes) it is opaque `panel`, as over card art, so no row reads through it; it may cover its own row, its title names the app. The menu's dim (which then covers the Hub's panel too) and the options mark are those of §5 "Options menu" (built, RUY-2041); the modal layer stands over the Hub and the tray meanwhile (z 21). The rows are in `02` §1.6.
 
@@ -1219,7 +1219,7 @@ The frame is the ROM Manager's (§5.6 "Frame"): everything starts at the left ed
 - **A picture slot at the start of `SettingRow`** (128 x 72): a deleted save is recognised by its picture, and the row's icon slot takes a glyph only.
 - **The undo line**: an app on RuyaKit has no toast (§8), and the result of an act has to be named with its undo without moving the page or the focus. A kit part, because the ROM Manager's deletes could use it.
 
-### 5.18 Games on a drive (*approved by the owner, 2026-12-25: "the designs are fine"*; the Storage pane, the cards to use a drive and to stop using it and the result of a check are built, RUY-2296; the ROM Manager's Storage tab and a place's page, RUY-2298; the rest is planned; RUY-2240, boards and the sentence for every answer in `docs/design/rom-drives/`; behaviour in `02-shell.md` 1.12)
+### 5.18 Games on a drive (*approved by the owner, 2026-12-25: "the designs are fine"*; the Storage pane, the cards to use a drive and to stop using it and the result of a check are built, RUY-2296, the cards of an eject and a pull, RUY-2297; the ROM Manager's Storage tab and a place's page, RUY-2298; the rest is planned; RUY-2240, boards and the sentence for every answer in `docs/design/rom-drives/`; behaviour in `02-shell.md` 1.12)
 
 **Storage pane (built, RUY-2296;** `StoragePane.qml`, `GameDrives.qml`, `GameDriveText.qml`**).** A drive's row and its Options menu stay as they are. Drives in use come first, so a drive that is added moves up; its row,
 and the focus on it, stay the same when it is added, unplugged and plugged in again.
@@ -1246,8 +1246,8 @@ Drives that are not connected stand after the connected drives in use, before th
 
 **Cards.** `DialogCard`, 1020 wide at most, radius L, padding 48 and 60. In order: title (Title), the facts (Body, `text`), what
 happens (Body, `textDim`), "Asked by <app>." (Caption, only for an app's request), buttons 76 high, at least 300 wide.
-Cancel is first and has the focus; B is Cancel. One component, `GameDriveCard.qml` (a `RomDoorDialog`), for all of them; built are
-the first four rows of the table, over an app through `ManageDrive.qml`. A drive without games says "Nothing on the drive changes." and no number.
+Cancel is first and has the focus; B is Cancel. One component, `GameDriveCard.qml` (a `RomDoorDialog`), for all of them;
+over an app through `ManageDrive.qml`, the last three rows through `DriveLeaveCard.qml`, which shows what `GameDriveAway.qml` asks. A drive without games says "Nothing on the drive changes." and no number.
 
 | Card | Second button | Kind |
 |---|---|---|
@@ -1258,6 +1258,18 @@ the first four rows of the table, over an app through `ManageDrive.qml`. A drive
 | "…" is open (eject) | Close game and eject | danger |
 | Games are being moved to … (eject) | Stop and eject; the first is Keep moving | secondary |
 | … was unplugged | Close game; the first is Keep playing | danger |
+
+*Eject and pull* (built, RUY-2297): Cancel, Keep moving (Keep looking for a check) or Keep playing is the first button, with the focus. The hint of B says the
+same as the first button; on a job card that offers Stop and eject it says "Back". The card of a pull takes no A, B or direction for the first second
+after each time it is shown (`AcceptGuard`, as the Mode confirm); the focus is on Keep playing meanwhile. The facts name the app and the drive ("Snes Player is playing it from SANDISK."), for several games
+the title is "3 games are open" and the facts their names (three, "and 2 more"). Another profile's game or job: no second button, Cancel
+alone, "Another profile has a game from SANDISK open. Close it in that profile, then eject the drive again.", "Another profile has this move
+running." ("… a search on it running."), "Wait until it is done, or stop it in that profile. Then eject the drive again." A move from
+the drive is "Games are being moved from SANDISK"; one that takes games from several places "Games are being moved" with "Some of them may
+come from SANDISK."
+
+A drive's name in a sentence is its label, "USB drive" without one, with its size when two drives for games have the same one: "SANDISK (64
+GB)" (`GameDriveText.nameAmong`, cut to 30 letters with the size whole).
 
 While the drive is prepared both buttons are dimmed, the second reads "Setting up…" and keeps the focus, B does nothing, and
 the card says "This can take a few minutes. Keep the drive connected." A question about a drive that goes ends as a refusal, "The
@@ -1333,9 +1345,10 @@ with the reason as second line, which is not dimmed (`SettingControl.detailExpla
   each other's. Away: Play and Delete… dimmed, one line for all three. **Cost** of the three: the choice is one `ListEntries` for each 500 games, the next ones as the focus nears
   the end, and one `ListLocations`; the sheet asks nothing. Tests: `tst_rommanager_move.qml`; shots `rommanager-move-*`.
 
-**Answers that no card shows** are toasts, with the sentence as detail: "SANDISK no longer used" (Its games are still on the drive.),
+**Answers that no card shows** are toasts, with the sentence as detail: "SANDISK was unplugged" (warning, "214 games can't be played now", no
+detail for a drive without games), "Drive inserted" ("SANDISK · 214 games are back"), "Could not stop moving", "SANDISK no longer used" (Its games are still on the drive.),
 "SANDISK not set up" (the card was left), "SANDISK not searched", "SANDISK: no new games" (also when it found only games the library has),
-"Stopped. 3 games were added." after Stop looking, "Could not stop looking". Only the profile that asked sees them.
+"Stopped. 3 games were added." after Stop looking, "Could not stop looking". Those that answer a player are for the profile that asked.
 
 **Result of a move or a check** (a check: built, RUY-2296, the `result` view of `ImportSheet.qml` with its words in `JobResult.qml`; a move: planned)**:** the import's result sheet. Its rows are the Problems
 view's (`ProblemList.qml`), all 126 u high when one sentence needs two lines, else 96 u. A problem of a check names a folder RuyaOS made by its

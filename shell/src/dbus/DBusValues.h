@@ -10,6 +10,10 @@
 
 namespace ruya::dbus {
 
+// How long a call that flushes a drive (Eject, AddLocation, Delete) is waited for, beside what else it does: a flush has no
+// limit, and D-Bus's own 25 seconds would say "failed" of a slow drive that is still being written.
+constexpr int DriveFlushMs = 90000;
+
 // The status string of a reply that carries `arguments` values, or "failed" for an error or a reply
 // of the wrong shape (every contract answers its status first).
 inline QString statusOf(const QDBusMessage &reply, int arguments)
