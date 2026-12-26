@@ -237,6 +237,20 @@ FocusScope {
     function baseName(name) {
         return name.split(/[\\/]/).pop()
     }
+    // What an entry's files take, and as its line: "1.3 GB", of a set "2 discs · 1.3 GB".
+    function sizeOf(entry) {
+        return entry.members.reduce((sum, m) => sum + m.size, 0)
+    }
+    function sizeText(entry) {
+        const size = Format.bytes(sizeOf(entry))
+        return entry.discs > 1 ? qsTr("%1 · %2", "A file's second line: its discs, then its size")
+                                     .arg(qsTr("%n disc(s)", "A game card's second line: how many discs the set has", entry.discs)).arg(size)
+                               : size
+    }
+    // What an entry that needs a system is called: its file's name, a set by its title.
+    function fileName(entry) {
+        return entry.discs > 1 || entry.members.length === 0 ? entry.title : baseName(entry.members[0].name)
+    }
     // Why a file was not filed: the system has a game of exactly the same files (RUY-2086).
     function twinSentence(title) {
         return qsTr("You already have this game: “%1”.").arg(cappedName(title))

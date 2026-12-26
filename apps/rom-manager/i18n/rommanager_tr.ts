@@ -80,6 +80,56 @@
     </message>
 </context>
 <context>
+    <name>RomChoice</name>
+    <message>
+        <location filename="../qml/RomChoice.qml" line="+68"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Leave out</source>
+        <comment>A hint: it is no longer chosen</comment>
+        <translation>Çıkar</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Choose</source>
+        <comment>A hint: choose it</comment>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+211"/>
+        <source>%1 · %2</source>
+        <comment>How many are chosen, then how large they are</comment>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1 of %2 chosen</source>
+        <comment>How many are chosen, of how many</comment>
+        <translation>Seçilen: %1 / %2</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 / %2</source>
+        <comment>How many are chosen, of how many</comment>
+        <translation>%1 / %2</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+2"/>
+        <source>Chosen: %1</source>
+        <comment>How many are chosen: 0 / 22</comment>
+        <translation>Seçilen: %1</translation>
+    </message>
+    <message>
+        <location line="+27"/>
+        <source>None chosen</source>
+        <translation>Seçilen yok</translation>
+    </message>
+</context>
+<context>
     <name>RomConfirmDialog</name>
     <message>
         <location filename="../qml/RomConfirmDialog.qml" line="+33"/>
@@ -629,12 +679,11 @@
     </message>
     <message>
         <location line="+14"/>
-        <location line="+4"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="-3"/>
+        <location line="+1"/>
         <source>Jump</source>
         <comment>The hint for LB and RB in the list of systems: to the next group or letter</comment>
         <translation>Atla</translation>
@@ -645,19 +694,7 @@
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <source>Leave out</source>
-        <comment>A hint: the file is no longer chosen</comment>
-        <translation>Çıkar</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Choose</source>
-        <comment>A hint: choose the file</comment>
-        <translation>Seç</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>No files need a system.</source>
         <translation>Sistem gereken dosya yok.</translation>
     </message>
@@ -671,22 +708,8 @@
         <source>Details: %1</source>
         <translation>Ayrıntılar: %1</translation>
     </message>
-    <message>
-        <location line="+28"/>
-        <source>%1 · %2</source>
-        <comment>A file&apos;s second line: its discs, then its size</comment>
-        <translation>%1 · %2</translation>
-    </message>
     <message numerus="yes">
-        <location line="+1"/>
-        <source>%n disc(s)</source>
-        <comment>A game card&apos;s second line: how many discs the set has</comment>
-        <translation>
-            <numerusform>%n disk</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+6"/>
+        <location line="+24"/>
         <source>%Ln file(s)</source>
         <comment>How many files</comment>
         <translation>
@@ -694,7 +717,7 @@
         </translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+11"/>
         <source>All files</source>
         <translation>Tüm dosyalar</translation>
     </message>
@@ -705,7 +728,7 @@
         <translation>%1 · %2</translation>
     </message>
     <message>
-        <location line="+178"/>
+        <location line="+142"/>
         <source>Working…</source>
         <translation>Çalışıyor…</translation>
     </message>
@@ -761,41 +784,17 @@
         <translation>Buradaki dosyaların hepsi oyun olmayabilir. Gerekmeyenleri silin.</translation>
     </message>
     <message>
-        <location line="+142"/>
-        <source>%1 / %2</source>
-        <comment>How many files are chosen, of how many</comment>
-        <translation>%1 / %2</translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <location line="+20"/>
-        <source>%1 of %2 chosen</source>
-        <comment>How many files are chosen, of how many</comment>
-        <translation>Seçilen: %1 / %2</translation>
-    </message>
-    <message>
-        <location line="-15"/>
-        <source>Chosen: %1</source>
-        <comment>How many files are chosen: 0 / 22</comment>
-        <translation>Seçilen: %1</translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>None chosen</source>
-        <translation>Seçilen yok</translation>
-    </message>
-    <message>
-        <location line="+11"/>
+        <location line="+50"/>
         <source>Delete…</source>
         <translation>Sil…</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+2"/>
         <source>Choose a system</source>
         <translation>Sistem seç</translation>
     </message>
     <message>
-        <location line="+53"/>
+        <location line="+18"/>
         <source>Which system is it?</source>
         <translation>Hangi sistem?</translation>
     </message>
@@ -810,12 +809,12 @@
         <translation>Bu dosyaların hepsinin ait olduğu sistemi seçin.</translation>
     </message>
     <message>
-        <location line="-342"/>
+        <location line="-168"/>
         <source>It can&apos;t be moved back to this list.</source>
         <translation>Bu listeye geri taşınamaz.</translation>
     </message>
     <message>
-        <location line="+379"/>
+        <location line="+205"/>
         <source>They can&apos;t be moved back to this list.</source>
         <translation>Dosyalar bu listeye geri taşınamaz.</translation>
     </message>
@@ -840,7 +839,7 @@
         <translation>Ekle</translation>
     </message>
     <message>
-        <location line="-201"/>
+        <location line="-247"/>
         <source>Not on a connected drive.</source>
         <translation>Bağlı bir sürücüde değil.</translation>
     </message>
@@ -919,7 +918,21 @@
         <translation>Hâlâ yanıt yok. Biraz sonra yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+44"/>
+        <location line="+48"/>
+        <source>%1 · %2</source>
+        <comment>A file&apos;s second line: its discs, then its size</comment>
+        <translation>%1 · %2</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n disc(s)</source>
+        <comment>A game card&apos;s second line: how many discs the set has</comment>
+        <translation>
+            <numerusform>%n disk</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+9"/>
         <source>You already have this game: “%1”.</source>
         <translation>Bu oyun sizde zaten var: “%1”.</translation>
     </message>
@@ -987,7 +1000,7 @@
         <translation>Bağlı değil. Bu oyunları oynamak ya da silmek için bağlayın.</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+17"/>
         <source>Needs a system</source>
         <translation>Sistem gerekiyor</translation>
     </message>
@@ -1005,7 +1018,7 @@
         <translation>USB sürücü</translation>
     </message>
     <message numerus="yes">
-        <location line="+13"/>
+        <location line="+16"/>
         <source>%Ln game(s)</source>
         <comment>How many games are at a place</comment>
         <translation>
@@ -1163,7 +1176,7 @@
         <translation>Depolama</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+15"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
