@@ -156,6 +156,10 @@ const UI_BEGIN_FF_ERASE: libc::c_ulong = ioc(READ | WRITE, b'U', 202, size_of::<
 const UI_END_FF_ERASE: libc::c_ulong = ioc(WRITE, b'U', 203, size_of::<FfErase>());
 const EVIOCSFF: libc::c_ulong = ioc(WRITE, b'E', 0x80, size_of::<FfEffect>());
 const EVIOCRMFF: libc::c_ulong = ioc(WRITE, b'E', 0x81, 4);
+/// One bit for each key there is (`KEY_CNT`).
+const KEY_BYTES: usize = 0x300 / 8;
+const EVIOCGKEY: libc::c_ulong = ioc(READ, b'E', 0x18, KEY_BYTES);
+const EVIOCGMTSLOTS: libc::c_ulong = ioc(READ, b'E', 0x0a, size_of::<[i32; 3]>());
 const EVIOCGABS: libc::c_ulong = ioc(READ, b'E', 0x40, size_of::<libc::input_absinfo>());
 
 /// `EV_UINPUT` requests on a uinput fd: an app uploads or erases an effect.
@@ -171,6 +175,10 @@ const _: () = {
     assert!(UI_DEV_SETUP == 0x405C5503);
     assert!(UI_ABS_SETUP == 0x401C5504);
     assert!(UI_GET_SYSNAME == 0x8040552C);
+    // As Python's fcntl computes them for the VM probe (scripts/vm-input-probe.py).
+    assert!(EVIOCGABS == 0x80184540);
+    assert!(EVIOCGKEY == 0x80604518);
+    assert!(EVIOCGMTSLOTS == 0x800C450A);
 };
 
 fn check(ret: libc::c_int) -> io::Result<libc::c_int> {
@@ -405,6 +413,22 @@ pub fn abs_info(file: &File, code: u16) -> io::Result<libc::input_absinfo> {
         )?;
         Ok(info)
     }
+}
+
+/// The values of the axis `code` of a touchpad node in its first two slots.
+pub fn mt_slots(file: &File, code: u16) -> io::Result<[i32; 2]> {
+    let mut asked = [i32::from(code), 0, 0];
+    // SAFETY: the axis, then as many slots as the size in the request leaves room for.
+    unsafe { ioctl_ptr(file.as_raw_fd(), EVIOCGMTSLOTS, &mut asked)? };
+    Ok([asked[1], asked[2]])
+}
+
+/// Whether the key `key` of an event node is down.
+pub fn key_down(file: &File, key: u16) -> io::Result<bool> {
+    let mut keys = [0u8; KEY_BYTES];
+    // SAFETY: the buffer has the size in the request.
+    unsafe { ioctl_ptr(file.as_raw_fd(), EVIOCGKEY, &mut keys)? };
+    Ok(keys[usize::from(key / 8)] & 1 << (key % 8) != 0)
 }
 
 /// Wakes a thread that waits in `poll_in`.

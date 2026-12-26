@@ -8,7 +8,7 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::{sibling, sys, sys_devpath, MOTION};
+use super::{sibling, sys, sys_devpath, MOTION, TOUCHPAD};
 use crate::sensors::{Axis, Beat, Event, Node, Reader, Sensors};
 
 /// The pad's own node comes first: the sensors' may follow after the pad is in use, or be there
@@ -49,8 +49,9 @@ impl Reading {
         let mut reader = Reader::default();
         self.open_missing(&mut reader, &mut send);
         loop {
-            let motion = reader.motion().map_or(sys::NO_FD, EventNode::fd);
-            let [woken, moved] = sys::poll_in([self.wake.fd(), motion], sys::FOREVER);
+            let fd = |node: Option<&EventNode>| node.map_or(sys::NO_FD, EventNode::fd);
+            let fds = [self.wake.fd(), fd(reader.touchpad()), fd(reader.motion())];
+            let [woken, touched, moved] = sys::poll_in(fds, sys::FOREVER);
             if woken {
                 self.wake.clear();
                 if self.ended.load(Ordering::Relaxed) {
@@ -58,10 +59,14 @@ impl Reading {
                 }
                 self.open_missing(&mut reader, &mut send);
             }
+            // A touch goes out with the motion of the same moment.
+            if touched {
+                reader.read_touchpad(&mut send);
+            }
             if moved {
                 reader.read_motion(&mut send);
-                self.note_missing(&reader);
             }
+            self.note_missing(&reader);
         }
     }
 
@@ -71,12 +76,17 @@ impl Reading {
                 reader.open_motion(node, send);
             }
         }
+        if reader.touchpad().is_none() {
+            if let Some(node) = EventNode::open(&self.hid, TOUCHPAD) {
+                reader.open_touchpad(node);
+            }
+        }
         self.note_missing(reader);
     }
 
     fn note_missing(&self, reader: &Reader<EventNode>) {
-        self.missing
-            .store(reader.motion().is_none(), Ordering::Relaxed);
+        let missing = reader.motion().is_none() || reader.touchpad().is_none();
+        self.missing.store(missing, Ordering::Relaxed);
     }
 }
 
@@ -110,5 +120,13 @@ impl Node for EventNode {
             maximum: info.maximum,
             resolution: info.resolution,
         })
+    }
+
+    fn slots(&self, code: u16) -> io::Result<[i32; 2]> {
+        sys::mt_slots(&self.0, code)
+    }
+
+    fn pressed(&self, key: u16) -> io::Result<bool> {
+        sys::key_down(&self.0, key)
     }
 }

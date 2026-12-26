@@ -3386,6 +3386,7 @@ mod tests {
     use super::*;
     use crate::accounts::FixedAccounts;
     use crate::pad::code;
+    use crate::sensors::{Contact, Touch};
     use std::collections::HashMap;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9705,6 +9706,10 @@ mod tests {
     const TURNING: Sensors = Sensors {
         gyro: [1600, -3, 0],
         accel: [100, 8000, -100],
+        touch: Touch {
+            fingers: [Some(Contact { id: 3, at: [9, 8] }), None],
+            click: true,
+        },
     };
 
     /// The starts (`+` pad:run) and stops (`-` pad) of reading sensors.

@@ -7,7 +7,7 @@
 //! reports the driver and SDL read, no more. Where a value lies in a report is a fact of the
 //! protocol (the driver's parser shows it); no table or structure is copied.
 //!
-//! Motion is the physical pad's (`sensors`, RUY-2332). Touch is at rest.
+//! Motion and touch are the physical pad's (`sensors`, RUY-2332).
 
 use std::fmt;
 use std::time::Instant;
@@ -15,7 +15,7 @@ use std::time::Instant;
 use ruya_pads::bits::Bits;
 
 use crate::pad::{code, PadAxis, PadButton, PadState};
-use crate::sensors::{Beat, Sensors, ONE_G, PER_DEGREE};
+use crate::sensors::{Beat, Contact, Sensors, ONE_G, PER_DEGREE};
 
 pub const NAME: &str = "DualSense Wireless Controller";
 pub const VENDOR: u16 = 0x054c;
@@ -61,16 +61,15 @@ pub enum NodePart {
 /// others open.
 pub const PARTS: [NodePart; 3] = [NodePart::Motion, NodePart::Touchpad, NodePart::Pad];
 
-/// `INPUT_PROP_ACCELEROMETER` and `ABS_MT_POSITION_X` (linux/input-event-codes.h).
+/// `INPUT_PROP_ACCELEROMETER` (linux/input-event-codes.h).
 const PROP_ACCELEROMETER: usize = 0x06;
-const ABS_MT_POSITION_X: usize = 0x35;
 
 /// Which node an input device of the pad has, from its sysfs bitmaps (`capabilities/key`,
 /// `capabilities/abs`, `properties`), never from its name; `None` for the headset jack.
 pub fn part_of(key: &str, abs: &str, properties: &str) -> Option<NodePart> {
     if Bits::parse(properties).has(PROP_ACCELEROMETER) {
         Some(NodePart::Motion)
-    } else if Bits::parse(abs).has(ABS_MT_POSITION_X) {
+    } else if Bits::parse(abs).has(usize::from(code::ABS_MT_POSITION_X)) {
         Some(NodePart::Touchpad)
     } else if Bits::parse(key).has(usize::from(code::BTN_SOUTH)) {
         Some(NodePart::Pad)
@@ -196,8 +195,8 @@ fn hat(direction: (i32, i32)) -> u8 {
     }
 }
 
-/// What the pad shows of `state`. The PS button (Guide is the console's), the mute button and the
-/// touchpad's click are never pressed.
+/// What the pad shows of `state`. The PS button (Guide is the console's) and the mute button are never
+/// pressed; the touchpad's click comes with the sensors (`report`).
 pub fn controls(state: &PadState) -> Controls {
     // -32768..32767 to 0..255; 0 is 128.
     let stick = |a| ((state.axis(a) + 32768) >> 8).clamp(0, 255) as u8;
@@ -256,8 +255,18 @@ pub fn sticks(state: &PadState) -> [i32; 4] {
 /// pushed all the way.
 pub const STICK_AXES: [u16; 4] = [code::ABS_X, code::ABS_Y, code::ABS_RX, code::ABS_RY];
 
-/// A finger that is not there.
-const NO_TOUCH: u8 = 0x80;
+/// The touchpad's click, beside the PS button.
+const CLICK: u8 = 1 << 1;
+
+/// A place for a finger: its number and 12 bits each across and down.
+fn point(finger: Option<Contact>) -> [u8; 4] {
+    let Some(Contact { id, at: [x, y] }) = finger else {
+        return [0x80, 0, 0, 0];
+    };
+    let [x, y] = [x.to_le_bytes(), (y << 4).to_le_bytes()];
+    [id & 0x7f, x[0], x[1] | y[0], y[1]]
+}
+
 /// Charged (the high half) and full (the low half), so nothing warns about a battery nobody has.
 const BATTERY_FULL: u8 = 0x2a;
 
@@ -307,8 +316,8 @@ impl Clock {
     }
 }
 
-/// The whole input report for `state` and `sensors`: no finger, the battery full. `seq` counts the
-/// reports, `micros` is the pad's own clock.
+/// The whole input report for `state` and `sensors`, the battery full. `seq` counts the reports,
+/// `micros` is the pad's own clock.
 pub fn report(state: &PadState, sensors: &Sensors, seq: u8, micros: u64) -> [u8; REPORT_LEN] {
     let mut r = [0u8; REPORT_LEN];
     r[0] = REPORT_IN;
@@ -322,8 +331,12 @@ pub fn report(state: &PadState, sensors: &Sensors, seq: u8, micros: u64) -> [u8;
     }
     // The clock counts thirds of a microsecond and wraps.
     body[27..31].copy_from_slice(&(micros.wrapping_mul(3) as u32).to_le_bytes());
-    body[32] = NO_TOUCH;
-    body[36] = NO_TOUCH;
+    if sensors.touch.click {
+        body[9] |= CLICK;
+    }
+    for (i, finger) in sensors.touch.fingers.into_iter().enumerate() {
+        body[32 + 4 * i..36 + 4 * i].copy_from_slice(&point(finger));
+    }
     body[52] = BATTERY_FULL;
     r
 }
@@ -397,6 +410,7 @@ pub fn motors(report: &[u8]) -> Option<Motors> {
 mod tests {
     use super::*;
     use crate::pad::{PadInput, STICK_MAX, STICK_MIN, TRIGGER_MAX};
+    use crate::sensors::{Touch, TOUCH_MAX};
     use std::time::Duration;
 
     /// What `scripts/vm_uhid_pad.py` sends, which the driver and SDL took on the Dell (06 §1b).
@@ -519,6 +533,19 @@ mod tests {
         let sensors = Sensors {
             gyro: [0x0102, -2, 3],
             accel: [-4, 0x0506, i16::MIN],
+            touch: Touch {
+                fingers: [
+                    Some(Contact {
+                        id: 5,
+                        at: [0x123, 0x456],
+                    }),
+                    Some(Contact {
+                        id: 127,
+                        at: TOUCH_MAX,
+                    }),
+                ],
+                click: true,
+            },
         };
         let r = report(
             &state(&[PadInput::Button(PadButton::South, true)]),
@@ -527,9 +554,12 @@ mod tests {
             0,
         );
         assert_eq!(hex(&r[16..28]), "0201feff0300fcff06050080");
+        assert_eq!(hex(&r[33..41]), "052361457f7f7743");
         let mut rest = report(&PadState::default(), &Sensors::REST, 0, 0);
         rest[8] |= 1 << 5;
+        rest[10] = 1 << 1;
         rest[16..28].copy_from_slice(&r[16..28]);
+        rest[33..41].copy_from_slice(&r[33..41]);
         assert_eq!(r, rest, "nothing else moves");
     }
 

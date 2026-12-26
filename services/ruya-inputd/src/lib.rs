@@ -1,7 +1,8 @@
 //! Ruya Input (06-input.md): reads every gamepad, turns it into navigation keys for the shell
 //! (Phase 0, `mapping`) and, while an app has the focus, into virtual pads of the app's
 //! profile (`routing`): Xbox 360-style ones (`pad`) or, switched off for now, a DualSense for a
-//! PlayStation pad (`dualsense`, `uhid`) with its motion (`sensors`). The rules are pure and unit-tested on any host; evdev, uinput,
+//! PlayStation pad (`dualsense`, `uhid`) with its motion and touch
+//! (`sensors`). The rules are pure and unit-tested on any host; evdev, uinput,
 //! udev and the ACLs are behind `routing::Backend` (`linux`); `dbus` serves `org.ruyaos.Input1`.
 
 pub mod accounts;

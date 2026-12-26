@@ -15,6 +15,7 @@ pub mod code {
     pub const MSC_TIMESTAMP: u16 = 0x05;
     pub const EV_FF: u16 = 0x15;
 
+    pub const BTN_LEFT: u16 = 0x110;
     pub const BTN_SOUTH: u16 = 0x130;
     pub const BTN_EAST: u16 = 0x131;
     /// `BTN_X`: on xpad (Xbox family) the west button, by gamepad.rst the north one.
@@ -51,6 +52,12 @@ pub mod code {
     pub const ABS_RZ: u16 = 0x05;
     pub const ABS_HAT0X: u16 = 0x10;
     pub const ABS_HAT0Y: u16 = 0x11;
+    /// Which finger the next `ABS_MT_*` of a touchpad are about.
+    pub const ABS_MT_SLOT: u16 = 0x2f;
+    pub const ABS_MT_POSITION_X: u16 = 0x35;
+    pub const ABS_MT_POSITION_Y: u16 = 0x36;
+    /// The number of the slot's touch; -1 is none.
+    pub const ABS_MT_TRACKING_ID: u16 = 0x39;
 
     pub const FF_RUMBLE: u16 = 0x50;
 }
@@ -176,7 +183,7 @@ impl PadLayout {
 }
 
 /// Scales `value` from `range` onto `out_min..=out_max`, clamped.
-fn scale(value: i32, range: Range, out_min: i32, out_max: i32) -> i32 {
+pub fn scale(value: i32, range: Range, out_min: i32, out_max: i32) -> i32 {
     let span = range.max as i64 - range.min as i64;
     if span <= 0 {
         return out_min.max(0).min(out_max);
