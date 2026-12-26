@@ -48,11 +48,12 @@
 #   offline-run  the detached run itself: only offline starts it
 # Copy and run (vm-queue.ps1 copies every vm-*/vm_* file and lib/vm-*.sh):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-romfetch-check.sh scripts/vm-roms-probe.py root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-artwork.sh root@127.0.0.1:/root/lib/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-artwork.sh scripts/lib/vm-offline.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-romfetch-check.sh
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/lib/vm-artwork.sh" || { echo "FAIL: lib/vm-artwork.sh must be next to this script"; exit 1; }
+. "$here/lib/vm-offline.sh" || { echo "FAIL: lib/vm-offline.sh must be next to this script"; exit 1; }
 mode="${1:-check}"
 # Overridable for the host tests (test-vm-checks.sh).
 sock="${ROMFETCH_SOCK:-/run/ruya-romfetch.sock}"
@@ -82,7 +83,6 @@ art_backup="${ROMFETCH_ART_BACKUP:-/var/tmp/ruya-romfetch-art-backup}"
 offline_unit=ruya-romfetch-offline.service
 offline_log="${ROMFETCH_OFFLINE_LOG:-/var/tmp/ruya-romfetch-offline.log}"
 offline_tries="${ROMFETCH_OFFLINE_TRIES:-120}"
-nm_state="${ROMFETCH_NM_STATE:-/var/lib/NetworkManager/NetworkManager.state}"
 fail=0
 pass() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
@@ -379,21 +379,14 @@ check_art() {
 # gd_pid: ruya-gamedata's main process; gd_missed: the missed covers (a snap that does not exist may join meanwhile).
 gd_pid() { systemctl show "$gd_unit" -p MainPID | prop MainPID; }
 gd_missed() { grep ' boxart$' "$gd_state/missed-art" 2>/dev/null; }
-# nm_on_at_boot: NetworkManager starts with networking on, though it is off now (it reads the file at its start only).
-nm_on_at_boot() {
-    sed -i 's/^NetworkingEnabled=false$/NetworkingEnabled=true/' "$nm_state" && sync "$nm_state" \
-        && grep -qx 'NetworkingEnabled=true' "$nm_state"
-}
-
 check_offline() {
     local out since pid i start missed
     echo "--- offline: a cover refused while the network is away arrives when it is back (ADR-048 A38; needs the Internet)"
     art_plant || return
     missed="$(gd_missed)"
-    nmcli networking off
-    out="$(nmcli networking 2>&1 | tr -d '\r')"
-    if [ "$out" = disabled ]; then pass "networking is off"; else bad "networking is '$out' after nmcli networking off"; return; fi
-    if nm_on_at_boot; then pass "a reset now would bring networking back"; else bad "$nm_state does not say that networking is on at the next start"; return; fi
+    offline_begin || { bad "$offline_said"; return; }
+    pass "networking is off"
+    pass "a reset now would bring networking back"
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     gd_restart || { bad "$gd_unit did not answer after the restart"; return; }
     for i in $(seq 1 "$art_tries"); do
@@ -414,28 +407,6 @@ check_offline() {
     if [ "$(gd_missed)" = "$missed" ]; then pass "the missed covers are as before the outage"; else bad "the outage changed the missed covers"; fi
     art_unplant
     rm -rf "${work:?}"
-}
-
-# offline_start: check_offline in a unit of its own, which outlives this ssh session and turns networking on again
-# however it ends, a run that hangs included (RuntimeMaxSec: more than all of the check's waits together).
-offline_start() {
-    if systemctl is-active -q "$offline_unit"; then echo "FAIL: $offline_unit runs already: see offline-result"; return 1; fi
-    rm -f "$offline_log"
-    systemd-run --quiet --collect --unit="$offline_unit" -p RuntimeMaxSec=15min -p "ExecStopPost=/usr/bin/nmcli networking on" \
-        -- bash -c 'exec bash "$0" offline-run > "$1" 2>&1' "$here/${0##*/}" "$offline_log" \
-        || { echo "FAIL: cannot start $offline_unit"; return 1; }
-    echo "info: networking goes off for about a minute; if this session ends, run: $0 offline-result"
-    offline_result
-}
-
-# offline_result: the detached run's lines, once it ended; fails unless they end passed.
-offline_result() {
-    while systemctl is-active -q "$offline_unit"; do sleep 2; done
-    if [ ! -s "$offline_log" ]; then echo "FAIL: no run of offline left its lines in $offline_log"; return 1; fi
-    cat "$offline_log"
-    case "$(tail -1 "$offline_log")" in "ALL CHECKS PASSED") return 0 ;; "SOME CHECKS FAILED") return 1 ;; esac
-    echo "FAIL: the detached run did not reach its end"
-    return 1
 }
 
 case "$mode" in

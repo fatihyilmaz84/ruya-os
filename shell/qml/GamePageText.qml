@@ -116,6 +116,9 @@ QtObject {
         case "refused": return installed ? qsTr("This update can't be installed: it asks for folder access that isn't allowed. The version you have keeps working.")
                                          : reason === "override-full" ? qsTr("RuyaOS can't install this app: it asks for folder access that isn't allowed.")
                                          : qsTr("RuyaOS can't install this app: it asks for folder access that isn't allowed. Only its maker can fix this.")
+        // The app asks for more than the page was told, or an admin approved (Store1 "Approval"); the page has read it again.
+        case "forbidden": return qsTr("This app asks for more now. Check what it can do, then try again.")
+        case "permissions-unknown": return qsTr("What this app may do can't be read right now. Try again with an admin's PIN, or later.")
         case "busy": return qsTr("Another change is running. Try again in a moment.")
         case "incompatible": return qsTr("Needs a newer RuyaOS")
         case "play-managed": return qsTr("This game is managed by the Play service, not the Store.")

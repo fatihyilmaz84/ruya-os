@@ -11,6 +11,7 @@ use ruya_store::appstream::Screenshot;
 use ruya_store::dbus::{day_record, job_record, record, DynFlatpak, StoreIface};
 use ruya_store::flatpak::{FakeFlatpak, FlatpakError, Operation, Phase};
 use ruya_store::jobs::{JobInfo, JobState, Reason};
+use ruya_store::overrides::HIGH_RISK;
 use ruya_store::service::Store;
 
 #[test]
@@ -295,6 +296,7 @@ fn store1_lists_every_job_status() {
         JobStatus::MissingRuntime,
         JobStatus::DiskFull,
         JobStatus::Refused,
+        JobStatus::Forbidden,
         JobStatus::Cancelled,
     ];
     assert_eq!(listed, served.map(JobStatus::as_str));
@@ -330,10 +332,30 @@ fn store1_get_permissions_names_its_four_lists_in_order() {
             "console"
         ]
     );
-    let status = format!("\"{}\"", Status::ConsoleWithdrawn.as_str());
     let header = xml.split_once("-->").expect("Store1.xml has a header").0;
-    assert!(
-        header.lines().any(|l| l.trim_start().starts_with(&status)),
-        "the header lists {status}"
-    );
+    for status in [Status::ConsoleWithdrawn, Status::PermissionsUnknown] {
+        let status = format!("\"{}\"", status.as_str());
+        assert!(
+            header.lines().any(|l| l.trim_start().starts_with(&status)),
+            "the header lists {status}"
+        );
+    }
+}
+
+/// RUY-2315: what needs an admin's approval is one list: the service's, the contract's and the one the
+/// shell asks for the PIN by.
+#[test]
+fn the_shell_the_contract_and_the_service_agree_on_what_is_high_risk() {
+    let quoted = |text: &str| -> Vec<String> {
+        let words = text.split('"').skip(1).step_by(2);
+        words.map(str::to_owned).collect()
+    };
+    let after = |text: &str, mark: &str, end: &str| {
+        let (_, rest) = text.split_once(mark).expect(mark);
+        quoted(rest.split_once(end).expect(end).0)
+    };
+    let xml = read_contract("org.ruyaos.Store1.xml");
+    let qml = ruya_contract_test::unit_files::repo_file("shell/qml/PermissionText.qml");
+    assert_eq!(after(&xml, "High-risk permissions:", "."), HIGH_RISK);
+    assert_eq!(after(&qml, "property var highRisk: [", "]"), HIGH_RISK);
 }

@@ -37,7 +37,7 @@ use ruya_fs::Dir;
 use ruya_vdf::{self as vdf, Entry, Value};
 
 /// The Steam Flatpak (the only app this step belongs to).
-pub const STEAM_APP_ID: &str = "com.valvesoftware.Steam";
+pub use ruya_flatpak::STEAM_APP_ID;
 /// The URL that has Steam start the game `appid` (ADR-041 point 3): Steam's own command line,
 /// built here from the digits alone; Library's opaque `launch` string is never taken. `None` for
 /// anything but a Steam app id (`ruya_ids::valid_steam_appid`).

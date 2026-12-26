@@ -10,6 +10,7 @@ Item {
 
     SignalSpy { id: finished; target: Store; signalName: "jobFinished" }
     SignalSpy { id: reconciled; target: Store; signalName: "jobsReconciled" }
+    SignalSpy { id: jobsSpy; target: Store; signalName: "jobsChanged" }
 
     // The jobs the facade showed at the moment the service's job table had been applied.
     property var jobsAtReconcile: []
@@ -36,6 +37,7 @@ Item {
             tryVerify(() => Store.mockPendingReplies() === 0)   // the reset's own replies have landed
             finished.clear()
             reconciled.clear()
+            jobsSpy.clear()
             actions.clear()
             stats.clear()
             host.jobsAtReconcile = []
@@ -368,6 +370,21 @@ Item {
             compare(Store.app("org.example.Puzzle").installed, false, "the late snapshot was dropped")
         }
 
+        // While a call is unanswered the signals of the job it will name are kept: the newest record and the end, however
+        // many came.
+        function test_a_late_reply_brings_the_newest_record_and_the_end() {
+            Store.mockAnswerLate("org.example.Racer", 50)
+            compare(Store.jobs["org.example.Racer"].percent, 50)
+            compare(jobsSpy.count, 1, "one record was kept, not fifty")
+            compare(finished.count, 0)
+            Store.mockAnswerLate("org.example.Chess", 3, "failed")
+            compare(finished.count, 1)
+            compare(finished.signalArguments[0][0], "org.example.Chess")
+            compare(finished.signalArguments[0][1], "failed")
+            compare(Store.jobs["org.example.Chess"], undefined)
+            Store.mockReset()
+        }
+
         function test_install_failure() {
             Store.install("org.example.Broken")
             tryCompare(finished, "count", 1)
@@ -411,7 +428,7 @@ Item {
             compare(finished.signalArguments[0][1], "incompatible")
             verify(Store.app(id).updateAvailable, "the update is still there")
             Store.mockSetApiLevel(1)
-            Store.update(id)
+            Store.update(id, "", "", ["all-devices"])
             tryCompare(finished, "count", 2)
             compare(finished.signalArguments[1][1], "ok", "the level now fits")
         }
@@ -454,7 +471,7 @@ Item {
 
         function test_update() {
             verify(Store.app("org.example.Chess").updateAvailable)
-            Store.update("org.example.Chess")
+            Store.update("org.example.Chess", "", "", ["all-devices"])
             tryCompare(finished, "count", 1)
             compare(finished.signalArguments[0][1], "ok")
             tryVerify(() => !Store.app("org.example.Chess").updateAvailable)
@@ -507,7 +524,7 @@ Item {
             compare(chess.version, "1.5.0")
             Store.loadApp("org.example.Chess")
             tryVerify(() => Store.app("org.example.Chess").releaseNotes.length > 0)
-            Store.update("org.example.Chess")
+            Store.update("org.example.Chess", "", "", ["all-devices"])
             tryCompare(finished, "count", 1)
             tryVerify(() => Store.app("org.example.Chess").installedVersion === "1.5.0")
             Store.install("org.example.Racer")

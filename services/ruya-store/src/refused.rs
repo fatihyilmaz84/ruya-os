@@ -7,16 +7,21 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use ruya_jobs::table::{check_format, StateFile, StateRead, Unreadable};
+use ruya_jobs::table::StateFile;
 use serde::{Deserialize, Serialize};
+
+use crate::state::Kind;
 
 /// The file's name, beside the job table.
 pub const REFUSED_FILE: &str = "refused.json";
 
-const FORMAT: u64 = 1;
-
-/// The most the file may hold: thousands of apps, an entry being a few hundred bytes.
-const MAX_BYTES: u64 = 1024 * 1024;
+const FILE: Kind = Kind {
+    name: REFUSED_FILE,
+    what: "ruya-store: refused updates",
+    format: 1,
+    // thousands of apps, an entry being a few hundred bytes.
+    max_bytes: 1024 * 1024,
+};
 
 /// What the console does not give an app, as far as it matters for offering the update again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,16 +47,10 @@ pub struct RefusedUpdates {
     apps: BTreeMap<String, Update>,
 }
 
-/// The file's format, read first.
-#[derive(Deserialize)]
-struct Format {
-    format: u64,
-}
-
 impl Default for RefusedUpdates {
     fn default() -> Self {
         RefusedUpdates {
-            format: FORMAT,
+            format: FILE.format,
             console: String::new(),
             apps: BTreeMap::new(),
         }
@@ -63,24 +62,7 @@ impl RefusedUpdates {
     /// a damaged one, moved aside (`StateFile`): each of its updates is then offered, and refused,
     /// once more.
     pub fn beside(jobs: &Path) -> (StateFile, Self) {
-        let path = jobs.with_file_name(REFUSED_FILE);
-        let mut file = StateFile::new(path, MAX_BYTES, "ruya-store: refused updates");
-        let refused = match file.load(Self::decode) {
-            StateRead::Parsed(refused) => refused,
-            StateRead::Absent | StateRead::Quarantined | StateRead::LeftAlone => Self::default(),
-        };
-        (file, refused)
-    }
-
-    fn decode(bytes: &[u8]) -> Result<Self, Unreadable> {
-        // The holder reads one byte past the cap, so a longer file shows here.
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err(Unreadable::Corrupt(format!("it is over {MAX_BYTES} bytes")));
-        }
-        let corrupt = |e: serde_json::Error| Unreadable::Corrupt(e.to_string());
-        let read: Format = serde_json::from_slice(bytes).map_err(corrupt)?;
-        check_format(read.format, FORMAT)?;
-        serde_json::from_slice(bytes).map_err(corrupt)
+        FILE.beside(jobs)
     }
 
     pub fn save(&self, file: &StateFile) -> std::io::Result<()> {
@@ -102,6 +84,11 @@ impl RefusedUpdates {
 
     pub fn contains(&self, id: &str) -> bool {
         self.apps.contains_key(id)
+    }
+
+    /// Whether `commit` of `id` is refused.
+    pub fn names(&self, id: &str, commit: &str) -> bool {
+        self.apps.get(id).is_some_and(|u| u.commit == commit)
     }
 
     /// Keeps the refusals `keep` names (app id, refused commit); whether one went.
@@ -145,7 +132,7 @@ mod tests {
         let over = format!(
             "{}{}",
             serde_json::to_string(&refused).unwrap(),
-            " ".repeat(MAX_BYTES as usize)
+            " ".repeat(FILE.max_bytes as usize)
         );
         for damaged in ["not json", over.as_str()] {
             std::fs::write(file.path(), damaged).unwrap();

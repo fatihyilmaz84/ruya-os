@@ -45,6 +45,10 @@ pub const KEYS: [&str; 7] = [
     "session-bus",
 ];
 
+/// The keys of [`KEYS`] an admin has to approve for a Standard profile (03 §4.4). The shell's list is
+/// `PermissionText.qml`'s, the contract's is in Store1.xml: `tests/contract.rs` holds them together.
+pub const HIGH_RISK: [&str; 3] = ["all-devices", "host-files", "session-bus"];
+
 /// The `[Context]` and `[Session Bus Policy]` groups of a metadata or override keyfile. Each list
 /// entry is granted (`x`) or negated (`!x`); a later entry of the same name wins, as in Flatpak.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -65,7 +69,12 @@ impl Context {
     /// are skipped. A text that reader refuses grants nothing here: Flatpak starts no app from it,
     /// and [`floor`] and [`render`] name the error. An override is read with [`read`].
     pub fn parse(metadata: &str) -> Context {
-        Self::of(&Keyfile::parse_lenient(metadata).unwrap_or_default())
+        Self::parse_valid(metadata).unwrap_or_default()
+    }
+
+    /// As [`Context::parse`]; `None` for a text that reader refuses: what the app asks for is not known.
+    pub fn parse_valid(metadata: &str) -> Option<Context> {
+        Keyfile::parse_lenient(metadata).ok().map(|f| Self::of(&f))
     }
 
     /// Of a parsed metadata or override file.

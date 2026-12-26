@@ -8,6 +8,8 @@
 #include <QString>
 #include <QVariantMap>
 
+#include <optional>
+
 // One job record v2 of ListJobs and JobChanged (api/dbus/org.ruyaos.Store1.xml, "Job record";
 // Play1 has the same record with source "play"). Unknown numbers are 0.
 struct StoreJob
@@ -86,8 +88,8 @@ struct StoreJob
 // test with the mock runs the same logic (T-191). The service names its jobs; this maps them to
 // app ids for the facade and keeps three kinds of race apart:
 //  - A JobChanged/JobFinished can overtake the reply of the Install/Uninstall/Update call that
-//    names its job: while such a call is unanswered, signals of unknown jobs are kept and replayed
-//    once the reply maps the id.
+//    names its job: while such a call is unanswered, the newest record of each unknown job and its
+//    end are kept, and replayed once the reply maps the id.
 //  - A ListJobs reply is a snapshot from before some signals that reached the shell first: while a
 //    list is pending every signal is logged, and the reply is brought up to date with the ones
 //    that arrived after the request was sent (a job that finished meanwhile is not "running", one
@@ -148,13 +150,19 @@ private:
         StoreJob record; // JobChanged
         QString status;  // JobFinished
     };
+    // What the signals of a job nobody asked for (yet) come to.
+    struct Early
+    {
+        std::optional<StoreJob> record; // the newest
+        std::optional<QString> ended;   // the status
+    };
 
     void replay(const QString &job, const QString &app);
     void endCall();
     void announceKnown();
 
     QHash<QString, QString> m_apps;             // tracked job id -> app id
-    QHash<QString, QList<Signal>> m_early;      // signals of unknown jobs while a call is unanswered
+    QHash<QString, Early> m_early;              // unknown jobs heard of while a call is unanswered
     int m_calls = 0;
     ListLog<Signal> m_list;                     // ListJobs outcomes and the signals since each request
 };

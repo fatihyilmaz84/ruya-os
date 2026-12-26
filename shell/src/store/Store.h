@@ -16,7 +16,7 @@
 // Backend: RUYA_SERVICES picks it (ServicesChoice.h).
 //
 // App records are plain objects: { id, name, summary, description, developer, source,
-// controller, ageRating, permissions, newPermissions, installedSize, downloadSize, version, releaseDate,
+// controller, ageRating, permissions, permissionsKnown, newPermissions, installedSize, downloadSize, version, releaseDate,
 // releaseNotes, installedVersion, license, categories, screenshots, icon, tile, hero, installed,
 // updateAvailable, compatible }. permissions and newPermissions (what the available update adds) are complete
 // only after loadApp() of that app has answered.
@@ -85,9 +85,15 @@ public:
     Q_INVOKABLE void search(const QString &query);
     // Results arrive with jobFinished. A refused request (unknown id, busy, ...) finishes with
     // its status and no progress.
-    Q_INVOKABLE void install(const QString &appId);
+    // adminId, adminPin: the admin's approval an app with a high-risk permission needs from a Standard
+    // profile (03 §4.4); without it the service answers "forbidden" or "permissions-unknown". seen: the permissions
+    // the player was shown (an update's: what it adds). An approval, an admin's own too, covers no others: a version
+    // that asks for another high-risk one ends "forbidden".
+    Q_INVOKABLE void install(const QString &appId, const QString &adminId = {}, const QString &adminPin = {},
+                              const QStringList &seen = {});
     Q_INVOKABLE void uninstall(const QString &appId, bool deleteData);
-    Q_INVOKABLE void update(const QString &appId);
+    Q_INVOKABLE void update(const QString &appId, const QString &adminId = {}, const QString &adminPin = {},
+                              const QStringList &seen = {});
     // Reads one app's permissions (and what its update adds) from the service and merges them into
     // the records held; answers with appLoaded or appLoadFailed. The app page calls it when it opens.
     Q_INVOKABLE void loadApp(const QString &appId);
@@ -165,6 +171,8 @@ public:
     // The job table has one more finished job of an app, run by another client (after the others).
     // `heard`: the shell hears how it ends, and never heard of its start.
     Q_INVOKABLE void mockRecordFinishedJob(const QString &appId, const QString &kind, const QString &status, bool heard = false);
+    // A call whose reply comes after so many records of the job it names, and after its end unless status is "".
+    Q_INVOKABLE void mockAnswerLate(const QString &appId, int records, const QString &status = QString());
     // A job-table read whose reply arrives after ms, and how many such replies are still due.
     Q_INVOKABLE void mockListJobsDelayed(int ms);
     // A job-table read (the table as it is now) whose reply arrives as the next job ends: after its last record, before its
@@ -213,9 +221,14 @@ public:
     // How often `catalogue` was read (the whole list, converted for QML each time): the Store page
     // reads it never, its cards look their records up with app() (T-377).
     Q_INVOKABLE int mockCatalogueReads() const { return m_catalogueReads; }
-    // Whether the caller of the permission changes is an admin (true until mockReset): otherwise the mock
-    // answers "forbidden", as the service does.
+    // Whether the caller is an admin (true until mockReset): otherwise the mock refuses the permission
+    // changes, and an install or update that needs an admin's PIN and comes without, as the service does.
     Q_INVOKABLE void mockPermissionsCallerAdmin(bool admin);
+    // Whether the apps' source can say what they ask for (true until mockReset). true again is told as the
+    // service tells it: the catalogue changed, with the same apps.
+    Q_INVOKABLE void mockPermissionsReadable(bool readable);
+    // A newer version of an app that is not installed asks for these, until mockReset; nobody is told.
+    Q_INVOKABLE void mockSetPermissions(const QString &appId, const QStringList &permissions);
     // The next permission read answers after ms with what it read when asked, and how many are still due.
     Q_INVOKABLE void mockPermissionsDelayed(int ms);
     Q_INVOKABLE int mockPendingPermissionReplies() const;
@@ -230,6 +243,8 @@ public:
 signals:
     void catalogueChanged();
     void catalogueReadChanged();
+    // The service read its catalogue again (Store1 CatalogChanged): what loadApp() gave before may be old.
+    void catalogueReread();
     void installedChanged();
     void resultsChanged();
     void jobsChanged();

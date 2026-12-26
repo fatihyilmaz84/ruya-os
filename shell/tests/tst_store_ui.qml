@@ -406,6 +406,7 @@ Item {
         }
 
         function test_high_risk_needs_admin_pin() {
+            Store.mockPermissionsCallerAdmin(false)     // the mock takes the install only with the PIN, as the service
             openStore()
             openApp("org.example.Stream")
             verify(find("detailAdminNote").visible)
@@ -426,6 +427,186 @@ Item {
             tryVerify(() => find("page_appDetail").working, 2000, "the admin's PIN starts the install")
             tryVerify(() => find("detailPrimary").activeFocus)
             tryVerify(() => Store.app("org.example.Stream").installed === true)
+        }
+
+        // RUY-2315: nobody can say what the app asks for (no network): that is not "nothing".
+        function test_permissions_nobody_can_read_need_the_pin_until_they_are_known() {
+            Store.mockPermissionsCallerAdmin(false)
+            Store.mockPermissionsReadable(false)
+            openStore()
+            openApp("org.example.Racer")                // asks for nothing high-risk, which nobody knows now
+            const note = find("detailAdminNote")
+            verify(note.visible)
+            compare(note.text, "What this app may do can't be read right now, so installing needs an admin's PIN.")
+            compare(find("detailPermissionsNote").label, "What it may do can't be read right now.")
+            keyClick(Qt.Key_Return)
+            const pad = find("detailPinPad")
+            tryVerify(() => pad.shown && findChild(pad, "pinKeys").activeFocus, 2000, "the PIN pad has focus")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !pad.shown && find("detailPrimary").activeFocus, 2000, "focus is on Install")
+
+            // The network is back, with the same apps: the open page is told.
+            Store.mockPermissionsReadable(true)
+            tryVerify(() => !note.visible, 2000, "they are known")
+            verify(!find("detailPermissionsNote").visible)
+            verify(find("detailPrimary").activeFocus, "the focus is where it was")
+            keyClick(Qt.Key_Return)
+            verify(find("page_appDetail").working, "Install starts at once")
+            verify(!pad.shown)
+            tryVerify(() => Store.app("org.example.Racer").installed === true)
+        }
+
+        // RUY-2312: an admin's yes is to what the page showed, here to nothing. The app turns out to ask for more: the job
+        // ends, the page shows what it asks for, and the next press asks again.
+        function test_an_app_that_asks_for_more_than_was_approved_is_asked_about_again() {
+            Store.mockPermissionsCallerAdmin(false)
+            Store.mockPermissionsReadable(false)
+            openStore()
+            openApp("org.example.Stream")
+            Store.mockPauseJobs(true)
+            keyClick(Qt.Key_Return)
+            const pad = find("detailPinPad")
+            tryVerify(() => pad.shown)
+            enterPin("1234")
+            tryVerify(() => find("page_appDetail").working, 2000, "the service had the PIN")
+            Store.mockPermissionsReadable(true)
+            Store.mockPauseJobs(false)
+            tryVerify(() => find("detailError").visible, 5000)
+            compare(find("detailError").text, "This app asks for more now. Check what it can do, then try again.")
+            compare(Store.app("org.example.Stream").installed, false)
+            tryVerify(() => find("page_appDetail").app.permissions.indexOf("all-devices") >= 0, 2000, "the page shows it")
+            verify(find("page_appDetail").needsAdminPin)
+            verify(find("detailPrimary").activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => pad.shown, 2000)
+            enterPin("1234")
+            tryVerify(() => Store.app("org.example.Stream").installed === true, 10000)
+        }
+
+        // A newer version came out while the job waited: the page reads the app again, so that the next press asks.
+        function test_a_version_that_asks_for_more_while_the_job_waits_is_asked_about() {
+            Store.mockPermissionsCallerAdmin(false)
+            openStore()
+            openApp("org.example.Racer")
+            Store.mockPauseJobs(true)
+            keyClick(Qt.Key_Return)
+            verify(find("page_appDetail").working)
+            Store.mockSetPermissions("org.example.Racer", ["network", "all-devices"])
+            Store.mockPauseJobs(false)
+            tryVerify(() => find("detailError").visible, 5000)
+            tryVerify(() => find("page_appDetail").needsAdminPin, 2000, "read again")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("detailPinPad").shown, 2000)
+            enterPin("1234")
+            tryVerify(() => Store.app("org.example.Racer").installed === true, 10000)
+        }
+
+        // RUY-2312: a request the service has not started yet is no failure, however long it takes, and holds nobody.
+        function test_a_job_that_waits_says_that_it_goes_on_and_back_leaves() {
+            openStore()
+            Store.mockPauseJobs(true)
+            Store.install("org.example.Platformer")     // runs first
+            openApp("org.example.Racer")
+            keyClick(Qt.Key_Return)
+            verify(find("page_appDetail").working)
+            compare(find("detailPhase").text, "Waiting… · It keeps going if you leave this page.")
+            verify(!find("detailError").visible)
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "store")
+            // The page opened anew asked for nothing itself, and shows the job that waits.
+            tryVerify(() => find("page_appDetail") === null, 2000)
+            openApp("org.example.Racer")
+            verify(find("page_appDetail").working)
+            compare(find("detailPrimary").text, "Waiting…")
+            compare(find("detailPrimary").dimmed, true)
+            compare(find("detailPhase").text, "Waiting… · It keeps going if you leave this page.")
+            // Nothing between waiting and running looks like the end.
+            const page = find("page_appDetail")
+            let ends = 0
+            const note = () => { if (!page.working) ++ends }
+            page.workingChanged.connect(note)
+            Store.mockPauseJobs(false)
+            tryVerify(() => /^Downloading… · \d+ % · /.test(find("detailPhase").text), 10000, find("detailPhase").text)
+            tryVerify(() => !page.working, 10000)
+            page.workingChanged.disconnect(note)
+            compare(ends, 1)
+            tryVerify(() => Store.app("org.example.Racer").installed === true, 10000, "it went on")
+        }
+
+        // What the removed version could do says nothing about the one Install brings: the page asks again.
+        function test_after_an_uninstall_the_permissions_are_read_again() {
+            Store.mockPermissionsCallerAdmin(false)
+            Store.mockPermissionsReadable(false)
+            openStore()
+            openApp("org.example.Puzzle")
+            const page = find("page_appDetail")
+            verify(!page.needsAdminPin && !find("detailPermissionsNote").visible, "what the version here may do is known")
+            Store.uninstall("org.example.Puzzle", false)
+            tryVerify(() => find("detailPrimary").text === "Install", 5000)
+            tryVerify(() => page.needsAdminPin, 2000, "nobody knows what an install would grant")
+            compare(find("detailPermissionsNote").label, "What it may do can't be read right now.")
+        }
+
+        function test_an_update_nobody_can_read_needs_the_pin() {
+            Store.mockPermissionsCallerAdmin(false)
+            Store.mockPermissionsReadable(false)
+            openStore()
+            openApp("org.example.Editor")               // its update adds nothing, which nobody knows now
+            compare(find("detailPrimary").text, "Update")
+            compare(find("detailAdminNote").text, "What this update may do can't be read right now, so updating needs an admin's PIN.")
+            verify(!find("detailUpdateAdds").visible)
+            compare(find("detailPermissionsNote").label, "What the update may do can't be read right now.")
+            verify(find("detailPermissionsNote").visible && find("detailPermissions").visible, "with what the version here may do")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("detailPinPad").shown)
+            enterPin("1234")
+            tryVerify(() => Store.app("org.example.Editor").updateAvailable === false, 10000)
+        }
+
+        // The page was told before the app asked for more: the service refuses, and the next press asks for the PIN.
+        function test_a_refusal_for_want_of_a_pin_asks_for_it_next() {
+            Store.mockPermissionsCallerAdmin(false)
+            openStore()
+            openApp("org.example.Racer")
+            Store.mockPermissionsReadable(false)        // nothing is told of it
+            verify(!find("detailAdminNote").visible)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("detailError").visible, 2000)
+            compare(find("detailError").text, "What this app may do can't be read right now. Try again with an admin's PIN, or later.")
+            tryVerify(() => find("page_appDetail").needsAdminPin, 2000, "read again")
+            verify(!find("page_appDetail").working)
+            verify(find("detailPrimary").activeFocus)
+            verify(find("detailError").visible && !find("detailAdminNote").visible, "the error line says why a PIN is needed")
+            compare(find("detailPermissionsSection").heading, "This game can", "what \"it\" refers to")
+            verify(find("permissionsHeading").visible)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("detailPinPad").shown, 2000)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !find("detailPinPad").shown && find("detailPrimary").activeFocus, 2000)
+            verify(find("detailAdminNote").visible, "without the error the PIN line says it")
+        }
+
+        // An error about permissions that can't be read goes when they can; another one stays.
+        function test_the_unread_error_goes_when_they_can_be_read() {
+            Store.mockPermissionsCallerAdmin(false)
+            openStore()
+            openApp("org.example.Racer")
+            Store.mockPermissionsReadable(false)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("detailError").visible && find("page_appDetail").needsAdminPin, 2000)
+            Store.mockPermissionsReadable(true)
+            tryVerify(() => !find("detailError").visible, 2000)
+            verify(!find("detailAdminNote").visible)
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "store")
+            tc.shell.openPage("appDetail", { appId: "org.example.Broken" })
+            tryVerify(() => find("detailPrimary") && find("detailPrimary").activeFocus && find("page_appDetail").detailsReady, 2000)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("detailError").visible, 5000)
+            Store.mockCatalogChanged()                  // the page reads it again
+            wait(100)
+            compare(find("detailError").text, "Something went wrong. You can try again.")
+            verify(find("detailError").visible)
         }
 
         function test_high_risk_back_cancels() {
@@ -456,6 +637,7 @@ Item {
         }
 
         function test_update_adding_high_risk_needs_admin_pin() {
+            Store.mockPermissionsCallerAdmin(false)
             openStore()
             openApp("org.example.Chess")                // its update adds all-devices
             compare(find("detailPrimary").text, "Update")

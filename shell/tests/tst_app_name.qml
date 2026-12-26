@@ -36,6 +36,15 @@ Item {
             compare(AppName.of(""), "")
         }
 
+        // RUY-2312: the service has only the id's last part for an app no source has described to it.
+        function test_the_librarys_title_is_better_than_the_ids_last_part() {
+            Store.mockSetAppText("org.example.Puzzle", "Puzzle", "", "")
+            tryVerify(() => Store.installed.find(a => a.id === "org.example.Puzzle").name === "Puzzle")
+            compare(AppName.of("org.example.Puzzle"), "Block Puzzle")
+            compare(AppName.better("org.example.Nothing", "Nothing", ""), "Nothing", "the Library has no title")
+            compare(AppName.better("org.example.Puzzle", "Blocks", "Block Puzzle"), "Blocks", "the Store has a name")
+        }
+
         function test_a_play_game_is_named_by_its_package_title() {
             Library.resetMockForTests("play")
             tryVerify(() => Library.item("flatpak:" + host.hopper).play === true)

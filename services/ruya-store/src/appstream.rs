@@ -2,12 +2,16 @@
 //! per remote) and from an app's Flatpak `metadata` file (its permissions). Pure and tested here;
 //! a damaged document gives what was read before the damage, never a panic.
 
+use std::io::BufRead;
+
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 
 /// What AppStream says about one app. Empty strings mean "not in the metadata".
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Component {
+    /// The Flatpak app id: the one its `<bundle type="flatpak">` names, else the component's `<id>`
+    /// without `.desktop`.
     pub id: String,
     pub name: String,
     pub summary: String,
@@ -153,6 +157,8 @@ struct Open {
 #[derive(Default)]
 struct Builder {
     c: Component,
+    /// The `<bundle type="flatpak">`: `app/<id>/<arch>/<branch>` or `runtime/...`.
+    bundle: String,
     paragraphs: Vec<String>,
     gamepad: bool,
     custom_controller: String,
@@ -170,6 +176,15 @@ struct Builder {
 
 impl Builder {
     fn finish(mut self) -> Component {
+        // The ref's own id: `org.telegram.desktop` is an app whose component id ends like a desktop
+        // file's name. A runtime is no app, whatever the component calls itself.
+        if !self.bundle.is_empty() {
+            let mut parts = self.bundle.split('/');
+            self.c.id = match (parts.next(), parts.next()) {
+                (Some("app"), Some(id)) => id.to_owned(),
+                _ => String::new(),
+            };
+        }
         // The default screenshot first, otherwise AppStream order; ten at most.
         self.shots.sort_by_key(|s| !s.default);
         self.c.screenshots = self
@@ -214,16 +229,18 @@ impl Builder {
     }
 }
 
-/// The apps in an AppStream document. `icon_base` is the directory holding the `<size>/<icon>`
-/// folders that `cached` icons live in (a `file://` URL is made of it).
-pub fn parse(xml: &str, icon_base: &str) -> Vec<Component> {
-    let mut reader = Reader::from_str(xml);
+/// Reads the apps of an AppStream document one by one, handing each to `take` in the document's
+/// order: Flathub's is 54 MB, so neither it nor all it says is ever in memory. `icon_base` is the
+/// directory holding the `<size>/<icon>` folders that `cached` icons live in (a `file://` URL is
+/// made of it).
+pub fn read(xml: impl BufRead, icon_base: &str, mut take: impl FnMut(Component)) {
+    let mut reader = Reader::from_reader(xml);
     reader.config_mut().trim_text(true);
-    let mut out = Vec::new();
+    let mut buffer = Vec::new();
     let mut stack: Vec<Open> = Vec::new();
     let mut cur: Option<Builder> = None;
 
-    while let Ok(event) = reader.read_event() {
+    while let Ok(event) = reader.read_event_into(&mut buffer) {
         match event {
             Event::Start(e) => {
                 let open = open_of(&e);
@@ -252,7 +269,7 @@ pub fn parse(xml: &str, icon_base: &str) -> Vec<Component> {
                         if let Some(b) = cur.take() {
                             let c = b.finish();
                             if !c.id.is_empty() {
-                                out.push(c);
+                                take(c);
                             }
                         }
                     }
@@ -267,8 +284,8 @@ pub fn parse(xml: &str, icon_base: &str) -> Vec<Component> {
             Event::Eof => break,
             _ => {}
         }
+        buffer.clear();
     }
-    out
 }
 
 fn open_of(e: &BytesStart<'_>) -> Open {
@@ -355,6 +372,7 @@ fn on_text(b: &mut Builder, stack: &[Open], text: &str, icon_base: &str) {
         ("id", "component") => {
             b.c.id = text.strip_suffix(".desktop").unwrap_or(text).to_owned();
         }
+        ("bundle", "component") if top.kind == "flatpak" => b.bundle = text.to_owned(),
         ("name", "component") if !top.translated => b.c.name.push_str(text),
         ("summary", "component") if !top.translated => b.c.summary.push_str(text),
         ("developer_name", "component") if !top.translated => b.developer_name.push_str(text),
@@ -416,17 +434,52 @@ pub fn added_permissions(installed: &[String], update: &[String]) -> Vec<String>
         .collect()
 }
 
+/// The high-risk permissions (`overrides::HIGH_RISK`) of the version that asks for `next` that the running
+/// one (`running`, empty for none) does not have.
+pub fn high_risk_added(running: &[String], next: &[String]) -> Vec<String> {
+    let mut added = added_permissions(running, next);
+    added.retain(|key| crate::overrides::HIGH_RISK.contains(&key.as_str()));
+    added
+}
+
 /// The permission keys of an app from its Flatpak `metadata` (a keyfile), in the order the
 /// contract lists them. Negated entries (`!x`) grant nothing. The reading is the one the
 /// overrides use (`overrides::Context`), so what an app asks for and what is withdrawn from it are
-/// named alike.
-pub fn permissions(metadata: &str) -> Vec<String> {
-    crate::overrides::Context::parse(metadata).keys()
+/// named alike. `None` for a text that is no valid keyfile: they are not known then, which is not "none".
+pub fn permissions(metadata: &str) -> Option<Vec<String>> {
+    crate::overrides::Context::parse_valid(metadata).map(|context| context.keys())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(xml: &str, icon_base: &str) -> Vec<Component> {
+        let mut apps = Vec::new();
+        read(xml.as_bytes(), icon_base, |c| apps.push(c));
+        apps
+    }
+
+    #[test]
+    fn an_app_is_known_by_the_ref_of_its_bundle() {
+        let component = |id: &str, bundle: &str| {
+            format!(
+                "<component type=\"desktop-application\"><id>{id}</id><name>N</name>\
+                 <bundle type=\"flatpak\" runtime=\"r/x86_64/1\">{bundle}</bundle></component>"
+            )
+        };
+        let xml = format!(
+            "<components>{}{}{}</components>",
+            component(
+                "org.telegram.desktop",
+                "app/org.telegram.desktop/x86_64/stable"
+            ),
+            component("org.a.Plugin", "runtime/org.a.Plugin/x86_64/21.08"),
+            component("viewer.desktop", "app/org.a.Viewer/x86_64/stable"),
+        );
+        let ids: Vec<String> = parse(&xml, "").into_iter().map(|c| c.id).collect();
+        assert_eq!(ids, ["org.telegram.desktop", "org.a.Viewer"]);
+    }
 
     const XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <components version="0.14" origin="ruyaos">
@@ -688,7 +741,7 @@ mod tests {
     fn permissions_in_contract_order() {
         let meta = "[Application]\nname=org.example.Racer\n\n[Context]\nshared=network;ipc;\nsockets=wayland;pulseaudio;\ndevices=all;input;\nfilesystems=xdg-download:ro;host;!home;\n\n[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n";
         assert_eq!(
-            permissions(meta),
+            permissions(meta).unwrap(),
             [
                 "network",
                 "home-files",
@@ -704,9 +757,9 @@ mod tests {
     #[test]
     fn permissions_ignore_what_is_denied_or_harmless() {
         let meta = "[Context]\nshared=!network;ipc\nsockets=wayland;x11\nfilesystems=!host;/media;~/Games\n";
-        assert_eq!(permissions(meta), ["home-files", "host-files"]);
-        assert!(permissions("").is_empty());
-        assert!(permissions("garbage").is_empty());
+        assert_eq!(permissions(meta).unwrap(), ["home-files", "host-files"]);
+        assert_eq!(permissions(""), Some(vec![]));
+        assert_eq!(permissions("garbage"), None, "not known, which is not none");
     }
 
     fn keys(list: &[&str]) -> Vec<String> {

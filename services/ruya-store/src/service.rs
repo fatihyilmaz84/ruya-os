@@ -2,17 +2,19 @@
 //! checks in front of every job, and the running of one job with its progress and result. All
 //! side effects go through the `Flatpak` trait; the D-Bus adapter only converts and emits.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::app::{valid_commit, valid_remote_name, App, JobStatus, Status};
 use crate::appstream::{self, Component};
 use crate::flatpak::{
-    Cancel, Deploy, Flatpak, FlatpakError, InstalledApp, Operation, Progress, RemoteInfo,
+    no_appstream_offered, Cancel, Deploy, Flatpak, FlatpakError, InstalledApp, Operation, Progress,
+    RemoteInfo,
 };
 use crate::jobs::{self, JobInfo, JobKind, JobState, Reason};
-use crate::overrides::{self, Context, DeployError, Permissions, Refusal};
+use crate::last_read::{LastRead, Listed};
+use crate::overrides::{self, Context, DeployError, Permissions, Refusal, HIGH_RISK};
 use crate::queue::{self as jobqueue, Monotone, MoveRefused, Queue};
 use crate::refused::{RefusedFor, RefusedUpdates};
 use ruya_flatpak::valid_app_id;
@@ -83,11 +85,14 @@ struct State {
     queue: Queue,
     /// Permissions by (app id, remote): metadata is read once per app, not on every refresh.
     permissions: HashMap<(String, String), Vec<String>>,
+    /// The same keys, of the apps whose permissions could not be read when they were asked for: read
+    /// as soon as their remote is (`read_unread`).
+    unread: BTreeSet<(String, String)>,
     /// The installed set and update flags the clients were last told about (or read first).
     /// `refresh` and `sync_installed` compare against this and set it, so a change is announced
     /// once, by whichever of them sees it first.
     announced: Vec<(String, bool)>,
-    /// Bumped by every `refresh`; `sync_installed` drops a read that a refresh overtook.
+    /// Bumped by every `rebuild`; `sync_installed` drops a read that one overtook.
     generation: u64,
     /// Tickets for `sync_installed`: `last_ticket` is the last one handed out (taken before the
     /// read), `applied_ticket` the newest one whose read has been applied.
@@ -102,7 +107,7 @@ struct State {
     /// The app the running job is about to deploy, and the metadata of that version: from the
     /// ready hook's write to the end of the job. Changed only under the override lock.
     next: Option<(String, String)>,
-    /// The updates this console refused: not offered (`refresh`).
+    /// The updates this console refused: not offered (`rebuild`).
     refused: RefusedUpdates,
     /// Bytes and finished jobs per day (`GetDownloadStats`).
     ledger: Ledger,
@@ -112,6 +117,71 @@ struct State {
     /// The ledger has changes not written yet, and when `tick` wrote it last (monotonic ms).
     ledger_dirty: bool,
     ledger_written: Option<u64>,
+}
+
+/// What the catalogue is built from, besides the disk.
+#[derive(Default)]
+struct Sources {
+    last: LastRead,
+    /// Where `last` is kept (beside the job table); `None` keeps it in memory only.
+    file: Option<StateFile>,
+    /// The enabled remotes (name, address) and the version of each one's AppStream data that the
+    /// catalogue in `State` was built from; `None`: `last` has news since.
+    built: Option<Vec<(String, String, Option<String>)>>,
+    /// Why the last read was not a good one, as the journal says it; "" after a good one.
+    trouble: String,
+    /// Tickets for `read_remotes`: `last_ticket` is the last one handed out (taken before a remote is
+    /// asked), `applied_ticket` the newest one whose read has been applied.
+    last_ticket: u64,
+    applied_ticket: u64,
+}
+
+/// What came of asking the remotes (`Store::read_remotes`).
+struct Read {
+    /// Every remote could be read.
+    good: bool,
+    /// The remotes that listed their apps.
+    answered: Vec<String>,
+}
+
+impl Sources {
+    /// Whether the read with `ticket` counts: not when one that began later has been applied. It asked
+    /// before that one did, so what it holds is older (a source added meanwhile is not in it).
+    fn accept(&mut self, ticket: u64) -> bool {
+        let newest = ticket > self.applied_ticket;
+        self.applied_ticket = self.applied_ticket.max(ticket);
+        newest
+    }
+
+    /// Notes why the read that ended was not a good one ("": it was), and the line the journal gets:
+    /// one when the remotes can no longer be read and one when they can again, however often they are
+    /// tried between.
+    fn note_trouble(&mut self, trouble: String) -> Option<String> {
+        let before = std::mem::replace(&mut self.trouble, trouble);
+        match (before.is_empty(), self.trouble.is_empty()) {
+            (true, false) => Some(format!(
+                "not every remote can be read, their last known apps stay ({})",
+                self.trouble
+            )),
+            (false, true) => Some("the remotes are read again".to_owned()),
+            _ => None,
+        }
+    }
+}
+
+/// `Sources::note_trouble` into the journal. Whether there is no trouble.
+fn say_trouble(sources: &mut Sources, trouble: String) -> bool {
+    if let Some(line) = sources.note_trouble(trouble) {
+        eprintln!("ruya-store: {line}");
+    }
+    sources.trouble.is_empty()
+}
+
+/// What a rebuild changed for the clients.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Rebuilt {
+    catalogue: bool,
+    installed: bool,
 }
 
 /// What a pause or a cancel asked of the running transaction.
@@ -167,6 +237,9 @@ impl Clock for SystemClock {
 
 pub struct Store<F: Flatpak> {
     flatpak: F,
+    /// Held while the catalogue is rebuilt (`rebuild`), never while a remote is asked. Taken before
+    /// `state`, never while holding it.
+    sources: Mutex<Sources>,
     state: Mutex<State>,
     /// Where the job table is kept across restarts (`ruya_jobs::table`); `None` keeps it in
     /// memory only. Saved under the `state` lock (the table's writes are serialised).
@@ -185,6 +258,8 @@ pub struct Store<F: Flatpak> {
     clock: Box<dyn Clock>,
     /// Whether the system is going down (`shutdown::going_down`), asked when Flatpak failed a job.
     going_down: Box<dyn Fn() -> bool + Send + Sync>,
+    /// Told when the permissions of one more app could not be read (`with_on_unread`).
+    on_unread: Box<dyn Fn() + Send + Sync>,
     /// This boot's id: a job paused in another boot has lost what it fetched (`restarted`).
     boot: String,
     /// Written (held exclusively) across every read-modify-write of an override (withdraw,
@@ -234,6 +309,7 @@ impl<F: Flatpak> Store<F> {
     pub fn new(flatpak: F) -> Self {
         Store {
             flatpak,
+            sources: Mutex::new(Sources::default()),
             state: Mutex::new(State::default()),
             jobs_file: None,
             api_level: crate::level::api_level(),
@@ -244,6 +320,7 @@ impl<F: Flatpak> Store<F> {
             refused_file: None,
             clock: Box::new(SystemClock),
             going_down: Box::new(|| false),
+            on_unread: Box::new(|| {}),
             boot: String::new(),
         }
     }
@@ -257,6 +334,13 @@ impl<F: Flatpak> Store<F> {
     /// Sets how the store learns that the system is going down (the service asks the service manager).
     pub fn with_going_down(mut self, going_down: Box<dyn Fn() -> bool + Send + Sync>) -> Self {
         self.going_down = going_down;
+        self
+    }
+
+    /// Sets who hears that an app's permissions could not be read, once per app until they can be: the
+    /// service then reads the remotes again before the day is over (`Rereads::unread`).
+    pub fn with_on_unread(mut self, on_unread: Box<dyn Fn() + Send + Sync>) -> Self {
+        self.on_unread = on_unread;
         self
     }
 
@@ -341,8 +425,14 @@ impl<F: Flatpak> Store<F> {
             }
         };
         let (refused_file, refused) = RefusedUpdates::beside(&path);
+        let (last_file, last) = LastRead::beside(&path);
         Store {
             flatpak,
+            sources: Mutex::new(Sources {
+                last,
+                file: Some(last_file),
+                ..Sources::default()
+            }),
             state: Mutex::new(State {
                 refused,
                 queue,
@@ -361,6 +451,7 @@ impl<F: Flatpak> Store<F> {
             refused_file: Some(refused_file),
             clock: Box::new(SystemClock),
             going_down: Box::new(|| false),
+            on_unread: Box::new(|| {}),
             boot: String::new(),
         }
     }
@@ -386,83 +477,263 @@ impl<F: Flatpak> Store<F> {
             .unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Reads Flatpak again and rebuilds the catalogue. Returns whether the installed set or an
-    /// update flag changed. A failing command keeps the old catalogue.
-    pub fn refresh(&self) -> Result<bool, String> {
-        let available = self.flatpak.remote_apps()?;
-        let installed = self.flatpak.installed()?;
-        // No network is not a reason to lose the catalogue: updates are optional knowledge.
-        let updates = self.flatpak.updates();
+    fn sources(&self) -> MutexGuard<'_, Sources> {
+        self.sources.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
-        let mut components: HashMap<String, Vec<Component>> = HashMap::new();
-        let mut known: Vec<&str> = Vec::new();
-        for app in &available {
-            if !known.contains(&app.remote.as_str()) {
-                known.push(&app.remote);
+    /// Reads the remotes and Flatpak again and brings the catalogue up to date. Returns whether the
+    /// installed set or an update flag changed. What cannot be read stays as it was.
+    pub fn refresh(&self) -> Result<bool, String> {
+        self.read_remotes(false);
+        Ok(self.rebuild()?.installed)
+    }
+
+    /// The enabled remotes, in Flatpak's order.
+    fn enabled_remotes(&self) -> Result<Vec<RemoteInfo>, String> {
+        let remotes = self.flatpak.remotes()?.into_iter();
+        Ok(remotes
+            .filter(|r| r.enabled && valid_remote_name(&r.name))
+            .collect())
+    }
+
+    /// Asks every enabled remote for its apps, for the updates of the installed ones and, with
+    /// `appstream`, for its AppStream data. What a remote that cannot be read said last stays
+    /// (`LastRead`). The journal hears when they cannot be read and when they can again, not every time.
+    /// Reads overlap (the daily one, a job's, AddRemote's) and no lock is held while a remote is asked:
+    /// one that a later one overtook is dropped.
+    fn read_remotes(&self, appstream: bool) -> Read {
+        let ticket = {
+            let mut sources = self.sources();
+            sources.last_ticket += 1;
+            sources.last_ticket
+        };
+        // What was refused before the updates are read; a refusal that comes meanwhile is newer than them.
+        let refused = self.state().refused.clone();
+        // Before the updates, which are newer than these commits.
+        let local = self
+            .enabled_remotes()
+            .and_then(|remotes| Ok((remotes, self.flatpak.installed()?)));
+        let (remotes, installed) = match local {
+            Ok(local) => local,
+            Err(err) => {
+                return Read {
+                    good: say_trouble(&mut self.sources(), err),
+                    answered: Vec::new(),
+                }
+            }
+        };
+        let mut trouble = Vec::new();
+        let mut listings = Vec::new();
+        for remote in &remotes {
+            let name = &remote.name;
+            let listing = self.flatpak.remote_apps(name);
+            let described = if appstream {
+                self.flatpak.update_appstream(name)
+            } else {
+                Ok(())
+            };
+            match (listing, described) {
+                (Err(err), _) => trouble.push(format!("{name}: {err}")),
+                (Ok(apps), described) => {
+                    listings.push((remote, apps));
+                    // Not every remote describes its apps; Flatpak says the same of one it cannot
+                    // reach, but this one has just answered.
+                    if let Err(err) = described.or_else(no_appstream_offered) {
+                        trouble.push(format!("{name}: {err}"));
+                    }
+                }
             }
         }
-        for remote in known {
-            if let Some(source) = self.flatpak.appstream(remote) {
-                components.insert(
-                    remote.to_owned(),
-                    appstream::parse(&source.xml, &source.icon_base),
+        let updates = self.flatpak.updates();
+        let answered = listings.iter().map(|(r, _)| r.name.clone()).collect();
+
+        let mut sources = self.sources();
+        if !sources.accept(ticket) {
+            let good = sources.trouble.is_empty();
+            return Read { good, answered };
+        }
+        // Another source under a name that was there: what the old one's apps ask for is not its.
+        let replaced = sources.last.not_of(&remotes);
+        if !replaced.is_empty() {
+            let mut state = self.state();
+            state.permissions.retain(|(_, r), _| !replaced.contains(r));
+            state.unread.retain(|(_, r)| !replaced.contains(r));
+        }
+        let mut news = sources.last.keep_remotes(&remotes);
+        for (remote, apps) in listings {
+            news |= sources.last.listed(remote, apps);
+        }
+        if news {
+            sources.built = None;
+        }
+        match updates {
+            Ok(updates) => {
+                news |= sources.last.updates_read(updates, &installed);
+                // The remote has another commit than the refused one now. Only a read says so, never the
+                // record of an earlier one, which may be older than the refusal.
+                self.keep_refused(&mut self.state(), |id, commit| {
+                    !refused.names(id, commit) || sources.last.may_be_newest(id, commit)
+                });
+            }
+            Err(err) if trouble.is_empty() => trouble.push(format!("updates: {err}")),
+            Err(_) => {}
+        }
+        if let (true, Some(file)) = (news, &sources.file) {
+            if let Err(err) = sources.last.save(file) {
+                eprintln!(
+                    "ruya-store: writing {} failed: {err}",
+                    file.path().display()
                 );
             }
         }
+        let good = say_trouble(&mut sources, trouble.join("; "));
+        Read { good, answered }
+    }
 
-        let mut catalogue: Vec<App> = Vec::new();
-        for entry in &available {
-            let component = components
-                .get(&entry.remote)
-                .and_then(|list| list.iter().find(|c| c.id == entry.id));
-            let key = (entry.id.clone(), entry.remote.clone());
-            // Permissions are read on demand (`get_app`): one `flatpak remote-info` per app
-            // would stall the start-up on a remote with hundreds of apps.
-            let permissions = self
-                .state()
-                .permissions
-                .get(&key)
-                .cloned()
-                .unwrap_or_default();
-            let mut app = app_from(
-                entry.id.as_str(),
-                component,
-                self.api_level,
-                self.systems.as_ref(),
-            );
-            app.remote = entry.remote.clone();
-            app.branch = entry.branch.clone();
-            app.source = trust_of(&entry.remote).to_owned();
-            app.installed_size = entry.installed_size;
-            app.download_size = entry.download_size;
-            app.permissions = permissions;
-            catalogue.push(app);
-        }
-        // Installed apps no remote offers (a removed source, a `.play` app) still have to be listed.
-        for app in &installed {
-            if !catalogue.iter().any(|c| c.id == app.id) {
-                catalogue.push(unoffered_app(app, self.api_level));
-            }
-        }
-        catalogue.sort_by_key(|a| a.name.to_lowercase());
+    /// Brings the catalogue up to date with what the remotes said last and what Flatpak has on the
+    /// disk; asks no remote. The remotes' apps are read anew only when a remote's list or its
+    /// AppStream data is another one than the catalogue was built from.
+    fn rebuild(&self) -> Result<Rebuilt, String> {
+        let mut sources = self.sources();
+        let remotes = self.enabled_remotes()?;
+        let versions: Vec<_> = remotes
+            .into_iter()
+            .map(|remote| {
+                let version = self.flatpak.appstream_version(&remote.name);
+                (remote.name, remote.url, version)
+            })
+            .collect();
+        let offered = (sources.built.as_ref() != Some(&versions)).then(|| {
+            let of_remote =
+                |(name, url, _): &(String, String, _)| self.offered_apps(name, url, &sources.last);
+            versions.iter().flat_map(of_remote).collect::<Vec<App>>()
+        });
+        // Read last, so a job that ended meanwhile is in it.
+        let installed = self.flatpak.installed()?;
 
         let mut state = self.state();
-        // A refusal lasts as long as its app is installed and the remote still has that commit.
-        self.keep_refused(&mut state, |id, commit| {
-            installed.iter().any(|i| i.id == id)
-                && updates.as_ref().map_or(true, |updates| {
-                    updates.iter().any(|u| u.id == id && u.is_commit(commit))
-                })
+        let catalogue = offered.is_some();
+        if let Some(offered) = offered {
+            state.catalogue = offered;
+        }
+        // A refusal does not outlast the installation; `read_remotes` ends the others.
+        self.keep_refused(&mut state, |id, _| installed.iter().any(|i| i.id == id));
+        let by_id = self.mark_all(&mut state, &installed, |app, i| {
+            app.update_available = sources.last.offers_update(i);
         });
-        for app in &mut catalogue {
-            if let Some(i) = installed.iter().find(|i| i.id == app.id) {
-                app.update_available = updates.iter().flatten().any(|update| update.id == app.id);
-                mark_installed(app, i, &state.refused);
+        // An app that is neither offered nor installed any more is gone.
+        state
+            .catalogue
+            .retain(|app| app.offered || by_id.contains(app.id.as_str()));
+        if catalogue {
+            let State {
+                catalogue,
+                permissions,
+                ..
+            } = &mut *state;
+            for app in catalogue {
+                if let Some(known) = permissions.get(&app.permissions_key()) {
+                    app.permissions.clone_from(known);
+                    app.permissions_known = true;
+                }
             }
         }
         state.generation += 1;
-        state.catalogue = catalogue;
-        Ok(announce_installed(&mut state))
+        let installed = announce_installed(&mut state);
+        drop(state);
+        sources.built = Some(versions);
+        Ok(Rebuilt {
+            catalogue,
+            installed,
+        })
+    }
+
+    /// The apps of the remote `remote` at `url` as it listed them last, described by its AppStream data.
+    /// Of a remote that was never read the AppStream data alone says what it offers: without a branch, so
+    /// nothing is installed from it (`install`), and without sizes. One that took the name of another
+    /// offers nothing until it was read: the AppStream data on the disk may still be the other's.
+    fn offered_apps(&self, remote: &str, url: &str, last: &LastRead) -> Vec<App> {
+        let listed = match last.apps_of(remote, url) {
+            Listed::Apps(apps) => Some(apps),
+            Listed::Never => None,
+            Listed::OfAnother => return Vec::new(),
+        };
+        let mut places: HashMap<&str, usize> = HashMap::new();
+        let mut apps: Vec<App> = Vec::new();
+        for entry in listed.into_iter().flatten() {
+            places.insert(&entry.id, apps.len());
+            let mut app = self.app_from(&entry.id, None);
+            app.branch = entry.branch.clone();
+            app.installed_size = entry.installed_size;
+            app.download_size = entry.download_size;
+            apps.push(app);
+        }
+        if let Some(source) = self.flatpak.appstream(remote) {
+            appstream::read(source.xml, &source.icon_base, |c| {
+                // The first description of an app counts.
+                if let Some(at) = places.remove(c.id.as_str()) {
+                    let app = self.app_from(&c.id, Some(&c));
+                    let entry = std::mem::replace(&mut apps[at], app);
+                    apps[at].branch = entry.branch;
+                    apps[at].installed_size = entry.installed_size;
+                    apps[at].download_size = entry.download_size;
+                } else if listed.is_none() && valid_app_id(&c.id) {
+                    apps.push(self.app_from(&c.id, Some(&c)));
+                }
+            });
+        }
+        for app in &mut apps {
+            app.offered = true;
+            app.remote = remote.to_owned();
+            app.source = trust_of(remote).to_owned();
+        }
+        apps
+    }
+
+    fn app_from(&self, id: &str, component: Option<&Component>) -> App {
+        app_from(id, component, self.api_level, self.systems.as_ref())
+    }
+
+    /// Brings every app's installed flags in line with `installed` (`update` sets the update flag of
+    /// an installed one), lists the installed apps no remote offers (a removed source, a `.play` app)
+    /// and puts the catalogue in the order of its names. The ids of the installed apps.
+    fn mark_all<'a>(
+        &self,
+        state: &mut State,
+        installed: &'a [InstalledApp],
+        update: impl Fn(&mut App, &InstalledApp),
+    ) -> HashSet<&'a str> {
+        let State {
+            catalogue, refused, ..
+        } = state;
+        // Of an app installed in several branches the first counts.
+        let mut by_id: HashMap<&str, &InstalledApp> = HashMap::new();
+        for i in installed {
+            by_id.entry(&i.id).or_insert(i);
+        }
+        let listed: HashSet<&str> = catalogue.iter().map(|a| a.id.as_str()).collect();
+        let unlisted: Vec<App> = by_id
+            .values()
+            .filter(|i| !listed.contains(i.id.as_str()))
+            .map(|i| unoffered_app(i, self.api_level))
+            .collect();
+        catalogue.extend(unlisted);
+        for app in catalogue.iter_mut() {
+            match by_id.get(app.id.as_str()) {
+                Some(i) => {
+                    update(app, i);
+                    mark_installed(app, i, refused);
+                }
+                None => {
+                    app.installed = false;
+                    app.update_available = false;
+                    app.installed_version.clear();
+                    app.origin.clear();
+                }
+            }
+        }
+        catalogue.sort_by_cached_key(|a| a.name.to_lowercase());
+        by_id.into_keys().collect()
     }
 
     pub fn search(&self, query: &str, options: &SearchOptions) -> Vec<App> {
@@ -483,72 +754,162 @@ impl<F: Flatpak> Store<F> {
             .collect()
     }
 
-    /// Reads the catalogue, then fetches the remotes' AppStream data and reads it again, telling
-    /// the clients after each step: `CatalogChanged` always, `InstalledChanged` only when the
-    /// installed set or an update flag differs from before (an install does not re-send the
-    /// catalogue, a refresh does not re-send the installed list).
-    pub fn sync(&self, emit: &mut dyn FnMut(Event)) {
+    /// The start of the service: settles the last run's jobs, then the catalogue as the console knew
+    /// it last. Asks no remote, so it does not wait for the network.
+    pub fn start(&self, emit: &mut dyn FnMut(Event)) {
         self.recover();
-        let announce = |result: Result<bool, String>, emit: &mut dyn FnMut(Event)| match result {
-            Ok(installed_changed) => {
-                if installed_changed {
-                    emit(Event::InstalledChanged);
-                }
-                emit(Event::CatalogChanged);
+        self.rebuild_and_tell(false, emit);
+    }
+
+    /// Reads the remotes with their AppStream data and brings the catalogue up to date. Whether every
+    /// remote could be read.
+    pub fn read_again(&self, emit: &mut dyn FnMut(Event)) -> bool {
+        let read = self.read_remotes(true);
+        let known = self.read_unread(&read.answered);
+        self.rebuild_and_tell(known, emit);
+        read.good
+    }
+
+    /// Reads the permissions nobody could read when they were asked for, of the remotes that answer now
+    /// (`answered`). Whether one is known now: a page that asked for it has to ask again.
+    fn read_unread(&self, answered: &[String]) -> bool {
+        let of_them = |key: &&(String, String)| answered.contains(&key.1);
+        let unread: Vec<_> = self
+            .state()
+            .unread
+            .iter()
+            .filter(of_them)
+            .cloned()
+            .collect();
+        let mut known = false;
+        for key in unread {
+            if let Some(list) = self.remote_permissions(&key) {
+                self.remember_permissions(&key, &list);
+                known = true;
             }
-            Err(err) => eprintln!("ruya-store: reading Flatpak failed: {err}"),
-        };
-        announce(self.refresh(), emit);
-        announce(self.update_appstream(), emit);
+        }
+        known
+    }
+
+    /// `rebuild`, telling the clients: `CatalogChanged` when the remotes' apps are others or permissions
+    /// that could not be read are `known` now, `InstalledChanged` when the installed set or an update
+    /// flag is another (an install does not re-send the catalogue, a refresh does not re-send the
+    /// installed list).
+    fn rebuild_and_tell(&self, known: bool, emit: &mut dyn FnMut(Event)) {
+        let rebuilt = self.rebuild().unwrap_or_else(|err| {
+            eprintln!("ruya-store: reading Flatpak failed: {err}");
+            Rebuilt::default()
+        });
+        if rebuilt.installed {
+            emit(Event::InstalledChanged);
+        }
+        if rebuilt.catalogue || known {
+            emit(Event::CatalogChanged);
+        }
     }
 
     /// One app with its permissions, read from Flatpak the first time they are asked for (the
     /// lists carry the ones already read). Blocks while it does.
+    ///
+    /// For an app with an update the remote is asked each time, not the cache: what the update would
+    /// grant is what a Standard profile's PIN is about. An installed version that cannot be read counts
+    /// as having no permissions, so everything the update asks for is reported. When the remote cannot
+    /// be read, nobody knows what an install or an update grants, and the app says so
+    /// (`permissions_known`); an installed app without an update may do what the version there does, which
+    /// is not kept: it says nothing about the version an install gets once this one is gone.
     pub fn get_app(&self, id: &str) -> (Status, App) {
         let found = self.state().catalogue.iter().find(|a| a.id == id).cloned();
         let Some(mut app) = found else {
             return (Status::UnknownApp, App::default());
         };
-        let key = (app.id.clone(), app.remote.clone());
-        if app.installed && app.update_available {
-            // The remote's metadata is read again, not taken from the cache: what the update
-            // would grant is what a Standard profile's PIN gate is about. A remote that cannot
-            // be read gives no list; then nothing is reported as new (the update cannot be
-            // downloaded either). An installed version that cannot be read counts as having no
-            // permissions, so everything the update asks for is reported.
-            if let Some(meta) = self.flatpak.metadata(&app.remote, &app.id) {
-                let latest = appstream::permissions(&meta);
-                let current = self
-                    .flatpak
-                    .installed_metadata(&app.id)
-                    .map(|m| appstream::permissions(&m))
-                    .unwrap_or_default();
-                app.new_permissions = appstream::added_permissions(&current, &latest);
-                self.remember_permissions(&key, &latest);
-                app.permissions = latest;
-                return (Status::Ok, app);
+        let key = app.permissions_key();
+        let update = app.installed && app.update_available;
+        let cached = self.state().permissions.get(&key).cloned();
+        if let Some(known) = cached.filter(|_| !update) {
+            app.permissions = known;
+            app.permissions_known = true;
+            return (Status::Ok, app);
+        }
+        let running = self.running_permissions(&app);
+        match (self.remote_permissions(&key), running) {
+            (Some(newest), running) => {
+                app.permissions_known = true;
+                self.remember_permissions(&key, &newest);
+                if update {
+                    let running = running.unwrap_or_default();
+                    app.new_permissions = appstream::added_permissions(&running, &newest);
+                }
+                app.permissions = newest;
+            }
+            (None, Some(running)) if !update => {
+                app.permissions_known = true;
+                app.permissions = running;
+            }
+            (None, running) => {
+                self.permissions_unread(&key);
+                app.permissions_known = false;
+                app.permissions = running.unwrap_or_default();
             }
         }
-        let cached = self.state().permissions.get(&key).cloned();
-        app.permissions = cached.unwrap_or_else(|| {
-            let list = self
-                .flatpak
-                .metadata(&app.remote, &app.id)
-                .map(|m| appstream::permissions(&m))
-                .unwrap_or_default();
-            self.remember_permissions(&key, &list);
-            list
-        });
         (Status::Ok, app)
+    }
+
+    /// What the version its remote offers asks for (`App::permissions_key`), asked now; `None` when the
+    /// remote does not answer or its metadata is no valid keyfile.
+    fn remote_permissions(&self, key: &(String, String)) -> Option<Vec<String>> {
+        let metadata = self.flatpak.metadata(&key.1, &key.0)?;
+        appstream::permissions(&metadata)
+    }
+
+    /// What the installed version of `app` asks for; `None` without one, or when it cannot be read.
+    fn running_permissions(&self, app: &App) -> Option<Vec<String>> {
+        if !app.installed {
+            return None;
+        }
+        let metadata = self.flatpak.installed_metadata(&app.id)?;
+        appstream::permissions(&metadata)
     }
 
     /// Keeps an app's permissions for the lists and the next `get_app`.
     fn remember_permissions(&self, key: &(String, String), list: &[String]) {
         let mut state = self.state();
+        state.unread.remove(key);
         state.permissions.insert(key.clone(), list.to_vec());
         if let Some(entry) = state.catalogue.iter_mut().find(|a| a.id == key.0) {
             entry.permissions = list.to_vec();
+            entry.permissions_known = true;
         }
+    }
+
+    /// The remote did not say what the app asks for now: what it said earlier does not count, and the
+    /// next read asks again (`read_unread`).
+    fn permissions_unread(&self, key: &(String, String)) {
+        let mut state = self.state();
+        state.permissions.remove(key);
+        if let Some(entry) = state.catalogue.iter_mut().find(|a| a.id == key.0) {
+            entry.permissions_known = false;
+        }
+        let new = state.unread.insert(key.clone());
+        drop(state);
+        if new {
+            (self.on_unread)();
+        }
+    }
+
+    /// Why a caller without an admin's approval may not install or update `app` (03 §4.4): what it asks
+    /// for, read from its remote now, holds a high-risk permission the installed version has not, or
+    /// cannot be read. What a page showed does not count. The version that is deployed in the end may
+    /// be a newer one: `floor_before_deploy` looks once more.
+    fn needs_admin(&self, app: &App) -> Option<Status> {
+        let key = app.permissions_key();
+        let Some(newest) = self.remote_permissions(&key) else {
+            self.permissions_unread(&key);
+            return Some(Status::PermissionsUnknown);
+        };
+        self.remember_permissions(&key, &newest);
+        let running = self.running_permissions(app).unwrap_or_default();
+        let added = appstream::high_risk_added(&running, &newest);
+        (!added.is_empty()).then_some(Status::Forbidden)
     }
 
     /// Reads which apps Flatpak has installed now and corrects the catalogue's flags, so an app
@@ -582,32 +943,10 @@ impl<F: Flatpak> Store<F> {
         }
         state.applied_ticket = ticket;
         // An app installed outside the Store since the last refresh (`ruya-play` installs a `.play`
-        // app, an admin runs `flatpak install`) is listed like the ones `refresh` finds installed
+        // app, an admin runs `flatpak install`) is listed like the ones `rebuild` finds installed
         // that no remote offers, so its permissions can be asked for and withdrawn.
-        let unlisted: Vec<App> = installed
-            .iter()
-            .filter(|i| !state.catalogue.iter().any(|c| c.id == i.id))
-            .map(|i| unoffered_app(i, self.api_level))
-            .collect();
-        if !unlisted.is_empty() {
-            state.catalogue.extend(unlisted);
-            state.catalogue.sort_by_key(|a| a.name.to_lowercase());
-        }
         self.keep_refused(&mut state, |id, _| installed.iter().any(|i| i.id == id));
-        let State {
-            catalogue, refused, ..
-        } = &mut *state;
-        for app in catalogue {
-            match installed.iter().find(|i| i.id == app.id) {
-                Some(i) => mark_installed(app, i, refused),
-                None => {
-                    app.installed = false;
-                    app.update_available = false;
-                    app.installed_version.clear();
-                    app.origin.clear();
-                }
-            }
-        }
+        self.mark_all(&mut state, &installed, |_, _| {});
         announce_installed(&mut state)
     }
 
@@ -687,53 +1026,86 @@ impl<F: Flatpak> Store<F> {
             .collect()
     }
 
-    /// Checks the request against the catalogue and queues it. `job` is "" unless `Ok`.
+    /// Checks the request against the catalogue and queues it. `job` is "" unless `Ok`. `approved`: what
+    /// the admin was shown who asks, or whose PIN came with the request; the job keeps the high-risk ones
+    /// (`floor_before_deploy`). Without an admin (`None`) an install or an update also passes
+    /// `needs_admin`, which asks the remote (no lock is held meanwhile, so the checks run again after it).
     fn queue(
         &self,
         id: &str,
+        approved: Option<&[String]>,
         emit: &mut dyn FnMut(Event),
-        check: impl FnOnce(&App) -> Option<Status>,
+        check: impl Fn(&App) -> Option<Status>,
         op: impl FnOnce(&App) -> Operation,
     ) -> (Status, String) {
+        let refuse = |status: Status| (status, String::new());
         if !valid_app_id(id) {
-            return (Status::Invalid, String::new());
+            return refuse(Status::Invalid);
         }
+        let checked = |state: &State| {
+            let found = state.catalogue.iter().find(|a| a.id == id);
+            let app = found.ok_or(Status::UnknownApp)?;
+            // The one place every mutation passes: Play1 owns a `.play` app (RUY-1244), so the Store
+            // runs nothing on it, whatever the method.
+            if app.is_play_managed() {
+                return Err(Status::PlayManaged);
+            }
+            check(app).map_or_else(|| Ok(app.clone()), Err)
+        };
         // Flatpak decides what is installed, not the cache of the last refresh.
         self.sync_and_announce(emit);
-        let mut state = self.state();
-        let Some(app) = state.catalogue.iter().find(|a| a.id == id).cloned() else {
-            return (Status::UnknownApp, String::new());
+        let first = checked(&self.state());
+        let app = match first {
+            Ok(app) => app,
+            Err(status) => return refuse(status),
         };
-        // The one place every mutation passes: Play1 owns a `.play` app (RUY-1244), so the Store
-        // runs nothing on it, whatever the method.
-        if app.is_play_managed() {
-            return (Status::PlayManaged, String::new());
-        }
-        if let Some(refused) = check(&app) {
-            return (refused, String::new());
-        }
         let op = op(&app);
+        let asks_more = matches!(op, Operation::Install { .. } | Operation::Update { .. });
+        if asks_more && approved.is_none() {
+            if let Some(status) = self.needs_admin(&app) {
+                return refuse(status);
+            }
+        }
+        let mut state = self.state();
+        if let Err(status) = checked(&state) {
+            return refuse(status);
+        }
         let record = op.clone();
         match state.queue.enqueue(op) {
             Some(job) => {
-                state.jobs.push(JobInfo::queued(&job, &record, &app.name));
+                let mut info = JobInfo::queued(&job, &record, &app.name);
+                let seen = approved.unwrap_or_default();
+                let mut risks = HIGH_RISK.map(str::to_owned).to_vec();
+                risks.retain(|key| seen.contains(key));
+                info.approved = risks;
+                state.jobs.push(info);
                 let mut changed = renumber(&mut state);
                 changed.insert(0, job.clone());
                 self.changed_jobs(&mut state);
                 send_jobs(&state, &changed, emit);
                 (Status::Ok, job)
             }
-            None => (Status::Busy, String::new()),
+            None => refuse(Status::Busy),
         }
     }
 
-    pub fn install(&self, id: &str, emit: &mut dyn FnMut(Event)) -> (Status, String) {
+    /// `approved` as for `queue`.
+    pub fn install(
+        &self,
+        id: &str,
+        approved: Option<&[String]>,
+        emit: &mut dyn FnMut(Event),
+    ) -> (Status, String) {
         self.queue(
             id,
+            approved,
             emit,
             |app| {
                 if app.installed {
                     Some(Status::AlreadyInstalled)
+                } else if app.branch.is_empty() {
+                    // No remote has listed it: there is no ref to ask for.
+                    Some(Status::UnknownApp)
                 } else {
                     (!app.compatible).then_some(Status::Incompatible)
                 }
@@ -754,6 +1126,7 @@ impl<F: Flatpak> Store<F> {
     ) -> (Status, String) {
         self.queue(
             id,
+            None,
             emit,
             |app| (!app.installed).then_some(Status::NotInstalled),
             |app| Operation::Uninstall {
@@ -763,9 +1136,16 @@ impl<F: Flatpak> Store<F> {
         )
     }
 
-    pub fn update(&self, id: &str, emit: &mut dyn FnMut(Event)) -> (Status, String) {
+    /// `approved` as for `queue`.
+    pub fn update(
+        &self,
+        id: &str,
+        approved: Option<&[String]>,
+        emit: &mut dyn FnMut(Event),
+    ) -> (Status, String) {
         self.queue(
             id,
+            approved,
             emit,
             |app| {
                 if !app.installed {
@@ -780,17 +1160,22 @@ impl<F: Flatpak> Store<F> {
         )
     }
 
+    /// `approved`: an admin asks. It covers all that `commit` asks for, which no later version can change;
+    /// without it `floor_before_deploy` decides, since only Flatpak knows what the older version asks for.
     pub fn rollback(
         &self,
         id: &str,
         commit: &str,
+        approved: bool,
         emit: &mut dyn FnMut(Event),
     ) -> (Status, String) {
         if !valid_commit(commit) {
             return (Status::Invalid, String::new());
         }
+        let all = HIGH_RISK.map(str::to_owned);
         self.queue(
             id,
+            approved.then_some(all.as_slice()),
             emit,
             |app| (!app.installed).then_some(Status::NotInstalled),
             |app| Operation::Rollback {
@@ -810,27 +1195,6 @@ impl<F: Flatpak> Store<F> {
                 (r, trust)
             })
             .collect()
-    }
-
-    /// Fetches every enabled remote's AppStream data again, then reads the catalogue. A remote
-    /// that cannot be reached (no network) keeps the data flatpak has; that is logged once, not
-    /// per remote. Returns whether the installed set or an update flag changed.
-    pub fn update_appstream(&self) -> Result<bool, String> {
-        let failed: Vec<String> = self
-            .flatpak
-            .remotes()?
-            .into_iter()
-            .filter(|r| r.enabled && valid_remote_name(&r.name))
-            .filter(|r| self.flatpak.update_appstream(&r.name).is_err())
-            .map(|r| r.name)
-            .collect();
-        if !failed.is_empty() {
-            eprintln!(
-                "ruya-store: AppStream not refreshed for {} (offline?), keeping the cached data",
-                failed.join(", ")
-            );
-        }
-        self.refresh()
     }
 
     /// Adds a software source. Only for an admin (`is_admin`, decided by the caller); a remote
@@ -1163,12 +1527,36 @@ impl<F: Flatpak> Store<F> {
     ///
     /// A refused update is remembered here, still under the lock: a restore or reset that makes
     /// room comes after it and takes it back (`room_made`), however long the job takes to end.
+    ///
+    /// A version with a high-risk permission more than `running` that no admin approved (`approved`) is
+    /// not deployed: a job may wait, or be paused for days, and Flatpak takes the version that is the
+    /// newest then, not the one an admin was shown or `needs_admin` read.
     fn floor_before_deploy(
         &self,
         op: &Operation,
+        approved: &[String],
         deploy: &Deploy,
         running: &str,
     ) -> Result<(), FlatpakError> {
+        let Some(next) = appstream::permissions(&deploy.metadata) else {
+            return Err(FlatpakError::Other(format!(
+                "the metadata of {} is no valid keyfile",
+                op.app()
+            )));
+        };
+        let before = appstream::permissions(running).unwrap_or_default();
+        let mut added = appstream::high_risk_added(&before, &next);
+        added.retain(|key| !approved.contains(key));
+        if !added.is_empty() {
+            if let Operation::Install { id, remote, .. } = op {
+                self.remember_permissions(&(id.clone(), remote.clone()), &next);
+            }
+            return Err(FlatpakError::Unapproved(format!(
+                "{} asks for {} and no admin approved it",
+                op.app(),
+                added.join(", ")
+            )));
+        }
         let _held = self.overrides_held();
         let written = self.write_floor(op.app(), &deploy.metadata, running);
         if let (Operation::Update { id }, Err(FlatpakError::Refused(why, _))) = (op, &written) {
@@ -1599,22 +1987,22 @@ impl<F: Flatpak> Store<F> {
     /// sends `JobFinished`. Returns whether a job ran.
     pub fn run_next(&self, emit: &mut dyn FnMut(Event)) -> bool {
         let now = self.clock.unix();
-        let (job, cancel) = {
+        let (job, approved, cancel) = {
             let mut state = self.state();
             let Some(job) = state.queue.take_next() else {
                 return false;
             };
             let cancel = Cancel::new();
-            let (before, reached) = match state.jobs.iter_mut().find(|j| j.id == job.id) {
+            let (before, reached, approved) = match state.jobs.iter_mut().find(|j| j.id == job.id) {
                 Some(info) => {
                     info.state = JobState::Running;
                     info.phase = job.op.phase();
                     if info.started == 0 {
                         info.started = now;
                     }
-                    (info.bytes_done, info.percent)
+                    (info.bytes_done, info.percent, info.approved.clone())
                 }
-                None => (0, 0),
+                None => (0, 0, Vec::new()),
             };
             state.run = Some(RunCtl {
                 id: job.id.clone(),
@@ -1630,7 +2018,7 @@ impl<F: Flatpak> Store<F> {
             changed.insert(0, job.id.clone());
             self.changed_jobs(&mut state);
             send_jobs(&state, &changed, emit);
-            (job, cancel)
+            (job, approved, cancel)
         };
 
         let kind = JobKind::of(&job.op);
@@ -1653,7 +2041,7 @@ impl<F: Flatpak> Store<F> {
             &job.op,
             &cancel,
             &mut |p| self.note_progress(&job.id, p),
-            &mut |deploy| self.floor_before_deploy(&job.op, deploy, &running),
+            &mut |deploy| self.floor_before_deploy(&job.op, &approved, deploy, &running),
         );
         // The network may have gone first. The job stays the running one, which holds the queue: at the next start
         // `recover` finds what the end of the service would have left a moment later.
@@ -1946,7 +2334,7 @@ fn unoffered_app(installed: &InstalledApp, api_level: u32) -> App {
 }
 
 /// What `flatpak list` says of an installed app: the installed flag, its size, version and origin
-/// (`refresh` and `sync_installed` both apply it, so the origin is never older than the flag).
+/// (`rebuild` and `sync_installed` both apply it, so the origin is never older than the flag).
 /// The app comes with the update flag of the remote's list; a refused update is taken out of the
 /// offer, but the installed version is then still not the newest one.
 fn mark_installed(app: &mut App, installed: &InstalledApp, refused: &RefusedUpdates) {
@@ -2009,6 +2397,12 @@ mod tests {
         <summary>Fit the blocks</summary></component>
     </components>"#;
 
+    /// An admin asks, who was shown every high-risk permission.
+    fn admin() -> Option<&'static [String]> {
+        static ALL: OnceLock<Vec<String>> = OnceLock::new();
+        Some(ALL.get_or_init(|| HIGH_RISK.map(str::to_owned).to_vec()))
+    }
+
     const ANY: SearchOptions = SearchOptions {
         gamepad_only: false,
         limit: 0,
@@ -2017,6 +2411,7 @@ mod tests {
     fn fake() -> FakeFlatpak {
         FakeFlatpak::default()
             .with_remote("ruyaos", "RuyaOS", true)
+            .with_remote("flathub", "Flathub", true)
             .with_app("ruyaos", "org.ruya.Racer", 5_000_000)
             .with_app("ruyaos", "org.ruya.Puzzle", 2_000_000)
             .with_app("flathub", "org.other.Tool", 1_000)
@@ -2085,9 +2480,12 @@ mod tests {
     #[test]
     fn install_runs_a_job_and_reports_in_order() {
         let s = store(fake());
-        let (status, job) = s.install("org.ruya.Racer", &mut |_| {});
+        let (status, job) = s.install("org.ruya.Racer", admin(), &mut |_| {});
         assert_eq!((status, job.as_str()), (Status::Ok, "job-1"));
-        assert_eq!(s.install("org.ruya.Racer", &mut |_| {}).0, Status::Busy);
+        assert_eq!(
+            s.install("org.ruya.Racer", admin(), &mut |_| {}).0,
+            Status::Busy
+        );
         let events = drain(&s);
         let last_three = &events[events.len() - 3..];
         assert_eq!(last_three[1], Event::InstalledChanged, "before JobFinished");
@@ -2115,7 +2513,7 @@ mod tests {
         assert!(s.get_app("org.ruya.Racer").1.installed);
         assert_eq!(s.list_installed(&mut |_| {}).len(), 1);
         assert_eq!(
-            s.install("org.ruya.Racer", &mut |_| {}).0,
+            s.install("org.ruya.Racer", admin(), &mut |_| {}).0,
             Status::AlreadyInstalled
         );
     }
@@ -2123,10 +2521,10 @@ mod tests {
     #[test]
     fn an_app_removed_outside_the_store_can_be_installed_again() {
         let s = store(fake());
-        s.install("org.ruya.Racer", &mut |_| {});
+        s.install("org.ruya.Racer", admin(), &mut |_| {});
         drain(&s);
         assert_eq!(
-            s.install("org.ruya.Racer", &mut |_| {}).0,
+            s.install("org.ruya.Racer", admin(), &mut |_| {}).0,
             Status::AlreadyInstalled
         );
         // `flatpak uninstall` by hand: the Store is not told.
@@ -2135,7 +2533,7 @@ mod tests {
             s.list_installed(&mut |_| {}).is_empty(),
             "the installed list follows Flatpak"
         );
-        let (status, job) = s.install("org.ruya.Racer", &mut |_| {});
+        let (status, job) = s.install("org.ruya.Racer", admin(), &mut |_| {});
         assert_eq!((status, job.is_empty()), (Status::Ok, false));
         drain(&s);
         assert_eq!(s.list_installed(&mut |_| {}).len(), 1);
@@ -2152,7 +2550,10 @@ mod tests {
         let s = store(fake().with_installed("ruyaos", "org.ruya.Racer", 5_000_000));
         assert!(s.get_app("org.ruya.Racer").1.installed);
         s.flatpak.remove_installed("org.ruya.Racer");
-        assert_eq!(s.install("org.ruya.Racer", &mut |_| {}).0, Status::Ok);
+        assert_eq!(
+            s.install("org.ruya.Racer", admin(), &mut |_| {}).0,
+            Status::Ok
+        );
     }
 
     #[test]
@@ -2210,14 +2611,20 @@ mod tests {
             events
         }
         let once = [Event::InstalledChanged];
-        assert_eq!(announces(|s, e| s.install("org.ruya.Racer", e)), once);
+        assert_eq!(
+            announces(|s, e| s.install("org.ruya.Racer", admin(), e)),
+            once
+        );
         assert_eq!(
             announces(|s, e| s.uninstall("org.ruya.Racer", false, e)),
             once
         );
-        assert_eq!(announces(|s, e| s.update("org.ruya.Racer", e)), once);
         assert_eq!(
-            announces(|s, e| s.rollback("org.ruya.Racer", "abcdef123456", e)),
+            announces(|s, e| s.update("org.ruya.Racer", admin(), e)),
+            once
+        );
+        assert_eq!(
+            announces(|s, e| s.rollback("org.ruya.Racer", "abcdef123456", true, e)),
             once
         );
     }
@@ -2228,12 +2635,15 @@ mod tests {
         s.flatpak.set_installed_fails(true);
         assert_eq!(s.list_installed(&mut |_| {}).len(), 1);
         assert_eq!(
-            s.install("org.ruya.Racer", &mut |_| {}).0,
+            s.install("org.ruya.Racer", admin(), &mut |_| {}).0,
             Status::AlreadyInstalled
         );
         s.flatpak.set_installed_fails(false);
         s.flatpak.remove_installed("org.ruya.Racer");
-        assert_eq!(s.install("org.ruya.Racer", &mut |_| {}).0, Status::Ok);
+        assert_eq!(
+            s.install("org.ruya.Racer", admin(), &mut |_| {}).0,
+            Status::Ok
+        );
     }
 
     #[test]
@@ -2330,7 +2740,7 @@ mod tests {
             ],
         );
         let s = Arc::new(store(f));
-        s.install("org.ruya.Racer", &mut |_| {});
+        s.install("org.ruya.Racer", admin(), &mut |_| {});
         let seen = tick_at_steps(&s, 6);
         drain(&s);
         let mut numbers: Vec<(u32, u64)> = seen
@@ -2351,8 +2761,8 @@ mod tests {
     #[test]
     fn jobs_run_one_at_a_time_in_order() {
         let s = store(fake());
-        let (_, a) = s.install("org.ruya.Racer", &mut |_| {});
-        let (_, b) = s.install("org.ruya.Puzzle", &mut |_| {});
+        let (_, a) = s.install("org.ruya.Racer", admin(), &mut |_| {});
+        let (_, b) = s.install("org.ruya.Puzzle", admin(), &mut |_| {});
         let finished: Vec<_> = drain(&s)
             .into_iter()
             .filter_map(|e| match e {
@@ -2393,7 +2803,7 @@ mod tests {
             let f = fake();
             f.fail_next(error);
             let s = store(f);
-            s.install("org.ruya.Racer", &mut |_| {});
+            s.install("org.ruya.Racer", admin(), &mut |_| {});
             let events = drain(&s);
             assert_eq!(
                 events.last(),
@@ -2409,7 +2819,7 @@ mod tests {
             assert!(!events.contains(&Event::InstalledChanged), "{want:?}");
             assert!(!s.get_app("org.ruya.Racer").1.installed);
             assert_eq!(
-                s.install("org.ruya.Racer", &mut |_| {}).0,
+                s.install("org.ruya.Racer", admin(), &mut |_| {}).0,
                 Status::Ok,
                 "free again after {want:?}"
             );
@@ -2424,20 +2834,24 @@ mod tests {
             Status::NotInstalled
         );
         assert_eq!(
-            s.update("org.ruya.Racer", &mut |_| {}).0,
+            s.update("org.ruya.Racer", admin(), &mut |_| {}).0,
             Status::NotInstalled
         );
         assert_eq!(
-            s.rollback("org.ruya.Racer", "abcdef123456", &mut |_| {}).0,
+            s.rollback("org.ruya.Racer", "abcdef123456", true, &mut |_| {})
+                .0,
             Status::NotInstalled
         );
         assert_eq!(
-            s.install("org.nope.Missing", &mut |_| {}).0,
+            s.install("org.nope.Missing", admin(), &mut |_| {}).0,
             Status::UnknownApp
         );
-        assert_eq!(s.install("not an id", &mut |_| {}).0, Status::Invalid);
         assert_eq!(
-            s.rollback("org.ruya.Racer", "--user", &mut |_| {}).0,
+            s.install("not an id", admin(), &mut |_| {}).0,
+            Status::Invalid
+        );
+        assert_eq!(
+            s.rollback("org.ruya.Racer", "--user", true, &mut |_| {}).0,
             Status::Invalid
         );
     }
@@ -2491,10 +2905,10 @@ mod tests {
         let s = store(f);
         assert!(s.get_app("org.ruya.Racer").1.update_available);
         assert_eq!(
-            s.update("org.ruya.Puzzle", &mut |_| {}).0,
+            s.update("org.ruya.Puzzle", admin(), &mut |_| {}).0,
             Status::NotInstalled
         );
-        let (status, _) = s.update("org.ruya.Racer", &mut |_| {});
+        let (status, _) = s.update("org.ruya.Racer", admin(), &mut |_| {});
         assert_eq!(status, Status::Ok);
         let events = drain(&s);
         assert!(
@@ -2502,7 +2916,10 @@ mod tests {
             "the update flag changed"
         );
         assert!(!s.get_app("org.ruya.Racer").1.update_available);
-        assert_eq!(s.update("org.ruya.Racer", &mut |_| {}).0, Status::NoUpdate);
+        assert_eq!(
+            s.update("org.ruya.Racer", admin(), &mut |_| {}).0,
+            Status::NoUpdate
+        );
     }
 
     #[test]
@@ -2602,7 +3019,8 @@ mod tests {
     fn rollback_passes_the_commit() {
         let s = store(fake().with_installed("ruyaos", "org.ruya.Racer", 1));
         assert_eq!(
-            s.rollback("org.ruya.Racer", "abcdef123456", &mut |_| {}).0,
+            s.rollback("org.ruya.Racer", "abcdef123456", true, &mut |_| {})
+                .0,
             Status::Ok
         );
         drain(&s);
@@ -2628,7 +3046,7 @@ mod tests {
                 .with_fresh_appstream("flathub", FRESH),
         );
         assert_eq!(s.get_app("org.other.Tool").1.name, "Tool");
-        s.update_appstream().unwrap();
+        assert!(s.read_again(&mut |_| {}));
         let app = s.get_app("org.other.Tool").1;
         assert_eq!(
             (app.name.as_str(), app.summary.as_str()),
@@ -2650,7 +3068,7 @@ mod tests {
             .into_iter()
             .map(|a| (a.id, a.name))
             .collect();
-        assert_eq!(s.update_appstream(), Ok(false));
+        assert!(!s.read_again(&mut |_| {}));
         let after: Vec<_> = s
             .search("", &ANY)
             .into_iter()
@@ -2709,6 +3127,7 @@ mod tests {
             names,
             [
                 ("ruyaos".to_owned(), "official"),
+                ("flathub".to_owned(), "community"),
                 ("beta".to_owned(), "developer")
             ]
         );
@@ -2816,13 +3235,13 @@ mod tests {
             .with_appstream("ruyaos", LEVELS);
         let s = Store::new(f).with_api_level(2);
         s.refresh().unwrap();
-        let (status, job) = s.install("org.ruya.Puzzle", &mut |_| {});
+        let (status, job) = s.install("org.ruya.Puzzle", admin(), &mut |_| {});
         assert_eq!(status, Status::Incompatible);
         assert_eq!(status.as_str(), "incompatible");
         assert_eq!(job, "");
         assert!(s.list_jobs().is_empty(), "nothing was queued");
         assert_eq!(
-            s.install("org.ruya.Racer", &mut |_| {}).0,
+            s.install("org.ruya.Racer", admin(), &mut |_| {}).0,
             Status::Ok,
             "a compatible app installs as before"
         );
@@ -2841,12 +3260,12 @@ mod tests {
             .with_appstream("ruyaos", LEVELS);
         let s = Store::new(f).with_api_level(2);
         s.refresh().unwrap();
-        let (status, job) = s.update("org.ruya.Puzzle", &mut |_| {});
+        let (status, job) = s.update("org.ruya.Puzzle", admin(), &mut |_| {});
         assert_eq!(status, Status::Incompatible);
         assert_eq!(job, "");
         assert!(s.list_jobs().is_empty(), "nothing was queued");
         assert_eq!(
-            s.update("org.ruya.Racer", &mut |_| {}).0,
+            s.update("org.ruya.Racer", admin(), &mut |_| {}).0,
             Status::Ok,
             "a compatible update runs as before"
         );
@@ -2867,30 +3286,603 @@ mod tests {
     #[test]
     fn a_job_sends_installed_changed_and_never_catalog_changed() {
         let s = store(fake());
-        s.install("org.ruya.Racer", &mut |_| {});
+        s.install("org.ruya.Racer", admin(), &mut |_| {});
         let events = drain(&s);
         assert!(events.contains(&Event::InstalledChanged));
         assert!(!events.contains(&Event::CatalogChanged));
     }
 
     #[test]
-    fn sync_sends_catalog_changed_and_installed_changed_only_when_it_changed() {
+    fn a_read_tells_the_clients_only_what_changed() {
         let s = Store::new(fake().with_installed("ruyaos", "org.ruya.Racer", 1));
         let mut events = Vec::new();
-        s.sync(&mut |e| events.push(e));
-        // First read: the installed set is new, the AppStream step changes none of it.
+        s.start(&mut |e| events.push(e));
+        assert_eq!(events, [Event::InstalledChanged, Event::CatalogChanged]);
+        // The remotes are read for the first time: their lists are news, the installed set is not.
+        events.clear();
+        assert!(s.read_again(&mut |e| events.push(e)));
+        assert_eq!(events, [Event::CatalogChanged]);
+        events.clear();
+        assert!(s.read_again(&mut |e| events.push(e)));
+        assert_eq!(events, [], "the remotes say what they said");
+    }
+
+    // ---- The catalogue without a network (RUY-2312) ----
+
+    const TOOL: &str = "org.other.Tool";
+
+    /// (id, name, branch, download size) of the whole catalogue.
+    fn listed(s: &Store<FakeFlatpak>) -> Vec<(String, String, String, u64)> {
+        let apps = s.search("", &ANY).into_iter();
+        apps.map(|a| (a.id, a.name, a.branch, a.download_size))
+            .collect()
+    }
+
+    /// A console that has read its remotes and starts again without a network has the same catalogue:
+    /// names, sizes, installed apps and their updates.
+    #[test]
+    fn a_start_without_the_network_has_the_catalogue_of_the_last_good_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let jobs = dir.path().join("jobs");
+        let console = || {
+            fake()
+                .with_download_size(PUZZLE, 700)
+                .with_installed("ruyaos", RACER, 1)
+                .with_update(RACER)
+        };
+        let before = Store::with_jobs_file(console(), jobs.clone());
+        before.start(&mut none);
+        assert!(before.read_again(&mut none));
+        let known = listed(&before);
+        assert_eq!(known.len(), 3);
+
+        let s = Store::with_jobs_file(console().offline(), jobs);
+        let mut events = Vec::new();
+        s.start(&mut |e| events.push(e));
+        assert_eq!(s.flatpak.catalogue_reads().0, 0, "no remote was asked");
+        assert_eq!(events, [Event::InstalledChanged, Event::CatalogChanged]);
+        assert_eq!(listed(&s), known);
+        assert!(!s.read_again(&mut none));
+        assert_eq!(listed(&s), known);
+        let racer = s.get_app(RACER).1;
+        assert!(racer.installed && racer.update_available);
+        // A ref that is known may be asked for: the job says what comes of it.
+        assert_eq!(s.install(PUZZLE, admin(), &mut none).0, Status::Ok);
+    }
+
+    /// A damaged record of the last read costs what only the remotes know, and the next read heals it.
+    #[test]
+    fn a_damaged_last_read_leaves_what_the_disk_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let jobs = dir.path().join("jobs");
+        Store::with_jobs_file(fake(), jobs.clone()).read_again(&mut none);
+        std::fs::write(
+            dir.path().join(crate::last_read::LAST_READ_FILE),
+            "{\"format\":1",
+        )
+        .unwrap();
+        let s = Store::with_jobs_file(fake().offline(), jobs.clone());
+        s.start(&mut none);
+        let puzzle = s.get_app(PUZZLE).1;
         assert_eq!(
-            events,
-            [
-                Event::InstalledChanged,
-                Event::CatalogChanged,
-                Event::CatalogChanged
-            ]
+            (puzzle.name.as_str(), puzzle.branch.as_str()),
+            ("Block Puzzle", "")
+        );
+        s.flatpak.set_online(true);
+        assert!(s.read_again(&mut none));
+        let again = Store::with_jobs_file(fake().offline(), jobs);
+        again.start(&mut none);
+        assert_eq!(listed(&again), listed(&s));
+    }
+
+    /// Before the first good read AppStream alone says what there is: enough to show, not to install.
+    #[test]
+    fn a_remote_that_was_never_read_shows_what_its_appstream_describes() {
+        let s = Store::new(fake().with_installed("ruyaos", RACER, 1).offline());
+        s.start(&mut none);
+        assert!(!s.read_again(&mut none));
+        let (status, puzzle) = s.get_app(PUZZLE);
+        assert_eq!(status, Status::Ok);
+        assert_eq!(
+            (puzzle.name.as_str(), puzzle.summary.as_str()),
+            ("Block Puzzle", "Fit the blocks")
+        );
+        assert_eq!((puzzle.installed_size, puzzle.download_size), (0, 0));
+        assert_eq!(s.install(PUZZLE, admin(), &mut none).0, Status::UnknownApp);
+        assert!(!s.run_next(&mut none), "nothing is queued");
+        let racer = s.get_app(RACER).1;
+        assert!(racer.installed);
+        assert_eq!(racer.name, "Turbo Racer");
+
+        s.flatpak.set_online(true);
+        let mut events = Vec::new();
+        assert!(s.read_again(&mut |e| events.push(e)));
+        assert_eq!(events, [Event::CatalogChanged]);
+        assert_eq!(s.install(PUZZLE, admin(), &mut none).0, Status::Ok);
+    }
+
+    #[test]
+    fn a_remote_that_cannot_be_read_keeps_its_apps_beside_the_others_news() {
+        let s = store(fake());
+        s.flatpak.lose_remote("flathub");
+        s.flatpak.offer("ruyaos", "org.ruya.New", 1);
+        s.flatpak.offer("flathub", "org.other.New", 1);
+        assert!(!s.read_again(&mut none));
+        assert_eq!(s.get_app(TOOL).0, Status::Ok);
+        assert_eq!(s.get_app("org.ruya.New").0, Status::Ok);
+        assert_eq!(s.get_app("org.other.New").0, Status::UnknownApp);
+        s.flatpak.set_online(true);
+        assert!(s.read_again(&mut none));
+        assert_eq!(s.get_app("org.other.New").0, Status::Ok);
+    }
+
+    /// A known update stays while the remotes are away, and goes when the app is another version.
+    #[test]
+    fn an_update_is_known_for_the_commit_it_was_read_for() {
+        let s = store(
+            fake()
+                .with_installed("ruyaos", RACER, 1)
+                .with_update(RACER)
+                .with_installed("ruyaos", PUZZLE, 1)
+                .with_update(PUZZLE),
+        );
+        s.flatpak.set_online(false);
+        assert_eq!(s.refresh(), Ok(false), "no update is gone");
+        // The network goes right after the update went through.
+        let job = s.update(RACER, admin(), &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+        assert!(!s.get_app(RACER).1.update_available);
+        assert!(s.get_app(PUZZLE).1.update_available);
+    }
+
+    /// Flathub's AppStream data is 54 MB: it is opened again only when there is news in it.
+    #[test]
+    fn a_read_without_news_opens_no_appstream_data() {
+        let s = store(fake().with_fresh_appstream("flathub", FRESH));
+        let opened = |s: &Store<FakeFlatpak>| s.flatpak.catalogue_reads().1;
+        let before = opened(&s);
+        s.flatpak.set_online(false);
+        s.read_again(&mut none);
+        let job = s.install(RACER, admin(), &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+        assert!(s.get_app(RACER).1.installed);
+        assert_eq!(opened(&s), before);
+        s.flatpak.set_online(true);
+        assert!(s.read_again(&mut none));
+        assert_eq!(opened(&s), before + 2, "flathub describes its app now");
+        assert_eq!(s.get_app(TOOL).1.name, "Other Tool");
+    }
+
+    /// The page asks again when the network is there; "no permissions" would skip the admin's PIN.
+    #[test]
+    fn permissions_that_could_not_be_read_are_asked_for_again() {
+        let s = store(fake());
+        assert!(s.get_app(PUZZLE).1.permissions.is_empty());
+        s.flatpak
+            .set_metadata(PUZZLE, "[Context]\nshared=network;\n");
+        assert_eq!(s.get_app(PUZZLE).1.permissions, ["network"]);
+    }
+
+    // ---- What needs an admin (03 §4.4, RUY-2315) ----
+
+    const HARMLESS: &str = "[Context]\nshared=network;\n";
+    const DEVICES: &str = "[Context]\nshared=network;\ndevices=all;\n";
+
+    fn known(s: &Store<FakeFlatpak>, id: &str) -> (bool, Vec<String>, Vec<String>) {
+        let app = s.get_app(id).1;
+        (app.permissions_known, app.permissions, app.new_permissions)
+    }
+
+    /// Read, none and unreadable are three answers; the page is told when the last one ends, though the
+    /// remotes list what they listed.
+    #[test]
+    fn permissions_nobody_could_read_are_not_none_and_the_page_is_told_when_they_are_known() {
+        let asked = Arc::new(Mutex::new(0));
+        let count = asked.clone();
+        let s = store(
+            fake()
+                .with_metadata(PUZZLE, "[Context]\n")
+                .with_metadata(TOOL, DEVICES),
+        )
+        .with_on_unread(Box::new(move || *count.lock().unwrap() += 1));
+        assert!(!s.search("racer", &ANY)[0].permissions_known, "a list");
+        assert_eq!(known(&s, PUZZLE), (true, vec![], vec![]));
+        s.flatpak.set_online(false);
+        s.read_again(&mut none);
+        assert_eq!(known(&s, TOOL), (false, vec![], vec![]));
+        assert_eq!(known(&s, RACER), (false, vec![], vec![]));
+        assert_eq!(known(&s, TOOL), (false, vec![], vec![]));
+        assert_eq!(*asked.lock().unwrap(), 2, "once for each app");
+        assert!(known(&s, PUZZLE).0, "read before");
+
+        // Only one remote is back: its app is known now.
+        s.flatpak.set_online(true);
+        s.flatpak.lose_remote("ruyaos");
+        let mut events = Vec::new();
+        assert!(!s.read_again(&mut |e| events.push(e)));
+        assert_eq!(events, [Event::CatalogChanged]);
+        assert!(s.search("tool", &ANY)[0].permissions_known);
+        assert_eq!(
+            known(&s, TOOL).1,
+            ["network", "all-devices"],
+            "without asking again"
         );
         events.clear();
-        s.sync(&mut |e| events.push(e));
-        assert_eq!(events, [Event::CatalogChanged, Event::CatalogChanged]);
+        s.read_again(&mut |e| events.push(e));
+        assert_eq!(events, [], "told once");
+        s.flatpak.set_online(true);
+        assert!(s.read_again(&mut |e| events.push(e)));
+        assert_eq!(events, [Event::CatalogChanged]);
+        assert_eq!(known(&s, RACER).1, ["network", "audio"]);
     }
+
+    /// Offline the installed version's permissions are no answer to what its update asks for.
+    #[test]
+    fn an_update_nobody_could_read_is_not_one_that_adds_nothing() {
+        let s = store(
+            fake()
+                .with_installed("ruyaos", RACER, 1)
+                .with_update(RACER)
+                .with_metadata(RACER, DEVICES)
+                .with_installed_metadata(RACER, HARMLESS)
+                .with_installed("ruyaos", PUZZLE, 1)
+                .with_installed_metadata(PUZZLE, HARMLESS),
+        );
+        let adds = (true, vec!["all-devices".to_owned()]);
+        let (is_known, _, new) = known(&s, RACER);
+        assert_eq!((is_known, new), adds);
+        s.flatpak.set_online(false);
+        assert_eq!(known(&s, RACER), (false, vec!["network".into()], vec![]));
+        assert_eq!(
+            s.update(RACER, None, &mut none).0,
+            Status::PermissionsUnknown
+        );
+        assert_eq!(
+            known(&s, PUZZLE),
+            (true, vec!["network".into()], vec![]),
+            "no update: what is there is what runs"
+        );
+        s.flatpak.set_online(true);
+        s.read_again(&mut none);
+        let (is_known, _, new) = known(&s, RACER);
+        assert_eq!((is_known, new), adds);
+        assert_eq!(s.update(RACER, None, &mut none).0, Status::Forbidden);
+        assert!(s.list_jobs().is_empty());
+        // An admin's PIN approves what it adds.
+        let job = s.update(RACER, Some(&adds.1), &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+    }
+
+    /// Metadata Flatpak could start nothing from says as little as no answer.
+    #[test]
+    fn metadata_that_is_no_keyfile_is_unread_not_none() {
+        const BROKEN: &str = "[Context]\nshared=network;\nthis is no key\n";
+        let s = store(
+            fake()
+                .with_metadata(PUZZLE, BROKEN)
+                .with_installed("ruyaos", RACER, 1)
+                .with_update(RACER)
+                .with_metadata(RACER, BROKEN)
+                .with_installed_metadata(RACER, HARMLESS),
+        );
+        assert_eq!(known(&s, PUZZLE), (false, vec![], vec![]));
+        assert_eq!(known(&s, RACER), (false, vec!["network".into()], vec![]));
+        for (status, _) in [
+            s.install(PUZZLE, None, &mut none),
+            s.update(RACER, None, &mut none),
+        ] {
+            assert_eq!(status, Status::PermissionsUnknown);
+        }
+        // Whoever approves, no version is deployed that nobody can read.
+        let job = s.install(PUZZLE, admin(), &mut none);
+        let (status, detail) = job_end(&s, job);
+        assert_eq!(status, Some(JobStatus::Failed));
+        assert!(detail.contains("no valid keyfile"), "{detail}");
+        assert!(!s.get_app(PUZZLE).1.installed);
+        // The next read asks again, as for a remote that did not answer.
+        assert!(s.read_again(&mut none));
+        assert!(!known(&s, PUZZLE).0);
+        s.flatpak.set_metadata(PUZZLE, DEVICES);
+        s.read_again(&mut none);
+        assert_eq!(known(&s, PUZZLE).1, ["network", "all-devices"]);
+    }
+
+    /// What the installed version may do is no word about the one an install would bring.
+    #[test]
+    fn the_permissions_of_an_uninstalled_version_are_not_known_any_more() {
+        let s = store(
+            fake()
+                .with_installed("ruyaos", PUZZLE, 1)
+                .with_metadata(PUZZLE, DEVICES)
+                .with_installed_metadata(PUZZLE, HARMLESS),
+        );
+        s.flatpak.set_online(false);
+        assert_eq!(known(&s, PUZZLE), (true, vec!["network".into()], vec![]));
+        let job = s.uninstall(PUZZLE, false, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+        assert!(!s.search("puzzle", &ANY)[0].permissions_known, "the lists");
+        assert_eq!(known(&s, PUZZLE), (false, vec![], vec![]));
+        s.flatpak.set_online(true);
+        s.read_again(&mut none);
+        assert_eq!(known(&s, PUZZLE).1, ["network", "all-devices"]);
+    }
+
+    /// The service decides by what the remote says at the call, whatever a page was told before.
+    #[test]
+    fn an_install_without_an_admin_is_decided_by_a_fresh_read() {
+        let s = store(fake().with_metadata(PUZZLE, HARMLESS));
+        assert_eq!(known(&s, PUZZLE).1, ["network"]);
+        s.flatpak.set_metadata(PUZZLE, DEVICES);
+        assert_eq!(s.install(PUZZLE, None, &mut none).0, Status::Forbidden);
+        assert_eq!(
+            known(&s, PUZZLE).1,
+            ["network", "all-devices"],
+            "the page learns why"
+        );
+        s.flatpak.set_online(false);
+        assert_eq!(
+            s.install(PUZZLE, None, &mut none).0,
+            Status::PermissionsUnknown
+        );
+        assert!(!known(&s, PUZZLE).0, "an earlier answer does not count");
+        assert!(s.list_jobs().is_empty());
+        // The other answers come first, and need no remote.
+        assert_eq!(
+            s.install("org.nope.Missing", None, &mut none).0,
+            Status::UnknownApp
+        );
+        // With an admin's approval nothing is asked at the call: the job says what comes of it.
+        assert_eq!(s.install(PUZZLE, admin(), &mut none).0, Status::Ok);
+        s.flatpak.set_online(true);
+        let harmless = s.install(RACER, None, &mut none);
+        assert_eq!(job_end(&s, harmless).0, Some(JobStatus::Ok));
+    }
+
+    /// Between the call and the deploy (a queue, a pause of days) a newer version may come out. An admin's
+    /// yes was to what the admin saw.
+    #[test]
+    fn a_job_does_not_deploy_a_version_that_asks_for_more_than_was_approved() {
+        let seen = |list: &[&str]| list.iter().map(|&k| k.to_owned()).collect::<Vec<_>>();
+        let (nothing, devices) = (seen(&["network"]), seen(&["network", "all-devices"]));
+        for approved in [None, Some(&nothing[..]), Some(&devices[..])] {
+            let s = store(fake().with_metadata(PUZZLE, HARMLESS));
+            assert_eq!(known(&s, PUZZLE).1, ["network"]);
+            let job = s.install(PUZZLE, approved, &mut none);
+            assert_eq!(job.0, Status::Ok);
+            s.flatpak.set_metadata(PUZZLE, DEVICES);
+            let (status, detail) = job_end(&s, job);
+            if approved == Some(&devices[..]) {
+                assert_eq!(status, Some(JobStatus::Ok));
+                continue;
+            }
+            assert_eq!(status, Some(JobStatus::Forbidden));
+            assert!(detail.contains("all-devices"), "{detail}");
+            assert!(!s.get_app(PUZZLE).1.installed);
+            assert_eq!(s.flatpak.override_of(PUZZLE), "", "nothing was written");
+            assert_eq!(known(&s, PUZZLE).1, ["network", "all-devices"]);
+        }
+    }
+
+    /// A paused job keeps what was approved, over a restart too, whoever resumes it.
+    #[test]
+    fn an_approval_outlasts_a_restart_and_covers_what_was_seen_only() {
+        const BUS: &str = "[Context]\nshared=network;\ndevices=all;\nsockets=session-bus;\n";
+        let seen = ["network", "all-devices", "all-devices"].map(str::to_owned); // told twice, kept once
+        for (published, end) in [(DEVICES, JobStatus::Ok), (BUS, JobStatus::Forbidden)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("jobs");
+            let start = |metadata: &str| {
+                let fake = fake().with_metadata(PUZZLE, metadata);
+                let s = Store::with_jobs_file(fake, path.clone());
+                s.refresh().unwrap();
+                s
+            };
+            let first = start(DEVICES);
+            let job = first.install(PUZZLE, Some(&seen), &mut none);
+            assert_eq!(first.pause_job(&job.1, &mut none), Status::Ok);
+            drop(first);
+            let s = start(published);
+            assert_eq!(s.list_jobs()[0].approved, ["all-devices"]);
+            assert_eq!(s.resume_job(&job.1, &mut none), Status::Ok);
+            let (status, detail) = job_end(&s, job);
+            assert_eq!(status, Some(end), "{detail}");
+            assert_eq!(s.get_app(PUZZLE).1.installed, end == JobStatus::Ok);
+            if end == JobStatus::Forbidden {
+                assert!(detail.contains("session-bus") && !detail.contains("all-devices"));
+            }
+        }
+    }
+
+    #[test]
+    fn an_update_or_a_rollback_nobody_approved_may_not_add_a_high_risk_permission() {
+        let running = |metadata: &str| {
+            store(
+                fake()
+                    .with_installed("ruyaos", RACER, 1)
+                    .with_metadata(RACER, DEVICES)
+                    .with_installed_metadata(RACER, metadata),
+            )
+        };
+        let commit = "abcdef123456";
+        let s = running(HARMLESS);
+        let job = s.rollback(RACER, commit, false, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Forbidden));
+        let job = s.rollback(RACER, commit, true, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+        // What the running version has already is nothing new.
+        let s = running(DEVICES);
+        s.flatpak.publish_update(RACER, NEXT_COMMIT);
+        s.refresh().unwrap();
+        let job = s.update(RACER, None, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+    }
+
+    /// The remote an installed app came from brings its update, whoever else offers the same id.
+    #[test]
+    fn an_update_is_read_from_the_apps_own_remote() {
+        let s = store(
+            fake()
+                .with_installed("flathub", RACER, 1)
+                .with_update(RACER)
+                .with_metadata(RACER, DEVICES)
+                .with_installed_metadata(RACER, HARMLESS),
+        );
+        assert_eq!(s.get_app(RACER).1.remote, "ruyaos", "listed there");
+        s.flatpak.lose_remote("flathub");
+        assert!(!known(&s, RACER).0);
+        s.flatpak.set_online(true);
+        s.flatpak.lose_remote("ruyaos");
+        assert_eq!(known(&s, RACER).2, ["all-devices"]);
+    }
+
+    /// The catalogue is made anew when a remote has news; what was read of its apps stays.
+    #[test]
+    fn permissions_already_read_outlast_a_new_catalogue() {
+        let s = store(fake());
+        assert_eq!(known(&s, RACER).1, ["network", "audio"]);
+        s.flatpak.offer("ruyaos", "org.ruya.New", 1);
+        let mut events = Vec::new();
+        s.read_again(&mut |e| events.push(e));
+        assert_eq!(events, [Event::CatalogChanged]);
+        let racer = s.search("racer", &ANY).remove(0);
+        assert!(racer.permissions_known);
+        assert_eq!(racer.permissions, ["network", "audio"]);
+    }
+
+    // ---- The record of the last read ----
+
+    /// A source added while a slow read runs (a download of 54 MB of AppStream data) is not in that
+    /// read's list of sources: the slow one ends last and must not take it away.
+    #[test]
+    fn a_read_that_a_later_one_overtook_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let jobs = dir.path().join("jobs");
+        let s = Arc::new(Store::with_jobs_file(fake(), jobs.clone()));
+        let other = s.clone();
+        s.flatpak.after_next_updates(move || {
+            let url = "https://example.org/beta.flatpakrepo";
+            assert_eq!(other.add_remote("beta", url, true), Status::Ok);
+            other.flatpak.offer("beta", "org.beta.App", 1);
+            assert!(other.read_again(&mut none), "no lock is held meanwhile");
+        });
+        assert!(s.read_again(&mut none));
+        assert_eq!(s.get_app("org.beta.App").1.branch, "stable");
+        let last = LastRead::beside(&jobs).1;
+        let beta = last.apps_of("beta", "https://example.org/beta.flatpakrepo");
+        assert!(matches!(beta, Listed::Apps(apps) if apps.len() == 1));
+        s.flatpak.offer("beta", "org.beta.Next", 1);
+        assert!(s.read_again(&mut none));
+        assert_eq!(s.get_app("org.beta.Next").0, Status::Ok, "the next counts");
+    }
+
+    #[test]
+    fn a_source_that_is_gone_or_off_leaves_with_its_apps() {
+        let dir = tempfile::tempdir().unwrap();
+        let jobs = dir.path().join("jobs");
+        let s = Store::with_jobs_file(fake().with_appstream("flathub", FRESH), jobs.clone());
+        s.read_again(&mut none);
+        let url = "https://example.org/flathub";
+        let listed = |of: &Listed<'_>| matches!(of, Listed::Apps(_));
+        assert!(listed(&LastRead::beside(&jobs).1.apps_of("flathub", url)));
+
+        s.flatpak.enable_remote("flathub", false);
+        s.read_again(&mut none);
+        assert_eq!(s.get_app(TOOL).0, Status::UnknownApp);
+        s.flatpak.enable_remote("flathub", true);
+        s.read_again(&mut none);
+        assert_eq!(s.get_app(TOOL).0, Status::Ok);
+
+        s.flatpak.delete_remote("flathub");
+        s.read_again(&mut none);
+        assert_eq!(s.get_app(TOOL).0, Status::UnknownApp);
+        let last = LastRead::beside(&jobs).1;
+        assert_eq!(last.apps_of("flathub", url), Listed::Never);
+    }
+
+    /// Another source under the name of one that was read: nothing of the old one is shown, not from the
+    /// record, not from the AppStream data on the disk, nor what its apps asked for.
+    #[test]
+    fn a_source_replaced_under_its_name_shows_none_of_the_old_apps() {
+        let s = store(
+            fake()
+                .with_appstream("flathub", FRESH)
+                .with_metadata(TOOL, DEVICES),
+        );
+        assert_eq!(known(&s, TOOL).1, ["network", "all-devices"]);
+        s.flatpak
+            .replace_remote("flathub", "https://else.example/repo");
+        s.flatpak.set_online(false);
+        s.read_again(&mut none);
+        assert_eq!(s.get_app(TOOL).0, Status::UnknownApp);
+        s.flatpak.set_online(true);
+        s.flatpak.offer("flathub", TOOL, 1);
+        s.flatpak.set_metadata(TOOL, HARMLESS);
+        assert!(s.read_again(&mut none));
+        assert_eq!(s.get_app(TOOL).1.branch, "stable");
+        assert_eq!(known(&s, TOOL).1, ["network"], "asked of the new one");
+    }
+
+    #[test]
+    fn a_read_whose_only_news_is_an_update_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let jobs = dir.path().join("jobs");
+        let console = || fake().with_installed("ruyaos", RACER, 1);
+        let s = Store::with_jobs_file(console(), jobs.clone());
+        s.read_again(&mut none);
+        s.flatpak.publish_update(RACER, NEXT_COMMIT);
+        s.read_again(&mut none);
+        let s = Store::with_jobs_file(console().offline(), jobs);
+        s.start(&mut none);
+        assert!(s.get_app(RACER).1.update_available);
+    }
+
+    #[test]
+    fn an_id_only_appstream_names_is_checked() {
+        let xml = r#"<components origin="ruyaos">
+          <component type="desktop-application"><id>--user</id><name>Option</name></component>
+          <component type="desktop-application"><id>org.ruya.Puzzle</id><name>P</name></component>
+        </components>"#;
+        let s = Store::new(fake().with_appstream("ruyaos", xml).offline());
+        s.start(&mut none);
+        let ids: Vec<_> = listed(&s).into_iter().map(|a| a.0).collect();
+        assert_eq!(ids, [PUZZLE]);
+    }
+
+    #[test]
+    fn an_app_neither_offered_nor_installed_any_more_leaves_the_catalogue() {
+        let s = store(fake().with_installed("gone", "org.gone.App", 1));
+        assert!(s.get_app("org.gone.App").1.installed);
+        s.flatpak.remove_installed("org.gone.App");
+        s.refresh().unwrap();
+        assert_eq!(s.get_app("org.gone.App").0, Status::UnknownApp);
+    }
+
+    /// The journal hears of trouble when it begins and when it ends.
+    #[test]
+    fn trouble_with_the_remotes_is_told_once() {
+        let s = store(fake());
+        assert_eq!(s.sources().trouble, "");
+        s.flatpak.lose_remote("flathub");
+        assert!(!s.read_again(&mut none));
+        let trouble = s.sources().trouble.clone();
+        assert!(trouble.starts_with("flathub: "), "{trouble}");
+        let mut sources = s.sources();
+        assert_eq!(sources.note_trouble(trouble), None, "said already");
+        let over = sources.note_trouble(String::new());
+        assert!(over.is_some_and(|line| line.contains("read again")));
+    }
+
+    #[test]
+    fn a_remote_without_appstream_data_is_no_trouble() {
+        assert!(
+            store(fake()).read_again(&mut none),
+            "flathub describes nothing"
+        );
+        let said = "Error updating appstream2: No such ref 'appstream2/x86_64' in remote x";
+        assert_eq!(no_appstream_offered(said.to_owned()), Ok(()));
+        assert!(no_appstream_offered("Could not connect".to_owned()).is_err());
+    }
+
     // --- Job record v2: pause, resume, cancel, move, rate, stats (RUY-28) ---
 
     const RACER: &str = "org.ruya.Racer";
@@ -2965,8 +3957,8 @@ mod tests {
     fn a_new_job_is_announced_queued_with_its_place_and_title() {
         let s = store(fake());
         let mut events = Vec::new();
-        let (_, a) = s.install(RACER, &mut |e| events.push(e));
-        let (_, b) = s.install(PUZZLE, &mut |e| events.push(e));
+        let (_, a) = s.install(RACER, admin(), &mut |e| events.push(e));
+        let (_, b) = s.install(PUZZLE, admin(), &mut |e| events.push(e));
         assert_eq!(changed_ids(&events), [a.clone(), b.clone()]);
         let Event::JobChanged(record) = &events[1] else {
             panic!("{events:?}")
@@ -2982,15 +3974,15 @@ mod tests {
     #[test]
     fn a_queued_job_pauses_where_it_is_and_resumes_first() {
         let s = store(fake());
-        let (_, a) = s.install(RACER, &mut |_| {});
-        let (_, b) = s.install(PUZZLE, &mut |_| {});
+        let (_, a) = s.install(RACER, admin(), &mut |_| {});
+        let (_, b) = s.install(PUZZLE, admin(), &mut |_| {});
         let mut events = Vec::new();
         assert_eq!(s.pause_job(&b, &mut |e| events.push(e)), Status::Ok);
         assert_eq!(changed_ids(&events), std::slice::from_ref(&b));
         let paused = job_of(&s, &b);
         assert_eq!((paused.state, paused.position), (JobState::Paused, 0));
         assert_eq!(
-            s.install(PUZZLE, &mut |_| {}).0,
+            s.install(PUZZLE, admin(), &mut |_| {}).0,
             Status::Busy,
             "a paused job holds its app"
         );
@@ -3019,7 +4011,7 @@ mod tests {
         assert_eq!(s.cancel_job("job-9", none), Status::UnknownJob);
         assert_eq!(s.move_job("job-9", 1, none), Status::UnknownJob);
 
-        let (_, install) = s.install(RACER, none);
+        let (_, install) = s.install(RACER, admin(), none);
         let (_, remove) = s.uninstall(PUZZLE, false, none);
         assert_eq!(
             s.resume_job(&install, none),
@@ -3055,7 +4047,7 @@ mod tests {
         assert_eq!(s.resume_job(&remove, none), Status::WrongState, "finished");
 
         let s = store(fake().with_installed("ruyaos", RACER, 1));
-        let (_, rollback) = s.rollback(RACER, "abcdef1", none);
+        let (_, rollback) = s.rollback(RACER, "abcdef1", true, none);
         assert_eq!(
             s.pause_job(&rollback, none),
             Status::Unsupported,
@@ -3067,8 +4059,8 @@ mod tests {
     fn a_running_job_pauses_when_its_transaction_stops_and_the_queue_goes_on() {
         let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (70, 700), (100, 1000)]);
         let s = Arc::new(store(f).with_boot(BOOT));
-        let (_, a) = s.install(RACER, &mut |_| {});
-        let (_, b) = s.install(PUZZLE, &mut |_| {});
+        let (_, a) = s.install(RACER, admin(), &mut |_| {});
+        let (_, b) = s.install(PUZZLE, admin(), &mut |_| {});
         let during = Arc::new(Mutex::new(None));
         {
             let (store, a, during) = (s.clone(), a.clone(), during.clone());
@@ -3143,8 +4135,8 @@ mod tests {
     fn a_cancel_while_downloading_installs_nothing_and_frees_the_queue() {
         let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (100, 1000)]);
         let s = Arc::new(store(f));
-        let (_, a) = s.install(RACER, &mut |_| {});
-        let (_, b) = s.install(PUZZLE, &mut |_| {});
+        let (_, a) = s.install(RACER, admin(), &mut |_| {});
+        let (_, b) = s.install(PUZZLE, admin(), &mut |_| {});
         act_at_step(&s, 0, &a, Store::cancel_job);
         let events = drain(&s);
         assert_eq!(
@@ -3165,7 +4157,7 @@ mod tests {
             let f = fake().with_transfer(1000, &[(50, 1000), (100, 1000)]);
             f.deploys_before_cancel();
             let s = Arc::new(store(f));
-            let (_, a) = s.install(RACER, &mut |_| {});
+            let (_, a) = s.install(RACER, admin(), &mut |_| {});
             act_at_step(&s, 1, &a, action);
             let events = drain(&s);
             assert_eq!(finished(&events), [(a.clone(), JobStatus::Ok)], "{what}");
@@ -3191,9 +4183,9 @@ mod tests {
                 }
                 let s = Arc::new(store(f));
                 let (status, a) = if kind == "update" {
-                    s.update(PUZZLE, &mut |_| {})
+                    s.update(PUZZLE, admin(), &mut |_| {})
                 } else {
-                    s.rollback(PUZZLE, "abcdef123456", &mut |_| {})
+                    s.rollback(PUZZLE, "abcdef123456", true, &mut |_| {})
                 };
                 assert_eq!(status, Status::Ok, "{kind}");
                 act_at_step(&s, usize::from(deployed), &a, Store::cancel_job);
@@ -3226,7 +4218,7 @@ mod tests {
     fn transferring() -> (Arc<Store<FakeFlatpak>>, String) {
         let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (100, 1000)]);
         let s = Arc::new(store(f));
-        let (_, a) = s.install(RACER, &mut |_| {});
+        let (_, a) = s.install(RACER, admin(), &mut |_| {});
         (s, a)
     }
 
@@ -3293,8 +4285,8 @@ mod tests {
     #[test]
     fn a_queued_or_paused_job_is_cancelled_at_once_and_never_runs() {
         let s = store(fake());
-        let (_, a) = s.install(RACER, &mut |_| {});
-        let (_, b) = s.install(PUZZLE, &mut |_| {});
+        let (_, a) = s.install(RACER, admin(), &mut |_| {});
+        let (_, b) = s.install(PUZZLE, admin(), &mut |_| {});
         assert_eq!(s.pause_job(&b, &mut |_| {}), Status::Ok);
         for id in [&a, &b] {
             let mut events = Vec::new();
@@ -3306,7 +4298,7 @@ mod tests {
         assert!(drain(&s).is_empty(), "nothing left to run");
         assert!(s.flatpak.ran().is_empty());
         assert_eq!(
-            s.install(RACER, &mut |_| {}).0,
+            s.install(RACER, admin(), &mut |_| {}).0,
             Status::Ok,
             "the app is free again"
         );
@@ -3315,9 +4307,9 @@ mod tests {
     #[test]
     fn move_job_sets_the_order_the_queue_runs_in() {
         let s = store(fake().with_app("ruyaos", "org.ruya.Third", 1));
-        let (_, a) = s.install(RACER, &mut |_| {});
-        let (_, b) = s.install(PUZZLE, &mut |_| {});
-        let (_, c) = s.install("org.ruya.Third", &mut |_| {});
+        let (_, a) = s.install(RACER, admin(), &mut |_| {});
+        let (_, b) = s.install(PUZZLE, admin(), &mut |_| {});
+        let (_, c) = s.install("org.ruya.Third", admin(), &mut |_| {});
         let mut events = Vec::new();
         assert_eq!(s.move_job(&c, 1, &mut |e| events.push(e)), Status::Ok);
         let mut moved = changed_ids(&events);
@@ -3350,7 +4342,7 @@ mod tests {
             ],
         );
         let s = Arc::new(store(f));
-        s.install(RACER, &mut |_| {});
+        s.install(RACER, admin(), &mut |_| {});
         let seen = Arc::new(Mutex::new(Vec::new()));
         for (step, secs) in [(0, 1), (1, 2), (2, 3), (3, 14)] {
             let (store, seen) = (s.clone(), seen.clone());
@@ -3378,7 +4370,7 @@ mod tests {
     fn without_a_total_the_eta_is_unknown() {
         let f = fake().with_transfer(0, &[(10, 1_000_000), (20, 2_000_000)]);
         let s = Arc::new(store(f));
-        s.install(RACER, &mut |_| {});
+        s.install(RACER, admin(), &mut |_| {});
         let seen = tick_at_steps(&s, 2);
         drain(&s);
         let last = seen.lock().unwrap().last().cloned().unwrap();
@@ -3394,7 +4386,7 @@ mod tests {
         let file = dir.path().join("jobs");
         let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (100, 1000)]);
         let first = Arc::new(file_store(f, &file).with_boot(BOOT));
-        let (_, a) = first.install(RACER, &mut |_| {});
+        let (_, a) = first.install(RACER, admin(), &mut |_| {});
         act_at_step(&first, 1, &a, Store::pause_job);
         drain(&first);
         drop(first);
@@ -3406,7 +4398,7 @@ mod tests {
             (job.state, job.reason, job.bytes_done, job.percent),
             (JobState::Paused, Reason::None, 400, 40)
         );
-        assert_eq!(again.install(RACER, &mut |_| {}).0, Status::Busy);
+        assert_eq!(again.install(RACER, admin(), &mut |_| {}).0, Status::Busy);
         drop(again);
 
         // After a reboot its objects are gone: it says so, and Resume runs it from the start.
@@ -3441,8 +4433,8 @@ mod tests {
                 .with_installed("ruyaos", PUZZLE, 1)
                 .with_update(PUZZLE),
         );
-        let (_, install) = s.install(RACER, &mut |_| {});
-        let (_, update) = s.update(PUZZLE, &mut |_| {});
+        let (_, install) = s.install(RACER, admin(), &mut |_| {});
+        let (_, update) = s.update(PUZZLE, admin(), &mut |_| {});
         assert_eq!(s.pause_job(&install, &mut |_| {}), Status::Ok);
         assert_eq!(s.pause_job(&update, &mut |_| {}), Status::Ok);
         // The remote dropped the app; the other was uninstalled by hand.
@@ -3463,13 +4455,13 @@ mod tests {
         let file = dir.path().join("jobs");
         let f = fake().with_transfer(1000, &[(50, 600), (100, 1000)]);
         let (s, _) = clocked(file_store(f, &file));
-        s.install(RACER, &mut |_| {});
+        s.install(RACER, admin(), &mut |_| {});
         drain(&s);
         s.flatpak
             .fail_next(FlatpakError::Network("Unable to connect".into()));
-        s.install(PUZZLE, &mut |_| {});
+        s.install(PUZZLE, admin(), &mut |_| {});
         drain(&s);
-        let (_, queued) = s.install(PUZZLE, &mut |_| {});
+        let (_, queued) = s.install(PUZZLE, admin(), &mut |_| {});
         s.cancel_job(&queued, &mut |_| {});
         // Two jobs fetched 1000 bytes each; the cancelled one fetched nothing and did not fail.
         let want = vec![Day {
@@ -3508,7 +4500,7 @@ mod tests {
         std::fs::write(&ledger_file, "garbage").unwrap();
         let f = fake().with_transfer(1000, &[(100, 1000)]);
         let (s, _) = clocked(file_store(f, &file));
-        s.install(RACER, &mut |_| {});
+        s.install(RACER, admin(), &mut |_| {});
         assert_eq!(finished(&drain(&s)).len(), 1, "the job itself runs");
         assert_eq!(s.download_stats(1), (Status::Failed, vec![]));
         assert_eq!(std::fs::read_to_string(&ledger_file).unwrap(), "garbage");
@@ -3522,7 +4514,7 @@ mod tests {
         let f = fake().with_transfer(10_000, &[(10, 1000), (20, 2000), (30, 3000), (100, 10_000)]);
         let (s, _) = clocked(file_store(f, &file));
         let s = Arc::new(s);
-        s.install(RACER, &mut |_| {});
+        s.install(RACER, admin(), &mut |_| {});
         // The bytes and finished jobs of the one day the file holds (0, 0 without a file).
         let kept = |path: &std::path::Path| {
             ledger::load(path)
@@ -3623,7 +4615,7 @@ mod tests {
                 ),
             }
             // The service goes on: names start over and the table is written fresh.
-            let (status, id) = s.install("org.ruya.Racer", &mut |_| {});
+            let (status, id) = s.install("org.ruya.Racer", admin(), &mut |_| {});
             assert_eq!((status, id.as_str()), (Status::Ok, "job-1"), "{what}");
             let loaded = jobs::table_file(&file).load::<JobInfo>();
             assert_eq!(loaded.jobs.len(), 1, "{what}: a fresh table");
@@ -3638,7 +4630,7 @@ mod tests {
         let file = dir.path().join("state").join("jobs");
         let f = fake().with_transfer(1000, &[(100, 1000)]);
         let (s, _) = clocked(file_store(f, &file));
-        s.install(RACER, &mut |_| {});
+        s.install(RACER, admin(), &mut |_| {});
         assert_eq!(finished(&drain(&s)).len(), 1);
         for path in [file.clone(), file.with_file_name(LEDGER_FILE)] {
             assert!(path.is_file(), "{}", path.display());
@@ -3655,7 +4647,7 @@ mod tests {
     fn list_jobs_follows_a_job_from_queued_to_finished() {
         let s = store(fake());
         assert!(s.list_jobs().is_empty());
-        let (_, id) = s.install("org.ruya.Racer", &mut |_| {});
+        let (_, id) = s.install("org.ruya.Racer", admin(), &mut |_| {});
         let queued = s.list_jobs();
         assert_eq!(queued.len(), 1);
         assert_eq!(
@@ -3687,7 +4679,7 @@ mod tests {
         let f = fake();
         f.fail_next(FlatpakError::DiskFull("No space left on device".into()));
         let s = store(f);
-        s.install("org.ruya.Racer", &mut |_| {});
+        s.install("org.ruya.Racer", admin(), &mut |_| {});
         drain(&s);
         let jobs = s.list_jobs();
         assert_eq!(jobs[0].status, Some(JobStatus::DiskFull));
@@ -3703,7 +4695,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("jobs");
         let first = file_store(fake(), &file);
-        let (_, id) = first.install("org.ruya.Racer", &mut |_| {});
+        let (_, id) = first.install("org.ruya.Racer", admin(), &mut |_| {});
         drain(&first);
         drop(first);
 
@@ -3714,7 +4706,7 @@ mod tests {
             (jobs[0].id.as_str(), jobs[0].status),
             (id.as_str(), Some(JobStatus::Ok))
         );
-        let (status, next) = second.install("org.ruya.Puzzle", &mut |_| {});
+        let (status, next) = second.install("org.ruya.Puzzle", admin(), &mut |_| {});
         assert_eq!(status, Status::Ok);
         assert_ne!(next, id, "job-1 would be mistaken for the old job");
         assert_eq!(next, "job-2");
@@ -3725,7 +4717,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("jobs");
         let first = file_store(fake(), &file);
-        first.install("org.ruya.Racer", &mut |_| {}); // never ran: the service died first
+        first.install("org.ruya.Racer", admin(), &mut |_| {}); // never ran: the service died first
         drop(first);
 
         // Even if the app is there by now, a job that never started was not what installed it.
@@ -3750,8 +4742,8 @@ mod tests {
             let f = fake();
             f.fail_next(error);
             let first = file_store(f, &file).with_going_down(Box::new(|| true));
-            first.install(RACER, &mut |_| {});
-            first.install(PUZZLE, &mut |_| {});
+            first.install(RACER, admin(), &mut |_| {});
+            first.install(PUZZLE, admin(), &mut |_| {});
             let events = drain(&first);
             assert_eq!(finished(&events), [], "{what}: nothing is told as failed");
             assert_eq!(drain(&first), [], "{what}: the next one is not started");
@@ -3791,7 +4783,7 @@ mod tests {
             let f = fake();
             f.fail_next(error);
             let first = file_store(f, &file).with_going_down(Box::new(|| true));
-            let (_, id) = first.install(RACER, &mut |_| {});
+            let (_, id) = first.install(RACER, admin(), &mut |_| {});
             assert_eq!(finished(&drain(&first)), [(id.clone(), status)]);
             drop(first);
 
@@ -3810,7 +4802,7 @@ mod tests {
             let file = dir.path().join("jobs");
             let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (100, 1000)]);
             let first = Arc::new(file_store(f, &file).with_going_down(Box::new(|| true)));
-            let (_, id) = first.install(RACER, &mut |_| {});
+            let (_, id) = first.install(RACER, admin(), &mut |_| {});
             {
                 let (store, id) = (Arc::downgrade(&first), id.clone());
                 first.flatpak.at_step(1, move || {
@@ -3911,7 +4903,7 @@ mod tests {
         );
         let s = file_store(fake(), &file);
         // The shell is faster than the first ListJobs: a new job is queued before it.
-        let (status, id) = s.install("org.ruya.Racer", &mut |_| {});
+        let (status, id) = s.install("org.ruya.Racer", admin(), &mut |_| {});
         assert_eq!((status, id.as_str()), (Status::Ok, "job-8"));
         let jobs = s.list_jobs();
         assert_eq!(jobs.len(), 2);
@@ -3931,13 +4923,13 @@ mod tests {
     }
 
     #[test]
-    fn sync_settles_the_jobs_of_the_last_run_without_a_client_asking() {
+    fn the_start_settles_the_jobs_of_the_last_run_without_a_client_asking() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("jobs");
         left_behind(&file, JobKind::Install, JobState::Running, "org.ruya.Racer");
         let f = fake().with_installed("ruyaos", "org.ruya.Racer", 1);
         let s = Store::with_jobs_file(f, file.clone());
-        s.sync(&mut |_| {});
+        s.start(&mut |_| {});
         let on_disk = jobs::table_file(&file).load::<JobInfo>().jobs;
         assert_eq!(on_disk[0].status, Some(JobStatus::Ok));
     }
@@ -3946,7 +4938,7 @@ mod tests {
     fn only_the_newest_finished_jobs_are_listed() {
         let s = store(fake());
         for _ in 0..(jobs::FINISHED_KEPT + 5) {
-            s.install("org.ruya.Racer", &mut |_| {});
+            s.install("org.ruya.Racer", admin(), &mut |_| {});
             drain(&s);
             s.uninstall("org.ruya.Racer", false, &mut |_| {});
             drain(&s);
@@ -4167,10 +5159,10 @@ filesystems=/run/media:ro;
     /// no job, no Flatpak command.
     fn assert_play_managed(s: &Store<FakeFlatpak>, id: &str) {
         for (method, (status, job)) in [
-            ("install", s.install(id, &mut none)),
-            ("update", s.update(id, &mut none)),
+            ("install", s.install(id, admin(), &mut none)),
+            ("update", s.update(id, admin(), &mut none)),
             ("uninstall", s.uninstall(id, true, &mut none)),
-            ("rollback", s.rollback(id, "abcdef123456", &mut none)),
+            ("rollback", s.rollback(id, "abcdef123456", true, &mut none)),
         ] {
             assert_eq!(status, Status::PlayManaged, "{method}");
             assert_eq!(job, "", "{method}: no job");
@@ -4219,10 +5211,14 @@ filesystems=/run/media:ro;
                 .with_update(UNREAD),
         );
         for id in [HUB, UNREAD] {
-            assert_eq!(s.update(id, &mut none).0, Status::Ok, "{id}: update");
+            assert_eq!(
+                s.update(id, admin(), &mut none).0,
+                Status::Ok,
+                "{id}: update"
+            );
             drain(&s);
             assert_eq!(
-                s.rollback(id, "abcdef123456", &mut none).0,
+                s.rollback(id, "abcdef123456", true, &mut none).0,
                 Status::Ok,
                 "{id}: rollback"
             );
@@ -4245,7 +5241,8 @@ filesystems=/run/media:ro;
         // the catalogue still lists, so the app is offered with no origin to read. Installing it
         // through the Store would bypass installed.json and the trust record (first version of
         // this test took the Store's own `not-installed` for it, which left that door open).
-        let s = store(fake().with_app(PLAY_REMOTE, PLAY, 1));
+        let local = fake().with_remote(PLAY_REMOTE, "Installed from packages", true);
+        let s = store(local.with_app(PLAY_REMOTE, PLAY, 1));
         assert!(!s.get_app(PLAY).1.installed);
         assert_play_managed(&s, PLAY);
         // Installed, then removed behind the Store's back (what Play1.Remove does): the same.
@@ -4256,11 +5253,14 @@ filesystems=/run/media:ro;
         // An app the local remote does not offer at all stays unknown, and a `play.*` app offered
         // by another remote is the Store's.
         assert_eq!(
-            s.install("play.org.example.nope", &mut none).0,
+            s.install("play.org.example.nope", admin(), &mut none).0,
             Status::UnknownApp
         );
         let hub = store(fake().with_app("flathub", "play.org.example.hub", 1));
-        assert_eq!(hub.install("play.org.example.hub", &mut none).0, Status::Ok);
+        assert_eq!(
+            hub.install("play.org.example.hub", admin(), &mut none).0,
+            Status::Ok
+        );
     }
 
     fn writes(s: &Store<FakeFlatpak>) -> Vec<Vec<String>> {
@@ -4930,7 +5930,7 @@ directory=launcher
                 installed.iter().any(|a| a.id == ESCAPER),
             ));
         });
-        let job = s.install(ESCAPER, &mut none);
+        let job = s.install(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job), (Some(JobStatus::Ok), String::new()));
         assert_eq!(
             saw.recv().unwrap(),
@@ -4956,7 +5956,7 @@ directory=launcher
             s.withdraw_permission(ESCAPER, "network", true, &mut none),
             Status::Ok
         );
-        let job = s.update(ESCAPER, &mut none);
+        let job = s.update(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
         let with_network = format!(
             "[Context]\nshared=!network;\n{}",
@@ -4968,7 +5968,7 @@ directory=launcher
             ESCAPER,
             "[Context]\nshared=network;\nfilesystems=xdg-run/gvfs;\n",
         );
-        let job = s.rollback(ESCAPER, "abcdef123456", &mut none);
+        let job = s.rollback(ESCAPER, "abcdef123456", true, &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
         let over = s.flatpak.override_of(ESCAPER);
         assert!(over.contains("shared=!network;"), "{over}");
@@ -5005,7 +6005,7 @@ directory=launcher
         s: &std::sync::Arc<Store<FakeFlatpak>>,
         next: &'static str,
     ) -> (Option<JobStatus>, String) {
-        deploy_with(s, next, |s| s.update(ESCAPER, &mut none))
+        deploy_with(s, next, |s| s.update(ESCAPER, admin(), &mut none))
     }
 
     /// The same by the job `queue` queues.
@@ -5031,7 +6031,7 @@ directory=launcher
                 .with_app("ruyaos", ESCAPER, 1)
                 .with_metadata(ESCAPER, NESTED),
         );
-        let job = s.install(ESCAPER, &mut none);
+        let job = s.install(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
         assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
         // The private folder is no permission: the home files are the console's withdrawal.
@@ -5074,7 +6074,7 @@ directory=launcher
         let s = nested_store(NESTED, NESTED_FLOOR, WHOLE);
         s.flatpak
             .fail_next(FlatpakError::Other("no space left".to_owned()));
-        let job = s.update(ESCAPER, &mut none);
+        let job = s.update(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Failed));
         assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
     }
@@ -5090,7 +6090,7 @@ directory=launcher
         assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR, "harmless yet");
         s.flatpak.set_metadata(ESCAPER, WHOLE);
         let job = deploy_with(&s, WHOLE, |s| {
-            s.rollback(ESCAPER, "abcdef123456", &mut none)
+            s.rollback(ESCAPER, "abcdef123456", true, &mut none)
         });
         assert_eq!(job.0, Some(JobStatus::Ok));
         assert_eq!(s.flatpak.override_of(ESCAPER), WHOLE_FLOOR);
@@ -5105,7 +6105,7 @@ directory=launcher
         assert_eq!(deploy(&s, WHOLE).0, Some(JobStatus::Ok));
         assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
         let job = deploy_with(&s, WHOLE, |s| {
-            s.rollback(ESCAPER, "abcdef123456", &mut none)
+            s.rollback(ESCAPER, "abcdef123456", true, &mut none)
         });
         assert_eq!(job.0, Some(JobStatus::Ok));
         assert_eq!(s.flatpak.override_of(ESCAPER), WHOLE_FLOOR);
@@ -5119,7 +6119,7 @@ directory=launcher
             let s = nested_store(WHOLE, "", NESTED);
             let (seen, saw) = std::sync::mpsc::channel();
             let hook = s.clone();
-            let end = s.update(ESCAPER, &mut none);
+            let end = s.update(ESCAPER, admin(), &mut none);
             let id = end.1.clone();
             s.flatpak.at_step(0, move || {
                 let _ = seen.send(hook.flatpak.override_of(ESCAPER));
@@ -5172,9 +6172,9 @@ directory=launcher
                     let name = format!("reset {reset}, rollback {rollback}, {phase}");
                     let s = nested_store(OLD, &held, NESTED);
                     let job = if rollback {
-                        s.rollback(ESCAPER, "abcdef123456", &mut none)
+                        s.rollback(ESCAPER, "abcdef123456", true, &mut none)
                     } else {
-                        s.update(ESCAPER, &mut none)
+                        s.update(ESCAPER, admin(), &mut none)
                     };
                     assert_eq!(job.0, Status::Ok, "{name}");
                     if phase == "queued" {
@@ -5239,7 +6239,7 @@ directory=launcher
                     .with_override(OTHER, "[Context]\nshared=!network;\n")
                     .with_progress(&[50, 100]),
             ));
-            let end = s.update(ESCAPER, &mut none);
+            let end = s.update(ESCAPER, admin(), &mut none);
             let id = end.1.clone();
             if stop == "refuse" {
                 s.flatpak
@@ -5318,7 +6318,7 @@ directory=launcher
             let _ = seen.send(hook.flatpak.override_of(ESCAPER));
             hook.flatpak.set_installed_metadata(ESCAPER, NESTED);
         });
-        s.update(ESCAPER, &mut none);
+        s.update(ESCAPER, admin(), &mut none);
         drain(&s);
         assert_eq!(saw.recv().unwrap(), NESTED_FLOOR);
         assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
@@ -5473,7 +6473,7 @@ directory=launcher
         s.flatpak.set_metadata(ESCAPER, NEITHER);
         s.flatpak
             .fail_next(FlatpakError::Other("no space left".to_owned()));
-        let job = s.update(ESCAPER, &mut none);
+        let job = s.update(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Failed));
         assert_eq!(s.flatpak.override_of(ESCAPER), nested_floor_and_network());
     }
@@ -5533,7 +6533,7 @@ directory=launcher
                     let written = hook.flatpak.override_writes().len() - writes;
                     let _ = seen.send((status, written, hook.flatpak.override_of(ESCAPER)));
                 });
-                let job = s.install(ESCAPER, &mut none);
+                let job = s.install(ESCAPER, admin(), &mut none);
                 assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
                 let name = format!("reset {reset}, deployed {deployed}");
                 assert_eq!(
@@ -5554,7 +6554,7 @@ directory=launcher
                 .with_app("ruyaos", ESCAPER, 1)
                 .with_metadata(ESCAPER, pair),
         );
-        let job = s.install(ESCAPER, &mut none);
+        let job = s.install(ESCAPER, admin(), &mut none);
         let (status, detail) = job_end(&s, job);
         assert_eq!(status, Some(JobStatus::Refused));
         assert!(
@@ -5565,7 +6565,7 @@ directory=launcher
         assert!(s.flatpak.override_writes().is_empty());
 
         let s = nested_store(NESTED, NESTED_FLOOR, pair);
-        let job = s.update(ESCAPER, &mut none);
+        let job = s.update(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Refused));
         assert!(s.get_app(ESCAPER).1.installed);
         assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
@@ -5584,7 +6584,7 @@ directory=launcher
         let asks = "[Context]\nshared=network;\ndevices=all;\nfilesystems=~/Games/Heroic;\n";
         let over = format!("[Context]\nshared=!network;\ndevices=!all;\nfilesystems={old}\n");
         let s = nested_store(asks, &over, asks);
-        let job = s.update(ESCAPER, &mut none);
+        let job = s.update(ESCAPER, admin(), &mut none);
         let named = job.1.clone();
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Refused));
         let jobs = s.list_jobs();
@@ -5594,7 +6594,7 @@ directory=launcher
         let restored = s.restore_permission(ESCAPER, "network", true, &mut none);
         assert_eq!(restored, Status::Ok);
         assert!(offered(&s));
-        let job = s.update(ESCAPER, &mut none);
+        let job = s.update(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
         let (_, p) = s.get_permissions(ESCAPER, &mut none);
         assert_eq!(p.withdrawn, strings(&["all-devices"]));
@@ -5614,12 +6614,12 @@ directory=launcher
             let restored = during.restore_permission(ESCAPER, "network", true, &mut none);
             assert_eq!(restored, Status::Ok);
         });
-        let job = s.update(ESCAPER, &mut none);
+        let job = s.update(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Refused));
         assert!(offered(&s));
         s.refresh().unwrap();
         assert!(offered(&s));
-        let job = s.update(ESCAPER, &mut none);
+        let job = s.update(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
     }
 
@@ -5627,18 +6627,20 @@ directory=launcher
     const PAIR: &str = "[Context]\nfilesystems=~/Games;~/Games/Heroic;\n";
     const NEXT_COMMIT: &str = "2222222222222222222222222222222222222222222222222222222222222222";
 
-    /// ESCAPER installed, with an update to a version that asks for PAIR; its job table in `file`.
+    /// ESCAPER installed, with an update to a version that asks for PAIR.
+    fn pair_fake() -> FakeFlatpak {
+        fake()
+            .with_app("ruyaos", ESCAPER, 1)
+            .with_installed("ruyaos", ESCAPER, 1)
+            .with_update(ESCAPER)
+            .with_installed_metadata(ESCAPER, NESTED)
+            .with_metadata(ESCAPER, PAIR)
+            .with_override(ESCAPER, NESTED_FLOOR)
+    }
+
+    /// `pair_fake` with its remotes read and its job table in `file`.
     fn pair_store(file: &std::path::Path) -> Store<FakeFlatpak> {
-        file_store(
-            fake()
-                .with_app("ruyaos", ESCAPER, 1)
-                .with_installed("ruyaos", ESCAPER, 1)
-                .with_update(ESCAPER)
-                .with_installed_metadata(ESCAPER, NESTED)
-                .with_metadata(ESCAPER, PAIR)
-                .with_override(ESCAPER, NESTED_FLOOR),
-            file,
-        )
+        file_store(pair_fake(), file)
     }
 
     fn offered(s: &Store<FakeFlatpak>) -> bool {
@@ -5652,7 +6654,7 @@ directory=launcher
         let file = dir.path().join("jobs");
         let s = pair_store(&file);
         assert!(offered(&s));
-        assert_eq!(s.update(ESCAPER, &mut none).0, Status::Ok);
+        assert_eq!(s.update(ESCAPER, admin(), &mut none).0, Status::Ok);
         // The clients hear that the update is gone, then how the job ended.
         let events = drain(&s);
         let ends: Vec<&Event> = events.iter().rev().take(2).collect();
@@ -5670,7 +6672,7 @@ directory=launcher
             "{ends:?}"
         );
         assert!(!offered(&s));
-        assert_eq!(s.update(ESCAPER, &mut none).0, Status::NoUpdate);
+        assert_eq!(s.update(ESCAPER, admin(), &mut none).0, Status::NoUpdate);
         assert!(!s.refresh().unwrap(), "still that commit: nothing changed");
         assert!(!offered(&s));
         // A remote that cannot be read says nothing about the commit.
@@ -5687,8 +6689,51 @@ directory=launcher
         assert!(s.refresh().unwrap());
         assert!(offered(&s), "another commit is offered");
         s.flatpak.set_metadata(ESCAPER, NESTED);
-        let job = s.update(ESCAPER, &mut none);
+        let job = s.update(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+    }
+
+    /// The record of an earlier read names an older commit than the refused one: it says nothing about
+    /// the refusal, at a start and after a read that failed alike.
+    #[test]
+    fn a_refusal_outlasts_a_start_with_an_older_record() {
+        const LATER: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("jobs");
+        let s = pair_store(&file);
+        s.read_again(&mut none);
+        s.flatpak.publish_update(ESCAPER, NEXT_COMMIT);
+        let job = s.update(ESCAPER, admin(), &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Refused));
+
+        let s = Store::with_jobs_file(pair_fake().offline(), file);
+        s.flatpak.publish_update(ESCAPER, NEXT_COMMIT);
+        s.start(&mut none);
+        assert!(!offered(&s));
+        s.read_again(&mut none);
+        assert!(!offered(&s));
+        s.flatpak.set_online(true);
+        s.read_again(&mut none);
+        assert!(!offered(&s), "that commit is the newest still");
+        s.flatpak.publish_update(ESCAPER, LATER);
+        s.read_again(&mut none);
+        assert!(offered(&s));
+    }
+
+    /// A read that asked for the updates before the refusal knows nothing of the refused commit.
+    #[test]
+    fn a_refusal_that_comes_during_a_read_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Arc::new(pair_store(&dir.path().join("jobs")));
+        s.refresh().unwrap();
+        let other = s.clone();
+        s.flatpak.after_next_updates(move || {
+            other.flatpak.publish_update(ESCAPER, NEXT_COMMIT);
+            let job = other.update(ESCAPER, admin(), &mut none);
+            assert_eq!(job_end(&other, job).0, Some(JobStatus::Refused));
+        });
+        s.refresh().unwrap();
+        assert!(!offered(&s));
     }
 
     #[test]
@@ -5705,8 +6750,8 @@ directory=launcher
                 .with_update(NEXT)
                 .with_metadata(NEXT, "[Context]\n"),
         );
-        s.update(ESCAPER, &mut none);
-        s.update(NEXT, &mut none);
+        s.update(ESCAPER, admin(), &mut none);
+        s.update(NEXT, admin(), &mut none);
         drain(&s);
         let ends: Vec<_> = s
             .list_jobs()
@@ -5728,7 +6773,7 @@ directory=launcher
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("jobs");
         let s = pair_store(&file).with_console("0.0.70");
-        s.update(ESCAPER, &mut none);
+        s.update(ESCAPER, admin(), &mut none);
         drain(&s);
         let again = |version: &str| {
             let s = pair_store(&file).with_console(version);
@@ -5745,7 +6790,7 @@ directory=launcher
     fn a_refused_pair_outlasts_a_reset_but_not_the_installation() {
         let dir = tempfile::tempdir().unwrap();
         let s = pair_store(&dir.path().join("jobs"));
-        s.update(ESCAPER, &mut none);
+        s.update(ESCAPER, admin(), &mut none);
         drain(&s);
         assert_eq!(s.reset_permissions(ESCAPER, true, &mut none), Status::Ok);
         assert!(!offered(&s));
@@ -5773,7 +6818,7 @@ directory=launcher
                 .with_metadata(ESCAPER, PAIR)
                 .with_appstream("ruyaos", &xml),
         );
-        s.update(ESCAPER, &mut none);
+        s.update(ESCAPER, admin(), &mut none);
         drain(&s);
         for _ in 0..2 {
             let app = s.list_installed(&mut none).remove(0);
@@ -5793,7 +6838,7 @@ directory=launcher
     fn unreadable_metadata_fails_the_transaction_with_its_reason() {
         let s = floor_store(fake());
         s.flatpak.resolve_without_metadata(ESCAPER);
-        let job = s.install(ESCAPER, &mut none);
+        let job = s.install(ESCAPER, admin(), &mut none);
         let (status, detail) = job_end(&s, job);
         assert_eq!(status, Some(JobStatus::Failed));
         assert!(
@@ -5808,7 +6853,7 @@ directory=launcher
     fn a_floor_that_cannot_be_written_fails_the_transaction() {
         let s = floor_store(fake());
         s.flatpak.fail_next_write_override();
-        let job = s.install(ESCAPER, &mut none);
+        let job = s.install(ESCAPER, admin(), &mut none);
         let (status, detail) = job_end(&s, job);
         assert_eq!(status, Some(JobStatus::Failed));
         assert!(detail.contains("sandbox floor"), "{detail}");
@@ -5832,7 +6877,7 @@ directory=launcher
                 .with_app("ruyaos", ESCAPER, 1)
                 .with_metadata(ESCAPER, &long),
         );
-        let job = s.install(ESCAPER, &mut none);
+        let job = s.install(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
         let floor = s.flatpak.override_of(ESCAPER);
         assert!(floor.len() > ruya_keyfile::MAX_BYTES, "{}", floor.len());
@@ -5866,14 +6911,14 @@ directory=launcher
         let over = format!("[Context]\nfilesystems={old}\n");
         assert!(over.len() > overrides::DEPLOY_MAX && over.len() < overrides::OVERRIDE_MAX);
         let s = nested_store(NESTED, &over, NESTED);
-        let job = s.update(ESCAPER, &mut none);
+        let job = s.update(ESCAPER, admin(), &mut none);
         let (status, detail) = job_end(&s, job);
         assert_eq!(status, Some(JobStatus::Refused));
         assert!(
             detail.contains("before a deploy") && detail.contains("restoring one withdrawn"),
             "{detail}"
         );
-        assert_eq!(s.update(ESCAPER, &mut none).0, Status::NoUpdate);
+        assert_eq!(s.update(ESCAPER, admin(), &mut none).0, Status::NoUpdate);
         assert!(s.get_app(ESCAPER).1.installed);
         let kept = s.flatpak.override_of(ESCAPER);
         assert!(kept.contains("!~/.old000000;"), "nothing is taken back");
@@ -5887,7 +6932,7 @@ directory=launcher
             matches!(events[..], [Event::InstalledChanged]),
             "{events:?}"
         );
-        let job = s.update(ESCAPER, &mut none);
+        let job = s.update(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
         assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
     }
@@ -5897,7 +6942,7 @@ directory=launcher
         // Skipped: that very version is installed already, with its floor.
         let s = floor_store(fake().with_override(ESCAPER, ESCAPER_FLOOR));
         s.flatpak.resolve_skipped(ESCAPER);
-        let job = s.install(ESCAPER, &mut none);
+        let job = s.install(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
         assert!(s.flatpak.override_writes().is_empty());
     }
@@ -5936,7 +6981,7 @@ directory=launcher
                 .with_reserved(RESERVED)
                 .with_related(ESCAPER, dep, "ruyaos"),
         );
-        let job = s.install(ESCAPER, &mut none);
+        let job = s.install(ESCAPER, admin(), &mut none);
         refused(&s, job, dep);
         assert!(!s.get_app(ESCAPER).1.installed, "nothing was deployed");
         // Prefix form: a related extension mounted at an owned point.
@@ -5946,7 +6991,7 @@ directory=launcher
                 .with_reserved(RESERVED)
                 .with_related(ESCAPER, ext, "ruyaos"),
         );
-        let job = s.install(ESCAPER, &mut none);
+        let job = s.install(ESCAPER, admin(), &mut none);
         refused(&s, job, ext);
         assert!(!s.get_app(ESCAPER).1.installed);
     }
@@ -5958,7 +7003,7 @@ directory=launcher
                 .with_app("ruyaos", "org.ruyaos.Platform.Tools", 1)
                 .with_reserved(RESERVED),
         );
-        let job = s.install("org.ruyaos.Platform.Tools", &mut none);
+        let job = s.install("org.ruyaos.Platform.Tools", admin(), &mut none);
         refused(&s, job, "app/org.ruyaos.Platform.Tools/x86_64/stable");
         assert!(!s.get_app("org.ruyaos.Platform.Tools").1.installed);
     }
@@ -5976,7 +7021,7 @@ directory=launcher
                 .with_related(ESCAPER, rt, "ruyaos"),
         );
         let before = s.flatpak.commit_of(ESCAPER);
-        let job = s.update(ESCAPER, &mut none);
+        let job = s.update(ESCAPER, admin(), &mut none);
         refused(&s, job, rt);
         assert_eq!(
             s.flatpak.commit_of(ESCAPER),
@@ -5984,7 +7029,7 @@ directory=launcher
             "the update deployed nothing"
         );
         // A rollback is an update too: the same refusal.
-        let job = s.rollback(ESCAPER, "abcdef123456", &mut none);
+        let job = s.rollback(ESCAPER, "abcdef123456", true, &mut none);
         refused(&s, job, rt);
     }
 
@@ -5997,9 +7042,9 @@ directory=launcher
                 .with_related("org.other.Tool", nvidia, "flathub")
                 .with_related("org.ruya.Racer", nvidia, "ruyaos"),
         );
-        let job = s.install("org.other.Tool", &mut none);
+        let job = s.install("org.other.Tool", admin(), &mut none);
         assert_eq!(job_end(&s, job), (Some(JobStatus::Ok), String::new()));
-        let job = s.install("org.ruya.Racer", &mut none);
+        let job = s.install("org.ruya.Racer", admin(), &mut none);
         let (status, detail) = job_end(&s, job);
         assert_eq!(status, Some(JobStatus::Failed));
         assert!(
@@ -6018,7 +7063,7 @@ directory=launcher
             "runtime/org.freedesktop.Platform/x86_64/24.08",
             "ruyaos",
         ));
-        let job = s.install(ESCAPER, &mut none);
+        let job = s.install(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job), (Some(JobStatus::Ok), String::new()));
         assert!(s.get_app(ESCAPER).1.installed);
     }
@@ -6030,7 +7075,7 @@ directory=launcher
                 .with_installed("ruyaos", STREAM, 1)
                 .with_reserved_unreadable(),
         );
-        let job = s.install(ESCAPER, &mut none);
+        let job = s.install(ESCAPER, admin(), &mut none);
         let (status, detail) = job_end(&s, job);
         assert_eq!(status, Some(JobStatus::Failed));
         assert!(detail.contains("reserved refs cannot be read"), "{detail}");
@@ -6046,7 +7091,7 @@ directory=launcher
                 .with_app("ruyaos", STREAM, 1)
                 .with_metadata(STREAM, STREAM_META),
         );
-        let job = s.install(STREAM, &mut none);
+        let job = s.install(STREAM, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
         assert!(s.flatpak.override_writes().is_empty());
         assert_eq!(s.flatpak.override_of(STREAM), "");
@@ -6059,7 +7104,7 @@ directory=launcher
         let by_hand = "[Context]\nshared=!network;\nfilesystems=xdg-run/x;/srv;\n\n\
                        [Session Bus Policy]\norg.freedesktop.systemd1=talk\n";
         let s = floor_store(fake().with_override(ESCAPER, by_hand));
-        let job = s.install(ESCAPER, &mut none);
+        let job = s.install(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
         let over = s.flatpak.override_of(ESCAPER);
         assert!(
@@ -6262,7 +7307,7 @@ directory=launcher
             ESCAPER,
             "[Context]\nfilesystems=xdg-run/x;host;\nsockets=session-bus;\n",
         ));
-        let job = s.install(ESCAPER, &mut none);
+        let job = s.install(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
         for key in ["network", "home-files", "host-files", "all-devices"] {
             s.withdraw_permission(ESCAPER, key, true, &mut none);
@@ -6271,7 +7316,7 @@ directory=launcher
             s.restore_permission(ESCAPER, key, true, &mut none);
         }
         s.reset_permissions(ESCAPER, true, &mut none);
-        let job = s.update(ESCAPER, &mut none);
+        let job = s.update(ESCAPER, admin(), &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
 
         let global = |option: &str, name: &str| {
@@ -6464,7 +7509,7 @@ directory=launcher
                 hook.recover();
                 let _ = seen.send(hook.flatpak.override_of(ESCAPER));
             });
-            let job = s.install(ESCAPER, &mut none);
+            let job = s.install(ESCAPER, admin(), &mut none);
             assert_eq!(job.0, Status::Ok);
             drain(&s);
             assert_eq!(saw.recv().unwrap(), NESTED_FLOOR, "deployed {deployed}");

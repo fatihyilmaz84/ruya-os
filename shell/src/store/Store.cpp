@@ -71,6 +71,7 @@ Store::Store(std::unique_ptr<StoreBackend> backend, QObject *parent)
         m_backend->search(QString(), false, 0);
         if (!m_lastQuery.isEmpty() || m_gamepadOnly)
             m_backend->search(m_lastQuery, m_gamepadOnly, 0);
+        emit catalogueReread();
     });
     connect(m_backend.get(), &StoreBackend::jobChanged, this, [this](const QString &id, const StoreJob &record) {
         if (record.state == QLatin1String("running")) {
@@ -255,8 +256,8 @@ bool Store::mergeDetails(QVariantList &list, const AppInfo &app) const
         // and the release notes (the other new keys the lists carry too, but a list may be older).
         const QVariantMap detail = app.toVariant();
         bool changed = false;
-        for (const char *key : {"permissions", "newPermissions", "screenshots", "releaseNotes", "version", "releaseDate",
-                                "installedVersion", "downloadSize", "license", "categories"}) {
+        for (const char *key : {"permissions", "permissionsKnown", "newPermissions", "screenshots", "releaseNotes", "version",
+                                "releaseDate", "installedVersion", "downloadSize", "license", "categories"}) {
             const QString k = QString::fromLatin1(key);
             if (m.value(k) != detail.value(k)) {
                 m.insert(k, detail.value(k));
@@ -335,9 +336,9 @@ bool Store::patchFlags(QVariantList &list) const
     return changed;
 }
 
-void Store::install(const QString &appId)
+void Store::install(const QString &appId, const QString &adminId, const QString &adminPin, const QStringList &seen)
 {
-    m_backend->install(appId);
+    m_backend->install(appId, adminId, adminPin, seen);
 }
 
 void Store::uninstall(const QString &appId, bool deleteData)
@@ -345,9 +346,9 @@ void Store::uninstall(const QString &appId, bool deleteData)
     m_backend->uninstall(appId, deleteData);
 }
 
-void Store::update(const QString &appId)
+void Store::update(const QString &appId, const QString &adminId, const QString &adminPin, const QStringList &seen)
 {
-    m_backend->update(appId);
+    m_backend->update(appId, adminId, adminPin, seen);
 }
 
 void Store::loadApp(const QString &appId)
@@ -530,6 +531,12 @@ void Store::mockRecordFinishedJob(const QString &appId, const QString &kind, con
         mock->recordFinishedJob(appId, kind, status, heard);
 }
 
+void Store::mockAnswerLate(const QString &appId, int records, const QString &status)
+{
+    if (auto *mock = qobject_cast<MockStoreBackend *>(m_backend.get()))
+        mock->answerLate(appId, records, status);
+}
+
 void Store::mockListJobsAsAJobEnds()
 {
     if (auto *mock = qobject_cast<MockStoreBackend *>(m_backend.get()))
@@ -666,6 +673,18 @@ void Store::mockPermissionsCallerAdmin(bool admin)
 {
     if (auto *mock = qobject_cast<MockStoreBackend *>(m_backend.get()))
         mock->setPermissionsCallerAdmin(admin);
+}
+
+void Store::mockPermissionsReadable(bool readable)
+{
+    if (auto *mock = qobject_cast<MockStoreBackend *>(m_backend.get()))
+        mock->setPermissionsReadable(readable);
+}
+
+void Store::mockSetPermissions(const QString &appId, const QStringList &permissions)
+{
+    if (auto *mock = qobject_cast<MockStoreBackend *>(m_backend.get()))
+        mock->setPermissions(appId, permissions);
 }
 
 void Store::mockPermissionsDelayed(int ms)

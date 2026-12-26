@@ -622,7 +622,7 @@ Item {
 
         // The mock Store knows the two apps but has them not installed (Uninstall needs it): install them and wait.
         function installTheApps() {
-            Store.install(tc.playerApp)
+            Store.install(tc.playerApp, "", "", ["host-files"])
             Store.install(tc.browserApp)
             tryVerify(() => Store.app(tc.playerApp).installed && Store.app(tc.browserApp).installed, 10000, "both apps installed")
         }

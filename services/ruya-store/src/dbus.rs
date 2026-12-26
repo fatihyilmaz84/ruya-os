@@ -26,8 +26,8 @@ pub const OBJECT_PATH: &str = "/org/ruyaos/Store1";
 pub type DynFlatpak = Box<dyn Flatpak>;
 
 impl Flatpak for DynFlatpak {
-    fn remote_apps(&self) -> Result<Vec<RemoteApp>, String> {
-        (**self).remote_apps()
+    fn remote_apps(&self, remote: &str) -> Result<Vec<RemoteApp>, String> {
+        (**self).remote_apps(remote)
     }
     fn installed(&self) -> Result<Vec<InstalledApp>, String> {
         (**self).installed()
@@ -40,6 +40,9 @@ impl Flatpak for DynFlatpak {
     }
     fn appstream(&self, remote: &str) -> Option<Appstream> {
         (**self).appstream(remote)
+    }
+    fn appstream_version(&self, remote: &str) -> Option<String> {
+        (**self).appstream_version(remote)
     }
     fn metadata(&self, remote: &str, id: &str) -> Option<String> {
         (**self).metadata(remote, id)
@@ -92,6 +95,17 @@ type KeyChange =
 /// job's first `JobChanged` as running (a client maps job ids to apps from the reply).
 const START_DELAY: Duration = Duration::from_millis(100);
 
+/// `Store::install` or `Store::update`.
+type Ask = fn(
+    &Store<DynFlatpak>,
+    &str,
+    Option<&[String]>,
+    &mut dyn FnMut(Event),
+) -> (crate::app::Status, String);
+
+/// How long Profiles1 may take to check a PIN.
+const PIN_ANSWER: Duration = Duration::from_secs(10);
+
 /// How often the running job's rate is sampled and its record sent (`Store::tick`).
 const TICK: Duration = Duration::from_secs(1);
 
@@ -109,30 +123,32 @@ pub fn spawn_ticker(store: Shared, events: Sender<Event>) {
     });
 }
 
-/// Reads the catalogue, tells the clients, then fetches the remotes' AppStream data (names,
-/// summaries, icons) and tells them again. On its own thread: every step can wait for the network.
-pub fn spawn_sync(store: Shared, events: Sender<Event>) {
-    std::thread::spawn(move || sync(&store, &events));
+/// Reads the remotes again, telling the clients (`Store::read_again`). On a thread of the blocking
+/// pool: every step can wait for the network. Whether every remote could be read.
+pub fn read_again(store: Shared, events: Sender<Event>) -> blocking::Task<bool> {
+    blocking::unblock(move || {
+        store.read_again(&mut |event| {
+            let _ = events.send_blocking(event);
+        })
+    })
 }
 
 /// The start of the service, on its own thread: the installed apps' sandbox floors
-/// (`Store::floors_at_start`, nothing in it waits for the network), then `floors_done`, then the
-/// catalogue as [`spawn_sync`].
+/// (`Store::floors_at_start`), then `floors_done`, then the catalogue as the console knew it last
+/// (`Store::start`), then `started`. Nothing in it waits for the network.
 pub fn spawn_start(
     store: Shared,
     events: Sender<Event>,
     floors_done: impl FnOnce() + Send + 'static,
+    started: impl FnOnce() + Send + 'static,
 ) {
     std::thread::spawn(move || {
         store.floors_at_start();
         floors_done();
-        sync(&store, &events);
-    });
-}
-
-fn sync(store: &Shared, events: &Sender<Event>) {
-    store.sync(&mut |event| {
-        let _ = events.send_blocking(event);
+        store.start(&mut |event| {
+            let _ = events.send_blocking(event);
+        });
+        started();
     });
 }
 
@@ -216,7 +232,35 @@ impl StoreIface {
         .await
     }
 
-    fn started(&self, (status, job): (crate::app::Status, String)) -> (String, String) {
+    /// Install and Update, `by` an admin's id and PIN when the caller is no admin (`approved`); `seen`:
+    /// the permissions the client showed, which an approval is about.
+    async fn queue_asked(
+        &self,
+        queue: Ask,
+        id: &str,
+        by: (&str, &str),
+        seen: Vec<String>,
+        header: &Header<'_>,
+        connection: &Connection,
+    ) -> (String, String) {
+        let admin = self.caller_is_admin(header, connection).await;
+        let approved = approved(admin, connection, by.0, by.1).await;
+        let id = id.to_owned();
+        self.queue_job(move |store, emit| {
+            queue(store, &id, approved.then_some(seen.as_slice()), emit)
+        })
+        .await
+    }
+
+    /// Install, Update, Uninstall, Rollback: the Store's check and queueing on the blocking pool; the
+    /// reply is its status and the job's name.
+    async fn queue_job(
+        &self,
+        queue: impl FnOnce(&Store<DynFlatpak>, &mut dyn FnMut(Event)) -> (crate::app::Status, String)
+            + Send
+            + 'static,
+    ) -> (String, String) {
+        let (status, job) = self.off_executor(queue).await;
         if status == crate::app::Status::Ok {
             self.kick();
         }
@@ -255,6 +299,23 @@ impl StoreIface {
             Ok(0) => true,
             Ok(_) => active_profile_is_admin(connection).await,
             Err(_) => false,
+        }
+    }
+}
+
+/// Whether an admin approves of an install or an update: the caller is one (`caller_is_admin`), or
+/// `admin_id` is an admin and `admin_pin` its PIN, which Profiles1 says (it counts the wrong ones; the
+/// PIN is neither kept nor logged). Without an answer in time nobody approved.
+async fn approved(admin: bool, connection: &Connection, admin_id: &str, admin_pin: &str) -> bool {
+    if admin || admin_id.is_empty() {
+        return admin;
+    }
+    let asked = ruya_bus::verify_admin(connection, admin_id, admin_pin);
+    match ruya_bus::call::ask_within(PIN_ANSWER, asked).await {
+        Ok((status, _, _)) => status == "ok",
+        Err(err) => {
+            eprintln!("ruya-store: Profiles1 VerifyAdmin: {err}");
+            false
         }
     }
 }
@@ -306,6 +367,7 @@ pub fn record(app: &App, detail: bool) -> Dict {
             "permissions",
             Value::Array(Array::from(app.permissions.clone())),
         ),
+        ("permissions_known", Value::from(app.permissions_known)),
         (
             "new_permissions",
             Value::Array(Array::from(app.new_permissions.clone())),
@@ -452,36 +514,51 @@ impl StoreIface {
         jobs.iter().map(job_record).collect()
     }
 
-    async fn install(&self, id: &str) -> (String, String) {
-        let id = id.to_owned();
-        let started = self
-            .off_executor(move |store, emit| store.install(&id, emit))
-            .await;
-        self.started(started)
+    async fn install(
+        &self,
+        id: &str,
+        admin_id: &str,
+        admin_pin: &str,
+        seen: Vec<String>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> (String, String) {
+        let by = (admin_id, admin_pin);
+        self.queue_asked(Store::install, id, by, seen, &header, connection)
+            .await
     }
 
     async fn uninstall(&self, id: &str, delete_data: bool) -> (String, String) {
         let id = id.to_owned();
-        let started = self
-            .off_executor(move |store, emit| store.uninstall(&id, delete_data, emit))
-            .await;
-        self.started(started)
+        self.queue_job(move |store, emit| store.uninstall(&id, delete_data, emit))
+            .await
     }
 
-    async fn update(&self, id: &str) -> (String, String) {
-        let id = id.to_owned();
-        let started = self
-            .off_executor(move |store, emit| store.update(&id, emit))
-            .await;
-        self.started(started)
+    async fn update(
+        &self,
+        id: &str,
+        admin_id: &str,
+        admin_pin: &str,
+        seen: Vec<String>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> (String, String) {
+        let by = (admin_id, admin_pin);
+        self.queue_asked(Store::update, id, by, seen, &header, connection)
+            .await
     }
 
-    async fn rollback(&self, id: &str, commit: &str) -> (String, String) {
+    async fn rollback(
+        &self,
+        id: &str,
+        commit: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> (String, String) {
+        let admin = self.caller_is_admin(&header, connection).await;
         let (id, commit) = (id.to_owned(), commit.to_owned());
-        let started = self
-            .off_executor(move |store, emit| store.rollback(&id, &commit, emit))
-            .await;
-        self.started(started)
+        self.queue_job(move |store, emit| store.rollback(&id, &commit, admin, emit))
+            .await
     }
 
     async fn pause_job(&self, job: &str) -> String {
@@ -552,7 +629,7 @@ impl StoreIface {
         if status == crate::app::Status::Ok {
             // The catalogue gets the new source's apps: read again (remotes can be slow, the
             // reply does not wait) and tell the clients.
-            spawn_sync(self.store.clone(), self.events.clone());
+            read_again(self.store.clone(), self.events.clone()).detach();
         }
         status.as_str().to_owned()
     }
@@ -672,8 +749,8 @@ mod tests {
     struct Handle(Arc<FakeFlatpak>);
 
     impl Flatpak for Handle {
-        fn remote_apps(&self) -> Result<Vec<RemoteApp>, String> {
-            self.0.remote_apps()
+        fn remote_apps(&self, remote: &str) -> Result<Vec<RemoteApp>, String> {
+            self.0.remote_apps(remote)
         }
         fn installed(&self) -> Result<Vec<InstalledApp>, String> {
             self.0.installed()
@@ -686,6 +763,9 @@ mod tests {
         }
         fn appstream(&self, remote: &str) -> Option<Appstream> {
             self.0.appstream(remote)
+        }
+        fn appstream_version(&self, remote: &str) -> Option<String> {
+            self.0.appstream_version(remote)
         }
         fn metadata(&self, remote: &str, id: &str) -> Option<String> {
             self.0.metadata(remote, id)
@@ -792,7 +872,8 @@ mod tests {
             let _ = reached_tx.send(());
             let _ = release_rx.recv_timeout(Duration::from_secs(3));
         });
-        let mut slow = Box::pin(iface.install(RACER));
+        let mut slow =
+            Box::pin(iface.queue_job(|store, emit| store.install(RACER, Some(&[]), emit)));
         assert!(block_on(poll_once(&mut slow)).is_none());
         reached_rx.recv_timeout(Duration::from_secs(3)).unwrap();
         assert_eq!(block_on(iface.list_remotes()).len(), 1);
@@ -803,6 +884,126 @@ mod tests {
         // (The job thread starts 100 ms later; its progress events follow, so only the first
         // event is looked at.)
         assert_eq!(events.try_recv(), Ok(Event::InstalledChanged));
+    }
+
+    /// The PIN of an admin approves, as Profiles1 says; nobody's word for it does, nor silence.
+    #[test]
+    fn an_admin_or_an_admins_pin_approves() {
+        let (profiles1, bus) = ruya_contract_test::profiles1::Profiles1::new(&["p1", "p2"], &[]);
+        profiles1.admin("p1", "1234");
+        let ask = |admin, id, pin| block_on(approved(admin, &bus, id, pin));
+        assert!(ask(true, "", ""));
+        assert!(ask(false, "p1", "1234"));
+        assert!(!ask(false, "", ""));
+        assert!(!ask(false, "", "1234"));
+        assert!(!ask(false, "p1", "0000"));
+        assert!(!ask(false, "p1", ""));
+        assert!(!ask(false, "p2", "1234"), "a Standard profile");
+        let (_absent, bus) = ruya_contract_test::profiles1::Profiles1::absent();
+        assert!(!block_on(approved(false, &bus, "p1", "1234")));
+    }
+
+    /// The Store as the shell calls it, with nobody but an admin (`p1`, 1234) who may approve; RACER is
+    /// installed and harmless, and each app's remote brings a version that asks for all devices.
+    struct Gate {
+        profiles1: ruya_contract_test::profiles1::Profiles1,
+        events: Receiver<Event>,
+        _service: Connection,
+    }
+
+    impl Gate {
+        const PUZZLE: &'static str = "org.ruya.Puzzle";
+
+        /// `active` is the active profile: `p1`, or `p2`, a Standard one.
+        fn new(active: &str) -> Gate {
+            const DEVICES: &str = "[Context]\ndevices=all;\n";
+            let fake = FakeFlatpak::default()
+                .with_remote("ruyaos", "RuyaOS", true)
+                .with_app("ruyaos", Self::PUZZLE, 1)
+                .with_metadata(Self::PUZZLE, DEVICES)
+                .with_app("ruyaos", RACER, 1)
+                .with_metadata(RACER, DEVICES)
+                .with_installed("ruyaos", RACER, 1)
+                .with_installed_metadata(RACER, "[Context]\n")
+                .with_update(RACER);
+            let store: Shared = Arc::new(Store::new(Box::new(fake) as DynFlatpak));
+            store.refresh().unwrap();
+            let (sender, events) = async_channel::unbounded();
+            let (profiles1, service) =
+                ruya_contract_test::profiles1::Profiles1::new(&["p1", "p2"], &[]);
+            profiles1.admin("p1", "1234");
+            profiles1.activate(active);
+            let iface = StoreIface::new(store, sender, false);
+            assert!(block_on(service.object_server().at(OBJECT_PATH, iface)).unwrap());
+            Gate {
+                profiles1,
+                events,
+                _service: service,
+            }
+        }
+
+        /// The status of the method's reply; of a job it queued, the one the job ended with.
+        fn ends<B>(&mut self, method: &str, body: &B) -> String
+        where
+            B: zbus::export::serde::Serialize + zbus::zvariant::DynamicType,
+        {
+            let reply = self
+                .profiles1
+                .shell_calls(OBJECT_PATH, BUS_NAME, method, body);
+            let (status, job): (String, String) = reply.body().deserialize().unwrap();
+            if status != "ok" {
+                assert_eq!(job, "");
+                return status;
+            }
+            let ended = async {
+                loop {
+                    match self.events.recv().await.unwrap() {
+                        Event::Finished { job: id, status } if id == job => {
+                            return format!("job {}", status.as_str());
+                        }
+                        _ => {}
+                    }
+                }
+            };
+            let late = async {
+                async_io::Timer::after(Duration::from_secs(20)).await;
+                panic!("{method}: the job never ended")
+            };
+            block_on(futures_lite::future::or(ended, late))
+        }
+    }
+
+    /// The whole way of a call: who the caller is, whose PIN came along, what the admin was shown.
+    #[test]
+    fn a_standard_profile_gets_a_high_risk_version_with_an_admins_pin_only() {
+        let mut gate = Gate::new("p2");
+        let commit = "abcdef123456";
+        let devices = ["all-devices"];
+        assert_eq!(gate.ends("Rollback", &(RACER, commit)), "job forbidden");
+        for (method, id) in [("Install", Gate::PUZZLE), ("Update", RACER)] {
+            for (admin, pin) in [("", ""), ("p1", ""), ("p1", "0000"), ("p2", "1234")] {
+                let said = gate.ends(method, &(id, admin, pin, &devices[..]));
+                assert_eq!(said, "forbidden", "{method} by {admin:?} with {pin:?}");
+            }
+            // The right PIN, for a page that did not show what the app asks for, then for one that did.
+            let unseen = gate.ends(method, &(id, "p1", "1234", &["network"][..]));
+            assert_eq!(unseen, "job forbidden", "{method}");
+            let seen = gate.ends(method, &(id, "p1", "1234", &devices[..]));
+            assert_eq!(seen, "job ok", "{method}");
+        }
+    }
+
+    #[test]
+    fn an_active_admin_needs_no_pin() {
+        let mut gate = Gate::new("p1");
+        let seen = &["all-devices"][..];
+        assert_eq!(gate.ends("Rollback", &(RACER, "abcdef123456")), "job ok");
+        assert_eq!(
+            gate.ends("Install", &(Gate::PUZZLE, "", "", seen)),
+            "job ok"
+        );
+        let mut gate = Gate::new("p1");
+        assert_eq!(gate.ends("Update", &(RACER, "", "", seen)), "job ok");
     }
 
     #[test]

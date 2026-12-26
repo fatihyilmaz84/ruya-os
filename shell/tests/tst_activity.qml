@@ -812,7 +812,7 @@ Item {
             openGamePage(chess)
             tryCompare(tc.shell, "currentPage", "activityGame")
             verifyFocusOnTop("appDetail", "the game page")
-            Store.update(chess)
+            Store.update(chess, "", "", ["all-devices"])
             tryVerify(() => Store.jobs[chess] !== undefined, 2000, "progress arrived")
             Store.mockPauseJobs(true)                    // the update stands still
             tryVerify(() => find("detailPrimary").dimmed)

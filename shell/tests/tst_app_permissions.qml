@@ -69,7 +69,7 @@ Item {
         function signInAdmin() { signIn("p1", "1234") }
 
         function installStream() {
-            Store.install(stream)
+            Store.install(stream, "", "", ["all-devices"])
             tryVerify(() => Store.installed.some(a => a.id === tc.stream), 5000, "Game Streamer installed")
         }
 
@@ -248,7 +248,7 @@ Item {
         }
 
         function installTools() {
-            Store.install(tc.tools)
+            Store.install(tc.tools, "", "", ["host-files", "session-bus"])
             tryVerify(() => Store.installed.some(a => a.id === tc.tools), 5000, "Dev Tools installed")
         }
 

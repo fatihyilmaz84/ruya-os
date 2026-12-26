@@ -24,16 +24,14 @@ void JobBook::endCall()
 
 void JobBook::replay(const QString &job, const QString &app)
 {
-    const QList<Signal> early = m_early.take(job);
-    for (const Signal &e : early) {
-        if (e.finished) {
-            m_apps.remove(job);
-            emit jobFinished(app, e.status);
-        } else {
-            StoreJob record = e.record;
-            record.appId = app;
-            emit jobChanged(app, record);
-        }
+    Early early = m_early.take(job);
+    if (early.record) {
+        early.record->appId = app;
+        emit jobChanged(app, *early.record);
+    }
+    if (early.ended) {
+        m_apps.remove(job);
+        emit jobFinished(app, *early.ended);
     }
 }
 
@@ -65,7 +63,7 @@ void JobBook::onChanged(const StoreJob &record)
         mapped.appId = it.value();
         emit jobChanged(it.value(), mapped);
     } else if (m_calls > 0) {
-        m_early[record.id].append(s);
+        m_early[record.id].record = record;
     }
 }
 
@@ -77,7 +75,7 @@ void JobBook::onFinished(const QString &job, const QString &status)
     if (!app.isEmpty())
         emit jobFinished(app, status);
     else if (m_calls > 0)
-        m_early[job].append(s);
+        m_early[job].ended = status;
 }
 
 quint64 JobBook::listSent()

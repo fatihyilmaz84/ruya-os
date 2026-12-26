@@ -7,6 +7,8 @@
 #include <QDBusPendingReply>
 #include <QDBusVariant>
 
+#include <limits>
+
 namespace {
 const QString Service = QStringLiteral("org.ruyaos.Store1");
 const QString Path = QStringLiteral("/org/ruyaos/Store1");
@@ -98,6 +100,7 @@ AppInfo toApp(const QVariantMap &d)
     a.compatible = d.value(QStringLiteral("compatible"), true).toBool(); // an older service: everything fits
     a.minApiLevel = d.value(QStringLiteral("min_api_level")).toInt();
     a.permissions = strings(d.value(QStringLiteral("permissions")));
+    a.permissionsKnown = d.value(QStringLiteral("permissions_known")).toBool();
     a.newPermissions = strings(d.value(QStringLiteral("new_permissions")));
     a.installedSize = d.value(QStringLiteral("installed_size")).toULongLong();
     a.downloadSize = d.value(QStringLiteral("download_size")).toULongLong();
@@ -237,12 +240,17 @@ void DBusStoreBackend::getApp(const QString &id)
     });
 }
 
+// Install and Update ask the app's source for its permissions before they answer. However slow it is, a call given up on
+// would read as a failure while the service goes on and queues the job: no limit (libdbus' DBUS_TIMEOUT_INFINITE). When
+// the service goes away the bus answers with an error.
+static constexpr int JobCallMs = std::numeric_limits<int>::max();
+
 void DBusStoreBackend::startJob(const QString &method, const QString &id, const QVariantList &args)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, method);
     msg.setArguments(args);
     jobBook().callSent(); // signals of the job it names may arrive before its reply (JobBook.h)
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg, JobCallMs), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, method, id](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         QDBusPendingReply<QString, QString> reply = *w;
@@ -264,9 +272,10 @@ void DBusStoreBackend::startJob(const QString &method, const QString &id, const 
     });
 }
 
-void DBusStoreBackend::install(const QString &id)
+void DBusStoreBackend::install(const QString &id, const QString &adminId, const QString &adminPin,
+                               const QStringList &seen)
 {
-    startJob(QStringLiteral("Install"), id, {id});
+    startJob(QStringLiteral("Install"), id, {id, adminId, adminPin, seen});
 }
 
 void DBusStoreBackend::uninstall(const QString &id, bool deleteData)
@@ -274,9 +283,10 @@ void DBusStoreBackend::uninstall(const QString &id, bool deleteData)
     startJob(QStringLiteral("Uninstall"), id, {id, deleteData});
 }
 
-void DBusStoreBackend::update(const QString &id)
+void DBusStoreBackend::update(const QString &id, const QString &adminId, const QString &adminPin,
+                               const QStringList &seen)
 {
-    startJob(QStringLiteral("Update"), id, {id});
+    startJob(QStringLiteral("Update"), id, {id, adminId, adminPin, seen});
 }
 
 void DBusStoreBackend::getPermissions(const QString &id)

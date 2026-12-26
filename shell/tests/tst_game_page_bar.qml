@@ -511,6 +511,23 @@ Item {
             compare(Notifications.model.count, 1, "and no toast repeats it")
         }
 
+        // That Update takes a second press answers the first one: a toast says it where the header can't.
+        function test_a_second_press_the_header_cannot_ask_for_is_a_toast() {
+            Display.setUiScale(200)
+            DeviceSettings.language = "tr"              // two lines
+            start("chess")
+            open({ id: "flatpak:org.example.Chess" })
+            const header = part("detailHeader")
+            clearToasts()
+            page().detailsReady = false                 // the mock answers at once
+            page().press("update")
+            Store.loadApp("org.example.Chess")
+            tryCompare(Notifications.model, "count", 1, 2000)
+            compare(header.lostStatus?.name, "detailPressAgain")
+            compare(Notifications.model.get(0).text, "Bu uygulamanın neler yapabildiğine bakın, sonra Güncelle düğmesine yeniden basın.")
+            verify(!page().working)
+        }
+
         // A dimmed button says the reason itself where its line has no room, and the hint bar names A; with room the line is enough. It is the
         // reason, whatever else the header says or cannot say.
         function test_a_dimmed_button_says_the_lost_reason_data() {

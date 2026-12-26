@@ -846,7 +846,7 @@ STATEOF
     case "$out" in 's "ok"') ok "test remote added";; *) bad "AddRemote: $out"; kill "$mon" 2>/dev/null; usage_clean; return;; esac
     n=0
     until as_shell busctl --system call "$store_svc" "$store_path" "$store_svc" Search sa{sv} "UsageTestApp" 0 | grep -q "$usage_app" || [ "$n" -ge 90 ]; do sleep 1; n=$((n + 1)); done
-    out="$(as_shell busctl --system call "$store_svc" "$store_path" "$store_svc" Install s "$usage_app")"
+    out="$(as_shell busctl --system call "$store_svc" "$store_path" "$store_svc" Install sssas "$usage_app" "" "" 0)"
     echo "Install: $out"
     n=0
     until flatpak list --system --app --columns=application 2>/dev/null | grep -qx "$usage_app" || [ "$n" -ge 180 ]; do sleep 1; n=$((n + 1)); done

@@ -1,6 +1,7 @@
 //! A stand-in for Profiles1 on a connected pair, no bus: what a service that follows it
 //! (`ruya-profiles-client`) reads, does and leaves alone (ADR-062). The test sets the answers and
-//! sends the signals; [`Profiles1::calls`] says what the service asked.
+//! sends the signals; [`Profiles1::calls`] says what the service asked. [`Profiles1::shell_calls`]
+//! calls the service as the shell does.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -10,7 +11,7 @@ use zbus::connection::{socket::Channel, Builder};
 use zbus::message::Type;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::DynamicType;
-use zbus::{fdo, interface, Connection, MessageStream};
+use zbus::{fdo, interface, Connection, Message, MessageStream};
 
 const NAME: &str = "org.ruyaos.Profiles1";
 const PATH: &str = "/org/ruyaos/Profiles1";
@@ -30,6 +31,8 @@ struct Answers {
     guests_of_read: List,
     /// ListGuests answers while it can take this.
     guests_gate: Arc<async_lock::Mutex<()>>,
+    /// The one admin and its PIN, for VerifyAdmin.
+    admin: Option<(String, String)>,
 }
 
 /// ListProfiles' record: id, name, avatar colour, role, has PIN.
@@ -37,19 +40,45 @@ type Profile = (String, String, String, String, bool);
 
 struct Served(Arc<Mutex<Answers>>);
 
+/// The shell's bus name and uid (no root).
+const SHELL: &str = ":1.7";
+const SHELL_UID: u32 = 960;
+
+/// The one method of the bus a service checks its caller with.
+struct Bus;
+
+#[interface(name = "org.freedesktop.DBus")]
+impl Bus {
+    #[zbus(name = "GetConnectionUnixUser")]
+    fn get_connection_unix_user(&self, name: &str) -> fdo::Result<u32> {
+        if name == SHELL {
+            Ok(SHELL_UID)
+        } else {
+            Err(fdo::Error::NameHasNoOwner(name.into()))
+        }
+    }
+}
+
 #[interface(name = "org.ruyaos.Profiles1")]
 impl Served {
     fn list_profiles(&self) -> fdo::Result<Vec<Profile>> {
-        let ids = {
+        let (ids, admin) = {
             let mut answers = self.0.lock().unwrap();
             answers.guests_of_read = answers.guests.clone();
-            answers.profiles.clone()
+            (answers.profiles.clone(), answers.admin.clone())
+        };
+        let role = |id: &str| match &admin {
+            Some((admin, _)) if admin == id => "admin",
+            _ => "standard",
         };
         let ids = ids.ok_or_else(|| fdo::Error::Failed("the store is unreadable".into()))?;
         let text = str::to_owned;
         Ok(ids
             .into_iter()
-            .map(|id| (id, text("Player"), text("#5b8def"), text("standard"), false))
+            .map(|id| {
+                let role = text(role(&id));
+                (id, text("Player"), text("#5b8def"), role, false)
+            })
             .collect())
     }
 
@@ -62,6 +91,17 @@ impl Served {
             .into_iter()
             .map(|id| (id, "#5b8def".into(), 1))
             .collect())
+    }
+
+    /// As Profiles1: `not-allowed` for one that is no admin, `wrong-pin` for another PIN.
+    fn verify_admin(&self, admin_id: &str, admin_pin: &str) -> (String, u32, u32) {
+        let answers = self.0.lock().unwrap();
+        let answer = |status: &str, left| (status.to_owned(), left, 0);
+        match &answers.admin {
+            Some((id, pin)) if id == admin_id && pin == admin_pin => answer("ok", 0),
+            Some((id, _)) if id == admin_id => answer("wrong-pin", 4),
+            _ => answer("not-allowed", 0),
+        }
     }
 
     #[zbus(property)]
@@ -94,16 +134,19 @@ impl Profiles1 {
             let end = Builder::authenticated_socket(socket, guid.clone()).unwrap();
             end.p2p()
         };
-        // Something served from the start: only then is every call answered, one to Profiles1 with
-        // an error while it is absent, as a bus answers for a name nobody owns.
+        // Something served from the start, at both ends: a connection answers calls only from the first
+        // object on, and loses what came before. One to Profiles1 is answered with an error while it is
+        // absent, as a bus answers for a name nobody owns.
         let here = end(here).serve_at("/", Nothing).unwrap();
+        let there = end(there).serve_at("/", Nothing).unwrap();
+        let here = here.serve_at("/org/freedesktop/DBus", Bus).unwrap();
         let connection = zbus::block_on(here.build()).unwrap();
         let profiles1 = Profiles1 {
             messages: MessageStream::from(&connection),
             connection,
             answers: Arc::default(),
         };
-        (profiles1, zbus::block_on(end(there).build()).unwrap())
+        (profiles1, zbus::block_on(there.build()).unwrap())
     }
 
     /// The stand-in with these kept profiles and temporary guests.
@@ -127,6 +170,11 @@ impl Profiles1 {
         let mut answers = self.answers.lock().unwrap();
         answers.profiles = own(profiles);
         answers.guests = own(guests);
+    }
+
+    /// `id` is an admin with this PIN from now on.
+    pub fn admin(&self, id: &str, pin: &str) {
+        self.answers.lock().unwrap().admin = Some((id.into(), pin.into()));
     }
 
     /// ListGuests gets no answer until the guard is dropped: the test acts between the two lists.
@@ -177,6 +225,36 @@ impl Profiles1 {
         zbus::block_on(self.connection.send(&signal)).unwrap();
     }
 
+    /// Calls a method the service serves, as the shell, and returns the reply (an error reply too). What
+    /// the service sent up to it is read, as by [`Profiles1::calls`].
+    pub fn shell_calls<B>(&mut self, path: &str, interface: &str, method: &str, body: &B) -> Message
+    where
+        B: zbus::export::serde::Serialize + DynamicType,
+    {
+        let call = Message::method_call(path, method)
+            .and_then(|call| call.interface(interface))
+            .and_then(|call| call.sender(SHELL))
+            .and_then(|call| call.build(body))
+            .unwrap();
+        let serial = call.primary_header().serial_num();
+        let (connection, messages) = (&self.connection, &mut self.messages);
+        let reply = async {
+            connection.send(&call).await.unwrap();
+            while let Some(message) = messages.next().await {
+                let message = message.unwrap();
+                if message.header().reply_serial() == Some(serial) {
+                    return message;
+                }
+            }
+            panic!("the pair closed before {method} was answered")
+        };
+        let late = async {
+            async_io::Timer::after(DEADLINE).await;
+            panic!("the service never answered {method}")
+        };
+        zbus::block_on(future::or(reply, late))
+    }
+
     /// The names of the messages of `kind` from the service up to and with its next `last`.
     fn until(&mut self, kind: Type, last: &str) -> Vec<String> {
         let messages = &mut self.messages;
@@ -225,6 +303,15 @@ impl Profiles1 {
 mod tests {
     use super::*;
 
+    /// Whatever the service has served by then: one that has served nothing yet refuses the call.
+    #[test]
+    fn a_call_sent_at_once_is_answered() {
+        let (mut profiles1, _service) = Profiles1::absent();
+        let reply =
+            profiles1.shell_calls("/org/ruyaos/Store1", "org.ruyaos.Store1", "Rollback", &());
+        assert_eq!(reply.message_type(), Type::Error);
+    }
+
     #[test]
     fn the_stand_in_serves_the_contract_s_members() {
         let not_served = [
@@ -237,7 +324,6 @@ mod tests {
             "SetPin",
             "RenameProfile",
             "DeleteProfile",
-            "VerifyAdmin",
         ];
         let served = Served(Arc::default());
         crate::assert_serves("org.ruyaos.Profiles1.xml", &served, &not_served);

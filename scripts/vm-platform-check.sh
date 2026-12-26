@@ -1065,6 +1065,9 @@ done; done
 (read -r l < "$RUYA_FLOOR_DL/ruya-floor-in" && [ "$l" = in ] && echo out > "$RUYA_FLOOR_DL/ruya-floor-out") 2>/dev/null && echo "kept download"
 echo "probe end"'
 sf_call() { as_shell busctl --system call "$sf_store" "$sf_spath" "$sf_store" "$@" 2>&1; }
+# As root, an admin to the Store: the fixtures ask for high-risk folders, which the shell of a Standard profile gets only
+# with an admin's PIN (RUY-2315). An approval covers what it names (RUY-2312).
+sf_queue_install() { busctl --system call "$sf_store" "$sf_spath" "$sf_store" Install sssas "$1" "" "" 3 all-devices host-files session-bus 2>&1; }
 
 # One fixture of the signed repository, built under $work/floor/<dir> and exported into it: $1 the app id, $2 the
 # directory, then the build-finish options it asks for (--filesystem=..., --talk-name=...).
@@ -1117,7 +1120,7 @@ sf_setup() {
 sf_install_one() {
     local n=0 out
     until sf_call Search 'sa{sv}' "$2" 0 | grep -qF "$1" || [ "$n" -ge 60 ]; do sleep 1; n=$((n + 1)); done
-    out="$(sf_call Install s "$1")"
+    out="$(sf_queue_install "$1")"
     echo "$out" | grep -q '^ss "ok"' && ok "Store1.Install of the $3: $out" || { bad "Store1.Install of $1: $out"; return 1; }
     n=0
     until flatpak info --system "$1" >/dev/null 2>&1 || [ "$n" -ge 120 ]; do sleep 1; n=$((n + 1)); done
@@ -1470,7 +1473,7 @@ gr_run() {
     for a in One Two Blank Drive; do for c in plain session; do "gr_$c" "case $a $c" "$a"; done; done
     echo "canary $(cat "$home/.ruya-grants-target/canary" 2>&1), $(ls -A "$home/.ruya-grants-target" | wc -l) file"
     # The refused pair: its job ends, by a failure that names both entries.
-    c="$(sf_call Install s "${gr_ns}Pair")"; echo "pair install $c"
+    c="$(sf_queue_install "${gr_ns}Pair")"; echo "pair install $c"
     wait_for 60 gr_job_over
     echo "pair job $(gr_job)"
     flatpak info --system "${gr_ns}Pair" >/dev/null 2>&1 && echo "pair installed" || echo "pair not installed"

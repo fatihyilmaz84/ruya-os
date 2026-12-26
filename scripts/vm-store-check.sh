@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# modes: check clean downloads playmanaged reboot-jobs reboot-jobs-verify security perms
+# modes: check clean downloads offline offline-run offline-result playmanaged reboot-jobs reboot-jobs-verify security perms
 # Checks ruya-store (org.ruyaos.Store1, T-134) inside a running VM, as root. It builds a tiny signed
 # Flatpak repository (one runtime, one app, no download), adds it through the service and drives
 # install / uninstall over the system bus. Copy and run:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-store-check.sh root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-store-check.sh [check|downloads|playmanaged|perms|security|clean]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-store-check.sh [check|downloads|playmanaged|perms|offline|offline-result|security|clean]
+# `offline` (RUY-2312; needs the Internet once, before) also wants its two libs next to the script:
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-offline.sh scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/
+# It turns networking off, removes Flatpak's summary cache (as the prune at the end of any uninstall does) and starts
+# ruya-store as a boot without a link does: the catalogue is the last known one, also without the service's own record of
+# the last read; with networking on it is read again and CatalogChanged tells it. Runs detached (lib/vm-offline.sh: the
+# session may end with the network; then ask with `offline-result`); only `offline` starts `offline-run`.
 # `reboot-jobs` and `reboot-jobs-verify` (RUY-2118) are the two halves of `vm-reboot-check.ps1 -Jobs`: a paused, a running and
 # a queued install go down with the system, and the next boot says what became of each.
 # Works with or without a saved profile: "AddRemote by the shell" is forbidden when no admin profile
@@ -360,7 +366,7 @@ dl_serve() {
 # dl_install <app>: Install, and the job's id in $newjob; exits when it is refused.
 dl_install() {
     local out
-    out="$(dl_call Install s "$1")"
+    out="$(dl_call Install sssas "$1" "" "" 0)"
     newjob="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$newjob" ] && ok "Install of $1 queued $newjob" || { bad "Install of $1: $out"; exit 1; }
 }
@@ -476,7 +482,119 @@ playmanaged_clean() {
     rm -rf "$pwork"
 }
 
+# --- offline (RUY-2312): a start without a network keeps the catalogue
+here="$(cd "$(dirname "$0")" && pwd)"
+offline_unit=ruya-store-offline.service
+offline_log="${STORE_OFFLINE_LOG:-/var/tmp/ruya-store-offline.log}"
+# How long each of the four waits for a catalogue may take, in seconds by the clock: before networking goes off, without it,
+# without the record too, and after it came back (a read of Flathub, with its AppStream data). With offline_quiet and a last
+# poll each that hangs (busctl gives up after 25 s) they stay well inside the unit's RuntimeMaxSec (lib/vm-offline.sh), which
+# test-vm-checks.sh holds them to.
+offline_waits="${STORE_OFFLINE_WAITS:-120 60 120 240}"
+offline_quiet="${STORE_OFFLINE_QUIET:-75}"        # longer than the first retry waits (reread.rs, RETRIES)
+offline_work="${STORE_OFFLINE_WORK:-/var/tmp/ruya-store-offline}"
+offline_least="${STORE_OFFLINE_LEAST:-1000}"      # Flathub has 3,600 apps
+store_state="${STORE_STATE:-/var/lib/ruya-store}"
+summaries="${STORE_SUMMARIES:-/var/lib/flatpak/repo/tmp/cache/summaries}"
+offline_mon=""
+
+# store_catalogue <file>: every app of the catalogue as "<id> <download size, 0 unknown> <name>", sorted.
+store_catalogue() {
+    busctl --system --json=short call "$svc" "$path" "$ifc" Search 'sa{sv}' "" 0 2>/dev/null | python3 -c '
+import json, sys
+try:
+    apps = json.load(sys.stdin)["data"][0]
+except ValueError:
+    sys.exit(0)
+of = lambda a, k, d: a.get(k, {}).get("data", d)
+out = sorted("%s %d %s\n" % (of(a, "id", ""), of(a, "download_size", 0), of(a, "name", "")) for a in apps)
+sys.stdout.buffer.write("".join(out).encode())
+' > "$1"
+}
+# Of such a file: how many apps have a name of their own (not the last part of the id), and how many a size.
+store_named() { awk '{ n = split($1, p, "."); name = $0; sub(/^[^ ]+ [^ ]+ /, "", name); if (name != p[n]) c++ } END { print c + 0 }' "$1"; }
+store_sized() { awk '$2 > 0 { c++ } END { print c + 0 }' "$1"; }
+store_enough() { store_catalogue "$1"; [ "$("store_$2" "$1")" -ge "$offline_least" ]; }
+# store_settled <n> <file> named|sized: waits, as long as the n-th of offline_waits, until enough apps of the catalogue are;
+# leaves the last one read in the file.
+store_settled() { wait_for "$(echo "$offline_waits" | cut -d' ' -f"$1")" store_enough "$2" "$3"; }
+store_said() { journalctl -u ruya-store --since "$1" -o cat --no-pager 2>/dev/null | grep -c "$2"; }
+offline_clean() {
+    [ -n "$offline_mon" ] && kill "$offline_mon" 2>/dev/null
+    rm -rf "${offline_work:?}"
+}
+
+check_offline() {
+    local w="$offline_work" since pid app said i
+    rm -rf "${w:?}"; mkdir -p "$w"
+    if store_settled 1 "$w/online" sized; then ok "with a network the catalogue has $(wc -l < "$w/online") apps, $(store_sized "$w/online") with a size"
+    else bad "no catalogue to lose: $(wc -l < "$w/online") apps, $(store_sized "$w/online") with a size (needs the Internet)"; return; fi
+    offline_begin || { bad "$offline_said"; return; }
+    ok "networking is off"
+
+    echo "--- a start without a network"
+    systemctl stop ruya-store
+    rm -f "$summaries"/flathub*
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    systemctl start ruya-store
+    store_settled 2 "$w/offline" named || :
+    if cmp -s "$w/online" "$w/offline"; then ok "the catalogue is the last known one, names and sizes"
+    else bad "the catalogue has $(wc -l < "$w/offline") apps, $(store_named "$w/offline") with a name; first other line: $(diff "$w/online" "$w/offline" | sed -n 2p)"; fi
+    active_role
+    app="$(awk '$2 > 0 { print $1 }' "$w/online" | while read -r a; do [ -e "/var/lib/flatpak/app/$a" ] || { echo "$a"; break; }; done)"
+    said="$(as_shell busctl --system call "$svc" "$path" "$ifc" Install sssas "$app" "" "" 0 2>&1)"
+    if [ "$role" = admin ]; then echo "info: an admin is signed in, whom Install does not ask for a PIN: not looked at"
+    else case "$said" in 'ss "permissions-unknown" ""'*) ok "Install of $app without an admin's PIN: permissions-unknown" ;; *) bad "Install of $app without an admin's PIN: $said" ;; esac; fi
+    sleep "$offline_quiet"
+    said="$(store_said "$since" 'not every remote can be read')"
+    [ "$said" = 1 ] && ok "the journal says once that the remotes cannot be read" || bad "the journal says $said times that the remotes cannot be read"
+
+    echo "--- and without the record of the last read"
+    systemctl stop ruya-store
+    rm -f "$store_state/last-read.json"
+    systemctl start ruya-store
+    if store_settled 3 "$w/bare" named; then ok "$(store_named "$w/bare") apps have the name their AppStream data gives"
+    else bad "only $(store_named "$w/bare") of $(wc -l < "$w/bare") apps have a name"; fi
+    said="$(store_sized "$w/bare")"
+    [ "$said" = 0 ] && ok "no size is made up" || bad "$said apps have a size nobody has read"
+    said="$(busctl --system call "$svc" "$path" "$ifc" Install sssas "$app" "" "" 0 2>&1)"
+    case "$said" in 'ss "unknown-app" ""'*) ok "Install of $app, which no remote has listed: unknown-app" ;; *) bad "Install of $app: $said" ;; esac
+
+    echo "--- the network comes"
+    pid="$(systemctl show -P MainPID ruya-store)"
+    busctl --system --json=short monitor "$svc" > "$w/signals.log" 2>/dev/null &
+    offline_mon=$!
+    sleep 1
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    i="$SECONDS"
+    nmcli networking on
+    if store_settled 4 "$w/again" sized; then ok "the remotes were read again $((SECONDS - i)) s after networking was turned on"
+    else bad "$((SECONDS - i)) s after networking was turned on $(store_sized "$w/again") apps have a size"; fi
+    for i in 1 2 3 4 5; do   # vmt-wait: RUY-2312 the monitor writes a moment after the catalogue is there
+        grep -Eq '"member": ?"CatalogChanged"' "$w/signals.log" && break
+        sleep 1
+    done
+    grep -Eq '"member": ?"CatalogChanged"' "$w/signals.log" && ok "CatalogChanged told it" || bad "no CatalogChanged"
+    said="$(store_said "$since" 'the remotes are read again')"
+    [ "$said" = 1 ] && ok "the journal says once that they are read again" || bad "the journal says $said times that they are read again"
+    said="$(systemctl show -P MainPID ruya-store)"
+    [ -n "$pid" ] && [ "$said" = "$pid" ] && ok "without a restart of the service" || bad "ruya-store's process was '$pid', is '$said'"
+}
+
 case "${1:-check}" in
+offline|offline-run|offline-result)
+    . "$here/lib/vm-offline.sh" && . "$here/lib/vm-wait.sh" \
+        || { echo "FAIL: lib/vm-offline.sh and lib/vm-wait.sh must be next to this script"; exit 1; }
+    ;;
+esac
+
+case "${1:-check}" in
+offline) offline_start; exit ;;
+offline-result) offline_result; exit ;;
+offline-run)
+    trap 'nmcli networking on; offline_clean' EXIT
+    check_offline
+    ;;
 security)
     echo "unit hardening: scripts/vm-security-check.sh (one place, with a baseline)"
     ;;
@@ -508,7 +626,7 @@ downloads)
     rss_before="$(store_rss)"
 
     echo "--- bytes and rate"
-    out="$(dl_call Install s "$dapp")"
+    out="$(dl_call Install sssas "$dapp" "" "" 0)"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$job" ] && ok "Install queued $job" || { bad "Install: $out"; exit 1; }
     dl_wait "$job" 60 '$1 == "running" && $3 > 4000000 && $4 > 0 && $5 > 100000000' \
@@ -534,7 +652,7 @@ downloads)
 
 
     echo "--- a paused job does not hold the queue; cancel another"
-    out="$(dl_call Install s "$dapp2")"
+    out="$(dl_call Install sssas "$dapp2" "" "" 0)"
     job2="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$job2" ] && ok "Install queued $job2" || bad "Install of the second app: $out"
     dl_wait "$job2" 60 '$1 == "running" && $3 > 0' && ok "the second job runs while the first is paused" || bad "the second job never ran"
@@ -568,7 +686,7 @@ downloads)
 
     echo "--- SIGKILL mid-pull: the staged objects survive, nothing deployed is damaged"
     sent_before="$(served_bytes)"
-    out="$(dl_call Install s "$dapp3")"
+    out="$(dl_call Install sssas "$dapp3" "" "" 0)"
     job3="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$job3" ] && ok "Install queued $job3" || bad "Install of the third app: $out"
     dl_wait "$job3" 120 '$1 == "running" && $3 > 20000000' && ok "the third install is pulling (bytes_done above 20 MB)" || bad "the third install never pulled 20 MB"
@@ -587,7 +705,7 @@ downloads)
     dmon=$!
     sleep 2
     sent_mark="$(served_bytes)"
-    out="$(dl_call Install s "$dapp3")"
+    out="$(dl_call Install sssas "$dapp3" "" "" 0)"
     job4="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$job4" ] && ok "Install queued $job4 again" || bad "the reinstall: $out"
     fin4="$(wait_job_in "$dwork/signals.log" "$job4" 300)" || fin4=""
@@ -690,7 +808,7 @@ playmanaged)
     case "$probe_before" in *"net="*) ok "the app starts before the calls: $probe_before";; *) bad "the app does not start: '$probe_before'";; esac
 
     jobs_before="$(perms_call ListJobs | grep -o "$papp" | wc -l)"
-    for call in "Uninstall sb $papp true" "Uninstall sb $papp false" "Update s $papp" "Install s $papp" "Rollback ss $papp abcdef123456"; do
+    for call in "Uninstall sb $papp true" "Uninstall sb $papp false" "Update sssas $papp none none 0" "Install sssas $papp none none 0" "Rollback ss $papp abcdef123456"; do
         # shellcheck disable=SC2086
         got="$(perms_call $call | store_status_of)"
         [ "$got" = play-managed ] && ok "$call: play-managed" || bad "$call: '$got'"
@@ -701,7 +819,7 @@ playmanaged)
     probe_after="$(perms_probe)"
     case "$probe_after" in *"net="*) ok "the app still starts: $probe_after";; *) bad "the app no longer starts: '$probe_after'";; esac
     # The other answers are the Store's own still.
-    other="$(perms_call Update s "${fixture_ns}.NoSuchApp" | store_status_of)"
+    other="$(perms_call Update sssas "${fixture_ns}.NoSuchApp" "" "" 0 | store_status_of)"
     [ "$other" = unknown-app ] && ok "an unknown app is still unknown-app" || bad "Update of an unknown app: '$other'"
     # What Play1.Remove does: `flatpak uninstall`. The commit stays in the remote, so the catalogue still offers the
     # app and Install of it is still Play1's.
@@ -710,7 +828,7 @@ playmanaged)
     n=0
     while perms_call ListInstalled | grep -q "$papp" && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
     perms_call ListInstalled | grep -q "$papp" && bad "the Store still lists the removed app" || ok "the Store no longer lists the removed app"
-    got="$(perms_call Install s "$papp" | store_status_of)"
+    got="$(perms_call Install sssas "$papp" "" "" 0 | store_status_of)"
     [ "$got" = play-managed ] && ok "Install of the removed app: play-managed" || bad "Install of the removed app: '$got'"
     flatpak list --system --app --columns=application | grep -qx "$papp" && bad "the Store installed the removed app" || ok "the removed app stays removed"
     ;;
@@ -728,7 +846,14 @@ perms)
     esac
     n=0
     until perms_call Search sa{sv} "TestPerms" 0 | grep -q "$papp" || [ "$n" -ge 120 ]; do sleep 1; n=$((n + 1)); done
-    out="$(perms_call Install s "$papp")"
+    # RUY-2315: it asks for all devices and the session bus.
+    active_role
+    if [ "$role" = admin ]; then echo "info: an admin is signed in, whom Install does not ask for a PIN: not looked at"
+    else
+        got="$(as_shell busctl --system call "$svc" "$path" "$ifc" Install sssas "$papp" "" "" 0 2>&1 | store_status_of)"
+        [ "$got" = forbidden ] && ok "Install by the shell without an admin's PIN: forbidden" || bad "Install by the shell without an admin's PIN: '$got'"
+    fi
+    out="$(perms_call Install sssas "$papp" "" "" 2 all-devices session-bus)"
     case "$out" in 'ss "ok"'*) ok "Install queued";; *) bad "Install: $out";; esac
     n=0
     until perms_call ListInstalled | grep -q "$papp" || [ "$n" -ge 180 ]; do sleep 1; n=$((n + 1)); done
@@ -950,7 +1075,7 @@ for r in json.load(sys.stdin)["data"][0]:
 ' "$fut")"
     [ "$rec" = "compatible=false" ] && ok "Search carries compatible=false for $fut" || bad "Search compatible of $fut: '$rec'"
     # RUY-634: the service, not the shell's button, refuses it; no job appears.
-    case "$(as_shell busctl --system call "$svc" "$path" "$ifc" Install s "$fut")" in 'ss "incompatible" ""'*) ok "Install of $fut: incompatible";; *) bad "Install of $fut was not refused as incompatible";; esac
+    case "$(as_shell busctl --system call "$svc" "$path" "$ifc" Install sssas "$fut" "" "" 0)" in 'ss "incompatible" ""'*) ok "Install of $fut: incompatible";; *) bad "Install of $fut was not refused as incompatible";; esac
     as_shell busctl --system call "$svc" "$path" "$ifc" ListJobs | grep -q "$fut" && bad "the refused Install left a job" || ok "no job for the refused Install"
     case "$(busctl --system call "$svc" "$path" "$ifc" GetApp s org.nope.Missing)" in 'sa{sv} "unknown-app"'*) ok "GetApp of an unknown id";; *) bad "GetApp unknown";; esac
 
@@ -976,11 +1101,11 @@ for r in json.load(sys.stdin)["data"][0]:
         prev="$cur"; sleep 5; n=$((n + 1))
     done
     sig_before="$(wc -l < "$work/signals.log")"
-    out="$(as_shell busctl --system call "$svc" "$path" "$ifc" Install s "$app")"
+    out="$(as_shell busctl --system call "$svc" "$path" "$ifc" Install sssas "$app" "" "" 0)"
     echo "$out"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$job" ] && ok "Install queued $job" || bad "Install: $out"
-    out2="$(as_shell busctl --system call "$svc" "$path" "$ifc" Install s "$app")"
+    out2="$(as_shell busctl --system call "$svc" "$path" "$ifc" Install sssas "$app" "" "" 0)"
     echo "second Install while the first runs: $out2"
     case "$out2" in 'ss "busy"'*|'ss "already-installed"'*) ok "a second Install is busy or already-installed";; *) bad "second Install: $out2";; esac
     fin="$(wait_job "$job" 180)" && ok "JobFinished arrived" || bad "no JobFinished within 180 s"
@@ -1005,8 +1130,8 @@ for r in json.load(sys.stdin)["data"][0]:
     inst="$(as_shell busctl --system call "$svc" "$path" "$ifc" ListInstalled)"
     echo "$inst" | grep -q "$app" && ok "ListInstalled shows the app" || bad "ListInstalled misses the app"
     flatpak list --system --app --columns=application,origin | grep "$app" && ok "flatpak agrees" || bad "flatpak does not list it"
-    case "$(as_shell busctl --system call "$svc" "$path" "$ifc" Install s "$app")" in 'ss "already-installed"'*) ok "Install again: already-installed";; *) bad "Install again";; esac
-    case "$(as_shell busctl --system call "$svc" "$path" "$ifc" Update s "$app")" in 'ss "no-update"'*) ok "Update: no-update";; *) bad "Update status";; esac
+    case "$(as_shell busctl --system call "$svc" "$path" "$ifc" Install sssas "$app" "" "" 0)" in 'ss "already-installed"'*) ok "Install again: already-installed";; *) bad "Install again";; esac
+    case "$(as_shell busctl --system call "$svc" "$path" "$ifc" Update sssas "$app" "" "" 0)" in 'ss "no-update"'*) ok "Update: no-update";; *) bad "Update status";; esac
 
     # With Flathub's catalogue (thousands of apps) the shell needs a while to read it again after
     # every InstalledChanged: wait until it shows the app before it is uninstalled.
@@ -1044,7 +1169,7 @@ for r in json.load(sys.stdin)["data"][0]:
     echo "--- a reserved runtime (RUY-1668, ADR-048 A15 amendment (l).6)"
     grep -qx "prefix org.fedoraproject.Platform.GL." /usr/share/ruyaos/flatpak/reserved-refs \
         && ok "the image reserves the prefix org.fedoraproject.Platform.GL." || bad "/usr/share/ruyaos/flatpak/reserved-refs has no 'prefix org.fedoraproject.Platform.GL.' line"
-    out="$(as_shell busctl --system call "$svc" "$path" "$ifc" Install s "$rapp")"
+    out="$(as_shell busctl --system call "$svc" "$path" "$ifc" Install sssas "$rapp" "" "" 0)"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     if [ -z "$job" ]; then
         bad "Install of $rapp was not queued: $out"
@@ -1059,7 +1184,7 @@ for r in json.load(sys.stdin)["data"][0]:
     fi
 
     echo "--- bad input and other users"
-    case "$(as_shell busctl --system call -- "$svc" "$path" "$ifc" Install s "--user")" in 'ss "invalid"'*) ok "an option as id is invalid";; *) bad "option id";; esac
+    case "$(as_shell busctl --system call -- "$svc" "$path" "$ifc" Install sssas "--user" "" "" 0)" in 'ss "invalid"'*) ok "an option as id is invalid";; *) bad "option id";; esac
     case "$(as_shell busctl --system call -- "$svc" "$path" "$ifc" Rollback ss "$app" "--x")" in 'ss "invalid"'*) ok "a bad commit is invalid";; *) bad "bad commit";; esac
     if out="$(runuser -u nobody -- busctl --system call "$svc" "$path" "$ifc" Search sa{sv} "" 0 2>&1)"; then
         bad "nobody could call Search: $out"
@@ -1199,14 +1324,14 @@ else:
     busctl --system --json=short monitor "$svc" >> "$work/signals.log" 2>&1 &
     mon=$!
     sleep 2
-    out="$(as_shell busctl --system call "$svc" "$path" "$ifc" Install s "$app")"
+    out="$(as_shell busctl --system call "$svc" "$path" "$ifc" Install sssas "$app" "" "" 0)"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$job" ] && ok "Install queued $job" || bad "Install before the outside removal: $out"
     new_job_num="${job#job-}"
     case "$new_job_num" in ''|*[!0-9]*) new_job_num=0 ;; esac
     [ -n "${old_job_num:-}" ] && [ "$new_job_num" -gt "$old_job_num" ] && ok "job names continue after the restart ($job follows job-$old_job_num)" || bad "job name $job after job-${old_job_num:-?}: names must not be reused"
     fin="$(wait_job "$job" 180)" && echo "$fin" | grep -q '"ok"' && ok "the install finished ok" || bad "the install did not finish ok"
-    case "$(as_shell busctl --system call "$svc" "$path" "$ifc" Install s "$app")" in 'ss "already-installed"'*) ok "Install of the installed app: already-installed";; *) bad "Install of the installed app";; esac
+    case "$(as_shell busctl --system call "$svc" "$path" "$ifc" Install sssas "$app" "" "" 0)" in 'ss "already-installed"'*) ok "Install of the installed app: already-installed";; *) bad "Install of the installed app";; esac
     # InstalledChanged signals the monitor has seen from line $1 of the log on. The monitor's
     # --json=short lines are parsed, not matched: the order of the keys is not part of the output.
     count_installed_changed() {
@@ -1238,7 +1363,7 @@ print(n)
     sleep 2
     seen="$(count_installed_changed "$mark")"
     [ "$seen" = 1 ] && ok "a second ListInstalled found nothing to correct and sent nothing" || bad "InstalledChanged seen $seen times after a second ListInstalled (want 1)"
-    out="$(as_shell busctl --system call "$svc" "$path" "$ifc" Install s "$app")"
+    out="$(as_shell busctl --system call "$svc" "$path" "$ifc" Install sssas "$app" "" "" 0)"
     echo "Install after the outside removal: $out"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$job" ] && ok "Install is accepted after flatpak uninstall (no restart)" || bad "Install after the outside removal: $out"
