@@ -105,7 +105,7 @@ Item {
             return moveFrom(app)
         }
         function fromSystem(app, id) {
-            app.page.pushRequested("system", { systemId: id })
+            app.page.pushRequested("system", { systemId: id, title: app.page.library.systemName(id) })
             return moveFrom(app)
         }
         // A place's page is opened from the Storage tab, which has read the places.
@@ -533,6 +533,18 @@ Item {
             compare(app.stack.length, 2)
         }
 
+        // Known from another tab while the choice was open: the rows are facts, nothing is chosen, and the line says it.
+        function test_no_admin_known_from_elsewhere() {
+            const ids = shelf(1)
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            pick(page, ids[0])
+            page.settings.notAdmin = true
+            compare([line(page), page.choice.chosenCount], ["This profile can't move games.", 0])
+            keyClick(Qt.Key_Return)
+            compare(page.choice.chosenCount, 0, "A does nothing")
+        }
+
         // ---- a place's and a system's page -----------------------------------------------------------
 
         // The button is there with something to move, and says why when nothing can leave.
@@ -562,7 +574,7 @@ Item {
         // Beside the Default app row: Right and Left between the two.
         function test_the_button_of_a_system() {
             const app = makeApp()
-            app.page.pushRequested("system", { systemId: "psx" })
+            app.page.pushRequested("system", { systemId: "psx", title: "PlayStation" })
             tryVerify(() => app.stack.length === 2 && app.page.games.loaded && app.page.ready)
             const row = child(app, "defaultAppRow")
             const button = child(app, "moveGames")
@@ -686,6 +698,10 @@ Item {
             verify(!child(sheet, "moveCaption").truncated, "the refusal is whole")
             inside(child(sheet, "moveCaption"), child(sheet, "moveSheetPanel"), "the refusal")
             inside(child(sheet, "moveSheetPanel"), app, "the sheet")
+            const caption = child(sheet, "moveCaption"), places = child(sheet, "movePlaces"), title = child(sheet, "moveTitle")
+            const top = item => item.mapToItem(app, 0, 0).y
+            verify(top(caption) >= top(title) + title.height - 0.5, "the refusal is clear of the title")
+            verify(top(caption) >= top(places) + places.height - 0.5 || top(caption) + caption.height <= top(places) + 0.5, "and of the places")
             const list = child(sheet, "movePlaces")
             for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Up)
@@ -747,7 +763,7 @@ Item {
                 } },
                 { name: "started", act: app => startTwo(app) },
                 { name: "from-system", act: app => {
-                    app.page.pushRequested("system", { systemId: "psx" })
+                    app.page.pushRequested("system", { systemId: "psx", title: "PlayStation" })
                     tryVerify(() => app.stack.length === 2 && app.page.games.loaded && app.page.ready)
                     child(app, "moveGames").forceActiveFocus()
                 } },
