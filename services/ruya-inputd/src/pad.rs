@@ -338,6 +338,20 @@ impl PadState {
         &self.buttons
     }
 
+    /// Where the D-pad points, x and y (up is -1); opposite directions cancel out.
+    pub fn dpad(&self) -> (i32, i32) {
+        let axis = |neg, pos| i32::from(self.pressed(pos)) - i32::from(self.pressed(neg));
+        (
+            axis(PadButton::DpadLeft, PadButton::DpadRight),
+            axis(PadButton::DpadUp, PadButton::DpadDown),
+        )
+    }
+
+    /// A trigger as both kinds of virtual pad report it: 0 to 255.
+    pub fn trigger_byte(&self, a: PadAxis) -> u8 {
+        (self.axis(a).clamp(0, TRIGGER_MAX) * 255 / TRIGGER_MAX) as u8
+    }
+
     pub fn is_neutral(&self) -> bool {
         self.buttons.is_empty() && self.axes.iter().all(|&v| v == 0)
     }
@@ -501,6 +515,28 @@ impl Normalizer {
 /// added by the writer.
 pub type OutEvent = (u16, u16, i32);
 
+/// What kind of controller a virtual pad is to the game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PadKind {
+    /// Made through uinput; it stands for every controller unless pads are matched.
+    Xbox360,
+    /// Made through uhid (`dualsense`).
+    DualSense,
+}
+
+impl PadKind {
+    /// The kind for a physical pad of `family` (`PadInfo::family`). `match_pads` is the router's
+    /// switch, off in every image: a Windows game has no controller at all with a matched pad until
+    /// the launcher knows about it (RUY-2303). A profile's `output.type` does not count yet.
+    pub fn choose(family: &str, match_pads: bool) -> PadKind {
+        if match_pads && family == "playstation" {
+            PadKind::DualSense
+        } else {
+            PadKind::Xbox360
+        }
+    }
+}
+
 /// The virtual pad's identity: an Xbox 360 wired pad (`045e:028e`, version `0x0114`, USB), so
 /// SDL's own "Xbox 360 Controller" mapping applies (verified with SuperTuxKart, 06-input.md §1).
 pub const VIRTUAL_NAME: &str = "Ruya Xbox 360 Pad";
@@ -570,24 +606,16 @@ fn virtual_values(state: &PadState) -> Vec<OutEvent> {
             out.push((code::EV_KEY, key, state.pressed(b) as i32));
         }
     }
-    let hat = |neg, pos| state.pressed(pos) as i32 - state.pressed(neg) as i32;
-    let trigger = |a| state.axis(a).clamp(0, TRIGGER_MAX) * 255 / TRIGGER_MAX;
+    let (hat_x, hat_y) = state.dpad();
+    let trigger = |a| i32::from(state.trigger_byte(a));
     out.push((code::EV_ABS, code::ABS_X, state.axis(PadAxis::LeftX)));
     out.push((code::EV_ABS, code::ABS_Y, state.axis(PadAxis::LeftY)));
     out.push((code::EV_ABS, code::ABS_Z, trigger(PadAxis::LeftTrigger)));
     out.push((code::EV_ABS, code::ABS_RX, state.axis(PadAxis::RightX)));
     out.push((code::EV_ABS, code::ABS_RY, state.axis(PadAxis::RightY)));
     out.push((code::EV_ABS, code::ABS_RZ, trigger(PadAxis::RightTrigger)));
-    out.push((
-        code::EV_ABS,
-        code::ABS_HAT0X,
-        hat(PadButton::DpadLeft, PadButton::DpadRight),
-    ));
-    out.push((
-        code::EV_ABS,
-        code::ABS_HAT0Y,
-        hat(PadButton::DpadUp, PadButton::DpadDown),
-    ));
+    out.push((code::EV_ABS, code::ABS_HAT0X, hat_x));
+    out.push((code::EV_ABS, code::ABS_HAT0Y, hat_y));
     out
 }
 

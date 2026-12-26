@@ -5,7 +5,7 @@
 
 use std::ffi::CString;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::mem::size_of;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
@@ -15,6 +15,10 @@ use crate::pad::{
     VIRTUAL_PRODUCT, VIRTUAL_VENDOR, VIRTUAL_VERSION,
 };
 use crate::udev::{from_udevd, UDEV_GROUP};
+use crate::uhid::Port;
+
+/// How long a virtual pad's reader thread waits before it looks whether its pad is still there.
+const READER_WAIT_MS: i32 = 200;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -204,11 +208,7 @@ impl UinputPad {
     /// Creates the pad with `phys` (the udev rule's `ruya-input/pad<n>`) and, if `rumble`,
     /// `FF_RUMBLE`. Returns it and its input device's sysfs name (`input23`).
     pub fn create(phys: &str, rumble: bool) -> io::Result<(UinputPad, String)> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
-            .open("/dev/uinput")?;
+        let file = open_nonblocking("/dev/uinput")?;
         let fd = file.as_raw_fd();
         let phys =
             CString::new(phys).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
@@ -272,15 +272,9 @@ impl UinputPad {
         }
     }
 
-    /// Waits up to `timeout_ms` for requests and events from the kernel (an app's rumble).
-    pub fn read(&self, timeout_ms: i32) -> Vec<RawEvent> {
-        let mut pfd = libc::pollfd {
-            fd: self.file.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: one pollfd.
-        if unsafe { libc::poll(&mut pfd, 1, timeout_ms) } <= 0 {
+    /// Waits a short while for requests and events from the kernel (an app's rumble).
+    pub fn read(&self) -> Vec<RawEvent> {
+        if !readable(&self.file, READER_WAIT_MS) {
             return Vec::new();
         }
         let mut buf = [RawEvent::new(0, 0, 0); 16];
@@ -327,6 +321,62 @@ impl UinputPad {
         // SAFETY: as above.
         let _ = unsafe { ioctl_ptr(self.file.as_raw_fd(), UI_END_FF_ERASE, &mut er) };
     }
+}
+
+/// `/dev/uhid`, one descriptor per device made. The device goes with `uhid::destroy`, or with the
+/// descriptor.
+pub struct UhidPort {
+    file: File,
+}
+
+impl UhidPort {
+    pub fn open() -> io::Result<UhidPort> {
+        let file = open_nonblocking("/dev/uhid")?;
+        Ok(UhidPort { file })
+    }
+}
+
+impl Port for UhidPort {
+    fn receive(&self, event: &mut [u8]) -> io::Result<usize> {
+        if !readable(&self.file, READER_WAIT_MS) {
+            return Ok(0);
+        }
+        match (&self.file).read(event) {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                ) =>
+            {
+                Ok(0)
+            }
+            read => read,
+        }
+    }
+
+    fn send(&self, event: &[u8]) -> io::Result<()> {
+        // One write is one event: never the rest of it in a second one.
+        (&self.file).write(event).map(|_| ())
+    }
+}
+
+fn open_nonblocking(path: &str) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+}
+
+/// Waits up to `timeout_ms` for something to read.
+fn readable(file: &File, timeout_ms: i32) -> bool {
+    let mut pfd = libc::pollfd {
+        fd: file.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one pollfd.
+    unsafe { libc::poll(&mut pfd, 1, timeout_ms) > 0 }
 }
 
 /// Uploads a rumble effect to a physical pad (`id` -1: new); returns the pad's effect id.
