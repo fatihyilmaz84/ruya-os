@@ -111,7 +111,8 @@
 # of the pad's, its clock going on; `overlay` gives rest, then silence, with the pad's sensor nodes closed; back in `app`
 # the motion is there again and old touches are not; a motion node whose ACL comes late is read then; a pad
 # that goes in the game leaves no thread or descriptor of ruya-inputd behind; a game with Xbox pads has an Xbox pad only and
-# no sensor node is opened; pads prepared as matched are ready within 1 s and the game's route keeps them.
+# no sensor node is opened; pads prepared as matched are ready within 1 s and the game's route keeps them. At its end it
+# waits until the shell that it starts again has shown itself, and so has sent its route.
 # RUY-2305 extends it with the service's own pads. Run it alone.
 # `nodes` (RUY-446) checks the virtual pad node (phys ruya-input/pad<n>) the way 06 section 3 rule 3 says: ruya-input's,
 # user rw and nothing for group and other (getfacl; stat's group bits show the ACL mask), no uaccess tag, no ACL entry for
@@ -1293,8 +1294,12 @@ match)
     dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
     install_probe "$dir"
     echo "--- the pad's motion and touch on the virtual DualSense, read only while a game can use them (RUY-2332)"
+    suid="$(id -u ruya-shell)"
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe motion
     rm -rf "$dir"
+    # The shell sends its route before its first frame: a check that comes next must not have its own route taken away.
+    wait_shell_log '^ruya-shell: ready$' 60 && ok "the shell is back and has sent its route" || bad "the shell did not say 'ruya-shell: ready' within 60 s"
     ;;
 uinput)
     two_profiles

@@ -2809,7 +2809,10 @@ done
 # test-vm-input-motion.py)
 echo "vm-input-check.sh match: the probe gets both profiles' users and vm_uhid_pad.py next to it"
 cp "$here/vm_uhid_pad.py" "$here/vm_input_motion.py" "$ui/with/"
-printf '#!/bin/sh\nexit 1\n' > "$ui/bin/pgrep"; chmod +x "$ui/bin/pgrep"   # stopped_shell_probe stopped the shell
+printf '#!/bin/sh\nexit 1\n' > "$ui/bin/pgrep"   # stopped_shell_probe stopped the shell
+printf '#!/bin/sh\n[ -n "${FAKE_NO_SHELL:-}" ] || echo "ruya-shell: ready"\n' > "$ui/bin/journalctl"
+printf '#!/bin/sh\nexit 0\n' > "$ui/bin/sleep"
+chmod +x "$ui/bin/pgrep" "$ui/bin/journalctl" "$ui/bin/sleep"
 sed 's/vm_uinput_trust.py/vm_uhid_pad.py/' "$ui/nomod/vm-input-probe.py" > "$ui/with/vm-input-probe.py"
 runmatch() { # <dir>
     : > "$tmp/match.log"
@@ -2827,6 +2830,8 @@ expect_contains "match runs the probe as p1's user with p2's as the other, the m
     "probe match --user ruya-p1 --other ruya-p2 module"
 expect_contains "match then runs the step motion as p1, the module next to it" "$(tail -1 "$tmp/match.log")" "probe motion --profile p1 module"
 expect_contains "match stops the shell for it and starts it again" "$out" "the compositor is started again"
+expect_contains "match ends when the shell has sent its route" "$(echo "$out" | grep -A1 "started again")" "PASS: the shell is back and has sent its route"
+expect_contains "match with a shell that does not come back: FAIL" "$(FAKE_NO_SHELL=1 runmatch "$ui/with")" "FAIL: the shell did not say 'ruya-shell: ready' within 60 s"
 [ -z "$(ls "$ui/tmp")" ] && pass "match leaves no directory behind" || fail "match left $(ls "$ui/tmp")"
 out="$(FAKE_PROBE_FAIL=motion runmatch "$ui/with")"; rc=$?
 [ "$rc" = 1 ] && pass "match with a failing motion step: exit 1" || fail "match with a failing motion step: exit $rc"
