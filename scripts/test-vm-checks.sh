@@ -2813,7 +2813,8 @@ printf '#!/bin/sh\nexit 1\n' > "$ui/bin/pgrep"   # stopped_shell_probe stopped t
 printf '#!/bin/sh\n[ -n "${FAKE_NO_SHELL:-}" ] || echo "ruya-shell: ready"\n' > "$ui/bin/journalctl"
 printf '#!/bin/sh\nexit 0\n' > "$ui/bin/sleep"
 chmod +x "$ui/bin/pgrep" "$ui/bin/journalctl" "$ui/bin/sleep"
-sed 's/vm_uinput_trust.py/vm_uhid_pad.py/' "$ui/nomod/vm-input-probe.py" > "$ui/with/vm-input-probe.py"
+# "module": the module is there and the game's user, who reads a pad's uniq, can enter the directory (mktemp makes it 0700).
+sed 's/vm_uinput_trust.py/vm_uhid_pad.py/; s/if os.path.isfile(/if os.stat(here).st_mode \& 0o5 == 0o5 and os.path.isfile(/' "$ui/nomod/vm-input-probe.py" > "$ui/with/vm-input-probe.py"
 runmatch() { # <dir>
     : > "$tmp/match.log"
     FAKE_LOG="$tmp/match.log" CHECK_TMP="$ui/tmp" PATH="$ui/bin:$PATH" bash "$1/vm-input-check.sh" match 2>&1

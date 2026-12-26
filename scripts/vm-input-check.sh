@@ -181,6 +181,7 @@ bad() { echo "FAIL: $*"; fail=1; }
 # (vm_dbus.py, RUY-157), the vouching its stand-in devices need (vm_uinput_trust.py, RUY-1063), the
 # uhid stand-ins (vm_uhid_pad.py, RUY-2301) and the step `motion` (vm_input_motion.py, RUY-2332).
 install_probe() {
+    chmod 0755 "$1"
     install -m 0644 "$probe" "$1/vm-input-probe.py"
     for m in vm_dbus.py vm_uinput_trust.py vm_uhid_pad.py vm_input_motion.py; do
         [ -f "$here/$m" ] && install -m 0644 "$here/$m" "$1/$m"
@@ -271,7 +272,6 @@ routing_check() {
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     # The probe runs again as the profile users (the game, the refused opens): /root is 0700.
     dir="$(mktemp -d /var/tmp/ruya-input-check.XXXXXX)"
-    chmod 0755 "$dir"
     install_probe "$dir"
     while IFS= read -r line; do
         case "$line" in
@@ -995,7 +995,6 @@ stopped_shell_probe() {
 probe_run() {
     local dir out rc=0
     dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
-    chmod 0755 "$dir"
     install_probe "$dir"
     out="$(cd "$dir" && python3 "$dir/vm-input-probe.py" "$@" 2>&1)" || rc=$?
     [ -n "$out" ] && echo "$out"
@@ -1141,7 +1140,6 @@ startpad)
     [ -n "$me" ] && ok "profile $me" || { bad "need a profile"; exit 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; exit 1; }
     dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
-    chmod 0755 "$dir"
     install_probe "$dir"
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe startpad --user "ruya-$me"
@@ -1160,7 +1158,6 @@ twopads)
     [ -n "$me" ] && ok "profile $me" || { bad "need a profile"; exit 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; exit 1; }
     dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
-    chmod 0755 "$dir"
     install_probe "$dir"
     # With the compositor and the shell stopped (RUY-573): the shell's own SetRoute calls (its start,
     # a South press signing a no-PIN profile in) land between the probe's and fail it at random.
@@ -1190,7 +1187,6 @@ players)
     player2=""; case "$out" in 'ssuu "ok" '*) player2="$(echo "$out" | cut -d'"' -f4)" ;; esac
     [ -n "$player2" ] && ok "CreateProfile made $player2 (Check Player)" || { bad "CreateProfile Check Player: $out"; echo "SOME CHECKS FAILED"; exit 1; }
     dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
-    chmod 0755 "$dir"
     install_probe "$dir"
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe players --user "ruya-$me" --other "$player2"
     # RUY-124: the owners file the probe's restart read back is private to ruya-input.
@@ -1225,7 +1221,6 @@ seathold|coop)
         && ok "ruya-inputd journals the shortened hold (RUYA_SEAT_HOLD_SECS=5)" \
         || bad "no 'RUYA_SEAT_HOLD_SECS: a seat is held 5 s' line after the restart"
     dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
-    chmod 0755 "$dir"
     install_probe "$dir"
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe "$mode" --user "ruya-$me" --other "$player2"
     rm -rf "$dir"
@@ -1241,7 +1236,6 @@ useractive)
     [ -n "$me" ] && ok "profile $me" || { bad "need a profile"; exit 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; exit 1; }
     dir="$(mktemp -d /var/tmp/ruya-input-check.XXXXXX)"
-    chmod 0755 "$dir"
     install_probe "$dir"
     echo "--- pad input to a game is announced as activity, at most every 30 s (RUY-588)"
     fresh_activity_gate || exit 1
@@ -1253,7 +1247,6 @@ signals)
     [ -n "$me" ] && ok "profile $me" || { bad "need a profile"; exit 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; exit 1; }
     dir="$(mktemp -d /var/tmp/ruya-input-check.XXXXXX)"
-    chmod 0755 "$dir"
     install_probe "$dir"
     echo "--- Input1's signals reach only root and ruya-shell (RUY-594)"
     fresh_activity_gate || exit 1
@@ -1265,7 +1258,6 @@ guide)
     [ -n "$me" ] && ok "profile $me" || { bad "need a profile"; exit 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; exit 1; }
     dir="$(mktemp -d /var/tmp/ruya-input-check.XXXXXX)"
-    chmod 0755 "$dir"
     install_probe "$dir"
     echo "--- Guide never reaches a game (RUY-11); after a sign-in only player 1's reaches the shell (RUY-38)"
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe guide --user "ruya-$me" --other "$other"
@@ -1276,7 +1268,6 @@ owner)
     [ -n "$me" ] && ok "profile $me" || { bad "need a profile"; exit 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; exit 1; }
     dir="$(mktemp -d /var/tmp/ruya-input-check.XXXXXX)"
-    chmod 0755 "$dir"
     install_probe "$dir"
     echo "--- after a sign-in only player 1's pad navigates; another asks with ForeignInput; SetNavigator flips it (RUY-38)"
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe owner
