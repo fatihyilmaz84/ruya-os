@@ -9155,13 +9155,18 @@ mod tests {
             .collect()
     }
 
-    /// A PlayStation pad in a game with its DualSense ready; its journal and calls are dropped.
-    fn in_game(start: Instant) -> (Router<Fake>, PadKey, VirtualId) {
-        let mut r = matching();
+    /// A PlayStation pad in a game, its DualSense (the address) made and none of its nodes there yet.
+    fn coming_up(mut r: Router<Fake>, start: Instant) -> (Router<Fake>, PadKey, String) {
         let a = r.add_pad(pad("a"), start);
         sign_in(&mut r, a, "p1");
         app(&mut r, "i1", STK, "p1");
         let address = address_of(&r, a);
+        (r, a, address)
+    }
+
+    /// A PlayStation pad in a game with its DualSense ready; its journal and calls are dropped.
+    fn in_game(start: Instant) -> (Router<Fake>, PadKey, VirtualId) {
+        let (mut r, a, address) = coming_up(matching(), start);
         nodes_appear(&mut r, &address, 20, start);
         let id = virtual_id(&r, a).expect("a virtual pad");
         assert!(r.pads[&a].virt.as_ref().is_some_and(|v| v.ready));
@@ -9290,10 +9295,7 @@ mod tests {
         let start = t0();
         let mut r = matching();
         r.backend_mut().deaf = true;
-        let a = r.add_pad(pad("a"), start);
-        sign_in(&mut r, a, "p1");
-        app(&mut r, "i1", STK, "p1");
-        let address = address_of(&r, a);
+        let (mut r, _, address) = coming_up(r, start);
         nodes_appear(&mut r, &address, 20, start);
         assert!(acl_writes(&r.backend_mut().take()).is_empty());
         r.tick(start + MATCH_DEADLINE / 2);
@@ -9305,10 +9307,7 @@ mod tests {
         // Never: the Xbox pad.
         let mut r = matching();
         r.backend_mut().deaf = true;
-        let a = r.add_pad(pad("a"), start);
-        sign_in(&mut r, a, "p1");
-        app(&mut r, "i1", STK, "p1");
-        let address = address_of(&r, a);
+        let (mut r, _, address) = coming_up(r, start);
         nodes_appear(&mut r, &address, 20, start);
         r.tick(Instant::now() + MATCH_DEADLINE);
         assert_eq!(makes(&r.backend_mut().take()), "+D-+X");
@@ -9378,11 +9377,7 @@ mod tests {
     #[test]
     fn a_dualsense_whose_acl_cannot_be_set_is_replaced_at_the_next_tick() {
         let start = t0();
-        let mut r = matching();
-        let a = r.add_pad(pad("a"), start);
-        sign_in(&mut r, a, "p1");
-        app(&mut r, "i1", STK, "p1");
-        let address = address_of(&r, a);
+        let (mut r, a, address) = coming_up(matching(), start);
         r.backend_mut().acl_fails = true;
         nodes_appear(&mut r, &address, 20, start);
         assert!(!r.pads[&a].virt.as_ref().unwrap().ready);
