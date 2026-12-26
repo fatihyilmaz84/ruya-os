@@ -8,7 +8,9 @@ use futures_lite::future;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::Connection;
 
-use crate::battery::{RawDevice, UPower};
+use ruya_pads::uhid::UhidDevice;
+
+use crate::battery::{native_sysfs, RawDevice, UPower, KIND_GAMING_INPUT};
 
 pub const UPOWER: &str = "org.freedesktop.UPower";
 const PATH: &str = "/org/freedesktop/UPower";
@@ -98,15 +100,25 @@ impl UPowerClient {
             let Ok(d) = reply.body().deserialize::<Dict>() else {
                 continue;
             };
+            let native_path = text(&d, "NativePath");
+            let entry = native_sysfs(&native_path);
+            let uhid = entry.as_deref().and_then(UhidDevice::read);
+            // Read first, then looked for: a controller's battery that is gone (a virtual pad of
+            // ours just went, UPower has not said so yet) cannot be told from a real one any more.
+            let kind = num(&d, "Type");
+            if kind == KIND_GAMING_INPUT && entry.is_some_and(|e| !e.exists()) {
+                continue;
+            }
             out.push(RawDevice {
                 id: p.as_str().to_owned(),
-                kind: num(&d, "Type"),
+                kind,
                 model: text(&d, "Model"),
                 percentage: float(&d, "Percentage"),
                 state: num(&d, "State"),
                 serial: text(&d, "Serial"),
-                native_path: text(&d, "NativePath"),
+                native_path,
                 vendor: text(&d, "Vendor"),
+                uhid,
             });
         }
         Ok(out)

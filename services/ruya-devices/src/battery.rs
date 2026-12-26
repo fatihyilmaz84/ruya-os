@@ -3,7 +3,10 @@
 //! mice, keyboards and remotes (not the PC's own battery) and turn UPower's numbers into the
 //! contract's strings. Pure and tested on any host; the UPower side is `upower.rs`.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+
+use ruya_pads::uhid::UhidDevice;
 
 use crate::bluetooth::Device;
 use crate::families::family_of;
@@ -86,6 +89,19 @@ pub struct RawDevice {
     pub native_path: String,
     /// UPower's `Vendor`.
     pub vendor: String,
+    /// The uhid device on the USB bus whose battery it is: a pad of ours, or a stand-in root made.
+    pub uhid: Option<UhidDevice>,
+}
+
+/// The sysfs entry of a battery the kernel has, from UPower's `NativePath`: the power supply's name
+/// (`ps-controller-battery-<address>`), or a full sysfs path. `None` for one that BlueZ told UPower
+/// about (`/org/bluez/...`).
+pub fn native_sysfs(native_path: &str) -> Option<PathBuf> {
+    if native_path.starts_with("/sys/") {
+        return Some(PathBuf::from(native_path));
+    }
+    let name = !native_path.is_empty() && !native_path.contains('/') && native_path != "..";
+    name.then(|| Path::new("/sys/class/power_supply").join(native_path))
 }
 
 /// The Bluetooth address (`E4:17:D8:00:00:01`, upper case) inside a text such as a serial
@@ -195,6 +211,8 @@ pub struct Battery {
 pub fn peripherals(devices: &[RawDevice]) -> Vec<Battery> {
     let mut out: Vec<Battery> = devices
         .iter()
+        // The battery the kernel makes for a virtual pad of ours (RUY-2302): no second controller.
+        .filter(|d| !d.uhid.as_ref().is_some_and(UhidDevice::is_ours))
         .filter_map(|d| {
             let xpad = is_xpad_battery(d);
             let kind = if xpad { "controller" } else { kind_of(d.kind)? };
@@ -796,6 +814,39 @@ mod tests {
         b.upower.set(vec![]);
         assert_eq!(b.refresh(), Ok(true), "the device was removed");
         assert!(b.list().is_empty());
+    }
+
+    #[test]
+    fn the_battery_of_a_virtual_pad_of_ours_is_not_listed() {
+        let on_uhid = |phys: &str| RawDevice {
+            native_path: "ps-controller-battery-02:52:01:00:00:01".to_owned(),
+            uhid: Some(UhidDevice {
+                devpath: "/devices/virtual/misc/uhid/0003:054C:0CE6.0001".to_owned(),
+                uevent: format!("HID_PHYS={phys}\n"),
+            }),
+            ..pad("/ours", 100.0, 4)
+        };
+        let real = pad("/real", 40.0, 2);
+        let b = Batteries::new(FakeUPower::new(vec![real.clone()]));
+        assert_eq!(b.refresh(), Ok(true));
+        b.upower.set(vec![real, on_uhid("ruya-input/pad1")]);
+        assert_eq!(b.refresh(), Ok(false), "no signal for it either");
+        assert_eq!(b.list().len(), 1);
+        assert_eq!(peripherals(&[on_uhid("vm-check/uhid0")]).len(), 1);
+    }
+
+    #[test]
+    fn a_native_path_leads_to_the_power_supply_only_for_a_battery_of_the_kernel() {
+        let supply = |name: &str| Some(Path::new("/sys/class/power_supply").join(name));
+        assert_eq!(
+            native_sysfs("ps-controller-battery-02:52:01:00:00:01"),
+            supply("ps-controller-battery-02:52:01:00:00:01")
+        );
+        let full = "/sys/devices/pci0000:00/usb1/1-2/power_supply/xpad_battery-1-2";
+        assert_eq!(native_sysfs(full), Some(PathBuf::from(full)));
+        for none in ["", "..", "/org/bluez/hci0/dev_E4_17_D8_00_00_01", "a/b"] {
+            assert_eq!(native_sysfs(none), None, "{none:?}");
+        }
     }
 
     #[test]

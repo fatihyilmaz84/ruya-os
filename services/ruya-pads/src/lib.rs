@@ -21,6 +21,9 @@
 //! A vendor of 0 means the vendor is not known (a Bluetooth device whose Device ID record is not
 //! a USB one): only the names are asked.
 
+pub mod bits;
+pub mod uhid;
+
 /// A model: its file stem, the ids that identify it and the name fragments that do.
 pub struct Model {
     pub name: &'static str,

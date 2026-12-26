@@ -48,3 +48,31 @@ fn nobody_else_is_in_the_group_that_opens_uhid() {
         .collect();
     assert!(members.is_empty(), "{members:?}");
 }
+
+/// Matched pads are a test setting (RUY-2302): with one, a Windows game has no controller until the
+/// launcher knows about it (RUY-2303). Nothing that ships may switch them on.
+#[test]
+fn nothing_in_the_image_switches_matched_pads_on() {
+    fn search(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>, seen: &mut usize) {
+        for entry in std::fs::read_dir(dir).expect("a directory") {
+            let path = entry.expect("an entry").path();
+            if path.is_symlink() {
+                continue;
+            } else if path.is_dir() {
+                search(&path, found, seen);
+            } else {
+                *seen += 1;
+                let bytes = std::fs::read(&path).expect("a file");
+                let name = b"RUYA_MATCH_PADS";
+                if bytes.windows(name.len()).any(|w| w == name) {
+                    found.push(path);
+                }
+            }
+        }
+    }
+    let image = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image");
+    let (mut found, mut seen) = (Vec::new(), 0);
+    search(&image, &mut found, &mut seen);
+    assert!(seen > 100, "only {seen} files in {}", image.display());
+    assert_eq!(found, Vec::<std::path::PathBuf>::new());
+}
