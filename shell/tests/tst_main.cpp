@@ -40,6 +40,7 @@
 #include <QLinearGradient>
 #include <QMetaMethod>
 #include <QPainter>
+#include <QPointer>
 #include <QPolygonF>
 #include <QGuiApplication>
 #include <QRegularExpression>
@@ -945,7 +946,8 @@ static QStringList jobPhasesOf(const QString &contract)
 // A local HTTP server for the shell's art fetcher (RUY-1480, tst_art_fetch.qml): on 127.0.0.1, started on
 // the first url(). "/a.png", "/glow.png", "/before.png", "/after.png" and "/plain.png" are a red 160 x 90
 // PNG, "/big.png" a red PNG padded past ShellArtFetcher::MaxDownloadBytes, anything else a 404; a picture
-// may be cached for an hour, as a CDN says ("/plain.png" only has an ETag). One request per connection, then it closes; hits(path) counts the requests for a path.
+// may be cached for an hour, as a CDN says ("/plain.png" only has an ETag). "/held/<name>" is a 330 x 110 PNG that is
+// sent when the test calls release(path), or a 404 after release(path, false): a load held open. One request per connection, then it closes; hits(path) counts the requests for a path.
 class ArtServer : public QObject
 {
     Q_OBJECT
@@ -972,6 +974,17 @@ public:
 
     Q_INVOKABLE int hits(const QString &path) const { return m_hits.value(path.toUtf8()); }
 
+    // Answers the requests for `path` ("/held/...") that wait, and later ones at once.
+    Q_INVOKABLE void release(const QString &path, bool found = true)
+    {
+        const QByteArray key = path.toUtf8();
+        m_released.insert(key, found);
+        for (const QPointer<QTcpSocket> &socket : m_held.take(key)) {
+            if (socket)
+                reply(socket, key);
+        }
+    }
+
 private:
     void answer(QTcpSocket *socket)
     {
@@ -983,6 +996,15 @@ private:
         const QByteArray path = line.size() > 1 ? line.at(1) : QByteArray();
         m_requests.remove(socket);
         ++m_hits[path];
+        if (path.startsWith("/held/") && !m_released.contains(path))
+            m_held[path].append(socket);
+        else
+            reply(socket, path);
+    }
+
+    void reply(QTcpSocket *socket, const QByteArray &path)
+    {
+        const bool held = m_released.value(path);
         QByteArray status = "200 OK";
         QByteArray headers = "Content-Type: image/png\r\nCache-Control: max-age=3600\r\n";
         QByteArray body;
@@ -991,8 +1013,8 @@ private:
             // PreferCache (If-None-Match, one more request).
             headers = "Content-Type: image/png\r\nETag: \"glow-1\"\r\n";
         if (path == "/a.png" || path == "/glow.png" || path == "/before.png" || path == "/after.png"
-            || path == "/plain.png" || path == "/big.png") {
-            QImage image(160, 90, QImage::Format_RGB32);
+            || path == "/plain.png" || path == "/big.png" || held) {
+            QImage image(held ? QSize(330, 110) : QSize(160, 90), QImage::Format_RGB32);
             image.fill(Qt::red);
             QBuffer buffer(&body);
             buffer.open(QIODevice::WriteOnly);
@@ -1013,6 +1035,8 @@ private:
     QTcpServer m_server;
     QHash<QTcpSocket *, QByteArray> m_requests;
     QHash<QByteArray, int> m_hits;
+    QHash<QByteArray, QList<QPointer<QTcpSocket>>> m_held;
+    QHash<QByteArray, bool> m_released;     // path -> it has a picture
 };
 
 // checkSoundCue() and checkPlayerSound() for tst_sounds.qml only (`soundCueCheck`): they wait.

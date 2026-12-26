@@ -146,8 +146,45 @@ Item {
             const hero = find("heroBlock")
             tryCompare(hero, "logoShown", true)
             hero.logo = artFixtures + "/does-not-exist.png"
-            tryCompare(hero, "logoShown", false)
-            compare(find("heroTitle").visible, true)
+            tryVerify(() => find("heroTitle").visible)
+            compare(hero.logoShown, false)
+        }
+
+        // While a logo loads neither it nor the name is drawn (RUY-2348; the states: tst_title_logo); the buttons stay.
+        function test_hero_draws_no_name_while_the_logo_loads() {
+            start()
+            const hero = find("heroBlock")
+            tryCompare(hero, "logoShown", true)
+            const place = find("homePlay").mapToItem(tc.shell, 0, 0)
+            hero.logo = artServer.url("/held/home.png")
+            compare(hero.logoShown, false)
+            compare(find("heroTitle").visible, false)
+            compare(find("homePlay").mapToItem(tc.shell, 0, 0), place)
+            artServer.release("/held/home.png")
+            tryCompare(hero, "logoShown", true)
+            compare(find("heroTitle").visible, false)
+            compare(find("homePlay").mapToItem(tc.shell, 0, 0), place)
+        }
+
+        // The three states of a logo on Home and on the game page: it loads, it takes long, it is there.
+        function test_zz_shot_title_logo_data() { return [{ tag: "home" }, { tag: "page" }] }
+        function test_zz_shot_title_logo(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = 1920
+            host.height = 1080
+            start()
+            if (data.tag === "page")
+                openPage(hopper)
+            const place = data.tag === "page" ? find("detailHeader") : find("heroBlock")
+            const name = data.tag === "page" ? place.titleLabel : find("heroTitle")
+            tryCompare(place, "logoShown", true)
+            wait(1700)      // the artwork's fade and the page's way in
+            grabImage(tc.shell).save(shotsDir + "/title-logo-" + data.tag + "-there.png")
+            place.logo = artServer.url("/held/shot-" + data.tag + ".png")
+            grabImage(tc.shell).save(shotsDir + "/title-logo-" + data.tag + "-loading.png")
+            tryVerify(() => name.visible, 5000)
+            grabImage(tc.shell).save(shotsDir + "/title-logo-" + data.tag + "-slow.png")
         }
 
         // ---- The game page ----

@@ -116,6 +116,7 @@ qt_add_qml_module(ruyakit
         qml/FocusedName.qml
         qml/TailText.qml
         qml/LineBox.qml
+        qml/TitleLogo.qml
         qml/TextEntry.qml
         qml/BarChart.qml
         qml/AppArt.qml
