@@ -94,7 +94,7 @@ if ($comp -notmatch '(?m)^Before=.*plymouth-reboot\.service.*') { Fail "ruya-com
 # it), pings from the main process only, and a short abort timeout so a process that cannot take the SIGABRT (a stopped
 # one) is killed in 10 s, not after the stop timeout. The same for every unit that has a watchdog.
 $unitDir = "image/rootfs/usr/lib/systemd/system"
-$watched = @("ruya-compositor@.service", "ruya-inputd.service") + @(Get-ChildItem -LiteralPath (Join-Path $Root $unitDir) -Filter "*.service" |
+$watched = @("ruya-compositor@.service", "ruya-inputd.service") + @(Get-ChildItem -LiteralPath (Join-Path $Root "image/rootfs/usr/lib/systemd/system") -Filter "*.service" |
     Where-Object { [IO.File]::ReadAllText($_.FullName) -match '(?m)^WatchdogSec=' } | ForEach-Object { $_.Name }) | Sort-Object -Unique
 foreach ($name in $watched) {
     $u = Text "$unitDir/$name"
