@@ -95,7 +95,8 @@
 # buttons vouched for by root (RUY-2313; pressed while logind is inhibited, then again without, only when all that
 # passed); after a restart of
 # ruya-inputd its navigation keyboard has its marker (/run/ruya-input/own/inputN), RUYA_INPUT_ORIGIN=own and uaccess,
-# the shell holds the new node open, and a virtual pad made in the route app carries the marker too. Run it alone.
+# the shell holds the new node open, and a virtual pad made in the route app carries the marker too; the kernel's
+# Ctrl+Alt+Del (its SIGINT to init, eight in a second) starts nothing and SysRq is off (RUY-2321). Run it alone.
 # `match` (RUY-2301, 06 section 3) with the shell running: pads made through /dev/uhid (vm_uhid_pad.py next to this script).
 # /dev/uhid is root:ruya-input 0660 and opens for ruya-input, not for a profile user or ruya-shell; uhid, hid_playstation and
 # hid_nintendo are loaded; every node of a stand-in DualSense with HID_PHYS ruya-input/check (pad, motion, touchpad, headset
@@ -228,6 +229,28 @@ unit_check() {
     if lsinitrd "/usr/lib/modules/$(uname -r)/initramfs.img" 2>/dev/null | grep -q 'joydev\.ko'; then bad "joydev is in the initramfs"; else ok "joydev is not in the initramfs"; fi
     # RUY-1063: ruya-input owns it (mode 0600; the signed-in profile's ACL entry shows as the group bits).
     [ "$(stat -c '%U' /dev/uinput)" = ruya-input ] && ok "/dev/uinput is ruya-input's" || bad "/dev/uinput: $(stat -c '%U %G %a' /dev/uinput)"
+}
+
+# RUY-2321: the kernel's own keyboard shortcuts. With ctrl-alt-del 0 the kernel turns Ctrl+Alt+Del into SIGINT to
+# init; seven in two seconds are systemd's burst. Sent only when the settings hold: without them it restarts.
+# CHECK_INIT_INT stands in for the signal in the host fixtures.
+kernel_keys_check() {
+    echo "--- Ctrl+Alt+Del and SysRq do nothing, whichever keyboard sends them (RUY-2321)"
+    local sysrq cad load burst jobs held=1
+    sysrq="$(sysctl -n kernel.sysrq)"; cad="$(sysctl -n kernel.ctrl-alt-del)"
+    load="$(systemctl show -P LoadState ctrl-alt-del.target)"; burst="$(systemctl show -P CtrlAltDelBurstAction)"
+    [ "$sysrq" = 0 ] && ok "SysRq is off" || bad "kernel.sysrq is '$sysrq', want 0"
+    [ "$cad" = 0 ] && ok "the kernel leaves Ctrl+Alt+Del to init" || { held=0; bad "kernel.ctrl-alt-del is '$cad', want 0"; }
+    [ "$load" = masked ] && ok "ctrl-alt-del.target is masked" || { held=0; bad "ctrl-alt-del.target is '$load', want masked"; }
+    [ "$burst" = none ] && ok "a burst of Ctrl+Alt+Del forces nothing" || { held=0; bad "CtrlAltDelBurstAction is '$burst', want none"; }
+    [ "$held" = 1 ] || { bad "Ctrl+Alt+Del not sent: it would restart the console"; return; }
+    # The real signal is for a console's init alone, never for the init of the host that runs the fixtures.
+    [ -n "${CHECK_INIT_INT:-}" ] || [ -e /run/ostree-booted ] || { bad "Ctrl+Alt+Del not sent: this is not a RuyaOS console"; return; }
+    for _ in 1 2 3 4 5 6 7 8; do ${CHECK_INIT_INT:-kill -INT 1}; sleep 0.1; done
+    sleep 1
+    jobs="$(systemctl list-jobs --no-legend)" || { bad "systemctl list-jobs failed: cannot tell what Ctrl+Alt+Del started"; return; }
+    jobs="$(grep -E 'reboot|shutdown|ctrl-alt-del' <<< "$jobs")"
+    [ -z "$jobs" ] && ok "eight Ctrl+Alt+Del in a second start nothing" || bad "Ctrl+Alt+Del started: $jobs"
 }
 
 routing_check() {
@@ -1266,6 +1289,7 @@ uinput)
     systemctl is-active ruya-inputd >/dev/null || { bad "ruya-inputd is not active"; exit 1; }
     echo "--- /dev/uinput for the signed-in profile only; what a profile makes is foreign; ruya-inputd's devices are marked (RUY-1063)"
     probe_run uinput --user "ruya-$me" --profile "$me" --other "ruya-$other"
+    kernel_keys_check
     ;;
 nodes)
     two_profiles
