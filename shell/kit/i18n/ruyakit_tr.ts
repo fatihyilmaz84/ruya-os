@@ -334,7 +334,7 @@
 <context>
     <name>ImportWords</name>
     <message>
-        <location filename="../qml/ImportWords.qml" line="+17"/>
+        <location filename="../qml/ImportWords.qml" line="+22"/>
         <source>Moving games</source>
         <translation>Oyunlar taşınıyor</translation>
     </message>
@@ -378,7 +378,60 @@
         <translation>%1/sn</translation>
     </message>
     <message numerus="yes">
-        <location line="+9"/>
+        <location line="+11"/>
+        <source>Stopped. %Ln game(s) were moved.</source>
+        <translation>
+            <numerusform>Durduruldu. %Ln oyun taşındı.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+0"/>
+        <source>Stopped. %Ln game(s) were added.</source>
+        <translation>
+            <numerusform>Durduruldu. %Ln oyun eklendi.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The console was turned off before it was done.</source>
+        <translation>Bitmeden konsol kapandı.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>The drive was unplugged. %Ln game(s) were moved.</source>
+        <translation>
+            <numerusform>Sürücünün bağlantısı kesildi. %Ln oyun taşındı.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>The drive was unplugged. %Ln game(s) were added.</source>
+        <translation>
+            <numerusform>Sürücünün bağlantısı kesildi. %Ln oyun eklendi.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The drive can&apos;t be written to any more.</source>
+        <translation>Sürücüye artık yazılamıyor.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The game library couldn&apos;t be saved. Restart the console, then try again.</source>
+        <translation>Oyun kitaplığı kaydedilemedi. Konsolu yeniden başlatıp deneyin.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The move stopped unexpectedly. Try again.</source>
+        <translation>Taşıma beklenmedik şekilde durdu. Yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The search stopped unexpectedly. Try again.</source>
+        <translation>Arama beklenmedik şekilde durdu. Yeniden deneyin.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+6"/>
         <source>%n s left</source>
         <comment>Time left of a job, seconds</comment>
         <translation>

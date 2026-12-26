@@ -414,13 +414,13 @@
     <name>RomJobRow</name>
     <message>
         <location filename="../qml/RomJobRow.qml" line="+41"/>
-        <location line="+86"/>
+        <location line="+72"/>
         <source>%1 %</source>
         <comment>A job&apos;s progress in percent</comment>
         <translation>%%1</translation>
     </message>
     <message>
-        <location line="-77"/>
+        <location line="-63"/>
         <source>The import was interrupted. Start it again.</source>
         <translation>İçe aktarma yarıda kesildi. Yeniden başlatın.</translation>
     </message>
@@ -448,56 +448,6 @@
         <location line="+1"/>
         <source>Some files could not be copied. Try again.</source>
         <translation>Bazı dosyalar kopyalanamadı. Yeniden deneyin.</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+6"/>
-        <source>%Ln game(s) were moved.</source>
-        <translation>
-            <numerusform>%Ln oyun taşındı.</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+0"/>
-        <source>%Ln game(s) were added.</source>
-        <translation>
-            <numerusform>%Ln oyun eklendi.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Stopped.</source>
-        <comment>A move or a search was stopped by the player; how many games it did follows</comment>
-        <translation>Durduruldu.</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The console was turned off before it was done.</source>
-        <translation>Bitmeden konsol kapandı.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The drive was unplugged.</source>
-        <translation>Sürücünün bağlantısı kesildi.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The drive can&apos;t be written to any more.</source>
-        <translation>Sürücüye artık yazılamıyor.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The game library couldn&apos;t be saved. Restart the console, then try again.</source>
-        <translation>Oyun kitaplığı kaydedilemedi. Konsolu yeniden başlatıp deneyin.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The move stopped unexpectedly. Try again.</source>
-        <translation>Taşıma beklenmedik şekilde durdu. Yeniden deneyin.</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>The search stopped unexpectedly. Try again.</source>
-        <translation>Arama beklenmedik şekilde durdu. Yeniden deneyin.</translation>
     </message>
     <message numerus="yes">
         <location line="+7"/>

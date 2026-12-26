@@ -511,6 +511,25 @@ Item {
             compare(Format.bytes(32000000000), "32 GB", "a trailing ,0 is dropped")
         }
 
+        // Why a move or a check ended early, the one table the shell and the ROM Manager read (RUY-2298).
+        function test_a_job_that_ended_early_says_why() {
+            compare(ImportWords.ended("rom-move", "ok", "", 4), "")
+            compare(ImportWords.ended("rom-move", "cancelled", "", 1), "Stopped. 1 game was moved.")
+            compare(ImportWords.ended("rom-check", "cancelled", "", 3), "Stopped. 3 games were added.")
+            compare(ImportWords.ended("rom-move", "failed", "drive-gone", 40), "The drive was unplugged. 40 games were moved.")
+            compare(ImportWords.ended("rom-check", "failed", "drive-gone", 0), "The drive was unplugged. 0 games were added.")
+            for (const kind of ["rom-move", "rom-check"]) {
+                compare(ImportWords.ended(kind, "failed", "interrupted", 2), "The console was turned off before it was done.")
+                compare(ImportWords.ended(kind, "failed", "drive-read-only", 2), "The drive can't be written to any more.")
+                compare(ImportWords.ended(kind, "failed", "collection-failed", 2), "The game library couldn't be saved. Restart the console, then try again.")
+            }
+            compare(ImportWords.ended("rom-move", "failed", "a-word-of-tomorrow", 2), "The move stopped unexpectedly. Try again.")
+            compare(ImportWords.ended("rom-check", "failed", "", 2), "The search stopped unexpectedly. Try again.")
+            hooks.setLanguage("tr")
+            compare(ImportWords.ended("rom-move", "failed", "drive-gone", 1200), "Sürücünün bağlantısı kesildi. 1.200 oyun taşındı.")
+            hooks.setLanguage("en")
+        }
+
         // The order of the UI language: ç is a letter of its own in Turkish, after c.
         function test_collator_in_english_and_turkish() {
             const names = ["Dama", "Çay", "cep", "Cep"]

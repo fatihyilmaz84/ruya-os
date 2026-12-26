@@ -335,7 +335,7 @@
 <context>
     <name>ImportWords</name>
     <message>
-        <location filename="../qml/ImportWords.qml" line="+17"/>
+        <location filename="../qml/ImportWords.qml" line="+22"/>
         <source>Moving games</source>
         <translation>Moving games</translation>
     </message>
@@ -379,7 +379,64 @@
         <translation>%1/s</translation>
     </message>
     <message numerus="yes">
-        <location line="+9"/>
+        <location line="+11"/>
+        <source>Stopped. %Ln game(s) were moved.</source>
+        <translation>
+            <numerusform>Stopped. %Ln game was moved.</numerusform>
+            <numerusform>Stopped. %Ln games were moved.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+0"/>
+        <source>Stopped. %Ln game(s) were added.</source>
+        <translation>
+            <numerusform>Stopped. %Ln game was added.</numerusform>
+            <numerusform>Stopped. %Ln games were added.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The console was turned off before it was done.</source>
+        <translation>The console was turned off before it was done.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>The drive was unplugged. %Ln game(s) were moved.</source>
+        <translation>
+            <numerusform>The drive was unplugged. %Ln game was moved.</numerusform>
+            <numerusform>The drive was unplugged. %Ln games were moved.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>The drive was unplugged. %Ln game(s) were added.</source>
+        <translation>
+            <numerusform>The drive was unplugged. %Ln game was added.</numerusform>
+            <numerusform>The drive was unplugged. %Ln games were added.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The drive can&apos;t be written to any more.</source>
+        <translation>The drive can&apos;t be written to any more.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The game library couldn&apos;t be saved. Restart the console, then try again.</source>
+        <translation>The game library couldn&apos;t be saved. Restart the console, then try again.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The move stopped unexpectedly. Try again.</source>
+        <translation>The move stopped unexpectedly. Try again.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The search stopped unexpectedly. Try again.</source>
+        <translation>The search stopped unexpectedly. Try again.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+6"/>
         <source>%n s left</source>
         <comment>Time left of a job, seconds</comment>
         <translation>

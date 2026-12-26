@@ -1,8 +1,9 @@
 pragma Singleton
 import QtQuick
 
-// The words of a running job of the ROM collection (GameData1's and Platform1's job record, ADR-048 A41), the same wherever one
-// is shown: the ROM Manager's job row and the shell's page of a port that waits for an import (04 §5.6 "Import", §5.18).
+// The words of a job of the ROM collection (GameData1's and Platform1's job record, ADR-048 A41), the same wherever one
+// is shown: the ROM Manager's job row, the shell's page of a port that waits for an import and the shell's result of a check (04 §5.6 "Import",
+// §5.18).
 //
 //   line(phase, done, total, rate, eta, kind)  an import's: "Copying · 1.2 GB of 7.8 GB · 24 MB/s · 5 min left", "Looking at the drive…"
 //                                            (phase "scan") or "Adding to your library…" (phase "add"); a phase not
@@ -11,6 +12,10 @@ import QtQuick
 //                                            "rom-check": "Looking for games · …", whatever the phase
 //   figures(done, total, rate, eta)          the part after "Copying": the sizes, the rate and the time left, each only
 //                                            when the service knows it (0: not known)
+//   ended(kind, status, reason, count)       why a move ("rom-move") or a check ("rom-check") ended before it was done, and
+//                                            where the reason leaves it open how many games it did (`count`: moved or added):
+//                                            "Stopped. 3 games were added."; "" for one that ended "ok". A reason not known
+//                                            here is "... stopped unexpectedly"
 QtObject {
     function line(phase, done, total, rate, eta, kind) {
         if (kind === "rom-move")
@@ -37,6 +42,22 @@ QtObject {
         if (eta > 0)
             parts.push(leftText(eta))
         return parts
+    }
+
+    function ended(kind, status, reason, count) {
+        const move = kind === "rom-move"
+        if (status === "ok")
+            return ""
+        if (status === "cancelled")
+            return move ? qsTr("Stopped. %Ln game(s) were moved.", "", count) : qsTr("Stopped. %Ln game(s) were added.", "", count)
+        switch (reason) {
+        case "interrupted": return qsTr("The console was turned off before it was done.")
+        case "drive-gone": return move ? qsTr("The drive was unplugged. %Ln game(s) were moved.", "", count)
+                                       : qsTr("The drive was unplugged. %Ln game(s) were added.", "", count)
+        case "drive-read-only": return qsTr("The drive can't be written to any more.")
+        case "collection-failed": return qsTr("The game library couldn't be saved. Restart the console, then try again.")
+        }
+        return move ? qsTr("The move stopped unexpectedly. Try again.") : qsTr("The search stopped unexpectedly. Try again.")
     }
 
     // How long a job has left, in the largest unit that keeps it a small number.

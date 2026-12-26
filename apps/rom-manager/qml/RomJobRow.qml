@@ -19,7 +19,7 @@ import RuyaKit
 // or for one that failed the named problem in one sentence (`problemOf`: the service's `reason`; a word this app
 // does not know reads as the stage that failed, never as the word itself).
 // A move says "Moving games · ..." and ends "116 games moved · 4 stayed · 5 min ago"; a check says "Looking for games · ..." and
-// ends "212 games added · 3 problems · 5 min ago". One that stopped says how much it did (`stoppedLine`).
+// ends "212 games added · 3 problems · 5 min ago". One that stopped says why, in ImportWords' words (`ended`).
 //
 // Accept emits `activated()` once per press (a key held down repeats nothing); what it means is the page's.
 SettingControl {
@@ -57,20 +57,6 @@ SettingControl {
         }
     }
 
-    // What a move or a check that did not end well did, and why it ended (§5.18; `reason` as for an import).
-    function stoppedLine() {
-        const done = model.kind === "rom-move" ? qsTr("%Ln game(s) were moved.", "", model.moved) : qsTr("%Ln game(s) were added.", "", model.added)
-        if (!failed)
-            return [qsTr("Stopped.", "A move or a search was stopped by the player; how many games it did follows"), done].join(" ")
-        switch (model.reason) {
-        case "interrupted": return qsTr("The console was turned off before it was done.")
-        case "drive-gone": return [qsTr("The drive was unplugged."), done].join(" ")
-        case "drive-read-only": return qsTr("The drive can't be written to any more.")
-        case "collection-failed": return qsTr("The game library couldn't be saved. Restart the console, then try again.")
-        default: return model.kind === "rom-move" ? qsTr("The move stopped unexpectedly. Try again.") : qsTr("The search stopped unexpectedly. Try again.")
-        }
-    }
-
     function doneLine() {
         const parts = []
         if (model.kind === "rom-move") {
@@ -92,7 +78,7 @@ SettingControl {
 
     function endedLine() {
         if (!isImport && model.status !== "ok")
-            return stoppedLine()
+            return ImportWords.ended(model.kind, model.status, model.reason, model.kind === "rom-move" ? model.moved : model.added)
         if (failed)
             return problemOf(model.reason)
         const parts = !isImport ? doneLine() : [model.status === "ok" ? qsTr("Done") : qsTr("Cancelled")]

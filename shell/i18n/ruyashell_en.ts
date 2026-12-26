@@ -2953,13 +2953,13 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+242"/>
+        <location line="+246"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-242"/>
-        <location line="+242"/>
+        <location line="-246"/>
+        <location line="+246"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -3408,47 +3408,11 @@ This can&apos;t be undone.</translation>
         <source>The drive was too slow to read this game.</source>
         <translation>The drive was too slow to read this game.</translation>
     </message>
-    <message numerus="yes">
-        <location line="+10"/>
-        <source>Stopped. %n game(s) were added.</source>
-        <translation>
-            <numerusform>Stopped. %n game was added.</numerusform>
-            <numerusform>Stopped. %n games were added.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The console was turned off before it was done.</source>
-        <translation>The console was turned off before it was done.</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+1"/>
-        <source>The drive was unplugged. %n game(s) were added.</source>
-        <translation>
-            <numerusform>The drive was unplugged. %n game was added.</numerusform>
-            <numerusform>The drive was unplugged. %n games were added.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The drive can&apos;t be written to any more.</source>
-        <translation>The drive can&apos;t be written to any more.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The game library couldn&apos;t be saved. Restart the console, then try again.</source>
-        <translation>The game library couldn&apos;t be saved. Restart the console, then try again.</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The search stopped unexpectedly. Try again.</source>
-        <translation>The search stopped unexpectedly. Try again.</translation>
-    </message>
 </context>
 <context>
     <name>GameDrives</name>
     <message>
-        <location filename="../qml/GameDrives.qml" line="+211"/>
+        <location filename="../qml/GameDrives.qml" line="+212"/>
         <source>Its games are still on the drive.</source>
         <translation>Its games are still on the drive.</translation>
     </message>
@@ -3458,7 +3422,7 @@ This can&apos;t be undone.</translation>
         <translation>The games were not moved</translation>
     </message>
     <message>
-        <location line="+98"/>
+        <location line="+99"/>
         <source>Could not stop looking</source>
         <translation>Could not stop looking</translation>
     </message>
@@ -4679,12 +4643,12 @@ This can&apos;t be undone.</translation>
     <name>ImportSheet</name>
     <message>
         <location filename="../qml/ImportSheet.qml" line="+128"/>
-        <location line="+596"/>
+        <location line="+598"/>
         <source>USB drive</source>
         <translation>USB drive</translation>
     </message>
     <message>
-        <location line="-580"/>
+        <location line="-582"/>
         <source>Needs a system</source>
         <translation>Needs a system</translation>
     </message>
@@ -4775,7 +4739,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
-        <location line="+831"/>
+        <location line="+833"/>
         <source>and %n more</source>
         <translation>
             <numerusform>and %n more</numerusform>
@@ -4783,7 +4747,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="-824"/>
+        <location line="-826"/>
         <source>%n file(s) can&apos;t be imported.</source>
         <translation>
             <numerusform>%n file can&apos;t be imported.</numerusform>
@@ -4917,20 +4881,20 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+486"/>
+        <location line="+488"/>
         <location line="+191"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-676"/>
+        <location line="-678"/>
         <location line="+18"/>
-        <location line="+815"/>
+        <location line="+817"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-831"/>
+        <location line="-833"/>
         <location line="+12"/>
         <location line="+3"/>
         <source>Select</source>
@@ -4968,7 +4932,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+652"/>
+        <location line="+654"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
@@ -9629,12 +9593,12 @@ This can&apos;t be undone.</translation>
         <translation>Packages on this drive</translation>
     </message>
     <message>
-        <location line="+280"/>
+        <location line="+284"/>
         <source>Stop using…</source>
         <translation>Stop using…</translation>
     </message>
     <message>
-        <location line="-335"/>
+        <location line="-339"/>
         <source>Ejected</source>
         <comment>The state of a drive that is still in its reader</comment>
         <translation>Ejected</translation>
@@ -9672,12 +9636,12 @@ This can&apos;t be undone.</translation>
         <translation>Stop using for games…</translation>
     </message>
     <message>
-        <location line="+276"/>
+        <location line="+280"/>
         <source>Why</source>
         <translation>Why</translation>
     </message>
     <message>
-        <location line="-324"/>
+        <location line="-328"/>
         <location line="+6"/>
         <source>Read-only</source>
         <translation>Read-only</translation>
@@ -9698,7 +9662,7 @@ This can&apos;t be undone.</translation>
         <translation>Rescan is not available while this drive is being read.</translation>
     </message>
     <message>
-        <location line="+177"/>
+        <location line="+181"/>
         <source>This console</source>
         <translation>This console</translation>
     </message>
@@ -9723,13 +9687,13 @@ This can&apos;t be undone.</translation>
         <translation>System</translation>
     </message>
     <message>
-        <location line="-520"/>
-        <location line="+520"/>
+        <location line="-524"/>
+        <location line="+524"/>
         <source>Other</source>
         <translation>Other</translation>
     </message>
     <message>
-        <location line="-531"/>
+        <location line="-535"/>
         <source>Plug it in again</source>
         <translation>Plug it in again</translation>
     </message>
@@ -9744,7 +9708,7 @@ This can&apos;t be undone.</translation>
         <translation>Nothing found here</translation>
     </message>
     <message>
-        <location line="+524"/>
+        <location line="+528"/>
         <source>Drives</source>
         <translation>Drives</translation>
     </message>
