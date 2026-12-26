@@ -2,7 +2,8 @@
 """Host fixtures for the input udev rules (06-input.md section 3, RUY-1063, RUY-2301, RUY-2313): 69-ruya-input-origin.rules,
 70-ruya-input.rules, 71-ruya-input-pad.rules and 74-ruya-input-acl.rules, run in file order with stand-ins for systemd's
 70-power-switch.rules and 70-uaccess.rules, by a small evaluator of the udev syntax these files use
-(match and parent-match keys, e"..." strings with their escapes, TEST with $id, ENV, TAG+= and TAG-=, OWNER, MODE, RUN, GOTO/LABEL).
+(match, ATTR and parent-match keys, e"..." strings with their escapes, TEST with $id, ENV, TAG+= and TAG-=, OWNER, MODE, RUN, GOTO/LABEL).
+71-ruya-xbox-adapter.rules (RUY-2333) runs alone, on USB devices.
 Each fixture is one event on a device chain with the marker files that exist; the outcome (origin,
 owner, mode, tags, tags ever set, ID_INPUT_KEY and _SWITCH, LIBINPUT_IGNORE_DEVICE, static nodes, the RUN programs) is compared with what the spec says.
 Prints PASS:/FAIL: lines and exits 1 on a failure. Run by test-vm-checks.sh.
@@ -67,7 +68,7 @@ class Event:
         # also after TAG-= (udevd leaves it in the message's CURRENT_TAGS).
         self.ever = set()
         self.tags, self.owner, self.group, self.mode, self.run = set(), "root", None, None, []
-        self.options = []
+        self.options, self.written = [], {}
 
     def run_file(self, lines):
         label = None
@@ -96,6 +97,8 @@ class Event:
                     "DEVPATH": dev["devpath"]}.get(key)
             if key.startswith("ENV{"):
                 have = self.env.get(key[4:-1], "")
+            elif key.startswith("ATTR{"):
+                have = dev.get("attrs", {}).get(key[5:-1], "")
             if key == "TAG":
                 have = None
                 hit = val in self.tags
@@ -127,6 +130,8 @@ class Event:
         for key, op, val in tokens:
             if key.startswith("ENV{") and op == "=":
                 self.env[key[4:-1]] = val
+            elif key.startswith("ATTR{") and op == "=":
+                self.written[key[5:-1]] = val
             elif key == "TAG" and op == "+=":
                 self.tags.add(val)
                 self.ever.add(val)
@@ -321,6 +326,32 @@ def uhid_checks():
            tags_out=("uaccess", "power-switch"), libinput_ignore=True, run=[])
 
 
+def usb_adapter_checks():
+    """RUY-2333: the two models of the Xbox Wireless Adapter lose their configuration; nothing else does."""
+    rules = parse(open(os.path.join(RULES, "71-ruya-xbox-adapter.rules"), encoding="utf-8").read())
+
+    def written(vendor, product, action="add", devtype="usb_device"):
+        kernel = "1-9" if devtype == "usb_device" else "1-9:1.0"
+        ev = Event(action, [{"subsystem": "usb", "kernel": kernel, "devpath": f"/devices/pci0000:00/usb1/{kernel}",
+                             "attrs": {"idVendor": vendor, "idProduct": product}}], {"DEVTYPE": devtype})
+        ev.run_file(rules)
+        return ev.written
+
+    off = {"authorized": "0"}
+    for what, want, args in (
+            ("the Xbox adapter 045e:02e6 (at plug-in and at the replayed add of a boot)", off, ("045e", "02e6")),
+            ("the Xbox adapter 045e:02fe", off, ("045e", "02fe")),
+            ("its remove", {}, ("045e", "02e6", "remove")),
+            ("an MT7612U Wi-Fi adapter (MediaTek 0e8d:7612)", {}, ("0e8d", "7612")),
+            ("an MT7612U Wi-Fi adapter (ASUS 0b05:17eb)", {}, ("0b05", "17eb")),
+            ("another maker's 02e6", {}, ("0b05", "02e6")),
+            ("a wired Xbox pad (045e:02ea)", {}, ("045e", "02ea")),
+            ("the Xbox 360 receiver (045e:0719)", {}, ("045e", "0719")),
+            ("an interface", {}, ("045e", "02e6", "add", "usb_interface"))):
+        got = written(*args)
+        ok(f"{what}: {'unauthorized' if want else 'untouched'}") if got == want else bad(f"{what}: wrote {got}, not {want}")
+
+
 def main():
     # 1. /dev/uinput: ruya-input's, 0600, no group (ruya-inputd gives the signed-in profile's user its one entry).
     misc = [{"subsystem": "misc", "kernel": "uinput", "devpath": "/devices/virtual/misc/uinput"}]
@@ -375,6 +406,7 @@ def main():
     expect("a USB keyboard: uaccess and power-switch", ev, "", "root", None, tags_in=("uaccess", "power-switch"))
     uhid_checks()
     switch_checks()
+    usb_adapter_checks()
     # A uhid device (a Bluetooth LE pad through BlueZ) has a parent: hardware.
     uhid = [
         {"subsystem": "input", "kernel": "event20", "devpath": "/devices/virtual/misc/uhid/0005:045E:0B13.0001/input/input30/event20"},

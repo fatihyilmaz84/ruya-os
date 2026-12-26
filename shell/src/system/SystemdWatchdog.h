@@ -5,7 +5,7 @@
 #include <QTimer>
 
 // The systemd watchdog of the shell (RUY-483, 01 section 2): ruya-compositor@.service has
-// WatchdogSec=30s, and this object sends WATCHDOG=1 to NOTIFY_SOCKET every WATCHDOG_USEC / 2 from a
+// WatchdogSec=30s, and this object sends WATCHDOG=1 to NOTIFY_SOCKET every WATCHDOG_USEC / 6 from a
 // QTimer on the GUI thread, so a GUI thread that stops (a wedged event loop) stops the pings and
 // systemd restarts the unit. Never ping from another thread: that would hide exactly that wedge.
 //   start()     reads WATCHDOG_USEC, WATCHDOG_PID and NOTIFY_SOCKET (main.cpp, once the event loop
@@ -15,7 +15,7 @@
 //   pings       WATCHDOG=1 sends tried; a failing send logs one warning, not one per tick
 // The journal says "ruya-shell: systemd watchdog every <n> ms" when it starts, nothing when off.
 // No libsystemd: the datagram is the whole sd_notify protocol (sd_notify(3); a leading '@' is an
-// abstract socket name), as in services/ruya-inputd/src/notify.rs.
+// abstract socket name), as in services/ruya-bus/src/notify.rs.
 class SystemdWatchdog : public QObject
 {
     Q_OBJECT
@@ -38,7 +38,8 @@ public:
     int failedPings() const { return m_failedPings; }
     static bool supported();
 
-    // The rule (sd_watchdog_enabled(3)): half of usec, in milliseconds (at least 1); 0 = off when usec
+    // The rule: a sixth of usec, in milliseconds (at least 1), so that a wake which holds every process
+    // still for up to five sixths of it is no hang (as services/ruya-bus/src/notify.rs); 0 = off when usec
     // is empty, 0 or not a number, or when watchdogPid is set and is not ownPid.
     static int interval(const QString &usec, const QString &watchdogPid, qint64 ownPid);
     // Tests: the rule above, reachable from QML.

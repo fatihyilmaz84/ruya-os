@@ -1,14 +1,17 @@
 //! `sd_notify` without libsystemd, for a service whose unit is `Type=notify`: `READY=1` once what
 //! the units ordered after it need is there (ruya-inputd: the navigation keyboard; ruya-store: the
 //! installed apps' sandbox floors), and `WATCHDOG=1` from an event loop (ruya-inputd, 06-input.md
-//! §8.1: `WatchdogSec=5s`, so a hung loop is restarted).
+//! §8.1, so a hung loop is restarted).
 
 use std::time::Duration;
 
-/// How often to ping: half of `WATCHDOG_USEC`, as sd_watchdog_enabled(3) advises.
+/// How often to ping: a sixth of `WATCHDOG_USEC`. While a device is slow to resume, every process
+/// stands still and systemd's clock runs, so a wake may take the timeout less one interval before a
+/// healthy service is killed: five sixths of it here, half with the interval sd_watchdog_enabled(3)
+/// advises. The shell has the same rule (`shell/src/system/SystemdWatchdog`).
 pub fn watchdog_interval(usec: Option<&str>) -> Option<Duration> {
     let usec: u64 = usec?.trim().parse().ok()?;
-    (usec > 0).then(|| Duration::from_micros(usec / 2))
+    (usec > 0).then(|| Duration::from_micros(usec / 6))
 }
 
 pub struct Notifier {
@@ -56,10 +59,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_watchdog_is_pinged_at_half_its_timeout() {
+    fn the_watchdog_is_pinged_at_a_sixth_of_its_timeout() {
         assert_eq!(
-            watchdog_interval(Some("5000000")),
-            Some(Duration::from_millis(2500))
+            watchdog_interval(Some("30000000")),
+            Some(Duration::from_secs(5))
         );
         assert_eq!(watchdog_interval(Some("0")), None);
         assert_eq!(watchdog_interval(Some("x")), None);

@@ -88,10 +88,11 @@ RestrictSUIDSGID=yes
 RestrictRealtime=yes
 Restart=always
 RestartSec=1
-# The watchdog (RUY-483): the shell sends WATCHDOG=1 every 15 s (half of WATCHDOG_USEC) from its GUI
+# The watchdog (RUY-483): the shell sends WATCHDOG=1 every 5 s (a sixth of WATCHDOG_USEC) from its GUI
 # thread (shell/src/system/SystemdWatchdog), so a GUI thread that stops (a wedged event loop) is
 # restarted instead of leaving the console dead. 30 s leaves room for a slow first QML load: the first
-# ping goes as soon as the event loop runs. Type=simple stays: there is no READY=1. NotifyAccess=main:
+# ping goes as soon as the event loop runs. A slow wake stops every process while the clock runs: with a ping
+# every 5 s it may take up to 25 s (one took 14.7 s, RUY-2333). Type=simple stays: there is no READY=1. NotifyAccess=main:
 # only the shell itself (the MainPID, also after PAMName= moved it into its session scope) may ping. On
 # a timeout systemd sends SIGABRT (a coredump: `coredumpctl info ruya-shell`), then SIGKILL after
 # TimeoutAbortSec: 10 s, because a process that cannot take the SIGABRT (a stopped one) would

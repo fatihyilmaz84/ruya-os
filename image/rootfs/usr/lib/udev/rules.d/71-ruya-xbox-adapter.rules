@@ -1,0 +1,8 @@
+# No driver takes the Xbox Wireless Adapter (RUY-2333, docs/specs/01-platform.md section 2). The kernel's Wi-Fi driver
+# mt76x2u claims its two models by id and makes an unused second Wi-Fi card of a controller adapter, whose failed
+# resume held a wake for 14.7 s. An unauthorized USB device has no configuration, so no interface and no driver, at
+# sleep and wake too. udev handles this event before those of the device's interfaces, which load the module; when
+# the module is there already and has bound, the write waits for its probe and unbinds it as an unplug does.
+# Other adapters with the same chip (MT7612U) have other ids and keep mt76x2u.
+# This file goes away when the image ships xone, the driver that uses the adapter for controllers.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="045e", ATTR{idProduct}=="02e6|02fe", ATTR{authorized}="0"

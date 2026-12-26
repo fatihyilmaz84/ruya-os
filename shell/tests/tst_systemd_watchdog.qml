@@ -2,7 +2,7 @@ import QtQuick
 import QtTest
 import RuyaShell
 
-// The systemd watchdog of the shell (RUY-483, 01 section 2): WATCHDOG=1 every WATCHDOG_USEC / 2 from
+// The systemd watchdog of the shell (RUY-483, 01 section 2): WATCHDOG=1 every WATCHDOG_USEC / 6 from
 // the GUI thread. The interval rule through intervalFor; the start through startWith (the test hook
 // with the values start() reads from the environment) and start() itself, which finds no
 // WATCHDOG_USEC here. Off Linux nothing ever runs; on Linux (CI) a ping to a socket nobody listens on
@@ -27,10 +27,10 @@ Item {
             verify(wd !== null)
         }
 
-        function test_interval_is_half_the_timeout() {
-            compare(wd.intervalFor("30000000", "", 4242), 15000)
-            compare(wd.intervalFor("5000000", "", 4242), 2500)
-            compare(wd.intervalFor(" 200000 ", "", 4242), 100)
+        function test_interval_is_a_sixth_of_the_timeout() {
+            compare(wd.intervalFor("30000000", "", 4242), 5000)
+            compare(wd.intervalFor("6000000", "", 4242), 1000)
+            compare(wd.intervalFor(" 600000 ", "", 4242), 100)
             // Below a millisecond it still runs, as often as a timer can.
             compare(wd.intervalFor("1000", "", 4242), 1)
         }
@@ -44,7 +44,7 @@ Item {
         }
 
         function test_interval_only_for_our_pid() {
-            compare(wd.intervalFor("30000000", "4242", 4242), 15000, "WATCHDOG_PID is ours")
+            compare(wd.intervalFor("30000000", "4242", 4242), 5000, "WATCHDOG_PID is ours")
             compare(wd.intervalFor("30000000", "4243", 4242), 0, "WATCHDOG_PID of another process")
             compare(wd.intervalFor("30000000", "x", 4242), 0, "WATCHDOG_PID garbage")
         }
@@ -81,7 +81,7 @@ Item {
             // Nobody listens on this abstract name: every send fails, and only the first warns.
             ignoreWarning(/systemd watchdog: WATCHDOG=1 not sent/)
             failOnWarning(/systemd watchdog: WATCHDOG=1 not sent/)
-            verify(wd.startWith("200000", "", "@ruya-test-watchdog-" + Date.now()))
+            verify(wd.startWith("600000", "", "@ruya-test-watchdog-" + Date.now()))
             verify(wd.active)
             compare(wd.intervalMs, 100)
             compare(wd.pings, 1, "the first ping goes at once")
