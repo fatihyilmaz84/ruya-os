@@ -10,9 +10,12 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import socket
 import struct
+import subprocess
 import sys
+import tempfile
 import types
 
 sys.dont_write_bytecode = True
@@ -613,13 +616,22 @@ for case, broken, needle in (
 # socket is down, or when the world says so.
 def radio_world(**broken):
     world = {"vm": True, "radios": {"rfkill0": "0"}, "stand-in": True, "units": "active", "refused": None, "stuck": False,
-             "acts on": None, "acts during": None, "comes back": True, "control works": True, "exit": 0}
+             "acts on": None, "acts during": None, "comes back": True, "control works": True, "exit": 0,
+             "gap during": None, "logs": True, "inputd starts": True, "gives up": True, "back after": 3, "sticks": None}
     world.update(broken)
     return world
 
 
 def run_radio(world):
     held, changed, pressed, commands = [True], [], [], []
+    failed, log, starts = [False], ["rfkill: input handler enabled"], [0]
+    tmp = tempfile.mkdtemp()
+    dropin = os.path.join(tmp, "unit.d", "check.conf")
+
+    def let_go():
+        if held[0] and world["logs"]:
+            log.append("rfkill: input handler enabled")
+        held[0] = False
     state = {} if world["vm"] and not world["stand-in"] else dict(world["radios"])
     during = [None]
 
@@ -670,6 +682,8 @@ def run_radio(world):
 
         def __init__(self, cmd):
             during[0], self.polls, self.returncode = cmd[-1], 0, None
+            if world["gap during"] and world["gap during"] in cmd[-1]:
+                log.append("rfkill: input handler enabled")
             commands.append(cmd[-1])
 
         def poll(self):
@@ -683,17 +697,32 @@ def run_radio(world):
 
     def run(cmd, **kw):
         commands.append(" ".join(cmd))
-        if cmd[1] == "stop":
-            held[0] = False
-        elif cmd[1] == "start":
-            held[0] = world["comes back"]
-        return types.SimpleNamespace(stdout=world["units"] if held[0] else "inactive", returncode=0)
+        if cmd[0] == "journalctl":
+            return types.SimpleNamespace(stdout="\n".join(log), returncode=0)
+        if cmd[1:3] == ["stop", probe.RADIO_SOCKET]:
+            let_go()
+        elif cmd[1:3] == ["start", probe.RADIO_SERVICE]:
+            # After the failing service the socket's limit is spent for a few starts.
+            starts[0] += failed[0]
+            held[0] = world["comes back"] and (not failed[0] or starts[0] >= world["back after"])
+        elif cmd[1:3] == ["start", "ruya-inputd"] and os.path.exists(dropin):
+            with open(dropin) as f:
+                assert "ExecStart=\nExecStart=/usr/bin/false\n" in f.read()
+            failed[0] = world["gives up"]
+            if not world["inputd starts"]:
+                raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        return types.SimpleNamespace(stdout=world["units"] if held[0] else "failed" if failed[0] else "inactive", returncode=0)
+
+    def set_radio(name, soft):
+        if world["sticks"] == name:
+            raise OSError("no such device")
+        state[name] = soft
 
     stubs = {
         "HeldDevice": Held, "RadioWatch": Watch, "StandInRadio": StandIn, "radios": lambda: dict(state),
-        "set_radio": lambda name, soft: state.__setitem__(name, soft), "in_a_vm": lambda: world["vm"],
+        "set_radio": set_radio, "in_a_vm": lambda: world["vm"], "RADIO_DROPIN": dropin,
         "wait_for": lambda fn, timeout, step=0.02: fn(),
-        "subprocess": types.SimpleNamespace(run=run, Popen=Popen),
+        "subprocess": types.SimpleNamespace(run=run, Popen=Popen, TimeoutExpired=subprocess.TimeoutExpired),
         "time": types.SimpleNamespace(sleep=lambda t: None),
     }
     saved = {k: getattr(probe, k) for k in stubs}
@@ -703,7 +732,9 @@ def run_radio(world):
             setattr(probe, k, v)
         with contextlib.redirect_stdout(io.StringIO()):
             probe.check_radio_keys(lambda cond, good, wrong: lines.append("PASS: " + good if cond else "FAIL: " + wrong), "ruya-p1")
+        check("... and no drop-in stays behind", not os.path.exists(dropin))
     finally:
+        shutil.rmtree(tmp)
         for k, v in saved.items():
             setattr(probe, k, v)
     return lines, pressed, commands, state
@@ -738,7 +769,16 @@ for case, broken, needle in (
         ("a key works while ruya-inputd restarts", {"acts during": "ruya-inputd"}, "FAIL: while ruya-inputd restarts"),
         ("a key works over a daemon-reexec", {"acts during": "daemon-reexec"}, "FAIL: over systemctl daemon-reexec"),
         ("a restart fails", {"exit": 1}, "FAIL: while ruya-radio-keys.service restarts: exit 1"),
+        ("radio keys work for a moment while the service restarts", {"gap during": probe.RADIO_SERVICE + "; done"},
+         "FAIL: while ruya-radio-keys.service restarts: the kernel said 1 times"),
+        ("radio keys work for a moment while ruya-inputd restarts", {"gap during": "ruya-inputd"}, "FAIL: while ruya-inputd restarts: the kernel said"),
+        ("radio keys work for a moment over a daemon-reexec", {"gap during": "daemon-reexec"}, "FAIL: over systemctl daemon-reexec: the kernel said"),
         ("the control step sees no change", {"control works": False}, "FAIL: control: without the socket"),
+        ("the kernel does not log what the control step does", {"logs": False}, "FAIL: control: the kernel log has no new"),
+        ("the VM has a second radio", {"radios": {"rfkill0": "0", "rfkill1": "0"}}, "FAIL: the VM has a radio beside the stand-in"),
+        ("ruya-inputd waits for ever on the failing service", {"inputd starts": False}, "FAIL: ruya-inputd does not start when"),
+        ("the service made to fail was never given up", {"gives up": False}, "FAIL: the service was made to fail, but"),
+        ("the units do not come back after the failing service", {"back after": 99}, "FAIL: after the failing service"),
         ("the units do not come back", {"comes back": False}, "FAIL: control: ruya-radio-keys.socket")):
     lines, pressed, commands, state = run_radio(radio_world(**broken))
     check("the radio keys FAIL when " + case, any(l.startswith(needle) for l in lines), lines)
@@ -751,8 +791,11 @@ check("on hardware the radio keys pass and the socket is never stopped",
       not radio_fails(lines) and not [c for c in commands if " stop " in c] and all(held for *_, held, _ in pressed), (lines, commands))
 lines, pressed, commands, state = run_radio(radio_world(**real, **{"acts on": probe.KEY_BLUETOOTH}))
 check("on hardware the first change ends the check and is put back", len(pressed) == 1 and state == real["radios"], (pressed, state))
-lines, pressed, commands, state = run_radio(radio_world(radios={"rfkill0": "0", "rfkill1": "0"}))
-check("a VM with a second radio has no control step", not radio_fails(lines) and not [c for c in commands if " stop " in c], (lines, commands))
+check("a key that worked asks for a restart of the console", any("restart the console" in l for l in radio_fails(lines)), lines)
+lines, pressed, commands, state = run_radio(radio_world(vm=False, radios={"rfkill0": "0", "rfkill1": "0"}, sticks="rfkill0",
+                                                        **{"acts on": probe.KEY_BLUETOOTH}))
+check("a radio that cannot be put back is a FAIL and the next one still is", state == {"rfkill0": "1", "rfkill1": "0"}
+      and any("rfkill0 could not be set back" in l for l in radio_fails(lines)), (lines, state))
 
 
 def run_pad_rows(listing_by_call):

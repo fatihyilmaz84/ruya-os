@@ -1737,6 +1737,9 @@ RFKILL_EVENT = struct.Struct("IBBBB")  # idx type op soft hard
 RFKILL_OP_CHANGE = 2
 # The kernel acts on radio keys at most once per 200 ms; twice that also covers a slow VM.
 RADIO_SETTLE = 0.4
+RADIO_DROPIN = f"/run/systemd/system/{RADIO_SERVICE}.d/90-vm-input-check.conf"
+# What the kernel logs when the last file that keeps radio keys off closes.
+RADIO_KEYS_ON = "rfkill: input handler enabled"
 
 
 def radios():
@@ -1791,6 +1794,12 @@ class StandInRadio:
         os.close(self.fd)
 
 
+def radio_keys_on_count():
+    """How often this boot's kernel log says that radio keys work again."""
+    subprocess.run(["journalctl", "--sync"], check=False)
+    return subprocess.run(["journalctl", "-k", "--no-pager", "-o", "cat"], capture_output=True, text=True).stdout.count(RADIO_KEYS_ON)
+
+
 def in_a_vm():
     return subprocess.run(["systemd-detect-virt", "--vm", "--quiet"]).returncode == 0
 
@@ -1799,9 +1808,11 @@ def check_radio_keys(expect, user):
     """RUY-2328 (01 section 3 item 20): radio keys change nothing, whoever made the device they are on. Every key and
     the switch, from a device of `user` and from one root vouches for: when the device appears, at each press, while
     ruya-radio-keys.service restarts (eight times, past systemd's usual start limit) and while ruya-inputd does, and after systemd
-    re-executed itself. In a VM a stand-in radio is made and, when it is the only one, a control step stops the
-    socket and must see the Bluetooth key work: so the check can fail. On hardware its own radios are watched, nothing
-    is pressed unless the units are active, the first change ends the check, and there is no control step."""
+    re-executed itself. The kernel log must not say in between that radio keys work again: a gap too short for a press
+    shows there. In a VM a stand-in radio is made, which must be the only one; a control step stops the socket and must
+    see the Bluetooth key work and the kernel say so: so the check can fail. Then the service is made to fail:
+    ruya-inputd must start without it. On hardware its own radios are watched, nothing is pressed unless the units are
+    active, the first change ends the check, and the two last steps are left out."""
     def active():
         return [subprocess.run(["systemctl", "is-active", u], capture_output=True, text=True).stdout.strip()
                 for u in (RADIO_SOCKET, RADIO_SERVICE)]
@@ -1813,13 +1824,25 @@ def check_radio_keys(expect, user):
         return
     virtual = in_a_vm()
     before, held, watch, stand_in = {}, [], None, None
+    on_count = radio_keys_on_count()
+
+    def systemctl(*args, timeout=None):
+        return subprocess.run(["systemctl", *args], check=False, timeout=timeout).returncode
+
+    def restore(name, soft):
+        try:
+            set_radio(name, soft)
+        except OSError as e:
+            expect(False, "", f"{name} could not be set back to soft={soft}: {e}")
 
     def unchanged(what):
         time.sleep(RADIO_SETTLE)
-        now, changes = radios(), watch.changes()
+        now, changes, on = radios(), watch.changes(), radio_keys_on_count()
         same = now == before and not changes
-        expect(same, f"radio keys change nothing: {what}", f"{what}: the radios were {before}, are {now}, changes {changes}")
-        return same
+        expect(same, f"radio keys change nothing: {what}", f"{what}: the radios were {before}, are {now}, changes {changes}; "
+               "restart the console, the kernel keeps what the key did")
+        expect(on == on_count, f"radio keys stayed off: {what}", f"{what}: the kernel said {on - on_count} times that radio keys work again")
+        return same and on == on_count
 
     def press(d, *codes):
         if d.press(*codes):
@@ -1841,7 +1864,7 @@ def check_radio_keys(expect, user):
     def control(d):
         name = next(iter(before))
         try:
-            subprocess.run(["systemctl", "stop", RADIO_SOCKET], check=False)
+            systemctl("stop", RADIO_SOCKET)
             for _ in range(2):  # a toggle: the second press puts the kernel's own state back
                 if not press(d, KEY_BLUETOOTH):
                     return
@@ -1849,15 +1872,61 @@ def check_radio_keys(expect, user):
             seen = watch.changes()
             expect((name, 1, 0) in seen, "control: without the socket the Bluetooth key works, so this check can fail",
                    f"control: without the socket the Bluetooth key changed nothing ({seen}): the check proves nothing")
+            on = radio_keys_on_count()
+            expect(on > on_count, "control: the kernel said that radio keys work again",
+                   f"control: the kernel log has no new {RADIO_KEYS_ON!r}: a short gap above would not have shown")
         finally:
-            subprocess.run(["systemctl", "start", RADIO_SERVICE], check=False)
-            set_radio(name, "0")
+            systemctl("start", RADIO_SERVICE)
+            restore(name, "0")
             now = active()
             expect(now == ["active"] * 2 and radios() == before, "control: the units are active and the radio is on again",
                    f"control: {RADIO_SOCKET}, {RADIO_SERVICE}: {now}, the radios {radios()}, want {before}")
+        off_again(d, "a press after the control step")
+
+    def off_again(d, what):
+        nonlocal on_count
         watch.changes()
+        on_count = radio_keys_on_count()
         if press(d, KEY_BLUETOOTH):
-            unchanged("a press after the control step")
+            unchanged(what)
+
+    def failing_service(d):
+        """The service cannot start: ruya-inputd, which waits for it, starts once systemd has given it up."""
+        try:
+            os.makedirs(os.path.dirname(RADIO_DROPIN), exist_ok=True)
+            with open(RADIO_DROPIN, "w") as f:
+                f.write("[Service]\nExecStart=\nExecStart=/usr/bin/false\n")
+            systemctl("daemon-reload")
+            systemctl("stop", "ruya-inputd")
+            systemctl("stop", RADIO_SOCKET)
+            try:
+                rc = systemctl("start", "ruya-inputd", timeout=30)
+            except subprocess.TimeoutExpired:
+                rc = "none after 30 s"
+            expect(rc == 0, "ruya-inputd starts when the radio keys service cannot",
+                   f"ruya-inputd does not start when the radio keys service fails: systemctl's answer {rc}")
+            now = active()
+            expect(now == ["failed"] * 2, "systemd gave the failing service up",
+                   f"the service was made to fail, but {RADIO_SOCKET}, {RADIO_SERVICE} are {now}: the step proves nothing")
+        finally:
+            if os.path.exists(RADIO_DROPIN):
+                os.remove(RADIO_DROPIN)
+            systemctl("daemon-reload")
+            # The socket's limit (5 tries in 60 s) is spent: a start holds only once that window has passed.
+            for _ in range(25):
+                systemctl("stop", RADIO_SOCKET)
+                systemctl("reset-failed", RADIO_SOCKET, RADIO_SERVICE)
+                systemctl("start", RADIO_SERVICE)
+                time.sleep(1)
+                if active() == ["active"] * 2:
+                    break
+                time.sleep(2)
+            systemctl("start", "ruya-inputd")
+            now = active()
+            expect(now == ["active"] * 2, "the units are active again after the failing service",
+                   f"after the failing service {RADIO_SOCKET}, {RADIO_SERVICE} are {now}: restart the console")
+        if now == ["active"] * 2:
+            off_again(d, "a press after the failing service")
 
     try:
         if virtual:
@@ -1869,14 +1938,17 @@ def check_radio_keys(expect, user):
             wait_for(radios, 5)
             time.sleep(1)  # systemd-rfkill puts back what it saved for this radio
             for name in radios():
-                set_radio(name, "0")
+                restore(name, "0")
         before = radios()
         expect(before, f"radios: {before}", "there is no radio: the check proves nothing")
         if not before:
             return
+        if virtual and len(before) != 1:
+            expect(False, "", f"the VM has a radio beside the stand-in: {sorted(before)}; the control step needs it to be the only one")
+            return
         watch = RadioWatch()
         for who in (user, None):
-            d = HeldDevice("radio", who)
+            d = HeldDevice("radio", who, seconds=300)
             held.append(d)
             if not d.node:
                 expect(False, "", f"{who or 'root'} could not make a device with radio keys: {d.said!r}")
@@ -1895,16 +1967,17 @@ def check_radio_keys(expect, user):
                  f"systemctl is-active -q {RADIO_SERVICE} && exit 0; sleep 0.1; done; exit 1")):
             if not during(d, what, script):
                 return
-        if virtual and len(before) == 1:
+        if virtual:
             control(d)
+            failing_service(d)
         else:
-            print("the control step is left out: it needs a VM whose only radio is the stand-in", flush=True)
+            print("the control step and the failing service are left out: they are for a VM only", flush=True)
     finally:
         for d in held:
             d.close()
         for name, soft in radios().items():
             if before.get(name, soft) != soft:
-                set_radio(name, before[name])
+                restore(name, before[name])
         if watch:
             watch.close()
         if stand_in:

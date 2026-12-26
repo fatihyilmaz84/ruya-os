@@ -11,3 +11,8 @@ After=systemd-modules-load.service
 [Socket]
 # Read-only (no Writable=): this file cannot switch a radio.
 ListenSpecial=/dev/rfkill
+# A service that cannot start is tried five times, then this unit gives up and ruya-inputd, which waits
+# for the service, starts without it. Five tries that all run into the service's TimeoutStartSec=10s take
+# 50 s, so the window is longer than that.
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=5

@@ -4,7 +4,8 @@ Description=RuyaOS: radio keys change nothing
 # (RUY-2328, docs/specs/01-platform.md section 3). ruya-inputd.service starts it; the socket alone
 # would only do so once there is a radio.
 DefaultDependencies=no
-Requires=ruya-radio-keys.socket
+# BindsTo, not Requires: this service is never active when the socket's file is closed.
+BindsTo=ruya-radio-keys.socket
 After=ruya-radio-keys.socket
 Before=ruya-inputd.service
 # At the start limit systemd would close the socket's file with it.
@@ -15,6 +16,8 @@ Type=oneshot
 # Stays active: the events that wait in the file would start it again and again.
 RemainAfterExit=yes
 ExecStart=/usr/libexec/ruya-radio-keys
+# ruya-inputd waits for this (TriggerLimitIntervalSec= of the socket counts on it).
+TimeoutStartSec=10s
 StandardInput=socket
 StandardOutput=journal
 StandardError=journal

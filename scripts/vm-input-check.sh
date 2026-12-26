@@ -95,7 +95,8 @@
 # buttons vouched for by root (RUY-2313; pressed while logind is inhibited, then again without, only when all that
 # passed); radio keys change nothing (RUY-2328: from a device of that user and from root's, at each key, while
 # ruya-radio-keys.service and ruya-inputd restart and over a daemon-reexec; a VM gets a stand-in Bluetooth radio, hci_vhci,
-# and a control step that stops the socket, hardware neither); after a restart of
+# a control step that stops the socket and a step where that service fails and ruya-inputd must start all the same (up to
+# a minute, the socket's limit), hardware none of them); after a restart of
 # ruya-inputd its navigation keyboard has its marker (/run/ruya-input/own/inputN), RUYA_INPUT_ORIGIN=own and uaccess,
 # the shell holds the new node open, and a virtual pad made in the route app carries the marker too; the kernel's
 # Ctrl+Alt+Del (its SIGINT to init, eight in a second) starts nothing and SysRq is off (RUY-2321). Run it alone.

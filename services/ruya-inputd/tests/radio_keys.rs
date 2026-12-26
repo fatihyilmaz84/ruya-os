@@ -34,10 +34,29 @@ fn the_service_sets_that_file_up_once_and_stays_active() {
     assert_eq!(one(&service, "Type"), "oneshot");
     assert_eq!(one(&service, "RemainAfterExit"), "yes");
     assert_eq!(one(&service, "StartLimitIntervalSec"), "0");
-    assert!(lists(&service, "Requires", SOCKET));
+    assert!(lists(&service, "BindsTo", SOCKET));
     assert!(lists(&service, "After", SOCKET));
     assert!(repo_file("image/Containerfile")
         .contains("target/release/ruya-radio-keys /out/usr/libexec/ruya-radio-keys "));
+}
+
+#[test]
+fn a_service_that_cannot_start_is_given_up_so_ruya_inputd_starts() {
+    let seconds = |text: &str, key: &str| -> u64 {
+        let value = one(text, key);
+        let number = value.strip_suffix('s').expect("a time in seconds");
+        number.parse().expect("a number")
+    };
+    let socket = unit(SOCKET);
+    let tries: u64 = one(&socket, "TriggerLimitBurst").parse().expect("a number");
+    let window = seconds(&socket, "TriggerLimitIntervalSec");
+    let one_try = seconds(&unit(SERVICE), "TimeoutStartSec");
+    assert_eq!((tries, one_try), (5, 10));
+    // The limit only counts tries inside its window: slower ones would go on for ever.
+    assert!(
+        window > tries * one_try,
+        "{tries} x {one_try} s in {window} s"
+    );
 }
 
 #[test]
