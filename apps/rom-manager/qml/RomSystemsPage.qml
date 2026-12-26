@@ -69,16 +69,12 @@ RomPage {
     Component.onCompleted: sync()
     // The frame shows a page after it made it: this is the one read when the tab opens, and again when a page over it went.
     onVisibleChanged: {
-        if (!visible) {
-            if (settings && settings.shownBy === page)
-                settings.shownBy = null
+        settings?.follow(page, visible)       // the app's object may be gone first when the whole app is torn down
+        if (!visible)
             return
-        }
-        settings.shownBy = page
         if (library.landing !== null)
             fromRow = false
         land()
-        settings.readStorage()
     }
 
     Connections {

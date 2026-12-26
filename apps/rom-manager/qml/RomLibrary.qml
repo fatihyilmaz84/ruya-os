@@ -89,6 +89,11 @@ QtObject {
         return { id: record.id, name: record.name, entries: record.entries, bytes: record.bytes }
     }
 
+    // What the system `id` is called: ListSystems names every one, the id while that has not come.
+    function systemName(id) {
+        return allSystems.find(s => s.id === id)?.name ?? id
+    }
+
     function byName(a, b) {
         return Collator.compare(a.name, b.name)
     }

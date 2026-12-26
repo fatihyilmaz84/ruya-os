@@ -188,13 +188,14 @@ Item {
             const tabs = child(app, "tabBar")
             tryVerify(() => child(app, "systemsGrid").activeFocus, 2000, "the tiles have the focus")
             press(Qt.Key_PageDown)
+            press(Qt.Key_PageDown)
             compare(app.page.title, "Import")
             tryCompare(app.page, "condition", "empty")
             verify(tabs.activeFocus, "no focus stop: the pill has the focus")
             press(Qt.Key_Down)
             verify(tabs.activeFocus, "Down finds no item")
             press(Qt.Key_Right)
-            compare(tabs.currentIndex, 2)
+            compare(tabs.currentIndex, 3)
             compare(app.page.title, "Settings")
         }
 
@@ -213,17 +214,21 @@ Item {
 
             press(Qt.Key_PageDown)                       // from the page's button
             compare(tabs.currentIndex, 1)
-            compare(app.page.title, "Import")
+            compare(app.page.title, "Storage")
             press(Qt.Key_PageDown)
             compare(tabs.currentIndex, 2)
+            compare(app.page.title, "Import")
+            press(Qt.Key_PageDown)
+            compare(tabs.currentIndex, 3)
             compare(app.page.title, "Settings")
             press(Qt.Key_PageDown)
-            compare(tabs.currentIndex, 2, "RB at the last tab: nothing, no wrap")
+            compare(tabs.currentIndex, 3, "RB at the last tab: nothing, no wrap")
             compare(app.page.title, "Settings")
 
             tabs.forceActiveFocus()
             press(Qt.Key_PageUp)                         // from the pill
-            compare(tabs.currentIndex, 1)
+            compare(tabs.currentIndex, 2)
+            press(Qt.Key_PageUp)
             press(Qt.Key_PageUp)
             compare(tabs.currentIndex, 0)
             compare(app.page.title, "Systems")
@@ -285,8 +290,8 @@ Item {
             app.push("system", { title: "PlayStation", systemId: "psx" })
             press(Qt.Key_PageDown)                       // from the page: LB/RB switch the tab
             compare(app.stack.length, 1, "a tab switch drops the pushed pages")
-            compare(app.page.title, "Import")
-            verify(tabs.activeFocus)
+            compare(app.page.title, "Storage")
+            tryVerify(() => child(app, "place_internal").activeFocus)
         }
 
         // Back from the tab pill pops a pushed page too.
@@ -330,11 +335,14 @@ Item {
             verify(child(app, "librarySize").visible)
         }
 
-        // The failed panel is on the Systems and Import tabs; the Settings tab has its own doors and stays usable
+        // The failed panel is on the Systems, Storage and Import tabs; the Settings tab has its own doors and stays usable
         // (RUY-1588): its rows show, and the focus lands on the switch.
         function test_the_failed_state_covers_systems_and_import_but_not_settings() {
             RomsManage.mockFail("ListSystems", "failed")
             const app = makeApp()
+            press(Qt.Key_PageDown)
+            compare(app.page.title, "Storage")
+            compare(app.page.condition, "failed")
             press(Qt.Key_PageDown)
             compare(app.page.title, "Import")
             compare(app.page.condition, "failed")
@@ -343,7 +351,7 @@ Item {
             compare(app.page.title, "Settings")
             compare(app.page.condition, "ready", "ListSystems failing leaves Settings usable")
             verify(app.page.ready)
-            verify(child(app, "artworkRow").visible && child(app, "storageGames").visible, "its rows show")
+            verify(child(app, "artworkRow").visible && child(app, "deleteArtworkRow").visible, "its rows show")
             tryVerify(() => child(app, "artworkRow").activeFocus, 2000, "the focus lands on the switch")
             compare(hintTexts(app).join("|"), "Change|Tabs")
         }
@@ -354,6 +362,7 @@ Item {
             RomsManage.mockClear()
             const app = makeApp()
             tryCompare(app.page, "condition", "empty")
+            press(Qt.Key_PageDown)
             press(Qt.Key_PageDown)
             press(Qt.Key_PageDown)
             compare(app.page.title, "Settings")
@@ -430,6 +439,7 @@ Item {
             RomsManage.mockFail("ListJobs", "failed")
             const app = makeApp()
             press(Qt.Key_PageDown)
+            press(Qt.Key_PageDown)
             compare(app.page.title, "Import")
             const button = child(app, "stateButton")
             tryVerify(() => app.page.condition === "failed" && !app.page.inFlight)
@@ -485,6 +495,10 @@ Item {
             verify(tabs.activeFocus)
             compare(hintTexts(app).join("|"), "Tabs")
             press(Qt.Key_Down)
+            verify(tabs.activeFocus)
+            press(Qt.Key_PageDown)
+            compare(app.page.title, "Storage")
+            compare(app.page.condition, "not-allowed")
             verify(tabs.activeFocus)
             press(Qt.Key_PageDown)
             compare(app.page.title, "Import")
@@ -589,7 +603,7 @@ Item {
             const app = makeApp()
             hooks.setLanguage("tr")
             tryCompare(app.page, "title", "Sistemler")
-            compare(app.tabLabels.join("|"), "Sistemler|İçe aktar|Ayarlar")
+            compare(app.tabLabels.join("|"), "Sistemler|Depolama|İçe aktar|Ayarlar")
             compare(child(app, "stateSentence").text, "Henüz oyun yok. Oyun dosyalarınızın bulunduğu bir USB sürücü takarak ekleyin.")
             compare(child(app, "stateButton").text, "USB’den içe aktar")
             compare(child(app, "stateReason").text, "Önce bir USB sürücü takın.")
@@ -628,7 +642,7 @@ Item {
                 // ListSystems failing leaves the Settings tab usable (RUY-1588).
                 { name: "settings-library-failed", focus: "artworkRow", prepare: () => RomsManage.mockFail("ListSystems", "failed"),
                   titles: { en: "Settings", tr: "Ayarlar" },
-                  after: app => { tryVerify(() => child(app, "stateButton").activeFocus); press(Qt.Key_PageDown); press(Qt.Key_PageDown) } }
+                  after: app => { tryVerify(() => child(app, "stateButton").activeFocus); press(Qt.Key_PageDown); press(Qt.Key_PageDown); press(Qt.Key_PageDown) } }
             ]
             for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" }]) {
                 for (const setup of setups) {
