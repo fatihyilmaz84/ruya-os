@@ -109,12 +109,19 @@ function Invoke-WslBash([string]$Distro, [string]$User, [string]$Script, [string
     } finally { $env:WSL_UTF8 = $oldUtf8 }
 }
 
-# The image and disk builds that run in WSL (linux-bash.sh `builds`): dev.ps1 `docs` starts no other WSL job beside one
-# (RUY-2337). Nothing when there is none, or when WSL cannot be asked (what then needs it says why).
-function Get-LinuxBuild([string]$Helper = (Join-Path $PSScriptRoot "linux-bash.sh")) {
-    if (-not ($PSVersionTable.PSEdition -eq "Desktop" -or $IsWindows)) { return }
-    try { $said = @(Invoke-WslBash $LinuxBashDistro $LinuxBashUser $Helper "builds") } catch { return }
-    if ($LASTEXITCODE -eq 0) { $said | Where-Object { $_.Trim() } }
+# The image or disk build that runs in WSL (linux-bash.sh `builds`), asked after Invoke-LinuxBash's preflight, so no
+# wsl.exe starts while the disk is compacted: dev.ps1 `docs` starts no other WSL job beside one (RUY-2337).
+# Returns @{ Build = the first one, or $null; Why = why it could not ask, or $null }. "Could not ask" is never "none".
+function Get-LinuxBuild([string]$Helper = (Join-Path $PSScriptRoot "linux-bash.sh"), [string]$CompactLock = $LinuxBashCompactLock) {
+    $ErrorActionPreference = "Continue"
+    if (-not ($PSVersionTable.PSEdition -eq "Desktop" -or $IsWindows)) { return @{ Build = $null; Why = $null } }
+    $p = Invoke-LinuxBashPreflight $LinuxBashDistro $LinuxBashUser $Helper $CompactLock
+    if ($p.Why) { return @{ Build = $null; Why = $p.Why } }
+    $said = @(Invoke-WslBash $LinuxBashDistro $LinuxBashUser $Helper "builds" | Where-Object { $_.Trim() })
+    if ($LASTEXITCODE -eq 0) { return @{ Build = $said[0]; Why = $null } }
+    # pgrep's "nothing matches" is exit 1 and says nothing.
+    if ($LASTEXITCODE -eq 1 -and $said.Count -eq 0) { return @{ Build = $null; Why = $null } }
+    return @{ Build = $null; Why = "linux-bash.sh builds ended with exit ${LASTEXITCODE}: $($said -join ' ')" }
 }
 
 # What the fixtures' Linux is made of (RUY-1998): the line linux-bash.sh `state` prints, the packages and the user. A

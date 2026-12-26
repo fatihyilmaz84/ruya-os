@@ -17,7 +17,7 @@
 #   .\scripts\dev.ps1 step Test-HostLock   # PARTIAL: runs only these core steps or script self-checks of `test` (RUY-2049)
 #   .\scripts\dev.ps1 docs      # the checks that read docs\ (text, board, developer guide, spec lint)
 #   .\scripts\dev.ps1 docs -NoLinux   # PARTIAL: without the self-checks that start a job in WSL; without the switch they are left
-#                                # out while an image or disk build runs there, and the run ends NOT RUN (exit 3, RUY-2337)
+#                                # out while an image or disk build runs there or WSL cannot be asked: NOT RUN (exit 3, RUY-2337)
 #
 # Qt location: $env:RUYA_QT_DIR, default D:\dev\Qt\6.10.3\msvc2022_64.
 param(
@@ -3420,12 +3420,18 @@ function Test-DocsLeftOut {
     $oldLockDir = $env:RUYA_LOCK_DIR
     $dir = ""
     $linux = @("Test-RevertCheckCommandModes", "Test-LinuxBash", "Test-VmCheckRunner")
+    # The fixture's own name for the compaction lock: the real disk may be compacted while this runs.
+    $oldCompact = $env:RUYA_WSL_COMPACT_MUTEX
+    $env:RUYA_WSL_COMPACT_MUTEX = "Local\RuyaOS-leftout-$([guid]::NewGuid().ToString('N'))"
+    $compacting = $null
     try {
         $dir = New-DevFixture "docs-leftout" @'
 function Invoke-Stub([string]$Name) { Record $Name $true }
 function wsl.exe {
     Add-Content -LiteralPath (Join-Path $Repo "output\asked.txt") -Value "$args"
-    if ($env:RUYA_FIXTURE_BUILD) { "4242 podman build fixture"; $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 }
+    if ($env:RUYA_FIXTURE_NOANSWER) { "Foutcode: Wsl/Service/WSAETIMEDOUT"; $global:LASTEXITCODE = -1 }
+    elseif ($args -contains "check") { $global:LASTEXITCODE = 0 }
+    elseif ($env:RUYA_FIXTURE_BUILD) { "4242 podman build fixture"; $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 }
 }
 function Use-KitLibraries { }
 function Build-Apps { }
@@ -3437,7 +3443,9 @@ $Apps = @()
         $asked = Join-Path $dir "output\asked.txt"
         $dev = Join-Path $dir "scripts\dev.ps1"
         $cases = @(
-            @{ Name = "a build"; Build = "1"; Args = @("docs"); Code = 3; Ran = $false; Asked = $true; Says = "NOT RUN: left out of docs: $($linux -join ', ')." },
+            @{ Name = "a build"; Build = "1"; Args = @("docs"); Code = 3; Ran = $false; Asked = $true; Says = "NOT RUN: left out of docs: $($linux -join ', ')."; Why = "an image or disk build runs in WSL: 4242 podman build fixture" },
+            @{ Name = "WSL does not answer"; Build = ""; NoAnswer = "1"; Args = @("docs"); Code = 3; Ran = $false; Asked = $true; Says = "NOT RUN: left out of docs: $($linux -join ', ')."; Why = "WSAETIMEDOUT" },
+            @{ Name = "the disk is compacted"; Build = ""; Compacting = $true; Args = @("docs"); Code = 3; Ran = $false; Asked = $false; Says = "NOT RUN: left out of docs: $($linux -join ', ')."; Why = "free-space.ps1 is compacting" },
             @{ Name = "no build"; Build = ""; Args = @("docs"); Code = 0; Ran = $true; Asked = $true; Says = "ALL GREEN (docs)" },
             @{ Name = "-NoLinux"; Build = "1"; Args = @("docs", "-NoLinux"); Code = 0; Ran = $false; Asked = $false; Says = "PARTIAL PASS (docs -NoLinux, left out: $($linux -join ', '))" },
             @{ Name = "-NoLinux for test"; Build = ""; Args = @("test", "-NoLinux"); Code = 1; Ran = $false; Asked = $false; Says = "-NoLinux is for dev.ps1 docs only" }
@@ -3445,10 +3453,16 @@ $Apps = @()
         foreach ($c in $cases) {
             Remove-Item -LiteralPath $asked -ErrorAction SilentlyContinue
             $env:RUYA_FIXTURE_BUILD = $c.Build
+            $env:RUYA_FIXTURE_NOANSWER = $c.NoAnswer
+            if ($c.Compacting) { $compacting = New-Object System.Threading.Mutex($true, $env:RUYA_WSL_COMPACT_MUTEX) }
             $callArgs = $c.Args
             try { $text = "$(& powershell.exe -NoProfile -File $dev @callArgs 2>&1)" -replace '\s+', ' '; $code = $LASTEXITCODE }
-            finally { $env:RUYA_FIXTURE_BUILD = $null }
+            finally {
+                $env:RUYA_FIXTURE_BUILD = $null; $env:RUYA_FIXTURE_NOANSWER = $null
+                if ($compacting) { $compacting.ReleaseMutex(); $compacting.Dispose(); $compacting = $null }
+            }
             $wrong = @()
+            if ($c.Why -and -not $text.Contains($c.Why)) { $wrong += "does not give the reason '$($c.Why)'" }
             if ($code -ne $c.Code) { $wrong += "exit $code, want $($c.Code)" }
             if (-not $text.Contains($c.Says)) { $wrong += "does not say '$($c.Says)'" }
             if ($text.Contains("ALL GREEN") -ne ($c.Name -eq "no build")) { $wrong += "ALL GREEN is there, or is not" }
@@ -3457,15 +3471,16 @@ $Apps = @()
                 if ($c.Args[0] -eq "docs" -and $text.Contains("LEFT OUT: $n") -eq $c.Ran) { $wrong += "$n named as left out: $($c.Ran)" }
             }
             $queries = @(if (Test-Path -LiteralPath $asked) { Get-Content -LiteralPath $asked })
-            if (($queries.Count -gt 0) -ne $c.Asked -or @($queries -notmatch 'linux-bash\.sh builds$').Count) { $wrong += "WSL was asked: $($queries -join ' ; ')" }
+            if (($queries.Count -gt 0) -ne $c.Asked -or @($queries -notmatch 'linux-bash\.sh (check|builds)$').Count) { $wrong += "WSL was asked: $($queries -join ' ; ')" }
             if ($wrong) { $problems += "$($c.Name): $($wrong -join '; '): $text" }
         }
     } finally {
         $env:RUYA_LOCK_DIR = $oldLockDir
+        $env:RUYA_WSL_COMPACT_MUTEX = $oldCompact
         if ($dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "docs beside an image build self-check (no WSL job is started, each self-check left out is named and the run ends NOT RUN; -NoLinux ends PARTIAL; without a build all run, RUY-2337)" (-not $problems)
+    Record "docs beside an image build self-check (no WSL job is started, also while WSL cannot be asked (no answer; a compaction starts no wsl.exe); each self-check left out is named and the run ends NOT RUN; -NoLinux ends PARTIAL; without a build all run, RUY-2337)" (-not $problems)
 }
 
 # The rules live in scripts\lint-vm-checks.ps1 (shared with CI): the lead-run VM check scripts (T-296).
@@ -4177,15 +4192,15 @@ function Test-CacheGaps {
 }
 
 # RUY-2337: whether a self-check that starts a job in WSL runs. `docs` starts none while an image or disk build runs
-# there, or with -NoLinux, and names each one it left out; `test`, `shell` and `step` run it as ever (RUY-2092).
+# there, while it cannot ask whether one does, or with -NoLinux, and names each one it left out; `test`, `shell` and `step` run it as ever (RUY-2092).
 function Use-LinuxSelfCheck([string]$Name) {
     if ($Command -ne "docs") { return $true }
     $why = "-NoLinux"
     if (-not $NoLinux) {
         . (Join-Path $PSScriptRoot "lib-bash.ps1")
-        $build = @(Get-LinuxBuild)
-        if ($build.Count -eq 0) { return $true }
-        $why = "an image or disk build runs in WSL: $($build[0])"
+        $asked = Get-LinuxBuild
+        if (-not $asked.Build -and -not $asked.Why) { return $true }
+        $why = if ($asked.Why) { "could not ask WSL for image or disk builds: $($asked.Why)" } else { "an image or disk build runs in WSL: $($asked.Build)" }
     }
     $script:LeftOut += $Name
     Write-Host "    LEFT OUT: $Name ($why)" -ForegroundColor Yellow
@@ -5116,7 +5131,7 @@ if ($Command -eq "step") {
 }
 if ($script:LeftOut.Count -gt 0) {
     if ($NoLinux) { Write-Host "PARTIAL PASS (docs -NoLinux, left out: $($script:LeftOut -join ', '))" -ForegroundColor Yellow; exit 0 }
-    Write-Host "NOT RUN: left out of docs: $($script:LeftOut -join ', '). Nothing that ran failed (exit $HostLockNotRunExit); run it again when the build has ended, or leave them out on purpose with: dev.ps1 docs -NoLinux" -ForegroundColor Yellow
+    Write-Host "NOT RUN: left out of docs: $($script:LeftOut -join ', '). Nothing that ran failed (exit $HostLockNotRunExit); run it again when what the LEFT OUT lines name has ended, or leave them out on purpose with: dev.ps1 docs -NoLinux" -ForegroundColor Yellow
     exit $HostLockNotRunExit
 }
 if ($Command -ne "run") { Write-Host "ALL GREEN ($Command)" -ForegroundColor Green }
