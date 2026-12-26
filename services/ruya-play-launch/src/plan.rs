@@ -9,12 +9,14 @@
 //!   05 §6.3 by `parse_manifest`), then the launcher's own variables: wine `WINEPREFIX`,
 //!   `WINESERVER`, `WINELOADER` and, only when this launch creates the prefix, `WINEARCH`; proton
 //!   `STEAM_COMPAT_DATA_PATH` and `STEAM_COMPAT_CLIENT_INSTALL_PATH`, plus `SteamAppId=0` and
-//!   `SteamGameId=0` (no Steam game id outside Steam; protonfixes needs one); every kind gets
+//!   `SteamGameId=0` (no Steam game id outside Steam; protonfixes needs one) and
+//!   [`PROTON_NO_HIDRAW`], which nothing in `run.env` undoes; every kind gets
 //!   `PWD`, the working folder of the command. The game itself (no setup step) also gets
 //!   `WINEDEBUG` ([`WINE_ERRORS`]) unless `WINEDEBUG` or `PROTON_LOG` is set already.
 //! * **Prefix** (wine, proton): `runner::prefix_dir`. A missing prefix is created from
 //!   `run.prefix.template` (copied, then `dosdevices`), else by the runner; a prefix made for a
-//!   lower `run.prefix.epoch` is rebuilt with the `prefix:` saves kept.
+//!   lower `run.prefix.epoch` is rebuilt with the `prefix:` saves kept. A new or rebuilt wine prefix
+//!   then gets [`WINE_NO_HIDRAW`], before any setup step.
 //! * **Setup:** a `once` step runs when this prefix has not done it; a step without `once` runs at
 //!   every launch.
 //! * **Game tree** (`run.writable`, ADR-040): `${game}` is `${data}/.ruya-play/game`, which
@@ -41,6 +43,33 @@ pub const PAYLOAD: &str = "/app/payload";
 
 /// `WINEDEBUG` for a game whose package sets none: every channel's errors, nothing else.
 pub const WINE_ERRORS: &str = "-all,err+all";
+
+/// What makes Proton read every pad through its event node (matched pads, 06 §5.5): no hidraw node
+/// opens in a sandbox, and winebus ignores a Sony pad it means to read there. The one home of the
+/// name: ruya-session sets it for every launch (`console_env`), [`plan`] again after `run.env`.
+pub const PROTON_NO_HIDRAW: (&str, &str) = ("PROTON_DISABLE_HIDRAW", "1");
+
+/// GE-Proton takes [`PROTON_NO_HIDRAW`] out again when one of these is 1 (its `proton` script), so
+/// none reaches it. What they ask for needs hidraw, which no game has.
+const PROTON_HIDRAW_AGAIN: [&str; 2] = [
+    "PROTON_STEAMINPUT_FALLBACK",
+    "PROTON_STEAMINPUT_XINPUT_FALLBACK",
+];
+
+/// The same for plain Wine, which has no such variable: the program and arguments that set the value
+/// winebus reads when it starts. In the prefix for good, so once per prefix is enough.
+const WINE_NO_HIDRAW: [&str; 10] = [
+    "reg",
+    "add",
+    r"HKLM\System\CurrentControlSet\Services\WineBus",
+    "/v",
+    "DisableHidraw",
+    "/t",
+    "REG_DWORD",
+    "/d",
+    "1",
+    "/f",
+];
 
 /// Everything [`plan`] decides from.
 pub struct Inputs<'a> {
@@ -82,6 +111,14 @@ pub enum Action {
     Create {
         /// The epoch to record.
         epoch: u64,
+    },
+    /// Keep the new or rebuilt wine prefix off hidraw ([`WINE_NO_HIDRAW`]). The game starts without
+    /// it too, so a failure is a log line.
+    NoHidraw {
+        /// `wine reg add`.
+        command: Command,
+        /// `wineserver -w`: a Wine that still runs has read the old value.
+        then: Command,
     },
     /// Run a setup step.
     Setup(SetupRun),
@@ -498,6 +535,11 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
             // WINEPREFIX is the platform's (05 §6.3): Proton derives its own from
             // STEAM_COMPAT_DATA_PATH, so an inherited one is not passed on.
             env.remove("WINEPREFIX");
+            let (name, value) = PROTON_NO_HIDRAW;
+            env.insert(name.into(), value.into());
+            for name in PROTON_HIDRAW_AGAIN {
+                env.remove(name);
+            }
             server = Some(Server::new(None));
             wrapper = vec![proton.clone(), "waitforexitandrun".into()];
             setup_wrapper = vec![proton, "run".into()];
@@ -524,6 +566,12 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
             cwd: cwd.clone(),
         })
     };
+    if let ("wine", true, Some(wait)) = (run.runner.as_str(), fresh, &then) {
+        actions.push(Action::NoHidraw {
+            command: command_of(&setup_wrapper, &WINE_NO_HIDRAW.map(str::to_string))?,
+            then: command_of(wait, &[])?,
+        });
+    }
     for step in steps_to_run(m, inp.state, fresh) {
         let then = match &then {
             Some(t) => Some(command_of(t, &[])?),

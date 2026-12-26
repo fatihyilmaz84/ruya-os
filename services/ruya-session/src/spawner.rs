@@ -18,6 +18,7 @@ use ruya_flatpak::{
     installation_for, run_command, run_owns, valid_session_app_id, EnvChange, RunCommand,
 };
 use ruya_ids::{flatpak_item, home_of, parse_item, profile_of_user, ItemId};
+use ruya_play_launch::plan::PROTON_NO_HIDRAW;
 use ruya_saves_format::run::RunKind;
 
 /// What the OS tells us about a unit. The adapter drains these from a channel into the core.
@@ -807,11 +808,25 @@ pub fn sweep_commands(
 ///     it (`--ozone-platform-hint=auto`); without it they take X11, find no `$DISPLAY` and exit
 ///     ("Missing X server or $DISPLAY"). ACBR (Electron 42) on the Dell showed no window for
 ///     that reason. `flatpak run` passes the variable into the sandbox.
+///
+/// And two for the pad, which may be the player's own kind (matched pads, 06 §5.5; RUY-2338). They
+/// are true of every game and every pad, so no launch asks which pad it is:
+///   - `PROTON_NO_HIDRAW`: no hidraw node opens in a sandbox, and Proton gives a game no
+///     controller at all for a Sony pad it means to read there.
+///   - `SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0`: SDL 2 names a Nintendo pad's buttons by label, so
+///     the bottom one would be B; games get positional buttons (06 §7). It changes no other pad.
+///
+/// Never as `--env` of `flatpak run`: Flatpak records that in the instance's `extra-args`, and
+/// Platform1 admits only `ruya_flatpak::RUN_CONTEXT_ARGS`.
 pub fn console_env() -> Vec<(String, String)> {
-    vec![
-        ("SDL_VIDEODRIVER".to_owned(), "wayland".to_owned()),
-        ("XDG_SESSION_TYPE".to_owned(), "wayland".to_owned()),
+    [
+        ("SDL_VIDEODRIVER", "wayland"),
+        ("XDG_SESSION_TYPE", "wayland"),
+        PROTON_NO_HIDRAW,
+        ("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0"),
     ]
+    .map(|(key, value)| (key.to_owned(), value.to_owned()))
+    .to_vec()
 }
 
 /// Is the application in the Flatpak installation under `root` (the one it runs from,
@@ -4119,6 +4134,56 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
         }
         let args = launch_command("ruya-p1", "com.binarynonsense.acbr", &env).expect("launch");
         assert!(args.contains(&"--setenv=XDG_SESSION_TYPE=wayland".to_owned()));
+    }
+
+    #[test]
+    fn every_launch_is_kept_off_hidraw_and_gets_positional_buttons() {
+        // RUY-2338: in the unit's environment, for every kind of app and both display modes, and
+        // never an `--env` of `flatpak run`: Flatpak records that in extra-args, and Platform1
+        // admits a run only with RUN_CONTEXT_ARGS.
+        let env = console_env();
+        let set = [
+            "PROTON_DISABLE_HIDRAW=1",
+            "SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0",
+        ];
+        for app in [
+            "net.supertuxkart.SuperTuxKart",
+            "org.libretro.RetroArch",
+            "play.com.example.hop",
+            "com.valvesoftware.Steam",
+            "com.heroicgameslauncher.hgl",
+            "org.ruyaos.Racer",
+        ] {
+            for mode in [DisplayMode::Wayland, DisplayMode::X11] {
+                let unit = launch_command_in("ruya-p1", app, &flatpak_item(app), &env, mode, &[])
+                    .expect("valid");
+                for var in set {
+                    let given = unit
+                        .iter()
+                        .filter(|a| **a == format!("--setenv={var}"))
+                        .count();
+                    assert_eq!(given, 1, "{var}: {unit:?}");
+                }
+            }
+            let display = crate::x11::app_env_x11(0, Path::new("/x/Xauthority"));
+            for changes in [Vec::new(), display] {
+                let run = crate::app_run::flatpak_command(app, &[], &changes).expect("valid");
+                let context: Vec<&str> = run
+                    .argv
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|a| a.starts_with("--"))
+                    .filter(|a| *a != crate::app_run::INSTANCE_ID_OPTION)
+                    .filter(|a| *a != installation_for(app).option())
+                    .collect();
+                assert_eq!(context, ruya_flatpak::RUN_CONTEXT_ARGS, "{run:?}");
+                // Nor does the run's own environment change what the unit gives it.
+                for var in set {
+                    let name = var.split('=').next().expect("a name");
+                    assert!(!run.env.iter().any(|(k, _)| k == name), "{run:?}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -165,6 +165,9 @@
 #          RUY-2273: then a build whose command is hello.exe, which runs until it is closed: Stop ends it within
 #          10 s (it took systemd's 30 s while Wine's pad helper outlived the game; a NOTE says when that helper was
 #          not there to outlive it), and a start right after works
+#          RUY-2338: that hello.exe has PROTON_DISABLE_HIDRAW=1 and SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0 in its
+#          environment, though its package asks for the opposite (run.env); last, a build that runs on the OS's
+#          plain Wine: check.exe ends by itself and the new prefix has the registry value DisableHidraw=1
 #          RUY-1039: in the app's sandbox, with the runner's files/lib/x86_64-linux-gnu first in
 #          LD_LIBRARY_PATH as the proton script has it, libSDL2, libSDL3, libudev, libvulkan, libfreetype,
 #          libgnutls and libpulse each load (a child process per library: an abort is a FAIL line); and
@@ -1894,6 +1897,45 @@ up_within() {
 # told_lines <since>: what the launcher told of a game's stderr since then (RUY-2272).
 told_lines() { journalctl --since "$1" -o cat 2>/dev/null | grep -aF 'ruya-play-launch: | '; }
 
+# pad_env_checks <pid>: a game's process has what every launch sets for its pad (RUY-2338; ruya-session's console_env).
+sysproc=/proc
+pad_env_checks() {
+    local env want got
+    env="$(tr '\0' '\n' < "$sysproc/$1/environ" 2>/dev/null)"
+    for want in PROTON_DISABLE_HIDRAW=1 SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0; do
+        got="$(echo "$env" | grep "^${want%%=*}=")"
+        [ "$got" = "$want" ] && ok "the game has $want" || bad "the game has '${got:-no ${want%%=*}}', want $want"
+    done
+}
+
+# winebus_value <system.reg> <name>: a value of the WineBus key as Wine writes it (dword:00000001). CurrentControlSet is a
+# link to ControlSet001, and the letter case is that of whoever made the key.
+winebus_value() {
+    awk -v name="\"$2\"=" '
+        /^\[/ { inside = (tolower($0) ~ /^\[system\\\\(currentcontrolset|controlset001)\\\\services\\\\winebus\]/) }
+        inside && index(tolower($0), tolower(name)) == 1 { print substr($0, length(name) + 1); exit }' "$1" 2>/dev/null
+}
+
+# launch_windows_wine <app> <package> <n> <build> <data> (RUY-2338): launch <n> of <app>, <package> as build <build> on
+# the OS's plain Wine, which knows no variable for hidraw: the launcher sets the registry value when it makes the prefix.
+launch_windows_wine() {
+    local app="$1" n="$3" build="$4" data="$5" got t
+    echo "--- plain Wine: the new prefix is kept off hidraw"
+    patch_manifest "$2" "$work/launchwindows-wine.play.zip" "{\"build\": $build, \"components\": [{\"id\": \"wine\", \"type\": \"wine\", \"source\": \"system\", \"min\": \"11.0\"}], \"run\": {\"runner\": \"wine\", \"component\": \"wine\"}}" \
+        || { bad "no copy of the sample for Wine"; return 1; }
+    install -m 0600 "$work/launchwindows-wine.play.zip" "$state/incoming/vm-play-check.play.zip"
+    got="$(install_wait "$state/incoming/vm-play-check.play.zip")"
+    [ "$got" = ok ] && ok "build $build, which runs on Wine, installs" || { bad "build $build: $got"; return 1; }
+    t="$(date '+%Y-%m-%d %H:%M:%S')"
+    start_app "$app" "$n" || return 1
+    expect_exit "$app" "$n" 600 '0 quit' "check.exe ends by itself on Wine" || return 1
+    got="$(launcher_state "$data/.ruya-play/state.json")"
+    case "$got" in *" runner=system/wine/"*) ok "the launcher's status file: $got" ;; *) bad "the launcher's status file says '$got', want the runner system/wine" ;; esac
+    got="$(winebus_value "$data/prefix/system.reg" DisableHidraw)"
+    [ "$got" = dword:00000001 ] && ok "the prefix has WineBus DisableHidraw=1" \
+        || bad "WineBus DisableHidraw is '${got:-not there}' in $data/prefix/system.reg: $(journalctl --since "$t" -o cat 2>/dev/null | grep -aF 'not kept off hidraw' | head -1)"
+}
+
 # launch_windows_ends <app> <package> <n> <since>: how a Windows game ends, launches <n> to <n>+2 of <app>, made from
 # <package> (installed now). First the game that dies while it loads (RUY-2272; <since>: the first launch of this mode),
 # then the Stop of one that runs (RUY-2273). Returns 1 when a step the rest needs failed.
@@ -1913,13 +1955,14 @@ launch_windows_ends() {
     case "$got" in *"ruya-$lprof"*) bad "a line has a path of the player's home: $got" ;; *) ok "no path of the player's home is in the lines" ;; esac
     echo "--- Stop ends a running game at once"
     build=$((build + 1))
-    patch_manifest "$pkg" "$work/launchwindows-runs.play.zip" "{\"build\": $build, \"run\": {\"command\": [\"\${game}/Program/hello.exe\"]}}" || { bad "no copy of the sample that runs hello.exe"; return 1; }
+    patch_manifest "$pkg" "$work/launchwindows-runs.play.zip" "{\"build\": $build, \"run\": {\"command\": [\"\${game}/Program/hello.exe\"], \"env\": {\"PROTON_DISABLE_HIDRAW\": \"0\", \"PROTON_STEAMINPUT_FALLBACK\": \"1\"}}}" || { bad "no copy of the sample that runs hello.exe"; return 1; }
     install -m 0600 "$work/launchwindows-runs.play.zip" "$state/incoming/vm-play-check.play.zip"
     got="$(install_wait "$state/incoming/vm-play-check.play.zip")"
     [ "$got" = ok ] && ok "build $build, which runs hello.exe, installs" || { bad "build $build: $got"; return 1; }
     n=$((n + 1))
     start_app "$app" "$n" || return 1
     up_within 300 pgrep -x hello.exe >/dev/null && ok "hello.exe runs" || { bad "no hello.exe within 300 s"; return 1; }
+    pad_env_checks "$(pgrep -x hello.exe | head -1)"
     up_within 30 pad_helper && ok "Wine's pad helper runs and catches SIGTERM" || echo "NOTE: no winedevice.exe that catches SIGTERM: this Stop does not show that the helper is ended"
     t0="$(date +%s)"
     stop_wait "$app" "$n" "Stop ends the running game" || return 1
@@ -2030,6 +2073,8 @@ launch_windows_checks() {
     launch_windows_rollback "$app" "$report" "$game" "$data" "$next" "$runner" || return
     offline off "$work" && lrouted=0 || bad "the default routes could not be restored"
     launch_windows_ends "$app" "$work/launchwindows-next.play.zip" 6 "$lsince" || return
+    # launch_windows_ends made launches 6 to 8 and the two builds after <next>.
+    launch_windows_wine "$app" "$work/launchwindows-next.play.zip" 9 "$((next + 3))" "$data" || return
     avc_checks
     sigsys_checks
 }

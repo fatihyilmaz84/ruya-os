@@ -5105,19 +5105,25 @@ echo "$got" | grep -q 'FAIL: launches is 1 after the rollback, not 4' && echo "$
 grep -c 'launch_windows_rollback "\$app"' "$here/vm-play-check.sh" | grep -qx 1 && [ "$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh" | grep -A1 'launch_windows_rollback' | tail -1 | sed 's/^ *//')" = 'offline off "$work" && lrouted=0 || bad "the default routes could not be restored"' ] && pass "vm-play-check.sh launch-windows runs the rollback step inside its offline window, no new mode" || fail "vm-play-check.sh: the rollback step is not called once before the routes come back"
 # RUY-2272 and RUY-2273: the last step of launch-windows against a stubbed world: a game that dies while it loads and
 # says why, then the Stop of a running one. A clock of its own: `date +%s` reads $w/clock, which a Stop moves.
-lwe_run() { # <good|slow|silent|home|chatty|nohelper>: the step's output, then its exit code
+lwe_run() { # <good|slow|silent|home|chatty|nohelper|undone|noenv>: the step's output, then its exit code
     local w="$tmp/lwe" m="$1"
     rm -rf "$w"; mkdir -p "$w/state/incoming" "$w/work"; echo 100 > "$w/clock"
     : > "$w/journal"; [ "$m" = chatty ] && echo "ruya-play-launch: | err: chatter" > "$w/journal"
+    mkdir -p "$w/proc/7"
+    case "$m" in
+        undone) printf 'A=1\0PROTON_DISABLE_HIDRAW=0\0SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0\0' ;;
+        noenv) printf 'A=1\0' ;;
+        *) printf 'A=1\0PROTON_DISABLE_HIDRAW=1\0SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0\0' ;;
+    esac > "$w/proc/7/environ"
     (
-        fail=0; state="$w/state"; work="$w/work"; lprof=p7
+        fail=0; state="$w/state"; work="$w/work"; lprof=p7; sysproc="$w/proc"
         ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
         date() { cat "$w/clock"; }
         journalctl() { cat "$w/journal"; }
         pgrep() { echo "pgrep $*" >> "$w/log"; echo 7; }
         sleep() { SECONDS=$((SECONDS + 30)); }
         install() { cp "$3" "$4"; }
-        install_wait() { python3 -c 'import json, sys, zipfile; m = json.loads(zipfile.ZipFile(sys.argv[1]).read("play.json")); print("install", m["build"], m["run"]["command"][0])' "$1" | tr -d '\r' >> "$w/log"; echo ok; }
+        install_wait() { python3 -c 'import json, sys, zipfile; m = json.loads(zipfile.ZipFile(sys.argv[1]).read("play.json")); print("install", m["build"], m["run"]["command"][0], *("%s=%s" % e for e in sorted(m["run"].get("env", {}).items())))' "$1" | tr -d '\r' >> "$w/log"; echo ok; }
         start_app() { echo "start $2" >> "$w/log"; }
         expect_exit() {
             echo "exit $2 $4" >> "$w/log"
@@ -5128,7 +5134,7 @@ lwe_run() { # <good|slow|silent|home|chatty|nohelper>: the step's output, then i
             esac
         }
         stop_wait() { echo "stop $2" >> "$w/log"; [ "$m" = slow ] && echo 131 > "$w/clock" || echo 102 > "$w/clock"; }
-        eval "$(sed -n '/^bump_build() {/,/^}/p; /^patch_manifest() {/,/^}/p; /^up_within() {/,/^}/p; /^told_lines() {/p; /^launch_windows_ends() {/,/^}/p' "$here/vm-play-check.sh")"
+        eval "$(sed -n '/^bump_build() {/,/^}/p; /^patch_manifest() {/,/^}/p; /^up_within() {/,/^}/p; /^told_lines() {/p; /^pad_env_checks() {/,/^}/p; /^launch_windows_ends() {/,/^}/p' "$here/vm-play-check.sh")"
         if [ "$m" = nohelper ]; then pad_helper() { return 1; }; else pad_helper() { return 0; }; fi
         launch_windows_ends play.x "$lwe_pkg" 6 then
         echo "rc=$? fail=$fail"
@@ -5144,7 +5150,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("payload/Program/check.exe", exe)
 PY
 got="$(lwe_run good)"
-[ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && [ "$(tr '\n' ',' < "$tmp/lwe/log")" = 'install 6 ${game}/Program/check.exe,start 6,exit 6 [1-9]* crashed,install 7 ${game}/Program/hello.exe,start 7,pgrep -x hello.exe,stop 7,start 8,stop 8,' ] \
+[ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && [ "$(tr '\n' ',' < "$tmp/lwe/log")" = 'install 6 ${game}/Program/check.exe,start 6,exit 6 [1-9]* crashed,install 7 ${game}/Program/hello.exe PROTON_DISABLE_HIDRAW=0 PROTON_STEAMINPUT_FALLBACK=1,start 7,pgrep -x hello.exe,pgrep -x hello.exe,stop 7,start 8,stop 8,' ] \
     && pass "launch-windows end step: a good world passes: the game without its DLL (6), the Stop (7), a start right after (8)" || fail "launch-windows end step: '$got', calls '$(tr '\n' ',' < "$tmp/lwe/log")'"
 got="$(python3 -c '
 import hashlib, json, sys, zipfile
@@ -5156,6 +5162,45 @@ expect_contains "launch-windows end step: a Stop that took systemd's timeout FAI
 expect_contains "launch-windows end step: a journal without the reason FAILs" "$(lwe_run silent)" "FAIL: the journal does not name NOSUCH.dll"
 expect_contains "launch-windows end step: a path of the player's home FAILs" "$(lwe_run home)" "FAIL: a line has a path of the player's home"
 expect_contains "launch-windows end step: lines of a normal game FAIL" "$(lwe_run chatty)" "FAIL: the journal has lines of a normal game"
+# RUY-2338: the running game's environment, whatever its package asks for.
+got="$(lwe_run good)"
+expect_contains "launch-windows end step: the running game is kept off hidraw" "$got" "PASS: the game has PROTON_DISABLE_HIDRAW=1"
+expect_contains "launch-windows end step: the running game gets positional buttons" "$got" "PASS: the game has SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0"
+expect_contains "launch-windows end step: a package that undid the variable FAILs" "$(lwe_run undone)" "FAIL: the game has 'PROTON_DISABLE_HIDRAW=0', want PROTON_DISABLE_HIDRAW=1"
+expect_contains "launch-windows end step: a game without the variables FAILs" "$(lwe_run noenv)" "FAIL: the game has 'no SDL_GAMECONTROLLER_USE_BUTTON_LABELS', want SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0"
+grep -q '"PROTON_DISABLE_HIDRAW", "1"' "$here/../services/ruya-play-launch/src/plan.rs" && grep -q '"SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0"' "$here/../services/ruya-session/src/spawner.rs" && pass "launch-windows wants the two variables the services set" || fail "the services and pad_env_checks disagree on the variables"
+# RUY-2338: the plain Wine step: what is installed, the launch, the registry value as Wine writes system.reg.
+lww_run() { # <good|other|zero|proton|crash>: the step's output, then its exit code
+    local w="$tmp/lww" m="$1" key='System\\ControlSet001\\Services\\winebus' value=00000001
+    rm -rf "$w"; mkdir -p "$w/state/incoming" "$w/work" "$w/data/prefix" "$w/data/.ruya-play"
+    [ "$m" = other ] && key='System\\ControlSet001\\Services\\winebusx'
+    [ "$m" = zero ] && value=00000000
+    printf '%s\n' 'WINE REGISTRY Version 2' '' '[Software\\Wine] 1766000000' '"DisableHidraw"=dword:00000007' '' "[$key] 1766000000" '#time=1dc0000000000' \
+        '"Description"="Wine HID bus driver"' "\"DisableHidraw\"=dword:$value" '' > "$w/data/prefix/system.reg"
+    if [ "$m" = proton ]; then got=proton-ge; else got=wine; fi
+    echo "{\"epoch\": 1, \"setup_done\": [\"first-run\"], \"runner\": {\"source\": \"system\", \"family\": \"$got\", \"version\": \"11.0\"}}" > "$w/data/.ruya-play/state.json"
+    (
+        fail=0; state="$w/state"; work="$w/work"
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
+        journalctl() { echo "ruya-play-launch: the prefix is not kept off hidraw: the registry step ended with code 1"; }
+        install() { cp "$3" "$4"; }
+        install_wait() { python3 -c 'import json, sys, zipfile; m = json.loads(zipfile.ZipFile(sys.argv[1]).read("play.json")); c = m["components"]; print("install", m["build"], m["run"]["runner"], m["run"]["component"], len(c), c[0]["id"], c[0]["type"], c[0]["source"], m["run"]["command"][0])' "$1" | tr -d '\r' >> "$w/log"; echo ok; }
+        start_app() { echo "start $2" >> "$w/log"; }
+        expect_exit() { echo "exit $2 $4" >> "$w/log"; [ "$m" != crash ]; }
+        eval "$(sed -n '/^patch_manifest() {/,/^}/p; /^launcher_state() {/,/^}/p; /^winebus_value() {/,/^}/p; /^launch_windows_wine() {/,/^}/p' "$here/vm-play-check.sh")"
+        launch_windows_wine play.x "$lwe_pkg" 9 8 "$w/data"
+        echo "rc=$? fail=$fail"
+    ) 2>&1 | tr -d '\r'
+}
+got="$(lww_run good)"
+[ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && echo "$got" | grep -qx 'PASS: the prefix has WineBus DisableHidraw=1' && [ "$(tr '\n' ',' < "$tmp/lww/log")" = 'install 8 wine wine 1 wine wine system ${game}/Program/check.exe,start 9,exit 9 0 quit,' ] \
+    && pass "launch-windows Wine step: a good world passes: the sample on the OS's Wine, the value in its prefix" || fail "launch-windows Wine step: '$got', calls '$(tr '\n' ',' < "$tmp/lww/log")'"
+expect_contains "launch-windows Wine step: the value under another key FAILs, quoting the launcher" "$(lww_run other)" "FAIL: WineBus DisableHidraw is 'not there' in $tmp/lww/data/prefix/system.reg: ruya-play-launch: the prefix is not kept off hidraw"
+expect_contains "launch-windows Wine step: the value 0 FAILs" "$(lww_run zero)" "FAIL: WineBus DisableHidraw is 'dword:00000000'"
+expect_contains "launch-windows Wine step: a launch on Proton FAILs" "$(lww_run proton)" "want the runner system/wine"
+expect_contains "launch-windows Wine step: a crash stops the step" "$(lww_run crash)" "rc=1"
+grep -q '"DisableHidraw",' "$here/../services/ruya-play-launch/src/plan.rs" && grep -q '"the prefix is not kept off hidraw: ' "$here/../services/ruya-play-launch/src/lib.rs" && grep -qF 'launch_windows_wine "$app" "$work/launchwindows-next.play.zip" 9 "$((next + 3))" "$data"' "$here/vm-play-check.sh" \
+    && pass "launch-windows runs the Wine step, on the names the launcher uses" || fail "the launcher and launch_windows_wine disagree, or the step is not called"
 got="$(lwe_run nohelper)"
 echo "$got" | grep -q '^NOTE: no winedevice.exe' && [ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && pass "launch-windows end step: a start without the pad helper is a NOTE, not a proof" || fail "launch-windows end step: no helper: '$got'"
 grep -q 'ruya-play-launch: {line}' "$here/../services/ruya-play-launch/src/linux.rs" && grep -qF 'os.log(&format!("| {line}"))' "$here/../services/ruya-play-launch/src/supervise.rs" && pass "launch-windows looks for the lines as the launcher writes them (ruya-play-launch: | ...)" || fail "the launcher's lines and told_lines disagree"

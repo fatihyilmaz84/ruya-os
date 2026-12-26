@@ -447,6 +447,13 @@ fn apply(os: &mut dyn LaunchOs, plan: &Plan, state: &mut State) -> Result<(), Fa
                 let Some(p) = &plan.prefix else { continue };
                 rebuild(os, data, p, *from, *to, saves, state)?;
             }
+            Action::NoHidraw { command, then } => {
+                if let Some(why) = run_step(os, &[command.clone(), then.clone()]) {
+                    os.log(&format!(
+                        "the prefix is not kept off hidraw: the registry step {why}"
+                    ));
+                }
+            }
             Action::Setup(step) => setup(os, data, step, state)?,
         }
     }
@@ -553,7 +560,17 @@ fn exit_text(exit: Exit) -> String {
     }
 }
 
-/// Run one setup step under [`SETUP_TIMEOUT`] (the step and what runs after it together). A
+/// Run `cmds` one after the other under one [`SETUP_TIMEOUT`]: none when all end with 0, else how
+/// the one that did not ended.
+fn run_step(os: &mut dyn LaunchOs, cmds: &[Command]) -> Option<String> {
+    match os.run(cmds, SETUP_TIMEOUT) {
+        Ok((Exit::Code(0), _)) => None,
+        Ok((exit, _)) => Some(exit_text(exit)),
+        Err(e) => Some(format!("could not be started ({e})")),
+    }
+}
+
+/// Run one setup step ([`run_step`]: the step and what runs after it together). A
 /// failure is written to the status file and stops the launch.
 fn setup(
     os: &mut dyn LaunchOs,
@@ -566,13 +583,7 @@ fn setup(
         .chain(&step.then)
         .cloned()
         .collect();
-    let outcome = os.run(&cmds, SETUP_TIMEOUT);
-    let why = match outcome {
-        Ok((Exit::Code(0), _)) => None,
-        Ok((exit, _)) => Some(exit_text(exit)),
-        Err(e) => Some(format!("could not be started ({e})")),
-    };
-    match why {
+    match run_step(os, &cmds) {
         None => {
             if step.once {
                 state.setup_done.push(step.id.clone());

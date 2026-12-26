@@ -441,7 +441,8 @@ fn the_setup_steps_run_in_the_tree() {
     );
     let mut os = game.install();
     launch(&mut os, &[]).expect("launch");
-    let step = &os.runs[0];
+    // The prefix's registry step (RUY-2338) and its wait come first.
+    let step = &os.runs[2];
     assert!(step.argv.contains(&g("System/UT.exe")), "{:?}", step.argv);
     assert_eq!(step.cwd, g("System"));
 }
