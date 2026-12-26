@@ -2,6 +2,7 @@
 //! and the virtual pads (uinput), the udev monitor, rumble requests, the watchdog, and the bus.
 //! Every rule is in `routing`; this file only moves events and performs side effects.
 
+pub mod rfkill;
 mod sensing;
 mod sys;
 

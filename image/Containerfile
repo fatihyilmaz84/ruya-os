@@ -32,6 +32,7 @@ RUN cd /src/services \
     && cargo build --release --locked \
     && install -Dm755 target/release/ruya-pack /tools/ruya-pack \
     && install -Dm755 target/release/ruya-inputd /out/usr/bin/ruya-inputd \
+    && install -Dm755 target/release/ruya-radio-keys /out/usr/libexec/ruya-radio-keys \
     && install -Dm755 target/release/ruya-profiles /out/usr/bin/ruya-profiles \
     && install -Dm755 target/release/ruya-devices /out/usr/bin/ruya-devices \
     && install -Dm755 target/release/ruya-library /out/usr/bin/ruya-library \

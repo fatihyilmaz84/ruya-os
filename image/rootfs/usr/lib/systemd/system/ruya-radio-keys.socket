@@ -1,0 +1,18 @@
+[Unit]
+Description=RuyaOS: /dev/rfkill held open with radio keys off
+# Radio keys change nothing; Settings switches the radios (RUY-2328, docs/specs/01-platform.md section 3).
+# The kernel leaves the keys alone while the open file that ruya-radio-keys.service set up stays open.
+# systemd opens and keeps it, so no process has to stay for it, and a restart of the service or of
+# systemd itself (daemon-reexec) keeps it too. Stopping this unit ends it: nothing does that, and there
+# is no Conflicts=shutdown.target, so it lasts until the console is off.
+DefaultDependencies=no
+After=systemd-modules-load.service
+
+[Socket]
+# Read-only (no Writable=): this file cannot switch a radio.
+ListenSpecial=/dev/rfkill
+# A service that cannot start is tried five times, then this unit gives up and ruya-inputd, which waits
+# for the service, starts without it. Five tries that all run into the service's TimeoutStartSec=10s take
+# 50 s, so the window is longer than that.
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=5
