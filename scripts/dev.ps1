@@ -1625,6 +1625,8 @@ function Test-LinuxNoAnswer {
     $fake.CheckSays, $fake.CheckCode = $timeout, -1
     $lint = (& (Join-Path $PSScriptRoot "lint-vm-checks.ps1") *>&1 | Out-String -Width 4096); $code = $LASTEXITCODE
     if ($code -ne 3 -or $lint -notmatch 'VM check lint: NOT RUN' -or $lint -match 'finding\(s\)') { $problems += "lint-vm-checks.ps1 with no answer: exit $code (want 3): $lint" }
+    $selfTest = (& (Join-Path $PSScriptRoot "lint-vm-checks.ps1") -SelfTest *>&1 | Out-String -Width 4096); $code = $LASTEXITCODE
+    if ($code -ne 0) { $problems += "lint-vm-checks.ps1 -SelfTest: exit ${code}: $selfTest" }
     $global:LinuxNoAnswer = $null
     $env:RUYA_WSL_COMPACT_MUTEX = $oldCompact
 

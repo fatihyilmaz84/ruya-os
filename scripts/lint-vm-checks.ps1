@@ -18,12 +18,37 @@
 # It is never a gate: dev.ps1 (test) and CI run the full lint. dev.ps1's Test-VmChecks fails unless the output is that
 # of a complete run (no SKIPPED line, the test-vm-checks.sh summary, the full ok line), and lint-quick-callers.ps1
 # fails if any script, workflow or hook but revert-check.ps1 passes the switch.
-param([switch]$Quick)
+# -SelfTest (RUY-2337, dev.ps1's Test-LinuxNoAnswer runs it): a -Quick run after one that got no answer from WSL still
+# reports its finding. It lives here because no other script may pass -Quick.
+param([switch]$Quick, [switch]$SelfTest)
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "lib-lint.ps1")
 $Repo = Split-Path -Parent $PSScriptRoot
 $Scripts = Join-Path $Repo "scripts"
+if ($SelfTest) {
+    # The one finding is a script the index does not track as executable; the index is a copy, for this run only.
+    $index = Join-Path $Repo "output\noanswer-index"
+    New-Item -ItemType Directory -Force (Split-Path -Parent $index) | Out-Null
+    Copy-Item -LiteralPath "$(& git -C $Repo rev-parse --path-format=absolute --git-path index)".Trim() -Destination $index -Force
+    $oldIndex = $env:GIT_INDEX_FILE
+    try {
+        $env:GIT_INDEX_FILE = $index
+        & git -C $Repo update-index --chmod=-x scripts/linux-bash.sh
+        $global:LinuxNoAnswer = "WSAETIMEDOUT"
+        $said = (& $PSCommandPath -Quick *>&1 | Out-String -Width 4096); $code = $LASTEXITCODE
+    } finally {
+        $env:GIT_INDEX_FILE = $oldIndex
+        $global:LinuxNoAnswer = $null
+        Remove-Item -LiteralPath $index -ErrorAction SilentlyContinue
+    }
+    if ($code -ne 1 -or $said -notmatch 'VM check lint: 1 finding\(s\)') {
+        Write-Host "    lint-vm-checks self-test: -Quick after a run with no answer: exit $code (want 1, one finding): $said"
+        exit 1
+    }
+    Write-Host "    lint-vm-checks self-test: ok"
+    exit 0
+}
 $problems = New-Object System.Collections.Generic.List[string]
 . (Join-Path $Scripts "vm-queue-lib.ps1")
 . (Join-Path $Scripts "lib-bash.ps1")
@@ -832,11 +857,12 @@ if (@([regex]::Matches($devSetup, 'wsl -d FedoraLinux-44[^\r\n`]*linux-bash\.sh 
 $wtLinuxSetup = Get-LinuxBashSetupCommand $wtRepo
 if ($wtLinuxSetup -ne "wsl -d FedoraLinux-44 -u root bash /mnt/d/dev/RuyaOS-worktrees/RUY-1667/scripts/linux-bash.sh setup vmtest") { $problems.Add("lib-bash rules: Get-LinuxBashSetupCommand of a worktree: $wtLinuxSetup") }
 # 2. the host tests on canned data
+# Reset for both branches: the verdict below reads it, also with -Quick (RUY-2337).
+$global:LinuxNoAnswer = $null
 if ($Quick) {
     Write-Host "    SKIPPED (-Quick): test-vm-checks.sh" -ForegroundColor Yellow
 } else {
     # RUY-1968: in the Fedora WSL distribution on Windows (Invoke-LinuxBash, lib-bash.ps1), plain bash on Linux.
-    $global:LinuxNoAnswer = $null
     $out = @(Invoke-LinuxBash (Join-Path $Scripts "test-vm-checks.sh"))
     $code = $LASTEXITCODE
     $out | ForEach-Object { Write-Host "    $_" }
