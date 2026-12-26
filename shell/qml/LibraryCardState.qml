@@ -22,6 +22,7 @@ CardFacts {
     needsCopy: PortCopy.needsCopy(itemId)
     // The drive its files are on, while that is why the pill says Unavailable (04 §5.18): the card's `detail`.
     readonly property string driveLine: running || closing ? "" : InstallationText.awayLine(entry)
+    readonly property string driveTail: driveLine === "" ? "" : InstallationText.awayTail(entry)
     art: entry.art ?? null
     game: entry.kind === "game"
 }

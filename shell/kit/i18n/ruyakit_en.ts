@@ -4,7 +4,7 @@
 <context>
     <name>CardBase</name>
     <message>
-        <location filename="../qml/CardBase.qml" line="+90"/>
+        <location filename="../qml/CardBase.qml" line="+91"/>
         <source>Closing</source>
         <translation>Closing</translation>
     </message>
@@ -20,13 +20,13 @@
         <translation>Install %1 %</translation>
     </message>
     <message>
-        <location line="-41"/>
+        <location line="-43"/>
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
         <translation>Unavailable</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+45"/>
         <source>Copy needed</source>
         <comment>A card&apos;s state pill: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
         <translation>Copy needed</translation>

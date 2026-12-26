@@ -43,16 +43,9 @@ Item {
     property bool unavailable: facts ? facts.unavailable : false
     // Unavailable comes at once and goes with the short fade, and so does a `detail` that ends with it (04 §5.18): the files are
     // back, the card stays where it is. Only the state on the card fades: one that another state replaced is gone.
-    property real unavailableShown: 0
-    NumberAnimation { id: unavailableFade; target: card; property: "unavailableShown"; to: 0; duration: Theme.focusMs }
-    onStateTextChanged: {
-        const stated = unavailable && !closing && !running && !installing
-        if (!stated && stateText === "" && unavailableShown === 1) {
-            unavailableFade.start()
-            return
-        }
-        unavailableFade.stop()
-        unavailableShown = stated ? 1 : 0
+    readonly property AwayFade awayFade: AwayFade {
+        text: card.unavailable && !card.closing && !card.running && !card.installing ? card.unavailableText : ""
+        replaced: text === "" && card.stateText !== ""
     }
     readonly property string unavailableText: qsTr("Unavailable", "A card's state pill: the game's files are not connected")
     // A .play port of a game the player has no copy of yet (requires.rom with no match, RUY-1986, 04 §5.10): the pill says
@@ -64,6 +57,8 @@ Item {
     // One caption line under the title: a system tile's game count (04 §5.6), a disc set's discs; "" for none. The shell's
     // game cards set none (RUY-1870). Each card draws it its own way; it is part of the accessible name.
     property string detail
+    // The end of `detail` that is never cut, "" for none: the size that tells two drives of one name apart (04 §5.18).
+    property string detailTail
 
     // The name with the game's region, which tells two versions apart: what a screen reader says and FocusedName shows. A title
     // from the identification database names its region in brackets; one the player gave may not.
@@ -172,13 +167,13 @@ Item {
             // Never wider than the art. The words are chosen to fit the small cover in every language (04 §5.9); where they do
             // not (a large UI size) the state's glyph says it, and the accessible name has the word.
             maxWidth: card.width - 2 * Theme.spaceXs * card.u
-            readonly property bool leaving: card.stateText === "" && card.unavailableShown > 0
+            readonly property bool leaving: card.awayFade.leaving
             glyph: leaving ? "link_off" : card.stateGlyph
             u: card.u
             visible: card.pillOffered && (card.stateText.length > 0 || leaving) && !card.lifted
-            opacity: leaving ? card.unavailableShown : 1
+            opacity: leaving ? card.awayFade.shown : 1
             solid: true             // its own opaque fill: readable over any art tint (04 §5)
-            text: leaving ? card.unavailableText : card.stateText
+            text: leaving ? card.awayFade.drawn : card.stateText
             kind: card.closing ? "neutral" : card.running ? "success" : card.installing ? "info"
                 : card.unavailable ? "neutral" : card.unidentified ? "warning" : "neutral"
         }

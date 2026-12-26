@@ -56,6 +56,36 @@ Item {
             compare(hero.height, 218)
         }
 
+        // The drive is back: the note fades and its room goes after it. Another item's hero fades nothing of the last one.
+        function test_the_note_fades() {
+            const speed = Theme.motionFactor
+            Theme.motionFactor = 3
+            const words = "Connect SANDISK to play this game."
+            const hero = makeHero({ itemId: "a", note: words })
+            const note = findChild(hero, "heroNote")
+            const high = hero.height
+            hero.note = ""
+            compare([note.text, note.visible, hero.height], [words, true, high])
+            tryVerify(() => note.parent.opacity < 1 && note.parent.opacity > 0, 1000)
+            tryCompare(hero, "height", 218)
+            hero.note = words
+            compare([note.visible, note.parent.opacity], [true, 1], "it comes at once")
+            hero.note = ""
+            hero.itemId = "b"
+            compare(hero.height, 218)
+            hero.note = words
+            hero.itemId = "c"
+            hero.note = ""
+            compare(hero.height, 218)
+            hero.note = words
+            hero.itemId = "d"                           // the same words for another item
+            wait(0)
+            compare([note.visible, note.parent.opacity], [true, 1])
+            hero.note = ""
+            verify(note.visible, "its own drive is back")
+            Theme.motionFactor = speed
+        }
+
         // The line of a dimmed Play pushes the buttons down by its height and `spaceXs`, wraps to two lines and no further.
         function test_the_note() {
             const hero = makeHero({ note: "Connect this game's drive." })
@@ -74,7 +104,7 @@ Item {
             compare(note.lineCount, 1)
             verify(note.truncated)
             hero.note = ""
-            compare(hero.height, 218)
+            tryCompare(hero, "height", 218)
         }
 
         // The layout counts lines of 36, whatever the font needs: on Linux one line of `typeBody` is 37 px high by itself.

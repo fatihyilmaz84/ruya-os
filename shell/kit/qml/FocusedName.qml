@@ -9,10 +9,15 @@ import RuyaKit
 // The console's own (not offered to apps). The host places it beside its HintBar and HintShade (children of one item), over
 // both, and gives `fullName` (CoverGrid's `focusedName`): "" while no card has the focus. Without a hint bar it has no
 // place and does not show.
+//
+// `lead` is what the player has to know before the name, "" for nothing (the drive of a game that is away, 04 §5.18): "On SANDISK ·
+// Mock Quest". It takes at most half of the line and is cut before its end `leadTail`; the name has all the rest.
 Item {
     id: root
 
     property string fullName: ""
+    property string lead: ""
+    property string leadTail: ""
     property HintBar hintBar: null
     property real u: 1
     property real marginX: 0
@@ -26,6 +31,33 @@ Item {
     onFullNameChanged: line.showName()
     Component.onCompleted: line.showName()
 
+    TailText {
+        id: leadLine
+        objectName: "focusedNameLead"
+        visible: root.lead !== ""
+        maxWidth: Math.floor(root.width / 2) - dot.width
+        width: Math.min(implicitWidth, maxWidth)
+        name: root.lead.endsWith(root.leadTail) ? root.lead.slice(0, root.lead.length - root.leadTail.length) : root.lead
+        tail: root.lead.endsWith(root.leadTail) ? root.leadTail : ""
+        color: Theme.text
+        font: line.font
+        lineHeightMode: Text.FixedHeight
+        lineHeight: root.height
+    }
+    Text {
+        id: dot
+        x: leadLine.width
+        visible: leadLine.visible
+        leftPadding: Theme.spaceXs * root.u
+        rightPadding: Theme.spaceXs * root.u
+        textFormat: Text.PlainText
+        text: "·"
+        color: Theme.text
+        font: line.font
+        lineHeightMode: Text.FixedHeight
+        lineHeight: root.height
+        Accessible.ignored: true
+    }
     TailText {
         id: line
         objectName: "focusedNameLine"
@@ -54,8 +86,9 @@ Item {
             show(full.slice(0, tailAt), full.slice(tailAt))
         }
 
-        width: root.width
-        maxWidth: root.width
+        x: leadLine.visible ? dot.x + dot.width : 0
+        width: root.width - x
+        maxWidth: width
         // At the left edge whatever the name's own direction is.
         horizontalAlignment: Text.AlignLeft
         color: Theme.text

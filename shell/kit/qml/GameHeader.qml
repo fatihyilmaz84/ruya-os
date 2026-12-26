@@ -46,6 +46,7 @@ import RuyaKit
 //             "" (`text`), "warning" (`warningText`) or "error" (`errorText`), `bold` DemiBold, `shown` false hides the line,
 //             `reason` true: it says why the dimmed primary button is dimmed (`unseenReason`). `keep` true, only for the latest: it says
 //             what nothing else can (there is no button to press), so "Room" never takes it (a red badge or an item of the owner beside it is not counted yet); where it has no room the buttons go lower
+//             An entry of `badges` or `status` with `leaving` true fades out by `leavingOpacity`; the owner drops it at 0 (AwayFade)
 //   (default) items between the summary and the status lines (a progress bar, a trust row, a note in place of the buttons):
 //             they stack in a column as wide as the text (`textWidth`). They are never dropped for want of room: keep them low
 //
@@ -92,6 +93,7 @@ Item {
     property string summary
     property var actions: []
     property var status: []
+    property real leavingOpacity: 1
 
     default property alias extras: extrasSlot.data
     property bool coverAway: false
@@ -276,6 +278,7 @@ Item {
                     readonly property var entry: header.badges[header.badgeOrder[index]] ?? ({})
                     objectName: entry.name ?? ""
                     visible: header.badgeShows(entry, header.roomStep)
+                    opacity: entry.leaving === true ? header.leavingOpacity : 1
                     u: header.u
                     solid: true             // on artwork
                     text: entry.text ?? ""
@@ -403,6 +406,7 @@ Item {
                     Text {
                         id: statusText
                         objectName: statusBox.entry.name ?? ""
+                        opacity: statusBox.entry.leaving === true ? header.leavingOpacity : 1
                         width: parent.width
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap

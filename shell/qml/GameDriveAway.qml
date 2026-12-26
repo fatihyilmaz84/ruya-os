@@ -259,7 +259,7 @@ QtObject {
         onTriggered: self.tellArrivals(true)
     }
     function arrived(drive, label, volumeCount) {
-        arrivals = arrivals.concat([{ drive: drive, label: label, count: volumeCount }])
+        arrivals = arrivals.filter(a => a.drive !== drive).concat([{ drive: drive, label: label, count: volumeCount }])
         backWait.restart()
         tellArrivals(false)
     }

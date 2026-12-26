@@ -44,12 +44,10 @@ CoverGrid {
     readonly property bool currentRunning: activeFocus && currentIndex >= 0 && runState !== null
         && runState(ids[currentIndex] ?? "") === "running"
 
-    // The focused card's name for the line over the hint bar. While its drive is away the drive comes first: the card has no
-    // room for that line at a large UI size, and the name's end, which tells two versions apart, stays the end.
-    readonly property string focusedLine: {
-        const drive = focusedName !== "" ? (currentItem as CoverCard)?.detail ?? "" : ""
-        return drive !== "" ? drive + " · " + focusedName : focusedName
-    }
+    // The drive of the focused card while that is away, for the line over the hint bar: the card has no room for it at a large
+    // UI size.
+    readonly property string focusedLead: focusedName !== "" ? (currentItem as CoverCard)?.detail ?? "" : ""
+    readonly property string focusedLeadTail: focusedLead !== "" ? (currentItem as CoverCard)?.detailTail ?? "" : ""
 
     signal optionsRequested(string id, Item anchor)
     // Up from the top row.
@@ -124,6 +122,7 @@ CoverGrid {
         captionLines: grid.captionLines
         facts: item
         detail: item.driveLine
+        detailTail: item.driveTail
         focused: GridView.isCurrentItem && GridView.view.activeFocus
         anchored: GridView.isCurrentItem && grid.optionsOpenFor === itemId
         optionsOffered: grid.optionsOffered

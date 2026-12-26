@@ -15,8 +15,12 @@ QtObject {
     // The same with the drive's size when another one of `drives` has its name: "SANDISK (64 GB)". `drive` and `drives` are
     // { id, name, size } (ListLocations' records are such); a size of 0 is not known and not said.
     function nameAmong(drive, drives) {
+        return Notifications.namedWithTail(driveName(drive.name), sizeTail(drive, drives), 30)
+    }
+    // That size as the name ends in it, " (64 GB)", else "": where there is less room the name is cut and never this.
+    function sizeTail(drive, drives) {
         const twin = (drive.size ?? 0) > 0 && drives.some(d => d.id !== drive.id && (d.name ?? "") === (drive.name ?? ""))
-        return Notifications.namedWithTail(driveName(drive.name), twin ? " (" + Storage.formatBytes(drive.size) + ")" : "", 30)
+        return twin ? " (" + Storage.formatBytes(drive.size) + ")" : ""
     }
 
     // The room of a drive that is plugged in.

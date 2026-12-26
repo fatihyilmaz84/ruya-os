@@ -61,6 +61,7 @@ QtObject {
     // "add", "look", "remove" or "move"; `volume` is "" once that drive went. `location` and `games` are of a "remove".
     property var asks: []
     property var comingBack: []         // the locations of `returning`
+    property var unsettled: []          // back before the library had said a word of the pull: a list that misses them is of then
     property var watched: []            // checks whose end is told: { job, by, name, stop, quiet }, `stop` the CancelJob call or 0
     property var settled: ({})          // ids of checks that have nothing more to tell
 
@@ -136,7 +137,15 @@ QtObject {
     function returning(location) {
         return comingBack.includes(location)
     }
+    // The library's word on it may be older than its return: nothing is called gone from it yet.
+    function settling(location) {
+        return returning(location) || unsettled.includes(location)
+    }
     function cameBack(locations) {
+        unsettled = unsettled.concat(locations.filter(l => !unsettled.includes(l) && !missedByLibrary(l)))
+        waitFor(locations)
+    }
+    function waitFor(locations) {
         const waiting = locations.filter(l => !comingBack.includes(l) && missedByLibrary(l))
         if (waiting.length === 0)
             return
@@ -147,6 +156,9 @@ QtObject {
     function missedByLibrary(location) {
         const games = [].concat(...Library.items.map(i => (i.installations ?? []).filter(n => n.location === location)))
         return games.length > 0 && games.every(n => n.available === false)
+    }
+    function askLibrary() {
+        stillComing(comingBack.filter(missedByLibrary))
     }
     function stillComing(locations) {
         if (locations.length === comingBack.length)
@@ -164,9 +176,15 @@ QtObject {
         return statesFailed ? "failed" : driveStates[volume] ?? ""
     }
     function nameOf(location) {
+        return GameDriveText.nameAmong(named(location), locations)
+    }
+    function sizeTailOf(location) {
+        return GameDriveText.sizeTail(named(location), locations)
+    }
+    function named(location) {
         const now = Storage.volumes.find(v => v.id === volumeOf[location])
         const known = record(location)
-        return GameDriveText.nameAmong({ id: location, name: now?.label ?? known?.name ?? "", size: known?.size ?? 0 }, locations)
+        return { id: location, name: now?.label ?? known?.name ?? "", size: known?.size ?? 0 }
     }
     // Of the running apps that have one of `games` open: `mine`, those of `profile` (HeldOpen's records), whether another
     // profile's app has one (`elsewhere`), and the app when it is one alone, else "".
@@ -183,8 +201,8 @@ QtObject {
             volumeOf = Object.assign({}, volumeOf, { [location]: "" })
             leftFrom = Object.assign({}, leftFrom, { [volume]: location })
         }
-        if (location !== "")
-            comingBack = comingBack.filter(l => l !== location)
+        comingBack = comingBack.filter(l => l !== location)
+        unsettled = unsettled.filter(l => l !== location)
         const states = Object.assign({}, driveStates)
         delete states[volume]
         driveStates = states
@@ -341,6 +359,7 @@ QtObject {
                 const before = self.locations
                 self.locations = list.filter(l => l.kind === "drive")
                 self.locationsKnown = true
+                self.unsettled = self.unsettled.filter(id => self.record(id))       // else it is not used for games any more
                 self.cameBack(self.locations.filter(l => l.present && before.some(b => b.id === l.id && !b.present)).map(l => l.id))
             }
             if (self.locationsAgain) {
@@ -406,8 +425,14 @@ QtObject {
     property Connections library: Connections {
         target: Library
         function onItemsChanged() {
+            const late = self.unsettled.filter(self.missedByLibrary)
+            if (late.length > 0) {
+                self.waitFor(late)
+                self.unsettled = self.unsettled.filter(l => !late.includes(l))
+            }
+            // After everybody who shows a game has read the new list: ended before that, a game that is back was "no longer" there.
             if (self.comingBack.length > 0)
-                self.stillComing(self.comingBack.filter(self.missedByLibrary))
+                Qt.callLater(self.askLibrary)
         }
     }
     property Connections drives: Connections {

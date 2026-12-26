@@ -60,7 +60,10 @@ QtObject {
     // ---- the drive a ROM game is on (04 §5.18) ----
     // The location of the installation Play uses when that is on a drive, else undefined; connected or not.
     function driveRecord(item) {
-        const location = preferredOf(item?.installations)?.location ?? ""
+        return recordOf(preferredOf(item?.installations))
+    }
+    function recordOf(installation) {
+        const location = installation?.location ?? ""
         return location === "" || location === "internal" ? undefined : GameDrives.record(location)
     }
     // Its name in a sentence; "" for a game on the console, and while the drive is not known.
@@ -70,14 +73,27 @@ QtObject {
     }
     // The drive is connected and the game's folder is gone from it. Not said of a drive that has just come back.
     function goneFrom(item) {
-        const drive = driveRecord(item)
+        return isGone(preferredOf(item?.installations))
+    }
+    function isGone(installation) {
+        const drive = recordOf(installation)
         return drive !== undefined && drive.present && !GameDrives.locationsFailed && !GameDrives.left(drive.id)
-               && !GameDrives.returning(drive.id) && unavailable(item)
+               && !GameDrives.settling(drive.id) && !isHere(installation)
+    }
+    // The name of the drive to connect for an installation, "" when that is not what it misses or the drive is not known.
+    function awayDrive(installation) {
+        const drive = recordOf(installation)
+        return language === undefined || drive === undefined || isHere(installation) || isGone(installation) ? "" : GameDrives.nameOf(drive.id)
     }
     // A card's second line while the game's drive is away: "On SANDISK".
     function awayLine(item) {
-        const drive = unavailable(item) && !goneFrom(item) ? driveOf(item) : ""
+        const drive = awayDrive(preferredOf(item?.installations))
         return drive === "" ? "" : qsTr("On %1", "A card's second line: the drive the game is on, which is not connected").arg(drive)
+    }
+    // The end of that line which must not be cut: the size of one of two drives of one name.
+    function awayTail(item) {
+        const drive = driveRecord(item)
+        return drive === undefined ? "" : GameDrives.sizeTailOf(drive.id)
     }
 
     // The ROM entry Play of `item` starts ("rom:<entry-id>": its preferred installation), "" for any other game: the one

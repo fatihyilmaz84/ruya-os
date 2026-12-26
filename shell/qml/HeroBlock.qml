@@ -8,6 +8,7 @@ FocusScope {
     id: hero
 
     property real u: 1
+    property string itemId             // whose hero it is; "" for none
     property string title
     property string logo               // a .play app's logo (path or URL): drawn instead of the title (RUY-856, TitleLogo)
     property string primaryText
@@ -28,6 +29,10 @@ FocusScope {
     property bool holdEnabled: false
     // The button whose menu is open: it keeps its look but not its ring (the owner clears it on close).
     property Item anchoredItem: null
+
+    // The note goes with the fade of a drive that is back (04 §5.18), and keeps its room until then.
+    AwayFade { id: noteFade; text: hero.note }
+    onItemIdChanged: noteFade.another()
 
     signal primaryAccepted()
     signal primaryBlocked()            // Accept while the primary is dimmed (never primaryAccepted): the owner says why
@@ -74,7 +79,8 @@ FocusScope {
     LineBox {
         id: noteBox
         line: noteText
-        visible: hero.note.length > 0
+        visible: noteFade.drawn !== ""
+        opacity: noteFade.leaving ? noteFade.shown : 1
         y: hero.titleHeight + Theme.spaceXs * hero.u
         width: parent.width
 
@@ -83,7 +89,7 @@ FocusScope {
             objectName: "heroNote"
             width: parent.width
             textFormat: Text.PlainText
-            text: hero.note
+            text: noteFade.drawn
             // The room over the rows is this line's to the pixel (HomeColumn.heroFits).
             lineHeightMode: Text.FixedHeight
             lineHeight: 36 * hero.u // token-ok: component-local, 04 §5.7 (line box, the game page's facts line's)

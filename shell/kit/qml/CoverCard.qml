@@ -26,8 +26,10 @@ CardBase {
     readonly property bool detailShown: captionLines > 1 && (detail.length > 0 || detailLeaving)
     // A line that ended with Unavailable: it is drawn until the pill's fade is over.
     property string lastDetail
-    readonly property bool detailLeaving: detail === "" && lastDetail !== "" && unavailableShown > 0
+    property string lastTail
+    readonly property bool detailLeaving: detail === "" && lastDetail !== "" && awayFade.shown > 0
     onDetailChanged: if (detail !== "") lastDetail = detail
+    onDetailTailChanged: if (detailTail !== "") lastTail = detailTail
     // A fixed line box: the font's own metrics differ between hosts.
     readonly property real lineBox: Math.round(Theme.typeCaption * Theme.lineFactor * u)
     readonly property real captionHeight: Theme.cardCoverCaption(captionLines) * u
@@ -54,17 +56,19 @@ CardBase {
         elide: Text.ElideRight
     }
 
-    Text {
+    TailText {
         objectName: "artCardDetail"
+        readonly property string line: card.detailLeaving ? card.lastDetail : card.detail
+        readonly property string end: card.detailLeaving ? card.lastTail : card.detailTail
         visible: card.detailShown
         anchors { left: parent.left; right: parent.right; top: titleText.top; topMargin: card.lineBox }
-        textFormat: Text.PlainText
-        text: card.detailLeaving ? card.lastDetail : card.detail
-        opacity: card.detailLeaving ? card.unavailableShown : 1
+        maxWidth: card.width
+        name: line.endsWith(end) ? line.slice(0, line.length - end.length) : line
+        tail: line.endsWith(end) ? end : ""
+        opacity: card.detailLeaving ? card.awayFade.shown : 1
         color: card.detailColor
         font.pixelSize: Theme.typeCaption * card.u
         lineHeightMode: Text.FixedHeight
         lineHeight: card.lineBox
-        elide: Text.ElideRight
     }
 }
