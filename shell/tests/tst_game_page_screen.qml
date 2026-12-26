@@ -574,6 +574,8 @@ Item {
             verify(!header.titleLabel.visible && header.logoImage.visible)
             compare(header.logoImage.Accessible.name, page().title)
             verify(header.logoImage.height <= 110 * page().u + 0.5)
+            header.logo = artServer.url("/held/game-page.png")
+            verify(!header.titleLabel.visible && !header.logoShown, "neither while it loads (RUY-2348; the states: tst_title_logo)")
             header.logo = "file:///nothing/there.png"
             tryVerify(() => header.titleLabel.visible, 2000, "a logo that cannot load leaves the title")
         }

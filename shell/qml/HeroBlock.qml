@@ -9,19 +9,19 @@ FocusScope {
 
     property real u: 1
     property string title
-    property string logo               // a .play app's logo (path or URL): drawn instead of the title once it has loaded (RUY-856)
+    property string logo               // a .play app's logo (path or URL): drawn instead of the title (RUY-856, TitleLogo)
     property string primaryText
     property string secondaryText      // empty: no secondary button
     property bool primaryShown: true   // false: no Play (an item with no launch path, T-147); Details takes the focus
     property bool primaryDimmed: false // the primary's action is unavailable for now (PrimaryButton.dimmed)
     property string note               // why the primary is dimmed, a line under the title; empty: no line
     property int noteLines: 2          // how many lines it may take
-    readonly property bool logoShown: logo !== "" && logoImage.status === Image.Ready
+    readonly property bool logoShown: logoImage.logoShown
     readonly property alias logoImage: logoImage
     readonly property alias playButton: play
     readonly property alias detailsButton: details
     readonly property alias pills: buttons     // the row of both buttons: the Options menu stands beside it
-    readonly property alias titleDrawn: titleDrawn     // the place of its title or logo as drawn
+    readonly property alias titleDrawn: titleDrawn     // the place of its title or logo as drawn (while a logo loads: TitleLogo.drawnWidth)
     readonly property alias drawn: drawn       // the place of what it really draws: its title or logo and its buttons, not its whole width
     // The item has an Options menu (02 §1.7): Accept acts on release and a long press opens the menu
     // (`optionsRequested`, with the focused button); false (an empty library): Accept acts on press.
@@ -44,27 +44,21 @@ FocusScope {
     implicitWidth: 960 * u
     implicitHeight: buttonsTop + Theme.rowHeight * u
 
-    // The logo takes the title's line, as wide as the block, never stretched. The title stays the item's accessible name;
-    // a logo that cannot load leaves the text.
-    Image {
+    // The logo takes the title's line, as wide as the block, never stretched; when the name stands there: TitleLogo.
+    TitleLogo {
         id: logoImage
         objectName: "heroLogo"
-        visible: hero.logoShown
         width: parent.width
         height: hero.titleHeight
-        horizontalAlignment: Image.AlignLeft
-        fillMode: Image.PreserveAspectFit
-        asynchronous: true
-        source: hero.logo.length === 0 ? "" : hero.logo.startsWith("/") ? "file://" + hero.logo
-                : /^[A-Za-z]:\//.test(hero.logo) ? "file:///" + hero.logo : hero.logo
-        sourceSize.height: Math.ceil(hero.titleHeight)
-        Accessible.role: Accessible.StaticText
-        Accessible.name: hero.title
+        u: hero.u
+        logo: hero.logo
+        title: hero.title
+        nameWidth: titleText.contentWidth
     }
     Text {
         id: titleText
         objectName: "heroTitle"
-        visible: !hero.logoShown
+        visible: logoImage.nameShown
         width: parent.width
         height: hero.titleHeight
         verticalAlignment: Text.AlignVCenter
@@ -102,7 +96,7 @@ FocusScope {
     }
     Item {
         id: titleDrawn
-        width: hero.logoShown ? logoImage.paintedWidth : titleText.contentWidth
+        width: logoImage.drawnWidth
         height: hero.titleHeight
     }
     Item {
