@@ -175,12 +175,12 @@ fn library1_item_records_have_the_documented_keys() {
     assert_record_served("org.ruyaos.Library1.xml", "Installation", &labelled);
 }
 
-/// RUY-137, RUY-1879, RUY-1914: the installation, Home and view calls take the caller rule of
-/// SetRunnerChoice: the shell and root (the bus policy), never root only. None carries `org.ruyaos.Caller`, which would make
-/// lint-bus-policies deny it to ruya-shell, the policy names none of them, and its default context
-/// denies everyone else.
+/// RUY-137, RUY-1879, RUY-1914, RUY-2340: the installation, Home, view and controller calls take the
+/// caller rule of SetRunnerChoice: the shell and root (the bus policy), never root only. None carries
+/// `org.ruyaos.Caller`, which would make lint-bus-policies deny it to ruya-shell, the policy names
+/// none of them, and its default context denies everyone else.
 #[test]
-fn the_installation_home_and_view_calls_are_for_the_shell_and_root() {
+fn the_installation_home_view_and_controller_calls_are_for_the_shell_and_root() {
     let xml = ruya_contract_test::read_contract("org.ruyaos.Library1.xml");
     let policy =
         include_str!("../../../image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.Library1.conf");
@@ -198,6 +198,8 @@ fn the_installation_home_and_view_calls_are_for_the_shell_and_root() {
         "GetViews",
         "SetView",
         "MatchRom",
+        "GetControllerChoice",
+        "SetControllerChoice",
     ] {
         let at = xml
             .find(&format!("<method name=\"{method}\">"))

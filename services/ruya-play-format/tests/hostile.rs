@@ -1558,12 +1558,28 @@ fn permissions_values_and_reasons() {
     assert_rejected(check(&fx), "value.unknown");
 }
 
+/// RUY-2340: which controller the game is to see, as the package wrote it; absent is fine.
+#[test]
+fn controller_pads_is_match_xbox_or_absent() {
+    let mut fx = Fx::minimal();
+    assert_eq!(assert_valid(check(&fx)).manifest.controller_pads, None);
+    for word in ["match", "xbox"] {
+        fx.manifest["controller_pads"] = json!(word);
+        let package = assert_valid(check(&fx));
+        assert_eq!(package.manifest.controller_pads.as_deref(), Some(word));
+    }
+}
+
 #[test]
 fn smaller_rules_of_the_manifest() {
     let cases: Vec<(&str, serde_json::Value, &str)> = vec![
         ("genres", json!(["nonsense"]), "value.unknown"),
         ("genres", json!(["action", "action"]), "list.duplicate"),
         ("controller", json!("kinda"), "value.unknown"),
+        ("controller_pads", json!("dualsense"), "value.unknown"),
+        ("controller_pads", json!("Match"), "value.unknown"),
+        ("controller_pads", json!(["match"]), "manifest.type"),
+        ("controller_pads", json!(null), "manifest.type"),
         ("release_date", json!("2021-13-01"), "value.range"),
         ("languages", json!(["english"]), "lang.invalid"),
         ("name", json!({"fr": "Jeu"}), "lang.missing_en"),

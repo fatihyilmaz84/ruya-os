@@ -10,11 +10,13 @@
 //! there too; the link of a `.play` port that needs the
 //! player's ROM to the collection's entries is `romlink.rs`. An installed Flatpak's icon is found by
 //! `icons.rs` and shown by `pictures.rs`, checked by the picture helper (ADR-063). Which build of an app is
-//! installed and who made it (ADR-064) is `installed.rs`.
+//! installed and who made it (ADR-064) is `installed.rs`. Which controller a game sees (RUY-2340) is
+//! `controller.rs`, the player's choice stored by `choices.rs`.
 
 pub mod added;
 pub mod catalog;
 pub mod choices;
+pub mod controller;
 pub mod dbus;
 pub mod first_reads;
 pub mod flatpak;

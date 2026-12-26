@@ -517,6 +517,10 @@ fn the_schema_states_the_same_limits_as_the_crate() {
     );
     assert_eq!(list("/properties/controller/enum"), strs(&CONTROLLER));
     assert_eq!(
+        list("/properties/controller_pads/enum"),
+        strs(&CONTROLLER_PADS)
+    );
+    assert_eq!(
         list("/properties/players/properties/modes/items/enum"),
         strs(&PLAYER_MODES)
     );

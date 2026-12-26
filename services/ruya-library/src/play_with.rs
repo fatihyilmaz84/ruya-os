@@ -355,6 +355,7 @@ mod tests {
             rom: None,
             systems: systems.iter().map(|s| s.to_string()).collect(),
             image: false,
+            emulator: false,
             remote: String::new(),
         }
     }

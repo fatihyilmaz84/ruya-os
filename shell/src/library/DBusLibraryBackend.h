@@ -24,6 +24,8 @@ public:
     void getRunnerChoice(const QString &profile, const QString &id) override;
     void setRunnerChoice(const QString &profile, const QString &id, const QString &choice) override;
     void resolveRunner(const QString &id, const QString &choice) override;
+    void getControllerChoice(const QString &profile, const QString &id) override;
+    void setControllerChoice(const QString &profile, const QString &id, const QString &choice) override;
     void setPreferredInstallation(const QString &profile, const QString &game, const QString &installation) override;
     void linkInstallations(const QString &profile, const QString &a, const QString &b) override;
     void unlinkInstallation(const QString &profile, const QString &installation) override;

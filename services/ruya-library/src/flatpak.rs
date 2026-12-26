@@ -298,39 +298,35 @@ pub fn declared_systems(metainfo: &str, systems: Option<&Systems>) -> Vec<String
     }
 }
 
-/// True when the `[Desktop Entry]` group's `Categories` list contains `Game`. Other groups and
-/// localized keys are ignored; text that is not a desktop file is simply not a game.
-pub fn is_game(desktop: &str) -> bool {
+/// The value of `key` in the `[Desktop Entry]` group (its first line). Other groups and localized
+/// keys (`Name[de]=`) are ignored; text that is not a desktop file has none.
+fn entry_value<'a>(desktop: &'a str, key: &str) -> Option<&'a str> {
     let mut in_entry = false;
     for line in desktop.lines().map(str::trim) {
         if line.starts_with('[') {
             in_entry = line == "[Desktop Entry]";
         } else if in_entry {
-            if let Some((key, value)) = line.split_once('=') {
-                if key.trim() == "Categories" {
-                    return value.split(';').any(|c| c.trim() == "Game");
-                }
-            }
-        }
-    }
-    false
-}
-
-/// The unlocalized `Name=` of the `[Desktop Entry]` group (`Name[de]=` is a different key).
-pub fn desktop_name(desktop: &str) -> Option<String> {
-    let mut in_entry = false;
-    for line in desktop.lines().map(str::trim) {
-        if line.starts_with('[') {
-            in_entry = line == "[Desktop Entry]";
-        } else if in_entry {
-            if let Some((key, value)) = line.split_once('=') {
-                if key.trim() == "Name" {
-                    return Some(value.trim().to_owned()).filter(|v| !v.is_empty());
+            if let Some((name, value)) = line.split_once('=') {
+                if name.trim() == key {
+                    return Some(value.trim());
                 }
             }
         }
     }
     None
+}
+
+/// True when the desktop entry's `Categories` list contains `category`.
+fn has_category(desktop: &str, category: &str) -> bool {
+    entry_value(desktop, "Categories")
+        .is_some_and(|list| list.split(';').any(|c| c.trim() == category))
+}
+
+/// The unlocalized `Name=` of the desktop entry; none when it is empty.
+pub fn desktop_name(desktop: &str) -> Option<String> {
+    entry_value(desktop, "Name")
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
 }
 
 fn unescape(text: &str) -> String {
@@ -423,9 +419,10 @@ pub fn play_origin_ids(output: &str) -> std::collections::HashSet<String> {
 }
 
 /// One item per row. A row without an application id is skipped; a missing name falls back to
-/// the id (see `title_of`). The origin column is the item's `remote`. The kind is `game` when the desktop
-/// entry's categories say so (`is_game`), else `app`; `systems` are the ones its metainfo declares
-/// (`declared_systems`, known to `systems`). Each app's desktop entry and metainfo are read once.
+/// the id (see `title_of`). The origin column is the item's `remote`. The kind is `game` when the
+/// desktop entry has the category `Game`, else `app`; a game that also has `Emulator` is an
+/// `emulator`. `systems` are the ones its metainfo declares (`declared_systems`, known to
+/// `systems`). Each app's desktop entry and metainfo are read once.
 pub fn parse_list(
     output: &str,
     installation: Installation,
@@ -446,13 +443,15 @@ pub fn parse_list(
                 metainfo.as_deref(),
             );
             let remote = cols.next().unwrap_or("").to_owned();
+            let is_in = |category| {
+                desktop
+                    .as_deref()
+                    .is_some_and(|text| has_category(text, category))
+            };
+            let game = is_in("Game");
             Some(Item {
                 id: format!("flatpak:{id}"),
-                kind: if desktop.as_deref().is_some_and(is_game) {
-                    Kind::Game
-                } else {
-                    Kind::App
-                },
+                kind: if game { Kind::Game } else { Kind::App },
                 title,
                 source: Source::Flatpak,
                 launch: format!("flatpak:{id}"),
@@ -467,6 +466,7 @@ pub fn parse_list(
                     .map(|m| declared_systems(m, systems))
                     .unwrap_or_default(),
                 image: installation == Installation::Image,
+                emulator: game && is_in("Emulator"),
                 remote,
             })
         })
@@ -578,6 +578,28 @@ mod tests {
     fn localized_and_similar_keys_are_ignored() {
         let d = "[Desktop Entry]\nCategories[de]=Game;\nXCategories=Game;\nCategories=Utility;\n";
         assert_eq!(kind_of(Some(d)), Kind::App);
+    }
+
+    /// `Emulator` alone is also a virtual machine (GNOME Boxes), so it takes `Game` too.
+    #[test]
+    fn the_categories_game_and_emulator_together_make_an_emulator() {
+        let row = "x.Y\tWhy\tflathub\n";
+        for (categories, wanted) in [
+            ("Game;Emulator;", true),
+            ("Emulator;Qt;Game", true),
+            ("Game;ArcadeGame;", false),
+            ("System;Development;Emulator;", false),
+            ("Game;TerminalEmulator;", false),
+        ] {
+            let text = format!("[Desktop Entry]\nCategories={categories}\n");
+            let lister = FixtureLister::new(row).with_desktop("x.Y", &text);
+            assert_eq!(
+                parse(row, &lister, None)[0].emulator,
+                wanted,
+                "{categories}"
+            );
+        }
+        assert!(!parse(row, &none(), None)[0].emulator, "no desktop entry");
     }
 
     fn title_with(row: &str, desktop: Option<&str>, metainfo: Option<&str>) -> String {

@@ -70,6 +70,22 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
                 if (profile == m_profile && !m_profile.isEmpty())
                     emit runnerChoiceChanged(gameOf(id), choice);
             });
+    connect(m_backend.get(), &LibraryBackend::controllerChoiceAnswered, this,
+            [this](const QString &profile, const QString &id, const QString &status, const QString &choice,
+                   const QString &pads, const QString &why) {
+                if (profile == m_profile)
+                    emit controllerChoiceAnswered(gameOf(id), status, choice, pads, why);
+            });
+    connect(m_backend.get(), &LibraryBackend::controllerChoiceSet, this,
+            [this](const QString &profile, const QString &id, const QString &choice, const QString &status) {
+                if (profile == m_profile)
+                    emit controllerChoiceSet(gameOf(id), choice, status);
+            });
+    connect(m_backend.get(), &LibraryBackend::controllerChoiceChanged, this,
+            [this](const QString &profile, const QString &id, const QString &choice) {
+                if (profile == m_profile && !m_profile.isEmpty())
+                    emit controllerChoiceChanged(gameOf(id), choice);
+            });
     connect(m_backend.get(), &LibraryBackend::runnerResolved, this,
             [this](const QString &id, const QString &choice, const QString &status, const LibraryResolution &r) {
                 emit runnerResolved(gameOf(id), choice, status, r.toVariant());
@@ -496,6 +512,16 @@ void Library::setRunnerChoice(const QString &id, const QString &choice)
     m_backend->setRunnerChoice(m_profile, installationOf(id), choice);
 }
 
+void Library::controllerChoice(const QString &id)
+{
+    m_backend->getControllerChoice(m_profile, installationOf(id));
+}
+
+void Library::setControllerChoice(const QString &id, const QString &choice)
+{
+    m_backend->setControllerChoice(m_profile, installationOf(id), choice);
+}
+
 void Library::setPreferredInstallation(const QString &game, const QString &installation)
 {
     m_backend->setPreferredInstallation(m_profile, game, installation);
@@ -551,6 +577,12 @@ void Library::mockFailRunnerCalls(const QStringList &calls)
 {
     if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
         mock->setFailingRunnerCalls(calls);
+}
+
+void Library::mockSetControllerPads(const QString &id, const QString &pads)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->setControllerPads(id, pads);
 }
 
 void Library::mockFailInstallationCalls(const QStringList &calls)

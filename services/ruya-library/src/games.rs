@@ -588,6 +588,7 @@ mod tests {
             rom: None,
             systems: Vec::new(),
             image: false,
+            emulator: false,
             remote: String::new(),
         }
     }

@@ -1,18 +1,21 @@
 //! Each profile's choices in the library: the runner choice per `.play` game (RUY-959, 05 section
 //! 6.2: `package`, the default, `bundled` or `system`, the values `ruya-play-launch` takes as
-//! `--runner`, `ruya_play_launch::parse_choice`, ADR-037), its say over its games (RUY-137,
-//! `games::GameChoices`): the installations it linked and the one Play uses per game, and its Play
-//! with choices (ADR-048 A13, `play_with.rs`), its Home (RUY-1879, `home.rs`) and its views of the
+//! `--runner`, `ruya_play_launch::parse_choice`, ADR-037), which controller each game sees (RUY-2340,
+//! `controller.rs`: `match` or `xbox`, no entry when the console decides), its say over its games
+//! (RUY-137, `games::GameChoices`): the installations it linked and the one Play uses per game, and
+//! its Play with choices (ADR-048 A13, `play_with.rs`), its Home (RUY-1879, `home.rs`) and its views of the
 //! library's pages (RUY-1914, `views.rs`); plus the console's all-profiles Play with layer.
 //!
 //! One file per profile, `<dir>/<profile>.json` (`/var/lib/ruyaos/library`, the unit's
-//! StateDirectory), format 6: `{"format":6,"choices":{"play.<id>":"bundled"},
+//! StateDirectory), format 7: `{"format":7,"choices":{"play.<id>":"bundled"},
+//! "controllers":{"<app id>":"xbox"},
 //! "links":{"<anchor id>":["<item id>"]},"preferred":{"<game id>":"<item id>"},
 //! "play_with":{"system:psx":{"app":"<app id>","commit":"<commit>","maker":"<maker>"}},
 //! "home":{"rows":[{"id":"continue","hidden":false}],"pinned":["<item id>"],"hidden":["<item id>"]},
 //! "views":{"games":{"source":["rom"],"system":["psx"],"query":"","sort":"played","size":"medium"}}}`
-//! (no rows: the default ones; no view: the default one; `maker` only when the app has one, ADR-064). The all-profiles layer is its own file, `<dir>/all-profiles.console.json` (`CONSOLE_FILE`: a name with a dot is no
-//! profile id), format 2: `{"format":2,"play_with":{...}}`. No setter is stored. Any other format is
+//! (no rows: the default ones; no view: the default one; `maker` only when the app has one, ADR-064).
+//! The all-profiles layer is its own file, `<dir>/all-profiles.console.json` (`CONSOLE_FILE`: a name
+//! with a dot is no profile id), format 2: `{"format":2,"play_with":{...}}`. No setter is stored. Any other format is
 //! garbled (no migration: RuyaOS is not in production). Every file is written atomically (tmp,
 //! sync, rename) like the other services' stores; a file with nothing left goes. A file that does
 //! not parse is logged and moved aside (`<file>.corrupt-<time>`) before the next write, never
@@ -27,6 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::catalog::Item;
+use crate::controller::Pads;
 use crate::games::GameChoices;
 use crate::home::HomeLayout;
 use crate::installed::App;
@@ -43,7 +47,7 @@ pub const CONSOLE_FILE: &str = "all-profiles.console.json";
 /// After the profile's id in the name of its file.
 const PROFILE_SUFFIX: &str = ".json";
 /// The format of a profile's file.
-const PROFILE_FORMAT: u64 = 6;
+const PROFILE_FORMAT: u64 = 7;
 /// The format of the console's file.
 const CONSOLE_FORMAT: u64 = 2;
 /// The most bytes of either file: `play_with::MAX_KEYS` choices with their builds and a full Home.
@@ -61,6 +65,9 @@ pub enum Status {
     Unknown,
     /// The item is not a `.play` app.
     NotPlay,
+    /// The controller calls: the console does not ask which controller this app sees
+    /// (`controller::app_of`).
+    NoChoice,
     /// A malformed profile id, a choice that is not one of the three, or an installation call that
     /// makes no sense (an installation linked to itself, one of another game, nothing to separate);
     /// for SetPlayWith a key outside the grammar or of an unknown system, an app that is no
@@ -82,6 +89,7 @@ impl Status {
             Status::Reading => "reading",
             Status::Unknown => "unknown",
             Status::NotPlay => "not_play",
+            Status::NoChoice => "no_choice",
             Status::Invalid => "invalid",
             Status::Failed => "failed",
             Status::NotAllowed => "not_allowed",
@@ -90,20 +98,27 @@ impl Status {
     }
 }
 
-/// The Flatpak id of the `.play` item `id` among the Flatpak items `items`: the key its choice is
-/// stored under. An item of another source is no `.play` app, whoever has it.
-pub fn play_app(items: &[Item], id: &str) -> Result<String, Status> {
+/// The Flatpak item `id` among the Flatpak items `items` with its Flatpak id, the key a choice about
+/// it is stored under. An item of another source is `other`, whoever has it.
+pub fn flatpak_app<'a>(
+    items: &'a [Item],
+    id: &str,
+    other: Status,
+) -> Result<(&'a str, &'a Item), Status> {
     if matches!(parse_item(id), Some(ItemId::Steam(_) | ItemId::Rom(_))) {
-        return Err(Status::NotPlay);
+        return Err(other);
     }
     let item = items.iter().find(|i| i.id == id).ok_or(Status::Unknown)?;
-    if item.play.is_none() {
-        return Err(Status::NotPlay);
+    Ok((app_of(&item.id).ok_or(other)?, item))
+}
+
+/// The Flatpak id of the `.play` item `id` among the Flatpak items `items`.
+pub fn play_app(items: &[Item], id: &str) -> Result<String, Status> {
+    let (app, item) = flatpak_app(items, id, Status::NotPlay)?;
+    match item.play {
+        Some(_) => Ok(app.to_owned()),
+        None => Err(Status::NotPlay),
     }
-    item.id
-        .strip_prefix("flatpak:")
-        .map(str::to_owned)
-        .ok_or(Status::NotPlay)
 }
 
 /// A known choice name (`ruya_play_launch::parse_choice`, the launcher's own list).
@@ -121,10 +136,12 @@ fn profile_of(name: &str) -> Option<&str> {
 }
 
 /// What one profile chose: the runner per `.play` game (Flatpak id to choice, never "package"),
-/// its games' links and preferences, its Play with layer, its Home and its library views.
+/// the controller per app (Flatpak id to pads; no entry when the console decides), its games' links
+/// and preferences, its Play with layer, its Home and its library views.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProfileState {
     pub runners: BTreeMap<String, String>,
+    pub controllers: BTreeMap<String, Pads>,
     pub games: GameChoices,
     pub play_with: Layer,
     pub home: HomeLayout,
@@ -163,6 +180,19 @@ fn app_of(id: &str) -> Option<&str> {
     }
 }
 
+/// `app`'s entry in `choices` is `choice` from now on, none for the default. True when it differs
+/// from before.
+fn put<T: PartialEq>(choices: &mut BTreeMap<String, T>, app: &str, choice: Option<T>) -> bool {
+    if choices.get(app) == choice.as_ref() {
+        return false;
+    }
+    match choice {
+        Some(choice) => choices.insert(app.to_owned(), choice),
+        None => choices.remove(app),
+    };
+    true
+}
+
 impl Stored for ProfileState {
     const MAX_BYTES: u64 = MAX_BYTES;
 
@@ -171,9 +201,15 @@ impl Stored for ProfileState {
     }
 
     fn serialise(&self) -> Vec<u8> {
+        let controllers: BTreeMap<&str, &str> = self
+            .controllers
+            .iter()
+            .map(|(app, pads)| (app.as_str(), pads.as_str()))
+            .collect();
         serde_json::json!({
             "format": PROFILE_FORMAT,
             "choices": self.runners,
+            "controllers": controllers,
             "links": self.games.links,
             "preferred": self.games.preferred,
             "play_with": layer_json(&self.play_with),
@@ -186,6 +222,7 @@ impl Stored for ProfileState {
 
     fn is_empty(&self) -> bool {
         self.runners.is_empty()
+            && self.controllers.is_empty()
             && self.games.is_empty()
             && self.play_with.is_empty()
             && self.home.is_empty()
@@ -219,7 +256,7 @@ impl ProfileState {
         Stored::is_empty(self)
     }
 
-    /// The Flatpak apps the runner choices, the links, the preferences and Home name.
+    /// The Flatpak apps the runner and controller choices, the links, the preferences and Home name.
     fn apps(&self) -> BTreeSet<&str> {
         let links = self.games.links.iter();
         let linked = links.flat_map(|(anchor, members)| std::iter::once(anchor).chain(members));
@@ -229,12 +266,13 @@ impl ProfileState {
             .chain(self.home.items())
             .filter_map(|id| app_of(id))
             .chain(self.runners.keys().map(String::as_str))
+            .chain(self.controllers.keys().map(String::as_str))
             .collect()
     }
 
-    /// Forgets the runner choice, the link, the preference, the pin and the hidden mark of each
-    /// Flatpak app that is not `installed`, and brings the Play with choices in line with the list
-    /// (`play_with::reconcile`). Only what `held`, the state before the list was read, names too: an
+    /// Forgets the runner choice, the controller choice, the link, the preference, the pin and the
+    /// hidden mark of each Flatpak app that is not `installed`, and brings the Play with choices in
+    /// line with the list (`play_with::reconcile`). Only what `held`, the state before the list was read, names too: an
     /// app installed since is not gone. A pin or a hidden mark of an app the player had linked goes
     /// on under the rest of the link. Every other installation keeps its own: a Steam game whose
     /// drive is out is absent, not removed. True when the state changed.
@@ -249,6 +287,8 @@ impl ProfileState {
         self.home.leave(is_gone, |id| self.games.heir(id, is_gone));
         self.games.forget(is_gone);
         self.runners.retain(|app, _| !gone.contains(app.as_str()));
+        self.controllers
+            .retain(|app, _| !gone.contains(app.as_str()));
         true
     }
 }
@@ -322,20 +362,26 @@ impl Choices {
         if !valid_profile_id(profile) || !valid_choice(choice) {
             return Err(Status::Invalid);
         }
+        let choice = (choice != DEFAULT_CHOICE).then(|| choice.to_owned());
+        self.update(profile, |state| Ok(put(&mut state.runners, app, choice)))
+            .map(|(changed, _)| changed)
+    }
+
+    /// The controller the profile chose for the app with Flatpak id `app`; `None`: the console
+    /// decides.
+    pub fn controller(&self, profile: &str, app: &str) -> Result<Option<Pads>, Status> {
+        Ok(self.state(profile)?.controllers.get(app).copied())
+    }
+
+    /// Stores that choice, as `set` does the runner's.
+    pub fn set_controller(
+        &self,
+        profile: &str,
+        app: &str,
+        choice: Option<Pads>,
+    ) -> Result<bool, Status> {
         self.update(profile, |state| {
-            let before = state
-                .runners
-                .get(app)
-                .map_or(DEFAULT_CHOICE, String::as_str);
-            if before == choice {
-                return Ok(false);
-            }
-            if choice == DEFAULT_CHOICE {
-                state.runners.remove(app);
-            } else {
-                state.runners.insert(app.to_owned(), choice.to_owned());
-            }
-            Ok(true)
+            Ok(put(&mut state.controllers, app, choice))
         })
         .map(|(changed, _)| changed)
     }
@@ -446,6 +492,13 @@ fn parse_profile(bytes: &[u8]) -> Result<ProfileState, String> {
             _ => Err(format!("{app} has no valid choice")),
         })
         .collect::<Result<_, String>>()?;
+    let controllers = object(&v, "controllers")?
+        .iter()
+        .map(|(app, c)| match c.as_str().and_then(Pads::parse) {
+            Some(pads) => Ok((app.clone(), pads)),
+            None => Err(format!("{app} has no valid controller choice")),
+        })
+        .collect::<Result<_, String>>()?;
     let item = |id: &str| match ruya_ids::parse_item(id) {
         Some(_) => Ok(id.to_owned()),
         None => Err(format!("{id:?} is not an item id")),
@@ -477,6 +530,7 @@ fn parse_profile(bytes: &[u8]) -> Result<ProfileState, String> {
         .collect::<Result<_, String>>()?;
     Ok(ProfileState {
         runners,
+        controllers,
         games: GameChoices { links, preferred },
         play_with: play_with_layer(&v)?,
         home: HomeLayout::from_json(v.get("home"))?,
@@ -512,6 +566,7 @@ mod tests {
             rom: None,
             systems: Vec::new(),
             image: false,
+            emulator: false,
             remote: String::new(),
         }
     }
@@ -618,6 +673,38 @@ mod tests {
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
+    /// RUY-2340: the controller choice is stored like the runner's, beside it and apart from it.
+    #[test]
+    fn the_controller_choice_is_kept_beside_the_runner_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = Choices::new(dir.path());
+        assert_eq!(c.controller("p1", "org.a.b"), Ok(None));
+        assert_eq!(c.set_controller("p1", "org.a.b", None), Ok(false));
+        assert_eq!(
+            c.set_controller("p1", "org.a.b", Some(Pads::Xbox)),
+            Ok(true)
+        );
+        assert_eq!(
+            c.set_controller("p1", "org.a.b", Some(Pads::Xbox)),
+            Ok(false)
+        );
+        assert_eq!(
+            c.set_controller("p2", "org.a.b", Some(Pads::Match)),
+            Ok(true)
+        );
+        let again = Choices::new(dir.path());
+        assert_eq!(again.controller("p1", "org.a.b"), Ok(Some(Pads::Xbox)));
+        assert_eq!(again.controller("p2", "org.a.b"), Ok(Some(Pads::Match)));
+        assert_eq!(again.get("p1", "org.a.b").as_deref(), Ok("package"));
+        assert_eq!(c.set_controller("p1", "org.a.b", None), Ok(true));
+        assert!(!dir.path().join("p1.json").exists(), "the last choice");
+        assert_eq!(c.controller("../x", "org.a.b"), Err(Status::Invalid));
+        assert_eq!(
+            c.set_controller("../x", "org.a.b", Some(Pads::Xbox)),
+            Err(Status::Invalid)
+        );
+    }
+
     #[test]
     fn a_garbled_file_reads_as_no_choice_and_is_moved_aside_before_a_write() {
         let dir = tempfile::tempdir().unwrap();
@@ -659,7 +746,7 @@ mod tests {
     }
 
     #[test]
-    fn links_and_preferences_are_stored_with_the_runner_choices_as_format_6() {
+    fn links_and_preferences_are_stored_with_the_runner_choices() {
         let dir = tempfile::tempdir().unwrap();
         let c = Choices::new(dir.path());
         c.set("p1", "play.a", "system").unwrap();
@@ -677,7 +764,7 @@ mod tests {
         let again = Choices::new(dir.path()).state("p1").unwrap();
         assert_eq!(again, after, "back after a restart");
         let text = fs::read_to_string(dir.path().join("p1.json")).unwrap();
-        assert!(text.contains("\"format\":6"), "{text}");
+        assert!(text.contains("\"format\":7"), "{text}");
         assert_eq!(
             c.state("p2").unwrap(),
             ProfileState::default(),
@@ -701,13 +788,13 @@ mod tests {
     fn an_older_format_is_garbled_and_moved_aside() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("p1.json");
-        fs::write(&file, br#"{"format":5,"choices":{"play.a":"bundled"}}"#).unwrap();
+        fs::write(&file, br#"{"format":6,"choices":{"play.a":"bundled"}}"#).unwrap();
         let c = Choices::new(dir.path());
         assert_eq!(c.state("p1").unwrap(), ProfileState::default());
         c.set("p1", "play.b", "system").unwrap();
         assert_eq!(c.get("p1", "play.a").as_deref(), Ok("package"));
         let text = fs::read_to_string(&file).unwrap();
-        assert!(text.contains("\"format\":6"), "{text}");
+        assert!(text.contains("\"format\":7"), "{text}");
         assert_eq!(
             fs::read_dir(dir.path()).unwrap().count(),
             2,
@@ -736,29 +823,32 @@ mod tests {
     #[test]
     fn a_link_or_preference_that_is_no_item_id_garbles_the_file() {
         for body in [
-            r#"{"format":6,"choices":{},"links":{"flatpak:a":[]},"preferred":{}}"#,
-            r#"{"format":6,"choices":{},"links":{"flatpak:a":["nope:1"]},"preferred":{}}"#,
-            r#"{"format":6,"choices":{},"links":{"steam:x":["flatpak:a"]},"preferred":{}}"#,
-            r#"{"format":6,"choices":{},"links":{},"preferred":{"flatpak:a":7}}"#,
-            r#"{"format":6,"choices":{},"links":[],"preferred":{}}"#,
-            r#"{"format":6,"play_with":[]}"#,
-            r#"{"format":6,"home":[]}"#,
-            r#"{"format":6,"home":{"rows":[],"pinned":["nope:1"],"hidden":[]}}"#,
-            r#"{"format":6,"home":{"rows":[{"id":"a b","hidden":false}],"pinned":[],"hidden":[]}}"#,
-            r#"{"format":6,"home":{"rows":[{"id":"added"}],"pinned":[],"hidden":[]}}"#,
-            r#"{"format":5,"choices":{}}"#,
-            r#"{"format":7}"#,
+            r#"{"format":7,"choices":{},"links":{"flatpak:a":[]},"preferred":{}}"#,
+            r#"{"format":7,"choices":{},"links":{"flatpak:a":["nope:1"]},"preferred":{}}"#,
+            r#"{"format":7,"choices":{},"links":{"steam:x":["flatpak:a"]},"preferred":{}}"#,
+            r#"{"format":7,"choices":{},"links":{},"preferred":{"flatpak:a":7}}"#,
+            r#"{"format":7,"choices":{},"links":[],"preferred":{}}"#,
+            r#"{"format":7,"play_with":[]}"#,
+            r#"{"format":7,"home":[]}"#,
+            r#"{"format":7,"home":{"rows":[],"pinned":["nope:1"],"hidden":[]}}"#,
+            r#"{"format":7,"home":{"rows":[{"id":"a b","hidden":false}],"pinned":[],"hidden":[]}}"#,
+            r#"{"format":7,"home":{"rows":[{"id":"added"}],"pinned":[],"hidden":[]}}"#,
+            r#"{"format":7,"controllers":{"org.example.Racer":"auto"}}"#,
+            r#"{"format":7,"controllers":{"org.example.Racer":7}}"#,
+            r#"{"format":7,"controllers":[]}"#,
+            r#"{"format":6,"choices":{}}"#,
+            r#"{"format":8}"#,
             r#"{"choices":{}}"#,
         ] {
             assert!(parse_profile(body.as_bytes()).is_err(), "{body}");
         }
-        assert!(parse_profile(br#"{"format":6}"#).unwrap().is_empty());
+        assert!(parse_profile(br#"{"format":7}"#).unwrap().is_empty());
     }
 
     /// A bad view costs the profile nothing else, and a profile with a view alone has a file.
     #[test]
     fn a_bad_view_leaves_the_other_choices() {
-        let body = r#"{"format":6,"choices":{"play.a":"system"},"views":{"games":{"sort":7,"query":"x"},"apps":3}}"#;
+        let body = r#"{"format":7,"choices":{"play.a":"system"},"views":{"games":{"sort":7,"query":"x"},"apps":3}}"#;
         let state = parse_profile(body.as_bytes()).unwrap();
         assert_eq!(state.runners.len(), 1);
         assert_eq!(state.views.iter().count(), 1);
@@ -767,14 +857,14 @@ mod tests {
             ..ProfileState::default()
         };
         assert!(!views.is_empty());
-        assert!(parse_profile(br#"{"format":6,"views":[]}"#).is_ok());
+        assert!(parse_profile(br#"{"format":7,"views":[]}"#).is_ok());
     }
 
     #[test]
     fn a_play_with_choice_without_its_build_garbles_the_file() {
         let commit = "a".repeat(64);
         let file = |key: &str, choice: &str| {
-            let text = format!(r#"{{"format":6,"play_with":{{"{key}":{choice}}}}}"#);
+            let text = format!(r#"{{"format":7,"play_with":{{"{key}":{choice}}}}}"#);
             parse_profile(text.as_bytes()).map(|state| state.play_with)
         };
         let of = |app: &str, rest: &str| format!(r#"{{"app":"{app}"{rest}}}"#);
@@ -845,6 +935,7 @@ mod tests {
             Status::Ok,
             Status::Unknown,
             Status::NotPlay,
+            Status::NoChoice,
             Status::Invalid,
             Status::Failed,
             Status::NotAllowed,

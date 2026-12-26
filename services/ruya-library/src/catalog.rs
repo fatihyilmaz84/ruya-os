@@ -72,6 +72,10 @@ pub struct Item {
     /// first-party), also when the system installation has the same id: it is listed once, as the
     /// image's. False for every other app and source. Not served in the item record.
     pub image: bool,
+    /// True for a Flatpak app whose desktop entry has the categories `Game` and `Emulator`, with or
+    /// without `systems` (few emulators declare them): its games see the pads of an emulator
+    /// (`controller.rs`). False for every other app and source. Not served in the item record.
+    pub emulator: bool,
     /// The Flatpak remote an app was installed from, whose AppStream data may have its icon
     /// (`icons.rs`); "" for every other source. Not served in the item record.
     pub remote: String,
@@ -192,6 +196,7 @@ mod tests {
             rom: None,
             systems: Vec::new(),
             image: false,
+            emulator: false,
             remote: String::new(),
         }
     }

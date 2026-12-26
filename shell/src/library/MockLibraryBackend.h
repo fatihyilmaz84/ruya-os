@@ -44,6 +44,11 @@ public:
     void getRunnerChoice(const QString &profile, const QString &id) override;
     void setRunnerChoice(const QString &profile, const QString &id, const QString &choice) override;
     void resolveRunner(const QString &id, const QString &choice) override;
+    // RUY-2340, by Library1's rule: the player, the package (setControllerPads), the kind of game. A .play item with a
+    // runner, or a refusal of one, is a Windows game; an app addEmulator or "playwith" gave systems is an emulator. The mock
+    // lists no Steam client and no launcher of Windows games.
+    void getControllerChoice(const QString &profile, const QString &id) override;
+    void setControllerChoice(const QString &profile, const QString &id, const QString &choice) override;
     void setPreferredInstallation(const QString &profile, const QString &game, const QString &installation) override;
     void linkInstallations(const QString &profile, const QString &a, const QString &b) override;
     void unlinkInstallation(const QString &profile, const QString &installation) override;
@@ -109,6 +114,8 @@ public:
     // answer "failed" (Library1 did not answer)
     // until the list is changed or the mock is reset; an empty list ends it.
     void setFailingRunnerCalls(const QStringList &calls) { m_failing = calls; }
+    // Tests only, until reset(): play.json's controller_pads of the .play item `id` ("" none).
+    void setControllerPads(const QString &id, const QString &pads) { m_controllerPads[id] = pads; }
     // Tests only (RUY-1684): these installation calls (Library1 names: "SetPreferredInstallation",
     // "LinkInstallations", "UnlinkInstallation") answer "failed" and change nothing until the list is changed or
     // the mock is reset; an empty list ends it.
@@ -189,7 +196,14 @@ private:
     QList<LibraryItem> m_items; // every installed item, Steam ones included
     QList<LibraryRunner> m_runners;
     QStringList m_imageApps;
+    // What the kind of game gives ("match" or "xbox"); "" for an item without a choice.
+    QString controllerPadsOfKind(const LibraryItem &item) const;
+    // The status of a controller call for profile and id.
+    QString controllerStatus(const QString &profile, const QString &id) const;
+
     QMap<QString, QMap<QString, QString>> m_choices; // profile -> item id -> choice
+    QMap<QString, QMap<QString, QString>> m_controllers; // profile -> item id -> "match" or "xbox"
+    QMap<QString, QString> m_controllerPads;             // item id -> its package's controller_pads
     QMap<QString, QMap<QString, LibraryResolution>> m_resolutions; // item id -> choice -> answer
     QStringList m_failing;                           // runner calls that answer "failed"
     QStringList m_failingInstallation;               // installation calls that answer "failed"

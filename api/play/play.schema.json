@@ -39,6 +39,7 @@
       "required": ["min", "max"]
     },
     "controller": { "enum": ["full", "partial", "none"] },
+    "controller_pads": { "description": "Which controller the game is to see: like the one in the player's hand (match) or an Xbox 360 pad (xbox). Absent: the console decides by the kind of game. The player's own choice goes first.", "enum": ["match", "xbox"] },
     "age_rating": {
       "type": "object",
       "required": ["scheme"],
