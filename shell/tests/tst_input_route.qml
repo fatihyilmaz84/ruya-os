@@ -117,13 +117,15 @@ Item {
             compare(served(), route + "|" + instance + "|" + profile, why + ": the service holds it")
         }
 
-        // No call ever carried a profile with the route "locked", nor an instance outside app/overlay.
+        // No call ever carried a profile with the route "locked", nor an instance outside app/overlay; every app gets
+        // Xbox pads.
         function checkCalls() {
             for (const c of Input.mockCalls()) {
                 if (c.route === "locked")
                     compare(c.profile, "", "a locked route never carries a profile")
                 if (c.route === "shell" || c.route === "locked")
                     compare(c.instance, "", "no instance outside app and overlay")
+                compare(c.pads, c.instance !== "" ? "xbox" : "", "the pads of " + c.route)
             }
         }
 
@@ -297,6 +299,7 @@ Item {
             compare(calls.length, 1, "one PreparePads")
             compare(calls[0].appId, launchedSpy.signalArguments[0][0], "for the game launched")
             compare(calls[0].profile, "p2")
+            compare(calls[0].pads, "xbox")
             compare(calls[0].route, "shell", "asked while the shell is in front")
             verify(host.padsAtLaunch, "the pads existed when the game was launched")
             return pressed
@@ -687,23 +690,42 @@ Item {
             verify(Input.mockPads())
         }
 
+        // The word for the game's pads goes with the preparation and with every route that names the game (RUY-2339).
+        function test_the_pads_of_a_game_are_said_before_it_and_with_its_routes() {
+            start()
+            signIn(1, "p2")
+            findChild(tc.shell, "inputRoute").pads = "match"
+            tryVerify(() => Library.items.length === 10)
+            keyClick(Qt.Key_Return)
+            tryCompare(launchedSpy, "count", 1, 3000, "the game is launched")
+            compare(Input.mockPrepareCalls().map(c => c.pads), ["match"])
+            compare(preparedSpy.signalArguments[0][2], "ok")
+            const instance = launchedSpy.signalArguments[0][3]
+            tryVerify(() => recordOf(instance) !== undefined && recordOf(instance).state === "running")
+            tc.shell.addApp(createTemporaryObject(appComponent, host), "p2")
+            tryVerify(() => Input.route === "app" && Input.status === "ok", 2000, "the game in front")
+            compare(Input.mockCalls().slice(-1)[0].pads, "match")
+            Input.setRoute("app", instance, "org.example.Racer", "p2", "auto")
+            tryCompare(Input, "status", "invalid", 2000, "no other word")
+        }
+
         // Asking for the route the service already holds sends nothing; asking again after a failure does.
         function test_an_unchanged_route_is_sent_once_and_a_failed_one_again() {
             start()
             signIn(1, "p2")
             expectRoute("shell", "", "", "p2", "Home")
             const n = Input.mockCalls().length
-            Input.setRoute("shell", "", "", "p2")
+            Input.setRoute("shell", "", "", "p2", "")
             wait(50)                                     // a negative check: nothing is sent
             compare(Input.mockCalls().length, n, "the same route is not sent again")
             Input.mockFail(true)
-            Input.setRoute("shell", "", "", "p3")
+            Input.setRoute("shell", "", "", "p3", "")
             tryCompare(Input, "status", "failed")
             Input.mockFail(false)
-            Input.setRoute("shell", "", "", "p3")
+            Input.setRoute("shell", "", "", "p3", "")
             tryCompare(Input, "status", "ok")
             compare(Input.mockServiceProfile(), "p3", "the failed route was sent again")
-            Input.setRoute("shell", "", "", "p2")          // back to what the shell says
+            Input.setRoute("shell", "", "", "p2", "")          // back to what the shell says
             tryCompare(Input, "status", "ok")
         }
 
@@ -801,7 +823,7 @@ Item {
         // load-dependent Linux CI failure in tst_rom_play).
         function test_a_reset_drops_a_held_prepare_and_its_timeout() {
             Input.mockPrepareDelayMs(-1)
-            Input.preparePads("org.example.Held", "p2")
+            Input.preparePads("org.example.Held", "p2", "xbox")
             compare(preparedSpy.count, 0, "held: no answer yet")
             Input.mockResetPrepares()
             wait(1300) // Input::prepareWaitMs is 1000 real ms; the tests' motion scale does not touch it

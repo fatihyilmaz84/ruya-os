@@ -526,6 +526,27 @@ impl Normalizer {
 /// added by the writer.
 pub type OutEvent = (u16, u16, i32);
 
+/// Which pads a game gets (`pads` of `Input1`, RUY-2339): said when its pads are first made, and kept
+/// for its run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PadChoice {
+    /// The kind of controller the player holds, where the service can make it.
+    Match,
+    /// An Xbox pad for every player.
+    Xbox,
+}
+
+impl PadChoice {
+    /// The contract's word; `None` for any other.
+    pub fn parse(word: &str) -> Option<PadChoice> {
+        match word {
+            "match" => Some(PadChoice::Match),
+            "xbox" => Some(PadChoice::Xbox),
+            _ => None,
+        }
+    }
+}
+
 /// What kind of controller a virtual pad is to the game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PadKind {
@@ -536,14 +557,12 @@ pub enum PadKind {
 }
 
 impl PadKind {
-    /// The kind for a physical pad of `family` (`PadInfo::family`). `match_pads` is the router's
-    /// switch, off in every image: a Windows game has no controller at all with a matched pad until
-    /// the launcher knows about it (RUY-2303). A profile's `output.type` does not count yet.
-    pub fn choose(family: &str, match_pads: bool) -> PadKind {
-        if match_pads && family == "playstation" {
-            PadKind::DualSense
-        } else {
-            PadKind::Xbox360
+    /// The kind for a physical pad of `family` (`PadInfo::family`) in a game that gets `pads`. A
+    /// profile's `output.type` does not count.
+    pub fn choose(family: &str, pads: PadChoice) -> PadKind {
+        match (pads, family) {
+            (PadChoice::Match, "playstation") => PadKind::DualSense,
+            _ => PadKind::Xbox360,
         }
     }
 }

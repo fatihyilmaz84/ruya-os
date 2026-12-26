@@ -617,7 +617,7 @@ def cmd_confirm(args):
             bad(f"the pad with vendor 0x057e has family '{row.get('family')}'")
         ok(f"the second pad is family {row2.get('family')} ({row2['id']})")
         bus = Bus()
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
         ok("route shell for the profile") if status == "ok" else bad(f"SetRoute answered {status}")
         nav = Nav()
         nav.keys(0.3)
@@ -727,7 +727,7 @@ def cmd_hold(args):
             return fails
         did = row["id"]
         bus = Bus()
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
         expect(status, "ok", "route shell for the profile")
         # RUY-38: after the sign-in only player 1's pad navigates.
         expect(join_player(bus, did, args.profile), ("ok", 1), "JoinPlayer: the pad is player 1")
@@ -801,12 +801,12 @@ def cmd_useractive(args):
         bus = Bus()
         mon, count = signal_counter()
         time.sleep(1.0)
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
         pad.emit(EV_KEY, BTN_SOUTH, 1)
         pad.emit(EV_KEY, BTN_SOUTH, 0)
         time.sleep(0.5)
         ok("no UserActive for a press in the shell route") if count() == 0 else bad(f"{count()} UserActive in the shell route")
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-3", VM_CHECK_APP, args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-3", VM_CHECK_APP, args.profile, "xbox"])
         if status != "ok":
             bad(f"SetRoute app: {status}")
             return fails
@@ -915,7 +915,7 @@ def cmd_signals(args):
             bad("ListDevices does not list the pad")
             return fails
         bus = Bus()
-        if bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile]) != "ok":
+        if bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""]) != "ok":
             bad("SetRoute shell was refused")
             return fails
         if bus.call(SVC, PATH, IFC, "StartTest", [row["id"], False]) != "ok":
@@ -925,7 +925,7 @@ def cmd_signals(args):
         pad.emit(EV_KEY, BTN_EAST, 0)
         time.sleep(0.5)
         bus.call(SVC, PATH, IFC, "StopTest", [row["id"]])
-        if bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-5", VM_CHECK_APP, args.profile]) != "ok":
+        if bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-5", VM_CHECK_APP, args.profile, "xbox"]) != "ok":
             bad("SetRoute app was refused")
             return fails
         pad.emit(EV_KEY, BTN_EAST, 1)
@@ -969,7 +969,7 @@ def cmd_playing(args):
         bus = Bus()
         mon, count = signal_counter()
         time.sleep(0.5)
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-4", VM_CHECK_APP, args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-4", VM_CHECK_APP, args.profile, "xbox"])
         print(f"route app: {status}", flush=True)
         if status != "ok":
             print(f"FAIL: SetRoute app answered {status}", flush=True)
@@ -1038,19 +1038,19 @@ def cmd_startpad(args):
             bad("ListDevices does not list the pad")
             return fails
         bus = Bus()
-        if bus.call(SVC, PATH, IFC, "SetRoute", ["locked", "", "", ""]) != "ok":
+        if bus.call(SVC, PATH, IFC, "SetRoute", ["locked", "", "", "", ""]) != "ok":
             bad("SetRoute locked")
             return fails
         pad.emit(EV_KEY, BTN_SOUTH, 1)
         pad.emit(EV_KEY, BTN_SOUTH, 0)
         time.sleep(0.3)
-        if bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile]) != "ok":
+        if bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""]) != "ok":
             bad("SetRoute shell")
             return fails
         before = scan_as(args.user)
         ok("before PreparePads the profile user opens no node") if before == [] else bad(f"before PreparePads: {before}")
         t = time.monotonic()
-        status = bus.call(SVC, PATH, IFC, "PreparePads", [VM_CHECK_APP, args.profile])
+        status = bus.call(SVC, PATH, IFC, "PreparePads", [VM_CHECK_APP, args.profile, "xbox"])
         took = time.monotonic() - t
         ok(f"PreparePads answered ok in {took:.2f} s") if status == "ok" and took < 1.0 else bad(
             f"PreparePads answered {status} in {took:.2f} s (the shell waits 1 s)")
@@ -1067,7 +1067,7 @@ def cmd_startpad(args):
             bad(f"{args.user} cannot open pad1 at the game's start: {game.hello if game else 'no pad1'}")
             return fails
         # The game's window: the route app takes the prepared pad, the descriptor stays live.
-        if bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-startpad", VM_CHECK_APP, args.profile]) != "ok":
+        if bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-startpad", VM_CHECK_APP, args.profile, "xbox"]) != "ok":
             bad("SetRoute app")
             return fails
         same = node_by("phys", "ruya-input/pad1")[0]
@@ -1081,7 +1081,7 @@ def cmd_startpad(args):
         if game:
             game.close()
         if bus:
-            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
             bus.close()
         pad.close()
     return fails
@@ -1111,14 +1111,14 @@ def cmd_twopads(args):
         for active in (1, 0, 1):
             expect_pad, other_pad = pads[active], pads[1 - active]
             # Locked (nobody signed in), the chosen pad gives the sign-in input, then the profile is signed in.
-            status = bus.call(SVC, PATH, IFC, "SetRoute", ["locked", "", "", ""])
+            status = bus.call(SVC, PATH, IFC, "SetRoute", ["locked", "", "", "", ""])
             if status != "ok":
                 bad(f"SetRoute locked: {status}")
                 return fails
             expect_pad.emit(EV_KEY, BTN_SOUTH, 1)
             expect_pad.emit(EV_KEY, BTN_SOUTH, 0)
             time.sleep(0.3)
-            status = bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+            status = bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
             if status != "ok":
                 bad(f"SetRoute shell: {status}")
                 return fails
@@ -1131,7 +1131,7 @@ def cmd_twopads(args):
             if joined != ("ok", 2):
                 bad(f"JoinPlayer of the other pad as {args.other}: {joined}")
                 return fails
-            status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-2", VM_CHECK_APP, args.profile])
+            status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-2", VM_CHECK_APP, args.profile, "xbox"])
             if status != "ok":
                 bad(f"SetRoute app: {status}")
                 return fails
@@ -1167,7 +1167,7 @@ def cmd_twopads(args):
         if game:
             game.close()
         if bus:
-            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
             bus.close()
         for p in pads:
             p.close()
@@ -1205,7 +1205,7 @@ def cmd_guide(args):
             return fails
         mon, bodies = signal_bodies("ForeignInput")
         # Before a sign-in every pad's Guide is the shell's (RUY-38: the picker, its PIN pad, first boot).
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["locked", "", "", ""])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["locked", "", "", "", ""])
         if status != "ok":
             bad(f"SetRoute locked: {status}")
             return fails
@@ -1219,7 +1219,7 @@ def cmd_guide(args):
                 ok(f"before a sign-in pad {i}'s Guide gives KEY_HOMEPAGE down and up")
             else:
                 bad(f"before a sign-in pad {i}'s Guide gave {keys}")
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-guide", VM_CHECK_APP, args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-guide", VM_CHECK_APP, args.profile, "xbox"])
         if status != "ok":
             bad(f"SetRoute app: {status}")
             return fails
@@ -1285,7 +1285,7 @@ def cmd_guide(args):
         for g in (game or []):
             g.close()
         if bus:
-            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
             bus.close()
         for p in pads:
             p.close()
@@ -1340,11 +1340,11 @@ def cmd_owner(args):
             pad.emit(EV_KEY, button, 0)
             return nav.keys(0.4)
 
-        expect(bus.call(SVC, PATH, IFC, "SetRoute", ["locked", "", "", ""]), "ok", "route locked")
+        expect(bus.call(SVC, PATH, IFC, "SetRoute", ["locked", "", "", "", ""]), "ok", "route locked")
         nav.keys(0.3)
         expect(tap(b, BTN_SOUTH), enter, "before the sign-in B's BTN_SOUTH gives KEY_ENTER")
         expect(tap(a, BTN_SOUTH), enter, "before the sign-in A's BTN_SOUTH gives KEY_ENTER")
-        expect(bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile]), "ok",
+        expect(bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""]), "ok",
                "route shell for the profile (A pressed last: player 1)")
         seat1 = next((r for r in (players() or []) if r.get("slot") == 1), {})
         expect(seat1.get("device_id"), aid, "ListPlayers: seat 1 is A")
@@ -1371,7 +1371,7 @@ def cmd_owner(args):
         if mon:
             mon.terminate()
         if bus:
-            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
             bus.close()
         a.close()
         b.close()
@@ -1426,7 +1426,7 @@ def cmd_nodes(args):
             bad("ListDevices does not list the pad")
             return fails
         bus = Bus()
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-446", VM_CHECK_APP, args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-446", VM_CHECK_APP, args.profile, "xbox"])
         if status != "ok":
             bad(f"SetRoute app: {status}")
             return fails
@@ -1466,7 +1466,7 @@ def cmd_nodes(args):
             ok(f"{knode} (phys ruya-input/kbm*, not ruya-inputd's) has no uaccess tag") if "uaccess" not in udev_tags(knode)                 else bad(f"{knode} (phys ruya-input/kbm*, not ruya-inputd's) carries uaccess: {sorted(udev_tags(knode))}")
     finally:
         if bus:
-            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
             bus.close()
         if kbm:
             kbm.close()
@@ -2020,20 +2020,20 @@ def cmd_uinput(args):
     pad = None
     try:
         # 1. Criterion 6: the signed-in profile only, the other after a switch, neither when locked.
-        expect(bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile]) == "ok", "SetRoute shell me",
+        expect(bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""]) == "ok", "SetRoute shell me",
                "SetRoute shell me failed")
         a, b = opens_as(me, uinput), opens_as(other, uinput)
         expect(a[0] and not b[0], f"/dev/uinput opens for {me}, not for {other} ({b[1]})", f"signed in {me}: {me} {a[1]}, {other} {b[1]}")
-        bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", other_profile])
+        bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", other_profile, ""])
         a, b = opens_as(me, uinput), opens_as(other, uinput)
         expect(b[0] and not a[0], f"after the switch /dev/uinput opens for {other}, not for {me}", f"switched: {me} {a[1]}, {other} {b[1]}")
-        bus.call(SVC, PATH, IFC, "SetRoute", ["locked", "", "", ""])
+        bus.call(SVC, PATH, IFC, "SetRoute", ["locked", "", "", "", ""])
         a, b = opens_as(me, uinput), opens_as(other, uinput)
         expect(not a[0] and not b[0], "locked: /dev/uinput opens for neither", f"locked: {me} {a[1]}, {other} {b[1]}")
         owner, named = acl_users("/dev/uinput")
         expect(owner == "ruya-input" and not named, "locked: /dev/uinput is ruya-input's with no named entry",
                f"locked: /dev/uinput owner {owner}, named {named}")
-        bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+        bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
         # A device that appears within 2 s of a profile change is nobody's (it may be the last profile's).
         time.sleep(2.2)
         # 2. Criteria 3 and 7: what the profile makes is foreign.
@@ -2059,10 +2059,10 @@ def cmd_uinput(args):
             expect(pr.get("LIBINPUT_IGNORE_DEVICE") == "1", f"{kind} {node}: LIBINPUT_IGNORE_DEVICE=1",
                    f"{kind} {node}: LIBINPUT_IGNORE_DEVICE {pr.get('LIBINPUT_IGNORE_DEVICE')!r}")
             # The switch closes it, the way back opens it again.
-            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", other_profile])
+            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", other_profile, ""])
             expect(acl_users(node)[1] == [], f"{kind} {node}: no entry while {other} is signed in",
                    f"{kind} {node}: named {acl_users(node)[1]} while {other} is signed in")
-            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
             expect(acl_users(node)[1] == [me], f"{kind} {node}: {me}'s again after the way back",
                    f"{kind} {node}: named {acl_users(node)[1]} after the way back")
             time.sleep(2.2)
@@ -2102,7 +2102,7 @@ def cmd_uinput(args):
             bad("ListDevices does not list the trusted stand-in pad")
             return fails
         ok("the stand-in pad root vouched for is read as hardware")
-        bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-1063", VM_CHECK_APP, args.profile])
+        bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-1063", VM_CHECK_APP, args.profile, "xbox"])
         join_by_name(bus, NAME, args.profile)
         wait_for(lambda: node_by("phys", "ruya-input/pad1")[0], 3)
         vnode, vsys = node_by("phys", "ruya-input/pad1")
@@ -2117,7 +2117,7 @@ def cmd_uinput(args):
         for d in held:
             d.close()
         if bus:
-            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
             bus.close()
         if pad:
             pad.close()
@@ -2312,8 +2312,8 @@ def cmd_twoprofiles(args):
         ok(f"two slots assigned: device:{a_id}, family:nintendo")
         # Pad A signs the profile in, so it is ruya-input/pad1 (RUY-540); pad B joins as the other profile
         # (RUY-121: only a seated pad gets a virtual pad), so it is pad2.
-        for route in (["locked", "", "", ""], None, ["shell", "", "", args.profile], "join",
-                      ["app", "vm-check-3", VM_CHECK_APP, args.profile]):
+        for route in (["locked", "", "", "", ""], None, ["shell", "", "", args.profile, ""], "join",
+                      ["app", "vm-check-3", VM_CHECK_APP, args.profile, "xbox"]):
             if route is None:
                 pad_a.emit(EV_KEY, BTN_SOUTH, 1)
                 pad_a.emit(EV_KEY, BTN_SOUTH, 0)
@@ -2367,7 +2367,7 @@ def cmd_twoprofiles(args):
                 bus.call(SVC, PATH, IFC, "AssignProfile", [owner, "global", slot, (before.get(owner) or {}).get(slot, "")])
             for owner, pid in saved:
                 bus.call(SVC, PATH, IFC, "DeleteProfile", [owner, pid])
-            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
             bus.close()
         for p in pads:
             p.close()
@@ -2405,7 +2405,7 @@ def cmd_players(args):
         ids = {d["name"]: d["id"] for d in rows}
         a_id, b_id, c_id = ids[names[0]], ids[names[1]], ids[names[2]]
         bus = Bus()
-        for route in (["locked", "", "", ""], None, ["shell", "", "", args.profile]):
+        for route in (["locked", "", "", "", ""], None, ["shell", "", "", args.profile, ""]):
             if route is None:
                 pad_a.emit(EV_KEY, BTN_SOUTH, 1)
                 pad_a.emit(EV_KEY, BTN_SOUTH, 0)
@@ -2434,7 +2434,7 @@ def cmd_players(args):
         ok("the device records name the owners (A the first profile, B the second; RUY-124)") \
             if (owners.get(a_id), owners.get(b_id)) == (args.profile, args.other) \
             else bad(f"device records' owner: {owners}")
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-players", VM_CHECK_APP, args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-players", VM_CHECK_APP, args.profile, "xbox"])
         if status != "ok":
             bad(f"SetRoute app: {status}")
             return fails
@@ -2502,7 +2502,7 @@ def cmd_players(args):
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 g.p.kill()
         if bus:
-            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
             bus.close()
         for p in pads:
             p.close()
@@ -2571,12 +2571,12 @@ def cmd_check(args):
         bus = Bus()
         nav = Nav()
         expect(nav.fd is not None, "the RuyaOS Navigation keyboard exists", "no RuyaOS Navigation node")
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "", "", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "", "", args.profile, ""])
         expect(status == "invalid", "SetRoute app without an instance is invalid", f"SetRoute app without instance: {status}")
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-1", VM_CHECK_APP, "shell"])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-1", VM_CHECK_APP, "shell", "xbox"])
         expect(status == "unknown-profile", "SetRoute for ruya-shell is unknown-profile", f"SetRoute for shell: {status}")
         t_route = time.monotonic()
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-1", VM_CHECK_APP, args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-1", VM_CHECK_APP, args.profile, "xbox"])
         expect(status == "ok", f"SetRoute app for {args.profile}: ok", f"SetRoute app: {status}")
         # RUY-121: only a seated pad gets a virtual pad; the probe's pad is player 1.
         joined = join_player(bus, rid, args.profile)
@@ -2677,7 +2677,7 @@ def cmd_check(args):
         owner, named = acl_users(vnode)
         expect(named == [args.user], f"after a udev change event the ACL names only {args.user} again", f"after change: {named}")
 
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["overlay", "vm-check-1", VM_CHECK_APP, args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["overlay", "vm-check-1", VM_CHECK_APP, args.profile, "xbox"])
         expect(status == "ok", "SetRoute overlay: ok", f"SetRoute overlay: {status}")
         ev = game.events()
         expect(isinstance(ev, list) and (EV_KEY, BTN_SOUTH, 0) in ev, "overlay: the held South is released (neutral)", f"virtual pad read {ev}")
@@ -2690,7 +2690,7 @@ def cmd_check(args):
         expect(ev == [], "overlay: nothing reaches the app", f"virtual pad read {ev}")
         expect((KEY_ESC, 1) in keys, "overlay: East navigates (Esc)", f"nav keys {keys}")
 
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["locked", "", "", ""])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["locked", "", "", "", ""])
         expect(status == "ok", "SetRoute locked: ok", f"SetRoute locked: {status}")
         ev = game.events()
         expect(ev == "ERR ENODEV", "lock: the app's open descriptor reads ENODEV", f"after lock the app read {ev}")
@@ -2698,7 +2698,7 @@ def cmd_check(args):
         game.close()
         game = None
 
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-2", VM_CHECK_APP, args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-2", VM_CHECK_APP, args.profile, "xbox"])
         # The lock emptied the seats (RUY-121): the pad joins again.
         joined = join_player(bus, rid, args.profile)
         expect(status == "ok" and joined == ("ok", 1) and wait_for(lambda: node_by("phys", "ruya-input/pad1")[0], 3),
@@ -2773,7 +2773,7 @@ def cmd_seathold(args):
         ids = {d["name"]: d["id"] for d in rows}
         a_id, b_id = ids[names[0]], ids[names[1]]
         bus = Bus()
-        for route in (["locked", "", "", ""], None, ["shell", "", "", args.profile]):
+        for route in (["locked", "", "", "", ""], None, ["shell", "", "", args.profile, ""]):
             if route is None:
                 pad_a.emit(EV_KEY, BTN_SOUTH, 1)
                 pad_a.emit(EV_KEY, BTN_SOUTH, 0)
@@ -2788,7 +2788,7 @@ def cmd_seathold(args):
             bad(f"JoinPlayer(B, {args.other}) answered {status} {slot}")
             return fails
         ok(f"B ({b_id}) is seat 2")
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-seathold", VM_CHECK_APP, args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-seathold", VM_CHECK_APP, args.profile, "xbox"])
         if status != "ok":
             bad(f"SetRoute app: {status}")
             return fails
@@ -2865,7 +2865,7 @@ def cmd_seathold(args):
         removes = udev_removes(seen, sys1)
         ok(f"udevadm monitor saw no remove of pad1 ({sys1})") if not removes \
             else bad(f"pad1 was removed and made again: {removes}")
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
         ok("the game's route ends: pad2 is gone") \
             if status == "ok" and wait_for(lambda: not node_by("phys", "ruya-input/pad2")[0], 3) \
             else bad(f"after SetRoute shell ({status}): pad2 {node_by('phys', 'ruya-input/pad2')}")
@@ -2873,7 +2873,7 @@ def cmd_seathold(args):
         if monitor:
             monitor.kill()
         if bus:
-            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
             bus.close()
         for p in (pad_a, pad_b):
             try:
@@ -2913,7 +2913,7 @@ def cmd_coop(args):
             return fails
         b_id = {d["name"]: d["id"] for d in rows}[names[1]]
         bus = Bus()
-        for route in (["locked", "", "", ""], None, ["shell", "", "", args.profile]):
+        for route in (["locked", "", "", "", ""], None, ["shell", "", "", args.profile, ""]):
             if route is None:
                 pad_a.emit(EV_KEY, BTN_SOUTH, 1)
                 pad_a.emit(EV_KEY, BTN_SOUTH, 0)
@@ -2928,7 +2928,7 @@ def cmd_coop(args):
             bad(f"JoinPlayer(B, {args.other}) answered {status} {slot}")
             return fails
         ok(f"B ({b_id}) is seat 2 ({args.other})")
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-coop", VM_CHECK_APP, args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-coop", VM_CHECK_APP, args.profile, "xbox"])
         if status != "ok":
             bad(f"SetRoute app: {status}")
             return fails
@@ -2975,7 +2975,7 @@ def cmd_coop(args):
         got = game.events_until(lambda ev: (EV_KEY, BTN_SOUTH, 0) in ev)
         ok("B's press reaches the game's open pad2 again") if isinstance(got, list) and (EV_KEY, BTN_SOUTH, 1) in got \
             else bad(f"the open pad2 did not get B's press after the rejoin: {got}")
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
         gone = wait_for(lambda: not node_by("phys", "ruya-input/pad2")[0], 3)
         got = game.events(200)
         ok("the game ends: pad2 is gone and its descriptor reads ENODEV") if status == "ok" and gone and got == "ERR ENODEV" \
@@ -2984,7 +2984,7 @@ def cmd_coop(args):
         if game:
             game.close()
         if bus:
-            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
+            bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile, ""])
             bus.close()
         for p in (pad_a, pad_b):
             try:

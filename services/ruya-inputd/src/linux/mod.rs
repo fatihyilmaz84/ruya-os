@@ -1034,13 +1034,6 @@ pub fn run() -> io::Result<()> {
         );
         router.set_seat_hold(hold);
     }
-    // RUYA_MATCH_PADS=1 (tests on a console only; no unit sets it) gives a PlayStation pad a virtual
-    // DualSense (RUY-2302).
-    let matched = std::env::var("RUYA_MATCH_PADS").ok();
-    if crate::routing::match_pads_from_env(matched.as_deref()) {
-        eprintln!("ruya-inputd: RUYA_MATCH_PADS: pads match their controller (a test setting)");
-        router.set_match_pads(true);
-    }
     let (shared, notices) = Shared::new(router);
     // The navigation keyboard exists: the shell can navigate as soon as pads are found.
     notifier.send("READY=1");

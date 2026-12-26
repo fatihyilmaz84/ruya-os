@@ -83,8 +83,10 @@
   Capability (a(sbbbb)): name, hardware, driver, available, output (06 §4.3). Names:
     buttons sticks analog_triggers dpad gyro accelerometer touchpad rumble trigger_rumble
     adaptive_triggers lightbar player_leds speaker microphone battery
-  GetCapabilities lists every name, in this order, as found when the device connected; hardware
-  false means the model does not have it. Nothing is inferred (rumble never implies
+  GetCapabilities lists every name, in this order, as found when the device connected; only output
+  follows the virtual pad the device has now (RUY-2339): a DualSense a game can open carries gyro,
+  accelerometer and touchpad too, an Xbox pad and no pad at all do not (DeviceChanged says when that
+  changes, with the record's routed). hardware false means the model does not have it. Nothing is inferred (rumble never implies
   adaptive_triggers); a missing node is neither driver nor available (services/ruya-inputd/src/caps.rs).
 
   Routes: "shell" | "app" | "overlay" | "locked" (06 §5.1). Ownership modes: "managed" |
@@ -209,8 +211,15 @@
                      the built-in default mapping, never a profile's remap (RUY-1789)
            profile   the active console profile id ("p1"), "" only for "shell" before a sign-in
                      and always for "locked"
-         Status: "ok", "invalid" (unknown route, a malformed or missing instance or app_id, a
-         profile for "locked"), "unknown-profile" (not a profile account: root, system users and
+           pads      what the app's virtual pads are (RUY-2339): "match" (each pad is the kind of
+                     controller the player holds, where the service can make it: today a DualSense
+                     for a "playstation" pad, an Xbox pad for the rest) or "xbox" (an Xbox pad for
+                     every player), "" exactly when instance is "". Decided once per run: it counts
+                     when this call makes the instance the pads' owner, and is checked but has no
+                     effect while the instance owns them already, or takes prepared pads
+                     (PreparePads below). An "org.ruyaos.*" app gets Xbox pads whatever it says
+         Status: "ok", "invalid" (unknown route, a malformed or missing instance or app_id, another
+         word for pads, a profile for "locked"), "unknown-profile" (not a profile account: root, system users and
          ruya-shell never are). Virtual pads exist only for "app" (and before it, for PreparePads
          below, RUY-837), and stay for "overlay" with the
          same instance and profile, frozen or not, and for the "app" that follows it: the same
@@ -235,6 +244,7 @@
       <arg name="instance" type="s" direction="in"/>
       <arg name="app_id" type="s" direction="in"/>
       <arg name="profile" type="s" direction="in"/>
+      <arg name="pads" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
     <property name="Route" type="s" access="read"/>
@@ -263,15 +273,18 @@
            app_id   the Flatpak id about to start (the form rule of SetRoute, which also decides
                     that a first-party "org.ruyaos.*" app's pads run the default mapping)
            profile  the active console profile, the route's (the Trust rule of SetRoute)
-         Status, checked in this order: "invalid" (a malformed app_id), "unknown-profile" (not a
+           pads     "match" or "xbox", as for SetRoute (RUY-2339); the game keeps it for its run
+         Status, checked in this order: "invalid" (a malformed app_id, another word for pads), "unknown-profile" (not a
          profile account), "not-allowed" (the route is "locked" or "app", or profile is not the
          route's; also when the preparation ended before its pads were ready: replaced or
          destroyed), "failed" (a pad's ACL could not be set, also by its fallback), "ok" (every pad
-         is ready; also with no seated pad, or when SetRoute bound them first). The same app_id
-         and profile again while prepared: the same pads, and the 60 s start again. -->
+         is ready; also with no seated pad, or when SetRoute bound them first). The same app_id,
+         profile and pads again while prepared: the same pads, and the 60 s start again. Another
+         value of pads makes them anew, as for another app. -->
     <method name="PreparePads">
       <arg name="app_id" type="s" direction="in"/>
       <arg name="profile" type="s" direction="in"/>
+      <arg name="pads" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
 

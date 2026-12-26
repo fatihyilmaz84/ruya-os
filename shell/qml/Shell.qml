@@ -1232,7 +1232,7 @@ FocusScope {
                 root.sayStillClosing(root.titleOfApp(app))
             } else {
                 root.launchState = Object.assign({}, st, { appId: app })
-                Input.preparePads(app, st.profile)
+                Input.preparePads(app, st.profile, inputRoute.pads)
             }
         }
     }
@@ -1377,7 +1377,7 @@ FocusScope {
         if (appId === "")
             Library.playWith(rom)
         else
-            Input.preparePads(appId, Profiles.activeProfile)
+            Input.preparePads(appId, Profiles.activeProfile, inputRoute.pads)
         focusCurrent()
         return true
     }

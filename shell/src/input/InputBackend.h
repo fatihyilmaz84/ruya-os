@@ -24,13 +24,13 @@ public:
     // has had none for 3 s (06 section 8). True until the first answer, so a slow bus start-up
     // does not read as a dead service.
     bool serviceOwned() const { return m_serviceOwned; }
-    // Input1.SetRoute(route, instance, app_id, profile); the answer arrives as routeFinished.
+    // Input1.SetRoute(route, instance, app_id, profile, pads); the answer arrives as routeFinished.
     virtual void setRoute(const QString &route, const QString &instance, const QString &appId,
-                          const QString &profile) = 0;
-    // Input1.PreparePads(app_id, profile) (RUY-837): the pads of a game about to start; the answer
+                          const QString &profile, const QString &pads) = 0;
+    // Input1.PreparePads(app_id, profile, pads) (RUY-837): the pads of a game about to start; the answer
     // arrives as preparePadsFinished with the same token (the service answers once the pads are
     // ready; Input bounds the wait).
-    virtual void preparePads(quint64 token, const QString &appId, const QString &profile) = 0;
+    virtual void preparePads(quint64 token, const QString &appId, const QString &profile, const QString &pads) = 0;
     // Input1.ListDevices; the answer arrives as devicesListed (the newest request only).
     virtual void refreshDevices() = 0;
     // Input1.GetCapabilities(device_id); the answer arrives as capabilitiesFinished.

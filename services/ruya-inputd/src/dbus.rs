@@ -16,7 +16,8 @@ use zbus::zvariant::{OwnedValue, Value};
 use zbus::{interface, Connection, MatchRule, MessageStream};
 
 use crate::book::Summary;
-use crate::routing::{Backend, DeviceRecord, Notice, Router, Status};
+use crate::pad::PadChoice;
+use crate::routing::{pads_for, Backend, DeviceRecord, Notice, Router, Status};
 use crate::seats::Player;
 
 pub const BUS_NAME: &str = "org.ruyaos.Input1";
@@ -112,11 +113,18 @@ pub type SharedRouter = Router<DynBackend>;
 pub struct Shared {
     router: Mutex<SharedRouter>,
     notices: async_channel::Sender<Notice>,
-    /// The `PreparePads` calls waiting for their answer (RUY-837): app id, profile, where to send it.
+    /// The `PreparePads` calls waiting for their answer (RUY-837).
     prepares: Mutex<Vec<Waiter>>,
 }
 
-type Waiter = (String, String, async_channel::Sender<Status>);
+/// A waiting `PreparePads` call: the preparation it asked for, and where to send its answer.
+struct Waiter {
+    app_id: String,
+    profile: String,
+    /// `None` for a call the router refuses.
+    pads: Option<PadChoice>,
+    answer: async_channel::Sender<Status>,
+}
 
 impl Shared {
     pub fn new(router: SharedRouter) -> (Arc<Shared>, async_channel::Receiver<Notice>) {
@@ -140,14 +148,18 @@ impl Shared {
     /// `PreparePads`: the status, once the router announced the end of the preparation (at once
     /// for a refusal). The router answers every preparation it accepted: its pads are ready, their
     /// udev fallback (2 s) ran, or the preparation ended; the shell waits at most 1 s anyway.
-    pub async fn prepare(&self, app_id: &str, profile: &str) -> Status {
+    pub async fn prepare(&self, app_id: &str, profile: &str, pads: &str) -> Status {
         let (tx, rx) = async_channel::bounded(1);
         // Registered first: the answer may come within the call itself (no pad to wait for).
-        self.waiters()
-            .push((app_id.to_owned(), profile.to_owned(), tx.clone()));
-        let status = self.with(|r| r.prepare_pads(app_id, profile, Instant::now()));
+        self.waiters().push(Waiter {
+            app_id: app_id.to_owned(),
+            profile: profile.to_owned(),
+            pads: pads_for(app_id, pads),
+            answer: tx.clone(),
+        });
+        let status = self.with(|r| r.prepare_pads(app_id, profile, pads, Instant::now()));
         if status != Status::Ok {
-            self.waiters().retain(|(_, _, t)| !t.same_channel(&tx));
+            self.waiters().retain(|w| !w.answer.same_channel(&tx));
             return status;
         }
         rx.recv().await.unwrap_or(Status::Failed)
@@ -169,11 +181,12 @@ impl Shared {
                 Notice::PadsPrepared {
                     app_id,
                     profile,
+                    pads,
                     status,
-                } => self.waiters().retain(|(a, p, tx)| {
-                    let this = *a == app_id && *p == profile;
+                } => self.waiters().retain(|w| {
+                    let this = w.app_id == app_id && w.profile == profile && w.pads == Some(pads);
                     if this {
-                        let _ = tx.try_send(status);
+                        let _ = w.answer.try_send(status);
                     }
                     !this
                 }),
@@ -339,19 +352,22 @@ impl InputIface {
         reason: &str,
     ) -> zbus::Result<()>;
 
+    #[allow(clippy::too_many_arguments)] // the contract's argument list
     async fn set_route(
         &self,
         route: &str,
         instance: &str,
         app_id: &str,
         profile: &str,
+        pads: &str,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> String {
         let caller = header.sender().map(|s| s.to_string()).unwrap_or_default();
+        let now = Instant::now();
         let status = self
             .shared
-            .with(|r| r.set_route(route, instance, app_id, profile, &caller, Instant::now()));
+            .with(|r| r.set_route(route, instance, app_id, profile, pads, &caller, now));
         // The caller may have left the bus before we followed it (its NameOwnerChanged came
         // first): ask the bus, and lock the route if it is gone.
         if status == Status::Ok && !caller_present(connection, &caller).await {
@@ -361,9 +377,9 @@ impl InputIface {
     }
 
     /// `PreparePads` (RUY-837): answered once the pads are ready (the XML).
-    async fn prepare_pads(&self, app_id: &str, profile: &str) -> String {
+    async fn prepare_pads(&self, app_id: &str, profile: &str, pads: &str) -> String {
         self.shared
-            .prepare(app_id, profile)
+            .prepare(app_id, profile, pads)
             .await
             .as_str()
             .to_owned()
@@ -806,8 +822,8 @@ mod prepare_tests {
         Shared::new(router).0
     }
 
-    #[test]
-    fn prepare_pads_answers_once_the_pad_is_ready() {
+    /// p1 is signed in by the pad `a`, on devices that always work.
+    fn seated() -> Arc<Shared> {
         let shared = shared(Box::new(Works));
         let now = Instant::now();
         // The pad signs p1 in (its press, then the route), so it is seat 1.
@@ -819,14 +835,13 @@ mod prepare_tests {
             let key = r.add_pad(info, now);
             r.input(key, &[PadInput::Button(PadButton::South, true)]);
             r.input(key, &[PadInput::Button(PadButton::South, false)]);
-            r.set_route("shell", "", "", "p1", ":1.5", now)
+            r.set_route("shell", "", "", "p1", "", ":1.5", now)
         });
-        let mut call = Box::pin(shared.prepare(STK, "p1"));
-        // The pad is made, its ACL is not set: no answer yet.
-        assert_eq!(
-            futures_lite::future::block_on(futures_lite::future::poll_once(&mut call)),
-            None
-        );
+        shared
+    }
+
+    /// udev has processed the virtual pad's node.
+    fn node_appears(shared: &Shared) {
         shared.with(|r| {
             r.udev_event(&UdevEvent {
                 action: "add".into(),
@@ -836,6 +851,18 @@ mod prepare_tests {
                 ..UdevEvent::default()
             })
         });
+    }
+
+    #[test]
+    fn prepare_pads_answers_once_the_pad_is_ready() {
+        let shared = seated();
+        let mut call = Box::pin(shared.prepare(STK, "p1", "xbox"));
+        // The pad is made, its ACL is not set: no answer yet.
+        assert_eq!(
+            futures_lite::future::block_on(futures_lite::future::poll_once(&mut call)),
+            None
+        );
+        node_appears(&shared);
         assert_eq!(futures_lite::future::block_on(call), Status::Ok);
         assert!(shared.waiters().is_empty());
     }
@@ -844,10 +871,34 @@ mod prepare_tests {
     fn prepare_pads_answers_a_refusal_and_a_preparation_with_no_pad_at_once() {
         let shared = shared(Box::new(NullBackend));
         let block = |f| futures_lite::future::block_on(f);
-        assert_eq!(block(shared.prepare(STK, "p1")), Status::NotAllowed);
+        assert_eq!(block(shared.prepare(STK, "p1", "xbox")), Status::NotAllowed);
         assert!(shared.waiters().is_empty(), "a refusal leaves no waiter");
-        shared.with(|r| r.set_route("shell", "", "", "p1", ":1.5", Instant::now()));
-        assert_eq!(block(shared.prepare(STK, "p1")), Status::Ok);
+        shared.with(|r| r.set_route("shell", "", "", "p1", "", ":1.5", Instant::now()));
+        assert_eq!(block(shared.prepare(STK, "p1", "xbox")), Status::Ok);
+        assert!(shared.waiters().is_empty());
+    }
+
+    #[test]
+    fn a_preparation_with_other_pads_ends_the_one_before_and_not_itself() {
+        let shared = seated();
+        // A call's answer, `None` while it has none.
+        fn answer(call: &mut (impl Future<Output = Status> + Unpin)) -> Option<Status> {
+            futures_lite::future::block_on(futures_lite::future::poll_once(call))
+        }
+        let mut first = Box::pin(shared.prepare(STK, "p1", "xbox"));
+        assert_eq!(answer(&mut first), None);
+        let mut second = Box::pin(shared.prepare(STK, "p1", "match"));
+        assert_eq!(answer(&mut second), None);
+        assert_eq!(answer(&mut first), Some(Status::NotAllowed));
+        node_appears(&shared);
+        assert_eq!(answer(&mut second), Some(Status::Ok));
+        // An app that gets Xbox pads whatever it says has its answer too.
+        let mut kit = Box::pin(shared.prepare("org.ruyaos.RomManager", "p1", "match"));
+        assert_eq!(answer(&mut kit), None);
+        node_appears(&shared);
+        assert_eq!(answer(&mut kit), Some(Status::Ok));
+        let mut other = Box::pin(shared.prepare(STK, "p1", "auto"));
+        assert_eq!(answer(&mut other), Some(Status::Invalid));
         assert!(shared.waiters().is_empty());
     }
 }

@@ -4,15 +4,14 @@ vm-input-probe.py and vm_*.py:
 
   python3 dell-motion-latency.py [profile, default p5]
 
-About a minute and a half, nobody needed, but nobody may play: it stops the shell (`ruya-compositor@tty1`) and
-restarts ruya-inputd with matched pads (a drop-in in /run), and at its end takes the drop-in away and starts both
-again, also when it is interrupted (SIGINT, SIGTERM, SIGHUP) or an error ends it. A stand-in DualSense that root makes (vm_uhid_pad.py)
+About a minute and a half, nobody needed, but nobody may play: it stops the shell (`ruya-compositor@tty1`), and at
+its end starts it again, also when it is interrupted (SIGINT, SIGTERM, SIGHUP) or an error ends it. A stand-in DualSense that root makes (vm_uhid_pad.py)
 sends 250 reports a second, as <profile>'s player 1.
 
 Latency: every report has a turn rate of its own, so each frame of the stand-in's motion node is found again on the
 virtual pad's; the added latency is the kernel's time stamp there minus the one here, on one clock.
-CPU: `usage_usec` of ruya-inputd's cgroup over 15 s each while the pad is played, held (`overlay`) and with matched
-pads switched off, in percent of one core.
+CPU: `usage_usec` of ruya-inputd's cgroup over 15 s each while the pad is played, held (`overlay`) and in a
+game that gets Xbox pads, in percent of one core.
 Played is measured twice: a pad that only turns, and one whose button also changes with every report.
 
 Prints one line per measurement, then PASS or FAIL for each limit of 06 section 9: added latency p99 at most 1 ms, at
@@ -57,7 +56,7 @@ def pair(there, ours):
 
 def verdict(latencies, cpu):
     """The lines of the limits. `latencies`: how it is played -> (sorted ms, lost); `cpu`: the same
-    names, `held` and `off` -> percent of one core."""
+    names, `held` and `xbox` -> percent of one core."""
     lines = []
 
     def limit(cond, text):
@@ -69,8 +68,8 @@ def verdict(latencies, cpu):
         if enough:
             limit(rank(ms, 0.99) <= LIMIT_MS, f"{name}: added latency p99 {rank(ms, 0.99):.3f} ms, at most {LIMIT_MS:g}")
         limit(cpu[name] <= LIMIT_PLAYED, f"{name}: {cpu[name]:.2f} % of one core, at most {LIMIT_PLAYED:g}")
-    extra = cpu["held"] - cpu["off"]
-    limit(extra <= LIMIT_HELD, f"held: {extra:+.2f} % beside matched pads switched off, at most {LIMIT_HELD:g}")
+    extra = cpu["held"] - cpu["xbox"]
+    limit(extra <= LIMIT_HELD, f"held: {extra:+.2f} % beside a game with an Xbox pad, at most {LIMIT_HELD:g}")
     return lines
 
 
@@ -98,16 +97,18 @@ def measure(probe, profile, undo):
     undo.append(lambda: subprocess.run(["systemctl", "start", "ruya-compositor@tty1"], check=True))
     subprocess.run(["systemctl", "stop", "ruya-compositor@tty1"], check=True)
     console = motion.Console(probe, profile, period=1 / RATE, each=each)
-    undo += [console.close, lambda: console.restart(False)]
+    undo.append(console.close)
 
-    def play(matched):
-        for step in (lambda: "ok" if console.restart(matched) else "ruya-inputd does not answer", console.seat, lambda: console.route("app")):
-            said = step()
-            if said != "ok":
-                sys.exit(f"FAIL: not measured: {said}")
+    def play(run):
+        said = console.route("app", run)
+        if said != "ok":
+            sys.exit(f"FAIL: not measured: {said}")
 
     latencies, cpu = {}, {}
-    play(True)
+    said = console.seat()
+    if said != "ok":
+        sys.exit(f"FAIL: not measured: the stand-in could not be seated: {said}")
+    play(motion.MATCHED)
     nodes = [(console.nodes(ours) or [None])[0] for ours in (False, True)]
     if None in nodes:
         sys.exit(f"FAIL: not measured: no motion node ({nodes})")
@@ -124,9 +125,9 @@ def measure(probe, profile, undo):
         sys.exit(f"FAIL: not measured: overlay: {said}")
     time.sleep(1)
     cpu["held"] = core_percent(CPU_S)
-    play(False)
+    play(motion.XBOX)
     time.sleep(1)
-    cpu["off"] = core_percent(CPU_S)
+    cpu["xbox"] = core_percent(CPU_S)
     print("ruya-inputd, percent of one core: " + "; ".join(f"{k} {v:.2f}" for k, v in cpu.items()), flush=True)
     return verdict(latencies, cpu)
 

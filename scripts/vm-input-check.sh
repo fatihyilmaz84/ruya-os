@@ -105,12 +105,13 @@
 # hid_nintendo are loaded; every node of a stand-in DualSense with HID_PHYS ruya-input/check (pad, motion, touchpad, headset
 # jack, mouse, hidraw) is ruya-input's, 0600, own, no tag that gives access, at add and after a change, nobody else opens it, ruya-inputd does
 # not read it and logind does not watch it; two more stand-ins (root's with another phys, one on the Bluetooth bus whose name
-# spells our phys) are hardware that ruya-inputd reads. Then, with the compositor stopped and ruya-inputd restarted with
-# RUYA_MATCH_PADS=1 from a drop-in in /run (RUY-2332, 06 section 5.5; vm_input_motion.py next to this script): a stand-in
-# DualSense's turn rate, acceleration, two fingers and click are read back from the virtual DualSense, one report for each
+# spells our phys) are hardware that ruya-inputd reads. Then, with the compositor stopped, in a game
+# that gets matched pads (RUY-2332, RUY-2339, 06 section 5.5; vm_input_motion.py next to this script): it has a DualSense and
+# no Xbox pad, whose three nodes say the player's seat in their uniq; a stand-in DualSense's turn rate, acceleration, two fingers and click are read back from the virtual DualSense, one report for each
 # of the pad's, its clock going on; `overlay` gives rest, then silence, with the pad's sensor nodes closed; back in `app`
 # the motion is there again and old touches are not; a motion node whose ACL comes late is read then; a pad
-# that goes in the game leaves no thread or descriptor of ruya-inputd behind; switched off, no sensor node is opened.
+# that goes in the game leaves no thread or descriptor of ruya-inputd behind; a game with Xbox pads has an Xbox pad only and
+# no sensor node is opened; pads prepared as matched are ready within 1 s and the game's route keeps them.
 # RUY-2305 extends it with the service's own pads. Run it alone.
 # `nodes` (RUY-446) checks the virtual pad node (phys ruya-input/pad<n>) the way 06 section 3 rule 3 says: ruya-input's,
 # user rw and nothing for group and other (getfacl; stat's group bits show the ACL mask), no uaccess tag, no ACL entry for
@@ -228,7 +229,7 @@ unit_check() {
     else
         ok "a call from nobody is refused"
     fi
-    if out="$(runuser -u "ruya-$me" -- busctl --system call "$svc" "$path" "$ifc" SetRoute ssss app x org.x.Y "$me" 2>&1)"; then
+    if out="$(runuser -u "ruya-$me" -- busctl --system call "$svc" "$path" "$ifc" SetRoute sssss app x org.x.Y "$me" xbox 2>&1)"; then
         bad "a profile user could call SetRoute: $out"
     else
         ok "a call from the profile user ruya-$me is refused"

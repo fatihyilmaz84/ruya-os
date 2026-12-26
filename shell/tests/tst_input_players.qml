@@ -48,7 +48,7 @@ Item {
 
         // Sends a route with no app and waits for the mock service's "ok".
         function route(name, profile) {
-            Input.setRoute(name, "", "", profile)
+            Input.setRoute(name, "", "", profile, "")
             tryVerify(() => Input.status === "ok" && Input.mockServiceProfile() === profile, 2000,
                       name + " " + profile + ": " + Input.status)
         }

@@ -113,13 +113,14 @@ public:
     bool serviceOwned() const { return m_backend->serviceOwned(); }
 
     // Sends the route unless it is the one already asked for and that call did not fail.
+    // `pads`: which pads the app gets for its run, "match" or "xbox" ("" with no instance; Input1.xml).
     Q_INVOKABLE void setRoute(const QString &route, const QString &instance, const QString &appId,
-                              const QString &profile);
+                              const QString &profile, const QString &pads);
     // Input1.PreparePads (RUY-837): the profile's virtual pads before the game starts, so a game that
     // opens its pad once at start-up finds it. padsPrepared(appId, profile, status) follows exactly
     // once: the service's answer, or "timeout" after prepareWaitMs (1 s) without one (logged), so a
     // launch never waits longer on Ruya Input. A late answer is dropped.
-    Q_INVOKABLE void preparePads(const QString &appId, const QString &profile);
+    Q_INVOKABLE void preparePads(const QString &appId, const QString &profile, const QString &pads);
     static constexpr int prepareWaitMs = 1000;
 
     QVariantList devices() const { return m_devices; }
@@ -235,11 +236,11 @@ public:
     // players' change may come first).
     Q_INVOKABLE void mockRemovalDevicesDelayMs(int ms);
     Q_INVOKABLE int mockReplayPending() const;
-    // Every SetRoute that reached the mock service: [{ route, instance, appId, profile }].
+    // Every SetRoute that reached the mock service: [{ route, instance, appId, profile, pads }].
     Q_INVOKABLE QVariantList mockCalls() const;
     Q_INVOKABLE void mockClearCalls();
     // PreparePads (RUY-837): the mock answers after `ms` (0 by default; -1: never); every call as
-    // { appId, profile, route }; the app id whose prepared pads wait for a route ("" for none).
+    // { appId, profile, pads, route }; the app id whose prepared pads wait for a route ("" for none).
     Q_INVOKABLE void mockPrepareDelayMs(int ms);
     // Drops every PreparePads still waiting, with its timeout timer, and emits nothing: a held
     // prepare of one test must not time out into the next (a late answer is dropped by endPrepare).
@@ -400,6 +401,7 @@ private:
     QString m_instance;
     QString m_appId;
     QString m_profile;
+    QString m_padChoice;
     QString m_status;
     QVariantList m_devices;
     QVariantList m_players;
