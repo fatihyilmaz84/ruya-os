@@ -47,4 +47,5 @@ ListView {
             currentItem.forceActiveFocus()
     }
     onHeightChanged: keepInView()
+    onContentHeightChanged: keepInView()    // rows of another height: the view has put itself within the old ones
 }

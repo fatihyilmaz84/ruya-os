@@ -30,9 +30,7 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
                 with arguments of their form and with others, SAVES below; RUY-2208), `heard=<seconds>` (each signal of
                 Platform1 that arrives, "signal <interface>.<member>", until a Lifecycle.Resume: "resume <value_ms>",
                 or "resume none"; register first),
-                `Move=<location>:<id>` (one entry, printed as Delete; RUY-2290), `drives` (the three requests of the
-                games on drives, DRIVES below, with arguments that are not of their form: an error while the
-                door does not serve them),
+                `Move=<location>:<id>` (one entry, printed as Delete; RUY-2290),
                 `response=<seconds>` (waits for ManageResponse of the last request: "response
                 <request> <status>[ <job>]" or "response none"), `invalid` (every served member, INVALID below),
                 `OpenArt=<id>[,<id>...]` (RUY-1834, a batch since ADR-048 A33: "art <ids> <answer>", the answer as
@@ -425,7 +423,7 @@ def helper(sock_path, uid):
 ROMS_MANAGE = "org.ruyaos.Platform1.RomsManage"
 # Longer than every string cap of the manager door (texts 256 bytes, a job id 64).
 TOO_LONG = "x" * 300
-# Every served member of RomsManage (api/dbus/org.ruyaos.Platform1.xml without the planned ones) with arguments that
+# Every served member of RomsManage (api/dbus/org.ruyaos.Platform1.xml without any planned one) with arguments that
 # are not of their form, or none: (member, signature, arguments). test-vm-checks.sh holds the members and signatures
 # to the XML; vm-platform-check.sh manage holds what each answers.
 INVALID = [
@@ -435,8 +433,11 @@ INVALID = [
     ("FixMatch", "sa{sv}", (TOO_LONG, [])),
     ("SetSystem", "ass", ([], TOO_LONG)),
     ("Delete", "as", ([],)),
+    ("Move", "a{sv}sa{sv}", ([], "x", [])),
     ("StartImport", "a{sv}", ([("zzz", ("s", ""))],)),
     ("ListLocations", "", ()),
+    ("AddLocation", "a{sv}", ([("zzz", ("s", ""))],)),
+    ("RemoveLocation", "sa{sv}", ("internal", [])),
     ("GetSettings", "", ()),
     ("SetSetting", "sv", (TOO_LONG, ("s", ""))),
     ("ListJobs", "", ()),
@@ -448,13 +449,6 @@ INVALID = [
     ("ChooseDefaultApp", "s", (TOO_LONG,)),
     ("OpenArt", "as", ([TOO_LONG],)),
     ("DeleteArtwork", "", ()),
-]
-# The manager door's requests of the games on drives (ADR-048 A42.1), as INVALID's rows: they join that table when the
-# door serves them.
-DRIVES = [
-    ("Move", "a{sv}sa{sv}", ([], "x", [])),
-    ("AddLocation", "a{sv}", ([("zzz", ("s", ""))],)),
-    ("RemoveLocation", "sa{sv}", ("internal", [])),
 ]
 PACE = 0.6
 SAVES_MANAGE = "org.ruyaos.Platform1.SavesManage"
@@ -511,8 +505,8 @@ def manage(sock, words):
     for word in words:
         if word == "register":
             print(manage_line("Register", manage_call(rp, conn, LIFECYCLE, "Register", "", ())), flush=True)
-        elif word in ("invalid", "drives"):
-            for member, sig, args in INVALID if word == "invalid" else DRIVES:
+        elif word == "invalid":
+            for member, sig, args in INVALID:
                 print(manage_line(member, manage_call(rp, conn, ROMS_MANAGE, member, sig, args)), flush=True)
         elif word.startswith(("Delete=", "Play=", "Move=")):
             # A request of one entry: Delete takes its id in a list, Play the id alone, Move a filter with it.

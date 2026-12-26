@@ -71,6 +71,8 @@ public:
     virtual void addLocation(quint64 call, const QString &volume, const QString &owner) = 0;
     // RemoveLocation(location, {}): no file is deleted.
     virtual void removeLocation(quint64 call, const QString &location) = 0;
+    // CountMove(filter, location): what a Move of the same would move, nothing is changed.
+    virtual void countMove(quint64 call, const QVariantMap &filter, const QString &location) = 0;
     // Move(filter, location, owner, {}): the entries of ManageList's `filter` go to the location, as a job.
     virtual void move(quint64 call, const QVariantMap &filter, const QString &location, const QString &owner) = 0;
 
@@ -99,6 +101,8 @@ signals:
     // already, empty when there are none. Both empty unless "ok".
     void addLocationFinished(quint64 call, const QString &status, const QString &location, const QString &job);
     void removeLocationFinished(quint64 call, const QString &status);
+    // `count`: { entries, bytes, need, away, readonly, from }, CountMove's values; 0 and "" unless "ok".
+    void countMoveFinished(quint64 call, const QString &status, const QVariantMap &count);
     // `job`: empty when every entry is there already, and unless "ok".
     void moveFinished(quint64 call, const QString &status, const QString &job);
 

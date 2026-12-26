@@ -67,6 +67,7 @@ public:
     void plugStick();
     // Plugs these volumes in together: one list, one announcement each (in the order given).
     void plug(const QStringList &ids);
+    void unplug(const QString &id);
     void setBusy(const QString &id, bool busy);
     // A volume's label as a drive could carry it (any text); publishes the list.
     void setLabel(const QString &id, const QString &label);

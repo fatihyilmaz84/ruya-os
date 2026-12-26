@@ -29,6 +29,7 @@ void MockPlatformBackend::reset()
     m_accessFault.clear();
     m_permissionFault.clear();
     m_requestCount = 0;
+    setHeldOpen({}, QStringLiteral("ok"));
 }
 
 template<typename F> void MockPlatformBackend::later(F &&reply)
@@ -251,30 +252,13 @@ void MockPlatformBackend::followActiveProfile(const QString &active)
         closeRequest(request, true, QStringLiteral("profile"));
 }
 
-namespace {
-// The statuses of ManageResponse that an answer may carry (Platform1.xml: never the door's own
-// not-an-app or rate-limited).
-bool isAnswerStatus(const QString &status)
-{
-    static const QStringList all{QStringLiteral("ok"),          QStringLiteral("not-found"),
-                                 QStringLiteral("not-allowed"), QStringLiteral("invalid-argument"),
-                                 QStringLiteral("busy"),        QStringLiteral("unavailable"),
-                                 QStringLiteral("failed"),      QStringLiteral("cancelled")};
-    return all.contains(status);
-}
-} // namespace
-
 void MockPlatformBackend::answerManage(const QString &request, const QString &status, const QString &job)
 {
-    // As the service: an unknown request, another status or a job that does not fit (an "ok"
-    // start-import carries its job's id, at most 64 bytes; every other answer none) is
+    // As the service: an unknown request, or a status or a job that does not fit its action, is
     // "invalid-argument" and changes nothing.
     const int index = indexOfRequest(request);
     QString result = QStringLiteral("invalid-argument");
-    const bool carriesJob = index >= 0 && status == QLatin1String("ok")
-        && m_openRequests.at(index).value(QStringLiteral("action")).toString() == QLatin1String("start-import");
-    const bool fits = carriesJob ? !job.isEmpty() && job.toUtf8().size() <= 64 : job.isEmpty();
-    if (index >= 0 && isAnswerStatus(status) && fits) {
+    if (index >= 0 && manageAnswerFits(m_openRequests.at(index).value(QStringLiteral("action")).toString(), status, job)) {
         m_openRequests.removeAt(index);
         result = QStringLiteral("ok");
     }
@@ -306,4 +290,12 @@ void MockPlatformBackend::answerAccess(const QString &request, const QString &ch
                                        {QStringLiteral("ids"), ids},
                                        {QStringLiteral("result"), result}});
     QTimer::singleShot(0, this, [this, request, result] { emit accessAnswered(request, result); });
+}
+
+void MockPlatformBackend::heldOpen()
+{
+    const quint64 request = beginHeldOpenRequest();
+    later([this, request, status = m_heldStatus, held = m_heldStatus == QLatin1String("ok") ? m_held : QList<HeldOpenInfo>()] {
+        deliverHeldOpen(request, status, held);
+    });
 }

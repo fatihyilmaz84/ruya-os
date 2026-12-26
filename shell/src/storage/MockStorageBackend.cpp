@@ -261,6 +261,15 @@ void MockStorageBackend::plug(const QStringList &ids)
     publish();
 }
 
+void MockStorageBackend::unplug(const QString &id)
+{
+    const int at = indexOf(id);
+    if (at < 0)
+        return;
+    m_entries[at].present = false;
+    publish();
+}
+
 void MockStorageBackend::setBusy(const QString &id, bool busy)
 {
     const int at = indexOf(id);

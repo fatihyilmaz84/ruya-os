@@ -2303,8 +2303,11 @@ Candidates invalid-argument
 FixMatch invalid-argument
 SetSystem invalid-argument
 Delete invalid-argument
+Move invalid-argument
 StartImport invalid-argument
 ListLocations ok
+AddLocation invalid-argument
+RemoveLocation invalid-argument
 GetSettings ok
 SetSetting invalid-argument
 ListJobs ok

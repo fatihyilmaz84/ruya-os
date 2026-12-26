@@ -951,9 +951,11 @@
          With `entries` 0 there is nothing to ask the player. When `away` and `readonly` are 0 too, everything is
          there already or the filter takes nothing: Move answers "ok" without a job. Else none of the games can be
          moved now: the shell opens no card and answers a manager's request with "unavailable", as Move would.
-         Whether a game of the selection is open is told by CountMove of the filter with `ids` the ones
-         Platform1's HeldOpen has open (those of the filter's own `ids`, when it has them); when there is none,
-         nothing is open: do not call. That is for the card's words: Move looks again itself.
+         Whether a game of the selection is open is told by ManageList of the filter with `ids` the ones
+         Platform1's HeldOpen has open (those of the filter's own `ids`, when it has them), which has the titles
+         too; leave out what is at `location` already. When there are no such ids, nothing is open: do not call.
+         That is for the card's words: Move looks again itself. The numbers are of now: ask again after
+         EntriesChanged and LocationsChanged while the player is asked.
 
          Statuses: "ok", "invalid-argument", "not-found" (no such location), "unavailable" (its drive is
          not there), "read-only" (nothing can be written to it), "failed" (the index could not be

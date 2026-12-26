@@ -63,8 +63,9 @@
 //!     manage-art <n> <ids>      -> reply <n> <status> <id>:<token>:<sha1>|...  (OpenArt, as art;
 //!                                  RUY-1834)
 //!     delete-artwork <n>        -> reply <n> <status>              (DeleteArtwork)
-//!     planned <n> <Member>      -> error <n> <D-Bus error name> | reply <n> <status>  (a declared
-//!                                  member that is not built, called with its declared arguments)
+//!     move <n> <location> <json> -> reply <n> <status> <request>   (Move; json: the filter)
+//!     add-location <n> <json>   -> reply <n> <status> <request>    (AddLocation; json: its args)
+//!     remove-location <n> <location> -> reply <n> <status> <request>  (RemoveLocation)
 //!
 //! The saves door (SavesManage, RUY-2208; every record is checked for a path first: one is an error):
 //!
@@ -140,7 +141,9 @@ const MANAGE_COMMANDS: &[(&str, usize)] = &[
     ("import-available", 2),
     ("manage-art", 3),
     ("delete-artwork", 2),
-    ("planned", 3),
+    ("move", 4),
+    ("add-location", 3),
+    ("remove-location", 3),
 ];
 
 /// The peer's commands that call SavesManage.
@@ -826,40 +829,28 @@ async fn manage_command(conn: &Connection, words: &[&str]) -> String {
         ["delete-artwork", _] => {
             door_call(conn, ROMS_MANAGE, "DeleteArtwork", &(), body::<String>).await
         }
-        ["planned", _, member] => {
-            let id = "0".repeat(32);
-            let none = Map::<String, OwnedValue>::new();
-            let status =
-                |m: &zbus::Message| -> Result<String, String> { body::<(String,)>(m).map(|b| b.0) };
-            match *member {
-                "Move" => {
-                    door_call(
-                        conn,
-                        ROMS_MANAGE,
-                        "Move",
-                        &(&none, "internal", &none),
-                        status,
-                    )
-                    .await
-                }
-                "AddLocation" => {
-                    door_call(conn, ROMS_MANAGE, "AddLocation", &(&none,), status).await
-                }
-                "RemoveLocation" => {
-                    door_call(
-                        conn,
-                        ROMS_MANAGE,
-                        "RemoveLocation",
-                        &(id.as_str(), &none),
-                        status,
-                    )
-                    .await
-                }
-                _ => "error unknown-member".to_owned(),
+        ["move", _, location, json] => match args_of(json) {
+            Ok(filter) => {
+                let body = (filter, *location, no_args());
+                door_call(conn, ROMS_MANAGE, "Move", &body, requested).await
             }
+            Err(err) => format!("error {err}"),
+        },
+        ["add-location", _, json] => match args_of(json) {
+            Ok(args) => door_call(conn, ROMS_MANAGE, "AddLocation", &(args,), requested).await,
+            Err(err) => format!("error {err}"),
+        },
+        ["remove-location", _, location] => {
+            let body = (*location, no_args());
+            door_call(conn, ROMS_MANAGE, "RemoveLocation", &body, requested).await
         }
         _ => "error unknown-command".to_owned(),
     }
+}
+
+/// An `args` dict without a key.
+fn no_args() -> Map<String, Value<'static>> {
+    Map::new()
 }
 
 /// A SavesJob record as `<id>:<kind>:<state>:<status>:<reason>`.

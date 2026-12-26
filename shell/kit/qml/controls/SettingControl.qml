@@ -65,6 +65,9 @@ FocusScope {
     property string detail
     // The second line's colour, for a row whose detail is its state (`warningText`, `errorText`); the label's by default.
     property color detailColor: labelColor
+    // The detail says why the row is dimmed (04 §8): it is not dimmed with it, and takes two lines where it must. Internal
+    // (RUY-2290): the row's owner gives it the height.
+    property bool detailExplains: false
     // Where a label that is too long is cut: at its end, or in its middle for a file's own name, whose end tells it apart
     // (04 §5.6). A label with a `labelTail` is always cut before the tail.
     property int labelElide: Text.ElideRight
@@ -314,8 +317,10 @@ FocusScope {
         width: Math.min(implicitWidth, control.textWidth)
         elide: Text.ElideRight
         textFormat: Text.PlainText      // a device's battery and connection: plain words
+        wrapMode: control.detailExplains ? Text.Wrap : Text.NoWrap
+        maximumLineCount: control.detailExplains ? 2 : 1
         text: control.detailShown
-        color: Qt.alpha(control.detailColor, control.dimmed ? Theme.disabledOpacity : 1)
+        color: Qt.alpha(control.detailColor, control.dimmed && !control.detailExplains ? Theme.disabledOpacity : 1)
         font.pixelSize: Theme.typeCaption * control.u
     }
 }

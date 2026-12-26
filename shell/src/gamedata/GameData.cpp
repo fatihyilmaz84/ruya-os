@@ -57,6 +57,7 @@ GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
         emit locationDrivesFinished(call, status, records(drives));
     });
     connect(m_backend.get(), &GameDataBackend::addLocationFinished, this, &GameData::addLocationFinished);
+    connect(m_backend.get(), &GameDataBackend::countMoveFinished, this, &GameData::countMoveFinished);
     connect(m_backend.get(), &GameDataBackend::moveFinished, this, &GameData::moveFinished);
     connect(m_backend.get(), &GameDataBackend::removeLocationFinished, this, &GameData::removeLocationFinished);
     connect(m_backend.get(), &GameDataBackend::locationsChanged, this, &GameData::locationsChanged);
@@ -291,6 +292,13 @@ quint64 GameData::removeLocation(const QString &location)
     return call;
 }
 
+quint64 GameData::countMove(const QVariantMap &filter, const QString &location)
+{
+    const quint64 call = ++m_calls;
+    m_backend->countMove(call, filter, location);
+    return call;
+}
+
 quint64 GameData::move(const QVariantMap &filter, const QString &location)
 {
     const quint64 call = ++m_calls;
@@ -367,6 +375,18 @@ void GameData::mockSetCheck(const QVariantMap &check)
 {
     if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
         mock->setCheck(check);
+}
+
+void GameData::mockSetOpen(const QStringList &ids)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->setOpen(ids);
+}
+
+void GameData::mockFillDuringMove(double bytes)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->fillDuringMove(quint64(bytes));
 }
 
 void GameData::mockSetFree(double bytes)

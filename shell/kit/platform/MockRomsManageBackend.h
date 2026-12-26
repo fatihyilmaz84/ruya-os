@@ -17,8 +17,8 @@
 // over an in-memory collection of five entries in three systems (a three-file single ROM, a multi-disc
 // m3u set, an unidentified dump and an entry that needs a system). What the service does, the mock does:
 // - the gate on every member, before any argument is read: an admitted caller (mockAdmit) that is no
-//   guest (mockRole), then an admin for FixMatch, SetSystem, Delete, SetSetting and DeleteArtwork;
-//   anything else "not-allowed";
+//   guest (mockRole), then an admin for FixMatch, SetSystem, Delete, SetSetting, DeleteArtwork, Move,
+//   AddLocation and RemoveLocation; anything else "not-allowed";
 // - SetSystem files what it can and answers the others in `kept`: an unknown entry, and a copy of an entry the
 //   system has (the same members' sha1s); a filed one loses its match and its art;
 // - DeleteArtwork empties every entry's `art` (mockPut gives one a token) and names those entries in
@@ -26,7 +26,8 @@
 // - OpenArt gives 1 to 32 ids' covers, each id once, with the entry's token and a file, and leaves out those without;
 // - the arguments' forms ("invalid-argument"), "not-found" for an unknown entry or job;
 // - HasApp asks the game (its system's apps and its own ports), DefaultApp the system alone (setApps());
-// - requests (StartImport, Delete, Play, ChooseDefaultApp) answer (status, request) at once, one open per instance ("busy");
+// - requests (StartImport, Delete, Play, ChooseDefaultApp, Move, AddLocation, RemoveLocation) answer (status, request) at once,
+//   one open per instance ("busy");
 //   the shell's answer is the test's (answer()), and ManageResponse goes out only after the call
 //   replied its id;
 // - the signals reach only a connection that called Lifecycle.Register (MockDoorConnection) and still
@@ -52,13 +53,16 @@ public:
     bool setRole(const QString &role);
     // The entries whose files SetSystem cannot move: they are in `kept` as "failed".
     void setKept(const QStringList &ids) { m_kept = ids; }
-    // The shell's answer to the open request (Manage.AnswerManage): `status` one of ManageResponse's;
+    // The shell's answer to the open request (Manage.AnswerManage): `status` one the request may end with;
     // "ok" carries it out (Delete removes the entries; StartImport starts an import job; a Play changes nothing
-    // here: the shell starts the game; ChooseDefaultApp chooses the system's first app that is not the chosen one).
+    // here: the shell starts the game; ChooseDefaultApp chooses the system's first app that is not the chosen one; Move
+    // starts a move job, which stays running and moves nothing, and none when all is there already; AddLocation makes the
+    // drive "present" with what was on it; RemoveLocation takes the drive's entries and the drive away).
     // False when no request is open or the status is no answer.
     bool answer(const QString &status);
     QString openRequest() const { return m_open.id; }
-    // The open request's action and entry ids ({action, ids}, a ChooseDefaultApp's `system` too), {} when none is open.
+    // The open request's action and entry ids ({action, ids}, a ChooseDefaultApp's `system`, a Move's `filter` and
+    // `location` and a RemoveLocation's `location` too), {} when none is open.
     QVariantMap openAction() const
     {
         if (m_open.id.isEmpty())
@@ -66,6 +70,10 @@ public:
         QVariantMap shown{{QStringLiteral("action"), m_open.action}, {QStringLiteral("ids"), m_open.ids}};
         if (!m_open.system.isEmpty())
             shown.insert(QStringLiteral("system"), m_open.system);
+        if (m_open.action == QLatin1String("move"))
+            shown.insert(QStringLiteral("filter"), m_open.filter);
+        if (!m_open.location.isEmpty())
+            shown.insert(QStringLiteral("location"), m_open.location);
         return shown;
     }
     void reset();
@@ -95,9 +103,11 @@ private:
     struct Request
     {
         QString id;
-        QString action;   // "start-import" | "delete" | "play" | "choose-default-app"
+        QString action;   // "start-import" | "delete" | "play" | "choose-default-app" | "move" | "add-location" | "remove-location"
         QStringList ids;  // Delete's entries; Play's one id
         QString system;   // ChooseDefaultApp's
+        QVariantMap filter{};   // Move's
+        QString location{};     // Move's and RemoveLocation's
     };
     struct Apps
     {
@@ -116,6 +126,10 @@ private:
     QString handle(const QString &name, const QVariantList &args, QVariantList &values);
     QString openRequestFor(const Request &request, QVariantList &values);
     bool isSystem(const QVariant &v) const;
+    bool isFilter(const QVariantMap &filter) const;
+    QList<QVariantMap> taken(const QVariantMap &filter) const;
+    QStringList idsAt(const QString &location) const;
+    void startJob(const QString &id, const QString &kind, const QString &title, const QString &location, const QString &phase);
     Apps appsOf(const QString &system) const;
     // EntriesChanged with the contract's cap: more than MaxPage ids over the three lists send all three
     // empty ("list again").
