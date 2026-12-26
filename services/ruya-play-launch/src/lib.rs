@@ -51,6 +51,11 @@ use std::time::Duration;
 /// How long the setup steps of one launch may take, each (05 §6.3).
 pub const SETUP_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
+/// How long the registry step of a wine prefix may take when it is tried again (05 §6.3): two short
+/// programs, and room for Wine to work on the prefix first. The first try, in a prefix just made,
+/// gets [`SETUP_TIMEOUT`]: Wine fills the prefix within it.
+pub const REGISTRY_RETRY_TIMEOUT: Duration = Duration::from_secs(2 * 60);
+
 /// The exit status of the launcher's `work`: the status of the game it ran, or, when the game could
 /// not be started (none), [`EXIT_LAUNCHER_FAILED`], also for a panic, whose own status (101) a
 /// package may declare a normal end of its game.
@@ -439,14 +444,27 @@ fn apply(os: &mut dyn LaunchOs, plan: &Plan, state: &mut State) -> Result<(), Fa
                 if let Some(p) = &plan.prefix {
                     create_prefix(os, data, p)?;
                 }
-                state.epoch = *epoch;
-                state.setup_done.clear();
+                state.new_prefix(*epoch);
                 save(os, data, state)?;
             }
             Action::Rebuild { from, to, saves } => {
                 let Some(p) = &plan.prefix else { continue };
                 rebuild(os, data, p, *from, *to, saves, state)?;
             }
+            Action::NoHidraw {
+                command,
+                then,
+                limit,
+            } => match run_step(os, &[command.clone(), then.clone()], *limit) {
+                None => {
+                    state.hidraw_off = true;
+                    save(os, data, state)?;
+                }
+                // Not recorded, so the next launch tries again.
+                Some(why) => os.log(&format!(
+                    "the prefix is not kept off hidraw: the registry step {why}"
+                )),
+            },
             Action::Setup(step) => setup(os, data, step, state)?,
         }
     }
@@ -518,9 +536,8 @@ fn rebuild(
             Err(e) => return Err(fail(e)),
         }
     }
-    state.epoch = to;
+    state.new_prefix(to);
     state.backup_of = None;
-    state.setup_done.clear();
     save(os, data, state)?;
     prune_sets(os, data, &BACKUPS, from);
     Ok(())
@@ -542,18 +559,25 @@ pub(crate) fn prune_sets(os: &mut dyn LaunchOs, data: &str, sets: &Sets, kept: u
     }
 }
 
-fn exit_text(exit: Exit) -> String {
+fn exit_text(exit: Exit, limit: Duration) -> String {
     match exit {
         Exit::Code(c) => format!("ended with code {c}"),
         Exit::Signal(s) => format!("was stopped by signal {s}"),
-        Exit::TimedOut => format!(
-            "did not finish within {} minutes",
-            SETUP_TIMEOUT.as_secs() / 60
-        ),
+        Exit::TimedOut => format!("did not finish within {} minutes", limit.as_secs() / 60),
     }
 }
 
-/// Run one setup step under [`SETUP_TIMEOUT`] (the step and what runs after it together). A
+/// Run `cmds` one after the other, all within `limit`: none when all end with 0, else how the one
+/// that did not ended.
+fn run_step(os: &mut dyn LaunchOs, cmds: &[Command], limit: Duration) -> Option<String> {
+    match os.run(cmds, limit) {
+        Ok((Exit::Code(0), _)) => None,
+        Ok((exit, _)) => Some(exit_text(exit, limit)),
+        Err(e) => Some(format!("could not be started ({e})")),
+    }
+}
+
+/// Run one setup step (the step and what runs after it together within [`SETUP_TIMEOUT`]). A
 /// failure is written to the status file and stops the launch.
 fn setup(
     os: &mut dyn LaunchOs,
@@ -566,13 +590,7 @@ fn setup(
         .chain(&step.then)
         .cloned()
         .collect();
-    let outcome = os.run(&cmds, SETUP_TIMEOUT);
-    let why = match outcome {
-        Ok((Exit::Code(0), _)) => None,
-        Ok((exit, _)) => Some(exit_text(exit)),
-        Err(e) => Some(format!("could not be started ({e})")),
-    };
-    match why {
+    match run_step(os, &cmds, SETUP_TIMEOUT) {
         None => {
             if step.once {
                 state.setup_done.push(step.id.clone());

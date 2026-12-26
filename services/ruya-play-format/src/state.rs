@@ -6,7 +6,7 @@
 //!
 //! ```json
 //! {"format":1,"epoch":2,"backup_of":null,"setup_done":["vcredist"],
-//!  "setup_failed":null,"launch_failed":null,"exit_ok":[3],"game_build":7,
+//!  "hidraw_off":true,"setup_failed":null,"launch_failed":null,"exit_ok":[3],"game_build":7,
 //!  "runner":{"component":"wine","family":"wine","version":"10.2","source":"system",
 //!            "hash":"<64 hex>"}}
 //! ```
@@ -129,6 +129,10 @@ pub struct State {
     pub backup_of: Option<u64>,
     /// The `once` setup steps done for this prefix.
     pub setup_done: Vec<String>,
+    /// This wine prefix has the registry value that keeps Wine off hidraw (RUY-2338): true only
+    /// once the step that sets it passed. Absent, or anything but `true`: not done, so the next
+    /// launch runs the step (again).
+    pub hidraw_off: bool,
     /// The last setup step that failed, until a launch passes every step.
     pub setup_failed: Option<SetupFailure>,
     /// The code of the last launch that failed for a reason the player can act on
@@ -188,6 +192,13 @@ fn failure_of(v: &Value) -> Option<SetupFailure> {
 }
 
 impl State {
+    /// The prefix was made (again) for `epoch`: nothing has been done in it yet.
+    pub fn new_prefix(&mut self, epoch: u64) {
+        self.epoch = epoch;
+        self.setup_done.clear();
+        self.hidraw_off = false;
+    }
+
     /// Parse the file; `None` when it is not a format 1 status file.
     pub fn parse(bytes: &[u8]) -> Option<State> {
         let v: Value = serde_json::from_slice(bytes).ok()?;
@@ -207,6 +218,7 @@ impl State {
             epoch: o.get("epoch").and_then(Value::as_u64)?,
             backup_of: o.get("backup_of").and_then(Value::as_u64),
             setup_done,
+            hidraw_off: o.get("hidraw_off").and_then(Value::as_bool) == Some(true),
             setup_failed: o.get("setup_failed").and_then(failure_of),
             launch_failed: o.get("launch_failed").and_then(code_of),
             exit_ok: o.get("exit_ok").and_then(exit_ok_of).unwrap_or_default(),
@@ -230,6 +242,7 @@ impl State {
             "epoch": self.epoch,
             "backup_of": self.backup_of,
             "setup_done": self.setup_done,
+            "hidraw_off": self.hidraw_off,
             "setup_failed": failed,
             "launch_failed": self.launch_failed.as_ref().map(|code| json!({"code": code})),
             "exit_ok": self.exit_ok,
@@ -270,6 +283,7 @@ mod tests {
             epoch: 3,
             backup_of: Some(2),
             setup_done: vec!["vcredist".into()],
+            hidraw_off: true,
             setup_failed: Some(SetupFailure {
                 step: "dx".into(),
                 message: "It failed.".into(),
@@ -290,6 +304,44 @@ mod tests {
             State::parse(&State::default().to_bytes()),
             Some(State::default())
         );
+    }
+
+    /// Absent (an old file) or no boolean (the game wrote it) is "not done": the step runs again,
+    /// and the rest of the file stands.
+    #[test]
+    fn hidraw_off_is_only_what_the_launcher_wrote() {
+        let read = |field: &str| {
+            let file = format!(r#"{{"format":1,"epoch":2{field}}}"#);
+            let state = State::parse(file.as_bytes()).expect("a status file");
+            assert_eq!(state.epoch, 2, "{field}");
+            state.hidraw_off
+        };
+        assert!(read(r#","hidraw_off":true"#));
+        for not_done in ["", "null", "false", "1", "\"true\"", "[true]", "{}"] {
+            let field = match not_done {
+                "" => String::new(),
+                v => format!(r#","hidraw_off":{v}"#),
+            };
+            assert!(!read(&field), "{field}");
+        }
+    }
+
+    #[test]
+    fn a_new_prefix_has_nothing_done() {
+        let mut s = State {
+            epoch: 1,
+            setup_done: vec!["vcredist".into()],
+            hidraw_off: true,
+            game_build: Some(4),
+            ..State::default()
+        };
+        s.new_prefix(2);
+        let want = State {
+            epoch: 2,
+            game_build: Some(4),
+            ..State::default()
+        };
+        assert_eq!(s, want);
     }
 
     /// The game can write the file: an `exit_ok` with anything a package cannot declare (0, the
