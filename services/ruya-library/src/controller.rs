@@ -64,8 +64,8 @@ pub enum GameKind {
     Linux,
     /// A `.play` for Wine or Proton, or for a runner this version does not know.
     Windows,
-    /// It plays ROMs or games of another console; its stored bindings may name the pad they were
-    /// made with.
+    /// It plays ROMs or games of another console (`Item::emulator`, or it declares `systems`); its
+    /// stored bindings may name the pad they were made with.
     Emulator,
     /// One of [`WINDOWS_LAUNCHERS`].
     WindowsLauncher,
@@ -150,7 +150,7 @@ fn kind_of(app: &str, item: &Item) -> Option<GameKind> {
     if let Some(play) = &item.play {
         return Some(play_kind(play));
     }
-    if !item.systems.is_empty() {
+    if item.emulator || !item.systems.is_empty() {
         return Some(GameKind::Emulator);
     }
     (item.kind == Kind::Game).then_some(GameKind::Linux)
@@ -169,6 +169,7 @@ fn play_kind(play: &PlayInfo) -> GameKind {
 mod tests {
     use super::*;
     use crate::catalog::Source;
+    use crate::flatpak::{parse_list, FixtureLister};
     use ruya_play_format::limits::{CONTROLLER_PADS, RUNNERS};
 
     fn flatpak(app: &str, kind: Kind) -> Item {
@@ -186,6 +187,7 @@ mod tests {
             rom: None,
             systems: Vec::new(),
             image: false,
+            emulator: false,
             remote: String::new(),
         }
     }
@@ -239,6 +241,30 @@ mod tests {
                 why: Why::Kind,
             });
             assert_eq!(decided, wanted.ok_or(Status::NoChoice), "{id}");
+        }
+    }
+
+    /// The kind from an installed app's own files, without a readable `systems.toml`: the categories
+    /// tell an emulator, also one that declares its systems.
+    #[test]
+    fn an_emulator_is_told_by_its_categories() {
+        let id = "org.example.Emu";
+        let row = format!("{id}\tEmu\tflathub\n");
+        let declares = "<component><custom><value key=\"x-ruya-systems\">psx</value></custom>\
+                        </component>";
+        for (categories, metainfo, wanted) in [
+            ("Game;Emulator;", "", Ok(GameKind::Emulator)),
+            ("Game;Emulator;", declares, Ok(GameKind::Emulator)),
+            ("Game;ArcadeGame;", "", Ok(GameKind::Linux)),
+            ("System;Emulator;", "", Err(Status::NoChoice)),
+        ] {
+            let desktop = format!("[Desktop Entry]\nCategories={categories}\n");
+            let lister = FixtureLister::new(&row)
+                .with_desktop(id, &desktop)
+                .with_metainfo(id, metainfo);
+            let items = parse_list(&row, Installation::System, &lister, None);
+            let kind = app_of(&items, &format!("flatpak:{id}")).map(|app| app.kind);
+            assert_eq!(kind, wanted, "{categories} {metainfo}");
         }
     }
 

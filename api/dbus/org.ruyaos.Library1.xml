@@ -291,35 +291,36 @@
   profile, ruya-session for the profile it launches for) passes. `id` is a .play installation's id
   ("flatpak:play.<id>"), also when it is not its game's id.
 
-  The controller a game sees (RUY-2340, docs/specs/03-services-and-apps.md "Library"). A game gets one
-  virtual pad per player, either like the controller in the player's hand or an Xbox 360 pad. Each
-  profile keeps one choice per app, in the same file:
+  The controller a game sees (RUY-2340, docs/specs/03-services-and-apps.md "Library"). A game gets
+  one virtual pad per player, either like the controller in the player's hand or an Xbox 360 pad.
+  Each profile keeps one choice per app, in the same file:
     "auto"       the console decides (the default; storing it removes the profile's entry)
     "match"      the pads match the controllers
     "xbox"       Xbox 360 pads
-  and the service decides what the next launch gives, `pads` ("match" or "xbox"), and says who decided,
-  `why`. The first that says something:
+  and the service decides what the next launch gives, `pads` ("match" or "xbox"), and says who
+  decided, `why`. The first that says something:
     "player"     the profile's choice, "match" or "xbox"
     "package"    the .play package's controller_pads (play.json, 05 section 4.1)
     "kind"       the kind of game: a Linux game (a Flatpak of kind "game", a .play of the runner native
                  or engine) "match"; a .play of any other runner (wine, proton, emulator), an
-                 emulator (an app that declares ROM systems, see Play with) and a launcher of Windows
-                 games (Heroic, Lutris, Bottles) "xbox"
+                 emulator (a Flatpak with the categories Game and Emulator, or an app that declares
+                 ROM systems, see Play with) and a launcher of Windows games (Heroic, Lutris,
+                 Bottles) "xbox"
   A reader takes an unknown `why` as "kind"; a list of tested games is planned between the last two.
   "match" says what the game may see, not what every controller becomes: the input service gives an
   Xbox pad for a controller it has no matching pad for. `id` is an installation's id
   ("flatpak:<application id>"), also when it is not its game's id. An emulator's choice counts for all
   the games it plays. No choice ("no_choice", the pads are Xbox): the Steam client and its games (Steam
-  Input makes its own pad), a ROM (its emulator has the choice), the console's own apps ("org.ruyaos.")
-  and every other app of kind "app". The answer follows the installed app: read it again after
-  ItemsChanged. A running game keeps the pads it started with. The choice goes with the app and with the
-  profile.
+  Input makes its own pad), a ROM (its emulator has the choice), the console's own apps
+  ("org.ruyaos.") and every other app of kind "app". The answer follows the installed app: read it
+  again after ItemsChanged. A running game keeps the pads it started with. The choice goes with the
+  app and with the profile.
 
   Removed apps (ADR-064 point 6). When a Flatpak app is removed, every profile's runner choice and
-  controller choice for it, its place in a link, its preference, its pin and its hidden mark go, and so does every Play with
-  choice for it: installed again it is a new app. What is left of a link stays linked, and a pin or
-  a hidden mark of the removed app goes on in its place under the installation of the link that Play
-  uses. The library looks when the installation changed (within about 2 seconds) and when it starts,
+  controller choice for it, its place in a link, its preference, its pin and its hidden mark go, and
+  so does every Play with choice for it: installed again it is a new app. What is left of a link
+  stays linked, and a pin or a hidden mark of the removed app goes on in its place under the
+  installation of the link that Play uses. The library looks when the installation changed (within about 2 seconds) and when it starts,
   and only a complete list of the installed apps removes anything: InstalledApps' "ok", and not an
   app it lists without a commit. Installations of other sources keep theirs, whether they are there
   or not. HomeChanged and ItemsChanged follow as for a call.
@@ -592,7 +593,7 @@
 
     <!-- Which controller the app sees at its next launch ("The controller a game sees", above): the
          profile's choice, what comes out of it and who decided. All three are "" unless the status
-         is "ok". The caller rule of SetRunnerChoice. -->
+         is "ok"; on any other status the caller launches with "xbox". The caller rule of SetRunnerChoice. -->
     <method name="GetControllerChoice">
       <arg name="profile" type="s" direction="in"/>
       <arg name="id" type="s" direction="in"/>

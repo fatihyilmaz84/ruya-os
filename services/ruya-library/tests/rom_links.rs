@@ -46,6 +46,7 @@ fn flatpak(id: &str, title: &str, play: Option<PlayInfo>) -> Item {
         rom: None,
         systems: Vec::new(),
         image: false,
+        emulator: false,
         remote: String::new(),
     }
 }
@@ -112,6 +113,7 @@ fn entry(n: u8, sha1: &str, available: bool) -> Item {
         }),
         systems: Vec::new(),
         image: false,
+        emulator: false,
         remote: String::new(),
     }
 }

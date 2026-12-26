@@ -166,6 +166,7 @@ pub fn item_of(record: &Dict, names: &SystemNames) -> Option<Item> {
         }),
         systems: Vec::new(),
         image: false,
+        emulator: false,
         remote: String::new(),
     })
 }

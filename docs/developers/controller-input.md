@@ -111,9 +111,11 @@ The console's input service (`ruya-inputd`, since RUY-3) makes the pads below, a
 
 For each game the console asks, in this order, and takes the first answer:
 
-1. **The player**, per game and per profile: Automatic, like the controller, or Xbox.
+1. **The player**, per game and per profile: if they picked "Match my controller" or "Xbox", that is what your game gets, whatever your package says. "Automatic" (the default) goes on to step 2.
 2. **Your package**: `controller_pads` in the `play.json` of a `.play` ([Play packages](play-packages.md)), `match` or `xbox`. The validator refuses any other word. A Flatpak has no such key.
-3. **The kind of game**: a Linux game (a Flatpak whose categories have `Game`, a `.play` of the runner `native` or `engine`) gets `match`; a `.play` for Wine or Proton, an emulator (an app with `x-ruya-systems`, a `.play` of the runner `emulator`) and a launcher of Windows games get `xbox`.
+3. **The kind of game**: a Linux game (a Flatpak whose categories have `Game`, a `.play` of the runner `native` or `engine`) gets `match`; a `.play` for Wine or Proton, an emulator (a Flatpak whose categories have both `Game` and `Emulator`, an app with `x-ruya-systems`, a `.play` of the runner `emulator`) and a launcher of Windows games get `xbox`.
+
+Apps that are not games, games started through Steam and the console's own apps have no such choice: they see Xbox 360 pads.
 
 - **Leave `controller_pads` out** when the rule by kind is right, which it is for a game on SDL's gamepad API: SDL names the buttons the same for both pads. `samples/hello-play-native` writes `match` only to show the key.
 - **Write `xbox`** when your Linux game knows Xbox pads only: it reads raw evdev numbers, or shows only Xbox buttons.

@@ -193,6 +193,7 @@ pub fn rom(n: u8) -> Item {
         }),
         systems: Vec::new(),
         image: false,
+        emulator: false,
         remote: String::new(),
     }
 }

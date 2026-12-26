@@ -1,9 +1,9 @@
 //! Each profile's choices in the library: the runner choice per `.play` game (RUY-959, 05 section
 //! 6.2: `package`, the default, `bundled` or `system`, the values `ruya-play-launch` takes as
 //! `--runner`, `ruya_play_launch::parse_choice`, ADR-037), which controller each game sees (RUY-2340,
-//! `controller.rs`: `match` or `xbox`, no entry when the console decides), its say over its games (RUY-137,
-//! `games::GameChoices`): the installations it linked and the one Play uses per game, and its Play
-//! with choices (ADR-048 A13, `play_with.rs`), its Home (RUY-1879, `home.rs`) and its views of the
+//! `controller.rs`: `match` or `xbox`, no entry when the console decides), its say over its games
+//! (RUY-137, `games::GameChoices`): the installations it linked and the one Play uses per game, and
+//! its Play with choices (ADR-048 A13, `play_with.rs`), its Home (RUY-1879, `home.rs`) and its views of the
 //! library's pages (RUY-1914, `views.rs`); plus the console's all-profiles Play with layer.
 //!
 //! One file per profile, `<dir>/<profile>.json` (`/var/lib/ruyaos/library`, the unit's
@@ -13,8 +13,9 @@
 //! "play_with":{"system:psx":{"app":"<app id>","commit":"<commit>","maker":"<maker>"}},
 //! "home":{"rows":[{"id":"continue","hidden":false}],"pinned":["<item id>"],"hidden":["<item id>"]},
 //! "views":{"games":{"source":["rom"],"system":["psx"],"query":"","sort":"played","size":"medium"}}}`
-//! (no rows: the default ones; no view: the default one; `maker` only when the app has one, ADR-064). The all-profiles layer is its own file, `<dir>/all-profiles.console.json` (`CONSOLE_FILE`: a name with a dot is no
-//! profile id), format 2: `{"format":2,"play_with":{...}}`. No setter is stored. Any other format is
+//! (no rows: the default ones; no view: the default one; `maker` only when the app has one, ADR-064).
+//! The all-profiles layer is its own file, `<dir>/all-profiles.console.json` (`CONSOLE_FILE`: a name
+//! with a dot is no profile id), format 2: `{"format":2,"play_with":{...}}`. No setter is stored. Any other format is
 //! garbled (no migration: RuyaOS is not in production). Every file is written atomically (tmp,
 //! sync, rename) like the other services' stores; a file with nothing left goes. A file that does
 //! not parse is logged and moved aside (`<file>.corrupt-<time>`) before the next write, never
@@ -135,7 +136,8 @@ fn profile_of(name: &str) -> Option<&str> {
 }
 
 /// What one profile chose: the runner per `.play` game (Flatpak id to choice, never "package"),
-/// the controller per app (Flatpak id to pads; no entry when the console decides), its games' links and preferences, its Play with layer, its Home and its library views.
+/// the controller per app (Flatpak id to pads; no entry when the console decides), its games' links
+/// and preferences, its Play with layer, its Home and its library views.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProfileState {
     pub runners: BTreeMap<String, String>,
@@ -268,9 +270,9 @@ impl ProfileState {
             .collect()
     }
 
-    /// Forgets the runner choice, the controller choice, the link, the preference, the pin and the hidden mark of each
-    /// Flatpak app that is not `installed`, and brings the Play with choices in line with the list
-    /// (`play_with::reconcile`). Only what `held`, the state before the list was read, names too: an
+    /// Forgets the runner choice, the controller choice, the link, the preference, the pin and the
+    /// hidden mark of each Flatpak app that is not `installed`, and brings the Play with choices in
+    /// line with the list (`play_with::reconcile`). Only what `held`, the state before the list was read, names too: an
     /// app installed since is not gone. A pin or a hidden mark of an app the player had linked goes
     /// on under the rest of the link. Every other installation keeps its own: a Steam game whose
     /// drive is out is absent, not removed. True when the state changed.
@@ -564,6 +566,7 @@ mod tests {
             rom: None,
             systems: Vec::new(),
             image: false,
+            emulator: false,
             remote: String::new(),
         }
     }

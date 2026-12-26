@@ -194,6 +194,7 @@ pub(crate) mod tests {
             rom: None,
             systems: Vec::new(),
             image: false,
+            emulator: false,
             remote: String::new(),
         }
     }
@@ -224,6 +225,7 @@ pub(crate) mod tests {
             }),
             systems: Vec::new(),
             image: false,
+            emulator: false,
             remote: String::new(),
         }
     }
