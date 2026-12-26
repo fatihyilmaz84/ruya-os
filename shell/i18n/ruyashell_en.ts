@@ -2872,7 +2872,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameDriveCard</name>
     <message>
-        <location filename="../qml/GameDriveCard.qml" line="+63"/>
+        <location filename="../qml/GameDriveCard.qml" line="+74"/>
         <source>%1 is still in use for games</source>
         <translation>%1 is still in use for games</translation>
     </message>
@@ -2953,13 +2953,13 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+217"/>
+        <location line="+242"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-217"/>
-        <location line="+217"/>
+        <location line="-242"/>
+        <location line="+242"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -3093,8 +3093,13 @@ This can&apos;t be undone.</translation>
         <source>Choose fewer games, or free up space on the drive.</source>
         <translation>Choose fewer games, or free up space on the drive.</translation>
     </message>
+    <message>
+        <location line="+4"/>
+        <source>This can take a while. Keep the drive connected.</source>
+        <translation>This can take a while. Keep the drive connected.</translation>
+    </message>
     <message numerus="yes">
-        <location line="+6"/>
+        <location line="+3"/>
         <source>%n disc(s), %1</source>
         <comment>The discs of a game and their size</comment>
         <translation>
@@ -3176,7 +3181,7 @@ This can&apos;t be undone.</translation>
         <translation>Each game is copied and checked before its old copy goes. You can keep playing.</translation>
     </message>
     <message numerus="yes">
-        <location line="+1"/>
+        <location line="+2"/>
         <source>%n more are not on a connected drive. They stay where they are.</source>
         <translation>
             <numerusform>%n more is not on a connected drive. It stays where it is.</numerusform>
@@ -3248,13 +3253,29 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>An app of another profile has a game open that you want to move.</source>
-        <translation>An app of another profile has a game open that you want to move.</translation>
+        <location line="+34"/>
+        <source>A game can&apos;t be moved while an app has it open.</source>
+        <translation>A game can&apos;t be moved while an app has it open.</translation>
+    </message>
+    <message>
+        <location line="-33"/>
+        <source>Another profile&apos;s app has this game open.</source>
+        <translation>Another profile&apos;s app has this game open.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <source>A game can&apos;t be moved while an app has it open.</source>
-        <translation>A game can&apos;t be moved while an app has it open.</translation>
+        <source>Another profile&apos;s app has some of these games open.</source>
+        <translation>Another profile&apos;s app has some of these games open.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Close it in that profile, then move the game again.</source>
+        <translation>Close it in that profile, then move the game again.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Close it in that profile, then move the games again.</source>
+        <translation>Close it in that profile, then move the games again.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -3293,11 +3314,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <location line="+18"/>
         <source>The game library is busy. Try again in a moment.</source>
         <translation>The game library is busy. Try again in a moment.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-17"/>
         <source>This profile can&apos;t change drives for games.</source>
         <translation>This profile can&apos;t change drives for games.</translation>
     </message>
@@ -3315,6 +3337,21 @@ This can&apos;t be undone.</translation>
         <location line="+1"/>
         <source>This could not be saved. Try again.</source>
         <translation>This could not be saved. Try again.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>There is no room for all of them.</source>
+        <translation>There is no room for all of them.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>These games can&apos;t be moved now. Check that their drive is connected and not locked.</source>
+        <translation>These games can&apos;t be moved now. Check that their drive is connected and not locked.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The move could not start. Try again.</source>
+        <translation>The move could not start. Try again.</translation>
     </message>
     <message>
         <location line="+6"/>
@@ -3411,12 +3448,17 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameDrives</name>
     <message>
-        <location filename="../qml/GameDrives.qml" line="+207"/>
+        <location filename="../qml/GameDrives.qml" line="+211"/>
         <source>Its games are still on the drive.</source>
         <translation>Its games are still on the drive.</translation>
     </message>
     <message>
-        <location line="+101"/>
+        <location line="+13"/>
+        <source>The games were not moved</source>
+        <translation>The games were not moved</translation>
+    </message>
+    <message>
+        <location line="+98"/>
         <source>Could not stop looking</source>
         <translation>Could not stop looking</translation>
     </message>
@@ -5642,13 +5684,13 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ManageDrive</name>
     <message>
-        <location filename="../qml/ManageDrive.qml" line="+49"/>
+        <location filename="../qml/ManageDrive.qml" line="+53"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+404"/>
+        <location line="+435"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -9587,12 +9629,12 @@ This can&apos;t be undone.</translation>
         <translation>Packages on this drive</translation>
     </message>
     <message>
-        <location line="+273"/>
+        <location line="+280"/>
         <source>Stop using…</source>
         <translation>Stop using…</translation>
     </message>
     <message>
-        <location line="-328"/>
+        <location line="-335"/>
         <source>Ejected</source>
         <comment>The state of a drive that is still in its reader</comment>
         <translation>Ejected</translation>
@@ -9630,12 +9672,12 @@ This can&apos;t be undone.</translation>
         <translation>Stop using for games…</translation>
     </message>
     <message>
-        <location line="+269"/>
+        <location line="+276"/>
         <source>Why</source>
         <translation>Why</translation>
     </message>
     <message>
-        <location line="-317"/>
+        <location line="-324"/>
         <location line="+6"/>
         <source>Read-only</source>
         <translation>Read-only</translation>
@@ -9656,7 +9698,7 @@ This can&apos;t be undone.</translation>
         <translation>Rescan is not available while this drive is being read.</translation>
     </message>
     <message>
-        <location line="+170"/>
+        <location line="+177"/>
         <source>This console</source>
         <translation>This console</translation>
     </message>
@@ -9681,13 +9723,13 @@ This can&apos;t be undone.</translation>
         <translation>System</translation>
     </message>
     <message>
-        <location line="-513"/>
-        <location line="+513"/>
+        <location line="-520"/>
+        <location line="+520"/>
         <source>Other</source>
         <translation>Other</translation>
     </message>
     <message>
-        <location line="-524"/>
+        <location line="-531"/>
         <source>Plug it in again</source>
         <translation>Plug it in again</translation>
     </message>
@@ -9702,7 +9744,7 @@ This can&apos;t be undone.</translation>
         <translation>Nothing found here</translation>
     </message>
     <message>
-        <location line="+517"/>
+        <location line="+524"/>
         <source>Drives</source>
         <translation>Drives</translation>
     </message>

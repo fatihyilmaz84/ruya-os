@@ -401,6 +401,14 @@ TestCase {
         compare(answered("ok"), "")
         compare(places(), ["internal"])
         compare(ask("listEntries", { ids: [alpha] }, 0, 1)[2], [], "its games left the collection")
+
+        // As on a console and in ruya-platform-mock: a place that is not there can't be "ok", and the request waits.
+        for (const call of [["move", {}, "f".repeat(32), {}], ["move", {}, drive, {}], ["removeLocation", drive, {}]]) {
+            compare(ask(...call)[1], "ok")
+            verify(!RomsManage.mockAnswer("ok"), "there is no such location")
+            verify(RomsManage.mockOpenRequest() !== "")
+            compare(answered("not-found"), "")
+        }
     }
 
     // Play (RUY-1416): a request of any admitted non-guest, a standard profile's included; the shell is shown "play" with

@@ -796,6 +796,10 @@ bool MockRomsManageBackend::answer(const QString &status)
 {
     if (m_open.id.isEmpty() || !endsWith(m_open.action, status))
         return false;
+    // As on a console: an "ok" for a location that is not there is not taken, and the request waits for its "not-found".
+    if (status == Ok && (m_open.action == QLatin1String("move") || m_open.action == QLatin1String("remove-location"))
+        && m_open.location != Internal && (m_open.location != DriveLocation || m_drive.isEmpty()))
+        return false;
     const Request request = m_open;
     m_open = Request();
     QString jobId;

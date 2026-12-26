@@ -87,7 +87,7 @@ drive name is "the drive". In Turkish a drive name never takes a suffix: "SANDIS
 | `ok` without a job | These games are already there. | Bu oyunlar zaten orada. |
 | `not-allowed` | This profile can't move games. | Bu profil oyun taşıyamaz. |
 | `not-found` | These games are no longer in the library. | Bu oyunlar artık kitaplıkta değil. |
-| `unavailable` | The drive is not connected. | Sürücü bağlı değil. |
+| `unavailable` | These games can't be moved now. Check that their drive is connected and not locked. | Bu oyunlar şu anda taşınamıyor. Sürücülerinin bağlı ve kilitsiz olduğundan emin olun. |
 | `read-only` | The drive is read-only. | Sürücü salt okunur. |
 | `busy` | Other games are being moved. Try again when that is done. | Başka oyunlar taşınıyor. Bitince yeniden deneyin. |
 | `failed` | The move could not start. Try again. | Taşıma başlatılamadı. Yeniden deneyin. |

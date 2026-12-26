@@ -570,10 +570,16 @@ cards in place and does not reload. A game that was running has to be started ag
 **An app's request** (`RomsManage` `Move`, `AddLocation`, `RemoveLocation`): only from the app in front, one card at a time, as the
 import, and only an admin's; that is asked again when the player confirms. The app never learns which drives are plugged in.
 
-- *Move:* the card has the console's own numbers and reads them again when a drive comes or goes. With no game that can go there is
+- *The numbers* of a move and of a remove are the console's own and are what will move or be removed: the app runs on under the card and
+  can file games meanwhile. They are read again on `EntriesChanged` and `LocationsChanged`, one read at a time, and a change during a
+  read is read after it. A confirmation during a read waits for it and is sent only when the card still says the same; else
+  the player is asked again. Settings' card to stop using a drive does the same.
+- *Move:* with no game that can go there is
   no card. A game that is open, or too little room, is said on the card, with Cancel alone, also when `Move` finds it only
-  after Move was pressed; the app hears `cancelled`. Every other refusal closes the card and the app says it.
-- *Add:* one drive that can be used and no other goes straight to the card, else a list to choose from. The card shows a refusal itself.
+  after Move was pressed; the app hears `cancelled`. Every other refusal closes the card and the app says it; when its request is
+  over by then it is the toast "The games were not moved".
+- *Add:* one drive that can be used and no other goes straight to the card, else a list to choose from, and Back on the card of a drive
+  from the list is the list again. The card shows a refusal itself.
 - *Remove:* the card of Storage. A refusal closes it and the app says it.
 
 A request that ends (its time is over, its app closed, another profile) takes its card along, and nothing changes.

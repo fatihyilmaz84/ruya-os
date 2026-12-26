@@ -15,11 +15,15 @@ import RuyaShell
 //                    with games open theirs (one listManagedEntries each). Nothing can go: no card, "unavailable" when what stays is on
 //                    drives that are away or read-only, else "ok" without a job. Not enough room, or a game that is open:
 //                    the card says so and has Cancel alone. The service looks again; when it finds one of the two after all, the same
-//                    card shows it. When a drive comes or goes the numbers are read again.
+//                    card shows it.
 //   add-location     GameDrives reads the drives. One that can be used and no other: the card at once. Else the list, whose rows that can't be
-//                    used say why, take the focus and do nothing. A refusal stays on the card, for the player alone
-//                    ("busy", "not-allowed", else "failed" to the app).
+//                    used say why, take the focus and do nothing. Back on the card of a drive from the list is the list again. A refusal
+//                    stays on the card, for the player alone ("busy", "not-allowed", else "failed" to the app).
 //   remove-location  listLocations. No such location: "not-found" and no card.
+//
+// The numbers of a move and of a remove are what will move or be removed: they are read again with every change of the entries or
+// the locations, one read at a time (a change during a read is read after it), and a confirmation waits for the read that is on
+// its way (GameDriveCard's `counting`).
 //
 // The request closed by the service (its time is over, its app ended, the profile left): the card goes, and nothing is
 // called. After the confirmation the call goes on, and an AddLocation that ends later is a toast (GameDrives.release).
@@ -55,6 +59,7 @@ FocusScope {
     property var asked: ({})             // that request, as it came
     property bool read: false            // the card or the list has what it shows
     property bool choosing: false        // the list of drives is up
+    property bool fromList: false        // the card's drive was chosen from the list
     property bool following: false
 
     // Once per request (the same request comes again as a new map whenever Platform's list changes).
@@ -72,10 +77,8 @@ FocusScope {
             return
         switch (next.action) {
         case "move":
-            readMove("")
-            break
         case "remove-location":
-            locationsCall = GameData.listLocations()
+            readNumbers("")
             break
         case "add-location":
             following = true
@@ -85,8 +88,11 @@ FocusScope {
         }
     }
     function reset() {
+        asked = ({})
         read = false
         choosing = false
+        fromList = false
+        changedMeanwhile = false
         locationsCall = 0
         countCall = 0
         entriesCall = 0
@@ -107,8 +113,8 @@ FocusScope {
         openFor = ""
         card.close()
         reset()
+        openFor = id                     // before the answer: Platform lists the request once more with it, and that one is not a new one
         Platform.answerDrive(id, status, job)
-        openFor = id                     // answered: the same request asks nothing again
     }
 
     function present() {
@@ -132,7 +138,32 @@ FocusScope {
     property var game: null
     property var openGames: []
 
-    readonly property bool readsMove: locationsCall !== 0 || countCall !== 0 || waitsForHeld || entriesCall !== 0 || openCall !== 0
+    readonly property bool reading: locationsCall !== 0 || countCall !== 0 || waitsForHeld || entriesCall !== 0 || openCall !== 0
+    property bool changedMeanwhile: false    // what is being read is not the newest any more
+
+    function readNumbers(because) {
+        changedMeanwhile = false
+        if (asked.action === "move")
+            readMove(because)
+        else
+            locationsCall = GameData.listLocations()
+    }
+    // The entries or the locations are others.
+    function numbersChanged() {
+        if ((asked.action !== "move" && asked.action !== "remove-location") || card.asked !== 0)
+            return                       // `card.asked`: it is confirmed, and the service's answer counts
+        if (reading)
+            changedMeanwhile = true
+        else
+            readNumbers("")
+    }
+    // What was read is old already, and is read again.
+    function readAgain() {
+        if (!changedMeanwhile)
+            return false
+        readNumbers(stopped)
+        return true
+    }
 
     function readMove(because) {
         stopped = because
@@ -147,8 +178,8 @@ FocusScope {
     }
     // The three answers are in: what is still missing for the words, or no card at all.
     function countedMove() {
-        if (locationsCall !== 0 || countCall !== 0 || waitsForHeld || card.asked !== 0)
-            return                       // `asked`: the player confirmed meanwhile, and Move's answer counts
+        if (locationsCall !== 0 || countCall !== 0 || waitsForHeld || readAgain())
+            return
         if (countStatus !== "ok") {
             answer(["invalid-argument", "not-found", "unavailable", "read-only"].includes(countStatus) ? countStatus : "failed", "")
             return
@@ -173,7 +204,7 @@ FocusScope {
         return locations.find(l => l.id === location)
     }
     function showMove() {
-        if (readsMove || card.asked !== 0)
+        if (reading || readAgain())
             return
         const to = record(asked.args.location)
         const open = openGames.map(e => e.id)
@@ -207,6 +238,8 @@ FocusScope {
             if (call !== page.locationsCall)
                 return
             page.locationsCall = 0
+            if (page.asked.action !== "move" && page.readAgain())
+                return
             page.locations = status === "ok" ? list : []
             if (page.asked.action === "move") {
                 page.countedMove()
@@ -217,7 +250,11 @@ FocusScope {
                 page.answer(status === "ok" ? "not-found" : "failed", "")
                 return
             }
-            page.openCard(() => card.openRemove(place.id, place.name, GameDriveText.gamesOn(place)))
+            const games = GameDriveText.gamesOn(place)
+            if (card.opened)
+                card.recount(games)
+            else
+                page.openCard(() => card.openRemove(place.id, place.name, games))
             page.read = true
         }
         function onCountMoveFinished(call, status, count) {
@@ -239,11 +276,8 @@ FocusScope {
                 page.showMove()
             }
         }
-        // A drive came or went. (Not entriesChanged: a move that somebody else confirmed is not this card's to answer.)
-        function onLocationsChanged() {
-            if (page.openFor !== "" && page.asked.action === "move" && !page.readsMove && !card.busy && card.opened)
-                page.readMove("")
-        }
+        function onLocationsChanged() { page.numbersChanged() }
+        function onEntriesChanged() { page.numbersChanged() }
     }
     Connections {
         target: Platform
@@ -268,7 +302,7 @@ FocusScope {
         return row !== undefined && row.state === "free"
     }
     function chooseWhenRead() {
-        if (openFor === "" || asked.action !== "add-location" || read || GameDrives.reading)
+        if (asked.action !== "add-location" || read || GameDrives.reading)
             return
         if (rows.length === 1 && usable(rows[0])) {
             use(rows[0])
@@ -289,6 +323,7 @@ FocusScope {
         if (!usable(row))
             return
         Sfx.select()
+        fromList = true
         use(row)
     }
     function cancel() {
@@ -417,7 +452,7 @@ FocusScope {
                     required property var modelData
                     required property int index
                     objectName: "driveSheetRow_" + modelData.volume
-                    kind: "page"
+                    kind: dimmed ? "item" : "page"          // no chevron: a drive that can't be used opens nothing
                     width: list.width
                     height: page.rowHeight
                     u: page.u
@@ -478,20 +513,27 @@ FocusScope {
         held: !page.shown
         // Why a drive can't be used is the player's to know alone; the app words the rest.
         refusesHere: action === "add"
+        counting: page.reading
         mayAct: () => {
             if (Platform.mayManage(page.asked.profile))
                 return true
             page.answer("not-allowed", "")
             return false
         }
-        onMoveStopped: status => page.readMove(status)
+        onMoveStopped: status => page.readNumbers(status)
         onClosed: {
             if (page.openFor === "")
                 return
             const word = card.outcome.status
-            const known = card.action === "move" ? ["ok", "cancelled", "not-allowed", "busy", "invalid-argument", "not-found", "unavailable", "read-only"]
-                                                 : ["ok", "cancelled", "not-allowed", "busy"]
-            page.answer(known.includes(word) ? word : "failed", card.outcome.job)
+            if (word === "cancelled" && page.fromList) {
+                page.fromList = false
+                page.choosing = true
+                page.focusList()
+                return
+            }
+            const known = ["ok", "cancelled", "not-allowed", "busy"]
+            const more = { "move": ["invalid-argument", "not-found", "unavailable", "read-only"], "remove": ["not-found"] }
+            page.answer(known.concat(more[card.action] ?? []).includes(word) ? word : "failed", card.outcome.job)
         }
     }
 }

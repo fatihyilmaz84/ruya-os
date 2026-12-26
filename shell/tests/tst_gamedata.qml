@@ -510,10 +510,22 @@ Item {
             compare(ask("move", { ids: [e1, e2] }, there), ["no-space", ""])
             GameData.mockSetOpen([e1])
             compare(ask("move", { ids: [e1, e2] }, there), ["in-use", ""], "an open game is said before the room")
+            compare(GameData.jobs.length, 0)
+            // The open one can't go for another reason too, its drive: all or nothing all the same.
+            GameData.mockSetDrives({ "vol-a": "free", "vol-b": "free" })
+            const other = ask("addLocation", "vol-b")[1]
+            GameData.mockSetOpen([])
+            GameData.mockSetDriveFacts("vol-a", {})
+            const job = ask("move", { ids: [e1] }, there)[1]
+            tryVerify(() => GameData.job(job).state === "finished")
+            GameData.mockSetDrives({ "vol-b": "free" })
+            GameData.mockSetOpen([e1])
+            compare(ask("move", { ids: [e1, e2] }, other), ["in-use", ""], "it is away")
+            compare(ask("move", { ids: [e1] }, other), ["unavailable", ""], "none can go")
+            compare(GameData.jobs.length, 1, "the one move that went")
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
             compare(ask("move", {}, there), ["not-allowed", ""])
-            compare(GameData.jobs.length, 0)
         }
 
         // RUY-2290: CountMove's values as the card reads them: what would go, from where, and what stays on a drive that is away or

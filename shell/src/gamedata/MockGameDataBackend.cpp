@@ -925,8 +925,10 @@ QString MockGameDataBackend::moveStatus(const MoveTally &tally, const QString &l
         return QStringLiteral("busy");
     if (tally.entries == 0)
         return tally.staying.isEmpty() ? QStringLiteral("ok") : QStringLiteral("unavailable");
-    if (std::any_of(tally.going.cbegin(), tally.going.cend(),
-                    [this](const QVariantMap &r) { return m_open.contains(r.value(QStringLiteral("id")).toString()); }))
+    const auto isOpen = [this](const QVariantMap &r) { return m_open.contains(r.value(QStringLiteral("id")).toString()); };
+    // One that stays because of its drive counts too, as in the service.
+    if (std::any_of(tally.going.cbegin(), tally.going.cend(), isOpen)
+        || std::any_of(tally.staying.cbegin(), tally.staying.cend(), [&isOpen](const auto &s) { return isOpen(s.first); }))
         return QStringLiteral("in-use");
     return tally.need > freeAt(location) ? QStringLiteral("no-space") : QStringLiteral("ok");
 }

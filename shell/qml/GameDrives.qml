@@ -18,9 +18,10 @@ import RuyaShell
 //   add(volume, name, how, held)  AddLocation, `how` "add" (the player uses the drive) or "look" (for new games). Answers the
 //                           ask's token, 0 when one is on its way for the drive. `held`: a card waits for the answer
 //   remove(location, name)  RemoveLocation for a card, as add(); removing(location)
+//   move(filter, location)  Move for a card, as add()
 //   asking(volume)          the ask that is on its way for the drive at `volume`, or undefined: its `how`, and `held`
-//   answered(token, status, job)  the answer of an ask, for the card that holds its token; the status is "not-found" when the
-//                           drive went before it was "ok"; `job` is the check an add started, else ""
+//   answered(token, status, job)  the answer of an ask, for the card that holds its token; the status of an add is "not-found" when the
+//                           drive went before it was "ok"; `job` is the job it started, else ""
 //   reading                 a read of what is above is on its way
 //   release(token)          its card is gone: the answer is a toast
 //   sayRefusal(how, name, status)  the toast for a drive that was not set up ("add") or not searched ("look")
@@ -45,7 +46,7 @@ QtObject {
     property var volumeOf: ({})         // location id -> the volume it is on, "" once that went
     property var leftFrom: ({})         // volume id -> the location that was on it, until another drive is there
     // What is on its way: { token, how, name, by, held, volume, location, games }. `token` is GameData's number of the call, `how`
-    // "add", "look" or "remove"; `volume` is "" once that drive went. `location` and `games` are of a "remove".
+    // "add", "look", "remove" or "move"; `volume` is "" once that drive went. `location` and `games` are of a "remove".
     property var asks: []
     property var watched: []            // checks whose end is told: { job, by, name, stop }, `stop` the CancelJob call or 0
     property var settled: ({})          // ids of checks that have nothing more to tell
@@ -145,6 +146,9 @@ QtObject {
         return removing(location) ? 0 : ask(GameData.removeLocation(location),
             { how: "remove", name: name, held: true, volume: "", location: location, games: GameDriveText.gamesOn(record(location)) })
     }
+    function move(filter, location) {
+        return ask(GameData.move(filter, location), { how: "move", name: "", held: true, volume: "", location: "", games: -1 })
+    }
     function ask(call, what) {
         asks = asks.concat([Object.assign({ token: call, by: Profiles.activeProfile }, what)])
         changed()
@@ -210,7 +214,16 @@ QtObject {
                                     GameDriveText.removeRefusal(status).text, { answersPlayer: true })
         }
         changed()
-        answered(call, gone ? "ok" : status, "")
+        answered(call, status, "")
+    }
+    function moved(call, status, job) {
+        const asked = take(call)
+        if (!asked)
+            return
+        if (status !== "ok" && !asked.held && stillHere(asked))
+            Notifications.show(qsTr("The games were not moved"), "warning", "", "", GameDriveText.moveRefusal(status), { answersPlayer: true })
+        changed()
+        answered(call, status, job)
     }
 
     // ---- the check ----
@@ -258,12 +271,12 @@ QtObject {
             if (status === "ok") {
                 self.locations = list.filter(l => l.kind === "drive")
                 self.locationsKnown = true
-                self.changed()
             }
             if (self.locationsAgain) {
                 self.locationsAgain = false
                 self.readLocations()
             }
+            self.changed()                  // a failed one too: somebody waits for the end of `reading`
         }
         function onLocationDrivesFinished(call, status, drives) {
             if (call !== self.drivesCall)
@@ -287,17 +300,18 @@ QtObject {
                 self.driveStates = states
                 self.volumeOf = at
             }
-            self.changed()
             if (self.drivesAgain) {
                 self.drivesAgain = false
                 self.readDrives()
             }
+            self.changed()
         }
         function onLocationsChanged() { self.refresh() }
         function onEntriesChanged() { self.readLocations() }
         function onJobsChanged() { self.tellEnds() }
         function onAddLocationFinished(call, status, location, job) { self.added(call, status, location, job) }
         function onRemoveLocationFinished(call, status) { self.removed(call, status) }
+        function onMoveFinished(call, status, job) { self.moved(call, status, job) }
         function onCancelJobFinished(call, status) {
             const asked = self.watched.find(w => w.stop === call)
             if (!asked || status === "ok")

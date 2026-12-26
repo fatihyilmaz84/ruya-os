@@ -141,9 +141,10 @@
                         profile switch or a lock: an app that asks again then gets "not-allowed"
                         until its profile is back). It is not the player's refusal unless the
                         player was asked: an app must not store it as one. A ManageResponse
-                        "cancelled" that came because the profile left (a switch or a lock) does
+                        "cancelled" that came because the profile left (a switch or a lock) or the
+                        time ran out does
                         not prove the action did not run: a delete the player confirmed may
-                        finish, an import the shell started may go on. The truth is in
+                        finish, an import the shell started or a drive being set up may go on. The truth is in
                         EntriesChanged, JobChanged and ListJobs: a manager app lists its entries
                         or checks its jobs again after such a "cancelled" (RUY-1756 plans a
                         door that knows the action runs)
@@ -1062,7 +1063,7 @@
          only) or "failed"; treat one you do not know as "failed". `job` is the id of
          the job the action started (StartImport always; Move and AddLocation when there was something to do),
          else "". A "cancelled" after the profile left the
-         active seat (a switch or a lock), and a "not-allowed" after it stopped being an admin, do not say
+         active seat (a switch or a lock) or after the 600 s (setting up a drive takes minutes), and a "not-allowed" after it stopped being an admin, do not say
          the action did not run. A delete or a move may have run, a location may have been added or removed: list entries, jobs and
          locations again. An import that was started may still run too. -->
     <signal name="ManageResponse">

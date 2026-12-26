@@ -40,6 +40,7 @@ Item {
         readonly property string e2: "00000000000000000000000000000002"
         readonly property string e3: "00000000000000000000000000000003"
         readonly property string e4: "00000000000000000000000000000004"
+        readonly property string joins: "000000000000000000000000000000a1"     // no entry yet
         readonly property real gb: 1e9
 
         property Shell shell: null
@@ -58,6 +59,7 @@ Item {
             DeviceSettings.language = "en"
             Platform.mockReset()
             GameData.mockReset()
+            Profiles.mockSetRole("p1", "admin")
             Library.resetMockForTests("")
             Session.mockReset()
             Storage.mockReset()
@@ -85,6 +87,12 @@ Item {
             while (Notifications.model.count > 0)
                 Notifications.dismiss(Notifications.model.get(0).toastId)
             Notifications.pending = []
+        }
+        function toasts() {
+            const out = []
+            for (let i = 0; i < Notifications.model.count; ++i)
+                out.push(Notifications.model.get(i).text + "|" + Notifications.model.get(i).detail)
+            return out
         }
 
         // Player One at Home, with the manager in front.
@@ -175,7 +183,7 @@ Item {
             cardUp()
             compare(text("gameDriveTitle"), "Move 3 games to SANDISK?")
             compare(text("gameDriveFacts"), Storage.formatBytes(736 * 1024 * 1024) + " from this console. SANDISK has 44.5 GB free.")
-            compare(text("gameDriveBody"), "Each game is copied and checked before its old copy goes. You can keep playing.")
+            compare(text("gameDriveBody"), "Each game is copied and checked before its old copy goes. You can keep playing. This can take a while. Keep the drive connected.")
             verify(!button("gameDriveLeft").visible)
             compare(text("gameDriveAsker"), "Asked by Retro Station.")
             compare([button("gameDriveGo").text, button("gameDriveGo").kind], ["Move", "neutral"])
@@ -204,7 +212,7 @@ Item {
             cardUp()
             compare(text("gameDriveTitle"), data.title)
             compare(text("gameDriveFacts"), data.facts)
-            compare(text("gameDriveBody"), "The game is copied and checked before its old copy goes. You can keep playing.")
+            compare(text("gameDriveBody"), "The game is copied and checked before its old copy goes. You can keep playing. This can take a while. Keep the drive connected.")
         }
 
         function test_the_whole_collection_from_several_places() {
@@ -297,8 +305,10 @@ Item {
                   body: "Press Guide to go to it, then move the game again." },
                 { tag: "several in one app", held: [mine([e1, e2])], title: "Close Retro Station first", facts: "It has 2 of these games open.",
                   body: "Press Guide to go to it, then move the games again." },
-                { tag: "another profile's app", held: [other([e2])], title: "1 game is open", facts: "An app of another profile has a game open that you want to move.",
-                  body: "Close what is open, then move the games again." },
+                { tag: "another profile's app", held: [other([e2])], title: "1 game is open", facts: "Another profile's app has some of these games open.",
+                  body: "Close it in that profile, then move the games again." },
+                { tag: "another profile's app, the only one", ids: [e2], held: [other([e2])], title: "1 game is open", facts: "Another profile's app has this game open.",
+                  body: "Close it in that profile, then move the game again." },
                 { tag: "none of the selection", held: [mine([e4])], title: "Move 3 games to SANDISK?" }
             ]
         }
@@ -365,13 +375,168 @@ Item {
             GameData.locationsChanged()
             tryVerify(() => text("gameDriveFacts").endsWith("SANDISK has 2 GB free."), 2000)
             verify(button("gameDriveCancel").activeFocus)
-            // Entries that change are not read: whoever moves them answers for it.
-            const before = GameData.mockCalls().length
-            GameData.entriesChanged()
-            wait(30)
-            compare(GameData.mockCalls().length, before)
             GameData.mockSetDrives({})
             ended(id, "unavailable", "")
+        }
+        // Move takes what its filter takes when the player confirms, and the app can change that while the card is up: a game that
+        // joins is in the numbers, and one that somebody else moved is out of them.
+        function test_the_numbers_follow_the_entries() {
+            const there = plug("SANDISK")
+            start()
+            const id = askMove([e1, joins], there)
+            cardUp()
+            compare(text("gameDriveTitle"), "Move “Mock Quest” to SANDISK?")
+            keyClick(Qt.Key_Right)
+            verify(button("gameDriveGo").activeFocus)
+            GameData.entriesChanged()
+            tryVerify(() => !card().counting, 2000)
+            verify(button("gameDriveGo").activeFocus, "the card says the same: the focus stays")
+            GameData.mockAddCopy(joins, e2)
+            GameData.entriesChanged()
+            tryVerify(() => text("gameDriveTitle") === "Move 2 games to SANDISK?", 2000, text("gameDriveTitle"))
+            verify(button("gameDriveCancel").activeFocus, "it says something else: the player decides again")
+            moved([e1, joins], there)
+            ended(id, "ok", "")
+        }
+        // A change during a read is read after it, however many there were, for the first read too.
+        function test_a_change_during_a_read_is_read_after_it_data() {
+            return [{ tag: "before the card shows", up: false }, { tag: "while it shows", up: true }]
+        }
+        function test_a_change_during_a_read_is_read_after_it(data) {
+            const there = plug("SANDISK")
+            start()
+            if (!data.up)
+                GameData.mockReplyDelay(60)
+            const before = calls("countMove").length
+            askMove([e1, joins], there)
+            if (data.up) {
+                cardUp()
+                GameData.mockReplyDelay(60)
+                GameData.entriesChanged()
+            }
+            tryVerify(() => calls("countMove").length === before + (data.up ? 2 : 1))
+            GameData.mockAddCopy(joins, e2)
+            GameData.entriesChanged()
+            GameData.locationsChanged()
+            GameData.entriesChanged()
+            cardUp()
+            tryVerify(() => text("gameDriveTitle") === "Move 2 games to SANDISK?", 2000, text("gameDriveTitle"))
+            tryVerify(() => !card().counting)
+            compare(calls("countMove").length, before + (data.up ? 3 : 2), "one more read, not one each")
+        }
+        // A confirmation while the numbers are read again waits for them, and counts only when they are what the player saw.
+        function test_a_confirmation_waits_for_the_numbers_data() {
+            const out = []
+            for (const action of ["move", "remove-location"])
+                for (const then of ["same", "other", "cancel"])
+                    out.push({ tag: action + ", " + then, action: action, then: then })
+            return out
+        }
+        function test_a_confirmation_waits_for_the_numbers(data) {
+            const there = plug("SANDISK")
+            const move = data.action === "move"
+            if (!move)
+                moved([e1], there)
+            start()
+            const op = move ? "move" : "removeLocation"
+            const before = calls(op).length
+            const id = move ? askMove([e1, joins], there) : ask("remove-location", { location: there })
+            cardUp()
+            keyClick(Qt.Key_Right)
+            GameData.mockReplyDelay(100)
+            if (data.then === "other")
+                move ? GameData.mockAddCopy(joins, e2) : GameData.mockSetDriveFacts("vol-stick", { name: "SANDISK", entries: 500 })
+            GameData.entriesChanged()
+            verify(card().counting)
+            press("gameDriveGo")
+            verify(card().waiting && button("gameDriveGo").dimmed)
+            compare(calls(op).length, before, "nothing is confirmed by old numbers")
+            if (data.then === "cancel") {
+                keyClick(Qt.Key_Escape)
+                ended(id, "cancelled", "")
+                tryVerify(() => GameData.mockPendingReplies() === 0)
+                wait(20)
+                compare(calls(op).length, before)
+                return
+            }
+            if (data.then === "other") {
+                const words = () => move ? text("gameDriveTitle") : text("gameDriveFacts")
+                const says = move ? "Move 2 games to SANDISK?" : "Its 500 games leave the library, for every profile."
+                tryVerify(() => words() === says, 2000, words())
+                tryVerify(() => button("gameDriveCancel").activeFocus && !button("gameDriveGo").dimmed, 1000, "it is asked again")
+                compare([calls(op).length, answers().length], [before, 0])
+                press("gameDriveGo")
+            }
+            ended(id, "ok")
+            compare(calls(op).length, before + 1)
+        }
+        function test_the_number_of_a_remove_follows() {
+            const there = plug("SANDISK")
+            moved([e1], there)
+            start()
+            const id = ask("remove-location", { location: there })
+            cardUp()
+            compare(text("gameDriveFacts"), "Its 1 game leaves the library, for every profile.")
+            moved([e2], there)
+            tryVerify(() => text("gameDriveFacts") === "Its 2 games leave the library, for every profile.", 2000, text("gameDriveFacts"))
+            // Settings stops using it meanwhile: there is nothing left to ask.
+            GameData.removeLocation(there)
+            ended(id, "not-found", "")
+        }
+
+        // The answer is the end of a request: nothing is read for it once more while the service takes it.
+        function test_an_answered_request_reads_nothing_again_data() {
+            return [{ tag: "move", action: "move", costs: { countMove: 1, locations: 1 } },
+                    { tag: "nothing to move", action: "move", ids: [joins], costs: { countMove: 1, locations: 1 } },
+                    { tag: "add", action: "add-location", costs: { locations: 1, locationDrives: 1 } },
+                    { tag: "remove", action: "remove-location", costs: { locations: 1 } },
+                    { tag: "no such place", action: "remove-location", place: "9".repeat(32), costs: { locations: 1 } }]
+        }
+        function test_an_answered_request_reads_nothing_again(data) {
+            let there = ""
+            if (data.action === "add-location")
+                plugAll(["vol-stick"], { "vol-stick": "free" })
+            else
+                there = plug("SANDISK")
+            start()
+            const ops = ["countMove", "locations", "locationDrives"]
+            const before = ops.map(op => calls(op).length)
+            const id = data.action === "move" ? askMove(data.ids ?? [e1, e2], there) : ask(data.action, there === "" ? {} : { location: data.place ?? there })
+            if (data.ids || data.place) {
+                endedWithoutCard(id, data.place ? "not-found" : "ok")
+            } else {
+                cardUp()
+                keyClick(Qt.Key_Escape)
+                ended(id, "cancelled", "")
+            }
+            wait(20)
+            compare(ops.map((op, i) => calls(op).length - before[i]), ops.map(op => data.costs[op] ?? 0))
+        }
+
+        // A name from outside is shown as it is, whatever is in it.
+        function test_a_name_with_a_mark_of_ours() {
+            const there = plug("A%2 %1", { free: 44.5 * gb })
+            start()
+            askMove([e4], there)
+            cardUp()
+            compare(text("gameDriveTitle"), "Move “Mock Saga” to A%2 %1?")
+            verify(text("gameDriveFacts").endsWith("A%2 %1 has 44.5 GB free."), text("gameDriveFacts"))
+            card().again(Object.assign({}, card().move, { title: "100%2" }))
+            compare(text("gameDriveTitle"), "Move “100%2” to A%2 %1?")
+        }
+        // The request is over when the service refuses the move the player confirmed: the player hears it, in a toast.
+        function test_a_move_that_did_not_start_after_its_request_ended() {
+            const there = plug("SANDISK")
+            start()
+            const id = askMove([e1, e2], there)
+            cardUp()
+            GameData.mockReplyDelay(100)
+            GameData.mockFault("busy")
+            press("gameDriveGo")
+            Platform.mockCloseRequest(id, true, "timeout")
+            tryVerify(() => toasts().length === 1, 2000)
+            compare(toasts()[0], "The games were not moved|The game library is busy. Try again in a moment.")
+            compare(answers().length, 0)
         }
 
         // ---- the admin, at the confirmation too ----
@@ -407,6 +572,20 @@ Item {
             tryVerify(() => answers().length === 1)
             compare([answers()[0].request, answers()[0].status], [id, "not-allowed"])
             compare(Platform.manageRequests.length, 0)
+        }
+
+        // The role itself goes while the card is up: the card goes, and a press reaches the app alone.
+        function test_a_role_that_is_lost_takes_the_card_along() {
+            const there = plug("SANDISK")
+            start()
+            const before = calls("move").length
+            askMove([e1, e2], there)
+            cardUp()
+            keyClick(Qt.Key_Right)
+            Profiles.mockSetRole("p1", "standard")
+            tryVerify(() => !door().shown && front.activeFocus, 2000)
+            keyClick(Qt.Key_Return)
+            compare([calls("move").length, front.presses], [before, 1])
         }
 
         // ---- a request that ends while its card is up ----
@@ -543,6 +722,7 @@ Item {
             compare(row("vol-stick-raw").detail, "Its format is not supported. Formatting it as exFAT on a computer erases it.")
             compare(row("vol-card").detail, "Read-only. Turn off its lock switch, then plug it in again.")
             compare(["vol-stick", "vol-stick-2", "vol-stick-raw", "vol-card"].map(v => row(v).dimmed), [false, true, true, true])
+            compare(["vol-stick", "vol-card"].map(v => findChild(row(v), "chevron").visible), [true, false], "one that opens nothing has no chevron")
             // One that can't be used takes the focus and does nothing.
             for (let i = 0; i < 5 && !row("vol-card").activeFocus; ++i)
                 keyClick(Qt.Key_Down)
@@ -555,6 +735,16 @@ Item {
             keyClick(Qt.Key_Return)
             cardUp()
             compare(text("gameDriveTitle"), "Use Ruya Stick for games?")
+            // Back is the list it was chosen from, on its drive; Back there is the end.
+            keyClick(Qt.Key_Escape)
+            listUp()
+            tryVerify(() => row("vol-stick").activeFocus)
+            compare(answers().length, 0)
+            keyClick(Qt.Key_Return)
+            cardUp()
+            keyClick(Qt.Key_Return)
+            listUp()
+            tryVerify(() => row("vol-stick").activeFocus, 2000, "Cancel does the same")
             keyClick(Qt.Key_Escape)
             ended(id, "cancelled", "")
             compare(calls("addLocation").length, 1, "only the test's own")
@@ -610,6 +800,32 @@ Item {
             press("gameDriveGo")
             ended(id, "ok", "")
         }
+        // The last thing that is read fails: the drives are known, and the player is asked.
+        function test_a_read_that_fails_last() {
+            plugAll(["vol-stick"], { "vol-stick": "free" })
+            start()
+            GameData.mockReplyDelay(50)
+            ask("add-location")
+            tryVerify(() => GameDrives.reading)
+            GameData.entriesChanged()               // the locations once more, after the drives
+            GameData.mockFault("failed")
+            tryVerify(() => GameData.mockPendingReplies() === 0 && !GameDrives.reading, 2000)
+            GameData.mockFault("")
+            cardUp()
+            compare(text("gameDriveTitle"), "Use Ruya Stick for games?")
+        }
+        function test_a_refusal_follows_the_language() {
+            plugAll(["vol-stick"], { "vol-stick": "free" })
+            start()
+            ask("add-location")
+            cardUp()
+            GameData.mockFault("not-found")
+            press("gameDriveGo")
+            tryVerify(() => card().step === "refused", 2000)
+            compare(text("gameDriveFacts"), "The drive is no longer connected.")
+            DeviceSettings.language = "tr"
+            tryVerify(() => text("gameDriveFacts") === "Sürücü artık bağlı değil.", 1000, text("gameDriveFacts"))
+        }
         // Why a drive can't be used is the player's to know; the app hears a word that says nothing of it.
         function test_a_refused_drive_data() {
             return [{ tag: "twin", status: "failed" }, { tag: "no-space", status: "failed" }, { tag: "busy", status: "busy" }, { tag: "not-found", status: "failed" }]
@@ -643,14 +859,18 @@ Item {
             ended(id, "ok", "")
             compare(calls("removeLocation").map(c => c.location), [there])
         }
-        function test_a_drive_that_stays_in_use() {
+        // "not-found": it went between the numbers and the press.
+        function test_a_remove_that_is_refused_data() {
+            return [{ tag: "busy" }, { tag: "not-found" }, { tag: "failed" }]
+        }
+        function test_a_remove_that_is_refused(data) {
             const there = plug("SANDISK")
             start()
             const id = ask("remove-location", { location: there })
             cardUp()
-            GameData.mockFault("busy")
+            GameData.mockFault(data.tag)
             press("gameDriveGo")
-            ended(id, "busy", "")
+            ended(id, data.tag, "")
         }
 
         // ---- the words at every size ----
@@ -680,7 +900,7 @@ Item {
                 const top = panel.mapToItem(host, 0, 0).y
                 const bottom = panel.mapToItem(host, 0, panel.height).y
                 verify(top >= 0 && bottom <= find("hintBar").mapToItem(host, 0, 0).y + 0.5, state + ": " + top + " to " + bottom)
-                compare(findChild(card(), "gameDriveBody").visible, state !== "ask" || data.scale < 200)
+                compare(text("gameDriveBody") === card().words.brief, state === "ask" && data.scale >= 200, "how a move works is left out there")
             }
         }
 
@@ -730,6 +950,10 @@ Item {
             GameData.addLocation("vol-stick-2")
             tryVerify(() => row("vol-stick") !== null && !row("vol-stick").dimmed && row("vol-stick-2").dimmed, 3000)
             shoot("add-choose")
+            for (let i = 0; i < 5 && !row("vol-card").activeFocus; ++i)
+                keyClick(Qt.Key_Down)
+            verify(row("vol-card").activeFocus)
+            shoot("add-choose-dimmed")
             page().use(page().rows.find(r => r.volume === "vol-stick"))
             cardUp()
             shoot("add")

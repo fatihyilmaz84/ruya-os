@@ -18,7 +18,11 @@ import RuyaShell
 //
 //   openAdd(volume, name)  openRemove(location, name, games)  lookFor(volume, name)   games: -1 while it is not known
 //   openMove(filter, move) `move` is GameDriveText.moveWords' map; with nothing to act on it (no room, a game is open) there is
-//                          Cancel alone. A card that is open takes other numbers with `move` and present().
+//                          Cancel alone
+//   again(move), recount(games)  other numbers for the question that is up. When the card says something else by them, the focus is
+//                          back on Cancel
+//   counting               its owner reads the numbers again. A confirmation then waits for them (`waiting`), and is sent only when they
+//                          are the ones the player confirmed; else the question is asked again
 //   moveStopped(status)    "in-use" or "no-space": the answer of a move whose numbers were right when it was asked. The card stays "busy"
 //                          until its owner says again(move)
 //   held                   it is hidden and stays as it is (an app's card under the Hub)
@@ -35,8 +39,11 @@ RomDoorDialog {
     property string driveName: ""
     property int games: -1
     property string step: "ask"             // "ask" | "pin" | "busy" | "refused"
-    property string refusalText: ""
-    property bool mayRetry: false
+    property string refusedWith: ""         // the status it was refused with
+    property bool counting: false
+    property bool waiting: false
+    property bool stopped: false            // the service refused the move, and the numbers that say why are read
+    property string agreed: ""              // the `numbers` the player confirmed
     property Item returnTo: null
     property bool opened: false
     property bool held: false
@@ -53,9 +60,13 @@ RomDoorDialog {
 
     readonly property bool busy: step === "busy"
     readonly property bool refused: step === "refused"
-    readonly property bool goOffered: refused ? mayRetry : words.go !== ""      // not `visible`: that is false while the card fades in
+    readonly property bool goOffered: refused ? refusal.retry : words.go !== ""      // not `visible`: that is false while the card fades in
+
+    // What the card says will move, or be removed.
+    readonly property string numbers: action === "move" ? JSON.stringify(moveWords) : String(games)
 
     // ---- the words, per action ----
+    readonly property var refusal: action === "remove" ? GameDriveText.removeRefusal(refusedWith) : GameDriveText.addRefusal(refusedWith)
     readonly property string shownName: GameDriveText.driveName(driveName)
     readonly property var words: action === "remove" ? removeWords : action === "move" && move ? moveWords : addWords
     readonly property var moveWords: Object.assign({ working: qsTr("Move", "Move games to another place"), kind: "neutral" }, move ? GameDriveText.moveWords(move) : {})
@@ -90,13 +101,33 @@ RomDoorDialog {
     function lookFor(volume, name) {
         open("look", volume, name, -1)
     }
-    function openMove(what, numbers) {
+    function openMove(what, count) {
         filter = what
-        move = numbers
-        open("move", numbers.to, "", -1)
+        move = count
+        open("move", count.to, "", -1)
     }
-    function again(numbers) {
-        move = numbers
+    function again(other) {
+        const was = numbers
+        move = other
+        renumbered(was)
+    }
+    function recount(count) {
+        const was = numbers
+        games = count
+        renumbered(was)
+    }
+    function renumbered(was) {
+        if (waiting) {
+            waiting = false
+            send()
+        } else if (stopped) {
+            ask()
+        } else if (step === "ask" && numbers !== was && shown) {
+            present()
+        }
+    }
+    function ask() {
+        stopped = false
         step = "ask"
         if (shown)
             present()
@@ -108,6 +139,7 @@ RomDoorDialog {
         driveName = name
         games = count
         step = "ask"
+        stopped = false
         outcome = { status: "cancelled", job: "" }
         opened = true
         if (what === "look")
@@ -126,6 +158,7 @@ RomDoorDialog {
         if (!opened)
             return
         opened = false
+        waiting = false
         release()
         const back = returnTo
         returnTo = null
@@ -134,7 +167,7 @@ RomDoorDialog {
         closed()
     }
     function release() {
-        if (asked !== 0 && action !== "move")
+        if (asked !== 0)
             GameDrives.release(asked)
         asked = 0
     }
@@ -150,6 +183,7 @@ RomDoorDialog {
 
     // ---- acting ----
     function go() {
+        agreed = numbers
         step = "pin"
         pad.approve()
     }
@@ -167,9 +201,19 @@ RomDoorDialog {
     function send() {
         if (mayAct && !mayAct())
             return
+        if (counting) {
+            waiting = true
+            step = "ask"
+            goButton.forceActiveFocus()
+            return
+        }
+        if (numbers !== agreed) {
+            ask()
+            return
+        }
         step = "busy"
         goButton.forceActiveFocus()
-        asked = action === "move" ? GameData.move(filter, target)
+        asked = action === "move" ? GameDrives.move(filter, target)
             : action === "remove" ? GameDrives.remove(target, driveName) : GameDrives.add(target, driveName, "add", true)
         if (asked === 0)                    // somebody else's is on its way for this drive
             refuse("busy")
@@ -177,22 +221,16 @@ RomDoorDialog {
     Connections {
         target: GameDrives
         function onAnswered(token, status, job) {
-            if (token === card.asked && card.action !== "move")
-                card.answered(status, job)
-        }
-    }
-    Connections {
-        target: GameData
-        function onMoveFinished(call, status, job) {
-            if (call === card.asked && card.action === "move")
+            if (token === card.asked)
                 card.answered(status, job)
         }
     }
     function answered(status, job) {
         asked = 0
         if (action === "move" && (status === "in-use" || status === "no-space")) {
+            stopped = true
             moveStopped(status)
-        } else if (status === "ok" || !refusesHere) {
+        } else if (status === "ok" || !refusesHere || (action === "remove" && status === "not-found")) {     // gone already: done
             outcome = { status: status, job: job }
             close()
         } else {
@@ -201,9 +239,7 @@ RomDoorDialog {
     }
     function refuse(status) {
         outcome = { status: status, job: "" }
-        const refusal = action === "remove" ? GameDriveText.removeRefusal(status) : GameDriveText.addRefusal(status)
-        refusalText = refusal.text
-        mayRetry = refusal.retry
+        refusedWith = status
         step = "refused"
         if (shown) {
             Sfx.error()
@@ -258,13 +294,13 @@ RomDoorDialog {
     Line {
         objectName: "gameDriveFacts"
         visible: text !== ""
-        text: card.refused ? card.refusalText : card.words.facts
+        text: card.refused ? card.refusal.text : card.words.facts
     }
     Line {
         objectName: "gameDriveBody"
+        visible: !card.refused
         // At the largest size the question to move leaves out how a move works.
-        visible: !card.refused && !(card.compact && card.action === "move" && card.goOffered)
-        text: card.words.body
+        text: card.compact && card.goOffered ? card.words.brief ?? card.words.body : card.words.body
         color: Theme.textDim
     }
     Line {
@@ -306,7 +342,7 @@ RomDoorDialog {
             maxWidth: card.contentWidth - safeButton.naturalWidth - Theme.spaceM * card.u
             width: card.stacked ? card.contentWidth : implicitWidth
             kind: card.refused ? "neutral" : card.words.kind
-            dimmed: card.busy
+            dimmed: card.busy || card.waiting
             text: card.refused ? qsTr("Try again") : card.busy ? card.words.working : card.words.go
             // An admin's word was given for this card already.
             onActivated: card.refused ? card.send() : card.go()

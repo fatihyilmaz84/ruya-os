@@ -66,7 +66,7 @@ QtObject {
         const label = m.toName ?? ""
         const named = label !== "" && label.length <= 30
         const free = Storage.formatBytes(m.free)
-        const room = here ? qsTr("This console has %1 free.").arg(free) : named ? qsTr("%1 has %2 free.").arg(drive).arg(free)
+        const room = here ? qsTr("This console has %1 free.").arg(free) : named ? TextTemplate.fill(qsTr("%1 has %2 free."), drive, free)
                                                                                 : qsTr("The drive has %1 free.").arg(free)
         if (m.state === "open")
             return openWords(m)
@@ -80,6 +80,7 @@ QtObject {
                 left: "", go: ""
             }
         }
+        const keep = qsTr("This can take a while. Keep the drive connected.")
         const title = m.count === 1 ? Notifications.named(m.title ?? "") : ""
         const size = Storage.formatBytes(m.bytes)
         const what = title !== "" && m.discs > 1 ? qsTr("%n disc(s), %1", "The discs of a game and their size", m.discs).arg(size) : size
@@ -91,10 +92,11 @@ QtObject {
         const many = here ? qsTr("Move %n game(s) to this console?", "", m.count)
             : label === "" ? qsTr("Move %n game(s) to the drive?", "", m.count) : qsTr("Move %n game(s) to %1?", "", m.count).arg(drive)
         return {
-            title: title !== "" ? (here || label === "" ? one.arg(title) : one.arg(title).arg(drive)) : many,
+            title: title !== "" ? TextTemplate.fill(one, title, drive) : many,
             facts: [from, room].join(" "),
-            body: m.count === 1 ? qsTr("The game is copied and checked before its old copy goes. You can keep playing.")
-                                : qsTr("Each game is copied and checked before its old copy goes. You can keep playing."),
+            body: [m.count === 1 ? qsTr("The game is copied and checked before its old copy goes. You can keep playing.")
+                                 : qsTr("Each game is copied and checked before its old copy goes. You can keep playing."), keep].join(" "),
+            brief: keep,
             left: [m.away > 0 ? qsTr("%n more are not on a connected drive. They stay where they are.", "", m.away) : "",
                    m.readonly > 0 ? qsTr("%n more are on a drive that is read-only. They stay there.", "", m.readonly) : ""].filter(t => t !== "").join("\n"),
             go: qsTr("Move", "Move games to another place")
@@ -115,8 +117,10 @@ QtObject {
         }
         return {
             title: o.count > 0 ? qsTr("%n game(s) are open", "", o.count) : qsTr("A game is open"),
-            facts: o.elsewhere ? qsTr("An app of another profile has a game open that you want to move.") : qsTr("A game can't be moved while an app has it open."),
-            body: m.count === 1 ? qsTr("Close it, then move the game again.") : qsTr("Close what is open, then move the games again."),
+            facts: !o.elsewhere ? qsTr("A game can't be moved while an app has it open.")
+                : m.count === 1 ? qsTr("Another profile's app has this game open.") : qsTr("Another profile's app has some of these games open."),
+            body: o.elsewhere ? (m.count === 1 ? qsTr("Close it in that profile, then move the game again.") : qsTr("Close it in that profile, then move the games again."))
+                : m.count === 1 ? qsTr("Close it, then move the game again.") : qsTr("Close what is open, then move the games again."),
             left: "", go: ""
         }
     }
@@ -142,6 +146,18 @@ QtObject {
         if (status === "busy")
             return { text: qsTr("It is being searched for games. Wait until that is done, or stop it."), retry: true }
         return { text: qsTr("This could not be saved. Try again."), retry: true }
+    }
+
+    // Why a move did not start, for the player whose card is gone by the time it is known.
+    function moveRefusal(status) {
+        switch (status) {
+        case "in-use": return qsTr("A game can't be moved while an app has it open.")
+        case "no-space": return qsTr("There is no room for all of them.")
+        case "busy": return qsTr("The game library is busy. Try again in a moment.")
+        case "read-only":
+        case "unavailable": return qsTr("These games can't be moved now. Check that their drive is connected and not locked.")
+        }
+        return qsTr("The move could not start. Try again.")
     }
 
     // Why a check did not add something, by JobProblems' `code`; "" for a code without a sentence of its own.

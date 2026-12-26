@@ -853,6 +853,30 @@ Item {
             tryVerify(() => row(tc.stick) !== null && row(tc.stick).activeFocus, 2000)
             compare(toasts().join(), "Ruya Stick no longer used|Its games are still on the drive.")
         }
+        // The number is what is removed: a change while an admin's PIN is asked for is asked about again.
+        function test_stop_using_says_the_number_of_now() {
+            plug("added", { entries: 3, bytes: 1000000 })
+            start()
+            used()
+            choose("stopUsing")
+            cardOpen("ask")
+            const now = n => { GameData.mockSetDriveFacts("vol-stick", { name: "Ruya Stick", entries: n, bytes: 1000000 }); GameData.entriesChanged() }
+            now(4)
+            tryVerify(() => text("gameDriveFacts") === "Its 4 games leave the library, for every profile.", 2000)
+            press("gameDriveGo")
+            cardOpen("pin")
+            now(5)
+            tryVerify(() => card().games === 5, 2000)
+            enterPin("1234")
+            cardOpen("ask")
+            compare(text("gameDriveFacts"), "Its 5 games leave the library, for every profile.")
+            tryVerify(() => button("gameDriveCancel").activeFocus)
+            compare(calls("removeLocation"), 0)
+            press("gameDriveGo")
+            enterPin("1234")
+            tryVerify(() => !card().shown, 3000)
+            compare(calls("removeLocation"), 1)
+        }
         function test_stop_using_a_drive_without_games() {
             plug("added")
             start("admin")

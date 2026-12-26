@@ -568,10 +568,17 @@ SettingsPane {
         id: cardSlot
         sourceComponent: Component {
             GameDriveCard {
+                id: driveCard
                 objectName: "storageGameDriveCard"
                 u: pane.u
+                counting: action === "remove" && GameDrives.locationsCall !== 0
                 // The row it was opened from may be gone (a drive that is away and not used any more).
                 onClosed: if (pane.visible && !pane.activeFocus) pane.forceActiveFocus()
+                Connections {
+                    target: GameDrives
+                    enabled: driveCard.opened && driveCard.action === "remove"
+                    function onChanged() { driveCard.recount(GameDriveText.gamesOn(GameDrives.record(driveCard.target))) }
+                }
             }
         }
     }
