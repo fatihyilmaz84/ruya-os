@@ -94,7 +94,8 @@ class DualSense:
     def neutral(self):
         self.axes = [128, 128, 128, 128, 0, 0]
         self.buttons = [8, 0, 0, 0]
-        self.gyro = (0, 0, 0)
+        self.gyro = (0, 0, 0)  # deg/s
+        self.accel = (0, 8192, 0)  # lies flat
         self.touch = None
 
     def descriptor(self):
@@ -113,8 +114,9 @@ class DualSense:
         body[0:6] = bytes(self.axes)
         body[6] = self.seq
         body[7:11] = bytes(self.buttons)
-        # The calibration below makes one unit 0.0611 deg/s and 8192 units one g.
-        struct.pack_into("<6h", body, 15, *[int(g / 0.0611) for g in self.gyro], 0, 8192, 0)
+        # The calibration below makes 16 units one deg/s and 8192 units one g: the driver's node has 64 and 1 of
+        # its own units to one of these.
+        struct.pack_into("<6h", body, 15, *[round(g * 16) for g in self.gyro], *self.accel)
         struct.pack_into("<I", body, 27, int(time.monotonic() * 3e6) & 0xFFFFFFFF)
         if self.touch:
             x, y = self.touch
@@ -130,7 +132,7 @@ class DualSense:
 
     def feature(self, rnum):
         if rnum == 0x05:
-            d = struct.pack("<B17h", 5, 0, 0, 0, *(8838, -8838) * 3, 540, 540, *(8192, -8192) * 3).ljust(41, b"\0")
+            d = struct.pack("<B17h", 5, 0, 0, 0, *(8640, -8640) * 3, 540, 540, *(8192, -8192) * 3).ljust(41, b"\0")
         elif rnum == 0x09:
             d = (b"\x09" + self.mac[::-1] + b"\x08\x25\x00").ljust(20, b"\0")
         elif rnum == 0x20:

@@ -45,8 +45,14 @@ impl Backend for DynBackend {
     fn write_virtual(&mut self, id: crate::routing::VirtualId, events: &[crate::pad::OutEvent]) {
         (**self).write_virtual(id, events)
     }
-    fn write_matched(&mut self, id: crate::routing::VirtualId, state: &crate::pad::PadState) {
-        (**self).write_matched(id, state)
+    fn write_matched(
+        &mut self,
+        id: crate::routing::VirtualId,
+        state: &crate::pad::PadState,
+        sensors: &crate::sensors::Sensors,
+        micros: u64,
+    ) {
+        (**self).write_matched(id, state, sensors, micros)
     }
     fn shows(
         &mut self,
@@ -90,6 +96,12 @@ impl Backend for DynBackend {
     }
     fn ff_erase(&mut self, pad: crate::routing::PadKey, physical_id: i16) {
         (**self).ff_erase(pad, physical_id)
+    }
+    fn start_sensors(&mut self, pad: crate::routing::PadKey, run: u64) {
+        (**self).start_sensors(pad, run)
+    }
+    fn stop_sensors(&mut self, pad: crate::routing::PadKey) {
+        (**self).stop_sensors(pad)
     }
 }
 
@@ -746,7 +758,16 @@ mod prepare_tests {
         }
         fn destroy_virtual(&mut self, _: VirtualId) {}
         fn write_virtual(&mut self, _: VirtualId, _: &[crate::pad::OutEvent]) {}
-        fn write_matched(&mut self, _: VirtualId, _: &crate::pad::PadState) {}
+        fn write_matched(
+            &mut self,
+            _: VirtualId,
+            _: &crate::pad::PadState,
+            _: &crate::sensors::Sensors,
+            _: u64,
+        ) {
+        }
+        fn start_sensors(&mut self, _: PadKey, _: u64) {}
+        fn stop_sensors(&mut self, _: PadKey) {}
         fn shows(&mut self, _: VirtualId, _: &str, _: &crate::pad::PadState) -> bool {
             true
         }

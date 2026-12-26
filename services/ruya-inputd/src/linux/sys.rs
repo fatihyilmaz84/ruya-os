@@ -7,7 +7,7 @@ use std::ffi::CString;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::mem::size_of;
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
 
 use crate::pad::{
@@ -156,6 +156,7 @@ const UI_BEGIN_FF_ERASE: libc::c_ulong = ioc(READ | WRITE, b'U', 202, size_of::<
 const UI_END_FF_ERASE: libc::c_ulong = ioc(WRITE, b'U', 203, size_of::<FfErase>());
 const EVIOCSFF: libc::c_ulong = ioc(WRITE, b'E', 0x80, size_of::<FfEffect>());
 const EVIOCRMFF: libc::c_ulong = ioc(WRITE, b'E', 0x81, 4);
+const EVIOCGABS: libc::c_ulong = ioc(READ, b'E', 0x40, size_of::<libc::input_absinfo>());
 
 /// `EV_UINPUT` requests on a uinput fd: an app uploads or erases an effect.
 pub const EV_UINPUT: u16 = 0x0101;
@@ -277,19 +278,7 @@ impl UinputPad {
         if !readable(&self.file, READER_WAIT_MS) {
             return Vec::new();
         }
-        let mut buf = [RawEvent::new(0, 0, 0); 16];
-        // SAFETY: the buffer holds 16 RawEvents; read writes at most that many bytes.
-        let n = unsafe {
-            libc::read(
-                self.file.as_raw_fd(),
-                buf.as_mut_ptr() as *mut libc::c_void,
-                size_of::<[RawEvent; 16]>(),
-            )
-        };
-        if n <= 0 {
-            return Vec::new();
-        }
-        buf[..n as usize / size_of::<RawEvent>()].to_vec()
+        read_events(&self.file).unwrap_or_default()
     }
 
     pub fn begin_upload(&self, request_id: u32) -> io::Result<FfUpload> {
@@ -341,17 +330,7 @@ impl Port for UhidPort {
         if !readable(&self.file, READER_WAIT_MS) {
             return Ok(0);
         }
-        match (&self.file).read(event) {
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                ) =>
-            {
-                Ok(0)
-            }
-            read => read,
-        }
+        none_yet((&self.file).read(event))
     }
 
     fn send(&self, event: &[u8]) -> io::Result<()> {
@@ -360,7 +339,7 @@ impl Port for UhidPort {
     }
 }
 
-fn open_nonblocking(path: &str) -> io::Result<File> {
+pub fn open_nonblocking(path: &str) -> io::Result<File> {
     OpenOptions::new()
         .read(true)
         .write(true)
@@ -370,13 +349,91 @@ fn open_nonblocking(path: &str) -> io::Result<File> {
 
 /// Waits up to `timeout_ms` for something to read.
 fn readable(file: &File, timeout_ms: i32) -> bool {
-    let mut pfd = libc::pollfd {
-        fd: file.as_raw_fd(),
+    poll_in([file.as_raw_fd()], timeout_ms)[0]
+}
+
+/// In `poll_in`: a place without a descriptor, and no end to the wait.
+pub const NO_FD: RawFd = -1;
+pub const FOREVER: i32 = -1;
+
+/// Waits up to `timeout_ms` until one of `fds` has something to read, or an error a read will tell:
+/// which ones have.
+pub fn poll_in<const N: usize>(fds: [RawFd; N], timeout_ms: i32) -> [bool; N] {
+    let mut polled = fds.map(|fd| libc::pollfd {
+        fd,
         events: libc::POLLIN,
         revents: 0,
+    });
+    // SAFETY: the array and its length.
+    let n = unsafe { libc::poll(polled.as_mut_ptr(), N as libc::nfds_t, timeout_ms) };
+    polled.map(|p| n > 0 && p.revents != 0)
+}
+
+/// A read of a non-blocking descriptor: 0 when there is nothing yet.
+fn none_yet(read: io::Result<usize>) -> io::Result<usize> {
+    use io::ErrorKind::{Interrupted, WouldBlock};
+    match read {
+        Err(e) if matches!(e.kind(), WouldBlock | Interrupted) => Ok(0),
+        read => read,
+    }
+}
+
+/// Some of the events that wait on an event node or a uinput pad.
+pub fn read_events(mut file: &File) -> io::Result<Vec<RawEvent>> {
+    const EVENTS: usize = 64;
+    let mut buf = [RawEvent::new(0, 0, 0); EVENTS];
+    // SAFETY: the bytes of a live array of plain data, any value of which is a RawEvent.
+    let bytes = unsafe {
+        std::slice::from_raw_parts_mut(
+            buf.as_mut_ptr().cast::<u8>(),
+            size_of::<[RawEvent; EVENTS]>(),
+        )
     };
-    // SAFETY: one pollfd.
-    unsafe { libc::poll(&mut pfd, 1, timeout_ms) > 0 }
+    let n = none_yet(file.read(bytes))?;
+    Ok(buf[..n / size_of::<RawEvent>()].to_vec())
+}
+
+/// What an event node says about its axis `code`; all zero for one it does not have.
+pub fn abs_info(file: &File, code: u16) -> io::Result<libc::input_absinfo> {
+    // SAFETY: zeroed plain data; the ioctl fills exactly this struct.
+    unsafe {
+        let mut info: libc::input_absinfo = std::mem::zeroed();
+        ioctl_ptr(
+            file.as_raw_fd(),
+            EVIOCGABS + libc::c_ulong::from(code),
+            &mut info,
+        )?;
+        Ok(info)
+    }
+}
+
+/// Wakes a thread that waits in `poll_in`.
+pub struct EventFd {
+    file: File,
+}
+
+impl EventFd {
+    pub fn new() -> io::Result<EventFd> {
+        // SAFETY: a new descriptor that nobody else owns.
+        let file = unsafe {
+            let fd = check(libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC))?;
+            File::from_raw_fd(fd)
+        };
+        Ok(EventFd { file })
+    }
+
+    pub fn fd(&self) -> RawFd {
+        self.file.as_raw_fd()
+    }
+
+    pub fn signal(&self) {
+        // Refused only when the counter is full: the thread is woken already.
+        let _ = (&self.file).write(&1u64.to_ne_bytes());
+    }
+
+    pub fn clear(&self) {
+        let _ = (&self.file).read(&mut [0; 8]);
+    }
 }
 
 /// Uploads a rumble effect to a physical pad (`id` -1: new); returns the pad's effect id.

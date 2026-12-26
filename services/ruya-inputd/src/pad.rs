@@ -7,8 +7,12 @@
 pub mod code {
     pub const EV_SYN: u16 = 0x00;
     pub const SYN_REPORT: u16 = 0x00;
+    /// The kernel dropped events of this reader.
+    pub const SYN_DROPPED: u16 = 0x03;
     pub const EV_KEY: u16 = 0x01;
     pub const EV_ABS: u16 = 0x03;
+    pub const EV_MSC: u16 = 0x04;
+    pub const MSC_TIMESTAMP: u16 = 0x05;
     pub const EV_FF: u16 = 0x15;
 
     pub const BTN_SOUTH: u16 = 0x130;

@@ -2,6 +2,7 @@
 //! and the virtual pads (uinput), the udev monitor, rumble requests, the watchdog, and the bus.
 //! Every rule is in `routing`; this file only moves events and performs side effects.
 
+mod sensing;
 mod sys;
 
 use std::collections::{HashMap, HashSet};
@@ -36,9 +37,11 @@ use crate::pad::{code, Normalizer, OutEvent, PadLayout, PadState, Range, Rumble}
 use crate::routing::{
     Backend, Created, Made, Notice, PadInfo, PadKey, Router, UhidNode, VirtualId, VirtualSpec,
 };
+use crate::sensors::Sensors;
 use crate::udev::{database_properties, parse_monitor_message};
 use crate::uhid::{self, Latest};
 use ruya_pads::uhid::UhidDevice;
+use sensing::Reading;
 use sys::{UhidPort, UinputPad};
 
 const RESCAN_INTERVAL: Duration = Duration::from_secs(2);
@@ -99,8 +102,22 @@ fn make_nav(marks: &Marks) -> io::Result<(VirtualDevice, String)> {
     )
 }
 
-/// The physical pads' descriptors, for rumble (a dup of the pump thread's fd).
-type Physicals = Arc<Mutex<HashMap<PadKey, File>>>;
+/// A physical pad as the backend needs it.
+struct Physical {
+    /// A dup of the pump thread's descriptor, for rumble.
+    file: Option<File>,
+    /// Its HID device in sysfs, where its sensors are.
+    hid: Option<PathBuf>,
+    /// Its sensors are read now.
+    reading: Option<Arc<Reading>>,
+}
+
+type Physicals = Arc<Mutex<HashMap<PadKey, Physical>>>;
+
+/// The descriptor of a pad's node, for rumble.
+fn rumble_of(physicals: &HashMap<PadKey, Physical>, pad: PadKey) -> Option<&File> {
+    physicals.get(&pad)?.file.as_ref()
+}
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -136,6 +153,12 @@ enum Wake {
     Scan,
     /// A virtual DualSense was made: from now on the loop ticks fast.
     Tick,
+    /// The sensors of a physical pad are wanted: the loop starts their thread, which needs the router.
+    Sensors {
+        pad: PadKey,
+        run: u64,
+        reading: Arc<Reading>,
+    },
 }
 
 enum Handle {
@@ -145,7 +168,6 @@ enum Handle {
     },
     Uhid {
         port: Arc<UhidPort>,
-        made: Instant,
         /// The next report's number.
         seq: u8,
     },
@@ -198,7 +220,6 @@ impl LinuxBackend {
         uhid::create(&*port, &spec.phys, &address)?;
         let (id, alive) = self.keep(Handle::Uhid {
             port: port.clone(),
-            made: Instant::now(),
             seq: 0,
         });
         let ff = self.ff.clone();
@@ -330,12 +351,9 @@ impl Backend for LinuxBackend {
         }
     }
 
-    fn write_matched(&mut self, id: VirtualId, state: &PadState) {
-        if let Some(Handle::Uhid { port, made, seq }) =
-            self.pads.get_mut(&id).map(|v| &mut v.handle)
-        {
-            let micros = made.elapsed().as_micros() as u64;
-            let report = dualsense::report(state, *seq, micros);
+    fn write_matched(&mut self, id: VirtualId, state: &PadState, sensors: &Sensors, micros: u64) {
+        if let Some(Handle::Uhid { port, seq }) = self.pads.get_mut(&id).map(|v| &mut v.handle) {
+            let report = dualsense::report(state, sensors, *seq, micros);
             *seq = seq.wrapping_add(1);
             if let Err(err) = uhid::input(&**port, &report) {
                 eprintln!("ruya-inputd: writing to virtual pad {id} failed: {err}");
@@ -344,7 +362,7 @@ impl Backend for LinuxBackend {
     }
 
     fn shows(&mut self, id: VirtualId, node: &str, state: &PadState) -> bool {
-        self.write_matched(id, state);
+        self.write_matched(id, state, &Sensors::REST, 0);
         // The kernel handed the report on before the write returned.
         Device::open(node)
             .and_then(|d| d.get_abs_state())
@@ -403,12 +421,12 @@ impl Backend for LinuxBackend {
 
     fn ff_upload(&mut self, pad: PadKey, physical_id: i16, rumble: &Rumble) -> Result<i16, i32> {
         let physicals = lock(&self.physicals);
-        let file = physicals.get(&pad).ok_or(libc::ENODEV)?;
+        let file = rumble_of(&physicals, pad).ok_or(libc::ENODEV)?;
         sys::ff_upload(file, physical_id, rumble)
     }
 
     fn ff_play(&mut self, pad: PadKey, physical_id: i16, value: i32) {
-        if let Some(file) = lock(&self.physicals).get(&pad) {
+        if let Some(file) = rumble_of(&lock(&self.physicals), pad) {
             if let Err(err) = sys::ff_play(file, physical_id, value) {
                 eprintln!("ruya-inputd: rumble on pad {pad} failed: {err}");
             }
@@ -416,8 +434,32 @@ impl Backend for LinuxBackend {
     }
 
     fn ff_erase(&mut self, pad: PadKey, physical_id: i16) {
-        if let Some(file) = lock(&self.physicals).get(&pad) {
+        if let Some(file) = rumble_of(&lock(&self.physicals), pad) {
             sys::ff_erase(file, physical_id);
+        }
+    }
+
+    fn start_sensors(&mut self, pad: PadKey, run: u64) {
+        let mut physicals = lock(&self.physicals);
+        let Some(physical) = physicals.get_mut(&pad) else {
+            return;
+        };
+        let Some(hid) = physical.hid.clone() else {
+            return;
+        };
+        match Reading::new(hid).map(Arc::new) {
+            Ok(reading) => {
+                physical.reading = Some(reading.clone());
+                let _ = self.wake.send(Wake::Sensors { pad, run, reading });
+            }
+            Err(err) => eprintln!("ruya-inputd: no motion from pad {pad}: {err}"),
+        }
+    }
+
+    fn stop_sensors(&mut self, pad: PadKey) {
+        let mut physicals = lock(&self.physicals);
+        if let Some(reading) = physicals.get_mut(&pad).and_then(|p| p.reading.take()) {
+            reading.end();
         }
     }
 }
@@ -489,13 +531,20 @@ fn hid_parent(path: &Path) -> Option<PathBuf> {
     .ok()
 }
 
-/// A sibling event node of the pad with the udev property `prop` (the motion sensors, the
-/// touchpad; 06 §3 rule 2 gives `ruya-input` their ACL): usable when it opens.
-fn sibling(parent: Option<&Path>, prop: &str) -> Part {
-    let Some(inputs) = parent.and_then(|p| std::fs::read_dir(p.join("input")).ok()) else {
-        return Part::Missing;
-    };
-    for input in inputs.flatten() {
+/// The udev properties of a pad's other nodes (06 §3 rule 2 gives `ruya-input` their ACL).
+const MOTION: &str = "ID_INPUT_ACCELEROMETER";
+const TOUCHPAD: &str = "ID_INPUT_TOUCHPAD";
+
+/// An event node of a pad beside the one it is read by.
+struct Sibling {
+    node: PathBuf,
+    /// Its `sys_devpath` when it was found.
+    devpath: String,
+}
+
+/// The sibling event node of the pad with the udev property `prop`.
+fn sibling(parent: Option<&Path>, prop: &str) -> Option<Sibling> {
+    for input in std::fs::read_dir(parent?.join("input")).ok()?.flatten() {
         let Ok(children) = std::fs::read_dir(input.path()) else {
             continue;
         };
@@ -506,15 +555,22 @@ fn sibling(parent: Option<&Path>, prop: &str) -> Part {
             };
             let node = Path::new("/dev/input").join(name);
             if udev_properties(&node).get(prop).is_some_and(|v| v == "1") {
-                return if File::open(&node).is_ok() {
-                    Part::Usable
-                } else {
-                    Part::Present
-                };
+                let path = child.path();
+                let devpath = path.to_str()?.strip_prefix("/sys")?.to_owned();
+                return Some(Sibling { node, devpath });
             }
         }
     }
-    Part::Missing
+    None
+}
+
+/// What the kernel shows of the pad's sibling node: usable when it opens.
+fn sibling_part(parent: Option<&Path>, prop: &str) -> Part {
+    match sibling(parent, prop) {
+        None => Part::Missing,
+        Some(s) if File::open(&s.node).is_ok() => Part::Usable,
+        Some(_) => Part::Present,
+    }
 }
 
 /// The pad's power-supply entry: usable when it reports a capacity.
@@ -549,8 +605,8 @@ fn probe(device: &Device, path: &Path) -> Probe {
         rumble: device
             .supported_ff()
             .is_some_and(|ff| ff.contains(FFEffectType::FF_RUMBLE)),
-        motion: sibling(parent.as_deref(), "ID_INPUT_ACCELEROMETER"),
-        touchpad: sibling(parent.as_deref(), "ID_INPUT_TOUCHPAD"),
+        motion: sibling_part(parent.as_deref(), MOTION),
+        touchpad: sibling_part(parent.as_deref(), TOUCHPAD),
         battery: battery_part(parent.as_deref()),
     }
 }
@@ -745,11 +801,15 @@ impl Scanner {
         );
         lock(&self.active).insert(path.clone());
         let physicals = self.physicals.clone();
+        let physical = Physical {
+            file: dup,
+            hid: hid_parent(&path),
+            reading: None,
+        };
         let key = self.shared.with(|r| {
-            let key = r.add_pad(info, Instant::now());
-            if let Some(file) = dup {
-                lock(&physicals).insert(key, file);
-            }
+            let key = r.new_key();
+            lock(&physicals).insert(key, physical);
+            r.add_pad_as(key, info, Instant::now());
             key
         });
         let serving = Serving {
@@ -1012,6 +1072,11 @@ pub fn run() -> io::Result<()> {
         let now = Instant::now();
         if last_scan.is_none_or(|t| now.duration_since(t) >= RESCAN_INTERVAL) {
             scanner.scan();
+            for pad in lock(&scanner.physicals).values() {
+                if let Some(reading) = &pad.reading {
+                    reading.look_again();
+                }
+            }
             last_scan = Some(now);
         }
         // Takes the router lock: the watchdog ping below proves the loop and the lock are alive.
@@ -1027,6 +1092,14 @@ pub fn run() -> io::Result<()> {
         });
         match wake_rx.recv_timeout(tick) {
             Ok(Wake::Scan) => last_scan = None,
+            Ok(Wake::Sensors { pad, run, reading }) => {
+                let shared = shared.clone();
+                thread::spawn(move || {
+                    reading.run(|sensors, beat| {
+                        shared.with(|r| r.sensors_at(pad, run, sensors, beat, Instant::now()))
+                    })
+                });
+            }
             Ok(Wake::Tick) | Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => thread::sleep(TICK),
         }

@@ -56,6 +56,10 @@
 //!   when an app can open all three and its first report arrived. One that is not ready within
 //!   `MATCH_DEADLINE` is replaced by the Xbox pad. A pad of another kind that takes a seat never gets
 //!   the seat's device: that is destroyed, then its own is made.
+//! - The sensors of a physical pad are read only while a game can use them: its virtual pad is a
+//!   DualSense and ready, and the route is `app` (RUY-2332, `sync_sensors`). Any other time their
+//!   nodes are closed and the virtual pad is at rest. They are no input of the player: nothing is
+//!   announced for them, and no profile changes them yet (RUY-46).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -65,7 +69,7 @@ use crate::acl;
 use crate::activity::ActivityGate;
 use crate::book::{Book, SaveAnswer, Summary};
 use crate::caps::Capability;
-use crate::dualsense::{self, Address, Motors, NodePart};
+use crate::dualsense::{self, Address, Clock, Motors, NodePart};
 use crate::engine::Engine;
 use crate::mapping::{Axis, Button, Confirm, KeyBoard, KeyEvent, Mapper, NavKey};
 use crate::origin::{self, Foreign, Origin, UINPUT_NODE};
@@ -75,6 +79,7 @@ use crate::pad::{
     PAD_PHYS_PREFIX, STICK_MAX, STICK_MIN, TRIGGER_MAX,
 };
 use crate::seats::{Joined, Player, Seats, SEATS};
+use crate::sensors::{Beat, Sensors};
 use crate::udev::UdevEvent;
 use ruya_flatpak::{installation_for, valid_session_app_id, Installation};
 use ruya_ids::{user_of, valid_profile_id};
@@ -319,10 +324,10 @@ pub trait Backend {
     /// `UI_DEV_DESTROY`: every descriptor on the node reads `ENODEV` from now on.
     fn destroy_virtual(&mut self, id: VirtualId);
     fn write_virtual(&mut self, id: VirtualId, events: &[OutEvent]);
-    /// Sends a virtual DualSense's whole report.
-    fn write_matched(&mut self, id: VirtualId, state: &PadState);
-    /// Sends the report too, and says whether the pad's node shows it now: a report sent while the
-    /// driver still starts is lost. Never waits.
+    /// Sends a virtual DualSense's whole report; `micros` is its clock.
+    fn write_matched(&mut self, id: VirtualId, state: &PadState, sensors: &Sensors, micros: u64);
+    /// Sends a report with `state` and the sensors at rest, and says whether the pad's node shows it
+    /// now: a report sent while the driver still starts is lost. Never waits.
     fn shows(&mut self, id: VirtualId, node: &str, state: &PadState) -> bool;
     /// The node of a pad of ours made through uhid that an event device's devpath is; `None` for
     /// another device, a part no app needs, or one that is gone.
@@ -342,6 +347,11 @@ pub trait Backend {
     fn ff_upload(&mut self, pad: PadKey, physical_id: i16, rumble: &Rumble) -> Result<i16, i32>;
     fn ff_play(&mut self, pad: PadKey, physical_id: i16, value: i32);
     fn ff_erase(&mut self, pad: PadKey, physical_id: i16);
+    /// Reads the sensors of the physical pad from now on: `Router::sensors_at` gets their frames with
+    /// this `run`. Never waits.
+    fn start_sensors(&mut self, pad: PadKey, run: u64);
+    /// Ends it; the nodes are closed, and a frame that is on its way may still come.
+    fn stop_sensors(&mut self, pad: PadKey);
 }
 
 /// No devices at all: `--session` development, where the bus contract is what is tried out.
@@ -354,7 +364,7 @@ impl Backend for NullBackend {
     }
     fn destroy_virtual(&mut self, _: VirtualId) {}
     fn write_virtual(&mut self, _: VirtualId, _: &[OutEvent]) {}
-    fn write_matched(&mut self, _: VirtualId, _: &PadState) {}
+    fn write_matched(&mut self, _: VirtualId, _: &PadState, _: &Sensors, _: u64) {}
     fn shows(&mut self, _: VirtualId, _: &str, _: &PadState) -> bool {
         false
     }
@@ -384,6 +394,8 @@ impl Backend for NullBackend {
     }
     fn ff_play(&mut self, _: PadKey, _: i16, _: i32) {}
     fn ff_erase(&mut self, _: PadKey, _: i16) {}
+    fn start_sensors(&mut self, _: PadKey, _: u64) {}
+    fn stop_sensors(&mut self, _: PadKey) {}
 }
 
 /// The app instance and profile the virtual pads are made for.
@@ -437,6 +449,9 @@ struct Virtual {
     trouble: Option<String>,
     /// What the virtual pad shows now.
     sent: PadState,
+    /// What its sensors show (a DualSense's).
+    sensors: Sensors,
+    clock: Clock,
     /// Held when the route entered `app`: not forwarded until let go.
     masked_buttons: Vec<PadButton>,
     masked_axes: Vec<PadAxis>,
@@ -524,6 +539,8 @@ struct Pad {
     navigates: bool,
     /// When its last `ForeignInput` "press" was sent (at most one per `FOREIGN_PRESS_GAP`).
     foreign_press: Option<Instant>,
+    /// Its sensors are read, in this run (`Router::sync_sensors`).
+    sensing: Option<u64>,
 }
 
 impl Pad {
@@ -621,8 +638,17 @@ impl Virtual {
     }
 
     /// Makes the pad show `target`: only what differs from what it shows, nothing when nothing does.
-    /// True when something was sent.
+    /// True when something was sent. The sensors stay as they are.
     fn show(&mut self, backend: &mut impl Backend, target: PadState) -> bool {
+        self.show_all(backend, target, self.sensors)
+    }
+
+    /// The pad as nobody holds it: sticks centred, nothing pressed, the sensors at rest.
+    fn show_rest(&mut self, backend: &mut impl Backend) {
+        self.show_all(backend, PadState::default(), Sensors::REST);
+    }
+
+    fn show_all(&mut self, backend: &mut impl Backend, target: PadState, sensors: Sensors) -> bool {
         let sent = std::mem::replace(&mut self.sent, target);
         match self.made {
             Made::Xbox360 => {
@@ -633,13 +659,20 @@ impl Virtual {
                 !events.is_empty()
             }
             Made::DualSense(_) => {
-                let differs = dualsense::controls(&sent) != dualsense::controls(&self.sent);
+                let sensed = std::mem::replace(&mut self.sensors, sensors);
+                let differs = sensed != self.sensors
+                    || dualsense::controls(&sent) != dualsense::controls(&self.sent);
                 if differs {
-                    backend.write_matched(self.id, &self.sent);
+                    self.report(backend);
                 }
                 differs
             }
         }
+    }
+
+    /// Sends a DualSense's report as the pad is now.
+    fn report(&self, backend: &mut impl Backend) {
+        backend.write_matched(self.id, &self.sent, &self.sensors, self.clock.micros());
     }
 
     /// What the app may see of `state`: held-at-entry inputs and Guide masked out, then the
@@ -749,6 +782,8 @@ pub struct Router<B: Backend> {
     match_pads: bool,
     /// How many addresses were given out (`Address::made`).
     addresses: u32,
+    /// How often sensors were started to be read: the number of the last run.
+    sensor_runs: u64,
 }
 
 /// The navigation keyboard is made again at most this often per start: udev that never sees its
@@ -796,6 +831,7 @@ impl<B: Backend> Router<B> {
             nav_renewals: 0,
             match_pads: false,
             addresses: 0,
+            sensor_runs: 0,
         }
     }
 
@@ -910,9 +946,23 @@ impl<B: Backend> Router<B> {
 
     // ---- pads -------------------------------------------------------------------------------
 
+    /// `add_pad_as` for a pad the backend need not know, for the tests.
+    #[cfg(test)]
     pub fn add_pad(&mut self, info: PadInfo, now: Instant) -> PadKey {
+        let key = self.new_key();
+        self.add_pad_as(key, info, now);
+        key
+    }
+
+    /// The key of the next pad. The backend must know the pad by it before `add_pad_as`, which may
+    /// already use the pad: a held seat's effects are uploaded to it.
+    pub fn new_key(&mut self) -> PadKey {
         let key = self.next_key;
         self.next_key += 1;
+        key
+    }
+
+    pub fn add_pad_as(&mut self, key: PadKey, info: PadInfo, now: Instant) {
         let instance = format!("{}#{}", info.id, self.next_instance);
         self.next_instance += 1;
         let id = info.id.clone();
@@ -926,6 +976,7 @@ impl<B: Backend> Router<B> {
             nav_masked: Vec::new(),
             navigates: false,
             foreign_press: None,
+            sensing: None,
         };
         self.pads.insert(key, pad);
         // A pad back within its seat's hold sits there again, on the virtual pad it had (RUY-627);
@@ -939,7 +990,7 @@ impl<B: Backend> Router<B> {
         // one gets it now.
         self.make_missing(now);
         self.sync_navigation();
-        key
+        self.sync_sensors();
     }
 
     /// `remove_pad_at` with the real clock, for the tests that do not care about time.
@@ -965,6 +1016,9 @@ impl<B: Backend> Router<B> {
         }
         if self.pad_since_change.as_deref() == Some(pad.info.id.as_str()) {
             self.pad_since_change = None;
+        }
+        if pad.sensing.is_some() {
+            self.backend.stop_sensors(key);
         }
         let held = pad.mapper.held_keys();
         let keys = self.board.pad_gone(&mut pad.mapper);
@@ -1246,6 +1300,8 @@ impl<B: Backend> Router<B> {
             acl_due: None,
             trouble: None,
             sent: PadState::default(),
+            sensors: Sensors::REST,
+            clock: Clock::default(),
             masked_buttons: Vec::new(),
             masked_axes: Vec::new(),
             first_input_logged: false,
@@ -1586,6 +1642,7 @@ impl<B: Backend> Router<B> {
             self.park(key, v);
         }
         self.make_missing(now);
+        self.sync_sensors();
     }
 
     /// A virtual pad whose seat has no pad now: kept quiet (one neutral frame, no rumble) under
@@ -1656,7 +1713,8 @@ impl<B: Backend> Router<B> {
         }
         // Whatever the pad it had left pressed goes up (the new pad's own presses are masked).
         let target = v.target(&held);
-        v.show(&mut self.backend, target);
+        v.show_all(&mut self.backend, target, Sensors::REST);
+        v.clock.another_pad();
         self.journal(format!("virtual pad {} bound to {pad_id}", v.phys));
         let ready = v.ready;
         if let Some(pad) = self.pads.get_mut(&key) {
@@ -1670,9 +1728,9 @@ impl<B: Backend> Router<B> {
         }
     }
 
-    /// One neutral frame on a virtual pad whose pad is gone: sticks centred, nothing pressed.
+    /// One neutral frame on a virtual pad whose pad is gone.
     fn neutral(&mut self, v: &mut Virtual) {
-        v.show(&mut self.backend, PadState::default());
+        v.show_rest(&mut self.backend);
     }
 
     /// A pad that connects takes a held seat back (RUY-627): its own (the same stable id; also seat
@@ -1785,13 +1843,13 @@ impl<B: Backend> Router<B> {
         self.dirty.extend(moved);
     }
 
-    /// Sticks centred, nothing pressed, rumble stopped: the overlay is in front.
+    /// Nobody holds a pad, rumble stopped: the overlay is in front.
     fn neutral_all(&mut self) {
         for (&key, pad) in self.pads.iter_mut() {
             let Some(v) = pad.virt.as_mut() else {
                 continue;
             };
-            v.show(&mut self.backend, PadState::default());
+            v.show_rest(&mut self.backend);
             for effect in std::mem::take(&mut v.playing) {
                 if let Some(&physical) = v.ff.get(&effect) {
                     self.backend.ff_play(key, physical, 0);
@@ -1844,6 +1902,7 @@ impl<B: Backend> Router<B> {
             owner.profile
         ));
         self.changed(key);
+        self.sync_sensors();
     }
 
     /// Sets the one-entry ACL again on the nodes of a pad that is ready (`only`: on the node of this
@@ -2475,6 +2534,7 @@ impl<B: Backend> Router<B> {
         self.profile = profile.to_owned();
         self.make_missing(now);
         self.sync_navigation();
+        self.sync_sensors();
         if profile_changed {
             // The device records that changed (slot, profile) were marked by `seats_changed`.
             self.notices.push(Notice::ConfirmButtonChanged);
@@ -2598,6 +2658,47 @@ impl<B: Backend> Router<B> {
                 let released = self.board.pad_gone(&mut pad.mapper);
                 self.backend.nav_keys(&released);
             }
+        }
+    }
+
+    // ---- the sensors (06 §5.5; RUY-2332) -----------------------------------------------------
+
+    /// Starts and stops reading the pads' sensors: read is a pad whose virtual pad is a DualSense an
+    /// app can open, while the route is `app`. The one place that decides it.
+    fn sync_sensors(&mut self) {
+        let app = self.route == Route::App;
+        for (&key, pad) in &mut self.pads {
+            let matched = |v: &Virtual| matches!(v.made, Made::DualSense(_)) && v.ready;
+            let wanted = app && pad.virt.as_ref().is_some_and(matched);
+            if wanted == pad.sensing.is_some() {
+                continue;
+            }
+            if wanted {
+                self.sensor_runs += 1;
+                pad.sensing = Some(self.sensor_runs);
+                self.backend.start_sensors(key, self.sensor_runs);
+            } else {
+                pad.sensing = None;
+                self.backend.stop_sensors(key);
+            }
+        }
+    }
+
+    /// What the sensors of the pad say at `now`, one frame of its motion node: one report, also when
+    /// they say the same, because its time counts. A frame of a run that has ended is dropped.
+    pub fn sensors_at(
+        &mut self,
+        key: PadKey,
+        run: u64,
+        sensors: Sensors,
+        beat: Beat,
+        now: Instant,
+    ) {
+        let pad = self.pads.get_mut(&key).filter(|p| p.sensing == Some(run));
+        if let Some(v) = pad.and_then(|p| p.virt.as_mut()) {
+            v.clock.beat(beat, now);
+            v.sensors = sensors;
+            v.report(&mut self.backend);
         }
     }
 
@@ -3293,8 +3394,10 @@ mod tests {
         Create(PadKey, VirtualSpec),
         Destroy(VirtualId),
         Write(VirtualId, Vec<OutEvent>),
-        /// A DualSense's report, by what the player moves in it.
-        Report(VirtualId, dualsense::Controls),
+        /// A DualSense's report: what the player presses, the sensors, its clock.
+        Report(VirtualId, dualsense::Controls, Sensors, u64),
+        StartSensors(PadKey, u64),
+        StopSensors(PadKey),
         WriteAcl(String),
         RenewNav,
         FfUpload(PadKey, i16, Rumble),
@@ -3385,13 +3488,13 @@ mod tests {
             assert!(self.alive.contains(&id), "write to a destroyed pad {id}");
             self.calls.push(Call::Write(id, events.to_vec()));
         }
-        fn write_matched(&mut self, id: VirtualId, state: &PadState) {
+        fn write_matched(&mut self, id: VirtualId, state: &PadState, s: &Sensors, micros: u64) {
             assert!(self.alive.contains(&id), "report to a destroyed pad {id}");
             self.calls
-                .push(Call::Report(id, dualsense::controls(state)));
+                .push(Call::Report(id, dualsense::controls(state), *s, micros));
         }
         fn shows(&mut self, id: VirtualId, _: &str, state: &PadState) -> bool {
-            self.write_matched(id, state);
+            self.write_matched(id, state, &Sensors::REST, 0);
             !self.deaf
         }
         /// The tests' uhid nodes are named by what sysfs would say: `.../<address>/<part>/eventN`.
@@ -3447,6 +3550,12 @@ mod tests {
         }
         fn ff_erase(&mut self, pad: PadKey, physical: i16) {
             self.calls.push(Call::FfErase(pad, physical));
+        }
+        fn start_sensors(&mut self, pad: PadKey, run: u64) {
+            self.calls.push(Call::StartSensors(pad, run));
+        }
+        fn stop_sensors(&mut self, pad: PadKey) {
+            self.calls.push(Call::StopSensors(pad));
         }
     }
 
@@ -9133,7 +9242,7 @@ mod tests {
         calls
             .iter()
             .filter_map(|c| match c {
-                Call::Report(id, c) => Some((*id, *c)),
+                Call::Report(id, c, ..) => Some((*id, *c)),
                 _ => None,
             })
             .collect()
@@ -9589,5 +9698,273 @@ mod tests {
         for node in &nodes {
             assert!(acl::is_only_user(&r.backend().acls[node], P1_UID), "{node}");
         }
+    }
+
+    // ---- the sensors on a matched pad (RUY-2332) ---------------------------------------------
+
+    const TURNING: Sensors = Sensors {
+        gyro: [1600, -3, 0],
+        accel: [100, 8000, -100],
+    };
+
+    /// The starts (`+` pad:run) and stops (`-` pad) of reading sensors.
+    fn sensing(calls: &[Call]) -> String {
+        let said = calls.iter().filter_map(|c| match c {
+            Call::StartSensors(pad, run) => Some(format!("+{pad}:{run}")),
+            Call::StopSensors(pad) => Some(format!("-{pad}")),
+            _ => None,
+        });
+        said.collect::<Vec<_>>().join(" ")
+    }
+
+    /// The whole reports: what is pressed, the sensors, the clock.
+    fn whole_reports(calls: &[Call]) -> Vec<(VirtualId, dualsense::Controls, Sensors, u64)> {
+        let whole = calls.iter().filter_map(|c| match c {
+            Call::Report(id, c, s, micros) => Some((*id, *c, *s, *micros)),
+            _ => None,
+        });
+        whole.collect()
+    }
+
+    /// The run in which the sensors of the pad are read now.
+    fn run_of(r: &Router<Fake>, key: PadKey) -> u64 {
+        r.pads[&key].sensing.expect("its sensors are read")
+    }
+
+    /// A frame of the pad's sensors at its time `micros`, as its reader thread hands it on.
+    fn turn(r: &mut Router<Fake>, key: PadKey, sensors: Sensors, micros: u32) {
+        let run = run_of(r, key);
+        r.sensors_at(key, run, sensors, Beat::Stamp(micros), t0());
+    }
+
+    #[test]
+    fn sensors_are_read_only_while_an_app_can_use_them() {
+        let start = t0();
+        let (mut r, a, address) = coming_up(matching(), start);
+        r.udev_event_at(&part_event("add", &address, "pad", 20), start);
+        r.udev_event_at(&part_event("add", &address, "motion", 21), start);
+        assert_eq!(sensing(&r.backend_mut().take()), "", "not ready");
+        r.udev_event_at(&part_event("add", &address, "touchpad", 22), start);
+        assert_eq!(sensing(&r.backend_mut().take()), "+1:1", "ready");
+        r.udev_event_at(&part_event("change", &address, "touchpad", 22), start);
+        app(&mut r, "i1", STK, "p1");
+        r.tick(start + MATCH_DEADLINE);
+        assert_eq!(sensing(&r.backend_mut().take()), "", "already read");
+        r.set_route("overlay", "i1", STK, "p1", SHELL, start);
+        r.set_route("overlay", "i1", STK, "p1", SHELL, start);
+        assert_eq!(sensing(&r.backend_mut().take()), "-1", "held");
+        app(&mut r, "i1", STK, "p1");
+        assert_eq!(sensing(&r.backend_mut().take()), "+1:2", "back in the game");
+        r.set_route("shell", "", "", "p1", SHELL, start);
+        assert_eq!(sensing(&r.backend_mut().take()), "-1", "Home");
+        app(&mut r, "i1", STK, "p1");
+        assert_eq!(sensing(&r.backend_mut().take()), "", "its new pad comes up");
+        let address = address_of(&r, a);
+        nodes_appear(&mut r, &address, 30, start);
+        r.caller_left(SHELL, start);
+        assert_eq!(sensing(&r.backend_mut().take()), "+1:3 -1", "locked");
+    }
+
+    #[test]
+    fn no_sensors_are_read_for_an_xbox_pad_or_a_prepared_one() {
+        let start = t0();
+        // Switched off, and another family: no thread, no node opened.
+        let xbox = |mut r: Router<Fake>, info: PadInfo| {
+            let a = r.add_pad(info, start);
+            sign_in(&mut r, a, "p1");
+            app(&mut r, "i1", STK, "p1");
+            let sysname = sysname_of(r.pads[&a].virt.as_ref().unwrap());
+            r.udev_event_at(&udev("add", &sysname), start);
+            assert!(r.pads[&a].virt.as_ref().is_some_and(|v| v.ready));
+            sensing(&r.backend_mut().take())
+        };
+        assert_eq!(xbox(router(), pad("a")), "");
+        assert_eq!(xbox(matching(), xbox_pad("a")), "");
+        // The Xbox pad that takes the place of a DualSense.
+        let mut r = matching();
+        r.backend_mut().no_uhid = true;
+        assert_eq!(xbox(r, pad("a")), "");
+        // Prepared: ready, and no game yet.
+        let mut r = matching();
+        let a = r.add_pad(pad("a"), start);
+        sign_in(&mut r, a, "p1");
+        assert_eq!(r.prepare_pads(STK, "p1", start), Status::Ok);
+        let address = address_of(&r, a);
+        nodes_appear(&mut r, &address, 20, start);
+        assert_eq!(sensing(&r.backend_mut().take()), "");
+        app(&mut r, "i1", STK, "p1");
+        assert_eq!(sensing(&r.backend_mut().take()), "+1:1");
+        // A pad without a seat has no virtual pad.
+        r.add_pad(pad("b"), start);
+        assert_eq!(sensing(&r.backend_mut().take()), "");
+    }
+
+    #[test]
+    fn each_frame_is_one_report_with_the_latest_buttons_and_the_pads_time() {
+        let (mut r, a, id) = in_game(t0());
+        let rest = dualsense::controls(&PadState::default());
+        let run = run_of(&r, a);
+        r.sensors_at(a, run, Sensors::REST, Beat::Host, t0());
+        r.backend_mut().take();
+        turn(&mut r, a, TURNING, 1_000);
+        let first = whole_reports(&r.backend_mut().take());
+        let [(_, _, _, from)] = first[..] else {
+            panic!("{first:?}");
+        };
+        assert_eq!(first, [(id, rest, TURNING, from)]);
+        // The same values again: the pad still turns, so the time counts.
+        turn(&mut r, a, TURNING, 5_000);
+        assert_eq!(
+            whole_reports(&r.backend_mut().take()),
+            [(id, rest, TURNING, from + 4_000)]
+        );
+        // A button goes out at once, with the last turn rate and no new time.
+        r.input(a, &[press(PadButton::South)]);
+        let south = pressed_south();
+        assert_eq!(
+            whole_reports(&r.backend_mut().take()),
+            [(id, south, TURNING, from + 4_000)]
+        );
+        turn(&mut r, a, Sensors::REST, 9_000);
+        assert_eq!(
+            whole_reports(&r.backend_mut().take()),
+            [(id, south, Sensors::REST, from + 8_000)]
+        );
+    }
+
+    fn pressed_south() -> dualsense::Controls {
+        let mut held = PadState::default();
+        held.apply(press(PadButton::South));
+        dualsense::controls(&held)
+    }
+
+    #[test]
+    fn a_held_pad_that_turned_says_rest_once_and_a_late_frame_changes_nothing() {
+        let (mut r, a, id) = in_game(t0());
+        turn(&mut r, a, TURNING, 1_000);
+        let old = run_of(&r, a);
+        r.backend_mut().take();
+        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        let said = whole_reports(&r.backend_mut().take());
+        let rest = dualsense::controls(&PadState::default());
+        assert!(
+            matches!(said[..], [(i, c, Sensors::REST, _)] if (i, c) == (id, rest)),
+            "{said:?}"
+        );
+        // Its thread was in the middle of a frame.
+        r.sensors_at(a, old, TURNING, Beat::Stamp(5_000), t0());
+        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.tick(t0());
+        assert!(whole_reports(&r.backend_mut().take()).is_empty());
+        // Also when it comes after the game is back: nothing old reaches it.
+        app(&mut r, "i1", STK, "p1");
+        r.sensors_at(a, old, TURNING, Beat::Stamp(9_000), t0());
+        r.input(a, &[press(PadButton::South)]);
+        let said = whole_reports(&r.backend_mut().take());
+        assert!(
+            matches!(said[..], [(_, c, Sensors::REST, _)] if c == pressed_south()),
+            "{said:?}"
+        );
+    }
+
+    #[test]
+    fn a_pad_that_goes_and_comes_back_starts_its_own_run() {
+        let start = t0();
+        let (mut r, a, id) = in_game(start);
+        turn(&mut r, a, TURNING, 1_000);
+        let old = run_of(&r, a);
+        r.backend_mut().take();
+        r.remove_pad_at(a, start);
+        let calls = r.backend_mut().take();
+        assert_eq!(sensing(&calls), format!("-{a}"));
+        assert!(matches!(
+            whole_reports(&calls)[..],
+            [(i, _, Sensors::REST, _)] if i == id
+        ));
+        r.sensors_at(a, old, TURNING, Beat::Stamp(5_000), start);
+        let b = r.add_pad(pad("a"), start);
+        let calls = r.backend_mut().take();
+        assert_eq!(sensing(&calls), format!("+{b}:{}", old + 1));
+        assert!(whole_reports(&calls).is_empty());
+        r.sensors_at(b, old, TURNING, Beat::Stamp(5_000), start);
+        assert!(whole_reports(&r.backend_mut().take()).is_empty());
+        turn(&mut r, b, TURNING, 9_000);
+        assert_eq!(whole_reports(&r.backend_mut().take()).len(), 1);
+    }
+
+    #[test]
+    fn a_seat_that_goes_to_another_pad_takes_its_sensors_and_its_time() {
+        let start = t0();
+        let (mut r, b, id) = seat_2_matched(start);
+        turn(&mut r, b, TURNING, 4_000_000_000);
+        r.backend_mut().take();
+        let c = r.add_pad(pad("c"), start);
+        assert_eq!(join(&mut r, c, "p2"), 2);
+        let calls = r.backend_mut().take();
+        assert!(
+            sensing(&calls).starts_with(&format!("-{b} +{c}:")),
+            "{calls:?}"
+        );
+        let said = whole_reports(&calls);
+        let [(_, _, Sensors::REST, before)] = said[..] else {
+            panic!("the turn of the old pad stays: {said:?}");
+        };
+        // Its first frame has a time that means nothing beside the other pad's.
+        turn(&mut r, c, TURNING, 4_100_000_000);
+        let said = whole_reports(&r.backend_mut().take());
+        assert!(
+            matches!(said[..], [(i, _, TURNING, t)] if i == id && t - before < 60_000_000),
+            "{said:?}"
+        );
+    }
+
+    #[test]
+    fn two_pads_sensors_do_not_mix() {
+        let start = t0();
+        let mut r = matching();
+        let a = r.add_pad(pad("a"), start);
+        let b = r.add_pad(pad("b"), start);
+        sign_in(&mut r, a, "p1");
+        assert_eq!(join(&mut r, b, "p2"), 2);
+        app(&mut r, "i1", STK, "p1");
+        for (key, n) in [(a, 20), (b, 30)] {
+            let address = address_of(&r, key);
+            nodes_appear(&mut r, &address, n, start);
+        }
+        assert_eq!(sensing(&r.backend_mut().take()), format!("+{a}:1 +{b}:2"));
+        turn(&mut r, b, TURNING, 1_000);
+        turn(&mut r, a, Sensors::REST, 1_000);
+        let said: Vec<_> = whole_reports(&r.backend_mut().take())
+            .into_iter()
+            .map(|(id, _, s, _)| (id, s))
+            .collect();
+        let of = |key| virtual_id(&r, key).expect("a virtual pad");
+        assert_eq!(said, [(of(b), TURNING), (of(a), Sensors::REST)]);
+        // Player 2 leaves: only their pad's stops.
+        assert_eq!(r.leave_player(2, start), Status::Ok);
+        assert_eq!(sensing(&r.backend_mut().take()), format!("-{b}"));
+    }
+
+    #[test]
+    fn a_turning_pad_is_nobodys_input() {
+        let (mut r, a, _) = in_game(t0());
+        turn(&mut r, a, TURNING, 1_000);
+        turn(&mut r, a, Sensors::REST, 5_000);
+        assert_eq!(r.take_notices(), []);
+    }
+
+    #[test]
+    fn a_pads_key_is_given_out_before_the_pad_is_added() {
+        // The backend knows the pad by then: a held seat's effect is uploaded to it at once.
+        let start = t0();
+        let (mut r, a, id) = in_game(start);
+        assert_eq!(r.ff_upload(id, 3, &Rumble::default()), Ok(()));
+        r.remove_pad_at(a, start);
+        r.backend_mut().take();
+        let key = r.new_key();
+        r.add_pad_as(key, pad("a"), start);
+        let calls = r.backend_mut().take();
+        assert!(calls.contains(&Call::FfUpload(key, -1, Rumble::default())));
+        assert_ne!(r.new_key(), key);
     }
 }

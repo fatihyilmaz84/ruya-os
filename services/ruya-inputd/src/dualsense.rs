@@ -7,13 +7,15 @@
 //! reports the driver and SDL read, no more. Where a value lies in a report is a fact of the
 //! protocol (the driver's parser shows it); no table or structure is copied.
 //!
-//! Motion and touch are at rest: the physical pad's come with RUY-2332.
+//! Motion is the physical pad's (`sensors`, RUY-2332). Touch is at rest.
 
 use std::fmt;
+use std::time::Instant;
 
 use ruya_pads::bits::Bits;
 
 use crate::pad::{code, PadAxis, PadButton, PadState};
+use crate::sensors::{Beat, Sensors, ONE_G, PER_DEGREE};
 
 pub const NAME: &str = "DualSense Wireless Controller";
 pub const VENDOR: u16 = 0x054c;
@@ -254,16 +256,60 @@ pub fn sticks(state: &PadState) -> [i32; 4] {
 /// pushed all the way.
 pub const STICK_AXES: [u16; 4] = [code::ABS_X, code::ABS_Y, code::ABS_RX, code::ABS_RY];
 
-/// Our calibration makes this many units of the accelerometer one g.
-const ONE_G: i16 = 8192;
 /// A finger that is not there.
 const NO_TOUCH: u8 = 0x80;
 /// Charged (the high half) and full (the low half), so nothing warns about a battery nobody has.
 const BATTERY_FULL: u8 = 0x2a;
 
-/// The whole input report for `state`: motion at rest (the pad lies flat), no finger, the battery
-/// full. `seq` counts the reports, `micros` is the pad's own clock.
-pub fn report(state: &PadState, seq: u8, micros: u64) -> [u8; REPORT_LEN] {
+/// The virtual pad's own clock, which a game divides turns by. It moves with the frames of the
+/// physical pad's sensors, by that pad's own time, so a frame that reaches us late does not count as a
+/// longer one; a report without a frame repeats it. It never goes back: the driver would take that for
+/// a wrap, some 24 minutes forward.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Clock {
+    micros: u64,
+    /// When the last frame came.
+    at: Option<Instant>,
+    /// Its time on the physical pad's clock.
+    stamp: Option<u32>,
+}
+
+impl Clock {
+    pub fn micros(&self) -> u64 {
+        self.micros
+    }
+
+    /// A frame of the sensors came at `now`.
+    pub fn beat(&mut self, beat: Beat, now: Instant) {
+        let stamp = match beat {
+            Beat::Still => return,
+            Beat::Host => None,
+            Beat::Stamp(s) => Some(s),
+        };
+        let since = stamp
+            .zip(self.stamp)
+            .map(|(now, last)| now.wrapping_sub(last))
+            // More than half the clock's range ahead is a step back.
+            .filter(|&d| d <= u32::MAX / 2);
+        self.micros += match since {
+            Some(d) => u64::from(d),
+            None => self
+                .at
+                .map_or(0, |at| now.saturating_duration_since(at).as_micros() as u64),
+        };
+        self.at = Some(now);
+        self.stamp = stamp;
+    }
+
+    /// Another physical pad moves the clock from now on.
+    pub fn another_pad(&mut self) {
+        self.stamp = None;
+    }
+}
+
+/// The whole input report for `state` and `sensors`: no finger, the battery full. `seq` counts the
+/// reports, `micros` is the pad's own clock.
+pub fn report(state: &PadState, sensors: &Sensors, seq: u8, micros: u64) -> [u8; REPORT_LEN] {
     let mut r = [0u8; REPORT_LEN];
     r[0] = REPORT_IN;
     let body = &mut r[1..];
@@ -271,8 +317,9 @@ pub fn report(state: &PadState, seq: u8, micros: u64) -> [u8; REPORT_LEN] {
     body[..6].copy_from_slice(&c[..6]);
     body[6] = seq;
     body[7..11].copy_from_slice(&c[6..]);
-    // Turn rates at 15 to 20 stay 0; x, y, z of the accelerometer follow, y upwards.
-    body[23..25].copy_from_slice(&ONE_G.to_le_bytes());
+    for (i, v) in sensors.gyro.into_iter().chain(sensors.accel).enumerate() {
+        body[15 + 2 * i..17 + 2 * i].copy_from_slice(&v.to_le_bytes());
+    }
     // The clock counts thirds of a microsecond and wraps.
     body[27..31].copy_from_slice(&(micros.wrapping_mul(3) as u32).to_le_bytes());
     body[32] = NO_TOUCH;
@@ -285,10 +332,11 @@ pub fn report(state: &PadState, seq: u8, micros: u64) -> [u8; REPORT_LEN] {
 pub fn feature(id: u8, address: &Address) -> Option<Vec<u8>> {
     let mut d;
     match id {
-        // Calibration: no bias; 540 deg/s is 8838 units, one g 8192.
+        // Calibration: no bias; our units (`sensors`) as they are, told at 540 deg/s and one g.
         0x05 => {
             d = vec![0u8; 41];
-            let (turn, speed) = (8838i16, 540i16);
+            let speed = 540i16;
+            let turn = speed * PER_DEGREE;
             let values = [
                 [0, 0, 0].as_slice(),
                 &[turn, -turn, turn, -turn, turn, -turn],
@@ -349,6 +397,7 @@ pub fn motors(report: &[u8]) -> Option<Motors> {
 mod tests {
     use super::*;
     use crate::pad::{PadInput, STICK_MAX, STICK_MIN, TRIGGER_MAX};
+    use std::time::Duration;
 
     /// What `scripts/vm_uhid_pad.py` sends, which the driver and SDL took on the Dell (06 §1b).
     const DESCRIPTOR: &str = "05010905a10185010501093009310932093509330934150026ff007508950681020600ff0920150026ff00750895018102050109391500250775049501814205091901290f150025017501950f81020600ff0921150026ff007501950d81020600ff0922150026ff0075089534810285020600ff0923150026ff007508952f910285050600ff0935150026ff0075089528b10285080600ff0938150026ff007508952fb10285090600ff0939150026ff0075089513b10285200600ff0930150026ff007508953fb10285220600ff0932150026ff007508953fb10285800600ff0930150026ff007508953fb10285810600ff0931150026ff007508953fb102c0";
@@ -376,7 +425,7 @@ mod tests {
 
     #[test]
     fn the_neutral_report_is_a_pad_nobody_holds() {
-        let r = report(&PadState::default(), 7, 1_000_000);
+        let r = report(&PadState::default(), &Sensors::REST, 7, 1_000_000);
         let mut want = [0u8; 64];
         want[0] = 1;
         want[1..5].fill(128);
@@ -460,9 +509,70 @@ mod tests {
 
     #[test]
     fn the_pads_clock_wraps() {
-        let at = |micros| report(&PadState::default(), 0, micros)[28..32].to_vec();
+        let at = |micros| report(&PadState::default(), &Sensors::REST, 0, micros)[28..32].to_vec();
         assert_eq!(at(1), 3u32.to_le_bytes());
         assert_eq!(at((1 << 32) + 1), 3u32.to_le_bytes());
+    }
+
+    #[test]
+    fn the_sensors_are_in_the_report_beside_the_buttons() {
+        let sensors = Sensors {
+            gyro: [0x0102, -2, 3],
+            accel: [-4, 0x0506, i16::MIN],
+        };
+        let r = report(
+            &state(&[PadInput::Button(PadButton::South, true)]),
+            &sensors,
+            0,
+            0,
+        );
+        assert_eq!(hex(&r[16..28]), "0201feff0300fcff06050080");
+        let mut rest = report(&PadState::default(), &Sensors::REST, 0, 0);
+        rest[8] |= 1 << 5;
+        rest[16..28].copy_from_slice(&r[16..28]);
+        assert_eq!(r, rest, "nothing else moves");
+    }
+
+    /// What the driver makes of our turn rates: raw x (1080 x 1024) / (what +540 and -540 deg/s are).
+    #[test]
+    fn the_calibration_gives_our_units_back_without_a_remainder() {
+        let d = feature(5, &Address::made(1, 1)).expect("calibration");
+        let at = |i: usize| i64::from(i16::from_le_bytes([d[i], d[i + 1]]));
+        for axis in 0..3 {
+            let span = at(7 + 4 * axis) - at(9 + 4 * axis);
+            let speed = at(19) + at(21);
+            assert_eq!((speed * 1024 % span, speed * 1024 / span), (0, 64));
+            assert_eq!(at(23 + 4 * axis) - at(25 + 4 * axis), 2 * 8192);
+        }
+    }
+
+    #[test]
+    fn the_clock_follows_the_physical_pads_and_never_goes_back() {
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        let mut c = Clock::default();
+        let mut at = |beat, ms| {
+            c.beat(beat, after(ms));
+            c.micros()
+        };
+        assert_eq!(at(Beat::Host, 0), 0);
+        // The pad's time is not known yet: ours.
+        assert_eq!(at(Beat::Stamp(u32::MAX - 999), 4), 4_000);
+        // From here on the pad's own, across its wrap, however late the frame comes.
+        assert_eq!(at(Beat::Stamp(3_000), 30), 8_000);
+        assert_eq!(at(Beat::Stamp(7_000), 31), 12_000);
+        // Nothing measured: it stands still.
+        assert_eq!(at(Beat::Still, 33), 12_000);
+        assert_eq!(at(Beat::Stamp(11_000), 35), 16_000);
+        // A gap (held): our own time since the last frame, not the pad's.
+        assert_eq!(at(Beat::Host, 1_035), 1_016_000);
+        assert_eq!(at(Beat::Stamp(500_000), 1_039), 1_020_000);
+        // A step back of the pad's clock is not a step of an hour.
+        assert_eq!(at(Beat::Stamp(400_000), 1_043), 1_024_000);
+        // Another pad's time has nothing to do with this one's.
+        c.another_pad();
+        c.beat(Beat::Stamp(90_000_000), after(1_050));
+        assert_eq!(c.micros(), 1_031_000);
     }
 
     #[test]
@@ -472,7 +582,7 @@ mod tests {
         // Calibration as the stand-in's.
         assert_eq!(
             hex(&feature(5, &a).expect("calibration")),
-            "0500000000000086227add86227add86227add1c021c02002000e0002000e0002000e0000000000000"
+            "05000000000000c02140dec02140dec02140de1c021c02002000e0002000e0002000e0000000000000"
         );
         let address = feature(9, &a).expect("address");
         assert_eq!(address.len(), 20);
