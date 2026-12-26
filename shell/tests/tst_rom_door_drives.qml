@@ -950,7 +950,7 @@ Item {
             GameData.addLocation("vol-stick-2")
             tryVerify(() => row("vol-stick") !== null && !row("vol-stick").dimmed && row("vol-stick-2").dimmed, 3000)
             shoot("add-choose")
-            for (let i = 0; i < 5 && !row("vol-card").activeFocus; ++i)
+            for (let i = 0; i < 5 && !row("vol-card")?.activeFocus; ++i)     // at 200 % the list builds a row when it comes into sight
                 keyClick(Qt.Key_Down)
             verify(row("vol-card").activeFocus)
             shoot("add-choose-dimmed")
