@@ -7,7 +7,7 @@
 //! `GameDataManage` here, RUY-1677), and what GameData1 announces reaches the apps through one
 //! follower ([`watch_gamedata`] reads it off the bus, [`follow_gamedata`] runs
 //! `roms_manage::Follower` and sends its signals). Two orders matter here and nowhere else:
-//! - A request (`StartImport`, `Delete`, `Play`, `ChooseDefaultApp`) replies with its id first; the core keeps its
+//! - A request (`StartImport`, `Delete`, `Play`, `ChooseDefaultApp`, `Move`, `AddLocation`, `RemoveLocation`) replies with its id first; the core keeps its
 //!   `ManageResponse` back until that reply was sent (`roms_manage::replied`, through zbus's
 //!   `ResponseDispatchNotifier`), whoever drains the outbox.
 //! - A dict or a value argument is converted (bounded, then copied: `limits::MANAGE_ARGS`) only
@@ -528,6 +528,49 @@ macro_rules! roms_manage_interface {
                 #[zbus(connection)] conn: &Connection,
             ) -> (String, ResponseDispatchNotifier<String>) {
                 self.request(Asked::StartImport(&args), &header, conn).await
+            }
+
+            /// As [`Self::delete`]: the shell's card counts the games itself (GameData1's CountMove).
+            #[zbus(name = "Move")]
+            async fn move_entries(
+                &self,
+                filter: Dict,
+                location: &str,
+                args: Dict,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, ResponseDispatchNotifier<String>) {
+                let asked = Asked::Move {
+                    filter: &filter,
+                    location,
+                    args: &args,
+                };
+                self.request(asked, &header, conn).await
+            }
+
+            /// As [`Self::delete`]: the player chooses the drive, the app names none.
+            async fn add_location(
+                &self,
+                args: Dict,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, ResponseDispatchNotifier<String>) {
+                self.request(Asked::AddLocation(&args), &header, conn).await
+            }
+
+            /// As [`Self::delete`].
+            async fn remove_location(
+                &self,
+                location: &str,
+                args: Dict,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, ResponseDispatchNotifier<String>) {
+                let asked = Asked::RemoveLocation {
+                    location,
+                    args: &args,
+                };
+                self.request(asked, &header, conn).await
             }
 
             /// As [`Self::delete`]: the door only forwards; the shell starts the game (A12.1 point 2).

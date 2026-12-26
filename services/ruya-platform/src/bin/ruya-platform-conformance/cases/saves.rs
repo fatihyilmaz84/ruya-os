@@ -8,7 +8,10 @@ use ruya_platform::mock::saves::{
 };
 use ruya_platform::Status;
 
-use super::{on_zero, App, Case, Ctx, LIST_SYSTEMS, MANAGE_CALLS, MISSING, OTHER_PROFILE, PROFILE};
+use super::{
+    on_zero, refused_every_manage_call, App, Case, Ctx, LIST_SYSTEMS, MISSING, OTHER_PROFILE,
+    PROFILE,
+};
 use crate::cases::{CLEAR, REGISTER, SET, UNSANDBOXED};
 use crate::peer::Peer;
 
@@ -321,17 +324,7 @@ pub const CASES: &[Case] = &[
     Case {
         name: "the-saves-app-is-not-allowed-on-the-rom-door",
         covers: &[LIST_SYSTEMS, LIST_GAMES],
-        run: |ctx| {
-            // Half the calls each, within the caller's burst.
-            let half = MANAGE_CALLS.len().div_ceil(2);
-            for calls in MANAGE_CALLS.chunks(half) {
-                let mut app = ctx.launched_saves_app()?;
-                for (element, command) in calls {
-                    ctx.roms(&mut app, &on_zero(command), element, Status::NotAllowed)?;
-                }
-            }
-            Ok(())
-        },
+        run: |ctx| refused_every_manage_call(ctx, Ctx::launched_saves_app),
     },
     Case {
         name: "a-denied-key-or-another-profile-shuts-the-saves-door",

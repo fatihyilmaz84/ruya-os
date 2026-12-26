@@ -87,7 +87,7 @@ drive name is "the drive". In Turkish a drive name never takes a suffix: "SANDIS
 | `ok` without a job | These games are already there. | Bu oyunlar zaten orada. |
 | `not-allowed` | This profile can't move games. | Bu profil oyun taşıyamaz. |
 | `not-found` | These games are no longer in the library. | Bu oyunlar artık kitaplıkta değil. |
-| `unavailable` | The drive is not connected. | Sürücü bağlı değil. |
+| `unavailable` | These games can't be moved now. Check that their drive is connected and not locked. | Bu oyunlar şu anda taşınamıyor. Sürücülerinin bağlı ve kilitsiz olduğundan emin olun. |
 | `read-only` | The drive is read-only. | Sürücü salt okunur. |
 | `busy` | Other games are being moved. Try again when that is done. | Başka oyunlar taşınıyor. Bitince yeniden deneyin. |
 | `failed` | The move could not start. Try again. | Taşıma başlatılamadı. Yeniden deneyin. |
@@ -161,7 +161,8 @@ Contract:
 
 - `CountMove` (RUY-2290, RUY-2307, built) has `need`, the room to compare with a location's `free`, and `from` (one location, or several) for "from this console", and its `entries` and
   `bytes` leave out the games counted in `away`, as the boards assume. It also counts `readonly`, the games on a drive
-  that cannot be written to, and `away` has those whose folder is gone from a connected drive: no board has words for either.
+  that cannot be written to, and `away` has those whose folder is gone from a connected drive. No board has words for either;
+  the built card says both in a line of its own (`04-design-system.md` 5.18).
 - `ShowImport` (RUY-2058) must also open the result of a move or a check: an app never gets `JobProblems`.
 - A check's problem can name a 32-character folder. The sheet then says "A PlayStation game"; the first file's name
   from the service would be better.

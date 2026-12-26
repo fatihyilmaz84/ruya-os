@@ -35,6 +35,7 @@ public:
     void locationDrives(quint64 call) override;
     void addLocation(quint64 call, const QString &volume, const QString &owner) override;
     void removeLocation(quint64 call, const QString &location) override;
+    void countMove(quint64 call, const QVariantMap &filter, const QString &location) override;
     void move(quint64 call, const QVariantMap &filter, const QString &location, const QString &owner) override;
 
 private slots:

@@ -2,11 +2,11 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// The one card about a drive that holds games (04 §5.18 "Cards", 02 §1.12, RUY-2296): "Use SANDISK for games?" and "Stop
-// using SANDISK for games?". Settings > Storage opens it; an app's request (RUY-2290) gets the same card over that app, with
+// The one card about games on drives (04 §5.18 "Cards", 02 §1.12, RUY-2296): "Use SANDISK for games?", "Stop
+// using SANDISK for games?" and "Move 120 games to SANDISK?". Settings > Storage opens the first two; an app's request (RUY-2290,
+// ManageDrive) gets the same card over that app, with
 // "Asked by <app>." (`appName`), which is why it is a RomDoorDialog. In order: the title, the facts, what happens, who asks,
-// then the safe button (first, focused; Back is that button) and the one that acts. An action is one entry of `words`:
-// Move becomes the next.
+// then the safe button (first, focused; Back is that button) and the one that acts. An action is one entry of `words`.
 //
 // Steps: "ask"; "pin" (a profile that is not an admin's enters an admin's PIN, PinPad.approve(); the card hides); "busy"
 // (the call is on its way, minutes for a slow drive: both buttons are dimmed and Back does nothing); "refused" (the title
@@ -17,31 +17,61 @@ import RuyaShell
 // have the same volume id. A location's id is its own, so the question to stop using it stays. `lookFor` is the way to "Look for new games", which asks nothing but the PIN.
 //
 //   openAdd(volume, name)  openRemove(location, name, games)  lookFor(volume, name)   games: -1 while it is not known
+//   openMove(filter, move) `move` is GameDriveText.moveWords' map; with nothing to act on it (no room, a game is open) there is
+//                          Cancel alone
+//   again(move), recount(games)  other numbers for the question that is up. When the card says something else by them, the focus is
+//                          back on Cancel
+//   counting               its owner reads the numbers again. A confirmation then waits for them (`waiting`), and is sent only when they
+//                          are the ones the player confirmed; else the question is asked again
+//   moveStopped(status)    "in-use" or "no-space": the answer of a move whose numbers were right when it was asked. The card stays "busy"
+//                          until its owner says again(move)
+//   held                   it is hidden and stays as it is (an app's card under the Hub)
+//   mayAct                 asked at the confirmation and at Try again: false, and nothing is called (its owner closes the card)
+//   refusesHere            false: a refusal closes the card, and its owner words it
 //   closed()               for any reason; the focus is back on what had it, when that can still take it
+//   outcome                how it ended, { status, job }: "ok", the word of the refusal it closed with, or "cancelled"
 RomDoorDialog {
     id: card
 
-    property string action: "add"           // "add" | "remove" | "look"
-    property string target: ""              // the volume ("add", "look") or the location ("remove")
+    property string action: "add"           // "add" | "remove" | "look" | "move"
+    property string target: ""              // the volume ("add", "look") or the location ("remove", "move")
     property real asked: 0                  // the token of the call that is on its way for this card, 0 for none
     property string driveName: ""
     property int games: -1
     property string step: "ask"             // "ask" | "pin" | "busy" | "refused"
-    property string refusalText: ""
-    property bool mayRetry: false
+    property string refusedWith: ""         // the status it was refused with
+    property bool counting: false
+    property bool waiting: false
+    property bool stopped: false            // the service refused the move, and the numbers that say why are read
+    property string agreed: ""              // the `numbers` the player confirmed
     property Item returnTo: null
+    property bool opened: false
+    property bool held: false
+    property var mayAct: null
+    property bool refusesHere: true
+    property var filter: ({})
+    property var move: null
+    property var outcome: ({ status: "cancelled", job: "" })
+
+    shown: opened && !held
 
     signal closed()
+    signal moveStopped(string status)
 
     readonly property bool busy: step === "busy"
     readonly property bool refused: step === "refused"
-    readonly property bool goOffered: !refused || mayRetry      // not `visible`: that is false while the card fades in
+    readonly property bool goOffered: refused ? refusal.retry : words.go !== ""      // not `visible`: that is false while the card fades in
+
+    // What the card says will move, or be removed.
+    readonly property string numbers: action === "move" ? JSON.stringify(moveWords) : String(games)
 
     // ---- the words, per action ----
+    readonly property var refusal: action === "remove" ? GameDriveText.removeRefusal(refusedWith) : GameDriveText.addRefusal(refusedWith)
     readonly property string shownName: GameDriveText.driveName(driveName)
-    readonly property var words: action === "remove" ? removeWords : addWords
+    readonly property var words: action === "remove" ? removeWords : action === "move" && move ? moveWords : addWords
+    readonly property var moveWords: Object.assign({ working: qsTr("Move", "Move games to another place"), kind: "neutral" }, move ? GameDriveText.moveWords(move) : {})
     readonly property var removeWords: ({
-        title: refused ? qsTr("%1 is still in use for games") : qsTr("Stop using %1 for games?"),
+        title: (refused ? qsTr("%1 is still in use for games") : qsTr("Stop using %1 for games?")).arg(shownName),
         facts: games > 0 ? qsTr("Its %n game(s) leave the library, for every profile.", "", games) : "",
         body: games === 0 ? qsTr("Nothing on the drive changes.")
             : qsTr("The files stay on the drive, and your saves on this console. Use the drive for games again to add them back. Pins, names, matches and apps you chose for these games are lost."),
@@ -50,8 +80,8 @@ RomDoorDialog {
         kind: "danger"
     })
     readonly property var addWords: ({
-        title: refused ? qsTr("%1 can't be used for games") : qsTr("Use %1 for games?"),
-        facts: qsTr("You can play games from it."),
+        title: (refused ? qsTr("%1 can't be used for games") : qsTr("Use %1 for games?")).arg(shownName),
+        facts: qsTr("You can move games to it and play them from it."),
         body: busy ? qsTr("This can take a few minutes. Keep the drive connected.")
             : qsTr("A folder for games is added; nothing else on the drive changes. Games from another RuyaOS console join your library. Keep the drive connected while you play."),
         go: qsTr("Use for games"),
@@ -71,6 +101,37 @@ RomDoorDialog {
     function lookFor(volume, name) {
         open("look", volume, name, -1)
     }
+    function openMove(what, count) {
+        filter = what
+        move = count
+        open("move", count.to, "", -1)
+    }
+    function again(other) {
+        const was = numbers
+        move = other
+        renumbered(was)
+    }
+    function recount(count) {
+        const was = numbers
+        games = count
+        renumbered(was)
+    }
+    function renumbered(was) {
+        if (waiting) {
+            waiting = false
+            send()
+        } else if (stopped) {
+            ask()
+        } else if (step === "ask" && numbers !== was && shown) {
+            present()
+        }
+    }
+    function ask() {
+        stopped = false
+        step = "ask"
+        if (shown)
+            present()
+    }
     function open(what, id, name, count) {
         returnTo = Window.activeFocusItem
         action = what
@@ -78,10 +139,12 @@ RomDoorDialog {
         driveName = name
         games = count
         step = "ask"
-        shown = true
+        stopped = false
+        outcome = { status: "cancelled", job: "" }
+        opened = true
         if (what === "look")
             go()
-        else
+        else if (shown)
             present()
     }
     // The host of an app's request calls it each time the card shows.
@@ -92,9 +155,10 @@ RomDoorDialog {
             goButton.forceActiveFocus()
     }
     function close() {
-        if (!shown)
+        if (!opened)
             return
-        shown = false
+        opened = false
+        waiting = false
         release()
         const back = returnTo
         returnTo = null
@@ -119,6 +183,7 @@ RomDoorDialog {
 
     // ---- acting ----
     function go() {
+        agreed = numbers
         step = "pin"
         pad.approve()
     }
@@ -133,38 +198,63 @@ RomDoorDialog {
         }
         send()
     }
+    function focusGo() {
+        if (shown)                          // not from under the Hub
+            goButton.forceActiveFocus()
+    }
     function send() {
+        if (mayAct && !mayAct())
+            return
+        if (counting) {
+            waiting = true
+            step = "ask"
+            focusGo()
+            return
+        }
+        if (numbers !== agreed) {
+            ask()
+            return
+        }
         step = "busy"
-        goButton.forceActiveFocus()
-        asked = action === "remove" ? GameDrives.remove(target, driveName) : GameDrives.add(target, driveName, "add", true)
+        focusGo()
+        asked = action === "move" ? GameDrives.move(filter, target)
+            : action === "remove" ? GameDrives.remove(target, driveName) : GameDrives.add(target, driveName, "add", true)
         if (asked === 0)                    // somebody else's is on its way for this drive
             refuse("busy")
     }
     Connections {
         target: GameDrives
-        function onAnswered(token, status) {
-            if (token !== card.asked)
-                return
-            card.asked = 0
-            if (status === "ok")
-                card.close()
-            else
-                card.refuse(status)
+        function onAnswered(token, status, job) {
+            if (token === card.asked)
+                card.answered(status, job)
+        }
+    }
+    function answered(status, job) {
+        asked = 0
+        if (action === "move" && (status === "in-use" || status === "no-space")) {
+            stopped = true
+            moveStopped(status)
+        } else if (status === "ok" || !refusesHere || (action === "remove" && status === "not-found")) {     // gone already: done
+            outcome = { status: status, job: job }
+            close()
+        } else {
+            refuse(status)
         }
     }
     function refuse(status) {
-        const refusal = action === "remove" ? GameDriveText.removeRefusal(status) : GameDriveText.addRefusal(status)
-        refusalText = refusal.text
-        mayRetry = refusal.retry
+        outcome = { status: status, job: "" }
+        refusedWith = status
         step = "refused"
-        Sfx.error()
-        safeButton.forceActiveFocus()
+        if (shown) {
+            Sfx.error()
+            present()
+        }
     }
     Connections {
         target: Storage
         // "busy": the answer of the call says it.
         function onVolumeGone(id) {
-            if (!card.shown || card.busy || card.action === "remove" || id !== card.target)
+            if (!card.opened || card.busy || (card.action !== "add" && card.action !== "look") || id !== card.target)
                 return
             pad.close()
             if (card.action === "look") {
@@ -199,7 +289,7 @@ RomDoorDialog {
 
     Line {
         objectName: "gameDriveTitle"
-        text: card.words.title.arg(card.shownName)
+        text: card.words.title
         font.pixelSize: (card.compact ? card.compactTitle : Theme.typeTitle) * card.u
         font.weight: Theme.weightDemiBold
         Accessible.role: Accessible.StaticText
@@ -208,12 +298,19 @@ RomDoorDialog {
     Line {
         objectName: "gameDriveFacts"
         visible: text !== ""
-        text: card.refused ? card.refusalText : card.words.facts
+        text: card.refused ? card.refusal.text : card.words.facts
     }
     Line {
         objectName: "gameDriveBody"
         visible: !card.refused
-        text: card.words.body
+        // At the largest size the question to move leaves out how a move works.
+        text: card.compact && card.goOffered ? card.words.brief ?? card.words.body : card.words.body
+        color: Theme.textDim
+    }
+    Line {
+        objectName: "gameDriveLeft"
+        visible: !card.refused && text !== ""
+        text: card.words.left ?? ""
         color: Theme.textDim
     }
     Line {
@@ -244,12 +341,12 @@ RomDoorDialog {
         DialogButton {
             id: goButton
             objectName: "gameDriveGo"
-            visible: card.goOffered
+            visible: card.goOffered || card.busy
             u: card.u
             maxWidth: card.contentWidth - safeButton.naturalWidth - Theme.spaceM * card.u
             width: card.stacked ? card.contentWidth : implicitWidth
             kind: card.refused ? "neutral" : card.words.kind
-            dimmed: card.busy
+            dimmed: card.busy || card.waiting
             text: card.refused ? qsTr("Try again") : card.busy ? card.words.working : card.words.go
             // An admin's word was given for this card already.
             onActivated: card.refused ? card.send() : card.go()

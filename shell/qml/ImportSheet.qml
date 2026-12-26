@@ -18,8 +18,8 @@ import RuyaShell
 //
 // The answer (Platform.answerImport) is sent once, when the sheet leaves: Import answered "ok" -> "ok" with the job's
 // id and the info toast "Importing from %1"; Back, Cancel or Close -> "cancelled", or, after Import itself was refused,
-// that word ("busy", "not-found"; anything else "failed"): the sheet stays on Import's message until the player closes
-// it. While Import is on its way (`sending`) Back, Cancel, a toggle and Import do nothing. The request closed by the
+// what the message says: "busy", "not-found" only when the drive went, else "failed" (Import's own "not-found" is also a
+// drive that is still there). The sheet stays on that message until the player closes it. While Import is on its way (`sending`) Back, Cancel, a toggle and Import do nothing. The request closed by the
 // service (ManageClosed) or a profile switch: the sheet goes without an answer. Every way out goes through leave(),
 // which drops the held scan (ImportSession.cancel()). Guide passes through (the Hub opens, the sheet is held and keeps
 // its scan).
@@ -385,11 +385,13 @@ FocusScope {
         view = liveView
         placeFocus()
     }
-    // The word a close answers: "cancelled", or Import's own refusal.
+    // The word a close answers: "cancelled", or after a refused Import what the sheet says of it.
     function closeWord() {
         if (importStatus === "")
             return "cancelled"
-        return importStatus === "busy" || importStatus === "not-found" ? importStatus : "failed"
+        if (view === "gone")
+            return "not-found"
+        return importStatus === "busy" ? "busy" : "failed"
     }
     function back() {
         if (sending)

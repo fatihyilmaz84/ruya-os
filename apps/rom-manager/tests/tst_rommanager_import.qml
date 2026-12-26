@@ -175,7 +175,7 @@ Item {
 
         // What a refused StartImport says, by the word the door sent (04 §5.6 "Import").
         readonly property var refusals: [
-            { status: "unavailable", en: "No drive is plugged in.", tr: "Takılı bir sürücü yok." },
+            { status: "not-found", en: "The drive was unplugged.", tr: "Sürücü çıkarıldı." },
             { status: "rate-limited", en: "Wait a moment before importing again.", tr: "Yeniden içe aktarmadan önce biraz bekleyin." },
             { status: "not-allowed", en: "This profile can't import games.", tr: "Bu profil oyun içe aktaramaz." },
             { status: "failed", en: "Something went wrong. Try again.", tr: "Bir şeyler ters gitti. Yeniden deneyin." }
@@ -234,18 +234,19 @@ Item {
             tryCompare(startSpy, "count", 1)
             tryVerify(() => !caption.visible, 2000, "an accepted ask clears the caption")
 
-            // The shell's sheet is answered afterwards: "unavailable" (the drive went) is a caption, the player cancelling
+            // The shell's sheet is answered afterwards: "not-found" (the drive went) is a caption, the player cancelling
             // the sheet and a good answer are not.
             verify(RomsManage.mockAnswer("cancelled"))
             wait(50)
             verify(!caption.visible, "cancelled is no refusal")
             keyClick(Qt.Key_Return)
             tryCompare(startSpy, "count", 2)
-            verify(RomsManage.mockAnswer("unavailable"))
-            tryVerify(() => caption.visible, 2000, "unavailable after the sheet")
-            compare(caption.text, "No drive is plugged in.")
+            verify(!RomsManage.mockAnswer("unavailable"), "an import never ends with it (Platform1.xml, ManageResponse)")
+            verify(RomsManage.mockAnswer("not-found"))
+            tryVerify(() => caption.visible, 2000, "not-found after the sheet")
+            compare(caption.text, "The drive was unplugged.")
             hooks.setLanguage("tr")
-            tryCompare(caption, "text", "Takılı bir sürücü yok.")
+            tryCompare(caption, "text", "Sürücü çıkarıldı.")
         }
 
         // A red caption means this drive just refused: it goes with the drive (and a new one starts clean), and the

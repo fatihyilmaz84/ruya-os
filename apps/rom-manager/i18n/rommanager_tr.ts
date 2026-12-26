@@ -779,8 +779,8 @@
     </message>
     <message>
         <location line="+6"/>
-        <source>No drive is plugged in.</source>
-        <translation>Takılı bir sürücü yok.</translation>
+        <source>The drive was unplugged.</source>
+        <translation>Sürücü çıkarıldı.</translation>
     </message>
     <message>
         <location line="+1"/>

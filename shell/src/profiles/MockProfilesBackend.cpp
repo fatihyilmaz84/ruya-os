@@ -299,6 +299,14 @@ void MockProfilesBackend::setPin(const QString &id, const QString &oldPin, const
     reply(QStringLiteral("ok"));
 }
 
+void MockProfilesBackend::setRole(const QString &id, const QString &role)
+{
+    if (Entry *entry = find(id)) {
+        entry->info.role = role;
+        publishList();
+    }
+}
+
 void MockProfilesBackend::renameProfile(const QString &actorId, const QString &actorPin, const QString &id,
                                         const QString &name)
 {

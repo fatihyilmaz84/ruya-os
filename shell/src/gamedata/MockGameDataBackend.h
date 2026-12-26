@@ -45,6 +45,7 @@ public:
     void locationDrives(quint64 call) override;
     void addLocation(quint64 call, const QString &volume, const QString &owner) override;
     void removeLocation(quint64 call, const QString &location) override;
+    void countMove(quint64 call, const QVariantMap &filter, const QString &location) override;
     void move(quint64 call, const QVariantMap &filter, const QString &location, const QString &owner) override;
 
     // Tests only. Every call after this answers `status` and changes nothing ("busy", "failed",
@@ -66,8 +67,8 @@ public:
     // {op: "list", filter, offset, limit}, {op: "systems"}, {op: "scan", volume},
     // {op: "scanResult", scan}, {op: "cancelScan", scan}, {op: "import", volume, owner, args},
     // {op: "listJobs"}, {op: "jobProblems", job}, {op: "cancelJob", job, profile, admin}, {op: "importAvailable"},
-    // {op: "locations"}, {op: "locationDrives"}, {op: "addLocation", volume, owner}, {op: "removeLocation", location}
-    // or {op: "move", filter, location, owner}.
+    // {op: "locations"}, {op: "locationDrives"}, {op: "addLocation", volume, owner}, {op: "removeLocation", location},
+    // {op: "countMove", filter, location} or {op: "move", filter, location, owner}.
     QVariantList calls() const { return m_calls; }
     void reset();
 
@@ -92,12 +93,16 @@ public:
     // the first one.
     void swapDrive(const QString &volume);
     // What ListLocations says of a location on `volume`, each only when given: `name` (default "Mock drive"), `entries`
-    // and `bytes` in place of what the collection holds there.
+    // and `bytes` in place of what the collection holds there, `free` (also for a move to it).
     void setDriveFacts(const QString &volume, const QVariantMap &facts) { m_driveFacts.insert(volume, facts); }
     // The next checks also find this, on any location's drive, and so there is one for a drive with nothing left on it:
     // `problems` (JobProblems' records), `total` (how many there are, when more than those), `duplicates`, and `added`
     // and `bytes` for games the collection does not hold. An empty map ends it.
     void setCheck(const QVariantMap &check) { m_check = check; }
+    // The entries that are open in an app: Move of one of them is "in-use".
+    void setOpen(const QStringList &ids) { m_open = ids; }
+    // Something else fills the target of the next moves once they run: only `bytes` are left for their games; 0 ends it.
+    void fillDuringMove(quint64 bytes) { m_leftDuringMove = bytes; }
     // The free bytes of "internal" that ListLocations reports, and that a move to it has.
     void setFree(quint64 bytes) { m_free = bytes; }
     void setImportAvailable(bool available);
@@ -147,11 +152,29 @@ private:
         QStringList placed;
     };
 
+    // What a Move of some entries to a location would move (CountMove's values), and those records.
+    struct MoveTally
+    {
+        quint32 entries = 0;
+        quint64 bytes = 0;
+        quint64 need = 0;
+        quint32 away = 0;
+        quint32 readOnly = 0;
+        QString from;
+        QList<QVariantMap> going;
+        QList<QPair<QVariantMap, QString>> staying; // an entry on a drive that is not there or read-only, and the problem's code
+    };
+
     template<typename F> void later(F &&reply);
     // Where the entry `id` is: "internal", or a location's id.
     QString placeOf(const QString &id) const { return m_places.value(id, QStringLiteral("internal")); }
-    // What Move answers for a filter that is well formed.
-    QString moveStatus(const QString &location, const QString &owner) const;
+    // What Move and CountMove say of the target: "ok", "invalid-argument", "not-found", "unavailable" or "read-only".
+    QString targetStatus(const QString &location) const;
+    // What Move answers for entries that the filter takes; `tally` is of them.
+    QString moveStatus(const MoveTally &tally, const QString &location) const;
+    MoveTally tallyOf(const QList<QVariantMap> &taken, const QString &location) const;
+    // The bytes that are free at a location.
+    quint64 freeAt(const QString &location) const;
     // The job `first` of `owner` runs, with `m_steps` to come; `reply` is the call's answer.
     void startJob(const QString &owner, const QVariantMap &first, const std::function<void()> &reply);
     // The location whose drive is `volume`, or null.
@@ -200,6 +223,8 @@ private:
     int m_scans = 0;
     QStringList m_unplugged;
     quint64 m_free = 0;
+    quint64 m_leftDuringMove = 0;   // 0: nothing fills the target
+    QStringList m_open;
     QVariantMap m_drives;
     QHash<QString, QVariantMap> m_driveFacts;
     QVariantMap m_check;

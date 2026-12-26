@@ -293,6 +293,12 @@ void Profiles::mockSetAvailable(bool available)
     emit availableChanged();
 }
 
+void Profiles::mockSetRole(const QString &id, const QString &role)
+{
+    if (auto *mock = qobject_cast<MockProfilesBackend *>(m_backend.get()))
+        mock->setRole(id, role);
+}
+
 void Profiles::mockFailGuests(const QString &method, const QString &status, int times)
 {
     if (auto *mock = qobject_cast<MockProfilesBackend *>(m_backend.get()))

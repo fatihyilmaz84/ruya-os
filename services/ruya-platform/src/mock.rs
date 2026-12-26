@@ -1340,6 +1340,38 @@ impl MockGameData {
         Status::Ok
     }
 
+    /// The shell's AddLocation: the location on a drive is there, announced; one that is there stays as it is.
+    fn add_drive(&self) -> Result<(), Status> {
+        let before = self
+            .with_manage(|m| std::mem::replace(&mut m.drive, MockDrive::Present))
+            .map_err(|_| Status::Failed)?;
+        if before != MockDrive::Present {
+            self.tell(Announced::LocationsChanged);
+        }
+        Ok(())
+    }
+
+    /// The shell's RemoveLocation of `location`: its entry leaves the collection, both announced.
+    fn remove_drive(&self, location: &str) -> Result<(), Status> {
+        let has_drive = self.with_manage(|m| m.drive != MockDrive::None);
+        if location != DRIVE_LOCATION || has_drive != Ok(true) {
+            return Err(Status::NotFound);
+        }
+        let on_it: Vec<String> = match self.entries.lock() {
+            Ok(entries) => entries
+                .iter()
+                .filter(|e| e.location == DRIVE_LOCATION)
+                .map(|e| e.id.clone())
+                .collect(),
+            Err(_) => return Err(Status::Failed),
+        };
+        self.delete(&on_it);
+        match self.set_drive_location("none", "") {
+            Status::Ok => Ok(()),
+            status => Err(status),
+        }
+    }
+
     /// GameData1's name gets a new owner (its state stays): the door re-reads.
     pub fn restart(&self) {
         eprintln!("ruya-platform-mock: GameData1 has a new owner");
@@ -2192,9 +2224,11 @@ impl MockIface {
     }
 
     /// `AnswerManage`: with "ok", a delete takes the request's entries out (announced), a
-    /// start-import starts a job for the request's profile, a choose-default-app chooses the
+    /// start-import and a move start a job for the request's profile, an add-location and a
+    /// remove-location change the mock's one drive, a choose-default-app chooses the
     /// system's next app and a play changes nothing (the launch is the shell's); then the door's `answer`, as
-    /// Manage.AnswerManage. The answer's status and the job ("" for none).
+    /// Manage.AnswerManage. The answer's status and the job ("" for none); a location the mock has not is
+    /// `not-found`, and the request stays open.
     fn answer(&self, request: &str, status: &str) -> (Status, String) {
         let Ok(request) = arg(request, crate::limits::MAX_REQUEST) else {
             return (Status::InvalidArgument, String::new());
@@ -2208,6 +2242,19 @@ impl MockIface {
         };
         let mut job = String::new();
         if status == Status::Ok.as_str() {
+            let location = match p.args.get("location") {
+                Some(ArgValue::Str(id)) => id.as_str(),
+                _ => "",
+            };
+            let changed = match p.action.as_str() {
+                "move" => self.gd.start_move(&p.profile, location).map(|id| job = id),
+                "add-location" => self.gd.add_drive(),
+                "remove-location" => self.gd.remove_drive(location),
+                _ => Ok(()),
+            };
+            if let Err(status) = changed {
+                return (status, String::new());
+            }
             match (p.action.as_str(), p.args.values().next()) {
                 ("delete", Some(ArgValue::Strs(ids))) => {
                     self.gd.delete(ids);
@@ -3749,6 +3796,27 @@ mod tests {
         assert_eq!(served(&back), (to_console, 0, 0, 0));
         let imported = format!("rom-import finished add {MOCK_DRIVE} internal");
         assert_eq!(served(&import), (imported, 0, 0, 2));
+    }
+
+    /// RUY-2290: the shell's part of an add-location and a remove-location in the mock: the one drive comes
+    /// without a game, and goes with the games on it.
+    #[test]
+    fn the_mocks_drive_is_added_and_removed_with_its_games() {
+        use futures_lite::future::block_on;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let gd = collection(&dir);
+        let places = || block_on(gd.list_locations()).expect("listed").len();
+        let games = || {
+            let all = ManageFilter::default();
+            block_on(gd.manage_list(&all, 0, 10)).expect("listed").len()
+        };
+        assert_eq!(gd.remove_drive(DRIVE_LOCATION), Err(Status::NotFound));
+        assert_eq!((gd.add_drive(), places(), games()), (Ok(()), 2, 3));
+        assert_eq!(gd.set_drive_location("present", CART), Status::Ok);
+        assert_eq!(gd.remove_drive(INTERNAL), Err(Status::NotFound));
+        assert_eq!((places(), games()), (2, 3));
+        let removed = gd.remove_drive(DRIVE_LOCATION);
+        assert_eq!((removed, places(), games()), (Ok(()), 1, 2));
     }
 
     /// RUY-1677: the mock's manager side over the collection: its entries as ManageEntry records,

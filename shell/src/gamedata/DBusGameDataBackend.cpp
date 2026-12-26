@@ -312,6 +312,21 @@ void DBusGameDataBackend::removeLocation(quint64 call, const QString &location)
     });
 }
 
+void DBusGameDataBackend::countMove(quint64 call, const QVariantMap &filter, const QString &location)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("CountMove"));
+    msg << gameDataWireFilter(filter) << location;
+    ask(m_bus, this, msg, 7, [this, call](const QString &status, const QDBusMessage &reply) {
+        QVariantMap count = gameDataMoveCount(0, 0, 0, 0, 0, QString());
+        if (status == QLatin1String("ok")) {
+            const QVariantList a = reply.arguments();
+            count = gameDataMoveCount(a.at(1).toUInt(), a.at(2).toULongLong(), a.at(3).toULongLong(), a.at(4).toUInt(),
+                                      a.at(5).toUInt(), a.at(6).toString());
+        }
+        emit countMoveFinished(call, status, count);
+    });
+}
+
 void DBusGameDataBackend::move(quint64 call, const QVariantMap &filter, const QString &location, const QString &owner)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("Move"));

@@ -20,6 +20,7 @@
 //   size      the bytes of ALL members: a set counts once, with its descriptor and every disc
 //   discs     how many discs the entry holds (at least 1)
 //   available the entry can be opened now; false when the record does not say (it always does)
+//   location  where its files are, "internal" or a location's id ("" when the record does not say)
 //   identified whether the entry matched a row of its system's identification table (ListEntries'
 //             Entry record carries it, RUY-1767); false: its title is the file's stem and it has
 //             no region. An absent key reads as identified, so nothing is flagged that the service
@@ -55,6 +56,7 @@ inline QVariantMap gameDataEntry(const QVariantMap &record)
             {QStringLiteral("size"), size},
             {QStringLiteral("discs"), discs},
             {QStringLiteral("available"), record.value(QStringLiteral("available"), false).toBool()},
+            {QStringLiteral("location"), record.value(QStringLiteral("location")).toString()},
             {QStringLiteral("missing"), record.value(QStringLiteral("missing")).toStringList()},
             {QStringLiteral("identified"), record.value(QStringLiteral("identified"), true).toBool()}};
 }

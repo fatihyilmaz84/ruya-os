@@ -51,6 +51,12 @@ public:
     Q_INVOKABLE int setSystem(const QStringList &ids, const QString &system);
     // Delete, an admin's request: the shell asks the player; manageResponse tells the outcome.
     Q_INVOKABLE int deleteEntries(const QStringList &ids);
+    // An admin's requests about the games on drives (ADR-048 A42.1); `args` has no key yet: {}. Move: what listEntries'
+    // `filter` takes goes to `location` ("internal" or an id of listLocations). AddLocation: the player chooses a drive.
+    // RemoveLocation: the console forgets the drive's games, no file is deleted.
+    Q_INVOKABLE int move(const QVariantMap &filter, const QString &location, const QVariantMap &args);
+    Q_INVOKABLE int addLocation(const QVariantMap &args);
+    Q_INVOKABLE int removeLocation(const QString &location, const QVariantMap &args);
     // A request: the shell's import sheet; args: {location}, optional.
     Q_INVOKABLE int startImport(const QVariantMap &args);
     // A request with no card (RUY-1416): the shell starts the game rom:<id> with its Play with app (with
@@ -138,6 +144,9 @@ signals:
     void fixMatchFinished(int call, const QString &status);
     void setSystemFinished(int call, const QString &status, const QVariantList &kept);
     void deleteEntriesFinished(int call, const QString &status, const QString &request);
+    void moveFinished(int call, const QString &status, const QString &request);
+    void addLocationFinished(int call, const QString &status, const QString &request);
+    void removeLocationFinished(int call, const QString &status, const QString &request);
     void startImportFinished(int call, const QString &status, const QString &request);
     void playFinished(int call, const QString &status, const QString &request);
     void hasAppFinished(int call, const QString &status, bool hasApp);
@@ -151,8 +160,9 @@ signals:
     void importAvailableFinished(int call, const QString &status, bool available);
     void deleteArtworkFinished(int call, const QString &status);
 
-    // The outcome of the app's request (deleteEntries, startImport, play, chooseDefaultApp), always after its call answered the
-    // request id; job: the import job's id for an "ok" startImport, else "".
+    // The outcome of the app's request (deleteEntries, startImport, play, chooseDefaultApp, move, addLocation,
+    // removeLocation), always after its call answered the request id; job: the id of the job an "ok" startImport started,
+    // and an "ok" move or addLocation when there was something to do, else "".
     void manageResponse(const QString &request, const QString &status, const QString &job);
     // Entry ids; all three empty: list again.
     void entriesChanged(const QStringList &added, const QStringList &removed, const QStringList &changed);

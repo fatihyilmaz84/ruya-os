@@ -51,6 +51,22 @@ QList<PermissionInfo> parsePermissions(const QDBusArgument &arg)
     return out;
 }
 
+// a(sssas): (profile, app id, instance, entry ids)
+QList<HeldOpenInfo> parseHeldOpen(const QDBusArgument &arg)
+{
+    QList<HeldOpenInfo> out;
+    arg.beginArray();
+    while (!arg.atEnd()) {
+        HeldOpenInfo h;
+        arg.beginStructure();
+        arg >> h.profile >> h.app >> h.instance >> h.ids;
+        arg.endStructure();
+        out.append(h);
+    }
+    arg.endArray();
+    return out;
+}
+
 } // namespace
 
 DBusPlatformBackend::DBusPlatformBackend(QObject *parent)
@@ -163,6 +179,21 @@ void DBusPlatformBackend::answerAccess(const QString &request, const QString &ch
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         emit accessAnswered(request, statusOf(w->reply(), 1));
+    });
+}
+
+void DBusPlatformBackend::heldOpen()
+{
+    const auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("HeldOpen"));
+    const quint64 request = beginHeldOpenRequest();
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        const QDBusMessage reply = w->reply();
+        const QString status = statusOf(reply, 2);
+        deliverHeldOpen(request, status,
+                        status == QLatin1String("ok") ? parseHeldOpen(reply.arguments().at(1).value<QDBusArgument>())
+                                                      : QList<HeldOpenInfo>());
     });
 }
 

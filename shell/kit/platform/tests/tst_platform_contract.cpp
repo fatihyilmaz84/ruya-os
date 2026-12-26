@@ -18,13 +18,8 @@ using namespace ruya::platform1;
 
 namespace {
 
-// Not bound. Declared in the XML, not served by ruya-platform (a call is UnknownMethod): their bindings
-// come with the service (in-place locations RUY-1420).
-const QStringList NotBuilt = {
-    QStringLiteral("org.ruyaos.Platform1.RomsManage.Move"),
-    QStringLiteral("org.ruyaos.Platform1.RomsManage.AddLocation"),
-    QStringLiteral("org.ruyaos.Platform1.RomsManage.RemoveLocation"),
-};
+// Declared in the XML and not served by ruya-platform (a call is UnknownMethod), so not bound: none today.
+const QStringList NotBuilt = {};
 
 // The facades' members that are no member of the XML: OpenArt's pictures (ADR-048 A33.8).
 const QHash<QByteArray, QByteArray> KitOnly = {
