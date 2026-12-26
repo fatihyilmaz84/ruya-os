@@ -1597,6 +1597,8 @@ function Test-LinuxBash {
 # launcher error stays a FAIL.
 function Test-LinuxNoAnswer {
     if (-not ($PSVersionTable.PSEdition -eq "Desktop" -or $IsWindows)) { return }
+    $oldCompact = $env:RUYA_WSL_COMPACT_MUTEX
+    $env:RUYA_WSL_COMPACT_MUTEX = "Local\RuyaOS-noanswer-$([guid]::NewGuid().ToString('N'))"
     . (Join-Path $PSScriptRoot "lib-bash.ps1")
     $problems = @()
     $timeout = "Foutcode: Wsl/Service/WSAETIMEDOUT"
@@ -1624,6 +1626,7 @@ function Test-LinuxNoAnswer {
     $lint = (& (Join-Path $PSScriptRoot "lint-vm-checks.ps1") *>&1 | Out-String -Width 4096); $code = $LASTEXITCODE
     if ($code -ne 3 -or $lint -notmatch 'VM check lint: NOT RUN' -or $lint -match 'finding\(s\)') { $problems += "lint-vm-checks.ps1 with no answer: exit $code (want 3): $lint" }
     $global:LinuxNoAnswer = $null
+    $env:RUYA_WSL_COMPACT_MUTEX = $oldCompact
 
     $oldLockDir = $env:RUYA_LOCK_DIR
     $dir = ""

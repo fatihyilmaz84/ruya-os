@@ -46,7 +46,9 @@ $LinuxBashDistro = "FedoraLinux-44"
 # step below creates the user.
 $LinuxBashUser = "vmtest"
 # free-space.ps1 holds this mutex while it shuts WSL down and compacts its disk; a run that starts then fails at once.
-$LinuxBashCompactLock = "Local\RuyaOS-wsl-compact"
+# RUYA_WSL_COMPACT_MUTEX is for dev.ps1's Test-LinuxNoAnswer only: its stand-in for wsl.exe runs while the real disk is
+# compacted too.
+$LinuxBashCompactLock = if ($env:RUYA_WSL_COMPACT_MUTEX) { $env:RUYA_WSL_COMPACT_MUTEX } else { "Local\RuyaOS-wsl-compact" }
 
 # wsl.exe's error codes for "it did not answer"; the text around them is in Windows' language, the codes are not.
 $LinuxNoAnswerCodes = 'WSAETIMEDOUT|WSAECONNRESET|WSAECONNABORTED|0x8007274c|HCS_E_CONNECTION_TIMEOUT'
