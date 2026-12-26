@@ -2737,7 +2737,23 @@ case "$*" in
 esac
 exit 0
 SHIMEOF
-printf '#!/bin/sh\nexit 0\n' > "$ui/bin/systemctl"
+cat > "$ui/bin/systemctl" <<'SHIMEOF'
+#!/bin/sh
+case "$*" in
+*LoadState*ctrl-alt-del.target) echo "${FAKE_CAD_TARGET:-masked}" ;;
+*CtrlAltDelBurstAction) echo "${FAKE_CAD_BURST:-none}" ;;
+list-jobs*) [ -z "${FAKE_JOBS_FAIL:-}" ] || exit 1; echo "${FAKE_JOBS:-}" ;;
+esac
+exit 0
+SHIMEOF
+cat > "$ui/bin/sysctl" <<'SHIMEOF'
+#!/bin/sh
+case "$*" in
+*kernel.sysrq) echo "${FAKE_SYSRQ:-0}" ;;
+*kernel.ctrl-alt-del) echo "${FAKE_CAD:-0}" ;;
+esac
+SHIMEOF
+printf '#!/bin/sh\necho int >> "$FAKE_LOG"\n' > "$ui/bin/fake-init-int"
 chmod +x "$ui/bin"/*
 cp "$here/vm-input-check.sh" "$ui/alone/"
 cp "$here/vm-input-check.sh" "$here/vm_uinput_trust.py" "$ui/with/"
@@ -2753,7 +2769,7 @@ SHIMEOF
 cp "$ui/with/vm-input-probe.py" "$ui/nomod/"
 runuinput() { # <dir>
     : > "$tmp/uinput.log"
-    FAKE_LOG="$tmp/uinput.log" CHECK_TMP="$ui/tmp" PATH="$ui/bin:$PATH" bash "$1/vm-input-check.sh" uinput 2>&1
+    FAKE_LOG="$tmp/uinput.log" CHECK_INIT_INT=fake-init-int CHECK_TMP="$ui/tmp" PATH="$ui/bin:$PATH" bash "$1/vm-input-check.sh" uinput 2>&1
 }
 out="$(runuinput "$ui/alone")"; rc=$?
 expect_contains "uinput without the probe: FAIL" "$out" "vm-input-probe.py is missing: copy it next to this script"
@@ -2767,6 +2783,18 @@ expect_contains "uinput runs the probe as p1 with p2 as the other, the module ne
     "probe uinput --user ruya-p1 --profile p1 --other ruya-p2 module"
 out="$(FAKE_PROBE_FAIL=1 runuinput "$ui/with")"; rc=$?
 [ "$rc" = 1 ] && pass "uinput with a failing probe: exit 1" || fail "uinput with a failing probe: exit $rc"
+# RUY-2321: each setting can fail on its own, the signal is sent only when it cannot restart the console, a job fails.
+out="$(runuinput "$ui/with")"
+[ "$(grep -c '^int$' "$tmp/uinput.log")" = 8 ] && pass "uinput sends eight Ctrl+Alt+Del to init" || fail "uinput sent $(grep -c '^int$' "$tmp/uinput.log") Ctrl+Alt+Del, want 8"
+for case in "FAKE_SYSRQ=16|kernel.sysrq is '16'|8" "FAKE_CAD=1|kernel.ctrl-alt-del is '1'|0" "FAKE_CAD_TARGET=loaded|ctrl-alt-del.target is 'loaded'|0" \
+    "FAKE_CAD_BURST=reboot-force|CtrlAltDelBurstAction is 'reboot-force'|0" "FAKE_JOBS=1 reboot.target start waiting|Ctrl+Alt+Del started: 1 reboot.target|8" \
+    "FAKE_JOBS_FAIL=1|systemctl list-jobs failed|8"; do
+    IFS='|' read -r setting want sent <<< "$case"
+    out="$(export "$setting"; runuinput "$ui/with")"; rc=$?
+    [ "$rc" = 1 ] && pass "uinput with $setting: exit 1" || fail "uinput with $setting: exit $rc"
+    expect_contains "uinput with $setting: says why" "$out" "$want"
+    [ "$(grep -c '^int$' "$tmp/uinput.log")" = "$sent" ] && pass "uinput with $setting: $sent signals" || fail "uinput with $setting: $(grep -c '^int$' "$tmp/uinput.log") signals, want $sent"
+done
 # --- vm-input-check.sh match (RUY-2301): the probe gets both profiles' users and vm_uhid_pad.py, a probe FAIL fails ---
 # (its judgments: test-vm-input-probe.py)
 echo "vm-input-check.sh match: the probe gets both profiles' users and vm_uhid_pad.py next to it"
