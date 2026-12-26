@@ -16,17 +16,8 @@ $git = Join-Path $env:ProgramFiles "Git\cmd\git.exe"
 if (-not (Test-Path $git)) { $git = "git" }
 
 function Say([string]$Text) { Write-Host "worktree-done: $Text" }
+. (Join-Path $PSScriptRoot "lib-links.ps1")
 function FreeGB { [math]::Round((Get-PSDrive (Split-Path -Qualifier $Root).TrimEnd(':')).Free / 1GB, 1) }
-
-# Removes every junction or symbolic link below $Dir as a link (Directory.Delete without recursion
-# deletes the reparse point, not what it points to), so the recursive delete after it cannot follow one.
-function Remove-Links([string]$Dir) {
-    $links = @(Get-ChildItem -LiteralPath $Dir -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue)
-    foreach ($l in ($links | Sort-Object { $_.FullName.Length } -Descending)) {
-        if ($l.PSIsContainer) { [System.IO.Directory]::Delete($l.FullName, $false) } else { [System.IO.File]::Delete($l.FullName) }
-        Say "removed link $($l.FullName)"
-    }
-}
 
 function Registered {
     $paths = @()
@@ -41,7 +32,8 @@ if ($Leftovers) {
     $found = @(Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue | Where-Object { $known -notcontains $_.FullName.TrimEnd('\') })
     if ($found.Count -eq 0) { Say "no leftover folders under $Root"; exit 0 }
     foreach ($f in $found) {
-        if ($Remove) { Remove-Links $f.FullName; Remove-Item -LiteralPath $f.FullName -Recurse -Force -ErrorAction SilentlyContinue; Say "removed leftover $($f.Name)" }
+        if ($Remove -and ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Remove-Link $f; Say "removed link $($f.FullName)" }
+        elseif ($Remove) { Remove-Links $f.FullName | ForEach-Object { Say "removed link $_" }; Remove-Item -LiteralPath $f.FullName -Recurse -Force -ErrorAction SilentlyContinue; Say "removed leftover $($f.Name)" }
         else { Say "leftover (not a worktree): $($f.FullName)" }
     }
     Say "D: $(FreeGB) GB free"
@@ -59,7 +51,7 @@ $tip = "$(& $git -C $wt rev-parse HEAD)".Trim()
 if ($LASTEXITCODE -ne 0) { Say "FAIL: $branch ($($tip.Substring(0, 8))) is not merged into main"; exit 1 }
 
 $before = FreeGB
-Remove-Links $wt
+Remove-Links $wt | ForEach-Object { Say "removed link $_" }
 & $git -C $Repo worktree remove --force $wt
 if (Test-Path -LiteralPath $wt) { Remove-Item -LiteralPath $wt -Recurse -Force -ErrorAction SilentlyContinue }
 if (Test-Path -LiteralPath $wt) { Say "FAIL: could not delete $wt"; exit 1 }

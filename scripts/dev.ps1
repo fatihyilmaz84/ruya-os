@@ -4266,6 +4266,14 @@ function Test-ScriptSelfChecks {
     Test-CacheGaps
     Test-TranslationSelfCheck
     Test-LUpdateProjectSelfCheck
+    Step "worktree reuse self-check (RUY-2346)"
+    Test-WorktreeReuse
+}
+
+# RUY-2346: what the lead's lane reuse keeps and moves out of output\; the cases are in the script.
+function Test-WorktreeReuse {
+    & (Join-Path $PSScriptRoot "worktree-reuse.ps1") -SelfTest
+    Record "worktree reuse self-check (another ticket's loose files leave output\, the same ticket's stay; no link is followed)" ($LASTEXITCODE -eq 0)
 }
 
 # RUY-1586: the stage table lists a long step with its share, sums the steps under 1 s into one line and
