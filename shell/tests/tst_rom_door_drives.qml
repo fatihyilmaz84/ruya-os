@@ -430,7 +430,7 @@ Item {
             const id = data.action === "move" ? askMove([e1, e2], there) : ask(data.action, there === "" ? {} : { location: there })
             cardUp()
             Platform.mockCloseRequest(id, true, data.reason)
-            tryVerify(() => !door().shown && !card().shown, 2000, "the card goes")
+            tryVerify(() => !door().shown && !card().opened, 2000, "the card goes, not only out of sight")
             tryVerify(() => front.activeFocus)
             keyClick(Qt.Key_Return)
             compare(ops.map(op => calls(op).length), before, "nothing is called")
