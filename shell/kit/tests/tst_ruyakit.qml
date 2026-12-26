@@ -529,6 +529,9 @@ Item {
         function test_an_unknown_import_phase_has_neutral_words() {
             compare(ImportWords.line("verify", 1000000, 2000000, 0, 0), "Working…")
             verify(ImportWords.line("copy", 1000000, 2000000, 0, 0).startsWith("Copying"))
+            // RUY-2298: a move and a check have words of their own, whatever their phase.
+            verify(ImportWords.line("copy", 1200000000, 7800000000, 0, 300, "rom-move").startsWith("Moving games · " + Format.bytes(1200000000)))
+            compare(ImportWords.line("scan", 0, 0, 0, 0, "rom-check"), "Looking for games")
         }
 
         // The guide's page (docs/developers/cover-cards.md) is this file.

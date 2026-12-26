@@ -1,16 +1,22 @@
 pragma Singleton
 import QtQuick
 
-// The words of a running import (GameData1's and Platform1's job record, ADR-048 A41), the same wherever one is shown:
-// the ROM Manager's job row and the shell's page of a port that waits for it (04 §5.6 "Import").
+// The words of a running job of the ROM collection (GameData1's and Platform1's job record, ADR-048 A41), the same wherever one
+// is shown: the ROM Manager's job row and the shell's page of a port that waits for an import (04 §5.6 "Import", §5.18).
 //
-//   line(phase, done, total, rate, eta)      "Copying · 1.2 GB of 7.8 GB · 24 MB/s · 5 min left", "Looking at the drive…"
+//   line(phase, done, total, rate, eta, kind)  an import's: "Copying · 1.2 GB of 7.8 GB · 24 MB/s · 5 min left", "Looking at the drive…"
 //                                            (phase "scan") or "Adding to your library…" (phase "add"); a phase not
 //                                            known here is "Working…"
+//                                            `kind` "rom-move": "Moving games · 3.6 GB of 9.6 GB · 5 min left", and
+//                                            "rom-check": "Looking for games · …", whatever the phase
 //   figures(done, total, rate, eta)          the part after "Copying": the sizes, the rate and the time left, each only
 //                                            when the service knows it (0: not known)
 QtObject {
-    function line(phase, done, total, rate, eta) {
+    function line(phase, done, total, rate, eta, kind) {
+        if (kind === "rom-move")
+            return [qsTr("Moving games")].concat(figures(done, total, rate, eta)).join(" · ")
+        if (kind === "rom-check")
+            return [qsTr("Looking for games")].concat(figures(done, total, rate, eta)).join(" · ")
         if (phase === "scan")
             return qsTr("Looking at the drive…")
         if (phase === "add")

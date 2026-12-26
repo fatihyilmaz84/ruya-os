@@ -334,7 +334,17 @@
 <context>
     <name>ImportWords</name>
     <message>
-        <location filename="../qml/ImportWords.qml" line="+15"/>
+        <location filename="../qml/ImportWords.qml" line="+17"/>
+        <source>Moving games</source>
+        <translation>Oyunlar taşınıyor</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Looking for games</source>
+        <translation>Oyunlar aranıyor</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Looking at the drive…</source>
         <translation>Sürücüye bakılıyor…</translation>
     </message>
