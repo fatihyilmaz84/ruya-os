@@ -2872,7 +2872,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameDriveAway</name>
     <message>
-        <location filename="../qml/GameDriveAway.qml" line="+269"/>
+        <location filename="../qml/GameDriveAway.qml" line="+278"/>
         <source>Drive inserted</source>
         <translation>Drive inserted</translation>
     </message>
@@ -2893,7 +2893,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameDriveCard</name>
     <message>
-        <location filename="../qml/GameDriveCard.qml" line="+79"/>
+        <location filename="../qml/GameDriveCard.qml" line="+90"/>
         <source>%1 is still in use for games</source>
         <translation>%1 is still in use for games</translation>
     </message>
@@ -2990,7 +2990,7 @@ This can&apos;t be undone.</translation>
         <translation>Asked by %1.</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="+31"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
@@ -6290,18 +6290,24 @@ This can&apos;t be undone.</translation>
         <translation>%1 was unplugged</translation>
     </message>
     <message>
+        <location line="+1"/>
+        <source>%1 was not ejected</source>
+        <comment>The player chose to wait for a game of the drive; %1 is the drive&apos;s name</comment>
+        <translation>%1 was not ejected</translation>
+    </message>
+    <message>
         <location line="+4"/>
         <source>Try again.</source>
         <translation>Try again.</translation>
     </message>
     <message>
-        <location line="-5"/>
+        <location line="-6"/>
         <source>%1 not searched</source>
         <comment>A drive could not be searched for new games; %1 is its name</comment>
         <translation>%1 not searched</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+7"/>
         <source>It is playing another game. Close it first.</source>
         <translation>It is playing another game. Close it first.</translation>
     </message>
@@ -9174,12 +9180,12 @@ This can&apos;t be undone.</translation>
         <location line="-1203"/>
         <location line="+947"/>
         <location line="+261"/>
-        <location line="+1369"/>
+        <location line="+1378"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-3142"/>
+        <location line="-3151"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -9343,7 +9349,7 @@ This can&apos;t be undone.</translation>
         <translation>The volume is 0</translation>
     </message>
     <message>
-        <location line="+615"/>
+        <location line="+624"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -9370,7 +9376,7 @@ This can&apos;t be undone.</translation>
         <translation>The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-339"/>
+        <location line="-348"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -9403,7 +9409,7 @@ This can&apos;t be undone.</translation>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+1311"/>
+        <location line="+1320"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>

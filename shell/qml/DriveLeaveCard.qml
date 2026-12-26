@@ -27,7 +27,7 @@ Item {
     property int answered: 0                // the last one the player answered: its card is not up any more when the focus goes back
     property Item returnTo: null
 
-    visible: card !== null && card.opacity > 0      // counted by Shell.modalShown, its fade-out too
+    visible: shown || (card !== null && card.opacity > 0)       // counted by Shell.modalShown, its fade-out too
 
     onQuestionChanged: sync()
     onShownChanged: sync()

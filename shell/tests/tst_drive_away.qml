@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "SettingsNav.js" as SettingsNav
 
 // RUY-2297 (02 §1.12 "Eject" and "Pull", 04 §5.18): a drive with games is ejected, pulled and plugged in again, with no
 // Settings page open: GameDriveAway and its card in the Shell. The menu's way to Eject is in tst_storage_games. Player One (p1) is the
@@ -188,7 +189,12 @@ Item {
             tryVerify(() => find("homePlay").activeFocus || find("homeColumn").activeFocus, 2000, "Home is in front")
         }
 
+        // `cardUp`: and it takes an answer.
         function cardUp(title) {
+            cardShown(title)
+            tryVerify(() => card().acceptReady, 2000, "it takes an answer")
+        }
+        function cardShown(title) {
             tryVerify(() => holder().shown && card() !== null && card().shown, 3000, "the card shows")
             compare(text("gameDriveTitle"), title)
             tryVerify(() => button("gameDriveCancel").activeFocus, 2000, "its safe button has the focus")
@@ -214,7 +220,8 @@ Item {
             play([e1, e3])                              // e3 is on the console: it is not of this card
             Session.mockIgnoreStop(true)                // it ends when the test says so
             GameDriveAway.eject("vol-stick")
-            cardUp("“Mock Quest” is open")
+            cardShown("“Mock Quest” is open")
+            verify(card().acceptReady, "the player asked for it: no wait")
             compare(text("gameDriveFacts"), "Retro Station is playing it from SANDISK.")
             compare(text("gameDriveBody"), "Close the game before you take the drive. Unsaved progress may be lost.")
             compare([button("gameDriveGo").text, button("gameDriveGo").kind], ["Close game and eject", "danger"])
@@ -338,6 +345,31 @@ Item {
             tryVerify(() => !Session.running.some(r => r.instance === instance), 3000)
             quiet()
             compare(ejects(), 0)
+            compare(said.filter(t => t.includes("not ejected")), data.tag === "Wait at Home" ? ["SANDISK was not ejected|"] : [], "the player's own choice is told")
+        }
+        // The way of the player: the drive's menu in Settings, with the game behind it.
+        function test_cancel_gives_the_focus_back_to_the_row_data() { return [{ tag: "Cancel", key: Qt.Key_Return }, { tag: "Back", key: Qt.Key_Escape }] }
+        function test_cancel_gives_the_focus_back_to_the_row(data) {
+            start()
+            play([e1])
+            toHome()
+            SettingsNav.openPane(tc, "storage")
+            const row = find("storageVol_vol-stick")
+            for (let i = 0; i < 25 && !row.activeFocus; ++i)
+                keyClick(Qt.Key_Down)
+            verify(row.activeFocus)
+            keyClick(Qt.Key_Return)
+            const menu = find("optionsMenu")
+            tryVerify(() => menu.shown && menu.activeFocus, 2000)
+            for (let i = 0; i < 8 && menu.rows[menu.current].id !== "eject"; ++i)
+                keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            cardUp("“Mock Quest” is open")
+            keyClick(data.key)
+            cardGone()
+            tryVerify(() => row.activeFocus, 2000, "the drive's row has the focus")
+            quiet()
+            compare([ejects(), tc.shell.currentPage], [0, "settings"])
         }
 
         // ---- eject: a job ---------------------------------------------------------------------------------------------------
@@ -600,8 +632,58 @@ Item {
             quiet()
             verify(!said.some(t => t.includes("unplugged")), "no toast after it: " + said.join())
         }
+        function sounds() { return [SoundPlayer.selectCount, SoundPlayer.backCount, SoundPlayer.navigateCount].join() }
+        function pressEarly(keys) {
+            card().graceMs = 60000              // and starts it again
+            const before = sounds()
+            for (const key of keys)
+                keyClick(key)
+            compare(sounds(), before, "no sound")
+            verify(holder().shown && button("gameDriveCancel").activeFocus && !tc.shell.closingScreen, "the press did nothing")
+        }
+        // A press that was meant for the game answers nothing.
+        function test_the_card_of_a_pull_takes_no_press_at_first_data() {
+            return [{ tag: "A", keys: [Qt.Key_Return] }, { tag: "B", keys: [Qt.Key_Escape] }, { tag: "Right and A", keys: [Qt.Key_Right, Qt.Key_Return], closes: true }]
+        }
+        function test_the_card_of_a_pull_takes_no_press_at_first(data) {
+            start()
+            play([e1])
+            Session.mockIgnoreStop(true)
+            pull()
+            cardShown("SANDISK was unplugged")
+            compare([card().graceMs, card().acceptReady], [1000, false])
+            pressEarly(data.keys)
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open && !card().shown, 2000, "Guide is not the card's")
+            card().graceMs = 10
+            tryVerify(() => card().acceptReady)
+            card().graceMs = 60000
+            keyClick(Qt.Key_Escape)             // the next press comes at once, before the first frame of the fade
+            cardShown("SANDISK was unplugged")
+            verify(!card().acceptReady, "again when it comes back")
+            pressEarly(data.keys)
+            card().graceMs = 10
+            tryVerify(() => card().acceptReady)
+            for (const key of data.keys)
+                keyClick(key)
+            cardGone()
+            compare(tc.shell.closingScreen, data.closes === true)
+        }
+        // The stick was held for the game when the card came: it does not walk to Close game after the grace.
+        function test_a_key_that_was_down_before_the_card_does_nothing() {
+            start()
+            play([e1])
+            pull()
+            cardUp("SANDISK was unplugged")
+            for (const repeat of [true, false]) {
+                const event = { key: Qt.Key_Right, isAutoRepeat: repeat, accepted: false }
+                card().takeEarly(event)
+                compare(event.accepted, repeat)
+            }
+        }
         // Two pulls of one drive under one card, as with a loose plug.
-        function test_a_loose_plug_is_one_card() {
+        function test_a_loose_plug_is_one_card_data() { return [{ tag: "both known" }, { tag: "HeldOpen fails the second time", failed: true }] }
+        function test_a_loose_plug_is_one_card(data) {
             start()
             play([e1])
             pull()
@@ -609,9 +691,11 @@ Item {
             plugIn()
             GameData.mockSetDrives({ "vol-stick": "free" })
             tryVerify(() => GameDrives.holder("vol-stick") === place, 3000)
+            if (data.failed)
+                Platform.mockSetHeldOpen([{ profile: "p1", app: emulator, instance: instance, ids: [e1] }], "failed")
             pull()
             quiet()
-            compare(GameDriveAway.pulls.length, 1)
+            compare([GameDriveAway.pulls.length, said.filter(t => t.includes("unplugged")).length], [1, 0], "a card and no toast")
             keyClick(Qt.Key_Escape)
             cardGone()
             compare(cardsSeen, 1)
@@ -726,6 +810,7 @@ Item {
                 const top = panel.mapToItem(host, 0, 0).y
                 const bottom = panel.mapToItem(host, 0, panel.height).y
                 verify(top >= 0 && bottom <= find("hintBar").mapToItem(host, 0, 0).y + 0.5, name + ": " + top + " to " + bottom)
+                tryVerify(() => bottom <= find("hintShade").y + 0.5, 1000, name + ": clear of the shade over the hints")
                 const buttons = ["gameDriveCancel", "gameDriveGo"].map(button).filter(b => b.visible)
                 for (const b of buttons)
                     verify(!findChild(b, b.objectName + "Label").truncated, name + ": the label of a button is cut: " + b.text)

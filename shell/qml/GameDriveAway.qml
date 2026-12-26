@@ -12,7 +12,8 @@ import RuyaShell
 //   question             the card that is to be up, the oldest first, or null: { id, about }, `about` is GameDriveText.leaveWords'
 //                        map (`app` still the app's id). DriveLeaveCard shows it and calls answer(id, go)
 //   closeAsked(instances)  the player closes these apps on a card (the Shell does, with its closing screen)
-//   gaveUp(instance)     closing one was given up (Wait at Home, or it did not stop): nothing is ejected later, unasked
+//   gaveUp(instance)     closing one was given up, as it did not stop: nothing is ejected later, unasked
+//   waitChosen(instance)  the same, by the player (Wait at Home), who is told
 //   arrived(drive, label, volumeCount)   Storage.driveAdded, for the one toast about it
 //
 // Eject is asked for one drive, all its volumes included, as it powers the drive off. What was asked ends when the drive goes, when
@@ -183,7 +184,13 @@ QtObject {
         }
     }
     function gaveUp(instance) {
-        ejects = ejects.filter(e => e.step !== "close" || !e.instances.includes(instance))
+        const dropped = ejects.filter(e => e.step === "close" && e.instances.includes(instance))
+        ejects = ejects.filter(e => !dropped.includes(e))
+        return dropped
+    }
+    function waitChosen(instance) {
+        for (const e of gaveUp(instance))
+            Notifications.showNamed(NamedToasts.notEjected, e.name, "info", "", "usb", "", { source: "devices" })
     }
 
     // ---- what a card is about, or an eject waits for, ends ----
@@ -223,11 +230,13 @@ QtObject {
     }
     function tellPulls() {
         for (const p of pulls.filter(p => p.open !== undefined && p.about === null)) {
+            if (pulls.some(q => q.drive === p.drive && q.about !== null)) {     // pulled again under its card, which says it
+                pulls = without(pulls, p)
+                continue
+            }
             const by = GameDrives.whoHas(p.open?.held ?? [], p.open?.games ?? [], Profiles.activeProfile)
             const mine = by.mine.filter(h => Session.running.some(r => r.instance === h.instance && r.state !== "stopping"))
-            if (mine.length > 0 && pulls.some(q => q.drive === p.drive && q.about !== null)) {
-                pulls = without(pulls, p)   // pulled again under the card of the first time
-            } else if (mine.length > 0) {
+            if (mine.length > 0) {
                 pulls = put(pulls, p, { about: aboutGames("pulled", p.name, p.open.games, mine, ""), instances: mine.map(h => h.instance) })
             } else if (GameDrives.locationsCall === 0) {
                 pulls = without(pulls, p)

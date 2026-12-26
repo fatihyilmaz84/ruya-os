@@ -4198,6 +4198,15 @@ FocusScope {
         }
         return [{ action: "back", text: qsTr("Cancel") }]
     }
+    // The focus is in a dialog card that may reach down to the hint band.
+    readonly property bool cardOnBand: {
+        for (let p = activeItem; p; p = p.parent) {
+            if (p.fitAboveHints !== undefined)
+                return p.fitAboveHints
+        }
+        return false
+    }
+
     // The hint bar shows what the screen on top declares through the one resolver (ADR-054, ControlState.resolveHints):
     // a page, a row or a modal declares `hints` and `dimmed`, never a filtered copy.
     // While Guide's ring shows nothing else can be pressed, so there are none.
@@ -4277,8 +4286,8 @@ FocusScope {
         z: 29.5
         u: root.u
         marginY: root.marginY
-        // The Hub's panel stands on the hint band: the shade ends there, and its last row is as bright as the others.
-        rise: systemPanel.open ? 0 : Theme.spaceXxl * root.u
+        // The Hub's panel and a dialog card stand on the hint band: the shade ends there, and their foot is as bright as the rest.
+        rise: systemPanel.open || root.cardOnBand ? 0 : Theme.spaceXxl * root.u
         Behavior on rise { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         hintBar: hintBar
     }
@@ -4343,7 +4352,7 @@ FocusScope {
         }
         onForceQuitRequested: root.forceQuit()
         onWaitRequested: {                      // Wait at Home: the card says Closing until the end
-            GameDriveAway.gaveUp(root.closeState?.instance ?? "")
+            GameDriveAway.waitChosen(root.closeState?.instance ?? "")
             root.endClose()
         }
     }

@@ -2860,7 +2860,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameDriveAway</name>
     <message>
-        <location filename="../qml/GameDriveAway.qml" line="+269"/>
+        <location filename="../qml/GameDriveAway.qml" line="+278"/>
         <source>Drive inserted</source>
         <translation>Sürücü takıldı</translation>
     </message>
@@ -2880,7 +2880,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameDriveCard</name>
     <message>
-        <location filename="../qml/GameDriveCard.qml" line="+79"/>
+        <location filename="../qml/GameDriveCard.qml" line="+90"/>
         <source>%1 is still in use for games</source>
         <translation>%1 hâlâ oyunlar için kullanılıyor</translation>
     </message>
@@ -2976,7 +2976,7 @@ Bu geri alınamaz.</translation>
         <translation>İsteyen: %1.</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="+31"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
@@ -6237,18 +6237,24 @@ Bu geri alınamaz.</translation>
         <translation>%1 bağlı değil</translation>
     </message>
     <message>
+        <location line="+1"/>
+        <source>%1 was not ejected</source>
+        <comment>The player chose to wait for a game of the drive; %1 is the drive&apos;s name</comment>
+        <translation>%1 çıkarılmadı</translation>
+    </message>
+    <message>
         <location line="+4"/>
         <source>Try again.</source>
         <translation>Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="-5"/>
+        <location line="-6"/>
         <source>%1 not searched</source>
         <comment>A drive could not be searched for new games; %1 is its name</comment>
         <translation>%1 aranamadı</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+7"/>
         <source>It is playing another game. Close it first.</source>
         <translation>Başka oyun oynatıyor. Önce kapatın.</translation>
     </message>
@@ -9104,12 +9110,12 @@ Bu geri alınamaz.</translation>
         <location line="-1203"/>
         <location line="+947"/>
         <location line="+261"/>
-        <location line="+1369"/>
+        <location line="+1378"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-3142"/>
+        <location line="-3151"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -9273,7 +9279,7 @@ Bu geri alınamaz.</translation>
         <translation>Ses düzeyi 0</translation>
     </message>
     <message>
-        <location line="+615"/>
+        <location line="+624"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -9300,7 +9306,7 @@ Bu geri alınamaz.</translation>
         <translation>Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
-        <location line="-339"/>
+        <location line="-348"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
@@ -9333,7 +9339,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+1311"/>
+        <location line="+1320"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>

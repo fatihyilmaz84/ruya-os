@@ -568,14 +568,15 @@ again, so a second thing in its way is asked about too. `Eject` powers the whole
 without games for this console is ejected at once.
 
 Nothing is ejected unasked: a card goes when its game or job ends by itself, and a wait is dropped when the drive goes, the profile
-changes, the player chooses Wait at Home on the closing screen, or the app or the job can't be stopped (a toast says so). After Stop
-and eject the only toast is "Safe to remove".
+changes, the player chooses Wait at Home on the closing screen, or the app or the job can't be stopped (a toast says so). After Wait
+at Home one toast says "SANDISK was not ejected". After Stop and eject the only toast is "Safe to remove".
 
 **Pull.** When a location goes away without Eject, whatever screen is open:
 
 1. A game of it is open in this profile, a guest's too: the card over the app, which takes the pad while it is up. The app is neither
    frozen nor closed. It shows at once also when the app is behind Home, as progress is at stake. It waits while the Hub or
-   another dialog is up, and goes when the game ends, without a toast after it.
+   another dialog is up, and goes when the game ends, without a toast after it. For 1 s after each time it is shown A, B and the
+   directions do nothing and make no sound: a press meant for the game answers nothing. A second pull of its drive adds nothing.
 2. Otherwise one toast, "SANDISK was unplugged", "214 games can't be played now": also for a game of another profile or one that is
    closing, and when `HeldOpen` can't be read. A move or check that stopped with it
    says so on its row and in its notification, not in a second toast.

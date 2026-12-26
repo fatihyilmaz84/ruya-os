@@ -20,6 +20,8 @@ import RuyaShell
 //   openLeave(about)       a drive that leaves (GameDriveAway, whose card this is): `about` is GameDriveText.leaveWords' map. The
 //                          answer changes no library, so it needs no PIN and calls nothing: the card closes, `outcome` "ok" for
 //                          its second button
+//                          The card of a pull comes unasked over live play: for `graceMs` after each time it is shown A, B and the
+//                          directions do nothing (`acceptReady`)
 //   openMove(filter, move) `move` is GameDriveText.moveWords' map; with nothing to act on it (no room, a game is open) there is
 //                          Cancel alone
 //   again(move), recount(games)  other numbers for the question that is up. When the card says something else by them, the focus is
@@ -58,9 +60,18 @@ RomDoorDialog {
     property var outcome: ({ status: "cancelled", job: "" })
 
     shown: opened && !held
+    onShownChanged: if (shown) grace.restart()
 
     signal closed()
     signal moveStopped(string status)
+
+    readonly property bool unasked: action === "leave" && about !== null && about.state === "pulled"
+    readonly property bool acceptReady: !unasked || !grace.running
+    property int graceMs: 1000
+    AcceptGuard {
+        id: grace
+        interval: card.graceMs
+    }
 
     readonly property bool busy: step === "busy"
     readonly property bool refused: step === "refused"
@@ -349,6 +360,7 @@ RomDoorDialog {
             width: card.stacked ? card.contentWidth : implicitWidth
             dimmed: card.busy
             text: card.refused ? qsTr("Close") : card.words.safe ?? qsTr("Cancel")
+            Keys.forwardTo: [early]
             onActivated: card.leave()
         }
         DialogButton {
@@ -361,18 +373,31 @@ RomDoorDialog {
             kind: card.refused ? "neutral" : card.words.kind
             dimmed: card.busy || card.waiting
             text: card.refused ? qsTr("Try again") : card.busy ? card.words.working : card.words.go
+            Keys.forwardTo: [early]
             // An admin's word was given for this card already.
             onActivated: card.refused ? card.send() : card.go()
         }
     }
 
-    above: PinPad {
-        id: pad
-        objectName: "gameDrivePinPad"
-        anchors.fill: parent
-        u: card.u
-        onVerified: card.approved()
-        onCancelled: card.close()               // Back on the PIN pad cancels everything
+    above: [
+        PinPad {
+            id: pad
+            objectName: "gameDrivePinPad"
+            anchors.fill: parent
+            u: card.u
+            onVerified: card.approved()
+            onCancelled: card.close()           // Back on the PIN pad cancels everything
+        },
+        // It has the buttons' keys before they do.
+        Item {
+            id: early
+            Keys.onPressed: event => card.takeEarly(event)
+        }
+    ]
+
+    // A press that was not made for this card: too early, or the repeat of a key that was down before it came.
+    function takeEarly(event) {
+        event.accepted = !acceptReady || event.isAutoRepeat
     }
 
     function focusOn(to, sideways) {
