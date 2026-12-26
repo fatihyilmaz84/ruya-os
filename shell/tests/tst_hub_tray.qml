@@ -42,6 +42,9 @@ Item {
         when: windowShown
 
         property Shell shell: null
+        // The tray is as wide as its clock: the minute is set, never the wall clock's.
+        readonly property real narrowMinute: Date.UTC(2026, 0, 1, 11, 11)
+        readonly property real wideMinute: Date.UTC(2026, 0, 1, 20, 8)
 
         function find(name) { return findChild(tc.shell, name) }
         function hub() { return find("systemPanel") }
@@ -50,6 +53,7 @@ Item {
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            TimeZone.mockSetNow(tc.narrowMinute)
             DeviceSettings.language = "en"
             DeviceSettings.theme = "dreamglass"
             DeviceSettings.overscan = 0.05
@@ -65,6 +69,7 @@ Item {
         }
         function cleanup() {
             Theme.motionFactor = 1.0
+            TimeZone.mockSetNow(-1)
             DeviceSettings.language = "en"
             DeviceSettings.theme = "dreamglass"
             DeviceSettings.overscan = 0.05
@@ -221,14 +226,34 @@ Item {
             const panel = find("guidePanel")
             const edge = leftOf(panel) + panel.width + Theme.spaceM * tc.shell.u - 0.5
             compare(nav.bellX, bell, "the bell stands still")
-            if (!tray().visible) {
-                verify(tc.shell.width - tc.shell.marginX - edge < find("statusClock").width + 1, "only where the clock itself has no room")
-                return
+            for (const minute of [tc.narrowMinute, tc.wideMinute]) {
+                TimeZone.mockSetNow(minute)
+                waitForRendering(tc.shell)
+                const at = " at " + TimeZone.clockText
+                if (!tray().visible) {
+                    // The room is for the widest clock, whatever the minute (04 §5.5).
+                    verify(tc.shell.width - tc.shell.marginX - edge < tray().trayWidth({ clock: true }) + 1,
+                           "only where the clock itself has no room" + at)
+                    continue
+                }
+                verify(Math.abs(tray().x + tray().width - right) < 0.5, "the clock keeps its place" + at)
+                verify(tray().x >= edge, "the tray is clear of the panel: " + tray().x + " after " + edge + at)
+                const glyphs = find("hubTrayGlyphs")
+                verify(!glyphs.visible || leftOf(glyphs) >= edge, "and so are the glyphs that lead it" + at)
             }
-            verify(Math.abs(tray().x + tray().width - right) < 0.5, "the clock keeps its place")
-            verify(tray().x >= edge, "the tray is clear of the panel: " + tray().x + " after " + edge)
-            const glyphs = find("hubTrayGlyphs")
-            verify(!glyphs.visible || leftOf(glyphs) >= edge, "and so are the glyphs that lead it")
+        }
+
+        // Room for this minute's clock but not for the widest: no tray, so that none comes or goes with the minute.
+        function test_the_widest_clock_decides_not_the_minutes() {
+            setSize(200, 0.05)
+            openShell()
+            openHub()
+            const clock = find("statusClock").width, reserved = tray().trayWidth({ clock: true })
+            verify(clock < reserved, "a narrow minute")
+            // The panel keeps its width: the window's, less the two margins, is what the room grows by.
+            tc.shell.width += ((clock + reserved) / 2 - tray().hubRoom) / (1 - 2 * DeviceSettings.overscan)
+            tryVerify(() => tray().hubRoom > clock && tray().hubRoom < reserved, 2000, "between the two: " + tray().hubRoom)
+            verify(!tray().visible)
         }
 
         // Two players and a muted microphone: who plays is in the Controllers tab, so the glyph stays longer than their chips.
