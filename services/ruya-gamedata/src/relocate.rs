@@ -2558,6 +2558,8 @@ pub(crate) mod tests {
     fn a_cancelled_move_waits_for_nobody() {
         for (from, to) in [(None, STICK), (STICK, None)] {
             let mut b = Bench::at(from);
+            // A wait that no cancel ends would go on until the lock is let go of.
+            b.limits.clear = 2 * HANG;
             let small = b.small.clone();
             let shared = Arc::clone(&b.w.collection);
             let held = RefCell::new(None);
