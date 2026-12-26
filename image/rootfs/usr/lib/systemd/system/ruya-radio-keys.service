@@ -1,0 +1,52 @@
+[Unit]
+Description=RuyaOS: radio keys change nothing
+# Turns the kernel's handling of radio keys off on the file of ruya-radio-keys.socket and ends
+# (RUY-2328, docs/specs/01-platform.md section 3). ruya-inputd.service starts it; the socket alone
+# would only do so once there is a radio.
+DefaultDependencies=no
+Requires=ruya-radio-keys.socket
+After=ruya-radio-keys.socket
+Before=ruya-inputd.service
+# At the start limit systemd would close the socket's file with it.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# Stays active: the events that wait in the file would start it again and again.
+RemainAfterExit=yes
+ExecStart=/usr/libexec/ruya-radio-keys
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+# It gets one open file and needs nothing else.
+DynamicUser=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+DevicePolicy=closed
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=none
+IPAddressDeny=any
+PrivateTmp=yes
+PrivateIPC=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+UMask=0077

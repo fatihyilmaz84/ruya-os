@@ -127,11 +127,11 @@ const _: () = assert!(size_of::<FfUpload>() == 104);
 const _: () = assert!(size_of::<FfErase>() == 12);
 const _: () = assert!(size_of::<RawEvent>() == 24);
 
-const NONE: u32 = 0;
+pub(super) const NONE: u32 = 0;
 const WRITE: u32 = 1;
 const READ: u32 = 2;
 
-const fn ioc(dir: u32, ty: u8, nr: u8, size: usize) -> libc::c_ulong {
+pub(super) const fn ioc(dir: u32, ty: u8, nr: u8, size: usize) -> libc::c_ulong {
     ((dir << 30) | ((size as u32) << 16) | ((ty as u32) << 8) | nr as u32) as libc::c_ulong
 }
 
@@ -168,7 +168,7 @@ const _: () = {
     assert!(UI_GET_SYSNAME == 0x8040552C);
 };
 
-fn check(ret: libc::c_int) -> io::Result<libc::c_int> {
+pub(super) fn check(ret: libc::c_int) -> io::Result<libc::c_int> {
     if ret < 0 {
         Err(io::Error::last_os_error())
     } else {

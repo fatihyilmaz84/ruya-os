@@ -93,7 +93,9 @@
 # a set of buttons (KEY_POWER, KEY_SLEEP, the lid) that user makes are never a power switch to udev (at add, a second add,
 # change), logind opens neither and logs no key of theirs, while it holds the console's own power button and the same
 # buttons vouched for by root (RUY-2313; pressed while logind is inhibited, then again without, only when all that
-# passed); after a restart of
+# passed); radio keys change nothing (RUY-2328: from a device of that user and from root's, at each key, while
+# ruya-radio-keys.service and ruya-inputd restart and over a daemon-reexec; a VM gets a stand-in Bluetooth radio, hci_vhci,
+# and a control step that stops the socket, hardware neither); after a restart of
 # ruya-inputd its navigation keyboard has its marker (/run/ruya-input/own/inputN), RUYA_INPUT_ORIGIN=own and uaccess,
 # the shell holds the new node open, and a virtual pad made in the route app carries the marker too; the kernel's
 # Ctrl+Alt+Del (its SIGINT to init, eight in a second) starts nothing and SysRq is off (RUY-2321). Run it alone.

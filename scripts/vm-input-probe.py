@@ -35,11 +35,12 @@
       ruya-input/pad1) that user makes are foreign (no tag that gives access, no ruya-shell entry, its ACL entry
       only while signed in, never read by ruya-inputd); a keyboard and a set of power, sleep and lid buttons it
       makes are never a power switch to logind, the same buttons vouched for by root and the console's own
-      power button are (RUY-2313; the buttons are pressed under a logind inhibitor first); after a restart the navigation keyboard and a virtual pad
+      power button are (RUY-2313; the buttons are pressed under a logind inhibitor first); radio keys change
+      nothing (RUY-2328; a VM gets a stand-in radio and a control step); after a restart the navigation keyboard and a virtual pad
       carry ruya-inputd's marker (vm-input-check.sh uinput runs it, with the shell up)
-  python3 vm-input-probe.py mkdev keyboard|buttons|pad [--send] [--seconds S] [--trusted]
+  python3 vm-input-probe.py mkdev keyboard|buttons|radio|pad [--send] [--seconds S] [--trusted]
       (a profile user; RUY-1063) makes a uinput keyboard (digits, arrows, Enter, KEY_POWER), buttons (KEY_POWER,
-      KEY_SLEEP, the lid switch; --trusted: by root, which vouches for them, RUY-2313) or a pad with phys
+      KEY_SLEEP, the lid switch; --trusted: by root, which vouches for them, RUY-2313), radio keys (RUY-2328) or a pad with phys
       ruya-input/pad1 and holds it until the time ran out or its stdin closes (a caller gives it a stdin it holds open: a
       background job of a script has /dev/null, an end of file at once); --send presses each key once (the Dell's negative check),
       and so does each line "press" on stdin
@@ -96,6 +97,7 @@ KEYS = [0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x13A, 0x13B, 0x13C, 0x13D, 0x
 ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y = 0, 1, 2, 3, 4, 5, 0x10, 0x11
 KEY_ENTER, KEY_ESC, KEY_HOMEPAGE = 28, 1, 172
 KEY_SLEEP, SW_LID = 142, 0
+KEY_BLUETOOTH, KEY_WLAN, KEY_UWB, KEY_WWAN, KEY_RFKILL, SW_RFKILL_ALL = 237, 238, 239, 246, 247, 3
 
 UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_ABSBIT, UI_SET_FFBIT = 0x40045564, 0x40045565, 0x40045567, 0x4004556B
 UI_SET_SWBIT = 0x4004556D
@@ -1478,6 +1480,8 @@ FOREIGN_KEYS = list(range(KEY_1, KEY_0 + 1)) + [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_
 FOREIGN_KBD = "RuyaOS Check Foreign Keyboard"
 FOREIGN_BUTTONS = "RuyaOS Check Foreign Buttons"
 FOREIGN_PAD = "RuyaOS Check Foreign Pad"
+RADIO_KBD = "RuyaOS Check Radio Keys"
+RADIO_KEYS = [KEY_BLUETOOTH, KEY_WLAN, KEY_UWB, KEY_WWAN, KEY_RFKILL]
 
 
 def press_keys(fd, keys, switches):
@@ -1491,9 +1495,10 @@ def press_keys(fd, keys, switches):
 
 def cmd_mkdev(args):
     """As a profile user (RUY-1063): makes a uinput keyboard (digits, arrows, Enter, KEY_POWER), a set of buttons
-    (KEY_POWER, KEY_SLEEP and the lid switch, RUY-2313) or a pad with phys ruya-input/pad1 through /dev/uinput,
+    (KEY_POWER, KEY_SLEEP and the lid switch, RUY-2313), the radio keys and switch (RUY-2328) or a pad with phys ruya-input/pad1 through /dev/uinput,
     prints "made <sysname> <node>" (or "refused <errno>"), with --send presses every key of the keyboard once
-    after --settle seconds and prints "sent", does the same at each line "press" on stdin, and holds the device until
+    after --settle seconds and prints "sent", does the same at each line "press" on stdin (with codes behind it only
+    those keys and switches), and holds the device until
     --seconds ran out or stdin closes. --trusted (root): root vouches for the device, so it is hardware."""
     trust = trusted_uinput() if args.trusted else None
     vouched, dev, keys, switches = None, None, [], []
@@ -1503,7 +1508,8 @@ def cmd_mkdev(args):
             fd = dev.fd
         else:
             name, keys, switches = {"keyboard": (FOREIGN_KBD, FOREIGN_KEYS, []),
-                                    "buttons": (FOREIGN_BUTTONS, [KEY_POWER, KEY_SLEEP], [SW_LID])}[args.kind]
+                                    "buttons": (FOREIGN_BUTTONS, [KEY_POWER, KEY_SLEEP], [SW_LID]),
+                                    "radio": (RADIO_KBD, RADIO_KEYS, [SW_RFKILL_ALL])}[args.kind]
             fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
             for ev, setbit, codes in ((EV_KEY, UI_SET_KEYBIT, keys), (EV_SW, UI_SET_SWBIT, switches)):
                 if codes:
@@ -1534,8 +1540,9 @@ def cmd_mkdev(args):
             line = sys.stdin.readline()
             if not line:
                 break
-            if line.strip() == "press":
-                press_keys(fd, keys, switches)
+            word, *only = line.split() or [""]
+            if word == "press":
+                press_keys(fd, *([c for c in codes if not only or str(c) in only] for codes in (keys, switches)))
                 print("sent", flush=True)
     finally:
         if vouched:
@@ -1559,10 +1566,10 @@ class HeldDevice:
         made = self.said.split() if self.said.startswith("made ") else [None] * 3
         self.sysname, self.node = made[1], made[2]
 
-    def press(self):
-        """Every key and switch once; back when the kernel has them."""
+    def press(self, *codes):
+        """Every key and switch once, or only `codes`; back when the kernel has them."""
         try:
-            self.proc.stdin.write("press\n")
+            self.proc.stdin.write(" ".join(["press", *map(str, codes)]) + "\n")
             self.proc.stdin.flush()
         except (OSError, ValueError):
             return False
@@ -1724,13 +1731,193 @@ def check_power_keys(expect, user):
             guard.close()
 
 
+RADIO_SOCKET, RADIO_SERVICE = "ruya-radio-keys.socket", "ruya-radio-keys.service"
+SYS_RFKILL = "/sys/class/rfkill"
+RFKILL_EVENT = struct.Struct("IBBBB")  # idx type op soft hard
+RFKILL_OP_CHANGE = 2
+# The kernel acts on radio keys at most once per 200 ms; twice that also covers a slow VM.
+RADIO_SETTLE = 0.4
+
+
+def radios():
+    """Every radio's soft block, by its rfkill name."""
+    found = {}
+    for path in glob.glob(f"{SYS_RFKILL}/*/soft"):
+        try:
+            with open(path) as f:
+                found[path.split("/")[-2]] = f.read().strip()
+        except OSError:
+            pass  # gone since the listing
+    return found
+
+
+def set_radio(name, soft):
+    with open(f"{SYS_RFKILL}/{name}/soft", "w") as f:
+        f.write(soft)
+
+
+class RadioWatch:
+    """The kernel's own record of radio changes, so one that was undone again is seen too."""
+
+    def __init__(self):
+        self.fd = os.open("/dev/rfkill", os.O_RDONLY | os.O_NONBLOCK)
+        self.changes()
+
+    def changes(self):
+        """(radio, soft, hard) of every change since the last call."""
+        found = []
+        while True:
+            try:
+                event = os.read(self.fd, RFKILL_EVENT.size)
+            except BlockingIOError:
+                return found
+            idx, _type, op, soft, hard = RFKILL_EVENT.unpack(event)
+            if op == RFKILL_OP_CHANGE:
+                found.append((f"rfkill{idx}", soft, hard))
+
+    def close(self):
+        os.close(self.fd)
+
+
+class StandInRadio:
+    """A Bluetooth radio of the kernel's virtual driver. Raw (0x80): BlueZ makes no adapter of it."""
+
+    def __init__(self):
+        subprocess.run(["modprobe", "hci_vhci"], check=False)
+        self.fd = os.open("/dev/vhci", os.O_RDWR | os.O_NONBLOCK)
+        os.write(self.fd, bytes([0xFF, 0x80]))
+
+    def close(self):
+        os.close(self.fd)
+
+
+def in_a_vm():
+    return subprocess.run(["systemd-detect-virt", "--vm", "--quiet"]).returncode == 0
+
+
+def check_radio_keys(expect, user):
+    """RUY-2328 (01 section 3 item 20): radio keys change nothing, whoever made the device they are on. Every key and
+    the switch, from a device of `user` and from one root vouches for: when the device appears, at each press, while
+    ruya-radio-keys.service restarts (eight times, past systemd's usual start limit) and while ruya-inputd does, and after systemd
+    re-executed itself. In a VM a stand-in radio is made and, when it is the only one, a control step stops the
+    socket and must see the Bluetooth key work: so the check can fail. On hardware its own radios are watched, nothing
+    is pressed unless the units are active, the first change ends the check, and there is no control step."""
+    def active():
+        return [subprocess.run(["systemctl", "is-active", u], capture_output=True, text=True).stdout.strip()
+                for u in (RADIO_SOCKET, RADIO_SERVICE)]
+
+    now = active()
+    expect(now == ["active"] * 2, f"{RADIO_SOCKET} and {RADIO_SERVICE} are active",
+           f"{RADIO_SOCKET}, {RADIO_SERVICE}: {now}; no radio key pressed")
+    if now != ["active"] * 2:
+        return
+    virtual = in_a_vm()
+    before, held, watch, stand_in = {}, [], None, None
+
+    def unchanged(what):
+        time.sleep(RADIO_SETTLE)
+        now, changes = radios(), watch.changes()
+        same = now == before and not changes
+        expect(same, f"radio keys change nothing: {what}", f"{what}: the radios were {before}, are {now}, changes {changes}")
+        return same
+
+    def press(d, *codes):
+        if d.press(*codes):
+            return True
+        expect(False, "", f"the radio keys of {d.node} were not pressed: the check proves nothing")
+        return False
+
+    def during(d, what, script):
+        run = subprocess.Popen(["sh", "-ec", script])
+        going = True
+        while going:
+            going = run.poll() is None  # one more press after the end
+            if not press(d, KEY_BLUETOOTH):
+                run.wait()
+                return False
+        expect(run.returncode == 0, f"{what}: done", f"{what}: exit {run.returncode}")
+        return unchanged(what)
+
+    def control(d):
+        name = next(iter(before))
+        try:
+            subprocess.run(["systemctl", "stop", RADIO_SOCKET], check=False)
+            for _ in range(2):  # a toggle: the second press puts the kernel's own state back
+                if not press(d, KEY_BLUETOOTH):
+                    return
+                time.sleep(RADIO_SETTLE)
+            seen = watch.changes()
+            expect((name, 1, 0) in seen, "control: without the socket the Bluetooth key works, so this check can fail",
+                   f"control: without the socket the Bluetooth key changed nothing ({seen}): the check proves nothing")
+        finally:
+            subprocess.run(["systemctl", "start", RADIO_SERVICE], check=False)
+            set_radio(name, "0")
+            now = active()
+            expect(now == ["active"] * 2 and radios() == before, "control: the units are active and the radio is on again",
+                   f"control: {RADIO_SOCKET}, {RADIO_SERVICE}: {now}, the radios {radios()}, want {before}")
+        watch.changes()
+        if press(d, KEY_BLUETOOTH):
+            unchanged("a press after the control step")
+
+    try:
+        if virtual:
+            try:
+                stand_in = StandInRadio()
+            except OSError as e:
+                expect(False, "", f"no stand-in radio: {e}")
+                return
+            wait_for(radios, 5)
+            time.sleep(1)  # systemd-rfkill puts back what it saved for this radio
+            for name in radios():
+                set_radio(name, "0")
+        before = radios()
+        expect(before, f"radios: {before}", "there is no radio: the check proves nothing")
+        if not before:
+            return
+        watch = RadioWatch()
+        for who in (user, None):
+            d = HeldDevice("radio", who)
+            held.append(d)
+            if not d.node:
+                expect(False, "", f"{who or 'root'} could not make a device with radio keys: {d.said!r}")
+                return
+            owner = f"{who or 'root'}'s {d.node}"
+            if not unchanged(f"{owner} appears"):
+                return
+            for code in [*RADIO_KEYS, SW_RFKILL_ALL]:
+                if not press(d, code) or not unchanged(f"{owner}, {'switch' if code == SW_RFKILL_ALL else 'key'} {code}"):
+                    return
+        d = held[0]
+        for what, script in (
+                (f"while {RADIO_SERVICE} restarts", f"for i in 1 2 3 4 5 6 7 8; do systemctl restart {RADIO_SERVICE}; done"),
+                ("while ruya-inputd restarts", "systemctl restart ruya-inputd"),
+                ("over systemctl daemon-reexec", "systemctl daemon-reexec; for i in $(seq 50); do "
+                 f"systemctl is-active -q {RADIO_SERVICE} && exit 0; sleep 0.1; done; exit 1")):
+            if not during(d, what, script):
+                return
+        if virtual and len(before) == 1:
+            control(d)
+        else:
+            print("the control step is left out: it needs a VM whose only radio is the stand-in", flush=True)
+    finally:
+        for d in held:
+            d.close()
+        for name, soft in radios().items():
+            if before.get(name, soft) != soft:
+                set_radio(name, before[name])
+        if watch:
+            watch.close()
+        if stand_in:
+            stand_in.close()
+
+
 def cmd_uinput(args):
     """RUY-1063 (06 section 3 rule 1), with the shell UP (the ruya-shell ACL entry could not fail without it):
     /dev/uinput opens for the signed-in profile's user only, for the other after a switch, for neither after a
     lock; a keyboard and a pad (phys ruya-input/pad1) that profile makes are foreign: ruya-input's, its user's
     ACL entry only while it is signed in, no ruya-shell entry, no tag that gives access,
     LIBINPUT_IGNORE_DEVICE=1, and ruya-inputd never reads them; none of its devices is a power, sleep or lid switch
-    (check_power_keys); after a restart of ruya-inputd its navigation
+    (check_power_keys); radio keys change nothing (check_radio_keys); after a restart of ruya-inputd its navigation
     keyboard and a virtual pad carry its marker (own) and the shell holds the new navigation node open."""
     fails = 0
 
@@ -1814,6 +2001,7 @@ def cmd_uinput(args):
             d.close()
         held = []
         check_power_keys(expect, me)
+        check_radio_keys(expect, me)
         # 3. Criterion 8: after a restart the navigation keyboard and a virtual pad are ruya-inputd's own.
         restarted = time.strftime("%Y-%m-%d %H:%M:%S")
         subprocess.run(["systemctl", "restart", "ruya-inputd"], check=False)
@@ -2737,7 +2925,7 @@ def main():
     o.add_argument("node")
     o.add_argument("--write", action="store_true", help="open read-write (uinput)")
     md = sub.add_parser("mkdev")
-    md.add_argument("kind", choices=["keyboard", "buttons", "pad"])
+    md.add_argument("kind", choices=["keyboard", "buttons", "radio", "pad"])
     md.add_argument("--seconds", type=float, default=60)
     md.add_argument("--send", action="store_true", help="press every key once (keyboard)")
     md.add_argument("--settle", type=float, default=1.5)
