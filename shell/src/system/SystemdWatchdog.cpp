@@ -45,7 +45,7 @@ int SystemdWatchdog::interval(const QString &usec, const QString &watchdogPid, q
         if (!ok || pid != ownPid)
             return 0;
     }
-    const qulonglong ms = timeout / 2 / 1000;
+    const qulonglong ms = timeout / 6 / 1000;
     if (ms == 0)
         return 1;
     return ms > qulonglong(INT_MAX) ? INT_MAX : int(ms);
@@ -76,7 +76,7 @@ bool SystemdWatchdog::startWith(const QString &usec, const QString &watchdogPid,
     qInfo("ruya-shell: systemd watchdog every %d ms", ms);
     emit activeChanged();
     // At once, so that a slow first load before the event loop ran counts against the whole
-    // WatchdogSec, not against the half that is left until the first tick.
+    // WatchdogSec, not against what is left of it at the first tick.
     ping();
     return true;
 }

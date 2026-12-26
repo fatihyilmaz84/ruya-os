@@ -13,7 +13,10 @@ NotifyAccess=main
 ExecStart=/usr/bin/ruya-inputd
 Restart=always
 RestartSec=100ms
-WatchdogSec=5s
+# As the compositor's (ruya-compositor@.service, 06-input.md section 8.1): the loop pings every 5 s, so a wake that
+# holds every process still for up to 25 s is not taken for a hang (one took 14.7 s, RUY-2333).
+WatchdogSec=30s
+TimeoutAbortSec=10s
 # Its own unprivileged account (sysusers.d/ruyaos.conf, 06-input.md section 3): /dev/uinput as its
 # owner (70-ruya-input.rules; it gives the node's one ACL entry to the signed-in profile's user),
 # /dev/uhid through its group (pads that match the controller, RUY-2301),

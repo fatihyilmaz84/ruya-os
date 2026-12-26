@@ -34,7 +34,10 @@
 #                          hostile id that is followed, a listed non-id and a stale listed id each FAIL
 #   - vm-boot-check.sh     the `watchdog` mode (RUY-483): the unit's three settings, a restart or trip before the
 #                          test, a missing start line, no restart, a second restart and a restart without systemd's
-#                          trip line each FAIL; a shell that stays stopped is continued at exit
+#                          trip line each FAIL; a shell that stays stopped is continued at exit; `watchdog-inputd`
+#                          (RUY-2333) looks at the input service's unit and asks for no start line; `crash`: each setting
+#                          of the panic restart and its record missing, a record left in the firmware, an Xbox adapter that
+#                          is authorized or has an interface each FAIL; `crash-record`: no panic or trace in the journal FAILs
 #   - vm-play-check.sh     (RUY-829) the `parse` mode reads busctl JSON by key (job state and status, statuses,
 #                          ListSources paths, Library1 ids); the check never turns signature checks off, cleans
 #                          up on exit and mounts its drive nosuid,nodev,noexec; `parse perms` (RUY-851) reads
@@ -98,7 +101,7 @@
 #                          inactive (wait_unit_gone), not for ListRunning; vm-play-check.sh launch-windows asks
 #                          Input1.PreparePads before its first launch (prepare_pads); vm-roms-check.sh judges the top
 #                          mount of the view only, and its fd step prints the entry's own OpenEntry journal lines
-#   - the input udev rules (RUY-1063, RUY-2301, RUY-2313, test-udev-input-rules.py): pads made through /dev/uhid,
+#   - the input and USB adapter udev rules (RUY-1063, RUY-2301, RUY-2313, RUY-2333, test-udev-input-rules.py): pads made through /dev/uhid,
 #                          /dev/uinput, ruya-inputd's marked devices, foreign ones (a phys ruya-input/pad1 included), foreign at add and own after the marker, root's
 #                          vouched-for stand-ins and hardware, each with its origin, owner, mode, tags and RUN;
 #                          a foreign device is never a power switch, the console's buttons, lid and remotes are
@@ -3417,6 +3420,7 @@ cat > "$wdd/bin/systemctl" <<'SHIMEOF'
 case "$1" in
 is-active) exit 0 ;;
 show)
+    echo "$*" >> "$FAKE_WD/asked"
     case "$3" in
     WatchdogUSec) echo "${FAKE_WDUSEC-30s}" ;;
     NotifyAccess) echo "${FAKE_NOTIFY-main}" ;;
@@ -3444,8 +3448,8 @@ SHIMEOF
 cat > "$wdd/bin/journalctl" <<'SHIMEOF'
 #!/bin/sh
 case "$*" in
-*_PID=1001*) [ -n "${FAKE_NO_START1:-}" ] || echo "ruya-shell: systemd watchdog every 15000 ms" ;;
-*_PID=2002*) [ -n "${FAKE_NO_START2:-}" ] || echo "ruya-shell: systemd watchdog every 15000 ms" ;;
+*_PID=1001*) [ -n "${FAKE_NO_START1:-}" ] || echo "ruya-shell: systemd watchdog every 5000 ms" ;;
+*_PID=2002*) [ -n "${FAKE_NO_START2:-}" ] || echo "ruya-shell: systemd watchdog every 5000 ms" ;;
 *" -u "*)
     if [ -e "$FAKE_WD/tripped" ] || [ -n "${FAKE_EARLY_TRIP:-}" ]; then
         echo "systemd[1]: ruya-compositor@tty1.service: Watchdog timeout (limit 30s)!"
@@ -3455,9 +3459,9 @@ exit 0
 SHIMEOF
 chmod +x "$wdd/bin"/*
 runwd() { # env assignments come from the caller's prefix
-    rm -f "$wdd/state/tripped"; : > "$wdd/state/log"
+    rm -f "$wdd/state/tripped" "$wdd/state/asked"; : > "$wdd/state/log"
     echo 1001 > "$wdd/state/pid"; echo "${FAKE_N0:-0}" > "$wdd/state/restarts"
-    FAKE_WD="$wdd/state" WATCHDOG_KILL="$wdd/bin/fakekill" PATH="$wdd/bin:$PATH" bash "$here/vm-boot-check.sh" watchdog 2>&1
+    FAKE_WD="$wdd/state" WATCHDOG_KILL="$wdd/bin/fakekill" PATH="$wdd/bin:$PATH" bash "$here/vm-boot-check.sh" "${1:-watchdog}" 2>&1
 }
 out="$(runwd)"; rc=$?
 expect_contains "watchdog: all good passes" "$out" "ALL CHECKS PASSED"
@@ -3479,7 +3483,7 @@ expect_contains "watchdog: a restart before the test: FAIL" "$out" "FAIL: NResta
 out="$(FAKE_EARLY_TRIP=1 runwd)"
 expect_contains "watchdog: a trip before the test: FAIL" "$out" "FAIL: the watchdog already tripped in this boot"
 out="$(FAKE_NO_START1=1 runwd)"
-expect_contains "watchdog: no start line from the boot's shell: FAIL" "$out" "FAIL: no 'ruya-shell: systemd watchdog every 15000 ms' from the shell (pid 1001)"
+expect_contains "watchdog: no start line from the boot's shell: FAIL" "$out" "FAIL: no 'ruya-shell: systemd watchdog every 5000 ms' from the shell (pid 1001)"
 out="$(RUYA_WD_RESTART_S=1 FAKE_NO_RESTART=1 runwd)"; rc=$?
 expect_contains "watchdog: not restarted: FAIL" "$out" "FAIL: the stopped shell was not restarted within 1 s"
 [ "$rc" = 1 ] && pass "watchdog: not restarted: exit 1" || fail "watchdog: not restarted: exit $rc"
@@ -3490,6 +3494,90 @@ out="$(FAKE_OTHER_RESTART=1 runwd)"
 expect_contains "watchdog: a restart without the trip line: FAIL" "$out" "FAIL: no 'Watchdog timeout' line from systemd since the stop"
 out="$(RUYA_WD_START_S=1 FAKE_NO_START2=1 runwd)"
 expect_contains "watchdog: no start line from the new shell: FAIL" "$out" "FAIL: the new shell (pid 2002) did not log"
+out="$(FAKE_NO_START1=1 FAKE_NO_START2=1 runwd watchdog-inputd)"; rc=$?
+expect_contains "watchdog-inputd: all good passes, without a start line" "$out" "ALL CHECKS PASSED"
+[ "$rc" = 0 ] && pass "watchdog-inputd: exit 0" || fail "watchdog-inputd: exit $rc"
+expect_contains "watchdog-inputd: the restart is seen" "$out" "PASS: the stopped ruya-inputd was restarted after about 1 s (new MainPID 2002)"
+grep -v ' ruya-inputd.service$' "$wdd/state/asked" > "$wdd/state/other"
+[ -s "$wdd/state/asked" ] && [ ! -s "$wdd/state/other" ] && pass "watchdog-inputd: only ruya-inputd.service is asked about" \
+    || fail "watchdog-inputd: asked about $(head -1 "$wdd/state/other")"
+out="$(FAKE_WDUSEC=5s runwd watchdog-inputd)"; rc=$?
+expect_contains "watchdog-inputd: 5 s: FAIL" "$out" "FAIL: ruya-inputd.service: WatchdogUSec is '5s', not 30s"
+[ "$rc" = 1 ] && pass "watchdog-inputd: 5 s: exit 1" || fail "watchdog-inputd: 5 s: exit $rc"
+out="$(RUYA_WD_RESTART_S=1 FAKE_NO_RESTART=1 runwd watchdog-inputd)"
+expect_contains "watchdog-inputd: not restarted: FAIL" "$out" "FAIL: the stopped ruya-inputd was not restarted within 1 s"
+
+#@@ section boot-crash
+# --- vm-boot-check.sh crash and crash-record (RUY-2333): made-up /proc, /sys and /usr trees, a mistake in each value --------
+echo "vm-boot-check.sh crash: the panic restart, the record's settings, an Xbox adapter without a driver"
+cr="$tmp/crash"; mkdir -p "$cr/bin"
+cat > "$cr/bin/systemctl" <<'SHIMEOF'
+#!/bin/sh
+echo "${FAKE_ENABLED-enabled}"
+SHIMEOF
+cat > "$cr/bin/systemd-analyze" <<'SHIMEOF'
+#!/bin/sh
+printf '#Storage=external\n[PStore]\nStorage=%s\nUnlink=%s\n' "${FAKE_STORAGE-journal}" "${FAKE_UNLINK-yes}"
+SHIMEOF
+cat > "$cr/bin/udevadm" <<'SHIMEOF'
+#!/bin/sh
+[ "$1" = verify ] && [ -f "$2" ] && [ -z "${FAKE_BAD_RULE:-}" ]
+SHIMEOF
+cat > "$cr/bin/journalctl" <<'SHIMEOF'
+#!/bin/sh
+case "$*" in *"-b "*"-t systemd-pstore -o cat --output-fields=FILE"*) printf '%b' "$FAKE_RECORD" ;; esac
+SHIMEOF
+chmod +x "$cr/bin"/*
+# crash_tree: a console with every setting right; a case then spoils one file.
+crash_tree() {
+    rm -rf "$cr/root"
+    mkdir -p "$cr/root/proc/sys/kernel" "$cr/root/sys/module/pstore/parameters" "$cr/root/sys/fs/pstore" "$cr/root/usr/lib/udev/rules.d" "$cr/root/sys/bus/usb/devices"
+    echo "root=UUID=1 panic=10 efi_pstore.pstore_disable=0 rw" > "$cr/root/proc/cmdline"
+    echo 10 > "$cr/root/proc/sys/kernel/panic"; echo 10 > "$cr/root/proc/sys/kernel/oops_limit"
+    echo efi_pstore > "$cr/root/sys/module/pstore/parameters/backend"
+    cp "$here/../image/rootfs/usr/lib/udev/rules.d/71-ruya-xbox-adapter.rules" "$cr/root/usr/lib/udev/rules.d/"
+    crash_usb 1-1 0e8d 7612 1 1-1:1.0
+}
+crash_usb() { # <port> <vendor> <product> <authorized> [<interface folder>]
+    local d="$cr/root/sys/bus/usb/devices/$1"
+    mkdir -p "$d" ${5:+"$d/$5"}; echo "$2" > "$d/idVendor"; echo "$3" > "$d/idProduct"; echo "$4" > "$d/authorized"
+}
+runcrash() { RUYA_BOOT_ROOT="$cr/root" PATH="$cr/bin:$PATH" bash "$here/vm-boot-check.sh" "${1:-crash}" 2>&1; }
+crash_tree; out="$(runcrash)"; rc=$?
+expect_contains "crash: all good passes" "$out" "ALL CHECKS PASSED"
+[ "$rc" = 0 ] && pass "crash: exit 0" || fail "crash: exit $rc"
+expect_contains "crash: without an adapter it says so" "$out" "note: no Xbox Wireless Adapter is plugged in"
+crash_usb 1-9 045e 02e6 0; crash_usb 1-10 045e 02fe 0; out="$(runcrash)"
+expect_contains "crash: two adapters without a driver pass" "$out" "ALL CHECKS PASSED"
+expect_contains "crash: the second model is looked at" "$out" "PASS: the Xbox adapter 045e:02fe has no interface, so no driver"
+crash_usb 1-9 045e 02e6 1 1-9:1.0; out="$(runcrash)"; rc=$?
+expect_contains "crash: an authorized adapter: FAIL" "$out" "FAIL: the Xbox adapter 045e:02e6 at 1-9: authorized is '1', not 0"
+expect_contains "crash: an adapter with an interface: FAIL" "$out" "FAIL: the Xbox adapter 045e:02e6 has interfaces"
+[ "$rc" = 1 ] && pass "crash: an authorized adapter: exit 1" || fail "crash: an authorized adapter: exit $rc"
+crash_tree; echo "root=UUID=1 rw" > "$cr/root/proc/cmdline"; out="$(runcrash)"
+expect_contains "crash: no panic argument: FAIL" "$out" "FAIL: kernel argument panic=10 missing"
+expect_contains "crash: no pstore argument: FAIL" "$out" "FAIL: kernel argument efi_pstore.pstore_disable=0 missing"
+crash_tree; echo 0 > "$cr/root/proc/sys/kernel/panic"; echo 10000 > "$cr/root/proc/sys/kernel/oops_limit"
+echo "(null)" > "$cr/root/sys/module/pstore/parameters/backend"; echo x > "$cr/root/sys/fs/pstore/dmesg-efi_pstore-1"
+out="$(FAKE_ENABLED=disabled FAKE_STORAGE=external FAKE_UNLINK=no FAKE_BAD_RULE=1 runcrash)"
+expect_contains "crash: a console that stands still: FAIL" "$out" "FAIL: kernel.panic (seconds until the restart) is '0', not 10"
+expect_contains "crash: the kernel's oops limit: FAIL" "$out" "FAIL: kernel.oops_limit is '10000', not 10"
+expect_contains "crash: no backend: FAIL" "$out" "FAIL: the kernel's crash record backend is '(null)', not efi_pstore"
+expect_contains "crash: systemd-pstore off: FAIL" "$out" "FAIL: systemd-pstore.service is 'disabled', not enabled"
+expect_contains "crash: records in files: FAIL" "$out" "FAIL: systemd-pstore's storage is 'external', not journal"
+expect_contains "crash: records kept in the firmware: FAIL" "$out" "FAIL: systemd-pstore frees the variables: Unlink is 'no', not yes"
+expect_contains "crash: a record left: FAIL" "$out" "FAIL: /sys/fs/pstore holds: dmesg-efi_pstore-1"
+expect_contains "crash: a rule udev refuses: FAIL" "$out" "FAIL: udevadm verify refuses"
+crash_tree; rec='Panic#1 Part1\n<0>Kernel panic - not syncing: sysrq triggered crash\n<4>Call Trace:\n'
+out="$(FAKE_RECORD="$rec" runcrash crash-record)"; rc=$?
+expect_contains "crash-record: a panic with its trace passes" "$out" "ALL CHECKS PASSED"
+[ "$rc" = 0 ] && pass "crash-record: exit 0" || fail "crash-record: exit $rc"
+out="$(FAKE_RECORD="" runcrash crash-record)"; rc=$?
+expect_contains "crash-record: nothing in the journal: FAIL" "$out" "FAIL: no kernel panic in this boot's systemd-pstore records"
+expect_contains "crash-record: no trace: FAIL" "$out" "FAIL: the record has no call trace"
+[ "$rc" = 1 ] && pass "crash-record: nothing in the journal: exit 1" || fail "crash-record: nothing in the journal: exit $rc"
+echo x > "$cr/root/sys/fs/pstore/dmesg-efi_pstore-1"; out="$(FAKE_RECORD="$rec" runcrash crash-record)"
+expect_contains "crash-record: a record left in the firmware: FAIL" "$out" "FAIL: /sys/fs/pstore holds"
 
 #@@ section notifications
 # --- vm-notifications-check.sh (RUY-730): each assertion can fail -------------------------------

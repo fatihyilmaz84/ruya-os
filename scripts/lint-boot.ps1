@@ -6,7 +6,9 @@
 #   - the Plymouth theme "ruyaos": .plymouth file, script, every image the script loads;
 #   - the GRUB policy for new disks (bootupd static config) and for old ones (custom.cfg + its sync);
 #   - the compositor starts after Plymouth has quit, before the shutdown splash, and plymouth-quit retains the splash;
-#   - the compositor has its watchdog (WatchdogSec=30s, NotifyAccess=main, TimeoutAbortSec=10s, Type=simple; RUY-483);
+#   - the compositor and ruya-inputd have their watchdog, and every unit with one has the same settings (WatchdogSec=30s,
+#     NotifyAccess=main, TimeoutAbortSec=10s; the compositor is Type=simple; RUY-483, RUY-2333);
+#   - a kernel crash is recorded and restarts the console (kargs, oops limit, pstore.conf; RUY-2333);
 #   - the image build installs the script plugin, selects the theme and does not slim it away.
 #
 # Used by dev.ps1 (test) and by the CI workflow. Windows PowerShell 5.1 and pwsh. Exit code 0 = clean.
@@ -35,6 +37,16 @@ foreach ($a in $required) {
     if ($line -notmatch ('"' + [regex]::Escape($a) + '"')) { Fail "kargs.d/10-ruyaos.toml: missing argument $a" }
 }
 if ($line -match '"loglevel=[1-9]') { Fail "kargs.d/10-ruyaos.toml: loglevel above 0 prints kernel messages on the console" }
+
+# 1b. A kernel crash: recorded in EFI variables, then in the journal, and a restart (RUY-2333, 01 section 4).
+$crash = ((Text "image/rootfs/usr/lib/bootc/kargs.d/20-ruyaos-crash.toml") -split "`n" | Where-Object { $_ -notmatch '^\s*#' }) -join " "
+foreach ($a in @("panic=10", "efi_pstore.pstore_disable=0")) {
+    if ($crash -notmatch ('"' + [regex]::Escape($a) + '"')) { Fail "kargs.d/20-ruyaos-crash.toml: missing argument $a" }
+}
+if ((Text "image/rootfs/usr/lib/sysctl.d/63-ruyaos-crash.conf") -notmatch '(?m)^kernel\.oops_limit = 10\s*$') { Fail "sysctl.d/63-ruyaos-crash.conf: must have kernel.oops_limit = 10 (each oops takes about 10 KB of the firmware's variable store)" }
+$pstore = Text "image/rootfs/usr/lib/systemd/pstore.conf.d/50-ruyaos.conf"
+if ($pstore -notmatch '(?m)^Storage=journal\s*$') { Fail "pstore.conf.d/50-ruyaos.conf: must have Storage=journal (the journal has a size limit, /var/lib/systemd/pstore has none)" }
+if ($pstore -notmatch '(?m)^Unlink=yes\s*$') { Fail "pstore.conf.d/50-ruyaos.conf: must have Unlink=yes (the records would fill the firmware's variable store)" }
 
 # 2. The Plymouth theme.
 $themeDir = "image/rootfs/usr/share/plymouth/themes/ruyaos"
@@ -78,11 +90,18 @@ $comp = Text "image/rootfs/usr/lib/systemd/system/ruya-compositor@.service"
 if ($comp -notmatch '(?m)^After=.*plymouth-quit-wait\.service') { Fail "ruya-compositor@.service: must start after plymouth-quit-wait (eglfs only gets the display, DRM master, when Plymouth has exited)" }
 if ($comp -match '(?m)^ExecStartPre=.*plymouth deactivate') { Fail "ruya-compositor@.service: 'plymouth deactivate' does not release the display for an unprivileged compositor (T-269); do not use it" }
 if ($comp -notmatch '(?m)^Before=.*plymouth-reboot\.service.*') { Fail "ruya-compositor@.service: must be ordered before plymouth-reboot/poweroff (the shutdown splash)" }
-# The shell's watchdog (RUY-483, 01 section 2): 30 s, pings from the main process only, and a short abort
-# timeout so a shell that cannot take the SIGABRT (a stopped one) is killed in 10 s, not in 90.
-if ($comp -notmatch '(?m)^WatchdogSec=30s\s*$') { Fail "ruya-compositor@.service: must have WatchdogSec=30s (the shell pings every WATCHDOG_USEC / 2; RUY-483)" }
-if ($comp -notmatch '(?m)^NotifyAccess=main\s*$') { Fail "ruya-compositor@.service: must have NotifyAccess=main (without it systemd ignores the shell's WATCHDOG=1)" }
-if ($comp -notmatch '(?m)^TimeoutAbortSec=10s\s*$') { Fail "ruya-compositor@.service: must have TimeoutAbortSec=10s (a wedged shell is killed 10 s after the SIGABRT, not after the 90 s stop timeout)" }
+# The watchdogs (RUY-483, RUY-2333, 01 section 2): 30 s, of which a slow wake may take 25 (a service pings every sixth of
+# it), pings from the main process only, and a short abort timeout so a process that cannot take the SIGABRT (a stopped
+# one) is killed in 10 s, not after the stop timeout. The same for every unit that has a watchdog.
+$unitDir = "image/rootfs/usr/lib/systemd/system"
+$watched = @("ruya-compositor@.service", "ruya-inputd.service") + @(Get-ChildItem -LiteralPath (Join-Path $Root $unitDir) -Filter "*.service" |
+    Where-Object { [IO.File]::ReadAllText($_.FullName) -match '(?m)^WatchdogSec=' } | ForEach-Object { $_.Name }) | Sort-Object -Unique
+foreach ($name in $watched) {
+    $u = Text "$unitDir/$name"
+    if ($u -notmatch '(?m)^WatchdogSec=30s\s*$') { Fail "${name}: must have WatchdogSec=30s (the pings come every WATCHDOG_USEC / 6, so a wake of up to 25 s is no hang)" }
+    if ($u -notmatch '(?m)^NotifyAccess=main\s*$') { Fail "${name}: must have NotifyAccess=main (only the main process may ping)" }
+    if ($u -notmatch '(?m)^TimeoutAbortSec=10s\s*$') { Fail "${name}: must have TimeoutAbortSec=10s (a hung process is killed 10 s after the SIGABRT, not after the stop timeout)" }
+}
 if ($comp -notmatch '(?m)^Type=simple\s*$') { Fail "ruya-compositor@.service: must stay Type=simple (the shell sends no READY=1)" }
 $quit = Text "image/rootfs/usr/lib/systemd/system/plymouth-quit.service.d/10-ruyaos.conf"
 if ($quit -notmatch '(?m)^ExecStart=-/usr/bin/plymouth quit --retain-splash\s*$') { Fail "plymouth-quit.service.d/10-ruyaos.conf: must quit with --retain-splash" }

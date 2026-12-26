@@ -1,0 +1,6 @@
+# A kernel panic is recorded and the console restarts by itself (RUY-2333, docs/specs/01-platform.md section 4).
+# Arguments, not a sysctl or a tmpfiles line: they hold from the first moment of the kernel, so a new image whose
+# kernel panics early restarts too, and greenboot's boot counter gets to roll it back.
+#   panic=10                        restart 10 s after a panic (the kernel's own default stands still for ever)
+#   efi_pstore.pstore_disable=0     keep the end of the kernel log in EFI variables (Fedora has this off)
+kargs = ["panic=10", "efi_pstore.pstore_disable=0"]
