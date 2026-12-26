@@ -7,11 +7,19 @@ import RuyaShell
 // AddLocation can take minutes (the drive is listed and flushed), so a call that is on its way is still known when Storage
 // is opened again, is never sent twice, and an answer nobody waits for any more is a toast.
 //
-//   follow() / unfollow()   a screen that shows drives reads them: ListLocations and LocationDrives once when it starts,
-//                           again when they change. Two calls whatever the number of drives; one of each on its way at a time
+// Which drive holds which location is read once at the shell's start and again when a drive or a location changes, whoever is
+// signed in: a pull (GameDriveAway) is noticed with no screen open. ListLocations and LocationDrives, two calls whatever the
+// number of drives; one of each on its way at a time.
+//
+//   follow() / unfollow()   a screen that shows the numbers of the drives: both are read when it starts, and ListLocations
+//                           again with every change of the library
 //   changed()               something a row shows is another (not the jobs: GameData.jobs)
 //   allowed                 the active profile sees all this (no guest)
 //   locationOn(volume)      the id of the location on a volume, "" for none
+//   holder(volume)          the same for the shell's own use, whoever is signed in
+//   nameOf(location)        the drive's name in a sentence, with its size when another drive for games has the same one
+//   pulled(volume, location)  the drive of a location went without an eject
+//   whoHas(held, games, profile)  which running apps have one of `games` open
 //   record(location)        its ListLocations record, or undefined
 //   away()                  the records of the locations whose drive is not connected
 //   stateOf(volume)         LocationDrives' `state` of a volume; "failed" when the call failed, "" while it is not known
@@ -28,7 +36,8 @@ import RuyaShell
 //   check(location)         the newest check of a location, a Job record, or null
 //   result(location)        that check when it has something to tell the player: it failed, or did not add something. Until the
 //                           drive is ejected or checked again, and only for the profile that started it and an admin
-//   mayStop(job), stop(job)
+//   mayStop(job), stop(job, quiet)  `quiet`: whoever stops it says how it ended, and there is no toast for that
+//   stopRefused(job)        CancelJob of the job with this id failed; the toast is shown here
 //
 // A volume's id is a place that the next drive can get (Storage.volumeGone): what is known by it is forgotten when its drive
 // goes, so a location is then away, whatever is plugged in there. An answer is therefore told by its token, never by the
@@ -49,11 +58,13 @@ QtObject {
     // What is on its way: { token, how, name, by, held, volume, location, games }. `token` is GameData's number of the call, `how`
     // "add", "look", "remove" or "move"; `volume` is "" once that drive went. `location` and `games` are of a "remove".
     property var asks: []
-    property var watched: []            // checks whose end is told: { job, by, name, stop }, `stop` the CancelJob call or 0
+    property var watched: []            // checks whose end is told: { job, by, name, stop, quiet }, `stop` the CancelJob call or 0
     property var settled: ({})          // ids of checks that have nothing more to tell
 
     signal changed()
     signal answered(real token, string status, string job)
+    signal pulled(string volume, string location)
+    signal stopRefused(string job)
 
     // ---- reading ----
     property int followers: 0
@@ -65,7 +76,8 @@ QtObject {
 
     function follow() {
         followers += 1
-        refresh()
+        if (allowed)                        // a guest is shown no numbers
+            refresh()
     }
     function unfollow() {
         followers -= 1
@@ -75,22 +87,22 @@ QtObject {
         readDrives()
     }
     function readLocations() {
-        if (followers === 0 || !allowed)
-            return
         if (locationsCall !== 0)
             locationsAgain = true
         else
             locationsCall = GameData.listLocations()
     }
     function readDrives() {
-        if (followers === 0 || !allowed)
-            return
         if (drivesCall !== 0)
             drivesAgain = true
         else
             drivesCall = GameData.locationDrives()
     }
-    onAllowedChanged: refresh()
+    onAllowedChanged: {
+        if (allowed && followers > 0)
+            refresh()
+    }
+    Component.onCompleted: refresh()
 
     // ---- the join ----
     function record(location) {
@@ -115,8 +127,21 @@ QtObject {
     function stateOf(volume) {
         return statesFailed ? "failed" : driveStates[volume] ?? ""
     }
+    function nameOf(location) {
+        const now = Storage.volumes.find(v => v.id === volumeOf[location])
+        const known = record(location)
+        return GameDriveText.nameAmong({ id: location, name: now?.label ?? known?.name ?? "", size: known?.size ?? 0 }, locations)
+    }
+    // Of the running apps that have one of `games` open: `mine`, those of `profile` (HeldOpen's records), whether another
+    // profile's app has one (`elsewhere`), and the app when it is one alone, else "".
+    function whoHas(held, games, profile) {
+        const holders = held.filter(h => games.some(g => h.ids.includes(g.id)))
+        const mine = holders.filter(h => h.profile === profile)
+        const one = holders.length === mine.length && new Set(mine.map(h => h.app)).size === 1
+        return { mine: mine, elsewhere: mine.length < holders.length, app: one ? mine[0].app : "" }
+    }
     // The drive at `volume` went.
-    function forget(volume) {
+    function forget(volume, ejected) {
         const location = holder(volume)
         if (location !== "") {
             volumeOf = Object.assign({}, volumeOf, { [location]: "" })
@@ -128,6 +153,8 @@ QtObject {
         asks = asks.map(a => a.volume === volume ? Object.assign({}, a, { volume: "" }) : a)
         drivesCall = 0                      // an answer that is on its way may still be of this drive
         drivesAgain = false
+        if (location !== "" && !ejected)
+            pulled(volume, location)
     }
 
     // ---- adding and removing ----
@@ -175,7 +202,7 @@ QtObject {
             if (asked.volume !== "")
                 volumeOf = Object.assign({}, volumeOf, { [location]: asked.volume })
             if (job !== "") {
-                watched = watched.concat([{ job: job, by: asked.by, name: asked.name, stop: 0 }])
+                watched = watched.concat([{ job: job, by: asked.by, name: asked.name, stop: 0, quiet: false }])
                 tellEnds()                  // it can be over by now
             } else {
                 settle(location)            // nothing is on the drive that the library does not have
@@ -244,9 +271,11 @@ QtObject {
         if (job)
             settled = Object.assign({}, settled, { [job.id]: true })
     }
-    function stop(job) {
+    function stop(job, quiet) {
         if (!watched.some(w => w.job === job.id && w.stop !== 0))       // asked already
-            watched = watched.concat([{ job: job.id, by: Profiles.activeProfile, name: "", stop: GameData.cancelJob(job.id) }])
+            watched = watched.concat([{ job: job.id, by: Profiles.activeProfile, name: "", stop: GameData.cancelJob(job.id), quiet: false }])
+        if (quiet)
+            watched = watched.map(w => w.job === job.id ? Object.assign({}, w, { quiet: true }) : w)
     }
     // The checks somebody waits for that are over: what was stopped, and a search that found nothing. Anything else has a row.
     function tellEnds() {
@@ -254,7 +283,7 @@ QtObject {
         if (over.length === 0)
             return
         watched = watched.filter(w => !over.some(e => e.told === w))
-        for (const { told, job } of over) {
+        for (const { told, job } of over.filter(e => !e.told.quiet)) {
             if (told.stop === 0 && job.status === "ok" && job.added === 0 && job.problems === 0)
                 sayNothingNew(told)
             else if (told.stop !== 0 && job.status === "cancelled" && stillHere(told))
@@ -309,7 +338,10 @@ QtObject {
             self.changed()
         }
         function onLocationsChanged() { self.refresh() }
-        function onEntriesChanged() { self.readLocations() }
+        function onEntriesChanged() {
+            if (self.followers > 0)         // else who needs the numbers reads them then
+                self.readLocations()
+        }
         function onJobsChanged() { self.tellEnds() }
         function onAddLocationFinished(call, status, location, job) { self.added(call, status, location, job) }
         function onRemoveLocationFinished(call, status) { self.removed(call, status) }
@@ -319,14 +351,19 @@ QtObject {
             if (!asked || status === "ok")
                 return
             self.watched = self.watched.filter(w => w !== asked)
-            // "not-found": it ended, and is no longer kept.
-            if (status !== "not-found" && self.stillHere(asked))
-                Notifications.show(qsTr("Could not stop looking"), "warning", "", "", NamedToasts.tryAgain, { answersPlayer: true })
+            if (status === "not-found") {   // it ended, and is no longer kept: the list says so
+                GameData.refreshJobs()
+                return
+            }
+            if (self.stillHere(asked))
+                Notifications.show(GameData.job(asked.job).kind === "rom-move" ? qsTr("Could not stop moving") : qsTr("Could not stop looking"),
+                                   "warning", "", "", NamedToasts.tryAgain, { answersPlayer: true })
+            self.stopRefused(asked.job)
         }
     }
     property Connections drives: Connections {
         target: Storage
-        function onVolumeGone(id) { self.forget(id) }
+        function onVolumeGone(id, ejected) { self.forget(id, ejected) }
         function onVolumesChanged() {
             const left = Object.assign({}, self.leftFrom)
             for (const v of Storage.volumes)

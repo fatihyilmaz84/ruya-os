@@ -69,6 +69,8 @@ public:
     void plug(const QStringList &ids);
     void unplug(const QString &id);
     void setBusy(const QString &id, bool busy);
+    // eject() unmounts the drive and answers "failed" (the power-off did not work); it stays listed.
+    void failPowerOff(bool fail) { m_failPowerOff = fail; }
     // A volume's label as a drive could carry it (any text); publishes the list.
     void setLabel(const QString &id, const QString &label);
     // The entry `id` is another drive from now on, with its own `drive` and `fsUuid`; publishes the list.
@@ -113,6 +115,7 @@ private:
     int m_usageCalls = 0;
     QTimer m_plugTimer;
     bool m_holdEject = false;
+    bool m_failPowerOff = false;
     QStringList m_heldEjects;
     int m_ejectCalls = 0;
     QMap<QString, QString> m_saved;

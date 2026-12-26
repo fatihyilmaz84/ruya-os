@@ -43,6 +43,7 @@ Item {
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             Storage.mockReset()
+            GameDriveAway.ejects = []                    // an eject whose answer the reset took
             tryVerify(() => Storage.volumes.length === 2)
             host.answers = []
             addedSpy.clear()
@@ -157,7 +158,7 @@ Item {
             wait(100)                                    // a menu would have opened by now
             verify(!menu().shown, "no menu for a drive that is being ejected")
             keyClick(Qt.Key_Return)
-            find("paneStorage").ejectVolume("vol-stick") // and the pane itself asks once
+            GameDriveAway.eject("vol-stick")             // and who asks for it once more sends nothing
             wait(100)                                    // a second call would have arrived by now
             compare(tc.shell.currentPage, "settings", "no row of a stale menu ran (Packages would have opened a page)")
             compare(Storage.mockEjectCalls(), 1, "still one eject")
@@ -255,6 +256,18 @@ Item {
             compare(addedSpy.count, 0, "no driveAdded")
             compare(toastTexts().filter(t => t.startsWith("Drive inserted")).length, 0, "no toast")
             verify(volume("vol-stick") === undefined)
+        }
+
+        // Without a mark of an eject (a shell that was restarted, an eject that ended elsewhere) a volume that was not mounted was not pulled.
+        function test_a_volume_that_is_not_mounted_is_not_pulled_data() { return [{ tag: "vol-odd", ejected: true }, { tag: "vol-stick", ejected: false }] }
+        function test_a_volume_that_is_not_mounted_is_not_pulled(data) {
+            Storage.mockPlug([data.tag])
+            tryVerify(() => volume(data.tag) !== undefined)
+            compare(volume(data.tag).mounted, !data.ejected)
+            goneSpy.clear()
+            Storage.mockUnplug(data.tag)
+            tryCompare(goneSpy, "count", 1)
+            compare(Array.from(goneSpy.signalArguments[0]), [data.tag, data.ejected])
         }
 
         // Plugged in, pulled and plugged in again inside the window: one volume, not "and 1 more".

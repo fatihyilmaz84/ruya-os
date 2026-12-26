@@ -32,7 +32,7 @@ DialogCard {
     onSecondsChanged: if (shown) secondsLeft = seconds
     property Item returnTo: null
     // Accept counts only once the grace time has passed since the dialog appeared.
-    property bool acceptReady: false
+    readonly property bool acceptReady: shown && !grace.running
     // A Keep is on its way to the service: the countdown must not revert under it.
     property bool keeping: false
 
@@ -74,7 +74,6 @@ DialogCard {
             returnTo = Window.activeFocusItem
             secondsLeft = dialog.seconds
             keeping = false
-            acceptReady = false
             revertButton.forceActiveFocus()
             countdown.restart()
             grace.restart()
@@ -87,11 +86,9 @@ DialogCard {
         }
     }
 
-    Timer {
+    AcceptGuard {
         id: grace
-        objectName: dialog.namePrefix + "Grace"
         interval: dialog.graceMs
-        onTriggered: dialog.acceptReady = true
     }
 
     // One step per `tickMs`; the last one ends it (unless a Keep is being answered).

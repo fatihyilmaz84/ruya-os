@@ -62,6 +62,8 @@ public:
     // without a name of its own is shown as it is. The Storage pane and the import sheet use it.
     Q_INVOKABLE static QString filesystemName(const QString &filesystem);
 
+    // The volumes that go with `id`'s when it is ejected: every one of its drive, itself too; none for an unknown id.
+    Q_INVOKABLE QStringList volumesOfDrive(const QString &id) const;
     Q_INVOKABLE void eject(const QString &id);
     // Saves plain report files (a map of file name -> text; names `RuyaOS-...txt|json`, see the
     // XML) onto a mounted, writable, removable volume. The answer is `finished("saveReport", id,
@@ -94,6 +96,8 @@ public:
     Q_INVOKABLE void mockPlug(const QStringList &ids);
     Q_INVOKABLE void mockUnplug(const QString &id);                           // pulled out, without an eject
     Q_INVOKABLE void mockSetBusy(const QString &id, bool busy);
+    // While true, eject() unmounts the drive and answers "failed", as the service does when the power-off fails.
+    Q_INVOKABLE void mockFailPowerOff(bool fail);
     Q_INVOKABLE void mockSetLabel(const QString &id, const QString &label);   // any text, as a drive could carry it
     // Another drive, `label`, has the id `id` from now on: in place of the one that is plugged in, within one list.
     Q_INVOKABLE void mockSwapVolume(const QString &id, const QString &label);
@@ -144,7 +148,9 @@ public:
 signals:
     // The drive that had the id `id` in `volumes` is not there any more, also when another one has that id by now (an id is
     // a place, not a drive): who kept the id forgets it here. Sent when `volumes` is the new list, before volumesChanged.
-    void volumeGone(const QString &id);
+    // `ejected`: it went by an eject() of its drive, before or after the answer to that, or it was not mounted when it went;
+    // false for a drive that was pulled.
+    void volumeGone(const QString &id, bool ejected);
     void volumesChanged();
     void internalChanged();
     void scansChanged();
@@ -182,6 +188,7 @@ private:
     QVariantMap m_scans;
     QHash<QString, QVariantList> m_scanned; // per volume: [mountPoint, sizeBytes, freeBytes, readOnly] when scanned
     QSet<QString> m_pendingAdded; // announced, waiting for the list that holds them
+    QSet<QString> m_ejected;      // from the send of their drive's eject until they go, it fails or they are plugged in again
     QList<Arrival> m_arrivals;    // by drive, in the order they came
     QTimer m_groupTimer;
 };

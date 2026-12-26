@@ -443,30 +443,35 @@ fn the_manager_records_have_the_documented_keys() {
 
 /// The shell waits for AddLocation as long as the service may list the drive, for Delete as long as it
 /// may remove the folders on one, and a while for the flushes: a slow drive is not "failed" on the screen
-/// while it is added, nor a Delete that is done.
+/// while it is added, nor a Delete that is done. Devices1's Eject flushes too, and waits as long.
 #[test]
 fn the_shell_waits_for_the_calls_that_write_to_a_drive() {
     let client = repo_file("shell/src/gamedata/DBusGameDataBackend.cpp");
-    let ms = |name: &str| -> u128 {
-        let (_, value) = client
+    let shared = repo_file("shell/src/dbus/DBusValues.h");
+    let ms = |source: &str, name: &str| -> u128 {
+        let (_, value) = source
             .split_once(&format!("constexpr int {name} = "))
             .expect(name);
         value.split(';').next().unwrap().parse().expect(name)
     };
     use ruya_gamedata::locations::{LIST_TIME, SETTLE_TIME};
-    assert!(ms("DriveFlushMs") >= 60_000);
+    assert!(ms(&shared, "DriveFlushMs") >= 60_000);
     for (call, name, time) in [
         ("addLocation", "AddLocationListMs", LIST_TIME),
         ("deleteEntries", "DeleteSettleMs", SETTLE_TIME),
     ] {
-        assert_eq!(ms(name), time.as_millis());
+        assert_eq!(ms(&client, name), time.as_millis());
         let (_, body) = client.split_once(&format!("::{call}(")).expect(call);
         let (body, _) = body.split_once("DBusGameDataBackend::").expect(call);
         assert!(
-            body.contains(&format!("}}, {name} + DriveFlushMs);")),
+            body.contains(&format!("}}, {name} + ruya::dbus::DriveFlushMs);")),
             "{call}"
         );
     }
+    let storage = repo_file("shell/src/storage/DBusStorageBackend.cpp");
+    let (_, eject) = storage.split_once("::eject(").expect("eject");
+    let (eject, _) = eject.split_once("DBusStorageBackend::").expect("eject");
+    assert!(eject.contains("asyncCall(msg, ruya::dbus::DriveFlushMs)"));
 }
 
 /// LocationDrives, AddLocation and RemoveLocation as the bus brings them (ADR-048 A42.1): the record's

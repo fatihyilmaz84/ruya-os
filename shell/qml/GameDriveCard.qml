@@ -17,6 +17,11 @@ import RuyaShell
 // have the same volume id. A location's id is its own, so the question to stop using it stays. `lookFor` is the way to "Look for new games", which asks nothing but the PIN.
 //
 //   openAdd(volume, name)  openRemove(location, name, games)  lookFor(volume, name)   games: -1 while it is not known
+//   openLeave(about)       a drive that leaves (GameDriveAway, whose card this is): `about` is GameDriveText.leaveWords' map. The
+//                          answer changes no library, so it needs no PIN and calls nothing: the card closes, `outcome` "ok" for
+//                          its second button
+//                          The card of a pull comes unasked over live play: for `graceMs` after each time it is shown A, B and the
+//                          directions do nothing (`acceptReady`)
 //   openMove(filter, move) `move` is GameDriveText.moveWords' map; with nothing to act on it (no room, a game is open) there is
 //                          Cancel alone
 //   again(move), recount(games)  other numbers for the question that is up. When the card says something else by them, the focus is
@@ -33,7 +38,7 @@ import RuyaShell
 RomDoorDialog {
     id: card
 
-    property string action: "add"           // "add" | "remove" | "look" | "move"
+    property string action: "add"           // "add" | "remove" | "look" | "move" | "leave"
     property string target: ""              // the volume ("add", "look") or the location ("remove", "move")
     property real asked: 0                  // the token of the call that is on its way for this card, 0 for none
     property string driveName: ""
@@ -51,12 +56,22 @@ RomDoorDialog {
     property bool refusesHere: true
     property var filter: ({})
     property var move: null
+    property var about: null
     property var outcome: ({ status: "cancelled", job: "" })
 
     shown: opened && !held
+    onShownChanged: if (shown) grace.restart()
 
     signal closed()
     signal moveStopped(string status)
+
+    readonly property bool unasked: action === "leave" && about !== null && about.state === "pulled"
+    readonly property bool acceptReady: !unasked || !grace.running
+    property int graceMs: 1000
+    AcceptGuard {
+        id: grace
+        interval: card.graceMs
+    }
 
     readonly property bool busy: step === "busy"
     readonly property bool refused: step === "refused"
@@ -68,7 +83,8 @@ RomDoorDialog {
     // ---- the words, per action ----
     readonly property var refusal: action === "remove" ? GameDriveText.removeRefusal(refusedWith) : GameDriveText.addRefusal(refusedWith)
     readonly property string shownName: GameDriveText.driveName(driveName)
-    readonly property var words: action === "remove" ? removeWords : action === "move" && move ? moveWords : addWords
+    readonly property var words: action === "remove" ? removeWords : action === "move" && move ? moveWords
+        : action === "leave" && about ? GameDriveText.leaveWords(about) : addWords
     readonly property var moveWords: Object.assign({ working: qsTr("Move", "Move games to another place"), kind: "neutral" }, move ? GameDriveText.moveWords(move) : {})
     readonly property var removeWords: ({
         title: (refused ? qsTr("%1 is still in use for games") : qsTr("Stop using %1 for games?")).arg(shownName),
@@ -89,7 +105,7 @@ RomDoorDialog {
         kind: "neutral"
     })
     modalHints: busy ? []
-        : [{ action: "accept", text: qsTr("Select") }, { action: "back", text: refused ? qsTr("Close") : qsTr("Cancel") }]
+        : [{ action: "accept", text: qsTr("Select") }, { action: "back", text: refused ? qsTr("Close") : words.back ?? qsTr("Cancel") }]
 
     // ---- opening and closing ----
     function openAdd(volume, name) {
@@ -105,6 +121,10 @@ RomDoorDialog {
         filter = what
         move = count
         open("move", count.to, "", -1)
+    }
+    function openLeave(what) {
+        about = what
+        open("leave", "", "", -1)
     }
     function again(other) {
         const was = numbers
@@ -183,6 +203,11 @@ RomDoorDialog {
 
     // ---- acting ----
     function go() {
+        if (action === "leave") {
+            outcome = { status: "ok", job: "" }
+            close()
+            return
+        }
         agreed = numbers
         step = "pin"
         pad.approve()
@@ -324,7 +349,7 @@ RomDoorDialog {
     Grid {
         objectName: "gameDriveButtons"
         anchors.horizontalCenter: parent.horizontalCenter
-        columns: card.stacked ? 1 : 2
+        columns: card.stacked || !(card.goOffered || card.busy) ? 1 : 2     // an empty column would keep its spacing
         columnSpacing: Theme.spaceM * card.u
         rowSpacing: Theme.spaceS * card.u
 
@@ -332,10 +357,10 @@ RomDoorDialog {
             id: safeButton
             objectName: "gameDriveCancel"
             u: card.u
-            fixedWidth: true
             width: card.stacked ? card.contentWidth : implicitWidth
             dimmed: card.busy
-            text: card.refused ? qsTr("Close") : qsTr("Cancel")
+            text: card.refused ? qsTr("Close") : card.words.safe ?? qsTr("Cancel")
+            Keys.forwardTo: [early]
             onActivated: card.leave()
         }
         DialogButton {
@@ -348,18 +373,31 @@ RomDoorDialog {
             kind: card.refused ? "neutral" : card.words.kind
             dimmed: card.busy || card.waiting
             text: card.refused ? qsTr("Try again") : card.busy ? card.words.working : card.words.go
+            Keys.forwardTo: [early]
             // An admin's word was given for this card already.
             onActivated: card.refused ? card.send() : card.go()
         }
     }
 
-    above: PinPad {
-        id: pad
-        objectName: "gameDrivePinPad"
-        anchors.fill: parent
-        u: card.u
-        onVerified: card.approved()
-        onCancelled: card.close()               // Back on the PIN pad cancels everything
+    above: [
+        PinPad {
+            id: pad
+            objectName: "gameDrivePinPad"
+            anchors.fill: parent
+            u: card.u
+            onVerified: card.approved()
+            onCancelled: card.close()           // Back on the PIN pad cancels everything
+        },
+        // It has the buttons' keys before they do.
+        Item {
+            id: early
+            Keys.onPressed: event => card.takeEarly(event)
+        }
+    ]
+
+    // A press that was not made for this card: too early, or the repeat of a key that was down before it came.
+    function takeEarly(event) {
+        event.accepted = !acceptReady || event.isAutoRepeat
     }
 
     function focusOn(to, sideways) {

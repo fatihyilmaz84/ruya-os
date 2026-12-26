@@ -53,6 +53,9 @@ Item {
             GameDrives.watched = []
             GameDrives.asks = []
             GameDrives.settled = {}
+            GameDriveAway.ejects = []
+            GameDriveAway.pulls = []
+            GameDriveAway.arrivals = []
             Profiles.switchTo("p2", "")             // plug("added") adds the drive as somebody
             tryCompare(Profiles, "activeProfile", "p2")
         }
@@ -90,6 +93,8 @@ Item {
             tc.shell = shellComponent.createObject(host)
             verify(tc.shell)
             tc.shell.forceActiveFocus()
+            tryVerify(() => !GameDrives.reading)
+            readBefore = reads()
             tryVerify(() => Profiles.profiles.length === 3)
             tryVerify(() => find("profileList").activeFocus, 2000)
             const id = who === "admin" ? "p1" : who === "guest" ? "p3" : "p2"
@@ -127,6 +132,9 @@ Item {
             Storage.eject("vol-stick")
             tryVerify(() => Storage.volumes.length === 2)
         }
+        // ListLocations and LocationDrives asked so far, and before the page was opened.
+        property var readBefore: []
+        function reads() { return [calls("locations"), calls("locationDrives")] }
         // KINGSTON is plugged in where the stick was, with the same volume id: "pulled", the stick left the list first, or
         // "one list", it is replaced within one.
         function swap(how) {
@@ -232,7 +240,7 @@ Item {
             closeMenu()
             compare(row("storageScan_vol-stick_check"), null)
             if (data.who === "guest") {
-                compare(calls("locations") + calls("locationDrives"), 0, "a guest's pane does not ask")
+                compare(reads(), readBefore, "a guest's pane does not ask")
                 verify(!rowsOf("vol-stick").some(r => r.startsWith("Games=") && r.includes("None")))
             }
         }
@@ -259,15 +267,13 @@ Item {
             start()
             used()
             tryVerify(() => GameDrives.locationsCall === 0 && GameDrives.drivesCall === 0)
-            compare(calls("locations"), 1)
-            compare(calls("locationDrives"), 1)
+            compare(reads(), readBefore.map(n => n + 1), "opening the page")
             // Many changes while one read is on its way: one more read, not one each.
             GameData.mockReplyDelay(100)
             for (let i = 0; i < 5; ++i)
                 GameDrives.refresh()
             tryVerify(() => GameDrives.locationsCall === 0 && GameDrives.drivesCall === 0, 2000)
-            compare(calls("locations"), 3)
-            compare(calls("locationDrives"), 3)
+            compare(reads(), readBefore.map(n => n + 3))
         }
         function test_the_count_follows_the_library() {
             plug("added", { entries: 3, bytes: 1000000 })

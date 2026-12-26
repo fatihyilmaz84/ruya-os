@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import scan zips signature ntfs room progress access drive-access drive-attach drive-location drive-change drive-move drive-check drive-door manage ident art default-app clean seed seedids seedart
+# modes: check service policy fd inplace xdev import scan zips signature ntfs room progress access drive-access drive-attach drive-location drive-change drive-move drive-eject drive-check drive-door manage ident art default-app clean seed seedids seedart
 # needs: profile check policy drive-door default-app
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # needs: stick check import scan zips signature
@@ -192,6 +192,11 @@
 #            counted at the disk (judged on exFAT and FAT, printed on NTFS), and on NTFS it is printed whether the fsync of
 #            a folder is enough for a rename in it. This runs in the unit itself, so its syscall filter has what the move
 #            needs (fadvise, syncfs). It cannot prove what a drive's own write cache does: this disk has none
+#   drive-eject  a drive with games is ejected (02 1.12, RUY-2297): an exFAT volume with a game of drive-move moved to it. The
+#            shell's Eject (Devices1) is busy while a file of the game is open, and again while the big game is moved to the
+#            drive: the volume stays mounted and the move runs on. After CancelJob, once the job has ended, Eject is busy no more and the
+#            volume is not mounted, so nothing of ruya-gamedata keeps a drive after its job's end; the big game is whole in
+#            the console. It cannot prove that the drive's power goes off: the kernel made this disk, the answer is printed
 #   drive-check  a drive that holds games already is added (ADR-048 A42.11, RUY-2289): an exFAT and an NTFS volume in turn,
 #            with the games of drive-move moved to it. RemoveLocation, then AddLocation answers the same location and a job,
 #            whose real helper reads them: they are listed under the same ids, whole, and open. Beside them lie a set whose
@@ -3031,6 +3036,52 @@ check_drive_move() {
     on_move_drives move_steps exfat vfat clean
 }
 
+# drive-eject (RUY-2297, 02 1.12), with drive-move's games and helpers.
+eject_answer() { as ruya-shell busctl --system call org.ruyaos.Devices1 /org/ruyaos/Devices1 org.ruyaos.Devices1.Storage Eject s "$ram_vid" 2>&1 | tr -d '\r'; }
+ram_is_mounted() { [ "$(ram_volume | cut -d' ' -f2)" = True ]; }
+ram_not_mounted() { ! ram_is_mounted; }
+# eject_busy <when>: Eject answers busy and the volume stays.
+eject_busy() {
+    expect "$1, Eject is busy" "$(eject_answer)" '^s "busy"$'
+    if ram_is_mounted; then pass "$1, the volume stays mounted"; else bad "$1, the volume is '$(ram_volume)', want it mounted"; return 1; fi
+}
+eject_steps() {
+    local dl_files mv_job="" mv_said="" mv_one mv_two held out
+    drive_players "$1" && drive_marked || return
+    dl_files="$(drive_files)"
+    move_plant || { bad "$unit did not answer after the restart with three games and a location in its index"; return; }
+    mv_one="$(move_sums "$coll" "$dr_one")"; mv_two="$(move_sums "$coll" "$dr_two")"
+    wait_for "$roms_wait" drive_location_present True
+    move_whole "$1, a game for the drive" "$dr_place" 1 "$dr_two" || return
+    move_one "$1, a game for the drive" "$dr_place" "$dr_two"
+
+    exec {held}< "$ram_mp/RuyaOS/ROMs/$sys/$dr_two/track.bin" || { bad "$1, the game's file does not open"; return; }
+    eject_busy "$1, a file of a game is open"
+    out=$?
+    exec {held}<&-
+    [ "$out" = 0 ] || return
+
+    move_running "$1, a move to the drive" "$dr_place" 0 || { fast_disk; return; }
+    eject_busy "$1, a move to the drive" || { fast_disk; return; }
+    move_look
+    expect "$1, a move to the drive, it runs on" "$mv_said" '^rom-move running '
+    expect "$1, a move to the drive, CancelJob answers ok" "$(shell_call CancelJob ssb "$mv_job" check true)" '^s "ok"$'
+    wait_for "$imp_wait" move_ended
+    expect "$1, a move to the drive, it ends cancelled" "$mv_said" '^rom-move finished cancelled - copy moved=0 bytes_moved=0 '
+    wait_for "$roms_wait" fast_disk
+    out="$(eject_answer)"
+    echo "info: $1, after the move Eject answers $out"
+    case "$out" in 's "ok"'|'s "failed"') pass "$1, after the move Eject is busy no more" ;; *) bad "$1, after the move Eject answers '$out'" ;; esac
+    wait_for "$roms_wait" ram_not_mounted
+    if ram_is_mounted; then bad "$1, after the move the volume is still mounted"; else pass "$1, after the move the volume is not mounted"; fi
+    expect "$1, after the move, the big game's place" "$(move_places "$dr_one")" '^internal$'
+    if [ "$(move_sums "$coll" "$dr_one")" = "$mv_one" ]; then pass "$1, after the move the big game is whole in the console"; else bad "$1, after the move the big game is not what it was"; fi
+}
+check_drive_eject() {
+    echo "--- drive-eject: a drive with games is ejected (02 1.12, RUY-2297)"
+    on_move_drives eject_steps exfat
+}
+
 # drive-check (RUY-2289, ADR-048 A42.11), with drive-move's games and helpers.
 # check_tree: every file and folder of the drive, names and bytes.
 check_tree() { (cd "$ram_mp" && { find . -print; find . -type f -exec sha1sum {} +; } | sort); }
@@ -3464,8 +3515,8 @@ clean) dd_killed; { [ -d "$index_backup" ] || [ -d "$work/ident-backup" ]; } && 
 seedart) seed_art; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|drive-check|drive-door|manage|ident|art) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|drive-check|drive-door|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|drive-eject|drive-check|drive-door|manage|ident|art) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|drive-eject|drive-check|drive-door|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -3485,6 +3536,7 @@ esac
 [ "$mode" = check ] || [ "$mode" = drive-location ] && check_drive_location
 [ "$mode" = check ] || [ "$mode" = drive-change ] && check_drive_change
 [ "$mode" = check ] || [ "$mode" = drive-move ] && check_drive_move
+[ "$mode" = check ] || [ "$mode" = drive-eject ] && check_drive_eject
 [ "$mode" = check ] || [ "$mode" = drive-check ] && check_drive_check
 [ "$mode" = drive-door ] && check_drive_door
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage

@@ -172,6 +172,8 @@ Item {
             plug(["vol-stick"])
             openApp(manager)
             GameData.mockHoldScan(true)
+            tryVerify(() => !GameDrives.reading)         // what the shell asks for a new drive (RUY-2297) is not the sheet's
+            const before = GameData.mockCalls().length
             ask()
             waitView("scan")
             tryVerify(() => find("importSheetScanCancel").activeFocus, 2000, "Cancel has the focus while it scans")
@@ -185,7 +187,7 @@ Item {
             compare(text("importSheetCaption"), "exFAT · " + Storage.formatBytes(64 * 1000 * 1000 * 1000) + " · 14 files in 3 folders")
             // Cost of one opening: the systems' names, Scan, ListLocations, ScanResult (and one more ScanResult for
             // the held scan).
-            compare(GameData.mockCalls().map(c => c.op).filter(op => op !== "listJobs" && op !== "importAvailable"),
+            compare(GameData.mockCalls().slice(before).map(c => c.op).filter(op => op !== "listJobs" && op !== "importAvailable"),
                     ["systems", "scan", "locations", "scanResult", "scanResult"])
         }
 
