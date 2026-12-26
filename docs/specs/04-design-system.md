@@ -1304,7 +1304,7 @@ with the reason as second line, which is not dimmed (`SettingControl.detailExpla
   place, or of a system from "Move games…" beside its Default app row (under it where the row would get too narrow). "All games"
   first ("1,070 games · 12.1 GB"): one choice of its own, sent as the filter (the place or the system) and never as ids; its number
   has the files that need a system too, and what can't move stays (the shell's card says how many). A on a game ends it and chooses
-  that game alone. One by one up to 500; the next one changes nothing and the line under the footer says "You can choose up to 500
+  that game alone, and the hint says so: "Only this one" / "Yalnızca bunu" (else "Choose" / "Seç" and "Leave out" / "Çıkar"). One by one up to 500; the next one changes nothing and the line under the footer says "You can choose up to 500
   games, or all of them." in `warningText`. Rows: the system (on a system's page the place, when there are several) and the size; a
   game that is not on a connected drive, or on a read-only one, is dimmed with that reason and can't be chosen, and one that
   becomes so while it is chosen is left out. Footer "2 of 1,070 chosen · 1.9 GB" and Choose where (primary). After a move has

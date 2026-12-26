@@ -68,8 +68,9 @@ Item {
             return [{ action: "accept", text: qsTr("Select") }]
         if (!view.activeFocus || rows.length === 0 || settled || busy || (rows[view.currentIndex]?.reason ?? "") !== "")
             return []
-        return [{ action: "accept", text: isChosen(view.currentIndex) ? qsTr("Leave out", "A hint: it is no longer chosen")
-                                                                      : qsTr("Choose", "A hint: choose it") }]
+        return [{ action: "accept", text: all && view.currentIndex > 0 ? qsTr("Only this one", "A hint: all are chosen, and A keeps this one alone")
+            : isChosen(view.currentIndex) ? qsTr("Leave out", "A hint: it is no longer chosen")
+            : qsTr("Choose", "A hint: choose it") }]
     }
 
     signal secondAccepted()

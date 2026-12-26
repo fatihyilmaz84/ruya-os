@@ -88,6 +88,12 @@
     </message>
     <message>
         <location line="+3"/>
+        <source>Only this one</source>
+        <comment>A hint: all are chosen, and A keeps this one alone</comment>
+        <translation>Only this one</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Leave out</source>
         <comment>A hint: it is no longer chosen</comment>
         <translation>Leave out</translation>
