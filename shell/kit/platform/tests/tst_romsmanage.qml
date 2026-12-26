@@ -595,10 +595,37 @@ TestCase {
         seen("absent", false, false)
         verify(RomsManage.mockFire("drive-location", { state: "none" }))
         tryCompare(locationsSpy, "count", 4)
-        compare(entriesSpy.count, 2)
+        compare(entriesSpy.count, 3, "away they can't be opened, and then they are inside")
         compare(ask("listLocations")[2], inside)
         compare(ask("listEntries", { ids: [alpha] }, 0, 1)[2][0].available, true)
         verify(!RomsManage.mockFire("drive-location", { state: "gone" }))
+    }
+
+    // RUY-2298: several drives, each with its own name and free space; what a "drive-location" leaves out stays as it was.
+    function test_several_drives_and_a_move_that_ends() {
+        registerConnection()
+        const [one, two] = ["a".repeat(32), "b".repeat(32)]
+        const drives = () => ask("listLocations")[2].slice(1).map(l => [l.id, l.name, l.present, l.free, l.entries])
+        verify(RomsManage.mockFire("drive-location", { id: one, name: "SANDISK", free: 44500000000, state: "present", ids: [alpha] }))
+        verify(RomsManage.mockFire("drive-location", { id: two, name: "Family disk", state: "present" }))
+        compare(drives(), [[one, "SANDISK", true, 44500000000, 1], [two, "Family disk", true, 68719476736, 0]])
+        verify(RomsManage.mockFire("drive-location", { id: one, state: "absent" }))
+        compare(drives()[0], [one, "SANDISK", false, 0, 1])
+        verify(RomsManage.mockFire("drive-location", { id: one, state: "present" }))
+        compare(drives()[0], [one, "SANDISK", true, 44500000000, 1])
+        verify(!RomsManage.mockFire("drive-location", { id: "nope", state: "present" }))
+
+        compare(ask("move", { location: one }, two, {})[1], "ok")
+        verify(RomsManage.mockAnswer("ok"))
+        const job = ask("listJobs")[2][0]
+        compare([job.title, job.location], ["Family disk", two])
+        compare(drives().map(d => d[4]), [1, 0], "it runs")
+        verify(RomsManage.mockFire("job-changed", Object.assign({}, job, { state: "finished", status: "ok", moved: 1 })))
+        compare(drives().map(d => d[4]), [0, 1], "it ended: the game is at its new place")
+
+        compare(ask("removeLocation", two, {})[1], "ok")
+        verify(RomsManage.mockAnswer("ok"))
+        compare(drives().map(d => d[0]), [one], "only that one goes")
     }
 
     function test_entries_changed_carries_at_most_500_ids() {

@@ -17,14 +17,11 @@ import RuyaPlatform
 // row, which narrows to leave it 360 u, or under the row where the row would get too narrow. Up from the grid's first row
 // reaches the row, Up from the row the tab pill; while the grid rises over the title (CoverGrid) the row fades with it.
 //
-// A card is a CoverCard: its picture is the entry's box art (RomsManage.artUrl, RUY-1800: the kit asks the door in batches,
-// for the cards that exist), else the tint of the entry's id with the title's first letter; the title, and
-// under it "2 discs" for a set (the record's `discs`; the page is titled with the system, so a card does not repeat it, and
-// a one-disc game has no second line); a pill says Unavailable (a set with a member on a drive that is away) or, if that
-// does not hold, Not identified. A set is one card.
+// The cards are RomGameGrid's, with "2 discs" under a set's title (the page is titled with the system, so a card does not repeat
+// it, and a one-disc game has no second line).
 //
 // The games are RomEntries: ListEntries by system, pages of 500, read again when EntriesChanged says the collection
-// changed. The grid keeps its rows by entry id (RomGrid.apply), so the focus stays on its card through every change; when
+// changed. The grid keeps its rows by entry id, so the focus stays on its card through every change; when
 // the focused card goes the next one takes it, else the previous one; when the last game goes the page asks the frame
 // to take it away (`popRequested`) and the frame lands on the Systems tab. A system that holds no game from the start (the
 // tab lists every system, RUY-1890) is the page's empty state instead (the first run's panel with its own sentence; the
@@ -77,24 +74,13 @@ RomPage {
         }
     })
 
-    // The rows the games ask for, in the door's order: every role every time (a ListModel takes its roles from what it
-    // is given). The cover's URL is asked for at each reading: it changes only when there is another cover to ask for.
-    function cards() {
-        return entries.list.map(e => ({ entryId: e.id, title: e.title, region: e.region ?? "", discs: e.discs, available: e.available,
-                                        identified: e.identified, cover: RomsManage.artUrl(e.id, e.art) }))
-    }
-
     // A page that had games and has none left asks the frame to take it away; one that opens on a system with none (the
     // tab lists them) is the empty state and stays.
     function sync() {
         const had = grid.items.count > 0
-        grid.apply(cards(), "entryId")
-        if (entries.loaded && entries.list.length === 0) {
-            if (had)
-                popRequested()
-        } else {
-            grid.checkEnd()
-        }
+        grid.sync()
+        if (had && entries.loaded && entries.list.length === 0)
+            popRequested()
     }
 
     function chooseApp() {
@@ -115,7 +101,7 @@ RomPage {
     // Back from a game: its page has read the entry again, so a cover that could not be had here may have come there.
     onVisibleChanged: {
         if (visible)
-            grid.apply(cards(), "entryId")
+            grid.sync()
     }
 
     RomEntries {
@@ -233,7 +219,7 @@ RomPage {
         id: gridPlace
         anchors { left: parent.left; right: parent.right; top: rowHead.bottom; bottom: parent.bottom }
 
-        RomGrid {
+        RomGameGrid {
             id: grid
             objectName: "entriesGrid"
             u: page.u
@@ -243,34 +229,9 @@ RomPage {
                 Sfx.navigate()
                 defaultRow.forceActiveFocus()
             }
-            onEndNear: entries.loadMore()
-            onActivated: index => {
-                const row = grid.items.get(index)
-                page.pushRequested("game", { entryId: row.entryId, title: row.title })
-            }
-
-            delegate: CoverCard {
-                id: card
-
-                required property var model
-
-                objectName: "entryCard_" + card.model.entryId
-                u: grid.u
-                width: grid.itemWidth * grid.u
-                captionLines: grid.captionLines
-                itemId: card.model.entryId
-                title: card.model.title
-                region: card.model.region
-                game: true
-                art: ({ cover: card.model.cover })
-                detail: card.model.discs > 1 ? qsTr("%n disc(s)", "A game card's second line: how many discs the set has", card.model.discs) : ""
-                unavailable: !card.model.available
-                unidentified: !card.model.identified
-                pillOffered: !grid.peeks(card.y, card.height, GridView.isCurrentItem)
-                focused: GridView.isCurrentItem && GridView.view.activeFocus
-                opacity: grid.opacityOf(card.y, card.height, GridView.isCurrentItem)
-                Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
-            }
+            entries: page.games
+            secondLine: card => card.discs > 1 ? qsTr("%n disc(s)", "A game card's second line: how many discs the set has", card.discs) : ""
+            onOpened: card => page.pushRequested("game", { entryId: card.entryId, title: card.title })
         }
     }
 }

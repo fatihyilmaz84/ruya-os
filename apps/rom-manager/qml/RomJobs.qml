@@ -1,20 +1,23 @@
 import QtQuick
 import RuyaPlatform
 
-// What the app knows of the collection's import jobs (RUY-1411, RM-3), one object beside RomLibrary that every page
+// What the app knows of the collection's jobs (RUY-1411, RM-3), one object beside RomLibrary that every page
 // of the frame can read: ListJobs at start, then each JobChanged merged by id, so a job the first run's button
-// started shows on the Import tab the moment the shell's sheet has started it. The Import tab reads `list` and
+// started shows on the Import tab the moment the shell's sheet has started it. A page (RomJobRows) reads a list and
 // asks `cancel()`; it never calls ListJobs or CancelJob itself.
 //
-// `list` is what the tab shows, in its order: the import jobs that run (queued, running, paused: they are one to
-// the player), newest first, then the last `keptFinished` finished ones, newest first. The door also reports the
-// collection's move and check jobs (kinds "rom-move" and "rom-check"): they are in no list of this tab. A record is the door's
-// ManageJob in the names of QML, with the figures as numbers.
+// `list` is what the Import tab shows, in its order: the import jobs that run (queued, running, paused: they are one to
+// the player), newest first, then the last `keptFinished` finished ones, newest first. `moves` is the same of the jobs of the
+// places the games are at (kinds "rom-move" and "rom-check"), the Storage tab's (RUY-2298). A job is in one of the two, one of a
+// kind not known here in none. A record is the door's ManageJob in the names of QML, with the figures as numbers.
 //
 // Every reply is matched to the call that asked for it (RomLibrary's rule): a ListJobs reply to an older call than
 // the newest is dropped. A CancelJob reply is one per call: its job's id is kept with the call number, and the
 // answer goes out as `cancelAnswered(jobId, status)` for the page to word (a refusal is the page's caption); the
 // one status the object acts on itself is "not-found": the job is gone, so the list is read again.
+//
+// A ListJobs that is refused after one was answered forgets no job (JobChanged goes on telling of them) and is no failure: the
+// list is read again (RomAgain). Only the first read can fail (`failed`), and that one waits for Try again.
 QtObject {
     id: jobs
 
@@ -22,13 +25,16 @@ QtObject {
     readonly property int keptFinished: 5
 
     // False until the first ListJobs answered: the tab says nothing before that (no empty state for a list that is
-    // not known yet). Any answer ends it; a refusal leaves the list empty and `failed` true.
+    // not known yet). Any answer ends it; a refusal of the first read leaves the list empty and `failed` true.
     property bool loaded: false
+    // A ListJobs has been answered "ok".
+    property bool known: false
     // The status word of the last ListJobs, as the service sent it (the details line of the failed state).
     property string status: ""
-    readonly property bool failed: loaded && status !== "ok"
+    readonly property bool failed: loaded && !known && status !== "ok"
     // The jobs, running first, then the finished ones; see above.
     property var list: []
+    property var moves: []
     // The clock the finished jobs' ages are read against (seconds since the epoch), ticked once a minute.
     property real now: Date.now() / 1000
 
@@ -44,6 +50,7 @@ QtObject {
 
     function refresh() {
         refreshing = true
+        jobs.again.stop()       // a read made now is the retry
         listCall = RomsManage.listJobs()
     }
 
@@ -57,10 +64,10 @@ QtObject {
 
     // The job of that id, or null.
     function find(jobId) {
-        return list.find(j => j.jobId === jobId) ?? null
+        return list.concat(moves).find(j => j.jobId === jobId) ?? null
     }
 
-    // Whether CancelJob stops this job (null: no such job): it runs and the drive is still looked at or copied from. Once
+    // Whether CancelJob stops this job (null: no such job): it runs and its files are still looked at or copied. Once
     // the games are put into the library (phase "add") the call answers "ok" and changes nothing (Platform1.xml CancelJob).
     function stoppable(job) {
         return job !== null && job.state === "running" && job.phase !== "add"
@@ -73,6 +80,7 @@ QtObject {
             jobId: String(record.id),
             kind: String(record.kind ?? ""),
             title: String(record.title ?? ""),
+            location: String(record.location ?? ""),
             state: record.state === "finished" ? "finished" : "running",
             status: String(record.status ?? ""),
             reason: String(record.reason ?? ""),
@@ -84,15 +92,17 @@ QtObject {
             eta: Number(record.eta_s ?? 0),
             started: Number(record.started ?? 0),
             finished: Number(record.finished ?? 0),
+            added: Number(record.added ?? 0),
             bytesAdded: Number(record.bytes_added ?? 0),
+            moved: Number(record.moved ?? 0),
+            problems: Number(record.problems ?? 0),
             mine: record.mine === true
         }
     }
 
-    // The order of the list: the imports that run, newest first, then the last finished ones, newest first. A job of
-    // another kind (a move) is not an import: it has no place here.
-    function order(all) {
-        const records = all.filter(j => j.kind === "rom-import")
+    // A list's jobs, of `kinds`: those that run, newest first, then the last finished ones, newest first.
+    function order(all, kinds) {
+        const records = all.filter(j => kinds.includes(j.kind))
         const running = records.filter(j => j.state === "running").sort((a, b) => b.started - a.started)
         const ended = records.filter(j => j.state === "finished")
             .sort((a, b) => b.finished - a.finished || b.started - a.started)
@@ -100,10 +110,16 @@ QtObject {
         return running.concat(ended)
     }
 
-    // The job `record` (a ManageJob) is new, or the list's copy of it is replaced.
+    // Both lists, of the jobs `all`.
+    function keep(all) {
+        list = order(all, ["rom-import"])
+        moves = order(all, ["rom-move", "rom-check"])
+    }
+
+    // The job `record` (a ManageJob) is new, or the copy of it here is replaced.
     function merge(record) {
         const job = ofJob(record)
-        list = order(list.filter(j => j.jobId !== job.jobId).concat([job]))
+        keep(list.concat(moves).filter(j => j.jobId !== job.jobId).concat([job]))
     }
 
     // A text for how long ago `seconds` was, read against `at` (seconds since the epoch): "just now", "5 min ago",
@@ -132,7 +148,13 @@ QtObject {
         function onListJobsFinished(call, status, records) {
             if (call !== jobs.listCall)
                 return
-            jobs.list = status === "ok" ? jobs.order(records.map(jobs.ofJob)) : []
+            if (status === "ok") {
+                jobs.known = true
+                jobs.again.answered()
+                jobs.keep(records.map(jobs.ofJob))
+            } else if (jobs.known) {
+                jobs.again.refused()
+            }
             jobs.status = status
             jobs.loaded = true
             jobs.refreshing = false
@@ -161,6 +183,8 @@ QtObject {
             jobs.cancelAnswered(jobId, status)
         }
     }
+
+    property RomAgain again: RomAgain { onTriggered: jobs.refresh() }
 
     property Timer clock: Timer {
         interval: 60000     // token-ok: not a visual duration: how often "5 min ago" is read again

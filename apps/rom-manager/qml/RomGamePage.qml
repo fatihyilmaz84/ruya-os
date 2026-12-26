@@ -27,7 +27,8 @@ import RuyaPlatform
 //   Delete…     asks the shell to confirm (RomsManage.deleteEntries: the shell draws the card, not this page). The outcome is
 //               ManageResponse for that request only (RomRequest): "ok" takes the page away (the grid lands on the neighbour),
 //               "cancelled" is no error and says nothing, a refusal is a caption over the buttons. A second Accept while the
-//               request is open does nothing
+//               request is open does nothing. Dimmed too while the game's drive is not connected (the place's `present`,
+//               RomSettings.away; §5.18), with one line for Play and Delete: "Connect SANDISK to play or delete this game."
 //   Details     flat fact rows, two columns: File (a set: Discs and Files), Matched as ("No match"), Size, Region, Fingerprint
 //               (the primary member's SHA-1, grouped by four), Added. The rows are focus stops, as the shell's game page has them
 //               (A does nothing on a fact): the page is taller than the screen, and a row the focus cannot reach is a row the
@@ -70,6 +71,10 @@ RomPage {
     readonly property var missing: record.missing ?? []
     readonly property bool isSet: members.length > 1
     readonly property bool unavailable: reader.loaded && record.available === false
+    // The game's drive is not connected: only then the door refuses to delete it (a folder that is gone from a drive that is there
+    // can go from the library).
+    readonly property bool away: reader.loaded && settings.away(record.location ?? "")
+    readonly property string driveName: settings.placeName(record.location ?? "")
     // Only an "ok" says no app plays this game (ADR-048 A31); the reader is the page's tests' too.
     readonly property RomAnswer playable: hasApp
     readonly property bool noApp: hasApp.answer.status === "ok" && !hasApp.answer.hasApp
@@ -108,14 +113,13 @@ RomPage {
 
     // ---- the words ----
 
-    // The system's name (ListSystems holds it for every system), the id while that has not come.
-    function systemName(id) {
-        const known = library.allSystems.find(s => s.id === id)
-        return known ? known.name : id
-    }
-
-    // Why Play does not start the game: the first member that is missing, the others counted.
+    // Why Play does not start the game: its drive is away, the drive is there without the game's folder, or the first member that
+    // is missing, the others counted.
     function missingLine() {
+        if (away)
+            return qsTr("Connect %1 to play or delete this game.").arg(cappedName(driveName))
+        if (record.location !== "internal" && members.length > 0 && missing.length === members.length)
+            return qsTr("This game is no longer on %1.").arg(cappedName(driveName))
         const first = missing.length > 0 ? cappedName(baseName(missing[0])) : ""
         if (first === "")
             return qsTr("Can't play: some of its files are missing.")
@@ -130,7 +134,7 @@ RomPage {
             return []
         const size = facts.find(f => f.key === "size")?.value ?? ""     // the row's own words: they follow the language
         const discs = record.discs ?? 1
-        return [systemName(record.system ?? ""),
+        return [library.systemName(record.system ?? ""),
                 discs > 1 ? qsTr("%n disc(s) · %1", "A game's line under its badges: how many discs, then what they take on disk", discs).arg(size) : size]
     }
 
@@ -174,8 +178,10 @@ RomPage {
     // A refused read of a game already shown has one sentence of its own (`refusalText`; the record stays).
     readonly property var refusalWords: ({
         "not-found": qsTr("This game is gone from the library."),
-        "not-allowed": qsTr("Only an admin can fix a match or delete a game.")
+        "not-allowed": qsTr("Only an admin can fix a match or delete a game."),
+        "unavailable": connectDrive
     })
+    readonly property string connectDrive: qsTr("Connect this game's drive.")
     // A refused Play has its own words: its "not-found" is the console's Games not holding the game (yet), its
     // "not-allowed" a profile that may not play from here; "no-app" no installed app plays this game, neither one of its
     // system nor a port made for it (ADR-048 A31), and "unavailable" a member's drive is absent (the shell answers both and
@@ -184,8 +190,8 @@ RomPage {
     readonly property var playWords: ({
         "not-found": qsTr("Games doesn't list this game yet. Try again in a moment."),
         "not-allowed": qsTr("This profile can't start games from here."),
-        "no-app": qsTr("No app on this console plays %1 games yet.").arg(page.systemName(page.record.system ?? "")),
-        "unavailable": qsTr("Connect this game's drive."),
+        "no-app": qsTr("No app on this console plays %1 games yet.").arg(page.library.systemName(page.record.system ?? "")),
+        "unavailable": connectDrive,
         "failed": qsTr("The console can't start this game now. Try again.")
     })
     readonly property string refusalText: starting.problem !== "" ? (starting.problem === "no-app" && noApp ? "" : refusalCaption(starting.problem, playWords))
@@ -202,6 +208,7 @@ RomPage {
     // The system the record said last: a match fixed to another system changes which apps play the game.
     property string readSystem: ""
 
+    onVisibleChanged: settings?.follow(page, visible)       // the app's object may be gone first when the whole app is torn down
     onOnScreenChanged: {
         if (onScreen && reader.stale && reader.call === 0)
             reader.reload()
@@ -507,7 +514,7 @@ RomPage {
             actions: [
                 { key: "play", name: "gamePlay", text: qsTr("Play"), primary: true, dimmed: !reader.loaded || page.unavailable || page.noApp },
                 { key: "fix", name: "gameFix", text: qsTr("Fix match…"), dimmed: !reader.loaded || page.notAdmin },
-                { key: "delete", name: "gameDelete", text: qsTr("Delete…"), dimmed: !reader.loaded || page.notAdmin }
+                { key: "delete", name: "gameDelete", text: qsTr("Delete…"), dimmed: !reader.loaded || page.notAdmin || page.away }
             ]
             // The latest two show: why Play is dimmed and what was refused last come after what is always so.
             status: [
@@ -681,7 +688,7 @@ RomPage {
                 entryId: page.entryId
                 record: page.record
                 library: page.library
-                systemName: id => page.systemName(id)
+                systemName: id => page.library.systemName(id)
                 fileName: page.members.length > 0 ? page.baseName(page.members[0].name) : ""
                 refusal: problem === "duplicate" ? page.twinSentence(twinTitle) : page.refusalCaption(problem, page.refusalWords)
                 onProblemChanged: {

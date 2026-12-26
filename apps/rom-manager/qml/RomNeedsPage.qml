@@ -62,6 +62,9 @@ RomPage {
 
     // ---- the files ----
 
+    // The file the page opens on, by id ("" or one that is not there: the first).
+    property string openOn: ""
+
     // One row for All files, then one for each file: { id, name, detail }.
     property var rows: []
     // The chosen files, by id.
@@ -115,9 +118,10 @@ RomPage {
                 followChoice()
             return
         }
-        const same = id === "" ? -1 : rows.findIndex(r => r.id === id)
+        const wanted = first ? openOn : id
+        const same = wanted === "" ? -1 : rows.findIndex(r => r.id === wanted)
         list.firstRow = first ? 0 : Math.min(top, rows.length - 1)
-        list.currentIndex = first ? (titleGoes ? 0 : 1) : same >= 0 ? same : Math.min(at, rows.length - 1)
+        list.currentIndex = same >= 0 ? same : first ? (titleGoes ? 0 : 1) : Math.min(at, rows.length - 1)
         list.keepInView()
         if (sheet.shown)
             followChoice()

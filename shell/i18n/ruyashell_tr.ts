@@ -2940,13 +2940,13 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+242"/>
+        <location line="+246"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-242"/>
-        <location line="+242"/>
+        <location line="-246"/>
+        <location line="+246"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
@@ -3384,45 +3384,11 @@ Bu geri alınamaz.</translation>
         <source>The drive was too slow to read this game.</source>
         <translation>Sürücü bu oyunu okumak için çok yavaştı.</translation>
     </message>
-    <message numerus="yes">
-        <location line="+10"/>
-        <source>Stopped. %n game(s) were added.</source>
-        <translation>
-            <numerusform>Durduruldu. %n oyun eklendi.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The console was turned off before it was done.</source>
-        <translation>Bitmeden konsol kapandı.</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+1"/>
-        <source>The drive was unplugged. %n game(s) were added.</source>
-        <translation>
-            <numerusform>Sürücünün bağlantısı kesildi. %n oyun eklendi.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The drive can&apos;t be written to any more.</source>
-        <translation>Sürücüye artık yazılamıyor.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The game library couldn&apos;t be saved. Restart the console, then try again.</source>
-        <translation>Oyun kitaplığı kaydedilemedi. Konsolu yeniden başlatıp deneyin.</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The search stopped unexpectedly. Try again.</source>
-        <translation>Arama beklenmedik şekilde durdu. Yeniden deneyin.</translation>
-    </message>
 </context>
 <context>
     <name>GameDrives</name>
     <message>
-        <location filename="../qml/GameDrives.qml" line="+211"/>
+        <location filename="../qml/GameDrives.qml" line="+212"/>
         <source>Its games are still on the drive.</source>
         <translation>Oyunları hâlâ sürücüde.</translation>
     </message>
@@ -3432,7 +3398,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyunlar taşınmadı</translation>
     </message>
     <message>
-        <location line="+98"/>
+        <location line="+99"/>
         <source>Could not stop looking</source>
         <translation>Arama durdurulamadı</translation>
     </message>
@@ -4650,12 +4616,12 @@ Bu geri alınamaz.</translation>
     <name>ImportSheet</name>
     <message>
         <location filename="../qml/ImportSheet.qml" line="+128"/>
-        <location line="+596"/>
+        <location line="+598"/>
         <source>USB drive</source>
         <translation>USB sürücü</translation>
     </message>
     <message>
-        <location line="-580"/>
+        <location line="-582"/>
         <source>Needs a system</source>
         <translation>Sistem gerekli</translation>
     </message>
@@ -4739,14 +4705,14 @@ Bu geri alınamaz.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
-        <location line="+831"/>
+        <location line="+833"/>
         <source>and %n more</source>
         <translation>
             <numerusform>ve %n tane daha</numerusform>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="-824"/>
+        <location line="-826"/>
         <source>%n file(s) can&apos;t be imported.</source>
         <translation>
             <numerusform>%n dosya içe aktarılamıyor.</numerusform>
@@ -4879,20 +4845,20 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+486"/>
+        <location line="+488"/>
         <location line="+191"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-676"/>
+        <location line="-678"/>
         <location line="+18"/>
-        <location line="+815"/>
+        <location line="+817"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-831"/>
+        <location line="-833"/>
         <location line="+12"/>
         <location line="+3"/>
         <source>Select</source>
@@ -4930,7 +4896,7 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+652"/>
+        <location line="+654"/>
         <source>Import</source>
         <translation>İçe aktar</translation>
     </message>
@@ -9558,12 +9524,12 @@ Bu geri alınamaz.</translation>
         <translation>Bu sürücüdeki paketler</translation>
     </message>
     <message>
-        <location line="+280"/>
+        <location line="+284"/>
         <source>Stop using…</source>
         <translation>Kullanmayı bırak…</translation>
     </message>
     <message>
-        <location line="-335"/>
+        <location line="-339"/>
         <source>Ejected</source>
         <comment>The state of a drive that is still in its reader</comment>
         <translation>Çıkarıldı</translation>
@@ -9601,12 +9567,12 @@ Bu geri alınamaz.</translation>
         <translation>Kullanmayı bırak…</translation>
     </message>
     <message>
-        <location line="+276"/>
+        <location line="+280"/>
         <source>Why</source>
         <translation>Neden</translation>
     </message>
     <message>
-        <location line="-324"/>
+        <location line="-328"/>
         <location line="+6"/>
         <source>Read-only</source>
         <translation>Salt okunur</translation>
@@ -9627,7 +9593,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu sürücü okunurken yeniden tarama kullanılamaz.</translation>
     </message>
     <message>
-        <location line="+177"/>
+        <location line="+181"/>
         <source>This console</source>
         <translation>Bu konsol</translation>
     </message>
@@ -9652,13 +9618,13 @@ Bu geri alınamaz.</translation>
         <translation>Sistem</translation>
     </message>
     <message>
-        <location line="-520"/>
-        <location line="+520"/>
+        <location line="-524"/>
+        <location line="+524"/>
         <source>Other</source>
         <translation>Diğer</translation>
     </message>
     <message>
-        <location line="-531"/>
+        <location line="-535"/>
         <source>Plug it in again</source>
         <translation>Yeniden takın</translation>
     </message>
@@ -9673,7 +9639,7 @@ Bu geri alınamaz.</translation>
         <translation>Burada bir şey bulunamadı</translation>
     </message>
     <message>
-        <location line="+524"/>
+        <location line="+528"/>
         <source>Drives</source>
         <translation>Sürücüler</translation>
     </message>

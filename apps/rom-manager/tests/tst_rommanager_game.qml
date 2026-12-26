@@ -301,6 +301,38 @@ Item {
 
         // ---- an incomplete set -----------------------------------------------------------------------
 
+        // A game of a drive that is not connected can't be deleted, and one line says so for Play and Delete (RUY-2298); with the
+        // drive back both work again. A folder that is gone from a drive that is there is another matter: the game can go.
+        function test_a_game_on_a_drive() {
+            const disk = { id: "a".repeat(32), name: "SANDISK", state: "absent", ids: [alpha] }
+            verify(RomsManage.mockFire("drive-location", disk))
+            const app = gameApp(alpha, "Alpha Quest")
+            const page = app.page
+            tryVerify(() => shownIn(page, "gameMissing"))
+            tryCompare(child(page, "gameMissing"), "text", "Connect SANDISK to play or delete this game.")
+            verify(child(page, "gameDelete").dimmed && child(page, "gamePlay").dimmed)
+            child(page, "gameDelete").forceActiveFocus()
+            press(Qt.Key_Return)
+            wait(50)
+            compare(deleteSpy.count, 0, "nothing is asked")
+            hooks.setLanguage("tr")
+            tryCompare(child(page, "gameMissing"), "text", "Oynamak ya da silmek için SANDISK sürücüsünü takın.")
+            hooks.setLanguage("en")
+
+            verify(RomsManage.mockFire("drive-location", Object.assign({}, disk, { state: "present" })))
+            tryVerify(() => !child(page, "gameDelete").dimmed && !child(page, "gamePlay").dimmed, 2000, "it is back")
+            verify(!shownIn(page, "gameMissing"))
+
+            RomsManage.mockPut([{ id: alpha, available: false, missing: page.record.members.map(m => m.name) }])
+            tryCompare(child(page, "gameMissing"), "text", "This game is no longer on SANDISK.")
+            verify(child(page, "gamePlay").dimmed)
+            verify(!child(page, "gameDelete").dimmed, "it can go from the library")
+            child(page, "gameDelete").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryCompare(deleteSpy, "count", 1)
+            compare(deleteSpy.signalArguments[0][1], "ok")
+        }
+
         // A disc on a drive that is away: the Unavailable badge, Play dimmed with the warning as its reason (A plays the error
         // cue and asks the door for nothing), the first missing name cut at 30 with the ellipsis as the 30th, the others counted.
         function test_an_incomplete_set_says_what_is_missing() {
@@ -2154,7 +2186,7 @@ Item {
             const words = {
                 "busy": ["The game library is busy. Try again in a moment.", "Oyun kitaplığı meşgul. Biraz sonra yeniden deneyin."],
                 "failed": ["Something went wrong. Try again.", "Bir şeyler ters gitti. Yeniden deneyin."],
-                "unavailable": ["Something went wrong. Try again.", "Bir şeyler ters gitti. Yeniden deneyin."],
+                "unavailable": ["Connect this game's drive.", "Oyunun sürücüsünü takın."],
                 "rate-limited": ["Wait a moment, then try again.", "Biraz bekleyin, sonra yeniden deneyin."]
             }
             for (const status of Object.keys(words)) {
