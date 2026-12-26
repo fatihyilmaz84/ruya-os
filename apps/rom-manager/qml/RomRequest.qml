@@ -10,6 +10,8 @@ import RuyaPlatform
 //   open          a call or a request is outstanding (an owner whose second Accept must do nothing asks it first)
 //   problem       the status word of a refusal, "" when there is none: the call's own answer, or the request's outcome
 //                 (the player cancelling is none: `cancelled` is no error)
+//   taken         the door took the call: a `problem` is then what became of the request, not the answer to the call ("busy" is
+//                 another request of this app before it, a job that runs after it)
 //   outcome(status, job)   the request ended on ManageResponse: "ok" (job: an import's job id), "cancelled" or a refusal
 //
 // The owner calls `begin(RomsManage.<member>(...))`. Only the call it began counts, and only the request that call
@@ -20,12 +22,14 @@ QtObject {
     property int call: 0
     property string request: ""
     property string problem: ""
+    property bool taken: false
     readonly property bool open: call !== 0 || request !== ""
 
     signal outcome(string status, string job)
 
     function begin(number) {
         problem = ""
+        taken = false
         call = number
     }
 
@@ -34,7 +38,8 @@ QtObject {
         if (number !== call)
             return
         call = 0
-        if (status === "ok")
+        taken = status === "ok"
+        if (taken)
             request = requestId
         else
             problem = status

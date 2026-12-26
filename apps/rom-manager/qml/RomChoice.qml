@@ -8,7 +8,7 @@ import RuyaKit
 //
 //   list     1200 u wide, 112 u rows, whole rows and a peek: first the row for all of them, then one for each entry. A chooses a
 //            row or leaves it out; a chosen one has the check mark. A row with a `reason` can't be chosen: it is dimmed and says why
-//   footer   how many are chosen (and `extra` after it), then the buttons, dimmed while nothing is chosen. No key leads to them
+//   footer   how many are chosen (and with `bytes` how large they are), then the buttons, dimmed while nothing is chosen. No key leads to them
 //            then; else Right from any row, or Down from the last, goes to the main one, Left from there to the second, Up from
 //            either back to the row
 //   line     one line under it: `lineParts`; with too little room for all of them the first ones give way
@@ -21,6 +21,7 @@ import RuyaKit
 //   limit             the most ids that can be chosen one by one, 0 for any number; one more is `limitReached()`
 //   total             how many there are in all: the rows that have been read, or what the page knows of a longer list
 //   noteOf(id)        { text, color } in place of a row's detail, or null
+//   clear()           nothing is chosen any more
 //   settled           the page shows facts: A does nothing (a profile that is no admin). `busy`: A does nothing now
 //   endNear()         the focus is near the last row: the page reads more
 //
@@ -43,9 +44,8 @@ Item {
     property int total: files
     property string openOn: ""
     property var noteOf: id => null
-    // Said after the count, and the widest it gets.
-    property string extra: ""
-    property string widestExtra: ""
+    // How large the chosen ones are, said after the count; -1: it says no size.
+    property real bytes: -1
     property string secondText: ""
     property string mainText: ""
     property var lineParts: []
@@ -94,10 +94,10 @@ Item {
                 left[row.id] = true
         }
         chosen = left
-        if (rows.length === 0) {
+        if (rows.length === 0 || (rows[0].reason ?? "") !== "")
             all = false
+        if (rows.length === 0)
             return
-        }
         const wanted = first ? openOn : id
         const same = wanted === "" ? -1 : rows.findIndex(r => r.id === wanted)
         view.firstRow = first ? 0 : Math.min(top, rows.length - 1)
@@ -138,6 +138,14 @@ Item {
         all = index === 0 && allIsOne && on
         chosen = next
         toggled()
+    }
+
+    // Nothing is chosen any more.
+    function clear() {
+        all = false
+        chosen = {}
+        if (buttonFocused)
+            focusRow(view.currentIndex)
     }
 
     // ---- focus ----
@@ -279,20 +287,20 @@ Item {
                 return buttonGap + widthOf(main) + (second.visible ? buttonGap + widthOf(second) : 0)
             }
 
-            function withExtra(text, extra) {
-                return extra === "" ? text : qsTr("%1 · %2", "How many are chosen, then how large they are").arg(text).arg(extra)
+            function withSize(text, bytes) {
+                return bytes <= 0 ? text : qsTr("%1 · %2", "How many are chosen, then how large they are").arg(text).arg(Format.bytes(bytes))
             }
 
-            function whole(n, extra) {
-                return withExtra(qsTr("%1 of %2 chosen", "How many are chosen, of how many").arg(choice.numberText(n)).arg(choice.numberText(choice.total)), extra)
+            function whole(n, bytes) {
+                return withSize(qsTr("%1 of %2 chosen", "How many are chosen, of how many").arg(choice.numberText(n)).arg(choice.numberText(choice.total)), bytes)
             }
 
             // The short words, longest first: the first that fits, else the last.
             function brief(room) {
                 const numbers = qsTr("%1 / %2", "How many are chosen, of how many").arg(choice.numberText(choice.chosenCount)).arg(choice.numberText(choice.total))
-                const words = [withExtra(qsTr("Chosen: %1", "How many are chosen: 0 / 22").arg(numbers), choice.extra)]
-                if (choice.extra !== "")
-                    words.push(withExtra(qsTr("Chosen: %1", "How many are chosen: 0 / 22").arg(choice.numberText(choice.chosenCount)), choice.extra))
+                const words = [withSize(qsTr("Chosen: %1", "How many are chosen: 0 / 22").arg(numbers), choice.bytes)]
+                if (choice.bytes > 0)
+                    words.push(withSize(qsTr("Chosen: %1", "How many are chosen: 0 / 22").arg(choice.numberText(choice.chosenCount)), choice.bytes))
                 words.push(numbers)
                 return words.find(w => countMetrics.advanceWidth(w) <= room) ?? numbers
             }
@@ -301,7 +309,7 @@ Item {
             TextMetrics {
                 id: longCount
                 font: countText.font
-                text: footer.whole(choice.total, choice.widestExtra)
+                text: footer.whole(choice.total, choice.bytes < 0 ? 0 : 888800000)      // the widest a size gets
             }
             FontMetrics {
                 id: countMetrics
@@ -320,7 +328,7 @@ Item {
                 font.pixelSize: Theme.typeBody * choice.u
                 text: footer.little ? footer.brief(footer.tight)
                     : choice.chosenCount === 0 ? qsTr("None chosen")
-                    : footer.whole(choice.chosenCount, choice.extra)
+                    : footer.whole(choice.chosenCount, choice.bytes)
             }
 
             SecondaryButton {

@@ -99,7 +99,7 @@
         <translation>Choose</translation>
     </message>
     <message>
-        <location line="+211"/>
+        <location line="+219"/>
         <source>%1 · %2</source>
         <comment>How many are chosen, then how large they are</comment>
         <translation>%1 · %2</translation>
@@ -222,7 +222,7 @@
 <context>
     <name>RomGamePage</name>
     <message>
-        <location filename="../qml/RomGamePage.qml" line="+98"/>
+        <location filename="../qml/RomGamePage.qml" line="+100"/>
         <source>ROM Manager can&apos;t load this game.</source>
         <translation>ROM Manager can&apos;t load this game.</translation>
     </message>
@@ -232,7 +232,7 @@
         <translation>Details: %1</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+13"/>
         <source>Read</source>
         <translation>Read</translation>
     </message>
@@ -242,12 +242,7 @@
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>Connect %1 to play or delete this game.</source>
-        <translation>Connect %1 to play or delete this game.</translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location line="+10"/>
         <source>This game is no longer on %1.</source>
         <translation>This game is no longer on %1.</translation>
     </message>
@@ -292,7 +287,12 @@
         <translation>%1 %2 %3</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
+        <source>Stored on</source>
+        <translation>Stored on</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Discs</source>
         <translation>Discs</translation>
     </message>
@@ -343,12 +343,12 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+340"/>
+        <location line="+350"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Only an admin can fix a match or delete a game.</translation>
     </message>
     <message>
-        <location line="-330"/>
+        <location line="-340"/>
         <source>Games doesn&apos;t list this game yet. Try again in a moment.</source>
         <translation>Games doesn&apos;t list this game yet. Try again in a moment.</translation>
     </message>
@@ -373,12 +373,12 @@
         <translation>The console can&apos;t start this game now. Try again.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+7"/>
         <source>This page may be out of date. Open the game again to update it.</source>
         <translation>This page may be out of date. Open the game again to update it.</translation>
     </message>
     <message>
-        <location line="+310"/>
+        <location line="+319"/>
         <source>Not identified</source>
         <translation>Not identified</translation>
     </message>
@@ -389,7 +389,17 @@
         <translation>Unavailable</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="-412"/>
+        <source>Move</source>
+        <translation>Move</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Connect %1 to play, move or delete this game.</source>
+        <translation>Connect %1 to play, move or delete this game.</translation>
+    </message>
+    <message>
+        <location line="+408"/>
         <source>Play</source>
         <translation>Play</translation>
     </message>
@@ -404,12 +414,12 @@
         <translation>Delete…</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+26"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="+45"/>
+        <location line="+48"/>
         <location line="+9"/>
         <source>Files in this set</source>
         <translation>Files in this set</translation>
@@ -666,7 +676,7 @@
         <translation>Tabs</translation>
     </message>
     <message>
-        <location line="+216"/>
+        <location line="+217"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -679,6 +689,181 @@
             <numerusform>%Ln game</numerusform>
             <numerusform>%Ln games</numerusform>
         </translation>
+    </message>
+</context>
+<context>
+    <name>RomMovePage</name>
+    <message>
+        <location filename="../qml/RomMovePage.qml" line="+37"/>
+        <source>Move %1 games</source>
+        <comment>%1 is a system</comment>
+        <translation>Move %1 games</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Move games from this console</source>
+        <translation>Move games from this console</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Move games from the USB drive</source>
+        <translation>Move games from the USB drive</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Move games from %1</source>
+        <comment>%1 is a drive</comment>
+        <translation>Move games from %1</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>ROM Manager can&apos;t load these games.</source>
+        <translation>ROM Manager can&apos;t load these games.</translation>
+    </message>
+    <message>
+        <location line="+42"/>
+        <source>Some of its files are missing.</source>
+        <translation>Some of its files are missing.</translation>
+    </message>
+    <message>
+        <location line="-6"/>
+        <source>Not on a connected drive.</source>
+        <translation>Not on a connected drive.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Its drive is read-only.</source>
+        <translation>Its drive is read-only.</translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>Needs a system</source>
+        <translation>Needs a system</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>All games</source>
+        <translation>All games</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%Ln game(s)</source>
+        <comment>How many games there are to move</comment>
+        <translation>
+            <numerusform>%Ln game</numerusform>
+            <numerusform>%Ln games</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>You can choose up to 500 games, or all of them.</source>
+        <translation>You can choose up to 500 games, or all of them.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Nothing had to be moved.</source>
+        <translation>Nothing had to be moved.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Up to 500 at a time, or all of them with “All games”.</source>
+        <translation>Up to 500 at a time, or all of them with “All games”.</translation>
+    </message>
+    <message>
+        <location line="+39"/>
+        <source>Choose where</source>
+        <translation>Choose where</translation>
+    </message>
+</context>
+<context>
+    <name>RomMoveSheet</name>
+    <message>
+        <location filename="../qml/RomMoveSheet.qml" line="+39"/>
+        <source>The game is being moved. The Storage tab shows how far it is.</source>
+        <translation>The game is being moved. The Storage tab shows how far it is.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The games are being moved. The Storage tab shows how far it is.</source>
+        <translation>The games are being moved. The Storage tab shows how far it is.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Select</source>
+        <translation>Select</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>That drive is no longer used for games.</source>
+        <translation>That drive is no longer used for games.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>These games can&apos;t be moved now. Check that the drives are connected and not locked.</source>
+        <translation>These games can&apos;t be moved now. Check that the drives are connected and not locked.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The drive is read-only.</source>
+        <translation>The drive is read-only.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The move could not start. Try again.</source>
+        <translation>The move could not start. Try again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The game library is busy. Try again when that is done.</source>
+        <translation>The game library is busy. Try again when that is done.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Move “%1”</source>
+        <comment>%1 is a game</comment>
+        <translation>Move “%1”</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+0"/>
+        <source>Move %Ln game(s)</source>
+        <translation>
+            <numerusform>Move %Ln game</numerusform>
+            <numerusform>Move %Ln games</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1, now on this console</source>
+        <comment>%1 is how large the games are</comment>
+        <translation>%1, now on this console</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1, now on a USB drive</source>
+        <comment>%1 is how large the games are</comment>
+        <translation>%1, now on a USB drive</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1, now on %2</source>
+        <comment>%1 is how large the games are, %2 a drive</comment>
+        <translation>%1, now on %2</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1 is being searched for games. Move them when that is done.</source>
+        <comment>%1 is a drive</comment>
+        <translation>%1 is being searched for games. Move them when that is done.</translation>
+    </message>
+    <message>
+        <location line="+182"/>
+        <source>Another drive…</source>
+        <translation>Another drive…</translation>
     </message>
 </context>
 <context>
@@ -936,7 +1121,22 @@
         <translation>Still no answer. Try again in a moment.</translation>
     </message>
     <message>
-        <location line="+48"/>
+        <location line="+35"/>
+        <source>This profile can&apos;t move games.</source>
+        <translation>This profile can&apos;t move games.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>This profile can&apos;t change drives for games.</source>
+        <translation>This profile can&apos;t change drives for games.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>No drive was added.</source>
+        <translation>No drive was added.</translation>
+    </message>
+    <message>
+        <location line="+17"/>
         <source>%1 · %2</source>
         <comment>A file&apos;s second line: its discs, then its size</comment>
         <translation>%1 · %2</translation>
@@ -974,7 +1174,7 @@
 <context>
     <name>RomPlacePage</name>
     <message>
-        <location filename="../qml/RomPlacePage.qml" line="+36"/>
+        <location filename="../qml/RomPlacePage.qml" line="+37"/>
         <source>No games here yet.</source>
         <translation>No games here yet.</translation>
     </message>
@@ -984,7 +1184,7 @@
         <translation>ROM Manager can&apos;t load these games.</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+14"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -999,12 +1199,17 @@
         <translation>Details</translation>
     </message>
     <message>
-        <location line="+72"/>
+        <location line="+86"/>
+        <source>Move games…</source>
+        <translation>Move games…</translation>
+    </message>
+    <message>
+        <location line="+18"/>
         <source>Stop using for games…</source>
         <translation>Stop using for games…</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+47"/>
         <source>This profile can&apos;t change drives for games.</source>
         <translation>This profile can&apos;t change drives for games.</translation>
     </message>
@@ -1014,9 +1219,9 @@
         <translation>This could not be saved. Try again.</translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>Not connected. Connect it to play or delete these games.</source>
-        <translation>Not connected. Connect it to play or delete these games.</translation>
+        <location line="+4"/>
+        <source>Not connected. Connect it to play, move or delete these games.</source>
+        <translation>Not connected. Connect it to play, move or delete these games.</translation>
     </message>
     <message>
         <location line="+17"/>
@@ -1036,8 +1241,14 @@
         <source>USB drive</source>
         <translation>USB drive</translation>
     </message>
+    <message>
+        <location line="+19"/>
+        <source>Not enough room: %1 free</source>
+        <comment>The free space at a place the chosen games do not fit in</comment>
+        <translation>Not enough room: %1 free</translation>
+    </message>
     <message numerus="yes">
-        <location line="+16"/>
+        <location line="+9"/>
         <source>%Ln game(s)</source>
         <comment>How many games are at a place</comment>
         <translation>
@@ -1184,7 +1395,7 @@
 <context>
     <name>RomSheet</name>
     <message>
-        <location filename="../qml/RomSheet.qml" line="+181"/>
+        <location filename="../qml/RomSheet.qml" line="+185"/>
         <source>Working…</source>
         <translation>Working…</translation>
     </message>
@@ -1222,17 +1433,7 @@
         <translation>Admin only</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>This profile can&apos;t change drives for games.</source>
-        <translation>This profile can&apos;t change drives for games.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>No drive was added.</source>
-        <translation>No drive was added.</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="+15"/>
         <source>Games can also live on a USB drive. Plug one in to use it.</source>
         <translation>Games can also live on a USB drive. Plug one in to use it.</translation>
     </message>
@@ -1269,12 +1470,13 @@
 <context>
     <name>RomSystemPage</name>
     <message>
-        <location filename="../qml/RomSystemPage.qml" line="+58"/>
+        <location filename="../qml/RomSystemPage.qml" line="+66"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
     <message>
         <location line="+0"/>
+        <location line="+1"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -1299,7 +1501,7 @@
         <translation>Details: %1</translation>
     </message>
     <message>
-        <location line="+100"/>
+        <location line="+115"/>
         <source>Default app</source>
         <translation>Default app</translation>
     </message>
@@ -1333,8 +1535,13 @@
         <source>Not chosen yet</source>
         <translation>Not chosen yet</translation>
     </message>
+    <message>
+        <location line="+20"/>
+        <source>Move games…</source>
+        <translation>Move games…</translation>
+    </message>
     <message numerus="yes">
-        <location line="+47"/>
+        <location line="+51"/>
         <source>%n disc(s)</source>
         <comment>A game card&apos;s second line: how many discs the set has</comment>
         <translation>

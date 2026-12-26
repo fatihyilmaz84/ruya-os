@@ -8,12 +8,13 @@ import RuyaKit
 //
 // **Little room** (a large UI size: the sheet would reach the hint bar): it fills the width between the margins at most and
 // starts at the top safe area, the sentence gives way (`warning` stays, and then the padding is `spaceL`), and "Working…" or
-// the refusal takes the place of the file's name.
+// the refusal takes the place of the file's name (a long refusal two lines there, which the list gives up).
 //
 //   show(from)       opens it; the focus goes back to `from` when it closes
 //   hide()           closes it and gives the focus back
 //   wanted, room     the height (px) its list wants at most, and what it gets: `wanted`, or what little room leaves
 //   listHeight       the height its list takes now
+//   caption          that line: a refusal, or with a `captionColor` of its own what else there is to say
 //   warning          one more sentence under the first, which stays in little room (what can't be undone)
 //   covered          its question's card is up (RomConfirmDialog): only the scrim shows
 //   prefix           the first part of its texts' object names ("fix": `fixTitle`, `fixCaption`)
@@ -32,6 +33,7 @@ FocusScope {
     property string warning: ""
     property bool working: false
     property string caption: ""
+    property color captionColor: Theme.errorText
 
     property real wanted: 0
     property real listHeight: 0
@@ -48,7 +50,9 @@ FocusScope {
     readonly property real headHeight: titleText.implicitHeight + fileText.implicitHeight + (warning !== "" ? warningText.implicitHeight : 0) + gap
     readonly property bool little: usualTop + 2 * Theme.spaceXl * u + headHeight + (sub !== "" ? subText.implicitHeight : 0) + wanted + gap
                                    + workingText.implicitHeight > bandBottom
-    readonly property real room: little ? bandBottom - marginY - 2 * pad - headHeight : wanted
+    // What a refusal of two lines needs more than the file's name, in whose place it stands.
+    readonly property real secondLine: little && refused ? Math.max(0, captionText.implicitHeight - fileText.implicitHeight) : 0
+    readonly property real room: little ? bandBottom - marginY - 2 * pad - headHeight - secondLine : wanted
     readonly property bool refused: caption !== "" && !working
 
     function show(from) {
@@ -111,7 +115,7 @@ FocusScope {
             }
             Item {
                 width: parent.width
-                height: fileText.implicitHeight
+                height: fileText.implicitHeight + sheet.secondLine
 
                 Text {
                     id: fileText
@@ -191,10 +195,10 @@ FocusScope {
             visible: sheet.refused
             wrapMode: Text.Wrap
             elide: Text.ElideRight
-            maximumLineCount: sheet.little ? 1 : 3
+            maximumLineCount: sheet.little ? 2 : 3
             textFormat: Text.PlainText      // a game's own title may be in it
             text: sheet.caption
-            color: Theme.errorText
+            color: sheet.captionColor
             font.pixelSize: Theme.typeCaption * sheet.u
         }
     }

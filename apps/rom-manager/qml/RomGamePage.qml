@@ -28,7 +28,9 @@ import RuyaPlatform
 //               ManageResponse for that request only (RomRequest): "ok" takes the page away (the grid lands on the neighbour),
 //               "cancelled" is no error and says nothing, a refusal is a caption over the buttons. A second Accept while the
 //               request is open does nothing. Dimmed too while the game's drive is not connected (the place's `present`,
-//               RomSettings.away; §5.18), with one line for Play and Delete: "Connect SANDISK to play or delete this game."
+//               RomSettings.away; §5.18), with one line for Play, Stored on and Delete: "Connect SANDISK to play, move or delete this game."
+//   Stored on   the first row of Details, 1200 u: where the game is. With another place to move it to, and when it can leave this one,
+//               A opens Choose where for this game (RomMoveSheet, 04 §5.18); else it is a fact. A move that runs is a status line
 //   Details     flat fact rows, two columns: File (a set: Discs and Files), Matched as ("No match"), Size, Region, Fingerprint
 //               (the primary member's SHA-1, grouped by four), Added. The rows are focus stops, as the shell's game page has them
 //               (A does nothing on a fact): the page is taller than the screen, and a row the focus cannot reach is a row the
@@ -101,14 +103,16 @@ RomPage {
     })
     readonly property TextSheet filesSheet: sheetSlot.item as TextSheet
     readonly property RomFixSheet fixSheet: fixSlot.item as RomFixSheet
-    modal: (filesSheet !== null && filesSheet.shown) || (fixSheet !== null && fixSheet.shown)
+    readonly property RomMoveSheet moveSheet: moveSlot.item as RomMoveSheet
+    modal: (filesSheet !== null && filesSheet.shown) || (fixSheet !== null && fixSheet.shown) || (moveSheet !== null && moveSheet.shown)
     // Try again stays busy until the game's own answer is in too (RUY-1645), as the system page's does for its games.
     reading: reader.call !== 0
     onRetried: reader.reload()
     readyHints: fixSheet?.shown ? fixSheet.modalHints
+        : moveSheet?.shown ? moveSheet.modalHints
         : modal ? filesSheet.modalHints
         : filesBlock.activeFocus ? [{ action: "accept", text: qsTr("Read") }]
-        : factFocus >= 0 ? []
+        : factFocus >= 0 ? (movable && factModel[factFocus] === "stored" ? [{ action: "accept", text: qsTr("Move") }] : [])
         : [{ action: "accept", text: qsTr("Select") }]
 
     // ---- the words ----
@@ -117,7 +121,7 @@ RomPage {
     // is missing, the others counted.
     function missingLine() {
         if (away)
-            return qsTr("Connect %1 to play or delete this game.").arg(cappedName(driveName))
+            return qsTr("Connect %1 to play, move or delete this game.").arg(cappedName(driveName))
         if (record.location !== "internal" && members.length > 0 && missing.length === members.length)
             return qsTr("This game is no longer on %1.").arg(cappedName(driveName))
         const first = missing.length > 0 ? cappedName(baseName(missing[0])) : ""
@@ -156,9 +160,12 @@ RomPage {
             .arg(Qt.locale().monthName(date.getUTCMonth(), Locale.ShortFormat)).arg(date.getUTCFullYear())
     }
 
-    // The fact rows in order, `value` the words and `warn` the value in `warningText`.
+    // The game can be moved: there is another place, and it can leave this one.
+    readonly property bool movable: reader.loaded && settings.locations.length > 1 && !notAdmin && record.available !== false
+                                    && !settings.stuck(record.location ?? "")
+    // The fact rows in order, `value` the words, `warn` the value in `warningText` and `opens` a row that A does something on.
     readonly property var facts: {
-        const rows = []
+        const rows = [{ key: "stored", label: qsTr("Stored on"), value: driveName, opens: movable }]
         if (isSet) {
             rows.push({ key: "discs", label: qsTr("Discs"), value: String(record.discs ?? 1) })
             rows.push({ key: "files", label: qsTr("Files"), value: String(members.length) })
@@ -196,6 +203,7 @@ RomPage {
     })
     readonly property string refusalText: starting.problem !== "" ? (starting.problem === "no-app" && noApp ? "" : refusalCaption(starting.problem, playWords))
         : refusal !== "" ? refusalCaption(refusal, refusalWords)
+        : moveSheet !== null && !moveSheet.shown && moveSheet.refusal !== "" ? moveSheet.refusal
         : !reader.stale ? ""
         : reader.status === "not-allowed" ? refusalCaption(reader.status, {})
         : qsTr("This page may be out of date. Open the game again to update it.")
@@ -258,6 +266,12 @@ RomPage {
         fixSheet?.open()
     }
 
+    // Choose where, for this game.
+    function openMove(row) {
+        moveSlot.active = true
+        moveSheet?.open(row)
+    }
+
     // The files of the set, one name per line, in the Text sheet.
     function openFiles() {
         sheetSlot.active = true
@@ -265,14 +279,15 @@ RomPage {
     }
 
     // A fact: half the page's width, or all of it when its value needs that (the fingerprint; the other values may be names of any
-    // length, which are elided).
+    // length, which are elided). Stored on has a row of its own, 1200 u.
     component FactRow: SettingRow {
         required property string modelData
         required property int index
         property real area: 0        // the page's width
         readonly property real half: (area - Theme.spaceM * u) / 2
-        readonly property bool wide: modelData === "fingerprint" && !holdsValue(half)
-        width: wide ? area : half
+        readonly property bool stored: modelData === "stored"
+        readonly property bool wide: stored || (modelData === "fingerprint" && !holdsValue(half))
+        width: stored ? Math.min(1200 * u, area) : wide ? area : half        // token-ok: component-local, 04 §5.18 "A game"
     }
 
     // ---- focus: a row of the three buttons, the facts two by two under them, the Files block last when it is a stop ----
@@ -384,6 +399,8 @@ RomPage {
         function onEntriesChanged() {
             removal.problem = ""
             starting.problem = ""
+            if (page.moveSheet !== null && !page.moveSheet.shown)
+                page.moveSheet.forget()
         }
 
         function onDeleteEntriesFinished(call, status, request) {
@@ -520,6 +537,7 @@ RomPage {
             status: [
                 { name: "gameAdminOnly", shown: page.notAdmin && page.refusal !== "not-allowed", text: qsTr("Only an admin can fix a match or delete a game.") },
                 { name: "gameNoApp", shown: reader.loaded && page.noApp, text: page.playWords["no-app"] },
+                { name: "gameMoving", shown: page.moveSheet?.running === true, text: page.moveSheet?.runningText ?? "" },
                 { name: "gameMissing", shown: page.unavailable, tone: "warning", text: page.missingLine() },
                 { name: "gameRefusal", shown: page.refusalText !== "", tone: "error", text: page.refusalText }
             ]
@@ -546,7 +564,9 @@ RomPage {
             Item {
                 id: factArea
                 width: parent.width
-                height: page.factRows * Theme.rowHeight * page.u
+                // Stored on stands clear of the facts while it is a pill.
+                readonly property real storedGap: page.movable ? Theme.spaceM * page.u : 0
+                height: page.factRows * Theme.rowHeight * page.u + storedGap
 
                 Repeater {
                     id: factRepeater
@@ -559,13 +579,14 @@ RomPage {
                         readonly property var shown: page.facts.find(f => f.key === modelData) ?? ({})
                         objectName: "gameFact_" + modelData
                         x: place.column * (half + Theme.spaceM * page.u)
-                        y: place.row * height
+                        y: place.row * height + (place.row > 0 ? factArea.storedGap : 0)
                         u: page.u
-                        kind: "info"
+                        kind: shown.opens === true ? "page" : "info"
                         ruleBelow: true
                         label: shown.label ?? ""
                         value: shown.value ?? ""
                         valueColor: shown.warn === true ? Theme.warningText : Theme.text
+                        onActivated: page.openMove(fact)
                         onActiveFocusChanged: {
                             if (activeFocus) {
                                 page.factFocus = fact.index
@@ -697,6 +718,24 @@ RomPage {
                     else if (problem === "not-found")
                         page.popRequested()
                 }
+            }
+        }
+    }
+
+    // Choose where (RomMoveSheet), in the same layer, built on its first opening.
+    Loader {
+        id: moveSlot
+        parent: page.overlay ?? page
+        anchors.fill: parent
+        active: false
+        sourceComponent: Component {
+            RomMoveSheet {
+                objectName: "moveSheet"
+                u: page.u
+                host: page
+                settings: page.settings
+                what: ({ filter: { ids: [page.entryId] }, count: 1, name: page.title, bytes: page.totalBytes, from: page.record.location ?? "" })
+                needFor: () => page.totalBytes
             }
         }
     }

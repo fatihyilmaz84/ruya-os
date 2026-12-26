@@ -177,10 +177,7 @@ RomPage {
             objectName: "addDriveCaption"
             u: page.u
             visible: addRow.visible && request.problem !== ""
-            text: page.refusalCaption(request.problem, {
-                "not-allowed": qsTr("This profile can't change drives for games."),
-                "failed": qsTr("No drive was added.")       // the shell has told the player why
-            })
+            text: page.addDriveCaption(request.problem)
         }
         SettingNote {
             objectName: "noDriveNote"

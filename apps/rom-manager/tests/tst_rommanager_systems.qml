@@ -743,20 +743,24 @@ Item {
             }
         }
 
-        // A name so long that the narrowed row could not hold it: the row keeps its width and the refusal stands under it.
+        // A name so long that the narrowed row could not hold it: the row keeps its width, "Move games…" stands under it, and the
+        // refusal beside that.
         function test_a_refusal_goes_under_a_row_that_would_get_too_narrow() {
             const lengthy = "RetroArch Multi System Emulator Frontend"
             hooks.setUiScale(2)
             RomsManage.mockFail("ChooseDefaultApp", "busy")
             const app = openRow([lengthy, "Mesen"], lengthy)
             const row = child(app, "defaultAppRow"), head = child(app, "defaultAppHead"), grid = child(app, "entriesGrid")
-            const caption = child(app, "defaultAppRefusal"), content = child(app, "pageHost")
+            const caption = child(app, "defaultAppRefusal"), content = child(app, "pageHost"), button = child(app, "moveGames")
+            press(Qt.Key_Up)
+            tryVerify(() => button.activeFocus, 2000, "the lower of the two is the first above the games")
             press(Qt.Key_Up)
             tryVerify(() => row.activeFocus)
             const width = row.width
             press(Qt.Key_Return)
             tryVerify(() => caption.visible, 2000)
-            tryVerify(() => caption.y >= row.height && caption.x === 0, 2000, "under the row")
+            verify(button.y >= row.height && button.x === 0, "the button has a line of its own")
+            tryVerify(() => caption.y >= row.height && caption.x > button.width, 2000, "under the row, beside the button")
             compare(row.width, width, "the row keeps its width")
             verify(!caption.truncated)
             verify(head.height >= caption.y + caption.height - 0.5)

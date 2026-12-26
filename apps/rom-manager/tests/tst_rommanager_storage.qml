@@ -414,8 +414,13 @@ Item {
             verify(child(app, "placeFacts").text.startsWith("2 games · "))
             verify(child(app, "placeFacts").text.endsWith(" · 44.5 GB free"))
             keyClick(Qt.Key_Up)
-            verify(child(app, "stopUsing").activeFocus)
+            verify(child(app, "moveGames").activeFocus)
             compare(hints(app), "Select|Back|Tabs")
+            keyClick(Qt.Key_Right)
+            verify(child(app, "stopUsing").activeFocus)
+            keyClick(Qt.Key_Left)
+            verify(child(app, "moveGames").activeFocus)
+            keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Down)
             verify(child(app, "placeGrid").activeFocus)
 
@@ -424,14 +429,18 @@ Item {
             tryVerify(() => child(app, "place_" + one).activeFocus, 2000, "Back returns to the drive's row")
         }
 
-        // The console has nothing to stop using: Up from its games reaches the tab pill.
-        function test_the_console_has_no_button() {
+        // The console has nothing to stop using: its games can be moved, and no more.
+        function test_the_console_is_never_let_go() {
             const app = makeApp()
             openStorage(app)
             const page = openPlace(app, "internal")
             compare(page.title, "This console")
             verify(!child(app, "stopUsing").visible)
             tryVerify(() => child(app, "placeGrid").activeFocus)
+            keyClick(Qt.Key_Up)
+            verify(child(app, "moveGames").activeFocus)
+            keyClick(Qt.Key_Right)
+            verify(child(app, "moveGames").activeFocus, "nothing stands there")
             keyClick(Qt.Key_Up)
             verify(child(app, "tabBar").activeFocus)
         }
@@ -505,7 +514,7 @@ Item {
             const app = makeApp()
             openStorage(app)
             openPlace(app, one)
-            compare(child(app, "placeFacts").text, "Not connected. Connect it to play or delete these games.")
+            compare(child(app, "placeFacts").text, "Not connected. Connect it to play, move or delete these games.")
             verify(child(app, "entryCard_" + alpha).unavailable && child(app, "entryCard_" + gamma).unavailable)
             drive({})
             tryVerify(() => child(app, "placeFacts").text.endsWith(" free"), 2000, "it is back")
@@ -847,8 +856,8 @@ Item {
             compare(child(app, "addDriveRow").label, "Oyunlar için sürücü kullan…")
             verify(lineOf(jobRows(app, "runningJobs")[0]).startsWith("Oyunlar taşınıyor · "))
             openPlace(app, two)
-            compare(child(app, "stopUsing").text, "Oyunlar için kullanmayı bırak…")
-            compare(child(app, "placeFacts").text, "Bağlı değil. Bu oyunları oynamak ya da silmek için bağlayın.")
+            compare([child(app, "moveGames").text, child(app, "stopUsing").text], ["Oyunları taşı…", "Kullanmayı bırak…"])
+            compare(child(app, "placeFacts").text, "Bağlı değil. Bu oyunları oynamak, taşımak ya da silmek için bağlayın.")
         }
 
         // The places are 1200 x 112 from the content area's left edge; four tabs and the library's size do not touch; the head's
@@ -881,7 +890,10 @@ Item {
             const facts = child(app, "placeFacts")
             const button = child(app, "stopUsing")
             tryVerify(() => facts.x + facts.width <= app.page.width + 0.5 && !facts.truncated, 2000, "the line is whole")
-            verify(facts.x >= button.width || facts.y >= button.height, "clear of the button")
+            const move = child(app, "moveGames")
+            verify(button.x >= move.width || button.y >= move.height, "the two buttons are clear of each other")
+            for (const b of [move, button])
+                verify(b.x + b.width <= app.page.width + 0.5 && (facts.x >= b.x + b.width || facts.y >= b.y + b.height), "the line is clear of " + b.text)
             const first = child(app, "entryCard_" + alpha)
             const under = () => first.mapToItem(app, 0, 0).y >= facts.mapToItem(app, 0, facts.height).y - 0.5
             const head = child(app, "placeHead")

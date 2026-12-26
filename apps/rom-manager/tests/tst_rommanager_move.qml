@@ -1,0 +1,780 @@
+import QtQuick
+import QtTest
+import RuyaKit
+import RuyaPlatform
+import RomManager
+
+// Moving games in the ROM Manager (RUY-2334; 04 §5.18 "Choose what moves", "Choose where", "A game"), on the mock backends: the
+// games of a place and of a system, all of them as a filter and up to 500 one by one, the places they can go to and why one
+// can't take them, "Another drive…", every answer of Move, and one game from "Stored on". The screenshots (EN and TR, 1080p,
+// 720p and 200 %) are `dev.ps1 shots`' (rommanager-move-*.png).
+Item {
+    id: host
+    width: 1920
+    height: 1080
+
+    Component {
+        id: appComponent
+        RomManagerApp {
+            focus: true
+        }
+    }
+
+    SignalSpy { id: registerSpy; target: Lifecycle; signalName: "registerInstanceFinished" }
+    SignalSpy { id: moveSpy; target: RomsManage; signalName: "moveFinished" }
+    SignalSpy { id: entriesSpy; target: RomsManage; signalName: "listEntriesFinished" }
+
+    TestCase {
+        id: testCase
+        name: "RomManagerMove"
+        when: windowShown
+
+        // The mock's games: a NES game, a Mega Drive game, a two-disc PlayStation set; and the file that needs a system.
+        readonly property string alpha: "a1000000000000000000000000000001"
+        readonly property string beta: "b2000000000000000000000000000002"
+        readonly property string gamma: "c3000000000000000000000000000003"
+        readonly property string file: "e5000000000000000000000000000005"
+        readonly property string one: "a".repeat(32)
+        readonly property string two: "b".repeat(32)
+        readonly property string three: "c".repeat(32)
+
+        function init() {
+            failOnWarning(/TypeError/)
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            hooks.setLanguage("en")
+            hooks.setUiScale(1)
+            Lifecycle.mockReset()
+            RomsManage.mockReset()
+            for (const spy of [registerSpy, moveSpy, entriesSpy])
+                spy.clear()
+        }
+
+        function drive(over) {
+            verify(RomsManage.mockFire("drive-location", Object.assign({ id: one, name: "SANDISK", state: "present", free: 44500000000 }, over)))
+        }
+        function check(over) {
+            verify(RomsManage.mockFire("job-changed", Object.assign({
+                id: "c1", kind: "rom-check", title: "Family disk", location: two, state: "running", status: "", reason: "", phase: "scan",
+                percent: 12, bytes_done: 0, bytes_total: 0, rate_bps: 0, eta_s: 0, started: 1000, finished: 0, mine: true
+            }, over)))
+        }
+
+        // `n` games of one file each, 1 GB or `size`.
+        function shelf(n, size) {
+            const games = []
+            for (let i = 0; i < n; ++i)
+                games.push(game(i, size === undefined ? {} : { members: [{ name: "Game " + i + ".chd", size: size, sha1: String(i).padStart(40, "0") }] }))
+            RomsManage.mockPut(games)
+            return games.map(g => g.id)
+        }
+        function game(i, over) {
+            return Object.assign({ id: "f" + String(i).padStart(31, "0"), title: "Game " + String(i).padStart(4, "0"), system: "psx", discs: 1,
+                                   members: [{ name: "Game " + i + ".chd", size: 1000000000, sha1: String(i).padStart(40, "0") }] }, over)
+        }
+
+        function makeApp(w, h) {
+            const app = createTemporaryObject(appComponent, host, { width: w ?? 1920, height: h ?? 1080 })
+            verify(app, "the app was created")
+            tryVerify(() => app.page !== null, 2000, "the first page is made")
+            tryCompare(registerSpy, "count", 1)
+            tryVerify(() => app.page.library.games > 0)
+            return app
+        }
+        function child(parent, name) {
+            tryVerify(() => findChild(parent, name) !== null, 1000, name + " exists")
+            return findChild(parent, name)
+        }
+        function hints(app) {
+            return app.hints.map(h => h.text).join("|")
+        }
+
+        // The page that chooses, from "Move games…" of a place's or a system's page; it has everything the mock says.
+        function moveFrom(app) {
+            tryVerify(() => app.stack.length === 2 && app.page.ready && app.page.games.loaded)
+            const button = child(app, "moveGames")
+            tryVerify(() => button.visible && !button.dimmed)
+            button.forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => app.stack.length === 3 && app.page.choice !== undefined && app.page.games.loaded, 2000, "the choice opens")
+            tryCompare(app.page.settings, "locationsLoaded", true)
+            tryVerify(() => app.page.choice.list.activeFocus)
+            return app.page
+        }
+        function fromPlace(app, id) {
+            openPlace(app, id)
+            return moveFrom(app)
+        }
+        function fromSystem(app, id) {
+            app.page.pushRequested("system", { systemId: id })
+            return moveFrom(app)
+        }
+        // A place's page is opened from the Storage tab, which has read the places.
+        function openPlace(app, id) {
+            keyClick(Qt.Key_PageDown)
+            tryCompare(app.page.settings, "locationsLoaded", true)
+            child(app, "place_" + id).forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => app.stack.length === 2 && app.page.games !== undefined && app.page.games.loaded, 2000, "the place opens")
+        }
+        // The row of `id` ("": All games).
+        function rowOf(page, id) {
+            const at = page.choice.rows.findIndex(r => r.id === id)
+            verify(at >= 0, id + " has a row")
+            page.choice.focusRow(at)
+            return child(page, "moveRow_" + at)
+        }
+        function pick(page, id) {
+            rowOf(page, id)
+            keyClick(Qt.Key_Return)
+        }
+        // From the choice to the sheet, with the keys.
+        function where(app, page) {
+            keyClick(Qt.Key_Right)
+            verify(child(page, "moveWhere").activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => page.target.shown && page.modal)
+            return page.target
+        }
+        function rowsOf(sheet) {
+            const said = []
+            for (const id of sheet.ids) {
+                const row = child(sheet, id === "" ? "moveAnother" : "moveTo_" + id)
+                said.push([row.label, row.detail, row.dimmed].join("|"))
+            }
+            return said
+        }
+        function openAction() {
+            tryVerify(() => RomsManage.mockOpenRequest() !== "", 1000, "the shell asks")
+            return RomsManage.mockOpenAction()
+        }
+        function line(page) {
+            return child(page, "moveLine").text
+        }
+
+        // ---- choose what moves -----------------------------------------------------------------------
+
+        // A place: every entry it has, the file that needs a system too; the count and the size follow the choice, and the move names
+        // the chosen ids alone.
+        function test_games_of_a_place_one_by_one() {
+            RomsManage.mockPut([{ id: alpha, title: "Alpha Quest", system: "nes", members: game(1).members }])
+            drive({ ids: [alpha, beta, file] })
+            const app = makeApp()
+            const page = fromPlace(app, one)
+            compare(page.title, "Move games from SANDISK")
+            compare(page.total, 3)
+            verify(rowOf(page, "").label === "All games" && rowOf(page, "").detail.startsWith("3 games · "), rowOf(page, "").detail)
+            compare(rowOf(page, alpha).detail, "Nintendo Entertainment System · 1 GB")
+            verify(rowOf(page, file).detail.startsWith("Needs a system · "))
+            compare(child(page, "moveCount").text, "None chosen")
+            compare(line(page), "Up to 500 at a time, or all of them with “All games”.")
+            pick(page, file)
+            pick(page, alpha)
+            compare(page.choice.chosenCount, 2)
+            verify(child(page, "moveCount").text.startsWith("2 of 3 chosen · 1 GB"), child(page, "moveCount").text)
+            compare(hints(app), "Leave out|Back|Tabs")
+            const sheet = where(app, page)
+            compare(sheet.title, "Move 2 games")
+            compare(sheet.file, "1 GB, now on SANDISK")
+            compare(rowsOf(sheet), ["This console|64 GB free|false".replace("64 GB", Format.bytes(64 * 1024 * 1024 * 1024)), "Another drive…||false"])
+            compare(hints(app), "Select|Cancel")
+            keyClick(Qt.Key_Return)
+            const asked = openAction()
+            compare(asked.action, "move")
+            compare(asked.location, "internal")
+            compare(Object.keys(asked.filter), ["ids"])
+            compare(Array.from(asked.filter.ids).sort(), [alpha, file])
+        }
+
+        // "All games" is the place or the system itself, never ids; a row chosen after it is chosen alone.
+        function test_all_games_is_a_filter_data() {
+            return [{ tag: "a place", kind: "place", id: one, filter: { location: one } }, { tag: "a system", kind: "system", id: "psx", filter: { system: "psx" } }]
+        }
+        function test_all_games_is_a_filter(data) {
+            const ids = shelf(12)
+            drive({ ids: ids })
+            const app = makeApp()
+            const page = data.kind === "place" ? fromPlace(app, one) : fromSystem(app, "psx")
+            pick(page, "")
+            verify(page.choice.all && page.choice.isChosen(3))
+            compare(page.choice.chosenCount, page.total)
+            pick(page, ids[4])
+            compare([page.choice.all, Object.keys(page.choice.chosen).join()], [false, ids[4]], "that row alone")
+            pick(page, "")
+            const sheet = where(app, page)
+            compare(sheet.title, "Move " + page.total + " games")
+            keyClick(Qt.Key_Return)
+            compare(openAction().filter, data.filter)
+        }
+
+        // The number of all of them is the place's own, the files that need a system included, also before every page was read.
+        function test_all_games_counts_what_was_not_read() {
+            drive({ ids: shelf(540).concat([file]) })
+            const app = makeApp()
+            const page = fromPlace(app, one)
+            compare(page.games.list.length, 500)
+            compare(page.total, 541)
+            compare(entriesSpy.count, 2, "one page for the place's page, one for this")
+            pick(page, "")
+            verify(child(page, "moveCount").text.startsWith("541 of 541 chosen · 540 GB"), child(page, "moveCount").text)
+            page.choice.focusRow(page.choice.rows.length - 2)
+            keyClick(Qt.Key_Down)
+            tryCompare(page.games, "more", false)
+            compare(page.games.list.length, 541, "the rest came with the focus near the end")
+            verify(page.choice.all)
+            compare(page.total, 541)
+        }
+
+        // 500 one by one, the most that Move takes; one more says so, and nothing changes.
+        function test_five_hundred_and_one() {
+            const ids = shelf(510, 1000000)
+            drive({ ids: ids })
+            const app = makeApp()
+            const page = fromPlace(app, one)
+            page.games.loadMore()
+            tryCompare(page.choice, "files", 510)
+            for (let i = 1; i <= 500; ++i)
+                page.choice.toggle(i)
+            compare(page.choice.chosenCount, 500)
+            verify(line(page).startsWith("Up to 500"))
+            pick(page, page.choice.rows[501].id)
+            compare(page.choice.chosenCount, 500, "not one more")
+            compare(line(page), "You can choose up to 500 games, or all of them.")
+            hooks.setLanguage("tr")
+            compare(line(page), "En çok 500 oyun ya da hepsini seçebilirsiniz.")
+            hooks.setLanguage("en")
+            pick(page, page.choice.rows[1].id)
+            compare(page.choice.chosenCount, 499)
+            verify(line(page).startsWith("Up to 500"), "the next choice clears it")
+            pick(page, page.choice.rows[501].id)
+            const sheet = where(app, page)
+            compare(sheet.title, "Move 500 games")
+            keyClick(Qt.Key_Return)
+            compare(openAction().filter.ids.length, 500)
+        }
+
+        // A system's games on several places: one that is away can't be chosen, and one that goes away while it is chosen is left out, also
+        // under the open sheet.
+        function test_a_game_that_is_away() {
+            RomsManage.mockPut([game(1), game(2), game(3)])
+            const id = i => game(i).id
+            drive({ ids: [id(1)] })
+            drive({ id: two, name: "Family disk", state: "absent", ids: [id(2)] })
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            compare(page.title, "Move PlayStation games")
+            const gone = rowOf(page, id(2))
+            compare([gone.detail, gone.dimmed], ["Not on a connected drive.", true])
+            compare(hints(app), "Back|Tabs", "A does nothing there")
+            keyClick(Qt.Key_Return)
+            compare(page.choice.chosenCount, 0)
+            compare(rowOf(page, id(1)).detail, "SANDISK · 1 GB")
+            compare(rowOf(page, id(3)).detail, "This console · 1 GB")
+            pick(page, id(1))
+            pick(page, id(3))
+            const sheet = where(app, page)
+            compare(sheet.title, "Move 2 games")
+            drive({ state: "absent" })
+            tryCompare(sheet, "title", "Move “Game 0003”")
+            compare(page.choice.chosenCount, 1)
+            verify(sheet.shown)
+            compare(sheet.ids.includes("internal"), false, "the one that is left is on the console")
+            verify(rowsOf(sheet)[0].endsWith("Not connected|true"), rowsOf(sheet)[0])
+            RomsManage.mockRemove([id(3)])
+            tryCompare(sheet, "shown", false, 2000, "nothing is chosen any more")
+            tryVerify(() => page.choice.list.activeFocus)
+            compare(sheet.title, "Move “Game 0003”", "it keeps its words while it goes")
+        }
+
+        // The drive of the page's games goes: none of them can be chosen, and "All games" neither.
+        function test_a_place_that_goes_away_while_choosing() {
+            const ids = shelf(3)
+            drive({ ids: ids })
+            const app = makeApp()
+            const page = fromPlace(app, one)
+            pick(page, "")
+            drive({ state: "read-only" })
+            tryVerify(() => !page.choice.all)
+            compare(rowOf(page, "").detail, "Its drive is read-only.")
+            verify(rowOf(page, ids[0]).dimmed && child(page, "moveWhere").dimmed)
+            drive({ state: "none" })
+            tryVerify(() => app.stack.length === 1 || app.page.placeId === undefined || app.page !== page, 2000, "the page goes with its place")
+        }
+
+        // ---- choose where ----------------------------------------------------------------------------
+
+        // Every place but the one the games are on, each with its room or why it can't take them; the focus starts on the first that
+        // can, and A on another does nothing.
+        function test_every_reason_a_place_cannot_take_them() {
+            const ids = shelf(2)
+            drive({ free: 900000000 })
+            drive({ id: two, name: "Family disk", state: "absent" })
+            drive({ id: three, name: "Archive", state: "read-only" })
+            drive({ id: "d".repeat(32), name: "", free: 5000000000 })
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            for (const id of ids)
+                pick(page, id)
+            const sheet = where(app, page)
+            compare(sheet.file, "2 GB, now on this console")
+            compare(rowsOf(sheet), ["SANDISK|Not enough room: 900 MB free|true", "Family disk|Not connected|true", "Archive|Read-only|true",
+                                    "USB drive|5 GB free|false", "Another drive…||false"])
+            verify(child(sheet, "moveTo_" + "d".repeat(32)).activeFocus, "the first that can")
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
+            verify(child(sheet, "moveTo_" + one).activeFocus)
+            compare(hints(app), "Cancel")
+            keyClick(Qt.Key_Return)
+            wait(50)
+            compare(RomsManage.mockOpenRequest(), "", "A does nothing there")
+            hooks.setLanguage("tr")
+            compare(sheet.title, "2 oyunu taşı")
+            compare(sheet.file, "2 GB, şu an bu konsolda")
+            compare(child(sheet, "moveTo_" + one).detail, "Yeterli yer yok: 900 MB boş")
+            hooks.setLanguage("en")
+            keyClick(Qt.Key_Escape)
+            tryCompare(sheet, "shown", false)
+            tryVerify(() => child(page, "moveWhere").activeFocus, 2000, "Back lands on the button")
+            compare(page.choice.chosenCount, 2, "the choice is kept")
+        }
+
+        // What is already at a place needs no room there.
+        function test_room_is_counted_without_what_is_there() {
+            const ids = shelf(2)
+            drive({ free: 1500000000, ids: [ids[0]] })
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            for (const id of ids)
+                pick(page, id)
+            const sheet = where(app, page)
+            compare(sheet.file, "2 GB", "they are at two places")
+            compare(rowsOf(sheet).slice(0, 2).map(t => t.endsWith("|false")), [true, true])
+        }
+
+        // "Another drive…": the drive that was added has the focus, and the choice is as it was.
+        function test_another_drive_is_added() {
+            const ids = shelf(2)
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            pick(page, ids[1])
+            const sheet = where(app, page)
+            compare(rowsOf(sheet), ["Another drive…||false"], "no other place yet")
+            keyClick(Qt.Key_Return)
+            compare(openAction().action, "add-location")
+            verify(sheet.working)
+            verify(RomsManage.mockAnswer("ok"))
+            tryVerify(() => sheet.ids.length === 2 && !sheet.working)
+            const added = sheet.ids[0]
+            tryVerify(() => child(sheet, "moveTo_" + added).activeFocus, 2000, "the new place")
+            compare([page.choice.chosenCount, sheet.caption], [1, ""])
+            // It is being searched: the line says that a move waits, and goes when that is done.
+            check({ location: added, title: "Mock drive" })
+            tryCompare(sheet, "caption", "Mock drive is being searched for games. Move them when that is done.")
+            check({ location: added, title: "Mock drive", state: "finished", status: "ok" })
+            tryCompare(sheet, "caption", "")
+            keyClick(Qt.Key_Return)
+            const asked = openAction()
+            compare([asked.action, asked.location, asked.filter.ids.join()], ["move", added, ids[1]])
+        }
+
+        function test_another_drive_is_not_added_data() {
+            return [{ tag: "cancelled", status: "cancelled", text: "", tr: "" },
+                    { tag: "failed", status: "failed", text: "No drive was added.", tr: "Sürücü eklenmedi." }]
+        }
+        function test_another_drive_is_not_added(data) {
+            const ids = shelf(1)
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            pick(page, ids[0])
+            const sheet = where(app, page)
+            keyClick(Qt.Key_Return)
+            openAction()
+            verify(RomsManage.mockAnswer(data.status))
+            tryCompare(sheet, "working", false)
+            compare(sheet.caption, data.text)
+            hooks.setLanguage("tr")
+            compare(sheet.caption, data.tr)
+            verify(sheet.shown && child(sheet, "moveAnother").activeFocus)
+            compare(page.choice.chosenCount, 1)
+        }
+
+        // ---- what Move answers -----------------------------------------------------------------------
+
+        // "ok" with a job: the sheet goes, nothing is chosen any more, and the line says where to see it while it runs.
+        function test_a_move_that_starts() {
+            const ids = shelf(3)
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            pick(page, ids[0])
+            pick(page, ids[1])
+            const sheet = where(app, page)
+            keyClick(Qt.Key_Return)
+            openAction()
+            verify(RomsManage.mockAnswer("ok"))
+            tryCompare(sheet, "shown", false)
+            tryCompare(moveSpy, "count", 1)
+            tryVerify(() => page.choice.list.activeFocus, 2000, "the focus is on the list")
+            compare(page.choice.chosenCount, 0)
+            tryVerify(() => line(page) === "The games are being moved. The Storage tab shows how far it is.")
+            compare(sheet.title, "Move 2 games", "it keeps its words while it goes")
+            check({ id: sheet.job, kind: "rom-move", title: "SANDISK", location: one, state: "finished", status: "ok", finished: 2000 })
+            tryVerify(() => line(page).startsWith("Up to 500"), 2000, "it is done")
+            compare(app.stack.length, 3)
+        }
+
+        // "ok" without a job: all of them were there already, or are gone.
+        function test_nothing_had_to_be_moved() {
+            const ids = shelf(2)
+            drive({ ids: [ids[0]] })
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            pick(page, ids[0])
+            pick(page, ids[1])
+            const sheet = where(app, page)
+            sheet.focusRow(sheet.ids.indexOf(one))
+            keyClick(Qt.Key_Return)
+            openAction()
+            drive({ ids: ids })             // the other one went there meanwhile
+            tryVerify(() => sheet.subject.from === one)
+            compare(sheet.ids, ["internal", ""], "their place is none to go to any more")
+            verify(RomsManage.mockAnswer("ok"))
+            tryCompare(sheet, "shown", false)
+            compare(line(page), "Nothing had to be moved.")
+            hooks.setLanguage("tr")
+            compare(line(page), "Taşınacak bir şey yoktu.")
+            hooks.setLanguage("en")
+            pick(page, ids[0])
+            verify(line(page).startsWith("Up to 500"))
+        }
+
+        // Every other answer, of the call and of the request: its sentence in the sheet, which stays with the choice as it was.
+        function test_a_refused_move_says_why_data() {
+            const answered = [
+                { status: "not-found", text: "That drive is no longer used for games.", tr: "Bu sürücü artık oyunlar için kullanılmıyor." },
+                { status: "unavailable", text: "These games can't be moved now. Check that the drives are connected and not locked.",
+                  tr: "Bu oyunlar şu anda taşınamıyor. Sürücülerin bağlı ve kilitsiz olduğundan emin olun." },
+                { status: "read-only", text: "The drive is read-only.", tr: "Sürücü salt okunur." },
+                { status: "busy", text: "The game library is busy. Try again when that is done.", tr: "Oyun kitaplığı meşgul. Bitince yeniden deneyin." },
+                { status: "failed", text: "The move could not start. Try again.", tr: "Taşıma başlatılamadı. Yeniden deneyin." },
+                { status: "cancelled", text: "", tr: "" }]
+            return answered.map(a => Object.assign({ tag: a.status, call: false }, a)).concat([
+                Object.assign({ call: true }, answered[1], { tag: "call unavailable" }),
+                Object.assign({ call: true }, answered[4], { tag: "call failed" })])
+        }
+        function test_a_refused_move_says_why(data) {
+            const ids = shelf(1)
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            pick(page, ids[0])
+            const sheet = where(app, page)
+            if (data.call)
+                RomsManage.mockFail("Move", data.status)
+            keyClick(Qt.Key_Return)
+            if (!data.call) {
+                openAction()
+                verify(sheet.working)
+                verify(RomsManage.mockAnswer(data.status))
+            }
+            tryCompare(sheet, "caption", data.text)
+            tryCompare(sheet, "working", false)
+            hooks.setLanguage("tr")
+            compare(sheet.caption, data.tr)
+            hooks.setLanguage("en")
+            verify(sheet.shown && child(sheet, "moveTo_" + one).activeFocus)
+            compare(page.choice.chosenCount, 1)
+            keyClick(Qt.Key_Escape)
+            tryCompare(sheet, "shown", false)
+            compare(line(page), data.text !== "" ? data.text : "Up to 500 at a time, or all of them with “All games”.", "it is still said on the page")
+            pick(page, ids[0])
+            verify(line(page).startsWith("Up to 500"), "until the next choice")
+        }
+
+        // "busy" from the call is this app's other request; from the request it is a job.
+        function test_busy_is_two_things() {
+            const ids = shelf(1)
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            pick(page, ids[0])
+            const sheet = where(app, page)
+            RomsManage.mockFail("Move", "busy")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => sheet.caption !== "")
+            compare(sheet.caption, page.refusalCaption("busy"))
+            verify(sheet.caption !== "The game library is busy. Try again when that is done.")
+        }
+
+        // A profile that is no admin: known once Move says it. The sheet goes, the rows are facts, and the pages under this one know.
+        function test_no_admin() {
+            const ids = shelf(1)
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            RomsManage.mockRole("standard")
+            pick(page, ids[0])
+            const sheet = where(app, page)
+            keyClick(Qt.Key_Return)
+            tryCompare(sheet, "shown", false)
+            tryVerify(() => page.choice.list.activeFocus)
+            verify(page.settings.notAdmin)
+            compare([line(page), page.choice.chosenCount], ["This profile can't move games.", 0])
+            compare(hints(app), "Back|Tabs")
+            hooks.setLanguage("tr")
+            compare(line(page), "Bu profil oyun taşıyamaz.")
+            hooks.setLanguage("en")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => app.stack.length === 2)
+            const button = child(app, "moveGames")
+            tryVerify(() => button.activeFocus && button.dimmed, 2000, "Back lands on the button")
+            keyClick(Qt.Key_Return)
+            compare(child(app, "defaultAppRefusal").text, "This profile can't move games.")
+            compare(app.stack.length, 2)
+        }
+
+        // ---- a place's and a system's page -----------------------------------------------------------
+
+        // The button is there with something to move, and says why when nothing can leave.
+        function test_the_button_of_a_place() {
+            drive({ ids: [] })
+            const app = makeApp()
+            openPlace(app, one)
+            const button = child(app, "moveGames")
+            verify(!button.visible, "nothing is there")
+            drive({ ids: [file] })
+            tryVerify(() => button.visible && !button.dimmed, 2000, "something is there now")
+            for (const state of ["absent", "read-only"]) {
+                drive({ state: state, ids: [file] })
+                tryVerify(() => button.dimmed, 2000, state)
+                button.forceActiveFocus()
+                keyClick(Qt.Key_Return)
+                compare(app.stack.length, 2, state)
+            }
+            drive({ state: "present", ids: [file] })
+            tryVerify(() => !button.dimmed, 2000, "it is back")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => app.stack.length === 3 && app.page.choice.list.activeFocus, 2000, "the choice opens")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => app.stack.length === 2 && button.activeFocus, 2000, "Back lands on it")
+        }
+
+        // Beside the Default app row: Right and Left between the two.
+        function test_the_button_of_a_system() {
+            const app = makeApp()
+            app.page.pushRequested("system", { systemId: "psx" })
+            tryVerify(() => app.stack.length === 2 && app.page.games.loaded && app.page.ready)
+            const row = child(app, "defaultAppRow")
+            const button = child(app, "moveGames")
+            verify(button.x >= row.width && button.x + button.width <= app.page.width)
+            row.forceActiveFocus()
+            keyClick(Qt.Key_Right)
+            verify(button.activeFocus)
+            keyClick(Qt.Key_Left)
+            verify(row.activeFocus)
+        }
+
+        // ---- one game --------------------------------------------------------------------------------
+
+        function openGame(app, id, title) {
+            app.page.pushRequested("game", { entryId: id, title: title })
+            tryVerify(() => app.stack.length === 2 && app.page.ready)
+            tryCompare(app.page.settings, "locationsLoaded", true)
+            return app.page
+        }
+
+        // "Stored on" moves this game; a move that runs is a line on the page.
+        function test_one_game_from_stored_on() {
+            RomsManage.mockPut([game(1)])
+            drive({})
+            const app = makeApp()
+            const page = openGame(app, game(1).id, "Game 0001")
+            const row = child(page, "gameFact_stored")
+            compare([row.label, row.value, row.kind], ["Stored on", "This console", "page"])
+            fuzzyCompare(row.width, 1200 * page.u, 0.5)
+            row.forceActiveFocus()
+            compare(hints(app), "Move|Back|Tabs")
+            keyClick(Qt.Key_Return)
+            const sheet = child(app, "moveSheet")
+            tryVerify(() => sheet.shown && page.modal)
+            compare([sheet.title, sheet.file], ["Move “Game 0001”", "1 GB, now on this console"])
+            compare(rowsOf(sheet), ["SANDISK|44.5 GB free|false", "Another drive…||false"])
+            keyClick(Qt.Key_Return)
+            const asked = openAction()
+            compare([asked.location, asked.filter.ids.join()], [one, game(1).id])
+            verify(RomsManage.mockAnswer("ok"))
+            tryCompare(sheet, "shown", false)
+            tryVerify(() => row.activeFocus, 2000, "the focus is back on the row")
+            tryCompare(child(page, "gameMoving"), "text", "The game is being moved. The Storage tab shows how far it is.")
+            verify(child(page, "gameMoving").visible)
+        }
+
+        // Refused: the reason in the sheet, and on the page when the sheet is closed.
+        function test_one_game_refused() {
+            RomsManage.mockPut([game(1)])
+            drive({})
+            const app = makeApp()
+            const page = openGame(app, game(1).id, "Game 0001")
+            child(page, "gameFact_stored").forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            const sheet = child(app, "moveSheet")
+            tryVerify(() => sheet.shown)
+            keyClick(Qt.Key_Return)
+            openAction()
+            RomsManage.mockAnswer("read-only")
+            tryCompare(sheet, "caption", "The drive is read-only.")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown && child(page, "gameFact_stored").activeFocus)
+            compare(app.stack.length, 2)
+        }
+
+        // A fact row, no more: with one place only, and for a game that can't leave its place.
+        function test_stored_on_is_a_fact() {
+            RomsManage.mockPut([game(1)])
+            const app = makeApp()
+            const page = openGame(app, game(1).id, "Game 0001")
+            const row = child(page, "gameFact_stored")
+            compare([row.value, row.kind], ["This console", "info"])
+            row.forceActiveFocus()
+            compare(hints(app), "Back|Tabs")
+            drive({ ids: [game(1).id] })
+            tryVerify(() => row.kind === "page" && row.value === "SANDISK")
+            drive({ state: "read-only", ids: [game(1).id] })
+            tryCompare(row, "kind", "info")
+            drive({ state: "absent", ids: [game(1).id] })
+            tryCompare(child(page, "gameMissing"), "text", "Connect SANDISK to play, move or delete this game.")
+            compare(row.kind, "info")
+            keyClick(Qt.Key_Return)
+            compare(findChild(app, "moveSheet"), null, "A does nothing")
+        }
+
+        // ---- geometry --------------------------------------------------------------------------------
+
+        function test_geometry_data() {
+            const rows = []
+            for (const lang of ["en", "tr"])
+                for (const s of [{ w: 1920, h: 1080, ui: 1 }, { w: 1280, h: 720, ui: 1 }, { w: 1920, h: 1080, ui: 1.5 }, { w: 1920, h: 1080, ui: 2 }, { w: 1280, h: 720, ui: 2 }])
+                    rows.push(Object.assign({ tag: [lang, s.h, s.ui].join(" "), lang: lang }, s))
+            return rows
+        }
+        function inside(item, box, what) {
+            const at = item.mapToItem(box, 0, 0)
+            verify(at.x >= -0.5 && at.y > -1 && at.x + item.width <= box.width + 0.5 && at.y + item.height < box.height + 1,
+                   what + ": " + [at.x, at.y, item.width, item.height, box.width, box.height].map(n => n.toFixed(1)).join())
+        }
+        // The footer and the line stay on the page, the sheet's rows and its caption in the sheet, and the focused row is whole.
+        function test_geometry(data) {
+            hooks.setUiScale(data.ui)
+            hooks.setLanguage(data.lang)
+            const ids = shelf(30)
+            drive({ free: 900000000 })
+            drive({ id: two, name: "Family disk", state: "absent" })
+            drive({ id: three, name: "Archive", state: "read-only" })
+            drive({ id: "d".repeat(32), name: "", free: 5000000000 })
+            const app = makeApp(data.w, data.h)
+            const page = fromSystem(app, "psx")
+            pick(page, ids[0])
+            waitForRendering(app)
+            inside(child(page, "moveFooter"), app, "the footer")
+            inside(child(page, "moveLine"), app, "the line")
+            verify(!child(page, "moveCount").truncated && !child(page, "moveLine").truncated, "whole words: " + child(page, "moveCount").text)
+            const sheet = where(app, page)
+            RomsManage.mockFail("Move", "unavailable")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => sheet.caption !== "")
+            tryVerify(() => child(sheet, "moveTo_" + "d".repeat(32)).activeFocus)
+            verify(!child(sheet, "moveCaption").truncated, "the refusal is whole")
+            inside(child(sheet, "moveCaption"), child(sheet, "moveSheetPanel"), "the refusal")
+            inside(child(sheet, "moveSheetPanel"), app, "the sheet")
+            const list = child(sheet, "movePlaces")
+            for (let i = 0; i < 5; ++i)
+                keyClick(Qt.Key_Up)
+            for (let i = 0; i < 5; ++i) {
+                inside(list.currentItem, list, "row " + i + " is whole")
+                inside(list.currentItem, app, "row " + i + " is on the screen")
+                keyClick(Qt.Key_Down)
+            }
+            verify(child(sheet, "moveAnother").activeFocus)
+        }
+
+        // ---- the shots -------------------------------------------------------------------------------
+
+        readonly property var names: ["Amber Coast", "Brass Orchard", "Cinder Vale", "Dune Runner", "Echo Harbor", "Frostline", "Glass Meridian", "Hollow Pines"]
+
+        function seed() {
+            const games = names.map((title, i) => game(i, { title: title, members: [{ name: title + ".chd", size: 380000000 + i * 90000000, sha1: String(i).padStart(40, "0") }] }))
+            RomsManage.mockPut(games)
+            const ids = games.map(g => g.id)
+            drive({ ids: ids.slice(0, 5).concat([file]) })
+            drive({ id: two, name: "Family disk", state: "absent", ids: [ids[6]] })
+            drive({ id: three, name: "Archive", state: "read-only", free: 9000000000 })
+            drive({ id: "d".repeat(32), name: "Travel", free: 300000000 })
+        }
+        // Two games are chosen, on SANDISK's page or on a system's.
+        function openTwo(app, system) {
+            const page = system ? fromSystem(app, system) : fromPlace(app, one)
+            pick(page, game(1).id)
+            pick(page, game(2).id)
+            return page
+        }
+        function refuseTwo(app) {
+            const sheet = where(app, openTwo(app))
+            RomsManage.mockFail("Move", "unavailable")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => sheet.caption !== "")
+        }
+        function startTwo(app) {
+            const sheet = where(app, openTwo(app))
+            keyClick(Qt.Key_Return)
+            openAction()
+            RomsManage.mockAnswer("ok")
+            tryVerify(() => !sheet.shown)
+        }
+
+        function test_zz_screenshots() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const setups = [
+                { name: "place", act: app => openTwo(app) },
+                { name: "all", act: app => pick(fromPlace(app, one), "") },
+                { name: "system", act: app => openTwo(app, "psx") },
+                { name: "limit", act: app => { openTwo(app).limited = true } },
+                { name: "where", act: app => where(app, openTwo(app)) },
+                { name: "where-refused", act: app => refuseTwo(app) },
+                { name: "searched", act: app => {
+                    check({ location: "d".repeat(32), title: "Travel" })
+                    where(app, openTwo(app))
+                } },
+                { name: "started", act: app => startTwo(app) },
+                { name: "from-system", act: app => {
+                    app.page.pushRequested("system", { systemId: "psx" })
+                    tryVerify(() => app.stack.length === 2 && app.page.games.loaded && app.page.ready)
+                    child(app, "moveGames").forceActiveFocus()
+                } },
+                { name: "game", act: app => child(openGame(app, game(1).id, names[1]), "gameFact_stored").forceActiveFocus() },
+                { name: "game-where", act: app => {
+                    child(openGame(app, game(1).id, names[1]), "gameFact_stored").forceActiveFocus()
+                    keyClick(Qt.Key_Return)
+                    tryVerify(() => child(app, "moveSheet").shown)
+                } },
+                { name: "game-away", act: app => child(openGame(app, game(6).id, names[6]), "gameFact_stored").forceActiveFocus() }
+            ]
+            for (const size of [{ w: 1920, h: 1080, tag: "1080", ui: 1 }, { w: 1920, h: 1080, tag: "1080-200", ui: 2 }, { w: 1280, h: 720, tag: "720", ui: 1 }]) {
+                for (const setup of setups) {
+                    init()
+                    hooks.setUiScale(size.ui)
+                    seed()
+                    const app = makeApp(size.w, size.h)
+                    setup.act(app)
+                    for (const lang of ["en", "tr"]) {
+                        hooks.setLanguage(lang)
+                        wait(400)                                         // the focus glide, the sheet and the fills settle
+                        grabImage(app).save(shotsDir + "/rommanager-move-" + setup.name + "-" + lang + "-" + size.tag + ".png")
+                    }
+                    app.destroy()
+                    wait(50)
+                }
+            }
+        }
+    }
+}

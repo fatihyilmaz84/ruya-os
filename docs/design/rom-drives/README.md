@@ -80,16 +80,16 @@ drive name is "the drive". In Turkish a drive name never takes a suffix: "SANDIS
 | `busy` | It is being searched for games. Wait until that is done, or stop it. (Try again) | Bu sürücüde oyun aranıyor. Bitmesini bekleyin ya da durdurun. |
 | `invalid-argument`, `failed` | This could not be saved. Try again. (Try again) | Bu kaydedilemedi. Yeniden deneyin. |
 
-**Move** (`Move`; the card closes and the app shows the sentence in its own place for refusals)
+**Move** (`Move`; the card closes and the app shows the sentence in its own place for refusals: ROM Manager as the caption of Choose where)
 
 | Code | EN | TR |
 |---|---|---|
-| `ok` without a job | These games are already there. | Bu oyunlar zaten orada. |
+| `ok` without a job (all are there already, or gone) | Nothing had to be moved. | Taşınacak bir şey yoktu. |
 | `not-allowed` | This profile can't move games. | Bu profil oyun taşıyamaz. |
-| `not-found` | These games are no longer in the library. | Bu oyunlar artık kitaplıkta değil. |
-| `unavailable` | These games can't be moved now. Check that their drive is connected and not locked. | Bu oyunlar şu anda taşınamıyor. Sürücülerinin bağlı ve kilitsiz olduğundan emin olun. |
+| `not-found` (the place) | That drive is no longer used for games. | Bu sürücü artık oyunlar için kullanılmıyor. |
+| `unavailable` | These games can't be moved now. Check that the drives are connected and not locked. | Bu oyunlar şu anda taşınamıyor. Sürücülerin bağlı ve kilitsiz olduğundan emin olun. |
 | `read-only` | The drive is read-only. | Sürücü salt okunur. |
-| `busy` | Other games are being moved. Try again when that is done. | Başka oyunlar taşınıyor. Bitince yeniden deneyin. |
+| `busy` (a move, a check or an import runs) | The game library is busy. Try again when that is done. | Oyun kitaplığı meşgul. Bitince yeniden deneyin. |
 | `failed` | The move could not start. Try again. | Taşıma başlatılamadı. Yeniden deneyin. |
 
 **A game that did not move** (`JobProblems` of a move)

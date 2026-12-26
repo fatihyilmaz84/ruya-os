@@ -8,7 +8,7 @@ import RuyaPlatform
 //
 // The places: `locations` are ListLocations' records as they were read last, `locationsProblem` says that the last read was
 // refused (the records then stay, a failure is never "no drive", and while a page shows them they are read again: RomAgain). What a place is called and what is said of it is here, once,
-// for every page that names one: `placeName`, `away`, `holds`, `room`.
+// for every page that names one: `placeName`, `away`, `stuck`, `holds`, `room`, `cannotTake`.
 //
 // The switch is optimistic: `setArtwork(b)` shows `b` at once and asks the door; "ok" keeps it, any other word
 // springs it back to what it was and is the page's caption (`problem`, the status word as the door sent it). One call
@@ -102,6 +102,18 @@ QtObject {
     // The place is known, and its drive is not connected.
     function away(id) {
         return place(id)?.present === false
+    }
+
+    // Nothing can leave the place now: its drive is not connected, or nothing can be written to it.
+    function stuck(id) {
+        return away(id) || place(id)?.read_only === true
+    }
+
+    // Why the place can't take games of `bytes`, "" when it can: what is known here (the shell's card counts for itself).
+    function cannotTake(record, bytes) {
+        return !record.present || record.read_only ? room(record)
+            : record.free < bytes ? qsTr("Not enough room: %1 free", "The free space at a place the chosen games do not fit in").arg(Format.bytes(record.free))
+            : ""
     }
 
     // "214 games · 18.4 GB", and after it the files there that need a system, which are no games yet but take their room; "" with

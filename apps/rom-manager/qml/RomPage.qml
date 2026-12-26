@@ -2,7 +2,7 @@ import QtQuick
 import RuyaKit
 
 // The base of every page of the ROM Manager's frame, the tab roots (Systems, Storage, Import, Settings) and the pages
-// pushed over them (one system, a place, a game) alike (RUY-1569, RM-0b; the frame is RomManagerApp). A page fills the
+// pushed over them (one system, a place, a game, a choice) alike (RUY-1569, RM-0b; the frame is RomManagerApp). A page fills the
 // frame's content area and gives the frame what it needs:
 //
 //   title       the page's name, drawn by the frame (PageTitle) at the place every page has it
@@ -11,7 +11,7 @@ import RuyaKit
 //               state panel's button does
 //   focusFirst()  puts the focus where the page takes it when it comes to the front, and says whether it did: a
 //               page with no focus stop answers false and the frame rests the focus on the tab pill (04 §5.6)
-//   pushRequested(kind, properties)  asks the frame for a page over this one: kind "system", "place", "game" or "needs"
+//   pushRequested(kind, properties)  asks the frame for a page over this one: kind "system", "place", "game", "needs" or "move"
 //   leaveRequested()  Up from the page's first row, for a page whose content takes every Up itself (a SettingsPane):
 //               the frame goes to the tab pill
 //   popRequested()  the page has nothing left to show (the last game of a system went): the frame takes it away, and
@@ -227,6 +227,15 @@ FocusScope {
             "not-found": qsTr("The drive was unplugged."),     // as the shell's sheet said
             "rate-limited": qsTr("Wait a moment before importing again."),
             "not-allowed": qsTr("This profile can't import games.")
+        })
+    }
+    // A profile that is no admin asked for a move.
+    readonly property string moveDenied: qsTr("This profile can't move games.")
+    // Why no drive was added (AddLocation).
+    function addDriveCaption(problem) {
+        return refusalCaption(problem, {
+            "not-allowed": qsTr("This profile can't change drives for games."),
+            "failed": qsTr("No drive was added.")       // the shell has told the player why
         })
     }
     // A name from outside, cut at 30 characters with an ellipsis as the 30th (04 §5 "Names from outside").
