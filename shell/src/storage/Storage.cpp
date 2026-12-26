@@ -71,7 +71,8 @@ Storage::Storage(std::unique_ptr<StorageBackend> backend, QObject *parent)
         }
         m_volumes = out;
         // Before the list's own signal: nobody takes the next drive for this one. The mark alone does not tell an eject: Eject
-        // can fail after the unmount (no power-off, no answer in time), and a restarted shell has no marks.
+        // can fail after the unmount (no power-off), and a restarted shell has no marks. An eject that takes longer than its
+        // answer's deadline still counts as a pull: the service lists no unmounted drive in between.
         for (const StorageVolume &v : std::as_const(gone)) {
             const bool marked = m_ejected.remove(v.id);
             emit volumeGone(v.id, marked || !v.mounted);

@@ -27,6 +27,8 @@
         "shell/src/library/MockLibraryBackend.cpp",
         "shell/src/profiles/Profiles.cpp",
         "shell/src/gamedata/DBusGameDataBackend.cpp",
+        "shell/src/dbus/DBusValues.h",
+        "shell/src/storage/DBusStorageBackend.cpp",
         "rust-toolchain.toml",
         "CLAUDE.md",
         "scripts/vm-roms-probe.py",
