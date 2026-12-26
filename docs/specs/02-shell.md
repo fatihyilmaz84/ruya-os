@@ -611,7 +611,7 @@ A person makes their profile their own with four things: a **name** for this con
 - **Edit profile** has the rows Avatar and colour, Name and Player name. Avatar and colour opens one sheet for both. Each change is saved at once.
 - **No PIN (owner).** You change your own four things without a PIN, and an admin who is signed in changes somebody else's without one. Creating or deleting a profile and changing or removing a PIN ask as they do today.
 - **Who may.** The signed-in profile for itself (not a guest role), an admin for everyone. If the signed-in person is no longer an admin, or the profile is gone, the page and its sheet close, as a person's page does today. Lock or a profile switch closes them too.
-- **A new profile** starts with a random avatar and colour that nobody here has yet; the person can change them in Add profile and in first setup. The player name is not asked there (owner): it is set in Edit profile, and until then a game sees "Player 1".
+- **A new profile** starts with a random avatar and colour that nobody here has yet; the person can change them in Add profile and in first setup. The player name is not asked there (owner): it is set in Edit profile, and until then a game sees "Player 1" (or the number of the seat).
 - **Where the look shows.** The picker, "Who's playing?", the top bar, the player chips, the Hub, Settings and toasts about a person show the avatar on its colour. The colour also tints the backdrop, as today. A change shows everywhere at once, with the focus where it was. The shell always uses the name; the player name shows only on the Edit profile page and in what a game is given.
 - **A temporary guest** is a grey person everywhere (owner), told apart by number, and cannot be changed.
 

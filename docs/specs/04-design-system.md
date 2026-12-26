@@ -1407,7 +1407,7 @@ The avatars on the boards are placeholders. Sizes are in `u`.
 | Refused | the old value stays, and a sentence in `errorText` stands under the row until the next change or until the page closes: "Someone here is already called Ada." or "Could not save the change. Try again." |
 | Content narrower than 1500 (150 and 200 %) | no card; the disc at 64 stands before the title (`spaceM`). The rows scroll by whole rows; the line belongs to the Player name row |
 
-**Names.** Name: 1 to 32 characters, unique on the console whatever the case. Player name: 0 to 16 characters, two people may have the same. Both are trimmed and take no control characters. The player name is never filled in from the name: when it is empty a game sees "Player 1". Keyboard titles "Name" and "Player name"; under the player name's field: "Games see this name. Leave it empty to stay “Player 1”."
+**Names.** Name: 1 to 32 characters, unique on the console whatever the case. Player name: 0 to 16 characters, two people may have the same. Both are trimmed and take no control characters. The player name is never filled in from the name: when it is empty a game sees "Player" and the number of the seat (the page and its words say "Player 1", the usual seat). No text may promise that games cannot recognise a player: two games that were allowed can compare name and picture. Keyboard titles "Name" and "Player name"; under the player name's field: "Games see this name. Leave it empty to stay “Player 1”."
 
 **The sheet "Avatar and colour"** (a modal `GlassSheet` over the page or the Add profile popup; one sheet for both choices).
 
