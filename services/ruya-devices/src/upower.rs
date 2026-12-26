@@ -10,7 +10,7 @@ use zbus::Connection;
 
 use ruya_pads::uhid::UhidDevice;
 
-use crate::battery::{native_sysfs, RawDevice, UPower, KIND_GAMING_INPUT};
+use crate::battery::{native_sysfs, RawDevice, UPower};
 
 pub const UPOWER: &str = "org.freedesktop.UPower";
 const PATH: &str = "/org/freedesktop/UPower";
@@ -103,15 +103,11 @@ impl UPowerClient {
             let native_path = text(&d, "NativePath");
             let entry = native_sysfs(&native_path);
             let uhid = entry.as_deref().and_then(UhidDevice::read);
-            // Read first, then looked for: a controller's battery that is gone (a virtual pad of
-            // ours just went, UPower has not said so yet) cannot be told from a real one any more.
-            let kind = num(&d, "Type");
-            if kind == KIND_GAMING_INPUT && entry.is_some_and(|e| !e.exists()) {
-                continue;
-            }
+            // After `uhid`, so one that goes in between is not taken for a real one.
+            let gone = entry.is_some_and(|e| !e.exists());
             out.push(RawDevice {
                 id: p.as_str().to_owned(),
-                kind,
+                kind: num(&d, "Type"),
                 model: text(&d, "Model"),
                 percentage: float(&d, "Percentage"),
                 state: num(&d, "State"),
@@ -119,6 +115,7 @@ impl UPowerClient {
                 native_path,
                 vendor: text(&d, "Vendor"),
                 uhid,
+                gone,
             });
         }
         Ok(out)

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use ruya_pads::bits::Bits;
-use ruya_pads::uhid::UhidDevice;
+use ruya_pads::uhid::{UhidDevice, OWN_PHYS};
 
 use crate::pairing::clean_name;
 
@@ -20,16 +20,11 @@ pub const MAX_NAME_CHARS: usize = 64;
 /// The name of the virtual keyboard `ruya-inputd` creates (`services/ruya-inputd`).
 pub const VIRTUAL_NAME: &str = "RuyaOS Navigation";
 
-/// The `phys` prefix of every device `ruya-inputd` creates (the virtual pads it routes to a
-/// game, `ruya-input/pad<n>`, and its keyboard and mouse, 06 §1). They are the console's own
-/// devices, never a controller the player connected.
-pub const VIRTUAL_PHYS_PREFIX: &str = "ruya-input/";
-
 /// Whether a device is one the console itself made: by name, by `phys`, or as a pad made through
 /// `/dev/uhid`, whose driver leaves `phys` empty (`ruya_pads::uhid`, the one test; RUY-2302).
 fn is_console_virtual(device: &InputDevice) -> bool {
     device.name == VIRTUAL_NAME
-        || device.phys.starts_with(VIRTUAL_PHYS_PREFIX)
+        || device.phys.starts_with(OWN_PHYS)
         || device.uhid.as_ref().is_some_and(UhidDevice::is_ours)
 }
 

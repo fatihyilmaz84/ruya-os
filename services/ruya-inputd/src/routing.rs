@@ -2140,8 +2140,9 @@ impl<B: Backend> Router<B> {
     }
 
     /// Timers: a DualSense that does not come up is replaced; an Xbox pad with no udev event after
-    /// `UDEV_FALLBACK` gets its ACL anyway (then the ACLs that waited for pad1 are set, also when its ACL could not be set); a button test
-    /// sends the axis values it held back and ends after `TEST_IDLE` without input.
+    /// `UDEV_FALLBACK` gets its ACL anyway (then the ACLs that waited for pad1 are set, also when its
+    /// ACL could not be set); a button test sends the axis values it held back and ends after
+    /// `TEST_IDLE` without input.
     pub fn tick(&mut self, now: Instant) {
         self.tick_tests(now);
         self.expire_holds(now);

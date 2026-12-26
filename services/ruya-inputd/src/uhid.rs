@@ -12,6 +12,7 @@ use std::sync::{Mutex, PoisonError};
 
 use crate::dualsense::{self, Address, Motors};
 use crate::pad::VIRTUAL_BUS_USB;
+use crate::udev::u32_at;
 
 const DESTROY: u32 = 1;
 const OUTPUT: u32 = 6;
@@ -27,7 +28,7 @@ const EIO: u16 = 5;
 
 /// The longest report, and the size of `struct uhid_event`, which a read returns whole.
 const DATA_MAX: usize = 4096;
-pub const EVENT_LEN: usize = 4380;
+pub const EVENT_LEN: usize = 4376;
 
 /// An open `/dev/uhid`: one call is one event.
 pub trait Port: Send + Sync {
@@ -50,10 +51,6 @@ enum Event<'a> {
     },
     /// The driver started, stopped, opened or closed the device; or an event cut short.
     Other,
-}
-
-fn u32_at(event: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_ne_bytes(event.get(at..at + 4)?.try_into().ok()?))
 }
 
 fn parse(event: &[u8]) -> Event<'_> {

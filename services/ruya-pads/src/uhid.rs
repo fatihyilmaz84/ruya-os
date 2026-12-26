@@ -16,8 +16,9 @@ use std::path::Path;
 /// (`0003:054C:0CE6.0001`).
 pub const UHID_USB: &str = "/devices/virtual/misc/uhid/0003:";
 
-/// What the `HID_PHYS` of every pad of ours starts with.
-const OWN_PHYS: &str = "ruya-input/";
+/// What the phys of every device `ruya-inputd` makes starts with (06 §1): the `HID_PHYS` of a uhid pad,
+/// the `phys` of the others.
+pub const OWN_PHYS: &str = "ruya-input/";
 
 /// True for a device of ours: `devpath` is its sysfs path (or that of a device below it) without
 /// `/sys`, `uevent` the text of the HID device's `uevent` file.

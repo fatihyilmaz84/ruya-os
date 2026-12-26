@@ -56,7 +56,8 @@ pub fn from_udevd(nl_groups: u32, uid: Option<u32>) -> bool {
 const PREFIX: &[u8; 8] = b"libudev\0";
 const MAGIC: [u8; 4] = [0xfe, 0xed, 0xca, 0xfe];
 
-fn u32_at(buf: &[u8], at: usize) -> Option<u32> {
+/// The number at `at` as the kernel writes it (this machine's byte order), `None` past the end.
+pub(crate) fn u32_at(buf: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_ne_bytes(buf.get(at..at + 4)?.try_into().ok()?))
 }
 

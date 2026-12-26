@@ -91,6 +91,9 @@ pub struct RawDevice {
     pub vendor: String,
     /// The uhid device on the USB bus whose battery it is: a pad of ours, or a stand-in root made.
     pub uhid: Option<UhidDevice>,
+    /// The kernel's battery it was read from (`native_sysfs`) is not there any more; looked for after
+    /// `uhid` was read.
+    pub gone: bool,
 }
 
 /// The sysfs entry of a battery the kernel has, from UPower's `NativePath`: the power supply's name
@@ -213,6 +216,9 @@ pub fn peripherals(devices: &[RawDevice]) -> Vec<Battery> {
         .iter()
         // The battery the kernel makes for a virtual pad of ours (RUY-2302): no second controller.
         .filter(|d| !d.uhid.as_ref().is_some_and(UhidDevice::is_ours))
+        // One that just went and that UPower still lists: nothing tells ours from a real one then,
+        // whatever its kind (UPower takes our pad's for a touchpad's).
+        .filter(|d| !d.gone)
         .filter_map(|d| {
             let xpad = is_xpad_battery(d);
             let kind = if xpad { "controller" } else { kind_of(d.kind)? };
@@ -833,6 +839,19 @@ mod tests {
         assert_eq!(b.refresh(), Ok(false), "no signal for it either");
         assert_eq!(b.list().len(), 1);
         assert_eq!(peripherals(&[on_uhid("vm-check/uhid0")]).len(), 1);
+    }
+
+    #[test]
+    fn a_battery_that_just_went_is_not_listed_whatever_its_kind() {
+        for kind in [14, KIND_GAMING_INPUT] {
+            let there = dev("/dying", kind, "DualSense", 100.0, 4);
+            assert_eq!(peripherals(std::slice::from_ref(&there)).len(), 1, "{kind}");
+            let gone = RawDevice {
+                gone: true,
+                ..there
+            };
+            assert!(peripherals(&[gone]).is_empty(), "{kind}");
+        }
     }
 
     #[test]

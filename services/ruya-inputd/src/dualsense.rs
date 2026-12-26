@@ -307,7 +307,7 @@ pub fn feature(id: u8, address: &Address) -> Option<Vec<u8>> {
             }
         }
         // The firmware: only the version at 44 matters (the driver asks for the newer form of
-        // rumble from 2.21 on).
+        // rumble from 2.21 on). It only logs the hardware and firmware numbers at 24 and 28.
         0x20 => {
             d = vec![0u8; 64];
             d[24..28].copy_from_slice(&0x0100_0617u32.to_le_bytes());
