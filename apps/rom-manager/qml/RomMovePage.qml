@@ -61,6 +61,7 @@ RomPage {
         filter: chooser.all ? everything : { ids: picked.map(e => e.id) },
         count: chooser.chosenCount,
         name: picked.length === 1 ? nameOf(picked[0]) : "",
+        system: ofPlace ? "" : library.systemName(systemId),
         bytes: pickedBytes,
         from: ofPlace ? placeId : chooser.all && entries.more ? "" : onePlace(picked)
     })

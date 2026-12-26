@@ -761,7 +761,7 @@ RomPage {
                 u: page.u
                 host: page
                 settings: page.settings
-                what: ({ filter: { ids: [page.entryId] }, count: 1, name: page.title, bytes: page.totalBytes, from: page.record.location ?? "" })
+                what: ({ filter: { ids: [page.entryId] }, count: 1, name: page.title, system: "", bytes: page.totalBytes, from: page.record.location ?? "" })
                 needFor: () => page.totalBytes
             }
         }

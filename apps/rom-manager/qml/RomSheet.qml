@@ -16,6 +16,8 @@ import RuyaKit
 //   listHeight       the height its list takes now
 //   caption          that line: a refusal, or with a `captionColor` of its own what else there is to say
 //   warning          one more sentence under the first, which stays in little room (what can't be undone)
+//   titlePattern, titleName   a title with a name in it: the pattern has %1 for the name. On a line too short for both the name is
+//                    elided, never the sentence (in Turkish its verb comes last); `title` stays whole, for a screen reader
 //   covered          its question's card is up (RomConfirmDialog): only the scrim shows
 //   prefix           the first part of its texts' object names ("fix": `fixTitle`, `fixCaption`)
 FocusScope {
@@ -27,7 +29,12 @@ FocusScope {
     property Item returnTo: null
     property string prefix: "sheet"
 
-    property string title
+    property string titlePattern: ""
+    property string titleName: ""
+    property string title: titleWith(titleName)
+    function titleWith(name) {
+        return titlePattern === "" ? "" : titlePattern.arg(name)
+    }
     property string file
     property string sub: ""
     property string warning: ""
@@ -91,6 +98,19 @@ FocusScope {
         shown: sheet.shown
     }
 
+    TextMetrics {
+        id: sentence
+        font: titleText.font
+        text: sheet.titleWith("")
+    }
+    TextMetrics {
+        id: fittedName
+        font: titleText.font
+        text: sheet.titleName
+        elide: Qt.ElideRight
+        elideWidth: Math.max(1, Math.floor(body.width - sentence.advanceWidth) - 1)
+    }
+
     Column {
         id: body
         visible: !sheet.covered
@@ -108,7 +128,8 @@ FocusScope {
                 width: parent.width
                 elide: Text.ElideRight
                 maximumLineCount: 1
-                text: sheet.title
+                textFormat: Text.PlainText      // a game's own name may be in it
+                text: sheet.titlePattern !== "" ? sheet.titleWith(fittedName.elidedText) : sheet.title
                 color: Theme.text
                 font.pixelSize: Theme.typeTitle * sheet.u
                 font.weight: Theme.weightDemiBold

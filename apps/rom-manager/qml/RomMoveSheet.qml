@@ -6,14 +6,18 @@ import RuyaPlatform
 // Choose where: the sheet that asks where games go, and asks the shell to move them there (04 §5.18 "Choose where", RUY-2334;
 // board docs/design/rom-drives/Rm-target). The page that chooses games (RomMovePage) and a game's page ("Stored on") open it.
 //
-//   what       what moves: { filter (Move's own), count, name (of the one game, "" for more), bytes, from (the one place they are
+//   what       what moves: { filter (Move's own), count, name (of the one game, "" for more), system (the name of the one they are
+//              all of, "" when that is not said), bytes, from (the one place they are
 //              all at, "" for several, or when that is not known) }. The page keeps it up to date, also under the open sheet
 //   needFor    how many bytes at least have to go to the place `id`: what is there already needs no room
 //
 //   places     every place but `from`, with its free space. One that can't take the games is dimmed and says why; it takes the
 //              focus and A does nothing. The focus starts on the first that can
 //   Another drive…   AddLocation: the shell lets the player choose one. The sheet stays, and the new place has the focus when it is
-//              in the list; while the shell looks for games on it the line says that a move has to wait
+//              in the list
+//
+// While a drive is being searched for games the library takes no other job: no row can be used, all are dimmed, and the line says
+// which drive it is and that a move has to wait. The focus is where it would be otherwise.
 //
 // A on a place is Move; the shell's card asks the player and says for itself what does not fit or is open. Then: "ok" with a job
 // closes the sheet, and `running` is true while that job runs; "ok" without one closes it too (`nothingMoved`); "cancelled" leaves
@@ -27,10 +31,10 @@ RomSheet {
 
     required property RomPage host
     required property RomSettings settings
-    property var what: ({ filter: {}, count: 0, name: "", bytes: 0, from: "" })
+    property var what: ({ filter: {}, count: 0, name: "", system: "", bytes: 0, from: "" })
     property var needFor: id => 0
     // What the open sheet asks about: it keeps its words while it fades out, when the page has already forgotten its choice.
-    property var subject: ({ filter: {}, count: 0, name: "", bytes: 0, from: "" })
+    property var subject: ({ filter: {}, count: 0, name: "", system: "", bytes: 0, from: "" })
     // The two requests (the tests read them).
     readonly property alias moving: move
     readonly property alias adding: add
@@ -67,11 +71,15 @@ RomSheet {
         "failed": qsTr("The move could not start. Try again.")
     })
 
-    // A drive that is being searched for games: until that is done the library moves nothing.
+    // A drive that is being searched for games: until that is done the library moves nothing and adds no drive.
     readonly property var search: host.jobs?.moves.find(j => j.kind === "rom-check" && j.state === "running") ?? null
 
     prefix: "move"
-    title: subject.count === 1 && subject.name !== "" ? qsTr("Move “%1”", "%1 is a game").arg(host.cappedName(subject.name)) : qsTr("Move %Ln game(s)", "", subject.count)
+    readonly property bool named: subject.count === 1 && subject.name !== ""
+    titlePattern: named ? qsTr("Move “%1”", "%1 is a game")
+        : subject.system !== "" ? qsTr("Move %Ln %1 game(s)", "%1 is a system", subject.count) : ""
+    titleName: named ? host.cappedName(subject.name) : subject.system
+    title: titlePattern !== "" ? titleWith(titleName) : qsTr("Move %Ln game(s)", "", subject.count)
     file: {
         const size = Format.bytes(subject.bytes)
         const drive = settings.place(subject.from)?.name ?? ""
@@ -103,7 +111,7 @@ RomSheet {
         ids = wantedIds()
         show(from)
         Sfx.open()
-        const first = ids.findIndex((id, i) => usable(i))
+        const first = ids.findIndex(id => reasonFor(id) === "")
         focusRow(first)
     }
 
@@ -126,8 +134,9 @@ RomSheet {
         return id === "" || place === null ? "" : settings.cannotTake(place, needFor(id))
     }
 
+    // A does something on the row.
     function usable(index) {
-        return index >= 0 && index < ids.length && reasonFor(ids[index]) === ""
+        return search === null && index >= 0 && index < ids.length && reasonFor(ids[index]) === ""
     }
 
     // The places changed: the focus stays on its place, goes to the one that was just added, else to the row that stands there now.
@@ -157,7 +166,7 @@ RomSheet {
     }
 
     function choose(id) {
-        if (working || reasonFor(id) !== "") {
+        if (working || !usable(ids.indexOf(id))) {
             Sfx.error()
             return
         }
@@ -267,12 +276,12 @@ RomSheet {
                 height: cell.another ? Theme.rowHeight * sheet.u : parent.height
                 cornerRadius: Theme.rowHeight * sheet.u / 2
                 u: sheet.u
-                kind: cell.another || cell.reason !== "" ? "item" : "page"
+                kind: cell.another || !sheet.usable(cell.index) ? "item" : "page"
                 iconName: cell.another ? "usb" : ""
                 label: cell.another ? qsTr("Another drive…") : sheet.settings.placeName(cell.placeId)
                 labelWeight: cell.another ? Theme.weightDemiBold : Font.Normal
                 detail: cell.reason !== "" ? cell.reason : cell.place ? sheet.settings.room(cell.place) : ""
-                dimmed: cell.reason !== ""
+                dimmed: !sheet.usable(cell.index)
                 detailExplains: cell.reason !== ""
                 onActivated: sheet.choose(cell.placeId)
             }

@@ -727,7 +727,7 @@
         <translation>ROM Manager can&apos;t load these games.</translation>
     </message>
     <message>
-        <location line="+42"/>
+        <location line="+43"/>
         <source>Some of its files are missing.</source>
         <translation>Some of its files are missing.</translation>
     </message>
@@ -779,7 +779,7 @@
 <context>
     <name>RomMoveSheet</name>
     <message>
-        <location filename="../qml/RomMoveSheet.qml" line="+43"/>
+        <location filename="../qml/RomMoveSheet.qml" line="+47"/>
         <source>The game is being moved. The Storage tab shows how far it is.</source>
         <translation>The game is being moved. The Storage tab shows how far it is.</translation>
     </message>
@@ -824,13 +824,22 @@
         <translation>The move could not start. Try again.</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>Move “%1”</source>
         <comment>%1 is a game</comment>
         <translation>Move “%1”</translation>
     </message>
     <message numerus="yes">
-        <location line="+0"/>
+        <location line="+1"/>
+        <source>Move %Ln %1 game(s)</source>
+        <comment>%1 is a system</comment>
+        <translation>
+            <numerusform>Move %Ln %1 game</numerusform>
+            <numerusform>Move %Ln %1 games</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
         <source>Move %Ln game(s)</source>
         <translation>
             <numerusform>Move %Ln game</numerusform>
@@ -862,7 +871,7 @@
         <translation>%1 is being searched for games. Move them when that is done.</translation>
     </message>
     <message>
-        <location line="+187"/>
+        <location line="+188"/>
         <source>Another drive…</source>
         <translation>Another drive…</translation>
     </message>
@@ -1401,7 +1410,7 @@
 <context>
     <name>RomSheet</name>
     <message>
-        <location filename="../qml/RomSheet.qml" line="+185"/>
+        <location filename="../qml/RomSheet.qml" line="+206"/>
         <source>Working…</source>
         <translation>Working…</translation>
     </message>

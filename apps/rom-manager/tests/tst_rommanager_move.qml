@@ -187,7 +187,8 @@ Item {
 
         // "All games" is the place or the system itself, never ids; a row chosen after it is chosen alone.
         function test_all_games_is_a_filter_data() {
-            return [{ tag: "a place", kind: "place", id: one, filter: { location: one } }, { tag: "a system", kind: "system", id: "psx", filter: { system: "psx" } }]
+            return [{ tag: "a place", kind: "place", id: one, filter: { location: one }, title: "Move 12 games", tr: "12 oyunu taşı" },
+                    { tag: "a system", kind: "system", id: "psx", filter: { system: "psx" }, title: "Move 13 PlayStation games", tr: "13 PlayStation oyununu taşı" }]
         }
         function test_all_games_is_a_filter(data) {
             const ids = shelf(12)
@@ -207,7 +208,11 @@ Item {
             compare([page.choice.all, Object.keys(page.choice.chosen).join()], [false, ids[4]], "that row alone")
             pick(page, "")
             const sheet = where(app, page)
-            compare(sheet.title, "Move " + page.total + " games")
+            compare(sheet.title, data.title)
+            hooks.setLanguage("tr")
+            compare(sheet.title, data.tr)
+            compare(child(sheet, "moveTitle").text, data.tr)
+            hooks.setLanguage("en")
             keyClick(Qt.Key_Return)
             compare(openAction().filter, data.filter)
         }
@@ -278,7 +283,7 @@ Item {
             pick(page, id(1))
             pick(page, id(3))
             const sheet = where(app, page)
-            compare(sheet.title, "Move 2 games")
+            compare(sheet.title, "Move 2 PlayStation games")
             drive({ state: "absent" })
             tryCompare(sheet, "title", "Move “Game 0003”")
             compare(page.choice.chosenCount, 1)
@@ -334,7 +339,7 @@ Item {
             wait(50)
             compare(RomsManage.mockOpenRequest(), "", "A does nothing there")
             hooks.setLanguage("tr")
-            compare(sheet.title, "2 oyunu taşı")
+            compare(sheet.title, "2 PlayStation oyununu taşı")
             compare(sheet.file, "2 GB, şu an bu konsolda")
             compare(child(sheet, "moveTo_" + one).detail, "Yeterli yer yok: 900 MB boş")
             hooks.setLanguage("en")
@@ -373,11 +378,26 @@ Item {
             const added = sheet.ids[0]
             tryVerify(() => child(sheet, "moveTo_" + added).activeFocus, 2000, "the new place")
             compare([page.choice.chosenCount, sheet.caption], [1, ""])
-            // It is being searched: the line says that a move waits, and goes when that is done.
+            // It is being searched: the line says that a move waits, no row offers one, and that goes when it is done.
+            compare(hints(app), "Select|Cancel")
             check({ location: added, title: "Mock drive" })
             tryCompare(sheet, "caption", "Mock drive is being searched for games. Move them when that is done.")
+            compare(rowsOf(sheet).map(r => r.endsWith("|true")), [true, true])
+            compare(hints(app), "Cancel")
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Down)
+            compare(hints(app), "Cancel")
+            keyClick(Qt.Key_Return)
+            wait(50)
+            compare([RomsManage.mockOpenRequest(), sheet.working], ["", false], "A does nothing")
+            keyClick(Qt.Key_Escape)
+            tryCompare(sheet, "shown", false)
+            tryVerify(() => child(page, "moveWhere").activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => sheet.shown && child(sheet, "moveTo_" + added).activeFocus, 2000, "it opens on the place that will take them")
             check({ location: added, title: "Mock drive", state: "finished", status: "ok" })
             tryCompare(sheet, "caption", "")
+            compare(hints(app), "Select|Cancel")
             keyClick(Qt.Key_Return)
             const asked = openAction()
             compare([asked.action, asked.location, asked.filter.ids.join()], ["move", added, ids[1]])
@@ -429,7 +449,7 @@ Item {
             tryVerify(() => page.choice.list.activeFocus, 2000, "the focus is on the list")
             compare(page.choice.chosenCount, 0)
             tryVerify(() => line(page) === "The games are being moved. The Storage tab shows how far it is.")
-            compare(sheet.title, "Move 2 games", "it keeps its words while it goes")
+            compare(sheet.title, "Move 2 PlayStation games", "it keeps its words while it goes")
             check({ id: sheet.job, kind: "rom-move", title: "SANDISK", location: one, state: "finished", status: "ok", finished: 2000 })
             tryVerify(() => line(page).startsWith("Up to 500"), 2000, "it is done")
             compare(app.stack.length, 3)
@@ -850,6 +870,29 @@ Item {
             verify(at.x >= -0.5 && at.y > -1 && at.x + item.width <= box.width + 0.5 && at.y + item.height < box.height + 1,
                    what + ": " + [at.x, at.y, item.width, item.height, box.width, box.height].map(n => n.toFixed(1)).join())
         }
+        // The title is a sentence at every size: a name that is too long for the line gives way, not the words around it.
+        function test_a_long_name_gives_way_in_the_title_data() {
+            return test_geometry_data()
+        }
+        function test_a_long_name_gives_way_in_the_title(data) {
+            hooks.setUiScale(data.ui)
+            hooks.setLanguage(data.lang)
+            RomsManage.mockPut([game(1, { title: longName })])
+            drive({})
+            const app = makeApp(data.w, data.h)
+            const page = openGame(app, game(1).id, longName)
+            const sheet = whereOne(app, page)
+            const title = child(sheet, "moveTitle")
+            waitForRendering(app)
+            verify(!title.truncated, title.text)
+            verify(title.contentWidth <= title.width + 0.5)
+            const ends = data.lang === "en" ? ["Move “", "”"] : ["“", "” oyununu taşı"]
+            verify(title.text.startsWith(ends[0] + longName.slice(0, 8)) && title.text.endsWith(ends[1]), title.text)
+            compare(sheet.title, ends[0] + longName + ends[1], "a screen reader has it whole")
+            verify(title.text.length < sheet.title.length, "it is too long at every size: " + title.text)
+            verify(title.contentWidth > title.width - 2 * Theme.typeTitle * page.u, "no more of it is cut than has to be")
+        }
+
         // The footer and the line stay on the page, the sheet's rows and its caption in the sheet, and the focused row is whole.
         function test_geometry(data) {
             hooks.setUiScale(data.ui)
@@ -891,6 +934,8 @@ Item {
 
         // ---- the shots -------------------------------------------------------------------------------
 
+        // As long as a name gets here (30 letters).
+        readonly property string longName: "Wanderers of the Molten Meadow"
         readonly property var names: ["Amber Coast", "Brass Orchard", "Cinder Vale", "Dune Runner", "Echo Harbor", "Frostline", "Glass Meridian", "Hollow Pines"]
 
         function seed() {
@@ -949,10 +994,21 @@ Item {
                     keyClick(Qt.Key_Return)
                     tryVerify(() => child(app, "moveSheet").shown)
                 } },
+                { name: "game-long", sizes: ["1080-200"], act: app => {
+                    RomsManage.mockPut([game(1, { title: longName })])
+                    whereOne(app, openGame(app, game(1).id, longName))
+                } },
+                { name: "game-moving", act: app => {
+                    whereOne(app, openGame(app, game(1).id, names[1]))
+                    keyClick(Qt.Key_Return)
+                    openAction()
+                    RomsManage.mockAnswer("ok")
+                    tryVerify(() => moveLine(app.page) !== "")
+                } },
                 { name: "game-away", act: app => child(openGame(app, game(6).id, names[6]), "gameFact_stored").forceActiveFocus() }
             ]
             for (const size of [{ w: 1920, h: 1080, tag: "1080", ui: 1 }, { w: 1920, h: 1080, tag: "1080-200", ui: 2 }, { w: 1280, h: 720, tag: "720", ui: 1 }]) {
-                for (const setup of setups) {
+                for (const setup of setups.filter(s => (s.sizes ?? [size.tag]).includes(size.tag))) {
                     init()
                     hooks.setUiScale(size.ui)
                     seed()
