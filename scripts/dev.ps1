@@ -16,6 +16,8 @@
 #   .\scripts\dev.ps1 kit tst_ruyaplatform   # PARTIAL: builds the kit alone (shell\build-kit-win), runs only these kit runners (none named: all nine; RUY-1849) and the kit's lints
 #   .\scripts\dev.ps1 step Test-HostLock   # PARTIAL: runs only these core steps or script self-checks of `test` (RUY-2049)
 #   .\scripts\dev.ps1 docs      # the checks that read docs\ (text, board, developer guide, spec lint)
+#   .\scripts\dev.ps1 docs -NoLinux   # PARTIAL: without the self-checks that start a job in WSL; without the switch they are left
+#                                # out while an image or disk build runs there, and the run ends NOT RUN (exit 3, RUY-2337)
 #
 # Qt location: $env:RUYA_QT_DIR, default D:\dev\Qt\6.10.3\msvc2022_64.
 param(
@@ -41,7 +43,9 @@ param(
     # app's apps\<App>\tests files and only its runner runs; `shots -App x` with no name takes all of its screenshots.
     [Alias("App")][string]$AppFolder = "",
     # test only (RUY-1998): run every part, also one that a green run under 24 hours old proves (lib-test-parts.ps1).
-    [switch]$Full
+    [switch]$Full,
+    # docs only (RUY-2337): leave out the self-checks that start a job in WSL; the run then ends PARTIAL, not ALL GREEN.
+    [switch]$NoLinux
 )
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 
@@ -68,6 +72,7 @@ if ($refusal) {
     Write-Host "NOT RUN: $refusal" -ForegroundColor Yellow
     exit $HostLockNotRunExit
 }
+if ($NoLinux -and $Command -ne "docs") { Write-Host "-NoLinux is for dev.ps1 docs only: nothing was run" -ForegroundColor Red; exit 1 }
 $null = Show-HostLockWaitRecords $Repo         # a run of this worktree that was killed while it waited says so now
 # A build ends its MSBuild nodes (RUY-2197): the reused ones stayed, 11 per build and about 140 MB each, for 1 to 3 s
 # saved on the next build. cmake --build passes the variable on to MSBuild.
@@ -86,6 +91,7 @@ $script:Failures = @()
 # The failures that are a WSL that did not answer (RUY-2337): when there are no others, the run ends NOT RUN.
 $script:NoAnswer = @()
 $global:LinuxNoAnswer = $null
+$script:LeftOut = @()                  # the self-checks `docs` did not run (Use-LinuxSelfCheck)
 # Git for Windows: the `git` on PATH can be devkitPro's MSYS2 build, which cannot read worktree links.
 $Git = Join-Path $env:ProgramFiles "Git\cmd\git.exe"
 if (-not (Test-Path $Git)) { $Git = "git" }
@@ -3157,12 +3163,12 @@ function Test-LinuxPaths {
 # A script fixture whose dev.ps1 is this file with every step replaced by `Invoke-Stub '<its name>'`; $Stubs defines
 # Invoke-Stub and what else the check replaces. The copy has its own mutex; the caller
 # sets RUYA_LOCK_DIR and commits.
-function New-DevFixture([string]$Name, [string]$Stubs, [string[]]$Scripts = @()) {
+function New-DevFixture([string]$Name, [string]$Stubs, [string[]]$Scripts = @(), [string[]]$Keep = @()) {
     $dir = New-ScriptFixture $Name ($ProofFiles + $Scripts)
     $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "dev.ps1"))
     $ast = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$null)
     $steps = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and
-        $_.Name -match '^(Test|Do)-' -and $_.Name -notin "Do-Docs", "Test-SessionLocked" } | ForEach-Object { $_.Name })
+        $_.Name -match '^(Test|Do)-' -and $_.Name -notin (@("Do-Docs", "Test-SessionLocked") + $Keep) } | ForEach-Object { $_.Name })
     $Stubs += (@($steps | ForEach-Object { "function $_ { Invoke-Stub '$_' }`r`n" }) -join "")
     $switch = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.SwitchStatementAst] -and $n.Condition.Extent.Text -eq '$Command' }, $true))[0]
     $at = $switch
@@ -3401,6 +3407,62 @@ foreach ($c in (Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json)) {
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
     Record "part reuse self-check (a change runs the parts it touches; a part that went red or was cut off runs again, one that ended green before that does not; a moved HEAD, a file edited and restored, changed tools, a dirty tree, a refused map or a spoiled file prove nothing; a held file loses nothing; a reuse keeps the first run's tree)" (-not $problems)
+}
+
+# RUY-2337: the self-checks of `docs` that start a job in WSL, on a dev.ps1 whose Test-ScriptSelfChecks is the real one
+# and whose checks are stubs; wsl.exe is a stand-in (no WSL is asked).
+function Test-DocsLeftOut {
+    if (-not ($PSVersionTable.PSEdition -eq "Desktop" -or $IsWindows)) { return }
+    $problems = @()
+    $oldLockDir = $env:RUYA_LOCK_DIR
+    $dir = ""
+    $linux = @("Test-RevertCheckCommandModes", "Test-LinuxBash", "Test-VmCheckRunner")
+    try {
+        $dir = New-DevFixture "docs-leftout" @'
+function Invoke-Stub([string]$Name) { Record $Name $true }
+function wsl.exe {
+    Add-Content -LiteralPath (Join-Path $Repo "output\asked.txt") -Value "$args"
+    if ($env:RUYA_FIXTURE_BUILD) { "4242 podman build fixture"; $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 }
+}
+function Use-KitLibraries { }
+function Build-Apps { }
+$Apps = @()
+
+'@ @("lib-bash.ps1", "linux-bash.sh") -Keep "Test-ScriptSelfChecks"
+        $env:RUYA_LOCK_DIR = Join-Path $dir "output\locks"
+        $null = Save-ScriptFixture $dir
+        $asked = Join-Path $dir "output\asked.txt"
+        $dev = Join-Path $dir "scripts\dev.ps1"
+        $cases = @(
+            @{ Name = "a build"; Build = "1"; Args = @("docs"); Code = 3; Ran = $false; Asked = $true; Says = "NOT RUN: left out of docs: $($linux -join ', ')." },
+            @{ Name = "no build"; Build = ""; Args = @("docs"); Code = 0; Ran = $true; Asked = $true; Says = "ALL GREEN (docs)" },
+            @{ Name = "-NoLinux"; Build = "1"; Args = @("docs", "-NoLinux"); Code = 0; Ran = $false; Asked = $false; Says = "PARTIAL PASS (docs -NoLinux, left out: $($linux -join ', '))" },
+            @{ Name = "-NoLinux for test"; Build = ""; Args = @("test", "-NoLinux"); Code = 1; Ran = $false; Asked = $false; Says = "-NoLinux is for dev.ps1 docs only" }
+        )
+        foreach ($c in $cases) {
+            Remove-Item -LiteralPath $asked -ErrorAction SilentlyContinue
+            $env:RUYA_FIXTURE_BUILD = $c.Build
+            $callArgs = $c.Args
+            try { $text = "$(& powershell.exe -NoProfile -File $dev @callArgs 2>&1)" -replace '\s+', ' '; $code = $LASTEXITCODE }
+            finally { $env:RUYA_FIXTURE_BUILD = $null }
+            $wrong = @()
+            if ($code -ne $c.Code) { $wrong += "exit $code, want $($c.Code)" }
+            if (-not $text.Contains($c.Says)) { $wrong += "does not say '$($c.Says)'" }
+            if ($text.Contains("ALL GREEN") -ne ($c.Name -eq "no build")) { $wrong += "ALL GREEN is there, or is not" }
+            foreach ($n in $linux) {
+                if ($text.Contains("ok: $n") -ne $c.Ran) { $wrong += "$n ran: $(-not $c.Ran)" }
+                if ($c.Args[0] -eq "docs" -and $text.Contains("LEFT OUT: $n") -eq $c.Ran) { $wrong += "$n named as left out: $($c.Ran)" }
+            }
+            $queries = @(if (Test-Path -LiteralPath $asked) { Get-Content -LiteralPath $asked })
+            if (($queries.Count -gt 0) -ne $c.Asked -or @($queries -notmatch 'linux-bash\.sh builds$').Count) { $wrong += "WSL was asked: $($queries -join ' ; ')" }
+            if ($wrong) { $problems += "$($c.Name): $($wrong -join '; '): $text" }
+        }
+    } finally {
+        $env:RUYA_LOCK_DIR = $oldLockDir
+        if ($dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
+    Record "docs beside an image build self-check (no WSL job is started, each self-check left out is named and the run ends NOT RUN; -NoLinux ends PARTIAL; without a build all run, RUY-2337)" (-not $problems)
 }
 
 # The rules live in scripts\lint-vm-checks.ps1 (shared with CI): the lead-run VM check scripts (T-296).
@@ -4111,6 +4173,22 @@ function Test-CacheGaps {
     Record "cache-gaps self-check (an expired cache, a compaction, a resumed agent, waits asked and run, --since)" ($LASTEXITCODE -eq 0)
 }
 
+# RUY-2337: whether a self-check that starts a job in WSL runs. `docs` starts none while an image or disk build runs
+# there, or with -NoLinux, and names each one it left out; `test`, `shell` and `step` run it as ever (RUY-2092).
+function Use-LinuxSelfCheck([string]$Name) {
+    if ($Command -ne "docs") { return $true }
+    $why = "-NoLinux"
+    if (-not $NoLinux) {
+        . (Join-Path $PSScriptRoot "lib-bash.ps1")
+        $build = @(Get-LinuxBuild)
+        if ($build.Count -eq 0) { return $true }
+        $why = "an image or disk build runs in WSL: $($build[0])"
+    }
+    $script:LeftOut += $Name
+    Write-Host "    LEFT OUT: $Name ($why)" -ForegroundColor Yellow
+    return $false
+}
+
 # RUY-660: the self-checks of the scripts themselves need no build, so `docs` runs them too (revert-check
 # -Mode docs relies on it).
 function Test-ScriptSelfChecks {
@@ -4127,7 +4205,7 @@ function Test-ScriptSelfChecks {
     Step "Revert check killed run self-check (RUY-2049)"
     Test-RevertCheckKilled
     Step "Revert check command modes self-check (RUY-1221)"
-    Test-RevertCheckCommandModes
+    if (Use-LinuxSelfCheck "Test-RevertCheckCommandModes") { Test-RevertCheckCommandModes }
     Step "Revert check kit mode self-check (RUY-1849)"
     Test-RevertCheckKitMode
     Step "Revert check image-data mode self-check (RUY-1891)"
@@ -4139,11 +4217,13 @@ function Test-ScriptSelfChecks {
     Step "Find-Bash self-check (RUY-1231)"
     Test-FindBash
     Step "Linux bash self-check (RUY-1968)"
-    Test-LinuxBash
+    if (Use-LinuxSelfCheck "Test-LinuxBash") { Test-LinuxBash }
     Step "WSL no answer self-check (RUY-2337)"
     Test-LinuxNoAnswer
     Step "VM check runner self-check (RUY-1393)"
-    Test-VmCheckRunner
+    if (Use-LinuxSelfCheck "Test-VmCheckRunner") { Test-VmCheckRunner }
+    Step "docs beside an image build self-check (RUY-2337)"
+    Test-DocsLeftOut
     Step "VM check lint verdict and quick-switch lint (RUY-1217)"
     Test-VmLintVerdict
     Step "Shots filter and retry self-check (RUY-511)"
@@ -5030,6 +5110,11 @@ if ($Command -eq "step") {
     Write-Host "PARTIAL PASS (step: $($TestNames -join ', '))" -ForegroundColor Yellow
     Write-Host $StepPartialBanner -ForegroundColor Yellow
     exit 0
+}
+if ($script:LeftOut.Count -gt 0) {
+    if ($NoLinux) { Write-Host "PARTIAL PASS (docs -NoLinux, left out: $($script:LeftOut -join ', '))" -ForegroundColor Yellow; exit 0 }
+    Write-Host "NOT RUN: left out of docs: $($script:LeftOut -join ', '). Nothing that ran failed (exit $HostLockNotRunExit); run it again when the build has ended, or leave them out on purpose with: dev.ps1 docs -NoLinux" -ForegroundColor Yellow
+    exit $HostLockNotRunExit
 }
 if ($Command -ne "run") { Write-Host "ALL GREEN ($Command)" -ForegroundColor Green }
 exit 0

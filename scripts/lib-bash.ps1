@@ -107,6 +107,14 @@ function Invoke-WslBash([string]$Distro, [string]$User, [string]$Script, [string
     } finally { $env:WSL_UTF8 = $oldUtf8 }
 }
 
+# The image and disk builds that run in WSL (linux-bash.sh `builds`): dev.ps1 `docs` starts no other WSL job beside one
+# (RUY-2337). Nothing when there is none, or when WSL cannot be asked (what then needs it says why).
+function Get-LinuxBuild([string]$Helper = (Join-Path $PSScriptRoot "linux-bash.sh")) {
+    if (-not ($PSVersionTable.PSEdition -eq "Desktop" -or $IsWindows)) { return }
+    try { $said = @(Invoke-WslBash $LinuxBashDistro $LinuxBashUser $Helper "builds") } catch { return }
+    if ($LASTEXITCODE -eq 0) { $said | Where-Object { $_.Trim() } }
+}
+
 # What the fixtures' Linux is made of (RUY-1998): the line linux-bash.sh `state` prints, the packages and the user. A
 # green vmlint part is reused only while it stays the same (lib-test-parts.ps1). Throws when it
 # cannot be read: no distribution or user, WSL being compacted.
