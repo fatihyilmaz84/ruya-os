@@ -26,6 +26,7 @@
         "shell/art/pads/**",
         "shell/src/library/MockLibraryBackend.cpp",
         "shell/src/profiles/Profiles.cpp",
+        "shell/src/input/Input.h",
         "shell/src/gamedata/DBusGameDataBackend.cpp",
         "rust-toolchain.toml",
         "CLAUDE.md",
