@@ -721,6 +721,12 @@ Item {
                 const top = panel.mapToItem(host, 0, 0).y
                 const bottom = panel.mapToItem(host, 0, panel.height).y
                 verify(top >= 0 && bottom <= find("hintBar").mapToItem(host, 0, 0).y + 0.5, name + ": " + top + " to " + bottom)
+                const buttons = ["gameDriveCancel", "gameDriveGo"].map(button).filter(b => b.visible)
+                for (const b of buttons)
+                    verify(!findChild(b, b.objectName + "Label").truncated, name + ": the label of a button is cut: " + b.text)
+                const left = buttons[0].mapToItem(panel, 0, 0).x
+                const last = buttons[buttons.length - 1]
+                fuzzyCompare(left, panel.width - last.mapToItem(panel, last.width, 0).x, 1, name + ": the buttons are in the middle")
             }
         }
 

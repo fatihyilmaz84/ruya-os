@@ -338,7 +338,7 @@ RomDoorDialog {
     Grid {
         objectName: "gameDriveButtons"
         anchors.horizontalCenter: parent.horizontalCenter
-        columns: card.stacked ? 1 : 2
+        columns: card.stacked || !(card.goOffered || card.busy) ? 1 : 2     // an empty column would keep its spacing
         columnSpacing: Theme.spaceM * card.u
         rowSpacing: Theme.spaceS * card.u
 
@@ -346,7 +346,6 @@ RomDoorDialog {
             id: safeButton
             objectName: "gameDriveCancel"
             u: card.u
-            fixedWidth: true
             width: card.stacked ? card.contentWidth : implicitWidth
             dimmed: card.busy
             text: card.refused ? qsTr("Close") : card.words.safe ?? qsTr("Cancel")
