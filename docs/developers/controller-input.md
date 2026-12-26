@@ -105,6 +105,24 @@ The console's input service (`ruya-inputd`, since RUY-3) makes the pads below, a
 - **Rumble**: the basic left and right motors (`FF_RUMBLE`), forwarded to the physical pad while your game is in front, when that pad can rumble. Gyro, touchpad, lights and adaptive triggers are not there (T-373).
 - **Devices your app makes itself** *(experimental, RUY-1063, VM check pending: `vm-input-check.sh uinput`)*. While your player's profile is signed in, its apps may open `/dev/uinput` (they need `--device=all` to see it; Steam Input makes its own virtual pad this way). A device you make reaches nobody else: the console's shell and its input service never read it, and its node opens only for your profile's apps, only while your profile is signed in (not at all if it appeared within 2 seconds of a profile switch). After the console locks or switches profile, `/dev/uinput` no longer opens for you. A keyboard or mouse you make reaches no game window yet (planned, RUY-1090). The `phys` name you give it means nothing to the console: a device named `ruya-input/pad1` is the console's player pad only when the console made it.
 
+## Which controller your game sees *(experimental)*
+
+**Today every game sees Xbox 360 pads.** *Planned:* a player with a PlayStation controller can get a virtual DualSense instead, so a game that knows it shows the right buttons. Your game gets one or the other per player, never both.
+
+For each game the console asks, in this order, and takes the first answer:
+
+1. **The player**, per game and per profile: Automatic, like the controller, or Xbox.
+2. **Your package**: `controller_pads` in the `play.json` of a `.play` ([Play packages](play-packages.md)), `match` or `xbox`. The validator refuses any other word. A Flatpak has no such key.
+3. **The kind of game**: a Linux game (a Flatpak whose categories have `Game`, a `.play` of the runner `native` or `engine`) gets `match`; a `.play` for Wine or Proton, an emulator (an app with `x-ruya-systems`, a `.play` of the runner `emulator`) and a launcher of Windows games get `xbox`.
+
+- **Leave `controller_pads` out** when the rule by kind is right, which it is for a game on SDL's gamepad API: SDL names the buttons the same for both pads. `samples/hello-play-native` writes `match` only to show the key.
+- **Write `xbox`** when your Linux game knows Xbox pads only: it reads raw evdev numbers, or shows only Xbox buttons.
+- **Write `match`** for a Windows game that you tested with a DualSense through Wine or Proton. It reads the pad through XInput as before: Sony's own reports (touchpad, trigger effects, often the PlayStation button pictures) do not reach it yet.
+- **`match` is a wish.** A controller the console has no matching pad for is an Xbox 360 pad to your game too, so support that one always.
+- The key grants nothing: no device, no permission.
+
+What exists today: the console checks the key and stores the player's choice (RUY-2340). The pads and the launch that follow them are *planned* (RUY-2339, RUY-2303).
+
 ## The player's controls: what your game sees is already remapped
 
 > **Experimental.** The behaviour and the file format below are public ([tier C](api-surface.md#tier-c-data-only-formats), ADR-022) but may change without notice until the first release. Built in the service (RUY-42) and tested on the development machine; the run in the VM is pending (`scripts/vm-input-check.sh`), and the player edits these settings in Settings > Controllers > Controls in games (RUY-465).

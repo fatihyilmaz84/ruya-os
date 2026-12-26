@@ -146,6 +146,9 @@ pub const LINK_KINDS: [&str; 10] = [
 ];
 /// `controller`, closed.
 pub const CONTROLLER: [&str; 3] = ["full", "partial", "none"];
+/// `controller_pads`, closed: the pads the game is to see, like the player's controller or an Xbox
+/// 360 pad (05 section 4.1).
+pub const CONTROLLER_PADS: [&str; 2] = ["match", "xbox"];
 /// `players.modes`, closed.
 pub const PLAYER_MODES: [&str; 3] = ["single", "local", "online"];
 /// `age_rating.content` values (OARS 1.1), closed: the table `ruya-store` rates AppStream with too.

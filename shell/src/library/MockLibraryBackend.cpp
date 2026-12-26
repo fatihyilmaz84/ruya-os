@@ -237,6 +237,79 @@ void MockLibraryBackend::setRunnerChoice(const QString &profile, const QString &
     });
 }
 
+QString MockLibraryBackend::controllerPadsOfKind(const LibraryItem &item) const
+{
+    static const QString flatpak = QStringLiteral("flatpak:");
+    const QString app = item.id.mid(flatpak.size());
+    if (!item.id.startsWith(flatpak) || app.startsWith(QLatin1String("org.ruyaos.")))
+        return QString();
+    const bool windows = item.play && !(item.resolution.runner.isEmpty() && item.resolution.resolveError.isEmpty());
+    if (windows || (!item.play && !m_emulates.value(app).isEmpty()))
+        return QStringLiteral("xbox");
+    return item.play || item.kind == QLatin1String("game") ? QStringLiteral("match") : QString();
+}
+
+QString MockLibraryBackend::controllerStatus(const QString &profile, const QString &id) const
+{
+    if (!validProfileId(profile))
+        return QStringLiteral("invalid");
+    for (const LibraryItem &i : m_items) {
+        if (i.id == id)
+            return controllerPadsOfKind(i).isEmpty() ? QStringLiteral("no_choice") : QStringLiteral("ok");
+    }
+    return QStringLiteral("unknown");
+}
+
+void MockLibraryBackend::getControllerChoice(const QString &profile, const QString &id)
+{
+    const QString status = m_failing.contains(QLatin1String("getcontroller")) ? QStringLiteral("failed")
+                                                                             : controllerStatus(profile, id);
+    QString choice, pads, why;
+    if (status == QLatin1String("ok")) {
+        const QString player = m_controllers.value(profile).value(id);
+        const QString package = m_controllerPads.value(id);
+        choice = player.isEmpty() ? QStringLiteral("auto") : player;
+        if (!player.isEmpty()) {
+            pads = player;
+            why = QStringLiteral("player");
+        } else if (!package.isEmpty()) {
+            pads = package;
+            why = QStringLiteral("package");
+        } else {
+            for (const LibraryItem &i : std::as_const(m_items)) {
+                if (i.id == id)
+                    pads = controllerPadsOfKind(i);
+            }
+            why = QStringLiteral("kind");
+        }
+    }
+    QTimer::singleShot(0, this, [this, profile, id, status, choice, pads, why] {
+        emit controllerChoiceAnswered(profile, id, status, choice, pads, why);
+    });
+}
+
+void MockLibraryBackend::setControllerChoice(const QString &profile, const QString &id, const QString &choice)
+{
+    static const QStringList known{QStringLiteral("auto"), QStringLiteral("match"), QStringLiteral("xbox")};
+    const QString status = m_failing.contains(QLatin1String("setcontroller")) ? QStringLiteral("failed")
+                           : known.contains(choice)                           ? controllerStatus(profile, id)
+                                                                              : QStringLiteral("invalid");
+    bool changed = false;
+    if (status == QLatin1String("ok")) {
+        QMap<QString, QString> &mine = m_controllers[profile];
+        changed = mine.value(id, QStringLiteral("auto")) != choice;
+        if (choice == QLatin1String("auto"))
+            mine.remove(id);
+        else
+            mine.insert(id, choice);
+    }
+    QTimer::singleShot(0, this, [this, profile, id, choice, status, changed] {
+        if (changed)
+            emit controllerChoiceChanged(profile, id, choice);
+        emit controllerChoiceSet(profile, id, choice, status);
+    });
+}
+
 void MockLibraryBackend::resolveRunner(const QString &id, const QString &choice)
 {
     // Profile-free: a valid stand-in profile id, so only the id and the choice decide.
@@ -278,6 +351,8 @@ void MockLibraryBackend::reset(const QString &scenario)
     // runner call answers (RUY-905).
     m_runners = pinnedRunners();
     m_choices.clear();
+    m_controllers.clear();
+    m_controllerPads.clear();
     m_resolutions.clear();
     m_failing.clear();
     m_failingInstallation.clear();
@@ -702,6 +777,8 @@ void MockLibraryBackend::forgetApp(const QString &id, const QString &app)
 {
     for (QMap<QString, QString> &runners : m_choices)
         runners.remove(id);
+    for (QMap<QString, QString> &controllers : m_controllers)
+        controllers.remove(id);
     auto forgetPlayWith = [&](QMap<QString, QString> &layer) {
         layer.removeIf([&](const auto &choice) { return choice.value() == app; });
     };

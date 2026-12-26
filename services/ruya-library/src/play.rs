@@ -12,6 +12,7 @@ use ruya_play_format::resolve::Override;
 use ruya_systems::Systems;
 
 use crate::catalog::{clip, Item};
+use crate::controller::Pads;
 use crate::flatpak::read_capped;
 use crate::runners::{read_in_place, Resolution};
 
@@ -36,6 +37,11 @@ pub struct PlayInfo {
     pub genres: Vec<String>,
     pub players: Option<(u32, u32)>,
     pub controller: Option<String>,
+    /// play.json's `controller_pads`: which controller its maker wants the game to see (RUY-2340).
+    /// Not served in the item record.
+    pub controller_pads: Option<Pads>,
+    /// play.json's `run.runner` (`ruya_play_format::limits::RUNNERS`). Not served in the item record.
+    pub runner_kind: Option<String>,
     /// OARS attribute to value.
     pub age_rating: Vec<(String, String)>,
     /// `official`, `developer` or `unverified`; none when `trust.json` is missing or garbled.
@@ -267,6 +273,8 @@ pub fn enrich(
             .unwrap_or_default(),
         players: players(&manifest),
         controller: text(&manifest, "controller"),
+        controller_pads: text(&manifest, "controller_pads").and_then(|word| Pads::parse(&word)),
+        runner_kind: manifest.get("run").and_then(|run| text(run, "runner")),
         age_rating: age_rating(&manifest),
         tier,
         signer,

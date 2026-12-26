@@ -3,6 +3,7 @@
 
 use ruya_contract_test::installation::{commit, unlink, Console};
 use ruya_library::choices::{Choices, ProfileState};
+use ruya_library::controller::Pads;
 use ruya_library::dbus::{Forgot, LibraryIface, Sources};
 use ruya_library::installed::Announcer;
 
@@ -57,6 +58,10 @@ impl Library {
         for profile in ["p1", "p2"] {
             for app in [RACER, NOTES] {
                 library.choices().set(profile, app, "bundled").unwrap();
+                library
+                    .choices()
+                    .set_controller(profile, app, Some(Pads::Xbox))
+                    .unwrap();
             }
         }
         // p1: the Racer is Steam's 70 too, and Play uses the Racer.
@@ -96,7 +101,7 @@ impl Library {
 
 /// The app went while the service was down, and the Steam list of p1 is not there yet.
 #[test]
-fn a_removed_app_takes_its_runner_link_preference_pin_and_hidden_mark() {
+fn a_removed_app_takes_its_runner_controller_link_preference_pin_and_hidden_mark() {
     let Some(mut library) = Library::new() else {
         return;
     };
@@ -115,6 +120,7 @@ fn a_removed_app_takes_its_runner_link_preference_pin_and_hidden_mark() {
     assert!(forgot.is_some());
     let p1 = library.state("p1");
     assert_eq!(p1.runners.keys().collect::<Vec<_>>(), [NOTES]);
+    assert_eq!(p1.controllers.keys().collect::<Vec<_>>(), [NOTES]);
     assert!(p1.games.is_empty(), "{:?}", p1.games);
     // The pin was the game's: the linked Steam game has it, in its place.
     assert_eq!(
@@ -123,6 +129,7 @@ fn a_removed_app_takes_its_runner_link_preference_pin_and_hidden_mark() {
     );
     let p2 = library.state("p2");
     assert_eq!(p2.runners.keys().collect::<Vec<_>>(), [NOTES]);
+    assert_eq!(p2.controllers.keys().collect::<Vec<_>>(), [NOTES]);
     assert_eq!(library.kept_pins("p2"), [NOTES_ITEM], "no hidden mark");
 
     // Back again it is a new app.
@@ -184,6 +191,7 @@ fn what_is_chosen_while_the_list_is_read_stays() {
     };
     unpin(NOTES_ITEM);
     library.choices().set("p1", NOTES, "package").unwrap();
+    library.choices().set_controller("p1", NOTES, None).unwrap();
     // Neither app was installed when the list was read.
     let read = || {
         lib.change_home("p1", |home, seen| home.pin(NOTES_ITEM, seen))

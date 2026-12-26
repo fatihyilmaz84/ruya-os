@@ -1,6 +1,6 @@
 //! org.ruyaos.Library1 on D-Bus. Thin adapter: the rules live in `catalog.rs`, `view.rs`,
-//! `games.rs`, `home.rs`, `profile_items.rs`, `runners.rs`, `play_with.rs`, `views.rs`
-//! and `choices.rs`.
+//! `games.rs`, `home.rs`, `profile_items.rs`, `runners.rs`, `controller.rs`, `play_with.rs`,
+//! `views.rs` and `choices.rs`.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -23,6 +23,7 @@ use ruya_systems::Systems;
 use crate::added::{self, Added, Scope};
 use crate::catalog::{self, Item, Scan};
 use crate::choices::{self, Choices, Kept, ProfileState, Status};
+use crate::controller::{self, Pads};
 use crate::first_reads::Asked;
 use crate::flatpak::AppLister;
 use crate::games::{self, Game, GameChoices};
@@ -484,6 +485,40 @@ impl LibraryIface {
         }
         let app = self.play_app(id)?;
         self.choices.set(profile, &app, choice)
+    }
+
+    /// `GetControllerChoice`'s rule: the profile's choice and what comes out of it.
+    pub fn controller_choice(
+        &self,
+        profile: &str,
+        id: &str,
+    ) -> Result<(Option<Pads>, controller::Decision), Status> {
+        if !ruya_ids::valid_profile_id(profile) {
+            return Err(Status::Invalid);
+        }
+        let app = self.controller_app(id)?;
+        let choice = self.choices.controller(profile, &app.id)?;
+        Ok((choice, controller::decide(choice, app.package, app.kind)))
+    }
+
+    /// `SetControllerChoice`'s rule: true when the choice changed.
+    pub fn store_controller_choice(
+        &self,
+        profile: &str,
+        id: &str,
+        choice: &str,
+    ) -> Result<bool, Status> {
+        if !ruya_ids::valid_profile_id(profile) {
+            return Err(Status::Invalid);
+        }
+        let choice = controller::parse_choice(choice)?;
+        let app = self.controller_app(id)?;
+        self.choices.set_controller(profile, &app.id, choice)
+    }
+
+    fn controller_app(&self, id: &str) -> Result<controller::App, Status> {
+        let view = self.view.lock().map_err(|_| Status::Failed)?;
+        controller::app_of(view.flatpak(), id)
     }
 
     /// What `ResolveRunner` resolves: the item's deployment, the image's runners and the choice.
@@ -1352,6 +1387,38 @@ impl LibraryIface {
         }
     }
 
+    fn get_controller_choice(&self, profile: &str, id: &str) -> (String, String, String, String) {
+        let texts = |status: Status, choice: &str, pads: &str, why: &str| {
+            let status = status.as_str().to_owned();
+            (status, choice.to_owned(), pads.to_owned(), why.to_owned())
+        };
+        match self.controller_choice(profile, id) {
+            Ok((choice, decision)) => texts(
+                Status::Ok,
+                controller::choice_word(choice),
+                decision.pads.as_str(),
+                decision.why.as_str(),
+            ),
+            Err(status) => texts(status, "", "", ""),
+        }
+    }
+
+    async fn set_controller_choice(
+        &self,
+        profile: &str,
+        id: &str,
+        choice: &str,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> String {
+        let result = self.store_controller_choice(profile, id, choice);
+        if result == Ok(true) {
+            if let Err(err) = Self::controller_choice_changed(&emitter, profile, id, choice).await {
+                eprintln!("ruya-library: emitting ControllerChoiceChanged failed: {err}");
+            }
+        }
+        Self::status_for(result, "SetControllerChoice", profile)
+    }
+
     async fn resolve_runner(&self, id: &str, choice: &str) -> (String, Dict) {
         let (files, runners, over) = match self.resolution_inputs(id, choice) {
             Ok(inputs) => inputs,
@@ -1566,6 +1633,14 @@ impl LibraryIface {
 
     #[zbus(signal)]
     async fn runner_choice_changed(
+        emitter: &SignalEmitter<'_>,
+        profile: &str,
+        id: &str,
+        choice: &str,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn controller_choice_changed(
         emitter: &SignalEmitter<'_>,
         profile: &str,
         id: &str,

@@ -178,6 +178,96 @@ Item {
             compare(choiceOf("p1", hop), "ok system", "the change was stored for p1")
         }
 
+        SignalSpy { id: padsAnswered; target: Library; signalName: "controllerChoiceAnswered" }
+        SignalSpy { id: padsStored; target: Library; signalName: "controllerChoiceSet" }
+        SignalSpy { id: padsChanged; target: Library; signalName: "controllerChoiceChanged" }
+
+        function controllerOf(profile, id) {
+            Library.profile = profile
+            padsAnswered.clear()
+            Library.controllerChoice(id)
+            tryCompare(padsAnswered, "count", 1)
+            compare(padsAnswered.signalArguments[0][0], id)
+            return Array.from(padsAnswered.signalArguments[0]).slice(1).join(" ")
+        }
+
+        function storeController(profile, id, choice) {
+            Library.profile = profile
+            padsStored.clear()
+            Library.setControllerChoice(id, choice)
+            tryCompare(padsStored, "count", 1)
+            compare(padsStored.signalArguments[0][0], id)
+            compare(padsStored.signalArguments[0][1], choice)
+            return padsStored.signalArguments[0][2]
+        }
+
+        // RUY-2340: which controller a game sees, by Library1's rule: the player, the package, the kind of game.
+        function test_the_controller_choice_goes_by_player_package_and_kind() {
+            Library.resetMockForTests("play")
+            const hop = "flatpak:play.com.example.starhopper"
+            const racer = "flatpak:org.example.Racer"
+            tryVerify(() => Library.item(hop).play === true)
+            compare(controllerOf("p1", hop), "ok auto xbox kind", "a Windows game")
+            compare(controllerOf("p1", racer), "ok auto match kind", "a Linux game")
+            Library.mockSetControllerPads(hop, "match")
+            compare(controllerOf("p1", hop), "ok auto match package")
+            padsChanged.clear()
+            compare(storeController("p1", hop, "xbox"), "ok")
+            compare(padsChanged.count, 1)
+            compare(padsChanged.signalArguments[0][0], hop)
+            compare(padsChanged.signalArguments[0][1], "xbox")
+            compare(controllerOf("p1", hop), "ok xbox xbox player")
+            compare(controllerOf("p2", hop), "ok auto match package", "per profile")
+            compare(storeController("p1", hop, "xbox"), "ok")
+            compare(padsChanged.count, 1, "no change, no signal")
+            compare(storeController("p1", hop, "auto"), "ok")
+            compare(padsChanged.count, 2)
+            compare(controllerOf("p1", hop), "ok auto match package")
+            Library.mockSetResolution(hop, "package", {})       // the launcher resolves no runner: a native game
+            Library.mockSetControllerPads(hop, "")
+            compare(controllerOf("p1", hop), "ok auto match kind")
+            Library.resetMockForTests("playwith")
+            tryVerify(() => Library.item("flatpak:org.example.DuckStation").id !== undefined)
+            compare(controllerOf("p1", "flatpak:org.example.DuckStation"), "ok auto xbox kind", "an emulator")
+            Library.resetMockForTests("")
+        }
+
+        function test_the_controller_choice_refuses_what_library1_refuses() {
+            Library.resetMockForTests("play")
+            const hop = "flatpak:play.com.example.starhopper"
+            tryVerify(() => Library.item(hop).play === true)
+            compare(controllerOf("p1", "steam:730"), "no_choice   ")
+            compare(controllerOf("p1", "flatpak:org.example.Browser"), "no_choice   ", "no game")
+            compare(storeController("p1", "steam:730", "match"), "no_choice")
+            compare(storeController("p1", "flatpak:play.not.installed", "match"), "unknown")
+            compare(storeController("p1", hop, "dualsense"), "invalid")
+            compare(storeController("", hop, "match"), "invalid", "nobody signed in")
+            Library.mockFailRunnerCalls(["getcontroller", "setcontroller"])
+            compare(controllerOf("p1", hop), "failed   ")
+            compare(storeController("p1", hop, "match"), "failed")
+            Library.mockFailRunnerCalls([])
+            compare(controllerOf("p1", hop), "ok auto xbox kind", "nothing was stored")
+            Library.resetMockForTests("")
+        }
+
+        function test_a_controller_answer_for_a_profile_no_longer_in_front_is_dropped() {
+            Library.resetMockForTests("play")
+            const hop = "flatpak:play.com.example.starhopper"
+            tryVerify(() => Library.item(hop).play === true)
+            compare(storeController("p2", hop, "xbox"), "ok")
+            Library.profile = "p1"
+            padsStored.clear()
+            padsChanged.clear()
+            Library.controllerChoice(hop)
+            Library.setControllerChoice(hop, "match")
+            Library.profile = "p2"                 // before the answers land
+            compare(controllerOf("p2", hop), "ok xbox xbox player", "p2's answer is the first one told")
+            compare(padsStored.count, 0)
+            compare(padsChanged.count, 0, "p1's change is not reported to p2")
+            compare(controllerOf("p1", hop), "ok match match player", "the change was stored for p1")
+            Library.resetMockForTests("")
+        }
+
         // RUY-959, RUY-905: ResolveRunner answers each choice with the launcher's answer for the package
         // (the mock's table: Star Hopper's image GE-Proton, its bundled copy), its code and fallback flag,
         // and refuses as the choice calls do.

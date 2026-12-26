@@ -112,6 +112,12 @@ public:
     // playRunnerSource, playRunnerTested, playResolveError, playResolveCode ("" when absent) and
     // playFallback, as an item has. Profile-free (Library1 ResolveRunner).
     Q_INVOKABLE void resolveRunner(const QString &id, const QString &choice);
+    // RUY-2340: which controller the item sees, the signed-in profile's choice ("auto", "match" or "xbox"; Library1, as
+    // the runner calls above). controllerChoice answers with controllerChoiceAnswered: choice, pads ("match" or "xbox", what
+    // the next launch gives) and why ("player", "package" or "kind"), all "" unless status is "ok" ("no_choice": the console
+    // does not ask for this item). setControllerChoice answers with controllerChoiceSet.
+    Q_INVOKABLE void controllerChoice(const QString &id);
+    Q_INVOKABLE void setControllerChoice(const QString &id, const QString &choice);
 
     // RUY-137: the signed-in profile's say over its games (Library1, `profile` as for the runner calls). Play
     // of game uses installation; installation b's game joins a's game (whose id stays); installation leaves
@@ -212,7 +218,11 @@ public:
     Q_INVOKABLE void mockSetResolution(const QString &id, const QString &choice, const QVariantMap &resolution);
     // calls may also hold "playwith": PlayWith and PlayWithCandidates answer "failed" (RUY-1683), and
     // "setplaywith": SetPlayWith does and stores nothing (RUY-1818).
+    // "getcontroller" and "setcontroller": the controller choice's (RUY-2340).
     Q_INVOKABLE void mockFailRunnerCalls(const QStringList &calls);
+    // Tests only, mock only: play.json's controller_pads of the .play item `id` ("match" or "xbox", "" none) until
+    // resetMockForTests.
+    Q_INVOKABLE void mockSetControllerPads(const QString &id, const QString &pads);
     // Tests only, mock only (RUY-1684): which installation calls (Library1 names: "SetPreferredInstallation",
     // "LinkInstallations", "UnlinkInstallation") answer "failed" from now on ([] none); resetMockForTests ends it.
     // A no-op with the D-Bus backend.
@@ -275,6 +285,11 @@ signals:
     void runnerResolved(const QString &id, const QString &choice, const QString &status, const QVariantMap &resolution);
     // Library1 RunnerChoiceChanged for the signed-in profile (from any caller, ruya-session included).
     void runnerChoiceChanged(const QString &id, const QString &choice);
+    void controllerChoiceAnswered(const QString &id, const QString &status, const QString &choice, const QString &pads,
+                                  const QString &why);
+    void controllerChoiceSet(const QString &id, const QString &choice, const QString &status);
+    // Library1 ControllerChoiceChanged for the signed-in profile.
+    void controllerChoiceChanged(const QString &id, const QString &choice);
     // The answer of an installation call of the signed-in profile (status: a Library1 status string).
     void installationCallFinished(const QString &call, const QString &status);
     // The Play with answers of the signed-in profile (status: a Library1 status string).

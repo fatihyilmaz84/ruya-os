@@ -245,6 +245,8 @@ DBusLibraryBackend::DBusLibraryBackend(QObject *parent)
     m_bus.connect(Service, Path, Interface, QStringLiteral("ItemsChanged"), this, SIGNAL(itemsChanged()));
     m_bus.connect(Service, Path, Interface, QStringLiteral("RunnerChoiceChanged"), this,
                   SIGNAL(runnerChoiceChanged(QString, QString, QString)));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("ControllerChoiceChanged"), this,
+                  SIGNAL(controllerChoiceChanged(QString, QString, QString)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("HomeChanged"), this, SIGNAL(homeChanged(QString)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("ViewsChanged"), this, SIGNAL(viewsChanged(QString)));
 }
@@ -326,6 +328,25 @@ void DBusLibraryBackend::setRunnerChoice(const QString &profile, const QString &
     call(QStringLiteral("SetRunnerChoice"), {profile, id, choice}, 1,
          [this, profile, id, choice](bool ok, const QVariantList &out) {
              emit runnerChoiceSet(profile, id, choice, ok ? out.constFirst().toString() : QStringLiteral("failed"));
+         });
+}
+
+void DBusLibraryBackend::getControllerChoice(const QString &profile, const QString &id)
+{
+    call(QStringLiteral("GetControllerChoice"), {profile, id}, 4, [this, profile, id](bool ok, const QVariantList &out) {
+        if (ok)
+            emit controllerChoiceAnswered(profile, id, out.at(0).toString(), out.at(1).toString(), out.at(2).toString(),
+                                          out.at(3).toString());
+        else
+            emit controllerChoiceAnswered(profile, id, QStringLiteral("failed"), QString(), QString(), QString());
+    });
+}
+
+void DBusLibraryBackend::setControllerChoice(const QString &profile, const QString &id, const QString &choice)
+{
+    call(QStringLiteral("SetControllerChoice"), {profile, id, choice}, 1,
+         [this, profile, id, choice](bool ok, const QVariantList &out) {
+             emit controllerChoiceSet(profile, id, choice, ok ? out.constFirst().toString() : QStringLiteral("failed"));
          });
 }
 

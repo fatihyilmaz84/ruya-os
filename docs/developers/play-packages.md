@@ -101,6 +101,7 @@ This is the manifest of the native sample ([`samples/hello-play-native/`](../../
   "languages": ["en"],
   "players": { "min": 1, "max": 1, "modes": ["single"] },
   "controller": "full",
+  "controller_pads": "match",
   "licence": { "package": "CC0-1.0" },
   "requirements": { "arch": "x86_64", "min_ram_mb": 512 },
   "art": { "icon": "art/icon.png", "hero": "art/hero.png" },
@@ -148,6 +149,7 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 | `players.max` | The most players. Required when `players` is present. |
 | `players.modes` | Any of `single`, `local`, `online`. |
 | `controller` | `full`, `partial` or `none`: the same meaning as `x-ruya-controller` ([Controller input](controller-input.md)). The Store's gamepad filter reads it. |
+| `controller_pads` | `match` or `xbox`: which controller your game is to see ([Which controller your game sees](controller-input.md#which-controller-your-game-sees-experimental)). Leave it out unless the console's own rule is wrong for your game. *Experimental; checked and stored, not used by a launch yet (planned).* |
 | `age_rating` | OARS 1.1 content answers, as in AppStream ([AppStream metadata](appstream-metadata.md)). Missing means "Not rated", never "All ages". |
 | `age_rating.scheme` | Always `oars-1.1`. Required when `age_rating` is present. |
 | `age_rating.content` | A map of OARS attribute to level, for example `"violence-cartoon": "mild"`. |

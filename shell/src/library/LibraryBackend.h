@@ -400,6 +400,10 @@ public:
     virtual void getRunnerChoice(const QString &profile, const QString &id) = 0;
     virtual void setRunnerChoice(const QString &profile, const QString &id, const QString &choice) = 0;
     virtual void resolveRunner(const QString &id, const QString &choice) = 0;
+    // RUY-2340: which controller the app sees ("auto", "match" or "xbox" for the profile). getControllerChoice answers with
+    // controllerChoiceAnswered, setControllerChoice with controllerChoiceSet. status as above, and "no_choice".
+    virtual void getControllerChoice(const QString &profile, const QString &id) = 0;
+    virtual void setControllerChoice(const QString &profile, const QString &id, const QString &choice) = 0;
     // RUY-137: the profile's say over its games. Each answers with installationCallFinished (call is the
     // Library1 method name, status a Library1 status string); ItemsChanged follows a change of the list.
     virtual void setPreferredInstallation(const QString &profile, const QString &game, const QString &installation) = 0;
@@ -450,6 +454,13 @@ signals:
     void runnerResolved(const QString &id, const QString &choice, const QString &status, const LibraryResolution &resolution);
     // Library1 RunnerChoiceChanged.
     void runnerChoiceChanged(const QString &profile, const QString &id, const QString &choice);
+    // choice, pads ("match" or "xbox", what the next launch gives) and why ("player", "package" or "kind") are "" unless
+    // status is "ok".
+    void controllerChoiceAnswered(const QString &profile, const QString &id, const QString &status, const QString &choice,
+                                  const QString &pads, const QString &why);
+    void controllerChoiceSet(const QString &profile, const QString &id, const QString &choice, const QString &status);
+    // Library1 ControllerChoiceChanged.
+    void controllerChoiceChanged(const QString &profile, const QString &id, const QString &choice);
     void installationCallFinished(const QString &profile, const QString &call, const QString &status);
     void playWithAnswered(const QString &profile, const QString &item, const QString &status, const QString &app,
                           const QString &origin);

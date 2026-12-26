@@ -425,6 +425,8 @@ pub struct Manifest {
     pub players: Option<Players>,
     /// `full`, `partial` or `none`.
     pub controller: Option<String>,
+    /// `match` or `xbox`: which controller the game is to see; none leaves it to the console.
+    pub controller_pads: Option<String>,
     /// OARS rating.
     pub age_rating: Option<AgeRating>,
     /// SPDX licence of the package contents.
@@ -1026,6 +1028,9 @@ impl<'a> Checker<'a> {
         }
         if let Some(v) = o.get("controller") {
             m.controller = self.vocab(v, "/controller", &CONTROLLER);
+        }
+        if let Some(v) = o.get("controller_pads") {
+            m.controller_pads = self.vocab(v, "/controller_pads", &CONTROLLER_PADS);
         }
         if let Some(v) = o.get("age_rating") {
             m.age_rating = self.age_rating(v);
@@ -2519,6 +2524,7 @@ struct PartialManifest {
     languages: Vec<String>,
     players: Option<Players>,
     controller: Option<String>,
+    controller_pads: Option<String>,
     age_rating: Option<AgeRating>,
     licence: Option<String>,
     terms_url: Option<String>,
@@ -2633,6 +2639,7 @@ pub fn parse_manifest(
         languages: Vec::new(),
         players: None,
         controller: None,
+        controller_pads: None,
         age_rating: None,
         licence: None,
         terms_url: None,
@@ -2671,6 +2678,7 @@ pub fn parse_manifest(
         languages: m.languages,
         players: m.players,
         controller: m.controller,
+        controller_pads: m.controller_pads,
         age_rating: m.age_rating,
         licence: m.licence,
         terms_url: m.terms_url,
