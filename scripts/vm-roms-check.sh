@@ -3071,8 +3071,11 @@ eject_steps() {
     wait_for "$roms_wait" fast_disk
     out="$(eject_answer)"
     echo "info: $1, after the move Eject answers $out"
-    case "$out" in 's "ok"'|'s "failed"') pass "$1, after the move Eject is busy no more" ;; *) bad "$1, after the move Eject answers '$out'" ;; esac
-    wait_for "$roms_wait" ram_not_mounted
+    # Only an Eject that began unmounts the volume: a refused one is not waited for.
+    case "$out" in
+        's "ok"'|'s "failed"') pass "$1, after the move Eject is busy no more"; wait_for "$roms_wait" ram_not_mounted ;;
+        *) bad "$1, after the move Eject answers '$out'" ;;
+    esac
     if ram_is_mounted; then bad "$1, after the move the volume is still mounted"; else pass "$1, after the move the volume is not mounted"; fi
     expect "$1, after the move, the big game's place" "$(move_places "$dr_one")" '^internal$'
     if [ "$(move_sums "$coll" "$dr_one")" = "$mv_one" ]; then pass "$1, after the move the big game is whole in the console"; else bad "$1, after the move the big game is not what it was"; fi
