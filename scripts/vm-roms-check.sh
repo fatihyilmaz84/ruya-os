@@ -3159,7 +3159,8 @@ check_drive_check() {
 }
 
 # drive-door (RUY-2239, ADR-048 A42.1). The apps' side is vm-platform-check.sh's fixture apps and helpers. That file and this one
-# use the same names for other things (dest, work, state), so each dd_* function below runs in a subshell that sourced it.
+# use the same names for other things (dest, work, state), so each dd_* function below runs in a subshell that sourced it
+# and the readers of a running instance (lib/vm-flatpak-rt.sh), without which mg_ask takes every app for gone.
 # $dd_insts: the instances started, a line each; $dd_up: the apps may be installed.
 dd_insts="$work/door-instances"
 dd_up=0
@@ -3167,6 +3168,7 @@ dd_up=0
 dd_keys=art,available,discs,hashes,header,id,identified,members,system,title
 dd_side() { # <function> [<argument>...]: false when it said FAIL
     ( . "${ROMS_PLAT_CHECK:-$here/vm-platform-check.sh}" || { bad "vm-platform-check.sh must be next to this script"; exit 1; }
+      . "$here/lib/vm-flatpak-rt.sh" || { bad "lib/vm-flatpak-rt.sh must be next to this script"; exit 1; }   # fp_*: mg_ask's too
       signed_in >/dev/null || { bad "nobody is signed in"; exit 1; }
       "$@"; exit "$fail" ) || { fail=1; return 1; }
 }
@@ -3242,7 +3244,6 @@ dd_mgr="$work/door-manager"
 dd_said="$work/door-said"
 dd_manager() {
     local out
-    . "$here/lib/vm-flatpak-rt.sh" || { bad "lib/vm-flatpak-rt.sh must be next to this script"; return; }   # fp_*, rt_init
     uid="$(id -u "$user")"
     out="$(role_of "$pid")"
     [ "$out" = admin ] || { bad "$pid is '$out': the ROM Manager's requests need the admin vm-goto.ps1 signs in"; return; }

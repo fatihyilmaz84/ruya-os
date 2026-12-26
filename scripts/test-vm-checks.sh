@@ -8889,7 +8889,7 @@ setup_apps() { case ",\${FAKE_BUG:-}," in *,door_no_apps,*) bad "flatpak install
 drop_apps() { echo dropped >> "$rt/door-calls"; }
 role_of() { case ",\${FAKE_BUG:-}," in *,dd_standard,*) echo standard ;; *) echo admin ;; esac; }
 rm_launch() { inst=ruya-app-manager.service; dir="$rt/manager"; echo "rm_launch" >> "$rt/door-calls"; ok "Launch the ROM Manager"; }
-mg_ask() { shift 2; "$realpy" "$rt/fake.py" manager "\$@"; }
+mg_ask() { type fp_app_pid >/dev/null 2>&1 || { echo "manage connect gone"; return; }; shift 2; "$realpy" "$rt/fake.py" manager "\$@"; }
 wait_line() { "$realpy" "$rt/fake.py" doorapp; grep -qsE "\$2" "\$(log_of "\$1")"; }
 SHIMEOF
 printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
