@@ -4,7 +4,8 @@
 # file. C++ QtTest: the `void name()` of a `private slots:` block in the same folders' *.cpp (not init/cleanup). Rust:
 # the name of each function after a #[test] or #[tokio::test] line in services/**/*.rs, keyed by file.
 # A test whose name turns up as a new one elsewhere (another file or crate, or QML test_x as a C++ slot x) has
-# moved: it is listed, one new test for one lost one, and is not lost (RUY-2337).
+# moved: it is listed, one new test for one lost one, and is not lost (RUY-2337). A new test of the same name may be
+# unrelated, so the last line then counts them: `lost-tests: none lost, N moved (check each)`.
 # Replaces lost-tests.sh (RUY-592): that one started a `git show` per file per ref and could loop forever
 # on `sig_send` in Git Bash. This one makes two `git grep` calls per ref (plus one merge-base), each under a
 # timeout; a hang is reported and ends with exit 2.
@@ -69,7 +70,12 @@ function Test-LostTestsRules {
         if ($moved.Count -ne 3 -or -not ($moved -match 'tst_a\.qml:test_goes_to_cpp -> shell/kit/tests/tst_k\.cpp:goes_to_cpp') -or
             -not ($moved -match 'services/one/src/lib\.rs:moves_crate -> services/three/src/lib\.rs:moves_crate')) { $problems += "moved: $($moved -join ', ')" }
         $said = @(& powershell.exe -NoProfile -File $PSCommandPath $head $head -Repo $fx | ForEach-Object { "$_" })
-        if ($LASTEXITCODE -ne 0 -or -not ($said -match '^lost-tests: none')) { $problems += "nothing changed: $($said -join ' ')" }
+        if ($LASTEXITCODE -ne 0 -or $said[-1] -notmatch '^lost-tests: none \(') { $problems += "nothing changed: $($said -join ' ')" }
+        # Moves and nothing lost: the last line, the one that is read, says so too.
+        & $write "services/four/src/lib.rs" (& $rust @("moves_crate", "twice"))
+        Remove-Item -Recurse -Force (Join-Path $fx "services/three")
+        $said = @(& powershell.exe -NoProfile -File $PSCommandPath $head (& $commit) -Repo $fx | ForEach-Object { "$_" })
+        if ($LASTEXITCODE -ne 0 -or $said[-1] -notmatch '^lost-tests: none lost, 2 moved \(check each\) \(') { $problems += "only moves: $($said -join ' ')" }
         return $problems
     } finally { Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue }
 }
@@ -171,13 +177,15 @@ foreach ($key in ($after | Where-Object { -not $before.Contains($_) } | Sort-Obj
     $new[$name].Enqueue($key)
 }
 $lost = @()
+$movedCount = 0
 foreach ($key in ($before | Where-Object { -not $after.Contains($_) } | Sort-Object)) {
     $name = ($key -replace '^.*:', '') -creplace '^test_', ''
-    if ($new.ContainsKey($name) -and $new[$name].Count -gt 0) { Write-Host "  moved: $key -> $($new[$name].Dequeue())" }
+    if ($new.ContainsKey($name) -and $new[$name].Count -gt 0) { Write-Host "  moved: $key -> $($new[$name].Dequeue())"; $movedCount++ }
     else { $lost += $key }
 }
 if ($lost.Count -eq 0) {
-    Write-Host "lost-tests: none ($Base..$Head)"
+    $verdict = if ($movedCount) { "none lost, $movedCount moved (check each)" } else { "none" }
+    Write-Host "lost-tests: $verdict ($Base..$Head)"
     exit 0
 }
 Write-Host "lost-tests: $($lost.Count) test(s) at $Base are gone at ${Head}:"
