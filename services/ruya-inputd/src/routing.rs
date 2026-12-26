@@ -1632,6 +1632,7 @@ impl<B: Backend> Router<B> {
         let pad_id = pad.info.id.clone();
         let family = pad.info.family.clone();
         let held = pad.state.clone();
+        v.mirror_dpad = lacks_stick(&pad.info);
         if let Some(owner) = self.owner.clone() {
             // The seat's player, else the route owner (RUY-643); the seat's player owns it now.
             let who = self.seat_number(key).map_or(owner.profile, |(_, p)| p);
@@ -5742,6 +5743,26 @@ mod tests {
             got.contains(&abs_y(STICK_MIN)) && got.contains(&abs_x(STICK_MAX)),
             "{got:?}"
         );
+    }
+
+    #[test]
+    fn a_seat_that_moves_between_a_pad_with_and_one_without_a_stick_follows_the_pad() {
+        let mut r = router();
+        let (info, mut n) = stickless_wii("w");
+        let w = r.add_pad(info, t0());
+        sign_in(&mut r, w, "p1");
+        app(&mut r, "i1", STK, "p1");
+        let a = r.add_pad(pad("a"), t0());
+        join(&mut r, a, "p1");
+        r.backend_mut().take();
+        r.input(a, &[PadInput::Axis(PadAxis::LeftX, STICK_MAX)]);
+        assert_eq!(flat(&r.backend_mut().take()), vec![abs_x(STICK_MAX)]);
+        r.input(a, &[PadInput::Axis(PadAxis::LeftX, 0)]);
+        join(&mut r, w, "p1");
+        r.backend_mut().take();
+        wii_key(&mut r, w, &mut n, code::KEY_UP, 1);
+        let got = flat(&r.backend_mut().take());
+        assert!(got.contains(&abs_x(STICK_MIN)), "{got:?}");
     }
 
     #[test]
