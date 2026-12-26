@@ -9,6 +9,9 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use ruya_pads::bits::Bits;
+use ruya_pads::uhid::{UhidDevice, OWN_PHYS};
+
 use crate::pairing::clean_name;
 
 /// The longest pad name or id the service reports, in characters.
@@ -17,14 +20,12 @@ pub const MAX_NAME_CHARS: usize = 64;
 /// The name of the virtual keyboard `ruya-inputd` creates (`services/ruya-inputd`).
 pub const VIRTUAL_NAME: &str = "RuyaOS Navigation";
 
-/// The `phys` prefix of every device `ruya-inputd` creates (the virtual pads it routes to a
-/// game, `ruya-input/pad<n>`, and its keyboard and mouse, 06 §1). They are the console's own
-/// devices, never a controller the player connected.
-pub const VIRTUAL_PHYS_PREFIX: &str = "ruya-input/";
-
-/// Whether a device is one the console itself made (by name or by `phys`).
+/// Whether a device is one the console itself made: by name, by `phys`, or as a pad made through
+/// `/dev/uhid`, whose driver leaves `phys` empty (`ruya_pads::uhid`, the one test; RUY-2302).
 fn is_console_virtual(device: &InputDevice) -> bool {
-    device.name == VIRTUAL_NAME || device.phys.starts_with(VIRTUAL_PHYS_PREFIX)
+    device.name == VIRTUAL_NAME
+        || device.phys.starts_with(OWN_PHYS)
+        || device.uhid.as_ref().is_some_and(UhidDevice::is_ours)
 }
 
 /// One input device as sysfs shows it.
@@ -43,23 +44,8 @@ pub struct InputDevice {
     pub keys: String,
     /// The kernel driver of the input device's parent (`xpad`, `playstation`, ...), "" when unknown.
     pub driver: String,
-}
-
-/// Bit `n` of a sysfs capability bitmap.
-fn bit(words: &[u64], n: usize) -> bool {
-    let word = n / 64;
-    // The words are written most significant first.
-    words
-        .len()
-        .checked_sub(1 + word)
-        .and_then(|i| words.get(i))
-        .is_some_and(|w| w >> (n % 64) & 1 == 1)
-}
-
-fn parse_words(keys: &str) -> Vec<u64> {
-    keys.split_whitespace()
-        .map(|w| u64::from_str_radix(w, 16).unwrap_or(0))
-        .collect()
+    /// The uhid device on the USB bus it belongs to: a pad of ours, or a stand-in root made.
+    pub uhid: Option<UhidDevice>,
 }
 
 /// A keyboard has the keys 1-31 (Esc to Enter and the digit and letter rows), like udev's own
@@ -69,9 +55,9 @@ pub fn is_navigation_input(device: &InputDevice) -> bool {
     if is_console_virtual(device) {
         return false;
     }
-    let words = parse_words(&device.keys);
-    let keyboard = (1..32).all(|n| bit(&words, n));
-    let gamepad = (0x120..0x13f).any(|n| bit(&words, n));
+    let keys = Bits::parse(&device.keys);
+    let keyboard = (1..32).all(|n| keys.has(n));
+    let gamepad = (0x120..0x13f).any(|n| keys.has(n));
     keyboard || gamepad
 }
 
@@ -117,8 +103,8 @@ pub fn gamepad_of(device: &InputDevice) -> Option<Gamepad> {
     if is_console_virtual(device) {
         return None;
     }
-    let words = parse_words(&device.keys);
-    if !(0x120..0x13f).any(|n| bit(&words, n)) {
+    let keys = Bits::parse(&device.keys);
+    if !(0x120..0x13f).any(|n| keys.has(n)) {
         return None;
     }
     // A pad names itself: control and format characters are dropped and the length is capped
@@ -202,6 +188,9 @@ impl InputSource for SysfsInput {
             })
             .filter_map(|e| {
                 let dir = e.path();
+                // Before the name: a pad of ours that goes meanwhile has no name then and is left
+                // out, never taken for hardware.
+                let uhid = UhidDevice::read(&dir);
                 let name = std::fs::read_to_string(dir.join("name")).ok()?;
                 // A device without keys (an accelerometer) simply has no such file.
                 let keys = std::fs::read_to_string(dir.join("capabilities").join("key"))
@@ -227,6 +216,7 @@ impl InputSource for SysfsInput {
                         .ok()
                         .and_then(|l| l.file_name().map(|n| n.to_string_lossy().into_owned()))
                         .unwrap_or_default(),
+                    uhid,
                 })
             })
             .collect()
@@ -398,15 +388,6 @@ mod tests {
     }
 
     #[test]
-    fn a_bitmap_with_fewer_words_than_the_bit_is_not_set() {
-        assert!(!bit(&[], 0));
-        assert!(!bit(&[1], 64));
-        assert!(bit(&[1], 0));
-        assert!(bit(&[1, 0], 64));
-        assert!(!bit(&[1, 0], 0));
-    }
-
-    #[test]
     fn presence_follows_the_source_and_reports_changes() {
         let presence = InputPresence::new(FakeInput::new(vec![device(VIRTUAL_NAME, KEYBOARD)]));
         assert!(!presence.refresh(), "nothing found, nothing to announce");
@@ -432,7 +413,62 @@ mod tests {
             vendor,
             product: 0x0ce6,
             driver: String::new(),
+            uhid: None,
         }
+    }
+
+    /// The pad node as hid-playstation makes it: no phys, its address in `uniq`.
+    fn uhid_pad(hid_phys: &str) -> InputDevice {
+        InputDevice {
+            uhid: Some(UhidDevice {
+                devpath: "/devices/virtual/misc/uhid/0003:054C:0CE6.0001".to_owned(),
+                uevent: format!("HID_NAME=DualSense Wireless Controller\nHID_PHYS={hid_phys}\n"),
+            }),
+            ..pad(
+                "DualSense Wireless Controller",
+                "",
+                "02:52:01:00:00:01",
+                3,
+                0x054c,
+            )
+        }
+    }
+
+    #[test]
+    fn a_pad_of_ours_made_through_uhid_is_no_controller_and_a_stand_in_of_root_is() {
+        let ours = uhid_pad("ruya-input/pad1");
+        assert_eq!(gamepad_of(&ours), None);
+        assert!(!is_navigation_input(&ours));
+        let stand_in = uhid_pad("vm-check/uhid0");
+        assert!(gamepad_of(&stand_in).is_some());
+        assert!(is_navigation_input(&stand_in));
+        // Nothing is announced when it comes and goes.
+        let presence = InputPresence::new(FakeInput::new(Vec::new()));
+        presence.refresh();
+        presence.source.set(vec![ours]);
+        assert!(!presence.refresh());
+        assert!(presence.pads().is_empty());
+        presence.source.set(Vec::new());
+        presence.refresh();
+        assert!(presence.take_gamepad_events().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sysfs_reads_the_uhid_device_of_a_pad() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let hid = dir
+            .path()
+            .join("devices/virtual/misc/uhid/0003:054C:0CE6.0001");
+        let node = hid.join("input/input5");
+        std::fs::create_dir_all(&node).expect("dirs");
+        std::fs::write(node.join("name"), "DualSense Wireless Controller\n").expect("name");
+        std::fs::write(hid.join("uevent"), "HID_PHYS=ruya-input/pad1\n").expect("uevent");
+        let class = dir.path().join("class");
+        std::fs::create_dir(&class).expect("class");
+        std::os::unix::fs::symlink(&node, class.join("input5")).expect("link");
+        let devices = SysfsInput::at(&class).devices();
+        assert!(devices[0].uhid.as_ref().is_some_and(UhidDevice::is_ours));
     }
 
     #[test]

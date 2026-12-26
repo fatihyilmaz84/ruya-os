@@ -13,7 +13,7 @@ serde_json = "1"  # pw-dump output (wpctl/pw-dump child processes, no PipeWire b
 toml = "0.8"
 ruya-sysinfo = { path = "../ruya-sysinfo" }  # the System information collector (T-226)
 ruya-flatpak = { path = "../ruya-flatpak" }  # the one app-id grammar and its 120 cap (RUY-973)
-ruya-pads = { path = "../ruya-pads" }  # the controller model table (RUY-491)
+ruya-pads = { path = "../ruya-pads" }  # the controller model table (RUY-491), which uhid pad is ours (RUY-2302)
 ruya-fs = { path = "../ruya-fs" }  # a volume file read once, never through a link, a FIFO or a device (RUY-911)
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 ruya-bus = { path = "../ruya-bus" }  # the arguments, and serving as the only process of its name (RUY-2270)
