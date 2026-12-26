@@ -8,7 +8,9 @@
 # about 3 minutes in WSL). On Linux (CI, as `runner`) it is plain bash. No fallback to Git Bash: a missing distribution,
 # user or package, WSL being compacted by free-space.ps1, or a launcher failure is one "    FAIL Linux bash: ..." line
 # naming the fix, with $LASTEXITCODE -1 (no Linux exit code is -1, so a caller tells "could not run" from "ran and
-# failed"). An image or disk build running in WSL is named, not waited for: it uses root's podman storage and the image,
+# failed"). WSL that does not answer (wsl.exe's own timeout or lost connection, as on a loaded machine) is no failure of
+# anything that was to run: the line is "    NOT RUN Linux bash: ..." and $global:LinuxNoAnswer holds wsl.exe's code, so
+# dev.ps1 and lint-vm-checks.ps1 end NOT RUN (exit 3), never green and not red (RUY-2337). An image or disk build running in WSL is named, not waited for: it uses root's podman storage and the image,
 # the fixtures run as $LinuxBashUser on fakes and temp directories and need no podman (RUY-2092).
 # dev.ps1's Test-LinuxBash proves each of those lines.
 #
@@ -44,7 +46,19 @@ $LinuxBashDistro = "FedoraLinux-44"
 # step below creates the user.
 $LinuxBashUser = "vmtest"
 # free-space.ps1 holds this mutex while it shuts WSL down and compacts its disk; a run that starts then fails at once.
-$LinuxBashCompactLock = "Local\RuyaOS-wsl-compact"
+# RUYA_WSL_COMPACT_MUTEX is for dev.ps1's Test-LinuxNoAnswer only: its stand-in for wsl.exe runs while the real disk is
+# compacted too.
+$LinuxBashCompactLock = if ($env:RUYA_WSL_COMPACT_MUTEX) { $env:RUYA_WSL_COMPACT_MUTEX } else { "Local\RuyaOS-wsl-compact" }
+
+# wsl.exe's error codes for "it did not answer"; the text around them is in Windows' language, the codes are not.
+$LinuxNoAnswerCodes = 'WSAETIMEDOUT|WSAECONNRESET|WSAECONNABORTED|0x8007274c|HCS_E_CONNECTION_TIMEOUT'
+
+# The line for a WSL that did not answer, or $null when $Said is something else.
+function Get-LinuxNoAnswer([string]$Said) {
+    if ($Said -notmatch $LinuxNoAnswerCodes) { return $null }
+    $global:LinuxNoAnswer = $Matches[0]
+    return "    NOT RUN Linux bash: WSL did not answer ($($Matches[0])); run again when the machine is quieter"
+}
 
 # The one-time step (root): creates $LinuxBashUser and installs the packages scripts/linux-bash.sh lists (a step done
 # twice changes nothing). Every
@@ -95,6 +109,21 @@ function Invoke-WslBash([string]$Distro, [string]$User, [string]$Script, [string
     } finally { $env:WSL_UTF8 = $oldUtf8 }
 }
 
+# The image or disk build that runs in WSL (linux-bash.sh `builds`), asked after Invoke-LinuxBash's preflight, so no
+# wsl.exe starts while the disk is compacted: dev.ps1 `docs` starts no other WSL job beside one (RUY-2337).
+# Returns @{ Build = the first one, or $null; Why = why it could not ask, or $null }. "Could not ask" is never "none".
+function Get-LinuxBuild([string]$Helper = (Join-Path $PSScriptRoot "linux-bash.sh"), [string]$CompactLock = $LinuxBashCompactLock) {
+    $ErrorActionPreference = "Continue"
+    if (-not ($PSVersionTable.PSEdition -eq "Desktop" -or $IsWindows)) { return @{ Build = $null; Why = $null } }
+    $p = Invoke-LinuxBashPreflight $LinuxBashDistro $LinuxBashUser $Helper $CompactLock
+    if ($p.Why) { return @{ Build = $null; Why = $p.Why } }
+    $said = @(Invoke-WslBash $LinuxBashDistro $LinuxBashUser $Helper "builds" | Where-Object { $_.Trim() })
+    if ($LASTEXITCODE -eq 0) { return @{ Build = $said[0]; Why = $null } }
+    # pgrep's "nothing matches" is exit 1 and says nothing.
+    if ($LASTEXITCODE -eq 1 -and $said.Count -eq 0) { return @{ Build = $null; Why = $null } }
+    return @{ Build = $null; Why = "linux-bash.sh builds ended with exit ${LASTEXITCODE}: $($said -join ' ')" }
+}
+
 # What the fixtures' Linux is made of (RUY-1998): the line linux-bash.sh `state` prints, the packages and the user. A
 # green vmlint part is reused only while it stays the same (lib-test-parts.ps1). Throws when it
 # cannot be read: no distribution or user, WSL being compacted.
@@ -125,9 +154,25 @@ function Invoke-LinuxBash([string]$Script, [hashtable]$Environment = @{}, [strin
         return
     }
     $p = Invoke-LinuxBashPreflight $Distro $User $Helper $CompactLock
-    if ($p.Why) { "    FAIL Linux bash: $($p.Why)"; $global:LASTEXITCODE = -1; return }
+    if ($p.Why) {
+        $noAnswer = Get-LinuxNoAnswer $p.Why
+        if ($noAnswer) { $noAnswer } else { "    FAIL Linux bash: $($p.Why)" }
+        $global:LASTEXITCODE = -1; return
+    }
     # Not into the pipeline: the script's own output is what the caller reads and compares.
     $p.Notes | ForEach-Object { Write-Host $_ }
-    Invoke-WslBash $Distro $User $Script -EnvArgs $envArgs
-    if ($LASTEXITCODE -eq -1) { "    FAIL Linux bash: wsl.exe ended with its launcher's error (-1) during the run (WSL shut down?); run again"; $global:LASTEXITCODE = -1 }
+    $lost = ""
+    $red = @()
+    Invoke-WslBash $Distro $User $Script -EnvArgs $envArgs | ForEach-Object {
+        if ($_ -match $LinuxNoAnswerCodes) { $lost = $_ }
+        if ($_ -cmatch '^\s*FAIL ') { $red += $_.Trim() }
+        $_
+    }
+    if ($LASTEXITCODE -eq -1) {
+        $noAnswer = Get-LinuxNoAnswer $lost
+        # What was red before WSL dropped out stays said on the verdict's line.
+        if ($noAnswer -and $red) { $noAnswer += "; before that it printed $($red.Count) FAIL line(s), the first: $($red[0])" }
+        if ($noAnswer) { $noAnswer } else { "    FAIL Linux bash: wsl.exe ended with its launcher's error (-1) during the run (WSL shut down?); run again" }
+        $global:LASTEXITCODE = -1
+    }
 }

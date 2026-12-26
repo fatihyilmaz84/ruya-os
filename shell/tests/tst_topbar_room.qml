@@ -28,6 +28,12 @@ Item {
         font.weight: Theme.weightDemiBold
     }
 
+    // A digit's real width in the tray's body text.
+    Text {
+        id: digits
+        visible: false
+    }
+
     TestCase {
         id: tc
         name: "TopBarRoom"
@@ -213,6 +219,31 @@ Item {
                 const most = tc.shell.width - 2 * tc.shell.marginX - nav.bellWidth - 2 * Theme.spaceM * tc.shell.u - tray.leastWidth
                 const wider = Math.max(0, homeWord.advanceWidth * tc.shell.u - findChild(nav, "navPill_home").widestWord)
                 verify(words.widthAt(data.padding) + wider <= most, "\"Ana ekran\" fits")
+            }
+        }
+
+        // The room kept for a number holds every one it becomes: the clock of any minute (20:08 is wider than 88:88), and
+        // a battery's percentage.
+        function test_the_reserve_holds_every_number_data() {
+            return [{ tag: "100 %", percent: 100 }, { tag: "200 %", percent: 200 }]
+        }
+        function test_the_reserve_holds_every_number(data) {
+            openShell(1920, 1080)
+            setSize("en", data.percent, 0.05)
+            const clock = find("statusClock")
+            const times = Array.from({ length: 10 }, (_, d) => "" + d + d + ":" + d + d).concat(["20:08", "04:40"])
+            for (const time of times) {
+                clock.text = time
+                const kept = tray.trayWidth({ clock: true })
+                verify(kept >= clock.implicitWidth, time + ": " + clock.implicitWidth + " in " + kept)
+            }
+            // A chip of three digits is kept three of the widest: what it grows by from one digit is two of them.
+            digits.font.pixelSize = Theme.typeBody * tc.shell.u
+            for (let d = 0; d < 10; ++d) {
+                digits.text = "" + d + d + d + "%"
+                const wide = digits.implicitWidth
+                digits.text = "4%"
+                verify(tray.chipBudget({ percent: 100 }) - tray.chipBudget({ percent: 4 }) >= wide - digits.implicitWidth - 0.2, "digit " + d)
             }
         }
 
