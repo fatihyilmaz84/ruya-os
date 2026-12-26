@@ -1382,6 +1382,11 @@ function Test-RevertCheckImageDataMode {
 # and lists unsorted names (a non-dat file, the organisation's own repository and a -thumbnail-sources one among them). The
 # output must be exactly the sorted, LF, BOM-less text, the same for a second run, every call must page (--paginate), and a
 # failing or empty listing must leave the old file untouched with exit 1.
+function Test-LostTests {
+    & (Join-Path $PSScriptRoot "lost-tests.ps1") -SelfTest
+    Record "lost-tests self-test (QML, C++ private slots and Rust tests of the shell, kit, apps and services; a moved test is not lost, one new test for one, RUY-2337)" ($LASTEXITCODE -eq 0)
+}
+
 function Test-RefreshLibretroCatalogue {
     $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-catalogue-" + [guid]::NewGuid().ToString("N"))
     $shim = Join-Path $fx "shim"
@@ -4040,6 +4045,8 @@ function Test-ScriptSelfChecks {
     Test-RevertCheckImageDataMode
     Step "Libretro catalogue refresh self-check (RUY-1891)"
     Test-RefreshLibretroCatalogue
+    Step "lost-tests self-test (RUY-2337)"
+    Test-LostTests
     Step "Find-Bash self-check (RUY-1231)"
     Test-FindBash
     Step "Linux bash self-check (RUY-1968)"
