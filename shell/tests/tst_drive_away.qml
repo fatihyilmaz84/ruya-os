@@ -695,7 +695,8 @@ Item {
                 Platform.mockSetHeldOpen([{ profile: "p1", app: emulator, instance: instance, ids: [e1] }], "failed")
             pull()
             quiet()
-            compare([GameDriveAway.pulls.length, said.filter(t => t.includes("unplugged")).length], [1, 0], "a card and no toast")
+            const told = said.concat(Notifications.pending.map(t => t.text))        // a toast can wait for the card to go
+            compare([GameDriveAway.pulls.length, told.filter(t => t.includes("unplugged")).length], [1, 0], "a card and no toast")
             keyClick(Qt.Key_Escape)
             cardGone()
             compare(cardsSeen, 1)
