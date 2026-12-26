@@ -16,10 +16,13 @@ import "modelSync.js" as ModelSync
 //              can't add one)
 //   ended      the last five of those jobs that ended: read-only
 //
+// A first read that is refused (the library, the places, the jobs) is the failed state with Try again, never an empty list; before the first
+// answer there is the title alone. A refusal after that covers nothing: the places and the jobs stay as they were read last, with
+// their Stop, and are read again (RomAgain).
+//
 // The tab opens on "This console". Back from a place's page returns to its row; when that place is gone, to the row that stands
 // where it was (the next drive, else "Use a drive for games…").
-// Every row is kept by what it stands for, so the focus outlives an update. A read that is refused is the failed state with Try
-// again, never an empty list; until the first answer there is the title alone.
+// Every row is kept by what it stands for, so the focus outlives an update.
 RomPage {
     id: page
 
@@ -29,9 +32,12 @@ RomPage {
     readonly property RomRequest adding: request
 
     title: qsTr("Storage")
-    condition: library.problem !== "" ? library.problem
-        : settings.locationsProblem !== "" ? settings.locationsProblem
-        : jobs.failed ? "failed" : "ready"
+    condition: {
+        if (library.problem === "not-allowed" || settings.locationsProblem === "not-allowed")
+            return "not-allowed"
+        const unread = (!library.known && library.problem !== "") || (!settings.locationsLoaded && settings.locationsProblem !== "")
+        return unread || jobs.failed ? "failed" : "ready"
+    }
     stateTexts: ({ failed: { detail: "" } })
     reading: settings.locationsCall !== 0
     onRetried: settings.readStorage()

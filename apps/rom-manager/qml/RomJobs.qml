@@ -15,6 +15,9 @@ import RuyaPlatform
 // the newest is dropped. A CancelJob reply is one per call: its job's id is kept with the call number, and the
 // answer goes out as `cancelAnswered(jobId, status)` for the page to word (a refusal is the page's caption); the
 // one status the object acts on itself is "not-found": the job is gone, so the list is read again.
+//
+// A ListJobs that is refused after one was answered forgets no job (JobChanged goes on telling of them) and is no failure: the
+// list is read again (RomAgain). Only the first read can fail (`failed`), and that one waits for Try again.
 QtObject {
     id: jobs
 
@@ -22,11 +25,13 @@ QtObject {
     readonly property int keptFinished: 5
 
     // False until the first ListJobs answered: the tab says nothing before that (no empty state for a list that is
-    // not known yet). Any answer ends it; a refusal leaves the list empty and `failed` true.
+    // not known yet). Any answer ends it; a refusal of the first read leaves the list empty and `failed` true.
     property bool loaded: false
+    // A ListJobs has been answered "ok".
+    property bool known: false
     // The status word of the last ListJobs, as the service sent it (the details line of the failed state).
     property string status: ""
-    readonly property bool failed: loaded && status !== "ok"
+    readonly property bool failed: loaded && !known && status !== "ok"
     // The jobs, running first, then the finished ones; see above.
     property var list: []
     property var moves: []
@@ -45,6 +50,7 @@ QtObject {
 
     function refresh() {
         refreshing = true
+        jobs.again.stop()       // a read made now is the retry
         listCall = RomsManage.listJobs()
     }
 
@@ -142,7 +148,13 @@ QtObject {
         function onListJobsFinished(call, status, records) {
             if (call !== jobs.listCall)
                 return
-            jobs.keep(status === "ok" ? records.map(jobs.ofJob) : [])
+            if (status === "ok") {
+                jobs.known = true
+                jobs.again.answered()
+                jobs.keep(records.map(jobs.ofJob))
+            } else if (jobs.known) {
+                jobs.again.refused()
+            }
             jobs.status = status
             jobs.loaded = true
             jobs.refreshing = false
@@ -171,6 +183,8 @@ QtObject {
             jobs.cancelAnswered(jobId, status)
         }
     }
+
+    property RomAgain again: RomAgain { onTriggered: jobs.refresh() }
 
     property Timer clock: Timer {
         interval: 60000     // token-ok: not a visual duration: how often "5 min ago" is read again

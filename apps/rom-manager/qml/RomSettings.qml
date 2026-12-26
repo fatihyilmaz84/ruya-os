@@ -7,7 +7,7 @@ import RuyaPlatform
 // calls them itself.
 //
 // The places: `locations` are ListLocations' records as they were read last, `locationsProblem` says that the last read was
-// refused (the records then stay: a failure is never "no drive"). What a place is called and what is said of it is here, once,
+// refused (the records then stay, a failure is never "no drive", and while a page shows them they are read again: RomAgain). What a place is called and what is said of it is here, once,
 // for every page that names one: `placeName`, `away`, `holds`, `room`.
 //
 // The switch is optimistic: `setArtwork(b)` shows `b` at once and asks the door; "ok" keeps it, any other word
@@ -129,7 +129,8 @@ QtObject {
     }
 
     function readStorage() {
-        settings.settle.stop()       // a read made now covers the signals that are waiting
+        settings.settle.stop()       // a read made now covers the signals that are waiting, and the retry
+        settings.again.stop()
         locationsCall = RomsManage.listLocations()
     }
 
@@ -231,8 +232,12 @@ QtObject {
                 return
             settings.locationsCall = 0
             settings.locationsProblem = status === "ok" ? "" : status === "not-allowed" ? status : "failed"
-            if (status !== "ok")
+            if (status !== "ok") {
+                if (settings.locationsLoaded && settings.shownBy)
+                    settings.again.refused()
                 return
+            }
+            settings.again.answered()
             settings.locationsLoaded = true
             settings.locations = locations
         }
@@ -246,6 +251,13 @@ QtObject {
         function onLocationsChanged() {
             if (settings.shownBy)
                 settings.settle.restart()
+        }
+    }
+
+    property RomAgain again: RomAgain {
+        onTriggered: {
+            if (settings.shownBy)
+                settings.readStorage()
         }
     }
 

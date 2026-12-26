@@ -19,6 +19,8 @@ Item {
         }
     }
 
+    Component { id: againComponent; RomAgain {} }
+
     SignalSpy { id: registerSpy; target: Lifecycle; signalName: "registerInstanceFinished" }
     SignalSpy { id: addSpy; target: RomsManage; signalName: "addLocationFinished" }
     SignalSpy { id: removeSpy; target: RomsManage; signalName: "removeLocationFinished" }
@@ -192,12 +194,56 @@ Item {
             tryCompare(app.page, "condition", "ready")
             compare(placeIds(app), ["internal", one])
             tryVerify(() => child(app, "place_internal").activeFocus)
+        }
 
-            // One that fails later says so too, and forgets nothing: a drive is not gone because a read was refused.
-            RomsManage.mockFail("ListLocations", "failed")
-            verify(RomsManage.mockFire("locations-changed"))
-            tryCompare(app.page, "condition", "failed")
-            compare(app.page.settings.locations.length, 2)
+        // A read that is refused later (a move changes the library more often than the door answers) covers nothing: the places
+        // stay, and the running move with its Stop; the places are read again without a signal or a press.
+        function test_a_later_refusal_covers_nothing_data() {
+            return [{ tag: "rate-limited" }, { tag: "failed" }]
+        }
+        function test_a_later_refusal_covers_nothing(data) {
+            drive()
+            job()
+            const app = makeApp()
+            openStorage(app)
+            const page = app.page
+            const row = jobRows(app, "runningJobs")[0]
+            row.forceActiveFocus()
+            for (const member of ["ListLocations", "ListSystems", "ListJobs"])
+                RomsManage.mockFail(member, data.tag)
+            locationsSpy.clear()
+            drive({ id: two, name: "Family disk" })
+            page.library.reload()
+            page.jobs.refresh()
+            tryVerify(() => locationsSpy.count > 0 && !page.library.reloading && !page.jobs.refreshing)
+            compare(locationsSpy.signalArguments[0][1], data.tag)
+            compare([page.library.problem, page.jobs.status], ["failed", data.tag])
+            compare(page.condition, "ready")
+            compare(placeIds(app), ["internal", one])
+            verify(row.activeFocus, "the same row")
+            compare(hints(app), "Stop…|Tabs")
+
+            for (const member of ["ListLocations", "ListJobs"])
+                RomsManage.mockFail(member, "")
+            tryVerify(() => placeIds(app).length === 3, 5000, "the places are read again")
+            tryCompare(page.jobs, "status", "ok", 5000, "and the jobs")
+            verify(row.activeFocus)
+        }
+
+        // Each refusal in a row waits longer for the next read; an answer ends that.
+        function test_the_wait_grows_while_the_door_refuses() {
+            const again = createTemporaryObject(againComponent, host)
+            const waits = []
+            for (let i = 0; i < 7; ++i) {
+                again.refused()
+                verify(again.running)
+                waits.push(again.interval)
+            }
+            compare(waits, [2000, 4000, 8000, 16000, 32000, 60000, 60000])
+            again.answered()
+            verify(!again.running)
+            again.refused()
+            compare(again.interval, 2000)
         }
 
         // The tab reads the places once when it opens, whatever their number, and each page over it once.
