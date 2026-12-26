@@ -127,6 +127,10 @@ Item {
         function waitView(view) {
             tryVerify(() => door().shown && sheet() !== null && sheet().shown && sheet().visible && sheet().view === view, 3000,
                       "the sheet shows " + view + ": " + (sheet() ? sheet().view : "no sheet"))
+            // The view's rows get their places in the next frame's layout: nothing is measured before it.
+            const window = sheet().Window.window
+            for (let i = 0; i < 10 && isPolishScheduled(window); ++i)
+                verify(waitForPolish(window, 2000))
         }
 
         // Signed in, the manager in front with a stick plugged in, the request asked, the preview up.
