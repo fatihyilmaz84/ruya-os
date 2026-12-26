@@ -490,10 +490,18 @@ fn a_wine_prefix_is_kept_off_hidraw_once_when_it_is_made() {
 fn a_rebuilt_wine_prefix_is_kept_off_hidraw_again() {
     let mut os = played_once();
     update_to_epoch(&mut os, 2);
+    // A failure in the new prefix is not hidden by the old one's success.
+    os.runs.clear();
+    os.on_run("DisableHidraw", Exit::Code(1), Duration::from_secs(5));
+    launch(&mut os, &[]).unwrap();
+    assert_eq!(registry_runs(&os), 1);
+    assert!(!state(&os).hidraw_off);
+    os.rules.clear();
     os.runs.clear();
     launch(&mut os, &[]).unwrap();
     assert_eq!(registry_runs(&os), 1);
     after_registry(&os);
+    assert!(state(&os).hidraw_off);
 }
 
 #[test]
@@ -523,7 +531,73 @@ fn a_failed_registry_step_is_a_log_line_and_the_game_starts() {
         assert!(os.lines.borrow().contains(&want), "{:?}", os.lines);
         let s = state(&os);
         assert_eq!((s.setup_failed, s.launch_failed), (None, None));
+        assert!(!s.hidraw_off, "not recorded as done: {why}");
+
+        // The next launch tries again, in the prefix as it is, and the one after that does not.
+        os.rules.clear();
+        os.runs.clear();
+        launch(&mut os, &[]).unwrap();
+        assert!(after_registry(&os).is_empty(), "{:?}", os.runs);
+        assert!(!os.runs[0].env.contains_key("WINEARCH"));
+        assert!(state(&os).hidraw_off);
+        os.runs.clear();
+        launch(&mut os, &[]).unwrap();
+        assert!(os.runs.is_empty(), "{:?}", os.runs);
     }
+}
+
+/// Wine fills a new prefix within the first try, so that one has the time of a setup step; a step
+/// that hangs costs the player 2 minutes at a later launch, not 10.
+#[test]
+fn a_registry_step_that_is_tried_again_has_a_limit_of_its_own() {
+    let failed = |os: &FakeOs| {
+        let lines = os.lines.borrow();
+        let line = lines.iter().find(|l| l.contains("off hidraw"));
+        line.map(|l| l.rsplit("the registry step ").next().unwrap().to_string())
+    };
+    let mut os = Game::wine().install();
+    os.on_run("DisableHidraw", Exit::Code(0), Duration::from_secs(9 * 60));
+    launch(&mut os, &[]).unwrap();
+    assert_eq!(failed(&os), None, "9 minutes are enough in a new prefix");
+
+    let mut os = Game::wine().install();
+    os.on_run("DisableHidraw", Exit::Code(1), Duration::from_secs(5));
+    launch(&mut os, &[]).unwrap();
+    os.rules.clear();
+    os.lines.borrow_mut().clear();
+    os.on_run("DisableHidraw", Exit::Code(0), Duration::from_secs(3 * 60));
+    launch(&mut os, &[]).unwrap();
+    let why = failed(&os);
+    assert_eq!(why.as_deref(), Some("did not finish within 2 minutes"));
+    assert!(!state(&os).hidraw_off);
+}
+
+/// A Stop or a power cut ends the launcher while the step runs: the file is the one saved when the
+/// prefix was made.
+#[test]
+fn a_registry_step_cut_off_by_a_stop_runs_at_the_next_launch() {
+    let mut os = played_once();
+    let mut s = state(&os);
+    assert!(s.hidraw_off);
+    s.new_prefix(1);
+    s.runner = None;
+    os.file(STATE, s.to_bytes());
+    os.runs.clear();
+    launch(&mut os, &[]).unwrap();
+    assert_eq!(after_registry(&os).len(), 2, "then the once step, again");
+    assert!(state(&os).hidraw_off);
+}
+
+/// The value is saved as set before the setup steps: one that fails does not repeat it.
+#[test]
+fn a_failed_setup_step_does_not_undo_the_registry_step() {
+    let mut os = Game::wine().install();
+    os.on_run("vc.exe", Exit::Code(3), Duration::from_secs(5));
+    launch(&mut os, &[]).unwrap_err();
+    assert!(state(&os).hidraw_off);
+    os.runs.clear();
+    launch(&mut os, &[]).unwrap_err();
+    assert_eq!(registry_runs(&os), 0);
 }
 
 #[test]

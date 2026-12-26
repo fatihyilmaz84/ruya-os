@@ -15,8 +15,8 @@
 //!   `WINEDEBUG` ([`WINE_ERRORS`]) unless `WINEDEBUG` or `PROTON_LOG` is set already.
 //! * **Prefix** (wine, proton): `runner::prefix_dir`. A missing prefix is created from
 //!   `run.prefix.template` (copied, then `dosdevices`), else by the runner; a prefix made for a
-//!   lower `run.prefix.epoch` is rebuilt with the `prefix:` saves kept. A new or rebuilt wine prefix
-//!   then gets [`WINE_NO_HIDRAW`], before any setup step.
+//!   lower `run.prefix.epoch` is rebuilt with the `prefix:` saves kept. A wine prefix then
+//!   gets [`WINE_NO_HIDRAW`], before any setup step, unless the status file says it has it.
 //! * **Setup:** a `once` step runs when this prefix has not done it; a step without `once` runs at
 //!   every launch.
 //! * **Game tree** (`run.writable`, ADR-040): `${game}` is `${data}/.ruya-play/game`, which
@@ -30,11 +30,12 @@ use crate::os::{join, Command};
 use crate::runners::FoundRunner;
 use crate::state::{RunnerInUse, State};
 use crate::windows::Server;
-use crate::Failure;
+use crate::{Failure, REGISTRY_RETRY_TIMEOUT, SETUP_TIMEOUT};
 use ruya_play_format::manifest::{placeholders, Component, Manifest, SetupStep};
 use ruya_play_format::resolve::{self, Chosen, Note, Override};
 use ruya_play_format::runner::{self, BundledRunner, Entry};
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 /// Where the package is in the sandbox.
 pub const APP: &str = "/app";
@@ -57,7 +58,8 @@ const PROTON_HIDRAW_AGAIN: [&str; 2] = [
 ];
 
 /// The same for plain Wine, which has no such variable: the program and arguments that set the value
-/// winebus reads when it starts. In the prefix for good, so once per prefix is enough.
+/// winebus reads when it starts. In the prefix for good, so it runs until it passed once
+/// (`State::hidraw_off`), and again for a prefix made anew.
 const WINE_NO_HIDRAW: [&str; 10] = [
     "reg",
     "add",
@@ -112,13 +114,15 @@ pub enum Action {
         /// The epoch to record.
         epoch: u64,
     },
-    /// Keep the new or rebuilt wine prefix off hidraw ([`WINE_NO_HIDRAW`]). The game starts without
-    /// it too, so a failure is a log line.
+    /// Keep the wine prefix off hidraw ([`WINE_NO_HIDRAW`]). The game starts without it too, so a
+    /// failure is a log line, and the next launch tries again.
     NoHidraw {
         /// `wine reg add`.
         command: Command,
         /// `wineserver -w`: a Wine that still runs has read the old value.
         then: Command,
+        /// How long both together may take.
+        limit: Duration,
     },
     /// Run a setup step.
     Setup(SetupRun),
@@ -566,10 +570,16 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
             cwd: cwd.clone(),
         })
     };
-    if let ("wine", true, Some(wait)) = (run.runner.as_str(), fresh, &then) {
+    let no_hidraw = fresh || !inp.state.hidraw_off;
+    if let ("wine", true, Some(wait)) = (run.runner.as_str(), no_hidraw, &then) {
         actions.push(Action::NoHidraw {
             command: command_of(&setup_wrapper, &WINE_NO_HIDRAW.map(str::to_string))?,
             then: command_of(wait, &[])?,
+            limit: if fresh {
+                SETUP_TIMEOUT
+            } else {
+                REGISTRY_RETRY_TIMEOUT
+            },
         });
     }
     for step in steps_to_run(m, inp.state, fresh) {

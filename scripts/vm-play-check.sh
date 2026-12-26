@@ -1898,6 +1898,7 @@ up_within() {
 told_lines() { journalctl --since "$1" -o cat 2>/dev/null | grep -aF 'ruya-play-launch: | '; }
 
 # pad_env_checks <pid>: a game's process has what every launch sets for its pad (RUY-2338; ruya-session's console_env).
+# It does not prove that console_env sets the Proton one: the launcher sets that again for a .play (a unit test covers it).
 sysproc=/proc
 pad_env_checks() {
     local env want got
