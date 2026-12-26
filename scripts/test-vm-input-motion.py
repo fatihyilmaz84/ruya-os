@@ -331,5 +331,26 @@ for name, act in (("dell-motion-latency.py", measured),
     check(f"{name}: says so when something could not be put back", "not everything was put back" in str(err), err)
 tmp.cleanup()
 
+# A signal in the moment between the end of the block and the steps.
+done, set_handler = [], signal.signal
+
+
+def late(number, handler):
+    if handler is signal.SIG_IGN and not done:
+        done.append("signal")
+        signal.raise_signal(signal.SIGTERM)
+    return set_handler(number, handler)
+
+
+signal.signal = late
+try:
+    with motion.putting_back() as undo:
+        undo.append(lambda: done.append("step"))
+except SystemExit as err:
+    done.append(err)
+finally:
+    signal.signal = set_handler
+check("a signal just before the steps does not keep them from running", done == ["signal", "step"], done)
+
 print("some checks FAILED" if fails else "all checks passed")
 sys.exit(1 if fails else 0)

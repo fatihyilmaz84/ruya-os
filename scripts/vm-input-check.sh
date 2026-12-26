@@ -107,7 +107,8 @@
 # DualSense's turn rate, acceleration, two fingers and click are read back from the virtual DualSense, one report for each
 # of the pad's, its clock going on; `overlay` gives rest, then silence, with the pad's sensor nodes closed; back in `app`
 # the motion is there again and old touches are not; a motion node whose ACL comes late is read then; a pad
-# that goes in the game leaves no thread or descriptor of ruya-inputd behind; switched off, no sensor node is opened. RUY-2305 extends it with the service's own pads. Run it alone.
+# that goes in the game leaves no thread or descriptor of ruya-inputd behind; switched off, no sensor node is opened.
+# RUY-2305 extends it with the service's own pads. Run it alone.
 # `nodes` (RUY-446) checks the virtual pad node (phys ruya-input/pad<n>) the way 06 section 3 rule 3 says: ruya-input's,
 # user rw and nothing for group and other (getfacl; stat's group bits show the ACL mask), no uaccess tag, no ACL entry for
 # ruya-shell, the profile user's entry; the navigation keyboard keeps uaccess, a ruya-input/kbm* node that ruya-inputd did
