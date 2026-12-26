@@ -22,6 +22,10 @@
       "user": "ruya-gamedata",
       "reason": "estimate (RUY-1153, ADR-048 A5), not measured yet: own user ruya-gamedata, empty capability set, no network (PrivateNetwork, AF_UNIX only), writes only its two StateDirectories, the import's staging folder /var/lib/ruyaos/romstage (ReadWritePaths, A11.4) and the box art folder /var/lib/ruyaos/romart (ReadWritePaths, 2750 ruya-gamedata:ruya-shell, RUY-1796) and the folders of the shell's removable drives with FAT, exFAT or NTFS (ReadWritePaths=-/run/media/ruya-shell and the group ruya-media, whose members are ruya-shell and ruya-gamedata alone; ADR-048 A42.3, RUY-2233), the collection and the art folder bound read-only into its own namespace for the fds it hands out; ruya-library's hardening (0.8) plus ProcSubset=pid. Its import (RUY-1384) adds no capability: it calls Devices1 ListVolumes (method_callers), searches /run/media/ruya-shell (tmpfiles' ACL user:ruya-gamedata:--x) to open one removable drive's root folder, hands it and the job's staging folder to the import helper's socket (AF_UNIX, /run/ruya-romimport.sock) and copies the staged sets into its collection. vm-roms-check.sh service prints the measured value"
     },
+    "ruya-radio-keys.service": {
+      "max_exposure": 1.2,
+      "reason": "estimate (RUY-2328), not measured yet: a oneshot that makes one call on the /dev/rfkill systemd opened for it (ruya-radio-keys.socket) and ends; DynamicUser, empty capability set, no device, no network, no address family, writes nothing. vm-security-check.sh units measures it"
+    },
     "ruya-inputd.service": {
       "max_exposure": 1.2,
       "reason": "own user ruya-input, no caps, no IP; reads /dev/input, uinput; opens /dev/uhid (DeviceAllow and the group of the node, root:ruya-input 0660, RUY-2301: pads the kernel's own HID drivers run; a compromised service could offer those drivers any device; no other user is in the group); no PrivateNetwork (the udev monitor, 06-input.md section 3); measured 0.0.69-input (RUY-3)"

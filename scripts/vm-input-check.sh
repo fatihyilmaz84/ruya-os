@@ -9,7 +9,7 @@
 # is back within 0.5 s. The restart step (RUY-597) runs three kills and passes when the MEDIAN is at most
 # 500 ms and the worst at most 1000 ms: the first run after heavy checks is slow (644 ms once; a lone re-run
 # gave 190-426 ms), and the 1000 ms ceiling still catches a real regression. Copy and run (boot with plain smoke-test.ps1 -Keep):
-#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-input-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py scripts/vm_uhid_pad.py root@127.0.0.1:/root/
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-input-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py scripts/vm_uhid_pad.py scripts/vm_input_motion.py root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/   (join)
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-input-check.sh [check|restart|security|caps|profiles|forget|shell|close|shutdown|shutdown-verify|fallback|confirm|hold|twopads|startpad|guide|owner|nodes|uinput|match|start|useractive|signals|players|seathold|coop|join]
 # The probe's stand-in pads are root's uinput devices, which root vouches for (vm_uinput_trust.py next to the probe,
@@ -93,7 +93,10 @@
 # a set of buttons (KEY_POWER, KEY_SLEEP, the lid) that user makes are never a power switch to udev (at add, a second add,
 # change), logind opens neither and logs no key of theirs, while it holds the console's own power button and the same
 # buttons vouched for by root (RUY-2313; pressed while logind is inhibited, then again without, only when all that
-# passed); after a restart of
+# passed); radio keys change nothing (RUY-2328: from a device of that user and from root's, at each key, while
+# ruya-radio-keys.service and ruya-inputd restart and over a daemon-reexec; a VM gets a stand-in Bluetooth radio, hci_vhci,
+# a control step that stops the socket and a step where that service fails and ruya-inputd must start all the same (up to
+# a minute, the socket's limit), hardware none of them); after a restart of
 # ruya-inputd its navigation keyboard has its marker (/run/ruya-input/own/inputN), RUYA_INPUT_ORIGIN=own and uaccess,
 # the shell holds the new node open, and a virtual pad made in the route app carries the marker too; the kernel's
 # Ctrl+Alt+Del (its SIGINT to init, eight in a second) starts nothing and SysRq is off (RUY-2321). Run it alone.
@@ -102,7 +105,13 @@
 # hid_nintendo are loaded; every node of a stand-in DualSense with HID_PHYS ruya-input/check (pad, motion, touchpad, headset
 # jack, mouse, hidraw) is ruya-input's, 0600, own, no tag that gives access, at add and after a change, nobody else opens it, ruya-inputd does
 # not read it and logind does not watch it; two more stand-ins (root's with another phys, one on the Bluetooth bus whose name
-# spells our phys) are hardware that ruya-inputd reads. RUY-2305 extends it with the service's own pads. Run it alone.
+# spells our phys) are hardware that ruya-inputd reads. Then, with the compositor stopped and ruya-inputd restarted with
+# RUYA_MATCH_PADS=1 from a drop-in in /run (RUY-2332, 06 section 5.5; vm_input_motion.py next to this script): a stand-in
+# DualSense's turn rate, acceleration, two fingers and click are read back from the virtual DualSense, one report for each
+# of the pad's, its clock going on; `overlay` gives rest, then silence, with the pad's sensor nodes closed; back in `app`
+# the motion is there again and old touches are not; a motion node whose ACL comes late is read then; a pad
+# that goes in the game leaves no thread or descriptor of ruya-inputd behind; switched off, no sensor node is opened.
+# RUY-2305 extends it with the service's own pads. Run it alone.
 # `nodes` (RUY-446) checks the virtual pad node (phys ruya-input/pad<n>) the way 06 section 3 rule 3 says: ruya-input's,
 # user rw and nothing for group and other (getfacl; stat's group bits show the ACL mask), no uaccess tag, no ACL entry for
 # ruya-shell, the profile user's entry; the navigation keyboard keeps uaccess, a ruya-input/kbm* node that ruya-inputd did
@@ -167,11 +176,11 @@ fail=0
 ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 # The probe in a directory the profile users can read, with the modules it imports: its D-Bus client
-# (vm_dbus.py, RUY-157), the vouching its stand-in devices need (vm_uinput_trust.py, RUY-1063) and the
-# uhid stand-ins (vm_uhid_pad.py, RUY-2301).
+# (vm_dbus.py, RUY-157), the vouching its stand-in devices need (vm_uinput_trust.py, RUY-1063), the
+# uhid stand-ins (vm_uhid_pad.py, RUY-2301) and the step `motion` (vm_input_motion.py, RUY-2332).
 install_probe() {
     install -m 0644 "$probe" "$1/vm-input-probe.py"
-    for m in vm_dbus.py vm_uinput_trust.py vm_uhid_pad.py; do
+    for m in vm_dbus.py vm_uinput_trust.py vm_uhid_pad.py vm_input_motion.py; do
         [ -f "$here/$m" ] && install -m 0644 "$here/$m" "$1/$m"
     done
     return 0
@@ -1274,12 +1283,17 @@ owner)
 match)
     two_profiles
     [ -n "$me" ] && [ -n "$other" ] && ok "profiles: $me and $other" || { bad "need two profiles"; exit 1; }
-    for f in vm-input-probe.py vm_uhid_pad.py; do
+    for f in vm-input-probe.py vm_uhid_pad.py vm_input_motion.py; do
         [ -f "$here/$f" ] || { bad "$f is missing: copy it next to this script"; exit 1; }
     done
     systemctl is-active ruya-inputd >/dev/null || { bad "ruya-inputd is not active"; exit 1; }
     echo "--- /dev/uhid, and a pad made through it is ours: every node closed, nobody reads it (RUY-2301)"
     probe_run match --user "ruya-$me" --other "ruya-$other"
+    dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
+    install_probe "$dir"
+    echo "--- the pad's motion and touch on the virtual DualSense, read only while a game can use them (RUY-2332)"
+    probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe motion
+    rm -rf "$dir"
     ;;
 uinput)
     two_profiles

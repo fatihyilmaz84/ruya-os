@@ -5,9 +5,9 @@
 
 use std::ffi::CString;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::mem::size_of;
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
 
 use crate::pad::{
@@ -15,6 +15,10 @@ use crate::pad::{
     VIRTUAL_PRODUCT, VIRTUAL_VENDOR, VIRTUAL_VERSION,
 };
 use crate::udev::{from_udevd, UDEV_GROUP};
+use crate::uhid::Port;
+
+/// How long a virtual pad's reader thread waits before it looks whether its pad is still there.
+const READER_WAIT_MS: i32 = 200;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -127,11 +131,11 @@ const _: () = assert!(size_of::<FfUpload>() == 104);
 const _: () = assert!(size_of::<FfErase>() == 12);
 const _: () = assert!(size_of::<RawEvent>() == 24);
 
-const NONE: u32 = 0;
+pub(super) const NONE: u32 = 0;
 const WRITE: u32 = 1;
 const READ: u32 = 2;
 
-const fn ioc(dir: u32, ty: u8, nr: u8, size: usize) -> libc::c_ulong {
+pub(super) const fn ioc(dir: u32, ty: u8, nr: u8, size: usize) -> libc::c_ulong {
     ((dir << 30) | ((size as u32) << 16) | ((ty as u32) << 8) | nr as u32) as libc::c_ulong
 }
 
@@ -152,6 +156,11 @@ const UI_BEGIN_FF_ERASE: libc::c_ulong = ioc(READ | WRITE, b'U', 202, size_of::<
 const UI_END_FF_ERASE: libc::c_ulong = ioc(WRITE, b'U', 203, size_of::<FfErase>());
 const EVIOCSFF: libc::c_ulong = ioc(WRITE, b'E', 0x80, size_of::<FfEffect>());
 const EVIOCRMFF: libc::c_ulong = ioc(WRITE, b'E', 0x81, 4);
+/// One bit for each key there is (`KEY_CNT`).
+const KEY_BYTES: usize = 0x300 / 8;
+const EVIOCGKEY: libc::c_ulong = ioc(READ, b'E', 0x18, KEY_BYTES);
+const EVIOCGMTSLOTS: libc::c_ulong = ioc(READ, b'E', 0x0a, size_of::<[i32; 3]>());
+const EVIOCGABS: libc::c_ulong = ioc(READ, b'E', 0x40, size_of::<libc::input_absinfo>());
 
 /// `EV_UINPUT` requests on a uinput fd: an app uploads or erases an effect.
 pub const EV_UINPUT: u16 = 0x0101;
@@ -166,9 +175,13 @@ const _: () = {
     assert!(UI_DEV_SETUP == 0x405C5503);
     assert!(UI_ABS_SETUP == 0x401C5504);
     assert!(UI_GET_SYSNAME == 0x8040552C);
+    // As Python's fcntl computes them for the VM probe (scripts/vm-input-probe.py).
+    assert!(EVIOCGABS == 0x80184540);
+    assert!(EVIOCGKEY == 0x80604518);
+    assert!(EVIOCGMTSLOTS == 0x800C450A);
 };
 
-fn check(ret: libc::c_int) -> io::Result<libc::c_int> {
+pub(super) fn check(ret: libc::c_int) -> io::Result<libc::c_int> {
     if ret < 0 {
         Err(io::Error::last_os_error())
     } else {
@@ -204,11 +217,7 @@ impl UinputPad {
     /// Creates the pad with `phys` (the udev rule's `ruya-input/pad<n>`) and, if `rumble`,
     /// `FF_RUMBLE`. Returns it and its input device's sysfs name (`input23`).
     pub fn create(phys: &str, rumble: bool) -> io::Result<(UinputPad, String)> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
-            .open("/dev/uinput")?;
+        let file = open_nonblocking("/dev/uinput")?;
         let fd = file.as_raw_fd();
         let phys =
             CString::new(phys).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
@@ -272,30 +281,12 @@ impl UinputPad {
         }
     }
 
-    /// Waits up to `timeout_ms` for requests and events from the kernel (an app's rumble).
-    pub fn read(&self, timeout_ms: i32) -> Vec<RawEvent> {
-        let mut pfd = libc::pollfd {
-            fd: self.file.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: one pollfd.
-        if unsafe { libc::poll(&mut pfd, 1, timeout_ms) } <= 0 {
+    /// Waits a short while for requests and events from the kernel (an app's rumble).
+    pub fn read(&self) -> Vec<RawEvent> {
+        if !readable(&self.file, READER_WAIT_MS) {
             return Vec::new();
         }
-        let mut buf = [RawEvent::new(0, 0, 0); 16];
-        // SAFETY: the buffer holds 16 RawEvents; read writes at most that many bytes.
-        let n = unsafe {
-            libc::read(
-                self.file.as_raw_fd(),
-                buf.as_mut_ptr() as *mut libc::c_void,
-                size_of::<[RawEvent; 16]>(),
-            )
-        };
-        if n <= 0 {
-            return Vec::new();
-        }
-        buf[..n as usize / size_of::<RawEvent>()].to_vec()
+        read_events(&self.file).unwrap_or_default()
     }
 
     pub fn begin_upload(&self, request_id: u32) -> io::Result<FfUpload> {
@@ -326,6 +317,146 @@ impl UinputPad {
     pub fn end_erase(&self, mut er: FfErase) {
         // SAFETY: as above.
         let _ = unsafe { ioctl_ptr(self.file.as_raw_fd(), UI_END_FF_ERASE, &mut er) };
+    }
+}
+
+/// `/dev/uhid`, one descriptor per device made. The device goes with `uhid::destroy`, or with the
+/// descriptor.
+pub struct UhidPort {
+    file: File,
+}
+
+impl UhidPort {
+    pub fn open() -> io::Result<UhidPort> {
+        let file = open_nonblocking("/dev/uhid")?;
+        Ok(UhidPort { file })
+    }
+}
+
+impl Port for UhidPort {
+    fn receive(&self, event: &mut [u8]) -> io::Result<usize> {
+        if !readable(&self.file, READER_WAIT_MS) {
+            return Ok(0);
+        }
+        none_yet((&self.file).read(event))
+    }
+
+    fn send(&self, event: &[u8]) -> io::Result<()> {
+        // One write is one event: never the rest of it in a second one.
+        (&self.file).write(event).map(|_| ())
+    }
+}
+
+pub fn open_nonblocking(path: &str) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+}
+
+/// Waits up to `timeout_ms` for something to read.
+fn readable(file: &File, timeout_ms: i32) -> bool {
+    poll_in([file.as_raw_fd()], timeout_ms)[0]
+}
+
+/// In `poll_in`: a place without a descriptor, and no end to the wait.
+pub const NO_FD: RawFd = -1;
+pub const FOREVER: i32 = -1;
+
+/// Waits up to `timeout_ms` until one of `fds` has something to read, or an error a read will tell:
+/// which ones have.
+pub fn poll_in<const N: usize>(fds: [RawFd; N], timeout_ms: i32) -> [bool; N] {
+    let mut polled = fds.map(|fd| libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    });
+    // SAFETY: the array and its length.
+    let n = unsafe { libc::poll(polled.as_mut_ptr(), N as libc::nfds_t, timeout_ms) };
+    polled.map(|p| n > 0 && p.revents != 0)
+}
+
+/// A read of a non-blocking descriptor: 0 when there is nothing yet.
+fn none_yet(read: io::Result<usize>) -> io::Result<usize> {
+    use io::ErrorKind::{Interrupted, WouldBlock};
+    match read {
+        Err(e) if matches!(e.kind(), WouldBlock | Interrupted) => Ok(0),
+        read => read,
+    }
+}
+
+/// Some of the events that wait on an event node or a uinput pad.
+pub fn read_events(mut file: &File) -> io::Result<Vec<RawEvent>> {
+    const EVENTS: usize = 64;
+    let mut buf = [RawEvent::new(0, 0, 0); EVENTS];
+    // SAFETY: the bytes of a live array of plain data, any value of which is a RawEvent.
+    let bytes = unsafe {
+        std::slice::from_raw_parts_mut(
+            buf.as_mut_ptr().cast::<u8>(),
+            size_of::<[RawEvent; EVENTS]>(),
+        )
+    };
+    let n = none_yet(file.read(bytes))?;
+    Ok(buf[..n / size_of::<RawEvent>()].to_vec())
+}
+
+/// What an event node says about its axis `code`; all zero for one it does not have.
+pub fn abs_info(file: &File, code: u16) -> io::Result<libc::input_absinfo> {
+    // SAFETY: zeroed plain data; the ioctl fills exactly this struct.
+    unsafe {
+        let mut info: libc::input_absinfo = std::mem::zeroed();
+        ioctl_ptr(
+            file.as_raw_fd(),
+            EVIOCGABS + libc::c_ulong::from(code),
+            &mut info,
+        )?;
+        Ok(info)
+    }
+}
+
+/// The values of the axis `code` of a touchpad node in its first two slots.
+pub fn mt_slots(file: &File, code: u16) -> io::Result<[i32; 2]> {
+    let mut asked = [i32::from(code), 0, 0];
+    // SAFETY: the axis, then as many slots as the size in the request leaves room for.
+    unsafe { ioctl_ptr(file.as_raw_fd(), EVIOCGMTSLOTS, &mut asked)? };
+    Ok([asked[1], asked[2]])
+}
+
+/// Whether the key `key` of an event node is down.
+pub fn key_down(file: &File, key: u16) -> io::Result<bool> {
+    let mut keys = [0u8; KEY_BYTES];
+    // SAFETY: the buffer has the size in the request.
+    unsafe { ioctl_ptr(file.as_raw_fd(), EVIOCGKEY, &mut keys)? };
+    Ok(keys[usize::from(key / 8)] & 1 << (key % 8) != 0)
+}
+
+/// Wakes a thread that waits in `poll_in`.
+pub struct EventFd {
+    file: File,
+}
+
+impl EventFd {
+    pub fn new() -> io::Result<EventFd> {
+        // SAFETY: a new descriptor that nobody else owns.
+        let file = unsafe {
+            let fd = check(libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC))?;
+            File::from_raw_fd(fd)
+        };
+        Ok(EventFd { file })
+    }
+
+    pub fn fd(&self) -> RawFd {
+        self.file.as_raw_fd()
+    }
+
+    pub fn signal(&self) {
+        // Refused only when the counter is full: the thread is woken already.
+        let _ = (&self.file).write(&1u64.to_ne_bytes());
+    }
+
+    pub fn clear(&self) {
+        let _ = (&self.file).read(&mut [0; 8]);
     }
 }
 

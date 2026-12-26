@@ -30,6 +30,8 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use ruya_pads::uhid::UHID_USB;
+
 use crate::acl;
 
 /// The uinput node whose ACL names the signed-in profile's user.
@@ -43,8 +45,6 @@ pub const TRUSTED_DIR: &str = "/run/ruya-input-trusted";
 pub const ORIGIN_PROPERTY: &str = "RUYA_INPUT_ORIGIN";
 /// Where the kernel puts an input device that has no parent.
 const PARENTLESS: &str = "/devices/virtual/input/";
-/// Where the kernel puts a HID device made through `/dev/uhid` on the USB bus (`0003:054C:0CE6.0001`).
-const UHID_USB: &str = "/devices/virtual/misc/uhid/0003:";
 /// A device that appears this soon after a profile change is attributed to nobody.
 pub const HANDOVER: Duration = Duration::from_secs(2);
 

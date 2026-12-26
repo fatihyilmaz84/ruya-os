@@ -4,6 +4,10 @@ Documentation=file:///usr/share/doc/ruyaos/
 Before=ruya-compositor@tty1.service
 Wants=dbus.socket
 After=dbus.socket
+# Radio keys are off before this service starts (RUY-2328). Wants, not Requires: the console keeps its
+# controllers when that fails.
+Wants=ruya-radio-keys.service
+After=ruya-radio-keys.service
 # Never give up restarting (06-input.md section 8.1): the shell navigates through this service.
 StartLimitIntervalSec=0
 

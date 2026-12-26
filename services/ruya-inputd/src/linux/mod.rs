@@ -2,6 +2,8 @@
 //! and the virtual pads (uinput), the udev monitor, rumble requests, the watchdog, and the bus.
 //! Every rule is in `routing`; this file only moves events and performs side effects.
 
+pub mod rfkill;
+mod sensing;
 mod sys;
 
 use std::collections::{HashMap, HashSet};
@@ -25,16 +27,23 @@ use crate::acl;
 use crate::book::{Book, DirStore};
 use crate::caps::{self, Part, Probe};
 use crate::dbus::{first_look, instance, serve, DynBackend, Look, Opened, Shared};
+use crate::dualsense::{self, Address};
 use crate::identity::{self, Hardware};
 use crate::mapping::{KeyEvent, NavKey};
 use crate::marks::Marks;
 use crate::nodes::{Ignored, Node};
 use crate::origin::{self, ORIGIN_PROPERTY, OWN_DIR};
 use crate::owners::Owners;
-use crate::pad::{code, Normalizer, OutEvent, PadLayout, Range, Rumble};
-use crate::routing::{Backend, Created, Notice, PadInfo, PadKey, Router, VirtualId, VirtualSpec};
+use crate::pad::{code, Normalizer, OutEvent, PadLayout, PadState, Range, Rumble};
+use crate::routing::{
+    Backend, Created, Made, Notice, PadInfo, PadKey, Router, UhidNode, VirtualId, VirtualSpec,
+};
+use crate::sensors::Sensors;
 use crate::udev::{database_properties, parse_monitor_message};
-use sys::UinputPad;
+use crate::uhid::{self, Latest};
+use ruya_pads::uhid::UhidDevice;
+use sensing::{Reading, Sensing};
+use sys::{UhidPort, UinputPad};
 
 const RESCAN_INTERVAL: Duration = Duration::from_secs(2);
 /// How long the start waits for the bus to say whether another process serves Input1. A running bus says it in
@@ -43,6 +52,8 @@ const FIRST_LOOK: Duration = Duration::from_secs(1);
 const TICK: Duration = Duration::from_millis(500);
 /// The tick while a button test runs: held-back axis values go out within half their interval.
 const TEST_TICK: Duration = Duration::from_millis(16);
+/// The tick while a virtual DualSense is on its way: it is looked at again, or replaced in time.
+const SETTLING_TICK: Duration = Duration::from_millis(20);
 const NAV_NAME: &str = "RuyaOS Navigation";
 const STATE_DIR: &str = "/var/lib/ruya-input";
 
@@ -92,8 +103,22 @@ fn make_nav(marks: &Marks) -> io::Result<(VirtualDevice, String)> {
     )
 }
 
-/// The physical pads' descriptors, for rumble (a dup of the pump thread's fd).
-type Physicals = Arc<Mutex<HashMap<PadKey, File>>>;
+/// A physical pad as the backend needs it.
+struct Physical {
+    /// A dup of the pump thread's descriptor, for rumble.
+    file: Option<File>,
+    /// Its HID device in sysfs, where its sensors are.
+    hid: Option<PathBuf>,
+    /// Its sensors are read now; gone with the pad, also when that goes without `stop_sensors`.
+    reading: Option<Sensing>,
+}
+
+type Physicals = Arc<Mutex<HashMap<PadKey, Physical>>>;
+
+/// The descriptor of a pad's node, for rumble.
+fn rumble_of(physicals: &HashMap<PadKey, Physical>, pad: PadKey) -> Option<&File> {
+    physicals.get(&pad)?.file.as_ref()
+}
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -116,12 +141,43 @@ enum FfCall {
         id: VirtualId,
         effect: i16,
     },
+    /// An app set a virtual DualSense's motors: the newest level waits in `level`.
+    Motors {
+        id: VirtualId,
+        level: Arc<Latest>,
+    },
+}
+
+/// Why the main loop wakes before its tick.
+enum Wake {
+    /// A new event node (udev has processed it, its ACL is set).
+    Scan,
+    /// A virtual DualSense was made: from now on the loop ticks fast.
+    Tick,
+    /// The sensors of a physical pad are wanted: the loop starts their thread, which needs the router.
+    Sensors {
+        pad: PadKey,
+        run: u64,
+        reading: Arc<Reading>,
+    },
+}
+
+enum Handle {
+    Uinput {
+        pad: Arc<UinputPad>,
+        sysname: String,
+    },
+    Uhid {
+        port: Arc<UhidPort>,
+        /// The next report's number.
+        seq: u8,
+    },
 }
 
 struct VirtualPad {
-    pad: Arc<UinputPad>,
+    handle: Handle,
+    /// Ends its reader thread.
     alive: Arc<AtomicBool>,
-    sysname: String,
 }
 
 pub struct LinuxBackend {
@@ -133,12 +189,70 @@ pub struct LinuxBackend {
     next: VirtualId,
     physicals: Physicals,
     ff: mpsc::Sender<FfCall>,
+    wake: mpsc::Sender<Wake>,
+}
+
+impl LinuxBackend {
+    fn make_xbox(&mut self, spec: &VirtualSpec) -> io::Result<Created> {
+        let (pad, sysname) = self.marks.make(
+            || UinputPad::create(&spec.phys, spec.rumble),
+            |pad| pad.destroy(),
+        )?;
+        let pad = Arc::new(pad);
+        let handle = Handle::Uinput {
+            pad: pad.clone(),
+            sysname: sysname.clone(),
+        };
+        let (id, alive) = self.keep(handle);
+        if spec.rumble {
+            let ff = self.ff.clone();
+            thread::spawn(move || ff_reader(id, pad, alive, ff));
+        }
+        Ok(Created {
+            id,
+            sysname: Some(sysname),
+        })
+    }
+
+    /// Asks the kernel for the device and returns: its driver starts in the kernel's time, with the
+    /// answers of the pad's own thread. It needs no marker (`ruya_pads::uhid`).
+    fn make_dualsense(&mut self, spec: &VirtualSpec, address: Address) -> io::Result<Created> {
+        let port = Arc::new(UhidPort::open()?);
+        uhid::create(&*port, &spec.phys, &address)?;
+        let (id, alive) = self.keep(Handle::Uhid {
+            port: port.clone(),
+            seq: 0,
+        });
+        let ff = self.ff.clone();
+        thread::spawn(move || {
+            let latest = Arc::new(Latest::default());
+            uhid::serve(&*port, &address, &alive, |level| {
+                if latest.put(level) {
+                    let level = latest.clone();
+                    let _ = ff.send(FfCall::Motors { id, level });
+                }
+            })
+        });
+        let _ = self.wake.send(Wake::Tick);
+        Ok(Created { id, sysname: None })
+    }
+
+    fn keep(&mut self, handle: Handle) -> (VirtualId, Arc<AtomicBool>) {
+        self.next += 1;
+        let alive = Arc::new(AtomicBool::new(true));
+        let pad = VirtualPad {
+            handle,
+            alive: alive.clone(),
+        };
+        self.pads.insert(self.next, pad);
+        (self.next, alive)
+    }
 }
 
 /// Reads an app's rumble requests from one virtual pad until it is destroyed.
 fn ff_reader(id: VirtualId, pad: Arc<UinputPad>, alive: Arc<AtomicBool>, ff: mpsc::Sender<FfCall>) {
     while alive.load(Ordering::Relaxed) {
-        for ev in pad.read(200) {
+        for ev in pad.read() {
             match (ev.kind, ev.code) {
                 (sys::EV_UINPUT, sys::UI_FF_UPLOAD) => {
                     let Ok(mut up) = pad.begin_upload(ev.value as u32) else {
@@ -208,45 +322,69 @@ impl Backend for LinuxBackend {
     }
 
     fn create_virtual(&mut self, _pad: PadKey, spec: &VirtualSpec) -> Result<Created, String> {
-        let (pad, sysname) = self
-            .marks
-            .make(
-                || UinputPad::create(&spec.phys, spec.rumble),
-                |pad| pad.destroy(),
-            )
-            .map_err(|e| e.to_string())?;
-        self.next += 1;
-        let id = self.next;
-        let pad = Arc::new(pad);
-        let alive = Arc::new(AtomicBool::new(true));
-        if spec.rumble {
-            let (pad, alive, ff) = (pad.clone(), alive.clone(), self.ff.clone());
-            thread::spawn(move || ff_reader(id, pad, alive, ff));
+        match spec.made {
+            Made::Xbox360 => self.make_xbox(spec),
+            Made::DualSense(address) => self.make_dualsense(spec, address),
         }
-        self.pads.insert(
-            id,
-            VirtualPad {
-                pad,
-                alive,
-                sysname: sysname.clone(),
-            },
-        );
-        Ok(Created { id, sysname })
+        .map_err(|e| e.to_string())
     }
 
     fn destroy_virtual(&mut self, id: VirtualId) {
-        if let Some(v) = self.pads.remove(&id) {
-            v.alive.store(false, Ordering::Relaxed);
-            self.marks.unmake(&v.sysname, || v.pad.destroy());
+        let Some(v) = self.pads.remove(&id) else {
+            return;
+        };
+        v.alive.store(false, Ordering::Relaxed);
+        match v.handle {
+            Handle::Uinput { pad, sysname } => self.marks.unmake(&sysname, || pad.destroy()),
+            Handle::Uhid { port, .. } => {
+                if let Err(err) = uhid::destroy(&*port) {
+                    eprintln!("ruya-inputd: removing virtual pad {id} failed: {err}");
+                }
+            }
         }
     }
 
     fn write_virtual(&mut self, id: VirtualId, events: &[OutEvent]) {
-        if let Some(v) = self.pads.get(&id) {
-            if let Err(err) = v.pad.write(events) {
+        if let Some(Handle::Uinput { pad, .. }) = self.pads.get(&id).map(|v| &v.handle) {
+            if let Err(err) = pad.write(events) {
                 eprintln!("ruya-inputd: writing to virtual pad {id} failed: {err}");
             }
         }
+    }
+
+    fn write_matched(&mut self, id: VirtualId, state: &PadState, sensors: &Sensors, micros: u64) {
+        if let Some(Handle::Uhid { port, seq }) = self.pads.get_mut(&id).map(|v| &mut v.handle) {
+            let report = dualsense::report(state, sensors, *seq, micros);
+            *seq = seq.wrapping_add(1);
+            if let Err(err) = uhid::input(&**port, &report) {
+                eprintln!("ruya-inputd: writing to virtual pad {id} failed: {err}");
+            }
+        }
+    }
+
+    fn shows(&mut self, id: VirtualId, node: &str, state: &PadState) -> bool {
+        self.write_matched(id, state, &Sensors::REST, 0);
+        // The kernel handed the report on before the write returned.
+        Device::open(node)
+            .and_then(|d| d.get_abs_state())
+            .is_ok_and(|abs| {
+                let shown = dualsense::STICK_AXES.map(|a| abs[usize::from(a)].value);
+                shown == dualsense::sticks(state)
+            })
+    }
+
+    fn uhid_node(&mut self, devpath: &str) -> Option<UhidNode> {
+        let input = Path::new("/sys").join(Path::new(devpath).parent()?.strip_prefix("/").ok()?);
+        let device = UhidDevice::read(&input).filter(UhidDevice::is_ours)?;
+        let bits = |file: &str| std::fs::read_to_string(input.join(file)).unwrap_or_default();
+        Some(UhidNode {
+            address: device.address().to_owned(),
+            part: dualsense::part_of(
+                &bits("capabilities/key"),
+                &bits("capabilities/abs"),
+                &bits("properties"),
+            )?,
+        })
     }
 
     fn node_of(&mut self, sysname: &str) -> Option<String> {
@@ -284,12 +422,12 @@ impl Backend for LinuxBackend {
 
     fn ff_upload(&mut self, pad: PadKey, physical_id: i16, rumble: &Rumble) -> Result<i16, i32> {
         let physicals = lock(&self.physicals);
-        let file = physicals.get(&pad).ok_or(libc::ENODEV)?;
+        let file = rumble_of(&physicals, pad).ok_or(libc::ENODEV)?;
         sys::ff_upload(file, physical_id, rumble)
     }
 
     fn ff_play(&mut self, pad: PadKey, physical_id: i16, value: i32) {
-        if let Some(file) = lock(&self.physicals).get(&pad) {
+        if let Some(file) = rumble_of(&lock(&self.physicals), pad) {
             if let Err(err) = sys::ff_play(file, physical_id, value) {
                 eprintln!("ruya-inputd: rumble on pad {pad} failed: {err}");
             }
@@ -297,8 +435,31 @@ impl Backend for LinuxBackend {
     }
 
     fn ff_erase(&mut self, pad: PadKey, physical_id: i16) {
-        if let Some(file) = lock(&self.physicals).get(&pad) {
+        if let Some(file) = rumble_of(&lock(&self.physicals), pad) {
             sys::ff_erase(file, physical_id);
+        }
+    }
+
+    fn start_sensors(&mut self, pad: PadKey, run: u64) {
+        let mut physicals = lock(&self.physicals);
+        let Some(physical) = physicals.get_mut(&pad) else {
+            return;
+        };
+        let Some(hid) = physical.hid.clone() else {
+            return;
+        };
+        match Reading::new(hid).map(Arc::new) {
+            Ok(reading) => {
+                physical.reading = Some(Sensing(reading.clone()));
+                let _ = self.wake.send(Wake::Sensors { pad, run, reading });
+            }
+            Err(err) => eprintln!("ruya-inputd: no motion from pad {pad}: {err}"),
+        }
+    }
+
+    fn stop_sensors(&mut self, pad: PadKey) {
+        if let Some(physical) = lock(&self.physicals).get_mut(&pad) {
+            physical.reading = None;
         }
     }
 }
@@ -370,13 +531,20 @@ fn hid_parent(path: &Path) -> Option<PathBuf> {
     .ok()
 }
 
-/// A sibling event node of the pad with the udev property `prop` (the motion sensors, the
-/// touchpad; 06 §3 rule 2 gives `ruya-input` their ACL): usable when it opens.
-fn sibling(parent: Option<&Path>, prop: &str) -> Part {
-    let Some(inputs) = parent.and_then(|p| std::fs::read_dir(p.join("input")).ok()) else {
-        return Part::Missing;
-    };
-    for input in inputs.flatten() {
+/// The udev properties of a pad's other nodes (06 §3 rule 2 gives `ruya-input` their ACL).
+const MOTION: &str = "ID_INPUT_ACCELEROMETER";
+const TOUCHPAD: &str = "ID_INPUT_TOUCHPAD";
+
+/// An event node of a pad beside the one it is read by.
+struct Sibling {
+    node: PathBuf,
+    /// Its `sys_devpath` when it was found.
+    devpath: String,
+}
+
+/// The sibling event node of the pad with the udev property `prop`.
+fn sibling(parent: Option<&Path>, prop: &str) -> Option<Sibling> {
+    for input in std::fs::read_dir(parent?.join("input")).ok()?.flatten() {
         let Ok(children) = std::fs::read_dir(input.path()) else {
             continue;
         };
@@ -387,15 +555,22 @@ fn sibling(parent: Option<&Path>, prop: &str) -> Part {
             };
             let node = Path::new("/dev/input").join(name);
             if udev_properties(&node).get(prop).is_some_and(|v| v == "1") {
-                return if File::open(&node).is_ok() {
-                    Part::Usable
-                } else {
-                    Part::Present
-                };
+                let path = child.path();
+                let devpath = path.to_str()?.strip_prefix("/sys")?.to_owned();
+                return Some(Sibling { node, devpath });
             }
         }
     }
-    Part::Missing
+    None
+}
+
+/// What the kernel shows of the pad's sibling node: usable when it opens.
+fn sibling_part(parent: Option<&Path>, prop: &str) -> Part {
+    match sibling(parent, prop) {
+        None => Part::Missing,
+        Some(s) if File::open(&s.node).is_ok() => Part::Usable,
+        Some(_) => Part::Present,
+    }
 }
 
 /// The pad's power-supply entry: usable when it reports a capacity.
@@ -430,8 +605,8 @@ fn probe(device: &Device, path: &Path) -> Probe {
         rumble: device
             .supported_ff()
             .is_some_and(|ff| ff.contains(FFEffectType::FF_RUMBLE)),
-        motion: sibling(parent.as_deref(), "ID_INPUT_ACCELEROMETER"),
-        touchpad: sibling(parent.as_deref(), "ID_INPUT_TOUCHPAD"),
+        motion: sibling_part(parent.as_deref(), MOTION),
+        touchpad: sibling_part(parent.as_deref(), TOUCHPAD),
         battery: battery_part(parent.as_deref()),
     }
 }
@@ -626,11 +801,15 @@ impl Scanner {
         );
         lock(&self.active).insert(path.clone());
         let physicals = self.physicals.clone();
+        let physical = Physical {
+            file: dup,
+            hid: hid_parent(&path),
+            reading: None,
+        };
         let key = self.shared.with(|r| {
-            let key = r.add_pad(info, Instant::now());
-            if let Some(file) = dup {
-                lock(&physicals).insert(key, file);
-            }
+            let key = r.new_key();
+            lock(&physicals).insert(key, physical);
+            r.add_pad_as(key, info, Instant::now());
             key
         });
         let serving = Serving {
@@ -712,7 +891,7 @@ fn open_monitor() -> Option<sys::Monitor> {
         .ok()
 }
 
-fn watch_udev(monitor: sys::Monitor, shared: Arc<Shared>, wake: mpsc::Sender<()>) {
+fn watch_udev(monitor: sys::Monitor, shared: Arc<Shared>, wake: mpsc::Sender<Wake>) {
     loop {
         let msg = match monitor.recv() {
             Ok(m) => m,
@@ -730,7 +909,7 @@ fn watch_udev(monitor: sys::Monitor, shared: Arc<Shared>, wake: mpsc::Sender<()>
         }
         shared.with(|r| r.udev_event_at(&ev, Instant::now()));
         if ev.action == "add" {
-            let _ = wake.send(());
+            let _ = wake.send(Wake::Scan);
         }
     }
 }
@@ -749,6 +928,11 @@ fn run_ff(shared: Arc<Shared>, calls: mpsc::Receiver<FfCall>) {
             }
             FfCall::Play { id, effect, value } => shared.with(|r| r.ff_play(id, effect, value)),
             FfCall::Erase { id, effect } => shared.with(|r| r.ff_erase(id, effect)),
+            FfCall::Motors { id, level } => {
+                if let Some(level) = level.take() {
+                    shared.with(|r| r.set_motors(id, level));
+                }
+            }
         }
     }
 }
@@ -797,6 +981,7 @@ pub fn run() -> io::Result<()> {
     }
     let notifier = Notifier::from_env();
     let (ff_tx, ff_rx) = mpsc::channel();
+    let (wake_tx, wake_rx) = mpsc::channel();
     let physicals: Physicals = Arc::default();
     // No marker of an earlier run is left: its devices went with its descriptors.
     let marks = Marks::wipe(OWN_DIR)?;
@@ -810,6 +995,7 @@ pub fn run() -> io::Result<()> {
         next: 0,
         physicals: physicals.clone(),
         ff: ff_tx,
+        wake: wake_tx.clone(),
     };
     let backend: DynBackend = Box::new(backend);
     let mut router = Router::new(backend, Box::new(PasswdAccounts));
@@ -848,11 +1034,17 @@ pub fn run() -> io::Result<()> {
         );
         router.set_seat_hold(hold);
     }
+    // RUYA_MATCH_PADS=1 (tests on a console only; no unit sets it) gives a PlayStation pad a virtual
+    // DualSense (RUY-2302).
+    let matched = std::env::var("RUYA_MATCH_PADS").ok();
+    if crate::routing::match_pads_from_env(matched.as_deref()) {
+        eprintln!("ruya-inputd: RUYA_MATCH_PADS: pads match their controller (a test setting)");
+        router.set_match_pads(true);
+    }
     let (shared, notices) = Shared::new(router);
     // The navigation keyboard exists: the shell can navigate as soon as pads are found.
     notifier.send("READY=1");
 
-    let (wake_tx, wake_rx) = mpsc::channel();
     if let Some(monitor) = monitor {
         let shared = shared.clone();
         thread::spawn(move || watch_udev(monitor, shared, wake_tx));
@@ -880,6 +1072,11 @@ pub fn run() -> io::Result<()> {
         let now = Instant::now();
         if last_scan.is_none_or(|t| now.duration_since(t) >= RESCAN_INTERVAL) {
             scanner.scan();
+            for pad in lock(&scanner.physicals).values() {
+                if let Some(reading) = &pad.reading {
+                    reading.0.look_again();
+                }
+            }
             last_scan = Some(now);
         }
         // Takes the router lock: the watchdog ping below proves the loop and the lock are alive.
@@ -888,15 +1085,22 @@ pub fn run() -> io::Result<()> {
             notifier.send("WATCHDOG=1");
             last_ping = now;
         }
-        let tick = if shared.with(|r| r.testing()) {
-            TEST_TICK
-        } else {
-            TICK
-        };
+        let tick = shared.with(|r| match (r.testing(), r.settling()) {
+            (true, _) => TEST_TICK,
+            (_, true) => SETTLING_TICK,
+            _ => TICK,
+        });
         match wake_rx.recv_timeout(tick) {
-            // A new event node (udev has processed it, its ACL is set): scan now.
-            Ok(()) => last_scan = None,
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(Wake::Scan) => last_scan = None,
+            Ok(Wake::Sensors { pad, run, reading }) => {
+                let shared = shared.clone();
+                thread::spawn(move || {
+                    reading.run(|sensors, beat| {
+                        shared.with(|r| r.sensors_at(pad, run, sensors, beat, Instant::now()))
+                    })
+                });
+            }
+            Ok(Wake::Tick) | Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => thread::sleep(TICK),
         }
     }

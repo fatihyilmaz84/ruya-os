@@ -7,10 +7,15 @@
 pub mod code {
     pub const EV_SYN: u16 = 0x00;
     pub const SYN_REPORT: u16 = 0x00;
+    /// The kernel dropped events of this reader.
+    pub const SYN_DROPPED: u16 = 0x03;
     pub const EV_KEY: u16 = 0x01;
     pub const EV_ABS: u16 = 0x03;
+    pub const EV_MSC: u16 = 0x04;
+    pub const MSC_TIMESTAMP: u16 = 0x05;
     pub const EV_FF: u16 = 0x15;
 
+    pub const BTN_LEFT: u16 = 0x110;
     pub const BTN_SOUTH: u16 = 0x130;
     pub const BTN_EAST: u16 = 0x131;
     /// `BTN_X`: on xpad (Xbox family) the west button, by gamepad.rst the north one.
@@ -47,6 +52,12 @@ pub mod code {
     pub const ABS_RZ: u16 = 0x05;
     pub const ABS_HAT0X: u16 = 0x10;
     pub const ABS_HAT0Y: u16 = 0x11;
+    /// Which finger the next `ABS_MT_*` of a touchpad are about.
+    pub const ABS_MT_SLOT: u16 = 0x2f;
+    pub const ABS_MT_POSITION_X: u16 = 0x35;
+    pub const ABS_MT_POSITION_Y: u16 = 0x36;
+    /// The number of the slot's touch; -1 is none.
+    pub const ABS_MT_TRACKING_ID: u16 = 0x39;
 
     pub const FF_RUMBLE: u16 = 0x50;
 }
@@ -172,7 +183,7 @@ impl PadLayout {
 }
 
 /// Scales `value` from `range` onto `out_min..=out_max`, clamped.
-fn scale(value: i32, range: Range, out_min: i32, out_max: i32) -> i32 {
+pub fn scale(value: i32, range: Range, out_min: i32, out_max: i32) -> i32 {
     let span = range.max as i64 - range.min as i64;
     if span <= 0 {
         return out_min.max(0).min(out_max);
@@ -338,6 +349,20 @@ impl PadState {
         &self.buttons
     }
 
+    /// Where the D-pad points, x and y (up is -1); opposite directions cancel out.
+    pub fn dpad(&self) -> (i32, i32) {
+        let axis = |neg, pos| i32::from(self.pressed(pos)) - i32::from(self.pressed(neg));
+        (
+            axis(PadButton::DpadLeft, PadButton::DpadRight),
+            axis(PadButton::DpadUp, PadButton::DpadDown),
+        )
+    }
+
+    /// A trigger as both kinds of virtual pad report it: 0 to 255.
+    pub fn trigger_byte(&self, a: PadAxis) -> u8 {
+        (self.axis(a).clamp(0, TRIGGER_MAX) * 255 / TRIGGER_MAX) as u8
+    }
+
     pub fn is_neutral(&self) -> bool {
         self.buttons.is_empty() && self.axes.iter().all(|&v| v == 0)
     }
@@ -501,6 +526,28 @@ impl Normalizer {
 /// added by the writer.
 pub type OutEvent = (u16, u16, i32);
 
+/// What kind of controller a virtual pad is to the game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PadKind {
+    /// Made through uinput; it stands for every controller unless pads are matched.
+    Xbox360,
+    /// Made through uhid (`dualsense`).
+    DualSense,
+}
+
+impl PadKind {
+    /// The kind for a physical pad of `family` (`PadInfo::family`). `match_pads` is the router's
+    /// switch, off in every image: a Windows game has no controller at all with a matched pad until
+    /// the launcher knows about it (RUY-2303). A profile's `output.type` does not count yet.
+    pub fn choose(family: &str, match_pads: bool) -> PadKind {
+        if match_pads && family == "playstation" {
+            PadKind::DualSense
+        } else {
+            PadKind::Xbox360
+        }
+    }
+}
+
 /// The virtual pad's identity: an Xbox 360 wired pad (`045e:028e`, version `0x0114`, USB), so
 /// SDL's own "Xbox 360 Controller" mapping applies (verified with SuperTuxKart, 06-input.md §1).
 pub const VIRTUAL_NAME: &str = "Ruya Xbox 360 Pad";
@@ -570,24 +617,16 @@ fn virtual_values(state: &PadState) -> Vec<OutEvent> {
             out.push((code::EV_KEY, key, state.pressed(b) as i32));
         }
     }
-    let hat = |neg, pos| state.pressed(pos) as i32 - state.pressed(neg) as i32;
-    let trigger = |a| state.axis(a).clamp(0, TRIGGER_MAX) * 255 / TRIGGER_MAX;
+    let (hat_x, hat_y) = state.dpad();
+    let trigger = |a| i32::from(state.trigger_byte(a));
     out.push((code::EV_ABS, code::ABS_X, state.axis(PadAxis::LeftX)));
     out.push((code::EV_ABS, code::ABS_Y, state.axis(PadAxis::LeftY)));
     out.push((code::EV_ABS, code::ABS_Z, trigger(PadAxis::LeftTrigger)));
     out.push((code::EV_ABS, code::ABS_RX, state.axis(PadAxis::RightX)));
     out.push((code::EV_ABS, code::ABS_RY, state.axis(PadAxis::RightY)));
     out.push((code::EV_ABS, code::ABS_RZ, trigger(PadAxis::RightTrigger)));
-    out.push((
-        code::EV_ABS,
-        code::ABS_HAT0X,
-        hat(PadButton::DpadLeft, PadButton::DpadRight),
-    ));
-    out.push((
-        code::EV_ABS,
-        code::ABS_HAT0Y,
-        hat(PadButton::DpadUp, PadButton::DpadDown),
-    ));
+    out.push((code::EV_ABS, code::ABS_HAT0X, hat_x));
+    out.push((code::EV_ABS, code::ABS_HAT0Y, hat_y));
     out
 }
 

@@ -8,7 +8,9 @@ use futures_lite::future;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::Connection;
 
-use crate::battery::{RawDevice, UPower};
+use ruya_pads::uhid::UhidDevice;
+
+use crate::battery::{native_sysfs, RawDevice, UPower};
 
 pub const UPOWER: &str = "org.freedesktop.UPower";
 const PATH: &str = "/org/freedesktop/UPower";
@@ -98,6 +100,11 @@ impl UPowerClient {
             let Ok(d) = reply.body().deserialize::<Dict>() else {
                 continue;
             };
+            let native_path = text(&d, "NativePath");
+            let entry = native_sysfs(&native_path);
+            let uhid = entry.as_deref().and_then(UhidDevice::read);
+            // After `uhid`, so one that goes in between is not taken for a real one.
+            let gone = entry.is_some_and(|e| !e.exists());
             out.push(RawDevice {
                 id: p.as_str().to_owned(),
                 kind: num(&d, "Type"),
@@ -105,8 +112,10 @@ impl UPowerClient {
                 percentage: float(&d, "Percentage"),
                 state: num(&d, "State"),
                 serial: text(&d, "Serial"),
-                native_path: text(&d, "NativePath"),
+                native_path,
                 vendor: text(&d, "Vendor"),
+                uhid,
+                gone,
             });
         }
         Ok(out)

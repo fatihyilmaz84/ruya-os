@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """ruya-inputd's relay latency on the Dell (RUY-842), run as root there by scripts/dell-perf-bench.sh
-next to vm-input-probe.py and vm_uinput_trust.py:
+next to vm-input-probe.py and vm_*.py:
 
   python3 dell-perf-latency.py <profile> <presses> <control dir>
 
@@ -28,6 +28,8 @@ import time
 
 sys.dont_write_bytecode = True
 here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
+from vm_stats import rank  # noqa: E402
 spec = importlib.util.spec_from_file_location("vm_input_probe", os.path.join(here, "vm-input-probe.py"))
 probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
@@ -48,10 +50,6 @@ def read_keys(fd):
             sec, usec, t, c, v = probe.EVENT.unpack_from(data, i)
             if t == probe.EV_KEY and c == BUTTON:
                 out.append((sec + usec / 1e6, v))
-
-
-def percentile(sorted_values, p):
-    return sorted_values[min(len(sorted_values) - 1, max(0, -(-len(sorted_values) * p // 100) - 1))]
 
 
 def measure(pad, phys, presses):
@@ -114,7 +112,7 @@ def main():
         if isinstance(lat, str):
             print(f"skipped={lat}", flush=True)
         else:
-            print(f"relay_p50_ms={statistics.median(lat):.3f} relay_p99_ms={percentile(lat, 99):.3f} relay_n={len(lat)}", flush=True)
+            print(f"relay_p50_ms={statistics.median(lat):.3f} relay_p99_ms={rank(lat, 0.99):.3f} relay_n={len(lat)}", flush=True)
     finally:
         bus.close()
         pad.close()

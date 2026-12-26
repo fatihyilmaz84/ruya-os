@@ -45,6 +45,26 @@ impl Backend for DynBackend {
     fn write_virtual(&mut self, id: crate::routing::VirtualId, events: &[crate::pad::OutEvent]) {
         (**self).write_virtual(id, events)
     }
+    fn write_matched(
+        &mut self,
+        id: crate::routing::VirtualId,
+        state: &crate::pad::PadState,
+        sensors: &crate::sensors::Sensors,
+        micros: u64,
+    ) {
+        (**self).write_matched(id, state, sensors, micros)
+    }
+    fn shows(
+        &mut self,
+        id: crate::routing::VirtualId,
+        node: &str,
+        state: &crate::pad::PadState,
+    ) -> bool {
+        (**self).shows(id, node, state)
+    }
+    fn uhid_node(&mut self, devpath: &str) -> Option<crate::routing::UhidNode> {
+        (**self).uhid_node(devpath)
+    }
     fn node_of(&mut self, sysname: &str) -> Option<String> {
         (**self).node_of(sysname)
     }
@@ -76,6 +96,12 @@ impl Backend for DynBackend {
     }
     fn ff_erase(&mut self, pad: crate::routing::PadKey, physical_id: i16) {
         (**self).ff_erase(pad, physical_id)
+    }
+    fn start_sensors(&mut self, pad: crate::routing::PadKey, run: u64) {
+        (**self).start_sensors(pad, run)
+    }
+    fn stop_sensors(&mut self, pad: crate::routing::PadKey) {
+        (**self).stop_sensors(pad)
     }
 }
 
@@ -727,11 +753,27 @@ mod prepare_tests {
         fn create_virtual(&mut self, _: PadKey, _: &VirtualSpec) -> Result<Created, String> {
             Ok(Created {
                 id: 1,
-                sysname: "input101".into(),
+                sysname: Some("input101".into()),
             })
         }
         fn destroy_virtual(&mut self, _: VirtualId) {}
         fn write_virtual(&mut self, _: VirtualId, _: &[crate::pad::OutEvent]) {}
+        fn write_matched(
+            &mut self,
+            _: VirtualId,
+            _: &crate::pad::PadState,
+            _: &crate::sensors::Sensors,
+            _: u64,
+        ) {
+        }
+        fn start_sensors(&mut self, _: PadKey, _: u64) {}
+        fn stop_sensors(&mut self, _: PadKey) {}
+        fn shows(&mut self, _: VirtualId, _: &str, _: &crate::pad::PadState) -> bool {
+            true
+        }
+        fn uhid_node(&mut self, _: &str) -> Option<crate::routing::UhidNode> {
+            None
+        }
         fn node_of(&mut self, _: &str) -> Option<String> {
             Some("/dev/input/event21".into())
         }
