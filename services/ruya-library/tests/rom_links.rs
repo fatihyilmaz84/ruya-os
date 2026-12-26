@@ -105,6 +105,7 @@ fn entry(n: u8, sha1: &str, available: bool) -> Item {
             members: 1,
             discs: 1,
             available,
+            location: Some(ruya_ids::INTERNAL_LOCATION.into()),
             sha1: Some(sha1.into()),
             size: 1_048_576,
             ports: Vec::new(),

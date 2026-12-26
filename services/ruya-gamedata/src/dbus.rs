@@ -34,7 +34,8 @@ use crate::ident::{self, Tables};
 use crate::import::{self, HelperRun, ImportArgs, ImportIo};
 use crate::index::{Entry, EntryState, Filter, ManageFilter, Place, INTERNAL_LOCATION};
 use crate::jobs::{
-    now_secs, on_own_thread, Change, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_COLLECTION, REASON_HELPER,
+    now_secs, on_own_thread, Change, Goes, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_COLLECTION,
+    REASON_HELPER,
 };
 use crate::location_changes::{self, Added, DriveRow, Found};
 #[cfg(target_os = "linux")]
@@ -588,13 +589,6 @@ impl GameDataIface {
         }
     }
 
-    pub fn entries_on_reply(&self, volume: &str, ids: &[String]) -> (String, Vec<String>) {
-        match self.read().and_then(|c| c.entries_on(volume, ids)) {
-            Ok(on) => (Status::Ok.as_str().to_owned(), on),
-            Err(status) => (status.as_str().to_owned(), Vec::new()),
-        }
-    }
-
     /// ListEntries: one page of Entry records.
     pub fn entries_reply(
         &self,
@@ -965,7 +959,7 @@ fn launch_import<I: ImportIo + Send + 'static>(
     let (job, control) = jobs.start(
         ROM_IMPORT,
         owner,
-        (&title, INTERNAL_LOCATION),
+        Goes::to(&title, INTERNAL_LOCATION),
         to_stage,
         now_secs(),
     )?;
@@ -1057,7 +1051,7 @@ fn launch_check(
     announce: impl Fn(Vec<String>) + Send + 'static,
 ) -> Result<(String, std::thread::JoinHandle<()>), Status> {
     let (shared, jobs) = (Arc::clone(&start.shared), Arc::clone(&start.jobs));
-    let goes = (place.name.as_str(), place.id.as_str());
+    let goes = Goes::to(&place.name, &place.id);
     let (job, control) = jobs.start(ROM_CHECK, owner, goes, 0, now_secs())?;
     let asked = check_job::Asked {
         location: place.id.clone(),
@@ -1225,6 +1219,7 @@ fn shared_record(e: &Entry, art: &Tokens, reach: Reach) -> Dict {
             Value::from(u32::try_from(e.discs()).unwrap_or(u32::MAX)),
         ),
         ("available", Value::from(reach.is_here())),
+        ("location", Value::from(e.location().to_owned())),
         // Whether the entry matched a row of its system's table (RUY-1767): when not, its title is
         // the file's stem and `region` is absent.
         ("identified", Value::from(e.identified())),
@@ -1247,7 +1242,6 @@ pub fn manage_record(e: &Entry, art: &Tokens, reach: Reach) -> Dict {
         Reach::Here | Reach::Away => Vec::new(),
     };
     record.extend(dict([
-        ("location", Value::from(e.location().to_owned())),
         ("match", Value::from(e.match_id().to_owned())),
         ("added", Value::from(e.added)),
         ("missing", Value::from(missing)),
@@ -1292,6 +1286,7 @@ pub fn location_record(l: &Location) -> Dict {
         ("entries", Value::from(l.entries)),
         ("needs_system", Value::from(l.needs_system)),
         ("bytes", Value::from(l.bytes)),
+        ("size", Value::from(l.size)),
         ("free", Value::from(l.free)),
     ])
 }
@@ -1478,9 +1473,6 @@ macro_rules! gamedata_interface {
                 reply(set).0
             }
 
-            fn entries_on(&self, volume: String, ids: Vec<String>) -> (String, Vec<String>) {
-                self.entries_on_reply(&volume, &ids)
-            }
 
             fn manage_list(
                 &self,
@@ -2065,6 +2057,7 @@ mod tests {
                 entries: index.unwrap().0.all().to_vec(),
                 target: Some(PLACE.to_owned()),
                 title: "STICK".to_owned(),
+                from: INTERNAL_LOCATION.to_owned(),
                 need: 0,
                 on: None,
             };
@@ -2135,6 +2128,7 @@ mod tests {
                 entries: Vec::new(),
                 target: None,
                 title: String::new(),
+                from: String::new(),
                 need,
                 on: None,
             };
@@ -2186,6 +2180,7 @@ mod tests {
             id: PLACE.to_owned(),
             name: "STICK".to_owned(),
             fs_uuid: PLACE_UUID.to_owned(),
+            size: 0,
         };
         let at = Mounted {
             folder: "STICK".to_owned(),
@@ -2207,7 +2202,9 @@ mod tests {
         );
         assert_eq!(words, ["rom-check", "STICK", PLACE, "failed", "drive-gone"]);
         // While another job runs there is no second one.
-        let _running = iface.jobs().start(ROM_IMPORT, "p1", ("", "internal"), 0, 0);
+        let _running = iface
+            .jobs()
+            .start(ROM_IMPORT, "p1", Goes::to("", "internal"), 0, 0);
         let again = launch_check(start, "p1", &place, at, Found::default(), announce);
         assert_eq!(again.err(), Some(Status::Busy));
     }

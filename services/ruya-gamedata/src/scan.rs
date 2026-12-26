@@ -734,6 +734,7 @@ mod tests {
         Volume {
             id: id.to_owned(),
             fs_uuid: "6257-3969".to_owned(),
+            size: 0,
             label: String::new(),
             filesystem: "exfat".into(),
             removable,

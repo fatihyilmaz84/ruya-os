@@ -97,6 +97,9 @@ Item {
             compare(InstallationText.romLine(Library.item("steam:620")), "", "not a ROM")
             verify(InstallationText.unavailable(Library.item(tc.kartId)))
             verify(!InstallationText.unavailable(set))
+            // RUY-2329: where each is, the drive's id also while the drive is away.
+            compare(set.installations.map(i => i.location), ["internal"])
+            verify(/^[0-9a-f]{32}$/.test(Library.item(tc.kartId).installations[0].location))
         }
 
         // Home: the ROM is the hero (the fallback row by title), without its source or system, and has Play (RUY-1703);

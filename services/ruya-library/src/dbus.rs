@@ -1013,6 +1013,9 @@ pub fn installation_record(item: &Item, preferred: bool) -> Dict {
             entries.push(("version", Value::from(version.clone())));
         }
     }
+    if let Some(location) = item.rom.as_ref().and_then(|rom| rom.location.as_ref()) {
+        entries.push(("location", Value::from(location.clone())));
+    }
     dict(entries)
 }
 

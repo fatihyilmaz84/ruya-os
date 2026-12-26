@@ -217,6 +217,7 @@ pub(crate) mod tests {
                 members: 1,
                 discs: 1,
                 available: true,
+                location: Some(ruya_ids::INTERNAL_LOCATION.into()),
                 sha1: sha1.map(str::to_owned),
                 size: 1,
                 ports: Vec::new(),

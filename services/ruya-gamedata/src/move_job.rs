@@ -11,7 +11,6 @@
 //! service stopped under still counts it.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
 use std::io;
 use std::time::Instant;
 
@@ -20,8 +19,8 @@ use ruya_jobs::record::{STATUS_CANCELLED, STATUS_FAILED, STATUS_OK};
 
 use crate::collection::{Collection, Shared};
 use crate::fsio::{CollectionFs, StateStore};
-use crate::index::{is_location, Entry, ManageFilter, Place, INTERNAL_LOCATION};
-use crate::jobs::{Control, Jobs};
+use crate::index::{Entry, ManageFilter, Place, INTERNAL_LOCATION};
+use crate::jobs::{Control, Goes, Jobs};
 use crate::locations::{self, Attached, DriveSource, Mounted};
 use crate::marks::Marks;
 use crate::relocate::{relocate, Ended, Limits, Move, Told};
@@ -38,6 +37,8 @@ pub struct Asked {
     /// The target's name, the job's title: "" for the internal collection, and for a drive without a label
     /// fit to show.
     pub title: String,
+    /// The one location the games come from, as [`Counted::from`].
+    pub from: String,
     /// The room its games need at the target, as [`Counted::need`].
     pub need: u64,
     /// How the target's drive is attached; `None`: the console.
@@ -45,10 +46,13 @@ pub struct Asked {
 }
 
 impl Asked {
-    /// The job's title and the location it goes to.
-    pub fn goes(&self) -> (&str, &str) {
-        let location = self.target.as_deref().unwrap_or(INTERNAL_LOCATION);
-        (&self.title, location)
+    /// Where the job's games go.
+    pub fn goes(&self) -> Goes<'_> {
+        Goes {
+            title: &self.title,
+            from: &self.from,
+            location: self.target.as_deref().unwrap_or(INTERNAL_LOCATION),
+        }
     }
 
     /// The bytes of the files of every entry.
@@ -106,6 +110,15 @@ impl Selected<'_> {
             self.target.map(|(_, at)| at.disk),
         )
     }
+
+    /// The one location `moves` are at; "" when they are at several, and when there are none.
+    fn from(&self) -> String {
+        let mut places = self.moves.iter().map(|e| e.location());
+        match places.next() {
+            Some(first) if places.all(|place| place == first) => first.to_owned(),
+            _ => String::new(),
+        }
+    }
 }
 
 /// The entries of `filter` that are not at `location`, and that location. `InvalidArgument` for a location of
@@ -117,7 +130,7 @@ fn selected<'a>(
     filter: &ManageFilter,
     location: &str,
 ) -> Result<Selected<'a>, Status> {
-    if !is_location(location) {
+    if !ruya_ids::valid_location_id(location) {
         return Err(Status::InvalidArgument);
     }
     let index = c.index()?;
@@ -169,6 +182,7 @@ pub fn asked(
     let place = s.target.map(|(place, _)| place);
     Ok(Some(Asked {
         need: s.need(),
+        from: s.from(),
         on: s.target.map(|(_, at)| at.mounted()),
         target: place.map(|place| place.id.clone()),
         title: place.map(|place| place.name.clone()).unwrap_or_default(),
@@ -197,17 +211,13 @@ pub struct Counted {
 pub fn counted(c: &Collection, filter: &ManageFilter, location: &str) -> Result<Counted, Status> {
     let s = selected(c, filter, location)?;
     let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-    let from: BTreeSet<&str> = s.moves.iter().map(|e| e.location()).collect();
     Ok(Counted {
         entries: count(s.moves.len()),
         bytes: bytes_of(s.moves.iter().copied()),
         need: s.need(),
         away: count(s.away),
         readonly: count(s.readonly),
-        from: match from.first() {
-            Some(one) if from.len() == 1 => (*one).to_owned(),
-            _ => String::new(),
-        },
+        from: s.from(),
     })
 }
 
@@ -417,6 +427,7 @@ mod tests {
         assert_eq!(asked.target.as_deref(), Some(PLACE));
         assert!(!asked.title.is_empty(), "the name of the drive");
         let (title, bytes) = (asked.title.clone(), asked.bytes());
+        let route = (INTERNAL_LOCATION, PLACE);
         let first = asked.entries[0].clone();
         let did = run(&mut b, asked, &nothing);
         b.whole("moved");
@@ -424,7 +435,7 @@ mod tests {
         assert!(did.batches.iter().all(|ids| ids.len() == 1));
         let job = &did.job;
         assert_eq!((job.kind, job.title.as_str()), (ROM_MOVE, title.as_str()));
-        assert_eq!(job.location, PLACE);
+        assert_eq!((job.from.as_str(), job.location.as_str()), route);
         assert_eq!((job.status.as_str(), job.reason.as_str()), (STATUS_OK, ""));
         assert_eq!((job.moved, job.bytes_moved), (3, bytes));
         assert_eq!((job.bytes_done, job.bytes_total), (bytes, bytes));
@@ -434,7 +445,8 @@ mod tests {
         assert_eq!(crashed.reason, REASON_INTERRUPTED);
         assert_eq!((crashed.kind, crashed.moved), (ROM_MOVE, 1));
         assert_eq!(crashed.bytes_moved, first.bytes());
-        assert_eq!(crashed.location, PLACE);
+        // The service that starts again reads where they came from, though a part of them is not there now.
+        assert_eq!((crashed.from.as_str(), crashed.location.as_str()), route);
 
         // While it runs: always copying, its bytes only grow, and it counts nothing yet.
         let mut done = 0;
@@ -442,8 +454,8 @@ mod tests {
             let of = |key: &str| u64::try_from(&*change.record[key]).unwrap();
             let phase = <&str>::try_from(&*change.record["phase"]).unwrap();
             assert_eq!((phase, of("bytes_moved")), (PHASE_COPY, 0));
-            let location = <&str>::try_from(&*change.record["location"]);
-            assert_eq!(location, Ok(PLACE), "from the start on");
+            let word = |key: &str| <&str>::try_from(&*change.record[key]).unwrap();
+            assert_eq!((word("from"), word("location")), route, "from the start on");
             assert!(of("bytes_done") >= done && of("bytes_done") <= bytes);
             done = of("bytes_done");
         }
@@ -644,6 +656,8 @@ mod tests {
                                 };
                                 let need = asked.as_ref().map_or(0, |a| a.need);
                                 assert_eq!(counted.need, need, "{what}");
+                                let from = asked.as_ref().map_or("", |a| a.goes().from);
+                                assert_eq!(counted.from, from, "{what}");
                                 let all = asked.map(|a| a.entries).unwrap_or_default();
                                 let (here, away): (Vec<Entry>, Vec<Entry>) =
                                     all.into_iter().partition(|e| c.reach(e).is_here());

@@ -76,6 +76,7 @@ fn stick() -> Volume {
     Volume {
         id: "sdb1".into(),
         fs_uuid: "6257-3969".into(),
+        size: 0,
         label: "STICK".into(),
         filesystem: "exfat".into(),
         removable: true,

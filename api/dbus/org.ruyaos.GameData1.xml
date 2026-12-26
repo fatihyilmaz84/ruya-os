@@ -17,9 +17,9 @@
   to the admitted manager apps (RUY-1677); ruya-library calls only ListEntries (Library1's ROM
   items, ADR-048 point 7, RUY-144) and receives only EntriesChanged. A method marked
   org.ruyaos.Caller "shell" is root's and ruya-shell's only, never in a per-method allow-list
-  (scripts/lint-bus-policies.ps1 rule 7 refuses it there, ADR-048 A12.2 point 4): CountEntries and
-  EntriesOn (ADR-048 A11 point 3, RUY-1313), so no sandbox, and no app through the door, can count
-  the collection or ask where an entry is; and the shell's executions Delete, Move, AddLocation and
+  (scripts/lint-bus-policies.ps1 rule 7 refuses it there, ADR-048 A12.2 point 4): CountEntries
+  (ADR-048 A11 point 3, RUY-1313), so no sandbox, and no app through the door, can count
+  the collection; and the shell's executions Delete, Move, AddLocation and
   RemoveLocation (A12 point 4: the shell confirms, then calls them itself) with LocationDrives and CountMove, and Import (A12 point 6: the
   import sheet is the shell's) with its preview Scan, ScanResult and CancelScan (A16 point 1; no
   service receives ScanFinished) and the files it refused, JobProblems (A21 point 4). The manager's calls
@@ -92,15 +92,15 @@
 
   An entry whose files name no system, or several (ADR-048 A11 point 6: an extension systems.toml
   lists for no system or for more than one, a cue set), is imported as one that NEEDS A SYSTEM: it
-  is kept (in /var/lib/ruyaos/roms/needs-system/<entry-id>/) but ListEntries, CountEntries,
-  EntriesOn and OpenEntry do not list, count, place or open it until it has one; the manager's
+  is kept (in /var/lib/ruyaos/roms/needs-system/<entry-id>/) but ListEntries, CountEntries
+  and OpenEntry do not list, count or open it until it has one; the manager's
   calls (ManageList, Candidates, ListLocations, A12) show it, with system "". Its id still arrives
   in EntriesChanged.
 
   LOCATIONS (ADR-048 A42). An entry is at one location: "internal", the collection on /var, or a
   folder the console owns on a removable drive (`RuyaOS/ROMs/`, laid out as inside, with the marker
-  `ruyaos-location.json`). The index keeps each drive's location (its id, its name and the UUID of the
-  drive's file system) and which entries are there, whether the drive is plugged in or not. A drive is
+  `ruyaos-location.json`). The index keeps each drive's location (its id, its name, its size and the UUID of
+  the drive's file system) and which entries are there, whether the drive is plugged in or not. A drive is
   opened only when its file system's UUID is one the index names, and attached when its marker has that
   location's id; whether it is attached is in memory alone, by the id of its mount, which every open
   compares again. Of two drives of one location the first keeps it. The entries of a drive that is not
@@ -119,9 +119,7 @@
     "invalid-argument"  an argument is not of its form: an entry id that is not 32 lowercase hex
                         digits, a filter key that is not "system", "sha1s" or "ids", a filter value
                         of another type, a system id outside the grammar, a sha1 that is not 40
-                        lowercase hex digits, more than 500 sha1s or ids; EntriesOn: a volume id that
-                        is empty, longer than 256 bytes or not plain text, an id that is not 32
-                        lowercase hex digits, more than 500 ids; ManageList: a filter key that is
+                        lowercase hex digits, more than 500 sha1s or ids; ManageList: a filter key that is
                         not "system", "ids", "location" or "state", a location that is not
                         "internal" or 32 lowercase hex digits, a state that is not one of its three
                         words, a limit above 500; Candidates: a query longer than 256 bytes or not
@@ -217,10 +215,10 @@
                        of these, at most 500
            ids     as  only these entry ids, at most 500
          `offset` skips that many matching entries; at most `limit` are returned (capped at 500).
-         A page past the end is "ok" and empty. Each entry is an Entry record, exactly the record
-         Platform1's ListRoms returns, `art` included (ADR-048 A1, A10 point 9: the door forwards it
-         unchanged; RUY-1450's decision 2: the token reveals nothing beyond the entries an app
-         holds).
+         A page past the end is "ok" and empty. Each entry is an Entry record. Platform1's ListRoms
+         returns it, `art` included, without the console's own keys `location`, `art_snap` and
+         `art_title` (ADR-048 A1, A10 point 9; RUY-1450's decision 2: the token reveals nothing
+         beyond the entries an app holds).
 
          Entry record (a{sv}), keys:
            id         s         the entry id (32 lowercase hex); the Library1 item is "rom:<id>"
@@ -257,6 +255,8 @@
                                 collection; false for an entry on a drive that is not there, or
                                 whose folder is gone from it (LOCATIONS above). Every change of it
                                 goes out in EntriesChanged's `changed`
+           location   s         where it is, also while its drive is away: "internal" or a location id
+                                (LOCATIONS above). The console's own: no ROM app is told
            identified b         it matched a row of its system's identification table
                                 (IDENTIFICATION above); false: the title is the file's stem and
                                 region is absent
@@ -290,26 +290,6 @@
       <arg name="status" type="s" direction="out"/>
       <arg name="entries" type="u" direction="out"/>
       <arg name="bytes" type="t" direction="out"/>
-    </method>
-
-    <!-- Which of `ids` are on `volume`: the unplug warning asks it for the entries a held app has
-         open (ADR-048 A11 point 3; only this service knows where the files are, and the Entry
-         record carries no volume id). `volume` is a Devices1 volume id, or "internal", the id of
-         the internal collection (/var/lib/ruyaos/roms; no Devices1 volume has that id). The
-         answer holds the ids that name an entry and are on that volume, each once, in the order
-         asked; an id no entry has is left out, not an error, and so is every id when the volume
-         holds nothing (an unknown volume is "ok" and empty). An entry is on a volume only when
-         ALL its members are, and a set is never split: all of it is at the entry's one location
-         (LOCATIONS above). A drive's entries are on its volume while the drive is attached, and on
-         none while it is not. No path or volume detail is in the answer.
-         Shell and root only (never ruya-platform). Statuses: "ok", "invalid-argument",
-         "failed". -->
-    <method name="EntriesOn">
-      <annotation name="org.ruyaos.Caller" value="shell"/>
-      <arg name="volume" type="s" direction="in"/>
-      <arg name="ids" type="as" direction="in"/>
-      <arg name="status" type="s" direction="out"/>
-      <arg name="on" type="as" direction="out"/>
     </method>
 
     <!-- Read-only fds of every member of the entry, one per member in the record's order, each
@@ -406,7 +386,10 @@
          need a system included. -->
 
     <!-- One page of every entry, ordered by system ("" first), then title, then id. `filter`
-         narrows the list; every key given must hold (an empty filter is the whole collection):
+         narrows the list; every key given must hold (an empty filter is the whole collection). Before
+         an eject and after a pull the shell asks it with the `ids` Platform1's HeldOpen has open and the
+         drive's `location`: which open games are there, with their titles, also while the drive is away
+         (ADR-048 A11 point 3).
            system    s   only this system's entries (a system id of the grammar; one systems.toml
                          does not list takes nothing)
            ids       as  only these entry ids, at most 500
@@ -578,6 +561,9 @@
            needs_system u  how many entries there need one (ADR-048 A20 point 8); every entry is
                        one or the other
            bytes    t  how many bytes the members of both hold
+           size     t  the drive's total size as Devices1 gave it (`size_bytes`) when it was last there,
+                       kept while it is away: it tells two drives of one name apart. 0 for "internal", and
+                       while it is not known. The console's own: the manager door leaves it out
            free     t  the bytes still usable there ("internal": the free bytes of /var above the
                        import's 2 GiB reserve, 0 below it; a drive: its free bytes, 0 while it is
                        read-only or not present)
@@ -778,6 +764,10 @@
            location     s  where the games go, for a check where they are: "internal" (always for an
                            import) or the location's id, as in ListLocations, also when that location
                            was removed since
+           from         s  where the games of a move come from: CountMove's `from` when it began, so the one
+                           location they were at, "internal" or an id as `location` has, and "" when they
+                           come from several. "" for an import and a check. The console's own: the
+                           manager door leaves it out
            state        s  "running" or "finished"
            status       s  "" while it runs, then "ok", "failed" or "cancelled"
            reason       s  why it ended "failed": "interrupted", "no-space", "bad-archive" (the
@@ -1106,7 +1096,7 @@
       <arg name="behind" type="as"/>
     </signal>
 
-    <!-- The `present` or `read_only` of a location changed (its drive came, went or was mounted
+    <!-- The `present`, `read_only` or `size` of a location changed (its drive came, went or was mounted
          again), or a location was added or removed: list them again with ListLocations. What the
          counts, the bytes and the free space say changes with EntriesChanged. No argument, so no
          drive is named. -->

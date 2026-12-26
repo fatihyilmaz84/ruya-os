@@ -371,8 +371,8 @@ Item {
             const call = GameData.mockCalls().find(c => c.op === "move")
             compare([call.filter.ids.length, call.location, call.owner], [3, there, "p1"], "for the active profile")
             let job = GameData.job(id)
-            compare([job.kind, job.title, job.location, job.phase, job.mine, job.bytesTotal, job.moved],
-                    ["rom-move", "Mock drive", there, "copy", true, bytes, 0])
+            compare([job.kind, job.title, job.from, job.location, job.phase, job.mine, job.bytesTotal, job.moved],
+                    ["rom-move", "Mock drive", "internal", there, "copy", true, bytes, 0])
             compare(ask("move", filter, "internal")[0], "busy", "one job at a time")
             step(2)
             compare(held(there).entries, 2, "the first batch is there while the rest is copied")
@@ -384,9 +384,23 @@ Item {
 
             compare(ask("move", filter, there), ["ok", ""], "every game is there already: no job")
             const back = moves({ location: there }, "internal")
-            compare([GameData.job(back).title, GameData.job(back).location], ["", "internal"])
+            compare([GameData.job(back).title, GameData.job(back).from, GameData.job(back).location], ["", there, "internal"])
             step(3)
             compare([GameData.job(back).moved, held(there).entries, held("internal").entries], [3, 0, total])
+        }
+
+        // RUY-2329: a location's drive has its size, also while it is away; the console has none. A move of games of two
+        // places comes from no one of them.
+        function test_a_drive_has_a_size_and_a_move_of_two_places_no_one_origin() {
+            const there = drive()
+            GameData.mockSetDriveFacts("vol-a", { size: 64e9 })
+            GameData.mockSetDrives({})
+            compare([held(there).present, held(there).size, held("internal").size], [false, 64e9, 0])
+            GameData.mockSetDrives({ "vol-a": "free", "vol-b": "free" })
+            moves({ ids: [e1] }, there)
+            step(3)
+            const other = ask("addLocation", "vol-b")[1]
+            compare(GameData.job(moves({ ids: [e1, e2] }, other)).from, "")
         }
 
         // Something else fills the target while it runs: each game that does not fit stays, with its name; the smaller ones go.
@@ -423,7 +437,8 @@ Item {
             }
             tryVerify(() => GameData.known && GameData.job(id).state === "finished", 2000)
             const job = GameData.job(id)
-            compare([job.kind, job.location, job.status, job.reason, job.moved], ["rom-move", there, data.status, data.reason, 2])
+            compare([job.kind, job.from, job.location, job.status, job.reason, job.moved],
+                    ["rom-move", "internal", there, data.status, data.reason, 2])
             verify(job.bytesMoved > 0 && job.bytesMoved < job.bytesTotal)
             compare([held(there).entries, held("internal").entries], [2, total - 2], "no game is lost")
             step(1)
@@ -448,8 +463,8 @@ Item {
             const [location, id] = checks()
             const bytes = (4 + 700 + 32) * 1024 * 1024
             let job = GameData.job(id)
-            compare([job.kind, job.title, job.location, job.phase, job.mine, job.bytesTotal, job.added],
-                    ["rom-check", "Mock drive", location, "scan", true, bytes, 0])
+            compare([job.kind, job.title, job.from, job.location, job.phase, job.mine, job.bytesTotal, job.added],
+                    ["rom-check", "Mock drive", "", location, "scan", true, bytes, 0])
             compare(held(location).entries, 0, "the location is there first")
             compare(ask("addLocation", "vol-a")[0], "busy", "one job at a time")
             step(1)

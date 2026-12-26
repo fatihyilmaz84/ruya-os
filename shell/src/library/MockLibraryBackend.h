@@ -204,7 +204,7 @@ private:
     QMap<QString, QMap<QString, QStringList>> m_links;  // profile -> anchor -> the installations linked to it
     QMap<QString, QMap<QString, QString>> m_preferred;  // profile -> game id -> installation
     QMap<QString, QString> m_versions;                  // installation id -> its display version
-    QSet<QString> m_unavailable;                        // installations whose files are absent (a ROM on a drive)
+    QSet<QString> m_unavailable;                        // installations whose files are absent (a ROM on MockDrive)
     QMap<QString, QString> m_romSha1;                   // ROM item id -> its primary SHA-1 (addRom)
     bool m_collectionRead = true;                       // Library1 has read the collection since it started
     QMap<QString, QStringList> m_emulates;              // emulator app id -> the systems it declares

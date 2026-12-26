@@ -21,7 +21,7 @@ class Usage;
 // added, installations, confidence, suggestions }. added: unix seconds the library first saw the item, 0
 // if unknown (RUY-1880, Home's Recently added). The keys but id, lastPlayed, added and the last three are the game's
 // preferred installation's, so launch is what Play starts. installations: [{ id, source, launch, play,
-// runner, version, available, preferred }] in Library1's fixed order; confidence "single" | "id" |
+// runner, version, available, preferred, location }] in Library1's fixed order; confidence "single" | "id" |
 // "confirmed"; suggestions: the ids of the other games with the same title.
 class Library : public QObject
 {

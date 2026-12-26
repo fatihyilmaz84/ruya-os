@@ -20,9 +20,9 @@
 #            holds it to the baseline)
 #   policy   root and ruya-shell may call ListSystems; ruya-platform may call ListEntries, OpenEntry and SetHeld
 #            (an answer from the service, not AccessDenied), ListJobs, CancelJob and ImportAvailable (the
-#            manager door's, RUY-1677) and not ListSystems, CountEntries, EntriesOn, Import or Delete
+#            manager door's, RUY-1677) and not ListSystems, CountEntries, Import or Delete
 #            (the shell's, RUY-1313; root and ruya-shell get an answer); ruya-library may call
-#            ListEntries and none of the other four (RUY-144, Library1's ROM items); the signed-in profile's
+#            ListEntries and none of the others (RUY-144, Library1's ROM items); the signed-in profile's
 #            user is AccessDenied; a sandbox's bus (xdg-dbus-proxy with Flatpak's filter for an app whose
 #            one bus permission is --system-talk-name=org.ruyaos.Platform1) answers ServiceUnknown
 #   fd       plants entries in the collection and the index (the service restarted around it), then
@@ -218,7 +218,7 @@
 #            whole in the console and gone from the drive. Apps, key and drive are
 #            removed at the end and on exit; after a drive-door that was killed, `clean` removes the apps and, with a profile signed in, the key
 #   manage   the ROM Manager's members (ADR-048 A12.2; RUY-1366, RUY-1399): every member GameData1.xml marks
-#            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, CountMove, LocationDrives, AddLocation, RemoveLocation, Import, Scan,
+#            org.ruyaos.Caller "shell" (CountEntries, Delete, Move, CountMove, LocationDrives, AddLocation, RemoveLocation, Import, Scan,
 #            ScanResult, CancelScan) is AccessDenied
 #            as ruya-platform and answered by the service as ruya-shell (Move for a word that is
 #            no location, so nothing moves); ruya-platform's forwarded members ManageList, ManageSystems,
@@ -595,11 +595,10 @@ check_policy() {
     out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ListSystems)"
     expect "ruya-platform may not call ListSystems (not on its list)" "$out" 'Access denied|AccessDenied'
     expect "ruya-shell may call CountEntries (an empty filter)" "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" CountEntries 'a{sv}' 0)" '^sut "ok" [0-9]+ [0-9]+$'
-    expect "ruya-shell may call EntriesOn (the internal volume)" "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" EntriesOn sas internal 0)" '^sas "ok" [0-9]+'
+
     out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" CountEntries 'a{sv}' 0)"
     expect "ruya-platform may not call CountEntries (the shell's)" "$out" 'Access denied|AccessDenied'
-    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" EntriesOn sas internal 0)"
-    expect "ruya-platform may not call EntriesOn (the shell's)" "$out" 'Access denied|AccessDenied'
+
     # RUY-1677: the manager door's jobs and drive (its method_callers); CancelJob with no profile changes nothing.
     out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ListJobs)"
     expect "ruya-platform may call ListJobs (its allow-list)" "$out" '^sa\(sa\{sv\}\) "ok"'
@@ -616,8 +615,7 @@ check_policy() {
     expect "ruya-library may call ListEntries (its allow-list)" "$out" '^saa\{sv\} "ok"'
     out="$(as ruya-library busctl --system call "$dest" "$opath" "$dest" CountEntries 'a{sv}' 0)"
     expect "ruya-library may not call CountEntries (the shell's)" "$out" 'Access denied|AccessDenied'
-    out="$(as ruya-library busctl --system call "$dest" "$opath" "$dest" EntriesOn sas internal 0)"
-    expect "ruya-library may not call EntriesOn (the shell's)" "$out" 'Access denied|AccessDenied'
+
     out="$(as ruya-library busctl --system call "$dest" "$opath" "$dest" OpenEntry ss not-an-id "")"
     expect "ruya-library may not call OpenEntry (no ROM fd reaches it)" "$out" 'Access denied|AccessDenied'
     out="$(as ruya-library busctl --system call "$dest" "$opath" "$dest" ListSystems)"
@@ -850,7 +848,7 @@ check_manage() {
     echo "--- manage: the ROM Manager's members (ADR-048 A12.2)"
     ghost="$(id_of 99)"
     # The shell's members: never ruya-platform's; the shell's calls reach the service.
-    platform_denied "CountEntries a{sv} 0" "EntriesOn sas internal 0" "Delete as 1 $ghost" "Move a{sv}ssa{sv} 0 nowhere p1 0" "CountMove a{sv}s 0 internal" \
+    platform_denied "CountEntries a{sv} 0" "Delete as 1 $ghost" "Move a{sv}ssa{sv} 0 nowhere p1 0" "CountMove a{sv}s 0 internal" \
         LocationDrives "AddLocation ssa{sv} vol p1 0" "RemoveLocation sa{sv} $ghost 0" "Import ssa{sv} vol p1 0" \
         "${scan_members[@]}" "JobProblems s job-1"
     expect "ruya-shell may call Delete (an id no entry has: ok, none removed)" \
@@ -2417,7 +2415,7 @@ for e in doc["entries"] if at == place else []:
 json.dump(doc, open(path, "w", encoding="utf-8"))
 PY
 }
-# $drive_location_of <id>, ListLocations' JSON on stdin: "present=.. read_only=.. entries=.. free=yes|no".
+# $drive_location_of <id>, ListLocations' JSON on stdin: "present=.. read_only=.. entries=.. free=yes|no size=yes|no".
 drive_location_of='
 import json, sys
 try:
@@ -2427,7 +2425,7 @@ except (ValueError, KeyError, IndexError):
 for l in locations:
     get = lambda k: l.get(k, {}).get("data")
     if get("id") == sys.argv[1]:
-        print("present=%s read_only=%s entries=%s free=%s" % (get("present"), get("read_only"), get("entries"), "yes" if get("free") else "no"))
+        print("present=%s read_only=%s entries=%s free=%s size=%s" % (get("present"), get("read_only"), get("entries"), *("yes" if get(k) else "no" for k in ("free", "size"))))
 '
 drive_location() { busctl --system --json=short call "$dest" "$opath" "$dest" ListLocations 2>/dev/null | bus_json "$drive_location_of" "$dr_place"; }
 drive_game() { call ManageList 'a{sv}uu' 1 ids as 1 "$dr_one" 0 1; }
@@ -2456,7 +2454,7 @@ drive_is_there() {
     local held
     wait_for "$roms_wait" drive_game_said true
     if drive_game_is true; then pass "$1, the game is available"; else bad "$1, the game is not available: '$(drive_game)'"; return 1; fi
-    expect "$1, its location is present, not read-only, with free bytes" "$(drive_location)" '^present=True read_only=False entries=1 free=yes$'
+    expect "$1, its location is present, not read-only, with free bytes and its size" "$(drive_location)" '^present=True read_only=False entries=1 free=yes size=yes$'
     out="$(probe gd-open "$dr_one" nobody)"
     expect "$1, OpenEntry answers the game's fd" "$out" '^OPEN status=ok members=1 fds=1'
     expect "$1, that fd does not reopen for writing as nobody" "$out" '^REOPEN drive.nes as nobody O_RDWR: EACCES'
@@ -2467,7 +2465,7 @@ drive_is_there() {
 drive_is_away() {
     wait_for "$roms_wait" drive_game_said false
     if drive_game_is false; then pass "$1, the game is listed, not available"; else bad "$1, the game is '$(drive_game)', want it not available"; fi
-    expect "$1, its location is listed, not present" "$(drive_location)" '^present=False read_only=False entries=1 free=no$'
+    expect "$1, its location is listed, not present, with its size" "$(drive_location)" '^present=False read_only=False entries=1 free=no size=yes$'
     expect "$1, OpenEntry is unavailable" "$(probe gd-open "$dr_one")" '^OPEN status=unavailable members=0 fds=0'
     expect "$1, Delete is unavailable" "$(shell_call Delete as 1 "$dr_one")" '^sas "unavailable" 0$'
 }
@@ -2552,7 +2550,7 @@ drive_added() {
 }
 # drive_is_added <when>: the location is listed with its drive in; drive_kept <when>: its marker and the player's files.
 drive_is_added() {
-    expect "$1, the location is present, not read-only, with free bytes" "$(drive_location)" '^present=True read_only=False entries=0 free=yes$'
+    expect "$1, the location is present, not read-only, with free bytes and its size" "$(drive_location)" '^present=True read_only=False entries=0 free=yes size=yes$'
     expect "$1, LocationDrives says added" "$(drive_state)" "^added $dr_place\$"
     drive_kept "$1"
 }
@@ -2574,7 +2572,7 @@ drive_out_and_in() {
 }
 drive_is_out() {
     wait_for "$roms_wait" drive_location_present False
-    expect "$1, the location is listed, not present" "$(drive_location)" '^present=False read_only=False entries=0 free=no$'
+    expect "$1, the location is listed, not present, with its size" "$(drive_location)" '^present=False read_only=False entries=0 free=no size=yes$'
 }
 drive_is_out_forgotten() { drive_is_out "$1" && drive_forgotten "$1"; }
 # drive_players <the volume's name>: files of the player's own on it, in the console's folder too.
@@ -2699,7 +2697,7 @@ ram_pull() { ram_slot_find && echo 1 > "$ram_out" && wait_for "$roms_wait" ram_u
 ram_back() { echo '- - -' > "$sys_dir/class/scsi_host/host${ram_slot%%:*}/scan" && ram_mounted "$1"; }
 # disk_read_kib: what was read from the disk itself since it was plugged in.
 disk_read_kib() { awk '{ print int($3 / 2) }' "$sys_dir/block/$(basename "$(ram_disk)")/stat" 2>/dev/null; }
-# $move_job_of <job>, ListJobs' JSON on stdin: "<kind> <state> <status> <reason> <phase> moved=.. bytes_moved=.. problems=.. location=.. added=.. <bytes_done>".
+# $move_job_of <job>, ListJobs' JSON on stdin: "<kind> <state> <status> <reason> <phase> moved=.. bytes_moved=.. problems=.. location=.. added=.. from=.. <bytes_done>".
 move_job_of='
 import json, sys
 try:
@@ -2710,7 +2708,7 @@ for owner, rec in jobs:
     get = lambda k: rec.get(k, {}).get("data", "-")
     if get("id") == sys.argv[1]:
         print(get("kind"), get("state"), get("status") or "-", get("reason") or "-", get("phase"),
-              *("%s=%s" % (k, get(k)) for k in ("moved", "bytes_moved", "problems", "location", "added")), get("bytes_done"))
+              *("%s=%s" % (k, get(k)) for k in ("moved", "bytes_moved", "problems", "location", "added")), "from=%s" % (get("from") or "none"), get("bytes_done"))
 '
 move_look() { mv_said="$(busctl --system --json=short call "$dest" "$opath" "$dest" ListJobs 2>/dev/null | bus_json "$move_job_of" "$mv_job")"; }
 move_ended() { move_look; case "$mv_said" in *" finished "*) return 0 ;; esac; return 1; }
@@ -2723,11 +2721,13 @@ move_start() {
     mv_job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     [ -n "$mv_job" ] || { bad "$1, Move answers '$out', want ok and a job"; return 1; }
 }
-# move_whole <when> <location> <moved> <id>...: such a move ends ok with so many games moved.
+# move_whole <when> <location> <moved> <id>...: such a move, between the console and the drive, ends ok with so many games moved.
 move_whole() {
+    local from=internal
+    [ "$2" != internal ] || from="$dr_place"
     move_start "$1" "$2" "${@:4}" || return 1
     wait_for "$imp_wait" move_ended
-    expect "$1, the job ends ok" "$mv_said" "^rom-move finished ok - copy moved=$3 bytes_moved=[0-9]+ problems=0 location=$2 "
+    expect "$1, the job ends ok" "$mv_said" "^rom-move finished ok - copy moved=$3 bytes_moved=[0-9]+ problems=0 location=$2 added=0 from=$from "
 }
 # move_running <when> <location> <bytes> [<id>...]: the big game's move (or those games') from or to the slowed drive, more
 # than so many bytes in.
@@ -2823,7 +2823,7 @@ move_killed() {
     wait_for "$roms_wait" fast_disk
     restart_unit || { bad "$1, $unit did not answer after the restart"; return 1; }
     move_look
-    expect "$1, the job is known as interrupted" "$mv_said" '^rom-move finished failed interrupted copy moved=0 bytes_moved=0 '
+    expect "$1, the job is known as interrupted, and where it came from" "$mv_said" '^rom-move finished failed interrupted copy moved=0 bytes_moved=0 .* from=(internal|[0-9a-f]{32}) '
     move_one "$1" "$2" "$dr_one"
 }
 # move_listed_cut <when> <from> <to>: the drive is pulled out right after the index write that moves the set.
@@ -3058,7 +3058,7 @@ check_same() {
 check_whole() {
     check_start "$1" "${3:-}" || return 1
     wait_for "$imp_wait" move_ended
-    expect "$1, the job ends ok" "$mv_said" "^rom-check finished ok - scan moved=0 bytes_moved=0 problems=$ck_problems location=$dr_place added=$2 "
+    expect "$1, the job ends ok" "$mv_said" "^rom-check finished ok - scan moved=0 bytes_moved=0 problems=$ck_problems location=$dr_place added=$2 from=none "
     move_one "$1" "$dr_place" "$dr_one" "$dr_two"
     check_same "$1"
 }

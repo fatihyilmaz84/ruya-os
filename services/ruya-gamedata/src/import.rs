@@ -523,7 +523,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::collection::Collection;
     use crate::index::Index;
-    use crate::jobs::{Change, RomJob, PHASE_ADD, PHASE_COPY};
+    use crate::jobs::{Change, Goes, RomJob, PHASE_ADD, PHASE_COPY};
     use crate::mover::Problem;
     use crate::refusals::NamedProblem;
     use ruya_jobs::record::{REASON_INTERRUPTED, ROM_IMPORT};
@@ -898,7 +898,7 @@ pub(crate) mod tests {
             .start(
                 ROM_IMPORT,
                 "p1",
-                ("STICK", crate::index::INTERNAL_LOCATION),
+                Goes::to("STICK", crate::index::INTERNAL_LOCATION),
                 fake.total,
                 NOW,
             )

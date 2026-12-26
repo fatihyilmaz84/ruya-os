@@ -93,7 +93,7 @@ public:
     // the first one.
     void swapDrive(const QString &volume);
     // What ListLocations says of a location on `volume`, each only when given: `name` (default "Mock drive"), `entries`
-    // and `bytes` in place of what the collection holds there, `free` (also for a move to it).
+    // and `bytes` in place of what the collection holds there, `free` (also for a move to it), `size` (default 1 TiB).
     void setDriveFacts(const QString &volume, const QVariantMap &facts) { m_driveFacts.insert(volume, facts); }
     // The next checks also find this, on any location's drive, and so there is one for a drive with nothing left on it:
     // `problems` (JobProblems' records), `total` (how many there are, when more than those), `duplicates`, and `added`

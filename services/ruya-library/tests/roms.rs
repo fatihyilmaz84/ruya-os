@@ -10,7 +10,7 @@ use ruya_gamedata::index::{Filter, Index};
 use ruya_gamedata::locations::Reach;
 use ruya_ids::ArtRole;
 use ruya_library::catalog::Source;
-use ruya_library::dbus::record;
+use ruya_library::dbus::{installation_record, record};
 use ruya_library::games::{group, GameChoices};
 use ruya_library::roms::{self, SystemNames};
 use ruya_systems::Systems;
@@ -23,6 +23,8 @@ const SINGLE: &str = "fedcba9876543210fedcba9876543210";
 /// The art token GameData1 serves for the set (a stored cover's, RUY-1796).
 const ART: &str = "182e8d6ec395c799";
 const BEHIND: &str = "717e";
+/// The drive the single file is on.
+const DRIVE: &str = "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0";
 
 fn served() -> (Vec<ruya_library::dbus::Dict>, SystemNames) {
     let systems = Systems::parse(SYSTEMS).unwrap();
@@ -35,6 +37,7 @@ fn served() -> (Vec<ruya_library::dbus::Dict>, SystemNames) {
                           {{"name": "Ashen Odyssey (Disc 1).chd", "size": 4096, "sha1": "{}"}},
                           {{"name": "Ashen Odyssey (Disc 2).chd", "size": 4096, "sha1": "{}"}}]}},
             {{"id": "{SINGLE}", "system": "snes", "title": "Cosmic Kart", "discs": 1, "added": 1764460801,
+              "location": "{DRIVE}",
               "members": [{{"name": "Cosmic Kart.sfc", "size": 1, "sha1": "{}"}}]}}]}}"#,
         sha('a'),
         sha('b'),
@@ -117,6 +120,12 @@ fn gamedatas_records_are_one_item_per_entry() {
         .iter()
         .find(|g| g.id == format!("rom:{SINGLE}"))
         .unwrap();
+    // RUY-2329: where each is: the console, and the drive.
+    let place = |install: &std::collections::HashMap<String, OwnedValue>| {
+        String::try_from(install["location"].try_clone().unwrap()).unwrap()
+    };
+    assert_eq!(place(&installs[0]), "internal");
+    assert_eq!(place(&installation_record(kart.preferred(), true)), DRIVE);
     assert!(
         !record(kart).contains_key("rom_region"),
         "no region: absent"

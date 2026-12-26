@@ -167,9 +167,9 @@ Contract:
 - A check's problem can name a 32-character folder. The sheet then says "A PlayStation game"; the first file's name
   from the service would be better.
 - `twin` doesn't say which drive it copies, and `Eject` answers `busy` without saying who holds the drive: the shell has
-  to ask `HeldOpen` and `EntriesOn`, and look at the running jobs.
-- The library's record has no drive name: the shell joins it with `ListLocations`. A location's name is the label it had
-  when it was added; two drives can have the same one.
+  to ask `HeldOpen`, then `ManageList` with those ids and the drive's `location`, and look at the running jobs.
+- The library's record has the location's id (RUY-2329) and no drive name: the shell joins it with `ListLocations`. A
+  location's name is the label it had when it was added; two drives can have the same one, and `size` tells them apart.
 - More than 500 single games can't be chosen at once. "All games" goes by filter and has no limit.
 
 Components:

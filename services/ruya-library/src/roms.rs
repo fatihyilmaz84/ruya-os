@@ -34,6 +34,9 @@ pub struct RomInfo {
     pub discs: u32,
     /// GameData1's `available`: every member is there now.
     pub available: bool,
+    /// GameData1's `location`: the console, or the drive it is on, there or not (Library1's Installation
+    /// `location`); `None` when the record has none that is valid.
+    pub location: Option<String>,
     /// The primary member's SHA-1 (the record's `hashes.sha1`, lowercase hex); `None` when the
     /// record has none that is valid. Not served: a port's `requires.rom` is matched against it
     /// (`romlink.rs`, ADR-048 A13.2).
@@ -136,6 +139,7 @@ pub fn item_of(record: &Dict, names: &SystemNames) -> Option<Item> {
         .and_then(|v| v.try_clone().ok())
         .and_then(|v| bool::try_from(v).ok())
         .unwrap_or(false);
+    let location = text(record, "location").filter(|id| ruya_ids::valid_location_id(id));
     Some(Item {
         id: ruya_ids::rom_item(id),
         kind: Kind::Game,
@@ -155,6 +159,7 @@ pub fn item_of(record: &Dict, names: &SystemNames) -> Option<Item> {
             members,
             discs,
             available,
+            location: location.map(str::to_owned),
             sha1,
             size,
             ports: Vec::new(),
@@ -272,6 +277,28 @@ mod tests {
         let mut silent = record(4, "Silent", &["s.bin"], true);
         silent.remove("available");
         assert!(!item_of(&silent, &names()).unwrap().rom.unwrap().available);
+    }
+
+    /// RUY-2329: where an entry is, as its record says, also while it is not there; a word that is no
+    /// location id is none, and the entry stays an item.
+    #[test]
+    fn the_location_is_the_records() {
+        let drive = "d0".repeat(16);
+        let with = |location: Option<Value<'static>>| {
+            let mut r = record(30, "Away", &["a.bin"], false);
+            r.extend(location.map(|v| ("location".to_owned(), owned(v))));
+            item_of(&r, &names()).unwrap().rom.unwrap().location
+        };
+        assert_eq!(with(Some(Value::from("internal"))).unwrap(), "internal");
+        assert_eq!(with(Some(Value::from(drive.clone()))), Some(drive));
+        for none in [
+            None,
+            Some(Value::from("")),
+            Some(Value::from("/run/media/ruya-shell/STICK")),
+            Some(Value::from(7u32)),
+        ] {
+            assert_eq!(with(none.clone()), None, "{none:?}");
+        }
     }
 
     #[test]

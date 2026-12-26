@@ -140,6 +140,7 @@ const QString RomMove = QStringLiteral("rom-move");
 const QString RomCheck = QStringLiteral("rom-check");
 const QString Internal = QStringLiteral("internal");
 constexpr quint64 DriveFree = 64 * 1024 * MiB; // of a location on a drive that can be written to
+constexpr quint64 MockDriveSize = 1024 * 1024 * MiB;
 
 // What a finished job did (the Job record's counts).
 struct JobCounts
@@ -153,8 +154,15 @@ struct JobCounts
     quint64 bytesMoved = 0;
 };
 
+// Where a job's games come from and go (the XML's `from` and `location`).
+struct JobRoute
+{
+    QString from;
+    QString location;
+};
+
 // A job's Job record (the XML's keys) at one step.
-QVariantMap jobRecord(const QString &id, const QString &kind, const QString &title, const QString &location,
+QVariantMap jobRecord(const QString &id, const QString &kind, const QString &title, const JobRoute &route,
                       const QString &state, const QString &status, const QString &reason, const QString &phase, quint64 bytesDone,
                       quint64 bytesTotal, const JobCounts &counts = {})
 {
@@ -169,7 +177,8 @@ QVariantMap jobRecord(const QString &id, const QString &kind, const QString &tit
     return {{QStringLiteral("id"), id},
             {QStringLiteral("kind"), kind},
             {QStringLiteral("title"), title},
-            {QStringLiteral("location"), location},
+            {QStringLiteral("from"), route.from},
+            {QStringLiteral("location"), route.location},
             {QStringLiteral("state"), state},
             {QStringLiteral("status"), status},
             {QStringLiteral("reason"), reason},
@@ -194,7 +203,8 @@ QVariantMap jobRecord(const QString &id, const QString &kind, const QString &tit
 QVariantMap endedAsItWas(const QVariantMap &record, const QString &status, const QString &reason, const JobCounts &counts)
 {
     return jobRecord(record.value(QStringLiteral("id")).toString(), record.value(QStringLiteral("kind")).toString(),
-                     record.value(QStringLiteral("title")).toString(), record.value(QStringLiteral("location")).toString(),
+                     record.value(QStringLiteral("title")).toString(),
+                     {record.value(QStringLiteral("from")).toString(), record.value(QStringLiteral("location")).toString()},
                      QStringLiteral("finished"), status, reason,
                      record.value(QStringLiteral("phase")).toString(), record.value(QStringLiteral("bytes_done")).toULongLong(),
                      record.value(QStringLiteral("bytes_total")).toULongLong(), counts);
@@ -799,7 +809,7 @@ void MockGameDataBackend::importVolume(quint64 call, const QString &volume, cons
         job = QStringLiteral("job-%1").arg(++m_jobCount);
         const auto at = [&job, bytes](const QString &state, const QString &status, const QString &reason,
                                       const QString &phase, quint64 done, const JobCounts &counts = {}) {
-            return jobRecord(job, RomImport, QStringLiteral("MOCK USB"), Internal, state, status, reason, phase, done, bytes, counts);
+            return jobRecord(job, RomImport, QStringLiteral("MOCK USB"), {QString(), Internal}, state, status, reason, phase, done, bytes, counts);
         };
         m_jobTarget.clear();
         m_steps.clear();
@@ -986,9 +996,9 @@ void MockGameDataBackend::move(quint64 call, const QVariantMap &filter, const QS
             const auto target = std::find_if(m_locations.cbegin(), m_locations.cend(),
                                              [&location](const DriveLocation &l) { return l.id == location; });
             const QString title = target == m_locations.cend() ? QString() : nameOf(*target);
-            const auto at = [&job, &title, &location, bytes](const QString &state, const QString &status, const QString &reason,
+            const auto at = [&job, &title, route = JobRoute{tally.from, location}, bytes](const QString &state, const QString &status, const QString &reason,
                                                   quint64 done, const JobCounts &counts = {}) {
-                return jobRecord(job, RomMove, title, location, state, status, reason, QStringLiteral("copy"), done, bytes, counts);
+                return jobRecord(job, RomMove, title, route, state, status, reason, QStringLiteral("copy"), done, bytes, counts);
             };
             const QString running = QStringLiteral("running");
             const QString finished = QStringLiteral("finished");
@@ -1170,6 +1180,7 @@ void MockGameDataBackend::listLocations(quint64 call)
                           {QStringLiteral("entries"), inside.entries},
                           {QStringLiteral("needs_system"), inside.needsSystem},
                           {QStringLiteral("bytes"), inside.bytes},
+                          {QStringLiteral("size"), quint64(0)},
                           {QStringLiteral("free"), m_free}});
         for (const DriveLocation &location : std::as_const(m_locations)) {
             const QVariantMap facts = m_driveFacts.value(location.volume);
@@ -1186,6 +1197,7 @@ void MockGameDataBackend::listLocations(quint64 call)
                               {QStringLiteral("entries"), there.entries},
                               {QStringLiteral("needs_system"), there.needsSystem},
                               {QStringLiteral("bytes"), there.bytes},
+                              {QStringLiteral("size"), facts.value(QStringLiteral("size"), MockDriveSize).toULongLong()},
                               {QStringLiteral("free"), freeAt(location.id)}});
         }
     }
@@ -1315,7 +1327,7 @@ void MockGameDataBackend::startCheck(quint64 call, const DriveLocation &location
     const QString job = QStringLiteral("job-%1").arg(++m_jobCount);
     const auto at = [&](const QString &state, const QString &status, const QString &reason, quint64 done,
                         const JobCounts &counts = {}) {
-        return jobRecord(job, RomCheck, nameOf(location), location.id, state, status, reason,
+        return jobRecord(job, RomCheck, nameOf(location), {QString(), location.id}, state, status, reason,
                          QStringLiteral("scan"), done, bytes, counts);
     };
     const QString running = QStringLiteral("running");
