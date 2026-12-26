@@ -3514,18 +3514,18 @@ FocusScope {
                                                                            - (fit.battery ? batteryWidth(chipCount, moreCompact) : 0)))
 
         // Probes of the real fonts, never shown: a chip is budgeted with its percentage in the widest
-        // digit (8) for its number of digits, the "+N" the same, and the name's minimum is six wide
-        // letters, so the budget only errs on the side of fewer chips. The "N more" chip is measured by
+        // digit (`Theme.widestDigits`) for its number of digits, the "+N" and the clock the same, and the name's minimum
+        // is six wide letters, so the budget only errs on the side of fewer chips. The "N more" chip is measured by
         // itself (same component, in the translated language), at one and at two digits.
-        Text { id: probePercent1; visible: false; text: "8%"; font.pixelSize: Theme.typeBody * root.u }
-        Text { id: probePercent2; visible: false; text: "88%"; font.pixelSize: Theme.typeBody * root.u }
-        Text { id: probePercent3; visible: false; text: "888%"; font.pixelSize: Theme.typeBody * root.u }
-        BatteryMore { id: probeMore1; visible: false; count: 8; u: root.u }
-        BatteryMore { id: probeMore2; visible: false; count: 88; u: root.u }
-        BatteryMore { id: probeCompact1; visible: false; count: 8; compact: true; u: root.u }
-        BatteryMore { id: probeCompact2; visible: false; count: 88; compact: true; u: root.u }
+        Text { id: probePercent1; visible: false; text: Theme.widestDigits("0%"); font.pixelSize: Theme.typeBody * root.u }
+        Text { id: probePercent2; visible: false; text: Theme.widestDigits("00%"); font.pixelSize: Theme.typeBody * root.u }
+        Text { id: probePercent3; visible: false; text: Theme.widestDigits("000%"); font.pixelSize: Theme.typeBody * root.u }
+        BatteryMore { id: probeMore1; visible: false; count: 4; u: root.u }
+        BatteryMore { id: probeMore2; visible: false; count: 44; u: root.u }
+        BatteryMore { id: probeCompact1; visible: false; count: 4; compact: true; u: root.u }
+        BatteryMore { id: probeCompact2; visible: false; count: 44; compact: true; u: root.u }
         Text { id: probeName; visible: false; text: "nnnnnn"; font.pixelSize: Theme.typeBody * root.u }
-        Text { id: probeClock; visible: false; text: clock.text.replace(/[0-9]/g, "8"); font: clock.font }
+        Text { id: probeClock; visible: false; text: Theme.widestDigits(clock.text); font: clock.font }
         Icon { id: iconProbe; visible: false; name: "battery_full"; u: root.u }
 
         function chipBudget(device) {

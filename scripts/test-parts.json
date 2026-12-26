@@ -147,6 +147,7 @@
     { "file": "services/ruya-session/tests/shutdown_delay.rs", "part": "rust", "anchor": "env!(\"CARGO_MANIFEST_DIR\")", "reads": ["image/rootfs/usr/lib/systemd/logind.conf.d/50-ruyaos-inhibit-delay.conf"], "why": "the constant DROPIN" },
     { "file": "scripts/dev.ps1", "part": "qt", "anchor": "Join-Path $Repo $", "times": 6, "reads": ["shell/**", "apps/**"], "why": "the folders of $Apps and the CMake projects Update-LUpdateProject gets" },
     { "file": "scripts/dell-perf-bench.sh", "part": "vmlint", "anchor": "${json#", "reads": [], "why": "cuts the root off a path it prints; reads nothing" },
+    { "file": "scripts/lint-vm-checks.ps1", "part": "vmlint", "anchor": "& git -C $Repo rev-parse", "reads": [], "why": "-SelfTest asks where git's index is, to copy it; reads no file of the tree" },
     { "file": "scripts/vm-iso-check.ps1", "part": "vmlint", "anchor": "Join-Path $Root $Path", "reads": [], "why": "the caller's scratch disk, refused outside output\\, which git ignores" },
     { "file": "scripts/vm-queue.ps1", "part": "vmlint", "anchor": "Join-Path $PSScriptRoot $script", "reads": ["scripts/**"], "why": "the check script a queue line names" },
     { "file": "scripts/vm-queue.ps1", "part": "vmlint", "anchor": "Join-Path $Repo $workDisk", "reads": [], "why": "the working disk under output\\, which git ignores" },
