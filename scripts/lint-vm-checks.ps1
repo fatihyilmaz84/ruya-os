@@ -836,6 +836,7 @@ if ($Quick) {
     Write-Host "    SKIPPED (-Quick): test-vm-checks.sh" -ForegroundColor Yellow
 } else {
     # RUY-1968: in the Fedora WSL distribution on Windows (Invoke-LinuxBash, lib-bash.ps1), plain bash on Linux.
+    $global:LinuxNoAnswer = $null
     $out = @(Invoke-LinuxBash (Join-Path $Scripts "test-vm-checks.sh"))
     $code = $LASTEXITCODE
     $out | ForEach-Object { Write-Host "    $_" }
@@ -868,6 +869,11 @@ if ($PSVersionTable.PSEdition -eq "Desktop" -or $IsWindows) {
     }
 }
 
+# The one finding is a WSL that did not answer: no verdict on the fixtures (RUY-2337).
+if ($global:LinuxNoAnswer -and $problems.Count -eq 1) {
+    Write-Host "    VM check lint: NOT RUN, WSL did not answer ($global:LinuxNoAnswer): test-vm-checks.sh has no verdict" -ForegroundColor Yellow
+    exit 3
+}
 if ($problems.Count -gt 0) {
     foreach ($p in $problems) { Write-Host "    $p" -ForegroundColor Yellow }
     Write-Host "    VM check lint: $($problems.Count) finding(s)" -ForegroundColor Red

@@ -310,8 +310,13 @@ try {
     $buildBroke = (-not $cmdMode) -and -not $aborted -and (($out -match 'FAILED: cmake') -or ($rust -and $out -match 'could not compile'))
     if (-not $rust -and -not $cmdMode) { $badName = (-not $aborted) -and ($out -match 'no such test file') }
     $notRun = $Mode -eq "vmchecks" -and -not $Runner -and -not $aborted -and $childExit -eq -1
+    # RUY-2337: dev.ps1 ends 3 (NOT RUN) when a check had no verdict: WSL did not answer, or `docs` left a Linux
+    # self-check out. A red check beside it makes it 1.
+    $noVerdict = ($Mode -eq "docs" -or $Mode -eq "step") -and -not $aborted -and $childExit -eq 3
     if ($Mode -eq "step" -and -not $aborted -and $childExit -eq 2) {
         Write-Host "dev.ps1 step could not run $($Test -join ', ') (the lines above say why): nothing was tested"; $badName = $true
+    } elseif ($noVerdict) {
+        Write-Host "dev.ps1 $Mode ended NOT RUN (the lines above say why): nothing was proven"; $badName = $true
     } elseif ($notRun) {
         Write-Host "test-vm-checks.sh could not run in Linux (the FAIL line above names the fix): nothing was tested"; $badName = $true
     } elseif ($badName) {

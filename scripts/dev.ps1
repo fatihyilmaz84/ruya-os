@@ -83,6 +83,9 @@ $Apps = @(
 )
 $Services = Join-Path $Repo "services"
 $script:Failures = @()
+# The failures that are a WSL that did not answer (RUY-2337): when there are no others, the run ends NOT RUN.
+$script:NoAnswer = @()
+$global:LinuxNoAnswer = $null
 # Git for Windows: the `git` on PATH can be devkitPro's MSYS2 build, which cannot read worktree links.
 $Git = Join-Path $env:ProgramFiles "Git\cmd\git.exe"
 if (-not (Test-Path $Git)) { $Git = "git" }
@@ -103,6 +106,7 @@ function Close-Step {
 }
 function Step([string]$Name) {
     Close-Step
+    $global:LinuxNoAnswer = $null      # lib-bash.ps1 sets it for the step that asked WSL
     Write-Host ""; Write-Host "==> $Name" -ForegroundColor Cyan
     $script:StepName = $Name
     $script:StepStart = $script:Clock.Elapsed.TotalSeconds
@@ -128,7 +132,11 @@ function Write-StageTimes($Steps, [double]$TotalSec) {
 
 function Record([string]$Name, [bool]$Ok) {
     if ($Ok) { Write-Host "    ok: $Name" -ForegroundColor Green }
-    else { Write-Host "    FAILED: $Name" -ForegroundColor Red; $script:Failures += $Name }
+    else {
+        Write-Host "    FAILED: $Name" -ForegroundColor Red; $script:Failures += $Name
+        # Red for every record (a part, the green marker); only the run's verdict tells it apart (RUY-2337).
+        if ($global:LinuxNoAnswer) { $script:NoAnswer += $Name }
+    }
 }
 
 # A locked Windows session (LogonUI running) renders nothing and stalls timers. RUYA_ASSUME_LOCKED=1
@@ -1575,6 +1583,77 @@ function Test-LinuxBash {
     $problems = @($problems | Where-Object { $_ })
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
     Record "Linux bash self-check (Invoke-LinuxBash: a good run in WSL as $LinuxBashUser with its environment, directory and exit code; no distribution, no user, a missing package and WSL compacting are one FAIL line naming the fix; an image build is run beside, never waited for; free-space.ps1 refuses during a full test, RUY-1968, RUY-2092)" (-not $problems)
+}
+
+# RUY-2337: a WSL that does not answer (wsl.exe's own message, here from a stand-in for it: no WSL is asked) is one
+# "NOT RUN Linux bash:" line and no FAIL, in the preflight and in the run; lint-vm-checks.ps1 then ends 3, dev.ps1 ends
+# NOT RUN (exit 3, no ALL GREEN) unless another check is red, and revert-check.ps1 takes that for no verdict. Every other
+# launcher error stays a FAIL.
+function Test-LinuxNoAnswer {
+    if (-not ($PSVersionTable.PSEdition -eq "Desktop" -or $IsWindows)) { return }
+    . (Join-Path $PSScriptRoot "lib-bash.ps1")
+    $problems = @()
+    $timeout = "Foutcode: Wsl/Service/WSAETIMEDOUT"
+    # What the stand-in says and how it exits: before the run (`check`) and in the run.
+    $fake = @{}
+    function wsl.exe {
+        $at = if ($args -contains "check") { "Check" } else { "Run" }
+        $fake["${at}Says"]
+        $global:LASTEXITCODE = $fake["${at}Code"]
+    }
+    $notRun = "    NOT RUN Linux bash: WSL did not answer (WSAETIMEDOUT); run again when the machine is quieter"
+    $cases = @(
+        @{ Name = "no answer before the run"; Check = @($timeout, -1); Run = @("", 0); Code = -1; Want = $notRun; Flag = "WSAETIMEDOUT" },
+        @{ Name = "no answer in the run"; Check = @("", 0); Run = @($timeout, -1); Code = -1; Want = "$timeout|$notRun"; Flag = "WSAETIMEDOUT" },
+        @{ Name = "another launcher error"; Check = @("", 0); Run = @("gone", -1); Code = -1; Want = "gone|    FAIL Linux bash: wsl.exe ended with its launcher's error (-1) during the run (WSL shut down?); run again"; Flag = "" },
+        @{ Name = "a red script"; Check = @("", 0); Run = @("    FAIL WSAETIMEDOUT in a fixture", 7); Code = 7; Want = "    FAIL WSAETIMEDOUT in a fixture"; Flag = "" }
+    )
+    foreach ($c in $cases) {
+        $fake.CheckSays, $fake.CheckCode = $c.Check; $fake.RunSays, $fake.RunCode = $c.Run
+        $global:LinuxNoAnswer = $null
+        $out = @(Invoke-LinuxBash (Join-Path $PSScriptRoot "test-vm-checks.sh") | Where-Object { $_ }); $code = $LASTEXITCODE
+        if ($code -ne $c.Code -or ($out -join "|") -cne $c.Want -or "$global:LinuxNoAnswer" -cne $c.Flag) { $problems += "$($c.Name): exit $code, flag '$global:LinuxNoAnswer', output '$($out -join '|')'" }
+    }
+    $fake.CheckSays, $fake.CheckCode = $timeout, -1
+    $lint = (& (Join-Path $PSScriptRoot "lint-vm-checks.ps1") *>&1 | Out-String -Width 4096); $code = $LASTEXITCODE
+    if ($code -ne 3 -or $lint -notmatch 'VM check lint: NOT RUN' -or $lint -match 'finding\(s\)') { $problems += "lint-vm-checks.ps1 with no answer: exit $code (want 3): $lint" }
+    $global:LinuxNoAnswer = $null
+
+    $oldLockDir = $env:RUYA_LOCK_DIR
+    $dir = ""
+    $fx = ""
+    try {
+        $dir = New-DevFixture "no-answer-check" @'
+function Invoke-Stub([string]$Name) {
+    Step $Name
+    if ($Name -eq "Test-DevDocs") { $global:LinuxNoAnswer = "WSAETIMEDOUT"; Record "a check without an answer" $false; return }
+    Record $Name ($Name -ne "Test-ApiChangelog" -or -not $env:RUYA_FIXTURE_RED)
+}
+
+'@
+        $env:RUYA_LOCK_DIR = Join-Path $dir "output\locks"
+        $null = Save-ScriptFixture $dir
+        foreach ($red in "", "1") {
+            $env:RUYA_FIXTURE_RED = $red
+            try { $text = "$(& powershell.exe -NoProfile -File (Join-Path $dir 'scripts\dev.ps1') docs 2>&1)" -replace '\s+', ' '; $code = $LASTEXITCODE }
+            finally { $env:RUYA_FIXTURE_RED = $null }
+            $want, $says = if ($red) { 1, "FAILED: a check without an answer, Test-ApiChangelog" } else { 3, "NOT RUN: WSL did not answer in: a check without an answer." }
+            if ($code -ne $want -or -not $text.Contains($says) -or $text.Contains("ALL GREEN")) { $problems += "dev.ps1 with no answer (another check red: '$red'): exit $code (want $want): $text" }
+        }
+        $fx = New-RevertCheckFixture "noanswer"
+        [IO.File]::WriteAllText((Join-Path $fx "scripts\dev.ps1"), "Write-Host 'NOT RUN: WSL did not answer'; exit 3`n")
+        $target = Join-Path $fx "scripts\target.txt"
+        [IO.File]::WriteAllText($target, "value=good`n")
+        foreach ($mode in "docs", "step") {
+            $text = (& (Join-Path $fx "scripts\revert-check.ps1") -File $target -Old "value=good" -New "value=bad" -Mode $mode -Test Test-X *>&1 | Out-String -Width 4096); $code = $LASTEXITCODE
+            if ($code -ne 2 -or $text -match 'CAUGHT' -or $text -notmatch 'nothing was proven') { $problems += "revert-check -Mode $mode of a NOT RUN: exit $code (want 2): $text" }
+        }
+    } finally {
+        $env:RUYA_LOCK_DIR = $oldLockDir
+        foreach ($d in $dir, $fx) { if ($d) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } }
+    }
+    if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
+    Record "WSL no answer self-check (NOT RUN, never green and not red: Invoke-LinuxBash, lint-vm-checks.ps1, dev.ps1 and revert-check.ps1; another launcher error and a red check stay red, RUY-2337)" (-not $problems)
 }
 
 # RUY-1217: the gate proves its own run. The lint's quick mode (it skips test-vm-checks.sh, the minutes) is for the
@@ -3332,6 +3411,7 @@ function Test-VmChecks {
     $code = $LASTEXITCODE
     $lines | ForEach-Object { Write-Host $_ }
     $problems = @(Get-VmLintProblem ($lines -join "`n") $code)
+    if ($code -eq 1) { $global:LinuxNoAnswer = $null }      # the lint has findings beside it: red
     if ($problems) { Write-Host "    VM check lint is not a complete run: $($problems -join '; ')" -ForegroundColor Yellow }
     Record "VM check lint" (-not $problems)
 }
@@ -4060,6 +4140,8 @@ function Test-ScriptSelfChecks {
     Test-FindBash
     Step "Linux bash self-check (RUY-1968)"
     Test-LinuxBash
+    Step "WSL no answer self-check (RUY-2337)"
+    Test-LinuxNoAnswer
     Step "VM check runner self-check (RUY-1393)"
     Test-VmCheckRunner
     Step "VM check lint verdict and quick-switch lint (RUY-1217)"
@@ -4922,6 +5004,10 @@ if ($Command -ne "run" -and $script:StepTimes.Count -gt 0) {
     if ($Command -eq "test" -or $Command -eq "shots") { Write-StageTimes $script:StepTimes $script:Clock.Elapsed.TotalSeconds }
 }
 foreach ($p in @(if ($script:PartPlan) { Format-PartPlan $script:PartPlan })) { if ($p -like "REUSED *") { Write-Host $p -ForegroundColor Yellow } }
+if ($script:Failures.Count -gt 0 -and $script:Failures.Count -eq $script:NoAnswer.Count) {
+    Write-Host "NOT RUN: WSL did not answer in: $($script:Failures -join ', '). No verdict on these (exit $HostLockNotRunExit); run again." -ForegroundColor Yellow
+    exit $HostLockNotRunExit
+}
 if ($script:Failures.Count -gt 0) {
     Write-Host "FAILED: $($script:Failures -join ', ')" -ForegroundColor Red
     if ($Command -eq "qml") { Write-Host $PartialBanner -ForegroundColor Yellow }
