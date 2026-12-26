@@ -13,7 +13,7 @@
 # One run at a time per checkout: while the process of the record is alive, a second run is refused (exit 2).
 # Exit code 0 = the mutation was caught (at least one test failed, or the child exited non-zero or died on a terminating
 # error: "child aborted"), 1 = the child finished and nothing failed (the test cannot fail),
-# 2 = the mutation could not be applied (or a -Test name is not a test file). Run it from the checkout (worktree) that holds the change.
+# 2 = the mutation could not be applied (an empty -Old or -New, or a -Test name that is not a test file). Run it from the checkout (worktree) that holds the change.
 #
 #   .\scripts\revert-check.ps1 -File shell\src\usage\Usage.cpp -Old 'if (profile != activeProfile())' -New 'if (false)'
 # -Test tst_usage[,tst_x]: step 2 runs only those test files (`dev.ps1 qml`) instead of `dev.ps1 shell`,
@@ -54,8 +54,10 @@
 [CmdletBinding(DefaultParameterSetName = "Check", PositionalBinding = $true)]
 param(
     [Parameter(Mandatory = $true, ParameterSetName = "Check")][string]$File,
-    [Parameter(Mandatory = $true, ParameterSetName = "Check")][string]$Old,
-    [Parameter(Mandatory = $true, ParameterSetName = "Check")][string]$New,
+    # [AllowEmptyString()]: an empty value is refused below with exit 2. Refused by the parameter binder instead, the
+    # call leaves $LASTEXITCODE as it was, so a batch read the previous check's 0 as CAUGHT (RUY-2337).
+    [Parameter(Mandatory = $true, ParameterSetName = "Check")][AllowEmptyString()][string]$Old,
+    [Parameter(Mandatory = $true, ParameterSetName = "Check")][AllowEmptyString()][string]$New,
     # Only restore what a killed run left in this checkout.
     [Parameter(Mandatory = $true, ParameterSetName = "Restore")][switch]$Restore,
     [string[]]$Test = @(),
@@ -108,6 +110,9 @@ if ($Restore) {
     exit 0
 }
 
+if (-not $Old -or -not $New) {
+    Write-Host "-Old and -New must not be empty (to take a text out, replace it with a space or a comment): nothing was tested"; exit 2
+}
 if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { Write-Host "no such file: $Path"; exit 2 }
 if (-not $owner -and -not $Runner) { Write-Host "$Path is in no checkout"; exit 2 }
 $rel = [IO.Path]::GetFullPath($Path).Substring([IO.Path]::GetFullPath($Repo).TrimEnd('\').Length).TrimStart('\')

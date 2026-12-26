@@ -1003,8 +1003,17 @@ function Test-RevertCheckPiping {
     $null = & $script -File $otherFile -Old "value=good" -New "value=bad" -Runner $runner *>&1 | Out-String
     $code = $LASTEXITCODE
     if ($code -ne 2 -or (Get-Content -Raw -LiteralPath $otherFile) -ne "value=good`n") { $ok = $false; Write-Host "    file in another checkout: exit $code (want 2) or it was changed" -ForegroundColor Yellow }
+    # RUY-2337: an empty -New or -Old is exit 2 with no verdict, and sets $LASTEXITCODE: after a check that was
+    # CAUGHT (0), a batch that reads it does not take that 0 for this one.
+    foreach ($empty in @(@{ Old = "value=good"; New = "" }, @{ Old = ""; New = "value=bad" })) {
+        $global:LASTEXITCODE = 0
+        $text = $(try { & $script -File $target @empty -Runner $runner -Test tst_fixture -LogDir $fx *>&1 | Out-String -Width 4096 } catch { "$_" })
+        if ($LASTEXITCODE -ne 2 -or $text -match 'CAUGHT' -or $text -notmatch 'must not be empty' -or (Get-Content -Raw -LiteralPath $target) -ne "value=good`n") {
+            $ok = $false; Write-Host "    empty -Old '$($empty.Old)' -New '$($empty.New)': exit $LASTEXITCODE (want 2), output: $text" -ForegroundColor Yellow
+        }
+    }
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
-    Record "revert-check self-check (CAUGHT / NOT CAUGHT is the same plain and piped through Select-Object -Last 3; paths resolve against the caller, RUY-765)" $ok
+    Record "revert-check self-check (CAUGHT / NOT CAUGHT is the same plain and piped through Select-Object -Last 3; paths resolve against the caller, RUY-765; an empty -Old or -New is exit 2, RUY-2337)" $ok
 }
 
 # RUY-752: a revert-check run that is killed cannot restore its mutation in a `finally`, so the next run applies
