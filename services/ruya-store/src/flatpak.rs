@@ -5,19 +5,20 @@
 //! (`transaction.rs`, RUY-28: the command prints no bytes, and with `--noninteractive` no
 //! progress at all).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::{BufRead, Cursor};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::app::JobStatus;
 use crate::refused::RefusedFor;
 use ruya_flatpak::reserved::{ref_id, Reserved, ReservedRefs, SHARED_POINT_REMOTE};
+use serde::{Deserialize, Serialize};
 
 /// An app a remote offers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteApp {
     pub id: String,
-    pub remote: String,
     pub branch: String,
     pub installed_size: u64,
     /// Bytes an install downloads; 0 when flatpak printed none.
@@ -43,15 +44,17 @@ pub struct InstalledApp {
 pub struct RemoteInfo {
     pub name: String,
     pub title: String,
+    /// Its address: a name whose address is another one is another source.
+    pub url: String,
     pub enabled: bool,
     /// Commits and metadata are verified with a GPG key.
     pub signed: bool,
 }
 
 /// The AppStream catalogue flatpak keeps for a remote.
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Appstream {
-    pub xml: String,
+    /// The document, read as it is parsed (Flathub's is 54 MB).
+    pub xml: Box<dyn BufRead + Send>,
     /// The directory of the `<size>x<size>` icon folders.
     pub icon_base: String,
 }
@@ -292,6 +295,8 @@ pub enum FlatpakError {
     DiskFull(String),
     /// Not Flatpak's: the ready hook refused what the app asks for.
     Refused(RefusedFor, String),
+    /// Not Flatpak's either: the app asks for a high-risk permission no admin approved.
+    Unapproved(String),
     /// The transaction stopped because `Cancel::cancel` was called (a pause or a cancel).
     Cancelled,
     Other(String),
@@ -306,6 +311,7 @@ impl FlatpakError {
             FlatpakError::MissingRuntime(_) => JobStatus::MissingRuntime,
             FlatpakError::DiskFull(_) => JobStatus::DiskFull,
             FlatpakError::Refused(..) => JobStatus::Refused,
+            FlatpakError::Unapproved(_) => JobStatus::Forbidden,
             FlatpakError::Other(_) => JobStatus::Failed,
         }
     }
@@ -320,6 +326,7 @@ impl FlatpakError {
             }
             FlatpakError::DiskFull(_)
             | FlatpakError::Refused(..)
+            | FlatpakError::Unapproved(_)
             | FlatpakError::Signature(_)
             | FlatpakError::Cancelled => false,
         }
@@ -334,6 +341,7 @@ impl FlatpakError {
             | FlatpakError::MissingRuntime(text)
             | FlatpakError::DiskFull(text)
             | FlatpakError::Refused(_, text)
+            | FlatpakError::Unapproved(text)
             | FlatpakError::Other(text) => {
                 if text.trim().is_empty() {
                     SILENT
@@ -414,7 +422,7 @@ pub struct Deploy {
 }
 
 /// An installed app a remote has a newer commit for (`Flatpak::updates`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AvailableUpdate {
     pub id: String,
     /// The newer commit as `flatpak remote-ls` prints it: its first digits ("" when not printed).
@@ -523,14 +531,21 @@ pub type Ready<'a> = dyn FnMut(&Deploy) -> Result<(), FlatpakError> + 'a;
 
 /// Everything the store does to Flatpak. Blocking; the caller keeps it off the async executor.
 pub trait Flatpak: Send + Sync {
-    /// The apps the enabled remotes offer.
-    fn remote_apps(&self) -> Result<Vec<RemoteApp>, String>;
+    /// The apps `remote` offers now, asked of the remote itself; an error when it cannot be read.
+    /// Flatpak's own cached list is no substitute: every transaction empties that cache at its end
+    /// (OSTree's prune drops it), so what the last good read said is kept by the service (`last_read.rs`).
+    fn remote_apps(&self, remote: &str) -> Result<Vec<RemoteApp>, String>;
     fn installed(&self) -> Result<Vec<InstalledApp>, String>;
     /// The installed apps a newer commit exists for.
     fn updates(&self) -> Result<Vec<AvailableUpdate>, String>;
     fn remotes(&self) -> Result<Vec<RemoteInfo>, String>;
+    /// The AppStream data flatpak has on the disk for `remote`.
     fn appstream(&self, remote: &str) -> Option<Appstream>;
-    /// The Flatpak `metadata` file of an app in a remote (its permissions).
+    /// Names the version of that data; another name is other data. `None` without any.
+    fn appstream_version(&self, remote: &str) -> Option<String>;
+    /// The Flatpak `metadata` file of an app in a remote (its permissions), asked of the remote itself.
+    /// `None` when it cannot be read; the installed version's is no substitute, an update may ask for
+    /// more.
     fn metadata(&self, remote: &str, id: &str) -> Option<String>;
     /// The `metadata` file of the installed version of an app: the one Flatpak runs, read from the
     /// installation (no process).
@@ -569,6 +584,38 @@ pub trait Flatpak: Send + Sync {
     /// withdrawals), whole and at once; "" removes it. `flatpak override` cannot write a whole
     /// keyfile, so this writes Flatpak's file itself.
     fn write_override(&self, id: &str, keyfile: &str) -> Result<(), String>;
+}
+
+/// The longest a `flatpak` command may take, in seconds: a caller waits for its answer (`Install` reads the
+/// app's metadata from the remote before it answers), and a remote can keep a connection open and say nothing.
+/// The two that fetch whole lists get more.
+fn limit_s(args: &[&str]) -> u32 {
+    match args.first() {
+        Some(&("remote-ls" | "update")) => 600,
+        _ => 60,
+    }
+}
+
+/// The command line of a `flatpak` command that ends within its limit, by coreutils' `timeout`: it stops the
+/// command and what the command started.
+pub fn limited(args: &[&str]) -> (&'static str, Vec<String>) {
+    let limit = limit_s(args).to_string();
+    let own = ["--kill-after=5", &limit, "flatpak"];
+    let line = own.iter().chain(args).map(|&arg| arg.to_owned());
+    ("timeout", line.collect())
+}
+
+/// What the end of a [`limited`] command says: stdout on success, the error text on a failure. At the limit
+/// `timeout` exits with 124, or dies of the SIGKILL it sends (no code).
+pub fn answer(args: &[&str], code: Option<i32>, out: &[u8], err: &[u8]) -> Result<String, String> {
+    match code {
+        Some(0) => Ok(String::from_utf8_lossy(out).into_owned()),
+        Some(124) | None => {
+            let (what, limit) = (args.first().unwrap_or(&""), limit_s(args));
+            Err(format!("flatpak {what}: no answer within {limit} s"))
+        }
+        Some(_) => Err(String::from_utf8_lossy(err).trim().to_owned()),
+    }
 }
 
 /// Maps the error text of `flatpak` to what the user can do about it. The first match wins, the
@@ -659,29 +706,46 @@ fn rows(output: &str) -> impl Iterator<Item = Vec<&str>> {
         .map(|l| l.split('\t').map(str::trim).collect())
 }
 
-/// `flatpak remote-ls --app --columns=application,origin,branch,installed-size,download-size`. An app in several
-/// branches is listed once, `stable` first.
+/// `flatpak remote-ls --app --columns=application,branch,installed-size,download-size <remote>`. An
+/// app in several branches is listed once, `stable` first.
 pub fn parse_remote_ls(output: &str) -> Vec<RemoteApp> {
     let mut apps: Vec<RemoteApp> = Vec::new();
+    let mut places: HashMap<String, usize> = HashMap::new();
     for row in rows(output) {
-        let [id, remote, branch, size, ..] = row[..] else {
+        let [id, branch, size, ..] = row[..] else {
             continue;
         };
-        let download = row.get(4).copied().unwrap_or("");
+        let download = row.get(3).copied().unwrap_or("");
         let app = RemoteApp {
             id: id.to_owned(),
-            remote: remote.to_owned(),
             branch: branch.to_owned(),
             installed_size: parse_size(size),
             download_size: parse_size(download),
         };
-        match apps.iter_mut().find(|a| a.id == app.id) {
-            Some(known) if known.branch != "stable" && app.branch == "stable" => *known = app,
-            Some(_) => {}
-            None => apps.push(app),
+        match places.get(id) {
+            Some(&at) => {
+                if apps[at].branch != "stable" && app.branch == "stable" {
+                    apps[at] = app;
+                }
+            }
+            None => {
+                places.insert(app.id.clone(), apps.len());
+                apps.push(app);
+            }
         }
     }
     apps
+}
+
+/// Takes back the error of `Flatpak::update_appstream` that says only that the remote has no AppStream
+/// data (a `.play` remote has none). Flatpak says it of a remote it cannot reach too, so the caller
+/// has read the remote first.
+pub fn no_appstream_offered(err: String) -> Result<(), String> {
+    if err.contains("No such ref 'appstream") {
+        Ok(())
+    } else {
+        Err(err)
+    }
 }
 
 /// `flatpak list --app --columns=application,branch,origin,size,version,active`.
@@ -711,13 +775,13 @@ pub fn parse_updates(output: &str) -> Vec<AvailableUpdate> {
         .collect()
 }
 
-/// `flatpak remotes --columns=name,title,options`; `options` is a comma list ("system",
+/// `flatpak remotes --columns=name,title,url,options`; `options` is a comma list ("system",
 /// "disabled", "no-gpg-verify", ...).
 pub fn parse_remotes(output: &str) -> Vec<RemoteInfo> {
     rows(output)
         .filter(|row| !row[0].is_empty())
         .map(|row| {
-            let options = row.get(2).copied().unwrap_or("");
+            let options = row.get(3).copied().unwrap_or("");
             let has = |o: &str| options.split(',').any(|x| x.trim() == o);
             RemoteInfo {
                 name: row[0].to_owned(),
@@ -726,6 +790,7 @@ pub fn parse_remotes(output: &str) -> Vec<RemoteInfo> {
                     .filter(|t| !t.is_empty())
                     .unwrap_or(&row[0])
                     .to_string(),
+                url: row.get(2).copied().unwrap_or("").to_owned(),
                 enabled: !has("disabled"),
                 signed: !has("no-gpg-verify"),
             }
@@ -742,14 +807,20 @@ pub struct FakeFlatpak {
 #[derive(Default)]
 struct FakeState {
     remotes: Vec<RemoteInfo>,
-    available: Vec<RemoteApp>,
+    /// What each remote offers, by the remote's name.
+    available: Vec<(String, RemoteApp)>,
+    /// The remotes that cannot be reached.
+    unreachable: BTreeSet<String>,
+    /// How many times a remote was asked for its apps.
+    remote_reads: usize,
+    /// How many times a remote's AppStream data was opened.
+    appstream_reads: usize,
     installed: Vec<InstalledApp>,
     /// The newer commit of each app that has an update, in full.
     updates: BTreeMap<String, String>,
-    appstream: HashMap<String, Appstream>,
+    appstream: HashMap<String, String>,
     /// What `update_appstream` fetches, per remote.
-    appstream_fresh: HashMap<String, Appstream>,
-    appstream_offline: bool,
+    appstream_fresh: HashMap<String, String>,
     appstream_updates: Vec<String>,
     metadata: HashMap<String, String>,
     installed_metadata: HashMap<String, String>,
@@ -761,6 +832,8 @@ struct FakeState {
     installed_reads: usize,
     /// Runs once, right after the next `installed()` read, with the state unlocked.
     after_installed: Option<Box<dyn FnOnce() + Send>>,
+    /// Runs once, right after the next `updates()` read, with the state unlocked.
+    after_updates: Option<Box<dyn FnOnce() + Send>>,
     /// What the next transactions report, step by step, and the download size they know.
     steps: Vec<Step>,
     total: u64,
@@ -861,23 +934,21 @@ impl FakeFlatpak {
     }
 
     pub fn with_remote(self, name: &str, title: &str, signed: bool) -> Self {
-        self.state().remotes.push(RemoteInfo {
+        let mut state = self.state();
+        state.remotes.retain(|r| r.name != name);
+        state.remotes.push(RemoteInfo {
             name: name.to_owned(),
             title: title.to_owned(),
+            url: format!("https://example.org/{name}"),
             enabled: true,
             signed,
         });
+        drop(state);
         self
     }
 
     pub fn with_app(self, remote: &str, id: &str, size: u64) -> Self {
-        self.state().available.push(RemoteApp {
-            id: id.to_owned(),
-            remote: remote.to_owned(),
-            branch: "stable".to_owned(),
-            installed_size: size,
-            download_size: 0,
-        });
+        self.offer(remote, id, size);
         self
     }
 
@@ -897,9 +968,11 @@ impl FakeFlatpak {
     }
 
     pub fn with_download_size(self, id: &str, bytes: u64) -> Self {
-        for a in self.state().available.iter_mut().filter(|a| a.id == id) {
+        let mut state = self.state();
+        for (_, a) in state.available.iter_mut().filter(|(_, a)| a.id == id) {
             a.download_size = bytes;
         }
+        drop(state);
         self
     }
 
@@ -923,32 +996,89 @@ impl FakeFlatpak {
     }
 
     pub fn with_appstream(self, remote: &str, xml: &str) -> Self {
-        self.state().appstream.insert(
-            remote.to_owned(),
-            Appstream {
-                xml: xml.to_owned(),
-                icon_base: format!("/icons/{remote}"),
-            },
-        );
+        self.state()
+            .appstream
+            .insert(remote.to_owned(), xml.to_owned());
         self
     }
 
     /// The AppStream data a successful `update_appstream` of `remote` fetches.
     pub fn with_fresh_appstream(self, remote: &str, xml: &str) -> Self {
-        self.state().appstream_fresh.insert(
-            remote.to_owned(),
-            Appstream {
-                xml: xml.to_owned(),
-                icon_base: format!("/icons/{remote}"),
-            },
-        );
+        self.state()
+            .appstream_fresh
+            .insert(remote.to_owned(), xml.to_owned());
         self
     }
 
-    /// `update_appstream` fails, as without a network.
+    /// No remote can be reached, as without a network.
     pub fn offline(self) -> Self {
-        self.state().appstream_offline = true;
+        self.set_online(false);
         self
+    }
+
+    /// The network of every remote there is now.
+    pub fn set_online(&self, online: bool) {
+        let mut state = self.state();
+        state.updates_fail = !online;
+        state.unreachable = if online {
+            BTreeSet::new()
+        } else {
+            state.remotes.iter().map(|r| r.name.clone()).collect()
+        };
+    }
+
+    /// `remote` alone cannot be reached.
+    pub fn lose_remote(&self, remote: &str) {
+        self.state().unreachable.insert(remote.to_owned());
+    }
+
+    /// Another source has the name `remote` from now on (removed and added again outside the Store).
+    /// The AppStream data on the disk stays, as Flatpak leaves it.
+    pub fn replace_remote(&self, remote: &str, url: &str) {
+        let mut state = self.state();
+        state.available.retain(|(name, _)| name != remote);
+        for r in state.remotes.iter_mut().filter(|r| r.name == remote) {
+            url.clone_into(&mut r.url);
+        }
+    }
+
+    /// `flatpak remote-modify --disable` or `--enable`.
+    pub fn enable_remote(&self, remote: &str, enabled: bool) {
+        let mut state = self.state();
+        for r in state.remotes.iter_mut().filter(|r| r.name == remote) {
+            r.enabled = enabled;
+        }
+    }
+
+    /// `flatpak remote-delete`: its AppStream data goes with it.
+    pub fn delete_remote(&self, remote: &str) {
+        let mut state = self.state();
+        state.remotes.retain(|r| r.name != remote);
+        state.available.retain(|(name, _)| name != remote);
+        state.appstream.remove(remote);
+    }
+
+    /// Runs `hook` once, right after the next `updates()` answered (the end of a read of the remotes),
+    /// with the state unlocked.
+    pub fn after_next_updates(&self, hook: impl FnOnce() + Send + 'static) {
+        self.state().after_updates = Some(Box::new(hook));
+    }
+
+    /// `remote` offers `id` from now on.
+    pub fn offer(&self, remote: &str, id: &str, size: u64) {
+        let app = RemoteApp {
+            id: id.to_owned(),
+            branch: "stable".to_owned(),
+            installed_size: size,
+            download_size: 0,
+        };
+        self.state().available.push((remote.to_owned(), app));
+    }
+
+    /// (how often a remote was asked for its apps, how often AppStream data was opened).
+    pub fn catalogue_reads(&self) -> (usize, usize) {
+        let state = self.state();
+        (state.remote_reads, state.appstream_reads)
     }
 
     pub fn appstream_updates(&self) -> Vec<String> {
@@ -1029,7 +1159,7 @@ impl FakeFlatpak {
 
     /// The remote no longer offers the app (it was removed from the source).
     pub fn remove_available(&self, id: &str) {
-        self.state().available.retain(|a| a.id != id);
+        self.state().available.retain(|(_, a)| a.id != id);
     }
 
     /// The next transaction fails with this error (once).
@@ -1149,8 +1279,8 @@ impl FakeFlatpak {
                 let size = state
                     .available
                     .iter()
-                    .find(|a| a.id == *id)
-                    .map_or(0, |a| a.installed_size);
+                    .find(|(_, a)| a.id == *id)
+                    .map_or(0, |(_, a)| a.installed_size);
                 if !state.installed.iter().any(|a| a.id == *id) {
                     state.installed.push(fake_installed(remote, id, size));
                 }
@@ -1317,8 +1447,14 @@ fn fake_override(keyfile: &str, args: &[String]) -> String {
 }
 
 impl Flatpak for FakeFlatpak {
-    fn remote_apps(&self) -> Result<Vec<RemoteApp>, String> {
-        Ok(self.state().available.clone())
+    fn remote_apps(&self, remote: &str) -> Result<Vec<RemoteApp>, String> {
+        let mut state = self.state();
+        state.remote_reads += 1;
+        if state.unreachable.contains(remote) {
+            return Err("Could not connect to server".to_owned());
+        }
+        let of_it = state.available.iter().filter(|(name, _)| name == remote);
+        Ok(of_it.map(|(_, app)| app.clone()).collect())
     }
 
     fn installed(&self) -> Result<Vec<InstalledApp>, String> {
@@ -1337,7 +1473,7 @@ impl Flatpak for FakeFlatpak {
     }
 
     fn updates(&self) -> Result<Vec<AvailableUpdate>, String> {
-        let state = self.state();
+        let mut state = self.state();
         if state.updates_fail {
             return Err("Unable to connect".to_owned());
         }
@@ -1346,7 +1482,13 @@ impl Flatpak for FakeFlatpak {
             id: id.clone(),
             commit: commit.chars().take(12).collect(),
         };
-        Ok(state.updates.iter().map(listed).collect())
+        let list = state.updates.iter().map(listed).collect();
+        let hook = state.after_updates.take();
+        drop(state);
+        if let Some(hook) = hook {
+            hook();
+        }
+        Ok(list)
     }
 
     fn remotes(&self) -> Result<Vec<RemoteInfo>, String> {
@@ -1354,11 +1496,22 @@ impl Flatpak for FakeFlatpak {
     }
 
     fn appstream(&self, remote: &str) -> Option<Appstream> {
+        let mut state = self.state();
+        state.appstream_reads += 1;
+        state.appstream.get(remote).map(|xml| Appstream {
+            xml: Box::new(Cursor::new(xml.clone())),
+            icon_base: format!("/icons/{remote}"),
+        })
+    }
+
+    fn appstream_version(&self, remote: &str) -> Option<String> {
         self.state().appstream.get(remote).cloned()
     }
 
-    fn metadata(&self, _remote: &str, id: &str) -> Option<String> {
-        self.state().metadata.get(id).cloned()
+    fn metadata(&self, remote: &str, id: &str) -> Option<String> {
+        let state = self.state();
+        let there = !state.unreachable.contains(remote);
+        there.then(|| state.metadata.get(id).cloned()).flatten()
     }
 
     fn installed_metadata(&self, id: &str) -> Option<String> {
@@ -1377,11 +1530,17 @@ impl Flatpak for FakeFlatpak {
     fn update_appstream(&self, remote: &str) -> Result<(), String> {
         let mut state = self.state();
         state.appstream_updates.push(remote.to_owned());
-        if state.appstream_offline {
+        if state.unreachable.contains(remote) {
             return Err("unable to connect".to_owned());
         }
         if let Some(fresh) = state.appstream_fresh.get(remote).cloned() {
             state.appstream.insert(remote.to_owned(), fresh);
+        }
+        // Flatpak's words for a remote that describes nothing (flatpak 1.18).
+        if !state.appstream.contains_key(remote) {
+            return Err(format!(
+                "No such ref 'appstream2/x86_64' in remote {remote}"
+            ));
         }
         Ok(())
     }
@@ -1399,8 +1558,10 @@ impl Flatpak for FakeFlatpak {
             // As libflatpak: an install needs the ref in the remote; an update, a rollback and a
             // remove find the installed ref as `transaction.rs` does.
             let missing = match op {
-                Operation::Install { id, .. } => (!state.available.iter().any(|a| a.id == *id))
-                    .then(|| FlatpakError::Other(format!("error: {id} not found"))),
+                Operation::Install { id, .. } => {
+                    (!state.available.iter().any(|(_, a)| a.id == *id))
+                        .then(|| FlatpakError::Other(format!("error: {id} not found")))
+                }
                 Operation::Update { id }
                 | Operation::Rollback { id, .. }
                 | Operation::Uninstall { id, .. } => {
@@ -1619,6 +1780,7 @@ impl Flatpak for FakeFlatpak {
         state.remotes.push(RemoteInfo {
             name: name.to_owned(),
             title: name.to_owned(),
+            url: url.to_owned(),
             enabled: true,
             signed: true,
         });
@@ -1638,6 +1800,40 @@ mod tests {
             skipped,
             metadata: metadata.map(str::to_owned),
             commit: "c2".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_command_ends_within_its_limit_and_says_so() {
+        let ask = [
+            "remote-info",
+            "--system",
+            "--show-metadata",
+            "flathub",
+            "org.a.B",
+        ];
+        let (program, line) = limited(&ask);
+        assert_eq!(program, "timeout");
+        assert_eq!(line[..3], ["--kill-after=5", "60", "flatpak"]);
+        assert_eq!(line[3..], ask);
+        assert_eq!(limited(&["remote-ls", "flathub"]).1[1], "600");
+        assert_eq!(limited(&["update", "--appstream"]).1[1], "600");
+
+        assert_eq!(
+            answer(&ask, Some(0), b"[Application]", b"a warning"),
+            Ok("[Application]".into())
+        );
+        assert_eq!(
+            answer(&ask, Some(1), b"half", b"error: no\n"),
+            Err("error: no".into())
+        );
+        // It ended at the limit by itself, or was killed.
+        for code in [Some(124), None] {
+            let late = answer(&ask, code, b"half", b"");
+            assert_eq!(
+                late,
+                Err("flatpak remote-info: no answer within 60 s".into())
+            );
         }
     }
 
@@ -2077,7 +2273,8 @@ mod tests {
 
     #[test]
     fn remote_ls_dedupes_branches_preferring_stable() {
-        let out = "org.a.One\truya\tbeta\t1 MB\norg.a.One\truya\tstable\t2 MB\norg.a.Two\truya\tstable\t5 kB\n\nshort\n";
+        let out =
+            "org.a.One\tbeta\t1 MB\norg.a.One\tstable\t2 MB\norg.a.Two\tstable\t5 kB\n\nshort\n";
         let apps = parse_remote_ls(out);
         assert_eq!(apps.len(), 2);
         assert_eq!(apps[0].branch, "stable");
@@ -2087,7 +2284,7 @@ mod tests {
 
     #[test]
     fn remote_ls_reads_the_download_size_column() {
-        let out = "org.a.One\truya\tstable\t2 MB\t1.5 MB\norg.a.Two\truya\tstable\t5 kB\t\norg.a.Three\truya\tstable\t5 kB\n";
+        let out = "org.a.One\tstable\t2 MB\t1.5 MB\norg.a.Two\tstable\t5 kB\t\norg.a.Three\tstable\t5 kB\n";
         let apps = parse_remote_ls(out);
         assert_eq!(apps[0].download_size, 1_500_000);
         assert_eq!(apps[1].download_size, 0, "empty column: unknown");
@@ -2126,13 +2323,15 @@ mod tests {
         assert_eq!(updates[1].id, "org.a.Two");
         assert!(!updates[1].is_commit("0123456789abcdef"), "not known");
         let remotes = parse_remotes(
-            "ruya\tRuyaOS\tsystem\nflathub\t\tsystem,disabled\nraw\tRaw\tsystem,no-gpg-verify\n",
+            "ruya\tRuyaOS\thttps://ruyaos.org/r\tsystem\nflathub\t\thttps://dl.flathub.org/repo/\tsystem,disabled\n\
+             raw\tRaw\t\tsystem,no-gpg-verify\n",
         );
         assert_eq!(
             remotes[0],
             RemoteInfo {
                 name: "ruya".into(),
                 title: "RuyaOS".into(),
+                url: "https://ruyaos.org/r".into(),
                 enabled: true,
                 signed: true
             }

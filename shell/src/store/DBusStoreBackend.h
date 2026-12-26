@@ -22,9 +22,9 @@ public:
     bool isMock() const override { return false; }
     void refresh() override;
     void search(const QString &query, bool gamepadOnly, uint limit) override;
-    void install(const QString &id) override;
+    void install(const QString &id, const QString &adminId, const QString &adminPin, const QStringList &seen) override;
     void uninstall(const QString &id, bool deleteData) override;
-    void update(const QString &id) override;
+    void update(const QString &id, const QString &adminId, const QString &adminPin, const QStringList &seen) override;
     void getApp(const QString &id) override;
     void listJobs() override;
     void getPermissions(const QString &id) override;

@@ -654,7 +654,8 @@ Item {
             compare(tc.shell.focusRepairs, 0)
         }
 
-        // Install pressed before the app's details are in: the admin's PIN pad they lead to waits for the page's focus.
+        // Install pressed before the app's details are in, which come under the prompt: no PIN pad then, and none when the
+        // prompt goes. The PIN is asked for what the page shows by now, at the next press.
         function test_an_install_that_waits_for_the_details_under_it() {
             signIn()
             Profiles.switchTo("p2", "")
@@ -674,6 +675,10 @@ Item {
             verifyKept("the details came")
             verify(!find("detailPinPad").shown, "no PIN pad under it")
             notNow()
+            tryVerify(() => page.activeFocus && !page.actionPending, 2000)
+            verify(!find("detailPinPad").shown, "not without another press")
+            tryVerify(() => find("detailPressAgain").visible, 2000)
+            page.press("install")
             tryVerify(() => find("detailPinPad").shown && inside(focusItem(), "detailPinPad"), 2000, "the PIN pad, not " + focusItem())
             keyClick(Qt.Key_Escape)
             tryVerify(() => !find("detailPinPad").shown && page.activeFocus, 2000)

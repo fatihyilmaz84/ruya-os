@@ -3268,6 +3268,56 @@ expect_contains "only a microphone runs: FAIL" "$out" "AUDIO_AUDIBLE_FAIL (no pl
 out="$(audiblerun "Translate ID error" "$runs" closed closed)"
 expect_contains "no default sink: FAIL" "$out" "AUDIO_AUDIBLE_FAIL (the default sink: Translate ID error)"
 
+# --- vm-audio-check.sh session_check (RUY-2325): the card stays when the compositor's session changes -------------
+echo "vm-audio-check.sh: session_check, the output listed and no refused card"
+# $1 = the journal's lines, $2 = the output in use (empty: none), $3 = refused: no start works; same: no new session.
+sessionrun() {
+    (
+        export VM_CHECK_LIB_ONLY=1
+        id() { echo 972; }
+        # shellcheck disable=SC1090
+        . "$here/vm-audio-check.sh"
+        : > "$aud/starts"
+        sleep() { :; }
+        systemctl() { [ "$how" != refused ] || return 1; echo "$*" >> "$aud/starts"; }
+        loginctl() { if [ "$how" = same ]; then echo 1; else echo "$(($(wc -l < "$aud/starts") + 1))"; fi; }
+        journalctl() { printf '%s\n' "$lines"; }
+        pick_output() { [ -z "$listed" ] || echo "$listed true true"; }
+        lines="$1" listed="$2" how="${3:-}"
+        session_check 3
+        echo "starts: $(grep -cx 'restart ruya-compositor@tty1.service' "$aud/starts")"
+    ) 2>&1
+}
+denied="spa.alsa: Error opening low-level control device 'hw:0': Permission denied"
+out="$(sessionrun "spa.bluez5.native: RegisterProfile() failed" speaker)"
+expect_contains "listed, never refused: OK" "$out" "AUDIO_SESSION_OK (3 starts of the compositor)"
+expect_contains "the compositor starts three times" "$out" "starts: 3"
+out="$(sessionrun "$denied"$'\n'"$denied" speaker)"
+expect_contains "refused, though it is back: FAIL" "$out" "AUDIO_SESSION_FAIL ( start 1: the card was refused 2 times; start 2:"
+out="$(sessionrun "" "")"
+expect_contains "no output listed: FAIL" "$out" "AUDIO_SESSION_FAIL ( start 1: no output is listed as in use;"
+out="$(sessionrun "" speaker refused)"
+expect_contains "a start refused: FAIL" "$out" "AUDIO_SESSION_FAIL ( start 1: the compositor did not start; start 1: the seat has no new session;"
+out="$(sessionrun "" speaker same)"
+expect_contains "the old session stays: FAIL" "$out" "AUDIO_SESSION_FAIL ( start 1: the seat has no new session; start 2:"
+# $1 = the nodes that are not the group's, $2 = its members, $3 = the cards.
+nodesrun() {
+    (
+        export VM_CHECK_LIB_ONLY=1
+        id() { echo 972; }
+        # shellcheck disable=SC1090
+        . "$here/vm-audio-check.sh"
+        find() { case "$*" in *controlC*) echo "$has_cards" ;; *) printf '%s' "$has_wrong" ;; esac; }
+        getent() { echo "ruya-sound:x:962:$has_members"; }
+        has_wrong="$1" has_members="$2" has_cards="$3"
+        nodes_check /dev/snd
+    ) 2>&1
+}
+expect_contains "every node the group's: OK" "$(nodesrun "" ruya-shell controlC0)" "AUDIO_NODES_OK"
+expect_contains "a node of audio: FAIL" "$(nodesrun "seq(audio) " ruya-shell controlC0)" "AUDIO_NODES_FAIL (not ruya-sound's: seq(audio)"
+expect_contains "a second member: FAIL" "$(nodesrun "" ruya-shell,ruya-input controlC0)" "its members: ruya-shell,ruya-input)"
+expect_contains "no card: FAIL" "$(nodesrun "" ruya-shell "")" "AUDIO_NODES_FAIL (no card in /dev/snd)"
+
 # --- vm-saved-output-check.sh choose (RUY-1626): "no-pending" counts only with the output in use ----------------
 echo "vm-saved-output-check.sh: choose, kept or gone back"
 svo="$tmp/savedout"; mkdir -p "$svo/bin"
@@ -9083,10 +9133,10 @@ if tool == "nmcli":
     elif args == ["networking", "off"] and "stays_on" not in bugs:
         mark("fake-offline")
         # NetworkManager remembers it for its next start.
-        open(os.environ["ROMFETCH_NM_STATE"], "w").write("[main]\n%sWirelessEnabled=true\n" % ("" if "nm_other" in bugs else "NetworkingEnabled=false\n"))
+        open(os.environ["VM_NM_STATE"], "w").write("[main]\n%sWirelessEnabled=true\n" % ("" if "nm_other" in bugs else "NetworkingEnabled=false\n"))
     elif args == ["networking", "on"] and marked("fake-offline"):
         os.remove(os.path.join(gd, "fake-offline"))
-        shutil.copyfile(os.environ["ROMFETCH_NM_STATE"], os.path.join(gd, "fake-nm-was"))
+        shutil.copyfile(os.environ["VM_NM_STATE"], os.path.join(gd, "fake-nm-was"))
         if "gd_dies" in bugs:
             mark("fake-died")
         if "no_signal" not in bugs:
@@ -9232,7 +9282,7 @@ romfetch() { # <mode>; FAKE_BUG in the environment
     rf_reset
     ROMFETCH_SOCK="$rf/ruya-romfetch.sock" ROMFETCH_WORK="$rf/work" ROMFETCH_GD_STATE="$rf/gd" ROMFETCH_GD_COLL="$rf/coll" \
         ROMFETCH_ART="$rf/art" ROMFETCH_ART_BACKUP="$rf/art-backup" ROMFETCH_ART_TRIES=2 ROMFETCH_LIB_TRIES=2 ROMFETCH_SESSION_TRIES=1 \
-        ROMFETCH_OFFLINE_LOG="$rf/offline.log" ROMFETCH_OFFLINE_TRIES=2 ROMFETCH_NM_STATE="$rf/nm.state" \
+        ROMFETCH_OFFLINE_LOG="$rf/offline.log" ROMFETCH_OFFLINE_TRIES=2 VM_NM_STATE="$rf/nm.state" \
         FAKE_PIDFILE="$rf/pid" PATH="$rf/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-romfetch-check.sh" "$1" 2>&1
 }
 rf_setting() { cat "$rf/gd/fake-artwork"; }
@@ -9348,6 +9398,123 @@ printf 'PASS: networking is off\n' > "$rf/offline.log"
 out="$(romfetch offline-result)"; rc=$?
 expect_contains "romfetch offline-result: a run cut short FAILs" "$out" "FAIL: the detached run did not reach its end"
 [ "$rc" = 1 ] && pass "romfetch offline-result: a run cut short: exit 1" || fail "romfetch offline-result: a run cut short: exit $rc"
+
+#@@ section store-offline
+# vm-store-check.sh offline (RUY-2312): a start without a network keeps the catalogue, and the network brings it up to date.
+so="$tmp/store-offline"
+mkdir -p "$so/bin"
+cat > "$so/fake.py" <<'PYEOF'
+import json, os, sys, time
+tool, args = os.path.basename(sys.argv[1]), sys.argv[2:]
+here, bugs = os.environ["SO"], os.environ.get("FAKE_BUG", "").split()
+at = lambda name: os.path.join(here, name)
+there = lambda name: os.path.exists(at(name))
+def mark(name, text=""):
+    with open(at(name), "a") as f:
+        f.write(text)
+def drop(name):
+    if there(name):
+        os.remove(at(name))
+def catalogue():
+    kept = there("state/last-read.json")
+    apps = []
+    for i, app in enumerate(("org.one.Racer", "org.two.Puzzle", "org.three.chess")):
+        named = ("Turbo Racer", "Block Puzzle", "Chess Master")[i]
+        if there("off") and "names_lost" in bugs:
+            named = app.split(".")[-1]
+        if there("off") and "one_lost" in bugs and i == 2:
+            continue
+        rec = {"id": {"type": "s", "data": app}, "name": {"type": "s", "data": named}}
+        if kept or "sizes_made_up" in bugs:
+            rec["download_size"] = {"type": "t", "data": 700 + i}
+        apps.append(rec)
+    return apps
+if tool == "busctl":
+    if "Search" in args:
+        print(json.dumps({"type": "aa{sv}", "data": [catalogue()]}))
+    elif "Install" in args:
+        # With the record the app is known, but nobody can read its permissions (RUY-2315).
+        want, bug = ("permissions-unknown", "unasked") if there("state/last-read.json") else ("unknown-app", "installs")
+        print('ss "ok" "job-1"' if bug in bugs else 'ss "%s" ""' % want)
+    elif "monitor" in args:
+        for _ in range(100):
+            if there("read-again"):
+                print(json.dumps({"type": "signal", "member": "InstalledChanged" if "untold" in bugs else "CatalogChanged"}), flush=True)
+                break
+            time.sleep(0.05)
+elif tool == "nmcli":
+    if args == ["networking"]:
+        print("disabled" if there("off") else "enabled")
+    elif args == ["networking", "off"] and "stays_on" not in bugs:
+        mark("off")
+        with open(at("nm.state"), "w") as f:
+            f.write("[main]\nNetworkingEnabled=false\n")
+    elif args == ["networking", "on"] and there("off"):
+        drop("off")
+        if "deaf" not in bugs:
+            mark("state/last-read.json")
+            mark("journal", "ruya-store: the remotes are read again\n" * (2 if "noisy_end" in bugs else 1))
+            mark("read-again")
+elif tool == "systemctl":
+    if args[:2] == ["is-active", "-q"]:
+        sys.exit(3)
+    if args[0] == "show":
+        print(4243 if there("read-again") and "dies" in bugs else 4242)
+    elif args == ["start", "ruya-store"]:
+        drop("journal")
+        if there("summaries/flathub.idx"):
+            mark("summary-left")
+        mark("journal", "ruya-store: not every remote can be read, their last known apps stay (x)\n" * (3 if "noisy" in bugs else 1))
+elif tool == "journalctl":
+    sys.stdout.write(open(at("journal")).read() if there("journal") else "")
+elif tool == "systemd-run":
+    import subprocess
+    subprocess.run(args[args.index("--") + 1:])
+PYEOF
+for t in busctl nmcli systemctl journalctl systemd-run; do
+    printf '#!/usr/bin/env bash\nexec python3 "%s" "%s" "$@"\n' "$so/fake.py" "$t" > "$so/bin/$t"
+done
+printf '#!/usr/bin/env bash\n[ "$1" = 1 ] && exec %s 0.3\nexit 0\n' "$(PATH="${PATH#"$shims:"}" type -P sleep)" > "$so/bin/sleep"
+printf '#!/usr/bin/env bash\nshift 3; exec "$@"\n' > "$so/bin/runuser"   # runuser -u ruya-shell -- <command>
+chmod +x "$so/bin/"*
+store_offline() { # FAKE_BUG in the environment
+    rm -rf "$so/state" "$so/summaries" "$so/off" "$so/journal" "$so/read-again" "$so/summary-left" "$so/log"
+    mkdir -p "$so/state" "$so/summaries"
+    : > "$so/state/last-read.json"; : > "$so/summaries/flathub.idx"
+    SO="$so" STORE_OFFLINE_LOG="$so/log" STORE_OFFLINE_WAITS="1 0 1 1" STORE_OFFLINE_QUIET=0 STORE_OFFLINE_WORK="$so/work" STORE_OFFLINE_LEAST=2 \
+        STORE_STATE="$so/state" STORE_SUMMARIES="$so/summaries" VM_NM_STATE="$so/nm.state" \
+        PATH="$so/bin:$shims:$PATH" bash "$here/vm-store-check.sh" offline 2>&1
+}
+out="$(store_offline)"; rc=$?
+for want in "PASS: with a network the catalogue has 3 apps, 3 with a size" "PASS: networking is off" "PASS: the catalogue is the last known one, names and sizes" \
+    "PASS: the journal says once that the remotes cannot be read" "PASS: 3 apps have the name their AppStream data gives" "PASS: no size is made up" \
+    "PASS: Install of org.one.Racer, which no remote has listed: unknown-app" \
+    "PASS: Install of org.one.Racer without an admin's PIN: permissions-unknown" "s after networking was turned on" "PASS: CatalogChanged told it" \
+    "PASS: the journal says once that they are read again" "PASS: without a restart of the service" "ALL CHECKS PASSED"; do
+    expect_contains "store offline: $want" "$out" "$want"
+done
+[ "$rc" = 0 ] && [ ! -e "$so/off" ] && [ ! -e "$so/work" ] && pass "store offline: exit 0, networking on, nothing left" || fail "store offline: exit $rc, left: $(ls "$so" | tr '\n' ' ')"
+# The four waits, each with a last poll that hangs (busctl: 25 s) and a second of rounding, the quiet time and a minute for
+# the rest end inside the unit's time: at its end systemd cuts the run short, and nothing says what failed.
+so_waits() { # <file>: seconds at most
+    awk -F'[:}]' '/^offline_waits=/ { n = split(substr($2, 2), w, " "); for (i = 1; i <= n; i++) s += w[i] + 26 } /^offline_quiet=/ { s += substr($2, 2) } END { print s + 60 }' "$1"
+}
+so_max="$(sed -n 's/.* RuntimeMaxSec=\([0-9]*\)min .*/\1/p' "$here/lib/vm-offline.sh")"
+[ "$(so_waits "$here/vm-store-check.sh")" -gt 500 ] && [ "$(so_waits "$here/vm-store-check.sh")" -lt $((so_max * 60)) ] && pass "store offline: at most $(so_waits "$here/vm-store-check.sh") s of the unit's $so_max min" \
+    || fail "store offline: up to $(so_waits "$here/vm-store-check.sh") s, the unit has $so_max min"
+sed 's/^offline_waits=.*/offline_waits="${STORE_OFFLINE_WAITS:-180 180 180 240}"/' "$here/vm-store-check.sh" > "$so/long.sh"
+[ "$(so_waits "$so/long.sh")" -ge $((so_max * 60)) ] && pass "store offline: longer waits are caught" || fail "store offline: $(so_waits "$so/long.sh") s passed for $so_max min"
+[ "$(grep -c '^ *\(if \)\?store_settled [1-4] ' "$here/vm-store-check.sh")" = 4 ] && pass "store offline: every wait has its bound" || fail "store offline: a wait without its own bound"
+[ ! -e "$so/summary-left" ] && pass "store offline: Flatpak's summary cache is gone before the start" || fail "store offline: the start found Flatpak's summary cache"
+for case in "stays_on:FAIL: networking is 'enabled' after nmcli networking off" "names_lost:FAIL: the catalogue has 3 apps, 0 with a name" \
+    "names_lost:FAIL: only 0 of 3 apps have a name" "one_lost:FAIL: the catalogue has 2 apps" "noisy:FAIL: the journal says 3 times that the remotes" \
+    "sizes_made_up:FAIL: 3 apps have a size nobody has read" "installs:FAIL: Install of org.one.Racer: ss \"ok\"" \
+    "unasked:FAIL: Install of org.one.Racer without an admin's PIN: ss \"ok\"" "deaf:networking was turned on 0 apps have a size" \
+    "untold:FAIL: no CatalogChanged" "noisy_end:FAIL: the journal says 2 times that they" "dies:FAIL: ruya-store's process was '4242', is '4243'"; do
+    out="$(FAKE_BUG="${case%%:*}" store_offline)"; rc=$?
+    expect_contains "store offline: ${case%%:*} FAILs" "$out" "${case#*:}"
+    [ "$rc" = 1 ] && [ ! -e "$so/off" ] && pass "store offline: ${case%%:*}: exit 1, networking on" || fail "store offline: ${case%%:*}: exit $rc"
+done
 
 #@@ section artvet
 # RUY-2108: vm-artvet-check.sh (ADR-063) against fakes: the socket's mode, the helper's user and groups, the unit as

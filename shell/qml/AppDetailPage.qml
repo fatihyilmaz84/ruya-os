@@ -77,12 +77,12 @@ Page {
         if (header.unseenReason)
             Notifications.show(header.unseenReason.text, "info")
     }
-    // An error the header has no room for is said once, when it comes.
-    readonly property bool errorLost: work.errorText !== "" && header.lostStatus?.name === "detailError"
-    onErrorLostChanged: Qt.callLater(sayLostError)      // the header finds its room over the turn
-    function sayLostError() {
-        if (errorLost)
-            Notifications.show(work.errorText, "error")
+    // What answers a press, an error or that it takes another one, is said once when the header has no room for it.
+    readonly property string lostAnswer: ["detailError", "detailPressAgain"].includes(header.lostStatus?.name) ? header.lostStatus.text : ""
+    onLostAnswerChanged: Qt.callLater(sayLostAnswer)    // the header finds its room over the turn
+    function sayLostAnswer() {
+        if (lostAnswer !== "")
+            Notifications.show(lostAnswer, header.lostStatus.tone === "error" ? "error" : "info")
     }
 
     // Accept on a button that is not dimmed (`actionAccepted`).
@@ -416,6 +416,7 @@ Page {
             addsHighRisk: game.addsHighRisk
             isApp: game.isApp
             ready: game.detailsReady
+            unknown: game.permsUnknown
             block.onActiveFocusChanged: if (block.activeFocus) page.stopFocused(permsSection, permsSection.block, true)
         }
 

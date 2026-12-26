@@ -8,15 +8,16 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use futures_lite::future::block_on;
+use futures_lite::future::{block_on, zip};
 use ruya_bus::args::session_or_end;
 use ruya_bus::notify::Notifier;
 use ruya_bus::Instance;
 use ruya_store::dbus::{
-    forward, spawn_start, spawn_ticker, DynFlatpak, StoreIface, BUS_NAME, OBJECT_PATH,
+    forward, read_again, spawn_start, spawn_ticker, DynFlatpak, StoreIface, BUS_NAME, OBJECT_PATH,
 };
 use ruya_store::flatpak::FakeFlatpak;
-use ruya_store::service::Store;
+use ruya_store::follow::{follow, keep_catalogue, playing, Wake};
+use ruya_store::service::{Clock, Store, SystemClock};
 use ruya_store::shutdown;
 use ruya_systems::{Systems, SYSTEMS_FILE};
 use zbus::Connection;
@@ -122,8 +123,13 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
         Some(path) => Store::with_jobs_file(flatpak(session), path),
         None => Store::new(flatpak(session)),
     };
+    let (wake, wakes) = async_channel::unbounded();
+    let unread = wake.clone();
     let store: Arc<Store<DynFlatpak>> = Arc::new(
         store
+            .with_on_unread(Box::new(move || {
+                let _ = unread.try_send(Wake::Unread);
+            }))
             .with_systems(systems())
             .with_boot(&boot_id())
             .with_console(&console_version())
@@ -135,15 +141,29 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
         instance.serve_at(OBJECT_PATH, iface).await?;
         instance.take_name().await?;
         spawn_ticker(store.clone(), events.clone());
-        // The first read of the catalogue can take a while (remotes are asked over the network):
-        // the name is taken first and clients are told when the lists are ready. A failing flatpak
-        // leaves an empty store, not a dead service.
+        // The catalogue comes in two steps, both after the name is taken, and the clients are told of
+        // each: as the console knew it last, then as the remotes, asked over the network, say it is.
+        // A failing flatpak leaves an empty store, not a dead service.
         let (floors_done, floors) = mpsc::channel();
-        spawn_start(store, events, move || {
-            let _ = floors_done.send(());
-        });
+        let (start_done, started) = async_channel::bounded::<()>(1);
+        spawn_start(
+            store.clone(),
+            events.clone(),
+            move || {
+                let _ = floors_done.send(());
+            },
+            move || drop(start_done),
+        );
         report_ready(floors);
-        let signals = forward(instance.connection().clone(), receiver);
-        Err(instance.until_lost(signals).await.into())
+        let connection = instance.connection();
+        let catalogue = async {
+            // Closed, never sent to: the start is done.
+            let _ = started.recv().await;
+            let read = || read_again(store.clone(), events.clone());
+            keep_catalogue(&wakes, || SystemClock.unix(), read, || playing(connection)).await;
+        };
+        let signals = forward(connection.clone(), receiver);
+        let work = zip(signals, zip(follow(connection, wake), catalogue));
+        Err(instance.until_lost(work).await.into())
     })
 }

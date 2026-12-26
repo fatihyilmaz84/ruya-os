@@ -2093,9 +2093,10 @@ check)
     # compositor's session ends, and with it PipeWire and every profile's sound server (ruya-pulse@):
     # the Thaw's park-audio then failed ("Transport endpoint is not connected") and pw-dump answered
     # nothing. The manager lingers while the shell is stopped; the linger is taken back after the start.
-    # The card, though, is the seat session's alone (logind's uaccess ACL on /dev/snd): with the shell
-    # stopped its PipeWire sees only auto_null, so the card is read here, with the shell still running.
-    echo "    cards with the shell running: $(audio_probe 0 | sed -n 's/^cards=//p')"
+    # The card stays its PipeWire's without the session (the group ruya-sound, RUY-2325): what is there now
+    # must be there with the shell stopped.
+    shell_cards="$(audio_probe 0 | sed -n 's/^cards=//p')"
+    echo "    cards with the shell running: $shell_cards"
     freeze_ran=yes
     shell_lingered=no
     loginctl show-user ruya-shell -p Linger 2>/dev/null | grep -q yes && shell_lingered=yes
@@ -2156,8 +2157,10 @@ check)
             && ok "the frozen app's stream targets ruya-parked and is linked to it alone" \
             || bad "the frozen app's stream is not parked: $(audio_probe "$ppid" | tr '\n' ' ')"
         cards="$(audio_probe "$ppid" | sed -n 's/^cards=//p')"
-        if [ -z "$cards" ]; then
-            echo "UNVERIFIED: no sound card with the shell stopped (the card is the seat session's; see 'cards with the shell running' above): the card's suspend was not seen"
+        if [ -z "$cards" ] && [ -z "$shell_cards" ]; then
+            echo "UNVERIFIED: the machine has no sound card: the card's suspend was not seen"
+        elif [ -z "$cards" ]; then
+            bad "the sound card is gone with the shell stopped (with it: $shell_cards)"
         else
             # WirePlumber suspends an idle sink after 5 s.
             wait_audio "$ppid" '^cards=([^,]*:suspended,?)+$' 15 \

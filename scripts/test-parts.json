@@ -17,6 +17,7 @@
       "steps": ["Limit-RustTarget", "Do-Rust"],
       "state": ["rust"],
       "inputs": [
+        "shell/qml/PermissionText.qml",
         "services/**",
         "api/**",
         "image/**",

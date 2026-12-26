@@ -27,7 +27,7 @@ import RuyaShell
 //   canUninstall(appId)  true when the service that owns the app can remove it now: Play for a .play app, else the
 //                        Store (it must know the app); both must answer, and neither has a job on the app
 //   runs(appId)          true while an instance of the app exists, for any profile (a closing one too): no removal then
-//   jobOf(appId)         the running job of that service on the app ({ percent, phase }), else null
+//   jobOf(appId)         the running or queued job of that service on the app ({ state, percent, phase }), else null
 //   finished(appId, status)   the owning service's job on the app ended (Store: a job of any kind; Play: a removal), or a
 //                        Remove it refused (it never became a job, and ends like a failed one)
 //   rollbackFinished(appId, status)   the same for a Rollback: its job ended, or Play refused it
@@ -74,7 +74,8 @@ DialogCard {
     }
 
     function jobOf(id) {
-        return (Play.isPlayApp(id) ? Play.jobs : Store.jobs)[id] ?? null
+        const play = Play.isPlayApp(id), queue = play ? Play.queue : Store.queue
+        return (play ? Play.jobs : Store.jobs)[id] ?? queue.find(j => j.appId === id && j.state !== "paused") ?? null
     }
 
     Connections {

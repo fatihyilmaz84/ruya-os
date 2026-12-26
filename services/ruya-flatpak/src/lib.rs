@@ -22,6 +22,10 @@ use std::path::Path;
 /// `ruya-store` refuses to add a remote of this name (`Store1.AddRemote`, RUY-1270).
 pub const PLAY_REMOTE: &str = "ruyaos-play-local";
 
+/// The Steam client's Flatpak. The console never freezes it (ADR-042); its games run as instances of
+/// their own.
+pub const STEAM_APP_ID: &str = "com.valvesoftware.Steam";
+
 /// A Flatpak application id: reverse-DNS, ASCII letters, digits, `_` and `-`, at least two dots,
 /// no empty element, none starting with a digit, at most 255 characters (Flatpak's own limit).
 /// Everything that reaches the `flatpak` command line has passed this.

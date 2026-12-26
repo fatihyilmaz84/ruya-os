@@ -586,24 +586,6 @@ async fn read_active_profile(connection: &Connection) -> Option<String> {
         .ok()
 }
 
-/// `Profiles1.VerifyAdmin`: (status, attempts left, retry after seconds).
-async fn verify_admin(
-    connection: &Connection,
-    admin_id: &str,
-    admin_pin: &str,
-) -> zbus::Result<(String, u32, u32)> {
-    let reply = connection
-        .call_method(
-            Some("org.ruyaos.Profiles1"),
-            "/org/ruyaos/Profiles1",
-            Some("org.ruyaos.Profiles1"),
-            "VerifyAdmin",
-            &(admin_id, admin_pin),
-        )
-        .await?;
-    reply.body().deserialize()
-}
-
 fn dict_of<const N: usize>(pairs: [(&str, Value<'_>); N]) -> Dict {
     pairs
         .into_iter()
@@ -1058,7 +1040,7 @@ impl SessionIface {
                 {
                     return refuse("unknown-profile");
                 }
-                match verify_admin(connection, admin_id, admin_pin).await {
+                match ruya_bus::verify_admin(connection, admin_id, admin_pin).await {
                     Ok((status, _, _)) if status == "ok" => {}
                     Ok((status, left, retry)) => {
                         return match status.as_str() {

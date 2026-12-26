@@ -9,7 +9,8 @@
   Status strings are stable API:
     "ok"                success (for Install/Uninstall/Update: the job was queued, its result
                         arrives with JobFinished)
-    "unknown-app"       no app with that id
+    "unknown-app"       no app with that id; Install also for one that no remote has listed yet (a console
+                        that never had a network knows it from the AppStream data on disk only)
     "already-installed" Install of an installed app
     "not-installed"     Uninstall/Update/Rollback of an app that is not installed
     "no-update"         Update of an app with no update available
@@ -26,8 +27,11 @@
                         app whose origin could not be read is not treated as .play.
     "busy"              a job for that app is already queued or running
     "forbidden"         the caller is not allowed (AddRemote and the permission changes need an
-                        admin; high-risk permissions need the admin PIN at install, which the shell
-                        checks via Profiles1)
+                        admin). Install/Update: the app asks for a high-risk permission the installed
+                        version does not have, and no admin approved it (see "Approval")
+    "permissions-unknown" Install/Update that no admin approved, of an app whose permissions its remote
+                        does not say now (no network, or metadata that is no valid keyfile): nobody knows
+                        whether it needs an admin
     "invalid"           malformed argument (for the permission calls also: an unknown key, or a
                         key the app does not ask for: an override never grants; for AddRemote
                         also the reserved name "ruyaos-play-local", the remote ruya-play installs
@@ -40,6 +44,17 @@
                         not paused, CancelJob of a finished job, MoveJob of a job that is not queued
     "unsupported"       PauseJob of a job that is not resumable (a remove or a rollback)
     "failed"            internal error
+
+  Approval (03 §4.4). High-risk permissions: "all-devices", "host-files", "session-bus". An install of an
+  app that asks for one, and an update or a rollback to a version that adds one, needs an admin. An admin
+  approves when the caller is one (root, or the shell while the active profile is an admin) or when
+  admin_id and admin_pin are an admin's, which the service asks Profiles1.VerifyAdmin (a wrong PIN counts
+  there, and approves nothing). The service decides: without approval Install and Update
+  ask the app's remote for its permissions at the call, whatever GetApp said before, and the job checks
+  the version it is about to deploy once more, before anything is downloaded.
+  An approval covers the high-risk permissions the admin was shown (`seen`), not the job: the job keeps
+  them, over a pause and a restart of the service too, and a version that asks for another one is not
+  deployed ("forbidden"). The approval of a rollback covers the commit it names.
 
   JobFinished statuses (a job is a queued transaction; there is one transaction queue):
     "ok"                done
@@ -55,6 +70,10 @@
                         commit is, and so is the same one after an update of the console, a new
                         installation of the app or, if the override was too long, a RestorePermission
                         or ResetPermissions of the app (InstalledChanged says so each time) (RUY-2227)
+    "forbidden"         the version that would be deployed asks for a high-risk permission the installed
+                        one does not have and no admin approved (see "Approval"): a newer version came out
+                        since the call, or a rollback. Nothing was downloaded or changed; ask GetApp and
+                        then the player again
     "cancelled"         CancelJob reached the job before Flatpak deployed anything (RUY-28)
 
   Jobs are named by an opaque string returned from Install/Uninstall/Update/Rollback.
@@ -148,6 +167,11 @@
                          stable keys, in plain-language order: "network", "home-files",
                          "host-files", "all-devices", "audio", "gamepad", "session-bus", ...
                          (unknown keys are shown by the shell as-is)
+    permissions_known b  permissions are what Install gets or the update brings; in GetApp new_permissions
+                         too. false: they say nothing, and "none" must not be read out of them: nobody has
+                         read them yet (the lists), or the remote cannot be read now (GetApp, which then
+                         carries what the installed version has). CatalogChanged comes when they can be read.
+                         A client that finds the key absent reads false
     new_permissions as   what the available update adds to the installed version's permissions (same
                          keys as permissions, in the new version's order); empty when the app is
                          not installed, has no update or the update adds nothing. Only GetApp
@@ -212,8 +236,8 @@
     </method>
 
     <!-- One app, with its permissions and (for an installed app with an update) new_permissions
-         read now. The shell calls it when an app page opens. status "unknown-app" returns an empty
-         dictionary. -->
+         read now, permissions_known false when they cannot be. The shell calls it when an app page opens.
+         status "unknown-app" returns an empty dictionary. -->
     <method name="GetApp">
       <arg name="id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
@@ -227,9 +251,17 @@
       <arg name="apps" type="aa{sv}" direction="out"/>
     </method>
 
-    <!-- Queue an installation. job is "" unless status is "ok". -->
+    <!-- Queue an installation. job is "" unless status is "ok". admin_id, admin_pin: an admin's approval
+         (see the header), "" and "" without one. seen: the permissions the client showed, `permissions` of the
+         app record; empty when they were not known. Only the high-risk ones count,
+         and nothing without an approval.
+         The answer can take as long as the app's remote does: a client waits for it without a limit, since
+         a call given up on can still queue the job. -->
     <method name="Install">
       <arg name="id" type="s" direction="in"/>
+      <arg name="admin_id" type="s" direction="in"/>
+      <arg name="admin_pin" type="s" direction="in"/>
+      <arg name="seen" type="as" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="job" type="s" direction="out"/>
     </method>
@@ -244,8 +276,12 @@
       <arg name="job" type="s" direction="out"/>
     </method>
 
+    <!-- Queue an update. As Install; seen is `new_permissions` of the app record. -->
     <method name="Update">
       <arg name="id" type="s" direction="in"/>
+      <arg name="admin_id" type="s" direction="in"/>
+      <arg name="admin_pin" type="s" direction="in"/>
+      <arg name="seen" type="as" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="job" type="s" direction="out"/>
     </method>
@@ -476,8 +512,11 @@
          the Store (flatpak uninstall by hand), once per change; it may arrive before that call's reply. -->
     <signal name="InstalledChanged"/>
 
-    <!-- The catalogue was (re)read: after the service first read it, after an AppStream refresh and
-         after AddRemote. Call Search again. -->
+    <!-- The catalogue is another one: after the service first built it at its start, and when a read of the
+         remotes changed it (after the start, when the network comes after a read that failed, once a day, after
+         a job, after AddRemote); also when permissions that GetApp could not read (permissions_known) can be
+         read now, with the same apps. A remote that cannot be read keeps the apps it last listed. Call Search again,
+         and GetApp for an app whose page is open. -->
     <signal name="CatalogChanged"/>
 
   </interface>

@@ -271,7 +271,7 @@ Item {
 
         function test_an_app_says_open() {
             start()
-            Store.install("org.example.Player")
+            Store.install("org.example.Player", "", "", ["host-files"])
             tryVerify(() => Store.app("org.example.Player").installed === true, 5000)
             tryVerify(() => Store.jobs["org.example.Player"] === undefined, 5000)
             openPage({ id: "flatpak:org.example.Player" })
@@ -321,6 +321,35 @@ Item {
             verify(find("detail_retry").activeFocus)
             keyClick(Qt.Key_Return)
             verify(find("detail_retry").activeFocus, "Try again keeps the focus")
+        }
+
+        // RUY-2312: a console that started before its network. The page follows the catalogue when it is read again.
+        function test_the_librarys_name_and_icon_stand_in_until_the_catalogue_is_read() {
+            Library.resetMockForTests("apps:/nowhere")
+            tryVerify(() => Library.item("flatpak:org.example.Music").id !== undefined)
+            start(Library.items.length)
+            const icon = Library.item("flatpak:org.example.Music").art.icon
+            verify(icon !== "")
+            Store.mockOffer("org.example.Music", "Music")       // all the service knows: the id's last part, no picture
+            tryVerify(() => Store.app("org.example.Music").name === "Music")
+            openPage({ id: "flatpak:org.example.Music" })
+            compare(page().title, "Music Player")
+            compare(find("detailHeader").art.icon, icon)
+            Store.mockSetAppText("org.example.Music", "Music Player Deluxe", "Plays music", "Example")
+            tryVerify(() => page().title === "Music Player Deluxe", 2000, "the page is still open")
+            verify(find("detailPrimary").activeFocus, "and the focus is where it was")
+        }
+
+        function test_a_page_asks_again_when_the_catalogue_is_read_again() {
+            Library.resetMockForTests("unlisted")
+            start(11)
+            openPage({ id: "flatpak:org.example.Unlisted" })
+            tryVerify(() => find("detail_retry") !== null)
+            Store.mockOffer("org.example.Unlisted", "Listed Now")
+            Store.mockCatalogChanged()
+            tryVerify(() => find("detail_retry") === null, 2000, "the Store has answered about it")
+            verify(!find("detailStoreDown").visible)
+            compare(page().title, "Listed Now")
         }
 
         function test_the_service_going_away_offers_try_again() {
@@ -939,7 +968,7 @@ Item {
         function test_an_app_says_used_and_opened() {
             seedRuns()
             start()
-            Store.install("org.example.Player")
+            Store.install("org.example.Player", "", "", ["host-files"])
             tryVerify(() => Store.app("org.example.Player").installed === true, 5000)
             tryVerify(() => Store.jobs["org.example.Player"] === undefined, 5000)
             openPage({ id: "flatpak:org.example.Player" })
@@ -1144,6 +1173,96 @@ Item {
             }
             host.width = 1280
             host.height = 720
+        }
+
+        // Nobody can read what an app or an update may do (RUY-2315): the line at the buttons and the section.
+        function test_zz_screenshots_permissions_unknown() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            for (const lang of ["en", "tr"]) {
+                DeviceSettings.language = lang
+                for (const [appId, name] of [["org.example.Racer", "install"], ["org.example.Chess", "update"]]) {
+                    Library.resetMockForTests("chess")
+                    Session.mockReset()
+                    Store.mockReset()
+                    Store.mockPermissionsCallerAdmin(false)
+                    start(11)
+                    Store.mockPermissionsReadable(false)
+                    openPage({ appId: appId })
+                    tryCompare(page(), "detailsReady", true)
+                    verify(page().needsAdminPin)
+                    settle()
+                    const shot = part => shotsDir + "/116-game-page-permissions-unknown-" + name + part + "-" + lang + ".png"
+                    grabImage(tc.shell).save(shot(""))
+                    for (let i = 0; i < 8 && (name === "update" ? !find("detailPermissions").activeFocus : !find("fact_developer")?.activeFocus); ++i)
+                        keyClick(Qt.Key_Down)
+                    settle()
+                    grabImage(tc.shell).save(shot("-section"))
+                    if (name === "install") {
+                        page().press("install")
+                        tryVerify(() => find("detailPinPad").shown)
+                        keyClick(Qt.Key_Escape)
+                        tryVerify(() => !find("detailPinPad").shown)
+                        Store.install(appId)
+                        tryVerify(() => find("detailError").visible, 3000)
+                        settle()
+                        grabImage(tc.shell).save(shot("-refused"))
+                    }
+                    tc.shell.destroy()
+                    wait(100)
+                }
+            }
+        }
+
+        // A job that waits, on a page opened after it was asked for; and the press that came before the details (RUY-2312).
+        function test_zz_screenshots_waiting_and_press_again() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            for (const lang of ["en", "tr"]) {
+                DeviceSettings.language = lang
+                Store.mockReset()
+                start(undefined, true)
+                Store.mockPauseJobs(true)
+                Store.install("org.example.Platformer")     // runs first
+                Store.install("org.example.Racer")
+                openPage({ appId: "org.example.Racer" })
+                verify(page().working)
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/118-game-page-waiting-" + lang + ".png")
+                keyClick(Qt.Key_Escape)
+                tryVerify(() => page() === null, 2000)
+                openPage({ appId: "org.example.Stream" })
+                tryCompare(page(), "detailsReady", true)
+                page().detailsReady = false                 // the mock answers at once
+                keyClick(Qt.Key_Return)
+                Store.loadApp("org.example.Stream")
+                tryVerify(() => find("detailPressAgain").visible, 2000)
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/119-game-page-press-again-" + lang + ".png")
+                Store.mockPauseJobs(false)
+                tc.shell.destroy()
+                wait(100)
+            }
+        }
+
+        // The app asks for more than an admin was shown (RUY-2312).
+        function test_zz_screenshots_asks_for_more() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            for (const lang of ["en", "tr"]) {
+                DeviceSettings.language = lang
+                Store.mockReset()
+                Store.mockPermissionsCallerAdmin(false)
+                start()
+                openPage({ appId: "org.example.Stream" })
+                Store.install("org.example.Stream", "p1", "1234")   // shown nothing
+                tryVerify(() => find("detailError").visible, 5000)
+                tryCompare(page(), "detailsReady", true)
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/117-game-page-asks-for-more-" + lang + ".png")
+                tc.shell.destroy()
+                wait(100)
+            }
         }
 
         // The Store refused an app and an update for their folders (RUY-2227).

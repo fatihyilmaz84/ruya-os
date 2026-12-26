@@ -6,7 +6,8 @@ import RuyaShell
 // Uninstall and Roll back the shared dialog starts. It owns no picture: the page shows `phaseText()`, `about.job.percent` and
 // `errorText`.
 //
-//   primaryAction()   Accept on Install or Update; it waits for the record's details when they are not in yet
+//   primaryAction()   Accept on Install or Update; it waits for the record's details when they are not in yet, and then
+//                     goes on by itself only when they need nobody's yes (`pressAgain`)
 Item {
     id: jobs
     visible: false
@@ -15,9 +16,13 @@ Item {
     required property GamePageItem about
 
     property bool actionPending: false
+    // Install or Update was pressed before the page showed what it grants, and that needs a yes: it takes a second press.
+    property bool pressAgain: false
 
     property string pinStep: "idle"    // idle | pin | working
     property string adminId: ""
+    property string adminPin: ""       // only from the pad until the service has it
+    property var seen: []              // what the page showed of what the app asks for, when the button was pressed
     // A request of this page is unanswered (it may be queued behind another job, with no progress
     // yet), or a job of this app runs: started here, by another page, or found by the Store when
     // the shell started (Store.jobs, T-191).
@@ -25,16 +30,24 @@ Item {
     readonly property bool working: requested || about.job !== null
     property string kind: ""       // "install" | "update" | "uninstall" | "rollback" while requested
     property string errorText: ""
+    property bool errorUnread: false   // `errorText` says that the permissions can't be read, so an admin's PIN is needed
     // The Store refused this app for good (`refused`): the page does not offer Install again.
     property bool refused: false
 
+    function fail(text, unread) {
+        jobs.errorUnread = unread ?? false
+        jobs.errorText = text
+    }
+
+    // What the job is doing. A queued job's record names the phase it will start in: it waits.
     function phaseText() {
-        if (!jobs.about.job)
+        const job = jobs.about.job
+        if (!job || job.state === "queued")
             return GamePageText.jobPhase("")
         // Play's job record has no kind: only a rollback this page asked for says so (the page's own `kind`).
         if (jobs.kind === "rollback")
             return jobs.about.previous !== null && jobs.about.previousVersion === "" ? qsTr("Undoing the update…") : qsTr("Rolling back…")
-        return GamePageText.jobPhase(jobs.about.job.phase)
+        return GamePageText.jobPhase(job.phase)
     }
 
     function start(what) {
@@ -43,16 +56,18 @@ Item {
         jobs.errorText = ""
         jobs.kind = what
         jobs.requested = true
+        // The service checks the PIN itself; without one it refuses what needs it. An approval is for what was seen.
+        const by = jobs.adminPin !== "" ? jobs.adminId : ""
         if (what === "install")
-            Store.install(jobs.about.appId)
+            Store.install(jobs.about.appId, by, jobs.adminPin, jobs.seen)
         else if (what === "update")
-            Store.update(jobs.about.appId)
+            Store.update(jobs.about.appId, by, jobs.adminPin, jobs.seen)
     }
 
     function startAdminPin() {
         const admin = Profiles.profiles.find(p => p.role === "admin")
         if (!admin) {
-            jobs.errorText = ProfileStatus.describe("not-allowed", 0, 0)
+            jobs.fail(ProfileStatus.describe("not-allowed", 0, 0))
             return
         }
         jobs.errorText = ""
@@ -71,6 +86,8 @@ Item {
                 jobs.about.loadDetails()
             return
         }
+        jobs.pressAgain = false
+        jobs.seen = jobs.about.asksFor
         if (!jobs.about.installed) {
             if (jobs.about.needsAdminPin)
                 jobs.startAdminPin()
@@ -84,13 +101,16 @@ Item {
         }
     }
 
-    // The button was pressed before the details were in. It can open the PIN pad, which takes the focus: so it waits until the
-    // page has the focus ("Who's playing?" can be up, RUY-2096).
+    // The button was pressed before the details were in. What they say needs a yes: that is only given to what the page shows,
+    // by the next press. Else it goes on, once the page has the focus ("Who's playing?" can be up, RUY-2096).
     function runPending() {
         if (!actionPending || !about.detailsReady || !owner.activeFocus)
             return
         actionPending = false
-        primaryAction()
+        if (about.needsYes)
+            pressAgain = true
+        else
+            primaryAction()
     }
 
     // The Uninstall dialog asked the Store or Play (it closed, the focus is back on its row).
@@ -111,6 +131,7 @@ Item {
         onCollected: pin => {
             if (jobs.pinStep === "pin") {
                 jobs.pinStep = "working"
+                jobs.adminPin = pin
                 Profiles.verifyAdmin(jobs.adminId, pin)
             }
         }
@@ -133,8 +154,9 @@ Item {
                 jobs.start(jobs.about.installed ? "update" : "install")
             } else {
                 Sfx.back()
-                jobs.errorText = ProfileStatus.describe(status, attemptsLeft, retryAfterSecs)
+                jobs.fail(ProfileStatus.describe(status, attemptsLeft, retryAfterSecs))
             }
+            jobs.adminPin = ""
         }
     }
 
@@ -161,11 +183,15 @@ Item {
     }
     Connections {
         target: jobs.about
-        function onDetailsLoaded() { jobs.runPending() }
+        function onDetailsLoaded() {
+            if (jobs.errorUnread && !jobs.about.permsUnknown)
+                jobs.fail("")
+            jobs.runPending()
+        }
         function onDetailsRefused() {
             if (jobs.actionPending) {
                 jobs.actionPending = false
-                jobs.errorText = GamePageText.describe("failed")
+                jobs.fail(GamePageText.describe("failed"))
             }
         }
     }
@@ -185,7 +211,11 @@ Item {
                 return
             jobs.requested = false
             jobs.refused = status === "refused" && !jobs.about.installed
-            jobs.errorText = status === "ok" ? "" : GamePageText.describe(status, jobs.about.installed, Store.endReason(id))
+            jobs.fail(status === "ok" ? "" : GamePageText.describe(status, jobs.about.installed, Store.endReason(id)),
+                      status === "permissions-unknown")
+            // The app asks for more than the page was told: read again, so that the next press is about what it asks now.
+            if (status === "forbidden" || status === "permissions-unknown")
+                Store.loadApp(id)
             // A removed .play app has no Store record to fall back to: its page is over (the Flatpak page shows Install).
             // Only the page that is on top can go: one covered by another page (Your activity, say) goes the moment it is
             // uncovered, before the player sees it.

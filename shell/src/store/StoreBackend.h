@@ -23,6 +23,7 @@ struct AppInfo
     QString controller = QStringLiteral("none");  // "full" | "partial" | "none"
     QString ageRating;   // "all" | "7+" | ... ; empty = not rated
     QStringList permissions;
+    bool permissionsKnown = false; // false: nobody could read them (yet); an empty list then says nothing
     QStringList newPermissions; // what the available update adds; only getApp fills it
     qulonglong installedSize = 0;
     qulonglong downloadSize = 0; // bytes an install downloads; 0 = unknown
@@ -55,6 +56,7 @@ struct AppInfo
             {QStringLiteral("controller"), controller},
             {QStringLiteral("ageRating"), ageRating},
             {QStringLiteral("permissions"), permissions},
+            {QStringLiteral("permissionsKnown"), permissionsKnown},
             {QStringLiteral("newPermissions"), newPermissions},
             {QStringLiteral("installedSize"), installedSize},
             {QStringLiteral("downloadSize"), downloadSize},
@@ -103,9 +105,12 @@ public:
     // "" = the whole catalogue. gamepadOnly: only apps with controller "full" or "partial";
     // limit 0 = no limit.
     virtual void search(const QString &query, bool gamepadOnly, uint limit) = 0;
-    virtual void install(const QString &id) = 0;
+    // adminId, adminPin: an admin's approval, "" without one. The service decides whether it is needed
+    // ("forbidden", "permissions-unknown") and checks the PIN itself. seen: the permissions the player was shown;
+    // an admin's approval, the active profile's too, covers those.
+    virtual void install(const QString &id, const QString &adminId, const QString &adminPin, const QStringList &seen) = 0;
     virtual void uninstall(const QString &id, bool deleteData) = 0;
-    virtual void update(const QString &id) = 0;
+    virtual void update(const QString &id, const QString &adminId, const QString &adminPin, const QStringList &seen) = 0;
     // One app with its permissions and, for an installed app with an update, what the update adds.
     // Answers with appLoaded or appLoadFailed.
     virtual void getApp(const QString &id) = 0;

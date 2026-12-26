@@ -24,6 +24,7 @@ AppInfo app(const char *id, const char *name, const char *summary, const char *d
     a.controller = QString::fromLatin1(controller);
     a.ageRating = QString::fromLatin1(age);
     a.permissions = permissions;
+    a.permissionsKnown = true;
     a.installedSize = megabytes * 1024 * 1024;
     a.downloadSize = megabytes * 1024 * 1024 * 2 / 5; // a download is smaller than the installed app
     a.version = QStringLiteral("1.0.0");
@@ -252,6 +253,7 @@ void MockStoreBackend::reset()
     m_searchReplyMs = 0;
     m_catalogueFails = false;
     m_permissionsAdmin = true;
+    m_permissionsReadable = true;
     m_permissionsDelayMs = 0;
     m_permissionReads = 0;
     m_withdrawnCountsDelayMs = 0;
@@ -280,12 +282,62 @@ QList<AppInfo> MockStoreBackend::installedApps() const
 }
 
 // The lists carry no newPermissions, screenshots or releaseNotes (the service reads those in GetApp only).
-AppInfo MockStoreBackend::listed(AppInfo a)
+AppInfo MockStoreBackend::listed(AppInfo a) const
 {
+    a = served(std::move(a));
     a.newPermissions.clear();
     a.screenshots.clear();
     a.releaseNotes.clear();
     return a;
+}
+
+// An installed app without an update may do what the version there does; the rest only the remote knows.
+AppInfo MockStoreBackend::served(AppInfo a) const
+{
+    if (!m_permissionsReadable && (!a.installed || a.updateAvailable)) {
+        a.permissionsKnown = false;
+        a.newPermissions.clear();
+        if (!a.installed)
+            a.permissions.clear();
+    }
+    return a;
+}
+
+void MockStoreBackend::setPermissionsReadable(bool readable)
+{
+    const bool again = readable && !m_permissionsReadable;
+    m_permissionsReadable = readable;
+    if (again)
+        emit catalogChanged();
+}
+
+void MockStoreBackend::setPermissions(const QString &id, const QStringList &permissions)
+{
+    const int i = indexOf(id);
+    if (i >= 0)
+        m_apps[i].permissions = permissions;
+}
+
+bool MockStoreBackend::approves(const QString &adminId, const QString &adminPin) const
+{
+    return m_permissionsAdmin || (!adminId.isEmpty() && !adminPin.isEmpty());
+}
+
+// Whether an install or the update of `a` brings a high-risk permission that is not `approved`.
+static bool asksForMore(const AppInfo &a, const QStringList &approved)
+{
+    static const QStringList highRisk = {QStringLiteral("all-devices"), QStringLiteral("host-files"),
+                                         QStringLiteral("session-bus")}; // Store1.xml, "Approval"
+    const QStringList &added = a.installed ? a.newPermissions : a.permissions;
+    return std::any_of(added.begin(), added.end(),
+                       [&approved](const QString &p) { return highRisk.contains(p) && !approved.contains(p); });
+}
+
+QString MockStoreBackend::needsAdmin(const AppInfo &a) const
+{
+    if (!m_permissionsReadable)
+        return QStringLiteral("permissions-unknown");
+    return asksForMore(a, {}) ? QStringLiteral("forbidden") : QString();
 }
 
 void MockStoreBackend::getApp(const QString &id)
@@ -296,7 +348,7 @@ void MockStoreBackend::getApp(const QString &id)
             emit appLoadFailed(id);
             return;
         }
-        AppInfo a = m_apps.at(i);
+        AppInfo a = served(m_apps.at(i));
         // As the service: an update's permissions are the app's permissions on its page.
         for (const QString &p : std::as_const(a.newPermissions)) {
             if (!a.permissions.contains(p))
@@ -500,7 +552,7 @@ void MockStoreBackend::reject(const QString &id, const QString &status)
     QTimer::singleShot(0, this, [this, id, status] { emit jobFinished(id, status); });
 }
 
-void MockStoreBackend::startJob(const QString &id, Job::Kind kind)
+void MockStoreBackend::startJob(const QString &id, Job::Kind kind, const QStringList &approved)
 {
     const auto busy = [&id](const Job &j) { return j.id == id; };
     if (std::any_of(m_jobs.cbegin(), m_jobs.cend(), busy) || std::any_of(m_pausedJobs.cbegin(), m_pausedJobs.cend(), busy)) {
@@ -510,6 +562,7 @@ void MockStoreBackend::startJob(const QString &id, Job::Kind kind)
     Job job;
     job.id = id;
     job.kind = kind;
+    job.approved = approved;
     job.jobId = QStringLiteral("mock-%1").arg(++m_jobCounter);
     const int i = indexOf(id);
     job.title = i >= 0 ? m_apps.at(i).name : id;
@@ -580,8 +633,9 @@ static bool playManaged(const QString &id)
     return id.startsWith(QLatin1String("play."));
 }
 
-void MockStoreBackend::install(const QString &id)
+void MockStoreBackend::install(const QString &id, const QString &adminId, const QString &adminPin, const QStringList &seen)
 {
+    const bool approved = approves(adminId, adminPin);
     const int i = indexOf(id);
     if (i < 0)
         reject(id, QStringLiteral("unknown-app"));
@@ -591,8 +645,10 @@ void MockStoreBackend::install(const QString &id)
         reject(id, QStringLiteral("already-installed"));
     else if (!m_apps.at(i).compatible)
         reject(id, QStringLiteral("incompatible"));
+    else if (const QString why = approved ? QString() : needsAdmin(m_apps.at(i)); !why.isEmpty())
+        reject(id, why);
     else
-        startJob(id, Job::Install);
+        startJob(id, Job::Install, approved ? seen : QStringList());
 }
 
 void MockStoreBackend::uninstall(const QString &id, bool deleteData)
@@ -613,8 +669,9 @@ void MockStoreBackend::uninstall(const QString &id, bool deleteData)
     }
 }
 
-void MockStoreBackend::update(const QString &id)
+void MockStoreBackend::update(const QString &id, const QString &adminId, const QString &adminPin, const QStringList &seen)
 {
+    const bool approved = approves(adminId, adminPin);
     const int i = indexOf(id);
     if (i < 0)
         reject(id, QStringLiteral("unknown-app"));
@@ -626,8 +683,10 @@ void MockStoreBackend::update(const QString &id)
         reject(id, QStringLiteral("no-update"));
     else if (!m_apps.at(i).compatible)
         reject(id, QStringLiteral("incompatible"));
+    else if (const QString why = approved ? QString() : needsAdmin(m_apps.at(i)); !why.isEmpty())
+        reject(id, why);
     else
-        startJob(id, Job::Update);
+        startJob(id, Job::Update, approved ? seen : QStringList());
 }
 
 void MockStoreBackend::step()
@@ -651,6 +710,12 @@ void MockStoreBackend::step()
         a.updateAvailable = false;
         a.newPermissions.clear();
         finish(done, QStringLiteral("refused"), m_refused.value(done.id), done.kind == Job::Update);
+        announceQueue();
+    } else if (job.kind != Job::Uninstall && asksForMore(m_apps.at(indexOf(job.id)), job.approved)) {
+        // The version Flatpak would deploy, before the first byte too.
+        Job done = m_jobs.takeFirst();
+        done.bytes = 0;
+        finish(done, QStringLiteral("forbidden"));
         announceQueue();
     } else if (job.id == Broken && job.kind == Job::Install && job.percent >= 60) {
         const Job done = m_jobs.takeFirst();
@@ -925,6 +990,24 @@ void MockStoreBackend::recordFinishedJob(const QString &appId, const QString &ki
         jobBook().onChanged(r);
         jobBook().onFinished(r.id, status);
     }
+}
+
+void MockStoreBackend::answerLate(const QString &appId, int records, const QString &status)
+{
+    StoreJob r;
+    r.id = QStringLiteral("mock-late-%1").arg(++m_jobCounter);
+    r.appId = appId;
+    r.kind = QStringLiteral("install");
+    r.state = QStringLiteral("running");
+    r.source = QStringLiteral("store");
+    jobBook().callSent();
+    for (int i = 1; i <= records; ++i) {
+        r.percent = uint(i);
+        jobBook().onChanged(r);
+    }
+    if (!status.isEmpty())
+        jobBook().onFinished(r.id, status);
+    jobBook().callAnswered(r.id, appId);
 }
 
 void MockStoreBackend::regainService(const QStringList &finishedApps)

@@ -28,9 +28,9 @@ public:
     bool isMock() const override { return true; }
     void refresh() override;
     void search(const QString &query, bool gamepadOnly, uint limit) override;
-    void install(const QString &id) override;
+    void install(const QString &id, const QString &adminId, const QString &adminPin, const QStringList &seen) override;
     void uninstall(const QString &id, bool deleteData) override;
-    void update(const QString &id) override;
+    void update(const QString &id, const QString &adminId, const QString &adminPin, const QStringList &seen) override;
     void getApp(const QString &id) override;
     void listJobs() override;
 
@@ -54,6 +54,8 @@ public:
     void endJobsUnheard(const QString &status);
     // Tests only: the job table has one more finished job (another client ran it), after the others.
     void recordFinishedJob(const QString &appId, const QString &kind, const QString &status, bool heard);
+    // Tests only: a call whose reply comes after so many records of the job it names, and after its end unless status is "".
+    void answerLate(const QString &appId, int records, const QString &status);
     // Tests only: ask for the job table, but deliver the reply after ms (a slow service).
     void listJobsDelayed(int ms);
     // One answered (the table as it is now) between the next ending job's last record and its JobFinished.
@@ -122,9 +124,12 @@ public:
     void moveJob(const QString &job, uint position) override;
     void getDownloadStats(uint days) override;
 
-    // Tests only: whether the caller of the permission changes is an admin (true until reset());
-    // otherwise they answer "forbidden", as the service does for a Standard profile.
+    // Tests only: whether the caller is an admin (true until reset()); otherwise the permission changes
+    // answer "forbidden", and install and update pass needsAdmin, as the service does for a Standard profile.
     void setPermissionsCallerAdmin(bool admin) { m_permissionsAdmin = admin; }
+    // Tests only: whether the apps' remote can say what they ask for (true until reset()).
+    void setPermissionsReadable(bool readable);
+    void setPermissions(const QString &id, const QStringList &permissions);
     // Tests only: the next getPermissions answers after ms with what it reads now (a slow service).
     void permissionsDelayed(int ms) { m_permissionsDelayMs = ms; }
     int pendingPermissionReplies() const { return m_pendingPermissions; }
@@ -145,6 +150,7 @@ private:
         qulonglong bytes = 0; // fetched so far (the download is 0-49 %)
         qulonglong total = 0; // the app's download size; 0 for a remove
         qint64 started = 0;
+        QStringList approved; // the permissions an admin approved, as the service keeps them
     };
     struct DayStat
     {
@@ -156,7 +162,7 @@ private:
     void initState();
     void applyLevel();
     int indexOf(const QString &id) const;
-    void startJob(const QString &id, Job::Kind kind);
+    void startJob(const QString &id, Job::Kind kind, const QStringList &approved = {});
     void step();
     // `installedChanged`: the job changed the installed set (sent between its last record and JobFinished).
     void finish(const Job &job, const QString &status, const QString &reason = QString(), bool installedChanged = false);
@@ -177,7 +183,14 @@ private:
     QList<AppInfo> installedApps() const;
     QList<StoreJob> jobTable() const;
     static QString kindName(Job::Kind kind);
-    static AppInfo listed(AppInfo a);
+    AppInfo listed(AppInfo a) const;
+    // The record with the permissions as far as they can be read now.
+    AppInfo served(AppInfo a) const;
+    // Why the service would not start this install or update: "" when it would.
+    // An admin asks, or an admin's PIN came along.
+    bool approves(const QString &adminId, const QString &adminPin) const;
+    // Why an install or update nobody approved is refused, "" when it is not.
+    QString needsAdmin(const AppInfo &a) const;
 
     QList<AppInfo> m_apps;
     QList<Job> m_jobs; // one transaction queue: only the first runs
@@ -199,6 +212,7 @@ private:
     int m_level = 0;
     QHash<QString, QStringList> m_withdrawn; // app id -> keys withdrawn by the console's override
     bool m_permissionsAdmin = true;
+    bool m_permissionsReadable = true;
     int m_permissionsDelayMs = 0;
     int m_pendingPermissions = 0;
     int m_permissionReads = 0; // GetPermissions asked since the last reset

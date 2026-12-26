@@ -379,7 +379,7 @@ add_remote() {
 # install_app <id>: queue through Store1 as ruya-shell
 install_app() {
     local out
-    out="$(as_shell busctl --system call "$store" "$spath" "$store" Install s "$1")"
+    out="$(as_shell busctl --system call "$store" "$spath" "$store" Install sssas "$1" "" "" 0)"
     case "$out" in 'ss "ok"'*) ok "Install $1 queued";; *) bad "Install $1: $out"; return 1;; esac
 }
 

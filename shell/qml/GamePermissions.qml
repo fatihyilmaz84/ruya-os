@@ -3,7 +3,7 @@ import QtQuick
 import RuyaShell
 
 // "This game can" ("This app can") on the game page (02 §1.8): the Store's words for the record's permissions in two columns (one in a narrow page), one focus stop;
-// a sentence and no stop while there are none.
+// a sentence and no stop while there are none, or while they can't be read (never "none" then).
 // `adds` says first what an update would add: the header may have no room for it (04 §5.16 "Room").
 GlideBlock {
     id: perms
@@ -16,6 +16,7 @@ GlideBlock {
     property bool addsHighRisk: false
     property bool isApp: false
     property bool ready: true           // false: the record's details are not in yet
+    property bool unknown: false        // nobody can read now what an install or the update may do
     readonly property alias block: block
 
     SettingControl {
@@ -64,11 +65,12 @@ GlideBlock {
 
     SettingRow {
         objectName: "detailPermissionsNote"
-        visible: !block.visible
+        visible: !block.visible || perms.unknown
         width: parent.width
         u: perms.u
         kind: "info"
         enabled: false
-        label: perms.ready ? qsTr("No special permissions.") : qsTr("Loading…")
+        label: !perms.ready ? qsTr("Loading…") : !perms.unknown ? qsTr("No special permissions.")
+            : block.visible ? qsTr("What the update may do can't be read right now.") : qsTr("What it may do can't be read right now.")
     }
 }

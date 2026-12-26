@@ -158,11 +158,20 @@ GameHeader {
         { name: "detailDownload", shown: downloadLine !== "" && !jobs.working && !about.installed && !jobs.refused, text: downloadLine },
         { name: "detailUpdateReady", shown: about.hasUpdate && !jobs.working,
           text: (about.app.version ?? "") !== "" ? qsTr("Update ready: version %1").arg(about.app.version) : qsTr("Update ready") },
-        { name: "detailAdminNote", shown: about.needsAdminPin && !jobs.refused,
-          text: about.installed ? qsTr("An admin's PIN is needed to update this app.") : qsTr("An admin's PIN is needed to install this app.") },
+        // Not while the error line says it: the permissions can't be read, so a PIN is needed.
+        { name: "detailAdminNote", shown: about.needsAdminPin && !jobs.refused && !(jobs.errorText !== "" && jobs.errorUnread),
+          text: about.permsUnknown ? (about.installed ? qsTr("What this update may do can't be read right now, so updating needs an admin's PIN.")
+                                                      : qsTr("What this app may do can't be read right now, so installing needs an admin's PIN."))
+              : about.installed ? qsTr("An admin's PIN is needed to update this app.") : qsTr("An admin's PIN is needed to install this app.") },
         // After the PIN line, so that it is the one that stays where there is room for one (the PIN pad says itself what it is for).
         { name: "detailUpdateAdds", shown: about.newPermissions.length > 0, tone: about.addsHighRisk ? "warning" : "",
           text: about.updateAddsText },
+        // Install or Update was pressed before the page showed what it grants. The PIN line says already what can't be read.
+        { name: "detailPressAgain", shown: jobs.pressAgain && about.needsYes && !jobs.working,
+          text: (!about.permsUnknown ? qsTr("Check what this app can do, then press %1 again.")
+               : about.needsAdminPin ? qsTr("Press %1 again to go on.")
+               : qsTr("What this app may do can't be read right now. Press %1 again to go on."))
+                .arg(about.installed ? qsTr("Update") : qsTr("Install")) },
         { name: "detailStoreDown", shown: about.storeDown && !about.noLaunch, text: qsTr("Store details are unavailable right now.") },
         // An app that needs a newer RuyaOS cannot be installed; one already installed keeps running.
         { name: "detailCompat", shown: !about.compatible, bold: true, reason: primaryKind === "install" || primaryKind === "update",
@@ -170,7 +179,9 @@ GameHeader {
         // No launch path (a Steam game): what to do, where the buttons would stand.
         { name: "detailNoLaunch", shown: about.noLaunch && primaryKind === "", keep: true, text: qsTr("Start this game from Steam for now.") },
         { name: "detailPhase", shown: jobs.working, reason: primaryKind === "busy",
-          text: qsTr("%1 · %2 % · It keeps going if you leave this page.", "%1 is the phase, as Downloading…").arg(jobs.phaseText()).arg(about.job ? about.job.percent : 0) },
+          text: (about.job?.percent ?? 0) === 0 && about.job?.state !== "running"       // nothing is known yet
+              ? qsTr("%1 · It keeps going if you leave this page.", "%1 is the phase, as Waiting…").arg(jobs.phaseText())
+              : qsTr("%1 · %2 % · It keeps going if you leave this page.", "%1 is the phase, as Downloading…").arg(jobs.phaseText()).arg(about.job.percent) },
         { name: "detailError", shown: jobs.errorText.length > 0, tone: "error", text: jobs.errorText }
     ]
 

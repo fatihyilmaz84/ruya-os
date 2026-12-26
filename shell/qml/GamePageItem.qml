@@ -94,7 +94,8 @@ Item {
         ? { video: playArt.trailer, poster: ArtRoles.poster(playArt), name: title, seconds: 0 } : null
     // An item the Library lists but Session1 cannot start (a Steam game). A ROM has its own dimmed Play instead.
     readonly property bool noLaunch: hasItem && !isRom && Library.sessionAppId(item.id) === ""
-    // The job of the service that owns the app (the Store, or Play for a .play app: the Uninstall dialog knows which).
+    // The job, running or queued, of the service that owns the app (the Store, or Play for a .play app: the Uninstall dialog
+    // knows which).
     readonly property var job: appId === "" ? null : (uninstallConfirm?.jobOf(appId) ?? null)
     readonly property bool installed: hasRecord ? (app.installed ?? false) : hasItem
     // A .play app is updated by Play1, never offered the Store's update (the service answers play-managed, RUY-1244).
@@ -103,11 +104,16 @@ Item {
     readonly property bool compatible: app.compatible ?? true
 
     // A Standard profile needs an admin's PIN to install an app with a high-risk permission, and to
-    // update one whose update adds a high-risk permission (03 §4.4).
+    // update one whose update adds a high-risk permission; also while nobody can read what it asks for (03 §4.4).
+    // The page asks for the PIN by this; whether it is needed the service decides by its own read.
+    readonly property bool permsUnknown: detailsReady && hasRecord && !(app.permissionsKnown ?? false)
     readonly property var newPermissions: installed && hasUpdate ? (app.newPermissions ?? []) : []
-    readonly property bool hasHighRisk: (app.permissions ?? []).some(p => PermissionText.isHighRisk(p))
+    // What the page shows of what Install or Update grants: an admin's yes is to these.
+    readonly property var asksFor: permsUnknown ? [] : installed ? newPermissions : (app.permissions ?? [])
     readonly property bool addsHighRisk: newPermissions.some(p => PermissionText.isHighRisk(p))
-    readonly property bool needsAdminPin: (installed ? addsHighRisk : hasHighRisk) && (Profiles.active.role ?? "") !== "admin"
+    // Install or Update grants something high-risk, or may: it needs an admin's yes, given after the page showed this.
+    readonly property bool needsYes: (!installed || hasUpdate) && (permsUnknown || asksFor.some(p => PermissionText.isHighRisk(p)))
+    readonly property bool needsAdminPin: needsYes && (Profiles.active.role ?? "") !== "admin"
 
     // The state of the item's game, from the rows of its Options menu (the Shell knows the sessions):
     // Play when it can start, Resume and Close when it runs, none of them while it closes.
@@ -173,7 +179,14 @@ Item {
         else
             previous = null
     }
-    onInstalledChanged: if (opened) askPrevious()
+    onInstalledChanged: {
+        if (!opened)
+            return
+        askPrevious()
+        // What the version that is gone could do says nothing about the one Install would bring.
+        if (!installed && hasRecord)
+            loadDetails()
+    }
     Connections {
         target: Play
         function onAvailableChanged() { about.askPrevious() }
@@ -198,9 +211,13 @@ Item {
     // A .play app is never in the Store: its page has nothing to ask it, so it is never "down" (RUY-856).
     readonly property bool storeDown: !isPlay && (detailsFailed || (appId !== "" && !Store.available) || (!hasRecord && hasItem && appId !== ""))
 
-    // The pictures (04 §5.16). The cover is the one of the item's card, and the Store's where the item has none. Behind the page
-    // stands the best picture this machine has, until the Store's better one has come.
-    readonly property var coverArt: !hasRecord || CoverArt.pictureOf(item.art, !isApp) !== "" ? (item.art ?? {}) : ArtRoles.ofRecord(app)
+    // The pictures (04 §5.16). The cover is the one of the item's card, and the Store's where the item has none; a record without
+    // any picture leaves the card's icon. Behind the page stands the best picture this machine has, until the Store's better one has come.
+    readonly property var coverArt: {
+        const record = ArtRoles.ofRecord(app)
+        const bare = !record.tile && !record.hero && !record.icon
+        return bare || CoverArt.pictureOf(item.art, !isApp) !== "" ? (item.art ?? {}) : record
+    }
     readonly property var behindHere: ArtRoles.behind(item)
     readonly property var behindBest: ArtRoles.behind(hasItem ? item : { kind: isApp ? "app" : "game" },
                                                       { hero: app.hero, screenshot: app.screenshots?.[0]?.image })
@@ -210,7 +227,8 @@ Item {
     readonly property string playName: isPlay ? AppName.of(appId) : ""
     property string keptPlayName: ""
     onPlayNameChanged: if (playName !== "") keptPlayName = playName
-    readonly property string title: isPlay ? (playName || keptPlayName) : hasRecord ? (app.name ?? "") : hasItem ? (item.title ?? "") : (appId.split(".").pop() ?? "")
+    readonly property string title: isPlay ? (playName || keptPlayName) : hasRecord ? AppName.better(appId, app.name ?? "", item.title ?? "")
+                                             : hasItem ? (item.title ?? "") : AppName.lastPart(appId)
 
     // The words for what an update adds, shown in the header and, where they are never dropped, in This game can.
     readonly property string updateAddsText: newPermissions.length === 0 ? ""
@@ -242,7 +260,7 @@ Item {
         opened = true
         ask()
     }
-    onHasUpdateChanged: if (opened) loadDetails()      // an update just finished: its permissions are the app's now
+    onHasUpdateChanged: if (opened && (app.installed ?? false)) loadDetails()      // an update just finished: its permissions are the app's now
     onAppIdChanged: {
         previous = null
         if (opened)
@@ -255,7 +273,14 @@ Item {
             if (id !== about.appId)
                 return
             about.detailsReady = true
+            about.detailsFailed = false
             about.detailsLoaded()
+        }
+        // What the page asked for may read otherwise now (permissions a source could not give, an app the catalogue
+        // did not have): asked again. The answer it has stands meanwhile, so nothing on the page moves.
+        function onCatalogueReread() {
+            if (about.appId !== "")
+                Store.loadApp(about.appId)
         }
         function onAppLoadFailed(id) {
             if (id !== about.appId)

@@ -13,7 +13,10 @@ pub enum Status {
     /// Install or Update of an app whose minimum API level is above this console's.
     Incompatible,
     Busy,
+    /// The caller is not an admin and brought no admin's PIN for what needs one.
     Forbidden,
+    /// Install or Update without an admin's approval while what the app asks for cannot be read.
+    PermissionsUnknown,
     Invalid,
     /// A permission the console does not withdraw (WithdrawPermission, RestorePermission).
     NotWithdrawable,
@@ -41,6 +44,7 @@ impl Status {
             Status::Incompatible => "incompatible",
             Status::Busy => "busy",
             Status::Forbidden => "forbidden",
+            Status::PermissionsUnknown => "permissions-unknown",
             Status::Invalid => "invalid",
             Status::NotWithdrawable => "not-withdrawable",
             Status::ConsoleWithdrawn => "console-withdrawn",
@@ -65,6 +69,8 @@ pub enum JobStatus {
     /// The app asks for something this console does not give (`refused::RefusedFor`): trying
     /// again changes nothing.
     Refused,
+    /// The version to deploy asks for a high-risk permission no admin approved (`JobInfo::approved`).
+    Forbidden,
     /// CancelJob reached the job before Flatpak deployed anything.
     Cancelled,
 }
@@ -79,6 +85,7 @@ impl JobStatus {
             JobStatus::MissingRuntime => "missing-runtime",
             JobStatus::DiskFull => "disk-full",
             JobStatus::Refused => "refused",
+            JobStatus::Forbidden => "forbidden",
             JobStatus::Cancelled => "cancelled",
         }
     }
@@ -92,6 +99,7 @@ impl JobStatus {
             "missing-runtime" => JobStatus::MissingRuntime,
             "disk-full" => JobStatus::DiskFull,
             "refused" => JobStatus::Refused,
+            "forbidden" => JobStatus::Forbidden,
             "cancelled" => JobStatus::Cancelled,
             _ => return None,
         })
@@ -118,6 +126,9 @@ pub struct App {
     /// describe; the shell hides an incompatible app from the Store lists.
     pub compatible: bool,
     pub permissions: Vec<String>,
+    /// Whether `permissions` (and in `get_app` `new_permissions`) are what an install or the update
+    /// grants. False: nobody has read them, or the remote could not be read; they then say nothing.
+    pub permissions_known: bool,
     /// What the available update adds to the installed version's permissions; only `get_app`
     /// fills it, empty without an update.
     pub new_permissions: Vec<String>,
@@ -144,9 +155,12 @@ pub struct App {
     pub hero: String,
     pub installed: bool,
     pub update_available: bool,
+    /// Whether a remote offers it (not part of the record).
+    pub offered: bool,
     /// Where to install it from (not part of the record).
     pub remote: String,
-    /// The branch the remote offers it in (`stable` first): what an install asks libflatpak for.
+    /// The branch the remote offers it in (`stable` first): what an install asks libflatpak for. ""
+    /// when no remote has listed it: it is then not installed (`Store::install`).
     pub branch: String,
     /// The remote Flatpak says the installed app came from (`flatpak list`'s origin column), "" when
     /// it is not installed or the column was empty. Not part of the record; `is_play_managed` reads it.
@@ -166,6 +180,17 @@ impl App {
             &self.remote
         };
         from == ruya_flatpak::PLAY_REMOTE
+    }
+
+    /// Whose metadata says what the app's next version asks for: its id and the remote that brings it,
+    /// the origin of an installed app (another remote may offer the same id), else the one offering it.
+    pub fn permissions_key(&self) -> (String, String) {
+        let from = if self.installed && !self.origin.is_empty() {
+            &self.origin
+        } else {
+            &self.remote
+        };
+        (self.id.clone(), from.clone())
     }
 
     /// Name, summary or id contains the query, ignoring case. "" matches everything.

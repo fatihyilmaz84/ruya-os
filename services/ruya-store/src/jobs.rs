@@ -11,6 +11,7 @@
 
 use crate::app::{valid_branch, valid_remote_name, JobStatus};
 use crate::flatpak::{FlatpakError, Operation, Phase};
+use crate::overrides::HIGH_RISK;
 use crate::refused::RefusedFor;
 use ruya_flatpak::valid_app_id;
 use ruya_jobs::record::{JobRecord, REASON_INTERRUPTED, REASON_PLAYING};
@@ -164,6 +165,9 @@ pub struct JobInfo {
     pub branch: String,
     /// The boot id a paused job was paused in ("" otherwise): its fetched objects live only there.
     pub boot: String,
+    /// The high-risk permissions (`HIGH_RISK`) an admin approved: a version that adds another one is not
+    /// deployed (not part of the record).
+    pub approved: Vec<String>,
 }
 
 impl JobInfo {
@@ -198,6 +202,7 @@ impl JobInfo {
             remote,
             branch,
             boot: String::new(),
+            approved: Vec::new(),
         }
     }
 
@@ -314,8 +319,8 @@ pub fn trim(jobs: &mut Vec<JobInfo>) {
     });
 }
 
-/// One job line of the file, JSON. Every key is needed; a key this service does not know is
-/// ignored (RUY-900). Fields are as in [`JobInfo`]; `job` is its id.
+/// One job line of the file, JSON. Every key is needed but `approved` (without it nobody approved
+/// anything); a key this service does not know is ignored (RUY-900). Fields are as in [`JobInfo`]; `job` is its id.
 #[derive(Serialize, Deserialize)]
 struct RawJob {
     job: String,
@@ -334,6 +339,8 @@ struct RawJob {
     remote: String,
     branch: String,
     boot: String,
+    #[serde(default)]
+    approved: Vec<String>,
 }
 
 impl RawJob {
@@ -355,14 +362,15 @@ impl RawJob {
             remote: j.remote.clone(),
             branch: j.branch.clone(),
             boot: j.boot.clone(),
+            approved: j.approved.clone(),
         }
     }
 
     /// The job of a line; `None` when it breaks a rule: a name that is not `job-<n>`, an unknown
     /// kind, state, status or reason, a finished job without a result or an active one with one,
     /// an app id, remote, branch or boot id that fails its check, a remote or branch on a job
-    /// that is no install, a pause of a kind that does not download, or a detail on a job that
-    /// did not fail.
+    /// that is no install, a pause of a kind that does not download, a detail on a job that did not
+    /// fail, or an approval of what is no high-risk permission.
     fn info(self) -> Option<JobInfo> {
         job_number(&self.job)?;
         let kind = JobKind::parse(&self.kind)?;
@@ -388,6 +396,13 @@ impl RawJob {
             return None;
         }
         if !valid_boot(&self.boot) {
+            return None;
+        }
+        if !self
+            .approved
+            .iter()
+            .all(|k| HIGH_RISK.contains(&k.as_str()))
+        {
             return None;
         }
         // Only a job that failed has a detail.
@@ -420,6 +435,7 @@ impl RawJob {
             remote: self.remote,
             branch: self.branch,
             boot: self.boot,
+            approved: self.approved,
         })
     }
 }
@@ -496,6 +512,7 @@ mod tests {
         paused.started = 1_790_000_000;
         paused.boot = "6c1e8a2e-1d2f-4b8a-9a55-0f1e2d3c4b5a".into();
         paused.reason = Reason::Playing;
+        paused.approved = vec!["all-devices".into()];
         let mut cancelled = job(6, JobState::Finished, Some(JobStatus::Cancelled));
         cancelled.finished = 1_790_000_100;
         let mut queued_update = JobInfo::queued("job-7", &update("org.example.Racer"), "Racer");
@@ -516,6 +533,20 @@ mod tests {
             "the counter outlives the jobs that were trimmed"
         );
         assert_eq!(back, jobs);
+    }
+
+    /// The approval of a job is a list of high-risk permissions; without one nobody approved anything.
+    #[test]
+    fn an_approval_of_something_else_drops_the_line() {
+        let mut approved = job(1, JobState::Queued, None);
+        approved.approved = vec!["all-devices".into()];
+        let line = encode(1, &[approved.clone()]);
+        let list = "\"approved\":[\"all-devices\"]";
+        assert!(line.contains(list), "{line}");
+        assert_eq!(decode(&line).1, [approved.clone()]);
+        assert_eq!(decode(&line.replace("all-devices", "network")).1, []);
+        approved.approved.clear();
+        assert_eq!(decode(&line.replace(&format!(",{list}"), "")).1, [approved]);
     }
 
     #[test]

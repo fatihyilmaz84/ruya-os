@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -12,9 +12,9 @@ use std::process::{Command, Stdio};
 
 use crate::app::valid_remote_name;
 use crate::flatpak::{
-    classify_error, parse_installed, parse_remote_ls, parse_remotes, parse_updates, Appstream,
-    AvailableUpdate, Cancel, Flatpak, FlatpakError, InstalledApp, Operation, Progress, Ready,
-    RemoteApp, RemoteInfo, NO_KEY,
+    answer, classify_error, limited, parse_installed, parse_remote_ls, parse_remotes,
+    parse_updates, Appstream, AvailableUpdate, Cancel, Flatpak, FlatpakError, InstalledApp,
+    Operation, Progress, Ready, RemoteApp, RemoteInfo, NO_KEY,
 };
 use crate::saved_data::{self, Console, Home};
 use ruya_flatpak::valid_app_id;
@@ -40,28 +40,24 @@ impl FlatpakCli {
             overrides_dir: root.join("overrides"),
         }
     }
+
+    fn active_appstream(&self, remote: &str) -> PathBuf {
+        self.appstream_root.join(remote).join(arch()).join("active")
+    }
 }
 
-fn command(args: &[&str]) -> Command {
-    let mut cmd = Command::new("flatpak");
-    cmd.args(args)
+/// Runs a command to its end or its limit; stdout on success, the error text on failure.
+fn output(args: &[&str]) -> Result<String, String> {
+    let (program, line) = limited(args);
+    let out = Command::new(program)
+        .args(line)
         // English messages: the failures are recognised by their text.
         .env("LC_ALL", "C.UTF-8")
         .env("LANG", "C.UTF-8")
-        .stdin(Stdio::null());
-    cmd
-}
-
-/// Runs a command to its end; stdout on success, the error text on failure.
-fn output(args: &[&str]) -> Result<String, String> {
-    let out = command(args)
+        .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("flatpak: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
-    }
+        .map_err(|e| format!("{program}: {e}"))?;
+    answer(args, out.status.code(), &out.stdout, &out.stderr)
 }
 
 /// `output` of an argument list built as owned strings (`ruya_flatpak::*_command`).
@@ -89,31 +85,13 @@ fn arch() -> &'static str {
 }
 
 impl Flatpak for FlatpakCli {
-    fn remote_apps(&self) -> Result<Vec<RemoteApp>, String> {
-        let mut apps = Vec::new();
-        for remote in self.remotes()?.into_iter().filter(|r| r.enabled) {
-            if !valid_remote_name(&remote.name) {
-                continue;
-            }
-            let columns = "--columns=application,origin,branch,installed-size,download-size";
-            let args = ["remote-ls", "--system", "--app", columns, &remote.name];
-            // The catalogue is useful without the network: fall back to flatpak's own cache.
-            let listing = output(&args).or_else(|_| {
-                output(&[
-                    "remote-ls",
-                    "--system",
-                    "--app",
-                    "--cached",
-                    columns,
-                    &remote.name,
-                ])
-            });
-            match listing {
-                Ok(text) => apps.extend(parse_remote_ls(&text)),
-                Err(err) => eprintln!("ruya-store: remote {} unreadable: {err}", remote.name),
-            }
+    fn remote_apps(&self, remote: &str) -> Result<Vec<RemoteApp>, String> {
+        if !valid_remote_name(remote) {
+            return Err("refused argument".to_owned());
         }
-        Ok(apps)
+        let columns = "--columns=application,branch,installed-size,download-size";
+        output(&["remote-ls", "--system", "--app", columns, remote])
+            .map(|text| parse_remote_ls(&text))
     }
 
     fn installed(&self) -> Result<Vec<InstalledApp>, String> {
@@ -138,7 +116,7 @@ impl Flatpak for FlatpakCli {
     }
 
     fn remotes(&self) -> Result<Vec<RemoteInfo>, String> {
-        output(&["remotes", "--system", "--columns=name,title,options"])
+        output(&["remotes", "--system", "--columns=name,title,url,options"])
             .map(|text| parse_remotes(&text))
     }
 
@@ -146,22 +124,27 @@ impl Flatpak for FlatpakCli {
         if !valid_remote_name(remote) {
             return None;
         }
-        let active = self.appstream_root.join(remote).join(arch()).join("active");
-        let xml = read_appstream(&active)?;
+        let active = self.active_appstream(remote);
         Some(Appstream {
-            xml,
+            xml: open_appstream(&active)?,
             icon_base: active.join("icons").to_string_lossy().into_owned(),
         })
+    }
+
+    fn appstream_version(&self, remote: &str) -> Option<String> {
+        if !valid_remote_name(remote) {
+            return None;
+        }
+        // `active` is a link to the folder of one commit.
+        let version = fs::read_link(self.active_appstream(remote)).ok()?;
+        Some(version.to_string_lossy().into_owned())
     }
 
     fn metadata(&self, remote: &str, id: &str) -> Option<String> {
         if !valid_remote_name(remote) || !valid_app_id(id) {
             return None;
         }
-        // The remote's copy; an installed app whose remote cannot be reached has its own.
-        output(&["remote-info", "--system", "--show-metadata", remote, id])
-            .ok()
-            .or_else(|| self.installed_metadata(id))
+        output(&["remote-info", "--system", "--show-metadata", remote, id]).ok()
     }
 
     fn installed_metadata(&self, id: &str) -> Option<String> {
@@ -306,16 +289,13 @@ fn remove_as(path: &Path, uid: u32, gid: u32) {
 }
 
 /// `appstream.xml.gz`, else `appstream.xml`, in flatpak's `active` directory.
-fn read_appstream(active: &Path) -> Option<String> {
+fn open_appstream(active: &Path) -> Option<Box<dyn BufRead + Send>> {
     if let Ok(file) = fs::File::open(active.join("appstream.xml.gz")) {
-        let mut xml = String::new();
-        flate2::read::GzDecoder::new(file)
-            .take(256 << 20)
-            .read_to_string(&mut xml)
-            .ok()?;
-        return Some(xml);
+        let xml = flate2::read::GzDecoder::new(file).take(256 << 20);
+        return Some(Box::new(BufReader::new(xml)));
     }
-    fs::read_to_string(active.join("appstream.xml")).ok()
+    let file = fs::File::open(active.join("appstream.xml")).ok()?;
+    Some(Box::new(BufReader::new(file)))
 }
 
 #[cfg(test)]
