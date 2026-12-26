@@ -6,6 +6,7 @@
       connection (busctl's would leave the bus at once, and a leaving caller locks the route),
       runs a game process as the profile user on the virtual pad, and prints PASS:/FAIL: lines.
   python3 vm-input-probe.py game <node>      (as the profile user; driven by `check` over stdin)
+  python3 vm-input-probe.py uniq <node>...   prints as JSON the uniq each node gives, or "refused <errno name>" (RUY-2339)
   python3 vm-input-probe.py open <node>      prints "open ok" or "open refused <errno name>"
   python3 vm-input-probe.py restart          (root) kill -9 ruya-inputd; prints "<old> <new> <ms>"
   python3 vm-input-probe.py pad <seconds> [--join PROFILE]    (root) holds a uinput "physical" pad for that long
@@ -1007,13 +1008,30 @@ def cmd_scan(args):
     print(json.dumps(opened), flush=True)
 
 
-def scan_as(user):
-    out = subprocess.run(["runuser", "-u", user, "--", sys.executable, os.path.abspath(__file__), "scan"],
+def cmd_uniq(args):
+    """What a game reads as the uniq of each node (RUY-2339), as JSON; for a node that does not open, why."""
+    import vm_input_motion
+
+    def said(node):
+        try:
+            return vm_input_motion.uniq_of(sys.modules[__name__], node)
+        except OSError as e:
+            return f"refused {errno.errorcode.get(e.errno, e.errno)}"
+    print(json.dumps([said(node) for node in args.nodes]), flush=True)
+
+
+def answer_as(user, *command):
+    """What this script's `command` prints as JSON when `user` runs it; its text when that is none."""
+    out = subprocess.run(["runuser", "-u", user, "--", sys.executable, os.path.abspath(__file__), *command],
                          capture_output=True, text=True).stdout.strip()
     try:
         return json.loads(out)
     except ValueError:
         return out
+
+
+def scan_as(user):
+    return answer_as(user, "scan")
 
 
 def cmd_startpad(args):
@@ -3031,6 +3049,8 @@ def main():
     hd = sub.add_parser("hold")
     hd.add_argument("--profile", required=True)
     sub.add_parser("scan")
+    uq = sub.add_parser("uniq")
+    uq.add_argument("nodes", nargs="+")
     sp = sub.add_parser("startpad")
     sp.add_argument("--user", required=True)
     sp.add_argument("--profile", required=True)
@@ -3115,7 +3135,7 @@ def main():
         sys.exit(1 if cmd_hold(args) else 0)
     if args.cmd == "owner":
         sys.exit(1 if cmd_owner(args) else 0)
-    {"listen": cmd_listen, "scan": cmd_scan, "game": cmd_game, "open": cmd_open, "mkdev": cmd_mkdev, "restart": cmd_restart, "pad": cmd_pad, "navpad": cmd_navpad, "playing": cmd_playing}[args.cmd](args)
+    {"listen": cmd_listen, "scan": cmd_scan, "uniq": cmd_uniq, "game": cmd_game, "open": cmd_open, "mkdev": cmd_mkdev, "restart": cmd_restart, "pad": cmd_pad, "navpad": cmd_navpad, "playing": cmd_playing}[args.cmd](args)
 
 
 if __name__ == "__main__":

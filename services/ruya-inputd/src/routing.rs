@@ -2468,10 +2468,15 @@ impl<B: Backend> Router<B> {
             let keys = self.board.release_except(NavKey::Guide);
             self.backend.nav_keys(&keys);
         }
-        // The game's first route takes the pads prepared for it (RUY-837), whatever its instance:
-        // the shell did not know it at PreparePads.
+        // The game's first route takes the pads prepared for it (RUY-837): the shell did not know its
+        // instance at PreparePads. A run whose own pads are set aside is not that game, also when it
+        // is the same app (RUY-2339): it gets its own back, below.
         let adopt = matches!(r, Route::App | Route::Overlay)
             && !instance.is_empty()
+            && self
+                .stash
+                .as_ref()
+                .is_none_or(|s| s.owner.instance != instance)
             && self.prepared.as_ref().is_some_and(|p| p.app_id == app_id)
             && self.owner.as_ref().is_some_and(|o| o.profile == profile);
         if adopt {
@@ -9586,8 +9591,8 @@ mod tests {
         assert!(announced(&mut r));
     }
 
-    /// The devices a game can open or find a player on: never two for one seat, and all of the kind
-    /// their game gets. Gives what each seat has, by number.
+    /// The devices a game can open or find a player on: never two for one seat, and no other device
+    /// is there. Gives what each seat has, by number.
     fn one_each(r: &Router<Fake>) -> String {
         let of = |pads: &mut dyn Iterator<Item = &Virtual>| -> BTreeMap<u32, (VirtualId, &str)> {
             let mut seats = BTreeMap::new();
@@ -9612,7 +9617,9 @@ mod tests {
         assert_eq!(known, r.backend().alive);
         let shut = r.stash.iter().flat_map(|s| s.pads.values());
         for node in shut.flat_map(|v| &v.nodes).filter_map(|n| n.node.as_ref()) {
-            assert_eq!(r.backend().acls[node], acl::closed(), "{node}");
+            // One that came while its game was aside has no entry of ours: closed as udev made it.
+            let entry = r.backend().acls.get(node);
+            assert!(entry.is_none_or(|e| *e == acl::closed()), "{node}");
         }
         now.iter()
             .map(|(n, (_, kind))| format!("{n}{kind}"))
@@ -9660,6 +9667,149 @@ mod tests {
         assert_eq!(one_each(&r), "1X2X", "the next game");
         r.set_route("shell", "", "", "p1", "", SHELL, start);
         assert_eq!(one_each(&r), "", "Home");
+    }
+
+    #[test]
+    fn a_held_game_never_takes_the_pads_of_a_second_start_of_its_app() {
+        let start = t0();
+        for overlay_between in [false, true] {
+            let (mut r, a, id) = in_game(start);
+            r.set_route("overlay", "i1", STK, "p1", "match", SHELL, start);
+            r.take_notices();
+            assert_eq!(r.prepare_pads(STK, "p1", "xbox", start), Status::Ok);
+            assert_eq!(makes(&r.backend_mut().take()), "+X");
+            if overlay_between {
+                r.set_route("overlay", "i1", STK, "p1", "match", SHELL, start);
+                assert_eq!(makes(&r.backend_mut().take()), "", "both wait");
+                assert_eq!(one_each(&r), "1X");
+            }
+            matched(&mut r, "i1");
+            // The prepared pad goes, and who waits for it hears so.
+            assert_eq!(makes(&r.backend_mut().take()), "-");
+            let said = prepared(&mut r);
+            assert_eq!(said, done(STK, Status::NotAllowed));
+            assert_eq!((virtual_id(&r, a), one_each(&r)), (Some(id), "1D".into()));
+            // The next start finds nothing of it: with nothing prepared it gets pads of its own.
+            assert!(r.prepared.is_none() && r.stash.is_none());
+            app(&mut r, "i2", STK, "p1");
+            assert_eq!(makes(&r.backend_mut().take()), "-+X");
+        }
+    }
+
+    #[test]
+    fn a_second_start_of_a_held_games_app_takes_the_pads_prepared_for_it() {
+        let start = t0();
+        let (mut r, a, id) = in_game(start);
+        r.set_route("overlay", "i1", STK, "p1", "match", SHELL, start);
+        assert_eq!(r.prepare_pads(STK, "p1", "xbox", start), Status::Ok);
+        let made = virtual_id(&r, a);
+        r.backend_mut().take();
+        app(&mut r, "i2", STK, "p1");
+        assert_eq!(destroyed(&r.backend_mut().take()), [id]);
+        assert_eq!(virtual_id(&r, a), made);
+        // One that never comes: its pads go in their time, and the held game has its own again.
+        let (mut r, a, id) = in_game(start);
+        r.set_route("overlay", "i1", STK, "p1", "match", SHELL, start);
+        assert_eq!(r.prepare_pads(STK, "p1", "xbox", start), Status::Ok);
+        r.backend_mut().take();
+        r.tick(start + PREPARE_TTL);
+        assert_eq!(makes(&r.backend_mut().take()), "-");
+        assert_eq!(virtual_id(&r, a), Some(id));
+        assert!(r.prepared.is_none() && r.stash.is_none());
+    }
+
+    /// The runs that have pads now, set aside or not, and which pads each gets.
+    fn runs(r: &Router<Fake>) -> BTreeMap<String, PadChoice> {
+        let aside = r.stash.as_ref().map(|s| &s.owner);
+        let owners = r.owner.iter().chain(aside);
+        let bound = owners.filter(|o| !o.instance.is_empty());
+        bound.map(|o| (o.instance.clone(), o.pads)).collect()
+    }
+
+    #[test]
+    fn whatever_happens_a_player_has_one_controller_and_a_run_keeps_its_pads() {
+        for seed in 0..1500_u32 {
+            // The generator of the C standard's example: the same walks at every run.
+            let mut state = seed;
+            let mut pick = |n: u32| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (state >> 16) % n
+            };
+            let mut now = t0();
+            let mut r = router();
+            let first = r.add_pad(pad("a"), now);
+            sign_in(&mut r, first, "p1");
+            let mut node = 100;
+            let mut walk = Vec::new();
+            for _ in 0..40 {
+                let before = runs(&r);
+                let id = ["a", "b", "c"][pick(3) as usize];
+                let key = r
+                    .pads
+                    .iter()
+                    .find(|(_, p)| p.info.id == id)
+                    .map(|(&k, _)| k);
+                let word = ["match", "xbox"][pick(2) as usize];
+                let app_id = [STK, OTHER][pick(2) as usize];
+                // Two runs of the one app, one of the other.
+                let run = [("i1", STK), ("i2", STK), ("i3", OTHER)][pick(3) as usize];
+                let step = pick(8);
+                walk.push((step, id, word, app_id, run.0));
+                match (step, key) {
+                    (0, Some(key)) => {
+                        r.remove_pad_at(key, now);
+                    }
+                    (0, None) => {
+                        let info = if pick(2) == 0 { pad(id) } else { xbox_pad(id) };
+                        r.add_pad(info, now);
+                    }
+                    (1, _) => {
+                        let who = ["p2", "p3"][pick(2) as usize];
+                        r.join_player(id, who, now);
+                    }
+                    (2, _) => {
+                        r.leave_player(2 + pick(2), now);
+                    }
+                    (3, _) => {
+                        r.prepare_pads(app_id, "p1", word, now);
+                    }
+                    (4 | 5, _) => {
+                        let route = if step == 4 { "app" } else { "overlay" };
+                        r.set_route(route, run.0, run.1, "p1", word, SHELL, now);
+                    }
+                    (6, _) => {
+                        if pick(4) == 0 {
+                            r.set_route("shell", "", "", "p1", "", SHELL, now);
+                        }
+                        let waits = [UDEV_FALLBACK, MATCH_DEADLINE, PREPARE_TTL, SEAT_HOLD];
+                        now += waits[pick(4) as usize];
+                        r.tick(now);
+                    }
+                    _ => {
+                        // The driver has made the nodes of every DualSense.
+                        let all: Vec<String> = r.backend().uhid.values().cloned().collect();
+                        for address in all {
+                            nodes_appear(&mut r, &address, node, now);
+                            node += 4;
+                        }
+                    }
+                }
+                let told = format!("seed {seed}: {walk:?}");
+                let has = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one_each(&r)));
+                let has = has.unwrap_or_else(|_| panic!("{told}"));
+                if r.route == Route::App {
+                    let here = |p: &Player| p.held_until.is_none() && !p.device_id.is_empty();
+                    for player in r.seats.players().into_iter().filter(here) {
+                        let seat = player.slot.to_string();
+                        assert!(has.contains(&seat), "player {seat} has no pad, {told}");
+                    }
+                }
+                for (run, pads) in runs(&r) {
+                    let had = before.get(&run).copied().unwrap_or(pads);
+                    assert_eq!(had, pads, "run {run}, {told}");
+                }
+            }
+        }
     }
 
     #[test]

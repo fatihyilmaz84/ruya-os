@@ -96,7 +96,8 @@ class Fake:
     def uniqs(self):
         name = "02:52:01:00:00:07"
         return {"no uniq": [""] * 3, "a node without uniq": [name, name, ""], "another player": [name.replace(":01:", ":02:")] * 3,
-                "two uniqs": [name, name, name[:-1] + "8"], "not our uniq": ["7a:52:01:00:00:07"] * 3}.get(self.broken, [name] * 3)
+                "two uniqs": [name, name, name[:-1] + "8"], "not our uniq": ["7a:52:01:00:00:07"] * 3,
+                "a node refused": [name, name, "refused EACCES"], "no answer": "runuser: no such user"}.get(self.broken, [name] * 3)
 
     def live(self):
         return self.at == "app" or self.broken == "held moves"
@@ -206,6 +207,8 @@ for broken, needle in (
         ("another player", "has to name player 1"),
         ("two uniqs", "has to name player 1"),
         ("not our uniq", "has to name player 1"),
+        ("a node refused", "refused EACCES"),
+        ("no answer", "has to name player 1: runuser"),
         ("reads always", "reads the sensors outside a game"),
         ("scale", "our motion node says"),
         ("no touch", "our touchpad says"),

@@ -147,10 +147,11 @@ class Console:
         return self.probe.node_by("phys", OUR_PHYS)[0] is not None
 
     def uniqs(self):
-        """What a program reads as the uniq of each node of our DualSense that a game gets."""
+        """What the game's user reads as the uniq of each node of our DualSense that a game gets."""
         import vm_uhid_pad
         found = [n for hid in vm_uhid_pad.hid_devices(OUR_PHYS) for n in vm_uhid_pad.nodes_of(hid)]
-        return [uniq_of(self.probe, node) for node, name in found if "/event" in node and not name.endswith("Headset Jack")]
+        nodes = [node for node, name in found if "/event" in node and not name.endswith("Headset Jack")]
+        return self.probe.answer_as(f"ruya-{self.profile}", "uniq", *nodes) if nodes else []
 
     def motion(self, node):
         """Acceleration and turn rate, x y z each, as the node has them now."""
@@ -264,8 +265,9 @@ def check(c, expect):
 
     expect(not c.xbox_pad(), "and no Xbox pad beside it", "the player has a DualSense and an Xbox pad")
     uniqs = c.uniqs()
-    expect(len(uniqs) == 3 and len(set(uniqs)) == 1 and player_of(uniqs[0]) == 1, f"its three nodes say that it is player 1's: uniq {uniqs[0] if uniqs else None}",
-           f"the uniq of its nodes, which has to name player 1: {uniqs}")
+    named = isinstance(uniqs, list) and len(uniqs) == 3 and len(set(uniqs)) == 1 and player_of(uniqs[0]) == 1
+    expect(named, f"its three nodes tell the game's user that it is player 1's: uniq {uniqs[0] if named else None}",
+           f"the uniq that the game's user reads of its nodes, which has to name player 1: {uniqs}")
 
     def shows(want, seconds=3):
         return c.within(seconds, lambda: c.motion(ours[0]) == want)

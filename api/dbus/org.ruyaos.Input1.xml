@@ -263,13 +263,14 @@
          ACL is set (the "virtual pad ... ready" journal line), or its 2 s udev fallback has run.
          The route does not change (no RouteChanged): pad input still navigates the shell, the
          prepared pads stay neutral, and they stay through "shell" and "overlay" (any instance) of
-         the same profile. The next SetRoute "app" or "overlay" with this app_id and profile (any
-         instance: the shell does not know it yet) binds them: they are that instance's pads from
-         then on, nothing is made again. "locked", a profile change, "app" for another app, a
-         PreparePads for another app or 60 s without that SetRoute destroy them (journal: "prepared
-         pads for <app id> were not used in 60 s"). Making them ends the pads of the game the
-         service had (one owner at a time: a game held behind Home loses its pads, as it would
-         when the new game comes to the front).
+         the same profile. The next SetRoute "app" or "overlay" with this app_id and profile binds
+         them (the shell does not know the instance yet): they are that instance's pads from then on,
+         nothing is made again. The pads of a game held behind Home are set aside meanwhile, and that
+         game's instance never takes the prepared ones, also when it is the same app (RUY-2339): its
+         "overlay" leaves them waiting, its "app" gives it its own pads back and destroys them.
+         "locked", a profile change, "app" for another app, a PreparePads for another app or 60 s
+         without that SetRoute destroy them too (journal: "prepared pads for <app id> were not used in
+         60 s"). The set-aside pads go when the new game takes its own.
            app_id   the Flatpak id about to start (the form rule of SetRoute, which also decides
                     that a first-party "org.ruyaos.*" app's pads run the default mapping)
            profile  the active console profile, the route's (the Trust rule of SetRoute)
