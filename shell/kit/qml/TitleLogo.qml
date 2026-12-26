@@ -23,7 +23,8 @@ Image {
     // How long the place may stay empty (04 §5.4). Not multiplied by motionScale: it waits for a file, it is no motion.
     readonly property int nameWaitMs: 500
     readonly property bool logoShown: logo !== "" && status === Image.Ready
-    readonly property bool nameShown: logo === "" || status === Image.Error || (late && !logoShown)
+    // An address that is none leaves the picture at Null: it neither loads nor fails.
+    readonly property bool nameShown: logo === "" || status === Image.Null || status === Image.Error || (late && !logoShown)
     // While it loads, the widest a package's logo may be (4:1): what stands beside the title makes room for it at once.
     readonly property real drawnWidth: nameShown ? nameWidth : logoShown ? paintedWidth : Math.min(width, 4 * height)
 

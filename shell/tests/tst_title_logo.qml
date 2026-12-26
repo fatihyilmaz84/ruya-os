@@ -117,6 +117,14 @@ Item {
             compare(place.logoImage.late, false, "at once, not after the wait")
         }
 
+        function test_the_name_is_there_when_the_logo_has_no_valid_address_data() { return places }
+        function test_the_name_is_there_when_the_logo_has_no_valid_address(data) {
+            const place = make(data, { title: "Star Hopper", logo: "http://[" })
+            compare(place.logoImage.status, Image.Null)
+            compare(drawn(place), "name")
+            compare(place.logoImage.drawnWidth, place.nameItem.contentWidth)
+        }
+
         // Reduced motion changes nothing: it is a wait, no motion.
         function test_a_slow_logo_lets_the_name_in_and_then_takes_its_place_data() {
             return places.concat(places.map(p => ({ tag: p.tag + ", reduced motion", make: p.make, reduced: true })))
