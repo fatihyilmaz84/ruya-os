@@ -44,6 +44,13 @@ CoverGrid {
     readonly property bool currentRunning: activeFocus && currentIndex >= 0 && runState !== null
         && runState(ids[currentIndex] ?? "") === "running"
 
+    // The focused card's name for the line over the hint bar. While its drive is away the drive comes first: the card has no
+    // room for that line at a large UI size, and the name's end, which tells two versions apart, stays the end.
+    readonly property string focusedLine: {
+        const drive = focusedName !== "" ? (currentItem as CoverCard)?.detail ?? "" : ""
+        return drive !== "" ? drive + " · " + focusedName : focusedName
+    }
+
     signal optionsRequested(string id, Item anchor)
     // Up from the top row.
     signal topReached()

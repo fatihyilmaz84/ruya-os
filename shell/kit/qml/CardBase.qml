@@ -42,11 +42,17 @@ Item {
     // Its files are not there now (a ROM set with a member on an absent drive, RUY-144): the pill says so.
     property bool unavailable: facts ? facts.unavailable : false
     // Unavailable comes at once and goes with the short fade, and so does a `detail` that ends with it (04 §5.18): the files are
-    // back, the card stays where it is.
-    property real unavailableShown: unavailable ? 1 : 0
-    Behavior on unavailableShown {
-        enabled: card.unavailableShown === 1
-        NumberAnimation { duration: Theme.focusMs }
+    // back, the card stays where it is. Only the state on the card fades: one that another state replaced is gone.
+    property real unavailableShown: 0
+    NumberAnimation { id: unavailableFade; target: card; property: "unavailableShown"; to: 0; duration: Theme.focusMs }
+    onStateTextChanged: {
+        const stated = unavailable && !closing && !running && !installing
+        if (!stated && stateText === "" && unavailableShown === 1) {
+            unavailableFade.start()
+            return
+        }
+        unavailableFade.stop()
+        unavailableShown = stated ? 1 : 0
     }
     readonly property string unavailableText: qsTr("Unavailable", "A card's state pill: the game's files are not connected")
     // A .play port of a game the player has no copy of yet (requires.rom with no match, RUY-1986, 04 §5.10): the pill says

@@ -793,6 +793,14 @@ Item {
             tryVerify(() => find("gamesGrid").activeFocus && find("gamesGrid").count > 0, 3000)
             return find("gamesGrid")
         }
+        // The Games page with the focus on a game.
+        function focusGame(id) {
+            const grid = tc.shell.currentPage === "games" ? find("gamesGrid") : openGames()
+            const at = grid.ids.indexOf(id)
+            for (let i = 0; i < grid.count && grid.currentIndex !== at; ++i)
+                keyClick(at - grid.currentIndex >= grid.columns ? Qt.Key_Down : at > grid.currentIndex ? Qt.Key_Right : Qt.Key_Left)
+            compare(grid.ids[grid.currentIndex], id)
+        }
         function openGame(id) {
             tc.shell.openPage("appDetail", { id: id })
             tryVerify(() => find("detailPrimary") !== null && find("detailPrimary").activeFocus, 3000)
@@ -825,6 +833,30 @@ Item {
             compare(card.detail, "On SANDISK")
             DeviceSettings.language = "tr"
             compare(card.detail, "Sürücü: SANDISK")
+        }
+        // The line over the hint bar has what the card cuts or has no room for, and keeps the end of a long name.
+        function test_the_focused_game_names_the_drive_at_every_size_data() { return test_the_cards_fit_data() }
+        function test_the_focused_game_names_the_drive_at_every_size(data) {
+            start()
+            shelve()
+            GameData.mockSetDriveFacts("vol-stick", { name: "SANDISK", size: 64e9 })
+            GameData.mockSetDriveFacts("vol-card", { name: "SANDISK", size: 128e9 })
+            GameData.mockSetDrives({ "vol-stick": "free", "vol-card": "free" })
+            GameData.addLocation("vol-card")
+            tryVerify(() => GameDrives.locations.length === 2 && GameDrives.record(place).size === 64e9, 3000)
+            const northern = "rom:" + "f".repeat(32)
+            Library.mockAddRom(northern, "Harbour Lights Chronicles - The Long Winter and the Lighthouse Keeper of the North (Europe) (Rev 1)", "vectrex", "")
+            Library.mockSetRomPlace([northern], place, true)
+            tryVerify(() => Library.item(northern).installations?.[0].location === place)
+            look(["", data.lang, data.scale, 720])
+            focusGame(quest)
+            const words = () => findChild(find("focusedName"), "focusedNameLine").text
+            tryVerify(() => words() === "Mock Quest", 2000, words())
+            pull()
+            const drive = data.lang === "tr" ? "Sürücü: SANDISK (" : "On SANDISK ("
+            tryVerify(() => words().startsWith(drive) && words().endsWith(" · Mock Quest"), 2000, words())
+            focusGame(northern)
+            tryVerify(() => words().startsWith(drive) && words().endsWith("(Europe) (Rev 1)"), 2000, words())
         }
         // At the pull the page follows in place: the focus stays on Play, and what it says of the drive goes with the drive.
         function test_the_page_names_the_drive() {
@@ -1092,7 +1124,7 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             start()
             shelve()
-            openGames()
+            focusGame(quest)
             const shoot = name => {
                 wait(600)                           // the glide, the fades and the art
                 grabImage(tc.shell).save(shotsDir + "/30-drive-library-" + name + ".png")
@@ -1133,6 +1165,13 @@ Item {
                     look(tc.looks[1])
                     shoot("away-long-tr")
                 }
+            }
+            // A second drive of that name: the size is on both.
+            const one = Object.assign({}, GameDrives.record(place), { name: "SANDISK", size: 64e9 })
+            GameDrives.locations = [one, Object.assign({}, one, { id: "e".repeat(32), size: 128e9 })]
+            for (const shot of tc.looks) {
+                look(shot)
+                shoot("away-twin" + shot[0])
             }
         }
         function test_zz_screenshots_toasts() {

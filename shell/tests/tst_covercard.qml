@@ -212,6 +212,13 @@ Item {
             card.unavailable = false
             card.running = true
             compare([pill.text, pill.opacity], ["Running", 1], "another state is never faded")
+            card.running = false
+            verify(!pill.visible, "and Unavailable does not come back after it")
+            card.unavailable = true
+            card.detail = "On SANDISK"
+            card.running = true                         // it runs on after the pull: the card names no drive
+            card.detail = ""
+            verify(!detail.visible)
         }
 
         function test_the_one_line_form_draws_the_name_only() {
