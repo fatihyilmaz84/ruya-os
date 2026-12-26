@@ -62,7 +62,7 @@ fn parse(event: &[u8]) -> Event<'_> {
             OUTPUT => {
                 let size = event.get(4 + DATA_MAX..6 + DATA_MAX)?;
                 let size = usize::from(u16::from_ne_bytes([size[0], size[1]]));
-                Event::Output(event.get(4..4 + size.min(DATA_MAX))?)
+                Event::Output(event.get(4..4 + size)?)
             }
             GET_REPORT => Event::GetReport {
                 request: u32_at(event, 4)?,

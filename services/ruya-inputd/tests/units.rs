@@ -76,3 +76,24 @@ fn nothing_in_the_image_switches_matched_pads_on() {
     assert!(seen > 100, "only {seen} files in {}", image.display());
     assert_eq!(found, Vec::<std::path::PathBuf>::new());
 }
+
+/// The shell starts the game when `PreparePads` has not answered in `prepareWaitMs`. A DualSense that
+/// does not come up is given up in less than half of that, so the Xbox pad in its place is there too.
+#[test]
+fn a_dualsense_is_given_up_well_inside_the_shells_wait() {
+    let shell = repo_file("shell/src/input/Input.h");
+    let wait: u64 = shell
+        .lines()
+        .find_map(|l| {
+            let value = l.split_once("int prepareWaitMs")?.1.trim_start();
+            value
+                .strip_prefix('=')?
+                .trim()
+                .strip_suffix(';')?
+                .parse()
+                .ok()
+        })
+        .expect("prepareWaitMs = <milliseconds>;");
+    let deadline = ruya_inputd::routing::MATCH_DEADLINE.as_millis() as u64;
+    assert!(deadline * 2 < wait, "{deadline} ms of {wait} ms");
+}
