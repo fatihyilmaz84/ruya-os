@@ -688,7 +688,9 @@ mod tests {
                     DROPPED,
                     abs(code::ABS_RX, 128),
                 ]),
+                // More than one read's worth waited.
                 Some(vec![abs(code::ABS_RX, 192), SYN]),
+                Some(vec![abs(code::ABS_RX, 256), SYN]),
             ],
         );
         // One frame, and the pad's time starts anew: how much was lost is not known.
