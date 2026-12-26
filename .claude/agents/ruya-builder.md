@@ -33,6 +33,7 @@ You never decide or expand what is public. The ticket's `surface:` label (missin
 - **WSL busy:** while an image or disk build runs in WSL, `dev.ps1 docs` ends NOT RUN with its Linux self-checks left out by name; `dev.ps1 docs -NoLinux` leaves them out on purpose (PARTIAL, never evidence of a full run).
 - **No test lost:** `.\scripts\lost-tests.ps1` ends `lost-tests: none` (`none lost, N moved`: check each; a rename or a deliberate removal is named in the Outcome comment with its reason; T-147 deleted nine silently).
 - **Keep `output\shell-shots\review\` until the lead has merged:** the UX and design reviewers look at those PNGs (a builder's scratch cleanup removed them once). Clean other scratch only.
+- **Scratch files:** a helper script, log or message file goes under your worktree's `output\` and carries its ticket's number in its name (`r2346-reverts.ps1`); you run only scripts named for your ticket (an old `reverts.ps1` was started twice).
 - **Focus** is asserted after every navigation step that matters; geometry has a property test at the size a real caller sets.
 - **Timing tests** wait on the state that matters (`tryCompare`, `tryVerify`), never on a sleep or a counter read later.
 - **Claims match the code:** every sentence in the Outcome comment, the specs and the HANDOFF is true of the diff.

@@ -23,9 +23,10 @@ import RuyaKit
 //               coordinates; empty for none. While it would lie over the title or the badges, those two fade out over
 //               `glideMs`; nothing moves
 //
-//   logo      a picture of the title (a .play app's), drawn in the title's place once it has loaded; the title stays its
-//             accessible name, and a logo that cannot load leaves the title. Drawn as it is: a dark logo, or a very tall
-//             one (it is made to fit the title's height), is hard to see
+//   logo      a picture of the title (a .play app's), drawn in the title's place; the title stays its accessible name.
+//             While it loads the place is empty and keeps its height; the title is drawn when the logo cannot load, and
+//             after half a second until it has (TitleLogo). Drawn as it is: a dark logo, or a very tall one (it is made
+//             to fit the title's height), is hard to see
 //   itemId, title, art, game   the item, as `CoverCard` takes it: `CoverArt.pictureOf` picks the cover, else the icon, else
 //             the id's tint and the title's first letter. A picture is an absolute path or a full URL. `game`
 //             true lets a game's wide picture stand in for a missing cover
@@ -130,8 +131,8 @@ Item {
     readonly property real textWidth: Math.min(840 * u, width - textX) // token-ok: component-local, 04 §5.16 (the text column)
 
     readonly property real textTop: lines.y
-    readonly property bool logoShown: logo !== "" && logoPicture.status === Image.Ready
-    readonly property real titleWidth: logoShown ? logoPicture.paintedWidth : titleText.contentWidth
+    readonly property bool logoShown: logoPicture.logoShown
+    readonly property real titleWidth: logoPicture.drawnWidth
     readonly property real textRight: textX + Math.max(badgeRow.visible ? badgeRow.width : 0, titleWidth,
         factsText.visible ? factsText.contentWidth : 0, summaryText.visible ? summaryText.contentWidth : 0,
         extrasSlot.implicitHeight > 0 ? extrasSlot.implicitWidth : 0, actions.length > 0 ? buttons.width : 0,
@@ -292,23 +293,19 @@ Item {
             width: parent.width
             height: titleText.oneLine ? titleText.lineHeight : header.titleLines * titleText.lineHeight
 
-            Image {
+            TitleLogo {
                 id: logoPicture
                 objectName: "gameHeaderLogo"
-                visible: header.logoShown
                 anchors.fill: parent
-                horizontalAlignment: Image.AlignLeft
-                fillMode: Image.PreserveAspectFit
-                asynchronous: true
-                source: CoverArt.urlOf(header.logo)
-                sourceSize.height: Math.ceil(110 * header.u * Screen.devicePixelRatio) // token-ok: component-local, 04 §5.16 "Title" (line box)
-                Accessible.role: Accessible.StaticText
-                Accessible.name: header.title
+                u: header.u
+                logo: header.logo
+                title: header.title
+                nameWidth: titleText.contentWidth
             }
             Text {
                 id: titleText
                 objectName: "gameHeaderTitle"
-                visible: !header.logoShown
+                visible: logoPicture.nameShown
                 readonly property bool large: header.heroTitle && header.roomStep < 2
                 readonly property bool oneLine: large || header.roomStep >= 2
                 anchors.verticalCenter: parent.verticalCenter
