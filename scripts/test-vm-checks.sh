@@ -6748,6 +6748,26 @@ if tool == "busctl":
         open(door_apps, "w", newline="\n").write("".join(app + "\n" for app in running))
         sys.exit(0)
     if "org.ruyaos.Devices1" in args:
+        # RUY-2297 (drive-eject): Eject is busy while a process has a file of the drive open or the job runs; then the volume is
+        # unmounted until the disk is plugged in again. eject_never_busy: it goes at once; eject_held: it stays busy.
+        plugs = open(os.path.join(rt, "modprobe-log")).read() if os.path.exists(os.path.join(rt, "modprobe-log")) else ""
+        if "Eject" in args:
+            import glob
+            files = os.path.realpath(os.path.join(os.environ["ROMS_MEDIA"], "NTFS")) + "/"
+            def is_open(link):
+                try:
+                    return os.readlink(link).startswith(files)
+                except OSError:
+                    return False
+            job = json.load(open(job_p, encoding="utf-8")) if os.path.exists(job_p) else {}
+            busy = job.get("state") == "running" or any(is_open(f) for f in glob.glob("/proc/[0-9]*/fd/*"))
+            if (busy and "eject_never_busy" not in bugs) or ("eject_held" in bugs and job.get("status") == "cancelled"):
+                print('s "busy"')
+            else:
+                open(os.path.join(rt, "ejected"), "w").write(plugs)
+                print('s "ok"')
+            sys.exit(0)
+        ejected = os.path.exists(os.path.join(rt, "ejected")) and open(os.path.join(rt, "ejected")).read() == plugs
         # RUY-1745: a stick unmounted under the service (the scan's unplug) is not listed until it is mounted again.
         gone = "no_stick" in bugs or os.path.exists(os.path.join(rt, "unplugged"))
         vols = [] if gone else [{"id": var("s", "stick-1"), "removable": var("b", True), "mounted": var("b", True),
@@ -6765,7 +6785,7 @@ if tool == "busctl":
         if disk[3:8] in (b"EXFAT", b"MSDOS"):
             # RUY-2233 (drive-access): as mkfs.exfat and mkfs.vfat mark theirs.
             open(os.path.join(rt, "ntfs-seen"), "a").write(disk[3:8].decode().lower() + "\n")
-            vols.append({"id": var("s", "ram-1"), "label": var("s", ram_label), "removable": var("b", True), "mounted": var("b", True),
+            vols.append({"id": var("s", "ram-1"), "label": var("s", ram_label), "removable": var("b", True), "mounted": var("b", not ejected),
                          "fs_uuid": var("s", "" if "drive_no_uuid" in bugs else disk_uuid() or "6257-3969"), "mount_point": var("s", os.environ["ROMS_MEDIA"] + "/NTFS")})
         # ntfs_lingers: the volume that went is listed, unmounted, for a few looks more, until Devices1 has heard of it.
         old_p = os.path.join(rt, "ntfs-old")
@@ -8030,7 +8050,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" "${GD_GROUPS:-955 968}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/move-job" "$rt/drive-ro" "$rt/drive-restarted" "$rt/opened" "$rt/pull-wait" "$rt/exfat-made" "$rt/loc-made" "$rt/loc-late"; rm -rf "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/move-job" "$rt/drive-ro" "$rt/drive-restarted" "$rt/opened" "$rt/pull-wait" "$rt/exfat-made" "$rt/loc-made" "$rt/loc-late" "$rt/ejected"; rm -rf "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
@@ -8834,6 +8854,28 @@ for case in "mv_refused:FAIL: exFAT, to the drive, Move answers" "mv_two_copies,
     rm -rf "$rt/pulled" "$rt/drive-ro"
 done
 rm -rf "$rt/ntfs-disk" "$rt/pulled" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/state/pending.json" "$rt/scsi_debug" "$rt/drop_caches" "$rt/sys" "$rt/move-job"
+
+#@@ section roms-drive-eject uses roms-fake
+# RUY-2297: drive-eject, Eject is busy while a game of the drive is open and while one is moved to it, and goes after the move.
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+mkdir -p "$rt/scsi_debug" "$rt/sys/class/scsi_device/3:0:0:0/device" "$rt/sys/class/scsi_host/host3" "$rt/sys/block/ntfs-disk"
+: > "$rt/drop_caches"; : > "$rt/scsi_debug/ndelay"; echo "1 0 100 0 0" > "$rt/sys/block/ntfs-disk/stat"
+out="$(roms drive-eject)"
+for want in "exFAT, a file of a game is open, Eject is busy" "exFAT, a file of a game is open, the volume stays mounted" \
+    "exFAT, a move to the drive, Eject is busy" "exFAT, a move to the drive, the volume stays mounted" "exFAT, a move to the drive, it runs on" \
+    "exFAT, a move to the drive, it ends cancelled" "exFAT, after the move Eject is busy no more" "exFAT, after the move the volume is not mounted" \
+    "exFAT, after the move the big game is whole in the console"; do
+    expect_contains "roms drive-eject: $want" "$out" "PASS: $want"
+done
+expect_contains "roms drive-eject: ends passed" "$out" "ALL CHECKS PASSED"
+expect_lacks "roms drive-eject: no FAIL when all is well" "$out" "FAIL"
+[ ! -e "$rt/ntfs-disk" ] && [ ! -d "$rt/coll/nes" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
+    && pass "roms drive-eject: the disk, the games and the planted index are gone afterwards" || fail "roms drive-eject: left the disk, its games or its index"
+for case in "eject_never_busy:FAIL: exFAT, a file of a game is open, Eject is busy" "eject_held:FAIL: exFAT, after the move Eject answers" \
+    "eject_held:FAIL: exFAT, after the move the volume is still mounted"; do
+    roms_case drive-eject "$case"
+done
+rm -rf "$rt/ntfs-disk" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/state/pending.json" "$rt/scsi_debug" "$rt/drop_caches" "$rt/sys" "$rt/move-job" "$rt/ejected"
 
 #@@ section roms-drive-check uses roms-fake
 # RUY-2289: drive-check, an exFAT and an NTFS drive with games on it are added, and every way the check is cut short.

@@ -1,0 +1,771 @@
+import QtQuick
+import QtTest
+import RuyaShell
+
+// RUY-2297 (02 §1.12 "Eject" and "Pull", 04 §5.18): a drive with games is ejected, pulled and plugged in again, with no
+// Settings page open: GameDriveAway and its card in the Shell. The menu's way to Eject is in tst_storage_games. Player One (p1) is the
+// admin, Ada (p2) a standard profile, Sam (p3) a guest; the stand-in emulator is org.example.Retro ("Retro Station"). On the
+// stick SANDISK: Mock Quest (e1) and Mock Racer (e2); Mock Kart 64 (e3) stays on the console.
+Item {
+    id: host
+    width: 1280
+    height: 720
+
+    Component {
+        id: shellComponent
+        Shell { anchors.fill: parent; version: "test"; focus: true }
+    }
+    Component {
+        id: appComponent
+        Rectangle {
+            property string appId: "org.example.Retro"
+            property int pid: 0
+            property int presses: 0
+            color: "steelblue"
+            Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: parent.height / 3; color: "darkgreen" }
+            Keys.onPressed: event => { presses += 1; event.accepted = true }
+        }
+    }
+
+    SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
+    SignalSpy { id: exitedSpy; target: Session; signalName: "appExited" }
+    SignalSpy { id: ejectedSpy; target: Storage; signalName: "finished" }
+
+    TestCase {
+        id: tc
+        name: "DriveAway"
+        when: windowShown
+
+        readonly property string emulator: "org.example.Retro"
+        readonly property string e1: "00000000000000000000000000000001"
+        readonly property string e2: "00000000000000000000000000000002"
+        readonly property string e3: "00000000000000000000000000000003"
+
+        property Shell shell: null
+        property var front: null
+        property string instance: ""
+        property string place: ""
+        property int cardsSeen: 0
+        property var said: []               // every toast since the drive was plugged in, also those that are gone
+
+        function find(name) { return findChild(tc.shell, name) }
+        function holder() { return find("driveLeave") }
+        function card() { return find("driveLeaveCard") }
+        function text(name) { return findChild(card(), name).text }
+        function button(name) { return findChild(card(), name) }
+        function calls(op) { return GameData.mockCalls().filter(c => c.op === op).length }
+
+        Connections {
+            target: Notifications.model
+            function onRowsInserted(parent, first, last) {
+                for (let i = first; i <= last; ++i) {
+                    const t = Notifications.model.get(i)
+                    tc.said = tc.said.concat([t.text + "|" + t.detail])
+                }
+            }
+        }
+        Connections {
+            target: tc.shell ? tc.find("driveLeave") : null
+            function onOpenForChanged() {
+                if (tc.holder().openFor !== 0)
+                    tc.cardsSeen += 1
+            }
+        }
+
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            DeviceSettings.language = "en"
+            Platform.mockReset()
+            GameData.mockReset()
+            Library.resetMockForTests("")
+            Session.mockReset()
+            Storage.mockReset()
+            tryVerify(() => Storage.volumes.length === 2)
+            GameDriveAway.ejects = []
+            GameDriveAway.pulls = []
+            GameDriveAway.arrivals = []
+            Profiles.mockSetRole("p1", "admin")
+            Profiles.switchTo("p1", "1234")
+            tryCompare(Profiles, "activeProfile", "p1")
+            launchedSpy.clear()
+            exitedSpy.clear()
+            ejectedSpy.clear()
+            place = ""
+            instance = ""
+        }
+        function cleanup() {
+            GameData.mockFault("")
+            GameData.mockReplyDelay(0)
+            Storage.mockHoldEject(false)
+            DeviceSettings.language = "en"
+            Display.setUiScale(0)
+            host.width = 1280
+            host.height = 720
+            if (tc.shell)
+                tc.shell.destroy()
+            tc.shell = null
+            wait(0)
+            clearToasts()
+        }
+        function clearToasts() {
+            while (Notifications.model.count > 0)
+                Notifications.dismiss(Notifications.model.get(0).toastId)
+            Notifications.pending = []
+            said = []
+            cardsSeen = 0
+        }
+
+        // `who` at Home, SANDISK plugged in with e1 and e2 on it.
+        function start(who) {
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tc.shell = shellComponent.createObject(host)
+            verify(tc.shell)
+            tc.shell.forceActiveFocus()
+            tryVerify(() => Profiles.profiles.length === 3)
+            signIn("p1")
+            GameData.mockSetDriveFacts("vol-stick", { name: "SANDISK" })
+            GameData.mockSetDrives({ "vol-stick": "free" })
+            plugIn()
+            tryVerify(() => said.length === 1, 3000, "the toast of the drive")
+            GameData.addLocation("vol-stick")
+            tryVerify(() => GameDrives.holder("vol-stick") !== "", 3000)
+            place = GameDrives.holder("vol-stick")
+            GameData.move({ ids: [e1, e2] }, place)
+            tryVerify(() => GameData.jobs.length === 1 && GameData.jobs[0].state === "finished", 3000)
+            if (who && who !== "p1") {
+                Profiles.lock()
+                tryCompare(Profiles, "activeProfile", "")
+                signIn(who)
+            }
+            tryVerify(() => !GameDrives.reading)
+            clearToasts()
+        }
+        function signIn(who) {
+            Profiles.switchTo(who, who === "p1" ? "1234" : "")
+            tryCompare(Profiles, "activeProfile", who)
+            tryVerify(() => find("homePlay") !== null && find("homePlay").activeFocus, 3000)
+        }
+        function plugIn() {
+            Storage.mockPlugStick()
+            tryVerify(() => Storage.volumes.some(v => v.id === "vol-stick"))
+            Storage.mockSetLabel("vol-stick", "SANDISK")
+            tryVerify(() => Storage.volumes.some(v => v.label === "SANDISK"))
+        }
+        // As on the console: Devices1 says it first, GameData1 a moment later.
+        function pull() {
+            Storage.mockUnplug("vol-stick")
+            tryVerify(() => !Storage.volumes.some(v => v.id === "vol-stick"))
+            GameData.mockSetDrives({})
+        }
+        // The emulator in front, with the games `ids` open.
+        function play(ids) {
+            const who = Profiles.activeProfile
+            const before = launchedSpy.count
+            Session.launch(emulator, who)
+            tryCompare(launchedSpy, "count", before + 1)
+            instance = launchedSpy.signalArguments[before][3]
+            tryVerify(() => Session.running.some(r => r.instance === instance && r.state === "running"))
+            front = createTemporaryObject(appComponent, host, { appId: emulator, pid: Session.mockPidOf(instance) })
+            tc.shell.addApp(front, who)
+            tryVerify(() => front.activeFocus, 2000, "the app takes the focus")
+            hold([{ profile: who, app: emulator, instance: instance, ids: ids }])
+        }
+        // The same game in the app of another profile, which runs on behind the one that is signed in.
+        function playElsewhere(ids) {
+            const before = launchedSpy.count
+            Session.launch("org.example.Other", "p2")
+            tryCompare(launchedSpy, "count", before + 1)
+            const other = launchedSpy.signalArguments[before][3]
+            tryVerify(() => Session.running.some(r => r.instance === other))
+            hold([{ profile: "p2", app: "org.example.Other", instance: other, ids: ids }])
+            return other
+        }
+        function hold(held) { Platform.mockSetHeldOpen(held) }
+        function toHome() {
+            tc.shell.sendAppsHome()
+            tc.shell.focusCurrent()
+            tryVerify(() => find("homePlay").activeFocus || find("homeColumn").activeFocus, 2000, "Home is in front")
+        }
+
+        function cardUp(title) {
+            tryVerify(() => holder().shown && card() !== null && card().shown, 3000, "the card shows")
+            compare(text("gameDriveTitle"), title)
+            tryVerify(() => button("gameDriveCancel").activeFocus, 2000, "its safe button has the focus")
+        }
+        function cardGone() {
+            tryVerify(() => !holder().shown && !holder().visible, 3000, "the card is gone")
+        }
+        function pressGo() {
+            keyClick(Qt.Key_Right)
+            tryVerify(() => button("gameDriveGo").activeFocus, 1000)
+            keyClick(Qt.Key_Return)
+        }
+        // Everything that was asked for has been answered.
+        function quiet() {
+            tryVerify(() => GameDriveAway.lookups.length === 0 && !GameDrives.reading && GameData.mockPendingReplies() === 0, 3000)
+            wait(50)
+        }
+        function ejects() { return Storage.mockEjectCalls() }
+
+        // ---- eject: a game --------------------------------------------------------------------------------------------------
+        function test_eject_closes_the_game_first() {
+            start()
+            play([e1, e3])                              // e3 is on the console: it is not of this card
+            Session.mockIgnoreStop(true)                // it ends when the test says so
+            GameDriveAway.eject("vol-stick")
+            cardUp("“Mock Quest” is open")
+            compare(text("gameDriveFacts"), "Retro Station is playing it from SANDISK.")
+            compare(text("gameDriveBody"), "Close the game before you take the drive. Unsaved progress may be lost.")
+            compare([button("gameDriveGo").text, button("gameDriveGo").kind], ["Close game and eject", "danger"])
+            compare(find("inputRoute").route, "overlay", "the card holds the app's pads")
+            GameDriveAway.eject("vol-stick")
+            compare(GameDriveAway.ejects.length, 1, "asked once")
+            pressGo()
+            tryVerify(() => tc.shell.closingScreen, 1000, "the usual closing screen")
+            tryVerify(() => find("launchSplash").activeFocus, 1000, "which has the keys")
+            compare([exitedSpy.count, ejects()], [0, 0], "nothing is ejected before it has ended")
+            verify(GameDriveAway.leaving("vol-stick"))
+            Session.mockEndFromOutside(instance)
+            tryCompare(exitedSpy, "count", 1, 3000)
+            tryVerify(() => ejects() === 1, 3000)
+            tryVerify(() => said.length === 1, 3000)
+            quiet()
+            compare(said, ["Safe to remove|"], "and no word of a pull")
+            compare([cardsSeen, front.presses], [1, 0])
+        }
+        function test_eject_costs_two_calls_and_none_for_a_drive_without_games() {
+            start()
+            const other = Storage.volumes.find(v => v.id === "vol-old").id
+            let asked = 0
+            const count = () => { asked += 1 }
+            Platform.heldOpenListed.connect(count)
+            const before = GameData.mockCalls().length
+            play([e1, e2, e3])
+            GameDriveAway.eject("vol-stick")
+            cardUp("2 games are open")
+            compare(text("gameDriveFacts"), "Mock Racer, Mock Quest")     // the service's order: by system
+            compare(button("gameDriveGo").text, "Close games and eject")
+            compare([asked, GameData.mockCalls().slice(before).map(c => c.op)], [1, ["list"]])
+            keyClick(Qt.Key_Escape)
+            cardGone()
+            GameDriveAway.eject(other)
+            compare(ejects(), 1, "sent at once")
+            quiet()
+            compare(asked, 1)
+            Platform.heldOpenListed.disconnect(count)
+        }
+        function test_cancel_leaves_all_as_it_was_data() { return [{ tag: "Cancel", key: Qt.Key_Return }, { tag: "Back", key: Qt.Key_Escape }] }
+        function test_cancel_leaves_all_as_it_was(data) {
+            start()
+            play([e1])
+            GameDriveAway.eject("vol-stick")
+            cardUp("“Mock Quest” is open")
+            keyClick(data.key)
+            cardGone()
+            tryVerify(() => front.activeFocus, 2000, "the game has the keys again")
+            quiet()
+            compare([ejects(), said.length, front.presses, GameDriveAway.ejects.length], [0, 0, 0, 0])
+            verify(Session.running.some(r => r.instance === instance && r.state === "running"))
+        }
+        function test_another_profiles_game_has_no_close_button_data() {
+            return [{ tag: "its alone", mine: false, title: "“Mock Racer” is open" }, { tag: "and one of mine", mine: true, title: "“Mock Racer” is open" }]
+        }
+        function test_another_profiles_game_has_no_close_button(data) {
+            start()
+            const other = playElsewhere([e2])
+            if (data.mine) {
+                play([e1])
+                hold([{ profile: "p2", app: "org.example.Other", instance: other, ids: [e2] }, { profile: "p1", app: emulator, instance: instance, ids: [e1] }])
+            }
+            GameDriveAway.eject("vol-stick")
+            cardUp(data.title)
+            compare(text("gameDriveFacts"), "Another profile has a game from SANDISK open.")
+            compare(text("gameDriveBody"), "Close it in that profile, then eject the drive again.")
+            verify(!button("gameDriveGo").visible)
+            keyClick(Qt.Key_Right)
+            verify(button("gameDriveCancel").activeFocus)
+            keyClick(Qt.Key_Return)
+            cardGone()
+            quiet()
+            compare(ejects(), 0)
+        }
+        function test_a_game_that_ends_under_the_card_ejects_nothing() {
+            start()
+            play([e1])
+            toHome()
+            GameDriveAway.eject("vol-stick")
+            cardUp("“Mock Quest” is open")
+            Session.mockEndFromOutside(instance)
+            cardGone()
+            quiet()
+            compare([ejects(), GameDriveAway.ejects.length], [0, 0], "nobody asked for it any more")
+            verify(!said.some(t => t.startsWith("Safe")))
+        }
+
+        // The eject waits for the game to end, and is dropped.
+        function test_a_wait_is_dropped_data() {
+            return [{ tag: "the drive goes" }, { tag: "another profile" }, { tag: "Wait at Home" }, { tag: "the stop is refused" }]
+        }
+        function test_a_wait_is_dropped(data) {
+            start()
+            play([e1])
+            Session.mockIgnoreStop(true)
+            tc.shell.forceQuitAfterMs = 200
+            if (data.tag === "the stop is refused")
+                Session.mockStopAnswer("failed")
+            GameDriveAway.eject("vol-stick")
+            cardUp("“Mock Quest” is open")
+            pressGo()
+            switch (data.tag) {
+            case "the drive goes":
+                tryVerify(() => GameDriveAway.leaving("vol-stick"))
+                pull()
+                break
+            case "another profile":
+                tryVerify(() => GameDriveAway.leaving("vol-stick"))
+                Profiles.lock()
+                break
+            case "Wait at Home":
+                tryVerify(() => find("launchSplash").offersForceQuit, 3000)
+                keyClick(Qt.Key_Escape)
+                break
+            }
+            tryVerify(() => GameDriveAway.ejects.length === 0, 3000)
+            if (data.tag === "the drive goes")
+                plugIn()                                // the next drive has the same volume id
+            Session.mockEndFromOutside(instance)
+            tryVerify(() => !Session.running.some(r => r.instance === instance), 3000)
+            quiet()
+            compare(ejects(), 0)
+        }
+
+        // ---- eject: a job ---------------------------------------------------------------------------------------------------
+        function startJob(kind) {
+            GameData.mockHoldJob(true)
+            const jobs = GameData.jobs.length
+            if (kind === "to")
+                GameData.move({ ids: [e3] }, place)
+            else if (kind === "from")
+                GameData.move({ ids: [e1] }, "internal")
+            else if (kind === "several") {              // e1 is on another drive's place, so the games come from two
+                GameData.mockSetDriveFacts("vol-card", { name: "Card" })
+                GameData.mockSetDrives({ "vol-stick": "free", "vol-card": "free" })
+                GameData.addLocation("vol-card")
+                tryVerify(() => GameDrives.locations.length === 2)
+                GameData.move({ ids: [e1, e3] }, GameDrives.locations.find(l => l.id !== place).id)
+            } else {
+                GameData.mockSetCheck({ added: 1, bytes: 1000 })
+                GameData.addLocation("vol-stick")
+            }
+            tryVerify(() => GameData.jobs.length === jobs + 1 && GameData.jobs[jobs].state === "running", 3000)
+        }
+        function test_eject_stops_a_job_first_data() {
+            const others = "If you eject the drive now, the move stops. Games that have arrived stay there; the others stay where they are."
+            return [
+                { tag: "to", title: "Games are being moved to SANDISK", facts: "", safe: "Keep moving",
+                  body: "If you eject it now, the move stops. Games that have arrived stay on the drive; the others stay where they are." },
+                { tag: "from", title: "Games are being moved from SANDISK", facts: "", body: others, safe: "Keep moving" },
+                { tag: "several", title: "Games are being moved", facts: "Some of them may come from SANDISK.", body: others, safe: "Keep moving" },
+                { tag: "check", title: "SANDISK is being searched for games", facts: "", safe: "Keep looking",
+                  body: "If you eject it now, the search stops. Games it has found stay in your library." }
+            ]
+        }
+        function test_eject_stops_a_job_first(data) {
+            start()
+            startJob(data.tag)
+            GameDriveAway.eject("vol-stick")
+            cardUp(data.title)
+            compare([text("gameDriveFacts"), text("gameDriveBody")], [data.facts, data.body])
+            compare([button("gameDriveCancel").text, button("gameDriveGo").text, button("gameDriveGo").kind], [data.safe, "Stop and eject", "neutral"])
+            keyClick(Qt.Key_Escape)
+            cardGone()
+            quiet()
+            compare([calls("cancelJob"), ejects()], [0, 0], data.safe)
+            GameDriveAway.eject("vol-stick")
+            cardUp(data.title)
+            GameData.mockReplyDelay(200)
+            pressGo()
+            tryVerify(() => ejects() === 1, 3000)
+            compare(GameData.jobs[GameData.jobs.length - 1].state, "finished", "only after its end")
+            compare(calls("cancelJob"), 1)
+            tryVerify(() => said.length > 0, 3000)
+            quiet()
+            compare(said, ["Safe to remove|"], "one toast for one act")
+        }
+        function test_a_job_that_ends_under_the_card_ejects_nothing() {
+            start()
+            startJob("to")
+            GameDriveAway.eject("vol-stick")
+            cardUp("Games are being moved to SANDISK")
+            GameData.mockHoldJob(false)
+            GameData.mockStepJob()
+            cardGone()
+            quiet()
+            compare([ejects(), GameDriveAway.ejects.length], [0, 0])
+        }
+        function test_a_job_that_can_not_be_stopped_data() {
+            return [{ tag: "move", job: "to", toast: "Could not stop moving|Try again." }, { tag: "check", job: "check", toast: "Could not stop looking|Try again." }]
+        }
+        function test_a_job_that_can_not_be_stopped(data) {
+            start()
+            startJob(data.job)
+            GameDriveAway.eject("vol-stick")
+            tryVerify(() => holder().shown)
+            GameData.mockFault("failed")
+            pressGo()
+            tryVerify(() => said.length === 1, 3000)
+            quiet()
+            compare(said, [data.toast])
+            compare([ejects(), GameDriveAway.ejects.length], [0, 0])
+        }
+        function test_another_profiles_job_data() {
+            return [{ tag: "move", job: "to", title: "Games are being moved to SANDISK", facts: "Another profile has this move running." },
+                    { tag: "check", job: "check", title: "SANDISK is being searched for games", facts: "Another profile has a search on it running." }]
+        }
+        function test_another_profiles_job(data) {
+            start()
+            startJob(data.job)
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            signIn("p2")
+            GameDriveAway.eject("vol-stick")
+            cardUp(data.title)
+            compare(text("gameDriveFacts"), data.facts)
+            compare(text("gameDriveBody"), "Wait until it is done, or stop it in that profile. Then eject the drive again.")
+            verify(!button("gameDriveGo").visible)
+            keyClick(Qt.Key_Return)
+            cardGone()
+            compare(ejects(), 0)
+        }
+        // The game is closed, and the move is asked about before the drive goes.
+        function test_a_job_beside_a_game_is_asked_about_after_it() {
+            start()
+            play([e1])
+            startJob("to")
+            GameDriveAway.eject("vol-stick")
+            cardUp("“Mock Quest” is open")
+            pressGo()
+            tryVerify(() => holder().shown && text("gameDriveTitle") === "Games are being moved to SANDISK", 4000)
+            compare(ejects(), 0)
+            pressGo()
+            tryVerify(() => ejects() === 1, 3000)
+        }
+
+        // ---- an eject is no pull ----------------------------------------------------------------------------------------------
+        function test_an_eject_is_no_pull_data() { return [{ tag: "the answer first" }, { tag: "the drive first" }] }
+        function test_an_eject_is_no_pull(data) {
+            start()
+            if (data.tag === "the drive first")
+                Storage.mockHoldEject(true)
+            GameDriveAway.eject("vol-stick")
+            tryVerify(() => ejects() === 1, 3000)
+            if (data.tag === "the drive first") {
+                pull()
+                quiet()
+                compare(said, [], "the answer is not there yet")
+                Storage.mockHoldEject(false)
+            }
+            tryCompare(ejectedSpy, "count", 1, 3000)
+            tryVerify(() => !Storage.volumes.some(v => v.id === "vol-stick"))
+            GameData.mockSetDrives({})
+            quiet()
+            verify(!said.some(t => t.includes("unplugged")), said.join())
+            // The next time it is pulled.
+            plugIn()
+            GameData.mockSetDrives({ "vol-stick": "free" })
+            tryVerify(() => GameDrives.record(place).present && GameDrives.holder("vol-stick") === place, 3000)
+            tryVerify(() => said.some(t => t.startsWith("Drive inserted")), 3000)
+            clearToasts()
+            pull()
+            tryVerify(() => said.length === 1, 3000)
+            compare(said, ["SANDISK was unplugged|2 games can't be played now"])
+        }
+        function test_an_ejected_card_leaves_much_later() {
+            start()
+            GameData.mockSetDriveFacts("vol-card", { name: "Card" })
+            GameData.mockSetDrives({ "vol-stick": "free", "vol-card": "free" })
+            Storage.mockPlug(["vol-card"])
+            GameData.addLocation("vol-card")
+            tryVerify(() => GameDrives.holder("vol-card") !== "", 3000)
+            tryVerify(() => said.length === 1, 3000)
+            GameDriveAway.eject("vol-card")
+            tryVerify(() => Storage.volumes.some(v => v.id === "vol-card" && !v.mounted), 3000)
+            clearToasts()
+            Storage.mockUnplug("vol-card")
+            tryVerify(() => !Storage.volumes.some(v => v.id === "vol-card"))
+            quiet()
+            compare(said, [])
+        }
+        function test_a_busy_drive_that_is_pulled_after_all() {
+            start()
+            Storage.mockSetBusy("vol-stick", true)
+            GameDriveAway.eject("vol-stick")
+            tryVerify(() => said.length === 1, 3000)
+            compare(said[0], "SANDISK is still in use. Close what uses it and try again.|")
+            verify(!GameDriveAway.leaving("vol-stick"))
+            clearToasts()
+            pull()
+            tryVerify(() => said.length === 1, 3000)
+            compare(said, ["SANDISK was unplugged|2 games can't be played now"])
+        }
+
+        // ---- pull --------------------------------------------------------------------------------------------------------------
+        function test_a_pull_under_the_players_game_is_a_card_data() {
+            return [{ tag: "in front", who: "p1" }, { tag: "behind Home", who: "p1", home: true }, { tag: "a guest's", who: "p3" }]
+        }
+        function test_a_pull_under_the_players_game_is_a_card(data) {
+            start(data.who)
+            play([e2])
+            if (data.home)
+                toHome()
+            pull()
+            cardUp("SANDISK was unplugged")
+            compare(text("gameDriveFacts"), "“Mock Racer” plays from this drive and may stop working. Save now if you can.")
+            compare(text("gameDriveBody"), "To go on, connect the drive and start the game again.")
+            compare([button("gameDriveCancel").text, button("gameDriveGo").text, button("gameDriveGo").kind], ["Keep playing", "Close game", "danger"])
+            compare(holder().modalHints.map(h => h.text), ["Select", "Keep playing"])
+            quiet()
+            keyClick(Qt.Key_Escape)
+            cardGone()
+            if (data.home)
+                tryVerify(() => find("homePlay").activeFocus || find("homeColumn").activeFocus, 2000)
+            else
+                tryVerify(() => front.activeFocus, 2000, "the game has the pad again")
+            quiet()
+            compare([cardsSeen, said.length], [1, 0], "a card and no toast")
+            const run = Session.running.find(r => r.instance === instance)
+            compare([run.state, data.home || !run.frozen, front.presses], ["running", true, 0], "the game is neither closed nor frozen")
+        }
+        function test_close_game_on_the_card_of_a_pull() {
+            start()
+            play([e1])
+            Session.mockIgnoreStop(true)
+            pull()
+            cardUp("SANDISK was unplugged")
+            pressGo()
+            tryVerify(() => tc.shell.closingScreen, 1000)
+            Session.mockEndFromOutside(instance)
+            tryCompare(exitedSpy, "count", 1, 3000)
+            tryVerify(() => !tc.shell.closingScreen && (find("homePlay").activeFocus || find("homeColumn").activeFocus), 3000)
+            quiet()
+            compare([cardsSeen, said.length, ejects()], [1, 0, 0])
+        }
+        function test_a_pull_without_the_players_game_is_one_toast_data() {
+            return [{ tag: "nothing is open" }, { tag: "another profile's game" }, { tag: "a game of the console" }, { tag: "HeldOpen fails" },
+                    { tag: "the list fails", detail: "" }, { tag: "a game that is closing" }, { tag: "nobody is signed in" }]
+        }
+        function test_a_pull_without_the_players_game_is_one_toast(data) {
+            start()
+            switch (data.tag) {
+            case "another profile's game": playElsewhere([e1]); break
+            case "a game of the console": play([e3]); break
+            case "HeldOpen fails":
+                play([e1])
+                Platform.mockSetHeldOpen([{ profile: "p1", app: emulator, instance: instance, ids: [e1] }], "failed")
+                break
+            case "the list fails":
+                play([e1])
+                GameData.mockFault("failed")
+                break
+            case "a game that is closing":
+                play([e1])
+                Session.mockIgnoreStop(true)
+                Session.stop(instance)
+                tryVerify(() => Session.running.some(r => r.instance === instance && r.state === "stopping"))
+                break
+            case "nobody is signed in": Profiles.lock(); tryCompare(Profiles, "activeProfile", ""); break
+            }
+            clearToasts()
+            pull()
+            tryVerify(() => said.length + Notifications.pending.length === 1, 3000)
+            quiet()
+            const all = said.concat(Notifications.pending.map(t => t.text + "|" + t.detail))
+            compare(all, ["SANDISK was unplugged|" + (data.detail ?? "2 games can't be played now")])     // no number is better than an old one
+            compare(cardsSeen, 0)
+        }
+        function test_a_game_that_ends_under_the_card_of_a_pull() {
+            start()
+            play([e1])
+            toHome()
+            pull()
+            cardUp("SANDISK was unplugged")
+            Session.mockEndFromOutside(instance)
+            cardGone()
+            quiet()
+            verify(!said.some(t => t.includes("unplugged")), "no toast after it: " + said.join())
+        }
+        // Two pulls of one drive under one card, as with a loose plug.
+        function test_a_loose_plug_is_one_card() {
+            start()
+            play([e1])
+            pull()
+            cardUp("SANDISK was unplugged")
+            plugIn()
+            GameData.mockSetDrives({ "vol-stick": "free" })
+            tryVerify(() => GameDrives.holder("vol-stick") === place, 3000)
+            pull()
+            quiet()
+            compare(GameDriveAway.pulls.length, 1)
+            keyClick(Qt.Key_Escape)
+            cardGone()
+            compare(cardsSeen, 1)
+        }
+        function test_the_hub_holds_the_card() {
+            start()
+            play([e1])
+            pull()
+            cardUp("SANDISK was unplugged")
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open && !card().shown, 2000)
+            keyClick(Qt.Key_Escape)
+            cardUp("SANDISK was unplugged")
+            keyClick(Qt.Key_Return)
+            cardGone()
+            tryVerify(() => front.activeFocus, 2000)
+            compare(cardsSeen, 1)
+        }
+        function test_another_profile_takes_the_card_along() {
+            start()
+            play([e1])
+            pull()
+            cardUp("SANDISK was unplugged")
+            Profiles.lock()
+            tryVerify(() => GameDriveAway.question === null && !holder().shown, 2000)
+        }
+
+        // ---- the drive is back -------------------------------------------------------------------------------------------------
+        function test_a_return_is_one_toast_data() {
+            return [{ tag: "with its games", detail: "SANDISK · 2 games are back" }, { tag: "the service is late", late: true, detail: "SANDISK · 2 games are back" },
+                    { tag: "another drive", other: true, detail: "KINGSTON" }]
+        }
+        function test_a_return_is_one_toast(data) {
+            start()
+            pull()
+            tryVerify(() => said.length === 1, 3000)
+            quiet()
+            clearToasts()
+            if (data.other) {
+                GameData.mockSwapDrive("vol-stick")
+                Storage.mockSwapVolume("vol-stick", "KINGSTON")
+                Storage.mockPlugStick()
+            } else {
+                if (!data.late)
+                    GameData.mockSetDrives({ "vol-stick": "free" })
+                plugIn()
+            }
+            if (data.late) {
+                // LocationDrives knows the drive by its file system before the location is there.
+                GameDrives.volumeOf = { [place]: "vol-stick" }
+                GameDrives.drivesCall = 0
+                tryVerify(() => GameDriveAway.arrivals.length === 1, 3000)
+                compare(said, [], "not before they can be played")
+                GameData.mockSetDrives({ "vol-stick": "free" })
+            }
+            tryVerify(() => said.length === 1, 3000)
+            quiet()
+            compare(said, ["Drive inserted|" + data.detail])
+        }
+        function test_two_drives_of_one_name_have_their_size() {
+            start()
+            GameData.mockSetDriveFacts("vol-card", { name: "SANDISK", size: 128e9 })
+            GameData.mockSetDrives({ "vol-stick": "free", "vol-card": "free" })
+            GameData.addLocation("vol-card")
+            tryVerify(() => GameDrives.locations.length === 2, 3000)
+            const size = GameDrives.record(place).size
+            pull()
+            tryVerify(() => said.length === 1, 3000)
+            compare(said[0], "SANDISK (" + Storage.formatBytes(size) + ") was unplugged|2 games can't be played now")
+            compare(GameDriveText.nameAmong({ id: "a", name: "A drive with a name that is far too long", size: 128e9 },
+                                            [{ id: "b", name: "A drive with a name that is far too long", size: 64e9 }]), "A drive with a name… (128 GB)")
+            compare(GameDriveText.nameAmong({ id: "a", name: "X", size: 0 }, [{ id: "b", name: "X", size: 64e9 }]), "X", "a size that is not known")
+        }
+
+        // ---- look ----------------------------------------------------------------------------------------------------------------
+        readonly property string longName: "The Big Black Backup Drive Of The House"
+        readonly property string longTitle: "The Long Winter of the Northern Marches"
+        readonly property var abouts: {
+            const game = { drive: "SANDISK (64 GB)", count: 1, titles: [tc.longTitle], app: "Snes Player" }
+            const job = { state: "job", drive: "SANDISK (64 GB)", check: false, way: "to", mayStop: true }
+            return {
+                "eject-game": Object.assign({ state: "game" }, game),
+                "eject-games": { state: "game", drive: "SANDISK", count: 5, titles: ["Lanternfall", tc.longTitle, "Mock Racer", "a", "b"], app: "" },
+                "eject-other": Object.assign({ state: "elsewhere" }, game),
+                "eject-move": job,
+                "eject-several": Object.assign({}, job, { way: "" }),
+                "eject-check": Object.assign({}, job, { check: true }),
+                "eject-move-other": Object.assign({}, job, { mayStop: false }),
+                "pulled": Object.assign({ state: "pulled" }, game),
+                "pulled-several": { state: "pulled", drive: "SANDISK", count: 3, titles: ["a", "b", "c"], app: "" }
+            }
+        }
+        function test_the_cards_fit_data() {
+            const out = []
+            for (const lang of ["en", "tr"])
+                for (const scale of [100, 150, 200])
+                    out.push({ tag: lang + " " + scale, lang: lang, scale: scale })
+            return out
+        }
+        function test_the_cards_fit(data) {
+            start()
+            play([e1])
+            pull()
+            cardUp("SANDISK was unplugged")
+            DeviceSettings.language = data.lang
+            Display.setUiScale(data.scale === 100 ? 0 : data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            for (const name of Object.keys(abouts)) {
+                card().about = abouts[name]
+                waitForRendering(card())
+                const panel = findChild(card(), "gameDrivePanel")
+                const top = panel.mapToItem(host, 0, 0).y
+                const bottom = panel.mapToItem(host, 0, panel.height).y
+                verify(top >= 0 && bottom <= find("hintBar").mapToItem(host, 0, 0).y + 0.5, name + ": " + top + " to " + bottom)
+            }
+        }
+
+        readonly property var looks: [["", "en", 100, 1080], ["-tr", "tr", 100, 1080], ["-720", "en", 100, 720], ["-200", "en", 200, 1080], ["-200-tr", "tr", 200, 1080]]
+        function look(shot) {
+            host.width = shot[3] * 16 / 9
+            host.height = shot[3]
+            DeviceSettings.language = shot[1]
+            Display.setUiScale(shot[2] === 100 ? 0 : shot[2])
+            tryCompare(Theme, "uiScale", shot[2] / 100)
+        }
+        function test_zz_screenshots_cards() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            start()
+            play([e1])
+            pull()
+            cardUp("SANDISK was unplugged")
+            for (const name of Object.keys(abouts)) {
+                card().about = Object.assign({}, abouts[name], name === "eject-game" || name === "pulled" ? { titles: ["Lanternfall"], drive: "SANDISK" } : {})
+                for (const shot of tc.looks) {
+                    look(shot)
+                    wait(500)                           // fades and glides
+                    grabImage(tc.shell).save(shotsDir + "/29-drive-away-" + name + shot[0] + ".png")
+                }
+            }
+        }
+        function test_zz_screenshots_toasts() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            start()
+            for (const shot of tc.looks) {
+                look(shot)
+                clearToasts()
+                pull()
+                tryVerify(() => said.length === 1, 3000)
+                wait(500)
+                grabImage(tc.shell).save(shotsDir + "/29-drive-away-toast" + shot[0] + ".png")
+                clearToasts()
+                GameData.mockSetDrives({ "vol-stick": "free" })
+                plugIn()
+                tryVerify(() => said.length === 1, 3000)
+                wait(500)
+                grabImage(tc.shell).save(shotsDir + "/29-drive-away-back" + shot[0] + ".png")
+            }
+        }
+    }
+}

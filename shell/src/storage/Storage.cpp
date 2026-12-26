@@ -68,13 +68,14 @@ Storage::Storage(std::unique_ptr<StorageBackend> backend, QObject *parent)
         }
         m_volumes = out;
         for (const QString &id : std::as_const(gone))
-            emit volumeGone(id); // before the list's own signal: nobody takes the next drive for this one
+            emit volumeGone(id, m_ejected.remove(id)); // before the list's own signal: nobody takes the next drive for this one
         emit volumesChanged();
         if (scansDropped)
             emit scansChanged(); // after the list: a client has the new rows by then
         for (const StorageVolume &v : list) {
             if (!m_pendingAdded.remove(v.id))
                 continue;
+            m_ejected.remove(v.id); // plugged in again: that eject is over
             // A drive without an id (an old service) is its own group.
             const QString drive = v.drive.isEmpty() ? v.id : v.drive;
             auto it = std::find_if(m_arrivals.begin(), m_arrivals.end(), [&](const Arrival &a) { return a.drive == drive; });
@@ -139,7 +140,14 @@ Storage::Storage(std::unique_ptr<StorageBackend> backend, QObject *parent)
         });
         emit scansChanged();
     });
-    connect(m_backend.get(), &StorageBackend::finished, this, &Storage::finished);
+    connect(m_backend.get(), &StorageBackend::finished, this, [this](const QString &op, const QString &id, const QString &status) {
+        if (op == QLatin1String("eject") && status != QLatin1String("ok")) {
+            const QStringList stayed = volumesOfDrive(id);
+            for (const QString &volume : stayed)
+                m_ejected.remove(volume);
+        }
+        emit finished(op, id, status);
+    });
     m_internal = unknownInternal();
     m_backend->refresh();
     m_backend->refreshUsage();
@@ -242,8 +250,24 @@ QString Storage::filesystemName(const QString &filesystem)
     return filesystem;
 }
 
+QStringList Storage::volumesOfDrive(const QString &id) const
+{
+    const auto it = std::find_if(m_listed.cbegin(), m_listed.cend(), [&](const StorageVolume &v) { return v.id == id; });
+    QStringList out;
+    if (it == m_listed.cend())
+        return out;
+    for (const StorageVolume &v : m_listed) {
+        if (v.id == id || (!it->drive.isEmpty() && v.drive == it->drive))
+            out.append(v.id);
+    }
+    return out;
+}
+
 void Storage::eject(const QString &id)
 {
+    const QStringList leaving = volumesOfDrive(id);
+    for (const QString &volume : leaving)
+        m_ejected.insert(volume);
     m_backend->eject(id);
 }
 
@@ -323,6 +347,7 @@ void Storage::mockReset(bool plugStick)
     m_arrivals.clear();
     m_groupTimer.stop();
     m_pendingAdded.clear();
+    m_ejected.clear();
     if (!m_scans.isEmpty()) {
         m_scans.clear();
         m_scanned.clear();

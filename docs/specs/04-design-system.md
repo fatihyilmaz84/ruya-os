@@ -1219,7 +1219,7 @@ The frame is the ROM Manager's (§5.6 "Frame"): everything starts at the left ed
 - **A picture slot at the start of `SettingRow`** (128 x 72): a deleted save is recognised by its picture, and the row's icon slot takes a glyph only.
 - **The undo line**: an app on RuyaKit has no toast (§8), and the result of an act has to be named with its undo without moving the page or the focus. A kit part, because the ROM Manager's deletes could use it.
 
-### 5.18 Games on a drive (*approved by the owner, 2026-12-25: "the designs are fine"*; the Storage pane, the cards to use a drive and to stop using it and the result of a check are built, RUY-2296; the rest is planned; RUY-2240, boards and the sentence for every answer in `docs/design/rom-drives/`; behaviour in `02-shell.md` 1.12)
+### 5.18 Games on a drive (*approved by the owner, 2026-12-25: "the designs are fine"*; the Storage pane, the cards to use a drive and to stop using it and the result of a check are built, RUY-2296, the cards of an eject and a pull, RUY-2297; the rest is planned; RUY-2240, boards and the sentence for every answer in `docs/design/rom-drives/`; behaviour in `02-shell.md` 1.12)
 
 **Storage pane (built, RUY-2296;** `StoragePane.qml`, `GameDrives.qml`, `GameDriveText.qml`**).** A drive's row and its Options menu stay as they are. Drives in use come first, so a drive that is added moves up; its row,
 and the focus on it, stay the same when it is added, unplugged and plugged in again.
@@ -1246,8 +1246,8 @@ Drives that are not connected stand after the connected drives in use, before th
 
 **Cards.** `DialogCard`, 1020 wide at most, radius L, padding 48 and 60. In order: title (Title), the facts (Body, `text`), what
 happens (Body, `textDim`), "Asked by <app>." (Caption, only for an app's request), buttons 76 high, at least 300 wide.
-Cancel is first and has the focus; B is Cancel. One component, `GameDriveCard.qml` (a `RomDoorDialog`), for all of them; built are
-the first four rows of the table, over an app through `ManageDrive.qml`. A drive without games says "Nothing on the drive changes." and no number.
+Cancel is first and has the focus; B is Cancel. One component, `GameDriveCard.qml` (a `RomDoorDialog`), for all of them;
+over an app through `ManageDrive.qml`, the last three rows through `DriveLeaveCard.qml`, which shows what `GameDriveAway.qml` asks. A drive without games says "Nothing on the drive changes." and no number.
 
 | Card | Second button | Kind |
 |---|---|---|
@@ -1258,6 +1258,17 @@ the first four rows of the table, over an app through `ManageDrive.qml`. A drive
 | "…" is open (eject) | Close game and eject | danger |
 | Games are being moved to … (eject) | Stop and eject; the first is Keep moving | secondary |
 | … was unplugged | Close game; the first is Keep playing | danger |
+
+*Eject and pull* (built, RUY-2297): Cancel, Keep moving (Keep looking for a check) or Keep playing is the first button, with the focus; the hint of B says the
+same, for a job "Back". The facts name the app and the drive ("Snes Player is playing it from SANDISK."), for several games
+the title is "3 games are open" and the facts their names (three, "and 2 more"). Another profile's game or job: no second button, Cancel
+alone, "Another profile has a game from SANDISK open. Close it in that profile, then eject the drive again.", "Another profile has this move
+running." ("… a search on it running."), "Wait until it is done, or stop it in that profile. Then eject the drive again." A move from
+the drive is "Games are being moved from SANDISK"; one that takes games from several places "Games are being moved" with "Some of them may
+come from SANDISK."
+
+A drive's name in a sentence is its label, "USB drive" without one, with its size when two drives for games have the same one: "SANDISK (64
+GB)" (`GameDriveText.nameAmong`, cut to 30 letters with the size whole).
 
 While the drive is prepared both buttons are dimmed, the second reads "Setting up…" and keeps the focus, B does nothing, and
 the card says "This can take a few minutes. Keep the drive connected." A question about a drive that goes ends as a refusal, "The
@@ -1291,9 +1302,10 @@ with the reason as second line, which is not dimmed (`SettingControl.detailExpla
 - *A game:* "Stored on" is the first row of Details, full width (1200), A Move. With no drive it is a fact row. Away: Play and Delete…
   dimmed, one line for both.
 
-**Answers that no card shows** are toasts, with the sentence as detail: "SANDISK no longer used" (Its games are still on the drive.),
+**Answers that no card shows** are toasts, with the sentence as detail: "SANDISK was unplugged" (warning, "214 games can't be played now", no
+detail for a drive without games), "Drive inserted" ("SANDISK · 214 games are back"), "Could not stop moving", "SANDISK no longer used" (Its games are still on the drive.),
 "SANDISK not set up" (the card was left), "SANDISK not searched", "SANDISK: no new games" (also when it found only games the library has),
-"Stopped. 3 games were added." after Stop looking, "Could not stop looking". Only the profile that asked sees them.
+"Stopped. 3 games were added." after Stop looking, "Could not stop looking". Those that answer a player are for the profile that asked.
 
 **Result of a move or a check** (a check: built, RUY-2296, the `result` view of `ImportSheet.qml` with its words in `JobResult.qml`; a move: planned)**:** the import's result sheet. Its rows are the Problems
 view's (`ProblemList.qml`), all 126 u high when one sentence needs two lines, else 96 u. A problem of a check names a folder RuyaOS made by its

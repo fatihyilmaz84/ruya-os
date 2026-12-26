@@ -43,6 +43,7 @@ Item {
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             Storage.mockReset()
+            GameDriveAway.ejects = []                    // an eject whose answer the reset took
             tryVerify(() => Storage.volumes.length === 2)
             host.answers = []
             addedSpy.clear()
@@ -157,7 +158,7 @@ Item {
             wait(100)                                    // a menu would have opened by now
             verify(!menu().shown, "no menu for a drive that is being ejected")
             keyClick(Qt.Key_Return)
-            find("paneStorage").ejectVolume("vol-stick") // and the pane itself asks once
+            GameDriveAway.eject("vol-stick")             // and who asks for it once more sends nothing
             wait(100)                                    // a second call would have arrived by now
             compare(tc.shell.currentPage, "settings", "no row of a stale menu ran (Packages would have opened a page)")
             compare(Storage.mockEjectCalls(), 1, "still one eject")

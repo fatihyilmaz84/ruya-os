@@ -124,15 +124,12 @@ Item {
     }
 
     // A drive was plugged in (once per drive and insert, when its volumes are in the list; a stick
-    // with several partitions names the first and counts the rest), and an eject finished.
-    // No actions yet; nothing on the drive is opened or run.
+    // with several partitions names the first and counts the rest): GameDriveAway words it, as it knows whether games are back
+    // with it. And an eject finished. Nothing on the drive is opened or run.
     Connections {
         target: Storage
         function onDriveAdded(drive, label, volumeCount) {
-            Notifications.show(qsTr("Drive inserted"), "info", "", "usb",
-                               volumeCount > 1 ? qsTr("%1 (and %n more)", "", volumeCount - 1).arg(label)
-                                               : label,
-                               { source: "devices", actions: [{ id: "settings:storage", label: qsTr("Open Settings") }] })
+            GameDriveAway.arrived(drive, label, volumeCount)
         }
         function onFinished(op, id, status) {
             if (op === "eject" && status === "ok")
