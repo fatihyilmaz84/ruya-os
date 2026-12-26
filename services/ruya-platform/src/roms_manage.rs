@@ -8,8 +8,9 @@
 //! - **Who gets in** is the manager doors' one gate (`manager.rs`) with this door's [`DOOR`]: never a
 //!   guest (temporary, or a kept profile with the guest role), `roms.manage` (allowed while unset; an
 //!   admin may deny it per profile), and an admin for what [`Op::admin_only`] says.
-//! - **Requests** ([`request`], [`request_default_app`]): `start-import`, `delete`, `play` and
-//!   `choose-default-app` return `(status, request)` at once; the shell shows its card over the app
+//! - **Requests** ([`request`], [`request_default_app`]): `start-import`, `delete`, `play`,
+//!   `choose-default-app`, and `move`, `add-location` and `remove-location` for the games on drives
+//!   (ADR-048 A42.1) return `(status, request)` at once; the shell shows its card over the app
 //!   (none for `play`: it starts the Library item `rom:<id>` through its own launch path; its
 //!   Play-with picker for `choose-default-app`), executes the action itself and answers
 //!   ([`answer`]); the door never launches or stores anything; the app hears
@@ -21,11 +22,6 @@
 //!   [`EndedBy`]; its own answer it learns from the reply). An admin's request of a profile that is no
 //!   admin any more ends too (`not-allowed`): the role is checked at the call and until the player
 //!   confirmed. There is no app-side cancel in v1.
-//! - **Not served yet:** `move`, `add-location` and `remove-location` ([`Asked`]) are whole here, and no
-//!   member of the D-Bus interface asks for them: a call is `UnknownMethod` until the shell has their
-//!   cards (RUY-2290). To open the door, serve the three members in `roms_manage_dbus.rs`; the tests that
-//!   hold them shut (`tests/contract.rs` `roms_manage_not_built`, the conformance case
-//!   `the-planned-manager-members-are-not-built`) then fail until they are changed too.
 //! - **Direct calls** forward to GameData1 ([`GameDataManage`]; OpenArt through the ROM door's
 //!   `GameData::open_art`, with its seat and its share of the fds in flight); FixMatch, SetSystem,
 //!   SetSetting and DeleteArtwork are an admin's. Who may cancel which job is GameData1's rule (A12.1 point 5), applied to the actor
@@ -186,7 +182,7 @@ pub enum Op {
     Play,
     /// A request the shell answers with its Play-with picker for a system (A17.5, RUY-1817).
     ChooseDefaultApp,
-    /// The three of the games on drives (ADR-048 A42.1, RUY-2290): requests, not served yet.
+    /// The three of the games on drives (ADR-048 A42.1, RUY-2290): requests the shell has a card for.
     Move,
     RemoveLocation,
     AddLocation,
@@ -604,17 +600,18 @@ const ANSWERS: &[Status] = &[
     Status::Failed,
 ];
 
-/// May a request of `op` end with `status`, one of [`ANSWERS`]? What the contract gives each request on
-/// drives; why the shell could not add a drive is the player's to know, never the app's (ADR-048 A42.1).
-/// `read-only` is a move's alone.
+/// May a request of `op` end with `status`, one of [`ANSWERS`]? What the contract gives each request; why
+/// the shell could not add a drive is the player's to know, never the app's (ADR-048 A42.1).
+/// `read-only` is a move's alone and `no-app` a play's.
 fn ends_with(op: Op, status: Status) -> bool {
     use Status::*;
-    let common = matches!(status, Ok | Cancelled | NotAllowed | Busy | Failed);
-    match op {
-        Op::AddLocation => common,
-        Op::RemoveLocation => common || matches!(status, InvalidArgument | NotFound),
-        Op::Move => common || matches!(status, InvalidArgument | NotFound | Unavailable | ReadOnly),
-        _ => status != ReadOnly,
+    match status {
+        Ok | Cancelled | NotAllowed | Busy | Failed => true,
+        InvalidArgument | NotFound => op != Op::AddLocation,
+        Unavailable => matches!(op, Op::Play | Op::Delete | Op::Move),
+        NoApp => op == Op::Play,
+        ReadOnly => op == Op::Move,
+        _ => false,
     }
 }
 
@@ -3789,11 +3786,35 @@ pub(crate) mod tests {
                 assert!(!ends(word, ""), "{n} {word}");
             }
         }
-        let (t, apps) = setup(&[(1, MANAGER, "1")]);
-        let ids = vec![entry(1)];
-        let request = t.ask(&apps[0], Asked::Delete(&ids)).expect("opens");
-        let read_only = answer(&mut t.door(), &request, "read-only", "", Manager::Shell);
-        assert_eq!(read_only, Status::InvalidArgument, "a delete's never");
+    }
+
+    /// The words that are not every request's: `no-app` is a play's, `unavailable` a play's, a delete's and a
+    /// move's, `read-only` a move's (Platform1.xml, ManageResponse).
+    #[test]
+    fn a_word_of_another_request_is_no_answer() {
+        let accepted: Vec<(&str, Vec<&str>)> = Op::ALL
+            .into_iter()
+            .filter_map(|op| {
+                let own = |s: &&Status| {
+                    matches!(s, Status::NoApp | Status::Unavailable | Status::ReadOnly)
+                        && ends_with(op, **s)
+                };
+                let words = ANSWERS.iter().filter(own).map(|s| s.as_str()).collect();
+                Some((op.action()?, words))
+            })
+            .collect();
+        assert_eq!(
+            accepted,
+            [
+                ("start-import", vec![]),
+                ("delete", vec!["unavailable"]),
+                ("play", vec!["no-app", "unavailable"]),
+                ("choose-default-app", vec![]),
+                ("move", vec!["unavailable", "read-only"]),
+                ("remove-location", vec![]),
+                ("add-location", vec![]),
+            ]
+        );
     }
 
     // ---- records ----

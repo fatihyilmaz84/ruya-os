@@ -12,7 +12,6 @@
 
 namespace {
 constexpr qsizetype MaxManageIds = 500;     // Platform1 Delete: 1 to 500 distinct ids
-constexpr qsizetype MaxJobId = 64;          // Platform1 AnswerManage: a job id of at most 64 bytes
 
 // The words of AnswerAccess's `choice`.
 bool isAccessChoice(const QString &choice)
@@ -31,6 +30,12 @@ bool isAccessScope(const AccessRequestInfo &info)
     if (scope == QLatin1String("hash"))
         return system && !info.args.value(QStringLiteral("sha1s")).toStringList().isEmpty();
     return scope == QLatin1String("all");
+}
+
+// The requests about the games on drives (ADR-048 A42.1): one card shows them.
+bool isDriveAction(const QString &action)
+{
+    return action == QLatin1String("move") || action == QLatin1String("add-location") || action == QLatin1String("remove-location");
 }
 }
 
@@ -76,6 +81,17 @@ Platform::Platform(std::unique_ptr<PlatformBackend> backend, QObject *parent)
     connect(m_backend.get(), &PlatformBackend::accessRequestsListed, this, &Platform::onRequestsListed);
     connect(m_backend.get(), &PlatformBackend::manageAnswered, this, &Platform::manageReplied);
     connect(m_backend.get(), &PlatformBackend::accessAnswered, this, &Platform::accessReplied);
+    connect(m_backend.get(), &PlatformBackend::heldOpenListed, this,
+            [this](const QString &status, const QList<HeldOpenInfo> &held) {
+        QVariantList list;
+        for (const HeldOpenInfo &h : held) {
+            list.append(QVariantMap{{QStringLiteral("profile"), h.profile},
+                                    {QStringLiteral("app"), h.app},
+                                    {QStringLiteral("instance"), h.instance},
+                                    {QStringLiteral("ids"), h.ids}});
+        }
+        emit heldOpenListed(status, list);
+    });
 }
 
 Platform::~Platform() = default;
@@ -297,6 +313,10 @@ void Platform::takeManageRequest(const ManageRequestInfo &info)
         takeDefaultApp(info);
         return;
     }
+    if (isDriveAction(info.action)) {
+        takeDrive(info);
+        return;
+    }
     // What the shell cannot execute is not left to wait its 600 s.
     if (info.action != QLatin1String("delete")) {
         answerManage(info.request, QStringLiteral("failed"));
@@ -343,6 +363,28 @@ void Platform::takeDefaultApp(const ManageRequestInfo &info)
         return;
     }
     if (!mayImport(info.profile)) {
+        answerManage(info.request, QStringLiteral("not-allowed"));
+        return;
+    }
+    m_manage.queue.append({++m_seq, info, {}});
+    emit manageRequestChanged();
+}
+
+void Platform::takeDrive(const ManageRequestInfo &info)
+{
+    const auto isText = [&info](const QString &key) {
+        const QVariant value = info.args.value(key);
+        return value.metaType().id() == QMetaType::QString && !value.toString().isEmpty();
+    };
+    // The door checked the forms; which location there is, GameData1 says.
+    const bool move = info.action == QLatin1String("move");
+    const bool formed = (info.action == QLatin1String("add-location") || isText(QStringLiteral("location")))
+        && (!move || info.args.value(QStringLiteral("filter")).metaType().id() == QMetaType::QVariantMap);
+    if (!formed) {
+        answerManage(info.request, QStringLiteral("invalid-argument"));
+        return;
+    }
+    if (!mayManage(info.profile)) {
         answerManage(info.request, QStringLiteral("not-allowed"));
         return;
     }
@@ -475,10 +517,8 @@ bool Platform::answerImport(const QString &request, const QString &status, const
         qWarning("ruya-shell: a start-import answered '%s' refused", qUtf8Printable(status));
         return false;
     }
-    // The service's fit (AnswerManage): an "ok" start-import carries the job's id (at most 64 bytes),
-    // every other answer none. One that does not fit would leave the request open.
-    const bool ok = status == QLatin1String("ok");
-    if (ok ? job.isEmpty() || job.toUtf8().size() > MaxJobId : !job.isEmpty()) {
+    // One that does not fit would leave the request open.
+    if (!manageAnswerFits(QStringLiteral("start-import"), status, job)) {
         qWarning("ruya-shell: a start-import answered '%s' with a job that does not fit refused", qUtf8Printable(status));
         return false;
     }
@@ -493,6 +533,24 @@ bool Platform::answerDefaultApp(const QString &request, const QString &status)
         return false;
     }
     return answerQueued(request, QStringLiteral("choose-default-app"), status);
+}
+
+bool Platform::answerDrive(const QString &request, const QString &status, const QString &job)
+{
+    const int index = m_manage.indexOf(request);
+    const QString action = index < 0 ? QString() : m_manage.queue.at(index).info.action;
+    if (!isDriveAction(action))
+        return false;
+    if (!manageAnswerFits(action, status, job)) {
+        qWarning("ruya-shell: a %s answered '%s' with a word or a job that does not fit refused", qUtf8Printable(action), qUtf8Printable(status));
+        return false;
+    }
+    return answerQueued(request, action, status, job);
+}
+
+void Platform::readHeldOpen()
+{
+    m_backend->heldOpen();
 }
 
 bool Platform::answerQueued(const QString &request, const QString &action, const QString &status, const QString &job)
@@ -657,6 +715,20 @@ QVariantList Platform::mockAccessAnswers() const
 {
     auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get());
     return mock ? mock->accessAnswers() : QVariantList();
+}
+
+void Platform::mockSetHeldOpen(const QVariantList &held, const QString &status)
+{
+    auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get());
+    if (!mock)
+        return;
+    QList<HeldOpenInfo> list;
+    for (const QVariant &value : held) {
+        const QVariantMap h = value.toMap();
+        list.append({h.value(QStringLiteral("profile")).toString(), h.value(QStringLiteral("app")).toString(),
+                     h.value(QStringLiteral("instance")).toString(), h.value(QStringLiteral("ids")).toStringList()});
+    }
+    mock->setHeldOpen(list, status);
 }
 
 void Platform::mockAccessFault(const QString &status)

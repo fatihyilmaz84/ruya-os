@@ -92,6 +92,7 @@ public:
     // Plugs in these mock volumes together (ids: vol-stick, vol-stick-2, vol-stick-raw, vol-card,
     // vol-odd), announced in the order given, one list for all.
     Q_INVOKABLE void mockPlug(const QStringList &ids);
+    Q_INVOKABLE void mockUnplug(const QString &id);                           // pulled out, without an eject
     Q_INVOKABLE void mockSetBusy(const QString &id, bool busy);
     Q_INVOKABLE void mockSetLabel(const QString &id, const QString &label);   // any text, as a drive could carry it
     // Another drive, `label`, has the id `id` from now on: in place of the one that is plugged in, within one list.

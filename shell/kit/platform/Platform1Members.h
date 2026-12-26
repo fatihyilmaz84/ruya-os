@@ -54,14 +54,15 @@ inline constexpr Member Members[] = {
     {LifecycleInterface, "Stopping", Kind::Signal, "deadline_ms:u", "", "stopping", ""},
 
     // org.ruyaos.Platform1.RomsManage (public, first-party only, experimental: RUY-1390). `delete` is reserved too.
-    // Declared in the XML, not served, so not bound: Move, AddLocation, RemoveLocation (tst_platform_contract's
-    // NotBuilt list).
     {RomsManageInterface, "ListEntries", Kind::Method, "filter:a{sv} offset:u limit:u", "status:s entries:aa{sv}", "listEntries", "ManageEntry"},
     {RomsManageInterface, "ListSystems", Kind::Method, "", "status:s systems:a(ssut)", "listSystems", ""},
     {RomsManageInterface, "Candidates", Kind::Method, "id:s query:s", "status:s candidates:aa{sv}", "candidates", "Candidate"},
     {RomsManageInterface, "FixMatch", Kind::Method, "id:s fix:a{sv}", "status:s", "fixMatch", ""},
     {RomsManageInterface, "SetSystem", Kind::Method, "ids:as system:s", "status:s kept:aa{sv}", "setSystem", "KeptEntry"},
     {RomsManageInterface, "Delete", Kind::Method, "ids:as", "status:s request:s", "deleteEntries", ""},
+    {RomsManageInterface, "Move", Kind::Method, "filter:a{sv} location:s args:a{sv}", "status:s request:s", "move", ""},
+    {RomsManageInterface, "AddLocation", Kind::Method, "args:a{sv}", "status:s request:s", "addLocation", ""},
+    {RomsManageInterface, "RemoveLocation", Kind::Method, "location:s args:a{sv}", "status:s request:s", "removeLocation", ""},
     {RomsManageInterface, "StartImport", Kind::Method, "args:a{sv}", "status:s request:s", "startImport", ""},
     {RomsManageInterface, "Play", Kind::Method, "id:s", "status:s request:s", "play", ""},
     {RomsManageInterface, "HasApp", Kind::Method, "id:s", "status:s has_app:b", "hasApp", ""},

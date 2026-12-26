@@ -41,6 +41,8 @@ public:
     // Tests: back to the seeded profiles, or to an empty store (first boot); clears
     // lockouts and the active profile.
     void resetForTests(bool empty);
+    // Tests: the profile has another role, and the list is told again.
+    void setRole(const QString &id, const QString &role);
     // Tests: the next `times` calls of "createGuest", "removeGuest" or "createProfile" (RUY-1347)
     // answer `status` and change nothing;
     // "listGuests": the next `times` guest lists of a refresh fail (no guestsListed; RUY-468).

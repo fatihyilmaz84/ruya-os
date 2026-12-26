@@ -26,18 +26,20 @@ class GameData;
 // Manager requests (ADR-048 A12.4, A12.6, A12.9): an app of the manager door asks the shell to delete
 // entries of the ROM collection (`delete`, the confirm card), to open its import sheet
 // (`start-import`, RUY-1740) or to let the player choose a system's default app
-// (`choose-default-app`, the Play with picker; A17.5, RUY-1818). The facade queues what the service announces (ManageRequested; read
+// (`choose-default-app`, the Play with picker; A17.5, RUY-1818), or to move games between the console and its drives (`move`),
+// use a drive for games (`add-location`) or stop using one (`remove-location`; A42.1, RUY-2290). The facade queues what the service announces (ManageRequested; read
 // back with ListAccessRequests when the shell starts and when a profile signs in), oldest first, as
 // `manageRequests`. A request of a profile that is not the active one is
 // neither queued nor answered: the service ends it (a switch or a lock closes the profile's
 // requests, ManageClosed "profile"; RUY-1720). Another request that cannot be shown is answered at
-// once: a delete of a profile that is no admin "not-allowed", a start-import of a guest
+// once: a delete, a move, an add-location or a remove-location of a profile that is no admin "not-allowed", a start-import of a guest
 // or of a choose-default-app "not-allowed" (mayImport's rule), a start-import to a location other than "internal" "not-found" (v1
 // copies to "internal" only, RUY-1420), an action the shell cannot execute "failed", ids that make
 // no request "invalid-argument". The delete card calls confirmManage(request) (the delete through
 // GameData, then the answer) or cancelManage(request); the import sheet runs the import itself
 // (ImportSession) and answers with answerImport(request, status, job); the picker's card stores the
-// choice through Library and answers with answerDefaultApp(request, status).
+// choice through Library and answers with answerDefaultApp(request, status); the card of the three about drives makes its
+// calls through GameData and answers with answerDrive(request, status, job).
 //
 // Both doors' queues are lists, not a head (RUY-1770): the card host picks which request to show
 // (RomDoorHost: the front app's oldest, else the oldest), and every answer names its request, so
@@ -148,6 +150,13 @@ public:
     // "cancelled" or "failed". Returns false and sends nothing for another word, a request that is
     // not a queued choose-default-app of the active profile, or one already answered or closed.
     Q_INVOKABLE bool answerDefaultApp(const QString &request, const QString &status);
+    // The answer to the move, add-location or remove-location `request` (sent once): a status that ManageResponse has for that
+    // action, with the job that a move or an add-location started, if any. Returns false and sends nothing for another word or
+    // a job that does not fit, a request that is not a queued one of the three of the active profile, or one already
+    // answered or closed.
+    Q_INVOKABLE bool answerDrive(const QString &request, const QString &status, const QString &job = QString());
+    // Which entries the running apps hold open (HeldOpen); answered by heldOpenListed, the newest ask alone.
+    Q_INVOKABLE void readHeldOpen();
     // The player declined `request` (Back or Cancel): the app is answered "cancelled". Does nothing
     // as confirmManage() does.
     Q_INVOKABLE void cancelManage(const QString &request);
@@ -190,6 +199,8 @@ public:
     Q_INVOKABLE QVariantList mockManageAnswers() const;
     // The ROM door answers the shell sent, in order: { request, choice, ids, result }.
     Q_INVOKABLE QVariantList mockAccessAnswers() const;
+    // What HeldOpen lists: { profile, app, instance, ids } each; `status` other than "ok": the call fails with it.
+    Q_INVOKABLE void mockSetHeldOpen(const QVariantList &held, const QString &status = QStringLiteral("ok"));
     // Every AnswerAccess after this answers `status` ("limit-reached", "too-many-held", "failed",
     // "invalid-argument"); "" ends it.
     Q_INVOKABLE void mockAccessFault(const QString &status);
@@ -224,6 +235,8 @@ signals:
     // The manager app `app` of the active profile asks to play the entry `id` (the Library item
     // "rom:<id>"): the Shell decides and answers with answerPlay(). Once per request.
     void playRequested(const QString &request, const QString &app, const QString &id);
+    // `held`: { profile, app, instance, ids } of each instance that was handed a game; empty unless "ok".
+    void heldOpenListed(const QString &status, const QVariantList &held);
     void capabilitiesChanged();
     void permissionsChanged();
     // status: see api/dbus/org.ruyaos.Platform1.xml
@@ -255,6 +268,7 @@ private:
     void takePlay(const ManageRequestInfo &info);
     void takeImport(const ManageRequestInfo &info);
     void takeDefaultApp(const ManageRequestInfo &info);
+    void takeDrive(const ManageRequestInfo &info);
     // Answers the queued `request` when it is one of `action`, of the active profile, and not
     // answered or closed yet; false, and nothing sent, otherwise.
     bool answerQueued(const QString &request, const QString &action, const QString &status,

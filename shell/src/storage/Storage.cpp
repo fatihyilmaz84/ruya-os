@@ -312,6 +312,12 @@ void Storage::mockPlug(const QStringList &ids)
         mock->plug(ids);
 }
 
+void Storage::mockUnplug(const QString &id)
+{
+    if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
+        mock->unplug(id);
+}
+
 void Storage::mockReset(bool plugStick)
 {
     m_arrivals.clear();

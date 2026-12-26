@@ -6338,16 +6338,14 @@ def apps_running():
 def door_log(app):
     return os.path.join(rt, "home", ".var", "app", app, "data", "platform.log")
 if tool == "manager":
-    # RUY-2290 (drive-door): the ROM Manager's probe, its words after its user and folder. dd_open: the door serves the drives'
-    # requests; dd_half: AddLocation alone; dd_deaf: it hears no answer; dd_no_job: the answer has no job.
+    # RUY-2290 (drive-door): the ROM Manager's probe, its words after its user and folder. dd_shut: the door does not serve
+    # Move; dd_deaf: it hears no answer; dd_no_job: the answer has no job.
     import time
     calls_p, requests = os.path.join(rt, "door-calls"), os.path.join(rt, "door-requests")
     request = ""
     for word in sys.argv[2:]:
-        if word == "drives":
-            for member in ("Move", "AddLocation", "RemoveLocation"):
-                serves = "dd_open" in bugs or ("dd_half" in bugs and member == "AddLocation")
-                print("manage %s %s" % (member, "invalid-argument" if serves else "error org.freedesktop.DBus.Error.UnknownMethod"), flush=True)
+        if word.startswith("Move=") and "dd_shut" in bugs:
+            print("manage Move error org.freedesktop.DBus.Error.UnknownMethod", flush=True)
         elif word.startswith("Move="):
             open(requests, "a").write("x")
             request = "request-%d" % os.path.getsize(requests)
@@ -8816,13 +8814,15 @@ for want in "at the service's start, the game is available" "with the drive in, 
     "pulled out, B, without a grant, is not-allowed for the game as for" "plugged in again, the game is available" \
     "plugged in again, A's ListRoms has the game with available true and no key but" "plugged in again, A's OpenRom of the game: ok 1 drive.nes=" \
     "A has the game open, the move is refused with in-use" "after the service's restart, the move is refused with in-use" "A is stopped" \
-    "A ended, the job ends ok" \
     "no signal told A that" "no signal told B that" "with the drive in, CountMove says so" "pulled out, CountMove says so" \
-    "the door serves none of Move, AddLocation and RemoveLocation yet"; do
+    "refused, the ROM Manager's Move is a request" "refused, the ROM Manager hears cancelled" "refused, the game is where it was" \
+    "confirmed, the ROM Manager's Move is a request" "confirmed, the job ends ok" "confirmed, the ROM Manager hears ok and the job" \
+    "confirmed, the index has the game in the console" "confirmed, the game in the console is whole" "confirmed, nothing of it is left on the drive"; do
     expect_contains "roms drive-door: $want" "$out" "PASS: $want"
 done
-expect_contains "roms drive-door: a door that is shut skips the Move, and says so" "$out" "SKIP: a Move the ROM Manager asks for"
-grep -q '^AnswerManage' "$rt/door-calls" && fail "roms drive-door: answered a request nobody could make" || pass "roms drive-door: a door that is shut is asked for no Move"
+expect_lacks "roms drive-door: nothing is skipped" "$out" "SKIP"
+[ "$(grep '^AnswerManage' "$rt/door-calls" | paste -sd, -)" = "AnswerManage request-1 cancelled ,AnswerManage request-2 ok job-1" ] && [ ! -e "$rt/work/door-manager" ] \
+    && pass "roms drive-door: each request is answered once" || fail "roms drive-door: the requests: $(cat "$rt/door-calls")"
 expect_contains "roms drive-door: ends passed" "$out" "ALL CHECKS PASSED"
 expect_lacks "roms drive-door: no FAIL when all is well" "$out" "FAIL"
 [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/door-instances" ] && [ ! -s "$rt/door-apps" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
@@ -8834,35 +8834,17 @@ for case in "door_no_apps:FAIL: flatpak install of the test apps failed" "door_r
     "door_leaks:FAIL: with the drive in, A's ListRoms: 'listed-1 ok true art,available,discs,hashes,header,id,identified,location," \
     "door_stays:FAIL: pulled out, A's ListRoms: 'listed-2 ok true" "door_lost:FAIL: plugged in again, A's OpenRom of the game: 'step-3" \
     "held_never:FAIL: A has the game open, the move is refused with in-use" "held_lost:FAIL: after the service's restart, the move is refused with in-use" \
-    "held_kept:FAIL: A ended, Move answers 'ss \"in-use\"" \
+    "held_kept:FAIL: confirmed, Move answers 'ss \"in-use\"" "dd_standard:FAIL: p1 is 'standard'" \
+    "dd_shut:FAIL: refused, the ROM Manager's Move: 'manage Move error" "mv_bytes_need:FAIL: with the drive in, CountMove says so" \
+    "cm_away:FAIL: pulled out, CountMove says so" "dd_deaf:FAIL: refused, the ROM Manager heard 'response none'" \
+    "dd_no_job:FAIL: confirmed, the ROM Manager heard 'response request-2 ok'" "mv_refused:FAIL: confirmed, Move answers" \
+    "mv_two_copies:FAIL: confirmed, nothing of it is left on the drive" "mv_half:FAIL: confirmed, the game in the console is not what it was" \
     "door_signal:FAIL: A was told: signal org.ruyaos.Platform1.Roms.HeldChanged"; do
     out="$(FAKE_BUG="${case%%:*}" door)"
     expect_contains "roms drive-door: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms drive-door: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
     [ "$(tail -n 1 "$rt/door-calls")" = dropped ] && [ ! -e "$rt/ntfs-disk" ] \
         && pass "roms drive-door: ${case%%:*} leaves no app and no disk" || fail "roms drive-door: ${case%%:*} left an app or the disk"
-done
-# RUY-2290: a door that serves the three requests: a Move refused, then one confirmed.
-out="$(FAKE_BUG=dd_open door)"
-for want in "the ROM Manager's Move, AddLocation and RemoveLocation judge their arguments" "refused, the ROM Manager's Move is a request" \
-    "refused, the ROM Manager hears cancelled" "refused, the game is where it was" "confirmed, the ROM Manager's Move is a request" \
-    "confirmed, the job ends ok" "confirmed, the ROM Manager hears ok and the job" "confirmed, the index has the game in the console" \
-    "confirmed, the game in the console is whole" "confirmed, nothing of it is left on the drive"; do
-    expect_contains "roms drive-door, served: $want" "$out" "PASS: $want"
-done
-expect_contains "roms drive-door, served: ends passed" "$out" "ALL CHECKS PASSED"
-expect_lacks "roms drive-door, served: nothing is skipped" "$out" "SKIP"
-[ "$(grep '^AnswerManage' "$rt/door-calls" | paste -sd, -)" = "AnswerManage request-1 cancelled ,AnswerManage request-2 ok job-1" ] \
-    && [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/door-manager" ] && [ "$(tail -n 1 "$rt/door-calls")" = dropped ] \
-    && pass "roms drive-door, served: each request is answered once and nothing is left" || fail "roms drive-door, served: $(cat "$rt/door-calls")"
-for case in "dd_half:FAIL: Move, AddLocation and RemoveLocation of the ROM Manager: 'Move error" "dd_standard:FAIL: p1 is 'standard'" \
-    "mv_bytes_need:FAIL: with the drive in, CountMove says so" "cm_away:FAIL: pulled out, CountMove says so" "dd_open,dd_deaf:FAIL: refused, the ROM Manager heard 'response none'" \
-    "dd_open,dd_no_job:FAIL: confirmed, the ROM Manager heard 'response request-2 ok'" \
-    "dd_open,mv_refused:FAIL: confirmed, Move answers" "dd_open,mv_two_copies:FAIL: confirmed, nothing of it is left on the drive" \
-    "dd_open,mv_half:FAIL: confirmed, the game in the console is not what it was"; do
-    out="$(FAKE_BUG="${case%%:*}" door)"
-    expect_contains "roms drive-door: ${case%%:*} FAILs" "$out" "${case#*:}"
-    expect_contains "roms drive-door: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 # A drive-door that was killed: its file of instances is there. `clean` takes the apps and the key; without that file it
 # touches no app (vm-platform-check.sh calls it with its own installed).
@@ -13302,7 +13284,9 @@ MANAGER, APP_A, APP_B = "org.ruyaos.RomManager", "@FIXTURE_NS@.TestPlatformA", "
 REMOTE, EXT = "ruya-platform-test", "org.fedoraproject.Platform.GL.default"
 UIDS = {"p1": 1001, "p2": 1002}
 WANT = [("ListEntries", "invalid-argument"), ("ListSystems", "ok"), ("Candidates", "invalid-argument"), ("FixMatch", "invalid-argument"),
-        ("SetSystem", "invalid-argument"), ("Delete", "invalid-argument"), ("StartImport", "invalid-argument"), ("ListLocations", "ok"), ("GetSettings", "ok"),
+        ("SetSystem", "invalid-argument"), ("Delete", "invalid-argument"), ("Move", "invalid-argument"),
+        ("StartImport", "invalid-argument"), ("ListLocations", "ok"), ("AddLocation", "invalid-argument"),
+        ("RemoveLocation", "invalid-argument"), ("GetSettings", "ok"),
         ("SetSetting", "invalid-argument"), ("ListJobs", "ok"), ("CancelJob", "invalid-argument"), ("ImportAvailable", "ok"),
         ("Play", "invalid-argument"), ("HasApp", "invalid-argument"), ("DefaultApp", "invalid-argument"),
         ("ChooseDefaultApp", "invalid-argument"), ("OpenArt", "invalid-argument"), ("DeleteArtwork", "ok")]
@@ -13804,7 +13788,7 @@ print("probe", probe == served, len(served))
 print("mode", [m for m, _ in probe] == want)
 PYEOF
 )"
-expect_contains "platform manage: the probe's INVALID table is every served RomsManage member with its XML signature" "$out" "probe True 19"
+expect_contains "platform manage: the probe's INVALID table is every served RomsManage member with its XML signature" "$out" "probe True 22"
 expect_contains "platform manage: the mode's expectations name the probe's members in its order" "$out" "mode True"
 
 #@@ section roms-default-app uses door-fake

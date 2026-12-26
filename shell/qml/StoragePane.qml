@@ -70,7 +70,7 @@ SettingsPane {
 
     function freeText() {
         return internalKnown()
-            ? roomText(internal.freeBytes, internal.totalBytes)
+            ? GameDriveText.room(internal.freeBytes, internal.totalBytes)
             : "—"
     }
 
@@ -431,7 +431,7 @@ SettingsPane {
     function volumeValue(fs, mounted, readOnly, free, size) {
         if (!mounted)
             return notMounted(fs)
-        const parts = [Storage.filesystemName(fs), roomText(free, size)]
+        const parts = [Storage.filesystemName(fs), GameDriveText.room(free, size)]
         if (readOnly)
             parts.push(qsTr("Read-only"))
         return parts.join(" · ")
@@ -441,9 +441,6 @@ SettingsPane {
     function volumeBrief(fs, mounted, readOnly, free) {
         return !mounted ? notMounted(fs) : readOnly ? qsTr("Read-only")
                         : qsTr("%1 free", "The free space of a drive, a size").arg(Storage.formatBytes(free))
-    }
-    function roomText(free, size) {
-        return qsTr("%1 free of %2").arg(Storage.formatBytes(free)).arg(Storage.formatBytes(size))
     }
 
     property string ejectingId         // the volume being ejected, "" if none
@@ -533,8 +530,12 @@ SettingsPane {
         cardSlot.active = true
         return cardSlot.item as GameDriveCard
     }
+    // -1 when the last read failed: the card then says no number, and one the player confirmed before is asked about again.
+    function gamesToRemove(location) {
+        return GameDrives.locationsFailed ? -1 : GameDriveText.gamesOn(GameDrives.record(location))
+    }
     function stopUsing(location, name) {
-        card().openRemove(location, name, GameDriveText.gamesOn(GameDrives.record(location)))
+        card().openRemove(location, name, gamesToRemove(location))
     }
 
     // What the check of a drive did not add: the import sheet's result view.
@@ -571,10 +572,17 @@ SettingsPane {
         id: cardSlot
         sourceComponent: Component {
             GameDriveCard {
+                id: driveCard
                 objectName: "storageGameDriveCard"
                 u: pane.u
+                counting: action === "remove" && GameDrives.locationsCall !== 0
                 // The row it was opened from may be gone (a drive that is away and not used any more).
                 onClosed: if (pane.visible && !pane.activeFocus) pane.forceActiveFocus()
+                Connections {
+                    target: GameDrives
+                    enabled: driveCard.opened && driveCard.action === "remove"
+                    function onChanged() { driveCard.recount(pane.gamesToRemove(driveCard.target)) }
+                }
             }
         }
     }

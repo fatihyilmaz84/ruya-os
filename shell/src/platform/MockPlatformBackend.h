@@ -28,6 +28,7 @@ public:
     void listAccessRequests() override;
     void answerManage(const QString &request, const QString &status, const QString &job) override;
     void answerAccess(const QString &request, const QString &choice, const QStringList &ids) override;
+    void heldOpen() override;
 
     // Tests only. A manager request of `profile`'s `app` opens and gets its id. With `announce` the
     // shell hears ManageRequested (on the next turn); without, it only waits to be read back by
@@ -53,6 +54,8 @@ public:
     QVariantList accessAnswers() const { return m_accessAnswers; }
     // How many requests of both doors are open: what ListAccessRequests would list.
     int openRequestCount() const { return int(m_openRequests.size()); }
+    // What HeldOpen lists; `status` other than "ok": the call fails with it.
+    void setHeldOpen(const QList<HeldOpenInfo> &held, const QString &status) { m_held = held; m_heldStatus = status; }
     // Every AnswerAccess after this answers `status` ("limit-reached": the answer counted this
     // time only; "too-many-held": nothing was granted; after both the request is over; "failed" or
     // "invalid-argument": it stays open); "" is the service answering normally again.
@@ -81,6 +84,8 @@ private:
     QList<QVariantMap> m_openRequests; // the records ListAccessRequests lists, oldest first
     QVariantList m_answers;
     QVariantList m_accessAnswers;
+    QList<HeldOpenInfo> m_held;
+    QString m_heldStatus = QStringLiteral("ok");
     QString m_accessFault;
     QString m_permissionFault;
     QString m_active; // the active profile as followActiveProfile last heard it (not reset: it is Profiles')

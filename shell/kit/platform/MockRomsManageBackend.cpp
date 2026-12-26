@@ -31,9 +31,21 @@ const QString Busy = QStringLiteral("busy");
 const QString Internal = QStringLiteral("internal");
 const QString DriveLocation = QStringLiteral("d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0");   // the mock's one location on a drive
 
-// What ManageResponse may carry (the shell's answers; never the door's own not-an-app, rate-limited).
-const QStringList Answers = {Ok, QStringLiteral("cancelled"), NotAllowed, InvalidArgument, NotFound, Busy,
-                             QStringLiteral("no-app"), QStringLiteral("unavailable"), QStringLiteral("failed")};
+// Whether the request `action` may end with `status` (roms_manage.rs ends_with; Platform1.xml, ManageResponse).
+bool endsWith(const QString &action, const QString &status)
+{
+    static const QStringList common{Ok, QStringLiteral("cancelled"), NotAllowed, Busy, QStringLiteral("failed")};
+    const auto is = [&action](const char *name) { return action == QLatin1String(name); };
+    if (status == InvalidArgument || status == NotFound)
+        return !is("add-location");
+    if (status == QLatin1String("unavailable"))
+        return is("play") || is("delete") || is("move");
+    if (status == QLatin1String("no-app"))
+        return is("play");
+    if (status == QLatin1String("read-only"))
+        return is("move");
+    return common.contains(status);
+}
 
 bool isEntryId(const QVariant &v)
 {
@@ -175,7 +187,8 @@ private:
 bool isAdminOnly(const QString &member)
 {
     return member == QLatin1String("FixMatch") || member == QLatin1String("SetSystem") || member == QLatin1String("Delete")
-        || member == QLatin1String("SetSetting") || member == QLatin1String("DeleteArtwork");
+        || member == QLatin1String("SetSetting") || member == QLatin1String("DeleteArtwork") || member == QLatin1String("Move")
+        || member == QLatin1String("AddLocation") || member == QLatin1String("RemoveLocation");
 }
 
 } // namespace
@@ -343,7 +356,8 @@ void MockRomsManageBackend::call(int call, const Member &member, const QVariantL
         status = handle(name, args, values);
     // A request that opened: its response waits for this reply.
     static const QStringList requests{QStringLiteral("Delete"), QStringLiteral("StartImport"), QStringLiteral("Play"),
-                                      QStringLiteral("ChooseDefaultApp")};
+                                      QStringLiteral("ChooseDefaultApp"), QStringLiteral("Move"), QStringLiteral("AddLocation"),
+                                      QStringLiteral("RemoveLocation")};
     const bool opened = status == Ok && requests.contains(name);
     const QString request = opened ? values.value(0).toString() : QString();
     if (status != Ok)
@@ -365,35 +379,11 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
     const QString scripted = this->scripted(name);
     if (name == QLatin1String("ListEntries")) {
         const QVariantMap filter = args.value(0).toMap();
-        for (auto it = filter.cbegin(); it != filter.cend(); ++it) {
-            const QString &key = it.key();
-            const QVariant &v = it.value();
-            const bool ok = (key == QLatin1String("system") && isSystem(v))
-                            || (key == QLatin1String("ids") && isEntryIds(v)) || (key == QLatin1String("location") && isLocation(v))
-                            || (key == QLatin1String("state") && v.metaType().id() == QMetaType::QString
-                                && QStringList{QStringLiteral("unidentified"), QStringLiteral("needs-system"), QStringLiteral("unavailable")}.contains(v.toString()));
-            if (!ok)
-                return InvalidArgument;
-        }
+        if (!isFilter(filter))
+            return InvalidArgument;
         if (!scripted.isEmpty())
             return scripted;
-        QList<QVariantMap> page;
-        for (const QVariantMap &e : m_entries) {
-            const QString state = filter.value(QStringLiteral("state")).toString();
-            if (filter.contains(QStringLiteral("system")) && e.value(QStringLiteral("system")) != filter.value(QStringLiteral("system")))
-                continue;
-            if (filter.contains(QStringLiteral("ids")) && !filter.value(QStringLiteral("ids")).toStringList().contains(e.value(QStringLiteral("id")).toString()))
-                continue;
-            if (filter.contains(QStringLiteral("location")) && e.value(QStringLiteral("location")) != filter.value(QStringLiteral("location")))
-                continue;
-            if (state == QLatin1String("unidentified") && e.value(QStringLiteral("identified")).toBool())
-                continue;
-            if (state == QLatin1String("needs-system") && !e.value(QStringLiteral("system")).toString().isEmpty())
-                continue;
-            if (state == QLatin1String("unavailable") && e.value(QStringLiteral("available")).toBool())
-                continue;
-            page.append(e);
-        }
+        QList<QVariantMap> page = taken(filter);
         std::sort(page.begin(), page.end(), collectionOrder);
         const qsizetype offset = qsizetype(args.value(1).toUInt());
         const qsizetype limit = qMin<qsizetype>(args.value(2).toUInt(), MaxPage);
@@ -521,6 +511,27 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
         if (!scripted.isEmpty())
             return scripted;
         return openRequestFor({{}, QStringLiteral("delete"), args.value(0).toStringList(), {}}, values);
+    }
+    if (name == QLatin1String("Move")) {
+        if (!isFilter(args.value(0).toMap()) || !isLocation(args.value(1)) || !args.value(2).toMap().isEmpty())
+            return InvalidArgument;
+        if (!scripted.isEmpty())
+            return scripted;
+        return openRequestFor({{}, QStringLiteral("move"), {}, {}, args.value(0).toMap(), args.value(1).toString()}, values);
+    }
+    if (name == QLatin1String("AddLocation")) {
+        if (!args.value(0).toMap().isEmpty())
+            return InvalidArgument;
+        if (!scripted.isEmpty())
+            return scripted;
+        return openRequestFor({{}, QStringLiteral("add-location"), {}, {}}, values);
+    }
+    if (name == QLatin1String("RemoveLocation")) {
+        if (!isEntryId(args.value(0)) || !args.value(1).toMap().isEmpty())
+            return InvalidArgument;
+        if (!scripted.isEmpty())
+            return scripted;
+        return openRequestFor({{}, QStringLiteral("remove-location"), {}, {}, {}, args.value(0).toString()}, values);
     }
     if (name == QLatin1String("StartImport")) {
         const QVariantMap a = args.value(0).toMap();
@@ -671,6 +682,84 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
     return QStringLiteral("failed");
 }
 
+// ListEntries' and Move's filter: known keys, each of its form.
+bool MockRomsManageBackend::isFilter(const QVariantMap &filter) const
+{
+    static const QStringList states{QStringLiteral("unidentified"), QStringLiteral("needs-system"), QStringLiteral("unavailable")};
+    for (auto it = filter.cbegin(); it != filter.cend(); ++it) {
+        const QString &key = it.key();
+        const QVariant &v = it.value();
+        const bool ok = (key == QLatin1String("system") && isSystem(v)) || (key == QLatin1String("ids") && isEntryIds(v))
+            || (key == QLatin1String("location") && isLocation(v))
+            || (key == QLatin1String("state") && v.metaType().id() == QMetaType::QString && states.contains(v.toString()));
+        if (!ok)
+            return false;
+    }
+    return true;
+}
+
+// The entries it takes.
+QList<QVariantMap> MockRomsManageBackend::taken(const QVariantMap &filter) const
+{
+    const QString state = filter.value(QStringLiteral("state")).toString();
+    const QStringList ids = filter.value(QStringLiteral("ids")).toStringList();
+    QList<QVariantMap> out;
+    for (const QVariantMap &e : m_entries) {
+        if (filter.contains(QStringLiteral("system")) && e.value(QStringLiteral("system")) != filter.value(QStringLiteral("system")))
+            continue;
+        if (filter.contains(QStringLiteral("ids")) && !ids.contains(e.value(QStringLiteral("id")).toString()))
+            continue;
+        if (filter.contains(QStringLiteral("location")) && e.value(QStringLiteral("location")) != filter.value(QStringLiteral("location")))
+            continue;
+        if (state == QLatin1String("unidentified") && e.value(QStringLiteral("identified")).toBool())
+            continue;
+        if (state == QLatin1String("needs-system") && !e.value(QStringLiteral("system")).toString().isEmpty())
+            continue;
+        if (state == QLatin1String("unavailable") && e.value(QStringLiteral("available")).toBool())
+            continue;
+        out.append(e);
+    }
+    return out;
+}
+
+QStringList MockRomsManageBackend::idsAt(const QString &location) const
+{
+    QStringList ids;
+    for (const QVariantMap &e : taken({{QStringLiteral("location"), location}}))
+        ids.append(e.value(QStringLiteral("id")).toString());
+    return ids;
+}
+
+void MockRomsManageBackend::startJob(const QString &id, const QString &kind, const QString &title, const QString &location,
+                                     const QString &phase)
+{
+    const QVariantMap j{{QStringLiteral("id"), id},
+                        {QStringLiteral("kind"), kind},
+                        {QStringLiteral("title"), title},
+                        {QStringLiteral("location"), location},
+                        {QStringLiteral("state"), QStringLiteral("running")},
+                        {QStringLiteral("status"), QString()},
+                        {QStringLiteral("reason"), QString()},
+                        {QStringLiteral("phase"), phase},
+                        {QStringLiteral("percent"), 0u},
+                        {QStringLiteral("bytes_done"), qulonglong(0)},
+                        {QStringLiteral("bytes_total"), qulonglong(41024)},
+                        {QStringLiteral("rate_bps"), qulonglong(0)},
+                        {QStringLiteral("eta_s"), 0u},
+                        {QStringLiteral("started"), qlonglong(1764547200)},
+                        {QStringLiteral("finished"), qlonglong(0)},
+                        {QStringLiteral("added"), 0u},
+                        {QStringLiteral("bytes_added"), qulonglong(0)},
+                        {QStringLiteral("duplicates"), 0u},
+                        {QStringLiteral("not_games"), 0u},
+                        {QStringLiteral("problems"), 0u},
+                        {QStringLiteral("moved"), 0u},
+                        {QStringLiteral("bytes_moved"), qulonglong(0)},
+                        {QStringLiteral("mine"), true}};
+    m_jobs.append(j);
+    send("JobChanged", {j});
+}
+
 bool MockRomsManageBackend::isSystem(const QVariant &v) const
 {
     return v.metaType().id() == QMetaType::QString
@@ -705,7 +794,11 @@ QString MockRomsManageBackend::openRequestFor(const Request &request, QVariantLi
 
 bool MockRomsManageBackend::answer(const QString &status)
 {
-    if (m_open.id.isEmpty() || !Answers.contains(status))
+    if (m_open.id.isEmpty() || !endsWith(m_open.action, status))
+        return false;
+    // As on a console: an "ok" for a location that is not there is not taken, and the request waits for its "not-found".
+    if (status == Ok && (m_open.action == QLatin1String("move") || m_open.action == QLatin1String("remove-location"))
+        && m_open.location != Internal && (m_open.location != DriveLocation || m_drive.isEmpty()))
         return false;
     const Request request = m_open;
     m_open = Request();
@@ -732,31 +825,19 @@ bool MockRomsManageBackend::answer(const QString &status)
         }
     } else if (status == Ok && request.action == QLatin1String("start-import")) {
         jobId = hexId(++m_nextId);
-        const QVariantMap j{{QStringLiteral("id"), jobId},
-                            {QStringLiteral("kind"), QStringLiteral("rom-import")},
-                            {QStringLiteral("title"), QStringLiteral("USB drive")},
-                            {QStringLiteral("location"), QStringLiteral("internal")},
-                            {QStringLiteral("state"), QStringLiteral("running")},
-                            {QStringLiteral("status"), QString()},
-                            {QStringLiteral("reason"), QString()},
-                            {QStringLiteral("phase"), QStringLiteral("scan")},
-                            {QStringLiteral("percent"), 0u},
-                            {QStringLiteral("bytes_done"), qulonglong(0)},
-                            {QStringLiteral("bytes_total"), qulonglong(41024)},
-                            {QStringLiteral("rate_bps"), qulonglong(0)},
-                            {QStringLiteral("eta_s"), 0u},
-                            {QStringLiteral("started"), qlonglong(1764547200)},
-                            {QStringLiteral("finished"), qlonglong(0)},
-                            {QStringLiteral("added"), 0u},
-                            {QStringLiteral("bytes_added"), qulonglong(0)},
-                            {QStringLiteral("duplicates"), 0u},
-                            {QStringLiteral("not_games"), 0u},
-                            {QStringLiteral("problems"), 0u},
-                            {QStringLiteral("moved"), 0u},
-                            {QStringLiteral("bytes_moved"), qulonglong(0)},
-                            {QStringLiteral("mine"), true}};
-        m_jobs.append(j);
-        send("JobChanged", {j});
+        startJob(jobId, QStringLiteral("rom-import"), QStringLiteral("USB drive"), Internal, QStringLiteral("scan"));
+    } else if (status == Ok && request.action == QLatin1String("move")) {
+        const QList<QVariantMap> asked = taken(request.filter);
+        if (std::any_of(asked.cbegin(), asked.cend(), [&request](const QVariantMap &e) { return e.value(QStringLiteral("location")) != request.location; })) {
+            jobId = hexId(++m_nextId);
+            startJob(jobId, QStringLiteral("rom-move"), locationRecord(request.location).value(QStringLiteral("name")).toString(),
+                     request.location, QStringLiteral("copy"));
+        }
+    } else if (status == Ok && request.action == QLatin1String("add-location")) {
+        setDriveLocation({{QStringLiteral("state"), QStringLiteral("present")}, {QStringLiteral("ids"), idsAt(DriveLocation)}});
+    } else if (status == Ok && request.action == QLatin1String("remove-location")) {
+        remove(idsAt(request.location));
+        setDriveLocation({{QStringLiteral("state"), QStringLiteral("none")}});
     }
     m_outbox.append({request.id, status, jobId});
     flushResponses();

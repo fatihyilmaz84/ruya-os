@@ -276,6 +276,7 @@ qt_add_qml_module(ruyashell
         qml/GameDrives.qml
         qml/GameDriveText.qml
         qml/GameDriveCard.qml
+        qml/ManageDrive.qml
         qml/JobResult.qml
         qml/ProblemList.qml
         qml/AccessCard.qml

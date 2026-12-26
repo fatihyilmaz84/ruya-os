@@ -45,6 +45,7 @@ Item {
             tryVerify(() => Storage.volumes.length === 2)
             GameDrives.locations = []
             GameDrives.locationsKnown = false
+            GameDrives.locationsFailed = false
             GameDrives.driveStates = {}
             GameDrives.statesFailed = false
             GameDrives.volumeOf = {}
@@ -289,7 +290,7 @@ Item {
             tryVerify(() => button("gameDriveCancel").activeFocus, 1000, "Cancel first")
             compare(text("gameDriveTitle"), "Use Ruya Stick for games?")
             compare(button("gameDriveGo").text, "Use for games")
-            compare(text("gameDriveFacts"), "You can play games from it.")
+            compare(text("gameDriveFacts"), "You can move games to it and play them from it.")
             verify(!button("gameDriveAsker").visible)
             GameData.mockReplyDelay(300)
             press("gameDriveGo")
@@ -852,6 +853,51 @@ Item {
             tryVerify(() => location() === "" && row("storageScan_vol-stick_cat:games") !== null || rowsOf("vol-stick").length > 0)
             tryVerify(() => row(tc.stick) !== null && row(tc.stick).activeFocus, 2000)
             compare(toasts().join(), "Ruya Stick no longer used|Its games are still on the drive.")
+        }
+        // The number is what is removed: a change while an admin's PIN is asked for is asked about again.
+        function test_stop_using_says_the_number_of_now() {
+            plug("added", { entries: 3, bytes: 1000000 })
+            start()
+            used()
+            choose("stopUsing")
+            cardOpen("ask")
+            const now = n => { GameData.mockSetDriveFacts("vol-stick", { name: "Ruya Stick", entries: n, bytes: 1000000 }); GameData.entriesChanged() }
+            now(4)
+            tryVerify(() => text("gameDriveFacts") === "Its 4 games leave the library, for every profile.", 2000)
+            press("gameDriveGo")
+            cardOpen("pin")
+            now(5)
+            tryVerify(() => card().games === 5, 2000)
+            enterPin("1234")
+            cardOpen("ask")
+            compare(text("gameDriveFacts"), "Its 5 games leave the library, for every profile.")
+            tryVerify(() => button("gameDriveCancel").activeFocus)
+            compare(calls("removeLocation"), 0)
+            press("gameDriveGo")
+            enterPin("1234")
+            tryVerify(() => !card().shown, 3000)
+            compare(calls("removeLocation"), 1)
+        }
+        // The read a confirmation waits for fails: nothing is removed by the old number, and the card says none.
+        function test_stop_using_after_a_read_that_failed() {
+            plug("added", { entries: 3, bytes: 1000000 })
+            start("admin")
+            used()
+            choose("stopUsing")
+            cardOpen("ask")
+            keyClick(Qt.Key_Right)
+            GameData.mockReplyDelay(100)
+            GameData.mockFault("failed")
+            GameData.entriesChanged()
+            GameData.mockFault("")
+            press("gameDriveGo")
+            verify(card().waiting)
+            tryVerify(() => !card().waiting && card().step === "ask", 2000)
+            compare(calls("removeLocation"), 0)
+            verify(!button("gameDriveFacts").visible, "no number: " + text("gameDriveFacts"))
+            tryVerify(() => button("gameDriveCancel").activeFocus)
+            GameData.entriesChanged()
+            tryVerify(() => text("gameDriveFacts") === "Its 3 games leave the library, for every profile.", 2000)
         }
         function test_stop_using_a_drive_without_games() {
             plug("added")

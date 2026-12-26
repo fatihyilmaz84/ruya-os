@@ -33,9 +33,10 @@ struct PermissionInfo
 };
 
 // One manager door request the shell has to execute (ManageRequested; a ManageRequest record of
-// ListAccessRequests): `action` is "start-import" or "delete" ("play" is declared for later) and
+// ListAccessRequests): `action` is one of Platform1.xml's ManageRequested ("delete", "start-import", "play",
+// "choose-default-app", "move", "add-location", "remove-location") and
 // `args` holds the action's arguments with every key written ("ids" as a QStringList for
-// "delete").
+// "delete"; "filter", a map with ListEntries' keys, for "move").
 struct ManageRequestInfo
 {
     QString request;
@@ -83,6 +84,39 @@ struct AccessRequestInfo
     }
 };
 
+// What one running app instance was handed by OpenRom (Manage.HeldOpen).
+struct HeldOpenInfo
+{
+    QString profile;
+    QString app;
+    QString instance;
+    QStringList ids;
+};
+
+// Whether the service takes `status` with `job` as the answer to a request `action` (AnswerManage; ManageResponse in
+// Platform1.xml says which words each request ends with): a job of at most 64 bytes with every "ok" of a start-import, with one of a
+// move or an add-location when a job was started, and never else.
+inline bool manageAnswerFits(const QString &action, const QString &status, const QString &job)
+{
+    static const QStringList common{QStringLiteral("ok"), QStringLiteral("cancelled"), QStringLiteral("not-allowed"),
+                                    QStringLiteral("busy"), QStringLiteral("failed")};
+    const auto is = [&action](const char *name) { return action == QLatin1String(name); };
+    const bool ok = status == QLatin1String("ok");
+    if (job.toUtf8().size() > 64 || (!job.isEmpty() && !(ok && (is("start-import") || is("move") || is("add-location")))))
+        return false;
+    if (ok && is("start-import") && job.isEmpty())
+        return false;
+    if (status == QLatin1String("invalid-argument") || status == QLatin1String("not-found"))
+        return !is("add-location");
+    if (status == QLatin1String("unavailable"))
+        return is("play") || is("delete") || is("move");
+    if (status == QLatin1String("no-app"))
+        return is("play");
+    if (status == QLatin1String("read-only"))
+        return is("move");
+    return common.contains(status);
+}
+
 // The arguments of Manage.AnswerAccess as QtDBus marshals them: request s, choice s, ids `as` (a
 // QStringList; a QML array is a QVariantList, which QtDBus would send as `av`, so the caller
 // converts it first). No QtDBus here, so the types are checked on every host (tst_main.cpp,
@@ -120,6 +154,9 @@ public:
     // cancel).
     virtual void answerAccess(const QString &request, const QString &choice, const QStringList &ids) = 0;
 
+    // What each running instance was handed by OpenRom (HeldOpen).
+    virtual void heldOpen() = 0;
+
     // The backend signals Manage's closing signals are connected to, exactly their D-Bus arguments
     // (request s, reason s): QtDBus delivers a signal only to a slot whose parameters it can fill,
     // so DBusPlatformBackend connects through these and tst_main.cpp checks them on every host.
@@ -153,6 +190,8 @@ signals:
     // AnswerManage's result for `request`: "ok", "invalid-argument" (the service does not know the
     // request, or the status), "not-allowed" or "failed".
     void manageAnswered(const QString &request, const QString &result);
+    // HeldOpen; `held` is empty unless "ok".
+    void heldOpenListed(const QString &status, const QList<HeldOpenInfo> &held);
 
 protected:
     // Replies can arrive out of order: number each list request when it is sent and report only
@@ -172,8 +211,15 @@ protected:
         if (m_permissionsSeq.accept(request))
             emit permissionsListed(profileId, status, permissions);
     }
+    quint64 beginHeldOpenRequest() { return m_heldOpenSeq.begin(); }
+    void deliverHeldOpen(quint64 request, const QString &status, const QList<HeldOpenInfo> &held)
+    {
+        if (m_heldOpenSeq.acceptLatest(request))
+            emit heldOpenListed(status, held);
+    }
 
 private:
+    RequestSequence m_heldOpenSeq;
     RequestSequence m_capabilitiesSeq;
     RequestSequence m_permissionsSeq;
 };

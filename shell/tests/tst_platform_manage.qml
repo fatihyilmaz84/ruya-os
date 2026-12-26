@@ -441,6 +441,61 @@ Item {
             verify(noCurrent())
         }
 
+        // RUY-2290: the three requests about drives: an admin's, queued when they are well formed, each with its own words.
+        function driveArgs(action) {
+            return { "move": { filter: { ids: [e1] }, location: "internal" }, "add-location": {}, "remove-location": { location: "0".repeat(32) } }[action]
+        }
+        function test_a_drive_request_is_queued_and_answered_once_data() {
+            return [{ tag: "move", refused: ["no-app"], fits: "read-only", job: true },
+                    { tag: "add-location", refused: ["not-found", "unavailable", "read-only", "invalid-argument"], fits: "busy", job: true },
+                    { tag: "remove-location", refused: ["unavailable", "read-only"], fits: "not-found", job: false }]
+        }
+        function test_a_drive_request_is_queued_and_answered_once(data) {
+            signIn("p1", "1234")
+            const id = Platform.mockManageRequest("p1", app, data.tag, driveArgs(data.tag))
+            waitCurrent(id)
+            compare([manageHead().action, manageHead().count], [data.tag, 0])
+            compare(JSON.stringify(manageHead().args), JSON.stringify(driveArgs(data.tag)))
+            verify(!Platform.answerImport(id, "cancelled") && !Platform.answerDefaultApp(id, "cancelled"), "another kind's call")
+            for (const word of data.refused)
+                verify(!Platform.answerDrive(id, word), word)
+            verify(!Platform.answerDrive(id, "cancelled", "job-1"), "a job comes with ok alone")
+            compare(Platform.answerDrive(id, "ok", "job-1"), data.job)
+            if (!data.job)
+                verify(Platform.answerDrive(id, data.fits))
+            verify(!Platform.answerDrive(id, "ok"), "once")
+            tryVerify(() => Platform.manageRequests.length === 0)
+            compare([answer(0).status, answer(0).job, answer(0).result], data.job ? ["ok", "job-1", "ok"] : [data.fits, "", "ok"])
+            compare(Platform.mockManageAnswers().length, 1)
+        }
+        function test_a_drive_request_that_makes_no_sense_is_answered_at_once_data() {
+            return [{ tag: "no location", action: "move", args: { filter: {} } }, { tag: "no filter", action: "move", args: { location: "internal" } },
+                    { tag: "an empty location", action: "remove-location", args: { location: "" } }]
+        }
+        function test_a_drive_request_that_makes_no_sense_is_answered_at_once(data) {
+            signIn("p1", "1234")
+            Platform.mockManageRequest("p1", app, data.action, data.args)
+            tryVerify(() => Platform.mockManageAnswers().length === 1)
+            compare(answer(0).status, "invalid-argument")
+            compare(Platform.manageRequests.length, 0)
+        }
+        // What the running apps hold open; the newest ask alone is answered.
+        function test_what_is_held_open() {
+            const heard = []
+            const done = (status, held) => heard.push([status, held])
+            Platform.heldOpenListed.connect(done)
+            Platform.mockSetHeldOpen([{ profile: "p1", app: app, instance: "a.scope", ids: [e1, e2] }])
+            Platform.readHeldOpen()
+            Platform.readHeldOpen()
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            compare(heard, [["ok", [{ profile: "p1", app: app, instance: "a.scope", ids: [e1, e2] }]]])
+            Platform.mockSetHeldOpen([{ profile: "p1", app: app, instance: "a.scope", ids: [e1] }], "failed")
+            Platform.readHeldOpen()
+            tryVerify(() => heard.length === 2)
+            compare(heard[1], ["failed", []])
+            Platform.heldOpenListed.disconnect(done)
+        }
+
         // answerImport is the sheet's only: a delete request is refused, and confirmManage never runs a start-import.
         function test_the_two_kinds_keep_to_their_calls() {
             signIn("p1", "1234")

@@ -426,18 +426,26 @@ Item {
             tryVerify(() => calls("cancelScan").length === 0 && ImportSession.state === "idle")
         }
 
-        // Import's own refusal stays on its message (nothing answered yet); closing answers the same word.
+        // Import's own refusal stays on its message (nothing answered yet); closing answers what the message says: "not-found"
+        // only when the drive went.
         function test_an_import_refusal_stays_then_close_answers_it_data() {
             return [{ tag: "busy", fault: "busy", word: "busy", view: "failed", text: "The game library is busy. Try again in a moment." },
                     { tag: "failed", fault: "failed", word: "failed", view: "failed", text: "Something went wrong. Try again." },
                     { tag: "not-allowed", fault: "not-allowed", word: "failed", view: "failed", text: "Something went wrong. Try again." },
-                    { tag: "not-found", fault: "not-found", word: "not-found", view: "failed", text: "Something went wrong. Try again." }]
+                    { tag: "not-found", fault: "not-found", word: "failed", view: "failed", text: "Something went wrong. Try again." },
+                    { tag: "drive-went", fault: "not-found", pull: true, word: "not-found", view: "gone", text: "The drive was unplugged." },
+                    { tag: "busy-then-drive-went", fault: "busy", pull: true, word: "not-found", view: "gone", text: "The drive was unplugged." }]
         }
         function test_an_import_refusal_stays_then_close_answers_it(data) {
             const open = openPreview()
             GameData.mockFault(data.fault)
             tryVerify(() => find("importSheetImport").activeFocus)
             keyClick(Qt.Key_Return)
+            if (data.pull) {
+                waitView("failed")
+                Storage.eject("vol-stick")
+                GameData.mockUnplug("vol-stick")
+            }
             waitView(data.view)
             compare(text("importSheetMessageText"), data.text)
             compare(answers().length, 0, "nothing is answered while the message shows")

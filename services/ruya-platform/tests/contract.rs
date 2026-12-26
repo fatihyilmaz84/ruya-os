@@ -112,17 +112,15 @@ fn roms(core: Shared) -> RomsIface<NoGameData> {
     )
 }
 
-/// The manager door's members declared and not served: Move, AddLocation and RemoveLocation, whole in the
-/// core, until the shell has their cards (ADR-048 A42.1, RUY-2290). This list keeps the door shut:
-/// `platform1_matches_the_contract` fails when the interface serves one of them. OpenArt is served
+/// The manager door's members declared and not served: none. OpenArt is served
 /// since RUY-1834, but zvariant has no fd type off Unix, so the host build serves it not (the
 /// Linux build, CI and the image, compares it); DeleteArtwork is served everywhere. Play is served
 /// since RUY-1416, HasApp, DefaultApp and ChooseDefaultApp since RUY-1817.
 fn roms_manage_not_built() -> &'static [&'static str] {
     if cfg!(target_os = "linux") {
-        &["Move", "AddLocation", "RemoveLocation"]
+        &[]
     } else {
-        &["Move", "AddLocation", "RemoveLocation", "OpenArt"]
+        &["OpenArt"]
     }
 }
 
