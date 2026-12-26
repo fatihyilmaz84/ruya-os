@@ -743,7 +743,7 @@ mod tests {
     }
 
     #[test]
-    fn links_and_preferences_are_stored_with_the_runner_choices_as_format_7() {
+    fn links_and_preferences_are_stored_with_the_runner_choices() {
         let dir = tempfile::tempdir().unwrap();
         let c = Choices::new(dir.path());
         c.set("p1", "play.a", "system").unwrap();
