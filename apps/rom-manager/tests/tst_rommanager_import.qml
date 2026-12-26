@@ -175,7 +175,7 @@ Item {
 
         // What a refused StartImport says, by the word the door sent (04 §5.6 "Import").
         readonly property var refusals: [
-            { status: "not-found", en: "No drive is plugged in.", tr: "Takılı bir sürücü yok." },
+            { status: "not-found", en: "The drive was unplugged.", tr: "Sürücü çıkarıldı." },
             { status: "rate-limited", en: "Wait a moment before importing again.", tr: "Yeniden içe aktarmadan önce biraz bekleyin." },
             { status: "not-allowed", en: "This profile can't import games.", tr: "Bu profil oyun içe aktaramaz." },
             { status: "failed", en: "Something went wrong. Try again.", tr: "Bir şeyler ters gitti. Yeniden deneyin." }
@@ -244,9 +244,9 @@ Item {
             verify(!RomsManage.mockAnswer("unavailable"), "an import never ends with it (Platform1.xml, ManageResponse)")
             verify(RomsManage.mockAnswer("not-found"))
             tryVerify(() => caption.visible, 2000, "not-found after the sheet")
-            compare(caption.text, "No drive is plugged in.")
+            compare(caption.text, "The drive was unplugged.")
             hooks.setLanguage("tr")
-            tryCompare(caption, "text", "Takılı bir sürücü yok.")
+            tryCompare(caption, "text", "Sürücü çıkarıldı.")
         }
 
         // A red caption means this drive just refused: it goes with the drive (and a new one starts clean), and the

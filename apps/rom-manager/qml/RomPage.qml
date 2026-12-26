@@ -224,7 +224,7 @@ FocusScope {
     // "Import").
     function importCaption(problem) {
         return refusalCaption(problem, {
-            "not-found": qsTr("No drive is plugged in."),      // the drive went: an import never ends "unavailable"
+            "not-found": qsTr("The drive was unplugged."),     // as the shell's sheet said
             "rate-limited": qsTr("Wait a moment before importing again."),
             "not-allowed": qsTr("This profile can't import games.")
         })

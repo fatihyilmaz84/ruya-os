@@ -49,7 +49,7 @@ QtObject {
     property bool importAvailable: false
     // The status word of a refused StartImport, "" when there is none: the caption under the first run's button
     // and under the Import tab's drive row. A refusal is the call's own answer or, once the shell's sheet had
-    // opened, the request's outcome on ManageResponse ("unavailable", "failed": the player cancelling is none).
+    // opened, the request's outcome on ManageResponse ("not-found", "busy", "failed": the player cancelling is none).
     // It is gone when a drive comes or goes and when the Import tab is entered again (RomImportPage), so a refusal on
     // screen is always the last drive's, just now.
     property alias importProblem: importRequest.problem

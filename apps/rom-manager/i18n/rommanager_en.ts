@@ -794,8 +794,8 @@
     </message>
     <message>
         <location line="+6"/>
-        <source>No drive is plugged in.</source>
-        <translation>No drive is plugged in.</translation>
+        <source>The drive was unplugged.</source>
+        <translation>The drive was unplugged.</translation>
     </message>
     <message>
         <location line="+1"/>
