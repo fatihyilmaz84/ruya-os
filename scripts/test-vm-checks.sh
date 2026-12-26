@@ -6801,8 +6801,9 @@ if tool == "busctl":
     # A move that is still running when the disk is fast again goes on to its end: its part goes, its plan too.
     def move_goes_on():
         job = json.load(open(job_p, encoding="utf-8")) if os.path.exists(job_p) else {}
-        slow = open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() not in ("", "0")
-        if job.get("state") != "running" or "ids" not in job or slow or os.path.exists(os.path.join(rt, "pull-wait")):
+        if job.get("state") != "running" or "ids" not in job or os.path.exists(os.path.join(rt, "pull-wait")):
+            return
+        if open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() not in ("", "0"):
             return
         shutil.rmtree(job["part"], ignore_errors=True)
         os.remove(os.path.join(rt, "state", "pending.json"))
