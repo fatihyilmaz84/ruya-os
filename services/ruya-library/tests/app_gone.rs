@@ -105,6 +105,9 @@ fn a_removed_app_takes_its_runner_controller_link_preference_pin_and_hidden_mark
     let Some(mut library) = Library::new() else {
         return;
     };
+    // p3 chose nothing but a controller.
+    let pads = Some(Pads::Match);
+    library.choices().set_controller("p3", RACER, pads).unwrap();
     library.restart();
     let before = ["p1", "p2"].map(|p| library.state(p));
     assert_eq!(
@@ -131,6 +134,7 @@ fn a_removed_app_takes_its_runner_controller_link_preference_pin_and_hidden_mark
     assert_eq!(p2.runners.keys().collect::<Vec<_>>(), [NOTES]);
     assert_eq!(p2.controllers.keys().collect::<Vec<_>>(), [NOTES]);
     assert_eq!(library.kept_pins("p2"), [NOTES_ITEM], "no hidden mark");
+    assert!(library.state("p3").is_empty());
 
     // Back again it is a new app.
     library.console.deploy(RACER, "flathub", &commit('a'));
