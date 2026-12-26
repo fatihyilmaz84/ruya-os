@@ -66,7 +66,8 @@
     "unsupported"     the filesystem is not one we mount, so the volume is listed but never mounted
                       (Eject: nothing to eject, it is safe to unplug)
     "invalid"         malformed argument (an empty id)
-    "failed"          internal error, or Eject of a volume that is not removable
+    "failed"          internal error, or Eject of a volume that is not removable, or whose drive was unmounted but not
+                      powered off (it stays listed, unmounted, and can be taken out)
 
   org.ruyaos.Devices1.Storage.ScanVolume status strings (T-331; names and sizes only, nothing on the volume is opened or run):
     "ok"              a scan of this volume is running, or a fresh result is cached; call GetVolumeScan

@@ -547,7 +547,8 @@ stays in its reader after Eject, listed and not mounted: it keeps its one row, w
 A volume's id is a place (udisks' path of the partition): the next drive can get the id of the one that was pulled. `Storage`
 compares each list with the one before, by `drive` and `fs_uuid` too, and sends `volumeGone(id, ejected)` before the new list is
 announced. `ejected` is true for every volume of a drive from the send of its `Eject` until it goes, `Eject` fails or the drive is plugged
-in again: the list can be new before the answer, and an SD card leaves its reader much later. `GameDrives` then forgets what it knew by that id (the location stays, as away, also while `LocationDrives` fails; a
+in again: the list can be new before the answer, and an SD card leaves its reader much later. It is true too for a volume that was not
+mounted when it went: `Eject` can fail after the unmount, and a restarted shell doesn't know what it ejected. The shell waits 90 s for the answer, as the unmount writes what is left to the drive. `GameDrives` then forgets what it knew by that id (the location stays, as away, also while `LocationDrives` fails; a
 read on its way is not taken), the drive's open menu closes, and a `GameDriveCard` that asks about the drive ends its question: nothing is sent for the
 next drive. Every `AddLocation` and `RemoveLocation` has a token. The card that asked holds it and shows that answer only; one
 whose card is gone is a toast. What is on its way, and its answer, is for the profile that asked; a guest sees none of it.

@@ -481,8 +481,11 @@ Item {
             tryVerify(() => said.length === 1, 3000)
             compare(said, ["SANDISK was unplugged|2 games can't be played now"])
         }
-        function test_an_ejected_card_leaves_much_later() {
+        // "failed": it is unmounted, and only the power-off did not work, so the eject's mark is gone.
+        function test_an_ejected_card_leaves_much_later_data() { return [{ tag: "ok" }, { tag: "failed" }] }
+        function test_an_ejected_card_leaves_much_later(data) {
             start()
+            Storage.mockFailPowerOff(data.tag === "failed")
             GameData.mockSetDriveFacts("vol-card", { name: "Card" })
             GameData.mockSetDrives({ "vol-stick": "free", "vol-card": "free" })
             Storage.mockPlug(["vol-card"])
@@ -491,6 +494,8 @@ Item {
             tryVerify(() => said.length === 1, 3000)
             GameDriveAway.eject("vol-card")
             tryVerify(() => Storage.volumes.some(v => v.id === "vol-card" && !v.mounted), 3000)
+            tryCompare(ejectedSpy, "count", 1, 3000)
+            compare(ejectedSpy.signalArguments[0][2], data.tag)
             clearToasts()
             Storage.mockUnplug("vol-card")
             tryVerify(() => !Storage.volumes.some(v => v.id === "vol-card"))

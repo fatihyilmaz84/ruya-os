@@ -258,6 +258,18 @@ Item {
             verify(volume("vol-stick") === undefined)
         }
 
+        // Without a mark of an eject (a shell that was restarted, an eject that ended elsewhere) a volume that was not mounted was not pulled.
+        function test_a_volume_that_is_not_mounted_is_not_pulled_data() { return [{ tag: "vol-odd", ejected: true }, { tag: "vol-stick", ejected: false }] }
+        function test_a_volume_that_is_not_mounted_is_not_pulled(data) {
+            Storage.mockPlug([data.tag])
+            tryVerify(() => volume(data.tag) !== undefined)
+            compare(volume(data.tag).mounted, !data.ejected)
+            goneSpy.clear()
+            Storage.mockUnplug(data.tag)
+            tryCompare(goneSpy, "count", 1)
+            compare(Array.from(goneSpy.signalArguments[0]), [data.tag, data.ejected])
+        }
+
         // Plugged in, pulled and plugged in again inside the window: one volume, not "and 1 more".
         function test_a_volume_plugged_in_twice_inside_the_window_counts_once() {
             Storage.mockPlugStick()

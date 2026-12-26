@@ -19,10 +19,9 @@ const QString Interface = QStringLiteral("org.ruyaos.GameData1");
 // D-Bus's own 25 seconds would say "failed" of a drive that is added, or of games that are deleted from a slow one.
 // AddLocation answers when the drive was listed and flushed, Delete when the games' folders were renamed, flushed,
 // removed and flushed again. The listing ends after ruya-gamedata's LIST_TIME, the removal after its SETTLE_TIME (its
-// contract test holds these numbers to them); renames and flushes have no limit, so a slow drive gets a minute and a half.
+// contract test holds these numbers to them); renames and flushes get ruya::dbus::DriveFlushMs.
 constexpr int AddLocationListMs = 30000;
 constexpr int DeleteSettleMs = 30000;
-constexpr int DriveFlushMs = 90000;
 
 QDBusConnection chooseBus()
 {
@@ -95,7 +94,7 @@ void DBusGameDataBackend::deleteEntries(quint64 call, const QStringList &ids)
         if (status == QLatin1String("ok"))
             removed = reply.arguments().at(1).toStringList();
         emit deleteFinished(call, status, removed);
-    }, DeleteSettleMs + DriveFlushMs);
+    }, DeleteSettleMs + ruya::dbus::DriveFlushMs);
 }
 
 void DBusGameDataBackend::countEntries(quint64 call, const QVariantMap &filter)
@@ -300,7 +299,7 @@ void DBusGameDataBackend::addLocation(quint64 call, const QString &volume, const
         const bool added = status == QLatin1String("ok");
         emit addLocationFinished(call, status, added ? reply.arguments().at(1).toString() : QString(),
                                  added ? reply.arguments().at(2).toString() : QString());
-    }, AddLocationListMs + DriveFlushMs);
+    }, AddLocationListMs + ruya::dbus::DriveFlushMs);
 }
 
 void DBusGameDataBackend::removeLocation(quint64 call, const QString &location)

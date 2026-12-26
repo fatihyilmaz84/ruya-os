@@ -96,6 +96,8 @@ public:
     Q_INVOKABLE void mockPlug(const QStringList &ids);
     Q_INVOKABLE void mockUnplug(const QString &id);                           // pulled out, without an eject
     Q_INVOKABLE void mockSetBusy(const QString &id, bool busy);
+    // While true, eject() unmounts the drive and answers "failed", as the service does when the power-off fails.
+    Q_INVOKABLE void mockFailPowerOff(bool fail);
     Q_INVOKABLE void mockSetLabel(const QString &id, const QString &label);   // any text, as a drive could carry it
     // Another drive, `label`, has the id `id` from now on: in place of the one that is plugged in, within one list.
     Q_INVOKABLE void mockSwapVolume(const QString &id, const QString &label);
@@ -146,7 +148,8 @@ public:
 signals:
     // The drive that had the id `id` in `volumes` is not there any more, also when another one has that id by now (an id is
     // a place, not a drive): who kept the id forgets it here. Sent when `volumes` is the new list, before volumesChanged.
-    // `ejected`: it went by an eject() of its drive, before or after the answer to that; false for a drive that was pulled.
+    // `ejected`: it went by an eject() of its drive, before or after the answer to that, or it was not mounted when it went;
+    // false for a drive that was pulled.
     void volumeGone(const QString &id, bool ejected);
     void volumesChanged();
     void internalChanged();
