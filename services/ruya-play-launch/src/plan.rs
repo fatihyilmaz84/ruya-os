@@ -74,11 +74,11 @@ const WINE_NO_HIDRAW: [&str; 10] = [
     "/f",
 ];
 
-/// Plain Wine ships no Mono and no Gecko, and asks to install them in a window that waits for a
-/// click nobody with a controller can give: while it makes or updates a prefix, `mscoree.dll` and
-/// `mshtml.dll` are registered, and each asks (RUY-2417). With the two DLLs off nothing asks, and
-/// a program that needs one fails to load it instead. A package that brings its own sets
-/// `mscoree=b` or `mshtml=b` in `run.env`.
+/// The image's plain Wine ships no Mono and no Gecko, and asks to install them in a window that
+/// waits for a click nobody with a controller can give (RUY-2417): `mscoree.dll` asks when it is
+/// registered, while a prefix is made or updated, `mshtml.dll` when a program first uses it. With
+/// the two DLLs off nothing asks, and a program that needs one fails to load it instead. A package
+/// that brings its own, a bundled Wine too, sets `mscoree=b` or `mshtml=b` in `run.env`.
 const WINE_NO_INSTALLERS: &str = "mscoree,mshtml=";
 
 /// The variable Wine reads DLL overrides from.
