@@ -24,6 +24,7 @@ pub enum SaveStatus {
     UnknownVolume,
     Unsupported,
     ReadOnly,
+    Busy,
     Full,
     Invalid,
     Failed,
@@ -36,6 +37,7 @@ impl SaveStatus {
             SaveStatus::UnknownVolume => "unknown-volume",
             SaveStatus::Unsupported => "unsupported",
             SaveStatus::ReadOnly => "read-only",
+            SaveStatus::Busy => "busy",
             SaveStatus::Full => "full",
             SaveStatus::Invalid => "invalid",
             SaveStatus::Failed => "failed",
@@ -118,6 +120,9 @@ pub fn write_files(dir: &Path, files: &BTreeMap<String, String>) -> SaveStatus {
 
 /// The mount point of a volume that may be written to, or the status that says why not.
 pub fn target<U: Udisks>(storage: &Storage<U>, id: &str) -> Result<PathBuf, SaveStatus> {
+    if storage.is_formatting(id) {
+        return Err(SaveStatus::Busy);
+    }
     let volume = storage
         .list()
         .into_iter()
@@ -186,6 +191,7 @@ mod tests {
                 vec![mount.to_owned()]
             },
             read_only,
+            system: crate::blockdev::SystemUse::No,
         }
     }
 

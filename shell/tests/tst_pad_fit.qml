@@ -195,13 +195,14 @@ Item {
             DeviceSettings.language = "tr"
             const screen = screenOf(pinScreen, 1080, data.size)
             const pad = screen.part
-            pad.collect("%1 için bir PIN seçin", true, host.longName)
+            const widest = "W".repeat(32)
+            pad.collect("%1 için bir PIN seçin", true, widest)
             const title = findChild(pad, "pinTitle")
             tryVerify(() => title.text.indexOf("…") > 0, 1000, "the name is cut: " + title.text)
             verify(title.text.endsWith(" için bir PIN seçin"), title.text)
-            verify(title.text.startsWith("Wilhel"), title.text)
+            verify(title.text.startsWith("WWWW"), title.text)
             tryVerify(() => !title.truncated, 1000, "the instruction is whole")
-            compare(title.Accessible.name, host.longName + " için bir PIN seçin")
+            compare(title.Accessible.name, widest + " için bir PIN seçin")
             // The second entry has a sentence of its own, without the name.
             keyClick(Qt.Key_1); keyClick(Qt.Key_2); keyClick(Qt.Key_3); keyClick(Qt.Key_4)
             keyClick(Qt.Key_Enter)

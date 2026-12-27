@@ -9,6 +9,7 @@ use blocking::unblock;
 #[cfg(target_os = "linux")]
 use futures_lite::future;
 use futures_lite::StreamExt;
+use ruya_bus::call::{ask_within, within};
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{Array, Dict, OwnedValue, Signature, Value};
@@ -21,6 +22,7 @@ use crate::bluetooth::{self, Bluetooth, Bluez, BtError};
 use crate::debounce;
 use crate::display::{Display, DynDrm, Mode, OutputView};
 use crate::drive_scan::{self, Begin, Job, ScanSource, Scans};
+use crate::format::{self, Admin, EraseError, Formats, Profile, RawDrive, Table};
 use crate::idle_pads::IdleReport;
 #[cfg(target_os = "linux")]
 use crate::input::GamepadEvent;
@@ -1496,9 +1498,29 @@ impl Udisks for DynUdisks {
     fn power_off(&self, id: &str) -> Result<(), String> {
         (**self).power_off(id)
     }
+    fn drives(&self) -> Result<Vec<RawDrive>, String> {
+        (**self).drives()
+    }
+    fn can_format(&self, filesystem: &str) -> Result<bool, String> {
+        (**self).can_format(filesystem)
+    }
+    fn erase(&self, disk: &str, table: Table) -> Result<(), EraseError> {
+        (**self).erase(disk, table)
+    }
+    fn make_filesystem(
+        &self,
+        disk: &str,
+        table: Table,
+        filesystem: &str,
+        label: &str,
+    ) -> Result<String, String> {
+        (**self).make_filesystem(disk, table, filesystem, label)
+    }
 }
 
 pub type SharedStorage = Arc<Storage<DynUdisks>>;
+
+pub type SharedFormats = Arc<Formats<DynUdisks>>;
 
 /// Chosen at runtime: statvfs and directory walks on Linux, a scripted fake in `--session`.
 pub type DynSource = Box<dyn SystemSource>;
@@ -1514,15 +1536,84 @@ pub struct StorageIface {
     storage: SharedStorage,
     usage: SharedUsage,
     scans: SharedScans,
+    formats: SharedFormats,
+}
+
+/// How long Profiles1 may take to say who is signed in, and to check a PIN.
+const PROFILES_ANSWER: Duration = Duration::from_secs(5);
+const PIN_ANSWER: Duration = Duration::from_secs(10);
+
+/// Format's arguments, but for `args`.
+struct FormatRequest<'a> {
+    token: &'a str,
+    label: &'a str,
+    admin_id: &'a str,
+    admin_pin: &'a str,
 }
 
 impl StorageIface {
-    pub fn new(storage: SharedStorage, usage: SharedUsage, scans: SharedScans) -> Self {
+    pub fn new(
+        storage: SharedStorage,
+        usage: SharedUsage,
+        scans: SharedScans,
+        formats: SharedFormats,
+    ) -> Self {
         StorageIface {
             storage,
             usage,
             scans,
+            formats,
         }
+    }
+
+    /// What ScanVolume has to do.
+    fn scan_job(&self, id: &str, force: bool) -> Result<Begin, drive_scan::Status> {
+        if self.storage.is_formatting(id) {
+            return Err(drive_scan::Status::Busy);
+        }
+        self.scans.request(&self.storage.list(), id, force)
+    }
+
+    /// Everything between a Format call with good arguments and its start, in the contract's order: who
+    /// asks, the drive, the PIN. The answer of a no has the attempts left and the wait.
+    async fn start_format(
+        &self,
+        connection: &Connection,
+        (caller, own): (Option<u32>, Option<u32>),
+        asked: FormatRequest<'_>,
+    ) -> Result<format::Job, (format::Status, u32, u32)> {
+        let no = |status| (status, 0, 0);
+        // Root is nobody's profile: Profiles1 is not asked.
+        let state = match caller {
+            Some(0) => None,
+            _ => within(PROFILES_ANSWER, profiles(connection))
+                .await
+                .flatten(),
+        };
+        let admin = format::admin_rule(caller, own, state.as_ref(), asked.admin_id).map_err(no)?;
+        let (formats, token) = (self.formats.clone(), asked.token.to_owned());
+        unblock(move || formats.check(&token)).await.map_err(no)?;
+        if admin == Admin::CheckPin {
+            if asked.admin_pin.is_empty() {
+                return Err(no(format::Status::PinRequired));
+            }
+            let answer = ruya_bus::verify_admin(connection, asked.admin_id, asked.admin_pin);
+            match ask_within(PIN_ANSWER, answer).await {
+                Ok((status, left, wait)) => match format::pin_status(&status) {
+                    format::Status::Ok => {}
+                    status => return Err((status, left, wait)),
+                },
+                Err(err) => {
+                    log::warn(&format!("Profiles1 VerifyAdmin: {err}"));
+                    return Err(no(format::Status::Forbidden));
+                }
+            }
+        }
+        let formats = self.formats.clone();
+        let (token, label) = (asked.token.to_owned(), asked.label.to_owned());
+        unblock(move || formats.start(&token, &label))
+            .await
+            .map_err(no)
     }
 
     /// `VolumeAdded` first, then `VolumesChanged` (the contract's order).
@@ -1613,7 +1704,7 @@ impl StorageIface {
         force: bool,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> String {
-        match self.scans.request(&self.storage.list(), id, force) {
+        match self.scan_job(id, force) {
             Ok(Begin::Nothing) => drive_scan::Status::Ok,
             Ok(Begin::Run(job)) => {
                 emitter
@@ -1642,14 +1733,8 @@ impl StorageIface {
     }
 
     async fn eject(&self, id: &str, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> String {
-        // A scan of the volume must not keep it busy: stop it first, and wait until its walk has
-        // let go of the directory it is reading (an open directory makes the unmount "busy").
         let (storage, scans, id) = (self.storage.clone(), self.scans.clone(), id.to_owned());
-        let status = unblock(move || {
-            scans.cancel_and_wait(&id, SCAN_STOP_WAIT);
-            storage.eject(&id)
-        })
-        .await;
+        let status = unblock(move || eject_drive(&storage, &scans, &id, SCAN_STOP_WAIT)).await;
         // Do not wait for udisks' signals: the volume should leave the list as the call returns.
         let storage = self.storage.clone();
         match unblock(move || storage.refresh()).await {
@@ -1704,6 +1789,65 @@ impl StorageIface {
         (status.as_str().to_owned(), text)
     }
 
+    /// The removable drives as wholes, each with the token that names it for `Format`.
+    async fn list_format_drives(&self) -> Vec<BTreeMap<String, OwnedValue>> {
+        let formats = self.formats.clone();
+        let drives = unblock(move || formats.list()).await;
+        drives.iter().map(format_drive_record).collect()
+    }
+
+    /// Checks everything (`format.rs`), then erases in the background: the answer "ok" says it started.
+    #[zbus(out_args("status", "attempts_left", "retry_after_secs"))]
+    #[allow(clippy::too_many_arguments)] // the contract's
+    async fn format(
+        &self,
+        token: &str,
+        filesystem: &str,
+        label: &str,
+        admin_id: &str,
+        admin_pin: &str,
+        args: HashMap<String, OwnedValue>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> (String, u32, u32) {
+        let answer = |status: format::Status, left, wait| (status.as_str().to_owned(), left, wait);
+        if let Err(status) = format::check_request(token, filesystem, label, args.len()) {
+            return answer(status, 0, 0);
+        }
+        let asked = FormatRequest {
+            token,
+            label,
+            admin_id,
+            admin_pin,
+        };
+        let callers = callers(connection, &header).await;
+        match self.start_format(connection, callers, asked).await {
+            Ok(job) => {
+                let work = run_format(
+                    connection.clone(),
+                    self.scans.clone(),
+                    self.formats.clone(),
+                    job,
+                );
+                let executor = connection.executor();
+                executor.spawn(work, "ruya-devices format").detach();
+                if let Err(err) = Self::format_changed(&emitter).await {
+                    log::warn(&format!("emitting FormatChanged failed: {err}"));
+                }
+                answer(format::Status::Ok, 0, 0)
+            }
+            Err((status, left, wait)) => answer(status, left, wait),
+        }
+    }
+
+    fn get_format(&self) -> BTreeMap<String, OwnedValue> {
+        format_record(&self.formats.report())
+    }
+
+    #[zbus(signal)]
+    async fn format_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
     #[zbus(signal)]
     async fn volumes_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 
@@ -1715,6 +1859,50 @@ impl StorageIface {
 
     #[zbus(signal)]
     async fn volume_scan_changed(emitter: &SignalEmitter<'_>, id: String) -> zbus::Result<()>;
+}
+
+/// ListFormatDrives' record of a drive.
+pub fn format_drive_record(d: &format::FormatDrive) -> BTreeMap<String, OwnedValue> {
+    let filesystems: Vec<String> = d
+        .exfat
+        .then(|| format::EXFAT.to_owned())
+        .into_iter()
+        .collect();
+    dict(vec![
+        ("drive", Value::from(d.drive.clone())),
+        ("token", Value::from(d.token.clone())),
+        ("name", Value::from(d.name.clone())),
+        (
+            "size_bytes",
+            Value::from(i64::try_from(d.size_bytes).unwrap_or(i64::MAX)),
+        ),
+        ("volumes", Value::from(d.volumes.clone())),
+        (
+            "other_partitions",
+            Value::from(u32::try_from(d.other_partitions).unwrap_or(u32::MAX)),
+        ),
+        ("filesystems", Value::from(filesystems)),
+        ("recommended", Value::from(format::EXFAT)),
+        ("max_label", Value::from(format::MAX_LABEL as u32)),
+        (
+            "refused",
+            Value::from(d.refused.map_or("", format::Status::as_str)),
+        ),
+    ])
+}
+
+/// GetFormat's record.
+pub fn format_record(r: &format::Report) -> BTreeMap<String, OwnedValue> {
+    dict(vec![
+        ("state", Value::from(r.state.as_str())),
+        ("drive", Value::from(r.drive.clone())),
+        (
+            "reason",
+            Value::from(r.reason.map_or("", format::Status::as_str)),
+        ),
+        ("erased", Value::from(r.erased)),
+        ("volume", Value::from(r.volume.clone())),
+    ])
 }
 
 /// How long `Eject` waits for a walk of the volume to stop before it unmounts.
@@ -1779,6 +1967,52 @@ async fn run_scan(connection: Connection, scans: SharedScans, job: Job) {
             }
         }
         Err(err) => log::warn(&format!("emitting VolumeScanChanged failed: {err}")),
+    }
+}
+
+/// Stops the scan that walks one of these volumes, and waits (at most `wait`) until its walk has let go of the
+/// directory it is reading: an open directory makes the unmount "busy". Blocks.
+fn stop_scans(scans: &Scans<DynScanSource, MonotonicClock>, volumes: &[String], wait: Duration) {
+    for id in volumes {
+        scans.cancel_and_wait(id, wait);
+    }
+}
+
+/// `Eject`, which takes the whole drive: a scan of any of its volumes ends first. Blocks.
+fn eject_drive<U: storage::Udisks>(
+    storage: &Storage<U>,
+    scans: &Scans<DynScanSource, MonotonicClock>,
+    id: &str,
+    wait: Duration,
+) -> storage::Status {
+    stop_scans(scans, &storage.on_the_drive_of(id), wait);
+    storage.eject(id)
+}
+
+/// One format on the blocking pool, then the signals: the volumes first, so that the new one is in the
+/// list when FormatChanged says it is there.
+async fn run_format(
+    connection: Connection,
+    scans: SharedScans,
+    formats: SharedFormats,
+    job: format::Job,
+) {
+    let changes = unblock(move || {
+        // A walk of one of its volumes would keep the drive busy, as for `Eject`.
+        stop_scans(&scans, &job.volumes, SCAN_STOP_WAIT);
+        formats.run(&job)
+    })
+    .await;
+    let served = connection.object_server();
+    match served.interface::<_, StorageIface>(OBJECT_PATH).await {
+        Ok(iface) => {
+            let emitter = iface.signal_emitter();
+            StorageIface::emit(emitter, &changes).await;
+            if let Err(err) = StorageIface::format_changed(emitter).await {
+                log::warn(&format!("emitting FormatChanged failed: {err}"));
+            }
+        }
+        Err(err) => log::warn(&format!("emitting FormatChanged failed: {err}")),
     }
 }
 
@@ -2014,23 +2248,7 @@ impl TimeIface {
         if self.everyone_admin {
             return true;
         }
-        let Some(sender) = header.sender() else {
-            return false;
-        };
-        let Ok(bus) = fdo::DBusProxy::new(connection).await else {
-            return false;
-        };
-        let caller = bus
-            .get_connection_unix_user(sender.clone().into())
-            .await
-            .ok();
-        let own = match connection.unique_name() {
-            Some(name) => bus
-                .get_connection_unix_user(name.inner().clone().into())
-                .await
-                .ok(),
-            None => None,
-        };
+        let (caller, own) = callers(connection, header).await;
         // Profiles1 is only asked for a caller that needs it.
         let profiles = if caller.is_some() && caller == own {
             profile_state(connection).await
@@ -2057,35 +2275,52 @@ impl TimeIface {
     }
 }
 
-/// What Profiles1 says about who is signed in (the same questions `ruya-update` asks).
-async fn profile_state(connection: &Connection) -> ProfileState {
-    let Ok(proxy) = zbus::Proxy::new(
+/// The uid of who called and the one this service runs as, as the bus knows them.
+async fn callers(connection: &Connection, header: &Header<'_>) -> (Option<u32>, Option<u32>) {
+    let caller = ruya_bus::sender_uid(connection, header).await;
+    let own = async {
+        let bus = fdo::DBusProxy::new(connection).await.ok()?;
+        let name = connection.unique_name()?.inner().clone();
+        bus.get_connection_unix_user(name.into()).await.ok()
+    };
+    (caller, own.await)
+}
+
+/// The active profile's id ("" when nobody is signed in) and every profile, as Profiles1 has them
+/// (the same questions `ruya-update` asks); `None` without an answer.
+async fn profiles(connection: &Connection) -> Option<(String, Vec<Profile>)> {
+    let proxy = zbus::Proxy::new(
         connection,
         "org.ruyaos.Profiles1",
         "/org/ruyaos/Profiles1",
         "org.ruyaos.Profiles1",
     )
     .await
-    else {
-        return ProfileState::Unknown;
-    };
-    let Ok(profiles) = proxy
+    .ok()?;
+    let all = proxy
         .call::<_, _, Vec<(String, String, String, String, bool)>>("ListProfiles", &())
         .await
-    else {
-        return ProfileState::Unknown;
-    };
-    if profiles.is_empty() {
-        return ProfileState::NoProfiles;
+        .ok()?;
+    if all.is_empty() {
+        return Some((String::new(), Vec::new()));
     }
-    let Ok(active) = proxy.get_property::<String>("ActiveProfile").await else {
-        return ProfileState::Unknown;
+    let active = proxy.get_property::<String>("ActiveProfile").await.ok()?;
+    let own = |(id, _, _, role, has_pin): (String, String, String, String, bool)| Profile {
+        id,
+        admin: role == "admin",
+        has_pin,
     };
-    if active.is_empty() {
-        return ProfileState::NobodyActive;
-    }
-    ProfileState::Active {
-        admin: profiles.iter().any(|p| p.0 == active && p.3 == "admin"),
+    Some((active, all.into_iter().map(own).collect()))
+}
+
+async fn profile_state(connection: &Connection) -> ProfileState {
+    match profiles(connection).await {
+        None => ProfileState::Unknown,
+        Some((_, all)) if all.is_empty() => ProfileState::NoProfiles,
+        Some((active, _)) if active.is_empty() => ProfileState::NobodyActive,
+        Some((active, all)) => ProfileState::Active {
+            admin: all.iter().any(|p| p.id == active && p.admin),
+        },
     }
 }
 
@@ -3012,5 +3247,169 @@ mod tests {
         assert!(rows.is_empty());
         assert_eq!(idle["state"].downcast_ref::<&str>().unwrap(), "idle");
         assert_eq!(idle["used_bytes"].downcast_ref::<i64>().unwrap(), 0);
+    }
+}
+
+/// Format from the call to its start, with a stand-in for Profiles1 (RUY-56). The rules themselves are
+/// tested in `format.rs`.
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+    use crate::drive_scan::FakeTree;
+    use crate::format::tests::{stick, volume};
+    use crate::format::Status;
+    use crate::storage::FakeUdisks;
+    use crate::sysusage::FakeSource;
+    use futures_lite::future::block_on;
+    use ruya_contract_test::profiles1::Profiles1;
+
+    const SHELL: (Option<u32>, Option<u32>) = (Some(972), Some(972));
+    const VOLUME: &str = "/b/sdb1";
+
+    fn iface() -> StorageIface {
+        let fake = FakeUdisks::new(vec![volume(VOLUME, "/d/sdb", "A")]);
+        fake.set_drives(vec![stick(Vec::new())]);
+        let storage: SharedStorage = Arc::new(Storage::new(Box::new(fake) as DynUdisks));
+        storage.refresh().expect("refresh");
+        let usage = Box::new(FakeSource::new(1, 1, 1, 1)) as DynSource;
+        let tree = Box::new(FakeTree::dev_stick("/run/media/ruya-shell/STICK")) as DynScanSource;
+        let formats = Formats::new(
+            storage.clone(),
+            Box::new(|| Some([7; 16])),
+            format::Eraser::Udisks,
+        );
+        StorageIface::new(
+            storage,
+            Arc::new(SystemUsage::new(usage, MonotonicClock::new())),
+            Arc::new(Scans::new(tree, MonotonicClock::new())),
+            Arc::new(formats),
+        )
+    }
+
+    type Answer = Result<format::Job, (Status, u32, u32)>;
+
+    fn ask(iface: &StorageIface, bus: &Connection, who: (&str, &str), token: &str) -> Answer {
+        let asked = FormatRequest {
+            token,
+            label: "GAMES",
+            admin_id: who.0,
+            admin_pin: who.1,
+        };
+        block_on(iface.start_format(bus, SHELL, asked))
+    }
+
+    fn signed_in(profile: &str, pin: &str) -> (Profiles1, Connection) {
+        let (profiles1, bus) = Profiles1::new(&["p1", "p2"], &[]);
+        profiles1.admin("p1", pin);
+        profiles1.activate(profile);
+        (profiles1, bus)
+    }
+
+    /// Nobody but the active admin with its PIN gets a format started, and the PIN is in no log line.
+    #[test]
+    fn a_format_starts_for_the_active_admin_with_its_pin_only() {
+        let iface = iface();
+        let token = iface.formats.list().remove(0).token;
+        let idle = || iface.formats.report() == format::Report::default();
+        log::take();
+        let (_p, bus) = signed_in("p1", "4711");
+        for (who, status, left) in [
+            (("p1", "9999"), Status::WrongPin, 4),
+            (("p1", ""), Status::PinRequired, 0),
+            (("p2", "4711"), Status::Forbidden, 0),
+            (("", "4711"), Status::Forbidden, 0),
+        ] {
+            let answer = ask(&iface, &bus, who, &token);
+            assert_eq!(answer.err(), Some((status, left, 0)), "{who:?}");
+            assert!(idle());
+        }
+        let (_standard, other) = signed_in("p2", "4711");
+        for id in ["p1", "p2"] {
+            let answer = ask(&iface, &other, (id, "4711"), &token);
+            assert_eq!(answer.err(), Some((Status::Forbidden, 0, 0)), "{id}");
+        }
+        let (_absent, silent) = Profiles1::absent();
+        let answer = ask(&iface, &silent, ("p1", "4711"), &token);
+        assert_eq!(answer.err(), Some((Status::Forbidden, 0, 0)));
+        assert!(idle());
+
+        assert!(ask(&iface, &bus, ("p1", "4711"), &token).is_ok());
+        assert_eq!(iface.formats.report().state, format::State::Working);
+        let lines = log::take().join("\n");
+        assert!(
+            !lines.contains("4711") && !lines.contains("9999"),
+            "{lines}"
+        );
+    }
+
+    /// A scan of another partition of the drive is stopped too, and one of another drive is not.
+    #[test]
+    fn an_eject_stops_the_scan_of_any_volume_of_its_drive() {
+        for (id, state) in [("/b/sdb2", "cancelled"), ("/b/sdc1", "done")] {
+            let storage = Storage::new(FakeUdisks::new(vec![
+                volume(VOLUME, "/d/sdb", "A"),
+                volume("/b/sdb2", "/d/sdb", "B"),
+                volume("/b/sdc1", "/d/sdc", "C"),
+            ]));
+            storage.refresh().expect("refresh");
+            let volumes = storage.list();
+            let tree = FakeTree::dev_stick("/run/media/ruya-shell/STICK");
+            let scans = Scans::new(Box::new(tree) as DynScanSource, MonotonicClock::new());
+            let Ok(Begin::Run(job)) = scans.request(&volumes, id, false) else {
+                panic!("expected a job");
+            };
+            // The walk begins after the eject: there is no thread to wait for.
+            let ejected = eject_drive(&storage, &scans, VOLUME, Duration::ZERO);
+            assert_eq!(ejected, storage::Status::Ok);
+            scans.run(&job);
+            assert_eq!(scans.get(&volumes, id).state.as_str(), state, "{id}");
+        }
+    }
+
+    /// The drive comes before the PIN: a call that is refused anyway asks for none and costs no attempt.
+    #[test]
+    fn a_hopeless_format_never_gets_to_the_pin() {
+        let iface = iface();
+        let (_p, bus) = signed_in("p1", "4711");
+        for pin in ["", "9999"] {
+            let answer = ask(&iface, &bus, ("p1", pin), "0f0f");
+            assert_eq!(answer.err(), Some((Status::Changed, 0, 0)), "{pin:?}");
+        }
+    }
+
+    #[test]
+    fn an_admin_without_a_pin_and_root_are_asked_for_none() {
+        let token = |iface: &StorageIface| iface.formats.list().remove(0).token;
+        let admin = iface();
+        let (_p, bus) = signed_in("p1", "");
+        assert!(ask(&admin, &bus, ("p1", ""), &token(&admin)).is_ok());
+        let root = iface();
+        let named = token(&root);
+        let asked = FormatRequest {
+            token: &named,
+            label: "GAMES",
+            admin_id: "",
+            admin_pin: "",
+        };
+        let (_absent, silent) = Profiles1::absent();
+        let answer = block_on(root.start_format(&silent, (Some(0), Some(972)), asked));
+        assert!(answer.is_ok());
+    }
+
+    #[test]
+    fn every_call_for_a_volume_of_the_drive_is_busy_while_it_is_formatted() {
+        let iface = iface();
+        let token = iface.formats.list().remove(0).token;
+        let job = iface.formats.start(&token, "GAMES").expect("started");
+        let files = BTreeMap::from([("RuyaOS-report.txt".to_owned(), "x".to_owned())]);
+        assert_eq!(block_on(iface.save_report(VOLUME, files)).0, "busy");
+        assert_eq!(block_on(iface.list_files(VOLUME, ".json")).0, "busy");
+        assert_eq!(block_on(iface.read_file(VOLUME, "a.json", 9)).0, "busy");
+        assert!(iface
+            .scan_job(VOLUME, true)
+            .is_err_and(|s| s.as_str() == "busy"));
+        iface.formats.run(&job);
+        assert_eq!(iface.formats.report().volume, "/b/sdb1");
+        assert!(iface.scan_job("/b/sdb1", true).is_ok());
     }
 }

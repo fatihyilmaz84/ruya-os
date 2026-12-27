@@ -13,6 +13,7 @@
 pub mod audio;
 pub mod backlight;
 pub mod battery;
+pub mod blockdev;
 pub mod bluetooth;
 #[cfg(target_os = "linux")]
 pub mod bluez;
@@ -23,6 +24,7 @@ pub mod drive_scan;
 pub mod edid;
 pub mod events;
 pub mod families;
+pub mod format;
 pub mod idle_pads;
 pub mod input;
 pub mod log;
@@ -33,6 +35,7 @@ pub mod pairing;
 pub mod park;
 pub mod performance;
 pub mod pipewire;
+pub mod process;
 pub mod report;
 pub mod smart;
 pub mod smart_source;

@@ -211,12 +211,27 @@ void DBusProfilesBackend::deleteProfile(const QString &adminId, const QString &a
 
 void DBusProfilesBackend::verifyAdmin(const QString &adminId, const QString &adminPin)
 {
+    callVerifyAdmin(adminId, adminPin, false);
+}
+
+void DBusProfilesBackend::askAdminLockout(const QString &adminId)
+{
+    callVerifyAdmin(adminId, QString(), true);
+}
+
+void DBusProfilesBackend::callVerifyAdmin(const QString &adminId, const QString &adminPin, bool question)
+{
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("VerifyAdmin"));
     msg << adminId << adminPin;
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, adminId](QDBusPendingCallWatcher *w) {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, adminId, question](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         QDBusPendingReply<QString, uint, uint> reply = *w;   // status, attempts_left, retry_after_secs
+        if (question) {
+            if (reply.isValid())
+                emit adminLockout(adminId, reply.argumentAt<0>() == QLatin1String("locked-out") ? int(reply.argumentAt<2>()) : 0);
+            return;
+        }
         if (!reply.isValid()) {
             emit verifyAdminFinished(adminId, QStringLiteral("failed"), 0, 0);
             return;

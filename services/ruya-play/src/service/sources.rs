@@ -193,6 +193,7 @@ mod tests {
         std::fs::write(p.join("Games/deep/deeper/three.play.zip"), b"x").unwrap();
         std::fs::create_dir(p.join("empty")).unwrap();
         let mount = Mount {
+            device: String::new(),
             id: 61,
             point: p.to_path_buf(),
             options: vec!["nosuid".into(), "nodev".into(), "noexec".into()],

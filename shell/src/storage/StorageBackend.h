@@ -7,6 +7,7 @@
 #include <QMap>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantList>
 
 struct StorageVolume
@@ -53,6 +54,32 @@ struct VolumeScan
     qint64 otherBytes = 0;
 };
 
+// A removable drive as Devices1.Storage.Format sees it (ListFormatDrives, RUY-56): the whole drive, also one without
+// any volume.
+struct FormatDrive
+{
+    QString drive;
+    QString token; // names the drive as it is now, for format(); "" when `refused` is not ""
+    QString name;
+    qint64 sizeBytes = 0;
+    QStringList volumes;       // the ids of its volumes in ListVolumes
+    int otherPartitions = 0;   // what else a format erases
+    QStringList filesystems;
+    QString recommended;
+    int maxLabel = 0;          // in UTF-16 units
+    QString refused;           // "", or why it cannot be formatted (a status of Format)
+};
+
+// The format that runs, or how the last one ended (GetFormat).
+struct FormatState
+{
+    QString state = QStringLiteral("idle"); // "idle" | "working" | "ok" | "failed"
+    QString drive;
+    QString reason; // for "failed" a status of Format
+    bool erased = false;
+    QString volume; // for "ok" the new volume's id
+};
+
 // Transport behind the Storage QML singleton: org.ruyaos.Devices1.Storage over D-Bus
 // (api/dbus/org.ruyaos.Devices1.xml), or an in-memory mock. Results arrive asynchronously
 // through signals. Nothing here ever runs content from a volume.
@@ -81,6 +108,12 @@ public:
     // Storage.ReadFile (RUY-42): one plain text file there, refused unread when it is larger than
     // maxBytes; reports fileRead. Nothing is ever run.
     virtual void readFile(const QString &id, const QString &name, quint32 maxBytes) = 0;
+    virtual void refreshFormatDrives() = 0; // reports formatDrivesListed
+    virtual void refreshFormat() = 0;       // reports formatListed; also reported when a format starts or ends
+    // Storage.Format: erases the whole drive `token` names. Reports formatAnswered ("ok": it has started); the end
+    // is a formatListed. The PIN goes into this one call and is kept nowhere.
+    virtual void format(const QString &token, const QString &filesystem, const QString &label, const QString &adminId,
+                        const QString &adminPin) = 0;
 
 signals:
     void volumesListed(const QList<StorageVolume> &volumes);
@@ -98,6 +131,10 @@ signals:
     void filesListed(const QString &id, const QString &suffix, const QString &status, const QVariantList &files);
     // ReadFile answered: text is "" unless status is "ok".
     void fileRead(const QString &id, const QString &name, const QString &status, const QString &text);
+    void formatDrivesListed(const QList<FormatDrive> &drives);
+    void formatListed(const FormatState &state);
+    // Format answered (see the XML); "failed" when the call itself failed.
+    void formatAnswered(const QString &token, const QString &status, int attemptsLeft, int retryAfterSecs);
 
 protected:
     // Replies can arrive out of order: number each request when it is sent and report a reply only
@@ -126,10 +163,26 @@ protected:
         if (m_scanSeq[id].accept(request))
             emit scanListed(id, scan);
     }
+    // The same for the drives a format can take, and for the state of the format.
+    quint64 beginFormatDrivesRequest() { return m_formatDrivesSeq.begin(); }
+    void deliverFormatDrives(quint64 request, const QList<FormatDrive> &drives)
+    {
+        if (m_formatDrivesSeq.accept(request))
+            emit formatDrivesListed(drives);
+    }
+    quint64 beginFormatRequest() { return m_formatSeq.begin(); }
+    bool acceptFormat(quint64 request) { return m_formatSeq.accept(request); }
+    void deliverFormat(quint64 request, const FormatState &state)
+    {
+        if (m_formatSeq.accept(request))
+            emit formatListed(state);
+    }
     bool acceptScan(const QString &id, quint64 request) { return m_scanSeq[id].accept(request); }
 
 private:
     QHash<QString, RequestSequence> m_scanSeq;
     RequestSequence m_listSeq;
     RequestSequence m_usageSeq;
+    RequestSequence m_formatDrivesSeq;
+    RequestSequence m_formatSeq;
 };

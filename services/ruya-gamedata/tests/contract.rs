@@ -469,9 +469,12 @@ fn the_shell_waits_for_the_calls_that_write_to_a_drive() {
         );
     }
     let storage = repo_file("shell/src/storage/DBusStorageBackend.cpp");
-    let (_, eject) = storage.split_once("::eject(").expect("eject");
-    let (eject, _) = eject.split_once("DBusStorageBackend::").expect("eject");
-    assert!(eject.contains("asyncCall(msg, ruya::dbus::DriveFlushMs)"));
+    // Format answers at once, but may have waited for the flush of an eject.
+    for call in ["eject", "format"] {
+        let (_, body) = storage.split_once(&format!("::{call}(")).expect(call);
+        let (body, _) = body.split_once("DBusStorageBackend::").expect(call);
+        assert!(body.contains("done, ruya::dbus::DriveFlushMs);"), "{call}");
+    }
 }
 
 /// LocationDrives, AddLocation and RemoveLocation as the bus brings them (ADR-048 A42.1): the record's

@@ -1,8 +1,9 @@
 #include "DBusThermalBackend.h"
 
+#include "../common/DBusRead.h"
+
 #include <QDBusArgument>
 #include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
 #include <QDBusVariant>
 
 namespace {
@@ -68,15 +69,7 @@ void DBusThermalBackend::refresh()
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListSensors"));
     const quint64 request = beginRequest();
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
-            qWarning("ruya-shell: Devices1.Thermal ListSensors failed: %s", qPrintable(reply.errorMessage()));
-            acceptFailure(request);
-            return;
-        }
-        deliver(request, parseSensors(reply.arguments().constFirst().value<QDBusArgument>()));
-    });
+    ruya::readArgument(this, m_bus, msg, 0,
+                       [this, request](const QDBusArgument &sensors) { deliver(request, parseSensors(sensors)); },
+                       [this, request] { acceptFailure(request); });
 }

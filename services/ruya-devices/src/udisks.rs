@@ -12,6 +12,8 @@ use futures_lite::future;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::{Connection, DBusError};
 
+use crate::blockdev::{self, Live, SystemDisks};
+use crate::format::{EraseError, RawDisk, RawDrive, RawPartition, Table};
 use crate::log;
 use crate::smart::{AtaProps, NvmeProps, Raw};
 use crate::storage::{RawVolume, Udisks, UnmountError, MEDIA_GROUP};
@@ -21,6 +23,9 @@ const ROOT: &str = "/org/freedesktop/UDisks2";
 const BLOCK: &str = "org.freedesktop.UDisks2.Block";
 const FILESYSTEM: &str = "org.freedesktop.UDisks2.Filesystem";
 const DRIVE: &str = "org.freedesktop.UDisks2.Drive";
+const MANAGER: &str = "org.freedesktop.UDisks2.Manager";
+const PARTITION: &str = "org.freedesktop.UDisks2.Partition";
+const TABLE: &str = "org.freedesktop.UDisks2.PartitionTable";
 const OBJECTS: &str = "org.freedesktop.DBus.ObjectManager";
 
 type Dict = HashMap<String, OwnedValue>;
@@ -45,6 +50,14 @@ fn size(d: &Dict, key: &str) -> u64 {
     match d.get(key).map(|v| &**v) {
         Some(Value::U64(n)) => *n,
         _ => 0,
+    }
+}
+
+/// `DeviceNumber` as sysfs names it (`8:17`); empty when there is none.
+fn device_number(block: &Dict) -> String {
+    match size(block, "DeviceNumber") {
+        0 => String::new(),
+        dev => format!("{}:{}", libc::major(dev), libc::minor(dev)),
     }
 }
 
@@ -117,6 +130,139 @@ fn is_absent(name: &str) -> bool {
     )
 }
 
+/// The disks of the running system; the log says why when they are not known.
+fn system_disks() -> SystemDisks {
+    let system = SystemDisks::read(&Live);
+    if let Some(why) = system.trouble() {
+        log::warn(&format!("the disks of the system are not known: {why}"));
+    }
+    system
+}
+
+/// Vendor and model, joined.
+fn model_of(drive: &Dict) -> String {
+    format!("{} {}", text(drive, "Vendor"), text(drive, "Model"))
+}
+
+/// Every block device with a filesystem.
+fn volumes_of(objects: &Objects, system: &SystemDisks) -> Vec<RawVolume> {
+    let mut out = Vec::new();
+    for (path, ifaces) in objects {
+        let (Some(block), Some(fs)) = (ifaces.get(BLOCK), ifaces.get(FILESYSTEM)) else {
+            continue;
+        };
+        let drive_path = object(block, "Drive");
+        let drive = objects
+            .iter()
+            .find(|(p, _)| p.as_str() == drive_path)
+            .and_then(|(_, i)| i.get(DRIVE));
+        let model = drive.map_or_else(String::new, model_of);
+        let mount_points = mount_points(fs);
+        let free = mount_points.first().map_or(0, |p| free_bytes(p));
+        out.push(RawVolume {
+            id: path.as_str().to_owned(),
+            drive: drive_path,
+            label: text(block, "IdLabel"),
+            model,
+            id_type: text(block, "IdType"),
+            fs_uuid: text(block, "IdUUID"),
+            size_bytes: size(block, "Size"),
+            free_bytes: free,
+            hint_system: flag(block, "HintSystem"),
+            hint_ignore: flag(block, "HintIgnore"),
+            drive_removable: drive.is_some_and(|d| flag(d, "Removable")),
+            bus: drive.map_or_else(String::new, |d| text(d, "ConnectionBus")),
+            mount_points,
+            read_only: flag(block, "ReadOnly"),
+            system: system.holds(&Live, &device_number(block)),
+        });
+    }
+    out
+}
+
+/// What is on a block device, for telling one content from another: "" for nothing.
+fn content_of(block: &Dict) -> String {
+    let parts = ["IdUsage", "IdType", "IdVersion", "IdUUID"].map(|key| text(block, key));
+    if parts.iter().all(String::is_empty) {
+        return String::new();
+    }
+    parts.join(" ")
+}
+
+/// Every drive with its whole-disk block devices, their partitions and the filesystems.
+fn drives_of(objects: &Objects, system: &SystemDisks) -> Vec<RawDrive> {
+    let volumes = volumes_of(objects, system);
+    let blocks: Vec<(&str, &HashMap<String, Dict>, &Dict)> = objects
+        .iter()
+        .filter_map(|(path, ifaces)| Some((path.as_str(), ifaces, ifaces.get(BLOCK)?)))
+        .collect();
+    let partitions_of = |disk: &str| {
+        let parts = blocks.iter().filter_map(|(path, ifaces, block)| {
+            let part = ifaces.get(PARTITION)?;
+            (object(part, "Table") == disk).then(|| RawPartition {
+                id: (*path).to_owned(),
+                offset: size(part, "Offset"),
+                size_bytes: size(part, "Size"),
+                content: content_of(block),
+                container: flag(part, "IsContainer"),
+            })
+        });
+        parts.collect::<Vec<_>>()
+    };
+    let disks_of = |drive: &str| {
+        let whole = blocks.iter().filter(|(_, ifaces, block)| {
+            object(block, "Drive") == drive && !ifaces.contains_key(PARTITION)
+        });
+        let disks = whole.map(|(path, _, block)| {
+            let number = device_number(block);
+            RawDisk {
+                id: (*path).to_owned(),
+                size_bytes: size(block, "Size"),
+                diskseq: blockdev::diskseq(&Live, &number),
+                hint_system: flag(block, "HintSystem"),
+                hint_ignore: flag(block, "HintIgnore"),
+                read_only: flag(block, "ReadOnly"),
+                system: system.holds(&Live, &number),
+                held: blockdev::held(&Live, &number),
+                content: content_of(block),
+                partitions: partitions_of(path),
+            }
+        });
+        disks.collect::<Vec<_>>()
+    };
+    let drives = objects.iter().filter_map(|(path, ifaces)| {
+        let drive = ifaces.get(DRIVE)?;
+        let id = path.as_str();
+        let media = words(drive, "MediaCompatibility");
+        Some(RawDrive {
+            id: id.to_owned(),
+            model: model_of(drive),
+            serial: text(drive, "Serial"),
+            wwn: text(drive, "WWN"),
+            removable: flag(drive, "Removable"),
+            bus: text(drive, "ConnectionBus"),
+            optical: flag(drive, "Optical") || media.iter().any(|m| m.starts_with("optical")),
+            disks: disks_of(id),
+            volumes: volumes.iter().filter(|v| v.drive == id).cloned().collect(),
+        })
+    });
+    drives.collect()
+}
+
+/// Whether udisks turned a call down before it wrote anything: polkit's no, or a call it does not
+/// take. Every other error of an erase can come from halfway.
+fn is_refusal(name: &str) -> bool {
+    is_absent(name)
+        || name.starts_with("org.freedesktop.UDisks2.Error.NotAuthorized")
+        || matches!(
+            name,
+            "org.freedesktop.UDisks2.Error.OptionNotPermitted"
+                | "org.freedesktop.DBus.Error.AccessDenied"
+                | "org.freedesktop.DBus.Error.UnknownMethod"
+                | "org.freedesktop.DBus.Error.UnknownInterface"
+        )
+}
+
 impl UdisksClient {
     pub fn connect() -> Result<Self, String> {
         future::block_on(Connection::system())
@@ -145,45 +291,22 @@ impl UdisksClient {
             .map_err(|e| format!("org.ruyaos.Error.Io: {e}"))
     }
 
-    async fn read(&self) -> Result<Vec<RawVolume>, String> {
-        let objects = match self.objects().await {
-            Ok(o) => o,
-            Err(name) if is_absent(&name) => return Ok(Vec::new()),
-            Err(name) => return Err(name),
-        };
-        let mut out = Vec::new();
-        for (path, ifaces) in &objects {
-            let (Some(block), Some(fs)) = (ifaces.get(BLOCK), ifaces.get(FILESYSTEM)) else {
-                continue;
-            };
-            let drive_path = object(block, "Drive");
-            let drive = objects
-                .iter()
-                .find(|(p, _)| p.as_str() == drive_path)
-                .and_then(|(_, i)| i.get(DRIVE));
-            let model = drive.map_or_else(String::new, |d| {
-                format!("{} {}", text(d, "Vendor"), text(d, "Model"))
-            });
-            let mount_points = mount_points(fs);
-            let free = mount_points.first().map_or(0, |p| free_bytes(p));
-            out.push(RawVolume {
-                id: path.as_str().to_owned(),
-                drive: drive_path,
-                label: text(block, "IdLabel"),
-                model,
-                id_type: text(block, "IdType"),
-                fs_uuid: text(block, "IdUUID"),
-                size_bytes: size(block, "Size"),
-                free_bytes: free,
-                hint_system: flag(block, "HintSystem"),
-                hint_ignore: flag(block, "HintIgnore"),
-                drive_removable: drive.is_some_and(|d| flag(d, "Removable")),
-                bus: drive.map_or_else(String::new, |d| text(d, "ConnectionBus")),
-                mount_points,
-                read_only: flag(block, "ReadOnly"),
-            });
+    /// Every object; none when udisks2 is not there.
+    async fn objects_if_any(&self) -> Result<Objects, String> {
+        match self.objects().await {
+            Err(name) if is_absent(&name) => Ok(Objects::new()),
+            objects => objects,
         }
-        Ok(out)
+    }
+
+    async fn read(&self) -> Result<Vec<RawVolume>, String> {
+        let objects = self.objects_if_any().await?;
+        Ok(volumes_of(&objects, &system_disks()))
+    }
+
+    async fn read_drives(&self) -> Result<Vec<RawDrive>, String> {
+        let objects = self.objects_if_any().await?;
+        Ok(drives_of(&objects, &system_disks()))
     }
 
     /// The drive object of a block device, with whether it can be powered off or ejected.
@@ -261,13 +384,56 @@ impl Udisks for UdisksClient {
             self.call(&drive, DRIVE, member, &(args,)).await.map(|_| ())
         })
     }
+
+    fn drives(&self) -> Result<Vec<RawDrive>, String> {
+        future::block_on(self.read_drives())
+    }
+
+    fn can_format(&self, filesystem: &str) -> Result<bool, String> {
+        let path = format!("{ROOT}/Manager");
+        let reply = future::block_on(self.call(&path, MANAGER, "CanFormat", &(filesystem,)))?;
+        let body = reply.body();
+        let ((can, _missing),): ((bool, String),) =
+            body.deserialize().map_err(|e| e.to_string())?;
+        Ok(can)
+    }
+
+    // No option is ever passed on the way to an erase: `tear-down`, `config-items` and `mkfs-args`
+    // ask polkit for the system's actions, which stay refused (50-ruyaos-storage.rules).
+    fn erase(&self, disk: &str, table: Table) -> Result<(), EraseError> {
+        let options: HashMap<&str, Value<'_>> = HashMap::new();
+        let asked = (table.name(), options);
+        match future::block_on(self.call(disk, BLOCK, "Format", &asked)) {
+            Ok(_) => Ok(()),
+            Err(name) if is_refusal(&name) => Err(EraseError::Refused(name)),
+            Err(name) => Err(EraseError::Failed(name)),
+        }
+    }
+
+    fn make_filesystem(
+        &self,
+        disk: &str,
+        table: Table,
+        filesystem: &str,
+        label: &str,
+    ) -> Result<String, String> {
+        const START: u64 = 1 << 20;
+        const REST: u64 = 0; // "a max-sized partition" (libblockdev, bd_part_create_part)
+        let none: HashMap<&str, Value<'_>> = HashMap::new();
+        let options = HashMap::from([("label", Value::from(label))]);
+        let kind = table.data_partition();
+        let asked = (START, REST, kind, "", none, filesystem, options);
+        let call = self.call(disk, TABLE, "CreatePartitionAndFormat", &asked);
+        let reply = future::block_on(call)?;
+        let made: OwnedObjectPath = reply.body().deserialize().map_err(|e| e.to_string())?;
+        Ok(made.as_str().to_owned())
+    }
 }
 
 // --- SMART (RUY-737) -------------------------------------------------------------------------------
 
 const ATA: &str = "org.freedesktop.UDisks2.Drive.Ata";
 const NVME: &str = "org.freedesktop.UDisks2.NVMe.Controller";
-const PARTITION: &str = "org.freedesktop.UDisks2.Partition";
 
 /// A number of whatever width udisks2 used for it.
 fn number(d: &Dict, key: &str) -> Option<f64> {

@@ -13,13 +13,15 @@ use ruya_bus::Instance;
 use ruya_devices::audio::{Audio, FakePipeWire};
 use ruya_devices::backlight::Backlight;
 use ruya_devices::battery::{Batteries, FakeUPower, RawDevice, KIND_GAMING_INPUT};
+use ruya_devices::blockdev::SystemUse;
 use ruya_devices::bluetooth::{AgentHandler, AgentSlot, Bluetooth, FakeBluez};
 use ruya_devices::dbus::{
     announce_network, AudioIface, BatteriesIface, BluetoothIface, DisplayIface, DynBluez, DynNm,
     DynPipeWire, DynScanSource, DynSource, DynThermal, DynTimedate, DynUPower, DynUdisks,
-    NetworkIface, Shared, SharedBatteries, SharedBluetooth, SharedDisplay, SharedInput, SharedNet,
-    SharedPerformance, SharedScans, SharedStorage, SharedSystem, SharedThermal, SharedTime,
-    SharedUsage, StorageIface, SystemIface, ThermalIface, TimeIface, BUS_NAME, OBJECT_PATH,
+    NetworkIface, Shared, SharedBatteries, SharedBluetooth, SharedDisplay, SharedFormats,
+    SharedInput, SharedNet, SharedPerformance, SharedScans, SharedStorage, SharedSystem,
+    SharedThermal, SharedTime, SharedUsage, StorageIface, SystemIface, ThermalIface, TimeIface,
+    BUS_NAME, OBJECT_PATH,
 };
 #[cfg(target_os = "linux")]
 use ruya_devices::dbus::{
@@ -30,6 +32,7 @@ use ruya_devices::display::{self, Display, DynDrm, FakeDrm, Mode, Output, SysfsD
 #[cfg(target_os = "linux")]
 use ruya_devices::drive_scan::FsSource;
 use ruya_devices::drive_scan::{FakeTree, Scans};
+use ruya_devices::format::{Eraser, Formats, RawDisk, RawDrive, RawPartition};
 use ruya_devices::input::{DynInputSource, FakeInput, InputDevice, InputPresence};
 use ruya_devices::network::{FakeNetworkManager, Network};
 use ruya_devices::output_policy::ChoiceStore;
@@ -186,13 +189,23 @@ fn smart_cache(session: bool) -> Arc<SmartCache> {
     )))
 }
 
+/// What the tokens of ListFormatDrives are made of; `None` (no token, no format) without a random
+/// source.
+fn random_bytes() -> Option<[u8; 16]> {
+    use std::io::Read;
+    let mut bytes = [0; 16];
+    let mut source = std::fs::File::open("/dev/urandom").ok()?;
+    source.read_exact(&mut bytes).ok()?;
+    Some(bytes)
+}
+
 fn udisks(session: bool) -> Result<DynUdisks, Box<dyn Error>> {
     #[cfg(target_os = "linux")]
     if !session {
         return Ok(Box::new(ruya_devices::udisks::UdisksClient::connect()?));
     }
     let _ = session;
-    Ok(Box::new(FakeUdisks::new(vec![RawVolume {
+    let fake = FakeUdisks::new(vec![RawVolume {
         id: "/fake/sdb1".to_owned(),
         drive: "/fake/sdb".to_owned(),
         label: "DEV STICK".to_owned(),
@@ -207,7 +220,37 @@ fn udisks(session: bool) -> Result<DynUdisks, Box<dyn Error>> {
         bus: "usb".to_owned(),
         mount_points: Vec::new(),
         read_only: false,
-    }])))
+        system: SystemUse::No,
+    }]);
+    fake.set_drives(vec![RawDrive {
+        id: "/fake/sdb".to_owned(),
+        model: "Ruya Dev Stick".to_owned(),
+        serial: "DEV".to_owned(),
+        wwn: String::new(),
+        removable: true,
+        bus: "usb".to_owned(),
+        optical: false,
+        disks: vec![RawDisk {
+            id: "/fake/sdb0".to_owned(),
+            size_bytes: 16_000_000_000,
+            diskseq: Some(1),
+            hint_system: false,
+            hint_ignore: false,
+            read_only: false,
+            system: SystemUse::No,
+            held: Some(false),
+            content: String::new(),
+            partitions: vec![RawPartition {
+                id: "/fake/sdb1".to_owned(),
+                offset: 1 << 20,
+                size_bytes: 16_000_000_000,
+                content: "exfat".to_owned(),
+                container: false,
+            }],
+        }],
+        volumes: Vec::new(),
+    }]);
+    Ok(Box::new(fake))
 }
 
 /// The walk over a removable drive: the real file system, or in `--session` a made-up stick
@@ -489,6 +532,8 @@ async fn follow_system(
 }
 
 fn run(session: bool) -> Result<(), Box<dyn Error>> {
+    // Format's PIN passes through this process.
+    ruya_devices::process::refuse_peer_access()?;
     let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
     let store = state_file().map_or_else(Store::in_memory, |p| Store::at(&p));
     let choice_store = state_file().map_or_else(ChoiceStore::in_memory, |p| {
@@ -546,6 +591,13 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
     if let Err(err) = storage.refresh() {
         log::warn(&format!("udisks2 not readable yet: {err}"));
     }
+    let eraser = if session {
+        Eraser::Udisks
+    } else {
+        Eraser::Missing
+    };
+    let formats = Formats::new(storage.clone(), Box::new(random_bytes), eraser);
+    let formats: SharedFormats = Arc::new(formats);
 
     // Directory sizes are measured off the executor, on the first call and then only when the
     // installation changed or the Store says so (`sysusage.rs`); nothing is walked at start.
@@ -622,7 +674,7 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
         instance
             .serve_at(
                 OBJECT_PATH,
-                StorageIface::new(storage.clone(), usage.clone(), scans.clone()),
+                StorageIface::new(storage.clone(), usage.clone(), scans.clone(), formats),
             )
             .await?;
         instance
