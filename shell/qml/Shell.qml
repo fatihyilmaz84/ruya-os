@@ -4211,10 +4211,11 @@ FocusScope {
         }
         return [{ action: "back", text: qsTr("Cancel") }]
     }
-    // The focus is in a dialog card or a sheet that may reach down to the hint band.
+    // The focus is in something that may reach down to the hint band: a dialog card, a sheet, or a settings row higher
+    // than the room above the shade.
     readonly property bool cardOnBand: {
         for (let p = activeItem; p; p = p.parent) {
-            if ((p as DialogCard) !== null)
+            if ((p as DialogCard) !== null || (p as SettingsPane)?.rowNeedsBand === true)
                 return true
             if (p.fitAboveHints !== undefined)      // the import sheet, which is no DialogCard
                 return p.fitAboveHints

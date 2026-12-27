@@ -16,6 +16,9 @@ FocusScope {
     // How much of the pane's foot lies under the hint shade. The default is a pane that stands on the hint band (a page's);
     // a host whose pane ends above the shade (a sheet) sets 0.
     property real underShade: Theme.shadeRise(u)
+    // The focused row is higher than all the room above the shade (a two-line row at 200 %): the host then starts the
+    // shade on the hint band, as under a card (HintShade.rise 0).
+    readonly property bool rowNeedsBand: focusedRow !== null && focusedRow.height > height - underShade + 0.5
 
     // What the buttons do while this pane has focus (the hint bar, T-158): a list of
     // { button, text }. By default the focused row's own (`SettingControl.hints`, by kind, RUY-512); a pane that sets

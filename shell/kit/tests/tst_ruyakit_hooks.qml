@@ -518,13 +518,15 @@ Item {
             compare(ImportWords.ended("rom-check", "cancelled", "", 3), "Stopped. 3 games were added.")
             compare(ImportWords.ended("rom-move", "failed", "drive-gone", 40), "The drive was unplugged. 40 games were moved.")
             compare(ImportWords.ended("rom-check", "failed", "drive-gone", 0), "The drive was unplugged. 0 games were added.")
+            // Every other reason says how many games came across by then, and nothing for none.
             for (const kind of ["rom-move", "rom-check"]) {
-                compare(ImportWords.ended(kind, "failed", "interrupted", 2), "The console was turned off before it was done.")
-                compare(ImportWords.ended(kind, "failed", "drive-read-only", 2), "The drive can't be written to any more.")
-                compare(ImportWords.ended(kind, "failed", "collection-failed", 2), "The game library couldn't be saved. Restart the console, then try again.")
+                const done = kind === "rom-move" ? " 2 games were moved." : " 2 games were added."
+                compare(ImportWords.ended(kind, "failed", "interrupted", 2), "The console was turned off before it was done." + done)
+                compare(ImportWords.ended(kind, "failed", "drive-read-only", 2), "The drive can't be written to any more." + done)
+                compare(ImportWords.ended(kind, "failed", "collection-failed", 0), "The game library couldn't be saved. Restart the console, then try again.")
             }
-            compare(ImportWords.ended("rom-move", "failed", "a-word-of-tomorrow", 2), "The move stopped unexpectedly. Try again.")
-            compare(ImportWords.ended("rom-check", "failed", "", 2), "The search stopped unexpectedly. Try again.")
+            compare(ImportWords.ended("rom-move", "failed", "a-word-of-tomorrow", 2), "The move stopped unexpectedly. Try again. 2 games were moved.")
+            compare(ImportWords.ended("rom-check", "failed", "", 0), "The search stopped unexpectedly. Try again.")
             hooks.setLanguage("tr")
             compare(ImportWords.ended("rom-move", "failed", "drive-gone", 1200), "Sürücünün bağlantısı kesildi. 1.200 oyun taşındı.")
             hooks.setLanguage("en")

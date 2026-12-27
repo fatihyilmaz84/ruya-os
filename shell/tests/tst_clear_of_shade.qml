@@ -135,35 +135,36 @@ Item {
             verify(card)
             return card
         }
+        function opened(card) { return [card, card.panel] }
+        function openInstallResult() { const c = make(cInstall); c.open("offline", "2 GB"); return opened(c) }
+        function openPower() { const c = make(cPower); c.open("poweroff"); return opened(c) }
+        // Shown as it stands: opened, it would start to capture from a pad.
+        function openRemap() { const c = make(cRemap, { shown: true, padName: "DualSense" }); c.forceActiveFocus(); return opened(c) }
+        function openThermal() { const c = make(cThermal); c.open(); return opened(c) }
+        function openTrial() { return opened(make(cTrial, { title: "Keep this resolution?", detail: "3840 x 2160", revertText: "Revert", seconds: 15, shown: true })) }
+        function openUninstall() { const c = make(cUninstall); c.open("org.example.Chess", "Mock Chess"); return opened(c) }
+        function openDrive() { const c = make(cDrive); c.openRemove("loc", "SANDISK", 3); return opened(c) }
+        function present(component, request) {
+            const c = make(component, { shown: true, request: request, appName: "Retro Station" })
+            c.present()
+            return opened(c)
+        }
+        function openManage() { return present(cManage, { request: "r1", op: "delete", ids: ["1", "2"], count: 2 }) }
+        function openAccess() { return present(cAccess, { request: "r2", scope: "all" }) }
+        function openWhosPlaying() {
+            const c = find("whosPlaying")
+            c.open("")
+            c.chosen = Profiles.profiles[1]
+            c.step = "confirm"
+            find("whosPlayingJoin").forceActiveFocus()
+            return [c, find("whosPlayingConfirmPanel")]
+        }
         // By the file that makes the card. Each opens it and returns [the card, its panel].
         function cards() {
-            const opened = c => [c, c.panel]
             return {
-                InstallResultDialog: () => { const c = make(cInstall); c.open("offline", "2 GB"); return opened(c) },
-                PowerConfirm: () => { const c = make(cPower); c.open("poweroff"); return opened(c) },
-                RemapCapture: () => { const c = make(cRemap); c.open("a", "pad", "DualSense", "playstation"); return opened(c) },
-                ThermalNotice: () => { const c = make(cThermal); c.open(); return opened(c) },
-                TrialConfirm: () => opened(make(cTrial, { title: "Keep this resolution?", detail: "3840 x 2160", revertText: "Revert", seconds: 15, shown: true })),
-                UninstallConfirm: () => { const c = make(cUninstall); c.open("org.example.Chess", "Mock Chess"); return opened(c) },
-                GameDriveCard: () => { const c = make(cDrive); c.openRemove("loc", "SANDISK", 3); return opened(c) },
-                ManageConfirm: () => {
-                    const c = make(cManage, { shown: true, request: { request: "r1", op: "delete", ids: ["1", "2"], count: 2 }, appName: "Retro Station" })
-                    c.present()
-                    return opened(c)
-                },
-                AccessCard: () => {
-                    const c = make(cAccess, { shown: true, request: { request: "r2", scope: "all" }, appName: "Retro Station" })
-                    c.present()
-                    return opened(c)
-                },
-                WhosPlaying: () => {
-                    const c = find("whosPlaying")
-                    c.open("")
-                    c.chosen = Profiles.profiles[1]
-                    c.step = "confirm"
-                    find("whosPlayingJoin").forceActiveFocus()
-                    return [c, find("whosPlayingConfirmPanel")]
-                }
+                InstallResultDialog: openInstallResult, PowerConfirm: openPower, RemapCapture: openRemap, ThermalNotice: openThermal,
+                TrialConfirm: openTrial, UninstallConfirm: openUninstall, GameDriveCard: openDrive, ManageConfirm: openManage,
+                AccessCard: openAccess, WhosPlaying: openWhosPlaying
             }
         }
         // A file that only hands the card's base on: a card made from it is one of those above.
@@ -192,7 +193,9 @@ Item {
             size(data)
             const table = cards()
             for (const name of Object.keys(table)) {
-                const [card, panel] = table[name]()
+                const made = table[name]()
+                const card = made[0]
+                const panel = made[1]
                 const item = tc.shell.Window.window.activeFocusItem
                 tryVerify(() => foot(panel) <= shadeTop() + 0.5, 2000,
                           name + ": the card ends at " + Math.round(foot(panel)) + ", the shade starts at " + Math.round(shadeTop()))
@@ -208,24 +211,62 @@ Item {
             }
         }
 
+        // ---- the pictures -------------------------------------------------------------------------------
+        function shoot(name) {
+            wait(700)                                   // the fades and the glide
+            grabImage(tc.shell).save(shotsDir + "/41-clear-of-shade-" + name + ".png")
+        }
+        // The last row of a long pane, a drive's row and a card, EN and TR at 150 and 200 %.
+        function test_zz_screenshots_clear_of_the_shade() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            Storage.mockPlugStick()
+            for (const lang of ["en", "tr"])
+                for (const scale of [150, 200]) {
+                    size({ lang: lang, scale: scale, edge: 0 })
+                    const tag = lang + "-" + scale
+                    for (const key of ["display", "home", "storage"]) {
+                        tc.shell.openPage("settings", { category: key })
+                        tryCompare(tc.shell, "currentPage", "settings")
+                        const page = find("page_settings")
+                        tryVerify(() => find("categoryList").activeFocus)
+                        keyClick(Qt.Key_Right)
+                        tryVerify(() => page.currentPane.activeFocus)
+                        for (let i = 0; i < (key === "home" ? 1 : 40); ++i)
+                            keyClick(Qt.Key_Down)
+                        shoot(key + "-" + tag)
+                        keyClick(Qt.Key_Escape)
+                        keyClick(Qt.Key_Escape)
+                        tryVerify(() => find("page_settings") === null, 3000)
+                    }
+                    const card = openUninstall()[0]
+                    shoot("card-" + tag)
+                    card.destroy()
+                    tc.shell.forceActiveFocus()
+                }
+            Storage.mockReset()
+        }
+
         // ---- the toasts ---------------------------------------------------------------------------------
+        // The first card always shows; one behind it shows only where it ends above the shade.
+        function noneInTheShade(layer, list) {
+            for (let i = 1; i < list.count; ++i) {
+                const card = list.itemAtIndex(i)
+                if (card && card.visible && foot(card) > shadeTop() + 0.5)
+                    return false
+            }
+            return layer.visibleCount + layer.waitingCount === 2
+        }
         function test_a_toast_waits_rather_than_run_into_the_shade_data() { return sizes() }
         function test_a_toast_waits_rather_than_run_into_the_shade(data) {
             size(data)
             const layer = find("toastLayer")
-            const long = "Stopped. 1,214 games were moved. The rest stayed where they were, and nothing was lost."
+            const detail = "Stopped. 1,214 games were moved. The rest stayed where they were, and nothing was lost."
             for (const title of ["The move did not finish", "The search did not finish"])
-                Notifications.show(title, "warning", "", "warning", long, { actions: [{ id: "settings:system", label: "Open Settings" }] })
+                Notifications.show(title, "warning", "", "warning", detail, { actions: [{ id: "settings:system", label: "Open Settings" }] })
             const list = findChild(layer, "toastList")
             tryVerify(() => list.count === 2 && layer.shownHeight > 0)
-            tryVerify(() => {
-                for (let i = 1; i < list.count; ++i) {
-                    const card = list.itemAtIndex(i)
-                    if (card && card.visible && foot(card) > shadeTop() + 0.5)
-                        return false
-                }
-                return layer.visibleCount + layer.waitingCount === 2
-            }, 2000, "no card behind the first runs into the shade")
+            tryVerify(() => noneInTheShade(layer, list), 2000, "no card behind the first runs into the shade")
             if (data.scale === 200)
                 compare(layer.waitingCount, 1, "the second waits for its turn")
             if (data.scale === 100)

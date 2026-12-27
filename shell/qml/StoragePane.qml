@@ -714,10 +714,10 @@ SettingsPane {
             barWidth: Theme.uiScale >= 1.5 ? 120 : 260      // the label needs the room
             // At a big UI size a drive and the rows about games say their value on a second line: cut short beside the label,
             // "Bağlı değil" (not connected) would read "Bağlı" (connected), and a size would lose its unit.
-            // Every other drive row and the rows about a check take it as soon as their value does not fit beside the label.
+            // Any other drive takes it as soon as its value does not fit beside its name (it has no bar).
             readonly property bool twoLines: rowMode === "away" || locId !== "" && sub === "cat:games" ? Theme.uiScale >= 1.5
-                : (entryKind === "volume" || locId !== "" && (sub === "check" || sub === "result"))
-                  && valueText !== "" && !holdsValue(width, valueMetrics.advanceWidth)
+                : entryKind === "volume" ? !holdsValue(width, valueMetrics.advanceWidth)
+                : Theme.uiScale >= 2 && locId !== "" && (sub === "check" || sub === "result")
             TextMetrics {                  // the value as it would be beside the label, also while it stands under it
                 id: valueMetrics
                 font.pixelSize: Theme.typeBody * pane.u

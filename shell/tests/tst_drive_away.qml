@@ -1231,6 +1231,10 @@ Item {
             verify(note.text !== "" && !note.truncated, "the reason is whole: " + note.text)
             verify(!find("heroTitle").truncated, "the title is whole")
             verify(hero.mapToItem(tc.shell, 0, 0).y >= find("sectionNav").mapToItem(tc.shell, 0, find("sectionNav").height).y, "under the top bar")
+            if (shotsDir && data.scale > 100) {
+                wait(600)
+                grabImage(tc.shell).save(shotsDir + "/41-clear-of-shade-hero-" + data.lang + "-" + data.scale + ".png")
+            }
             if (data.scale === 100)
                 compare(hero.titleHeight, hero.fullTitleHeight, "the title keeps its line where there is room")
         }

@@ -44,11 +44,11 @@ FocusScope {
     // One height whatever it shows (04 §5.7): the title's line and the buttons keep their places when the title is
     // missing or a logo takes its place. Only a `note` makes it higher, by its lines and `spaceXs`. Where that is more than
     // `maxHeight`, the title's line (and with it the title or the logo) gives what is missing: the reason is never cut and
-    // the buttons stay clear of the hint shade. It keeps the height of a `typeTitle` line.
+    // the buttons stay clear of the hint shade. It keeps at least `typeTitle`'s size.
     property real maxHeight: Infinity
     readonly property real fullTitleHeight: 110 * u // token-ok: component-local, 04 §5.7
     readonly property real underTitle: (noteBox.visible ? Theme.spaceXs * u + noteBox.height : 0) + Theme.spaceM * u
-    readonly property real titleHeight: Math.max(Theme.typeTitle * Theme.lineFactor * u,
+    readonly property real titleHeight: Math.max(Theme.typeTitle * u,
                                                  Math.min(fullTitleHeight, maxHeight - underTitle - Theme.rowHeight * u))
     readonly property real titleSize: Theme.typeHero * u * titleHeight / fullTitleHeight
     readonly property real buttonsTop: titleHeight + underTitle
