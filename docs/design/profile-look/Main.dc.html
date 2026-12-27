@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Your profile: the parameterised screen</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>
+body{margin:0}
+.pl{position:absolute;left:0;top:0;transform-origin:0 0;overflow:hidden;background:var(--background);font-family:Inter,"Segoe UI",sans-serif;color:var(--text)}
+.pl .abs{position:absolute}
+.pl .ms{font-family:"Material Symbols Rounded";font-weight:400;font-size:40px;line-height:1;width:1em;height:1em;display:inline-block;text-align:center;font-feature-settings:"liga" 1;flex:0 0 auto;overflow:hidden;white-space:nowrap}
+.pl .el{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.pl .row{position:relative;box-sizing:border-box;display:flex;align-items:center;gap:16px;height:84px;border-radius:42px;padding:0 36px;font-size:30px;line-height:36px;width:100%;flex:0 0 auto}
+.pl .b{font-weight:600}
+.pl .d{font-size:24px;line-height:30px}
+.pl .fact{background:none;box-shadow:none}
+.pl .av{position:relative;box-sizing:border-box;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:0 0 auto;color:#f2f4f8}
+.pl .gl{font-family:"Material Symbols Rounded";font-variation-settings:"FILL" 1;font-feature-settings:"liga" 1;width:1em;height:1em;overflow:hidden;white-space:nowrap;line-height:1;text-align:center}
+.pl .lt{font-weight:300;line-height:1}
+.pl .tick{position:absolute;right:-6px;bottom:-6px;width:36px;height:36px;border-radius:50%;background:var(--primaryFill);color:var(--onPrimary);display:flex;align-items:center;justify-content:center}
+.pl .num{position:absolute;right:-6px;bottom:-6px;width:28px;height:28px;border-radius:50%;background:var(--primaryFill);color:var(--onPrimary);font-size:20px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.pl .tg{position:relative;box-sizing:border-box;width:96px;height:48px;border-radius:24px;border:3px solid var(--text);flex:0 0 auto}
+.pl .tg i{position:absolute;top:5px;left:5px;width:32px;height:32px;border-radius:50%;background:var(--text)}
+.pl .bt{box-sizing:border-box;height:84px;border-radius:42px;padding:0 48px;display:inline-flex;align-items:center;justify-content:center;font-size:34px;font-weight:600;white-space:nowrap;flex:0 0 auto}
+.pl .bt.pr{background:var(--primaryFill);color:var(--onPrimary)}
+.pl .bt.off{background:color-mix(in srgb,var(--primaryFill) 40%,transparent)}
+.pl .sheet{box-sizing:border-box;border-radius:32px;padding:48px;background:linear-gradient(var(--glassTint),var(--glassTint)),linear-gradient(var(--glassStrong),var(--glassStrong)),color-mix(in srgb,var(--defaultTint) 42%,var(--background));box-shadow:inset 1px 1px 0 var(--glassRimLit),inset -1px -1px 0 var(--glassRim),0 10px 30px rgba(0,0,0,.35)}
+.pl .key{box-sizing:border-box;position:absolute;display:flex;align-items:center;justify-content:center;height:84px;border-radius:12px;font-weight:600;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.pl .key.f{background:var(--entryKeyFocusFill);box-shadow:inset 0 0 0 4px var(--focusRing);transform:scale(1.06)}
+.pl .badge{display:inline-flex;align-items:center;height:36px;padding:0 16px;border-radius:18px;font-size:20px;font-weight:600;letter-spacing:.04em;background:var(--background);color:var(--text);box-shadow:inset 0 0 0 1px var(--glassBorder);white-space:nowrap}
+.pl .toast{box-sizing:border-box;width:600px;height:112px;border-radius:32px;padding:24px;display:flex;align-items:center;gap:24px;background:var(--toastBackground);box-shadow:0 14px 40px rgba(0,0,0,.27),inset 1px 1px 0 var(--glassRimLit),inset -1px -1px 0 var(--glassRim)}
+.pl table{border-collapse:collapse;width:100%;font-size:24px;line-height:30px}
+.pl td,.pl th{text-align:left;font-weight:400;padding:9px 24px 9px 0;border-bottom:1px solid var(--glassBorder);vertical-align:top}
+.pl th{font-weight:600}
+</style>
+</helmet>
+<div style="position:relative;width:1920px;height:1080px;overflow:hidden">
+<div class="rw pl" data-theme="{{theme}}" style="{{stage}}">
+  <div class="{{backCls}}"></div>
+
+  <sc-if value="{{nav}}" hint-placeholder-val="{{true}}">
+    <div class="rw-glass strong rw-pillbar rw-shadow-pill abs" style="{{navPos}}">
+      <sc-for list="{{nav}}" as="n" hint-placeholder-count="5"><span class="rw-navpill" style="{{n.s}}">{{n.t}}</span></sc-for>
+      <span class="rw-navpill" style="{{gear}}"><span class="ms">settings</span></span>
+    </div>
+  </sc-if>
+  <sc-if value="{{tray}}" hint-placeholder-val="{{true}}">
+    <div class="abs" style="{{trayPos}}">
+      <sc-for list="{{chips}}" as="c" hint-placeholder-count="2">
+        <span class="av" style="{{c.s}}"><span class="{{c.gc}}" style="{{c.gs}}">{{c.g}}</span><sc-if value="{{c.num}}" hint-placeholder-val="{{false}}"><span class="num">{{c.num}}</span></sc-if></span>
+        <sc-if value="{{c.name}}" hint-placeholder-val="{{true}}"><span style="font-size:30px;line-height:36px">{{c.name}}</span></sc-if>
+      </sc-for>
+      <span class="b" style="font-size:34px;line-height:41px;margin-left:20px">20:41</span>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{title}}" hint-placeholder-val="{{true}}">
+    <div class="abs" style="{{titlePos}}">
+      <sc-if value="{{titleAv}}" hint-placeholder-val="{{false}}"><span class="av" style="{{titleAv.s}}"><span class="{{titleAv.gc}}" style="{{titleAv.gs}}">{{titleAv.g}}</span></span></sc-if>
+      <h1 class="el" style="margin:0;font-size:64px;line-height:77px;font-weight:300">{{title}}</h1>
+    </div>
+  </sc-if>
+  <sc-if value="{{cats}}" hint-placeholder-val="{{false}}">
+    <div class="abs" style="{{catPos}}"><sc-for list="{{cats}}" as="c" hint-placeholder-count="8"><div class="el" style="{{c.style}}">{{c.label}}</div></sc-for></div>
+  </sc-if>
+
+  <sc-if value="{{card}}" hint-placeholder-val="{{false}}">
+    <div class="abs rw-glass" style="{{cardPos}}">
+      <div class="d">{{card.here}}</div>
+      <span class="av" style="{{card.av.s}}"><span class="{{card.av.gc}}" style="{{card.av.gs}}">{{card.av.g}}</span></span>
+      <div class="b el" style="font-size:34px;line-height:41px;max-width:100%">{{card.name}}</div>
+      <div style="width:100%;height:1px;background:var(--glassBorder);margin:8px 0"></div>
+      <div class="d">{{card.games}}</div>
+      <div style="display:flex;align-items:center;gap:16px;max-width:100%"><span class="av" style="{{card.sm.s}}"><span class="{{card.sm.gc}}" style="{{card.sm.gs}}">{{card.sm.g}}</span></span><span class="el" style="font-size:30px;line-height:36px">{{card.player}}</span></div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{rows}}" hint-placeholder-val="{{true}}">
+    <div class="abs" style="{{rowsPos}}">
+      <sc-for list="{{rows}}" as="r" hint-placeholder-count="4">
+        <sc-if value="{{r.note}}" hint-placeholder-val="{{false}}"><div class="d" style="{{r.noteStyle}}">{{r.note}}</div></sc-if>
+        <sc-if value="{{r.bar}}" hint-placeholder-val="{{true}}">
+          <div class="{{r.cls}}">
+            <sc-if value="{{r.lead}}" hint-placeholder-val="{{false}}"><span class="av" style="{{r.lead.s}}"><span class="{{r.lead.gc}}" style="{{r.lead.gs}}">{{r.lead.g}}</span></span></sc-if>
+            <span class="{{r.lc}}" style="flex:1 1 auto">{{r.label}}</span>
+            <sc-if value="{{r.av}}" hint-placeholder-val="{{false}}"><span class="av" style="{{r.av.s}}"><span class="{{r.av.gc}}" style="{{r.av.gs}}">{{r.av.g}}</span></span></sc-if>
+            <sc-if value="{{r.value}}" hint-placeholder-val="{{true}}"><span class="el" style="flex:0 1 auto;max-width:60%">{{r.value}}</span></sc-if>
+            <sc-if value="{{r.toggle}}" hint-placeholder-val="{{false}}"><span class="tg"><i></i></span></sc-if>
+            <sc-if value="{{r.page}}" hint-placeholder-val="{{true}}"><span class="ms" style="margin:0 -20px 0 -12px">chevron_right</span></sc-if>
+          </div>
+        </sc-if>
+      </sc-for>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{wizard}}" hint-placeholder-val="{{false}}">
+    <div class="abs" style="{{wizard.pos}}">
+      <div style="display:flex;gap:16px"><sc-for list="{{wizard.dots}}" as="o" hint-placeholder-count="6"><span style="box-sizing:border-box;width:16px;height:16px;border-radius:50%;border:2px solid var(--text);background:{{o}}"></span></sc-for></div>
+      <sc-if value="{{wizard.step}}" hint-placeholder-val="{{true}}"><div class="d">{{wizard.step}}</div></sc-if>
+      <div style="font-size:64px;line-height:77px;font-weight:300;white-space:nowrap">{{wizard.title}}</div>
+      <sc-if value="{{wizard.text}}" hint-placeholder-val="{{true}}"><div style="font-size:30px;line-height:36px;text-align:center">{{wizard.text}}</div></sc-if>
+      <sc-if value="{{wizard.av}}" hint-placeholder-val="{{true}}"><span class="av" style="{{wizard.av.s}}"><span class="{{wizard.av.gc}}" style="{{wizard.av.gs}}">{{wizard.av.g}}</span></span></sc-if>
+      <sc-for list="{{wizard.rows}}" as="r" hint-placeholder-count="2">
+        <div class="{{r.cls}}"><span class="el" style="flex:1 1 auto">{{r.label}}</span><sc-if value="{{r.av}}" hint-placeholder-val="{{false}}"><span class="av" style="{{r.av.s}}"><span class="{{r.av.gc}}" style="{{r.av.gs}}">{{r.av.g}}</span></span></sc-if><span class="el">{{r.value}}</span><span class="ms" style="margin:0 -20px 0 -12px">chevron_right</span></div>
+      </sc-for>
+      <div class="{{wizard.btCls}}" style="width:100%">{{wizard.bt}}</div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{people}}" hint-placeholder-val="{{false}}">
+    <div class="abs" style="{{people.pos}}">
+      <sc-if value="{{people.pad}}" hint-placeholder-val="{{false}}"><div style="display:flex;align-items:center;gap:16px;font-size:30px;line-height:36px;margin-bottom:-40px"><span class="ms">sports_esports</span>{{people.pad}}</div></sc-if>
+      <div style="font-size:64px;line-height:77px;font-weight:300;white-space:nowrap">{{people.title}}</div>
+      <div style="display:flex;gap:48px;height:320px">
+        <sc-for list="{{people.cards}}" as="c" hint-placeholder-count="3">
+          <div style="{{c.box}}">
+            <span class="av" style="{{c.av.s}}"><span class="{{c.av.gc}}" style="{{c.av.gs}}">{{c.av.g}}</span><sc-if value="{{c.pin}}" hint-placeholder-val="{{false}}"><span class="badge" style="position:absolute;right:0;bottom:0">PIN</span></sc-if></span>
+            <span class="el" style="{{c.ns}}">{{c.name}}</span>
+            <sc-if value="{{c.seat}}" hint-placeholder-val="{{false}}"><span class="badge" style="margin-top:-16px">{{c.seat}}</span></sc-if>
+          </div>
+        </sc-for>
+      </div>
+      <sc-if value="{{people.pad}}" hint-placeholder-val="{{false}}"><div style="height:36px;font-size:30px;line-height:36px;margin-top:-28px">{{people.line}}</div><div class="bt rw-glass" style="min-width:300px;margin-top:-28px">{{people.no}}</div></sc-if>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{toasts}}" hint-placeholder-val="{{false}}">
+    <div class="abs" style="{{toastPos}}">
+      <sc-for list="{{toasts}}" as="t" hint-placeholder-count="1">
+        <div class="toast"><span class="av" style="{{t.av.s}}"><span class="{{t.av.gc}}" style="{{t.av.gs}}">{{t.av.g}}</span><span style="{{t.dot}}"><span class="ms" style="font-size:32px">{{t.icon}}</span></span></span>
+          <span style="display:flex;flex-direction:column;gap:4px;min-width:0"><span class="b el" style="font-size:30px;line-height:36px">{{t.title}}</span><sc-if value="{{t.detail}}" hint-placeholder-val="{{false}}"><span class="d" style="color:var(--textDim)">{{t.detail}}</span></sc-if></span></div>
+      </sc-for>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{sizes}}" hint-placeholder-val="{{false}}">
+    <div class="abs" style="{{sizesPos}}">
+      <sc-for list="{{sizes}}" as="g" hint-placeholder-count="4">
+        <div style="display:flex;align-items:center;gap:48px;min-height:120px">
+          <div style="width:470px;flex:0 0 auto"><div class="b" style="font-size:30px;line-height:36px">{{g.t}}</div><div class="d">{{g.d}}</div></div>
+          <sc-for list="{{g.list}}" as="c" hint-placeholder-count="5"><span style="display:flex;align-items:center;gap:16px"><span class="av" style="{{c.s}}"><span class="{{c.gc}}" style="{{c.gs}}">{{c.g}}</span><sc-if value="{{c.num}}" hint-placeholder-val="{{false}}"><span class="num">{{c.num}}</span></sc-if></span><sc-if value="{{c.name}}" hint-placeholder-val="{{false}}"><span class="d">{{c.name}}</span></sc-if></span></sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{words}}" hint-placeholder-val="{{false}}">
+    <div class="abs" style="{{wordsPos}}"><table><tr><th style="width:27%">Where</th><th style="width:36%">English</th><th>Turkish</th></tr><sc-for list="{{words}}" as="w" hint-placeholder-count="20"><tr><td>{{w.a}}</td><td>{{w.b}}</td><td>{{w.c}}</td></tr></sc-for></table></div>
+  </sc-if>
+
+  <sc-if value="{{scrim}}" hint-placeholder-val="{{false}}"><div class="abs" style="inset:0;background:var(--scrim)"></div></sc-if>
+
+  <sc-if value="{{look}}" hint-placeholder-val="{{false}}">
+    <div class="abs sheet" style="{{look.pos}}">
+      <div style="display:flex;align-items:center;gap:24px;height:58px"><sc-if value="{{look.mini}}" hint-placeholder-val="{{false}}"><span class="av" style="{{look.mini.s}}"><span class="{{look.mini.gc}}" style="{{look.mini.gs}}">{{look.mini.g}}</span></span></sc-if><span class="b el" style="font-size:48px;line-height:58px">{{look.title}}</span></div>
+      <div style="display:flex;gap:48px;margin-top:24px">
+        <sc-if value="{{look.big}}" hint-placeholder-val="{{true}}">
+          <div style="width:300px;flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:24px;padding-top:120px"><span class="av" style="{{look.big.s}}"><span class="{{look.big.gc}}" style="{{look.big.gs}}">{{look.big.g}}</span></span><span class="b el" style="font-size:34px;line-height:41px;max-width:100%">{{look.name}}</span><span style="font-size:30px;line-height:36px;text-align:center">{{look.what}}</span></div>
+        </sc-if>
+        <div style="{{look.view}}">
+          <div style="{{look.grid}}"><sc-for list="{{look.avs}}" as="c" hint-placeholder-count="33"><span class="av" style="{{c.s}}"><span class="{{c.gc}}" style="{{c.gs}}">{{c.g}}</span><sc-if value="{{c.on}}" hint-placeholder-val="{{false}}"><span class="tick"><span class="ms" style="font-size:28px">check</span></span></sc-if></span></sc-for></div>
+          <div class="b" style="font-size:30px;line-height:36px;margin:24px 0 16px">{{look.colour}}</div>
+          <div style="{{look.sws}}"><sc-for list="{{look.cols}}" as="c" hint-placeholder-count="10"><span class="av" style="{{c.s}}"><sc-if value="{{c.on}}" hint-placeholder-val="{{false}}"><span class="tick"><span class="ms" style="font-size:28px">check</span></span></sc-if></span></sc-for></div>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{form}}" hint-placeholder-val="{{false}}">
+    <div class="abs sheet" style="{{form.pos}}">
+      <div class="b el" style="font-size:48px;line-height:58px">{{form.title}}</div>
+      <div style="display:flex;flex-direction:column;gap:16px;margin-top:24px">
+        <sc-for list="{{form.rows}}" as="r" hint-placeholder-count="3">
+          <div class="{{r.cls}}"><span class="el" style="flex:1 1 auto">{{r.label}}</span>
+            <sc-if value="{{r.av}}" hint-placeholder-val="{{false}}"><span class="av" style="{{r.av.s}}"><span class="{{r.av.gc}}" style="{{r.av.gs}}">{{r.av.g}}</span></span></sc-if>
+            <sc-if value="{{r.value}}" hint-placeholder-val="{{true}}"><span class="el">{{r.value}}</span></sc-if>
+            <sc-if value="{{r.toggle}}" hint-placeholder-val="{{false}}"><span class="tg"><i></i></span></sc-if>
+            <sc-if value="{{r.page}}" hint-placeholder-val="{{true}}"><span class="ms" style="margin:0 -20px 0 -12px">chevron_right</span></sc-if></div>
+        </sc-for>
+      </div>
+      <div class="d el" style="height:30px;margin-top:16px;color:var(--errorText)">{{form.line}}</div>
+      <div style="display:flex;gap:24px;margin-top:24px"><div class="{{form.goCls}}">{{form.go}}</div><div class="bt rw-glass" style="width:300px;padding:0">{{form.cancel}}</div></div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{kb}}" hint-placeholder-val="{{false}}">
+    <div class="abs" style="{{kb.pos}}">
+      <div class="b" style="font-size:34px;line-height:41px">{{kb.title}}</div>
+      <div style="box-sizing:border-box;width:1070px;height:84px;border-radius:18px;padding:0 28px;display:flex;align-items:center;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);font-size:34px;font-weight:600">{{kb.text}}<span style="width:3px;height:46px;background:var(--text)"></span></div>
+      <div class="d" style="height:30px">{{kb.help}}</div>
+      <div style="position:relative;width:1070px;height:460px"><sc-for list="{{kb.keys}}" as="k" hint-placeholder-count="40"><span class="{{k.cls}}" style="{{k.style}}">{{k.t}}</span></sc-for></div>
+    </div>
+  </sc-if>
+
+  <div class="rw-hints abs" style="{{hintPos}}">
+    <sc-for list="{{hints}}" as="h" hint-placeholder-count="2"><span class="rw-hint"><span class="rw-glyph">{{h.g}}</span><span>{{h.t}}</span></span></sc-for>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"state":{"editor":"enum","options":["mine","edit","edit-other","edit-taken","kb-player","managed","look","look-colour","look-other","look-usb","add","add-empty","add-look","setup","setup-empty","picker","whos","home","toasts","sizes","words","words2"],"default":"edit"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"ui":{"editor":"enum","options":["100","125","150","200"],"default":"100"},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props, tr = p.lang === 'tr', T = (e, t) => (tr ? t : e), st = p.state ?? 'edit';
+    const is = (...a) => a.includes(st);
+    const ui = Number(p.ui ?? 100) / 100, W = 1920 / ui, H = 1080 / ui, sx = W * 0.05, sy = H * 0.05;
+    const top = sy + 223, bottom = H - sy - 64, wide = W - 2 * sx >= 1500;
+    const G = 'rw-glass', foc = (f) => (f ? ' is-focus' : '');
+
+    // ---- people, colours, avatars. The avatars are PLACEHOLDERS: the real set is RUY-2354 ----
+    const colours = [['red', '#c8372b', 'Red', 'Kırmızı'], ['orange', '#b5500a', 'Orange', 'Turuncu'], ['gold', '#8a6a00', 'Gold', 'Altın'], ['green', '#2e7d3a', 'Green', 'Yeşil'], ['teal', '#0f7a76', 'Teal', 'Turkuaz'],
+      ['sky', '#1974ad', 'Sky blue', 'Gök mavisi'], ['blue', '#3a5bd9', 'Blue', 'Mavi'], ['violet', '#8a4ccf', 'Violet', 'Mor'], ['pink', '#c2337f', 'Pink', 'Pembe'], ['brown', '#86583f', 'Brown', 'Kahverengi']];
+    const hex = (n) => (colours.find((c) => c[0] === n) ?? [0, '#5a6478'])[1], cname = (n) => { const c = colours.find((q) => q[0] === n); return T(c[2], c[3]); };
+    const glyphs = 'rocket_launch pets cruelty_free flutter_dash smart_toy sports_esports star bolt music_note palette sports_soccer skateboarding local_pizza icecream cookie lunch_dining forest park local_florist light_mode bedtime ac_unit sailing anchor flight pedal_bike castle diamond extension piano headphones emoji_nature'.split(' ');
+    const gname = { rocket_launch: ['Rocket', 'Roket'], pets: ['Paw', 'Pati'], cruelty_free: ['Rabbit', 'Tavşan'], smart_toy: ['Robot', 'Robot'], star: ['Star', 'Yıldız'], bolt: ['Lightning', 'Şimşek'], sailing: ['Sailboat', 'Yelkenli'], icecream: ['Ice cream', 'Dondurma'] };
+    // one avatar disc: g = a glyph, or one letter; more = extra css
+    const disc = (size, colour, g, more) => {
+      const letter = g.length === 1;
+      return { s: 'width:' + size + 'px;height:' + size + 'px;background:' + (colour === 'glass' ? 'var(--glass)' : hex(colour)) + ';' + (colour === 'glass' ? 'color:var(--text);box-shadow:inset 0 0 0 1px var(--glassBorder);' : '') + (more ?? ''), g: g, gc: letter ? 'lt' : 'gl', gs: 'font-size:' + Math.round(size * (letter ? 0.48 : 0.6)) + 'px' };
+    };
+    const P1 = { name: 'Player One', player: 'Nova', c: 'blue', g: 'rocket_launch' }, Ada = { name: 'Ada', player: '', c: 'red', g: 'pets' }, Mira = { name: 'Mira', player: '', c: 'teal', g: 'cruelty_free' };
+    const guest = (size, more) => disc(size, 'guest', 'person', more);
+    const other = is('edit-other', 'managed', 'look-other'), who = is('add', 'add-empty', 'add-look') ? Mira : is('setup', 'setup-empty') ? { name: 'Mira', player: '', c: 'violet', g: 'star' } : other ? Ada : P1;
+    const notSet = T('Not set', 'Ayarlanmadı'), avRow = T('Avatar and colour', 'Avatar ve renk'), stays = T('The name stays on this console. Games see the player name.', 'Ad bu konsolda kalır. Oyunlar oyuncu adını görür.');
+
+    const out = { theme: p.theme ?? 'dreamglass' };
+    const light = out.theme === 'daylight', session = is('setup', 'setup-empty', 'picker') ? who : P1;
+    const tint = ['dreamglass', 'daylight'].includes(out.theme) ? '--defaultTint:' + (light ? 'color-mix(in srgb,' + hex(session.c) + ' 62%,#fff)' : hex(session.c)) + ';--blobB:var(--defaultTint);' : '';
+    out.stage = '--k:1;' + tint + 'width:' + W + 'px;height:' + H + 'px;transform:scale(' + ui + ')';
+    out.backCls = is('home', 'toasts') ? 'rw-backdrop art' : 'rw-backdrop';
+    const A = (t) => ({ g: 'A', t: t }), B = (t) => ({ g: 'B', t: t }), sel = T('Select', 'Seç'), back = B(T('Back', 'Geri'));
+    let hints = [A(sel), back];
+
+    // ---- frame ----
+    const sheetUp = is('look', 'look-colour', 'look-other', 'look-usb', 'add', 'add-empty', 'add-look', 'kb-player');
+    const settings = is('mine', 'add', 'add-empty', 'add-look'), editPage = is('edit', 'edit-other', 'edit-taken', 'kb-player', 'look', 'look-colour', 'look-other', 'look-usb');
+    if (settings || is('home', 'toasts')) {
+      out.nav = T(['Home', 'Games', 'Apps', 'Media', 'Store'], ['Ana ekran', 'Oyunlar', 'Uygulamalar', 'Medya', 'Mağaza']).slice(0, W < 1200 ? 2 : 5).map((t, i) => ({ t: t, s: is('home', 'toasts') && i === 0 ? 'background:var(--primaryFill);color:var(--onPrimary);font-weight:600' : '' }));
+      out.gear = settings ? 'background:var(--primaryFill);color:var(--onPrimary)' : '';
+      out.navPos = 'position:absolute;left:' + sx + 'px;top:' + sy + 'px';
+    }
+    if (settings || editPage || is('managed', 'home', 'toasts')) {
+      out.tray = true; out.trayPos = 'right:' + sx + 'px;top:' + (sy + 16) + 'px;height:52px;display:flex;align-items:center;gap:16px';
+      const two = is('home');
+      out.chips = [Object.assign(disc(48, P1.c, P1.g), { name: W < 1200 ? '' : P1.name, num: two ? '1' : '' })];
+      if (two) out.chips.push(Object.assign(disc(48, Ada.c, Ada.g), { num: '2' }), Object.assign(guest(48), { num: '3' }));
+    }
+    const row = (o) => Object.assign({ bar: true, lc: 'el', cls: 'row ' + G + foc(o.f), page: true }, o);
+    const act = (label, f) => row({ label: label, lc: 'el b', page: false, f: f });
+    const note = (t, err) => ({ note: t, noteStyle: 'padding:0 36px;' + (err ? 'color:var(--errorText)' : '') });
+    const setTitle = (t, av) => { out.title = t; out.titleAv = av; out.titlePos = 'left:' + sx + 'px;top:' + (sy + 110) + 'px;max-width:' + (W - 2 * sx) + 'px;display:flex;align-items:center;gap:24px'; };
+    const place = (x, w) => { out.rowsPos = 'left:' + x + 'px;top:' + top + 'px;width:' + w + 'px;display:flex;flex-direction:column;gap:16px'; };
+
+    if (settings) {
+      setTitle(T('Settings', 'Ayarlar'));
+      const cat = st === 'mine' ? 0 : 1, names = T(['My profile', 'Manage profiles', 'Network', 'Bluetooth', 'Controllers', 'Display & motion', 'Audio', 'Notifications'], ['Profilim', 'Profilleri yönet', 'Ağ', 'Bluetooth', 'Kontrolcüler', 'Ekran ve hareket', 'Ses', 'Bildirimler']);
+      out.cats = names.slice(0, Math.max(2, Math.floor((bottom - top + 8) / 80))).map((n, i) => ({ label: n, style: 'box-sizing:border-box;height:72px;line-height:72px;border-radius:36px;padding:0 36px;font-size:30px;' + (i === cat ? 'background:var(--selectedFill);box-shadow:inset 0 0 0 1px var(--glassBorder);font-weight:600' : '') }));
+      out.catPos = 'left:' + sx + 'px;top:' + top + 'px;width:470px;display:flex;flex-direction:column;gap:8px';
+      place(sx + 534, W - 2 * sx - 534);
+      if (st === 'mine') {
+        out.rows = [{ bar: true, lc: 'el', cls: 'row fact', lead: disc(48, P1.c, P1.g, 'margin-left:-12px'), label: P1.name, value: T('Admin · PIN', 'Yönetici · PIN') },
+          row({ label: T('Edit profile', 'Profili düzenle'), f: 1 }), act(T('Change my PIN', 'PIN’imi değiştir')), row({ label: T('Activity', 'Etkinlik'), value: T('What you played', 'Oynadıklarınız') })];
+      } else {
+        out.rows = [row({ lead: disc(48, P1.c, P1.g, 'margin-left:-12px'), label: P1.name, value: T('Admin · PIN · You', 'Yönetici · PIN · Siz'), page: false }), row({ lead: disc(48, Ada.c, Ada.g, 'margin-left:-12px'), label: 'Ada', value: T('Standard', 'Standart') }), act(T('Add profile', 'Profil ekle'))];
+      }
+    }
+    if (st === 'managed') {
+      setTitle('Ada'); place(sx, Math.min(760, W - 2 * sx));
+      out.rows = [{ bar: true, lc: 'el', cls: 'row fact', lead: disc(48, Ada.c, Ada.g, 'margin-left:-12px'), label: T('Standard', 'Standart'), value: T('No PIN', 'PIN yok') }, row({ label: T('Edit profile', 'Profili düzenle'), f: 1 }), act(T('Delete Ada', 'Ada profilini sil'))];
+    }
+    if (editPage) {
+      setTitle(other ? T('Edit Ada', 'Ada profilini düzenle') : T('Edit profile', 'Profili düzenle'), wide ? null : disc(64, who.c, who.g));
+      const cw = wide ? 480 : 0, x = sx + (cw ? cw + 64 : 0);
+      if (cw) {
+        out.cardPos = 'left:' + sx + 'px;top:' + top + 'px;width:' + cw + 'px;box-sizing:border-box;border-radius:32px;padding:36px;display:flex;flex-direction:column;align-items:center;gap:16px';
+        out.card = { here: T('On this console', 'Bu konsolda'), av: disc(200, who.c, who.g), name: who.name, games: T('In games, if allowed', 'Oyunlarda, izin verilirse'), sm: disc(48, who.c, who.g), player: who.player || T('Player 1', '1. oyuncu') };
+      }
+      place(x, W - sx - x);
+      const taken = st === 'edit-taken', kbf = st === 'kb-player';
+      const all = [row({ label: avRow, av: disc(48, who.c, who.g), value: gname[who.g][tr ? 1 : 0], f: !taken && !kbf }), row({ label: T('Name', 'Ad'), value: who.name, f: taken })];
+      if (taken) all.push(note(T('Someone here is already called Ada.', 'Ada adında biri zaten var.'), true));
+      all.push(row({ label: T('Player name', 'Oyuncu adı'), value: who.player || notSet, f: kbf }), note(stays));
+      // whole rows only while they fit; the note goes with the player name row
+      let h = 0; out.rows = all.filter((r) => { h += (r.note ? 30 : 84) + 16; return h - 16 <= bottom - top; });
+    }
+
+    // ---- the avatar and colour sheet ----
+    if (is('look', 'look-colour', 'look-other', 'look-usb', 'add-look')) {
+      const sw = Math.min(1296, W - 96), inner = sw - 96, big = inner >= 1100, right = big ? inner - 348 : inner;
+      const cols = Math.min(7, Math.floor((right + 24) / 120)), band = bottom - sy;
+      const list = [who.name[0]].concat(st === 'look-usb' ? ['add_photo_alternate'] : [], glyphs);
+      const cur = list.indexOf(who.g), colourF = st === 'look-colour';
+      const at = colourF ? cur : list.indexOf(other ? 'sailing' : st === 'look-usb' ? 'add_photo_alternate' : st === 'add-look' ? 'icecream' : 'smart_toy');
+      const swF = 8, showC = colourF ? colours[swF][0] : who.c, showG = colourF ? who.g : list[at];
+      const nRows = Math.ceil(list.length / cols), full = nRows * 120 - 24 + 24 + 36 + 16 + 64;
+      const h = Math.min(band, 178 + full), vh = h - 178;
+      const visible = Math.max(1, Math.floor((vh + 24) / 120)), fr = Math.floor(at / cols);
+      const scroll = vh >= full ? 0 : colourF ? (full - vh) : Math.max(0, Math.min(fr, fr - visible + 2)) * 120;
+      const ring = 'outline:6px solid var(--focusRing);outline-offset:0;transform:scale(1.08);z-index:2;';
+      out.look = {
+        pos: 'left:' + (W - sw) / 2 + 'px;top:' + (sy + (band - h) / 2) + 'px;width:' + sw + 'px;height:' + h + 'px', title: avRow, name: who.name,
+        what: showG.length === 1 ? T('Your letter', 'Harfiniz') : showG === 'add_photo_alternate' ? T('Your own photo', 'Kendi fotoğrafınız') : colourF ? cname(showC) : gname[showG][tr ? 1 : 0],
+        big: big ? disc(200, showC, showG) : null, mini: big ? null : disc(58, showC, showG),
+        view: 'position:relative;flex:0 0 auto;width:' + (right + 24) + 'px;height:' + (vh + 12) + 'px;margin:-12px;padding:12px 0 0 12px;box-sizing:border-box;' + (vh >= full ? '' : 'overflow:hidden;'),
+        grid: 'display:grid;grid-template-columns:repeat(' + cols + ',96px);gap:24px;margin-top:-' + scroll + 'px',
+        avs: list.map((g, i) => Object.assign(g === 'add_photo_alternate' ? disc(96, 'glass', g) : disc(96, who.c, g), { on: i === cur })).map((d, i) => { if (!colourF && i === at) d.s += ring; return d; }),
+        colour: T('Colour', 'Renk'), sws: 'display:flex;gap:' + Math.min(16, Math.floor((right - 640) / 9)) + 'px',
+        cols: colours.map((c, i) => ({ s: 'width:64px;height:64px;background:' + c[1] + ';' + (colourF && i === swF ? ring : ''), on: c[0] === who.c }))
+      };
+      hints = [A(T('Choose', 'Seç')), B(T('Close', 'Kapat'))];
+      if (st === 'look-usb') hints = [A(T('Open', 'Aç')), B(T('Close', 'Kapat'))];
+    }
+
+    // ---- Add profile ----
+    if (is('add', 'add-empty')) {
+      const empty = st === 'add-empty';
+      const all = [row({ label: T('Name', 'Ad'), value: empty ? notSet : who.name, f: empty }), row({ label: avRow, av: disc(48, who.c, who.g), value: gname[who.g][tr ? 1 : 0], f: st === 'add' })];
+      all.push({ cls: 'row ' + G, label: T('Protect with a PIN', 'PIN ile koru'), toggle: true });
+      const band = bottom - sy, n = Math.max(1, Math.min(all.length, Math.floor((band - 332 + 16) / 100))), fi = all.findIndex((r) => r.f), a = Math.max(0, Math.min(fi, all.length - n));
+      const w = Math.min(996, W - 96), h = 332 + n * 100 - 16;
+      out.form = { title: T('Add profile', 'Profil ekle'), rows: all.slice(a, a + n), line: '', go: T('Create profile', 'Profil oluştur'), goCls: 'bt pr' + (empty ? ' off' : ''), cancel: T('Cancel', 'İptal'),
+        pos: 'left:' + (W - w) / 2 + 'px;top:' + (sy + (band - h) / 2) + 'px;width:' + w + 'px;height:' + h + 'px' };
+      hints = [A(T('Open', 'Aç')), B(T('Cancel', 'İptal'))];
+    }
+
+    // ---- first setup ----
+    if (is('setup', 'setup-empty')) {
+      const empty = st === 'setup-empty', w = Math.min(1000, W - 2 * sx), tight = H < 900;
+      out.wizard = { dots: [1, 1, 1, 1, 1, 0].map((d) => (d ? 'var(--text)' : 'transparent')), step: T('Step 5 of 6', 'Adım 5 / 6'), title: T('Create your profile', 'Profilinizi oluşturun'),
+        text: T('You will be the admin of this console.', 'Bu konsolun yöneticisi siz olacaksınız.'), av: disc(tight ? 96 : 160, who.c, who.g),
+        rows: [row({ label: T('Name', 'Ad'), value: empty ? notSet : who.name, f: empty }), row({ label: avRow, value: gname[who.g][tr ? 1 : 0] })], bt: T('Choose a PIN and finish', 'PIN seçip bitir'), btCls: 'bt pr' + (empty ? ' off' : ' ring-out'),
+        pos: 'left:' + (W - w) / 2 + 'px;top:' + sy + 'px;width:' + w + 'px;height:' + (bottom - sy) + 'px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:' + (tight ? 16 : 24) + 'px' };
+      if (H < 700) { out.wizard.av = null; out.wizard.text = ''; out.wizard.step = ''; out.wizard.rows[1].av = disc(48, who.c, who.g); }
+      hints = [A(sel), back];
+    }
+
+    // ---- picker and Who's playing ----
+    const pcard = (who2, av, o) => ({ box: 'width:260px;flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:24px;' + (o.f ? 'transform:scale(1.08)' : ''), av: Object.assign(av, o.f ? { s: av.s + 'outline:6px solid var(--focusRing);outline-offset:-1px;' } : {}), name: who2, ns: 'max-width:260px;font-size:34px;line-height:41px;' + (o.f ? 'font-weight:600' : ''), pin: o.pin, seat: o.seat });
+    if (st === 'picker') {
+      const list = [pcard(P1.name, disc(200, P1.c, P1.g), { f: 1, pin: 1 }), pcard('Ada', disc(200, 'red', 'pets'), {}), pcard('Mira', disc(200, 'teal', 'cruelty_free'), {}), pcard('Sam', disc(200, 'gold', 'S'), {})];
+      out.people = { title: T('Who’s playing?', 'Kim oynuyor?'), cards: W < 1200 ? list.slice(0, 3) : list };
+      hints = [A(sel)];
+    }
+    if (st === 'whos') {
+      const pn = (n) => T('Player ' + n, n + '. oyuncu').toLocaleUpperCase(tr ? 'tr' : 'en');
+      out.people = { pad: T('DualSense wants to play', 'DualSense oynamak istiyor'), title: T('Who’s playing?', 'Kim oynuyor?'), line: T('Joins as a guest. Nothing is kept after it leaves.', 'Misafir olarak katılır. Ayrılınca hiçbir şey saklanmaz.'), no: T('Not now', 'Şimdi değil'),
+        cards: [pcard(P1.name, disc(200, P1.c, P1.g), { pin: 1, seat: pn(1) }), pcard('Ada', disc(200, 'red', 'pets'), {}), pcard('Mira', disc(200, 'teal', 'cruelty_free'), {}), pcard(T('Guest', 'Misafir'), guest(200), { f: 1 }), pcard(T('Add profile', 'Profil ekle'), disc(200, 'glass', 'add'), {})] };
+      out.scrim = false; hints = [A(sel), B(T('Not now', 'Şimdi değil'))];
+    }
+    if (out.people) out.people.pos = (st === 'whos' ? 'background:var(--scrim);' : '') + 'box-sizing:border-box;left:0;top:0;width:' + W + 'px;height:' + H + 'px;padding:' + sy + 'px 0 ' + (H - bottom) + 'px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:64px';
+
+    // ---- toasts ----
+    const toast = (av, kind, icon, title, detail) => ({ av: av, icon: icon, title: title, detail: detail, dot: 'position:absolute;right:-8px;bottom:-8px;width:32px;height:32px;border-radius:50%;background:var(--toastBackground);color:var(' + kind + ')' });
+    const made = toast(disc(64, 'teal', 'cruelty_free'), '--toastSuccess', 'check_circle', T('Mira was created', 'Mira oluşturuldu'));
+    if (st === 'home') out.toasts = [made];
+    if (st === 'toasts') out.toasts = [made, toast(disc(64, 'red', 'pets'), '--toastSuccess', 'check_circle', T('Ada was deleted', 'Ada silindi')), toast(disc(64, 'red', 'pets'), '--toastError', 'error', T('Ada could not join', 'Ada katılamadı'), T('Try again.', 'Yeniden deneyin.')), toast(guest(64), '--toastError', 'error', T('Guest could not join', 'Misafir katılamadı'), T('Try again.', 'Yeniden deneyin.'))];
+    out.toastPos = 'right:' + sx + 'px;top:' + (sy + 110) + 'px;display:flex;flex-direction:column;gap:16px';
+
+    // ---- sheets for the reader ----
+    if (st === 'sizes') {
+      setTitle(T('One look, every size', 'Tek görünüm, her boyut'));
+      const five = (s) => [disc(s, 'blue', 'rocket_launch'), disc(s, 'red', 'pets'), disc(s, 'teal', 'cruelty_free'), disc(s, 'gold', 'S'), guest(s)];
+      const chip = (d, n, nm) => Object.assign(d, { num: n, name: nm });
+      out.sizes = [{ t: T('Cards: 200', 'Kartlar: 200'), d: T('Picker, Who’s playing, Edit profile', 'Seçici, Kim oynuyor, Düzenle'), list: five(200) }, { t: T('Avatar grid: 96', 'Avatar ızgarası: 96'), d: '', list: five(96) }, { t: T('Toasts: 64', 'Bildirimler: 64'), d: '', list: five(64) },
+        { t: T('Top bar, rows: 48', 'Üst çubuk, satırlar: 48'), d: T('With the player number when two or more play', 'İki veya daha çok oyuncuda numarayla'), list: [chip(disc(48, 'blue', 'rocket_launch'), '1', P1.name), chip(disc(48, 'red', 'pets'), '2', 'Ada'), chip(guest(48), '3', T('Guest', 'Misafir')), chip(guest(48), '4', T('Guest 2', 'Misafir 2'))] }];
+      out.sizesPos = 'left:' + sx + 'px;top:' + top + 'px;display:flex;flex-direction:column;gap:32px'; hints = [];
+    }
+    const W1 = [['Settings, My profile', 'Edit profile', 'Profili düzenle'], ['Title, somebody else', 'Edit Ada', 'Ada profilini düzenle'], ['Rows', 'Avatar and colour / Name / Player name', 'Avatar ve renk / Ad / Oyuncu adı'], ['Empty', 'Not set', 'Ayarlanmadı'],
+      ['The one line', 'The name stays on this console. Games see the player name.', 'Ad bu konsolda kalır. Oyunlar oyuncu adını görür.'], ['Preview card', 'On this console / In games, if allowed', 'Bu konsolda / Oyunlarda, izin verilirse'], ['No player name', 'Player 1', '1. oyuncu'],
+      ['Keyboard titles', 'Name / Player name', 'Ad / Oyuncu adı'], ['Under the keyboard field', 'Games see this name. Leave it empty to stay “Player 1”.', 'Oyunlar bu adı görür. Boş bırakırsanız “1. oyuncu” olur.'],
+      ['Name in use', 'Someone here is already called Ada.', 'Ada adında biri zaten var.'], ['Not saved', 'Could not save the change. Try again.', 'Değişiklik kaydedilemedi. Yeniden deneyin.']];
+    const W2 = [['Sheet', 'Avatar and colour / Colour', 'Avatar ve renk / Renk'], ['First avatar', 'Your letter', 'Harfiniz'], ['Later, not now', 'Your own photo', 'Kendi fotoğrafınız'], ['Hints', 'A Choose, B Close', 'A Seç, B Kapat'],
+      ['Read aloud, avatar', 'Rocket, chosen', 'Roket, seçili'], ['Read aloud, colour', 'Colour: Blue, chosen', 'Renk: Mavi, seçili'],
+      ['Colours', colours.map((c) => c[2]).join(', '), colours.map((c) => c[3]).join(', ')], ['Guest', 'Guest / Guest 2', 'Misafir / Misafir 2'],
+      ['First setup', 'Create your profile / You will be the admin of this console.', 'Profilinizi oluşturun / Bu konsolun yöneticisi siz olacaksınız.'], ['Toasts', 'Mira was created / Ada was deleted / Ada could not join', 'Mira oluşturuldu / Ada silindi / Ada katılamadı']];
+    if (is('words', 'words2')) {
+      setTitle(st === 'words' ? 'Words: Edit profile' : 'Words: the rest');
+      out.words = (st === 'words' ? W1 : W2).map((w) => ({ a: w[0], b: w[1], c: w[2] })); out.wordsPos = 'left:' + sx + 'px;top:' + (top - 20) + 'px;width:' + (W - 2 * sx) + 'px'; hints = [];
+    }
+
+    // ---- keyboard ----
+    if (st === 'kb-player') {
+      const keys = [], kr = (y, x0, list) => { let x = x0; list.forEach((k) => { const o = typeof k === 'string' ? { t: k, w: 1 } : k, f = o.t === 'a';
+        keys.push({ t: o.t, cls: 'key' + (f ? ' f' : ''), style: 'left:' + x * 108 + 'px;top:' + y * 94 + 'px;width:' + (o.w * 108 - 10) + 'px;font-size:' + (o.s ? 30 : 34) + 'px;' + (o.s ? 'font-weight:400' : '') }); x += o.w; }); };
+      const L = (s, m) => s.split('').map((c) => ({ t: c, w: Math.min(1, m / s.length) }));
+      kr(0, 0, L('1234567890', 10)); kr(1, 0, L(T('qwertyuiop', 'qwertyuıopğü'), 10)); kr(2, tr ? 0 : 0.5, L(T('asdfghjkl', 'asdfghjklşi'), 10));
+      const sh = T(1.5, 1.25); kr(3, 0, [{ t: 'Shift', w: sh, s: 1 }].concat(L(T('zxcvbnm', 'zxcvbnmöç'), 10 - 2 * sh), [{ t: T('Del', 'Sil'), w: sh, s: 1 }])); kr(4, 0, [{ t: '#+=', w: 2, s: 1 }, { t: T('Space', 'Boşluk'), w: 6, s: 1 }, { t: T('Done', 'Bitti'), w: 2, s: 1 }]);
+      const s = Math.min(1, (bottom - sy) / 687, (W - 96) / 1070);
+      out.kb = { title: T('Player name', 'Oyuncu adı'), text: 'Nova', help: T('Games see this name. Leave it empty to stay “Player 1”.', 'Oyunlar bu adı görür. Boş bırakırsanız “1. oyuncu” olur.'), keys: keys,
+        pos: 'left:' + (W / 2 - 535) + 'px;top:' + (sy + (bottom - sy - 687 * s) / 2) + 'px;width:1070px;transform:scale(' + s + ');transform-origin:50% 0;display:flex;flex-direction:column;align-items:center;gap:24px' };
+      hints = [A(sel), B(T('Delete', 'Sil'))];
+    }
+    if (is('home', 'toasts')) hints = [A(T('Play', 'Oyna'))];
+    out.scrim = sheetUp; out.hints = hints; out.hintPos = 'left:' + sx + 'px;top:' + (H - sy - 40) + 'px';
+    return out;
+  }
+}
+</script>
+</body>
+</html>
