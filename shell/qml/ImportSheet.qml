@@ -1007,7 +1007,7 @@ FocusScope {
                 x: parent.width - width
                 y: sheet.compact ? parent.height - height : 0
                 width: sheet.rightWidth
-                spacing: (sheet.compact ? Theme.spaceXs : Theme.spaceM) * sheet.u
+                spacing: (sheet.compact ? Theme.spaceS : Theme.spaceM) * sheet.u     // compact: room for a focus ring
 
                 Text {
                     objectName: "importSheetLine"
