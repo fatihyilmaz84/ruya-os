@@ -394,11 +394,15 @@ pub fn deliver(sink: &dyn Sink, event: UnitEvent, now: Instant) -> Delivered {
 /// `future`, but an error once `limit` has passed without its answer: every call on a user
 /// manager's connection is bounded so, and a manager (or a bridge) that does not answer drops the
 /// connection, and the watch falls back (RUY-1250 review).
+///
+/// `zbus::block_on`, never a plain one: what is built or awaited here runs on the calling thread's own runtime, not on
+/// the thread all the service's handlers share, which a `Freeze` or a launch holds for seconds (RUY-2409). It panics
+/// inside a handler, so only the watch's thread calls this.
 pub fn bounded<T>(
     limit: Duration,
     future: impl std::future::Future<Output = zbus::Result<T>>,
 ) -> zbus::Result<T> {
-    future::block_on(future::or(future, async {
+    zbus::block_on(future::or(future, async {
         async_io::Timer::after(limit).await;
         Err(zbus::Error::Failure(format!(
             "no answer in {} ms",
@@ -415,7 +419,7 @@ where
     S: Stream<Item = zbus::Result<Message>> + Unpin,
 {
     loop {
-        match future::block_on(future::poll_once(stream.next())) {
+        match zbus::block_on(future::poll_once(stream.next())) {
             None => return true,
             Some(Some(Ok(message))) => pending.extend(signal_of(&message)),
             Some(_) => return false,
@@ -2383,6 +2387,62 @@ READY=1"
             bounded(Duration::from_secs(5), async { Ok(7) }).ok(),
             Some(7)
         );
+    }
+
+    /// A handler that holds the service's shared thread until the test opens the gate, as `Freeze` does on
+    /// `systemctl`.
+    struct Held {
+        entered: std::sync::mpsc::Sender<()>,
+        gate: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    #[zbus::interface(name = "org.example.Held1")]
+    impl Held {
+        fn hold(&self) {
+            let _ = self.entered.send(());
+            let gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = gate.recv_timeout(Duration::from_secs(30));
+        }
+    }
+
+    /// The far end of the watch's connection: `Peer.Ping` is all it is asked.
+    struct Manager;
+
+    #[zbus::interface(name = "org.example.Manager1")]
+    impl Manager {}
+
+    #[test]
+    fn a_handler_that_blocks_does_not_stop_the_watch_s_connection() {
+        // RUY-2409: zbus 6 runs every connection built outside `zbus::block_on` on one thread.
+        use ruya_contract_test::pair::served;
+        const PATH: &str = "/org/example/Held1";
+        const NAME: &str = "org.example.Held1";
+        let limit = Duration::from_secs(5);
+        let (entered, is_held) = std::sync::mpsc::channel();
+        let (open, gate) = std::sync::mpsc::channel();
+        let gate = std::sync::Mutex::new(gate);
+        // The service's own connection, built as `main` builds it.
+        let (_service, shell) = future::block_on(served(PATH, Held { entered, gate }));
+        // The manager's, built as `UserLink::connect` builds it (its far end too: another process).
+        let (_manager, link) =
+            bounded(limit, async { Ok(served("/manager", Manager).await) }).unwrap();
+        let holding = std::thread::spawn(move || {
+            future::block_on(shell.call_method(None::<&str>, PATH, Some(NAME), "Hold", &()))
+        });
+        is_held.recv_timeout(limit).expect("the handler runs");
+        let answer = bounded(
+            limit,
+            link.call_method(
+                None::<&str>,
+                "/manager",
+                Some("org.freedesktop.DBus.Peer"),
+                "Ping",
+                &(),
+            ),
+        );
+        open.send(()).expect("the handler waits");
+        holding.join().expect("no panic").expect("answered");
+        answer.expect("answered while the handler was held");
     }
 
     #[test]

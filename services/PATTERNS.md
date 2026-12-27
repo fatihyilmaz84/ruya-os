@@ -38,6 +38,14 @@ A rule two crates need lives in one library crate, never copied into both. Insid
 | `ruya-romimport-wire` | The wire of the ROM import helper, split from `ruya-romimport` (ADR-048 A5, RUY-1475) so `ruya-gamedata` links no archive crate or hasher (`tests/no_archive_crates.rs` walks `Cargo.lock` with `ruya-lock-walk`): `wire` (request, entries, problems, reply), `problem` (the named `Problem`, `Failure`, `Refusal`, and `REASONS`, the one list of an import problem's reasons, the mover's included), `names::shown` (somebody else's path in the one form a record or the journal shows it: gamedata applies it to every name it receives and keeps, RUY-1918), `Hashes` and the caps the wire checks (`MAX_NAME`, `MAX_PATH`, `MAX_MEMBERS`); the helper re-exports `wire`, `problem` and `Hashes` under its old paths, the hashers stay in it; `wire::HELPER_USER`, the helper's user the client gives the job folder to (RUY-1384) | `ruya-romimport`, `ruya-gamedata` (the client: `GameData1.Import`, RUY-1384) |
 | `ruya-romimport` | The ROM import helper's lib (ADR-048 A11 points 4-5, RUY-1309): the job's limits (`limits`), the one set recognition of cue, gdi and m3u (`sets`) and the archive rules (`archive`, `header7z`); `check`, sets hashed where they lie on a drive (A42.11, RUY-2238); the helper binary walks, unpacks, hashes and stages | the helper (it re-exports the wire and the problem codes of `ruya-romimport-wire`); `ruya-gamedata` (the client, RUY-1384; its mover takes the staged entries as its own `StagedEntry`, RUY-1310); `ruya-pack rom-hash` (runs `import::run` over the one file it is given, RUY-2065) |
 
+## The shared zbus thread: what may block, and which `block_on` (RUY-2409)
+
+Every connection built outside `zbus::block_on` (the one `ruya_bus` serves on, and any opened with `futures_lite`'s or `async_io`'s `block_on`) runs on **one helper thread of the process**: its method handlers, its `zruntime` tasks, and the reading of every reply and signal of all those connections. So:
+
+- A handler or task does not block it: long work goes to `blocking::unblock`. It never takes a lock that is held across a call on another such connection (with that thread waiting for the lock, the reply is never read).
+- Where a handler does block (`ruya-session`'s `Freeze`, `Thaw` and launch run commands in place), a connection the process waits on within a limit is built **and** driven with `zbus::block_on` on the waiting thread (`ruya-session`'s `follow::bounded`), which gives it that thread's own runtime.
+- `zbus::block_on` panics inside a handler, inside a task and inside another `zbus::block_on`: only a thread of ours calls it. A call on the served connection itself needs no more than the plain `block_on`.
+
 ## A damaged state file: three policies, on purpose (RUY-1330)
 
 What a service does with a state file it cannot read depends on what the file is. Pick the row of what you store; do not invent a fourth.

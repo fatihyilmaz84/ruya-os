@@ -1641,10 +1641,11 @@ impl ManagerLink for UserLink {
             );
             let Some(stream) = self.stream.as_mut() else {
                 // No connection: only the wait.
-                future::block_on(pause);
+                zbus::block_on(pause);
                 return Wake::Quiet;
             };
-            let got = future::block_on(future::or(
+            // This thread reads for itself (`follow::bounded`).
+            let got = zbus::block_on(future::or(
                 async { Woke::Message(stream.next().await) },
                 pause,
             ));
