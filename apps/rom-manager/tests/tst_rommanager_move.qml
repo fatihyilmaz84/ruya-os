@@ -995,7 +995,7 @@ Item {
             tryCompare(row, "kind", "info")
             verify(said.visible, "the move still runs")
             const next = child(page, "gameFact_file")
-            tryVerify(() => said.y >= row.y + row.height && next.y >= said.y + said.height, 2000,
+            tryVerify(() => said.y >= row.y + row.height && next.y >= said.y + said.height + Theme.spaceM * page.u - 0.5, 2000,
                       [row.y, row.height, said.y, said.height, next.y].join())
         }
 
