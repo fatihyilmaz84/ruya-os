@@ -124,13 +124,14 @@ Item {
         // A job of the active profile, held at its first step; its id.
         function hold(kind, ids) {
             GameData.mockHoldJob(true)
-            const before = GameData.jobs.length
+            const before = GameData.jobs.map(j => j.id)         // the service keeps 16 that are over, so their number can stay
+            const fresh = () => GameData.jobs.find(j => !before.includes(j.id) && j.state === "running")
             if (kind === "check")
                 GameData.addLocation("vol-stick")
             else
                 GameData.move({ ids: ids ?? [e1, e2] }, kind === "home" ? "internal" : place)
-            tryVerify(() => GameData.jobs.length === before + 1 && GameData.jobs[before].state === "running", 3000)
-            return GameData.jobs[before].id
+            tryVerify(() => fresh() !== undefined, 3000)
+            return fresh().id
         }
         function finish(id) {
             for (let i = 0; i < 4 && GameData.job(id).state === "running"; ++i)
@@ -650,7 +651,8 @@ Item {
                 save("page" + shot[0])
                 tc.shell.closePage()
                 tryCompare(tc.shell, "slotCount", 0)
-                run("home")
+                if (shot !== looks[0])      // the games are on this console after the first look
+                    run("home")
                 run("to")
                 settle()
                 save("toast" + shot[0])
