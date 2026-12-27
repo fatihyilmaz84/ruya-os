@@ -22,13 +22,13 @@ LABEL = "Fedora-S-dvd-x86_64-44"
 CMDLINE = "BOOT_IMAGE=vmlinuz inst.stage2=hd:LABEL=%s inst.ks=hd:LABEL=%s:/osbuild.ks quiet" % (LABEL, LABEL)
 
 
-def part(name, fstype=None, parttype=None, **more):
-    return dict({"kname": name, "type": "part", "fstype": fstype, "parttype": parttype, "mountpoints": [None]}, **more)
+def part(name, **more):
+    return dict({"kname": name, "type": "part", "mountpoints": [None]}, **more)
 
 
 def disk(name, size, model="Samsung SSD 970 EVO", serial="S4EVNF0M123456", tran="nvme", children=None, **more):
     node = dict({"kname": name, "type": "disk", "size": size, "ro": False, "rm": False, "tran": tran,
-                 "model": model, "serial": serial, "fstype": None, "mountpoints": [None]}, **more)
+                 "model": model, "serial": serial, "mountpoints": [None]}, **more)
     if children:
         node["children"] = children
     return node
@@ -37,19 +37,19 @@ def disk(name, size, model="Samsung SSD 970 EVO", serial="S4EVNF0M123456", tran=
 def stick(name="sdz", size=32 * GB):
     """The installer on a USB stick, as dd writes it: the file system on the first partition, mounted."""
     return disk(name, size, "SanDisk Ultra", "4C5300", "usb", rm=True, children=[
-        part(name + "1", "iso9660", label=LABEL, mountpoints=["/run/install/repo"]),
-        part(name + "2", "vfat")])
+        part(name + "1", label=LABEL, mountpoints=["/run/install/repo"]),
+        part(name + "2")])
 
 
 def cdrom():
     return {"kname": "sr0", "type": "rom", "size": 3 * GB, "ro": False, "rm": True, "tran": "sata",
-            "fstype": "iso9660", "label": LABEL, "mountpoints": ["/run/install/repo"]}
+            "label": LABEL, "mountpoints": ["/run/install/repo"]}
 
 
 def windows(name):
-    return [part(name + "p1", "vfat", "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"),
-            part(name + "p2", None, "e3c9e316-0b5c-4db8-817d-f92df00215ae"),
-            part(name + "p3", "ntfs", "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7")]
+    return [part(name + "p1"),
+            part(name + "p2"),
+            part(name + "p3")]
 
 
 def claims(tree):
@@ -237,7 +237,7 @@ class Run(unittest.TestCase):
                 self.assertNotIn("ISO", console.text())
 
     def test_no_internal_drive(self):
-        self.assertIn("No internal drive was found.",
+        self.assertIn("No internal drive was found for RuyaOS.",
                       self.refused("no-disk", Console("YES"), facts(stick("sda", 2000 * GB))))
 
     def test_an_unknown_installer_medium_stops(self):

@@ -210,8 +210,8 @@ def analyse(facts):
 
 def candidates(disks):
     if not disks:
-        raise Stop("no-disk", "No internal drive was found. Turn the computer off and check that\n"
-                              "the drive is connected.")
+        raise Stop("no-disk", "No internal drive was found for RuyaOS. Turn the computer off and check\n"
+                              "that the drive is connected.")
     offered = [d for d in disks if d.refusal is None]
     if not offered:
         raise Stop("no-disk", "RuyaOS cannot use any drive in this computer. USB drives are not used.\n" +
