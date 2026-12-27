@@ -128,6 +128,7 @@ Item {
         function openNeedsQuestion(app) {
             openNeedsPicker(app)
             const question = child(app, "needsQuestion")
+            app.page.target = { id: "nes", name: "Nintendo Entertainment System" }     // asked for one file, so the card has its words
             question.open(null)
             return question
         }
@@ -221,6 +222,8 @@ Item {
             tryCompare(shade, "rise", (Theme.spaceXs - Theme.spaceM) * app.u)
             compare(hintTexts(app), said())
             const panel = data.sheet.panel === "" ? sheet.panel : child(sheet, data.sheet.panel)
+            const left = panel.mapToItem(app, 0, 0).x, right = panel.mapToItem(app, panel.width, 0).x
+            verify(left >= 0 && right <= app.width, "the sheet is on the screen: " + left + " to " + right)
             tryVerify(() => panel.mapToItem(app, 0, panel.height).y <= shade.y + 0.5, 2000,
                       "the sheet ends above the hint band: " + panel.mapToItem(app, 0, panel.height).y + " over " + shade.y)
         }
