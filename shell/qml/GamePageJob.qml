@@ -65,15 +65,11 @@ Item {
     }
 
     function startAdminPin() {
-        const admin = Profiles.profiles.find(p => p.role === "admin")
-        if (!admin) {
-            jobs.fail(ProfileStatus.describe("not-allowed", 0, 0))
-            return
-        }
         jobs.errorText = ""
-        jobs.pinStep = "pin"
-        jobs.adminId = admin.id
-        pad.collect(qsTr("Enter an admin's PIN"), false)
+        if (pad.collectAdmin())
+            jobs.pinStep = "pin"
+        else
+            jobs.fail(ProfileStatus.describe("not-allowed", 0, 0))
     }
 
     function primaryAction() {
@@ -128,9 +124,10 @@ Item {
         height: parent ? parent.height : 0
         u: jobs.owner.u
         owner: jobs.owner
-        onCollected: pin => {
+        onCollected: (pin, admin) => {
             if (jobs.pinStep === "pin") {
                 jobs.pinStep = "working"
+                jobs.adminId = admin
                 jobs.adminPin = pin
                 Profiles.verifyAdmin(jobs.adminId, pin)
             }

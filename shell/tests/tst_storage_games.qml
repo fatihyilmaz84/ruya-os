@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "Admins.js" as Admins
 import "SettingsNav.js" as SettingsNav
 
 // Settings -> Storage, games on a drive (RUY-2296, 04 section 5.18, 02 section 1.12) against the mocks of Storage and
@@ -71,6 +72,7 @@ Item {
             tc.shell = null
             wait(0)
             tryVerify(() => GameDrives.followers === 0)
+            Admins.remove(tc, Profiles)
         }
 
         readonly property string toastText: toasts().join()
@@ -336,6 +338,20 @@ Item {
             tryVerify(() => !card().shown, 3000)
             compare(calls("addLocation"), 1)
             used()
+        }
+        // RUY-2310.
+        function test_the_second_of_two_admins_can_approve() {
+            plug("free")
+            start()
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            Admins.add(tc, Profiles)
+            choose("use")
+            cardOpen("ask")
+            press("gameDriveGo")
+            Admins.chooseSecond(tc, find("gameDrivePinPad"))
+            enterPin("5678")
+            tryVerify(() => !card().shown, 3000)
+            compare(calls("addLocation"), 1)
         }
         function test_cancel_and_back_ask_nothing_data() { return [{ tag: "Cancel", key: Qt.Key_Return }, { tag: "Back", key: Qt.Key_Escape }] }
         function test_cancel_and_back_ask_nothing(data) {

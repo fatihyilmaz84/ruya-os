@@ -19,7 +19,11 @@ import RuyaShell
 //                      "verify" (RUY-499).
 //                      approve() is the one way to have an admin's word for what the active profile asks: an admin's
 //                      own profile gives it at once (verified(), no pad), anyone else enters an admin's PIN, and with no
-//                      admin on the console it says so and answers cancelled().
+//                      admin who can approve (`approvers`) it says so and answers cancelled().
+//                      collectAdmin() asks the same for a caller whose service needs the PIN: collected(pin, adminId),
+//                      nothing checked; false, and no pad, when nobody can approve.
+//                      With several admins both ask first whose PIN it will be (RUY-2310): a list in the place of the
+//                      keys, so a wrong try counts for the one who was chosen. Back on the empty pad returns to it.
 //   "player"           verifyPlayer(profile, deviceId): checks a joining player's PIN with
 //                      Profiles.verifyPin (never a sign-in; the lockout is the profile's, shared with
 //                      sign-in) and answers verified(pin), for "Who's playing?" (RUY-628). Wrong PIN and
@@ -48,6 +52,13 @@ FocusScope {
     property int stage: 0              // collect-confirm: 0 = first entry, 1 = confirmation
     property string firstEntry: ""
 
+    // Who can approve what another profile asks: the admins with a PIN. The one place that says so; ruya-profiles refuses
+    // an admin without one as well (VerifyAdmin).
+    readonly property var approvers: Profiles.profiles.filter(p => p.role === "admin" && p.hasPin)
+    property string adminFlow: ""      // approve() ("admin") or collectAdmin() ("collect") asks; "" for every other way in
+    property bool listed: false        // ... and the admins were listed: the title names the one, Back returns to the list
+    property bool choosing: false      // the list is up, in the place of the keys
+
     readonly property int minDigits: 4
     readonly property int maxDigits: 6
     // Locked out by the service (verify mode): the keys look disabled and take no input.
@@ -61,7 +72,8 @@ FocusScope {
     property Item owner: null
 
     signal closed()
-    signal collected(string pin)        // collect modes: the PIN the user entered (and confirmed)
+    // collect modes: the PIN the user entered (and confirmed); collectAdmin(): and whose it is ("" in the others).
+    signal collected(string pin, string admin)
     signal cancelled()                  // collect and admin modes: closed without a PIN
     // admin and player modes: the PIN was right (the pad has closed). `pin` is the player's PIN in
     // player mode, for a caller that must sign the profile in (a Switch); "" in admin mode.
@@ -73,8 +85,9 @@ FocusScope {
     // The modes whose title names a profile ("Enter PIN for %1").
     readonly property bool namesProfile: mode === "verify" || mode === "player"
     // The title is a sentence and, in "%1" of it, a name; `titleName` "" is a sentence alone.
-    readonly property string titleSentence: namesProfile ? qsTr("Enter PIN for %1") : stage === 1 ? qsTr("Confirm PIN") : prompt
-    readonly property string titleName: namesProfile ? (profile.name ?? "") : stage === 1 ? "" : promptName
+    readonly property string titleSentence: choosing ? qsTr("Whose PIN?") : namesProfile ? qsTr("Enter PIN for %1")
+                                            : stage === 1 ? qsTr("Confirm PIN") : prompt
+    readonly property string titleName: choosing ? "" : namesProfile ? (profile.name ?? "") : stage === 1 ? "" : promptName
 
     // The pad's parts, in design px (times du).
     readonly property real dotSize: 22          // token-ok: component-local, 04 PIN pad
@@ -86,7 +99,8 @@ FocusScope {
     readonly property real padLineNatural: Math.max(Theme.iconM * u, nameProbe.implicitHeight)
     readonly property real naturalHeight: (padLineShown ? padLineNatural + Theme.spaceM * u : 0)
         + titleProbe.implicitHeight + (dotSize + messageHeight + 4 * (keySize + keySpacing) + 3 * Theme.spaceM) * u
-    readonly property real fit: Theme.bandFit(height, u, naturalHeight)
+    // The list of admins is not scaled: it shows fewer rows and scrolls.
+    readonly property real fit: choosing ? 1 : Theme.bandFit(height, u, naturalHeight)
     readonly property real du: u * fit
 
     // The screen saver starts (T-202): a PIN pad never stays up, half typed, behind it.
@@ -101,83 +115,141 @@ FocusScope {
         }
     }
 
-    function collect(promptText, confirm, name) {
-        mode = confirm ? "collect-confirm" : "collect"
-        prompt = promptText
-        promptName = name ?? ""
-        profile = {}
+    // What every step with the keys starts with.
+    function showKeys(newMode) {
+        mode = newMode
+        choosing = false
         stage = 0
         firstEntry = ""
         entered = ""
         message = ""
-        lockSecs = 0
         busy = false
-        shown = true
         keys.currentIndex = 0
+        shown = true
         keys.forceActiveFocus()
+    }
+    // The keys for a PIN the caller names in a prompt; `id`: the admin whose PIN it is ("" for none).
+    function ask(newMode, promptText, name, id) {
+        prompt = promptText
+        promptName = name
+        adminId = id
+        profile = {}
+        lockSecs = 0
+        showKeys(newMode)
+    }
+    // No admin was asked for, or not any more: the next way in starts from nothing.
+    function forgetAdmins() {
+        adminFlow = ""
+        listed = false
+        adminId = ""
+    }
+
+    function collect(promptText, confirm, name) {
+        forgetAdmins()
+        ask(confirm ? "collect-confirm" : "collect", promptText, name ?? "", "")
     }
 
     function approve() {
-        if ((Profiles.active.role ?? "") === "admin") {
+        if ((Profiles.active.role ?? "") === "admin")
             verified("")
-            return
-        }
-        const admin = Profiles.profiles.find(p => p.role === "admin")
-        if (!admin) {
-            Sfx.error()
-            Notifications.show(ProfileStatus.describe("not-allowed", 0, 0), "error")
-            cancelled()
-            return
-        }
-        verifyAdmin(qsTr("Enter an admin's PIN"), admin.id)
+        else if (!askAdmin("admin"))
+            nobodyApproves()
     }
 
-    function verifyAdmin(promptText, id) {
-        mode = "admin"
-        prompt = promptText
-        promptName = ""
-        adminId = id
-        profile = {}
-        stage = 0
-        firstEntry = ""
+    function collectAdmin() {
+        return askAdmin("collect")
+    }
+
+    // One admin who can approve: the keys at once. Several: whose PIN it will be, first. None: false, and nothing opens.
+    function askAdmin(flow) {
+        forgetAdmins()
+        if (approvers.length === 0)
+            return false
+        adminFlow = flow
+        if (approvers.length === 1)
+            ask(flow, qsTr("Enter an admin's PIN"), "", approvers[0].id)
+        else
+            showAdmins("")
+        return true
+    }
+
+    function nobodyApproves() {
+        Sfx.error()
+        Notifications.show(ProfileStatus.describe("not-allowed", 0, 0), "error")
+        if (shown)
+            cancel()
+        else
+            cancelled()
+    }
+
+    // The list of who can approve, on the row of `id` (the first one without it).
+    function showAdmins(id) {
+        mode = adminFlow
+        listed = true
+        choosing = true
+        adminId = ""                    // an answer that is still on its way is nobody's
         entered = ""
         message = ""
         lockSecs = 0
         busy = false
         shown = true
-        keys.currentIndex = 0
-        keys.forceActiveFocus()
+        fillAdmins(id)
+    }
+    function fillAdmins(id) {
+        const before = adminList.currentIndex
+        adminIds.sync(approvers.map(p => p.id))
+        adminList.forceLayout()
+        const at = adminIds.indexOf(id)
+        adminList.currentIndex = at >= 0 ? at : id === "" ? 0 : Math.min(before, adminIds.count - 1)
+        focusAdmin()
+    }
+
+    function chooseAdmin(id) {
+        const admin = approvers.find(p => p.id === id)
+        if (!admin)
+            return
+        ask(adminFlow, qsTr("Enter %1's PIN"), admin.name, id)
+        // Is this admin locked out? Without a PIN it is a question, never a try (Profiles1): the service alone knows, from a
+        // sign-in too. The answer is in onVerifyAdminFinished.
+        Profiles.verifyAdmin(id, "")
+    }
+
+    // The profiles changed while an admin's PIN is asked: nobody who can't approve any more is listed or asked. A PIN half
+    // typed for one who is gone never goes to another: who it is, is asked again.
+    onApproversChanged: {
+        if (!shown || adminFlow === "")
+            return
+        const asked = approvers.find(p => p.id === adminId)
+        if (approvers.length === 0)
+            nobodyApproves()
+        else if (choosing)
+            fillAdmins(focusedAdmin)
+        else if (!asked)
+            showAdmins("")
+        else if (listed)
+            promptName = asked.name
+    }
+
+    function verifyAdmin(promptText, id) {
+        forgetAdmins()
+        ask("admin", promptText, "", id)
     }
 
     function verifyPlayer(p, device) {
-        mode = "player"
+        forgetAdmins()
         if (p.id !== profile.id)
             lockSecs = 0                // the countdown belongs to the profile that was locked
         profile = p
         deviceId = device ?? ""
-        stage = 0
-        firstEntry = ""
-        entered = ""
-        message = ""
-        busy = false
-        shown = true
-        keys.currentIndex = 0
-        keys.forceActiveFocus()
+        showKeys("player")
     }
 
     function open(p) {
-        mode = "verify"
+        forgetAdmins()
         if (p.id !== profile.id)
             lockSecs = 0                // the countdown belongs to the profile that was locked
         profile = p
-        stage = 0
-        firstEntry = ""
-        entered = ""
-        message = ""
-        busy = false
-        shown = true
-        keys.currentIndex = 0
-        keys.forceActiveFocus()
+        showKeys("verify")
     }
 
     function close() {
@@ -212,9 +284,10 @@ FocusScope {
 
     function finishCollect() {
         const pin = entered
+        const admin = adminId
         entered = ""
         close()                        // first: the caller may open the pad again from collected()
-        collected(pin)
+        collected(pin, admin)
     }
 
     // Error feedback for the dots; skipped under reduced motion (the message and sound remain).
@@ -290,8 +363,15 @@ FocusScope {
     Connections {
         target: Profiles
         function onVerifyAdminFinished(id, status, attemptsLeft, retryAfterSecs) {
-            if (!pad.shown || pad.mode !== "admin" || id !== pad.adminId)
+            if (!pad.shown || pad.adminId === "" || id !== pad.adminId || status === "pin-required")
                 return
+            if (!pad.busy) {            // no try: chooseAdmin asked whether this admin is locked out
+                if (status === "locked-out") {
+                    pad.entered = ""
+                    pad.lockSecs = retryAfterSecs
+                }
+                return
+            }
             pad.busy = false
             pad.entered = ""
             if (status === "ok") {
@@ -438,9 +518,43 @@ FocusScope {
             font.weight: Theme.weightDemiBold
         }
 
+        // Whose PIN (RUY-2310): the admins as Settings lists profiles, in the profile list's order.
+        WholeRowsList {
+            id: adminList
+            objectName: "pinAdmins"
+            Accessible.role: Accessible.List
+            Accessible.name: pad.titleSentence
+            visible: pad.choosing
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 3 * Theme.cardProfileWidth * pad.u
+            spacing: Theme.spaceS * pad.u
+            rowHeight: Theme.rowHeight * pad.u
+            peek: Theme.spaceXl * pad.u
+            room: Theme.bandBottom(pad.height, pad.u) - Theme.bandTop(pad.height) - titleProbe.implicitHeight - content.spacing
+            shown: pad.shown && pad.choosing
+            model: IdModel { id: adminIds }
+
+            delegate: SettingRow {
+                id: adminRow
+                required property int index
+                required property string itemId
+                readonly property var admin: pad.approvers.find(p => p.id === itemId)
+                objectName: "pinAdmin_" + itemId
+                kind: "item"
+                width: adminList.width
+                height: adminList.rowHeight
+                u: pad.u
+                swatch: admin?.avatar ?? "transparent"
+                label: admin?.name ?? ""
+                opacity: index === adminList.peekIndex && !activeFocus ? Theme.peekOpacity : 1
+                onActivated: pad.chooseAdmin(itemId)
+            }
+        }
+
         Row {
             id: dots
             objectName: "pinDots"
+            visible: !pad.choosing
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: Theme.spaceS * pad.du
             opacity: pad.locked ? Theme.disabledOpacity : 1
@@ -470,6 +584,7 @@ FocusScope {
         // message comes or goes. An empty row of width 0 was left out by the Column.
         Item {
             objectName: "pinMessageLine"
+            visible: !pad.choosing
             anchors.horizontalCenter: parent.horizontalCenter
             width: Math.max(1, pinMessage.implicitWidth)   // a Column leaves out a zero-width row
             height: pad.messageHeight * pad.du
@@ -486,6 +601,7 @@ FocusScope {
         GridView {
             id: keys
             objectName: "pinKeys"
+            visible: !pad.choosing
             Accessible.role: Accessible.List
             Accessible.name: currentItem ? currentItem.Accessible.name : qsTr("Keypad")
 
@@ -503,8 +619,9 @@ FocusScope {
             focus: true
             model: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "del", "0", "ok"]
 
-            onCurrentIndexChanged: if (pad.shown) Sfx.navigate()
-            Keys.onReturnPressed: pad.press(model[currentIndex])
+            onCurrentIndexChanged: if (pad.shown && activeFocus) Sfx.navigate()
+            // Once per press: the A that chose an admin, still held, types nothing on the key it lands on.
+            Keys.onReturnPressed: event => ControlState.once(event, () => pad.press(model[currentIndex]))
 
             delegate: Item {
                 id: keyCell
@@ -549,19 +666,39 @@ FocusScope {
         }
     }
 
+    property string focusedAdmin: ""    // whose row has the focus: the list finds it again when the profiles change
+    function focusAdmin() {
+        focusedAdmin = adminIds.get(adminList.currentIndex).itemId
+        adminList.currentItem.forceActiveFocus()
+    }
+    function moveAdmin(by) {
+        const to = adminList.currentIndex + by
+        if (to < 0 || to >= adminList.count)
+            return
+        Sfx.navigate()
+        adminList.currentIndex = to
+        focusAdmin()
+    }
+
     Keys.onPressed: event => {
-        if (event.key >= Qt.Key_0 && event.key <= Qt.Key_9) {
+        if (choosing) {
+            if (BackKey.isBackOrBackspace(event.key))
+                ControlState.once(event, () => { Sfx.back(); cancel() })
+            else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
+                moveAdmin(event.key === Qt.Key_Up ? -1 : 1)
+        } else if (event.key >= Qt.Key_0 && event.key <= Qt.Key_9) {
             press(String(event.key - Qt.Key_0))
         } else if (event.key === Qt.Key_Backspace) {
             press("del")
         } else if (event.key === Qt.Key_Enter || event.key === Qt.Key_Menu) {
             submit()
         } else if (BackKey.isBack(event.key)) {   // Backspace above deletes: it is not Back in a text field
-            Sfx.back()
-            if (entered.length > 0)
+            if (entered.length > 0) {
+                Sfx.back()
                 press("del")
-            else
-                cancel()
+            } else {                    // a held Back stops here: it never deletes and then leaves
+                ControlState.once(event, () => { Sfx.back(); if (listed) showAdmins(adminId); else cancel() })
+            }
         }
         event.accepted = true   // modal: nothing reaches the picker underneath
     }

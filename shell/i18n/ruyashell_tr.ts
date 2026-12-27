@@ -4030,11 +4030,6 @@ Bu geri alınamaz.</translation>
         <source>Undoing the update…</source>
         <translation>Güncelleme geri alınıyor…</translation>
     </message>
-    <message>
-        <location line="+27"/>
-        <source>Enter an admin&apos;s PIN</source>
-        <translation>Bir yöneticinin PIN&apos;ini girin</translation>
-    </message>
 </context>
 <context>
     <name>GamePageText</name>
@@ -7065,7 +7060,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PinPad</name>
     <message>
-        <location filename="../qml/PinPad.qml" line="+57"/>
+        <location filename="../qml/PinPad.qml" line="+68"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -7080,12 +7075,22 @@ Bu geri alınamaz.</translation>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+74"/>
+        <location line="+19"/>
+        <source>Whose PIN?</source>
+        <translation>Kimin PIN&apos;i?</translation>
+    </message>
+    <message>
+        <location line="+82"/>
         <source>Enter an admin&apos;s PIN</source>
         <translation>Bir yöneticinin PIN&apos;ini girin</translation>
     </message>
     <message>
-        <location line="+119"/>
+        <location line="+41"/>
+        <source>Enter %1&apos;s PIN</source>
+        <translation>%1 profilinin PIN&apos;ini girin</translation>
+    </message>
+    <message>
+        <location line="+113"/>
         <source>PINs don&apos;t match</source>
         <translation>PIN&apos;ler eşleşmiyor</translation>
     </message>
@@ -7102,27 +7107,27 @@ Bu geri alınamaz.</translation>
         <translation>Giriş yapılamadı (%1).</translation>
     </message>
     <message>
-        <location line="-209"/>
+        <location line="-270"/>
         <source>Enter PIN for %1</source>
         <translation>%1 için PIN girin</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+1"/>
         <source>Confirm PIN</source>
         <translation>PIN&apos;i onaylayın</translation>
     </message>
     <message>
-        <location line="+404"/>
+        <location line="+506"/>
         <source>Too many attempts. Try again in %1 s.</source>
         <translation>Çok fazla deneme. %1 sn sonra tekrar deneyin.</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+11"/>
         <source>Keypad</source>
         <translation>Tuş takımı</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+26"/>
         <source>Del</source>
         <translation>Sil</translation>
     </message>

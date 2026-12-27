@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "Admins.js" as Admins
 
 // Store page and app detail page against the mock catalogue (14 apps, 9 with controller support, one needing a newer API level).
 // Controller keys only. Signs in as "Ada" (p2, no PIN).
@@ -214,6 +215,7 @@ Item {
         }
 
         function cleanup() {
+            Admins.remove(tc, Profiles)
             DeviceSettings.effectsQuality = "high"
         }
 
@@ -427,6 +429,25 @@ Item {
             tryVerify(() => find("page_appDetail").working, 2000, "the admin's PIN starts the install")
             tryVerify(() => find("detailPrimary").activeFocus)
             tryVerify(() => Store.app("org.example.Stream").installed === true)
+        }
+
+        // RUY-2310: the page's own check and the Store's call are the chosen admin's.
+        function test_either_of_two_admins_can_approve_an_install() {
+            Store.mockPermissionsCallerAdmin(false)
+            openStore()
+            openApp("org.example.Stream")
+            Admins.add(tc, Profiles)
+            keyClick(Qt.Key_Return)
+            const pad = find("detailPinPad")
+            Admins.chooseSecond(tc, pad)
+            enterPin("1234")
+            tryVerify(() => !pad.shown)
+            tryVerify(() => find("detailError").text === "Wrong PIN. 4 attempts left.", 2000, find("detailError").text)
+            tryVerify(() => find("detailPrimary").activeFocus, 2000, "focus returns to Install")
+            keyClick(Qt.Key_Return)
+            Admins.chooseSecond(tc, pad)
+            enterPin("5678")
+            tryVerify(() => Store.app("org.example.Stream").installed === true, 5000)
         }
 
         // RUY-2315: nobody can say what the app asks for (no network): that is not "nothing".

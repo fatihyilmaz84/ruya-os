@@ -4059,11 +4059,6 @@ This can&apos;t be undone.</translation>
         <source>Undoing the update…</source>
         <translation>Undoing the update…</translation>
     </message>
-    <message>
-        <location line="+27"/>
-        <source>Enter an admin&apos;s PIN</source>
-        <translation>Enter an admin&apos;s PIN</translation>
-    </message>
 </context>
 <context>
     <name>GamePageText</name>
@@ -7123,7 +7118,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PinPad</name>
     <message>
-        <location filename="../qml/PinPad.qml" line="+57"/>
+        <location filename="../qml/PinPad.qml" line="+68"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -7138,12 +7133,22 @@ This can&apos;t be undone.</translation>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="+74"/>
+        <location line="+19"/>
+        <source>Whose PIN?</source>
+        <translation>Whose PIN?</translation>
+    </message>
+    <message>
+        <location line="+82"/>
         <source>Enter an admin&apos;s PIN</source>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
     <message>
-        <location line="+119"/>
+        <location line="+41"/>
+        <source>Enter %1&apos;s PIN</source>
+        <translation>Enter %1&apos;s PIN</translation>
+    </message>
+    <message>
+        <location line="+113"/>
         <source>PINs don&apos;t match</source>
         <translation>PINs don&apos;t match</translation>
     </message>
@@ -7161,27 +7166,27 @@ This can&apos;t be undone.</translation>
         <translation>Could not sign in (%1).</translation>
     </message>
     <message>
-        <location line="-209"/>
+        <location line="-270"/>
         <source>Enter PIN for %1</source>
         <translation>Enter PIN for %1</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+1"/>
         <source>Confirm PIN</source>
         <translation>Confirm PIN</translation>
     </message>
     <message>
-        <location line="+404"/>
+        <location line="+506"/>
         <source>Too many attempts. Try again in %1 s.</source>
         <translation>Too many attempts. Try again in %1 s.</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+11"/>
         <source>Keypad</source>
         <translation>Keypad</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+26"/>
         <source>Del</source>
         <translation>Del</translation>
     </message>

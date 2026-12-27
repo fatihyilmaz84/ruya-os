@@ -529,9 +529,11 @@ impl<A: Accounts> ProfileService<A> {
 
     /// Checks that `admin_id` is an admin and the PIN is right, and changes nothing. The shell
     /// asks before it starts an action of its own that needs an admin (a system rollback).
-    /// Counts towards the shared lockout like every other PIN check.
+    /// Counts towards the shared lockout like every other PIN check. An admin without a PIN
+    /// proves nothing about who asks, so it approves nothing.
     pub fn verify_admin(&mut self, admin_id: &str, admin_pin: &str, now: Instant) -> Outcome {
-        if self.store.get(admin_id).map(|p| p.role) != Some(Role::Admin) {
+        let approves = |p: &Profile| p.role == Role::Admin && p.pin_hash.is_some();
+        if !self.store.get(admin_id).is_some_and(approves) {
             return Outcome::of(Status::NotAllowed);
         }
         self.authenticate(admin_id, admin_pin, now)
@@ -1254,6 +1256,44 @@ mod tests {
         assert_eq!(
             (o.status, o.attempts_left),
             (Status::WrongPin, FREE_ATTEMPTS - 1)
+        );
+        assert_eq!(svc.verify_admin("p1", "1234", now).status, Status::Ok);
+    }
+
+    #[test]
+    fn verify_admin_refuses_an_admin_without_a_pin() {
+        let (_dir, mut svc, now) = recording_fixture(Recording::default());
+        svc.store.get_mut("p2").unwrap().role = Role::Admin;
+        for pin in ["", "1234"] {
+            assert_eq!(svc.verify_admin("p2", pin, now).status, Status::NotAllowed);
+        }
+    }
+
+    /// Two admins: wrong tries count for the one they were made for, and asking without a PIN
+    /// tells whether one is locked out and is no try.
+    #[test]
+    fn verify_admin_locks_out_each_admin_alone() {
+        let (_dir, mut svc, now) = recording_fixture(Recording::default());
+        let (made, id) = svc.create_profile("p1", "1234", "Second", "admin", "5678", now);
+        assert_eq!((made.status, id.as_deref()), (Status::Ok, Some("p3")));
+        for _ in 0..FREE_ATTEMPTS * 2 {
+            let asked = svc.verify_admin("p3", "", now);
+            assert_eq!(
+                (asked.status, asked.attempts_left),
+                (Status::PinRequired, FREE_ATTEMPTS)
+            );
+        }
+        for _ in 0..FREE_ATTEMPTS {
+            svc.verify_admin("p3", "1234", now);
+        }
+        let asked = svc.verify_admin("p3", "", now);
+        assert_eq!(asked.status, Status::LockedOut);
+        assert!(asked.retry_after > Duration::ZERO);
+        let first = svc.verify_admin("p1", "0000", now);
+        assert_eq!(
+            (first.status, first.attempts_left),
+            (Status::WrongPin, FREE_ATTEMPTS - 1),
+            "the first admin has all its tries"
         );
         assert_eq!(svc.verify_admin("p1", "1234", now).status, Status::Ok);
     }
