@@ -271,6 +271,13 @@ Item {
             verify(!part("importSheetTitle").truncated)
             verify(!part("importSheetIcon").visible, "no room for it at this size")
             compare(lines().length, 1, "nor for how many stayed")
+            verifyInside()
+        }
+        // What the sheet shows keeps its padding above the sheet's edge.
+        function verifyInside() {
+            const content = part("importSheetContent"), panel = part("importSheetPanel")
+            tryVerify(() => content.y + content.height <= panel.y + panel.height - sheet().padding + 0.5, 1000,
+                      "" + [content.y + content.height, panel.y + panel.height, sheet().padding])
         }
         function test_why_it_ended_early_is_whole_data() {
             const out = []
@@ -281,13 +288,13 @@ Item {
             return out
         }
         function test_why_it_ended_early_is_whole(data) {
-            start()
+            start("p1", "My very long drive name 123456")       // its row takes two lines too
             host.width = 1920
             host.height = 1080
             DeviceSettings.language = data.language
             Display.setUiScale(200)
             tryCompare(Theme, "uiScale", 2)
-            GameData.mockSetMove({ problems: ["source-changed", "in-use"].map(problem) })
+            GameData.mockSetMove({ problems: ["no-space", "in-use"].map(problem) })
             GameData.mockJobFailure(data.reason)
             show(run("to"), "result")
             const why = part("importSheetResultLine"), row = part("importSheetProblem_0"), list = part("importSheetProblemList")
@@ -296,6 +303,7 @@ Item {
             tryVerify(() => row.activeFocus, 2000)
             const at = row.mapToItem(list, 0, 0).y
             verify(at >= -0.5 && at + row.height <= list.height + 0.5, "the first row is whole under it: " + [at, row.height, list.height])
+            verifyInside()
         }
         function test_the_console_has_no_room() {
             start()
