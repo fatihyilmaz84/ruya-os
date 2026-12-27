@@ -148,6 +148,8 @@ Item {
         function answers() { return Platform.mockManageAnswers() }
         function calls(op) { return GameData.mockCalls().filter(c => c.op === op) }
         function text(name) { return find(name).text }
+        // A size as a sentence of the sheet says it: the number and its unit never break apart.
+        function size(bytes) { return Storage.formatBytes(bytes).replace(" ", "\u00a0") }
         function row(system) { return find("importSheetRow_" + system) }
         function skipTexts() {
             const out = []
@@ -183,7 +185,7 @@ Item {
             waitView("scan")
             tryVerify(() => find("importSheetScanCancel").activeFocus, 2000, "Cancel has the focus while it scans")
             compare(text("importSheetTitle"), "Import from Ruya Stick")
-            compare(hintTexts(), ["back Cancel"])
+            compare(hintTexts(), ["accept Select", "back Cancel"])
             tryVerify(() => GameData.mockPendingReplies() === 0)
             compare(calls("scan").length, 1)
             compare(calls("scan")[0].volume, "vol-stick")
@@ -256,7 +258,7 @@ Item {
                                   "1 set is missing files and is skipped: Mock Chronicle.",
                                   "2 files can't be imported."])
             compare(text("importSheetToCopy"), Storage.formatBytes((12 + 1950 + 700) * mib))
-            compare(text("importSheetFree"), Storage.formatBytes(64 * 1024 * mib) + " free on this console")
+            compare(text("importSheetFree"), size(64 * 1024 * mib) + " free on this console")
             compare(text("importSheetImport"), "Import 6 games")
             verify(find("importSheetNeedsNote").visible)
             tryVerify(() => find("importSheetImport").activeFocus, 2000, "Import has the focus first")
@@ -327,7 +329,7 @@ Item {
             ask()
             waitView("preview")
             tryVerify(() => row("snes").activeFocus, 2000, "the first row has the focus")
-            compare(text("importSheetFree"), "Only " + Storage.formatBytes(500 * mib)
+            compare(text("importSheetFree"), "Only " + size(500 * mib)
                     + " is free on this console. Turn a system off, or free some space.")
             compare(find("importSheetFree").color, Theme.errorText)
             verify(find("importSheetImport").dimmed)
@@ -348,7 +350,7 @@ Item {
         // RUY-2204: too little space for a reason "To copy" does not show (the games already there are copied too) is said
         // in the one line, with the need; not when only the files' whole blocks make the difference.
         function test_the_room_an_import_needs_is_said() {
-            const needs = (needed, free, end) => "Importing needs " + Storage.formatBytes(needed) + ", but only " + Storage.formatBytes(free)
+            const needs = (needed, free, end) => "Importing needs " + size(needed) + ", but only " + size(free)
                 + " is free. Games you already have are also copied for a moment, to compare them. " + end
             const snes = { system: "snes", games: 1, multi_disc: 0, bytes: 4 * mib, duplicates: 28, room: 900 * mib }
             const result = { files: 30, duplicates: 28 }
@@ -372,7 +374,7 @@ Item {
             tryVerify(() => text("importSheetFree").startsWith("Importing"))
             keyClick(Qt.Key_Return)                 // Super Nintendo off: 50 MiB
             verify(!find("importSheetImport").dimmed)
-            compare(text("importSheetFree"), Storage.formatBytes(500 * mib) + " free on this console")
+            compare(text("importSheetFree"), size(500 * mib) + " free on this console")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !door().shown)
 
@@ -386,7 +388,7 @@ Item {
             GameData.mockSetScan({ systems: [{ system: "snes", games: 90000, multi_disc: 0, bytes: 600 * mib, room: 900 * mib }], result: result })
             ask()
             waitView("preview")
-            compare(text("importSheetFree"), "Only " + Storage.formatBytes(500 * mib) + " is free on this console. Free some space first.")
+            compare(text("importSheetFree"), "Only " + size(500 * mib) + " is free on this console. Free some space first.")
         }
 
         // One group only and too big: no system to turn off.
@@ -399,7 +401,7 @@ Item {
             GameData.mockSetFree(100 * mib)
             ask()
             waitView("preview")
-            compare(text("importSheetFree"), "Only " + Storage.formatBytes(100 * mib)
+            compare(text("importSheetFree"), "Only " + size(100 * mib)
                     + " is free on this console. Free some space first.")
             compare(row("needs").detail, "3 games · 2 have several discs · " + Storage.formatBytes(900 * mib))
             tryVerify(() => row("needs").activeFocus)
@@ -1066,6 +1068,12 @@ Item {
                   scan: { systems: four, incomplete: every.incomplete, problems: every.problems,
                           result: { files: 60, folders: 7, duplicates: 12, not_games: 14, incomplete: 2, problems: 3 } },
                   keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Return] },
+                { name: "i-line-needs", drives: ["vol-stick"], view: "preview",
+                  scan: { systems: four, result: { files: 40, folders: 4, duplicates: 37 } } },
+                { name: "i-games-120", drives: ["vol-stick"], view: "preview",
+                  scan: { systems: [{ system: "snes", games: 120, multi_disc: 0, bytes: 96e6 }], result: { files: 120, folders: 3 } } },
+                { name: "i-games-1240", drives: ["vol-stick"], view: "preview",
+                  scan: { systems: [{ system: "snes", games: 1240, multi_disc: 0, bytes: 96e7 }], result: { files: 1240, folders: 12 } } },
                 // Large text only: A on the Not imported row, the list's last.
                 { name: "i-why", drives: ["vol-stick"], view: "preview", scan: every, after: "why", large: true,
                   keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Return] },
@@ -1155,6 +1163,8 @@ Item {
                     out.push(name + " is not whole: " + Math.round(box(b).y) + ".." + Math.round(box(b).y + box(b).height))
             }
             for (const t of textsIn(content, [])) {
+                if (t.objectName === "buttonLabel" && t.width + 2 * Theme.spaceXxs * s.u > t.parent.width + 0.5)
+                    out.push("wider than its button: " + t.text + " " + Math.round(t.width) + " of " + Math.round(t.parent.width))
                 const mayElide = t.objectName === "importSheetProblemFile"
                                || (t.objectName === "detail" && t.parent && t.parent.objectName === "importSheetRow_skips")
                 if (t.truncated && !mayElide && t.objectName !== "importSheetSkip")
@@ -1239,7 +1249,7 @@ Item {
             keyClick(Qt.Key_Down)
             const skips = find("importSheetRow_skips")
             verify(skips.activeFocus, "the row after the systems")
-            compare(skips.detail, "12 incomplete · 1 can't be imported · 2 already there · 5 not games")
+            compare(skips.detail, "12 sets incomplete · 1 can't be imported · 2 already in library · 5 not games")
             compare(hintTexts(), ["accept Read", "back Cancel"])
             keyClick(Qt.Key_Return)
             waitView("why")
@@ -1274,11 +1284,76 @@ Item {
             waitView("why")
             verify(!find("importSheetShowProblems").visible)
             compare(hintTexts(), ["back Back"])
+            verify(!find("importSheetRow_skips").activeFocus, "not on the row that opened it, which is out of sight")
+            compare(sheet().Window.activeFocusItem.objectName, "importSheetNoFocus")
             keyClick(Qt.Key_Return)
             compare(sheet().view, "why")
             keyClick(Qt.Key_Escape)
             waitView("preview")
             tryVerify(() => find("importSheetRow_skips").activeFocus)
+        }
+
+        // The UI size changes while the Show problems row of the 100 % form has the focus: that row is gone in the other
+        // form, so the focus is placed again.
+        function test_a_size_change_places_the_focus_again() {
+            host.width = 1920
+            host.height = 1080
+            start()
+            plug(["vol-stick"])
+            openApp(manager)
+            GameData.mockSetScan({ systems: [{ system: "snes", games: 2, multi_disc: 0, bytes: mib }],
+                                   result: { files: 3, folders: 1, problems: 1 },
+                                   problems: [{ file: "a.zip", member: "", reason: "damaged", code: "bad-archive" }] })
+            ask()
+            waitView("preview")
+            tryVerify(() => find("importSheetImport").activeFocus)
+            keyClick(Qt.Key_Left)
+            keyClick(Qt.Key_Down)
+            verify(find("importSheetShowProblems").activeFocus)
+            Display.setUiScale(200)
+            tryCompare(Theme, "uiScale", 2)
+            tryVerify(() => find("importSheetImport").activeFocus, 2000, "Import, not the row that went")
+            verify(!find("importSheetShowProblems").visible)
+        }
+
+        // The one line above Import, by priority: no room, something left out, games that wait for a system, the drive.
+        function test_the_line_above_import_by_priority_data() {
+            const snes = { system: "snes", games: 2, multi_disc: 0, bytes: 4 * mib }
+            const needs = { system: "", games: 1, multi_disc: 0, bytes: 4 * mib }
+            const room = "Only " + size(mib) + " is free on this console. Turn a system off, or free some space."
+            const out = []
+            const add = (tag, language, scan, free, line, colour) => out.push({ tag: tag, language: language, scan: scan, free: free,
+                                                                              line: line, colour: colour })
+            const all = { systems: [snes, needs], result: { files: 4, folders: 1, incomplete: 1 } }
+            const waits = { systems: [snes, needs], result: { files: 3, folders: 1, duplicates: 1, not_games: 2 } }
+            const plain = { systems: [snes], result: { files: 2, folders: 1 } }
+            add("no room beats the rest", "en", all, mib, room, "errorText")
+            add("left out", "en", all, 0, "Some files are not imported.", "warningText")
+            add("a refused file", "en", { systems: [snes], result: { files: 2, folders: 1, problems: 1 } }, 0,
+                "Some files are not imported.", "warningText")
+            add("left out tr", "tr", all, 0, "Baz\u0131 dosyalar i\u00e7e aktar\u0131lm\u0131yor.", "warningText")
+            add("waits", "en", waits, 0, "Games that need a system wait in ROM Manager.", "textDim")
+            add("waits tr", "tr", waits, 0, "Sistem gereken oyunlar ROM Y\u00f6neticisi\u2019nde bekler.", "textDim")
+            add("the drive", "en", plain, 0, "The drive is not changed, and nothing on it is run.", "textDim")
+            return out
+        }
+        function test_the_line_above_import_by_priority(data) {
+            DeviceSettings.language = data.language
+            openLarge(data.scan, data.free)
+            tryCompare(find("importSheetLine"), "text", data.line)
+            verify(Qt.colorEqual(find("importSheetLine").color, Theme[data.colour]))
+        }
+
+        // The compact column is narrow: a count that does not fit Import's pill is not said there.
+        function test_a_count_too_long_for_import_is_left_out_data() {
+            return [{ tag: "36 tr", language: "tr", games: 36, says: "36 oyunu i\u00e7e aktar" },
+                    { tag: "1240 tr", language: "tr", games: 1240, says: "\u0130\u00e7e aktar" },
+                    { tag: "1240 en", language: "en", games: 1240, says: "Import" }]
+        }
+        function test_a_count_too_long_for_import_is_left_out(data) {
+            DeviceSettings.language = data.language
+            openLarge({ systems: [{ system: "snes", games: data.games, multi_disc: 0, bytes: 4 * mib }], result: { files: data.games, folders: 1 } })
+            tryCompare(find("importSheetImport"), "text", data.says)
         }
 
         // The one line above Import says what the "To copy" card says at 100 %; Import and Cancel stay where they are
@@ -1288,7 +1363,7 @@ Item {
             const psx = { system: "psx", games: 1, multi_disc: 0, bytes: 7e8, duplicates: 29, room: 9.3e9 }
             openLarge({ systems: [snes, psx], result: { files: 40, folders: 6, duplicates: 37 } }, 1.1e9)
             const line = () => find("importSheetLine"), at = () => box(find("importSheetImport")).y
-            const free = Storage.formatBytes(1.1e9), needed = Storage.formatBytes(ImportSession.neededBytes)
+            const free = size(1.1e9), needed = size(ImportSession.neededBytes)
             compare(line().text, "Only " + free + " is free, and " + needed
                                  + " is needed: games you have are copied too. Turn a system off, or free some space.")
             verify(Qt.colorEqual(line().color, Theme.errorText))
@@ -1343,7 +1418,7 @@ Item {
         function test_zz_screenshots_import_sheet() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            for (const v of [[1280, 720, 100], [1920, 1080, 100], [1920, 1080, 150], [1920, 1080, 200]]) {
+            for (const v of [[1280, 720, 100], [1920, 1080, 100], [1920, 1080, 200]]) {      // the fit table measures 150 %
                 host.width = v[0]
                 host.height = v[1]
                 Display.setUiScale(v[2])

@@ -235,11 +235,11 @@ FocusScope {
     readonly property string skipShort: {
         const parts = []
         if ((result.incomplete ?? 0) > 0)
-            parts.push(qsTr("%n incomplete", "Sets of games that miss files", result.incomplete))
+            parts.push(qsTr("%n set(s) incomplete", "Sets of games that miss files", result.incomplete))
         if (problemCount > 0)
             parts.push(qsTr("%n can't be imported", "Files", problemCount))
         if ((result.duplicates ?? 0) > 0)
-            parts.push(qsTr("%n already there", "Games already in the library", result.duplicates))
+            parts.push(qsTr("%n already in library", "Games", result.duplicates))
         if ((result.not_games ?? 0) > 0)
             parts.push(qsTr("%n not games", "Files", result.not_games))
         return parts.join(" · ")
@@ -271,29 +271,50 @@ FocusScope {
     // copied too.
     readonly property bool knownTooBig: !ImportSession.enoughSpace && ImportSession.knownGames > 0
                                         && Storage.formatBytes(ImportSession.neededBytes) !== Storage.formatBytes(ImportSession.toCopyBytes)
+    // A size inside a sentence that wraps: the number and its unit stay on one line.
+    function sizeInSentence(bytes) {
+        return Storage.formatBytes(bytes).replace(" ", "\u00a0")
+    }
     function freeText() {
-        const free = Storage.formatBytes(ImportSession.free)
+        const free = sizeInSentence(ImportSession.free)
         if (ImportSession.enoughSpace)
             return qsTr("%1 free on this console").arg(free)
         if (knownTooBig)
             return (groups.length > 1
                     ? qsTr("Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Turn a system off, or free some space.")
                     : qsTr("Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Free some space first."))
-                    .arg(Storage.formatBytes(ImportSession.neededBytes)).arg(free)
+                    .arg(sizeInSentence(ImportSession.neededBytes)).arg(free)
         if (groups.length > 1)
             return qsTr("Only %1 is free on this console. Turn a system off, or free some space.").arg(free)
         return qsTr("Only %1 is free on this console. Free some space first.").arg(free)
     }
-    // The compact form's line above Import: the free space only when it is in the way (freeText()).
-    function lineAbove() {
-        if (ImportSession.free < 0 || ImportSession.enoughSpace)
-            return qsTr("The drive is not changed, and nothing on it is run.")
-        if (!knownTooBig)
-            return freeText()
-        return (groups.length > 1
-                ? qsTr("Only %1 is free, and %2 is needed: games you have are copied too. Turn a system off, or free some space.")
-                : qsTr("Only %1 is free, and %2 is needed: games you have are copied too. Free some space first."))
-                .arg(Storage.formatBytes(ImportSession.free)).arg(Storage.formatBytes(ImportSession.neededBytes))
+    // The compact form's one line above Import, the first of these that holds: there is no room; something is left out
+    // that the player should know of (the Not imported row may be below the list's fold); games will wait for a system;
+    // and else what the import leaves alone.
+    readonly property var lineAbove: {
+        if (ImportSession.free >= 0 && !ImportSession.enoughSpace) {
+            const full = !knownTooBig ? freeText()
+                : (groups.length > 1
+                   ? qsTr("Only %1 is free, and %2 is needed: games you have are copied too. Turn a system off, or free some space.")
+                   : qsTr("Only %1 is free, and %2 is needed: games you have are copied too. Free some space first."))
+                  .arg(sizeInSentence(ImportSession.free)).arg(sizeInSentence(ImportSession.neededBytes))
+            return { text: full, color: Theme.errorText }
+        }
+        if (skipWarns)
+            return { text: qsTr("Some files are not imported."), color: Theme.warningText }
+        if (needsShown && needsOn)
+            return { text: qsTr("Games that need a system wait in ROM Manager."), color: Theme.textDim }
+        return { text: qsTr("The drive is not changed, and nothing on it is run."), color: Theme.textDim }
+    }
+    // Import's words. The compact column is narrow: a count that does not fit the pill is left to the rows.
+    readonly property string countedImport: toCopyGames > 0 ? qsTr("Import %n game(s)", "", toCopyGames) : qsTr("Import")
+    readonly property string importText: !compact || countedMetrics.advanceWidth + 2 * Theme.spaceXxs * u <= rightWidth
+                                         ? countedImport : qsTr("Import")
+    TextMetrics {
+        id: countedMetrics
+        font.pixelSize: Theme.typeHeadline * sheet.u        // PrimaryButton's label
+        font.weight: Theme.weightDemiBold
+        text: sheet.countedImport
     }
     function messageGlyph() {
         switch (view) {
@@ -337,7 +358,7 @@ FocusScope {
         const close = { action: "back", text: qsTr("Close") }
         switch (view) {
         case "choose": return [{ action: "accept", text: qsTr("Select") }, cancel]
-        case "scan": return [cancel]
+        case "scan": return [{ action: "accept", text: qsTr("Select") }, cancel]
         case "problems": return [{ action: "back", text: qsTr("Back") }]
         case "why": {
             const back = { action: "back", text: qsTr("Back") }
@@ -543,6 +564,21 @@ FocusScope {
         }
     }
     // ---- focus ----
+    // Where the focus rests in a view with nothing to press. Not the sheet itself: as a focus scope it would hand the
+    // focus back to the row it last had, which is out of sight.
+    Item {
+        id: noFocus
+        objectName: "importSheetNoFocus"
+    }
+    // The UI size changed under the open sheet: the other form has other places to stand on. "why" is the compact
+    // form's alone. Later, when the form's items have shown or hidden.
+    onCompactChanged: {
+        if (!shown || openFor === "")
+            return
+        if (why && !compact)
+            view = liveView
+        Qt.callLater(placeFocus)
+    }
     function focusIn(list, index) {
         list.currentIndex = Math.max(0, Math.min(index, list.count - 1))
         list.forceLayout()
@@ -572,13 +608,13 @@ FocusScope {
             focusIn(problemList, problemList.currentIndex)
             return
         case "resultLoading":
-            sheet.forceActiveFocus()        // nothing to press for the moment it takes
+            noFocus.forceActiveFocus()      // nothing to press for the moment it takes
             return
         case "why":
             if (problemsRow.visible)
                 problemsRow.forceActiveFocus()
             else
-                sheet.forceActiveFocus()    // only the sentences: B goes back
+                noFocus.forceActiveFocus()  // only the sentences: B goes back
             return
         case "preview":
             if (back && problemsRow.visible) {
@@ -1017,8 +1053,8 @@ FocusScope {
                     rightPadding: Theme.spaceXs * sheet.u
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
-                    text: sheet.lineAbove()
-                    color: ImportSession.free < 0 || ImportSession.enoughSpace ? Theme.textDim : Theme.errorText
+                    text: sheet.lineAbove.text
+                    color: sheet.lineAbove.color
                     font.pixelSize: Theme.typeCaption * sheet.u
                 }
                 // To copy, the free space, what the import does not do.
@@ -1086,7 +1122,7 @@ FocusScope {
                     objectName: "importSheetImport"
                     width: parent.width
                     u: sheet.u
-                    text: sheet.toCopyGames > 0 ? qsTr("Import %n game(s)", "", sheet.toCopyGames) : qsTr("Import")
+                    text: sheet.importText
                     dimmed: !sheet.canImport || sheet.sending
                     onActiveFocusChanged: if (activeFocus) sheet.previewFocus = "import"
                     onAccepted: sheet.importNow()
