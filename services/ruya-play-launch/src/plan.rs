@@ -13,6 +13,8 @@
 //!   [`PROTON_NO_HIDRAW`], which nothing in `run.env` undoes; every kind gets
 //!   `PWD`, the working folder of the command. The game itself (no setup step) also gets
 //!   `WINEDEBUG` ([`WINE_ERRORS`]) unless `WINEDEBUG` or `PROTON_LOG` is set already.
+//!   Every program of plain Wine also gets `WINEDLLOVERRIDES` with [`WINE_NO_INSTALLERS`], joined
+//!   with the package's own ([`dll_overrides`]).
 //! * **Prefix** (wine, proton): `runner::prefix_dir`. A missing prefix is created from
 //!   `run.prefix.template` (copied, then `dosdevices`), else by the runner; a prefix made for a
 //!   lower `run.prefix.epoch` is rebuilt with the `prefix:` saves kept. In each prefix made so a first
@@ -71,6 +73,24 @@ const WINE_NO_HIDRAW: [&str; 10] = [
     "1",
     "/f",
 ];
+
+/// Plain Wine ships no Mono and no Gecko, and asks to install them in a window that waits for a
+/// click nobody with a controller can give: while it makes or updates a prefix, `mscoree.dll` and
+/// `mshtml.dll` are registered, and each asks (RUY-2417). With the two DLLs off nothing asks, and
+/// a program that needs one fails to load it instead. A package that brings its own sets
+/// `mscoree=b` or `mshtml=b` in `run.env`.
+const WINE_NO_INSTALLERS: &str = "mscoree,mshtml=";
+
+/// The variable Wine reads DLL overrides from.
+const WINE_OVERRIDES: &str = "WINEDLLOVERRIDES";
+
+/// `WINEDLLOVERRIDES` of `weaker` and then `stronger`: for a DLL both name, Wine takes the later.
+fn dll_overrides(weaker: &str, stronger: &str) -> String {
+    match (weaker, stronger) {
+        ("", only) | (only, "") => only.to_string(),
+        _ => format!("{weaker};{stronger}"),
+    }
+}
 
 /// The first program of a new Proton prefix ([`Action::Prefix`]): one that ends at once.
 const PROTON_FIRST: [&str; 3] = [r"c:\windows\system32\cmd.exe", "/c", "exit"];
@@ -521,6 +541,9 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
     let mut setup_wrapper: Vec<String> = Vec::new();
     let mut then: Option<Vec<String>> = None;
     let mut server = None;
+    // Set for the launcher's own programs, over the package's: no package entry brings a question
+    // back where the prefix is made.
+    let mut own_overrides = None;
     match (run.runner.as_str(), main.map(|r| (&r.path, &r.entry))) {
         ("wine", Some((root, Entry::Wine { wine, wineserver }))) => {
             let (wine, wineserver) = (join(root, wine), join(root, wineserver));
@@ -531,6 +554,13 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
             env.insert("WINESERVER".into(), wineserver.clone());
             env.insert("WINELOADER".into(), wine.clone());
             env.remove("WINEARCH");
+            // A setup step and the game: the same, but the package's entries win.
+            let package = env.get(WINE_OVERRIDES).cloned().unwrap_or_default();
+            own_overrides = Some(dll_overrides(&package, WINE_NO_INSTALLERS));
+            env.insert(
+                WINE_OVERRIDES.into(),
+                dll_overrides(WINE_NO_INSTALLERS, &package),
+            );
             if let Some(arch) = run.prefix.as_ref().and_then(|p| p.arch.as_ref()) {
                 if fresh {
                     env.insert("WINEARCH".into(), arch.clone());
@@ -597,6 +627,11 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
         let mut complete = vec![command_of(&setup_wrapper, &first)?];
         if let Some(wait) = &then {
             complete.push(command_of(wait, &[])?);
+        }
+        if let Some(overrides) = &own_overrides {
+            for program in &mut complete {
+                program.env.insert(WINE_OVERRIDES.into(), overrides.clone());
+            }
         }
         actions.push(Action::Prefix { work, complete });
     }

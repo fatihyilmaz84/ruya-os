@@ -5477,8 +5477,11 @@ expect_contains "launch-windows end step: the running game gets positional butto
 expect_contains "launch-windows end step: a package that undid the variable FAILs" "$(lwe_run undone)" "FAIL: the game has 'PROTON_DISABLE_HIDRAW=0', want PROTON_DISABLE_HIDRAW=1"
 expect_contains "launch-windows end step: a game without the variables FAILs" "$(lwe_run noenv)" "FAIL: the game has 'no SDL_GAMECONTROLLER_USE_BUTTON_LABELS', want SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0"
 grep -q '"PROTON_DISABLE_HIDRAW", "1"' "$here/../services/ruya-play-launch/src/plan.rs" && grep -q '"SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0"' "$here/../services/ruya-session/src/spawner.rs" && pass "launch-windows wants the two variables the services set" || fail "the services and pad_env_checks disagree on the variables"
+# RUY-2417: the watcher itself: it writes what pgrep finds and ends by itself.
+got="$(rm -f "$tmp/wi"; pgrep() { echo "$*" ; }; sleep() { SECONDS=$((SECONDS + 30)); }; eval "$(sed -n '/^watch_installers() {/,/^}/p' "$here/vm-play-check.sh")"; watch_installers "$tmp/wi" 45; head -1 "$tmp/wi")"
+[ "$got" = '-af appwiz\.cpl install_' ] && pass "watch_installers writes the installer processes it sees, and ends" || fail "watch_installers: '$got'"
 # RUY-2338: the plain Wine step: what is installed, the launch, the registry value as Wine writes system.reg.
-lww_run() { # <good|other|zero|proton|crash|recorded>: the step's output, then its exit code
+lww_run() { # <good|other|zero|proton|crash|recorded|asked>: the step's output, then its exit code
     local w="$tmp/lww" m="$1" key='System\\ControlSet001\\Services\\winebus' value=00000001
     rm -rf "$w"; mkdir -p "$w/state/incoming" "$w/work" "$w/data/.ruya-play"
     [ "$m" = other ] && key='System\\ControlSet001\\Services\\winebusx'
@@ -5488,8 +5491,9 @@ lww_run() { # <good|other|zero|proton|crash|recorded>: the step's output, then i
     if [ "$m" = proton ]; then got=proton-ge; else got=wine; fi
     echo "{\"epoch\": 1, \"setup_done\": [\"first-run\"], \"runner\": {\"source\": \"system\", \"family\": \"$got\", \"version\": \"11.0\"}}" > "$w/done.json"
     (
-        fail=0; state="$w/state"; work="$w/work"
+        fail=0; state="$w/state"; work="$w/work"; lwatch=""
         ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
+        watch_installers() { [ "$m" != asked ] || echo '312 C:\windows\system32\control.exe appwiz.cpl install_mono' >> "$1"; }
         journalctl() { echo "ruya-play-launch: the prefix is complete; the first program in it took 41.5 s"; }
         install() { cp "$3" "$4"; }
         install_wait() { python3 -c 'import json, sys, zipfile; m = json.loads(zipfile.ZipFile(sys.argv[1]).read("play.json")); c = m["components"]; print("install", m["build"], m["run"]["runner"], m["run"]["component"], len(c), c[0]["id"], c[0]["type"], c[0]["source"], m["run"]["command"][0])' "$1" | tr -d '\r' >> "$w/log"; echo ok; }
@@ -5501,7 +5505,8 @@ lww_run() { # <good|other|zero|proton|crash|recorded>: the step's output, then i
             cp "$w/done.json" "$w/data/.ruya-play/state.json"; cp "$w/system.reg" "$w/data/prefix/"
         }
         stop_wait() { echo "stop $2" >> "$w/log"; }
-        expect_exit() { echo "exit $2 $4" >> "$w/log"; [ "$m" != crash ]; }
+        # The watcher runs beside the launches; this one has written by the time the launch is over.
+        expect_exit() { wait; echo "exit $2 $4" >> "$w/log"; [ "$m" != crash ]; }
         eval "$(sed -n '/^patch_manifest() {/,/^}/p; /^launcher_state() {/,/^}/p; /^winebus_value() {/,/^}/p; /^up_within() {/,/^}/p; /^stop_half() {/,/^}/p; /^first_program() {/,/^}/p; /^launch_windows_wine() {/,/^}/p' "$here/vm-play-check.sh")"
         launch_windows_wine play.x "$lwe_pkg" 9 8 "$w/data"
         echo "rc=$? fail=$fail"
@@ -5515,6 +5520,9 @@ expect_contains "launch-windows Wine step: the value under another key FAILs" "$
 expect_contains "launch-windows Wine step: the value 0 FAILs" "$(lww_run zero)" "FAIL: WineBus DisableHidraw is 'dword:00000000'"
 expect_contains "launch-windows Wine step: a launch on Proton FAILs" "$(lww_run proton)" "want the runner system/wine"
 expect_contains "launch-windows Wine step: a crash stops the step" "$(lww_run crash)" "rc=1"
+expect_contains "launch-windows Wine step: a good world saw no installer" "$(lww_run good)" "PASS: Wine asked for no Mono and no Gecko"
+expect_contains "launch-windows Wine step: a Wine that asks to install Mono FAILs" "$(lww_run asked)" "FAIL: Wine asked to install: 312 "
+
 grep -q '"DisableHidraw",' "$here/../services/ruya-play-launch/src/plan.rs" && grep -q '"the prefix is complete; the first program in it took ' "$here/../services/ruya-play-launch/src/lib.rs" && grep -qF 'launch_windows_wine "$app" "$work/launchwindows-next.play.zip" 12 "$((next + 3))" "$data"' "$here/vm-play-check.sh" \
     && pass "launch-windows runs the Wine step, on the names the launcher uses" || fail "the launcher and launch_windows_wine disagree, or the step is not called"
 got="$(lwe_run nohelper)"

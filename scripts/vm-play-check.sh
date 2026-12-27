@@ -1994,6 +1994,16 @@ winebus_value() {
         inside && index(tolower($0), tolower(name)) == 1 { print substr($0, length(name) + 1); exit }' "$1" 2>/dev/null
 }
 
+# watch_installers <file> <seconds>: the Wine processes that ask to install Mono or Gecko (RUY-2417: their window waits
+# for a click nobody gives), as seen once a second; the plain Wine step wants none.
+watch_installers() {
+    local end=$((SECONDS + $2))
+    while [ "$SECONDS" -lt "$end" ]; do
+        pgrep -af 'appwiz\.cpl install_' >> "$1"
+        sleep 1
+    done
+}
+
 # launch_windows_wine <app> <package> <n> <build> <data> (RUY-2338): launches <n> and <n>+1 of <app>, <package> as build
 # <build> on the OS's plain Wine; the first is stopped while Wine fills the prefix (RUY-2351). This Wine knows no variable
 # for hidraw: the launcher sets the registry value when it makes the prefix.
@@ -2005,11 +2015,19 @@ launch_windows_wine() {
     install -m 0600 "$work/launchwindows-wine.play.zip" "$state/incoming/vm-play-check.play.zip"
     got="$(install_wait "$state/incoming/vm-play-check.play.zip")"
     [ "$got" = ok ] && ok "build $build, which runs on Wine, installs" || { bad "build $build: $got"; return 1; }
+    : > "$work/wine-asked"
+    watch_installers "$work/wine-asked" 900 &
+    lwatch=$!
     stop_half "$app" "$n" "$data" "$data/prefix" || return 1
     n=$((n + 1))
     t="$(date '+%Y-%m-%d %H:%M:%S')"
     start_app "$app" "$n" || return 1
-    expect_exit "$app" "$n" 600 '0 quit' "check.exe ends by itself on Wine" || return 1
+    local ended=0
+    expect_exit "$app" "$n" 600 '0 quit' "check.exe ends by itself on Wine" || ended=1
+    kill "$lwatch" 2>/dev/null; lwatch=""
+    [ ! -s "$work/wine-asked" ] && ok "Wine asked for no Mono and no Gecko" \
+        || bad "Wine asked to install: $(head -1 "$work/wine-asked")"
+    [ "$ended" = 0 ] || return 1
     got="$(first_program "$t")" && ok "Wine filled the prefix within $got" || bad "the journal does not say how long the first program took"
     got="$(launcher_state "$data/.ruya-play/state.json")"
     case "$got" in *" runner=system/wine/"*) ok "the launcher's status file: $got" ;; *) bad "the launcher's status file says '$got', want the runner system/wine" ;; esac
