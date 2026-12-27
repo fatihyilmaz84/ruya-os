@@ -967,15 +967,17 @@ Item {
                     { tag: "up and down again", keys: [Qt.Key_Up, Qt.Key_Down], at: 301 },
                     { tag: "a game chosen", keys: [Qt.Key_Return], at: 301 },
                     { tag: "to the buttons and back", keys: [Qt.Key_Return, Qt.Key_Right, Qt.Key_Up], at: 301 },
-                    { tag: "the card open, then closed", keys: [Qt.Key_Return, Qt.Key_Escape, Qt.Key_Return], at: 301 }]
+                    { tag: "the card from a button", before: [Qt.Key_Return, Qt.Key_Right], keys: [Qt.Key_Escape, Qt.Key_Return], at: 301 }]
         }
         function test_rb_waits_no_more_once_the_player_moved(data) {
             const page = onBravo()
+            for (const key of data.before ?? [])
+                keyClick(key)
             RomsManage.mockHold("ListEntries", true)
             keyClick(Qt.Key_PageDown)
             for (const key of data.keys)
                 keyClick(key)
-            tryVerify(() => page.choice.list.activeFocus)
+            tryVerify(() => page.choice.holdsFocus && !page.modal)
             RomsManage.mockHold("ListEntries", false)
             tryVerify(() => page.choice.rows.length > 501, 2000, "the next games are read")
             wait(100)
