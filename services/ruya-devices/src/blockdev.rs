@@ -240,15 +240,41 @@ impl SystemDisks {
     }
 }
 
+/// The kernel's number of this attachment of the disk `8:16`: another one each time a disk comes.
+pub fn diskseq(kernel: &dyn Kernel, device: &str) -> Option<u64> {
+    let path = format!("{}/diskseq", folder_of_number(kernel, device).ok()?);
+    let number = kernel.read(&path).ok()?;
+    std::str::from_utf8(&number).ok()?.trim().parse().ok()
+}
+
+/// Whether a device made of others (LUKS, LVM, RAID) stands on the disk `8:16` or on a partition of it;
+/// `None` when that cannot be read.
+pub fn held(kernel: &dyn Kernel, device: &str) -> Option<bool> {
+    let disk = folder_of_number(kernel, device).ok()?;
+    let mut folders = vec![disk.clone()];
+    for name in kernel.names(&disk).ok()? {
+        let part = format!("{disk}/{name}");
+        // Only a partition's folder has that file; most names here are files themselves.
+        if name.starts_with(last(&disk)) && kernel.read(&format!("{part}/partition")).is_ok() {
+            folders.push(part);
+        }
+    }
+    let mut held = false;
+    for folder in folders {
+        held |= !kernel.names(&format!("{folder}/holders")).ok()?.is_empty();
+    }
+    Some(held)
+}
+
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
     /// A made-up machine: files, and links from one path to another. A folder is there when a path
     /// goes through it.
     #[derive(Default, Clone)]
-    pub(crate) struct Table {
+    struct Table {
         files: BTreeMap<String, String>,
         links: BTreeMap<String, String>,
     }
@@ -297,7 +323,7 @@ pub(crate) mod tests {
     }
 
     impl Table {
-        pub(crate) fn file(&mut self, path: &str, text: &str) {
+        fn file(&mut self, path: &str, text: &str) {
             self.files.insert(path.to_owned(), text.to_owned());
         }
 
@@ -312,7 +338,7 @@ pub(crate) mod tests {
         }
 
         /// The disk `name`, `major:0`, with `parts` partitions, `major:1` and on.
-        pub(crate) fn disk(&mut self, name: &str, major: u32, parts: u32) {
+        fn disk(&mut self, name: &str, major: u32, parts: u32) {
             let folder = format!("/sys/devices/pci/block/{name}");
             self.device(name, &format!("{major}:0"), &folder);
             self.file(&format!("{folder}/slaves/"), "");
@@ -327,7 +353,7 @@ pub(crate) mod tests {
         }
 
         /// The mapped device `dm-<n>`, `253:<n>`, called `name`, on top of `of`.
-        pub(crate) fn mapped(&mut self, n: u32, name: &str, of: &[&str]) {
+        fn mapped(&mut self, n: u32, name: &str, of: &[&str]) {
             let folder = format!("/sys/devices/virtual/block/dm-{n}");
             self.device(&format!("dm-{n}"), &format!("253:{n}"), &folder);
             self.file(&format!("{folder}/dm/name"), &format!("{name}\n"));
@@ -350,7 +376,7 @@ pub(crate) mod tests {
     }
 
     /// The console as it is (the Dell of 2026-12-27), its disk `8:x`, and a stick `9:x`.
-    pub(crate) fn console() -> Table {
+    fn console() -> Table {
         let mut t = Table::default();
         t.disk("sda", 8, 3);
         t.disk("sdb", 9, 1);
@@ -425,6 +451,19 @@ pub(crate) mod tests {
         assert_eq!(uses(&t, "8:0"), SystemUse::Yes);
         assert_eq!(uses(&t, "9:0"), SystemUse::Yes);
         assert_eq!(uses(&t, "10:0"), SystemUse::No);
+    }
+
+    #[test]
+    fn a_disk_has_a_number_for_each_attachment_and_says_who_stands_on_it() {
+        let mut t = console();
+        assert_eq!(diskseq(&t, "9:0"), Some(7));
+        assert_eq!(diskseq(&t, "77:0"), None);
+        assert_eq!(held(&t, "9:0"), Some(false));
+        assert_eq!(held(&t, "77:0"), None);
+        t.mapped(0, "luks-games", &["sdb1"]);
+        assert_eq!(held(&t, "9:0"), Some(true), "on its partition");
+        t.mapped(1, "whole", &["sda"]);
+        assert_eq!(held(&t, "8:0"), Some(true), "on the disk itself");
     }
 
     #[test]

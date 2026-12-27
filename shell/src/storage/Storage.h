@@ -35,6 +35,12 @@ class Storage : public QObject
     // entry of a volume that left or changed (free space, mount) is removed: ask again. `partial`
     // means the numbers are "at least". Names and sizes only; nothing on the drive is opened.
     Q_PROPERTY(QVariantMap scans READ scans NOTIFY scansChanged)
+    // The removable drives a format can take (RUY-56), whole drives, also a blank one: the answer to the last
+    // refreshFormatDrives(), [{ drive, token, name, sizeBytes, volumes, otherPartitions, filesystems, recommended, maxLabel,
+    // refused }]. Ask again when it is shown and after volumesChanged: a token is of the drive as it was.
+    Q_PROPERTY(QVariantList formatDrives READ formatDrives NOTIFY formatDrivesChanged)
+    // The format that runs, or how the last one ended: { state, drive, reason, erased, volume } (GetFormat in the XML).
+    Q_PROPERTY(QVariantMap formatState READ formatState NOTIFY formatStateChanged)
     Q_PROPERTY(bool mock READ isMock CONSTANT)
     // How long the volumes of one drive are waited for (tests wait this long to see "no second toast").
     Q_PROPERTY(int groupWindowMs READ groupWindowMs CONSTANT)
@@ -51,6 +57,8 @@ public:
     QVariantList volumes() const { return m_volumes; }
     QVariantMap internal() const { return m_internal; }
     QVariantMap scans() const { return m_scans; }
+    QVariantList formatDrives() const { return m_formatDrives; }
+    QVariantMap formatState() const { return m_formatState; }
     bool isMock() const { return m_backend->isMock(); }
     int groupWindowMs() const { return GroupWindowMs; }
 
@@ -85,6 +93,12 @@ public:
     // One plain text file there, refused unread ("too-large") when it is larger than maxBytes
     // (at most 1 MiB). The answer is fileRead. The caller checks the content; nothing is run.
     Q_INVOKABLE void readFile(const QString &id, const QString &name, int maxBytes);
+    Q_INVOKABLE void refreshFormatDrives();
+    // Erases the WHOLE drive `token` names and makes one empty filesystem on it. The answer is formatAnswered; "ok" says it
+    // has started, and `formatState` how it ends. The caller refuses while a job or a game uses the drive: the service
+    // does not know about them.
+    Q_INVOKABLE void format(const QString &token, const QString &filesystem, const QString &label, const QString &adminId,
+                            const QString &adminPin);
 
     // Tests only, and only with the mock backend (otherwise no-ops). mockReset puts the volumes
     // back with the USB stick not plugged in (plugStick starts the delayed insert, as a fresh
@@ -144,6 +158,12 @@ public:
     Q_INVOKABLE void mockSetFile(const QString &id, const QString &name, const QString &text, double modified);
     Q_INVOKABLE void mockSetReadStatus(const QString &status);
     Q_INVOKABLE QStringList mockReadCalls() const;
+    // Formatting with the mock (reset by mockReset). A blank drive ("drive-blank") is there or not; while held a format stays
+    // "working"; the next one ends "failed" with `reason` and `erased`. mockRefreshFormatDrivesDelayed: as mockRefreshDelayed.
+    Q_INVOKABLE void mockPlugBlank(bool present);
+    Q_INVOKABLE void mockHoldFormat(bool hold);
+    Q_INVOKABLE void mockFailFormat(const QString &reason, bool erased);
+    Q_INVOKABLE void mockRefreshFormatDrivesDelayed(int ms);
 
 signals:
     // The drive that had the id `id` in `volumes` is not there any more, also when another one has that id by now (an id is
@@ -168,6 +188,11 @@ signals:
     void filesListed(const QString &id, const QString &suffix, const QString &status, const QVariantList &files);
     // readFile answered: text is "" unless status is "ok".
     void fileRead(const QString &id, const QString &name, const QString &status, const QString &text);
+    void formatDrivesChanged();
+    void formatStateChanged();
+    // format() answered: "ok" (it has started) or why not (Format in the XML); for "wrong-pin" the tries left, for "locked-out"
+    // the seconds to wait.
+    void formatAnswered(const QString &token, const QString &status, int attemptsLeft, int retryAfterSecs);
 
 private:
     // A volume that is in the list and was announced: held back for the group window so that
@@ -179,12 +204,15 @@ private:
     };
     void flushArrivals();
     static QVariantMap unknownInternal();
+    static QVariantMap formatMap(const FormatState &state);
     QVariantList fingerprintOf(const QString &id) const; // see m_scanned; empty for an unknown volume
 
     std::unique_ptr<StorageBackend> m_backend;
     QVariantList m_volumes;
     QList<StorageVolume> m_listed; // the list `m_volumes` is made of
     QVariantMap m_internal;
+    QVariantList m_formatDrives;
+    QVariantMap m_formatState;
     QVariantMap m_scans;
     QHash<QString, QVariantList> m_scanned; // per volume: [mountPoint, sizeBytes, freeBytes, readOnly] when scanned
     QSet<QString> m_pendingAdded; // announced, waiting for the list that holds them

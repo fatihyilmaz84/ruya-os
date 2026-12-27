@@ -26,6 +26,33 @@ Storage::Storage(std::unique_ptr<StorageBackend> backend, QObject *parent)
     connect(&m_groupTimer, &QTimer::timeout, this, &Storage::flushArrivals);
     connect(m_backend.get(), &StorageBackend::filesListed, this, &Storage::filesListed);
     connect(m_backend.get(), &StorageBackend::fileRead, this, &Storage::fileRead);
+    connect(m_backend.get(), &StorageBackend::formatAnswered, this, &Storage::formatAnswered);
+    connect(m_backend.get(), &StorageBackend::formatDrivesListed, this, [this](const QList<FormatDrive> &drives) {
+        m_formatDrives.clear();
+        for (const FormatDrive &d : drives) {
+            m_formatDrives.append(QVariantMap{
+                {QStringLiteral("drive"), d.drive},
+                {QStringLiteral("token"), d.token},
+                {QStringLiteral("name"), d.name},
+                {QStringLiteral("sizeBytes"), d.sizeBytes},
+                {QStringLiteral("volumes"), d.volumes},
+                {QStringLiteral("otherPartitions"), d.otherPartitions},
+                {QStringLiteral("filesystems"), d.filesystems},
+                {QStringLiteral("recommended"), d.recommended},
+                {QStringLiteral("maxLabel"), d.maxLabel},
+                {QStringLiteral("refused"), d.refused},
+            });
+        }
+        emit formatDrivesChanged();
+    });
+    m_formatState = formatMap(FormatState());
+    connect(m_backend.get(), &StorageBackend::formatListed, this, [this](const FormatState &state) {
+        const QVariantMap now = formatMap(state);
+        if (now == m_formatState)
+            return;
+        m_formatState = now;
+        emit formatStateChanged();
+    });
     connect(m_backend.get(), &StorageBackend::volumeAdded, this, [this](const QString &id) { m_pendingAdded.insert(id); });
     connect(m_backend.get(), &StorageBackend::volumesListed, this, [this](const QList<StorageVolume> &list) {
         // An id is a place (udisks' path of the partition): the next drive can get it, also within one list.
@@ -295,6 +322,52 @@ void Storage::listFiles(const QString &id, const QString &suffix)
 void Storage::readFile(const QString &id, const QString &name, int maxBytes)
 {
     m_backend->readFile(id, name, maxBytes < 0 ? 0u : quint32(maxBytes));
+}
+
+QVariantMap Storage::formatMap(const FormatState &state)
+{
+    return {
+        {QStringLiteral("state"), state.state},
+        {QStringLiteral("drive"), state.drive},
+        {QStringLiteral("reason"), state.reason},
+        {QStringLiteral("erased"), state.erased},
+        {QStringLiteral("volume"), state.volume},
+    };
+}
+
+void Storage::refreshFormatDrives()
+{
+    m_backend->refreshFormatDrives();
+}
+
+void Storage::format(const QString &token, const QString &filesystem, const QString &label, const QString &adminId,
+                     const QString &adminPin)
+{
+    m_backend->format(token, filesystem, label, adminId, adminPin);
+}
+
+void Storage::mockPlugBlank(bool present)
+{
+    if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
+        mock->plugBlank(present);
+}
+
+void Storage::mockHoldFormat(bool hold)
+{
+    if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
+        mock->holdFormat(hold);
+}
+
+void Storage::mockFailFormat(const QString &reason, bool erased)
+{
+    if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
+        mock->failFormat(reason, erased);
+}
+
+void Storage::mockRefreshFormatDrivesDelayed(int ms)
+{
+    if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
+        mock->refreshFormatDrivesDelayed(ms);
 }
 
 void Storage::mockSetFile(const QString &id, const QString &name, const QString &text, double modified)

@@ -6,7 +6,8 @@
 # start recording signals, attach it again (the hot-plug under test), then plugged, busy and eject
 # checks; then (T-184) a second 96 MiB stick with three partitions, two exFAT and one ext2: every
 # partition is listed with the same "drive", the ext2 one stays unmounted, one VolumeAdded per
-# partition, and Eject of one partition takes the whole drive off. Finally systemd-analyze security.
+# partition, and Eject of one partition takes the whole drive off; then (RUY-56) the service formats that
+# stick, refuses what it must, and formats a blank one. Finally systemd-analyze security.
 # Exits 0 when every step passed.
 [CmdletBinding(PositionalBinding = $false)]
 param(
@@ -78,6 +79,20 @@ Write-Host "== host: hot-plug the partitioned stick"
 Send-Monitor (Get-StickAttachCommands $image2 "stick2" "stick1")
 Step "mplugged"
 Step "meject"
+
+# RUY-56: the service formats the stick with three partitions, refuses what it must, and formats a blank one.
+Write-Host "== host: detach the partitioned stick and hot-plug it again"
+Send-Monitor (Get-StickDetachCommands "stick2")
+Step "gone"
+Send-Monitor (Get-StickAttachCommands $image2 "stick2" "stick1")
+Step "fmtservice"
+Step "fmtrefuse"
+Write-Host "== host: detach it, attach a blank one"
+Send-Monitor (Get-StickDetachCommands "stick2")
+Step "gone"
+New-StickImage $image 64MB
+Send-Monitor (Get-StickAttachCommands $image "stick" "stick0")
+Step "fmtservice"
 
 Step "security"
 

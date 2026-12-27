@@ -24,6 +24,7 @@ pub mod drive_scan;
 pub mod edid;
 pub mod events;
 pub mod families;
+pub mod format;
 pub mod idle_pads;
 pub mod input;
 pub mod log;

@@ -62,7 +62,8 @@
     "ok"              success (Eject: unmounted and powered off; the volume leaves the list, but for one whose
                       reader has no power to cut: an SD card stays listed, unmounted, until it is taken out)
     "unknown-volume"  no volume with that id in the list (Eject)
-    "busy"            something still uses the volume (Eject); it stays mounted and listed
+    "busy"            something still uses the volume (Eject); it stays mounted and listed. Or its drive is
+                      being formatted
     "unsupported"     the filesystem is not one we mount, so the volume is listed but never mounted
                       (Eject: nothing to eject, it is safe to unplug)
     "invalid"         malformed argument (an empty id)
@@ -73,7 +74,7 @@
     "ok"              a scan of this volume is running, or a fresh result is cached; call GetVolumeScan
     "unknown-volume"  no volume with that id in the list
     "unsupported"     the volume is not removable, or not mounted
-    "busy"            a scan of another volume is running (one at a time)
+    "busy"            a scan of another volume is running (one at a time), or this one's drive is being formatted
     "invalid"         malformed argument (an empty id)
     "failed"          internal error
 
@@ -82,6 +83,7 @@
     "unknown-volume"  no volume with that id in the list
     "unsupported"     the volume is not removable, or not mounted (a filesystem we do not mount)
     "read-only"       the volume is mounted read-only
+    "busy"            its drive is being formatted
     "full"            the files do not fit (or the volume refused them for lack of space)
     "invalid"         an unsafe or unknown file name, more than 4 files, more than 1 MiB in all, or no file
     "failed"          internal error (the volume refused the write for another reason)
@@ -92,10 +94,32 @@
     "unsupported"     the volume is not removable, or not mounted
     "invalid"         an empty id, a suffix that is not "." and 1 to 8 of a-z 0-9 (ListFiles), an unsafe
                       name or a max_bytes outside 1..1048576 (ReadFile)
+    "busy"            its drive is being formatted
     "not-found"       (ReadFile) no such file, or not a regular file (a symlink, a directory, a device)
     "too-large"       (ReadFile) the file is larger than max_bytes; nothing was read
     "not-text"        (ReadFile) the content is not UTF-8
     "failed"          internal error (the directory or the file could not be read)
+
+  org.ruyaos.Devices1.Storage.Format status strings (RUY-56; also a drive's `refused` and GetFormat's `reason`).
+  Every one but "ok" as the answer of Format means that nothing on the drive was touched:
+    "ok"              the format has started; GetFormat and FormatChanged say how it ends
+    "invalid"         a malformed argument: an empty token or filesystem, a label outside the rules, a key in args
+    "unsupported"     a filesystem that cannot be made here, or a drive this service does not format (its disk is
+                      there more than once, or smaller than 16 MiB)
+    "changed"         the drive is not the one the token was given for: pulled, plugged in again, another
+                      drive in its place, its partitions changed, or a token that is not known (any more).
+                      Call ListFormatDrives again
+    "not-removable"   an internal drive
+    "system-drive"    the running system is on it, or it could not be found out which disks that uses
+    "read-only"       the drive is write-protected
+    "busy"            a format is running, something has a file open on the drive, or the drive is part of
+                      an unlocked encrypted device or an array
+    "forbidden"       the caller is not root and admin_id is not the active profile, that profile is no
+                      admin, nobody is signed in, or Profiles1 did not answer
+    "pin-required"    the admin has a PIN and none was given
+    "wrong-pin"       the PIN did not match; attempts_left says how many tries remain before lockout
+    "locked-out"      too many failures; retry_after_secs says when the next try is accepted
+    "failed"          internal error, or the drive could not be read or written (also: it was pulled meanwhile)
 
   org.ruyaos.Devices1.Time status strings (systemd-timedated, org.freedesktop.timedate1, behind it):
     "ok"         success (SetTimezone: the zone is set; TimezoneChanged follows)
@@ -934,6 +958,82 @@
     <signal name="VolumeScanChanged">
       <arg name="id" type="s"/>
     </signal>
+
+    <!--
+      The removable drives, for Format, sorted by id: whole drives, also a blank one and one with nothing
+      this service can read, which ListVolumes does not list. Without a medium (an empty card reader) and
+      optical ones left out. Reads only.
+
+      FormatDrive record (a{sv}), keys:
+        drive             s   the drive (the `drive` of ListVolumes)
+        token             s   names this drive as it is now, for Format; "" when `refused` is not "". It
+                              holds until the drive changes in any way, a format of it starts or the service
+                              starts again; the same drive, unchanged, keeps it
+        name              s   vendor and model, or "USB drive"
+        size_bytes        x   size of the whole drive
+        volumes           as  the ids of its volumes in ListVolumes
+        other_partitions  u   what else a format erases: partitions (or one filesystem or encrypted device
+                              without a partition table) that ListVolumes does not show
+        filesystems       as  what Format can make here: "exfat"
+        recommended       s   the one to offer first: "exfat" (it holds games and files of any size, and
+                              every PC reads it)
+        max_label         u   the longest label, in UTF-16 units
+        refused           s   "", or the status Format would answer now whatever it is given
+    -->
+    <method name="ListFormatDrives">
+      <arg name="drives" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!--
+      Erases the WHOLE drive `token` names, every partition of it, and makes one partition with one
+      empty filesystem. Nothing can be brought back by this service (it is a quick format: the data
+      blocks are not overwritten). filesystem is one of the drive's `filesystems`. label is 1 to
+      `max_label` UTF-16 units: no control or format character, no "/" or "\", not only spaces and not "."
+      or "..". args is for later: any key in it is "invalid".
+
+      Who may: root; and the shell while the active profile is an admin, with admin_id that profile's
+      id. When that profile has a PIN, admin_pin is it, every time; without one admin_pin is not read.
+      The PIN is checked last (Profiles1.VerifyAdmin), so a call that would be refused anyway costs no
+      attempt, and is never logged or kept. attempts_left and retry_after_secs are VerifyAdmin's, 0 otherwise.
+
+      Answers "ok" when the format has STARTED; the drive is unmounted, erased and written after that.
+      One format runs at a time and cannot be stopped. The drive is compared with the token three times:
+      at the call, before the unmount and right before the erase. Until it ended the drive's volumes
+      stay in ListVolumes, not mounted, and every other call for them answers "busy"; afterwards the new volume
+      is mounted and announced (VolumeAdded, VolumesChanged), then FormatChanged is sent. Never ejects.
+
+      This service does not know about games: the caller refuses while a job or a game uses the drive.
+    -->
+    <method name="Format">
+      <arg name="token" type="s" direction="in"/>
+      <arg name="filesystem" type="s" direction="in"/>
+      <arg name="label" type="s" direction="in"/>
+      <arg name="admin_id" type="s" direction="in"/>
+      <arg name="admin_pin" type="s" direction="in"/>
+      <arg name="args" type="a{sv}" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="attempts_left" type="u" direction="out"/>
+      <arg name="retry_after_secs" type="u" direction="out"/>
+    </method>
+
+    <!--
+      The format that runs, or how the last one since the service started ended.
+
+      FormatState record (a{sv}), keys:
+        state    s   "idle" (none since the start) | "working" | "ok" | "failed"
+        drive    s   the drive it is about, "" while idle
+        reason   s   for "failed" one of Format's statuses ("busy", "changed", "failed", ...), else ""
+        erased   b   for "failed": false when nothing on the drive was changed (it is mounted again as it was),
+                     true when the erase had begun: what was on the drive is gone, and nothing on it
+                     is mounted. True for "ok"
+        volume   s   for "ok" the id of the new volume in ListVolumes, else ""
+    -->
+    <method name="GetFormat">
+      <arg name="format" type="a{sv}" direction="out"/>
+    </method>
+
+    <!-- A format started or ended; call GetFormat. -->
+    <signal name="FormatChanged"/>
 
     <!-- A volume appeared, disappeared or changed (mounted, free space, ...); call ListVolumes again. -->
     <signal name="VolumesChanged"/>

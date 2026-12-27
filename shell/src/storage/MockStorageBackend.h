@@ -38,6 +38,12 @@ public:
     void cancelScan(const QString &id) override;
     void listFiles(const QString &id, const QString &suffix) override;
     void readFile(const QString &id, const QString &name, quint32 maxBytes) override;
+    void refreshFormatDrives() override;
+    void refreshFormat() override;
+    // The rules of services/ruya-devices/src/format.rs, as far as a screen meets them: a token is of the drive as it was
+    // (any change of its volumes gives another one), one format at a time, the PIN last. The admin is the mock's Player One.
+    void format(const QString &token, const QString &filesystem, const QString &label, const QString &adminId,
+                const QString &adminPin) override;
 
     // Files on a mock volume (RUY-42): a file at the top of it (`modified` in seconds since 1970);
     // the files a saveReport() wrote are there too. setReadStatus makes later readFile() calls
@@ -47,6 +53,10 @@ public:
     QStringList readCalls() const { return m_readCalls; }
 
     // Tests only.
+    void plugBlank(bool present) { m_blank = present; }
+    void holdFormat(bool hold);
+    void failFormat(const QString &reason, bool erased);
+    void refreshFormatDrivesDelayed(int ms);
     // While held a scan stays "running" (a walk takes seconds); releasing finishes the running one.
     void holdScan(bool hold);
     void scanElsewhere(const QString &id) { m_scanning = id; }
@@ -107,6 +117,10 @@ private:
     void finishScan(const QString &id);
     void dropScans(const QString &drive); // the drive left: its volumes' scans go
     VolumeScan contentFor(const QString &id) const;
+    QList<FormatDrive> formatDrives() const;
+    void finishFormat();
+    void setFormatState(const FormatState &state);
+    bool formatting(const QString &id) const; // the volume's drive is being formatted
     void answer(const QString &op, const QString &id, const QString &status);
     int indexOf(const QString &id) const;
 
@@ -129,6 +143,13 @@ private:
     QHash<QString, QMap<QString, MockFile>> m_files; // by volume id, then name
     QString m_readStatus;
     QStringList m_readCalls; // "<id>/<name>"
+    bool m_blank = false;
+    bool m_holdFormat = false;
+    FormatState m_format;
+    QString m_formatLabel;
+    FormatState m_formatFailure; // how the next format ends, when its reason is not ""
+    int m_pinTries = 5;
+    int m_formats = 0; // how many went well: each gives its drive a new filesystem id
     int m_delay = 0;
     int m_pending = 0;
     QHash<QString, VolumeScan> m_scans;

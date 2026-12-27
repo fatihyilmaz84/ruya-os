@@ -24,12 +24,17 @@ public:
     void cancelScan(const QString &id) override;
     void listFiles(const QString &id, const QString &suffix) override;
     void readFile(const QString &id, const QString &name, quint32 maxBytes) override;
+    void refreshFormatDrives() override;
+    void refreshFormat() override;
+    void format(const QString &token, const QString &filesystem, const QString &label, const QString &adminId,
+                const QString &adminPin) override;
 
 private slots:
     void onVolumesChanged();
     void onUsageChanged();
     void onVolumeAdded(const QString &id);
     void onScanChanged(const QString &id);
+    void onFormatChanged();
 
 private:
     void readScan(const QString &id);

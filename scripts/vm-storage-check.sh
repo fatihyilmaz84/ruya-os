@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: baseline busy eject format gone meject mformat mounted mplugged plugged scan security watch
+# modes: baseline busy eject fmtrefuse fmtservice format gone meject mformat mounted mplugged plugged scan security watch
 # Checks Devices1.Storage (udisks2, T-174) inside a running VM. Normally driven from the host by
 # scripts/vm-storage-check.ps1, which hot-plugs a USB stick through the QEMU monitor
 # (device_add usb-storage) between these steps. Run as root in the guest:
@@ -34,6 +34,12 @@
 #              nosuid,nodev,noexec, the ext2 one listed as "unknown" and not mounted, one
 #              VolumeAdded per partition, VolumeAdded before VolumesChanged
 #   meject     Eject of one partition takes the whole drive off: all three leave the list
+#   fmtservice (RUY-56) Devices1.Storage.Format on the one USB drive that is attached, whatever is on it (blank, or with
+#              partitions): "ok" means started, GetFormat ends ok, one exFAT with the Turkish label, a new UUID, one
+#              partition of type 7 in an MBR, mounted nosuid,nodev,noexec for the group ruya-media, writable, announced
+#   fmtrefuse  after fmtservice: every refusal leaves the stick as it was (a checksum of all but its first 2 MiB, where the
+#              filesystem marks itself mounted, and its UUID): bad arguments, nobody, a wrong admin, an open file (busy, mounted
+#              again), the system's disk, and the token of before a replug
 #   security   systemd-analyze --user security ruya-devices
 set -u
 svc=org.ruyaos.Devices1
@@ -65,6 +71,24 @@ polkit_expect() { # polkit_expect <action-id> <pid> <allow|deny> <text>; T-193
         # other code (127, 126, a crash) means pkcheck itself broke and proves nothing.
         if [ "$rc" = 1 ]; then ok "$text (exit 1)"; elif [ "$rc" = 0 ]; then bad "polkit allows $action, it must not"; else bad "polkit verdict for $action: exit $rc (want 1, not authorized)"; fi
     fi
+}
+
+# What the rule 50-ruyaos-storage.rules allows ruya-shell. Every other udisks2 action there is, is refused (NO), including
+# what udisks2's default policy would allow an active session: unlocking, loop devices.
+udisks_allowed="filesystem-mount filesystem-mount-other-seat eject-media eject-media-other-seat power-off-drive power-off-drive-other-seat modify-device modify-device-other-seat"
+polkit_all() { # polkit_all <pid>
+    local a found=" "
+    for a in $(pkaction 2>/dev/null | sed -n 's/^org\.freedesktop\.udisks2\.//p'); do
+        found="$found$a "
+        case " $udisks_allowed " in
+        *" $a "*) polkit_expect "org.freedesktop.udisks2.$a" "$1" allow "polkit allows ruya-devices: $a" ;;
+        *) polkit_expect "org.freedesktop.udisks2.$a" "$1" deny "polkit does not allow ruya-devices: $a" ;;
+        esac
+    done
+    # The list was read, and holds what matters most.
+    for a in $udisks_allowed modify-device-system filesystem-mount-system filesystem-unmount-others; do
+        case "$found" in *" $a "*) ;; *) bad "pkaction does not list org.freedesktop.udisks2.$a" ;; esac
+    done
 }
 
 list() { busctl --system call "$svc" "$path" "$st" ListVolumes; }
@@ -99,7 +123,8 @@ field_of() { list_json 2>/dev/null | python3 -c "$vol_field_py" "$1" "$2" 2>/dev
 stick_id() { field_of "$label" id; }
 # One field of the stick's dictionary.
 field() { field_of "$label" "$1"; }
-usb_disk() { lsblk -dno NAME,TRAN | awk '$2=="usb" {print "/dev/" $1}' | head -1; }
+dev="${STORAGE_DEV:-/dev}"; sys="${STORAGE_SYS:-/sys}"   # the host fixtures have their own
+usb_disk() { lsblk -dno NAME,TRAN | awk -v dev="$dev" '$2=="usb" {print dev "/" $1}' | head -1; }
 
 baseline() {
     echo "--- baseline: the service and its permissions"
@@ -112,14 +137,7 @@ baseline() {
     pid="$(pgrep -u ruya-shell -x ruya-devices | head -1)"
     if [ -z "$pid" ]; then bad "no ruya-devices process"; else
         # pkcheck: exit 0 = authorized without a prompt, 1 = not authorized, 2 = would ask for a password.
-        for a in filesystem-mount eject-media power-off-drive; do
-            polkit_expect "org.freedesktop.udisks2.$a" "$pid" allow "polkit allows ruya-devices: $a"
-        done
-        # Everything else is refused by the rule (NO), including what udisks2's default policy
-        # would allow an active session: formatting, unlocking, loop devices.
-        for a in filesystem-mount-system filesystem-unmount-others filesystem-fstab modify-device modify-device-system encrypted-unlock loop-setup rescan; do
-            polkit_expect "org.freedesktop.udisks2.$a" "$pid" deny "polkit does not allow ruya-devices: $a"
-        done
+        polkit_all "$pid"
     fi
     echo "ListVolumes (no stick yet):"; list
     # An empty answer below only means "no stick" if the reply parsed: a failed call or unparsable JSON is a FAIL.
@@ -331,6 +349,126 @@ eject() {
     pkill -f "busctl --system monitor $svc" 2>/dev/null
 }
 
+# --- formatting (RUY-56) ---
+fmt_label="Küçük İş"
+fmt_call() { busctl --system call "$svc" "$path" "$st" Format 'sssssa{sv}' "$@" 2>&1; }   # as root: no PIN
+# fmt_drive KEY: a field of the one removable drive that may be formatted; fails unless there is exactly one.
+fmt_drive_py='
+import json, sys
+rows = [d for d in json.load(sys.stdin)["data"][0] if d["refused"]["data"] == ""]
+if len(rows) != 1:
+    sys.exit(1)
+x = rows[0][sys.argv[1]]["data"]
+print(" ".join(x) if isinstance(x, list) else x)
+'
+fmt_drive() { busctl --system --json=short call "$svc" "$path" "$st" ListFormatDrives 2>/dev/null | python3 -c "$fmt_drive_py" "$1" 2>/dev/null; }
+fmt_state_py='
+import json, sys
+x = json.load(sys.stdin)["data"][0][sys.argv[1]]["data"]
+print(str(x).lower() if isinstance(x, bool) else x)
+'
+fmt_state() { busctl --system --json=short call "$svc" "$path" "$st" GetFormat 2>/dev/null | python3 -c "$fmt_state_py" "$1" 2>/dev/null; }
+fmt_tries="${STORAGE_FORMAT_TRIES:-120}"
+fmt_wait() { # until the format ended; prints "<state> <reason> <erased>"
+    local n=0 s
+    while s="$(fmt_state state)"; [ "$s" != ok ] && [ "$s" != failed ] && [ "$n" -lt "$fmt_tries" ]; do sleep 1; n=$((n + 1)); done
+    echo "$s $(fmt_state reason) $(fmt_state erased)"
+}
+fmt_ready() { # waits for the drive; its token
+    local n=0 t
+    while t="$(fmt_drive token)"; [ -z "$t" ] && [ "$n" -lt "$mounted_tries" ]; do sleep 1; n=$((n + 1)); done
+    echo "$t"
+}
+fmt_refused() { # fmt_refused <text> <wanted status> <Format arguments>
+    local text="$1" want="$2" r; shift 2
+    r="$(fmt_call "$@")"
+    [ "$r" = "suu \"$want\" 0 0" ] && ok "Format: $text: $want" || bad "Format: $text answered '$r' (want $want)"
+}
+
+fmtservice() {
+    echo "--- fmtservice: the service formats the attached drive"
+    token="$(fmt_ready)"; disk="$(usb_disk)"
+    if [ -z "$token" ] || [ -z "$disk" ]; then bad "no drive to format"; busctl --system call "$svc" "$path" "$st" ListFormatDrives; return; fi
+    parts="$(lsblk -nro TYPE "$disk" | grep -c '^part$')"; shown="$(fmt_drive volumes | wc -w)"; others="$(fmt_drive other_partitions)"
+    echo "$disk: $parts partitions, $shown volumes listed, $others others; $(fmt_drive name), $(fmt_drive size_bytes) bytes"
+    if [ "$parts" -gt 0 ]; then
+        [ $(( shown + others )) = "$parts" ] && ok "volumes and other_partitions are all $parts partitions" || bad "$shown volumes and $others others of $parts partitions"
+    else
+        [ $(( shown + others )) -le 1 ] && ok "a drive without partitions is listed" || bad "$shown volumes and $others others without a partition"
+    fi
+    [ "$(fmt_drive size_bytes)" = "$(blockdev --getsize64 "$disk")" ] && ok "size_bytes is the whole drive's" || bad "size_bytes $(fmt_drive size_bytes)"
+    [ "$(fmt_drive filesystems)" = exfat ] && ok "exFAT can be made" || bad "filesystems '$(fmt_drive filesystems)'"
+    old="$(blkid -p -o value -s UUID "$disk" "$disk"[0-9]* 2>/dev/null)"
+    before="$(fmt_state state)"; seq="$(cat "$sys/block/${disk##*/}/diskseq")"
+    nohup busctl --system monitor "$svc" > "$log" 2>&1 &
+    monitor=$!; sleep 1
+    r="$(fmt_call "$token" exfat "$fmt_label" "" "" 0)"
+    [ "$r" = 'suu "ok" 0 0' ] && ok "Format answers ok: it has started (GetFormat was $before)" || { bad "Format answered '$r'"; kill "$monitor"; return; }
+    end="$(fmt_wait)"; sleep 1; kill "$monitor" 2>/dev/null
+    [ "$end" = "ok  true" ] && ok "GetFormat: ok, erased" || { bad "GetFormat ended '$end'"; return; }
+    [ "$(cat "$sys/block/${disk##*/}/diskseq")" = "$seq" ] && ok "the erase did not change the diskseq" || bad "another diskseq after the erase"
+    [ -n "$(fmt_state volume)" ] && [ "$(field_of "$fmt_label" id)" = "$(fmt_state volume)" ] && ok "the new volume is listed as '$fmt_label' and is GetFormat's" || { bad "volume '$(fmt_state volume)', listed '$(field_of "$fmt_label" id)'"; list; return; }
+    [ "$(field_of "$fmt_label" filesystem)" = exfat ] && ok "filesystem exfat" || bad "filesystem $(field_of "$fmt_label" filesystem)"
+    uuid="$(field_of "$fmt_label" fs_uuid)"
+    if [ -n "$uuid" ] && ! grep -qxF "$uuid" <<< "$old"; then ok "a new UUID: $uuid"; else bad "UUID '$uuid', before: '$old'"; fi
+    [ "$(lsblk -nro TYPE "$disk" | grep -c '^part$')" = 1 ] && [ "$(blkid -p -o value -s PTTYPE "$disk")" = dos ] && [ "$(lsblk -nrdo PARTTYPE "${disk}1")" = 0x7 ] && ok "an MBR with one partition of type 7" || bad "partitions: $(lsblk -nro NAME,TYPE,PARTTYPE "$disk" | tr '\n' ';')"
+    mp="$(field_of "$fmt_label" mount_point)"; opts=",$(findmnt -no OPTIONS "$mp" 2>/dev/null),"
+    echo "mounted at '$mp': $opts"
+    for o in nosuid nodev noexec "gid=$(getent group ruya-media | cut -d: -f3)" dmask=0002 fmask=0133; do
+        case "$opts" in *",$o,"*) ok "mounted $o";; *) bad "mount option $o missing";; esac
+    done
+    if echo hello > "$mp/test.txt" && sync && [ "$(cat "$mp/test.txt")" = hello ]; then ok "writing to it works"; else bad "cannot write to $mp"; fi
+    [ "$(grep -c "Member=FormatChanged" "$log")" = 2 ] && ok "FormatChanged at the start and at the end" || bad "FormatChanged count $(grep -c "Member=FormatChanged" "$log")"
+    added="$(grep -n "Member=VolumeAdded" "$log" | cut -d: -f1)"; last="$(grep -n "Member=FormatChanged" "$log" | tail -1 | cut -d: -f1)"
+    [ -n "$added" ] && [ "$(wc -w <<< "$added")" = 1 ] && [ "$added" -lt "${last:-0}" ] && ok "one VolumeAdded, before the last FormatChanged" || bad "VolumeAdded at '$added', FormatChanged at '$last'"
+    [ "$(fmt_drive other_partitions)" = 0 ] && [ "$(fmt_drive token)" != "$token" ] && ok "the drive has another token now" || bad "other_partitions '$(fmt_drive other_partitions)', token '$(fmt_drive token)'"
+}
+
+# What must not change: the UUID and all but the first 2 MiB (the partition starts at 1 MiB, and its boot region says whether
+# it is mounted).
+fmt_sum() { sync; echo "$(tail -c +2097153 "$1" | sha256sum | cut -d' ' -f1) $(blkid -p -o value -s UUID "${1}1")"; }
+
+fmtrefuse() {
+    echo "--- fmtrefuse: a refused format leaves the drive as it was"
+    token="$(fmt_ready)"; disk="$(usb_disk)"; mp="$(field_of "$fmt_label" mount_point)"
+    if [ -z "$token" ] || [ -z "$disk" ] || [ -z "$mp" ]; then bad "no drive from fmtservice"; return; fi
+    head -c 3000000 /dev/urandom > "$mp/keep.bin"
+    sum="$(fmt_sum "$disk")"
+    for l in "" "123456789012" "a/b" 'a\b' "$(printf 'a\nb')"; do fmt_refused "the label '$l'" invalid "$token" exfat "$l" "" "" 0; done
+    fmt_refused "no token" invalid "" exfat GAMES "" "" 0
+    fmt_refused "a key in args" invalid "$token" exfat GAMES "" "" 1 force b true
+    fmt_refused "ext4" unsupported "$token" ext4 GAMES "" "" 0
+    fmt_refused "a token nobody was given" changed 00000000000000000000000000000000 exfat GAMES "" "" 0
+    if out="$(runuser -u nobody -- busctl --system call "$svc" "$path" "$st" Format 'sssssa{sv}' "$token" exfat GAMES "" "" 0 2>&1)"; then bad "nobody could call Format: $out"; else ok "Format from nobody refused"; fi
+    r="$(as_shell busctl --system call "$svc" "$path" "$st" Format 'sssssa{sv}' "$token" exfat GAMES no-such-admin 0000 0 2>&1)"
+    [ "$r" = 'suu "forbidden" 0 0' ] && ok "ruya-shell without the active admin: forbidden" || bad "ruya-shell with a wrong admin answered '$r'"
+    # The system's own disk: not offered, or (started from USB) refused by name.
+    root="$(lsblk -nrso NAME,TYPE "$(findmnt -nro SOURCE /sysroot | sed 's/\[.*//')" | awk '$2 == "disk" {print $1}')"
+    offered="$(busctl --system --json=short call "$svc" "$path" "$st" ListFormatDrives | python3 -c '
+import json, sys
+print(sum(d["refused"]["data"] != "system-drive" for d in json.load(sys.stdin)["data"][0]))' 2>/dev/null)"
+    others="$(lsblk -dnro NAME,TRAN | awk -v root=" $(tr '\n' ' ' <<< "$root")" '$2 == "usb" && !index(root, " " $1 " ")' | wc -l)"
+    [ -n "$root" ] && [ -n "$offered" ] && [ "$offered" = "$others" ] && ok "the system's disk ($root) is not offered" || bad "$offered drives offered, $others USB disks beside the system's '$root'"
+    # A process with an open file: started, then busy, and mounted again.
+    sleep 600 < "$mp/keep.bin" & holder=$!
+    sleep 1
+    r="$(fmt_call "$token" exfat GAMES "" "" 0)"; end="$(fmt_wait)"
+    [ "$r" = 'suu "ok" 0 0' ] && [ "$end" = "failed busy false" ] && ok "an open file: failed, busy, nothing erased" || bad "an open file: '$r', then '$end'"
+    kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+    [ "$(field_of "$fmt_label" mounted)" = true ] && ok "mounted as before" || bad "not mounted after busy"
+    [ "$(fmt_sum "$disk")" = "$sum" ] && ok "the drive is unchanged" || bad "the drive changed"
+    # The same stick plugged in again: same serial, size and UUID, another attachment.
+    token="$(fmt_ready)"; name="${disk##*/}"; seq="$(cat "$sys/block/$name/diskseq")"
+    umount "$mp" && echo 1 > "$sys/block/$name/device/delete"
+    n=0; while [ -n "$(usb_disk)" ] && [ "$n" -lt 20 ]; do sleep 1; n=$((n + 1)); done
+    for h in "$sys"/class/scsi_host/host*/scan; do echo "- - -" > "$h"; done
+    new="$(fmt_ready)"; disk="$(usb_disk)"
+    if [ -z "$disk" ] || [ "$(cat "$sys/block/${disk##*/}/diskseq")" = "$seq" ]; then bad "the replug gave no new attachment"; return; fi
+    [ -n "$new" ] && [ "$new" != "$token" ] && ok "after a replug the drive has another token" || bad "token '$new' after a replug, '$token' before"
+    fmt_refused "the token of before the replug" changed "$token" exfat GAMES "" "" 0
+    [ "$(fmt_sum "$disk")" = "$sum" ] && ok "the drive is still unchanged" || bad "the drive changed after the replug"
+}
+
 part1=RUYAPART1
 part2=RUYAPART2
 rawpart=RUYARAW
@@ -431,8 +569,10 @@ plugged) plugged ;;
 scan) scan ;;
 busy) busy ;;
 eject) eject ;;
+fmtservice) fmtservice ;;
+fmtrefuse) fmtrefuse ;;
 security) as_shell systemd-analyze --user security ruya-devices --no-pager | tail -15 ;;
-*) echo "usage: $0 baseline|format|gone|watch|mounted|plugged|scan|busy|eject|mformat|mplugged|meject|security" >&2; exit 2 ;;
+*) echo "usage: $0 baseline|format|gone|watch|mounted|plugged|scan|busy|eject|mformat|mplugged|meject|fmtservice|fmtrefuse|security" >&2; exit 2 ;;
 esac
 if [ "$fail" = 0 ]; then
     echo "STEP OK: $step"
