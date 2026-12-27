@@ -1237,6 +1237,10 @@ Item {
             verify(hero.titleHeight >= hero.fullTitleHeight * Theme.typeTitle / Theme.typeHero - 0.5, "the title's line is at least typeTitle's")
             if (data.edge < 0.1)
                 compare(hero.titleHeight, hero.fullTitleHeight, "the title keeps its line where there is room")
+            if (hero.tight)             // wider before the title gives anything
+                compare(hero.width, tc.shell.width * (1 - 2 * data.edge))
+            if (data.scale === 200 && data.edge === 0.1)
+                verify(hero.tight, "200 % with a 10 % edge is the case that does not fit")
             if (shotsDir && data.edge !== 0) {
                 while (Notifications.model.count > 0)       // no toast over the hero, nor one in the other language
                     Notifications.dismiss(Notifications.model.get(0).toastId)
