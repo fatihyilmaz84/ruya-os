@@ -272,6 +272,31 @@ Item {
             verify(!part("importSheetIcon").visible, "no room for it at this size")
             compare(lines().length, 1, "nor for how many stayed")
         }
+        function test_why_it_ended_early_is_whole_data() {
+            const out = []
+            for (const language of ["en", "tr"]) {
+                for (const reason of ["interrupted", "drive-gone", "drive-read-only", "collection-failed", "brand-new-reason"])
+                    out.push({ tag: language + " " + reason, language: language, reason: reason })
+            }
+            return out
+        }
+        function test_why_it_ended_early_is_whole(data) {
+            start()
+            host.width = 1920
+            host.height = 1080
+            DeviceSettings.language = data.language
+            Display.setUiScale(200)
+            tryCompare(Theme, "uiScale", 2)
+            GameData.mockSetMove({ problems: ["source-changed", "in-use"].map(problem) })
+            GameData.mockJobFailure(data.reason)
+            show(run("to"), "result")
+            const why = part("importSheetResultLine"), row = part("importSheetProblem_0"), list = part("importSheetProblemList")
+            compare(why.text, lines()[0])
+            verify(!why.truncated, why.text)
+            tryVerify(() => row.activeFocus, 2000)
+            const at = row.mapToItem(list, 0, 0).y
+            verify(at >= -0.5 && at + row.height <= list.height + 0.5, "the first row is whole under it: " + [at, row.height, list.height])
+        }
         function test_the_console_has_no_room() {
             start()
             run("to")
@@ -618,8 +643,9 @@ Item {
             const shade = () => find("hintShade").mapToItem(null, 0, 0).y
             tryVerify(() => Math.abs(foot() - sheet().bandBottom) < 1, 1000, "it is as high as it can be")
             tryVerify(() => foot() <= shade() + 0.5, 1500, "clear of the shade")
+            const edge = foot()             // the sheet is emptied as it closes
             close()
-            tryVerify(() => foot() > shade() + 1, 1500, "the page has its shade again")
+            tryVerify(() => shade() < edge - 1, 1500, "the page has its shade again")
         }
         function look(shot) {
             host.width = 1920

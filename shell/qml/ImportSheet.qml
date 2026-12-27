@@ -699,6 +699,8 @@ FocusScope {
                         objectName: "importSheetResultLine"
                         width: headerText.width
                         elide: Text.ElideRight
+                        wrapMode: modelData.warn ? Text.Wrap : Text.NoWrap      // why it ended early is always whole
+                        maximumLineCount: modelData.warn ? 2 : 1
                         textFormat: Text.PlainText      // a drive's label
                         text: modelData.text
                         color: modelData.warn ? Theme.warningText : Theme.text

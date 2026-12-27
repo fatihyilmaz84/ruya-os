@@ -1358,7 +1358,7 @@ stay where they were"; then "Not moved" with file name and sentence, and "Not mo
 than are kept. To the console "To this console" / "Bu konsola", to a drive without a label "To the USB drive" / "USB sürücüye". None moved:
 "No games moved" / "Hiç oyun taşınmadı" with `info`. Ended early: `warning`, "The move did not finish" / "Taşıma tamamlanmadı", the reason in `warningText`, the place; no
 number of games that stayed, since after a stop it is only the least it can be, and "There were no problems." is not said when no file is listed. No longer kept: title "Result" / "Sonuç",
-"This result is no longer kept." / "Bu sonuç artık saklanmıyor.", Close. At 200 % there is no header glyph; a finished move gives up "4 games stay where they were", one that ended early its place.
+"This result is no longer kept." / "Bu sonuç artık saklanmıyor.", Close. At 200 % there is no header glyph; a finished move gives up "4 games stay where they were", one that ended early its place (its reason takes a second line when it needs one).
 
 **Notification of its end** (built, RUY-2331; *no board: words approved by the lead, 2026-12-27*)**.** The notification and toast as they are, glyph `usb`: the sheet's title ("116 games moved"; a check "212 games added"), kind
 `success`, `info` when there was nothing to move or add, `warning` when it ended early; under it "To SANDISK · 4 not moved" / "SANDISK sürücüsüne · 4 taşınmadı", a check "SANDISK · 3 not added" /
