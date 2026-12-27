@@ -80,7 +80,7 @@ foreach ($want in @("%pre --interpreter=/usr/bin/python3 --erroronfail", "# @DIS
 
 # 3. The script.
 $script = @(CodeLines $scriptFile | ForEach-Object { $_.Text }) -join "`n"
-if ($script -notmatch '"ignoredisk --only-use=" \+ path') { Fail "${scriptFile}: must hide every other drive (ignoredisk --only-use)" }
+if ($script -notmatch '"ignoredisk --only-use=" \+ name') { Fail "${scriptFile}: must hide every other drive (ignoredisk --only-use)" }
 if ($script -notmatch '(?m)^OUTPUT = "/tmp/ruya-disk\.ks"$') { Fail "${scriptFile}: OUTPUT must be the file the kickstart includes, /tmp/ruya-disk.ks" }
 
 # 4. No installer without the kickstart.
@@ -109,14 +109,14 @@ if ($SelfTest) {
         @{ Name = "--drives with a bracket wildcard"; File = "image/bib/extra.ks"; To = "clearpart --all --drives=sda,sd[bc]" },
         @{ Name = "a kickstart in a subfolder"; File = "image/bib/more/deep/disk.ks"; To = "clearpart --all" },
         @{ Name = "a kickstart with another file type"; File = "image/bib/snippet.inc"; To = "zerombr" },
-        @{ Name = "the script's clearpart without --drives"; File = $scriptFile; From = " --drives=`" + path"; To = "`"" },
+        @{ Name = "the script's clearpart without --drives"; File = $scriptFile; From = " --drives=`" + name"; To = "`"" },
         @{ Name = "zerombr"; File = $kickstartFile; From = "reboot --eject"; To = "zerombr`nreboot --eject" },
         @{ Name = "autopart"; File = $kickstartFile; From = "reboot --eject"; To = "autopart --nohome`nreboot --eject" },
         @{ Name = "a partition without a chosen drive"; File = $kickstartFile; From = "reboot --eject"; To = "part / --fstype=xfs --grow`nreboot --eject" },
         @{ Name = "no include"; File = $kickstartFile; From = "%include /tmp/ruya-disk.ks"; To = "" },
         @{ Name = "no script"; File = $kickstartFile; From = "# @DISK_SCRIPT@"; To = "" },
         @{ Name = "a failed script that does not end the installer"; File = $kickstartFile; From = " --erroronfail`n"; To = "`n" },
-        @{ Name = "other drives left visible"; File = $scriptFile; From = "`"ignoredisk --only-use=`" + path,"; To = "" },
+        @{ Name = "other drives left visible"; File = $scriptFile; From = "`"ignoredisk --only-use=`" + name,"; To = "" },
         @{ Name = "an installer type make-disk.sh lets through"; File = $makeDisk; From = "qcow2 | raw | anaconda-iso) ;;"; To = "qcow2 | raw | anaconda-iso | iso) ;;" }
     )
     $bad = 0

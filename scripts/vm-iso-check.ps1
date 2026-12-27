@@ -16,8 +16,7 @@
 # exactly these three drives in the list (not the stick), goes back once from the
 # confirmation, then chooses the middle drive and types YES. The two other drive files must have the
 # same SHA-256 before and after, and the chosen one must boot alone. The first and the middle drive
-# have the same serial number, so udev gives both the same by-id name and the installer has to name
-# the chosen one by its port. The drives pass discards on (discard=unmap), so a discard of a drive
+# have the same serial number: the installer must still keep them apart. The drives pass discards on (discard=unmap), so a discard of a drive
 # nobody chose changes its file too. Screenshots of the list and the
 # confirmation: output\iso-disk-list.ppm and output\iso-disk-confirm.ppm.
 param(

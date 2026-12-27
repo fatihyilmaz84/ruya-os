@@ -29,28 +29,21 @@ OUTPUT = "/tmp/ruya-disk.ks"
 # NAME is what makes lsblk nest partitions under their drive (children); without it the list is flat.
 # LABEL and MOUNTPOINTS are there to find the installer's own medium.
 LSBLK = ["lsblk", "--json", "--bytes", "--output", "NAME,KNAME,TYPE,SIZE,RO,RM,TRAN,MODEL,SERIAL,LABEL,MOUNTPOINTS"]
-# Every device's udev record: the only place that says which names each one claims.
-UDEV = ["udevadm", "info", "--export-db"]
 # The kernel command line, from the files Anaconda reads it from, in its order.
 CMDLINE_FILES = ("/proc/cmdline", "/run/install/cmdline", "/run/install/cmdline.d/*.conf", "/etc/cmdline")
 # Anaconda's rescue mode and nothing after it: it mounts nothing, opens a shell, and restarts.
 RESCUE = "rescue --nomount\n"
 
-# Only these names are drives. zram, loop, md, dm, sr, fd, nbd, ram and eMMC boot areas are not.
-DISK_NAME = re.compile(r"(sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme\d+n\d+|mmcblk\d+)")
+# Only these kernel names are drives. zram, loop, md, dm, sr, fd, nbd, ram and eMMC boot areas are not.
+# The kickstart names the drive by it, and Anaconda takes that as a pattern: letters and digits only.
+DISK_NAME = re.compile(r"(sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+)")
 EXTERNAL_TRANSPORTS = ("usb", "iscsi", "fc", "fcoe", "ieee1394")
 # Where the installer mounts what it runs from.
 MEDIUM_MOUNTS = ("/run/install/repo", "/run/install/isodir", "/run/install/source", "/run/initramfs/live")
-# The stable names of a drive, best first; by-path is the fallback when no by-id name is its alone.
-ID_PREFIXES = ("wwn-", "nvme-eui.", "nvme-uuid.", "nvme-", "ata-", "scsi-", "virtio-", "mmc-")
-# A name outside this never reaches the kickstart.
-SAFE_NAME = re.compile(r"[A-Za-z0-9._:+=@-]+")
 
 # Why a drive cannot be chosen, and what the person can do about it.
 TOO_SMALL = "too small, RuyaOS needs %d GB" % (MIN_DISK_BYTES // 10**9)
-NAMELESS = "the installer cannot name it safely and might erase another drive"
 DO_SIZE = "Put in a drive of at least %d GB." % (MIN_DISK_BYTES // 10**9)
-DO_PORT = "Connect it to another port in the computer and start again."
 NO_KEYBOARD = "The installer cannot read the keyboard. Connect one, then turn the computer off and on."
 
 
@@ -68,7 +61,7 @@ class Disk:
         self.size = 0
         self.model = ""
         self.serial = ""
-        self.path = None      # "disk/by-id/...", as the kickstart names it
+        self.sysfs = ""       # where the kernel has it: which device is under the name
         self.refusal = None   # why it cannot be chosen; None: it can
         self.action = None    # what the person can do about that
         self.twin = False     # another drive's serial number ends the same
@@ -124,37 +117,6 @@ def under(path, folders):
     return any(path == f or path.startswith(f + "/") for f in folders)
 
 
-def claimed_names(export):
-    """`udevadm info --export-db`: each name under /dev/disk and the block devices whose record claims it.
-    The link on disk points at only one of them; Anaconda takes every one that claims the name."""
-    claims = {}
-    for block in re.split(r"\n\s*\n", export):
-        values = dict(line[3:].split("=", 1) for line in block.splitlines() if line.startswith("E: ") and "=" in line)
-        if values.get("SUBSYSTEM") == "block" and values.get("DEVNAME"):
-            for link in values.get("DEVLINKS", "").split():
-                claims.setdefault(link, set()).add(values["DEVNAME"].rsplit("/", 1)[-1])
-    return claims
-
-
-def stable_path(name, claims):
-    """A name that this drive alone claims: by-id, else by-path, else None."""
-    by_id, by_path = [], []
-    for link, claimants in claims.items():
-        folder, _, leaf = link.rpartition("/")
-        if claimants != {name} or not SAFE_NAME.fullmatch(leaf) or re.search(r"-part\d+$", leaf):
-            continue
-        if folder == "/dev/disk/by-id" and leaf.startswith(ID_PREFIXES):
-            rank = next(i for i, prefix in enumerate(ID_PREFIXES) if leaf.startswith(prefix))
-            by_id.append((rank, leaf))
-        elif folder == "/dev/disk/by-path":
-            by_path.append(leaf)
-    if by_id:
-        return "disk/by-id/" + min(by_id)[1]
-    if by_path:
-        return "disk/by-path/" + min(by_path)
-    return None
-
-
 def is_internal(device, sd_cards, external):
     name = device.get("kname") or ""
     return bool(device.get("type") == "disk" and DISK_NAME.fullmatch(name)
@@ -189,7 +151,6 @@ def analyse(facts):
     internal = [device for device in tree
                 if is_internal(device, facts["sd_cards"], facts["external"]) and device["kname"] not in medium]
     internal.sort(key=lambda d: (len(d["kname"]), d["kname"]))
-    claims = claimed_names(facts["udev"])
 
     disks = []
     for device in internal:
@@ -197,11 +158,9 @@ def analyse(facts):
         disk.size = int(device["size"])
         disk.model = clean(device.get("model"))
         disk.serial = serial_of(device)
-        disk.path = stable_path(disk.name, claims)
+        disk.sysfs = facts["sysfs"].get(disk.name, "")
         if disk.size < MIN_DISK_BYTES:
             disk.refusal, disk.action = TOO_SMALL, DO_SIZE
-        elif disk.path is None:
-            disk.refusal, disk.action = NAMELESS, DO_PORT
         disks.append(disk)
     for disk in disks:
         disk.twin = bool(disk.serial) and sum(d.serial_end() == disk.serial_end() for d in disks) > 1
@@ -254,16 +213,16 @@ def refused_entry(disk):
 
 def kickstart(disk):
     """The drive commands for the one chosen drive. ignoredisk hides every other drive from Anaconda."""
-    path = disk.path
-    if not path or not SAFE_NAME.fullmatch(path.rsplit("/", 1)[-1]):
-        raise Stop("no-name", "The drive has no stable name. Restart to try again.")
+    name = disk.name
+    if not DISK_NAME.fullmatch(name):
+        raise Stop("no-name", "The installer does not know the drive's name. Restart to try again.")
     return "".join(line + "\n" for line in (
-        "ignoredisk --only-use=" + path,
-        "clearpart --all --initlabel --disklabel=gpt --drives=" + path,
-        "bootloader --boot-drive=" + path,
+        "ignoredisk --only-use=" + name,
+        "clearpart --all --initlabel --disklabel=gpt --drives=" + name,
+        "bootloader --boot-drive=" + name,
         "reqpart --add-boot",
-        "part /boot --fstype=xfs --size=2048 --ondisk=" + path,
-        "part / --fstype=xfs --grow --ondisk=" + path,
+        "part /boot --fstype=xfs --size=2048 --ondisk=" + name,
+        "part / --fstype=xfs --grow --ondisk=" + name,
     ))
 
 
@@ -303,10 +262,10 @@ def choose(disks, console):
 
 
 def check_again(chosen, disks):
-    """The drive the kickstart will name is still the one that was chosen (sda and sdb can swap)."""
-    # analyse() names a drive only by a name it alone claims, so a twin that turned up changes the path.
-    now = [d for d in disks if d.path == chosen.path and d.refusal is None]
-    if len(now) != 1 or (now[0].size, now[0].serial, now[0].model) != (chosen.size, chosen.serial, chosen.model):
+    """The drive under the chosen kernel name is still the one that was chosen (sda and sdb can swap)."""
+    now = [d for d in disks if d.name == chosen.name and d.refusal is None]
+    if len(now) != 1 or ((now[0].size, now[0].model, now[0].serial, now[0].sysfs) !=
+                         (chosen.size, chosen.model, chosen.serial, chosen.sysfs)):
         raise Stop("changed", "The drives changed while the installer was working. Do not plug in or unplug "
                               "drives. Restart to try again.")
 
@@ -364,14 +323,13 @@ def gather():
     """What analyse() needs, read from the running installer. Reads only."""
     subprocess.run(["udevadm", "settle", "--timeout=60"], check=False)
     lsblk = output_of(LSBLK)
-    udev = output_of(UDEV)
     names = os.listdir("/sys/block")
     return {
         "lsblk": lsblk,
-        "udev": udev,
         "cmdline": read_cmdline(),
         "sd_cards": {n for n in names if read_text("/sys/block/%s/device/type" % n) == "SD"},
         "external": {n for n in names if is_external(n)},
+        "sysfs": {n: os.path.realpath("/sys/block/" + n) for n in names},
     }
 
 
