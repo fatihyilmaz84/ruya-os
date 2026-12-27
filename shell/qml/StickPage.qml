@@ -10,17 +10,10 @@ import RuyaShell
 // Right, a pane: Inner, Outer and Anti dead zone, Response curve, Sensitivity, Invert up and down,
 // Reset this stick. Every change saves at once (a held slider 300 ms after its last step) and the
 // plots follow every step; a refused save puts the stored value back (GameControls).
-Page {
+PadControlsPage {
     id: page
 
-    shadeOnBand: true
-
-    readonly property string padId: String((params ?? {}).id ?? "")
     readonly property string side: (params ?? {}).side === "right" ? "right" : "left"
-    readonly property var pad: GameControls.padFor(padId)
-    // The hint bar draws this pad's buttons (RUY-41).
-    glyphFamily: pad ? pad.family : ""
-    glyphConfirmMode: String(Input.confirmButtons[padId] ?? "family")
     readonly property var settings: GameControls.stick(side)
     // The left stick's arrow keys are held while its test runs (06 §11.1), so trying it does not move
     // the focus; the right stick sends none.

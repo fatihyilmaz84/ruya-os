@@ -10,17 +10,9 @@ import RuyaShell
 // the focus, and once the change is saved a toast says "<name> now acts as <target>". Pressing the
 // button it already acts as changes nothing. No pad: the rows are dimmed and Accept says "Connect a
 // controller first.". Back (or Left) closes the page.
-Page {
+PadControlsPage {
     id: page
 
-    shadeOnBand: true
-
-    readonly property string padId: String((params ?? {}).id ?? "")
-    readonly property var pad: GameControls.padFor(padId)
-    // The hint bar draws this pad's buttons (RUY-41).
-    glyphFamily: pad ? pad.family : ""
-    glyphConfirmMode: String(Input.confirmButtons[padId] ?? "family")
-    readonly property string family: pad ? pad.family : ""
 
     title: qsTr("Remap buttons")
     hints: body.hints

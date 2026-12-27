@@ -192,6 +192,15 @@ Item {
                 tryVerify(() => find("page_" + key) === null, 3000)
             }
         }
+        function test_the_ramp_comes_back_when_a_card_goes() {
+            size({ lang: "en", scale: 100, edge: overscan })
+            ramp(true, "Home")
+            const card = openUninstall()[0]
+            ramp(false, "a card over Home")
+            card.destroy()
+            tc.shell.forceActiveFocus()
+            ramp(true, "Home again")
+        }
         // At 200 % with a 10 % edge the hero's buttons reach the ramp: it steps back, and the rows under the hero stay where they are.
         function test_the_shade_steps_back_under_the_hero_and_moves_no_row() {
             size({ lang: "en", scale: 200, edge: 0.1 })
@@ -211,7 +220,7 @@ Item {
         function test_every_page_says_where_the_shade_ends() {
             const files = source("../CMakeLists.txt").match(/qml\/\w+\.qml/g)
             const pages = files.filter(f => /(^|\n)Page[ \t]*\{/.test(source("../" + f)))
-            verify(pages.length >= 20, "the scan finds the pages: " + pages)
+            verify(pages.length >= 19, "the scan finds the pages: " + pages)
             compare(pages.filter(f => (source("../" + f).indexOf("shadeOnBand: true") >= 0) === (pictures.indexOf(f.slice(4, -4)) >= 0))
                          .map(f => f.slice(4, -4)), [], "a page with rows declares shadeOnBand, one with pictures is listed here")
         }
