@@ -743,8 +743,10 @@ Item {
             show(id, "result")
             const panel = part("importSheetPanel"), foot = () => panel.mapToItem(null, 0, panel.height).y
             const shade = () => find("hintShade").mapToItem(null, 0, 0).y
+            // Once its rows are laid out it reaches into the shade as a page has it.
+            tryVerify(() => foot() > sheet().bandBottom - Theme.spaceXxl * sheet().u + 2, 1500, "low enough to be dimmed")
             tryVerify(() => foot() <= shade() + 0.5, 1500, "clear of the shade")
-            const edge = foot()             // it reaches into the page's shade; the sheet is emptied as it closes
+            const edge = foot()             // the sheet is emptied as it closes
             close()
             tryVerify(() => shade() < edge - 1, 1500, "the page has its shade again")
         }
