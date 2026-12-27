@@ -125,6 +125,64 @@ Item {
             return findChild(row, "jobLine").text
         }
 
+        // ---- the hint shade (RUY-2318, 04 §2 "Hint shade") -------------------------------------------
+
+        // The tabs of rows end the shade on the hint band, so no focused row is under it at any size; the library's
+        // covers run under its ramp.
+        function test_rows_are_clear_of_the_shade_data() {
+            const out = []
+            for (const scale of [1, 1.5, 2])
+                for (const edge of [0, 0.05, 0.1])
+                    out.push({ tag: scale * 100 + ", edge " + edge * 100, scale: scale, edge: edge })
+            return out
+        }
+        function test_rows_are_clear_of_the_shade(data) {
+            drive({ ids: [alpha] })
+            job({})
+            ended("m0", { status: "cancelled", moved: 3 })
+            const app = makeApp()
+            hooks.setSafeArea(data.edge)
+            hooks.setUiScale(data.scale)
+            const shade = child(app, "hintShade")
+            const foot = item => item.mapToItem(app, 0, item.height).y
+            tryVerify(() => shade.rise > 0, 2000, "the library's covers run under the ramp")
+            for (const title of ["Storage", "Import", "Settings"]) {
+                keyClick(Qt.Key_PageDown)
+                compare(app.page.title, title)
+                tryCompare(shade, "rise", 0)
+                let last = null
+                for (let i = 0; i < 30; ++i) {
+                    const item = app.Window.activeFocusItem
+                    if (item === last)
+                        break
+                    last = item
+                    tryVerify(() => foot(item) <= shade.mapToItem(app, 0, 0).y + 0.5, 2000,
+                              title + ": " + item.objectName + " ends at " + Math.round(foot(item)) + ", the shade starts at "
+                              + Math.round(shade.mapToItem(app, 0, 0).y))
+                    keyClick(Qt.Key_Down)
+                }
+                verify(last !== null)
+            }
+            hooks.setUiScale(1)
+            hooks.setSafeArea(0.05)
+        }
+
+        // The longest sentence of an ended job is whole at the largest UI size with a 10 % edge.
+        function test_a_long_end_of_a_job_is_whole() {
+            job({ state: "finished", status: "failed", reason: "collection-failed", moved: 1214, finished: now - 300 })
+            const app = makeApp()
+            hooks.setSafeArea(0.1)
+            hooks.setUiScale(2)
+            openStorage(app)
+            const rows = jobRows(app, "endedJobs")
+            compare(rows.length, 1)
+            const line = findChild(rows[0], "jobLine")
+            verify(line.text.indexOf("1,214") >= 0, line.text)
+            tryVerify(() => !line.truncated && line.parent.height <= rows[0].height, 2000, "whole: " + line.text)
+            hooks.setUiScale(1)
+            hooks.setSafeArea(0.05)
+        }
+
         // ---- the places ------------------------------------------------------------------------------
 
         // The console, a drive that is there, one that is away and one that can't be written to: what each holds, and its room.

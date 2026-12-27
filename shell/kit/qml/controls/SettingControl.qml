@@ -44,6 +44,9 @@ FocusScope {
     // draw its own text in place of the label.
     property real cornerRadius: height / 2
     property bool labelVisible: true
+    // An action's label that is wider than the row takes a second line and is not cut (RUY-2318); where two do not do it
+    // (200 % with a wide screen edge) a third, and the row is higher for it. Not with a status line under it.
+    readonly property bool labelWraps: centered && !hasDetail && labelTail === ""
 
     // Where the label ends, so a subtype can place text after it (SliderRow's caption, T-312).
     readonly property real labelRight: labelText.x + labelText.width
@@ -144,7 +147,7 @@ FocusScope {
     readonly property bool focusable: true
 
     width: parent ? parent.width : 900 * u
-    height: Theme.rowHeight * u
+    height: Math.max(Theme.rowHeight * u, labelWraps ? labelText.implicitHeight + 2 * Theme.spaceXs * u : 0)
     // No activeFocusOnTab (T-190): the window's tab chain would move focus without the pane scrolling;
     // SettingsPane handles Tab / Shift+Tab itself, like Down / Up.
     Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }   // the pane's peek-row cue (T-185); instant under reduced motion
@@ -297,6 +300,9 @@ FocusScope {
         // A label that is wider than the row leaves elides (RUY-609); otherwise it stays whole.
         width: Math.min(implicitWidth, control.textWidth)
         elide: control.labelElide
+        wrapMode: control.labelWraps ? Text.Wrap : Text.NoWrap
+        maximumLineCount: control.labelWraps ? 3 : 1
+        horizontalAlignment: control.labelWraps ? Text.AlignHCenter : undefined
         textFormat: Text.PlainText      // a label can be a device's own name (Bluetooth, UPower): never markup
         text: control.labelTail === "" ? control.label : labelMetrics.elidedText + control.labelTail
         color: Qt.alpha(control.labelColor, control.dimmed ? Theme.disabledOpacity : 1)

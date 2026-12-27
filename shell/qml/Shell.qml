@@ -4218,7 +4218,7 @@ FocusScope {
     }
     // Whether what has the focus may take it down to the hint band (04 §2 "Hint shade"): the nearest item around it that
     // declares `shadeOnBand` (a page, a modal, a card, Home's hero) says so; with the focus outside them all, the page does.
-    readonly property bool shadeOnBand: {
+    readonly property bool shadeEndsOnBand: {
         if (systemPanel.open)
             return true
         for (let p = activeItem; p; p = p.parent) {
@@ -4307,7 +4307,7 @@ FocusScope {
         z: 29.5
         u: root.u
         marginY: root.marginY
-        rise: root.shadeOnBand ? 0 : Theme.shadeRise(root.u)
+        rise: root.shadeEndsOnBand ? 0 : Theme.shadeRise(root.u)
         Behavior on rise { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         hintBar: hintBar
     }

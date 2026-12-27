@@ -90,7 +90,7 @@ SettingControl {
         return parts.join(" · ")
     }
 
-    height: 140 * u // token-ok: component-local, 04 §5.6 "Import"
+    height: Math.max(140 * u, texts.height + 2 * Theme.spaceS * u) // token-ok: component-local, 04 §5.6 "Import"
     cornerRadius: Theme.radiusL * u
     labelVisible: false
     label: title
@@ -138,8 +138,8 @@ SettingControl {
         Text {
             objectName: "jobLine"
             width: parent.width
-            wrapMode: Text.Wrap             // why a job ended early and how far it came: two lines
-            maximumLineCount: 2
+            wrapMode: Text.Wrap             // why a job ended early and how far it came: never cut at a big UI size
+            maximumLineCount: 3
             elide: Text.ElideRight
             textFormat: Text.PlainText
             text: row.line

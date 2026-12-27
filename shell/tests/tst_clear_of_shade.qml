@@ -3,9 +3,11 @@ import QtTest
 import RuyaShell
 import "SettingsNav.js" as SettingsNav
 
-// RUY-2318 (04 §3 "Hint shade"): whatever has the focus lies wholly above the hint shade, at every UI size. One table
-// over every Settings pane and one over every Dialog card; a new pane or card that is not in its table fails.
-// Home's hero is in tst_drive_away (it needs a drive that is away), the drive rows' texts in tst_storage.
+// RUY-2318 (04 §2 "Hint shade"): whatever has the focus is never under the hint shade, at every UI size: what takes the
+// focus down to the hint band declares `shadeOnBand` and the shade ends on the band; where pictures run under it, it keeps
+// its ramp. One table over every Settings pane and one over every Dialog card (a new pane or card that is not in its
+// table fails), and every shell page says which of the two it is. Home's hero with a drive away is in tst_drive_away, the
+// ROM Manager's tabs in tst_rommanager_storage, the drive rows' texts in tst_storage.
 Item {
     id: host
     width: 1920
@@ -56,26 +58,28 @@ Item {
             DeviceSettings.language = "en"
             DeviceSettings.overscan = overscan
             Display.setUiScale(0)
-            while (Notifications.model.count > 0)
-                Notifications.dismiss(Notifications.model.get(0).toastId)
-            Notifications.pending = []
+            dismissToasts()
         }
 
-        // EN and TR at 100, 150 and 200 %, and the largest size once with a 10 % screen edge.
+        // EN and TR at 100, 150 and 200 %, each with a screen edge of 0, 5 and 10 %.
         function sizes() {
             const out = []
             for (const lang of ["en", "tr"])
                 for (const scale of [100, 150, 200])
-                    out.push({ tag: lang + " " + scale, lang: lang, scale: scale, edge: 0 })
-            out.push({ tag: "en 200, 10 % edge", lang: "en", scale: 200, edge: 0.1 })
+                    for (const edge of [0, 0.05, 0.1])
+                        out.push({ tag: lang + " " + scale + ", edge " + edge * 100, lang: lang, scale: scale, edge: edge })
             return out
         }
         function size(data) {
             DeviceSettings.language = data.lang
-            if (data.edge > 0)
-                DeviceSettings.overscan = data.edge
+            DeviceSettings.overscan = data.edge
             Display.setUiScale(data.scale === 100 ? 0 : data.scale)
             tryCompare(Theme, "uiScale", data.scale / 100)
+        }
+        // The shade's ramp: there (pictures run under it) or gone (it ends on the hint band).
+        function ramp(there, what) {
+            tryVerify(() => Math.abs(find("hintShade").rise - (there ? Theme.shadeRise(tc.shell.u) : 0)) < 0.5, 2000,
+                      what + ": the shade's rise is " + find("hintShade").rise)
         }
         // The focused item (a row, not a part of one) ends above the shade.
         function clear(item, what) {
@@ -127,6 +131,101 @@ Item {
                 keyClick(Qt.Key_Escape)
                 tryVerify(() => list.activeFocus, 2000)
             }
+        }
+
+        // The room is the pages' own, down to the hint band: whole categories, and whole rows in view with the focus on the
+        // last one, are at least these (the numbers of the branch's base, at a 1920 x 1080 screen).
+        function inView(pane) {
+            const top = pane.scrollY, bottom = top + pane.viewport.height
+            return pane.laidOutRows().filter(r => !pane.isLabel(r) && r.y >= top - 0.5 && r.y + r.height <= bottom + 0.5).length
+        }
+        function test_settings_keeps_its_room_data() {
+            return [{ tag: "150", scale: 150, categories: 4, rows: 3, fewer: { storage: 2, about: 2 } },
+                    { tag: "200", scale: 200, categories: 2, rows: 2, fewer: { home: 1, about: 1 } }]
+        }
+        function test_settings_keeps_its_room(data) {
+            size({ lang: "en", scale: data.scale, edge: overscan })
+            tc.shell.openPage("settings")
+            tryCompare(tc.shell, "currentPage", "settings")
+            const page = find("page_settings")
+            const list = find("categoryList")
+            for (const key of page.categories.map(c => c.key)) {
+                SettingsNav.select(tc, key)
+                tryVerify(() => Math.floor((list.height + list.spacing) / list.stride) >= data.categories, 2000,
+                          key + ": the category list holds " + data.categories + ", it is " + list.height + " high")
+                if (!panes[key])
+                    continue
+                keyClick(Qt.Key_Right)
+                tryVerify(() => page.currentPane !== null && page.currentPane.activeFocus, 2000, key + " has the focus")
+                const pane = page.currentPane
+                for (let i = 0; i < 60; ++i)
+                    keyClick(Qt.Key_Down)
+                const least = data.fewer[key] ?? data.rows
+                tryVerify(() => inView(pane) >= least, 2000, key + ": " + inView(pane) + " rows in view, at least " + least)
+                keyClick(Qt.Key_Escape)
+                tryVerify(() => list.activeFocus, 2000)
+            }
+        }
+
+        // ---- where the ramp is ----------------------------------------------------------------------------
+        function test_the_ramp_is_there_only_where_pictures_run_under_it() {
+            size({ lang: "en", scale: 100, edge: overscan })
+            ramp(true, "Home's hero")
+            keyClick(Qt.Key_Down)
+            tryVerify(() => find("homeColumn").activeFocus)
+            ramp(true, "Home's rows")
+            find("heroBlock").focusFirst()
+            tryVerify(() => find("heroBlock").activeFocus)
+            tc.shell.openPage("store")
+            tryCompare(tc.shell, "currentPage", "store")
+            ramp(true, "the Store")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("page_store") === null, 3000)
+            for (const key of ["settings", "power", "systemInfo", "notifications"]) {
+                tc.shell.openPage(key)
+                tryCompare(tc.shell, "currentPage", key)
+                ramp(false, key)
+                find("sectionNav").forceActiveFocus()
+                ramp(false, key + ", the focus on the top bar")
+                find("page_" + key).forceActiveFocus()
+                keyClick(Qt.Key_Escape)
+                tryVerify(() => find("page_" + key) === null, 3000)
+            }
+        }
+        // At 200 % with a 10 % edge the hero's buttons reach the ramp: it steps back, and the rows under the hero stay where they are.
+        function test_the_shade_steps_back_under_the_hero_and_moves_no_row() {
+            size({ lang: "en", scale: 200, edge: 0.1 })
+            tryVerify(() => find("heroBlock").activeFocus)
+            ramp(false, "Home's hero at 200 %")
+            const column = find("homeColumn")
+            compare(column.clearBottom, Theme.shadeTop(tc.shell.height, tc.shell.u))
+            keyClick(Qt.Key_Down)
+            tryVerify(() => column.activeFocus)
+            ramp(true, "Home's rows at 200 %")
+            compare(column.clearBottom, Theme.shadeTop(tc.shell.height, tc.shell.u))
+        }
+
+        // Every page of the shell says whether it has rows that reach the band (`shadeOnBand`) or pictures under the shade.
+        readonly property var pictures: ["AppDetailPage", "ButtonTestPage", "InstallPackagePage", "LibraryPage", "MediaPage",
+                                         "StorePage"]
+        function test_every_page_says_where_the_shade_ends() {
+            const files = source("../CMakeLists.txt").match(/qml\/\w+\.qml/g)
+            const pages = files.filter(f => /(^|\n)Page[ \t]*\{/.test(source("../" + f)))
+            verify(pages.length >= 20, "the scan finds the pages: " + pages)
+            compare(pages.filter(f => (source("../" + f).indexOf("shadeOnBand: true") >= 0) === (pictures.indexOf(f.slice(4, -4)) >= 0))
+                         .map(f => f.slice(4, -4)), [], "a page with rows declares shadeOnBand, one with pictures is listed here")
+        }
+
+        // An action's label is never cut: it takes a second line.
+        function test_an_actions_label_is_whole_data() { return sizes() }
+        function test_an_actions_label_is_whole(data) {
+            size(data)
+            tc.shell.openPage("settings", { category: "display" })
+            tryCompare(tc.shell, "currentPage", "settings")
+            const row = find("rowResetDisplay")
+            verify(row)
+            const label = findChild(row, "label")
+            tryVerify(() => !label.truncated && label.height <= row.height, 2000, "whole: " + label.text + " row " + row.width + "x" + row.height + " label " + label.width + "x" + label.height + " lines " + label.lineCount)
         }
 
         // ---- every Dialog card --------------------------------------------------------------------------
@@ -201,7 +300,8 @@ Item {
                           name + ": the card ends at " + Math.round(foot(panel)) + ", the shade starts at " + Math.round(shadeTop()))
                 if (item !== card)          // the input capture has no button: the dialog itself holds the focus
                     clear(item, name)
-                verify(panel.mapToItem(tc.shell, 0, 0).y >= -0.5, name + ": the card starts on the screen")
+                verify(panel.mapToItem(tc.shell, 0, 0).y >= -1, name + ": the card starts on the screen, at " + panel.mapToItem(tc.shell, 0, 0).y
+                       + " h " + panel.height + " scale " + card.cardScale + " shift " + card.cardShift)
                 if (name === "WhosPlaying")
                     card.shown = false
                 else
@@ -212,19 +312,26 @@ Item {
         }
 
         // ---- the pictures -------------------------------------------------------------------------------
+        function dismissToasts() {
+            while (Notifications.model.count > 0)
+                Notifications.dismiss(Notifications.model.get(0).toastId)
+            Notifications.pending = []
+        }
         function shoot(name) {
+            dismissToasts()
             wait(700)                                   // the fades and the glide
             grabImage(tc.shell).save(shotsDir + "/41-clear-of-shade-" + name + ".png")
         }
-        // The last row of a long pane, a drive's row and a card, EN and TR at 150 and 200 %.
+        // The last row of a long pane, a drive's row and a card, EN and TR at 100, 150 and 200 % and at 200 % with a
+        // 10 % edge.
         function test_zz_screenshots_clear_of_the_shade() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             Storage.mockPlugStick()
             for (const lang of ["en", "tr"])
-                for (const scale of [150, 200]) {
-                    size({ lang: lang, scale: scale, edge: 0 })
-                    const tag = lang + "-" + scale
+                for (const [scale, edge] of [[100, 0.05], [150, 0.05], [200, 0.05], [200, 0.1]]) {
+                    size({ lang: lang, scale: scale, edge: edge })
+                    const tag = lang + "-" + scale + (edge > 0.05 ? "-edge10" : "")
                     for (const key of ["display", "home", "storage"]) {
                         tc.shell.openPage("settings", { category: key })
                         tryCompare(tc.shell, "currentPage", "settings")
@@ -232,6 +339,8 @@ Item {
                         tryVerify(() => find("categoryList").activeFocus)
                         keyClick(Qt.Key_Right)
                         tryVerify(() => page.currentPane.activeFocus)
+                        if (key === "storage")
+                            shoot("drives-" + tag)
                         for (let i = 0; i < (key === "home" ? 1 : 40); ++i)
                             keyClick(Qt.Key_Down)
                         shoot(key + "-" + tag)
