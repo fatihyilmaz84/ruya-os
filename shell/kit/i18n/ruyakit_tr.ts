@@ -334,7 +334,7 @@
 <context>
     <name>ImportWords</name>
     <message>
-        <location filename="../qml/ImportWords.qml" line="+22"/>
+        <location filename="../qml/ImportWords.qml" line="+24"/>
         <source>Moving games</source>
         <translation>Oyunlar taşınıyor</translation>
     </message>
@@ -429,6 +429,24 @@
         <location line="+0"/>
         <source>The search stopped unexpectedly. Try again.</source>
         <translation>Arama beklenmedik şekilde durdu. Yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>To this console</source>
+        <comment>Where games are moved to</comment>
+        <translation>Bu konsola</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>To the USB drive</source>
+        <comment>Where games are moved to</comment>
+        <translation>USB sürücüye</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>To %1</source>
+        <comment>The drive games are moved to</comment>
+        <translation>%1 sürücüsüne</translation>
     </message>
     <message numerus="yes">
         <location line="+6"/>

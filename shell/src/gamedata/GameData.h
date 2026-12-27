@@ -87,7 +87,7 @@ public:
     Q_INVOKABLE quint64 importVolume(const QString &volume, const QString &owner, const QString &scan,
                                      const QStringList &systems);
     // ListJobs again (the book is replaced by the snapshot, brought up to date with the
-    // JobChanged that came after it was asked).
+    // JobChanged that came after it was asked). Answered by refreshJobsFinished, after `jobs` and `known` have changed.
     Q_INVOKABLE quint64 refreshJobs();
     // The files the job refused (JobProblems), at most 16; its `problems` and `duplicates` count them
     // all. Empty while it runs. Answered by jobProblemsFinished.
@@ -161,6 +161,8 @@ public:
     Q_INVOKABLE void mockSetDriveFacts(const QString &volume, const QVariantMap &facts);
     // What the next checks find beside the games: { added, bytes, duplicates, problems } (MockGameDataBackend::setCheck).
     Q_INVOKABLE void mockSetCheck(const QVariantMap &check);
+    // What the next moves can't move beside the games they take: { problems, total } (MockGameDataBackend::setMove).
+    Q_INVOKABLE void mockSetMove(const QVariantMap &move);
     // The free bytes of "internal" in ListLocations; a move to it that needs more is "no-space".
     Q_INVOKABLE void mockSetFree(double bytes);
     // The entries `ids` are open in an app: a move of one of them is "in-use".
@@ -196,6 +198,7 @@ signals:
     void cancelPreviewFinished(quint64 call, const QString &status);
     void scanFinished(const QString &scan);
     void importFinished(quint64 call, const QString &status, const QString &job);
+    void refreshJobsFinished(quint64 call, const QString &status);
     // The ScanProblem records { file, member, reason, code }: the problems, then the duplicates.
     void jobProblemsFinished(quint64 call, const QString &status, const QVariantList &problems);
     void cancelJobFinished(quint64 call, const QString &status);

@@ -36,9 +36,9 @@ import RuyaShell
 // waiting for an answer: no Platform.answerImport is sent, and `ended(status, job)` says how it ended (the words of the
 // answer: "ok" with the job, "cancelled", Import's refusal), so the page closes the sheet and takes its toast from here too.
 //
-// A local request with `result` (a finished Job record of GameData.jobs) and `drive` (its name) shows what that job did
-// (RUY-2296: a check of a drive's games, from Settings > Storage; an import's is RUY-2058): the "result" view, the header
-// from JobResult and the files that were not added, in the Problems view's rows. Its messages are "resultLoading",
+// A local request with `result` (the id of a finished job of GameData.jobs) shows what that job did (RUY-2296, RUY-2331: a move or
+// a check of a drive's games, opened by JobResultSheet; an import's is RUY-2058): the "result" view, the header from JobResult and
+// the games that were not moved or added, in the Problems view's rows. Its messages are "resultLoading",
 // "resultNone", "resultFailed" (Try again) and "resultGone". Nothing is scanned, and Back closes the sheet.
 //
 // Modal: every key is taken.
@@ -85,7 +85,7 @@ FocusScope {
     readonly property var drives: Storage.volumes.filter(v => v.removable === true && v.mounted === true)
 
     // What a finished job did, when the request is for that.
-    readonly property bool forResult: local && (request.result ?? null) !== null
+    readonly property bool forResult: local && (request.result ?? "") !== ""
     readonly property JobResult outcome: JobResult {}
 
     readonly property string liveView: {
@@ -261,9 +261,9 @@ FocusScope {
         case "unreadable": return qsTr("%1 can't be read.").arg(driveLabel)
         case "gone": return qsTr("The drive was unplugged.")
         case "resultLoading": return qsTr("Loading…")
-        case "resultNone": return qsTr("There were no problems.")
+        case "resultNone": return outcome.complete ? qsTr("There were no problems.") : ""     // the header says what went wrong
         case "resultFailed": return qsTr("The files can't be listed right now.")
-        case "resultGone": return qsTr("This result is no longer kept. Look for new games again.")
+        case "resultGone": return qsTr("This result is no longer kept.")
         }
         return ImportSession.reason === "busy" ? qsTr("The game library is busy. Try again in a moment.")
                                                : qsTr("Something went wrong. Try again.")
@@ -325,7 +325,7 @@ FocusScope {
         drive = ({})
         if (forResult) {
             step = "result"
-            outcome.open(request.result, request.drive ?? "")
+            outcome.open(request.result)
             return
         }
         if (names === null && namesCall === 0)
@@ -347,7 +347,7 @@ FocusScope {
         Sfx.select()
         importStatus = ""
         if (step === "result") {
-            outcome.open(outcome.job, outcome.drive)
+            outcome.open(outcome.jobId)
             return
         }
         const v = Storage.volumes.find(x => x.id === drive.id && x.removable === true && x.mounted === true)
@@ -608,10 +608,11 @@ FocusScope {
 
     // ---- geometry (pixels): the sheet 1296 u wide (capped by the screen minus `spaceXl` each side), from the top
     // safe-area edge, as high as its content up to the hint bar's band (54 to 962 at 1080p), as the access picker ----
-    readonly property real padding: Theme.spaceXl * u
+    readonly property real padding: (forResult && Theme.uiScale >= 2 ? Theme.spaceL : Theme.spaceXl) * u     // a result needs the room (04 §5.18)
     readonly property real sheetWidth: Math.min(1296 * u, width - 2 * Theme.spaceXl * u) // token-ok: the import sheet's width, 04 §5.6
     readonly property real bandTop: Theme.bandTop(height)
     readonly property real bandBottom: Theme.bandBottom(height, u)
+    readonly property bool fitAboveHints: true                  // it stands on the band: the shade under the hints ends there (Shell.cardOnBand)
     readonly property real sheetHeight: Math.min(bandBottom - bandTop, content.implicitHeight + 2 * padding)
     readonly property real rowHeight: 96 * u // token-ok: the import sheet's two-line row, 04 §5.6
     readonly property real rightWidth: 384 * u // token-ok: the import sheet's right column, 04 §5.6
@@ -651,9 +652,11 @@ FocusScope {
         Item {
             id: header
             width: parent.width
-            height: Math.max(Theme.iconL * sheet.u, headerText.implicitHeight)
+            readonly property bool withIcon: !(sheet.showsResult && Theme.uiScale >= 2)     // a result has no room for it there (04 §5.18)
+            height: Math.max(withIcon ? Theme.iconL * sheet.u : 0, headerText.implicitHeight)
             Icon {
                 objectName: "importSheetIcon"
+                visible: header.withIcon
                 anchors.verticalCenter: parent.verticalCenter
                 u: sheet.u
                 size: Theme.iconL
@@ -663,7 +666,7 @@ FocusScope {
             }
             Column {
                 id: headerText
-                x: (Theme.iconL + Theme.spaceM) * sheet.u
+                x: header.withIcon ? (Theme.iconL + Theme.spaceM) * sheet.u : 0
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width - x
                 spacing: Theme.spaceXxs * sheet.u
@@ -696,6 +699,8 @@ FocusScope {
                         objectName: "importSheetResultLine"
                         width: headerText.width
                         elide: Text.ElideRight
+                        wrapMode: modelData.whole ? Text.Wrap : Text.NoWrap     // why it ended early
+                        maximumLineCount: modelData.whole ? 2 : 1
                         textFormat: Text.PlainText      // a drive's label
                         text: modelData.text
                         color: modelData.warn ? Theme.warningText : Theme.text
@@ -1003,14 +1008,18 @@ FocusScope {
 
                 GroupLabel {
                     id: problemsLabel
+                    objectName: "importSheetProblemsLabel"
                     u: sheet.u
-                    text: sheet.showsResult ? sheet.outcome.listTitle : qsTr("Can't be imported")
+                    readonly property string words: sheet.showsResult ? sheet.outcome.listTitle : qsTr("Can't be imported")
+                    // Rows that no peek announces: the focused one's place among them does.
+                    text: !problemList.scrolls || problemList.peeks ? words
+                        : qsTr("%1 · %2 / %3", "A list's title, the focused row's place and the number of rows").arg(words).arg(problemList.currentIndex + 1).arg(problemList.count)
                 }
                 ProblemList {
                     id: problemList
                     objectName: "importSheetProblemList"
                     prefix: "importSheet"
-                    Accessible.name: problemsLabel.text
+                    Accessible.name: problemsLabel.words
                     width: parent.width
                     u: sheet.u
                     shown: sheet.shown
@@ -1028,11 +1037,11 @@ FocusScope {
                 Text {
                     id: moreLine
                     objectName: "importSheetProblemsMore"
-                    visible: !sheet.showsResult && sheet.problemsMore > 0
+                    visible: text !== ""
                     x: Theme.spaceL * sheet.u
                     width: parent.width - 2 * Theme.spaceL * sheet.u
                     textFormat: Text.PlainText
-                    text: qsTr("and %n more", "", sheet.problemsMore)
+                    text: sheet.showsResult ? sheet.outcome.rest : sheet.problemsMore > 0 ? qsTr("and %n more", "", sheet.problemsMore) : ""
                     color: Theme.text
                     font.pixelSize: Theme.typeCaption * sheet.u
                 }
@@ -1061,6 +1070,7 @@ FocusScope {
                 spacing: Theme.spaceXs * sheet.u
                 Text {
                     objectName: "importSheetMessageText"
+                    visible: text !== ""
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap

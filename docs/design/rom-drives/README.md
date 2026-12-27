@@ -101,10 +101,13 @@ drive name is "the drive". In Turkish a drive name never takes a suffix: "SANDIS
 | `name-not-allowed` | A file name can't be used on a drive. | Dosya adı bir sürücüde kullanılamaz. |
 | `source-changed` | Its files changed since it was added. Delete it, then import it again. | Eklendiğinden beri dosyaları değişmiş. Silip yeniden içe aktarın. |
 | `changed` | This game was changed meanwhile. Try again. | Bu oyun bu sırada değişti. Yeniden deneyin. |
-| `in-use` | *No words yet* (RUY-2307): it was opened while the others moved, so it stayed. | |
+| `in-use` | It was open, so it stayed where it is. | Açık olduğu için yerinde kaldı. |
 | `copy-failed` | It could not be copied. Try again. | Kopyalanamadı. Yeniden deneyin. |
 | `drive-gone` | The drive was unplugged. | Sürücünün bağlantısı kesildi. |
 | `drive-read-only` | The drive can't be written to. | Sürücüye yazılamıyor. |
+| any other | This game couldn't be moved. | Bu oyun taşınamadı. |
+
+To the console, `no-space` is "There was no room left on this console." / "Bu konsolda yer kalmadı."; on a drive without a label "… on the drive." / "Sürücüde yer kalmadı."
 
 **A folder that was not added** (`JobProblems` of a check)
 
@@ -145,7 +148,9 @@ long drive name no room in a toast.
 | `helper-failed` | The search stopped unexpectedly. Try again. | Arama beklenmedik şekilde durdu. Yeniden deneyin. |
 | `collection-failed` | The game library couldn't be saved. Restart the console, then try again. | Oyun kitaplığı kaydedilemedi. Konsolu yeniden başlatıp deneyin. |
 
-**Words of states without a board:** menu "Stop looking" / "Aramayı durdur"; after it the toast "Stopped. 3 games were
+**Words of states without a board:** a move that ended early "The move did not finish" / "Taşıma tamamlanmadı", one that moved nothing "No games moved" / "Hiç oyun taşınmadı"; a result
+that is no longer kept "This result is no longer kept." / "Bu sonuç artık saklanmıyor."; the notification of the end "To SANDISK · 4 not moved" /
+"SANDISK sürücüsüne · 4 taşınmadı", "SANDISK · 3 not added" / "SANDISK · 3 eklenmedi", with "Details" / "Ayrıntılar"; menu "Stop looking" / "Aramayı durdur"; after it the toast "Stopped. 3 games were
 added." / "Durduruldu. 3 oyun eklendi."; a search that did not end "The search did not finish" / "Oyun araması tamamlanmadı"; a
 drive that is away "Plug it in to play them" / "Oynamak için takın"; while a drive is set up "This can take a few minutes. Keep
 the drive connected." / "Bu birkaç dakika sürebilir. Sürücüyü çıkarmayın."; on the remove card "Use the drive for games again to

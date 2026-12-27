@@ -99,6 +99,10 @@ public:
     // `problems` (JobProblems' records), `total` (how many there are, when more than those), `duplicates`, and `added`
     // and `bytes` for games the collection does not hold. An empty map ends it.
     void setCheck(const QVariantMap &check) { m_check = check; }
+    // The next moves also could not move this, whether they end "ok" or fail: `problems` (JobProblems' records) and `total` (how
+    // many there are, when more than those). `moved`: how many games are at the target when one fails, 0 if not given. An empty
+    // map ends it.
+    void setMove(const QVariantMap &move) { m_move = move; }
     // The entries that are open in an app: Move of one of them is "in-use".
     void setOpen(const QStringList &ids) { m_open = ids; }
     // Something else fills the target of the next moves once they run: only `bytes` are left for their games; 0 ends it.
@@ -228,6 +232,7 @@ private:
     QVariantMap m_drives;
     QHash<QString, QVariantMap> m_driveFacts;
     QVariantMap m_check;
+    QVariantMap m_move;
     QList<DriveLocation> m_locations;
     int m_locationCount = 0;
     bool m_available = false;

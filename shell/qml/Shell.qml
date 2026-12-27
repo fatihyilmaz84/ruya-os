@@ -2184,7 +2184,8 @@ FocusScope {
     // id says: an app never runs a console action. The player goes to the app with it (RUY-2035).
     // The console's own actions run here: "restart" asks first (the power confirmation with Cancel focused, like every other
     // restart path; the Hub or the page stays) and is recorded only when confirmed; "settings:<category>" opens that Settings
-    // pane. Running an action clears the item (Invoke), a pinned one stays.
+    // pane; "result:<job>" opens what a move or a check did over the notifications page, from the Hub after leaving it. Running an
+    // action clears the item (Invoke), a pinned one stays; a result is read and not invoked: Back returns to its item.
     property int pendingRestartItem: 0      // the item whose "Restart now" waits for the confirmation
     function runNotificationAction(item, action) {
         if (item.source === "app") {
@@ -2202,6 +2203,12 @@ FocusScope {
                 closePage()
             Sfx.page()
             openPage("settings", { category: action.slice(9) })
+        } else if (action.startsWith("result:")) {
+            if (systemPanel.open)
+                leaveHubTo("notifications", { item: String(item.id) })
+            const page = topPage as NotificationsPage
+            if (page)
+                page.showResult(action.slice(7))
         } else {
             NotificationCentre.invoke(item.id, action)
         }
@@ -4199,7 +4206,7 @@ FocusScope {
         }
         return [{ action: "back", text: qsTr("Cancel") }]
     }
-    // The focus is in a dialog card that may reach down to the hint band.
+    // The focus is in a dialog card or a sheet that may reach down to the hint band.
     readonly property bool cardOnBand: {
         for (let p = activeItem; p; p = p.parent) {
             if (p.fitAboveHints !== undefined)
@@ -4287,7 +4294,7 @@ FocusScope {
         z: 29.5
         u: root.u
         marginY: root.marginY
-        // The Hub's panel and a dialog card stand on the hint band: the shade ends there, and their foot is as bright as the rest.
+        // The Hub's panel, a dialog card and the import sheet stand on the hint band: the shade ends there, and their foot is as bright as the rest.
         rise: systemPanel.open || root.cardOnBand ? 0 : Theme.spaceXxl * root.u
         Behavior on rise { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         hintBar: hintBar

@@ -280,6 +280,7 @@ qt_add_qml_module(ruyashell
         qml/DriveLeaveCard.qml
         qml/ManageDrive.qml
         qml/JobResult.qml
+        qml/JobResultSheet.qml
         qml/ProblemList.qml
         qml/AccessCard.qml
         qml/AccessPicker.qml

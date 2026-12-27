@@ -80,13 +80,13 @@ FocusScope {
 
     // ---- the list and the focus ----
 
-    // The host opens the centre: the list as it is now, everything read, the focus on the first item.
-    function begin() {
+    // The host opens the centre: the list as it is now, everything read, the focus on the item with the id `at`, else on the first.
+    function begin(at) {
         centre.begin()
         centre.markSeen()
         syncIds()
         if (ids.length > 0)
-            focusItem(0)
+            focusItem(Math.max(0, ids.indexOf(at)))
         else
             focusQuiet()
     }

@@ -153,12 +153,11 @@ void GameData::onJobsListed(quint64 call, const QString &status, const QList<Gam
     m_listRequests.erase(request);
     if (status != QLatin1String("ok")) {
         m_book.listFailed(bookRequest);
-        announceKnown();
-        return;
-    }
-    if (m_book.listAnswered(bookRequest, jobs))
+    } else if (m_book.listAnswered(bookRequest, jobs)) {
         rebuildJobs();
+    }
     announceKnown();
+    emit refreshJobsFinished(call, status);
 }
 
 void GameData::announceKnown()
@@ -387,6 +386,12 @@ void GameData::mockFillDuringMove(double bytes)
 {
     if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
         mock->fillDuringMove(quint64(bytes));
+}
+
+void GameData::mockSetMove(const QVariantMap &move)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->setMove(move);
 }
 
 void GameData::mockSetFree(double bytes)

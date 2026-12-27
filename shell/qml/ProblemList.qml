@@ -24,6 +24,7 @@ WholeRowsList {
 
     rowHeight: (twoLines ? 126 : 96) * u // token-ok: a problem's row, 04 §5.6
     peek: 48 * u // token-ok: the next row's peek under the viewport, 04 §5.6
+    leastPeek: Theme.radiusM * u
     spacing: Theme.spaceS * u
     Accessible.role: Accessible.List
 

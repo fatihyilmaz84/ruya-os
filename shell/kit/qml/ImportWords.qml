@@ -16,6 +16,8 @@ import QtQuick
 //                                            where the reason leaves it open how many games it did (`count`: moved or added):
 //                                            "Stopped. 3 games were added."; "" for one that ended "ok". A reason not known
 //                                            here is "... stopped unexpectedly"
+//   goesTo(location, name)                   where a move's games go: "To SANDISK"; `location` as in the job, `name` the drive's, ""
+//                                            for one without a label: "To the USB drive"; "internal" is "To this console"
 QtObject {
     function line(phase, done, total, rate, eta, kind) {
         if (kind === "rom-move")
@@ -58,6 +60,12 @@ QtObject {
         case "collection-failed": return qsTr("The game library couldn't be saved. Restart the console, then try again.")
         }
         return move ? qsTr("The move stopped unexpectedly. Try again.") : qsTr("The search stopped unexpectedly. Try again.")
+    }
+
+    function goesTo(location, name) {
+        return location === "internal" ? qsTr("To this console", "Where games are moved to")
+            : name === "" ? qsTr("To the USB drive", "Where games are moved to")
+            : qsTr("To %1", "The drive games are moved to").arg(name)
     }
 
     // How long a job has left, in the largest unit that keeps it a small number.

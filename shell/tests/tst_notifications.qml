@@ -449,7 +449,7 @@ Item {
             compare(itemTitled("Match found").source, "app")
             tryVerify(() => Notifications.model.count === 1 && Notifications.model.get(0).text === "Match found", 2000,
                       "an app's item is toasted when it arrives")
-            compare(Notifications.model.get(0).footer, "Join is in Notifications", "the toast says where its actions are")
+            compare(Notifications.model.get(0).footer, "In Notifications: Join", "the toast says where its actions are")
             compare(Notifications.model.get(0).footerIcon, "notifications")
             clearToasts()
             openCentre()
@@ -1149,7 +1149,7 @@ Item {
         function test_toast_link_and_overflow_chip() {
             Notifications.show("Update ready. Restart to finish.", "info", "", "download_done", "",
                                { source: "updates", actions: [{ id: "restart", label: "Restart now" }] })
-            compare(Notifications.model.get(0).footer, "Restart now is in Notifications")
+            compare(Notifications.model.get(0).footer, "In Notifications: Restart now")
             const list = find("toastList")
             tryVerify(() => list.itemAtIndex(0) !== null)
             verify(findChild(list.itemAtIndex(0), "toastFooterIcon").visible, "the bell glyph before the link")
