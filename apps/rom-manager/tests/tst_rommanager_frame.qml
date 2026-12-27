@@ -847,5 +847,28 @@ Item {
                 }
             }
         }
+
+        // Every sheet under its own hints (RUY-2343): rommanager-sheet-<name>-<language>-<size>.png.
+        function test_zz_screenshots_of_the_sheets() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            for (const size of [{ w: 1920, h: 1080, tag: "1080", ui: 1 }, { w: 1280, h: 720, tag: "720", ui: 1 }, { w: 1920, h: 1080, tag: "1080-200", ui: 2 }]) {
+                for (const sheet of sheets) {
+                    for (const lang of ["en", "tr"]) {
+                        init()
+                        hooks.setLanguage(lang)
+                        hooks.setUiScale(size.ui)
+                        const app = makeApp(size.w, size.h)
+                        const item = sheet.open(app)
+                        tryCompare(item, "opacity", 1)
+                        tryCompare(child(app, "hintShade"), "rise", (Theme.spaceXs - Theme.spaceM) * app.u)
+                        wait(400)               // the focus glide, the sheet and the fills settle
+                        grabImage(app).save(shotsDir + "/rommanager-sheet-" + sheet.name + "-" + lang + "-" + size.tag + ".png")
+                        app.destroy()
+                        wait(50)
+                    }
+                }
+            }
+        }
     }
 }
