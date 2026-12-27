@@ -12,6 +12,10 @@ FocusScope {
 
     property real u: 1
 
+    // No room for a long name beside what a row draws at its right (a pane at a UI size of 200 %): such a row gives the name a
+    // line of its own (`SettingControl.trailingLine`).
+    readonly property bool narrow: width < 480 * u      // token-ok: component-local, 04 §5.7
+
     // What the buttons do while this pane has focus (the hint bar, T-158): a list of
     // { button, text }. By default the focused row's own (`SettingControl.hints`, by kind, RUY-512); a pane that sets
     // `hints:` itself still wins (a pane with nothing to select sets `hints: [{ action: "back", text: qsTr("Back") }]`).

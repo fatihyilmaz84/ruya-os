@@ -244,6 +244,10 @@ SettingsPane {
         u: pane.u
         // Always there: a stored 150 % must stay changeable on a screen that reports nothing.
         label: qsTr("UI size")
+        // It is the way back from a large size: its name is never cut (RUY-2318).
+        trailingLine: pane.narrow ? Theme.rowHeight * u : 0
+        height: pane.narrow ? trailingLine + 56 * u : Theme.rowHeight * u        // token-ok: the name's line, component-local, 04 §5.7
+        cornerRadius: Theme.rowHeight * u / 2
         options: [
             { value: 0, label: DisplayText.uiScaleLabel(0) },
             { value: 100, label: DisplayText.uiScaleLabel(100) },

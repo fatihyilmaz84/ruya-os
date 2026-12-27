@@ -13,7 +13,6 @@ import RuyaShell
 PadControlsPage {
     id: page
 
-
     title: qsTr("Remap buttons")
     hints: body.hints
 

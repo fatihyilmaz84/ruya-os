@@ -79,15 +79,29 @@ SettingsPane {
         return bytes >= 0 ? Storage.formatBytes(bytes) : "—"
     }
 
-    // A setting row with a bar before its value while `fraction` is 0 or more.
+    // A row of this pane that says a size or a state, with a bar before it while `fraction` is 0 or more. A value that does not
+    // fit beside the label is never cut: it stands under it, and the bar goes (RUY-2318: a cut number reads as a wrong one).
     component UsageRow: SettingRow {
         id: usage
+        property string valueText
         property real fraction: -1      // used or done part, 0..1; -1: no bar
-        property bool barShown: fraction >= 0
+        // Measured with the bar's room whether the bar is drawn or not, so that hiding it does not change the answer.
+        readonly property bool fits: holdsValue(width, valueMetrics.advanceWidth, fraction >= 0 ? barWidth + Theme.spaceM : 0)
+        property bool twoLines: !fits
+        property bool barShown: fraction >= 0 && !twoLines
         property bool low               // turns the bar to the warning colour
-        property real barWidth: 260
+        property real barWidth: Theme.uiScale >= 1.5 ? 120 : 260      // the label needs the room
         readonly property color fillColor: low ? Theme.warningText : Theme.text
         innerRoom: barShown ? barWidth + Theme.spaceM : 0
+        value: twoLines ? "" : valueText
+        detail: twoLines ? valueText : ""
+        detailWraps: twoLines
+
+        TextMetrics {                  // the value as it would be beside the label, also while it stands under it
+            id: valueMetrics
+            font.pixelSize: Theme.typeBody * usage.u
+            text: usage.valueText
+        }
 
         Loader {
             active: usage.barShown
@@ -632,34 +646,34 @@ SettingsPane {
         u: pane.u
         label: qsTr("Free space")
         kind: "info"
-        value: pane.freeText()
+        valueText: pane.freeText()
         fraction: pane.usedFraction()
         low: pane.isLow()
     }
 
-    SettingRow {
+    UsageRow {
         objectName: "storageApps"
         kind: "info"
         u: pane.u
         label: qsTr("Apps and games")
-        value: pane.sizeText(pane.internal.appsBytes)
+        valueText: pane.sizeText(pane.internal.appsBytes)
     }
 
-    SettingRow {
+    UsageRow {
         objectName: "storageData"
         kind: "info"
         visible: pane.dataKnown()
         u: pane.u
         label: qsTr("Profile data")
-        value: pane.sizeText(pane.internal.dataBytes)
+        valueText: pane.sizeText(pane.internal.dataBytes)
     }
 
-    SettingRow {
+    UsageRow {
         objectName: "storageSystem"
         kind: "info"
         u: pane.u
         label: pane.dataKnown() ? qsTr("System") : qsTr("Other")
-        value: pane.sizeText(pane.internal.systemBytes)
+        valueText: pane.sizeText(pane.internal.systemBytes)
     }
 
     GroupLabel {
@@ -679,7 +693,7 @@ SettingsPane {
             required property string volId         // "" for a drive that is away
             required property string locId         // the location on the drive, "" for none
             required property string name
-            required property string valueText
+            required valueText
             required property bool removable
             required property bool mounted
             required property string briefName     // the label and the second line of a row on two lines, where they differ
@@ -711,26 +725,18 @@ SettingsPane {
             acceptOpensOptions: hasOptions
             // The hint names what A does, not "Select".
             acceptVerb: rowMode === "unmounted" ? qsTr("Why") : rowMode === "away" ? qsTr("Stop using…") : ""
-            barWidth: Theme.uiScale >= 1.5 ? 120 : 260      // the label needs the room
-            // At a big UI size a drive and the rows about games say their value on a second line: cut short beside the label,
-            // "Bağlı değil" (not connected) would read "Bağlı" (connected), and a size would lose its unit.
-            // Any other drive takes it as soon as its value does not fit beside its name (it has no bar).
-            readonly property bool twoLines: rowMode === "away" || locId !== "" && sub === "cat:games" ? Theme.uiScale >= 1.5
-                : entryKind === "volume" ? !holdsValue(width, valueMetrics.advanceWidth)
-                : Theme.uiScale >= 2 && locId !== "" && (sub === "check" || sub === "result")
-            TextMetrics {                  // the value as it would be beside the label, also while it stands under it
-                id: valueMetrics
-                font.pixelSize: Theme.typeBody * pane.u
-                text: driveRow.valueText
-            }
-            barShown: fraction >= 0 && !twoLines
+            // At a big UI size the rows about games say their value on a second line, where their label is shorter too: cut short
+            // beside the label, "Bağlı değil" (not connected) would read "Bağlı" (connected), and a size would lose its unit.
+            // Any other row takes it as soon as its value does not fit (UsageRow).
+            twoLines: rowMode === "away" || locId !== "" && sub === "cat:games" ? Theme.uiScale >= 1.5
+                : locId !== "" && (sub === "check" || sub === "result") ? Theme.uiScale >= 2
+                : !fits
             anchored: entryKind === "volume" && pane.optionsOpenFor === volId
             u: pane.u
             // What was found on a drive sits a step in from the drive's own row.
             x: entryKind === "scan" ? Theme.spaceL * pane.u : 0
             width: parent ? parent.width - x : 0
             label: twoLines && briefName !== "" ? briefName : name
-            value: twoLines ? "" : valueText
             // One that is away says what to do about it where the state is beside its name.
             detail: rowMode === "away" ? (twoLines ? valueText : briefDetail) : !twoLines ? "" : briefDetail !== "" ? briefDetail : valueText
             onActivated: {
