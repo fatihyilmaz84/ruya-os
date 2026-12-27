@@ -837,6 +837,128 @@ Item {
         }
 
         // A fact row, no more: with one place only, and for a game that can't leave its place.
+        // A page under another one reads nothing; when it is shown again it reads once and is current.
+        function test_a_page_below_reads_when_it_is_shown_data() {
+            return [{ tag: "a system", from: app => fromSystem(app, "psx") },
+                    { tag: "a place", from: app => fromPlace(app, "internal") }]
+        }
+        function test_a_page_below_reads_when_it_is_shown(data) {
+            shelf(3)
+            drive({})
+            const app = makeApp()
+            const page = data.from(app)
+            const below = app.stack[1]
+            tryCompare(below.games, "call", 0)
+            const had = below.games.list.length
+            entriesSpy.clear()
+            RomsManage.mockPut([game(7)])
+            tryCompare(entriesSpy, "count", 1, 2000, "the page on top reads")
+            tryVerify(() => page.games.list.length === had + 1)
+            wait(3 * page.games.quiet)
+            compare(entriesSpy.count, 1, "the page below does not")
+            compare(below.games.list.length, had)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => app.page === below)
+            tryCompare(entriesSpy, "count", 2)
+            tryVerify(() => below.games.list.length === had + 1, 2000, "it is current")
+            wait(3 * below.games.quiet)
+            compare(entriesSpy.count, 2, "one read")
+        }
+
+        // A second move with nothing to do leaves the first one's line beside its own answer.
+        function test_nothing_moved_keeps_the_running_line() {
+            const ids = shelf(2)
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            pick(page, ids[0])
+            const sheet = where(app, page)
+            keyClick(Qt.Key_Return)
+            openAction()
+            verify(RomsManage.mockAnswer("ok"))
+            tryCompare(sheet, "shown", false)
+            const running = "The game is being moved. The Storage tab shows how far it is."
+            tryCompare(sheet, "running", true)
+            compare(line(page), running)
+            pick(page, ids[1])
+            where(app, page)
+            keyClick(Qt.Key_Return)
+            openAction()
+            drive({ ids: [ids[1]] })
+            tryVerify(() => sheet.subject.from === one)
+            verify(RomsManage.mockAnswer("ok"))
+            tryCompare(sheet, "shown", false)
+            compare(line(page), "Nothing had to be moved. " + running)
+        }
+
+        // A search that fails, or whose drive leaves the list, gives the rows of Choose where back.
+        function test_the_rows_come_back_after_a_search_data() {
+            return [{ tag: "failed", end: () => check({ state: "finished", status: "failed", finished: 2000 }) },
+                    // The door ends the search of a drive that left, after the list lost it.
+                    { tag: "drive gone", end: () => { drive({ id: two, name: "Family disk", state: "none" })
+                                                      check({ state: "finished", status: "unavailable", finished: 2000 }) } }]
+        }
+        function test_the_rows_come_back_after_a_search(data) {
+            const ids = shelf(1)
+            drive({})
+            drive({ id: two, name: "Family disk" })
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            pick(page, ids[0])
+            const sheet = where(app, page)
+            const row = child(sheet, "moveTo_" + one)
+            verify(!row.dimmed)
+            check({})
+            tryVerify(() => row.dimmed && sheet.caption !== "", 2000, "the search holds the rows")
+            data.end()
+            tryVerify(() => !row.dimmed && sheet.caption === "", 2000, "the rows are back")
+            compare(sheet.modalHints.map(h => h.text).join("|"), "Select|Cancel")
+        }
+
+        // The line under a "Stored on" that is a fact stands between it and the facts under it.
+        function test_the_line_under_a_fact_row() {
+            RomsManage.mockPut([game(1)])
+            drive({})
+            const app = makeApp()
+            const page = openGame(app, game(1).id, "Game 0001")
+            const sheet = whereOne(app, page)
+            keyClick(Qt.Key_Return)
+            openAction()
+            verify(RomsManage.mockAnswer("ok"))
+            tryCompare(sheet, "shown", false)
+            const row = child(page, "gameFact_stored"), said = child(page, "gameMoveLine")
+            tryVerify(() => sheet.running && said.visible)
+            page.settings.notAdmin = true           // Stored on is a fact now
+            tryCompare(row, "kind", "info")
+            verify(said.visible, "the move still runs")
+            const next = child(page, "gameFact_file")
+            tryVerify(() => said.y >= row.y + row.height && next.y >= said.y + said.height, 2000,
+                      [row.y, row.height, said.y, said.height, next.y].join())
+        }
+
+        // The line fades with the facts around it when the column has scrolled it away.
+        function test_the_line_fades_with_its_facts() {
+            hooks.setUiScale(2)
+            const members = []
+            for (let i = 0; i < 12; ++i)            // enough files that the column scrolls far past Stored on
+                members.push({ name: "Game 1 (Track " + i + ").bin", size: 1000, sha1: String(i).padStart(40, "0") })
+            RomsManage.mockPut([game(1, { members: members })])
+            drive({})
+            const app = makeApp(1280, 720)
+            const page = openGame(app, game(1).id, "Game 0001")
+            const sheet = whereOne(app, page)
+            RomsManage.mockFail("Move", "unavailable")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => sheet.caption !== "")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown && child(page, "gameFact_stored").activeFocus)
+            const said = child(page, "gameMoveLine"), row = child(page, "gameFact_stored")
+            tryCompare(said, "opacity", 1)
+            child(page, "gameFilesBlock").forceActiveFocus()
+            tryCompare(row, "opacity", 0)
+            tryCompare(said, "opacity", 0)
+        }
+
         function test_stored_on_is_a_fact() {
             RomsManage.mockPut([game(1)])
             const app = makeApp()

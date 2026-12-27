@@ -936,7 +936,12 @@ Item {
             press(Qt.Key_Return)
             tryVerify(() => line(app) === "The game library is busy. Try again in a moment.")
             verify(del.activeFocus)
+            // Taken by the door and then refused: a job runs.
             RomsManage.mockFail("Delete", "")
+            press(Qt.Key_Return)
+            tryVerify(() => RomsManage.mockOpenRequest() !== "")
+            RomsManage.mockAnswer("busy")
+            tryVerify(() => line(app) === "The game library is busy. Try again when that is done.")
             press(Qt.Key_Return)
             tryVerify(() => RomsManage.mockOpenRequest() !== "")
             RomsManage.mockAnswer("ok")

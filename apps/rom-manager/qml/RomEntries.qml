@@ -20,6 +20,9 @@ import RuyaPlatform
 // `quiet` ms. Reading at every signal would supersede the call before each reply could be taken, so a burst (an import, then
 // the identification's passes system after system) would leave the page on its old list until the burst was over.
 //
+// A page under another one is not `shown`: it makes no such read (nor the retry below), and reads once when it is shown again,
+// so it is current then. The first read is made whatever `shown` says.
+//
 // A read that is refused after the first answer forgets no row and is no `problem`: it is made again (RomAgain), and no next page
 // is asked for until then. Only "not-allowed" is a `problem` then too.
 QtObject {
@@ -43,6 +46,10 @@ QtObject {
     readonly property int pageSize: 500
     // How long EntriesChanged must be quiet before the games are read again (ms).
     property int quiet: 100
+    // The page that has these rows is shown (RomPage is hidden while another is over it).
+    property bool shown: true
+    // A read came due while it was not.
+    property bool due: false
 
     // The newest call, 0 while none is open.
     property int call: 0
@@ -54,7 +61,21 @@ QtObject {
         call = RomsManage.listEntries(filter, offset, pageSize)
     }
 
+    // A read the door's news asks for: now, or when the page is shown.
+    function refresh() {
+        if (shown)
+            reload()
+        else
+            due = true
+    }
+
+    onShownChanged: {
+        if (shown && due)
+            reload()
+    }
+
     function reload() {
+        due = false
         entries.settle.stop()       // a read made now covers the signals that are waiting, and the retry
         entries.again.stop()
         gathered = []
@@ -121,11 +142,11 @@ QtObject {
         }
     }
 
-    property RomAgain again: RomAgain { onTriggered: entries.reload() }
+    property RomAgain again: RomAgain { onTriggered: entries.refresh() }
 
     property Timer settle: Timer {
         interval: entries.quiet
-        onTriggered: entries.reload()
+        onTriggered: entries.refresh()
     }
 
     Component.onCompleted: reload()

@@ -2154,7 +2154,7 @@ Item {
             verify(RomsManage.mockAnswer("busy"))
             tryCompare(page, "refusal", "busy", 2000)
             verify(!page.deleting.open)
-            compare(textOf(page, "gameRefusal"), "The game library is busy. Try again in a moment.")
+            compare(textOf(page, "gameRefusal"), "The game library is busy. Try again when that is done.")      // the door took the call
         }
 
         // ok: the entry is deleted and the page is away, the grid under it with a neighbour focused (RomEntries' rule).

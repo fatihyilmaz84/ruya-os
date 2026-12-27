@@ -86,7 +86,7 @@ RomPage {
             objectName: "driveCaption"
             u: page.u
             visible: driveRow.visible && page.library.importProblem !== ""
-            text: page.importCaption(page.library.importProblem)
+            text: page.importCaption(page.library.importing)
         }
 
         GroupLabel {

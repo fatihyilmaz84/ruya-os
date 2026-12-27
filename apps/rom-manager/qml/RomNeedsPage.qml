@@ -150,7 +150,8 @@ RomPage {
     // The system the player picked, and the one files went to last.
     property var target: ({ id: "", name: "" })
     property string filedUnder: ""
-    // What the last answer said: { filed, failed, away, copies, name, refusal, deleted }; null when there is nothing to say.
+    // What the last answer said: { filed, failed, away, copies, name, refusal, taken, deleted }; null when there is nothing to
+    // say (`taken`: the refusal is what became of a Delete the door had taken).
     property var result: null
 
     readonly property string oneStays: qsTr("It can't be moved back to this list.")
@@ -235,7 +236,7 @@ RomPage {
         if (result === null)
             return [resting]
         if (result.refusal !== "")
-            return [refusalCaption(result.refusal)]
+            return [requestCaption({ problem: result.refusal, taken: result.taken })]
         if (result.deleted > 0)
             return [qsTr("%Ln file(s) deleted.", "", result.deleted)]
         const parts = []
@@ -282,7 +283,7 @@ RomPage {
                 page.settings.notAdmin = true
             const refusal = status === "ok" || status === "cancelled" ? "" : status
             if (refusal !== "" || page.deleted > 0)
-                page.result = { filed: 0, failed: 0, away: 0, copies: 0, name: "", deleted: page.deleted, refusal: refusal }
+                page.result = { filed: 0, failed: 0, away: 0, copies: 0, name: "", deleted: page.deleted, refusal: refusal, taken: removal.request.taken }
             page.land(status === "ok" ? null : choice.secondButton)
         }
     }

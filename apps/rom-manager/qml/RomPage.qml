@@ -197,7 +197,7 @@ FocusScope {
     // The caption under the button: the first run's refused import, or a Try again that failed again.
     function captionOf(state) {
         if (state === "empty")
-            return importCaption(library.importProblem)
+            return importCaption(library.importing)
         return state === "failed" && stillFailing ? qsTr("Still no answer. Try again in a moment.") : ""
     }
     function buttonOf(state) {
@@ -224,9 +224,9 @@ FocusScope {
         return problem === "rate-limited" ? qsTr("Wait a moment, then try again.") : wentWrong
     }
     // The caption under the first run's button and the Import tab's drive row when StartImport was refused (04 §5.6
-    // "Import").
-    function importCaption(problem) {
-        return refusalCaption(problem, {
+    // "Import"): `request` is the library's `importing`.
+    function importCaption(request) {
+        return requestCaption(request, {
             "not-found": qsTr("The drive was unplugged."),     // as the shell's sheet said
             "rate-limited": qsTr("Wait a moment before importing again."),
             "not-allowed": qsTr("This profile can't import games.")

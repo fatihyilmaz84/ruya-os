@@ -203,7 +203,7 @@ RomPage {
         "failed": qsTr("The console can't start this game now. Try again.")
     })
     readonly property string refusalText: starting.problem !== "" ? (starting.problem === "no-app" && noApp ? "" : refusalCaption(starting.problem, playWords))
-        : refusal !== "" ? refusalCaption(refusal, refusalWords)
+        : refusal !== "" ? requestCaption(removal, refusalWords)
         : !reader.stale ? ""
         : reader.status === "not-allowed" ? refusalCaption(reader.status, {})
         : qsTr("This page may be out of date. Open the game again to update it.")

@@ -173,7 +173,7 @@ RomPage {
         bytes: page.pickedBytes
         mainText: qsTr("Choose where")
         mainButton.objectName: "moveWhere"
-        lineParts: [page.said.text]
+        lineParts: page.said.parts ?? [page.said.text]
         lineColor: page.said.color
         onMainAccepted: sheet.open(chooser.mainButton)
         onLimitReached: page.limited = true
