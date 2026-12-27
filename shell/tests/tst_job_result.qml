@@ -458,6 +458,19 @@ Item {
             signIn("p2")
             compare(ends(), ["2 games moved|To this console"], "and Ada has hers")
         }
+        // Quiet mode is the profile's own, read with its notifications: the end waits for it.
+        function test_the_owners_quiet_mode_holds_at_the_sign_in() {
+            start()
+            NotificationCentre.setQuiet(true)
+            tryCompare(NotificationCentre, "quiet", true)
+            finish(hold("to"))
+            compare([ends().length, said.length], [1, 0], "the item, and no toast")
+            const id = hold("home")
+            lock()
+            finish(id)
+            signIn("p1")
+            compare([ends().length, said.length], [2, 0], "nor at the sign-in")
+        }
         function test_a_service_that_goes_during_the_job() {
             start()
             hold("to")
