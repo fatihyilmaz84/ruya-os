@@ -7230,6 +7230,9 @@ if tool == "busctl":
         # RUY-2235: the marker is on the drive and the index names it. loc_refused: failed; loc_new_id: another id each time;
         # loc_no_marker: none is written; loc_touches: a file of the player's changes; loc_absent: Remove wants the drive;
         # loc_remove_wipes: Remove takes the marker; loc_remove_keeps: the location stays.
+        if member == "AddLocation" and os.path.exists(os.path.join(rt, "ntfs-unmounted")):
+            print('sss "not-found" "" ""')   # RUY-2324: a drive that is not mounted cannot be added.
+            sys.exit(0)
         rest = args[args.index(member) + 1:]
         path = os.path.join(rt, "state", "index.json")
         doc = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {"version": 1, "entries": []}
