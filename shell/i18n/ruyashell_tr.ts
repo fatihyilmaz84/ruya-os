@@ -4980,13 +4980,13 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ImportSheet</name>
     <message>
-        <location filename="../qml/ImportSheet.qml" line="+128"/>
-        <location line="+603"/>
+        <location filename="../qml/ImportSheet.qml" line="+140"/>
+        <location line="+705"/>
         <source>USB drive</source>
         <translation>USB sürücü</translation>
     </message>
     <message>
-        <location line="-587"/>
+        <location line="-689"/>
         <source>Needs a system</source>
         <translation>Sistem gerekli</translation>
     </message>
@@ -5012,7 +5012,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 boş</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+10"/>
         <source>Import from USB</source>
         <translation>USB&apos;den içe aktar</translation>
     </message>
@@ -5026,8 +5026,14 @@ Bu geri alınamaz.</translation>
         <source>More than one drive is plugged in.</source>
         <translation>Birden fazla sürücü takılı.</translation>
     </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 to copy</source>
+        <comment>The size of an import</comment>
+        <translation>%1 kopyalanacak</translation>
+    </message>
     <message numerus="yes">
-        <location line="+6"/>
+        <location line="+3"/>
         <source>%n file(s) in %1</source>
         <comment>Files found on a drive; %1 is how many folders</comment>
         <translation>
@@ -5056,8 +5062,20 @@ Bu geri alınamaz.</translation>
             <numerusform>%n oyun zaten kitaplığınızda; atlanır.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location line="+9"/>
+        <source>%n set(s) are missing files and are skipped: %1, %2 and %3 more.</source>
+        <translation>
+            <numerusform>%n set eksik dosyalar yüzünden atlandı: %1, %2 ve %3 set daha.</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="+7"/>
+        <location line="+1"/>
+        <source>2 sets are missing files and are skipped: %1, %2.</source>
+        <translation>2 set eksik dosyalar yüzünden atlandı: %1, %2.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>1 set is missing files and is skipped: %1.</source>
         <translation>1 set eksik dosyalar yüzünden atlandı: %1.</translation>
     </message>
@@ -5070,14 +5088,30 @@ Bu geri alınamaz.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
-        <location line="+842"/>
+        <location line="+985"/>
         <source>and %n more</source>
         <translation>
             <numerusform>ve %n tane daha</numerusform>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="-835"/>
+        <location line="-971"/>
+        <source>%n can&apos;t be imported</source>
+        <comment>Files</comment>
+        <translation>
+            <numerusform>%n dosya aktarılamıyor</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>%n not games</source>
+        <comment>Files</comment>
+        <translation>
+            <numerusform>%n dosya oyun değil</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
         <source>%n file(s) can&apos;t be imported.</source>
         <translation>
             <numerusform>%n dosya içe aktarılamıyor.</numerusform>
@@ -5139,7 +5173,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu dosya içe aktarılamıyor.</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+13"/>
         <source>%1 free on this console</source>
         <translation>Bu konsolda %1 boş</translation>
     </message>
@@ -5164,7 +5198,27 @@ Bu geri alınamaz.</translation>
         <translation>Bu konsolda yalnızca %1 boş. Önce biraz yer açın.</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+9"/>
+        <source>Only %1 is free, and %2 is needed: games you have are copied too. Turn a system off, or free some space.</source>
+        <translation>%1 boş, %2 gerekiyor: sizde olanlar da kopyalanır. Bir sistemi kapatın ya da yer açın.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Only %1 is free, and %2 is needed: games you have are copied too. Free some space first.</source>
+        <translation>%1 boş, %2 gerekiyor: sizde olanlar da kopyalanır. Önce biraz yer açın.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Some files are not imported.</source>
+        <translation>Bazı dosyalar içe aktarılmıyor.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Games that need a system wait in ROM Manager.</source>
+        <translation>Sistem gereken oyunlar ROM Yöneticisi’nde bekler.</translation>
+    </message>
+    <message>
+        <location line="+24"/>
         <source>No games found on this drive.</source>
         <translation>Bu sürücüde oyun bulunamadı.</translation>
     </message>
@@ -5215,27 +5269,29 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+493"/>
-        <location line="+191"/>
+        <location line="+536"/>
+        <location line="+243"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-683"/>
-        <location line="+18"/>
-        <location line="+827"/>
+        <location line="-778"/>
+        <location line="+22"/>
+        <location line="+920"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-843"/>
-        <location line="+12"/>
+        <location line="-940"/>
+        <location line="+1"/>
+        <location line="+4"/>
+        <location line="+11"/>
         <location line="+3"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="-41"/>
+        <location line="-45"/>
         <source>Loading…</source>
         <translation>Yükleniyor…</translation>
     </message>
@@ -5246,32 +5302,39 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+27"/>
+        <location line="+2"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="-26"/>
+        <location line="-28"/>
         <source>The files can&apos;t be listed right now.</source>
         <translation>Dosyalar şu an listelenemiyor.</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+37"/>
         <source>Toggle</source>
         <translation>Aç/Kapat</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>Read</source>
+        <translation>Oku</translation>
+    </message>
+    <message>
+        <location line="-63"/>
         <location line="+2"/>
-        <location line="+659"/>
+        <location line="+63"/>
         <source>Import</source>
         <translation>İçe aktar</translation>
     </message>
     <message>
-        <location line="-515"/>
+        <location line="+161"/>
         <source>Follow it in ROM Manager.</source>
         <translation>ROM Yöneticisi’nde izleyin.</translation>
     </message>
     <message>
-        <location line="+307"/>
+        <location line="+329"/>
         <source>Looking at the drive…</source>
         <translation>Sürücüye bakılıyor…</translation>
     </message>
@@ -5281,41 +5344,60 @@ Bu geri alınamaz.</translation>
         <translation>Tüm klasörler aranır. İçindeki hiçbir şey çalıştırılmaz.</translation>
     </message>
     <message>
-        <location line="+34"/>
-        <location line="+7"/>
+        <location line="+41"/>
+        <location line="+8"/>
         <source>Found on the drive</source>
         <translation>Sürücüde bulundu</translation>
     </message>
     <message>
-        <location line="+42"/>
+        <location line="-756"/>
+        <location line="+808"/>
+        <location line="+15"/>
         <source>Not imported</source>
         <translation>İçe aktarılmayacaklar</translation>
     </message>
     <message>
-        <location line="+31"/>
-        <location line="+241"/>
+        <location line="+33"/>
+        <location line="+260"/>
         <source>Show problems</source>
         <translation>Sorunları göster</translation>
     </message>
     <message>
-        <location line="-207"/>
+        <location line="-209"/>
         <source>To copy</source>
         <translation>Kopyalanacak</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="-776"/>
+        <location line="+806"/>
         <source>The drive is not changed, and nothing on it is run.</source>
         <translation>Sürücü değiştirilmez ve içindeki hiçbir şey çalıştırılmaz.</translation>
     </message>
     <message numerus="yes">
-        <location line="+12"/>
+        <location line="-875"/>
+        <source>%n set(s) incomplete</source>
+        <comment>Sets of games that miss files</comment>
+        <translation>
+            <numerusform>%n set eksik</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>%n already in library</source>
+        <comment>Games</comment>
+        <translation>
+            <numerusform>%n oyun zaten var</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+68"/>
         <source>Import %n game(s)</source>
         <translation>
             <numerusform>%n oyunu içe aktar</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+841"/>
         <source>Games that need a system wait in ROM Manager until you pick one.</source>
         <translation>Sistem gereken oyunlar, siz seçene kadar ROM Yöneticisi’nde bekler.</translation>
     </message>
@@ -5331,7 +5413,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 · %2 / %3</translation>
     </message>
     <message>
-        <location line="+99"/>
+        <location line="+101"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
@@ -8265,7 +8347,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ProblemList</name>
     <message>
-        <location filename="../qml/ProblemList.qml" line="+88"/>
+        <location filename="../qml/ProblemList.qml" line="+94"/>
         <source>Details: %1</source>
         <translation>Ayrıntılar: %1</translation>
     </message>

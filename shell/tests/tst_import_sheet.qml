@@ -75,6 +75,7 @@ Item {
             GameData.mockFault("")
             GameData.mockReplyDelay(0)
             GameData.mockHoldScan(false)
+            Display.setUiScale(0)
             host.width = 1280
             host.height = 720
         }
@@ -147,6 +148,8 @@ Item {
         function answers() { return Platform.mockManageAnswers() }
         function calls(op) { return GameData.mockCalls().filter(c => c.op === op) }
         function text(name) { return find(name).text }
+        // A size as a sentence of the sheet says it: the number and its unit never break apart.
+        function size(bytes) { return Storage.formatBytes(bytes).replace(" ", "\u00a0") }
         function row(system) { return find("importSheetRow_" + system) }
         function skipTexts() {
             const out = []
@@ -182,7 +185,7 @@ Item {
             waitView("scan")
             tryVerify(() => find("importSheetScanCancel").activeFocus, 2000, "Cancel has the focus while it scans")
             compare(text("importSheetTitle"), "Import from Ruya Stick")
-            compare(hintTexts(), ["back Cancel"])
+            compare(hintTexts(), ["accept Select", "back Cancel"])
             tryVerify(() => GameData.mockPendingReplies() === 0)
             compare(calls("scan").length, 1)
             compare(calls("scan")[0].volume, "vol-stick")
@@ -255,7 +258,7 @@ Item {
                                   "1 set is missing files and is skipped: Mock Chronicle.",
                                   "2 files can't be imported."])
             compare(text("importSheetToCopy"), Storage.formatBytes((12 + 1950 + 700) * mib))
-            compare(text("importSheetFree"), Storage.formatBytes(64 * 1024 * mib) + " free on this console")
+            compare(text("importSheetFree"), size(64 * 1024 * mib) + " free on this console")
             compare(text("importSheetImport"), "Import 6 games")
             verify(find("importSheetNeedsNote").visible)
             tryVerify(() => find("importSheetImport").activeFocus, 2000, "Import has the focus first")
@@ -326,7 +329,7 @@ Item {
             ask()
             waitView("preview")
             tryVerify(() => row("snes").activeFocus, 2000, "the first row has the focus")
-            compare(text("importSheetFree"), "Only " + Storage.formatBytes(500 * mib)
+            compare(text("importSheetFree"), "Only " + size(500 * mib)
                     + " is free on this console. Turn a system off, or free some space.")
             compare(find("importSheetFree").color, Theme.errorText)
             verify(find("importSheetImport").dimmed)
@@ -347,7 +350,7 @@ Item {
         // RUY-2204: too little space for a reason "To copy" does not show (the games already there are copied too) is said
         // in the one line, with the need; not when only the files' whole blocks make the difference.
         function test_the_room_an_import_needs_is_said() {
-            const needs = (needed, free, end) => "Importing needs " + Storage.formatBytes(needed) + ", but only " + Storage.formatBytes(free)
+            const needs = (needed, free, end) => "Importing needs " + size(needed) + ", but only " + size(free)
                 + " is free. Games you already have are also copied for a moment, to compare them. " + end
             const snes = { system: "snes", games: 1, multi_disc: 0, bytes: 4 * mib, duplicates: 28, room: 900 * mib }
             const result = { files: 30, duplicates: 28 }
@@ -371,7 +374,7 @@ Item {
             tryVerify(() => text("importSheetFree").startsWith("Importing"))
             keyClick(Qt.Key_Return)                 // Super Nintendo off: 50 MiB
             verify(!find("importSheetImport").dimmed)
-            compare(text("importSheetFree"), Storage.formatBytes(500 * mib) + " free on this console")
+            compare(text("importSheetFree"), size(500 * mib) + " free on this console")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !door().shown)
 
@@ -385,7 +388,7 @@ Item {
             GameData.mockSetScan({ systems: [{ system: "snes", games: 90000, multi_disc: 0, bytes: 600 * mib, room: 900 * mib }], result: result })
             ask()
             waitView("preview")
-            compare(text("importSheetFree"), "Only " + Storage.formatBytes(500 * mib) + " is free on this console. Free some space first.")
+            compare(text("importSheetFree"), "Only " + size(500 * mib) + " is free on this console. Free some space first.")
         }
 
         // One group only and too big: no system to turn off.
@@ -398,7 +401,7 @@ Item {
             GameData.mockSetFree(100 * mib)
             ask()
             waitView("preview")
-            compare(text("importSheetFree"), "Only " + Storage.formatBytes(100 * mib)
+            compare(text("importSheetFree"), "Only " + size(100 * mib)
                     + " is free on this console. Free some space first.")
             compare(row("needs").detail, "3 games · 2 have several discs · " + Storage.formatBytes(900 * mib))
             tryVerify(() => row("needs").activeFocus)
@@ -986,7 +989,7 @@ Item {
         }
 
         // ---- screenshots: EN and TR at 720p and 1080p (04 §5.6 boards i-*) ----
-        function showBoard(b) {
+        function showBoard(b, pause) {
             Platform.mockReset()
             GameData.mockReset()
             Storage.mockReset()
@@ -1002,7 +1005,10 @@ Item {
             ask()
             waitView(b.view)
             tryVerify(() => GameData.mockPendingReplies() === 0)
-            for (const k of b.keys ?? [])
+            if (b.delay)
+                GameData.mockReplyDelay(b.delay)
+            const large = Theme.uiScale > 1
+            for (const k of (large ? b.largeKeys : undefined) ?? b.keys ?? [])
                 keyClick(k)
             if (b.after)
                 waitView(b.after)           // the view the keys open (the problems list)
@@ -1022,12 +1028,11 @@ Item {
                 tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
                 tryVerify(() => Notifications.model.count > 0, 3000, "the toast shows at Home")
             }
-            wait(900)
+            wait(pause ?? 900)
         }
 
-        function test_zz_screenshots_import_sheet() {
-            if (!shotsDir)
-                skip("set RUYA_SHOTS_DIR to save screenshots")
+        // Every state of the sheet, as the player reaches it (for the screenshots and the fit table below).
+        function boards() {
             const four = [{ system: "snes", games: 18, multi_disc: 0, bytes: 38e6 }, { system: "gba", games: 15, multi_disc: 0, bytes: 96e6 },
                           { system: "", games: 3, multi_disc: 2, bytes: 2.9e9 }]
             const preview = { systems: four, result: { files: 51, folders: 6, duplicates: 2, not_games: 14, incomplete: 1 },
@@ -1047,7 +1052,31 @@ Item {
                                    incomplete: preview.incomplete, problems: named }
             const sixteen = Array.from({ length: 16 }, (_, i) => ({ file: "zip/Pack " + (i + 1) + ".zip", member: "", reason: "damaged", code: "bad-archive" }))
             const toList = [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Return]
+            const toListLarge = toList.concat([Qt.Key_Return])      // by the Not imported row's view
+            // Every line of "Not imported" at once, with names as long as a drive may have them.
+            const every = { systems: four, result: { files: 60, folders: 7, duplicates: 12, not_games: 14, incomplete: 12, problems: 3 },
+                            incomplete: [{ title: "The Long Voyage of the Hollow Lantern (Europe)", missing: [] },
+                                         { title: "Tidepool Tennis Championship Edition (Japan)", missing: [] }],
+                            problems: named.slice(0, 3) }
             const boards = [
+                { name: "i-one", drives: ["vol-stick"], view: "preview",
+                  scan: { systems: four.slice(0, 1), result: { files: 18, folders: 1 } } },
+                { name: "i-every", drives: ["vol-stick"], view: "preview", scan: every },
+                { name: "i-every-full", drives: ["vol-stick"], view: "preview", scan: every, free: 1.1e9 },
+                // Two sets: the other sentence with names, and both may be long.
+                { name: "i-why-two", drives: ["vol-stick"], view: "preview", after: "why", large: true,
+                  scan: { systems: four, incomplete: every.incomplete, problems: every.problems,
+                          result: { files: 60, folders: 7, duplicates: 12, not_games: 14, incomplete: 2, problems: 3 } },
+                  keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Return] },
+                { name: "i-line-needs", drives: ["vol-stick"], view: "preview",
+                  scan: { systems: four, result: { files: 40, folders: 4, duplicates: 37 } } },
+                { name: "i-games-120", drives: ["vol-stick"], view: "preview",
+                  scan: { systems: [{ system: "snes", games: 120, multi_disc: 0, bytes: 96e6 }], result: { files: 120, folders: 3 } } },
+                { name: "i-games-1240", drives: ["vol-stick"], view: "preview",
+                  scan: { systems: [{ system: "snes", games: 1240, multi_disc: 0, bytes: 96e7 }], result: { files: 1240, folders: 12 } } },
+                // Large text only: A on the Not imported row, the list's last.
+                { name: "i-why", drives: ["vol-stick"], view: "preview", scan: every, after: "why", large: true,
+                  keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Return] },
                 { name: "i-choose", drives: ["vol-stick", "vol-card"], view: "choose" },
                 { name: "i-scan", drives: ["vol-stick"], view: "scan", hold: true },
                 { name: "i-preview", drives: ["vol-stick"], view: "preview", scan: preview },
@@ -1064,12 +1093,13 @@ Item {
                 { name: "i-preview-problems", drives: ["vol-stick"], view: "preview", scan: withProblems },
                 { name: "i-problems-row", drives: ["vol-stick"], view: "preview", scan: withProblems,
                   keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down] },
-                { name: "i-problems", drives: ["vol-stick"], view: "preview", scan: withProblems, keys: toList, after: "problems" },
-                { name: "i-problems-more", drives: ["vol-stick"], view: "preview", after: "problems", keys: toList,
+                { name: "i-problems", drives: ["vol-stick"], view: "preview", scan: withProblems, keys: toList, largeKeys: toListLarge, after: "problems" },
+                { name: "i-problems-more", drives: ["vol-stick"], view: "preview", after: "problems", keys: toList, largeKeys: toListLarge,
                   scan: { systems: four, result: { files: 51, folders: 6, problems: 20 }, problems: sixteen } },
                 { name: "i-problems-many", drives: ["vol-stick"], view: "preview",
                   scan: Object.assign({}, many, { problems: named.slice(0, 2), result: { files: 120, folders: 9, problems: 2 } }),
-                  keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down] },
+                  keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down],
+                  largeKeys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down] },
                 { name: "i-empty-problems", drives: ["vol-stick"], view: "empty",
                   scan: { systems: [], result: { files: 14, folders: 2, not_games: 13, problems: 1 }, problems: named.slice(0, 1) } },
                 { name: "i-incomplete", drives: ["vol-stick"], view: "preview",
@@ -1079,20 +1109,347 @@ Item {
                 { name: "i-duplicates", drives: ["vol-stick"], view: "duplicates", scan: { systems: [], result: { files: 4, folders: 1, duplicates: 4 } } },
                 { name: "i-error", drives: ["vol-stick"], view: "unreadable", scan: { systems: [], result: { status: "failed", reason: "drive-unreadable" } } },
                 { name: "i-gone", drives: ["vol-stick"], view: "preview", scan: preview, pull: true },
-                { name: "i-started", drives: ["vol-stick"], view: "preview", scan: preview, started: true }
+                { name: "i-started", drives: ["vol-stick"], view: "preview", scan: preview, started: true },
+                // Last: its reply is on the way while it is looked at.
+                { name: "i-importing", drives: ["vol-stick"], view: "preview", scan: preview, delay: 1500, keys: [Qt.Key_Return] }
             ]
-            for (const v of [[1280, 720], [1920, 1080]]) {
+            return boards
+        }
+
+        // ---- every state at every UI size (RUY-2408) ----
+        function box(item) { return item.mapToItem(null, 0, 0, item.width, item.height) }
+        function textsIn(item, out) {
+            for (const c of item.children) {
+                if (!c.visible)
+                    continue
+                if (c.truncated !== undefined && c.text !== "")
+                    out.push(c)
+                textsIn(c, out)
+            }
+            return out
+        }
+        // Nothing of `item` reaches out of `frame` (both in window pixels).
+        function inside(item, frame) {
+            const r = box(item)
+            return r.x >= frame.x - 0.5 && r.y >= frame.y - 0.5 && r.x + r.width <= frame.x + frame.width + 0.5
+                && r.y + r.height <= frame.y + frame.height + 0.5
+        }
+        // What is wrong with the picture on screen: the sheet above the hint shade, its content inside it, every button
+        // whole and no text cut. A set's and a file's long name, and the short line of the Not imported row, may elide
+        // (of the sentences, only one with such a name: looked at in test_why_reads_the_sentences_in_full).
+        function faults() {
+            const out = [], s = sheet(), shade = find("hintShade")
+            let panel = box(find("importSheetPanel")), floor = 0
+            // The shade ends where the card on screen does, and follows it there: wait for that before judging.
+            for (let i = 0; i < 30; ++i) {
+                panel = box(find("importSheetPanel"))
+                floor = Math.min(s.bandBottom, shade.visible ? box(shade).y : s.bandBottom)
+                if (panel.y + panel.height <= floor + 0.5)
+                    break
+                wait(50)
+            }
+            if (panel.y + panel.height > floor + 0.5)
+                out.push("the sheet ends at " + Math.round(panel.y + panel.height) + ", under " + Math.round(floor))
+            const content = find("importSheetContent")
+            const frame = Qt.rect(panel.x, panel.y, panel.width, panel.height)
+            const bottom = box(content).y + box(content).height
+            if (bottom > panel.y + panel.height - s.padding + 0.5)
+                out.push("content ends at " + Math.round(bottom) + ", the sheet's padding at " + Math.round(panel.y + panel.height - s.padding))
+            const names = ["importSheetImport", "importSheetCancel", "importSheetScanCancel", "importSheetTryAgain", "importSheetClose",
+                           "importSheetShowProblemsButton", "importSheetShowProblems", "importSheetDrive_vol-stick", "importSheetDrive_vol-card"]
+            for (const name of names) {
+                const b = find(name)
+                if (b && b.visible && !inside(b, frame))
+                    out.push(name + " is not whole: " + Math.round(box(b).y) + ".." + Math.round(box(b).y + box(b).height))
+            }
+            for (const t of textsIn(content, [])) {
+                if (t.objectName === "buttonLabel" && t.width + 2 * Theme.spaceXxs * s.u > t.parent.width + 0.5)
+                    out.push("wider than its button: " + t.text + " " + Math.round(t.width) + " of " + Math.round(t.parent.width))
+                const mayElide = t.objectName === "importSheetProblemFile"
+                               || (t.objectName === "detail" && t.parent && t.parent.objectName === "importSheetRow_skips")
+                if (t.truncated && !mayElide && t.objectName !== "importSheetSkip")
+                    out.push("cut: " + t.text)
+                // A text in a list is the list's to scroll; the walk below looks at those.
+                let p = t.parent
+                while (p && p !== content && p.objectName !== "importSheetRows" && p.objectName !== "importSheetProblemList")
+                    p = p.parent
+                if (p === content && !inside(t, frame))
+                    out.push("outside the sheet: " + t.text)
+            }
+            return out
+        }
+        // What has the focus is noted in `seen`; it must be whole, a list's row inside the list.
+        function lookAtFocus(seen, out) {
+            const item = sheet().Window.activeFocusItem
+            seen.add(item.objectName)
+            const frame = item.objectName.startsWith("importSheetRow_") ? find("importSheetRows") : find("importSheetPanel")
+            if (!inside(item, box(frame)))
+                out.push("focused " + item.objectName + " is not whole")
+        }
+        function press(key, times, seen, out) {
+            for (let i = 0; i < times; ++i) {
+                keyClick(key)
+                tryVerify(() => !find("importSheetRows").moving)
+                lookAtFocus(seen, out)
+            }
+        }
+        // The pad reaches every row and button of the preview, and each is whole when it has the focus.
+        function walkPreview() {
+            const out = [], seen = new Set(), rows = find("importSheetRows")
+            lookAtFocus(seen, out)
+            press(Qt.Key_Left, 1, seen, out)
+            press(Qt.Key_Up, rows.count + 1, seen, out)
+            press(Qt.Key_Down, rows.count + 1, seen, out)
+            press(Qt.Key_Right, 1, seen, out)
+            press(Qt.Key_Up, 1, seen, out)
+            press(Qt.Key_Down, 1, seen, out)
+            const wanted = []
+            for (let i = 0; i < rows.count; ++i)
+                wanted.push(i < sheet().groups.length ? "importSheetRow_" + (sheet().groups[i].system || "needs") : "importSheetRow_skips")
+            wanted.push("importSheetImport")
+            if (find("importSheetCancel").visible)
+                wanted.push("importSheetCancel")
+            for (const name of wanted) {
+                if (!seen.has(name))
+                    out.push("the pad does not reach " + name)
+            }
+            return out
+        }
+
+        // The preview with large text on a 1080p screen, for a scan of `scan` and `free` bytes free.
+        function openLarge(scan, free) {
+            host.width = 1920
+            host.height = 1080
+            Display.setUiScale(200)
+            tryCompare(Theme, "uiScale", 2)
+            start()
+            plug(["vol-stick"])
+            openApp(manager)
+            GameData.mockSetScan(scan)
+            if (free)
+                GameData.mockSetFree(free)
+            const id = ask()
+            waitView("preview")
+            tryVerify(() => GameData.mockPendingReplies() === 0)
+            return id
+        }
+
+        // Large text (RUY-2408): "Not imported" is the list's last row; A reads the sentences in full, warnings first, with
+        // Show problems under them; Back goes back one step at a time, to that row.
+        function test_why_reads_the_sentences_in_full() {
+            const problem = { file: "zip/Locked.zip", member: "", reason: "unsupported", code: "unsupported-archive" }
+            openLarge({ systems: [{ system: "snes", games: 18, multi_disc: 0, bytes: 38e6 }],
+                        result: { files: 40, folders: 4, duplicates: 2, not_games: 5, incomplete: 12, problems: 1 },
+                        incomplete: [{ title: "Hollow Lantern", missing: [] }, { title: "Tidepool Tennis", missing: [] }],
+                        problems: [problem] })
+            compare(text("importSheetTitle"), "Ruya Stick")
+            verify(text("importSheetCaption").startsWith("38 MB to copy · exFAT · "), text("importSheetCaption"))
+            tryVerify(() => find("importSheetImport").activeFocus)
+            keyClick(Qt.Key_Left)
+            keyClick(Qt.Key_Down)
+            const skips = find("importSheetRow_skips")
+            verify(skips.activeFocus, "the row after the systems")
+            compare(skips.detail, "12 sets incomplete · 1 can't be imported · 2 already in library · 5 not games")
+            compare(hintTexts(), ["accept Read", "back Cancel"])
+            keyClick(Qt.Key_Return)
+            waitView("why")
+            compare(text("importSheetTitle"), "Not imported")
+            compare(skipTexts(), ["12 sets are missing files and are skipped: Hollow Lantern, Tidepool Tennis and 10 more.",
+                                  "1 file can't be imported.", "2 are already in your library and are skipped.",
+                                  "5 files are not games and stay on the drive."])
+            for (const t of textsIn(find("importSheetSkips"), []))
+                verify(!t.truncated, t.text)
+            tryVerify(() => find("importSheetShowProblems").activeFocus)
+            compare(hintTexts(), ["accept Select", "back Back"])
+            keyClick(Qt.Key_Return)
+            waitView("problems")
+            keyClick(Qt.Key_Escape)
+            waitView("why")
+            tryVerify(() => find("importSheetShowProblems").activeFocus)
+            keyClick(Qt.Key_Escape)
+            waitView("preview")
+            tryVerify(() => find("importSheetRow_skips").activeFocus, 2000, "back on the row it was opened from")
+            compare(answers().length, 0)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => answers().length === 1)
+            compare(answers()[0].status, "cancelled")
+        }
+
+        // Without a file the import would refuse, the view has nothing to press: B goes back.
+        function test_why_without_problems_has_only_back() {
+            openLarge({ systems: [{ system: "snes", games: 2, multi_disc: 0, bytes: mib }], result: { files: 3, folders: 1, duplicates: 1 } })
+            keyClick(Qt.Key_Left)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            waitView("why")
+            verify(!find("importSheetShowProblems").visible)
+            compare(hintTexts(), ["back Back"])
+            verify(!find("importSheetRow_skips").activeFocus, "not on the row that opened it, which is out of sight")
+            compare(sheet().Window.activeFocusItem.objectName, "importSheetNoFocus")
+            keyClick(Qt.Key_Return)
+            compare(sheet().view, "why")
+            keyClick(Qt.Key_Escape)
+            waitView("preview")
+            tryVerify(() => find("importSheetRow_skips").activeFocus)
+        }
+
+        // The UI size changes while the Show problems row of the 100 % form has the focus: that row is gone in the other
+        // form, so the focus is placed again.
+        function test_a_size_change_places_the_focus_again() {
+            host.width = 1920
+            host.height = 1080
+            start()
+            plug(["vol-stick"])
+            openApp(manager)
+            GameData.mockSetScan({ systems: [{ system: "snes", games: 2, multi_disc: 0, bytes: mib }],
+                                   result: { files: 3, folders: 1, problems: 1 },
+                                   problems: [{ file: "a.zip", member: "", reason: "damaged", code: "bad-archive" }] })
+            ask()
+            waitView("preview")
+            tryVerify(() => find("importSheetImport").activeFocus)
+            keyClick(Qt.Key_Left)
+            keyClick(Qt.Key_Down)
+            verify(find("importSheetShowProblems").activeFocus)
+            Display.setUiScale(200)
+            tryCompare(Theme, "uiScale", 2)
+            tryVerify(() => find("importSheetImport").activeFocus, 2000, "Import, not the row that went")
+            verify(!find("importSheetShowProblems").visible)
+        }
+
+        // Problems opened from "Not imported", then the size goes to 100 %, where that view is not: Back goes to the preview.
+        function test_back_from_problems_after_the_size_went_to_100() {
+            openLarge({ systems: [{ system: "snes", games: 2, multi_disc: 0, bytes: mib }],
+                        result: { files: 3, folders: 1, problems: 1 },
+                        problems: [{ file: "a.zip", member: "", reason: "damaged", code: "bad-archive" }] }, 0)
+            sheet().openWhy()
+            waitView("why")
+            sheet().openProblems()
+            waitView("problems")
+            Display.setUiScale(100)
+            tryCompare(Theme, "uiScale", 1)
+            keyClick(Qt.Key_Escape)
+            waitView("preview")
+        }
+
+        // The one line above Import, by priority: no room, something left out, games that wait for a system, the drive.
+        function test_the_line_above_import_by_priority_data() {
+            const snes = { system: "snes", games: 2, multi_disc: 0, bytes: 4 * mib }
+            const needs = { system: "", games: 1, multi_disc: 0, bytes: 4 * mib }
+            const room = "Only " + size(mib) + " is free on this console. Turn a system off, or free some space."
+            const out = []
+            const add = (tag, language, scan, free, line, colour) => out.push({ tag: tag, language: language, scan: scan, free: free,
+                                                                              line: line, colour: colour })
+            const all = { systems: [snes, needs], result: { files: 4, folders: 1, incomplete: 1 } }
+            const waits = { systems: [snes, needs], result: { files: 3, folders: 1, duplicates: 1, not_games: 2 } }
+            const plain = { systems: [snes], result: { files: 2, folders: 1 } }
+            add("no room beats the rest", "en", all, mib, room, "errorText")
+            add("left out", "en", all, 0, "Some files are not imported.", "warningText")
+            add("a refused file", "en", { systems: [snes], result: { files: 2, folders: 1, problems: 1 } }, 0,
+                "Some files are not imported.", "warningText")
+            add("left out tr", "tr", all, 0, "Baz\u0131 dosyalar i\u00e7e aktar\u0131lm\u0131yor.", "warningText")
+            add("waits", "en", waits, 0, "Games that need a system wait in ROM Manager.", "textDim")
+            add("waits tr", "tr", waits, 0, "Sistem gereken oyunlar ROM Y\u00f6neticisi\u2019nde bekler.", "textDim")
+            add("the drive", "en", plain, 0, "The drive is not changed, and nothing on it is run.", "textDim")
+            return out
+        }
+        function test_the_line_above_import_by_priority(data) {
+            DeviceSettings.language = data.language
+            openLarge(data.scan, data.free)
+            tryCompare(find("importSheetLine"), "text", data.line)
+            verify(Qt.colorEqual(find("importSheetLine").color, Theme[data.colour]))
+        }
+
+        // The compact column is narrow: a count that does not fit Import's pill is not said there.
+        function test_a_count_too_long_for_import_is_left_out_data() {
+            return [{ tag: "36 tr", language: "tr", games: 36, says: "36 oyunu i\u00e7e aktar" },
+                    { tag: "1240 tr", language: "tr", games: 1240, says: "\u0130\u00e7e aktar" },
+                    { tag: "1240 en", language: "en", games: 1240, says: "Import" }]
+        }
+        function test_a_count_too_long_for_import_is_left_out(data) {
+            DeviceSettings.language = data.language
+            openLarge({ systems: [{ system: "snes", games: data.games, multi_disc: 0, bytes: 4 * mib }], result: { files: data.games, folders: 1 } })
+            tryCompare(find("importSheetImport"), "text", data.says)
+        }
+
+        // The one line above Import says what the "To copy" card says at 100 %; Import and Cancel stay where they are
+        // while it changes.
+        function test_the_line_above_import() {
+            const snes = { system: "snes", games: 2, multi_disc: 0, bytes: 4e6, duplicates: 8, room: 38e6 }
+            const psx = { system: "psx", games: 1, multi_disc: 0, bytes: 7e8, duplicates: 29, room: 9.3e9 }
+            openLarge({ systems: [snes, psx], result: { files: 40, folders: 6, duplicates: 37 } }, 1.1e9)
+            const line = () => find("importSheetLine"), at = () => box(find("importSheetImport")).y
+            const free = size(1.1e9), needed = size(ImportSession.neededBytes)
+            compare(line().text, "Only " + free + " is free, and " + needed
+                                 + " is needed: games you have are copied too. Turn a system off, or free some space.")
+            verify(Qt.colorEqual(line().color, Theme.errorText))
+            verify(find("importSheetImport").dimmed)
+            const before = at()
+            tryVerify(() => find("importSheetRow_snes").activeFocus, 2000, "the first system when nothing can be imported")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)      // PlayStation off: it fits
+            tryCompare(line(), "text", "The drive is not changed, and nothing on it is run.")
+            verify(Qt.colorEqual(line().color, Theme.textDim))
+            verify(!find("importSheetImport").dimmed)
+            compare(at(), before, "Import has not moved")
+            verify(!find("importSheetSummary").visible && !find("importSheetNeedsNote").visible)
+        }
+
+        function test_every_state_fits_data() {
+            const out = []
+            for (const size of [[1920, 1080], [1280, 720]]) {
+                for (const scale of [100, 125, 150, 200]) {
+                    for (const lang of ["en", "tr"])
+                        out.push({ tag: size[1] + "p " + scale + " " + lang, size: size, scale: scale, lang: lang })
+                }
+            }
+            return out
+        }
+        function test_every_state_fits(data) {
+            host.width = data.size[0]
+            host.height = data.size[1]
+            DeviceSettings.language = data.lang
+            Display.setUiScale(data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            start()
+            openApp(manager)
+            const bad = []
+            for (const b of boards()) {
+                if (b.started || b.large && data.scale === 100)
+                    continue        // Home with a toast is no state of the sheet
+                showBoard(b, 0)
+                const found = faults()
+                if (b.view === "preview" && !b.after && !b.pull && !b.delay)
+                    found.push(...walkPreview(), ...faults())
+                bad.push(...found.map(f => b.name + ": " + f))
+                GameData.mockHoldScan(false)
+                if (b.delay) {
+                    GameData.mockReplyDelay(0)
+                    tryVerify(() => !door().shown, 3000)
+                }
+            }
+            compare(bad.join("\n"), "")
+        }
+
+        function test_zz_screenshots_import_sheet() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            for (const v of [[1280, 720, 100], [1920, 1080, 100], [1920, 1080, 200]]) {      // the fit table measures 150 %
                 host.width = v[0]
                 host.height = v[1]
+                Display.setUiScale(v[2])
+                tryCompare(Theme, "uiScale", v[2] / 100)
+                const size = v[2] === 100 ? "" : "-" + v[2]
                 for (const lang of ["en", "tr"]) {
                     DeviceSettings.language = lang
                     Session.mockReset()         // i-started left the manager paused at Home
                     launchedSpy.clear()
                     start()
                     openApp(manager)
-                    for (const b of boards) {
+                    for (const b of boards()) {
+                        if (b.name === "i-importing" || b.large && v[2] === 100)
+                            continue
                         showBoard(b)
-                        grabImage(tc.shell).save(shotsDir + "/import-sheet-" + b.name + "-" + lang + "-" + host.height + "p.png")
+                        grabImage(tc.shell).save(shotsDir + "/import-sheet-" + b.name + "-" + lang + "-" + host.height + "p" + size + ".png")
                         GameData.mockHoldScan(false)
                     }
                     tc.shell.destroy()
