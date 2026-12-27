@@ -4840,6 +4840,8 @@ ls_() { bash "$here/vm-play-check.sh" lstate "$1" | tr -d '\r'; }
 [ "$(ls_ "$lp/state-game.json")" = "epoch=1 setup_done=first-run runner=system/proton-ge/GE-Proton11-13 game=2" ] && pass "vm-play-check.sh lstate: the build of the game tree (game_build, RUY-1019)" || fail "lstate (game tree): '$(ls_ "$lp/state-game.json")'"
 [ "$(ls_ "$lp/state-win.json")" = "epoch=1 setup_done=first-run runner=system/proton-ge/GE-Proton11-13" ] && pass "vm-play-check.sh lstate: a system-runner launch" || fail "lstate (windows): '$(ls_ "$lp/state-win.json")'"
 [ "$(ls_ "$lp/state-native.json")" = "epoch=0 setup_done= runner=none" ] && pass "vm-play-check.sh lstate: a native game has no runner" || fail "lstate (native): '$(ls_ "$lp/state-native.json")'"
+echo '{"format":1,"epoch":0,"backup_of":0,"setup_done":[],"setup_failed":null,"runner":null,"game_build":2}' > "$lp/state-cut.json"
+[ "$(ls_ "$lp/state-cut.json")" = "epoch=0 setup_done= runner=none game=2 backup_of=0" ] && pass "vm-play-check.sh lstate: a pending prefix rebuild (backup_of, RUY-2350)" || fail "lstate (pending rebuild): '$(ls_ "$lp/state-cut.json")'"
 case "$(ls_ "$lp/state-bad.json")" in unreadable:*) pass "vm-play-check.sh lstate: a damaged file is unreadable, not empty" ;; *) fail "lstate (bad): '$(ls_ "$lp/state-bad.json")'" ;; esac
 case "$(ls_ "$lp/missing.json")" in unreadable:*) pass "vm-play-check.sh lstate: a missing file is unreadable" ;; *) fail "lstate (missing): '$(ls_ "$lp/missing.json")'" ;; esac
 
@@ -5103,6 +5105,41 @@ echo "$got" | grep -q 'FAIL: check.txt says edition=2 after the rollback, want 1
 got="$(lwr_run lostsave)"
 echo "$got" | grep -q 'FAIL: launches is 1 after the rollback, not 4' && echo "$got" | grep -q 'FAIL: beside.txt after the rollback' && pass "launch-windows rollback step: a save that restarted at 1 FAILs (prefix and game tree)" || fail "launch-windows rollback step: a lost save was not caught: $got"
 grep -c 'launch_windows_rollback "\$app"' "$here/vm-play-check.sh" | grep -qx 1 && [ "$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh" | grep -A1 'launch_windows_rollback' | tail -1 | sed 's/^ *//')" = 'offline off "$work" && lrouted=0 || bad "the default routes could not be restored"' ] && pass "vm-play-check.sh launch-windows runs the rollback step inside its offline window, no new mode" || fail "vm-play-check.sh: the rollback step is not called once before the routes come back"
+# RUY-2350: the cut rebuild step: the planted state, then a launcher that puts the save back, one that makes a new
+# prefix without it (the fault), one that never records the end and one that removes the backup.
+lwc_run() { # <good|lost|pending|nobackup|nosave>: the step's output, then its exit code
+    local w="$tmp/lwc" m="$1"
+    rm -rf "$w"; mkdir -p "$w/data/.ruya-play" "$w/data/proton/pfx/drive_c/users/steamuser/Documents/Hello Play"
+    [ "$m" = nosave ] || echo launches=5 > "$w/data/proton/pfx/drive_c/users/steamuser/Documents/Hello Play/check.txt"
+    echo '{"format": 1, "epoch": 1, "backup_of": null, "setup_done": ["first-run"], "runner": {"source": "system", "family": "f", "version": "1"}, "game_build": 5}' > "$w/data/.ruya-play/state.json"
+    cp "$w/data/.ruya-play/state.json" "$w/done.json"
+    (
+        fail=0
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
+        expect_exit() { echo "exit $2 $3 $4" >> "$w/log"; }
+        start_app() {
+            local folder="drive_c/users/steamuser/Documents" d="$w/data" n=1
+            echo "start $2 prefix=$([ -e "$d/proton/pfx" ] && echo there || echo gone)" >> "$w/log"
+            mkdir -p "$d/proton/pfx/$folder"
+            [ "$m" = lost ] || { cp -r "$d/.ruya-play/epoch-0-backup/$folder/Hello Play" "$d/proton/pfx/$folder/"; n=6; }
+            mkdir -p "$d/proton/pfx/$folder/Hello Play"
+            echo "launches=$n" > "$d/proton/pfx/$folder/Hello Play/check.txt"
+            [ "$m" = pending ] || cp "$w/done.json" "$d/.ruya-play/state.json"
+            [ "$m" != nobackup ] || rm -rf "$d/.ruya-play/epoch-0-backup"
+        }
+        eval "$(sed -n '/^kv() {/p; /^launcher_state() {/,/^}/p; /^launch_windows_cut() {/,/^}/p' "$here/vm-play-check.sh")"
+        launch_windows_cut play.x 6 "$w/data" "epoch=1 setup_done=first-run runner=system/f/1 game=5"
+        echo "rc=$? fail=$fail"
+    ) 2>&1 | tr -d '\r'
+}
+got="$(lwc_run good)"
+[ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && echo "$got" | grep -q '^PASS: the save is back in the new prefix (launches=6)$' && [ "$(tr '\n' ',' < "$tmp/lwc/log")" = 'start 6 prefix=gone,exit 6 600 0 quit,' ] \
+    && pass "launch-windows cut rebuild step: the save only in the backup and no prefix, then a launch with the save" || fail "launch-windows cut rebuild step: '$got', calls '$(tr '\n' ',' < "$tmp/lwc/log")'"
+expect_contains "launch-windows cut rebuild step: a new prefix without the save FAILs" "$(lwc_run lost)" "FAIL: launches is 1 after the cut rebuild, not 6: the save is lost"
+expect_contains "launch-windows cut rebuild step: a rebuild that stays pending FAILs" "$(lwc_run pending)" "FAIL: the status file after the cut rebuild says 'epoch=0 setup_done=first-run runner=system/f/1 game=5 backup_of=0'"
+expect_contains "launch-windows cut rebuild step: a removed backup FAILs" "$(lwc_run nobackup)" "FAIL: the backup is gone or changed"
+expect_contains "launch-windows cut rebuild step: no save to begin with stops the step" "$(lwc_run nosave)" "rc=1 fail=1"
+grep -qx '    launch_windows_cut "$app" 6 "$data" "$want" || return' "$here/vm-play-check.sh" && pass "launch-windows runs the cut rebuild step" || fail "launch_windows_checks does not call launch_windows_cut"
 # RUY-2272 and RUY-2273: the last step of launch-windows against a stubbed world: a game that dies while it loads and
 # says why, then the Stop of a running one. A clock of its own: `date +%s` reads $w/clock, which a Stop moves.
 lwe_run() { # <good|slow|silent|home|chatty|nohelper|undone|noenv>: the step's output, then its exit code
@@ -5199,7 +5236,7 @@ expect_contains "launch-windows Wine step: the value under another key FAILs, qu
 expect_contains "launch-windows Wine step: the value 0 FAILs" "$(lww_run zero)" "FAIL: WineBus DisableHidraw is 'dword:00000000'"
 expect_contains "launch-windows Wine step: a launch on Proton FAILs" "$(lww_run proton)" "want the runner system/wine"
 expect_contains "launch-windows Wine step: a crash stops the step" "$(lww_run crash)" "rc=1"
-grep -q '"DisableHidraw",' "$here/../services/ruya-play-launch/src/plan.rs" && grep -q '"the prefix is not kept off hidraw: ' "$here/../services/ruya-play-launch/src/lib.rs" && grep -qF 'launch_windows_wine "$app" "$work/launchwindows-next.play.zip" 9 "$((next + 3))" "$data"' "$here/vm-play-check.sh" \
+grep -q '"DisableHidraw",' "$here/../services/ruya-play-launch/src/plan.rs" && grep -q '"the prefix is not kept off hidraw: ' "$here/../services/ruya-play-launch/src/lib.rs" && grep -qF 'launch_windows_wine "$app" "$work/launchwindows-next.play.zip" 10 "$((next + 3))" "$data"' "$here/vm-play-check.sh" \
     && pass "launch-windows runs the Wine step, on the names the launcher uses" || fail "the launcher and launch_windows_wine disagree, or the step is not called"
 got="$(lwe_run nohelper)"
 echo "$got" | grep -q '^NOTE: no winedevice.exe' && [ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && pass "launch-windows end step: a start without the pad helper is a NOTE, not a proof" || fail "launch-windows end step: no helper: '$got'"

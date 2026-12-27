@@ -99,10 +99,11 @@ pub enum Action {
     /// Create these folders below `${data}`.
     MakeDirs(Vec<String>),
     /// The prefix was made for `from` and the package asks for `to`: copy the `saves` (paths
-    /// inside the prefix) to `epoch-<from>-backup/` (skipped when the status file says that
-    /// backup is complete), remove the prefix, create it again, copy the saves back.
+    /// inside the prefix) to `epoch-<from>-backup/`, remove the prefix, create it again, copy the
+    /// saves back. When the status file already has that backup (`State::backup_of`), the prefix,
+    /// whole, half made or gone, is worth nothing and the work starts at its removal.
     Rebuild {
-        /// The epoch of the prefix that is there.
+        /// The epoch of the prefix the saves are from.
         from: u64,
         /// The epoch to make.
         to: u64,
@@ -269,18 +270,21 @@ fn names_rom(args: &[String]) -> bool {
         .any(|a| placeholders(a).any(|p| p.name == "rom"))
 }
 
-/// The prefix work this launch does before anything runs: create a missing prefix, or rebuild one
-/// made for a lower `run.prefix.epoch` with its `prefix:` saves kept. None for a kind without a
-/// prefix and for a prefix that is up to date.
+/// The prefix work this launch does before anything runs: end a rebuild that was cut short, create
+/// a missing prefix, or rebuild one made for a lower `run.prefix.epoch` with its `prefix:` saves
+/// kept. None for a kind without a prefix and for a prefix that is up to date.
+///
+/// The status file decides before the folder does (RUY-2350): while it has a backup, the saves are
+/// there and not in the prefix, so a missing prefix is a rebuild to end, not a new game.
 fn prefix_action(m: &Manifest, state: &State, prefix_exists: bool) -> Option<Action> {
     runner::prefix_rel(&m.run.runner)?;
-    let epoch = m.run.prefix.as_ref().map_or(0, |p| p.epoch);
-    if !prefix_exists {
-        return Some(Action::Create { epoch });
-    }
-    if state.epoch >= epoch {
-        return None;
-    }
+    let to = m.run.prefix.as_ref().map_or(0, |p| p.epoch);
+    let from = match state.backup_of {
+        Some(from) => from,
+        None if !prefix_exists => return Some(Action::Create { epoch: to }),
+        None if state.epoch < to => state.epoch,
+        None => return None,
+    };
     let saves = m
         .data
         .saves
@@ -288,11 +292,7 @@ fn prefix_action(m: &Manifest, state: &State, prefix_exists: bool) -> Option<Act
         .filter_map(|s| s.strip_prefix("prefix:"))
         .map(|s| s.trim_end_matches('/').to_string())
         .collect();
-    Some(Action::Rebuild {
-        from: state.epoch,
-        to: epoch,
-        saves,
-    })
+    Some(Action::Rebuild { from, to, saves })
 }
 
 /// The setup steps that run at this launch, in order: every step without `once`, and a `once`

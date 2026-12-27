@@ -114,3 +114,15 @@ fn the_tree_on_disk_has_its_modes_links_and_copies_and_an_update_keeps_the_games
     // The tree's 0500 folders do not stop a removal (the temporary folder is cleaned up).
     os.remove(&data, ".ruya-play").expect("remove");
 }
+
+/// The flush a prefix rebuild waits for (RUY-2350) reaches the disk the folder is on, and one that
+/// cannot be asked for is an error, not a success.
+#[test]
+fn a_flush_answers_for_the_folder_it_is_given() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let data = tmp.path().to_str().expect("utf-8");
+    LinuxOs.sync(data).expect("the flush");
+    LinuxOs
+        .sync(&format!("{data}/none"))
+        .expect_err("no such folder");
+}
