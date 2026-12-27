@@ -3,7 +3,7 @@
 # tested by scripts/test-installer-disks.py and the installed result by scripts/vm-iso-check.ps1.
 #   - no file in image/bib or a folder below it (nor bib-iso-config.py) wipes drives it does not
 #     name: every `clearpart` needs --drives= on its line, `zerombr` and `autopart` are refused, and
-#     --drives= and --only-use= need a value (an empty one means every drive);
+#     --drives= and --only-use= need a value (an empty one means every drive) without a wildcard;
 #   - the installer's kickstart holds no drive command of its own: it runs the script, ends the
 #     installer when the script fails, and includes the file the script writes;
 #   - the script hides every other drive from Anaconda (ignoredisk --only-use);
@@ -58,6 +58,9 @@ foreach ($rel in $bib + $configBuilder) {
         if ($line.Text -match "--(drives|only-use)(?![\w-])(?!=($value))") {
             Fail "${where}: --$($matches[1])= needs a drive; without one it means every drive"
         }
+        if ($line.Text -match '--(drives|only-use)=\S*[*?\[]') {
+            Fail "${where}: --$($matches[1])= with a wildcard can name more drives than one"
+        }
     }
 }
 
@@ -101,6 +104,9 @@ if ($SelfTest) {
         @{ Name = "--drives with no value"; File = "image/bib/extra.ks"; To = "clearpart --all --drives= --initlabel" },
         @{ Name = "--drives with an empty quoted value"; File = "image/bib/extra.ks"; To = "clearpart --all --drives=`"`"" },
         @{ Name = "--only-use with no value"; File = "image/bib/extra.ks"; To = "ignoredisk --only-use=" },
+        @{ Name = "--drives with a wildcard"; File = "image/bib/extra.ks"; To = "clearpart --all --drives=sd*" },
+        @{ Name = "--only-use with a wildcard"; File = "image/bib/extra.ks"; To = "ignoredisk --only-use=disk/by-id/ata-?" },
+        @{ Name = "--drives with a bracket wildcard"; File = "image/bib/extra.ks"; To = "clearpart --all --drives=sda,sd[bc]" },
         @{ Name = "a kickstart in a subfolder"; File = "image/bib/more/deep/disk.ks"; To = "clearpart --all" },
         @{ Name = "a kickstart with another file type"; File = "image/bib/snippet.inc"; To = "zerombr" },
         @{ Name = "the script's clearpart without --drives"; File = $scriptFile; From = " --drives=`" + path"; To = "`"" },
