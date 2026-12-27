@@ -1733,14 +1733,8 @@ impl StorageIface {
     }
 
     async fn eject(&self, id: &str, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> String {
-        // A scan of the volume must not keep it busy: stop it first, and wait until its walk has
-        // let go of the directory it is reading (an open directory makes the unmount "busy").
         let (storage, scans, id) = (self.storage.clone(), self.scans.clone(), id.to_owned());
-        let status = unblock(move || {
-            scans.cancel_and_wait(&id, SCAN_STOP_WAIT);
-            storage.eject(&id)
-        })
-        .await;
+        let status = unblock(move || eject_drive(&storage, &scans, &id, SCAN_STOP_WAIT)).await;
         // Do not wait for udisks' signals: the volume should leave the list as the call returns.
         let storage = self.storage.clone();
         match unblock(move || storage.refresh()).await {
@@ -1976,6 +1970,25 @@ async fn run_scan(connection: Connection, scans: SharedScans, job: Job) {
     }
 }
 
+/// Stops the scan that walks one of these volumes, and waits (at most `wait`) until its walk has let go of the
+/// directory it is reading: an open directory makes the unmount "busy". Blocks.
+fn stop_scans(scans: &Scans<DynScanSource, MonotonicClock>, volumes: &[String], wait: Duration) {
+    for id in volumes {
+        scans.cancel_and_wait(id, wait);
+    }
+}
+
+/// `Eject`, which takes the whole drive: a scan of any of its volumes ends first. Blocks.
+fn eject_drive<U: storage::Udisks>(
+    storage: &Storage<U>,
+    scans: &Scans<DynScanSource, MonotonicClock>,
+    id: &str,
+    wait: Duration,
+) -> storage::Status {
+    stop_scans(scans, &storage.on_the_drive_of(id), wait);
+    storage.eject(id)
+}
+
 /// One format on the blocking pool, then the signals: the volumes first, so that the new one is in the
 /// list when FormatChanged says it is there.
 async fn run_format(
@@ -1986,9 +1999,7 @@ async fn run_format(
 ) {
     let changes = unblock(move || {
         // A walk of one of its volumes would keep the drive busy, as for `Eject`.
-        for id in &job.volumes {
-            scans.cancel_and_wait(id, SCAN_STOP_WAIT);
-        }
+        stop_scans(&scans, &job.volumes, SCAN_STOP_WAIT);
         formats.run(&job)
     })
     .await;
@@ -3325,6 +3336,30 @@ mod format_tests {
             !lines.contains("4711") && !lines.contains("9999"),
             "{lines}"
         );
+    }
+
+    /// A scan of another partition of the drive is stopped too, and one of another drive is not.
+    #[test]
+    fn an_eject_stops_the_scan_of_any_volume_of_its_drive() {
+        for (id, state) in [("/b/sdb2", "cancelled"), ("/b/sdc1", "done")] {
+            let storage = Storage::new(FakeUdisks::new(vec![
+                volume(VOLUME, "/d/sdb", "A"),
+                volume("/b/sdb2", "/d/sdb", "B"),
+                volume("/b/sdc1", "/d/sdc", "C"),
+            ]));
+            storage.refresh().expect("refresh");
+            let volumes = storage.list();
+            let tree = FakeTree::dev_stick("/run/media/ruya-shell/STICK");
+            let scans = Scans::new(Box::new(tree) as DynScanSource, MonotonicClock::new());
+            let Ok(Begin::Run(job)) = scans.request(&volumes, id, false) else {
+                panic!("expected a job");
+            };
+            // The walk begins after the eject: there is no thread to wait for.
+            let ejected = eject_drive(&storage, &scans, VOLUME, Duration::ZERO);
+            assert_eq!(ejected, storage::Status::Ok);
+            scans.run(&job);
+            assert_eq!(scans.get(&volumes, id).state.as_str(), state, "{id}");
+        }
     }
 
     /// The drive comes before the PIN: a call that is refused anyway asks for none and costs no attempt.

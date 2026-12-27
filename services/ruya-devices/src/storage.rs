@@ -534,6 +534,17 @@ impl<U: Udisks> Storage<U> {
         &self.udisks
     }
 
+    /// The ids of all volumes on this one's drive; this one also when it is not listed.
+    pub fn on_the_drive_of(&self, id: &str) -> Vec<String> {
+        let list = self.list();
+        let drive = list.iter().find(|v| v.id == id).map(|v| &v.drive);
+        let others = list
+            .iter()
+            .filter(|v| Some(&v.drive) == drive && v.id != id);
+        let own = std::iter::once(id.to_owned());
+        own.chain(others.map(|v| v.id.clone())).collect()
+    }
+
     /// Whether this volume's drive is being formatted: every call for it is answered `busy`.
     pub fn is_formatting(&self, id: &str) -> bool {
         let state = self.state_lock();
