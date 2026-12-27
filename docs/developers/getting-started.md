@@ -1,8 +1,8 @@
 # Getting started
 
-From nothing to your game installed on a RuyaOS machine, in four steps: build a Flatpak, put it in a local repository, copy it to a dev machine, install it. The sample game in [`samples/hello-game/`](../../samples/hello-game/README.md) does all of it; this chapter explains each step and says where RuyaOS is not finished yet.
+From nothing to your game installed on a RuyaOS machine, in four steps: build a Flatpak, put it in a local repository, copy it to a dev machine, install it. The sample game in [`samples/hello-game/`](../../samples/hello-game/README.md) does all of it; this chapter explains each step and says what is not yet proven on hardware.
 
-*Checked against the code as of 2026-11-06. Items marked **planned** are not built yet.*
+*Checked against the code as of 2026-11-06; what a console does when you press Play as of 2026-12-27. Items marked **planned** are not built yet.*
 
 ## What works today, and what does not
 
@@ -10,12 +10,12 @@ From nothing to your game installed on a RuyaOS machine, in four steps: build a 
 |---|---|
 | Build a Flatpak with `flatpak-builder`, install it on a RuyaOS dev machine | works (the sample was built and installed this way) |
 | Your game appears in the **Games** row of the shell | works (the library service lists installed Flatpaks whose desktop entry has `Categories=Game;`) |
-| Press Play and the game's window appears full screen | **planned** (T-164 per-profile Wayland sockets, T-147 launch flow). Today **Play does nothing** and a game started for a profile has no display |
-| Controller input inside the game | **planned** (see [Controller input](controller-input.md)) |
-| Sound inside the game | **planned** (see [Audio and video](audio-and-video.md)) |
+| Press Play and the game's window appears full screen | works (**experimental**; your app needs `--socket=wayland`, or `x11` for [X11 mode](fullscreen-and-lifecycle.md#how-your-game-is-started)) |
+| Controller input inside the game | works (**experimental**: a virtual Xbox 360 pad per player, see [Controller input](controller-input.md)); hardware checks pending |
+| Sound inside the game | built (your profile's own sound server, `--socket=pulseaudio`, see [Audio and video](audio-and-video.md)); not yet confirmed by ear on hardware |
 | Start, stop, saves and uninstall as the console does them | works, and is what `scripts/vm-sample-check.sh` exercises |
 
-So you can build and test the logic of your game on any Linux desktop today, and on a RuyaOS machine you can check everything except picture, sound and controller. This chapter is updated when T-164 lands.
+`scripts/vm-sample-check.sh` runs without a picture or sound, so look and listen on a real machine before you publish.
 
 ## 1. Prerequisites
 
@@ -106,13 +106,13 @@ flatpak install --system -y hello-local org.example.HelloGame
 
 Sign in on the console (the first boot wizard creates a profile). Open **Games**: the game is listed within a couple of seconds of the install, by the name the catalogue gives it, or by the `Name=` of its desktop entry when the app comes from a repository without catalogue data, such as your local one. The list is read from the system Flatpak installation: an app is a game when its exported desktop entry has `Game` in `Categories`, otherwise it is listed as an app. Apps installed with `--user` are not shown.
 
-Starting it: **planned** (Play, T-147 and T-164). Until then, start it the way the shell will, through the session service, from the SSH session. `p1` is a profile id (`busctl --system call org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ListProfiles` lists them):
+Start it with **Play** (or Accept on its card). You can also start it the way the shell does, through the session service, from the SSH session, which is handy for a script. `p1` is a profile id (`busctl --system call org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ListProfiles` lists them):
 
 ```sh
 runuser -u ruya-shell -- busctl --system call org.ruyaos.Session1 /org/ruyaos/Session1 org.ruyaos.Session1 Launch ss org.example.HelloGame p1
 ```
 
-It answers `ss "ok" "ruya-app-ruya-p1-org.example.HelloGame.service"` and the game runs as the Unix user `ruya-p1` in its own systemd unit. With no display for profile apps yet the game cannot open a window: the sample prints `hello-game: SDL_Init failed: No available video device` and exits with status 1, as a real game would. `scripts/vm-sample-check.sh` runs it with SDL's dummy video driver so the lifecycle and the saves can be checked; see [Testing and debugging](testing-and-debugging.md).
+It answers `ss "ok" "ruya-app-ruya-p1-org.example.HelloGame.service"` and the game runs as the Unix user `ruya-p1` in its own systemd unit. Its window is shown while that profile is signed in on the console. `scripts/vm-sample-check.sh` runs it with SDL's dummy video driver so the lifecycle and the saves can be checked without a screen; see [Testing and debugging](testing-and-debugging.md).
 
 ## Checklist
 
@@ -125,4 +125,4 @@ It answers `ss "ok" "ruya-app-ruya-p1-org.example.HelloGame.service"` and the ga
 
 ## Sources
 
-Checked on 2026-11-06 against: `samples/hello-game/` (built with flatpak-builder 1.4.12, Flatpak 1.18.4, runtime 26.08 in a Fedora 44 WSL distribution); `docs/specs/03-services-and-apps.md` sections 4.1, 4.2, 5 (Library); `services/ruya-library/src/flatpak.rs` (`Categories=Game`); `services/ruya-session/src/spawner.rs` (`valid_app_id`, `launch_command`); `api/dbus/org.ruyaos.Session1.xml`; `docs/dev-setup.md`; `shell/qml/Shell.qml` (`playHero` only calls `Library.launch`, which only emits `launchRequested`; nothing handles it yet); `docs/tasks/T-164-per-profile-wayland-sockets.md`.
+Checked on 2026-11-06 against: `samples/hello-game/` (built with flatpak-builder 1.4.12, Flatpak 1.18.4, runtime 26.08 in a Fedora 44 WSL distribution); `docs/specs/03-services-and-apps.md` sections 4.1, 4.2, 5 (Library); `services/ruya-library/src/flatpak.rs` (`Categories=Game`); `services/ruya-session/src/spawner.rs` (`valid_app_id`, `launch_command`); `api/dbus/org.ruyaos.Session1.xml`; `docs/dev-setup.md`; `docs/tasks/T-164-per-profile-wayland-sockets.md`. What Play does was checked on 2026-12-27 against `shell/qml/Shell.qml` (`launchApp`), `shell/compositor/ProfileSockets.cpp`, `services/ruya-session` (`app_env`, `with_pulse_server`, `--device=input`) and `shell/qml/InputRoute.qml`.

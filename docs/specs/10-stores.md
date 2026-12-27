@@ -110,7 +110,7 @@ The public format is small: the store file served over HTTPS, optionally at `/.w
 - `ruya store check <address>` in the developer CLI (T-416): runs §2 and §3 against a store before its author publishes the address.
 - A sideloaded `.play` (from USB) taking its updates from a store that offers the same id signed by the same developer key ("Get updates from <store>").
 
-## 11. `.play` packages in a store (planned: T-446, after the `.play` epic T-228 is unparked)
+## 11. `.play` packages in a store (planned: T-446, RUY-106)
 
 **One rule decides the design: a `.play` reaches the console as a `.play`, whatever store it comes from, and the console's own importer turns it into an app** (05 §0 principle 3, §7.3). A store never ships a ready-made `play.<id>` Flatpak. This replaces 05 §11 way 1 ("the Store updates it like any other app, OSTree deltas"): that route would have let a store supply the Flatpak metadata and the art that the importer exists to generate and vet. It also means a `.play` author needs no Flatpak or OSTree tooling to run a store: `ruya-pack` on any OS and a static host.
 
