@@ -35,7 +35,7 @@ pub mod windows;
 
 use door::DoorClient;
 use os::{join, AppSource, Command, Exit, LaunchOs, NotFollowed};
-use plan::{Action, Inputs, Plan, PrefixPlan, SetupRun};
+use plan::{Action, Inputs, Plan, PrefixPlan, PrefixWork, Rebuild, SetupRun};
 use ruya_play_format::limits::{MAX_MANIFEST_BYTES, MAX_TABLE_BYTES};
 use ruya_play_format::manifest::{parse_manifest, Manifest};
 use ruya_play_format::problem::Problems;
@@ -47,14 +47,11 @@ use state::{Sets, SetupFailure, State, BACKUPS};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
+use windows::Server;
 
-/// How long the setup steps of one launch may take, each (05 §6.3).
+/// How long the setup steps of one launch may take, each, and the first program of a new prefix,
+/// while which the runner fills it (05 §6.3).
 pub const SETUP_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-
-/// How long the registry step of a wine prefix may take when it is tried again (05 §6.3): two short
-/// programs, and room for Wine to work on the prefix first. The first try, in a prefix just made,
-/// gets [`SETUP_TIMEOUT`]: Wine fills the prefix within it.
-pub const REGISTRY_RETRY_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 
 /// The exit status of the launcher's `work`: the status of the game it ran, or, when the game could
 /// not be started (none), [`EXIT_LAUNCHER_FAILED`], also for a panic, whose own status (101) a
@@ -440,33 +437,69 @@ fn apply(os: &mut dyn LaunchOs, plan: &Plan, state: &mut State) -> Result<(), Fa
                     })?;
                 }
             }
-            Action::Create { epoch } => {
-                if let Some(p) = &plan.prefix {
-                    create_prefix(os, data, p)?;
-                }
-                state.new_prefix(*epoch);
-                save(os, data, state)?;
+            Action::Prefix { work, complete } => {
+                let (Some(p), Some(server)) = (&plan.prefix, &plan.server) else {
+                    continue;
+                };
+                make_prefix(os, data, p, work, (complete, server), state)?;
             }
-            Action::Rebuild { from, to, saves } => {
-                let Some(p) = &plan.prefix else { continue };
-                rebuild(os, data, p, *from, *to, saves, state)?;
-            }
-            Action::NoHidraw {
-                command,
-                then,
-                limit,
-            } => match run_step(os, &[command.clone(), then.clone()], *limit) {
-                None => {
-                    state.hidraw_off = true;
-                    save(os, data, state)?;
-                }
-                // Not recorded, so the next launch tries again.
-                Some(why) => os.log(&format!(
-                    "the prefix is not kept off hidraw: the registry step {why}"
-                )),
-            },
             Action::Setup(step) => setup(os, data, step, state)?,
         }
+    }
+    Ok(())
+}
+
+/// Make the prefix, let its runner complete it with the `complete` programs, and record it: the
+/// one way a prefix gets its epoch in the status file (RUY-2351). It may be cut at any moment, by a
+/// kill or by the power. Before the first change to the prefix the status file says that it is
+/// being made, and what is in it then is nobody's save; the record that it is complete is written
+/// only once it is, with the runner's server gone (it writes the registry as it ends) and
+/// everything flushed to disk. Nothing of the package starts before that record.
+fn make_prefix(
+    os: &mut dyn LaunchOs,
+    data: &str,
+    p: &PrefixPlan,
+    work: &PrefixWork,
+    (complete, server): (&[Command], &Server),
+    state: &mut State,
+) -> Result<(), Failure> {
+    let saves = match &work.rebuild {
+        Some(r) => back_up(os, data, p, r, state)?,
+        None => Vec::new(),
+    };
+    state.prefix_begun(&p.rel);
+    save(os, data, state)?;
+    os.remove(data, &p.rel).map_err(|e| {
+        io_failure(
+            "launch.prefix",
+            "The game's old prefix cannot be removed",
+            &e,
+        )
+    })?;
+    create_prefix(os, data, p)?;
+    if let Some(r) = &work.rebuild {
+        restore(os, data, p, r.from, &saves)?;
+    }
+    let took = step_end(
+        os.run_to_server_end(complete, server, SETUP_TIMEOUT),
+        SETUP_TIMEOUT,
+    )
+    .map_err(|why| {
+        Failure::new(
+            launch_codes::SETUP_FAILED,
+            format!("The game's prefix is not complete: the first program in it {why}."),
+        )
+    })?;
+    os.log(&format!(
+        "the prefix is complete; the first program in it took {:.1} s",
+        took.as_secs_f64()
+    ));
+    os.sync(data)
+        .map_err(|e| io_failure("launch.prefix", "The game's prefix cannot be kept", &e))?;
+    state.prefix_done(work.epoch);
+    save(os, data, state)?;
+    if let Some(r) = &work.rebuild {
+        prune_sets(os, data, &BACKUPS, r.from);
     }
     Ok(())
 }
@@ -489,65 +522,65 @@ fn create_prefix(os: &mut dyn LaunchOs, data: &str, p: &PrefixPlan) -> Result<()
     Ok(())
 }
 
-/// The epoch rebuild (ADR-037): saves out, prefix gone, prefix new, saves back. The backup stays
-/// in `epoch-<from>-backup/`, the only one kept: older ones go once the rebuild is done
-/// ([`prune_sets`]).
+fn rebuild_failure(e: &std::io::Error) -> Failure {
+    io_failure(
+        "launch.epoch",
+        "The game's prefix cannot be rebuilt for its update",
+        e,
+    )
+}
+
+/// The saves of the prefix that is made again (ADR-037), in `epoch-<from>-backup/`: the paths that
+/// are there. The backup is the only one kept: older ones go once the new prefix is recorded
+/// ([`prune_sets`]). `state` says "the backup counts" only once the copy is flushed to disk
+/// (05 §6.3); the caller writes that. One that counts already is not made again.
 ///
-/// It may be cut at any moment, by a kill or by the power (05 §6.3): each of its two records in the
-/// status file, "the backup counts" and "the prefix counts", is written only once the copy it
-/// vouches for is flushed to disk, and nothing starts in the new prefix before the second one.
-///
-/// A save behind a planted link is not followed and not kept (what the link
-/// points at is not in the prefix, and removing the prefix removes only the link).
-fn rebuild(
+/// A save behind a planted link is not followed and not kept (what the link points at is not in the
+/// prefix, and removing the prefix removes only the link).
+fn back_up(
     os: &mut dyn LaunchOs,
     data: &str,
     p: &PrefixPlan,
-    from: u64,
-    to: u64,
-    saves: &[String],
+    Rebuild { from, saves }: &Rebuild,
     state: &mut State,
-) -> Result<(), Failure> {
-    let fail = |e: std::io::Error| {
-        io_failure(
-            "launch.epoch",
-            "The game's prefix cannot be rebuilt for its update",
-            &e,
-        )
-    };
-    let backup = BACKUPS.path(from);
-    let mut kept = Vec::new();
-    if state.backup_of == Some(from) {
-        kept = saves.to_vec();
-    } else {
-        os.remove(data, &backup).map_err(fail)?;
-        os.make_dirs(data, &backup).map_err(fail)?;
-        for s in saves {
-            match os.copy(data, &join(&p.rel, s), data, &join(&backup, s)) {
-                Ok(true) => kept.push(s.clone()),
-                Ok(false) => {}
-                Err(e) if NotFollowed::is(&e) => os.log(&format!("save {s} skipped: {e}")),
-                Err(e) => return Err(fail(e)),
-            }
-        }
-        os.sync(data).map_err(fail)?;
-        state.backup_of = Some(from);
-        save(os, data, state)?;
+) -> Result<Vec<String>, Failure> {
+    if state.backup_of == Some(*from) {
+        return Ok(saves.clone());
     }
-    os.remove(data, &p.rel).map_err(fail)?;
-    create_prefix(os, data, p)?;
-    for s in &kept {
-        match os.copy(data, &join(&backup, s), data, &join(&p.rel, s)) {
-            Ok(_) => {}
-            Err(e) if NotFollowed::is(&e) => os.log(&format!("save {s} not restored: {e}")),
+    let fail = |e: std::io::Error| rebuild_failure(&e);
+    let backup = BACKUPS.path(*from);
+    let mut kept = Vec::new();
+    os.remove(data, &backup).map_err(fail)?;
+    os.make_dirs(data, &backup).map_err(fail)?;
+    for s in saves {
+        match os.copy(data, &join(&p.rel, s), data, &join(&backup, s)) {
+            Ok(true) => kept.push(s.clone()),
+            Ok(false) => {}
+            Err(e) if NotFollowed::is(&e) => os.log(&format!("save {s} skipped: {e}")),
             Err(e) => return Err(fail(e)),
         }
     }
     os.sync(data).map_err(fail)?;
-    state.new_prefix(to);
-    state.backup_of = None;
-    save(os, data, state)?;
-    prune_sets(os, data, &BACKUPS, from);
+    state.backup_of = Some(*from);
+    Ok(kept)
+}
+
+/// The `saves` of `epoch-<from>-backup/` back into the new prefix, over what the template has there.
+fn restore(
+    os: &mut dyn LaunchOs,
+    data: &str,
+    p: &PrefixPlan,
+    from: u64,
+    saves: &[String],
+) -> Result<(), Failure> {
+    let backup = BACKUPS.path(from);
+    for s in saves {
+        match os.copy(data, &join(&backup, s), data, &join(&p.rel, s)) {
+            Ok(_) => {}
+            Err(e) if NotFollowed::is(&e) => os.log(&format!("save {s} not restored: {e}")),
+            Err(e) => return Err(rebuild_failure(&e)),
+        }
+    }
     Ok(())
 }
 
@@ -575,13 +608,13 @@ fn exit_text(exit: Exit, limit: Duration) -> String {
     }
 }
 
-/// Run `cmds` one after the other, all within `limit`: none when all end with 0, else how the one
-/// that did not ended.
-fn run_step(os: &mut dyn LaunchOs, cmds: &[Command], limit: Duration) -> Option<String> {
-    match os.run(cmds, limit) {
-        Ok((Exit::Code(0), _)) => None,
-        Ok((exit, _)) => Some(exit_text(exit, limit)),
-        Err(e) => Some(format!("could not be started ({e})")),
+/// How long the programs of a step took when all ended with 0 within `limit`, else how the one that
+/// did not ended.
+fn step_end(ended: std::io::Result<(Exit, Duration)>, limit: Duration) -> Result<Duration, String> {
+    match ended {
+        Ok((Exit::Code(0), took)) => Ok(took),
+        Ok((exit, _)) => Err(exit_text(exit, limit)),
+        Err(e) => Err(format!("could not be started ({e})")),
     }
 }
 
@@ -598,15 +631,15 @@ fn setup(
         .chain(&step.then)
         .cloned()
         .collect();
-    match run_step(os, &cmds, SETUP_TIMEOUT) {
-        None => {
+    match step_end(os.run(&cmds, SETUP_TIMEOUT), SETUP_TIMEOUT) {
+        Ok(_) => {
             if step.once {
                 state.setup_done.push(step.id.clone());
             }
             state.setup_failed = None;
             save(os, data, state)
         }
-        Some(why) => {
+        Err(why) => {
             let failure = Failure::new(
                 launch_codes::SETUP_FAILED,
                 format!("The game's first-time setup step {} {why}.", step.id),

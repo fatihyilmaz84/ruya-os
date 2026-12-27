@@ -264,6 +264,77 @@ fn an_update_without_a_kept_file_leaves_the_last_set() {
     assert_eq!(file(&os, &kept(1, "Save/Save1.usa")), "slot 1");
 }
 
+/// The tree a cut launch leaves is completed by the next one: every copy of the package is whole and
+/// what the game wrote is there, also after a power cut, which empties what was not flushed (a
+/// torn copy would count as the game's own file and stay).
+#[test]
+fn a_tree_cut_after_any_change_is_whole_after_the_next_launch() {
+    let first = ut().install();
+    let mut game = ut();
+    let mut second = game.install();
+    launch(&mut second, &[]).expect("build 1");
+    second.file(&g("System/UT.ini"), "[Engine] mine");
+    second.file(&g("Save/Save1.usa"), "slot 1");
+    game.put("payload/System/Core.u", b"core v2")
+        .put("payload/System/New.u", b"new in v2");
+    update(&mut second, &mut game, 2);
+    let result = |os: &FakeOs| {
+        let tree: Vec<(String, Node)> = os
+            .below(&g(""))
+            .into_iter()
+            .map(|p| (p.clone(), os.nodes[&p].clone()))
+            .collect();
+        (tree, base(os), state(os))
+    };
+    for (what, os) in [("the first build", first), ("an update", second)] {
+        let mut whole = os.clone();
+        launch(&mut whole, &[]).expect(what);
+        for (how, cut) in CUTS {
+            let mut cuts = 0;
+            for (n, mut os) in every_cut(&os, cut) {
+                let why = format!("{what}, {how} after change {n}");
+                launch(&mut os, &[]).expect(&why);
+                assert_eq!(result(&os), result(&whole), "{why}");
+                let left = |rel: &str| os.below(&format!("{DATA}/{rel}")).len();
+                assert_eq!((left(NEW), left(STAGE)), (0, 0), "{why}");
+                cuts += 1;
+            }
+            assert!(cuts > 20, "{what}: only {cuts} cuts");
+        }
+        let flushed = whole.syncs;
+        launch(&mut whole, &[]).expect("a normal launch");
+        assert_eq!(
+            whole.syncs, flushed,
+            "{what}: a normal launch flushes nothing"
+        );
+    }
+}
+
+/// Without the flush no copy gets its place, and an update that copies nothing flushes nothing.
+#[test]
+fn the_tree_is_flushed_only_when_something_was_copied() {
+    let mut game = ut();
+    let mut os = game.install();
+    os.fail_sync(1, io::ErrorKind::StorageFull);
+    let err = launch(&mut os, &[]).expect_err("no flush");
+    assert_eq!(err.code, "launch.game");
+    assert_eq!(err.player_code, Some("launch.no_space"));
+    assert_eq!(
+        os.kind(DATA, &format!("{NEW}/System/UT.exe")).unwrap(),
+        None
+    );
+    launch(&mut os, &[]).expect("build 1");
+    // The game changed every copy: they are its own now, and nothing is copied.
+    for f in ["System/UT.exe", "System/UT.ini", "System/Core.u"] {
+        os.file(&g(f), "mine");
+    }
+    update(&mut os, &mut game, 2);
+    let flushed = os.syncs;
+    launch(&mut os, &[]).expect("build 2");
+    assert_eq!(file(&os, &g("System/UT.exe")), "mine");
+    assert_eq!(os.syncs, flushed);
+}
+
 #[test]
 fn an_interrupted_rebuild_resumes_from_game_new() {
     let mut game = ut();
@@ -428,7 +499,7 @@ fn an_epoch_rebuild_of_the_prefix_leaves_the_tree_alone() {
     game.manifest["run"]["prefix"]["epoch"] = json!(2);
     game.install_into(&mut os);
     launch(&mut os, &[]).expect("epoch 2");
-    assert_eq!(state(&os).epoch, 2);
+    assert_eq!(state(&os).epoch, Some(2));
     assert_eq!(file(&os, &g("Save/Save1.usa")), "slot 1");
 }
 
@@ -461,10 +532,11 @@ fn a_rebuild_cut_short_for_one_build_is_sorted_back_when_another_build_comes() {
     os.file(&g("Save/Save1.usa"), "slot 1");
     game.put("payload/System/Core.u", b"core v2");
     update(&mut os, &mut game, 2);
-    // Cut short in the fill: Core.u is copied, UT.exe cannot be.
-    os.nodes.remove("/app/payload/System/UT.exe");
+    // Cut short in the fill: Core.u, the first copy, is in its place, UT.exe is not.
+    os.fail_rename(&format!("{DATA}/{STAGE}/1"), io::ErrorKind::Interrupted);
     let err = launch(&mut os, &[]).expect_err("cut short");
     assert_eq!(err.code, "launch.game");
+    os.rename_errors.clear();
     let new = |rel: &str| format!("{DATA}/{NEW}/{rel}");
     assert_eq!(file(&os, &new("System/Core.u")), "core v2");
     assert_eq!(file(&os, &new("Save/Save1.usa")), "slot 1");

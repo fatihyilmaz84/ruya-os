@@ -6,7 +6,7 @@
 //!
 //! ```json
 //! {"format":1,"epoch":2,"backup_of":null,"setup_done":["vcredist"],
-//!  "hidraw_off":true,"setup_failed":null,"launch_failed":null,"exit_ok":[3],"game_build":7,
+//!  "setup_failed":null,"launch_failed":null,"exit_ok":[3],"game_build":7,
 //!  "runner":{"component":"wine","family":"wine","version":"10.2","source":"system",
 //!            "hash":"<64 hex>"}}
 //! ```
@@ -14,8 +14,8 @@
 //! The file lives in the game's own data, so the game can write it: it is read as untrusted input
 //! (at most [`MAX_STATE_BYTES`], every field type-checked). A file that cannot be read as format 1
 //! counts as absent ([`State::parse`] answers `None`), which is the safe direction for the
-//! launcher: an absent epoch is 0, so a prefix that exists is rebuilt with its saves kept, and
-//! setup steps run again. An absent `game_build` (a file of a launcher before RUY-1019) means "no
+//! launcher: without an epoch a prefix that exists is rebuilt with its saves kept, and setup steps
+//! run again. An absent `game_build` (a file of a launcher before RUY-1019) means "no
 //! game tree": one is built, keeping what a tree there holds.
 
 use crate::limits::{MAX_EXIT_CODE, MAX_EXIT_CODES};
@@ -122,19 +122,22 @@ pub struct SetupFailure {
 /// The status file's content.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct State {
-    /// The `run.prefix.epoch` the prefix was made for (0 when unknown).
-    pub epoch: u64,
+    /// The `run.prefix.epoch` of the prefix, recorded once the prefix is complete and on disk
+    /// (RUY-2351). None: there is no complete prefix, whatever is at its path; no program of the
+    /// package has run in it, and it is made again. Epoch 0 is a complete prefix like any other.
+    pub epoch: Option<u64>,
     /// Which copy of the `prefix:` saves counts. None: the prefix's. `Some(n)`, while an epoch
     /// rebuild is under way: the one in `epoch-<n>-backup/`, which is complete and on disk; no
-    /// program ran since, and the prefix, whether it is there or not, is made again from it. It
-    /// decides before the presence of the prefix does (RUY-2350).
+    /// program of the package ran since, and the prefix, whether it is there or not, is made again
+    /// from it. It decides before the presence of the prefix does (RUY-2350).
     pub backup_of: Option<u64>,
+    /// The prefix below `${data}` (`prefix`, `proton/pfx`) that the launcher is making: written
+    /// before its first change there, cleared with the record that it is complete. No program of the
+    /// package ran in it since, so what is in it is the launcher's and the runner's, perhaps cut
+    /// off, and no save (RUY-2351). None in a file that was lost or damaged: then saves may be there.
+    pub making: Option<String>,
     /// The `once` setup steps done for this prefix.
     pub setup_done: Vec<String>,
-    /// This wine prefix has the registry value that keeps Wine off hidraw (RUY-2338): true only
-    /// once the step that sets it passed. Absent, or anything but `true`: not done, so the next
-    /// launch runs the step (again).
-    pub hidraw_off: bool,
     /// The last setup step that failed, until a launch passes every step.
     pub setup_failed: Option<SetupFailure>,
     /// The code of the last launch that failed for a reason the player can act on
@@ -194,11 +197,20 @@ fn failure_of(v: &Value) -> Option<SetupFailure> {
 }
 
 impl State {
-    /// The prefix was made (again) for `epoch`: nothing has been done in it yet.
-    pub fn new_prefix(&mut self, epoch: u64) {
-        self.epoch = epoch;
+    /// The launcher starts to make the prefix at `rel`: until [`Self::prefix_done`] there is no
+    /// complete one, and nothing of the player's is in it.
+    pub fn prefix_begun(&mut self, rel: &str) {
+        self.epoch = None;
+        self.making = Some(rel.to_string());
+    }
+
+    /// The prefix was made (again) for `epoch`, is complete and is on disk: it is the copy of the
+    /// saves that counts, and no setup step ran in it yet.
+    pub fn prefix_done(&mut self, epoch: u64) {
+        self.epoch = Some(epoch);
+        self.backup_of = None;
+        self.making = None;
         self.setup_done.clear();
-        self.hidraw_off = false;
     }
 
     /// Parse the file; `None` when it is not a format 1 status file.
@@ -217,10 +229,13 @@ impl State {
             Some(_) => return None,
         };
         Some(State {
-            epoch: o.get("epoch").and_then(Value::as_u64)?,
+            epoch: match o.get("epoch")? {
+                Value::Null => None,
+                epoch => Some(epoch.as_u64()?),
+            },
             backup_of: o.get("backup_of").and_then(Value::as_u64),
+            making: text(o.get("making")),
             setup_done,
-            hidraw_off: o.get("hidraw_off").and_then(Value::as_bool) == Some(true),
             setup_failed: o.get("setup_failed").and_then(failure_of),
             launch_failed: o.get("launch_failed").and_then(code_of),
             exit_ok: o.get("exit_ok").and_then(exit_ok_of).unwrap_or_default(),
@@ -243,8 +258,8 @@ impl State {
             "format": FORMAT,
             "epoch": self.epoch,
             "backup_of": self.backup_of,
+            "making": self.making,
             "setup_done": self.setup_done,
-            "hidraw_off": self.hidraw_off,
             "setup_failed": failed,
             "launch_failed": self.launch_failed.as_ref().map(|code| json!({"code": code})),
             "exit_ok": self.exit_ok,
@@ -282,10 +297,10 @@ mod tests {
     #[test]
     fn round_trip() {
         let s = State {
-            epoch: 3,
+            epoch: Some(3),
             backup_of: Some(2),
+            making: Some("proton/pfx".into()),
             setup_done: vec!["vcredist".into()],
-            hidraw_off: true,
             setup_failed: Some(SetupFailure {
                 step: "dx".into(),
                 message: "It failed.".into(),
@@ -308,38 +323,33 @@ mod tests {
         );
     }
 
-    /// Absent (an old file) or no boolean (the game wrote it) is "not done": the step runs again,
-    /// and the rest of the file stands.
+    /// `null` is a file without a complete prefix, 0 an epoch like any other.
     #[test]
-    fn hidraw_off_is_only_what_the_launcher_wrote() {
-        let read = |field: &str| {
-            let file = format!(r#"{{"format":1,"epoch":2{field}}}"#);
-            let state = State::parse(file.as_bytes()).expect("a status file");
-            assert_eq!(state.epoch, 2, "{field}");
-            state.hidraw_off
+    fn no_epoch_is_not_epoch_0() {
+        let read = |epoch: &str| {
+            let file = format!(r#"{{"format":1,"epoch":{epoch}}}"#);
+            State::parse(file.as_bytes()).map(|s| s.epoch)
         };
-        assert!(read(r#","hidraw_off":true"#));
-        for not_done in ["", "null", "false", "1", "\"true\"", "[true]", "{}"] {
-            let field = match not_done {
-                "" => String::new(),
-                v => format!(r#","hidraw_off":{v}"#),
-            };
-            assert!(!read(&field), "{field}");
-        }
+        assert_eq!(read("0"), Some(Some(0)));
+        assert_eq!(read("null"), Some(None));
+        assert_eq!(read("\"0\""), None, "not a file of the launcher");
     }
 
     #[test]
     fn a_new_prefix_has_nothing_done() {
         let mut s = State {
-            epoch: 1,
+            epoch: Some(1),
+            backup_of: Some(1),
             setup_done: vec!["vcredist".into()],
-            hidraw_off: true,
             game_build: Some(4),
             ..State::default()
         };
-        s.new_prefix(2);
+        s.prefix_begun("prefix");
+        assert_eq!((s.epoch, s.backup_of), (None, Some(1)));
+        assert_eq!(s.making.as_deref(), Some("prefix"));
+        s.prefix_done(2);
         let want = State {
-            epoch: 2,
+            epoch: Some(2),
             game_build: Some(4),
             ..State::default()
         };
@@ -353,7 +363,7 @@ mod tests {
         let read = |list: &str| {
             let file = format!(r#"{{"format":1,"epoch":2,"exit_ok":{list}}}"#);
             let state = State::parse(file.as_bytes()).expect("a status file");
-            assert_eq!(state.epoch, 2, "{list}");
+            assert_eq!(state.epoch, Some(2), "{list}");
             state.exit_ok.into_iter().collect::<Vec<_>>()
         };
         assert_eq!(read("[1,124]"), [1, MAX_EXIT_CODE]);
