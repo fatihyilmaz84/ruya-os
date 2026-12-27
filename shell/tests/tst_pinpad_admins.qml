@@ -323,6 +323,21 @@ Item {
             compare(tc.pad.entered, "56")
         }
 
+        // The PIN was typed for something else (a slow Install on the game page), and this pad opened meanwhile.
+        function test_an_answer_to_another_try_approves_nothing() {
+            tc.pad.approve()
+            onKeys()
+            type("12")
+            answerSpy.clear()
+            Profiles.verifyAdmin("p1", "1234")
+            tryCompare(answerSpy, "count", 1)
+            compare([answerSpy.signalArguments[0][0], answerSpy.signalArguments[0][1]], ["p1", "ok"])
+            compare(verifiedSpy.count, 0, "nobody approved this")
+            compare([tc.pad.shown, tc.pad.entered], [true, "12"])
+            enter("34")                                 // and the pad's own try still counts
+            tryCompare(verifiedSpy, "count", 1)
+        }
+
         // Something above the pad has the focus while the profiles change (the Hub, an admin elsewhere).
         function test_a_change_of_the_profiles_takes_no_focus() {
             addAdmin("Grace", "5678")

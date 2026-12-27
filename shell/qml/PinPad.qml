@@ -366,7 +366,8 @@ FocusScope {
     Connections {
         target: Profiles
         function onVerifyAdminFinished(id, status, attemptsLeft, retryAfterSecs) {
-            if (!pad.shown || pad.mode !== "admin" || id !== pad.adminId)
+            // Only the answer to this pad's own try: another caller's `ok` (a slow Install) approves nothing here.
+            if (!pad.shown || pad.mode !== "admin" || !pad.busy || id !== pad.adminId)
                 return
             pad.busy = false
             pad.entered = ""
