@@ -1278,7 +1278,7 @@ Item {
             }
             // Home's hero.
             keyClick(Qt.Key_PageUp)
-            tryCompare(tc.shell, "currentPage", "home")
+            tryCompare(tc.shell, "currentPage", "")      // Home has no page name
             Library.pinItem(quest)
             tryVerify(() => find("homeColumn").select(quest), 2000)
             for (const row of find("homeColumn").rows.filter(r => !r.ids.includes(quest)))
@@ -1287,6 +1287,10 @@ Item {
             find("heroBlock").focusFirst()
             for (const shot of tc.looks) {
                 look(shot)
+                keyClick(Qt.Key_Down)               // the block comes back when it is entered
+                for (let i = 0; i < 2 && !find("heroBlock").activeFocus; ++i)
+                    keyClick(Qt.Key_Up)
+                tryVerify(() => find("heroBlock").activeFocus && find("heroBlock").opacity === 1)
                 shoot("hero" + shot[0])
             }
         }

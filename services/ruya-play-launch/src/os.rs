@@ -6,6 +6,7 @@
 //! folder, `/app`) and a `rel` below it: no folder of `rel` may be a link, so a link planted in
 //! the player's data is never followed ([`NotFollowed`]).
 
+use crate::windows::Server;
 use ruya_play_format::problem::{codes, Problem};
 use ruya_play_format::Source;
 use std::collections::BTreeMap;
@@ -113,6 +114,16 @@ pub trait LaunchOs {
     /// how the last one run ended and how long they took. Each runs in its own process group; on
     /// the timeout every group started is killed.
     fn run(&mut self, cmds: &[Command], timeout: Duration) -> io::Result<(Exit, Duration)>;
+    /// [`Self::run`] for programs under Wine or Proton whose result has to be on disk: when the last
+    /// one ended with 0, `server`, which writes the registry as it ends, is waited for, within the
+    /// same `timeout` ([`Exit::TimedOut`] when it still runs then). When it all did not end well,
+    /// nothing that was started here is left running.
+    fn run_to_server_end(
+        &mut self,
+        cmds: &[Command],
+        server: &Server,
+        timeout: Duration,
+    ) -> io::Result<(Exit, Duration)>;
     /// Let the open fds `fds` (the player's ROM, [`crate::rom`]) pass to the programs the
     /// launcher starts and `exec`s: clear their close-on-exec flag, and no other fd's.
     fn inherit(&mut self, fds: &[i32]) -> io::Result<()>;
