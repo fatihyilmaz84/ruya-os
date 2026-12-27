@@ -105,7 +105,8 @@
     "ok"              the format has started; GetFormat and FormatChanged say how it ends
     "invalid"         a malformed argument: an empty token or filesystem, a label outside the rules, a key in args
     "unsupported"     a filesystem that cannot be made here, or a drive this service does not format (its disk is
-                      there more than once, or smaller than 16 MiB)
+                      there more than once, or smaller than 16 MiB). Every drive on a console without
+                      ruya-drive-format (ADR-070, not built yet)
     "changed"         the drive is not the one the token was given for: pulled, plugged in again, another
                       drive in its place, its partitions changed, or a token that is not known (any more).
                       Call ListFormatDrives again

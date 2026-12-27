@@ -7,16 +7,10 @@
 //                        and for FAT, exFAT and NTFS the group ruya-media and the file modes)
 //   eject-media          eject media (a card reader, an optical drive)
 //   power-off-drive      switch a drive off after it was unmounted
-//   modify-device        erase a removable drive and make one filesystem on it (RUY-56). polkit sees
-//                        only the user, so with this any program that runs as ruya-shell could erase a
-//                        stick. What stands before it is the service: Devices1.Storage.Format asks for the
-//                        active admin and the PIN, and refuses the system's own drive and every drive
-//                        that is not the chosen one. udisks2 asks for modify-device-system instead for a
-//                        disk it takes for the machine's, but not for a USB disk the system runs from
 //
 // Nothing else: every other udisks2 action is refused for this user (NO, which also overrides
-// udisks2's default that an active session may unlock, set up loop devices or rescan
-// without a password): not the "-system" variants (internal disks stay untouched), not
+// udisks2's default that an active session may format, repair, partition, unlock or set up loop
+// devices without a password): not the "-system" variants (internal disks stay untouched), not
 // filesystem-unmount-others (the shell only unmounts what it mounted itself), not fstab changes. udisks2 itself only
 // accepts the mount options nosuid, nodev, noexec, ro, sync and a few more (a gid= only of a group
 // the caller is in) from a caller that is not root, and the unit runs with NoNewPrivileges. Nothing here runs anything from a
@@ -31,14 +25,12 @@ polkit.addRule(function(action, subject) {
         "org.freedesktop.udisks2.eject-media",
         "org.freedesktop.udisks2.eject-media-other-seat",
         "org.freedesktop.udisks2.power-off-drive",
-        "org.freedesktop.udisks2.power-off-drive-other-seat",
-        "org.freedesktop.udisks2.modify-device",
-        "org.freedesktop.udisks2.modify-device-other-seat"
+        "org.freedesktop.udisks2.power-off-drive-other-seat"
     ];
     if (allowed.indexOf(action.id) >= 0)
         return polkit.Result.YES;
-    // udisks2's own policy lets an active session unlock, set up loop devices and more without a
-    // password. The shell needs none of it, so every other udisks2
+    // udisks2's own policy lets an active session format, repartition, unlock, set up loop
+    // devices and more without a password. The shell needs none of it, so every other udisks2
     // action is refused outright for this user.
     if (action.id.indexOf("org.freedesktop.udisks2.") === 0)
         return polkit.Result.NO;

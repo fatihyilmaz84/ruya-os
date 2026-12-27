@@ -437,17 +437,29 @@ pub type Entropy = Box<dyn Fn() -> Option<[u8; 16]> + Send + Sync>;
 pub struct Formats<U: Udisks> {
     storage: Arc<Storage<U>>,
     entropy: Entropy,
+    eraser: Eraser,
     inner: Mutex<Inner>,
 }
 
 /// How a run went on: the new volume, or why not and whether the erase had begun.
 type Ended = Result<String, (Status, bool)>;
 
+/// What erases a drive. Without one no drive can be formatted: `ListFormatDrives` gives no token and
+/// `Format` answers `unsupported` before it asks for a PIN or unmounts anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Eraser {
+    /// The console, until it has `ruya-drive-format` (ADR-070): polkit refuses `ruya-shell` every erase.
+    Missing,
+    /// `Udisks::erase` and `Udisks::make_filesystem`: the fake of `--session` and the tests.
+    Udisks,
+}
+
 impl<U: Udisks> Formats<U> {
-    pub fn new(storage: Arc<Storage<U>>, entropy: Entropy) -> Self {
+    pub fn new(storage: Arc<Storage<U>>, entropy: Entropy, eraser: Eraser) -> Self {
         Formats {
             storage,
             entropy,
+            eraser,
             inner: Mutex::default(),
         }
     }
@@ -461,6 +473,9 @@ impl<U: Udisks> Formats<U> {
     }
 
     fn can_make(&self) -> bool {
+        if self.eraser == Eraser::Missing {
+            return false;
+        }
         self.storage
             .udisks()
             .can_format(EXFAT)
@@ -552,11 +567,11 @@ impl<U: Udisks> Formats<U> {
 
     /// Whether a format of this drive would start, so that a PIN is asked for only then.
     pub fn check(&self, token: &str) -> Result<(), Status> {
-        let chosen = Self::chosen(&self.lock(), token)?;
-        self.still(&chosen)?;
         if !self.can_make() {
             return Err(Status::Unsupported);
         }
+        let chosen = Self::chosen(&self.lock(), token)?;
+        self.still(&chosen)?;
         Ok(())
     }
 
@@ -760,7 +775,7 @@ pub(crate) mod tests {
             let next = AtomicU8::new(1);
             let entropy = Box::new(move || Some([next.fetch_add(1, Ordering::Relaxed); 16]));
             Bench {
-                formats: Formats::new(storage.clone(), entropy),
+                formats: Formats::new(storage.clone(), entropy, Eraser::Udisks),
                 storage,
             }
         }
@@ -1070,10 +1085,28 @@ pub(crate) mod tests {
         assert_eq!(row.refused, Some(Status::Unsupported));
     }
 
+    /// The console without `ruya-drive-format` (ADR-070).
+    #[test]
+    fn without_an_eraser_nothing_is_formatted_and_nothing_unmounted() {
+        let b = Bench::new();
+        let entropy = Box::new(|| Some([7; 16]));
+        let formats = Formats::new(b.storage.clone(), entropy, Eraser::Missing);
+        let row = formats.list().remove(0);
+        assert_eq!(row.refused, Some(Status::Unsupported));
+        assert!(!row.exfat && row.token.is_empty());
+        for token in ["", "07070707070707070707070707070707", &b.token()] {
+            assert_eq!(formats.check(token), Err(Status::Unsupported), "{token}");
+            assert!(formats.start(token, "GAMES").is_err(), "{token}");
+        }
+        assert_eq!(formats.report(), Report::default());
+        assert_eq!(b.calls(), Vec::<String>::new());
+        assert_eq!(b.mounted(), ["/b/sdb1", "/b/sdb2"]);
+    }
+
     #[test]
     fn without_random_bytes_there_is_no_token() {
         let b = Bench::new();
-        let formats = Formats::new(b.storage.clone(), Box::new(|| None));
+        let formats = Formats::new(b.storage.clone(), Box::new(|| None), Eraser::Udisks);
         let row = formats.list().remove(0);
         assert_eq!(
             (row.refused, row.token.as_str()),

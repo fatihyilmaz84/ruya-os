@@ -22,7 +22,7 @@ use ruya_devices::dbus::{
 };
 use ruya_devices::display::{Display, DynDrm, FakeDrm};
 use ruya_devices::drive_scan::{FakeTree, Scans};
-use ruya_devices::format::{FormatDrive, Formats, Report, State, Status};
+use ruya_devices::format::{Eraser, FormatDrive, Formats, Report, State, Status};
 use ruya_devices::input::{DynInputSource, FakeInput, InputPresence};
 use ruya_devices::network::{FakeNetworkManager, Network};
 use ruya_devices::performance::Performance;
@@ -107,7 +107,11 @@ fn storage_matches_the_contract() {
         Box::new(FakeTree::dev_stick("/media/stick")) as DynScanSource,
         MonotonicClock::new(),
     ));
-    let formats: SharedFormats = Arc::new(Formats::new(storage.clone(), Box::new(|| None)));
+    let formats: SharedFormats = Arc::new(Formats::new(
+        storage.clone(),
+        Box::new(|| None),
+        Eraser::Missing,
+    ));
     assert_serves(
         FILE,
         &StorageIface::new(storage, usage, scans, formats),

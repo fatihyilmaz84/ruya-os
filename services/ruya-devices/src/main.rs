@@ -32,7 +32,7 @@ use ruya_devices::display::{self, Display, DynDrm, FakeDrm, Mode, Output, SysfsD
 #[cfg(target_os = "linux")]
 use ruya_devices::drive_scan::FsSource;
 use ruya_devices::drive_scan::{FakeTree, Scans};
-use ruya_devices::format::{Formats, RawDisk, RawDrive, RawPartition};
+use ruya_devices::format::{Eraser, Formats, RawDisk, RawDrive, RawPartition};
 use ruya_devices::input::{DynInputSource, FakeInput, InputDevice, InputPresence};
 use ruya_devices::network::{FakeNetworkManager, Network};
 use ruya_devices::output_policy::ChoiceStore;
@@ -532,6 +532,8 @@ async fn follow_system(
 }
 
 fn run(session: bool) -> Result<(), Box<dyn Error>> {
+    // Format's PIN passes through this process.
+    ruya_devices::process::refuse_peer_access()?;
     let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
     let store = state_file().map_or_else(Store::in_memory, |p| Store::at(&p));
     let choice_store = state_file().map_or_else(ChoiceStore::in_memory, |p| {
@@ -589,7 +591,13 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
     if let Err(err) = storage.refresh() {
         log::warn(&format!("udisks2 not readable yet: {err}"));
     }
-    let formats: SharedFormats = Arc::new(Formats::new(storage.clone(), Box::new(random_bytes)));
+    let eraser = if session {
+        Eraser::Udisks
+    } else {
+        Eraser::Missing
+    };
+    let formats = Formats::new(storage.clone(), Box::new(random_bytes), eraser);
+    let formats: SharedFormats = Arc::new(formats);
 
     // Directory sizes are measured off the executor, on the first call and then only when the
     // installation changed or the Store says so (`sysusage.rs`); nothing is walked at start.

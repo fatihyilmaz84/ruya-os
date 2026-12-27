@@ -35,6 +35,7 @@ pub mod pairing;
 pub mod park;
 pub mod performance;
 pub mod pipewire;
+pub mod process;
 pub mod report;
 pub mod smart;
 pub mod smart_source;

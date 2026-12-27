@@ -3273,7 +3273,11 @@ mod format_tests {
         storage.refresh().expect("refresh");
         let usage = Box::new(FakeSource::new(1, 1, 1, 1)) as DynSource;
         let tree = Box::new(FakeTree::dev_stick("/run/media/ruya-shell/STICK")) as DynScanSource;
-        let formats = Formats::new(storage.clone(), Box::new(|| Some([7; 16])));
+        let formats = Formats::new(
+            storage.clone(),
+            Box::new(|| Some([7; 16])),
+            format::Eraser::Udisks,
+        );
         StorageIface::new(
             storage,
             Arc::new(SystemUsage::new(usage, MonotonicClock::new())),

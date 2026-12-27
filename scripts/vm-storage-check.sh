@@ -5,6 +5,7 @@
 # (device_add usb-storage) between these steps. Run as root in the guest:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-storage-check.sh root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-storage-check.sh <step>
+# It formats disks, so it runs on the QEMU VM only (the DMI vendor), and never touches a disk the system runs from.
 # Steps, in the order the host runs them:
 #   baseline   service up, polkit allows ruya-shell exactly what it needs, ListVolumes (no stick yet),
 #              another user is refused
@@ -34,7 +35,8 @@
 #              nosuid,nodev,noexec, the ext2 one listed as "unknown" and not mounted, one
 #              VolumeAdded per partition, VolumeAdded before VolumesChanged
 #   meject     Eject of one partition takes the whole drive off: all three leave the list
-#   fmtservice (RUY-56) Devices1.Storage.Format on the one USB drive that is attached, whatever is on it (blank, or with
+#   fmtservice (RUY-56; only `vm-storage-check.ps1 -Format`: the console has no eraser before ruya-drive-format, ADR-070)
+#              Devices1.Storage.Format on the one drive ListFormatDrives offers, whatever is on it (blank, or with
 #              partitions): "ok" means started, GetFormat ends ok, one exFAT with the Turkish label, a new UUID, one
 #              partition of type 7 in an MBR, mounted nosuid,nodev,noexec for the group ruya-media, writable, announced
 #   fmtrefuse  after fmtservice: every refusal leaves the stick as it was (a checksum of all but its first 2 MiB, where the
@@ -74,8 +76,8 @@ polkit_expect() { # polkit_expect <action-id> <pid> <allow|deny> <text>; T-193
 }
 
 # What the rule 50-ruyaos-storage.rules allows ruya-shell. Every other udisks2 action there is, is refused (NO), including
-# what udisks2's default policy would allow an active session: unlocking, loop devices.
-udisks_allowed="filesystem-mount filesystem-mount-other-seat eject-media eject-media-other-seat power-off-drive power-off-drive-other-seat modify-device modify-device-other-seat"
+# what udisks2's default policy would allow an active session: erasing and partitioning (ADR-070), unlocking, loop devices.
+udisks_allowed="filesystem-mount filesystem-mount-other-seat eject-media eject-media-other-seat power-off-drive power-off-drive-other-seat"
 polkit_all() { # polkit_all <pid>
     local a found=" "
     for a in $(pkaction 2>/dev/null | sed -n 's/^org\.freedesktop\.udisks2\.//p'); do
@@ -86,7 +88,7 @@ polkit_all() { # polkit_all <pid>
         esac
     done
     # The list was read, and holds what matters most.
-    for a in $udisks_allowed modify-device-system filesystem-mount-system filesystem-unmount-others; do
+    for a in $udisks_allowed modify-device modify-device-other-seat modify-device-system filesystem-mount-system filesystem-unmount-others; do
         case "$found" in *" $a "*) ;; *) bad "pkaction does not list org.freedesktop.udisks2.$a" ;; esac
     done
 }
@@ -124,7 +126,21 @@ stick_id() { field_of "$label" id; }
 # One field of the stick's dictionary.
 field() { field_of "$label" "$1"; }
 dev="${STORAGE_DEV:-/dev}"; sys="${STORAGE_SYS:-/sys}"   # the host fixtures have their own
-usb_disk() { lsblk -dno NAME,TRAN | awk -v dev="$dev" '$2=="usb" {print dev "/" $1}' | head -1; }
+# The disks the system runs from, by name. A VM started from usb-storage has its own disk among the USB ones, and first.
+system_disks() {
+    local m
+    for m in /sysroot /boot /boot/efi /var; do findmnt -nro SOURCE "$m" 2>/dev/null; done | sed 's/\[.*//' | sort -u |
+        while read -r m; do lsblk -nrso NAME,TYPE "$m" 2>/dev/null; done | awk '$2 == "disk" {print $1}' | sort -u
+}
+# The sticks: every USB disk but the system's. Fails, and names none, when the system's disk cannot be told.
+usb_disks() {
+    local own
+    own="$(system_disks | tr '\n' ' ')"
+    [ -n "$own" ] || { echo "the system's own disk is not known" >&2; return 1; }
+    lsblk -dno NAME,TRAN | awk -v dev="$dev" -v own=" $own" '$2 == "usb" && !index(own, " " $1 " ") {print dev "/" $1}'
+}
+# The one stick; none when there are more.
+usb_disk() { local all; all="$(usb_disks)" && [ "$(wc -w <<< "$all")" = 1 ] && echo "$all"; }
 
 baseline() {
     echo "--- baseline: the service and its permissions"
@@ -138,6 +154,8 @@ baseline() {
     if [ -z "$pid" ]; then bad "no ruya-devices process"; else
         # pkcheck: exit 0 = authorized without a prompt, 1 = not authorized, 2 = would ask for a password.
         polkit_all "$pid"
+        # An admin's PIN passes through it (RUY-56): the kernel gives the files of a process that is not dumpable to root.
+        [ "$(stat -c %u "/proc/$pid/environ" 2>/dev/null)" = 0 ] && ok "ruya-devices is not dumpable" || bad "ruya-devices is dumpable"
     fi
     echo "ListVolumes (no stick yet):"; list
     # An empty answer below only means "no stick" if the reply parsed: a failed call or unparsable JSON is a FAIL.
@@ -167,8 +185,8 @@ format() {
 
 gone() {
     echo "--- gone: the host detached the stick"
-    n=0; while [ -n "$(usb_disk)" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
-    [ -z "$(usb_disk)" ] && ok "the USB disk is gone" || bad "the USB disk is still there"
+    n=0; while [ -n "$(usb_disks)" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
+    if left="$(usb_disks)" && [ -z "$left" ]; then ok "the USB disk is gone"; else bad "the USB disk is still there"; fi
     # The kernel is ahead of the service: ruya-devices publishes the removal (a VolumesChanged)
     # after its debounce. `watch` starts right after this step and would record that late signal
     # as the first VolumesChanged of the next plug, and the "signal order" check of mplugged fails
@@ -340,7 +358,7 @@ eject() {
     if ! list_ok; then bad "ListVolumes failed (an error reply is not an empty list)"
     elif [ -z "$(stick_id)" ]; then ok "the volume left the list"; else bad "still listed"; fi
     findmnt "$mp" >/dev/null 2>&1 && bad "still mounted at $mp" || ok "nothing mounted at $mp"
-    if usb_disk | grep -q .; then echo "note: the USB disk $(usb_disk) is still known to the kernel (QEMU keeps the device after PowerOff)"; else ok "the USB disk is gone from the kernel"; fi
+    if usb_disks | grep -q .; then echo "note: the USB disk $(usb_disks) is still known to the kernel (QEMU keeps the device after PowerOff)"; else ok "the USB disk is gone from the kernel"; fi
     sleep 2
     # After the eject nothing must remount it: no new mount, no VolumeAdded beyond the first.
     [ "$(grep -ic "member=VolumeAdded" "$log")" = 1 ] && ok "no second VolumeAdded after the eject" || bad "VolumeAdded count $(grep -ic "member=VolumeAdded" "$log")"
@@ -362,6 +380,16 @@ x = rows[0][sys.argv[1]]["data"]
 print(" ".join(x) if isinstance(x, list) else x)
 '
 fmt_drive() { busctl --system --json=short call "$svc" "$path" "$st" ListFormatDrives 2>/dev/null | python3 -c "$fmt_drive_py" "$1" 2>/dev/null; }
+# The disk of that drive, from udisks; none when it is not one disk, or is the system's.
+fmt_disk() {
+    local d drive found=""
+    drive="$(fmt_drive drive)"
+    [ -n "$drive" ] || return 0
+    for d in $(usb_disks); do
+        [ "$(busctl --system get-property org.freedesktop.UDisks2 "/org/freedesktop/UDisks2/block_devices/${d##*/}" org.freedesktop.UDisks2.Block Drive 2>/dev/null)" = "o \"$drive\"" ] && found="$found $d"
+    done
+    [ "$(wc -w <<< "$found")" = 1 ] && echo "${found# }"
+}
 fmt_state_py='
 import json, sys
 x = json.load(sys.stdin)["data"][0][sys.argv[1]]["data"]
@@ -387,7 +415,7 @@ fmt_refused() { # fmt_refused <text> <wanted status> <Format arguments>
 
 fmtservice() {
     echo "--- fmtservice: the service formats the attached drive"
-    token="$(fmt_ready)"; disk="$(usb_disk)"
+    token="$(fmt_ready)"; disk="$(fmt_disk)"
     if [ -z "$token" ] || [ -z "$disk" ]; then bad "no drive to format"; busctl --system call "$svc" "$path" "$st" ListFormatDrives; return; fi
     parts="$(lsblk -nro TYPE "$disk" | grep -c '^part$')"; shown="$(fmt_drive volumes | wc -w)"; others="$(fmt_drive other_partitions)"
     echo "$disk: $parts partitions, $shown volumes listed, $others others; $(fmt_drive name), $(fmt_drive size_bytes) bytes"
@@ -430,8 +458,8 @@ fmt_sum() { sync; echo "$(tail -c +2097153 "$1" | sha256sum | cut -d' ' -f1) $(b
 
 fmtrefuse() {
     echo "--- fmtrefuse: a refused format leaves the drive as it was"
-    token="$(fmt_ready)"; disk="$(usb_disk)"; mp="$(field_of "$fmt_label" mount_point)"
-    if [ -z "$token" ] || [ -z "$disk" ] || [ -z "$mp" ]; then bad "no drive from fmtservice"; return; fi
+    token="$(fmt_ready)"; disk="$(fmt_disk)"; mp="$(field_of "$fmt_label" mount_point)"
+    if [ -z "$token" ] || [ -z "$disk" ] || [ -z "$mp" ] || [ "$(field_of "$fmt_label" drive)" != "$(fmt_drive drive)" ]; then bad "no drive from fmtservice"; return; fi
     head -c 3000000 /dev/urandom > "$mp/keep.bin"
     sum="$(fmt_sum "$disk")"
     for l in "" "123456789012" "a/b" 'a\b' "$(printf 'a\nb')"; do fmt_refused "the label '$l'" invalid "$token" exfat "$l" "" "" 0; done
@@ -443,11 +471,11 @@ fmtrefuse() {
     r="$(as_shell busctl --system call "$svc" "$path" "$st" Format 'sssssa{sv}' "$token" exfat GAMES no-such-admin 0000 0 2>&1)"
     [ "$r" = 'suu "forbidden" 0 0' ] && ok "ruya-shell without the active admin: forbidden" || bad "ruya-shell with a wrong admin answered '$r'"
     # The system's own disk: not offered, or (started from USB) refused by name.
-    root="$(lsblk -nrso NAME,TYPE "$(findmnt -nro SOURCE /sysroot | sed 's/\[.*//')" | awk '$2 == "disk" {print $1}')"
+    root="$(system_disks | tr '\n' ' ')"
     offered="$(busctl --system --json=short call "$svc" "$path" "$st" ListFormatDrives | python3 -c '
 import json, sys
 print(sum(d["refused"]["data"] != "system-drive" for d in json.load(sys.stdin)["data"][0]))' 2>/dev/null)"
-    others="$(lsblk -dnro NAME,TRAN | awk -v root=" $(tr '\n' ' ' <<< "$root")" '$2 == "usb" && !index(root, " " $1 " ")' | wc -l)"
+    others="$(usb_disks | wc -l)"
     [ -n "$root" ] && [ -n "$offered" ] && [ "$offered" = "$others" ] && ok "the system's disk ($root) is not offered" || bad "$offered drives offered, $others USB disks beside the system's '$root'"
     # A process with an open file: started, then busy, and mounted again.
     sleep 600 < "$mp/keep.bin" & holder=$!
@@ -460,9 +488,9 @@ print(sum(d["refused"]["data"] != "system-drive" for d in json.load(sys.stdin)["
     # The same stick plugged in again: same serial, size and UUID, another attachment.
     token="$(fmt_ready)"; name="${disk##*/}"; seq="$(cat "$sys/block/$name/diskseq")"
     umount "$mp" && echo 1 > "$sys/block/$name/device/delete"
-    n=0; while [ -n "$(usb_disk)" ] && [ "$n" -lt 20 ]; do sleep 1; n=$((n + 1)); done
+    n=0; while usb_disks | grep -qxF "$disk" && [ "$n" -lt 20 ]; do sleep 1; n=$((n + 1)); done
     for h in "$sys"/class/scsi_host/host*/scan; do echo "- - -" > "$h"; done
-    new="$(fmt_ready)"; disk="$(usb_disk)"
+    new="$(fmt_ready)"; disk="$(fmt_disk)"
     if [ -z "$disk" ] || [ "$(cat "$sys/block/${disk##*/}/diskseq")" = "$seq" ]; then bad "the replug gave no new attachment"; return; fi
     [ -n "$new" ] && [ "$new" != "$token" ] && ok "after a replug the drive has another token" || bad "token '$new' after a replug, '$token' before"
     fmt_refused "the token of before the replug" changed "$token" exfat GAMES "" "" 0
@@ -554,6 +582,9 @@ meject() {
 
 # scripts/lint-vm-checks.ps1 sources this file with the variable set to run its helpers on canned data.
 if [ "${VM_CHECK_LIB_ONLY:-0}" = 1 ]; then return 0 2>/dev/null || exit 0; fi
+
+maker="$(cat "${STORAGE_VENDOR:-/sys/class/dmi/id/sys_vendor}" 2>/dev/null)"
+[ "$maker" = QEMU ] || { echo "STORAGE CHECK NOT RUN: its steps format disks, and this is not the QEMU VM (its vendor is '$maker')"; exit 2; }
 
 step="${1:-}"
 case "$step" in

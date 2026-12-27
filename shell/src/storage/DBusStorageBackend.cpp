@@ -190,15 +190,16 @@ void DBusStorageBackend::saveReport(const QString &id, const QMap<QString, QStri
     }
     map.endMap();
     call("SaveReport", {id, QVariant::fromValue(map)}, [this, id](const QDBusMessage &reply) {
-        emit finished(QStringLiteral("saveReport"), id, ruya::dbus::statusOf(reply, 1));
+        emit finished(QStringLiteral("saveReport"), id, ruya::dbus::statusOf(reply, 2)); // status, path
     });
 }
 
 void DBusStorageBackend::listFiles(const QString &id, const QString &suffix)
 {
     call("ListFiles", {id, suffix}, [this, id, suffix](const QDBusMessage &reply) {
-        if (reply.arguments().size() < 2) {
-            emit filesListed(id, suffix, QStringLiteral("failed"), {});
+        const QString status = ruya::dbus::statusOf(reply, 2);
+        if (status == QLatin1String("failed")) {
+            emit filesListed(id, suffix, status, {});
             return;
         }
         // aa{sv}: { name s, size_bytes x, modified x }
@@ -224,7 +225,7 @@ void DBusStorageBackend::listFiles(const QString &id, const QString &suffix)
             });
         }
         arg.endArray();
-        emit filesListed(id, suffix, reply.arguments().constFirst().toString(), rows);
+        emit filesListed(id, suffix, status, rows);
     });
 }
 
@@ -281,11 +282,12 @@ void DBusStorageBackend::refreshFormat()
 void DBusStorageBackend::format(const QString &token, const QString &filesystem, const QString &label, const QString &adminId,
                                 const QString &adminPin)
 {
-    const QVariantList asked = {token, filesystem, label, adminId, adminPin, QVariantMap()};
-    call("Format", asked, [this, token](const QDBusMessage &reply) {
+    const auto done = [this, token](const QDBusMessage &reply) {
         const QVariantList answer = reply.arguments();
         emit formatAnswered(token, ruya::dbus::statusOf(reply, 3), answer.value(1).toInt(), answer.value(2).toInt());
-    });
+    };
+    // The start waits for a refresh or an eject that runs, which flushes a drive.
+    call("Format", {token, filesystem, label, adminId, adminPin, QVariantMap()}, done, ruya::dbus::DriveFlushMs);
 }
 
 void DBusStorageBackend::onFormatChanged()

@@ -61,6 +61,11 @@
 #      "root", root only, or "shell", root and ruya-shell only; ADR-048 A12.2 point 4; the lint holds no member names), or
 #      a property read org.freedesktop.DBus.Properties Get/GetAll (a policy cannot narrow which property: the
 #      destination's properties are audited when it is added, never Set); and some policy allows it (no stale entry).
+#   8. udisks2 through polkit (RUY-56, ADR-070): what 50-ruyaos-storage.rules allows ruya-shell is exactly the list
+#      image/security-baseline.json "polkit_udisks2", and the rest of that file is exactly the shape below (that user only, the
+#      list is YES, every other udisks2 action NO). No other file in polkit-1/rules.d names a udisks2 action or a
+#      prefix of one. Not seen: a rule elsewhere that says YES without looking at the action (vm-storage-check.sh baseline asks
+#      polkit itself).
 #   Every compare of a policy value (user, context, names, interface, member, send_type, receive_type) is
 #   case-sensitive (-c*), as dbus-broker's: `user="Root"` is not root. A rule element is exactly `allow` or `deny`
 #   (RUY-1199). The table of public doors is ordinal too: two doors differing only in case are two doors (RUY-1206).
@@ -498,6 +503,32 @@ function Test-BusPolicies([string]$Dir, [string]$ApiDir, $Doors, $Signals, $Call
 
 # ---- Rule 6: signal followers (RUY-1275, ADR-045 amendment 2026-11-28) ----
 
+# Rule 8. $Listed: the baseline's actions, or $null without the table.
+function Test-UdisksRules([string]$Dir, $Listed) {
+    $name = "50-ruyaos-storage.rules"; $udisks = "org.freedesktop.udisks2."
+    if ($null -eq $Listed) { return "security-baseline.json has no polkit_udisks2 list" }
+    if (-not (Test-Path (Join-Path $Dir $name))) { return "no $name" }
+    foreach ($file in Get-ChildItem $Dir -File) {
+        $code = [IO.File]::ReadAllText($file.FullName) -replace '(?m)//.*$', ''
+        $strings = @([regex]::Matches($code, '"([^"]*)"|''([^'']*)''') | ForEach-Object { $_.Groups[1].Value + $_.Groups[2].Value })
+        if ($file.Name -cne $name) {
+            foreach ($s in $strings) {
+                if ($s -clike "$udisks*" -or ($s -clike "org.*" -and $udisks.StartsWith($s, [StringComparison]::Ordinal))) { "$($file.Name): '$s' covers a udisks2 action; those are only in $name" }
+            }
+            continue
+        }
+        $shape = 'polkit.addRule(function(action,subject){if(subject.user!=="ruya-shell")returnpolkit.Result.NOT_HANDLED;varallowed=[LIST];' +
+            'if(allowed.indexOf(action.id)>=0)returnpolkit.Result.YES;if(action.id.indexOf("org.freedesktop.udisks2.")===0)returnpolkit.Result.NO;returnpolkit.Result.NOT_HANDLED;});'
+        $flat = $code -creplace '\s', ''
+        $list = [regex]::Match($flat, '\[([^\]]*)\]').Groups[1].Value
+        if ($flat -cne $shape.Replace("LIST", $list)) { "${name}: not the one shape this lint can read (rule 8)"; continue }
+        $allowed = @([regex]::Matches($list, '"([^"]*)"') | ForEach-Object { $_.Groups[1].Value })
+        if ((($allowed | ForEach-Object { "`"$_`"" }) -join ",") -cne $list) { "${name}: the list is not plain strings" }
+        foreach ($a in $allowed) { if ($Listed -cnotcontains $a) { "${name}: allows ruya-shell $a, which security-baseline.json polkit_udisks2 does not list" } }
+        foreach ($a in $Listed) { if ($allowed -cnotcontains $a) { "${name}: does not allow $a, which security-baseline.json polkit_udisks2 lists" } }
+    }
+}
+
 # The followers table (image/security-baseline.json "signal_followers"): { Followers; NotFollowers; Problem }.
 # A baseline without the table is a Problem: the scan below would then refuse every follower anyway, but says why once.
 function Get-SignalFollowers([string]$BaselinePath) {
@@ -768,10 +799,43 @@ foreach ($m in @(Test-ServiceSignalList $serviceSignals)) { Write-Host "FAIL: $m
 foreach ($m in @($methodCallers.Problems) + @(Test-MethodCallerList $methodCallers.Callers $apiDir)) { Write-Host "FAIL: $m"; $bad++ }
 $bad += Test-BusPolicies $policyDir $apiDir $publicDoors.Doors $serviceSignals $methodCallers.Callers $followerReceives
 foreach ($m in @(Test-SignalFollowers $Root $followers $serviceSignals $apiDir)) { Write-Host "FAIL: $m"; $bad++ }
+$rulesDir = Join-Path $Root "image/rootfs/usr/share/polkit-1/rules.d"
+$udisksJson = (Read-Baseline (Join-Path $Root "image/security-baseline.json")).Json
+$udisksListed = if ($null -ne $udisksJson -and $null -ne $udisksJson.polkit_udisks2) { @($udisksJson.polkit_udisks2.actions) } else { $null }
+foreach ($m in @(Test-UdisksRules $rulesDir $udisksListed)) { Write-Host "FAIL: $m"; $bad++ }
 $callerCount = (@($methodCallers.Callers.Keys | ForEach-Object { "$_ ($(@($methodCallers.Callers[$_]).Count))" }) | Sort-Object) -join ', '
 if ($bad -eq 0) { Write-Host "ok: bus policies are deny-by-default (public doors: $(@($publicDoors.Doors.Keys) -join ', '); service signals: $($serviceSignals.Count); signal followers: $(@($followers.Followers).Count); method callers: $callerCount)" }
 
 if ($SelfTest) {
+    # Rule 8 on copies of the real rules: { file; from; to; what the one problem says, "" for none }.
+    $storage = "50-ruyaos-storage.rules"; $mount = '"org.freedesktop.udisks2.filesystem-mount",'
+    $udisksCases = @(
+        @($storage, "", "", ""),
+        @($storage, $mount, "$mount`n        `"org.freedesktop.udisks2.modify-device`",", "allows ruya-shell org.freedesktop.udisks2.modify-device,"),
+        @($storage, $mount, "", "does not allow org.freedesktop.udisks2.filesystem-mount,"),
+        @($storage, $mount, "// $mount", "does not allow org.freedesktop.udisks2.filesystem-mount,"),
+        @($storage, "return polkit.Result.NO;", "return polkit.Result.YES;", "not the one shape"),
+        @($storage, 'subject.user !== "ruya-shell"', 'subject.user === "nobody"', "not the one shape"),
+        @($storage, ">= 0", ">= -1", "not the one shape"),
+        @("50-ruyaos-time.rules", '"org.freedesktop.timedate1.set-timezone"', '"org.freedesktop.udisks2.modify-device"', "covers a udisks2 action"),
+        @("50-ruyaos-time.rules", '"org.freedesktop.timedate1.set-timezone"', '"org.freedesktop."', "covers a udisks2 action")
+    )
+    foreach ($case in $udisksCases) {
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) ("polkit-lint-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Force $tmp | Out-Null
+        try {
+            Copy-Item (Join-Path $rulesDir "*.rules") $tmp
+            $file = Join-Path $tmp $case[0]; $text = [IO.File]::ReadAllText($file)
+            if ($case[1]) {
+                if (-not $text.Contains($case[1])) { Write-Host "FAIL: self-test, $($case[0]) has no '$($case[1])'"; $bad++; continue }
+                [IO.File]::WriteAllText($file, $text.Replace($case[1], $case[2]))
+            }
+            $said = @(Test-UdisksRules $tmp $udisksListed)
+            $right = if ($case[3]) { $said.Count -eq 1 -and $said[0].Contains($case[3]) } else { $said.Count -eq 0 }
+            if ($right) { Write-Host "ok: self-test, udisks2 rules: '$($case[1])' -> '$($case[2])'" } else { Write-Host "FAIL: self-test, udisks2 rules: '$($case[1])' -> '$($case[2])': $($said -join '; ')"; $bad++ }
+        } finally { Remove-Item -Recurse -Force $tmp }
+    }
+    if (@(Test-UdisksRules $rulesDir $null).Count -ne 1) { Write-Host "FAIL: self-test, a baseline without polkit_udisks2 passes"; $bad++ }
     $good = @'
 <busconfig>
   <policy user="root"><allow own="org.x.A1"/><allow send_destination="org.x.A1"/><allow receive_sender="org.x.A1" receive_type="signal"/></policy>
