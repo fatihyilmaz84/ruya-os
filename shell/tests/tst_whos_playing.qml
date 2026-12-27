@@ -644,6 +644,7 @@ Item {
             tryVerify(() => page.activeFocus && page.stopRows().length > 1, 2000)
             const rows = page.stopRows()
             rows[rows.length - 1][0].forceActiveFocus()
+            page.adminId = "p1"
             page.pinStep = "working"
             askWith(host.pro)
             Profiles.verifyAdminFinished("p1", "wrong-pin", 2, 0)
@@ -718,6 +719,7 @@ Item {
             const pane = find("paneSystem")
             pane.focusableRows()[0].forceActiveFocus()
             pane.beginModal()
+            pane.rollbackAdmin = "p1"
             pane.rollbackStep = "working"
             askWith(host.pro)
             Profiles.verifyAdminFinished("p1", "ok", 0, 0)

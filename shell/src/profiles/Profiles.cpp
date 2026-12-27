@@ -9,7 +9,7 @@
 #include <algorithm>
 
 Profiles::Profiles(std::unique_ptr<ProfilesBackend> backend, QObject *parent)
-    : QObject(parent)
+    : ProfilesAnswers(parent)
     , m_backend(std::move(backend))
 {
     connect(m_backend.get(), &ProfilesBackend::listed, this, [this](const QList<ProfileInfo> &list) {
