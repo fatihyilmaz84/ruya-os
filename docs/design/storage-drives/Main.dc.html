@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Storage drives</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.ri{font-family:var(--font-icons);font-size:40px;line-height:1;display:inline-block;width:1em;text-align:center;font-style:normal;font-weight:400;flex:0 0 auto;font-feature-settings:"liga" 0}
+.ri.f{font-family:var(--font-iconsfilled)}
+.ri.l{font-size:64px}
+.ri.xl{font-size:160px}
+.warn{color:var(--warningText) !important}
+.err{color:var(--errorText) !important}
+.dimt{color:var(--textDim)}
+.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.i{box-sizing:border-box}
+.dimb{opacity:var(--disabledOpacity)}
+.pk{opacity:var(--peekOpacity)}
+.r2{border-radius:42px !important}
+.r3{border-radius:32px !important}
+.fact{background:transparent !important;border-radius:0 !important;box-shadow:inset 0 -1px 0 0 var(--glassBorder)}
+.fact.is-focus{border-radius:42px !important;background:var(--focusFill) !important;box-shadow:inset 0 0 0 4px var(--focusRing) !important}
+.fact::before,.fact::after{display:none}
+.b{font-weight:600}
+.tr16{position:relative;height:16px;border-radius:999px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);overflow:hidden}
+.tr16>i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:var(--text)}
+.anch{background:var(--selectedFill) !important}
+.menu{border-radius:32px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--glassBorder),0 10px 30px rgba(0,0,0,.35)}
+.mrow{display:flex;align-items:center;height:76px;border-radius:999px;padding:0 36px;font-size:30px}
+.mrow.is-focus{background:var(--focusFill);box-shadow:inset 0 0 0 4px var(--focusRing)}
+.sheet{border-radius:32px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--glassBorder),0 10px 30px rgba(0,0,0,.35)}
+.scrimx{background:var(--scrim)}
+.mdim{background:rgba(0,0,0,.3)}
+.dcard{display:flex;flex-direction:column;align-items:center;text-align:center;gap:32px;padding:48px 60px;transform:translate(-50%,-50%);text-wrap:balance}
+.dt{font-size:48px;font-weight:600;line-height:1.2;max-width:100%}
+.dn{font-size:30px;line-height:1.3;color:var(--text)}
+.dx{font-size:30px;line-height:1.3;color:var(--textDim)}
+.dc{font-size:24px;line-height:1.25;color:var(--textDim)}
+.btns{display:flex;gap:24px;justify-content:center;flex-wrap:wrap}
+.btns .rw-btn{height:76px;min-width:300px;padding:0 36px;box-sizing:border-box}
+.art{border-radius:18px;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:96px;font-weight:300}
+.art.fo{outline:4px solid var(--focusRing);outline-offset:-4px;box-shadow:0 14px 40px rgba(0,0,0,.5)}
+.spill{background:var(--background);box-shadow:inset 0 0 0 1px var(--glassBorder);color:var(--textDim);border-radius:999px;height:36px;padding:0 16px;display:flex;align-items:center;font-size:20px;font-weight:600;letter-spacing:.04em;white-space:nowrap}
+.pbtn{display:flex;align-items:center;justify-content:center;white-space:nowrap}
+.pbtn .rw-btn{width:100%;height:100%;box-sizing:border-box}
+.msgc{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:36px;text-align:center;font-size:30px;line-height:1.3}
+.toast{display:flex;align-items:center;gap:24px;padding:24px;border-radius:32px;background:var(--toastBackground);box-shadow:inset 0 0 0 1px var(--glassBorder),0 10px 30px rgba(0,0,0,.35)}
+.tb{color:var(--tc);background:color-mix(in srgb, var(--tc) 18%, transparent);width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.gamebg{background:linear-gradient(180deg,#2a4a68 0%,#4d7a86 48%,#d9a464 62%,#2f4a34 63%,#17281d 100%)}
+.key{display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);font-weight:600}
+.key.fo{background:var(--focusFill);box-shadow:inset 0 0 0 4px var(--focusRing)}
+.hints{position:absolute;z-index:30}
+.strip{position:relative;background:#262b38;color:#e9edf5;box-sizing:border-box;font-family:Inter, sans-serif;overflow:hidden}
+</style>
+</helmet>
+<div style="width:{{W}}px;height:{{totalH}}px;overflow:hidden">
+<div class="rw rw-screen" lang="{{lang}}" data-theme="{{theme}}" style="position:relative;width:{{W}}px;height:{{H}}px;overflow:hidden;background:var(--background);color:var(--text);font-family:Inter, sans-serif">
+<sc-if value="{{backdrop}}"><div class="rw-backdrop"></div></sc-if>
+<sc-for list="{{items}}" as="i"><div class="i {{i.c}}" style="{{i.s}}">
+<sc-if value="{{i.ico}}"><span class="ri {{i.icoC}}">{{i.ico}}</span></sc-if>
+<sc-if value="{{i.t}}"><span class="{{i.tc}}" style="{{i.ts}}">{{i.t}}</span></sc-if>
+<sc-if value="{{i.two}}"><div class="two" style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:{{i.gap}}px"><span class="one {{i.two.lc}}" style="font-size:30px;line-height:36px">{{i.two.l}}</span><span class="{{i.two.one}} {{i.two.dc}}" style="font-size:24px;line-height:30px">{{i.two.d}}</span><sc-if value="{{i.two.d2}}"><span class="one {{i.two.d2c}}" style="font-size:24px;line-height:30px">{{i.two.d2}}</span></sc-if><sc-if value="{{i.two.bar}}"><span class="tr16" style="display:block"><i style="width:{{i.two.bar}}%"></i></span></sc-if></div></sc-if>
+<sc-if value="{{i.bar}}"><span class="tr16" style="flex:0 0 {{i.barW}}px"><i style="width:{{i.bar}}%"></i></span></sc-if>
+<sc-if value="{{i.val}}"><span class="{{i.vc}}" style="flex:0 0 auto;white-space:nowrap;font-size:30px">{{i.val}}</span></sc-if>
+<sc-if value="{{i.end}}"><span class="ri {{i.endC}}" style="margin-right:-12px">{{i.end}}</span></sc-if>
+<sc-for list="{{i.kids}}" as="k"><span class="{{k.c}}" style="{{k.s}}">{{k.t}}</span></sc-for>
+<sc-if value="{{i.cap}}"><span class="dc">{{i.cap}}</span></sc-if>
+<sc-if value="{{i.btns}}"><div class="btns"><sc-for list="{{i.btns}}" as="b"><span class="rw-btn {{b.c}}"><span class="{{b.d}}">{{b.t}}</span></span></sc-for></div></sc-if>
+</div></sc-for>
+<div class="hints rw-hints" style="left:{{x}}px;bottom:{{y}}px"><sc-for list="{{hints}}" as="h"><span class="rw-hint"><sc-for list="{{h.g}}" as="q"><span class="rw-glyph {{q.p}}">{{q.t}}</span></sc-for><span>{{h.t}}</span></span></sc-for></div>
+</div>
+<div class="strip" style="height:{{stripH}}px;padding:{{sp}}px {{x}}px;font-size:{{sf}}px;line-height:{{sl}}px"><div class="one"><b>{{note.t}}</b></div><div><b>Focus</b> {{note.f}}</div><div><b>B</b> {{note.b}}</div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"state":{"editor":"text","default":"s-used"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"size":{"editor":"enum","options":["100","150","200"],"default":"100"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1270}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props, st = p.state ?? 's-used', tr = p.lang === 'tr', s = Number(p.size ?? 100) / 100;
+    const L = (en, t) => (tr ? t : en), X = (h) => String.fromCharCode(parseInt(h, 16)), kind = st.split('-')[0];
+    const ic = { chev: X('e5cc'), ok: X('f0be'), warn: X('f083'), usb: X('e1e0'), info: X('e88e'), gear: X('e8b8'), bell: X('e7f5'), more: X('e5d3'), err: X('f8b6'), pad: X('ea28'), bat: X('e1a5'), dl: X('f090') };
+    // ---- the frame, in design units: 1920 x 1080 at 100 %
+    const W = 1920 / s, H = 1080 / s, x = W / 20, y = H / 20, inner = W - 2 * x, top = y + 204, hintTop = H - y - 40, shadeTop = hintTop - 88, big = s === 2;
+    const n = (v) => (tr ? v.replace(/[.,]/g, (q) => (q === '.' ? ',' : '.')) : v), pct = (v) => L(v + ' %', '%' + v);
+    const games = (v) => n(v) + L(v === '1' ? ' game' : ' games', ' oyun'), free = (v) => n(v) + L(' free', ' boş'), freeOf = (a, b) => L(a + ' free of ' + b, n(b) + ' içinde ' + n(a) + ' boş');
+    const here = L('This console', 'Bu konsol'), away = L('Not found', 'Bulunamadı');
+    const c = { select: L('Select', 'Seç'), back: L('Back', 'Geri'), cancel: L('Cancel', 'İptal'), close: L('Close', 'Kapat'), options: L('Options', 'Seçenekler'), sections: L('Sections', 'Bölümler'), again: L('Try again', 'Yeniden dene'), gamesW: L('Games', 'Oyunlar'), move: L('Move', 'Taşı'), un: L('Unavailable', 'Erişilemiyor') };
+    const items = [], add = (...q) => { items.push(...q); };
+    let hints = [], backdrop = false, note = { t: '', f: '', b: '' };
+    const G = (g, t) => ({ g: g.split(' ').map((q) => ({ t: q, p: q === 'Menu' ? 'pill' : '' })), t }), N = (t, f, b) => { note = { t, f, b }; };
+    const at = (a, b, w, h, more) => `position:absolute;left:${a}px;top:${b}px;width:${w}px;height:${h}px;${more || ''}`;
+    const text = (a, b, w, t, size, cls, more) => ({ c: '', s: `position:absolute;left:${a}px;top:${b}px;width:${w}px;display:flex;${more || ''}`, t, tc: 'one ' + (cls || ''), ts: `font-size:${size}px;line-height:${Math.round(size * 1.2)}px` });
+    const para = (a, b, w, t, size, cls) => ({ c: '', s: `position:absolute;left:${a}px;top:${b}px;width:${w}px`, t, tc: cls || '', ts: `font-size:${size}px;line-height:${Math.round(size * 1.3)}px;display:block` });
+    // a Setting row: `d` makes it two lines (112 high)
+    const row = (a, b, w, l, o) => { o = o || {}; const h = o.h || (o.d ? 112 : 84);
+      const base = { c: `rw-row ${o.fact ? 'fact' : 'rw-glass'} ${o.d ? (o.h ? 'r3' : 'r2') : ''} ${o.on ? 'is-focus' : ''} ${o.cls || ''}`, s: at(a, b, w, h, 'position:absolute;gap:24px;padding:0 36px;'), ico: o.ico, icoC: (o.icoC || '') + (o.dim ? ' dimb' : ''), val: o.v, vc: o.vc || '', end: o.end, endC: o.endC || '', bar: o.bar && !o.d ? o.bar : 0, barW: o.barW || 260, gap: o.bar ? 8 : 4 };
+      if (o.d) base.two = { l, d: o.d, one: o.wrap ? '' : 'one', lc: (o.b ? 'b ' : '') + (o.dim ? 'dimb' : ''), dc: o.dc || '', bar: o.bar }; else { base.t = l; base.tc = 'lbl one ' + (o.b ? 'b ' : '') + (o.dim ? 'dimb' : ''); }
+      return base; };
+    const label = (a, b, t) => text(a, b, 900, t, 34, 'b');
+    const btn = (a, b, w, t, cls, dim) => ({ c: 'pbtn', s: at(a, b, w, 84), kids: [{ c: 'rw-btn ' + (cls || 'secondary') + (dim ? ' ' : ''), s: !dim ? '' : (cls || '').startsWith('primary') ? 'background:color-mix(in srgb, var(--primaryFill) 40%, transparent) !important;color:var(--background)' : 'color:color-mix(in srgb, currentColor 40%, transparent)', t }] });
+    const shade = (up = 64) => { add({ c: '', s: at(0, shadeTop - up, W, H - shadeTop + up, 'background:linear-gradient(180deg, transparent, color-mix(in srgb, var(--background) 70%, transparent) 64px, var(--background) 130px)') }); };
+    const scrim = () => add({ c: 'scrimx', s: at(0, 0, W, H) });
+    // ---- the Dialog card: a column, centred; `lines` are [text, class]
+    const card = (o) => { scrim(); const wide = Math.min(1020, W - 96);
+      add({ c: 'rw-panel dcard', s: `position:absolute;left:50%;top:${big ? (H - 60) / 2 : H / 2}px;width:${wide}px;border-radius:32px;${big ? 'gap:20px;padding:32px 40px;' : ''}`, kids: [{ c: 'dt', s: big ? 'font-size:40px' : '', t: o.title }, ...o.lines.filter((q) => q && !(big && q[2])).map((q) => ({ c: q[1] || 'dx', s: '', t: q[0].replace(/(\d) (?=[GMT]B)/g, '$1' + X('a0')) }))], btns: o.btns, cap: o.cap });
+      hints = o.hints || [G('A', c.select), G('B', c.cancel)]; };
+    const B = (t, on, kindOf, dim) => ({ t, c: (kindOf || 'secondary') + (on ? ' is-focus' : ''), d: dim ? 'dimb' : '' });
+    const toast = (t, d, k, i) => { const col = { info: '--toastInfo', warning: '--toastWarning', success: '--toastSuccess' }[k]; add({ c: 'toast', s: at(W - x - 600, y + 108, 600, 112), two: { l: t, d, one: 'one', lc: 'b', dc: 'dimt', bar: 0 }, gap: 4, kids: [] , ico: i, icoC: 'tb' }); items[items.length - 1].s += `;--tc:var(${col})`; };
+
+    // ---- the shell's top bar and the pages' frames
+    const nav = (now) => { const words = [L('Home', 'Ana ekran'), c.gamesW, L('Apps', 'Uygulamalar'), L('Media', 'Medya'), L('Store', 'Mağaza')], pad = big ? 24 : 32, from = !big ? 0 : now === 5 ? 3 : 0, shown = words.slice(from, from + (big ? 3 : 5));
+      add({ c: 'rw-glass strong', s: `position:absolute;left:${x}px;top:${y}px;height:92px;border-radius:999px;padding:8px;display:flex;gap:4px;align-items:center`, kids: [...shown.map((w, i) => ({ c: '', s: `height:76px;line-height:76px;padding:0 ${pad}px;border-radius:999px;font-size:30px;white-space:nowrap;${i + from === now ? 'background:var(--primaryFill);color:var(--onPrimary);font-weight:600' : ''}`, t: w })), ...(big && now !== 5 ? [] : [{ c: 'ri f', s: `width:76px;height:76px;line-height:76px;border-radius:999px;${now === 5 ? 'background:var(--primaryFill);color:var(--onPrimary)' : ''}`, t: ic.gear }])] });
+      tray(true); };
+    const tray = (bell) => { add({ c: '', s: `position:absolute;right:${x}px;top:${y}px;height:92px;display:flex;align-items:center;gap:28px`, kids: [...(bell ? [{ c: 'ri rw-glass strong', s: 'width:92px;height:92px;line-height:92px;border-radius:999px', t: ic.bell }] : []), ...(big ? [{ c: '', s: 'font-size:30px', t: '+1' }] : [{ c: 'ri', s: '', t: ic.pad }, { c: '', s: 'font-size:30px;margin-left:-16px', t: pct(60) }]), { c: '', s: 'width:48px;height:48px;border-radius:50%;background:#c8483c;text-align:center;line-height:48px;font-size:24px', t: 'P' }, ...(s > 1 ? [] : [{ c: '', s: 'font-size:30px;margin-left:-12px', t: 'Player One' }]), { c: 'b', s: 'font-size:34px', t: '20:41' }] }); };
+    const title = (t, w) => add({ c: '', s: at(x, y + 110, w || inner, 77), t, tc: 'one', ts: 'font-size:64px;font-weight:300;line-height:77px;display:block' });
+
+    // ---- Settings > Storage: `rows` are drives, the facts under them (sub) and group labels
+    const settings = (rows, o) => { o = o || {}; backdrop = true; nav(5); title(L('Settings', 'Ayarlar'));
+      const cw = s > 1 ? 380 : 470, px = x + cw + 64, pw = W - x - px;
+      const cats = [L('Controllers', 'Kontrolcüler'), L('Display & motion', 'Ekran ve hareket'), L('Audio', 'Ses'), L('Notifications', 'Bildirimler'), L('Privacy', 'Gizlilik'), L('Storage', 'Depolama'), L('Power saving', 'Güç tasarrufu'), L('System', 'Sistem')];
+      const max = Math.floor((shadeTop - top) / 80), from = Math.max(0, 6 - max);
+      cats.slice(from, from + max).forEach((t, i) => add({ c: i + from === 5 ? 'rw-glass' : '', s: at(x, top + i * 80, cw, 72, 'position:absolute;border-radius:999px;padding:0 36px;display:flex;align-items:center'), t, tc: 'one', ts: 'font-size:30px' }));
+      // at 200 % one row fits: the list is scrolled to the focused drive
+      let ry = top, on = null; if (big) { let f = rows.findIndex((r) => r.on); while (f > 0 && rows[f].sub) f--; if (f > 0 || rows[0].l && rows.some((r) => r.on)) { rows = rows.slice(f).map((r, i) => ({ ...r, on: i === 0 })); } }
+      [{ label: L('Drives', 'Sürücüler') }, ...rows].slice(o.top ? 1 : 0).forEach((r) => { if (ry > hintTop - 20) return;
+        if (r.label) { ry += ry === top ? 0 : 20; add(label(px, ry, r.label)); ry += 57; return; }
+        const ind = r.sub ? 36 : 0, two = big && r.v, h = two ? 112 : 84;
+        const it = row(px + ind, ry, pw - ind, r.l, { fact: r.fact, on: r.on, v: two ? '' : r.v, vc: two ? '' : r.vc, d: two ? r.v : '', dc: two ? r.vc : '', bar: two ? 0 : r.bar, barW: 260, end: r.end, dim: r.dim, cls: r.on && o.menu ? 'anch' : '' });
+        if (r.on && o.menu) it.c = it.c.replace(' is-focus', ''); if (r.on) { on = it; on.y = ry; } add(it); ry += h + 16; });
+      shade(big ? -16 : 64);
+      hints = o.hints || [G('A', c.options), G('B', c.back)];
+      if (o.menu) menu(o.menu, on, on.y); };
+    // the Options menu: its item is drawn again over the dim
+    const menu = (m, anchor, my) => { add({ c: 'mdim', s: at(0, 0, W, H) }); if (anchor) add(anchor);
+      const h = 16 + 77 + m.rows.reduce((q, r) => q + 84 + (r.div ? 17 : 0), 0) + 8, mx = W - x - 560, t0 = Math.max(y, Math.min(my, hintTop - 16 - h));
+      add({ c: 'menu', s: at(mx, t0, 560, h) }, text(mx + 52, t0 + 34, 460, m.title, 34, 'b'));
+      let q = t0 + 16 + 77; m.rows.forEach((r, i) => { if (r.div) { add({ c: '', s: at(mx + 52, q + 4, 456, 1, 'background:var(--glassBorder)') }); q += 17; } add({ c: 'mrow ' + (i === 0 ? 'is-focus' : ''), s: at(mx + 16, q, 528, 76), t: r.t, tc: 'one' }); q += 84; });
+      hints = [G('A', c.select), G('B', c.close)]; };
+
+    // ---- the drives of the boards
+    const GD = L('Games drive', 'Oyun deposu'), OLD = 'Old SSD', DISK = 'Vega SSD 870', count = (v) => v + L(v === '1' ? ' game' : ' games', ' oyun');
+    const mainDrive = (o) => ({ l: GD, v: freeOf('812 GB', '1 TB'), ...o }), itsGames = (o) => ({ sub: true, fact: true, l: c.gamesW, v: count('14') + ' · ' + n('188 GB'), ...o });
+    const health = (o) => ({ sub: true, fact: true, l: L('Health', 'Sağlık'), v: L('Good', 'İyi'), ...o });
+    const gone = (o) => ({ l: OLD, v: away, ...o }), blank = (o) => ({ l: DISK, v: '1 TB · ' + L('Not set up', 'Hazırlanmadı'), ...o });
+    const onDisk = [{ sub: true, fact: true, l: 'Windows', v: '500 GB' }, { sub: true, fact: true, l: L('“Data”', '“Data”'), v: '430 GB' }, { sub: true, fact: true, l: L('Other', 'Diğer'), v: '70 GB' }];
+    const usual = (o) => ({ l: L('Install new games to', 'Yeni oyunların yeri'), v: here, end: ic.chev, ...o });
+    const setUp = L('Set up…', 'Hazırla…'), sB = 'to the category list, on Storage', isCancel = 'is Cancel; focus back on what opened it';
+
+    // ---- a sheet with rows; `rows` say what they do on one or two more lines
+    const sheet = (w, h, t, sub) => { scrim(); const sx = (W - w) / 2, sy = big ? 16 : Math.max(54, Math.round((hintTop - h) / 2)); add({ c: 'sheet', s: at(sx, sy, w, h) });
+      add(text(sx + 48, sy + (big ? 26 : 40), w - 96, t, 40, 'b')); add(text(sx + 48, sy + (big ? 78 : 96), w - 96, sub, 24)); return { sx: sx + 48, sy: sy + (big ? 122 : 152), w: w - 96 }; };
+    const inSheet = (r, rows, h) => { let q = r.sy; rows.forEach((o) => { add(row(r.sx, q, r.w, o.l, { ...o, h })); q += h + 16; }); };
+    const sheetOf = (w, t, sub, rows, h) => { const r = sheet(Math.min(w, W - 48), (big ? 122 : 152) + rows.length * (h + 16) + (big ? 12 : 32), t, sub); inSheet(r, rows, h); };
+
+    // ---- covers, the grid and the game page, as in "Games on a drive"
+    const tint = [[150, 45, 75], [140, 90, 40], [60, 55, 160], [40, 120, 90], [150, 60, 40], [90, 50, 140], [40, 90, 150], [110, 120, 40]];
+    const names = ['Brass Harbor', 'Turbo Racer', 'Glass Meridian', 'Harbour Kart', 'Lanternfall', 'Moss & Mortar', 'Starfall Rally', 'Tin Parade', 'Snow Pass', 'Mill Yard', 'Race Start', 'Paper Moon'];
+    const cover = (a, b, i, o) => { o = o || {}; const t = tint[i % 8], g = o.fo ? 11 : 0, w = 264, h = 396; add({ c: 'art ' + (o.fo ? 'fo' : ''), s: at(a - g, b - g * 1.5, w + 2 * g, h + 3 * g, `position:absolute;background:linear-gradient(160deg,rgb(${t.join(',')}),rgb(${t.map((v) => Math.round(v * 0.45)).join(',')}))`), t: names[i][0] });
+      if (o.pill) add({ c: 'spill', s: `position:absolute;left:${a + w - 16 + g}px;top:${b + 14 - g}px;transform:translateX(-100%)`, t: (tr ? o.pill.toLocaleUpperCase('tr') : o.pill.toUpperCase()) });
+      if (o.name !== false) add(text(a, b + h + 12 + g, w, names[i], 24, 'b')); if (o.sub) add(text(a, b + h + 42 + g, w, o.sub, 24, 'dimt')); };
+    const grid = (gy, o) => { const cols = Math.floor((inner + 28) / 292), step = (inner - cols * 264) / (cols - 1) + 264; for (let i = 0; i < cols * 2; i++) { const yy = gy + (i >= cols ? 500 : 0); if (yy > hintTop) continue; cover(x + (i % cols) * step, yy, i, { fo: i === o.on, pill: o.pill(i), sub: o.sub(i) }); } shade(); };
+    const games14 = (o) => { backdrop = true; nav(1); if (!big) title(c.gamesW); grid(big ? y + 116 : top + 20, o); };
+
+    // ---- "Install to": the one row of every install surface. Under 500 wide its second line breaks after the name.
+    const place = (a, b, w, o) => { o = o || {}; const name = o.name ?? here, say = o.say ?? free('212 GB'), thin = w < 500;
+      add({ c: 'rw-row rw-glass r2 ' + (o.on ? 'is-focus' : ''), s: at(a, b, w, thin ? 144 : 112, 'position:absolute;gap:16px;padding:0 36px;'), two: { l: L('Install to', 'Kurulacak yer'), d: thin ? name || say : [name, say].filter(Boolean).join(' · '), one: 'one', lc: '', dc: o.warn && !thin ? 'warn' : '', d2: thin ? say : '', d2c: o.warn ? 'warn' : '' }, gap: 4, end: ic.chev }); return thin ? 144 : 112; };
+    const pill = (a, b, t, col) => add({ c: 'spill', s: `position:absolute;left:${a}px;top:${b}px;${col ? 'color:var(' + col + ')' : ''}`, t });
+    const picture = (letter, t) => add({ c: 'art', s: at(1120, 278, 704, 396, `position:absolute;background:linear-gradient(180deg,rgb(${t.join(',')}),rgb(${t.map((v) => Math.round(v * 0.45)).join(',')}))`), t: letter });
+    // the Store page; at 200 % scrolled so that the buttons are in view
+    const store = (o) => { backdrop = true; if (!big) tray(); const ins = L('Install', 'Kur'), size = L('Download 18 GB · 24 GB on disk', 'İndirme 18 GB · Diskte 24 GB');
+      if (big) { add(text(x, 30, inner, o.name ?? 'Turbo Racer', 64, '', 'font-weight:300')); add(btn(x, 134, 280, ins, 'primary' + (o.row ? '' : ' is-focus'), o.dim)); add(text(x, 234, inner, o.size ?? size, 24)); place(x, 282, 760, { ...o.place, on: o.row }); }
+      else { title('Turbo Racer', 960); picture('T', [165, 70, 45]); pill(x, 278, L('OFFICIAL', 'RESMİ'), '--toastSuccess'); pill(x + (tr ? 114 : 140), 278, L('AGES 7+', '7+ YAŞ')); add(text(x, 332, 900, 'Example Games', 30), text(x, 376, 900, L('Full controller support', 'Tam kontrolcü desteği'), 24), text(x, 428, 960, L('Arcade racing for up to four players.', 'Dört oyuncuya kadar arcade yarışı.'), 30));
+        add(btn(x, 498, 280, ins, 'primary' + (o.row ? '' : ' is-focus'), o.dim)); add(text(x, 602, 900, size, 24)); if (o.place) place(x, 650, 760, { ...o.place, on: o.row }); const ay = o.place ? 796 : 680; add(label(x, ay, L('About', 'Hakkında')), para(x + 36, ay + 60, 1300, L('Eight tracks, split screen, and a season to win.', 'Sekiz pist, bölünmüş ekran ve kazanılacak bir sezon.'), 30)); shade(); }
+      hints = [G('A', o.a ?? c.select), G('B', c.back)]; };
+    const need = (t) => L('Turbo Racer needs 24 GB', 'Turbo Racer için 24 GB gerekiyor') + (t ? ' · ' + t : '');
+    const places = (o) => [{ l: here, d: o.full ? L('Not enough room: 3 GB free', 'Yeterli yer yok: 3 GB boş') : free('212 GB'), v: L('Default', 'Varsayılan'), dim: o.full, on: o.on === 0, end: o.on === 0 && !o.full ? ic.ok : '', endC: 'f' }, { l: GD, d: free('812 GB'), on: o.on === 1 }, { l: OLD, d: away, dim: true }].slice(0, big ? 2 : 3);
+
+    // =============================== 1 Settings > Storage
+    const forAll = [usual(), mainDrive({ on: true }), itsGames(), health(), gone(), blank()];
+    if (st === 's-used') { settings(forAll); N('An admin’s Storage: where new games go, a set-up drive with its games and health, a missing one, a disk that is not set up', '1 This console’s Free space above; here on the drive → Down through all rows; A opens its menu', sB); }
+    else if (st === 's-top') { settings([{ label: here }, { l: L('Free space', 'Boş alan'), v: freeOf('212 GB', '464 GB'), bar: 54, on: true }, { sub: true, fact: true, l: L('Apps and games', 'Uygulamalar ve oyunlar'), v: '204 GB' }, { sub: true, fact: true, l: L('Other', 'Diğer'), v: '48 GB' }, { label: L('Drives', 'Sürücüler') }, usual(), mainDrive({})], { top: true, hints: [G('B', c.back)] }); N('The top of the same page. “Install new games to” is there with two places or more, for an admin', '1 Free space (a fact, no A) → Down', sB); }
+    else if (st === 's-disk') { settings([blank({ on: true }), ...onDisk, { l: 'SANDISK', v: 'exFAT · ' + freeOf('44.5 GB', '64 GB') }], { hints: [G('A', setUp), G('B', c.back)] }); N('A second drive in the console, nothing set up yet: what is on it stands under it, as on a USB drive. Admins only', '1 the disk → Down through the facts; A opens the question. One action, so no menu', sB); }
+    else if (st === 's-cant') { settings([usual(), mainDrive({}), itsGames(), health(), { l: 'Orion HDD 2TB', v: L('Can’t be used', 'Kullanılamaz'), dim: true, on: true }, blank()], { hints: [G('A', L('Why', 'Neden')), G('B', c.back)] }); toast(L('Orion HDD 2TB can’t be used', 'Orion HDD 2TB kullanılamaz'), L('It belongs to a group of drives (RAID)', 'Bir sürücü grubunun (RAID) parçası'), 'warning', ic.warn); N('A disk that can’t be used, after A on it: the reason as a toast, as the unsupported USB drive has today', '1 stays on the row', sB); }
+    else if (st === 's-states') { settings([mainDrive({ v: L('Read-only', 'Salt okunur'), vc: 'warn', on: true }), { sub: true, l: L('Move its games…', 'Oyunlarını taşı…'), end: ic.chev }, itsGames(), gone(), { l: 'Attic SSD', v: L('Not recognised', 'Tanınmadı'), vc: 'warn' }, { l: 'Cellar SSD', v: L('Can’t be read', 'Okunamıyor'), vc: 'err' }]); N('The states that need a person. Each value is a word, never a colour alone', '1 the drive; A on the last three opens a card that says what to do (README)', sB); }
+    else if (st === 's-cut') { settings([usual({ v: here }), mainDrive({}), itsGames(), blank({ on: true }), { sub: true, fact: true, l: L('Last try', 'Son deneme'), v: L('Not finished', 'Yarıda kaldı') }], { hints: [G('A', setUp), G('B', c.back)] }); N('After a power cut while a disk was set up: it is a disk that is not set up, and says why', '1 the disk; A starts the same question again', sB); }
+
+    // =============================== 2 Set up
+    const overDisk = () => settings([blank({}), ...onDisk]);
+    const eraseB = [B(c.cancel, true), B(L('Erase and set up', 'Sil ve hazırla'), false, 'danger')], T1 = L('Erase Vega SSD 870 (1 TB)?', 'Vega SSD 870 (1 TB) tamamen silinsin mi?');
+    const later = [L('After that, all of it is for games.', 'Sonra tamamı oyunlar için kullanılır.'), 'dx', true];
+    if (st === 'e-windows') { overDisk(); card({ title: T1, lines: [[L('Windows is on this drive. It will not start any more.', 'Bu sürücüde Windows var. Artık açılmaz.'), 'dn warn'], [L('Everything on the drive is lost for good: Windows, “Data” and all other files.', 'Sürücüdeki her şey geri gelmemek üzere silinir: Windows, “Data” ve diğer tüm dosyalar.'), 'dn'], later], btns: eraseB }); N('The question, for a disk with a system on it: the amber line comes first. The same card erases a USB stick (RUY-57)', '1 Cancel → Right: Erase and set up, then the PIN', isCancel); }
+    else if (st === 'e-plain') { overDisk(); card({ title: T1, lines: [[L('Everything on the drive is lost for good: “Data” and all other files.', 'Sürücüdeki her şey geri gelmemek üzere silinir: “Data” ve diğer tüm dosyalar.'), 'dn'], later], btns: eraseB }); N('The question without a system on the disk. An empty disk: “There is nothing on it.”, the same buttons', '1 Cancel → Right: Erase and set up, then the PIN', isCancel); }
+    else if (st === 'e-stick') { settings([{ l: 'SANDISK', v: 'exFAT · ' + freeOf('44.5 GB', '64 GB') }, itsGames({ v: games('214') + ' · ' + n('18.4 GB') })]); card({ title: L('Erase SANDISK (64 GB)?', 'SANDISK (64 GB) tamamen silinsin mi?'), lines: [[L('214 games of your library are on this drive. They leave it, for every profile.', 'Kitaplığınızdaki 214 oyun bu sürücüde. Tüm profiller için kitaplıktan çıkar.'), 'dn warn'], [L('Everything on the drive is lost for good: games, backups and all other files.', 'Sürücüdeki her şey geri gelmemek üzere silinir: oyunlar, yedekler ve diğer tüm dosyalar.'), 'dn'], [L('After that it works on this console and on computers.', 'Sonra bu konsolda ve bilgisayarlarda çalışır.'), 'dx', true]], btns: [B(c.cancel, true), B(L('Erase and format', 'Sil ve biçimlendir'), false, 'danger')] }); N('RUY-57 with the same card: only the amber line, the last line and the button differ', '1 Cancel → Right: Erase and format, then the PIN', isCancel); }
+    else if (st === 'e-pin' || st === 'e-who') { overDisk(); scrim(); add({ c: '', s: at(0, 0, W, H, 'background:rgba(0,0,0,.9)') }); const mid = (b, t, size, cls) => add(text(x, b, inner, t, size, cls, 'justify-content:center'));
+      if (st === 'e-pin') { const k = big ? 79 : 140, d = big ? 68 : 120, cy = big ? 173 : 424; mid(big ? 20 : 166, L('Player One, enter your PIN', 'Player One, PIN’inizi girin'), big ? 40 : 48, 'b');
+        [0, 1, 2, 3].forEach((i) => add({ c: '', s: at(W / 2 + (i - 1.5) * (big ? 22 : 38) - (big ? 6 : 10), big ? 78 : 248, big ? 12 : 20, big ? 12 : 20, 'border-radius:50%;box-shadow:inset 0 0 0 2px var(--text)') }));
+        ['1', '2', '3', '4', '5', '6', '7', '8', '9', L('Del', 'Sil'), '0', L('OK', 'Tamam')].forEach((t, i) => add({ c: 'key ' + (i === 0 ? 'fo' : '') + (i === 11 ? ' dimb' : ''), s: at(W / 2 + ((i % 3) - 1) * k - d / 2, cy + Math.floor(i / 3) * k - d / 2, d, d, `font-size:${(t.length > 1 ? 30 : 48) * (big ? 0.6 : 1)}px`), t }));
+        hints = [G('A', c.select), G('B', c.back)]; N('The signed-in admin’s own PIN: the pad as built (RUY-2310), with their name', '1 the key 1; wrong PIN and lockout as on every pad', 'deletes a digit; on the empty pad back to the question, on Cancel. Nothing was changed'); }
+      else { mid(big ? 40 : 166, L('Whose PIN?', 'Kimin PIN’i?'), big ? 40 : 48, 'b'); [['Sam', '#2f6fd8'], ['Wilhelmina Alexandra Oosterhuis', '#7a55d6']].forEach(([t, col], i) => { const a = (W - 780) / 2, b = (big ? 110 : 248) + i * 100; add(row(a, b, 780, t, { on: i === 0 })); items[items.length - 1].s += ';padding-left:88px'; add({ c: '', s: at(a + 24, b + 22, 40, 40, `border-radius:50%;background:${col}`) }); });
+        hints = [G('A', c.select), G('B', c.back)]; N('Only when the signed-in admin has no PIN and others have one: whose is it (the list as built, RUY-2310)', '1 the first admin → Down; A opens that admin’s pad', 'to the question, on Cancel'); } }
+    else if (st === 'e-busy') { overDisk(); card({ title: L('Setting up Vega SSD 870', 'Vega SSD 870 hazırlanıyor'), lines: [[L('This takes about a minute. Keep the console on; this can’t be stopped.', 'Yaklaşık bir dakika sürer. Konsolu kapatmayın; bu işlem durdurulamaz.'), 'dn']], btns: [B(L('Setting up…', 'Hazırlanıyor…'), true, '', true)], hints: [] }); N('While it is erased and prepared; the console does not sleep meanwhile', 'stays on the dimmed button', 'nothing, and no hint names it; Guide still opens the Hub and the work goes on'); }
+    else if (st === 'e-ready') { settings([usual(), mainDrive({ v: freeOf('998 GB', '1 TB') }), itsGames({ v: L('None yet', 'Henüz yok') }), health()]); card({ title: L('Games drive is ready', 'Oyun deposu hazır'), lines: [[L('Vega SSD 870 is now “Games drive”, with 998 GB for games. You can choose the place each time you install one.', 'Vega SSD 870 artık “Oyun deposu”; oyunlar için 998 GB yer var. Her oyunu kurarken yerini seçebilirsiniz.'), 'dn'], [L('Where should new games go if you don’t choose?', 'Siz seçmezseniz yeni oyunlar nereye kurulsun?'), 'dn b']], btns: [B(here, true), B(GD)], hints: [G('A', c.select), G('B', here)] }); N('Success, with the one question that is left: a drive is mostly added because the console is full', '1 This console (nothing changes) → Right: Games drive; both close the card, focus on the drive’s row', 'is This console'); }
+    else if (st === 'e-refused') { overDisk(); card({ title: L('Vega SSD 870 was not set up', 'Vega SSD 870 hazırlanamadı'), lines: [[L('The console is using something on it. Restart the console, then try again.', 'Konsol bu sürücüdeki bir şeyi kullanıyor. Konsolu yeniden başlatıp yeniden deneyin.'), 'dn'], [L('Nothing on the drive was changed.', 'Sürücüde hiçbir şey değişmedi.'), 'dx']], btns: [B(c.close, true)], hints: [G('A', c.close), G('B', c.close)] }); N('Refused before anything was written (one sentence for every answer: README)', '1 Close; Try again beside it only where it can help', 'is Close; focus on the disk’s row'); }
+    else if (st === 'e-erased') { settings([blank({}), { sub: true, fact: true, l: L('Last try', 'Son deneme'), v: L('Not finished', 'Yarıda kaldı') }]); card({ title: L('Vega SSD 870 was not set up', 'Vega SSD 870 hazırlanamadı'), lines: [[L('The drive stopped answering. What was on it is erased.', 'Sürücü yanıt vermiyor. İçindekiler silindi.'), 'dn'], [L('Try again. If it happens again, the drive may be broken.', 'Yeniden deneyin. Yine olursa sürücü bozuk olabilir.'), 'dx']], btns: [B(c.close, true), B(c.again)], hints: [G('A', c.select), G('B', c.close)] }); N('Failed after the erase began: the card says that the old contents are gone', '1 Close → Right: Try again (asks the PIN again)', 'is Close; focus on the disk’s row'); }
+
+    // =============================== 3 Install to
+    if (st === 'i-store') { store({ place: {} }); N('The Store page with two places: Install has the focus and installs to the default with one press', '1 Install → Down: Install to → Down: About', 'to the Store, on this game'); }
+    else if (st === 'i-one') { store({ place: big ? {} : null }); N('One place: no row, the page as it is today', '1 Install', 'to the Store, on this game'); }
+    else if (st === 'i-package' && big) { store({ name: 'Star Hopper', size: L('Version 1.142.0 · 5 GB', 'Sürüm 1.142.0 · 5 GB'), row: true, a: L('Change', 'Değiştir'), place: { name: GD, say: free('812 GB') } }); N('The page of a .play package: the same row, here with another drive chosen for this game', '1 Install; the focus here is one Down, on Install to', 'to the list of packages'); }
+    else if (st === 'i-package') { backdrop = true; tray(); title('Star Hopper', 960); picture('S', [165, 45, 95]); pill(x, 278, L('DEVELOPER', 'GELİŞTİRİCİ'), '--toastWarning'); pill(x + (tr ? 170 : 164), 278, L('AGES 12+', '12+ YAŞ'));
+      add(row(x, 330, 840, L('Signed by Example Games · key 3f9a…f312', 'Example Games imzaladı · anahtar 3f9a…f312'), { ico: ic.info, end: ic.chev })); add(text(x, 430, 960, L('Version 1.142.0 · 5 GB · 1-2 players · Full controller support', 'Sürüm 1.142.0 · 5 GB · 1-2 oyuncu · Tam kontrolcü desteği'), 24), text(x, 474, 960, L('A Windows space shooter, run by Wine.', 'Wine ile çalışan bir Windows uzay oyunu.'), 30));
+      add(btn(x, 538, 280, L('Install', 'Kur'), 'primary')); place(x, 646, 760, { on: true, name: GD, say: free('812 GB') }); add(label(x, 792, L('Screenshots', 'Ekran görüntüleri'))); add({ c: 'art', s: at(x, 850, 400, 225, 'position:absolute;background:linear-gradient(160deg,#a63240,#5a1720)') }); shade(); hints = [G('A', L('Change', 'Değiştir')), G('B', c.back)];
+      N('The page of a .play package: the same row, here with another drive chosen for this game', '1 Install; the focus here is one Down, on Install to', 'to the list of packages'); }
+    else if (st === 'i-import') { scrim(); const w = Math.min(1296, W - 48), sx = (W - w) / 2, sy = big ? 16 : 54, rw = 384, lx = sx + 48, rx = sx + w - 48 - rw, lw = rx - lx - 36; add({ c: 'sheet', s: at(sx, sy, w, big ? 446 : 886) });
+      if (!big) add({ c: '', s: `position:absolute;left:${lx}px;top:${sy + 52}px`, ico: ic.usb, icoC: 'l' }); add(text(lx + (big ? 0 : 88), sy + (big ? 20 : 48), 760, L('Import from Ruya Stick', 'Ruya Stick sürücüsünden içe aktar'), big ? 34 : 40, 'b'), text(lx + (big ? 36 : 88), sy + (big ? 366 : 98), 760, big ? L('3 GB to copy', '3 GB kopyalanacak') : L('exFAT · 64 GB · 51 files in 6 folders', 'exFAT · 64 GB · 6 klasörde 51 dosya'), 24));
+      const ly = sy + (big ? 80 : 164); add(label(lx, ly, L('Found on the drive', 'Sürücüde bulunanlar'))); [['Super Nintendo', games('18') + ' · 38 MB'], ['Game Boy Advance', games('15') + ' · 96 MB'], [L('Needs a system', 'Sistem gerekiyor'), games('3') + ' · ' + n('2.9 GB')]].slice(0, big ? 2 : 3).forEach((q, i) => { const b = ly + 52 + i * 112; add(row(lx, b, lw, q[0], { d: q[1], h: 96 })); items[items.length - 1].s += ';padding-right:148px'; add({ c: '', s: at(lx + lw - 132, b + 24, 96, 48, 'border-radius:999px;background:var(--text)') }, { c: '', s: at(lx + lw - 78, b + 30, 36, 36, 'border-radius:50%;background:var(--onPrimary)') }); });
+      let q = ly; if (!big) { add({ c: 'rw-glass', s: at(rx, q, rw, 222, 'position:absolute;border-radius:32px;') }, text(rx + 36, q + 28, 300, L('To copy', 'Kopyalanacak'), 24, 'b'), text(rx + 36, q + 62, 300, '3 GB', 64, '', 'font-weight:300'), para(rx + 36, q + 144, 312, L('The drive is not changed, and nothing on it is run.', 'Sürücü değişmez, ondan hiçbir şey çalışmaz.'), 24, 'dimt')); q += 246; }
+      q += place(rx, q, rw, {}) + (big ? 16 : 24); add(btn(rx, q, rw, L('Import 36 games', '36 oyunu içe aktar'), 'primary is-focus'), btn(rx, q + (big ? 100 : 108), rw, c.cancel)); if (!big) add(para(rx + 24, q + 212, 350, L('Games that need a system wait in ROM Manager.', 'Sistem gereken oyunlar ROM Yöneticisi’nde bekler.'), 24, 'dimt'));
+      if (!big) { add(label(lx, ly + 448, L('Not imported', 'İçe aktarılmayanlar'))); [[L('2 are already in your library and are skipped.', '2 oyun zaten kitaplığınızda, atlanır.'), 'dimt'], [L('1 set is missing files and is skipped: Hollow Lantern.', '1 setin dosyaları eksik, atlanır: Hollow Lantern.'), 'warn']].forEach((v, i) => add(text(lx + 36, ly + 502 + i * 38, 720, v[0], 24, v[1]))); }
+      hints = [G('A', L('Import', 'İçe aktar')), G('B', c.cancel)]; N('The ROM import sheet, also for the ROM Manager: the row stands over Import and says the free space itself', '1 Import → Up: Install to; Left: the systems', 'is Cancel'); }
+    else if (st === 'i-choose' || st === 'i-chooseroom') { const full = st === 'i-chooseroom'; store({ place: full ? { say: L('Not enough room: 3 GB free', 'Yeterli yer yok: 3 GB boş'), warn: true } : {}, row: !full }); sheetOf(996, full ? L('Not enough room on this console', 'Bu konsolda yeterli yer yok') : L('Install to', 'Kurulacak yer'), full ? need(L('choose another place', 'başka bir yer seçin')) : need(L('for this game only', 'yalnızca bu oyun için')), places({ on: full ? 1 : 0, full }), 112); hints = [G('A', full ? L('Install here', 'Buraya kur') : c.select), G('B', c.cancel)];
+      N(full ? 'A on Install while the default has no room: the same sheet asks, and the choice installs' : 'A on the row: every place with its free space; the mark is the choice, “Default” the one from Settings', full ? '1 the first place with room; A installs there at once' : '1 the chosen place; A takes the place and closes, focus on Install: one more press installs', full ? 'nothing is installed; focus on Install' : 'nothing changes; focus on the row'); }
+    else if (st === 'i-room') { store({ place: { say: L('Not enough room: 3 GB free', 'Yeterli yer yok: 3 GB boş'), warn: true } }); N('The default has too little room: the row says so before anyone presses. Nothing is switched silently', '1 Install, not dimmed: A asks where (Choose-room)', 'to the Store, on this game'); }
+    else if (st === 'i-away') { store({ place: { name: GD, say: away, warn: true } }); N('The default is missing (or takes no new games): the same way out. The setting stays as it is', '1 Install, not dimmed: A asks where, titled “The console can’t find Games drive”', 'to the Store, on this game'); }
+    else if (st === 'i-nowhere') { store({ dim: true, a: L('Why', 'Neden'), place: { say: L('No place has 24 GB free', 'Hiçbir yerde 24 GB boş yok'), warn: true, name: '' } }); N('No place has enough room: Install is dimmed with the reason in the row; A on the row still shows how much each has', '1 Install (dimmed; A says the line as a toast) → Down: Install to', 'to the Store, on this game'); }
+    else if (st === 'i-default') { settings([usual({ on: true }), mainDrive({}), itsGames(), health(), gone()]); sheetOf(996, L('Install new games to', 'Yeni oyunların yeri'), L('You can still choose another place for each game', 'Her oyun için başka bir yer seçebilirsiniz'), [{ l: here, d: free('212 GB'), on: true, end: ic.ok, endC: 'f' }, { l: GD, d: free('812 GB') }, { l: OLD, d: away, dim: true }].slice(0, big ? 2 : 3), 112); hints = [G('A', c.select), G('B', c.cancel)]; N('The default, in Settings > Storage: the same sheet. It is also the way back to the console', '1 the place that is set; A sets the other one', 'nothing changes; focus on the row'); }
+
+    // =============================== 4 A drive's menu
+    if (st === 'd-menu') { settings([usual(), mainDrive({ on: true }), itsGames(), health(), gone(), blank()], { menu: { title: GD, rows: [{ t: L('Rename…', 'Adı değiştir…') }, { t: L('Stop using…', 'Kullanmayı bırak…'), div: true }] } }); N('The menu of a set-up drive. The default is the row above the drives, not here: from here nobody could set it back to the console', '1 Rename… (the keyboard, as every name) → Down: Stop using…', 'closes the menu, focus on the drive'); }
+    else if (st === 'd-missing') { settings([usual(), mainDrive({}), itsGames(), health(), gone()]); card({ title: L('The console can’t find Old SSD', 'Konsol Old SSD sürücüsünü bulamıyor'), lines: [[L('Turn the console off, check that the drive is in place, then start it again.', 'Konsolu kapatın, sürücünün yerinde olduğunu denetleyin, sonra yeniden açın.'), 'dn'], [L('Gone for good? Then its 6 games can leave the library, for every profile. Saves stay on this console.', 'Artık yok mu? 6 oyunu tüm profiller için kitaplıktan çıkarılabilir. Kayıtlar bu konsolda kalır.'), 'dx']], btns: [B(c.close, true), B(L('Forget its games', 'Oyunlarını unut'), false, 'danger')], hints: [G('A', c.select), G('B', c.close)] }); N('A on a missing drive: first how to get it back, then the way to give it up (with the PIN)', '1 Close → Right: Forget its games', 'is Close; focus on the drive’s row'); }
+
+    // =============================== 5 A game on a missing drive
+    if (st === 'g-grid') { const on = (i) => [1, 4, 7].includes(i); games14({ on: 1, pill: (i) => (on(i) ? c.un : ''), sub: (i) => (on(i) ? L('On Games drive', 'Sürücü: Oyun deposu') : '') }); hints = [G('A', c.select), G('Menu', c.options), G('B', c.back), G('LB RB', c.sections)]; N('Store, .play and ROM games of a missing drive keep their place, as ROMs on a USB drive do', '1 any card', 'to Home'); }
+    else if (st === 'g-page') { backdrop = true; const cy = big ? 40 : 306, bx = x + 312, by = cy + (big ? 292 : 312); if (!big) nav(1); cover(x, cy, 1, { name: false }); pill(bx, cy + (big ? 0 : 52), tr ? 'ERİŞİLEMİYOR' : 'UNAVAILABLE');
+      add(text(bx, cy + (big ? 52 : 100), W - x - bx, 'Turbo Racer', big ? 72 : 96, 'b'), text(bx, cy + (big ? 146 : 214), W - x - bx, L('Racing · 24 GB', 'Yarış · 24 GB'), 30), para(bx, cy + (big ? 196 : 262), big ? W - x - bx : 1200, L('It is on Games drive, which the console can’t find.', 'Oyun deposu sürücüsünde, ama konsol bu sürücüyü bulamıyor.'), 24));
+      add(btn(bx, by, 280, L('Play', 'Oyna'), 'primary is-focus', true), btn(bx + 304, by, 84, '')); add({ c: 'ri f', s: `position:absolute;left:${bx + 304 + 22}px;top:${by + 22}px`, t: ic.gear });
+      if (!big) { add(label(x, 766, L('Information', 'Bilgiler')), row(x, 823, 852, L('Size', 'Boyut'), { fact: true, v: '24 GB' }), row(x + 876, 823, 852, L('Stored on', 'Bulunduğu yer'), { fact: true, v: GD })); shade(); } hints = [G('A', c.select), G('B', c.back), G('LB RB', c.sections)]; N('The game page: a drive inside the console can’t be “connected”, so the line says what is wrong', '1 Play (dimmed; A says the line as a toast) → Right: Game options, with Uninstall… left out', 'back to the card'); }
+
+    // =============================== 6 Stop using a drive, move games
+    const stopT = L('Stop using Games drive?', 'Oyun deposu artık kullanılmasın mı?'), stopS = L('It has 14 games, 188 GB', 'Üzerinde 14 oyun var, 188 GB'), leaveRow = (o) => ({ l: L('Leave the games on the drive', 'Oyunları sürücüde bırak'), d: L('They leave the library, for every profile. Nothing on the drive is erased.', 'Tüm profiller için kitaplıktan çıkarlar. Sürücüden hiçbir şey silinmez.'), wrap: true, end: ic.chev, ...o });
+    const overGD = () => settings([usual(), mainDrive({}), itsGames(), health()]), rowH = big ? 134 : 112, keep = L('Move everything to this console', 'Hepsini bu konsola taşı');
+    if (st === 'x-stop') { overGD(); sheetOf(1200, stopT, stopS, [{ l: keep, d: L('212 GB free. You can play meanwhile, but not the game that is being moved.', '212 GB boş. Bu sırada oynayabilirsiniz, yalnızca taşınan oyun bekler.'), on: true, wrap: true }, leaveRow()], rowH); hints = [G('A', c.select), G('B', c.cancel)]; N('Stop using… on a drive with games: two ways, the one that loses nothing first. Another set-up drive with room is a row too', '1 Move everything (then the PIN; it starts) → Down: Leave the games (asks once more). An empty drive: one plain question', 'cancels; focus on the drive’s row'); }
+    else if (st === 'x-room') { overGD(); sheetOf(1200, stopT, stopS, [{ l: keep, d: L('Not enough room: 188 GB needed, 96 GB free. Uninstall or move some games first.', 'Yeterli yer yok: 188 GB gerekli, 96 GB boş. Önce bazı oyunları kaldırın ya da taşıyın.'), dim: true, on: true, wrap: true }, leaveRow()], rowH); hints = [G('B', c.cancel)]; N('The games do not fit: said before anything starts, with how much is missing. Nothing moves in part', '1 the dimmed row, so that the reason is read first and never “Leave”; it has no A → Down', 'cancels; focus on the drive’s row'); }
+    else if (st === 'x-leave') { overGD(); card({ title: L('Leave 14 games on Games drive?', '14 oyun Oyun deposu sürücüsünde kalsın mı?'), lines: [[L('They leave the library, for every profile. Saves stay on this console.', 'Tüm profiller için kitaplıktan çıkarlar. Kayıtlar bu konsolda kalır.'), 'dn'], [L('If you use the drive again later, its ROMs can come back. All other games must be installed again.', 'Sürücüyü sonra yeniden kullanırsanız ROM’lar geri gelebilir. Diğer oyunların yeniden kurulması gerekir.'), 'dn']], btns: [B(c.cancel, true), B(L('Stop using', 'Kullanmayı bırak'), false, 'danger')] }); N('Leave the games: what that means later is said now, as only ROMs can be taken back', '1 Cancel → Right: Stop using (then the PIN)', 'is Cancel; back to the two ways, on Leave the games'); }
+    else if (st === 'x-run') { settings([usual(), mainDrive({ on: true }), { sub: true, fact: true, l: L('Moving its games', 'Oyunları taşınıyor'), v: L('6 of 14', '6 / 14'), bar: 43 }, itsGames({ v: count('8') + ' · ' + n('107 GB') }), health()]); N('While everything moves: the drive takes no new games and stays in use until the last one has gone', '1 the drive; its menu has “Stop moving” in place of “Stop using…”. Stopped: what has moved stays moved, the drive stays in use', sB + '; the move goes on'); }
+    else if (st === 'x-move') { games14({ on: -1, pill: () => '', sub: () => '' }); card({ title: L('Move “Turbo Racer” to Games drive?', '“Turbo Racer” Oyun deposu sürücüsüne taşınsın mı?'), lines: [[L('24 GB from this console. Games drive has 812 GB free.', 'Bu konsoldan 24 GB. Oyun deposu sürücüsünde 812 GB boş.'), 'dn'], [L('You can’t play this game until it has moved. The older version kept for going back is dropped.', 'Taşınana kadar bu oyunu oynayamazsınız. Geri dönmek için saklanan eski sürüm silinir.'), 'dx']], btns: [B(c.cancel, true), B(c.move)] }); N('Move one Store or .play game, from “Stored on” of its page and Choose where: the move card of ROMs with two facts that differ', '1 Cancel → Right: Move', isCancel); }
+
+    // =============================== 7 A drive that fails
+    const off = (o) => ({ sub: true, l: L('Move its games…', 'Oyunlarını taşı…'), end: ic.chev, ...o });
+    if (st === 'f-note') { games14({ on: 0, pill: () => '', sub: () => '' }); const a = W - x - 600; add({ c: 'toast', s: at(a, y + 108, 600, 164) + ';--tc:var(--toastWarning);align-items:flex-start', ico: ic.warn, icoC: 'tb', two: { l: L('Games drive may stop working', 'Oyun deposu bozulabilir'), d: L('Move its 14 games to a safe place', '14 oyununu güvenli bir yere taşıyın'), lc: 'b', dc: 'dimt', one: 'one', d2: L('Move games is in Notifications', 'Oyunları taşı, Bildirimler’de'), d2c: '' }, gap: 6 }); hints = [G('A', L('Play', 'Oyna')), G('Menu', c.options), G('B', c.back), G('LB RB', c.sections)]; N('Once, to an admin: the drive’s own check says it is failing. The notification keeps “Move games”', '1 stays where it was; nothing is stopped, its games still start', 'to Home'); }
+    else if (st === 'f-pane') { settings([usual(), mainDrive({ v: L('Failing', 'Arızalı'), vc: 'err' }), off({ on: true }), itsGames(), health({ v: L('Failing', 'Arızalı'), vc: 'err' }), gone()], { hints: [G('A', big ? c.options : L('Move', 'Taşı')), G('B', c.back)] }); N('The same in Storage: the way out stands right under the drive. Read-only is the same with its own word', '1 the drive → Down: Move its games…', sB); }
+    else if (st === 'f-move') { settings([usual(), mainDrive({ v: L('Failing', 'Arızalı'), vc: 'err' }), off(), itsGames()]); sheetOf(1200, L('Move the games off Games drive', 'Oyun deposu sürücüsündeki oyunları taşı'), stopS, [{ l: here, d: L('9 of 14 games fit: 96 GB free. The ones played last go first.', '14 oyundan 9’u sığıyor: 96 GB boş. Son oynananlar önce taşınır.'), on: true, wrap: true }, { l: OLD, d: away, dim: true, wrap: true }], rowH); hints = [G('A', c.move), G('B', c.cancel)]; N('Saving games from a dying drive: here what fits does move, as some games are better than none', '1 the first place that can take a game; A asks the PIN, then starts', 'cancels; focus on Move its games…'); }
+
+    // =============================== 8 A drive from before
+    if (st === 'o-pane') { settings([usual(), mainDrive({}), itsGames(), health(), { l: DISK, v: '1 TB · ' + L('Used by RuyaOS before', 'Önceden RuyaOS kullandı'), on: true }], { hints: [G('A', setUp), G('B', c.back)] }); N('A drive that RuyaOS set up, before a reset or in another console. Nothing on it is used until an admin decides', '1 the drive; A opens the two ways', sB); }
+    else if (st === 'o-choose') { settings([usual(), { l: DISK, v: '1 TB' }]); sheetOf(1200, L('Use Vega SSD 870 again?', 'Vega SSD 870 yeniden kullanılsın mı?'), L('1 TB, set up by RuyaOS before a reset or in another console', '1 TB, bir sıfırlamadan önce ya da başka bir konsolda hazırlanmış'), [{ l: L('Keep the ROMs', 'ROM’ları sakla'), d: L('They join your library. Other games on it are removed; install them again.', 'Kitaplığınıza eklenirler. Diğer oyunlar kaldırılır; onları yeniden kurun.'), on: true, wrap: true, end: ic.chev }, { l: L('Erase and set up', 'Sil ve hazırla'), d: L('Everything on it is lost for good. The drive starts empty.', 'Üzerindeki her şey geri gelmemek üzere silinir. Sürücü boş başlar.'), wrap: true, end: ic.chev }], rowH); hints = [G('A', c.select), G('B', c.cancel)]; N('Two ways, the one that keeps something first. Keep asks the PIN; Erase goes on to the card of board 2', '1 Keep the ROMs → Down: Erase and set up', 'cancels; focus on the drive’s row, nothing was changed'); }
+
+    const stripH = 190 / s;
+    return { W, H, x, y, items: items.map((i) => ({ kids: [], ...i })), hints, backdrop, note, lang: tr ? 'tr' : 'en', theme: p.theme ?? 'dreamglass', stripH, totalH: H + stripH, sp: 18 / s, sf: 26 / s, sl: 36 / s };
+  }
+}
+</script>
+</body>
+</html>

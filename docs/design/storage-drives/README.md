@@ -1,0 +1,267 @@
+# Storage drives
+
+Boards for RUY-2388 (2026-12-27): a second or third drive inside the console, set up by RuyaOS for games (ADR-071).
+**A proposal: not reviewed, not approved by the owner, nothing here is built.** It adds to `docs/design/rom-drives` (04 §5.18,
+02 §1.12), whose cards, rows, sheets and rules for drive names hold here too. Builders: RUY-2389 (Storage), RUY-2391 (Install to),
+RUY-2394 (missing), RUY-2396 (Store), RUY-2398 (package page), RUY-2401 (move, stop using), RUY-2402 (failing), RUY-2403 (a drive from
+before), RUY-57 (format a stick: the erase card is shared).
+
+This folder is **repo only**. Drives, games and sizes are invented, covers are coloured cards with a letter.
+
+## Boards
+
+`Main.dc.html` draws every state (props `state`, `lang` en or tr, `size` 100 or 200, `theme`); each other board is one state: `-tr`
+Turkish, `-200` the UI size, `-720` a 1280 x 720 screen. The strip under a screen is not part of the design: what the board is, the
+**focus** (1 is where it starts) and what **B** does.
+
+- `node render.js <png folder> [board ...]` makes pictures (headless Chrome, the kit's fonts, no network).
+- `node make-boards.js` writes the boards and `canvas.json` again from its list.
+
+| Page | Boards |
+|---|---|
+| 1 Settings > Storage | `Storage`, `Storage-top` (the page's top), `Disk` (not set up, with what is on it), `Disk-cant` (why not), `States` (read-only, missing, different, damaged), `Disk-cut` (after a power cut) |
+| 2 Set up a drive | `Erase` (with Windows), `Erase-plain`, `Erase-stick` (RUY-57), `Pin`, `Pin-who`, `Busy`, `Ready`, `Refused` (nothing changed), `Refused-erased` |
+| 3 Install to | `Install` (Store), `Install-one` (one place), `Install-package`, `Install-import`, `Choose`, `Room`, `Choose-room`, `Default-away`, `Nowhere`, `Default` (the setting) |
+| 4 A drive's menu | `Menu`, `Missing` |
+| 5 A game on a missing drive | `Grid-away`, `Page-away` |
+| 6 Stop using, move | `Stop`, `Stop-room`, `Leave`, `Stop-moving`, `Move-game` |
+| 7 A drive that fails | `Failing-toast`, `Failing`, `Failing-move` |
+| 8 A drive from before | `Before`, `Before-choose` |
+
+At 200 % a page is drawn scrolled to what has the focus.
+
+## Decisions
+
+| # | Decided | Why |
+|---|---|---|
+| S1 | A disk that is not set up is a row under Drives, "1 TB · Not set up"; what is on it stands under it as fact rows | The pane already lists a USB drive's contents that way. The player sees "Windows" before any question |
+| S2 | A on it opens the question at once, no menu | One action needs no menu (D3 of `rom-drives`) |
+| S3 | One card asks, not a page of contents and then a card. The title names the drive and its size; an amber line comes first when a system is on it; then what is lost | Few steps. The contents were on the row a moment ago and are named again |
+| S4 | The card says "Erase" in its title and on its red button, never "format", "partition" or "initialise" | That is what happens to the player's files. "Format" stays only where a stick is formatted (RUY-57) |
+| S5 | Cancel has the focus, then the PIN is asked | The PIN is the second guard, so no third question |
+| S6 | The pad opens on the signed-in admin's own PIN. "Whose PIN?" comes only when that admin has none and others do | The rows are for admins only, so the person is known. A list there would be a step without a question. See Q1 |
+| S7 | No name is asked. The drive is called "Games drive" ("Games drive 2" when that is taken); Rename… is in its menu | A keyboard in the middle of a setup is a hurdle; the name is easy to change |
+| S8 | The success card asks one thing: where new games go from now on. The console has the focus | Most people add a drive because the console is full. Nothing changes unless they choose it |
+| S9 | The default is one row, "Install new games to", above the drives. It is **not** in a drive's menu | From a drive's menu nobody could set it back to the console, and two places for one setting drift apart |
+| S10 | "Install to" is one row under Install: name and free space on its second line. Install keeps the first focus | One press still installs. The row reads the same on three surfaces |
+| S11 | Choosing a place closes the sheet with the focus on **Install** | The next press is what the player came for |
+| S12 | When the default can't take the game, Install stays lit and A on it opens the same sheet; the choice there installs | A dimmed button would make the player look for the reason. Nothing is switched silently, and it is one press more |
+| S13 | A missing internal drive is "Not found", not "Not connected"; the game page says "It is on Games drive, which the console can't find." | "Connect Games drive" is no advice for a drive inside the case. USB drives keep their words |
+| S14 | A on a missing drive first says how to get it back, then offers "Forget its games" | It is usually a loose cable. Forgetting is final for the library |
+| S15 | Stop using… offers two rows: move everything away, or leave the games. Moving starts after the PIN; leaving asks once more | Only leaving loses something. Three buttons do not fit a card in Turkish |
+| S16 | When the games don't fit, that row is dimmed with the numbers and still has the first focus | The first focus must not land on "Leave". The reason is read first |
+| S17 | A failing or read-only drive has "Move its games…" as a row of its own under it | The way out must be seen, not found in a menu |
+| S18 | From a failing drive, what fits is moved, the games played last first | All or nothing (S16) is right for tidying up, wrong for a rescue |
+| S19 | A drive from before: "Keep the ROMs" first, then "Erase and set up", which goes on to the erase card | The one that keeps something comes first |
+
+## Where ADR-071 or a ticket makes a poor screen
+
+1. **`SetDefault` with a PIN (point 5).** S8 would ask for the PIN a second time within a minute, for something harmless: whoever may
+   install may choose any place anyway. Better: `SetDefault` and `Rename` need an admin, no PIN. `Prepare`, `Use` and `Release` keep it.
+2. **A read-only drive and "remove the source" (points 13 and 14).** The shell is to offer moving games off a read-only drive, but
+   a move ends with removing the source, which can't be done there. For ROMs, 04 §5.18 says today that such games "stay
+   there". Better: for a storage drive the move ends when the record points to the new copy; what is left behind counts for nothing.
+3. **"Is not the default" and "never changed silently" (points 12 and 14)** contradict each other for a failing drive. The boards keep
+   the setting and treat the drive as one that can't take games: "Games drive · Takes no new games".
+4. **Moving off refused when not all fits (point 14)** is right for Stop using, not for a failing drive (S18). `Storage1`'s move of a
+   whole drive needs to allow a part, and to say how many fit.
+5. **"A LUKS member is refused" (RUY-2385).** A disk from an old computer is often encrypted. Closed and unused, it is data like any
+   other and can be erased. Refuse only what is in use; else the player needs a computer to empty their own disk.
+6. **Leave it, then use it again (points 9 and 14).** Only ROMs come back; Store and .play games are installed again. `Leave` says so
+   before, because nobody expects it. No change asked.
+7. **"Make it the default" in the drive's menu** (the task's words) became S9.
+
+## Sizes and components
+
+- **Reused as they are:** `SettingRow` (84; 112 with two lines), `UsageRow`, `SettingsPane`, `OptionsMenu` (560), `DialogCard` (1020, compact at
+  200 %), `GlassSheet` (996 to choose a place, 1200 for the two ways; padding 48; rows 112, 16 apart, 134 at 200 %), `PinPad`, `TextEntry`,
+  toast, notification row, the Unavailable pill, `JobResultSheet`. No new token.
+- **Gap for 04, one new component: `InstallPlaceRow`** ("Install to"). A two-line `SettingRow` with a chevron: label "Install to", second line
+  "<name> · <free> free", in `warningText` when the place can't take the game. 760 x 112 under Install on the Store page and the package
+  page; under 500 wide (the import sheet's right column, 384) name and free space are two lines, 144 high. The name is cut, never the
+  free space. It opens **`InstallPlaceSheet`**, the sheet of `Choose`, which Settings opens too. Both belong together: input is the list of
+  places, the size needed and the choice; output is the choice.
+- **Gap: a wrapping second line** of a `SettingRow` in a sheet (two lines at 200 %). `SettingControl.detailExplains` wraps today for dimmed rows only.
+- **Gap: no drive glyph** in the icon subset. The boards use none; `usb` would be wrong for a drive inside the console.
+- The import sheet loses "212 GB free on this console" from its To copy card when the row is there; with one place it stays.
+- `GameDriveCard` can carry the erase card: title, amber line, what is lost, a last line, a danger button.
+
+**The erase card's slots (RUY-2389 and RUY-57)**
+
+| Slot | A drive inside | A USB stick |
+|---|---|---|
+| Title | Erase Vega SSD 870 (1 TB)? | Erase SANDISK (64 GB)? |
+| Amber line, only when true | Windows is on this drive. It will not start any more. | 214 games of your library are on this drive. They leave it, for every profile. |
+| What is lost | up to two names, then "and all other files" | the scan's kinds; "at least" is not needed, all is lost |
+| Last line (left out at 200 %) | After that, all of it is for games. | After that it works on this console and on computers. |
+| Red button | Erase and set up | Erase and format |
+
+A stick with a system on it and with games says both amber sentences. While a move, a check or an open game uses the stick, RUY-57
+shows the eject's cards of `rom-drives` instead; its note "Formatting it as exFAT on a computer erases it" goes with RUY-57.
+
+## Focus and Back
+
+| Screen | First focus | A | B |
+|---|---|---|---|
+| Storage | Free space; after a card or sheet the row that opened it | the row's hint: Options, Set up…, Move, Why, Select | the category list, on Storage |
+| Erase | Cancel; Right the red button | the PIN, then Busy | Cancel; the disk's row |
+| Pin | key 1 | a digit | deletes a digit; on the empty pad the erase card, on Cancel (from `Pin-who`: that admin's row) |
+| Busy | the dimmed button | nothing | nothing; no hint names it. It is replaced by Ready or Refused |
+| Ready | This console | sets the default, closes; focus on the drive's row | This console |
+| Refused | Close | closes | Close; the disk's row |
+| Store, package | Install; Down the row | installs to the place in the row | back, as today |
+| Import sheet | Import; Up the row, Left the systems | imports | Cancel |
+| Choose | the chosen place | takes it, closes, focus on Install (or Import) | nothing changes; the row |
+| Choose-room | the first place with room | **installs there** (hint "Install here") | nothing is installed; Install |
+| Default | the place that is set | sets it, closes; the row | nothing changes; the row |
+| Missing | Close | closes | Close; the drive's row |
+| Stop | Move everything (also when dimmed) | the PIN, then it starts; focus on the drive's row | cancels; the drive's row |
+| Leave | Cancel | the PIN, then the drive's row is gone: focus on its neighbour | Stop, on Leave the games |
+| Failing-move | the first place that can take a game | the PIN, then it starts | cancels; Move its games… |
+| Before-choose | Keep the ROMs | the PIN, or the erase card | cancels; the drive's row |
+
+Dimmed rows take the focus, show their reason and name no A. A sheet whose place went away meanwhile keeps the focus on that row and dims it.
+
+**Who sees what.** Admin: everything. Standard profile and guest: the drives and their games as facts, no "Install new games to", no disk that
+is not set up, no menu. Whoever may install sees "Install to".
+
+**While it is set up** the console does not go to sleep and offers no restart. Guide opens the Hub; coming back shows the card or its result. After a
+restart of the shell the job record gives the same card.
+
+## Copy
+
+Names of drives, disks and what is on them come from outside: plain text, cut at 30 characters in a title. In Turkish a drive name takes no suffix:
+"Oyun deposu sürücüsüne". The copy on the boards is not repeated here.
+
+**The value of a drive's row**
+
+| State | EN | TR | A |
+|---|---|---|---|
+| ready | 812 GB free of 1 TB | 1 TB içinde 812 GB boş | Options |
+| `read-only` | Read-only | Salt okunur | Options |
+| SMART failing | Failing | Arızalı | Options |
+| SMART warns | the free space; Health says "Check soon" | "Yakında kontrol edin" | Options; still takes games |
+| `missing` | Not found | Bulunamadı | the card `Missing` |
+| `different` | Not recognised | Tanınmadı | its card, below |
+| `damaged` | Can't be read | Okunamıyor | its card, below |
+| not set up | 1 TB · Not set up | 1 TB · Hazırlanmadı | Set up… / Hazırla… |
+| from before | 1 TB · Used by RuyaOS before | 1 TB · Önceden RuyaOS kullandı | Set up… / Hazırla… |
+| can't be used | Can't be used | Kullanılamaz | Why / Neden |
+
+**Cards without a board** (the form of `Missing`: Close with the focus, then the red "Forget its games" / "Oyunlarını unut")
+
+| State | EN | TR |
+|---|---|---|
+| `different`, title | Attic SSD is not the drive you set up | Attic SSD sizin hazırladığınız sürücü değil |
+| `different`, text | It may be a copy or another drive, so nothing on it is used. Put the right drive back, then start the console again. | Bir kopya ya da başka bir sürücü olabilir, bu yüzden üzerindeki hiçbir şey kullanılmıyor. Doğru sürücüyü takıp konsolu yeniden başlatın. |
+| `damaged`, title | The console can't read Cellar SSD | Konsol Cellar SSD sürücüsünü okuyamıyor |
+| `damaged`, text | Restart the console. If that does not help, the drive may be broken. Nothing on it was changed. | Konsolu yeniden başlatın. Olmazsa sürücü bozuk olabilir. Üzerinde hiçbir şey değiştirilmedi. |
+| `missing` without games | Turn the console off, check that the drive is in place, then start it again. Button "Stop using" | Konsolu kapatın, sürücünün yerinde olduğunu denetleyin, sonra yeniden açın. "Kullanmayı bırak" |
+| Stop using, a drive without games | Stop using Games drive? There are no games on it. Nothing on it is erased. | Oyun deposu artık kullanılmasın mı? Üzerinde oyun yok. Sürücüden hiçbir şey silinmez. |
+
+**A disk that can't be used** (toast "<name> can't be used" / "<name> kullanılamaz"; the codes are proposals for `ListCandidates`)
+
+| Code | EN | TR |
+|---|---|---|
+| `raid` | It belongs to a group of drives (RAID) | Bir sürücü grubunun (RAID) parçası |
+| `in-use` | The console is using something on it | Konsol üzerindeki bir şeyi kullanıyor |
+| `read-only` | It can't be written to | Üzerine yazılamıyor |
+| `failing` | It is failing and would lose your games | Arızalı, oyunlarınız kaybolabilir |
+| `too-small` | It is too small for games | Oyunlar için çok küçük |
+| `unknown` | The console can't tell what is on it | Konsol üzerinde ne olduğunu anlayamıyor |
+
+The console's own disk is "This console" and never a row here. A drive on a cable that can be unplugged stands with the USB drives.
+
+**What is on a disk** (rows under it, largest first, at most three, then "Other" / "Diğer")
+
+| Found | EN | TR |
+|---|---|---|
+| Windows | Windows | Windows |
+| another system | Another system | Başka bir sistem |
+| a labelled part | “Data” | “Data” |
+| a part without a name | Files | Dosyalar |
+| encrypted | Locked files | Kilitli dosyalar |
+| nothing | Nothing on it | Boş |
+
+On the card: "Another system is on this drive. It will not start any more." / "Bu sürücüde başka bir sistem var. Artık açılmaz."; two of
+them "Windows and another system are on this drive. They will not start any more." / "Bu sürücüde Windows ve başka bir sistem var. Artık
+açılmazlar."; an empty disk "There is nothing on it." / "Üzerinde bir şey yok.".
+
+**Set up, refused** (title "<name> was not set up" / "<name> hazırlanamadı"; under each "Nothing on the drive was changed." / "Sürücüde hiçbir şey
+değişmedi." as long as `erased` is false. The codes follow RUY-56)
+
+| Code | EN | TR |
+|---|---|---|
+| `busy`, in use | The console is using something on it. Restart the console, then try again. | Konsol bu sürücüdeki bir şeyi kullanıyor. Konsolu yeniden başlatıp yeniden deneyin. |
+| `busy`, another one runs | Another drive is being set up. Wait until that is done. (Try again) | Başka bir sürücü hazırlanıyor. Bitmesini bekleyin. |
+| `changed` | The drive is not the one you chose any more. Look at it again in Storage. | Sürücü artık seçtiğiniz sürücü değil. Depolama'da yeniden bakın. |
+| `system-drive`, `not-internal` | This drive can't be used for games. | Bu sürücü oyunlar için kullanılamaz. |
+| `read-only` | The drive can't be written to. | Sürücüye yazılamıyor. |
+| `forbidden` | Only an admin can set up a drive. | Sürücüyü yalnızca bir yönetici hazırlayabilir. |
+| `limit-reached` | The console can't use more drives. Stop using one first. | Konsol daha fazla sürücü kullanamaz. Önce birini bırakın. |
+| no answer | The console did not answer. Look at the drive in Storage before you try again. (without "Nothing … was changed") | Konsol yanıt vermedi. Yeniden denemeden önce Depolama'da sürücüye bakın. |
+| `failed`, not erased | The drive could not be set up. (Try again) | Sürücü hazırlanamadı. |
+| `failed`, erased | The drive stopped answering. What was on it is erased. (Try again) | Sürücü yanıt vermiyor. İçindekiler silindi. |
+
+`wrong-pin` and `locked-out` stay on the pad with its own words. No admin has a PIN: see Q1.
+
+**Install to**
+
+| State | EN | TR |
+|---|---|---|
+| default takes no games | Games drive · Takes no new games | Oyun deposu · Yeni oyun almıyor |
+| sheet title, missing | The console can't find Games drive | Konsol Oyun deposu sürücüsünü bulamıyor |
+| sheet title, takes no games | Games drive takes no new games | Oyun deposu yeni oyun almıyor |
+| hint in the import sheet | Import here | Buraya aktar |
+| the app is on another drive already (`elsewhere`) | It is already installed on Old SSD. | Zaten Old SSD sürücüsünde kurulu. |
+| the place went away before the start | Games drive was not found. Nothing was installed. | Oyun deposu bulunamadı. Hiçbir şey kurulmadı. |
+| Downloads, first part of the line | To Games drive | Oyun deposu sürücüsüne |
+
+A choice other than the default holds until the page or sheet closes. An update has no row: it goes where the game is.
+
+**Move and stop using**
+
+| What | EN | TR |
+|---|---|---|
+| everything fits, Failing-move | All 14 games fit: 212 GB free. | 14 oyunun hepsi sığıyor: 212 GB boş. |
+| nothing fits | Not enough room: 3 GB free | Yeterli yer yok: 3 GB boş |
+| a game is open | the card "Close … first" of `rom-drives` | |
+| it updates | “Turbo Racer” is being updated. Move it when that is done. | “Turbo Racer” güncelleniyor. Bitince taşıyın. |
+| Play while it moves | It is being moved. You can play it when that is done. | Taşınıyor. Bitince oynayabilirsiniz. |
+| menu while it runs | Stop moving | Taşımayı durdur |
+| done, notification | Games drive is no longer used · 14 games moved to this console | Oyun deposu artık kullanılmıyor · 14 oyun bu konsola taşındı |
+| ended early | The move did not finish · 12 games moved. Games drive is still in use. | Taşıma tamamlanmadı · 12 oyun taşındı. Oyun deposu hâlâ kullanılıyor. |
+| left, toast | Games drive no longer used · Its games are still on the drive | Oyun deposu kullanılmıyor · Oyunları hâlâ sürücüde |
+
+"The older version kept for going back is dropped" is on `Move-game` only when there is one; on `Stop` it is not said, as it has no choice in it.
+The result sheet, the reasons of a game that stayed and Stop moving are those of `rom-drives`.
+
+**A drive that fails or is read-only** (one notification, kind `warning`, to an admin at the next sign-in; action "Move games" / "Oyunları taşı" opens `Failing-move`)
+
+| Cause | EN | TR |
+|---|---|---|
+| failing | Games drive may stop working · Move its 14 games to a safe place | Oyun deposu bozulabilir · 14 oyununu güvenli bir yere taşıyın |
+| read-only | Games drive is read-only · It takes no new games. Move its 14 games | Oyun deposu salt okunur · Yeni oyun almıyor. 14 oyununu taşıyın |
+
+Not said again until the cause has gone and come back. Without games there is no action and no "Move".
+
+**Other words:** rename title "Name of the drive" / "Sürücünün adı"; after Keep the ROMs the row "Looking for games" and the result sheet of a check
+(`rom-drives`); a USB drive for games is a row of `Choose` in the ROM import only, a Store or .play game can't go there.
+
+## Open questions
+
+1. **Whose PIN erases a drive?** RUY-2389 says any admin with their own PIN, ADR-070 only the signed-in admin, and it lets an admin without a PIN
+   erase with the question alone. Recommended: the signed-in admin's own PIN; without one, another admin's (`Pin-who`); when no admin has a PIN, the
+   question alone. The helper must then take an admin who is not signed in.
+2. **`SetDefault` and `Rename` without a PIN, for an admin?** Recommended: yes. If not, "Games drive" on `Ready` asks the PIN again.
+3. **From a failing drive, move what fits?** Recommended: yes, the games played last first (`Failing-move`).
+4. **Ask on the success card where new games go?** Recommended: yes, with the console as the answer that changes nothing.
+5. **The name "Games drive" ("Oyun deposu") without asking?** Recommended: yes.
+
+## Contract needs
+
+- `ListCandidates`: a reason code per disk, and per part its kind, name and size; a state "from before".
+- The job record keeps `erased` and that a set-up was cut short, until the disk is set up (`Disk-cut`).
+- A place's record in one list for all three surfaces (console and drives: id, name, free, state, default), so a page opens with one call.
+- For Stop using and `Failing-move`: number and size of the games of **all** kinds on a drive, how many fit, and one job over ROMs, Store and .play games.
+- `VerifyAdmin` gives the answer today; for an erase the PIN goes with the call (ADR-071 point 5), as `PinPad.collectAdmin` does.
