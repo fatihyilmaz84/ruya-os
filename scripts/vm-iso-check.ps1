@@ -14,7 +14,10 @@
 # installer's "RUYA_DISK" lines on the serial port and types through the QEMU monitor: it requires a
 # question, exactly these three drives in the list (not the stick), goes back once from the
 # confirmation, then chooses the middle drive and types YES. The two other drive files must have the
-# same SHA-256 before and after, and the chosen one must boot alone. Screenshots of the list and the
+# same SHA-256 before and after, and the chosen one must boot alone. The first and the middle drive
+# have the same serial number, so udev gives both the same by-id name and the installer has to name
+# the chosen one by its port. The drives pass discards on (discard=unmap), so a discard of a drive
+# nobody chose changes its file too. Screenshots of the list and the
 # confirmation: output\iso-disk-list.ppm and output\iso-disk-confirm.ppm.
 param(
     [string]$Iso = "output\bootiso\install.iso",
@@ -115,11 +118,10 @@ function Wait-DiskLine($Vm, [string]$Word, [int]$Count) {
 function Select-TargetDisk($Vm) {
     $list = Wait-DiskLine $Vm "ask" 1
     Write-Host "drives offered: $list"
-    $offered = @{}
-    foreach ($entry in $list -split " ") { $number, $serial = $entry -split "="; $offered[$serial] = $number }
-    if ((@($offered.Keys | Sort-Object) -join ",") -ne "OTHER1,OTHER2,TARGET") { throw "the list must hold the three drives and not the stick: $list" }
+    # Two drives share the serial number TWIN01, so the list is read by number.
+    if ($list -ne "1=TWIN01 2=TWIN01 3=OTHER2") { throw "the list must hold the three drives and not the stick: $list" }
     $shots = (Join-Path $Repo "output").Replace('\', '/')
-    $number = $offered["TARGET"]
+    $number = "2"
     Send-Monitor "screendump $shots/iso-disk-list.ppm", "sendkey $number", "sendkey ret"
     Wait-DiskLine $Vm "confirm" 1 | Out-Null
     Send-Monitor "screendump $shots/iso-disk-confirm.ppm", "sendkey ret"
@@ -128,7 +130,7 @@ function Select-TargetDisk($Vm) {
     Wait-DiskLine $Vm "confirm" 2 | Out-Null
     Send-Monitor "sendkey shift-y", "sendkey shift-e", "sendkey shift-s", "sendkey ret"
     $chosen = Wait-DiskLine $Vm "chosen" 1
-    if ($chosen -ne "TARGET") { throw "the installer chose '$chosen', not TARGET" }
+    if ($chosen -ne "TWIN01") { throw "the installer chose '$chosen', not TWIN01" }
 }
 
 $report = [ordered]@{}
@@ -152,9 +154,10 @@ try {
             "-drive", "file=$isoFull,if=none,id=stick,format=raw,readonly=on",
             "-device", "usb-storage,drive=stick,removable=on,bootindex=0")
         $number = 0
-        foreach ($d in @($others[0], "RUYA-OTHER1"), @($diskFull, "RUYA-TARGET"), @($others[1], "RUYA-OTHER2")) {
+        # The middle drive is the one that is chosen; the first has its serial number.
+        foreach ($d in @($others[0], "RUYA-TWIN01"), @($diskFull, "RUYA-TWIN01"), @($others[1], "RUYA-OTHER2")) {
             $number++
-            $media += "-drive", "file=$($d[0]),if=none,id=d$number,format=qcow2", "-device", "virtio-blk-pci,drive=d$number,serial=$($d[1])"
+            $media += "-drive", "file=$($d[0]),if=none,id=d$number,format=qcow2,discard=unmap", "-device", "virtio-blk-pci,drive=d$number,serial=$($d[1])"
         }
         $media += "-monitor", "tcp:127.0.0.1:4445,server,nowait"
     } else {

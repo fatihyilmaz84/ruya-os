@@ -1,8 +1,9 @@
 # Installer drive lint (RUY-2404): the installer erases only the one drive that is chosen while it
 # runs (spec 01-platform section 5.1). A static check of the sources; what the script decides is
 # tested by scripts/test-installer-disks.py and the installed result by scripts/vm-iso-check.ps1.
-#   - no file of image/bib (nor bib-iso-config.py) wipes drives it does not name: `clearpart --all`
-#     needs --drives= on its line, `zerombr` and `autopart` are refused;
+#   - no file in image/bib or a folder below it (nor bib-iso-config.py) wipes drives it does not
+#     name: every `clearpart` needs --drives= on its line, `zerombr` and `autopart` are refused, and
+#     --drives= and --only-use= need a value (an empty one means every drive);
 #   - the installer's kickstart holds no drive command of its own: it runs the script, ends the
 #     installer when the script fails, and includes the file the script writes;
 #   - the script hides every other drive from Anaconda (ignoredisk --only-use);
@@ -38,16 +39,24 @@ function CodeLines([string]$rel) {
     }
 }
 
-# 1. Nothing wipes a drive it does not name.
-$bib = @(Get-ChildItem -LiteralPath (Join-Path $Root "image/bib") -File | Where-Object { $_.Name -match '\.(toml|ks|py|cfg|example)$' })
+# 1. Nothing wipes a drive it does not name. Every file counts: a kickstart can sit in any of them.
+$bibRoot = Join-Path $Root "image/bib"
+$bib = @(Get-ChildItem -LiteralPath $bibRoot -File -Recurse | Where-Object { $_.FullName -notmatch '[\\/]__pycache__[\\/]' } |
+    ForEach-Object { "image/bib/" + $_.FullName.Substring((Get-Item -LiteralPath $bibRoot).FullName.Length + 1).Replace('\', '/') })
 Assert-Read $bib.Count "bootc-image-builder configs in image/bib"
-foreach ($rel in @($bib | ForEach-Object { "image/bib/" + $_.Name }) + $configBuilder) {
+foreach ($rel in $bib + $configBuilder) {
+    # pykickstart reads an empty list as "every drive". Python may join the name on: --drives=" + path.
+    $value = '[A-Za-z0-9/]|["''][A-Za-z0-9/]'
+    if ($rel -like "*.py") { $value += '|" \+ \w' }
     foreach ($line in @(CodeLines $rel)) {
         $where = "${rel}:$($line.Number)"
         if ($line.Text -match '\bzerombr\b') { Fail "${where}: zerombr writes to every drive Anaconda sees" }
         if ($line.Text -match '\bautopart\b') { Fail "${where}: autopart takes every drive Anaconda sees" }
-        if ($line.Text -match '\bclearpart\b' -and $line.Text -match '--all\b' -and $line.Text -notmatch '--drives=') {
-            Fail "${where}: clearpart --all without --drives= erases every drive of the computer"
+        if ($line.Text -match '\bclearpart\b' -and $line.Text -notmatch '--drives=') {
+            Fail "${where}: clearpart without --drives= can erase every drive of the computer"
+        }
+        if ($line.Text -match "--(drives|only-use)(?![\w-])(?!=($value))") {
+            Fail "${where}: --$($matches[1])= needs a drive; without one it means every drive"
         }
     }
 }
@@ -86,7 +95,14 @@ Write-Host "installer drive lint: ok"
 if ($SelfTest) {
     # Each mistake, made in a copy of the sources, must be reported.
     $cases = @(
-        @{ Name = "clearpart --all without a drive"; File = $kickstartFile; From = "reboot --eject"; To = "clearpart --all --initlabel`nreboot --eject" },
+        # A case with no From makes a new file, so that only the rule for every file of image/bib can see it.
+        @{ Name = "clearpart --all without a drive"; File = "image/bib/extra.toml"; To = "clearpart --all --initlabel" },
+        @{ Name = "clearpart --linux without a drive"; File = "image/bib/extra.cfg"; To = "clearpart --linux" },
+        @{ Name = "--drives with no value"; File = "image/bib/extra.ks"; To = "clearpart --all --drives= --initlabel" },
+        @{ Name = "--drives with an empty quoted value"; File = "image/bib/extra.ks"; To = "clearpart --all --drives=`"`"" },
+        @{ Name = "--only-use with no value"; File = "image/bib/extra.ks"; To = "ignoredisk --only-use=" },
+        @{ Name = "a kickstart in a subfolder"; File = "image/bib/more/deep/disk.ks"; To = "clearpart --all" },
+        @{ Name = "a kickstart with another file type"; File = "image/bib/snippet.inc"; To = "zerombr" },
         @{ Name = "the script's clearpart without --drives"; File = $scriptFile; From = " --drives=`" + path"; To = "`"" },
         @{ Name = "zerombr"; File = $kickstartFile; From = "reboot --eject"; To = "zerombr`nreboot --eject" },
         @{ Name = "autopart"; File = $kickstartFile; From = "reboot --eject"; To = "autopart --nohome`nreboot --eject" },
@@ -106,9 +122,14 @@ if ($SelfTest) {
                 Copy-Item -LiteralPath (Join-Path $Root $rel) -Destination (Join-Path $fixture $rel)
             }
             $target = Join-Path $fixture $c.File
-            $text = [IO.File]::ReadAllText($target).Replace("`r`n", "`n")
-            if (-not $text.Contains($c.From)) { Write-Host "  self-test: nothing to change for '$($c.Name)'" -ForegroundColor Red; $bad++; continue }
-            [IO.File]::WriteAllText($target, $text.Replace($c.From, $c.To))
+            if ($c.From) {
+                $text = [IO.File]::ReadAllText($target).Replace("`r`n", "`n")
+                if (-not $text.Contains($c.From)) { Write-Host "  self-test: nothing to change for '$($c.Name)'" -ForegroundColor Red; $bad++; continue }
+                [IO.File]::WriteAllText($target, $text.Replace($c.From, $c.To))
+            } else {
+                New-Item -ItemType Directory -Force (Split-Path -Parent $target) | Out-Null
+                [IO.File]::WriteAllText($target, $c.To + "`n")
+            }
             & $PSCommandPath -Root $fixture 6>&1 | Out-Null
             if ($LASTEXITCODE -ne 1) { Write-Host "  self-test: '$($c.Name)' is not reported (exit $LASTEXITCODE)" -ForegroundColor Red; $bad++ }
         } finally { Remove-Item -Recurse -Force -LiteralPath $fixture -ErrorAction SilentlyContinue }

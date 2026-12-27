@@ -52,22 +52,44 @@ def windows(name):
             part(name + "p3", "ntfs", "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7")]
 
 
-def link_names(tree):
-    """What udev makes: a by-id link for a drive with a serial number, a by-path link for every drive."""
-    links = {}
+def claims(tree):
+    """What udev records: a by-id name for a drive with a serial number, a by-path name for every drive."""
+    names = {}
     for number, node in enumerate(n for n in tree if n["type"] == "disk"):
         name = node["kname"]
+        links = ["/dev/disk/by-path/pci-0000:0%d:00.0-port-1" % number]
         if node.get("serial"):
             prefix = {"nvme": "nvme-", "sata": "ata-"}.get(node.get("tran"), "scsi-")
-            links["/dev/disk/by-id/%sModel_%s" % (prefix, node["serial"])] = name
-            links["/dev/disk/by-id/%sModel_%s-part1" % (prefix, node["serial"])] = name + "p1"
-        links["/dev/disk/by-path/pci-0000:0%d:00.0-port-1" % number] = name
-    return links
+            links.append("/dev/disk/by-id/%sModel_%s" % (prefix, node["serial"]))
+        names[name] = links
+        names[name + "p1"] = [link + "-part1" for link in links]
+    return names
+
+
+def udev(names):
+    """`udevadm info --export-db` of block devices and the names each of them claims."""
+    return "\n".join("P: /devices/x/%s\nE: SUBSYSTEM=block\nE: DEVNAME=/dev/%s\nE: DEVLINKS=%s\n" %
+                     (name, name, " ".join(links)) for name, links in names.items())
+
+
+def btrfs_block(fsid, count):
+    block = bytearray(disks.BTRFS_SUPER_SIZE)
+    block[0x20:0x30] = fsid.ljust(16, b"-")
+    block[0x40:0x48] = disks.BTRFS_MAGIC
+    block[0x88:0x90] = count.to_bytes(8, "little")
+    return bytes(block)
+
+
+def pvs(*rows):
+    """`pvs --reportformat json`: (device, volume group or "", physical volumes in it, missing)."""
+    return json.dumps({"report": [{"pv": [
+        {"pv_name": "/dev/" + name, "vg_uuid": group, "pv_mda_count": "1", "pv_count": str(count) if group else "",
+         "vg_missing_pv_count": str(missing) if group else ""} for name, group, count, missing in rows]}]})
 
 
 def facts(*tree, **more):
     base = {"lsblk": json.dumps({"blockdevices": list(tree)}), "blkid": "", "cmdline": CMDLINE,
-            "links": link_names(tree), "sd_cards": set(), "external": set()}
+            "udev": udev(claims(tree)), "pvs": "", "btrfs": {}, "sd_cards": set(), "external": set()}
     base.update(more)
     return base
 
@@ -111,7 +133,7 @@ class Run(unittest.TestCase):
     def install(self, console, *reads):
         """reads: what gather() returns, call by call; the last one repeats."""
         queue = list(reads)
-        disks.run(lambda: queue.pop(0) if len(queue) > 1 else queue[0], console, self.output)
+        disks.run(queue[0]["cmdline"], lambda: queue.pop(0) if len(queue) > 1 else queue[0], console, self.output)
         with open(self.output, encoding="ascii") as file:
             return file.read()
 
@@ -231,7 +253,7 @@ class Run(unittest.TestCase):
         self.assertIn("no serial number, sdb", console.text())
 
     def test_a_drive_with_no_stable_name_is_not_offered(self):
-        only = facts(disk("sda", 500 * GB, tran="sata"), stick(), links={})
+        only = facts(disk("sda", 500 * GB, tran="sata"), stick(), udev="")
         self.assertIn("no stable name", self.refused("no-disk", Console("1", "YES"), only))
 
     def test_one_drive_that_is_too_small_or_two_of_which_one_is(self):
@@ -244,22 +266,205 @@ class Run(unittest.TestCase):
         self.assertEqual(console.asked, 2)
         self.assertIn("too small", console.text())
 
+    # One rule for anything over more than one drive: refused, never offered and never automatic.
+
+    def refusals(self, read):
+        return {d.name: d.refusal for d in disks.analyse(read)}
+
+    def assert_set_refused(self, words, member, **more):
+        """One internal drive like `member`: stop. Beside a free drive: only that one is offered."""
+        screen = self.refused("no-disk", Console("1", "YES"), facts(member, stick(), **more))
+        self.assertIn(words, " ".join(screen.split()))
+        console = Console("1", "YES")
+        free = disk("nvme0n1", 500 * GB, serial="FREE01")
+        self.assert_only(self.install(console, facts(member, free, stick(), **more)), "disk/by-id/nvme-Model_FREE01")
+        self.assertEqual(console.marks[0], "ask 1=FREE01")
+
     def test_assembled_raid_and_multipath_members_are_not_offered(self):
-        for kind in ("raid1", "raid0", "linear", "mpath", "dmraid"):
+        for kind in ("raid1", "raid0", "raid456", "linear", "md", "mpath", "dmraid"):
             with self.subTest(kind=kind):
                 array = {"kname": "md0", "type": kind, "fstype": "ext4", "mountpoints": [None]}
-                members = [disk(n, 500 * GB, serial=n.upper(), tran="sata",
-                                children=[part(n + "1", "linux_raid_member", children=[array])]) for n in ("sda", "sdb")]
-                self.assertIn("RAID or multipath", self.refused("no-disk", Console("1", "YES"), facts(*members, stick())))
-                console = Console("1", "YES")
-                text = self.install(console, facts(*members, disk("nvme0n1", 500 * GB), stick()))
-                self.assert_only(text, "disk/by-id/nvme-Model_S4EVNF0M123456")
-                self.assertEqual(console.marks[0], "ask 1=123456")
+                member = disk("sda", 500 * GB, serial="SDA", tran="sata", children=[part("sda1", children=[array])])
+                self.assert_set_refused("multipath" if kind == "mpath" else "RAID set", member)
+
+    def test_raid_multipath_zfs_and_other_sets_are_refused_by_their_signature(self):
+        for fstype, words in (("linux_raid_member", "RAID set"), ("isw_raid_member", "RAID set"),
+                              ("ddf_raid_member", "RAID set"), ("mpath_member", "multipath"), ("zfs_member", "ZFS"),
+                              ("bcache", "bcache"), ("bcachefs", "bcachefs"), ("VMFS_volume_member", "VMware"),
+                              ("jbd", "journal"), ("xfs_external_log", "journal")):
+            with self.subTest(fstype=fstype):
+                whole = disk("sda", 500 * GB, serial="SDA", tran="sata", fstype=fstype)
+                self.assert_set_refused(words, whole)
+                self.assert_set_refused(words, disk("sda", 500 * GB, serial="SDA", tran="sata",
+                                                    children=[part("sda1", fstype)]))
+                # Seen by blkid only.
+                bare = disk("sda", 500 * GB, serial="SDA", tran="sata", children=[part("sda1")])
+                self.assert_set_refused(words, bare, blkid="DEVNAME=/dev/sda1\nTYPE=%s\n" % fstype)
+
+    def test_windows_dynamic_disks_storage_spaces_and_zfs_are_refused_by_partition_type(self):
+        for parttype, words in (("5808C8AA-7E8F-42E0-85D2-E1E90434CFB3", "dynamic disk"),
+                                ("af9b60a0-1431-4f62-bc68-3311714a69ad", "dynamic disk"), ("0x42", "dynamic disk"),
+                                ("e75caf8f-f680-4cee-afa3-b001e56efc2d", "Storage Spaces"),
+                                ("558d43c5-a1ac-43c0-aac8-d1472b2923d1", "Storage Spaces"), ("0xe7", "Storage Spaces"),
+                                ("6a898cc3-1dd2-11b2-99a6-080020736631", "ZFS")):
+            with self.subTest(parttype=parttype):
+                self.assert_set_refused(words, disk("sda", 500 * GB, serial="SDA", tran="sata",
+                                                    children=[part("sda1", None, parttype)]))
+
+    def test_the_other_drive_of_a_raid_or_zfs_set_is_named(self):
+        for fstype in ("linux_raid_member", "zfs_member"):
+            a, b = (disk(n, 500 * GB, "Red " + n, "SER" + n, "sata", children=[part(n + "1", fstype, uuid="SET")])
+                    for n in ("sda", "sdb"))
+            found = self.refusals(facts(a, b, disk("sdc", 500 * GB, "Bystander", "C", "sata"), stick()))
+            self.assertNotIn("Bystander", found["sda"])
+            self.assertIn("also on the 500 GB Red sdb (serial ends in SERsdb)", found["sda"])
+            self.assertIn("also on the 500 GB Red sda", found["sdb"])
+
+    @staticmethod
+    def lvm(name, tran="sata", size=500 * GB, model="Disk"):
+        return disk(name, size, model, "SER" + name, tran, children=[part(name + "1", "LVM2_member")])
+
+    def test_a_volume_group_over_two_drives_is_refused_and_names_the_other(self):
+        rows = pvs(("sda1", "vg1", 2, 0), ("sdb1", "vg1", 2, 0))
+        found = self.refusals(facts(self.lvm("sda"), self.lvm("sdb"), stick(), pvs=rows))
+        self.assertIn("LVM volume group that is also on the 500 GB Disk (serial ends in SERsdb)", found["sda"])
+        self.assertIn("SERsda", found["sdb"])
+        self.refused("no-disk", Console("1", "YES"), facts(self.lvm("sda"), self.lvm("sdb"), stick(), pvs=rows))
+
+    def test_a_volume_group_shared_with_a_usb_drive_stops_the_one_internal_drive(self):
+        read = facts(self.lvm("sda"), self.lvm("sdb", "usb", 4000 * GB, "Backup"), stick(),
+                     pvs=pvs(("sda1", "vg1", 2, 0), ("sdb1", "vg1", 2, 0)))
+        self.assertIn("also on the 4.0 TB Backup", " ".join(self.refused("no-disk", Console("1", "YES"), read).split()))
+
+    def test_a_volume_group_with_a_missing_member_or_an_unreadable_one_is_refused(self):
+        for rows, words in ((pvs(("sda1", "vg1", 2, 1), ("[unknown]", "vg1", 2, 1)), "has a part on a drive that is not here"),
+                            (pvs(("sda1", "vg1", 2, 0)), "has a part on a drive that is not here"),
+                            ("", "could not be read"), ("pvs: failed", "could not be read"), (pvs(), "could not be read")):
+            with self.subTest(rows=rows):
+                self.assert_set_refused(words, self.lvm("sda"), pvs=rows)
+
+    def test_a_volume_group_wholly_on_one_drive_is_allowed(self):
+        two = disk("sda", 500 * GB, serial="SDA", tran="sata",
+                   children=[part("sda1", "LVM2_member"), part("sda2", "LVM2_member")])
+        read = facts(two, stick(), pvs=pvs(("sda1", "vg1", 2, 0), ("sda2", "vg1", 2, 0)))
+        self.assert_only(self.install(Console(), read), "disk/by-id/ata-Model_SDA")
+        # A physical volume of no group spans nothing.
+        read = facts(self.lvm("sda"), stick(), pvs=pvs(("sda1", "", 0, 0)))
+        self.assert_only(self.install(Console(), read), "disk/by-id/ata-Model_SERsda")
+
+    @staticmethod
+    def btrfs(name, tran="sata", uuid="U1", partitions=1):
+        return disk(name, 500 * GB, "Disk", "SER" + name, tran,
+                    children=[part(name + str(n + 1), "btrfs", uuid=uuid) for n in range(partitions)])
+
+    def test_btrfs_over_two_drives_or_with_a_missing_member_is_refused(self):
+        both = {"sda1": btrfs_block(b"f", 2), "sdb1": btrfs_block(b"f", 2)}
+        for tran in ("sata", "usb"):
+            found = self.refusals(facts(self.btrfs("sda"), self.btrfs("sdb", tran), stick(), btrfs=both))
+            self.assertIn("btrfs volume that is also on the 500 GB Disk (serial ends in SERsdb)", found["sda"])
+        self.assert_set_refused("has a part on a drive that is not here", self.btrfs("sda"), btrfs={"sda1": btrfs_block(b"f", 2)})
+        for block in (b"", bytes(disks.BTRFS_SUPER_SIZE)):
+            self.assert_set_refused("could not be read", self.btrfs("sda"), btrfs={"sda1": block})
+
+    def test_btrfs_wholly_on_one_drive_is_allowed(self):
+        for partitions, count in ((1, 1), (2, 2)):
+            read = facts(self.btrfs("sda", partitions=partitions), stick(),
+                         btrfs={"sda%d" % (n + 1): btrfs_block(b"f", count) for n in range(partitions)})
+            self.assert_only(self.install(Console(), read), "disk/by-id/ata-Model_SERsda")
+        # Two copies of a one-device file system are not one volume.
+        found = self.refusals(facts(self.btrfs("sda"), self.btrfs("sdb"), stick(),
+                                    btrfs={"sda1": btrfs_block(b"f", 1), "sdb1": btrfs_block(b"f", 1)}))
+        self.assertEqual(found, {"sda": None, "sdb": None})
+
+    def test_two_encrypted_drives_may_be_one_volume(self):
+        a, b = (disk(n, 500 * GB, "Disk", "SER" + n, "sata", children=[part(n + "1", "crypto_LUKS")])
+                for n in ("sda", "sdb"))
+        self.assertIn("encrypted and may be one volume with the 500 GB Disk", self.refusals(facts(a, b, stick()))["sda"])
+        # One encrypted drive beside a volume group that misses a part.
+        found = self.refusals(facts(a, self.lvm("sdb"), stick(), pvs=pvs(("sdb1", "vg1", 2, 1))))
+        self.assertIn("encrypted", found["sda"])
+        self.assert_only(self.install(Console(), facts(a, stick())), "disk/by-id/ata-Model_SERsda")
+
+    def test_any_other_volume_over_two_drives_is_refused(self):
+        volume = {"kname": "dm-0", "type": "crypt", "fstype": "xfs", "mountpoints": [None]}
+        a, b = (disk(n, 500 * GB, serial=n.upper(), tran="sata", children=[part(n + "1", children=[volume])])
+                for n in ("sda", "sdb"))
+        self.assertTrue(all("a volume that is also on" in why for why in self.refusals(facts(a, b, stick())).values()))
+
+    # The name the kickstart uses is one that the drive alone claims.
+
+    def twins(self, shared, *more, **rest):
+        """Two drives that both claim the by-id names `shared`; the second one chosen."""
+        a = disk("sda", 500 * GB, serial="TWIN01", tran="sata")
+        b = disk("sdb", 500 * GB, serial="TWIN01", tran="sata")
+        names = claims((a, b) + more)
+        for name in ("sda", "sdb"):
+            names[name] = [link for link in names[name] if "/by-path/" in link] + shared
+        return facts(a, b, *more, stick(), udev=udev(names), **rest)
+
+    def test_a_wwn_or_serial_number_that_two_drives_claim_is_not_used(self):
+        for shared in (["/dev/disk/by-id/wwn-0x5000000000000000"], ["/dev/disk/by-id/ata-Model_TWIN01"]):
+            with self.subTest(shared=shared):
+                console = Console("2", "YES")
+                self.assert_only(self.install(console, self.twins(shared)), "disk/by-path/pci-0000:01:00.0-port-1")
+                self.assertIn("serial ends in TWIN01 (sdb)", console.text())
+
+    def test_a_shared_wwn_leaves_the_next_name_that_is_its_alone(self):
+        a, b = disk("sda", 500 * GB, serial="AAA", tran="sata"), disk("sdb", 500 * GB, serial="BBB", tran="sata")
+        names = claims((a, b))
+        for name in ("sda", "sdb"):
+            names[name].append("/dev/disk/by-id/wwn-0x5000000000000000")
+        console = Console("2", "YES")
+        self.assert_only(self.install(console, facts(a, b, stick(), udev=udev(names))), "disk/by-id/ata-Model_BBB")
+
+    def test_a_twin_on_usb_or_the_installers_stick_counts(self):
+        one = disk("sda", 500 * GB, serial="AAA", tran="sata")
+        for twin in (disk("sdb", 500 * GB, serial="AAA", tran="usb"), stick("sdb")):
+            with self.subTest(twin=twin["model"]):
+                tree = (one, twin) if twin["model"] != "SanDisk Ultra" else (one, twin)
+                names = claims(tree)
+                names["sdb"].append("/dev/disk/by-id/ata-Model_AAA")
+                extra = () if twin["model"] == "SanDisk Ultra" else (stick(),)
+                read = facts(*tree, *extra, udev=udev(names))
+                self.assert_only(self.install(Console(), read), "disk/by-path/pci-0000:00:00.0-port-1")
+
+    def test_drives_with_no_name_of_their_own_are_refused(self):
+        a, b = disk("sda", 500 * GB, tran="sata"), disk("sdb", 500 * GB, tran="sata")
+        shared = ["/dev/disk/by-id/wwn-0x5000000000000000", "/dev/disk/by-path/one-path"]
+        read = facts(a, b, stick(), udev=udev({"sda": shared, "sdb": shared}))
+        self.assertIn("no stable name", self.refused("no-disk", Console("1", "YES"), read))
+
+    def test_a_twin_that_turns_up_before_the_write_stops(self):
+        a = disk("sda", 500 * GB, serial="AAA", tran="sata")
+        names = claims((a,))
+        names["sdb"] = ["/dev/disk/by-id/ata-Model_AAA"]
+        other = disk("sdb", 500 * GB, serial="AAA", tran="usb")
+        self.refused("changed", Console(), facts(a, stick()), facts(a, other, stick(), udev=udev(names)))
+
+    # Rescue: nothing is asked and nothing is written to a drive; the line keeps an installation away.
+
+    def test_rescue_mode_reads_no_drive_and_asks_nothing(self):
+        for words in ("inst.rescue", "inst.rescue=1", "inst.rescue=0 inst.rescue"):
+            with self.subTest(words=words):
+                def read():
+                    self.fail("the drives were read in rescue mode")
+                console = Console()
+                disks.run(CMDLINE + " " + words, read, console, self.output)
+                with open(self.output, encoding="ascii") as file:
+                    self.assertEqual(file.read(), "rescue --nomount\n")
+                self.assertEqual((console.asked, console.marks), (0, ["rescue"]))
+
+    def test_without_rescue_the_drives_are_looked_at(self):
+        for words in ("inst.rescue=0", "inst.rescue inst.rescue=off", "rescue", "inst.rescuex"):
+            with self.subTest(words=words):
+                self.assertFalse(disks.rescue_asked(CMDLINE + " " + words))
 
     def test_what_is_on_a_drive(self):
         cases = {
             "RuyaOS games drive": [part("sda1", "xfs", disks.GAMES_PARTTYPE.upper())],
             "Linux": [part("sda1", "vfat", "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"), part("sda2", "btrfs")],
+            "only an EFI partition, which may start the system on another drive":
+                [part("sda1", "vfat", "c12a7328-f81f-11d2-ba4b-00a0c93ec93b")],
             "Windows or Windows files": [part("sda1", "BitLocker")],
             "part of a RAID set": [part("sda1", "linux_raid_member")],
             "other data": [part("sda1", "exfat")],
@@ -271,9 +476,8 @@ class Run(unittest.TestCase):
                 found = disks.analyse(facts(disk("sda", 500 * GB, tran="sata", children=partitions), stick()))
                 self.assertEqual(found[0].contents, words)
         # An unformatted or unknown partition is never "nothing".
-        for partitions in ([part("sda1")], [part("sda1", None, "c12a7328-f81f-11d2-ba4b-00a0c93ec93b")]):
-            found = disks.analyse(facts(disk("sda", 500 * GB, tran="sata", children=partitions), stick()))
-            self.assertEqual(found[0].contents, "other data")
+        found = disks.analyse(facts(disk("sda", 500 * GB, tran="sata", children=[part("sda1")]), stick()))
+        self.assertEqual(found[0].contents, "other data")
 
     def test_blkid_fills_what_lsblk_does_not_know(self):
         probed = "DEVNAME=/dev/sda1\nUUID=1\nTYPE=ntfs\n\nDEVNAME=/dev/sdb\nTYPE=ext4\n"
@@ -281,22 +485,13 @@ class Run(unittest.TestCase):
                                     disk("sdb", 500 * GB, serial="B", tran="sata"), stick(), blkid=probed))
         self.assertEqual([d.contents for d in found], ["Windows or Windows files", "Linux"])
 
-    def test_a_volume_over_two_drives_is_said_on_both(self):
-        volume = {"kname": "dm-0", "type": "lvm", "fstype": "xfs", "mountpoints": [None]}
-        for partitions in (lambda n: [part(n + "1", "LVM2_member", children=[volume])],
-                           lambda n: [part(n + "1", "btrfs", uuid="1234")]):
-            found = disks.analyse(facts(disk("sda", 500 * GB, serial="A", tran="sata", children=partitions("sda")),
-                                        disk("sdb", 500 * GB, serial="B", tran="sata", children=partitions("sdb")), stick()))
-            self.assertTrue(all("shares a volume with another drive" in d.contents for d in found))
-
     def test_text_from_a_drive_reaches_neither_the_terminal_nor_the_kickstart(self):
         evil = disk("sda", 500 * GB, 'X\x1b[2J"; reboot\n%end\nclearpart', 'S 1\n$(x)`"\\', "sata",
                     children=[part("sda1", "ext4", label='--drives=sdb\n')])
-        links = {"/dev/disk/by-id/ata-a,b": "sda", "/dev/disk/by-id/ata-x y": "sda", "/dev/disk/by-id/ata-*": "sda",
-                 "/dev/disk/by-id/ata-good_1": "sda", "/dev/disk/by-id/ata-z\n": "sda"}
+        names = {"sda": ["/dev/disk/by-id/ata-a,b", "/dev/disk/by-id/ata-*", "/dev/disk/by-id/ata-x?",
+                         "/dev/disk/by-id/ata-good_1", "/dev/disk/by-id/ata-z$x"], "sdb": ["/dev/disk/by-id/ata-B"]}
         console = Console("1", "YES")
-        read = facts(evil, disk("sdb", 500 * GB, serial="B", tran="sata"), stick(),
-                     links=dict(links, **{"/dev/disk/by-id/ata-B": "sdb"}))
+        read = facts(evil, disk("sdb", 500 * GB, serial="B", tran="sata"), stick(), udev=udev(names))
         self.assert_only(self.install(console, read), "disk/by-id/ata-good_1")
         for line in console.text().split("\n"):
             self.assertTrue(all(" " <= c <= "~" for c in line), repr(line))
@@ -307,8 +502,10 @@ class Run(unittest.TestCase):
         raid = {"kname": "md0", "type": "raid1", "mountpoints": [None]}
         member = disk("sdc", 500 * GB, "N" * 200, "R" * 200, "sata", children=[part("sdc1", children=[raid])])
         console = Console("9", "1", "")
+        other = disk("sdd", 500 * GB, "Q" * 200, "T" * 200, "sata", children=[part("sdd1", "linux_raid_member", uuid="S")])
+        member["children"][0].update(fstype="linux_raid_member", uuid="S")
         with self.assertRaises(disks.Stop):
-            self.install(console, facts(long_name, disk("sdb", 500 * GB, serial="B", tran="sata"), member, stick()))
+            self.install(console, facts(long_name, disk("sdb", 500 * GB, serial="B", tran="sata"), member, other, stick()))
         self.assertTrue(all(len(line) < 80 for line in console.text().split("\n")), console.text())
 
     # Between the choice and the erase.
@@ -322,7 +519,9 @@ class Run(unittest.TestCase):
         first = facts(*TWO, stick())
         gone = facts(TWO[1], stick())
         other = facts(dict(TWO[0], size=250 * GB), TWO[1], stick())
-        stolen = facts(*TWO, stick(), links={"/dev/disk/by-id/nvme-Model_SERIALAAA111": "nvme1n1"})
+        names = claims(TWO)
+        names["nvme1n1"], names["nvme0n1"] = names["nvme0n1"], names["nvme1n1"]
+        stolen = facts(*TWO, stick(), udev=udev(names))
         for second in (gone, other, stolen):
             self.refused("changed", Console("1", "YES"), first, second)
 
@@ -339,6 +538,31 @@ class Run(unittest.TestCase):
 
     def test_unreadable_lsblk_stops(self):
         self.refused("unreadable", Console(), facts(stick(), lsblk="lsblk: failed"))
+
+
+class Gather(unittest.TestCase):
+    def test_every_read_reaches_the_facts_and_btrfs_superblocks_are_read(self):
+        tree = [disk("sda", 500 * GB, tran="sata", children=[part("sda1", "btrfs"), part("sda2")])]
+        answers = {"lsblk": json.dumps({"blockdevices": tree}), "blkid": "DEVNAME=/dev/sda2\nTYPE=btrfs\n",
+                   "udevadm": "udev records", "pvs": "physical volumes"}
+        names = ("output_of", "read_superblock", "read_cmdline", "read_text", "is_external")
+        real = {name: getattr(disks, name) for name in names}
+        run, listdir = disks.subprocess.run, disks.os.listdir
+        disks.output_of = lambda command, check: answers[command[0]]
+        disks.read_superblock = lambda name: name.encode()
+        disks.read_cmdline = lambda: "quiet"
+        disks.read_text = lambda path: ""
+        disks.is_external = lambda name: False
+        disks.subprocess.run = lambda command, **_: None
+        disks.os.listdir = lambda folder: ["sda"]
+        try:
+            read = disks.gather()
+        finally:
+            disks.subprocess.run, disks.os.listdir = run, listdir
+            for name, value in real.items():
+                setattr(disks, name, value)
+        self.assertEqual((read["udev"], read["pvs"], read["cmdline"]), ("udev records", "physical volumes", "quiet"))
+        self.assertEqual(read["btrfs"], {"sda1": b"sda1", "sda2": b"sda2"})
 
 
 class Halt(unittest.TestCase):

@@ -2,7 +2,8 @@
 # (qcow2/raw disks take their root size from [[customizations.filesystem]] instead).
 #
 # Which drive is erased is decided while the installer runs, by installer-disks.py (RUY-2404): the
-# %pre section runs it, and it writes the only drive commands into /tmp/ruya-disk.ks, or nothing.
+# %pre section runs it, and it writes the only drive commands into /tmp/ruya-disk.ks, or nothing
+# (in rescue mode only `rescue --nomount`, so that no installation can follow).
 # No command that touches a drive belongs in this file (scripts/lint-installer-disks.ps1).
 # The partitions it writes are by hand, not Anaconda's automatic ones: those give `/` at most 70 GiB
 # and leave the rest of the disk unused, and Flatpak apps and games live in /var on that root (found
