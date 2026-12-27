@@ -3991,6 +3991,27 @@ function Test-GameSettingsSchema {
     Record "game settings schema" ($LASTEXITCODE -eq 0)
 }
 
+# The installer erases only the chosen drive (RUY-2404): scripts\lint-installer-disks.ps1 (shared with CI) and the
+# host tests of image\bib\installer-disks.py on made-up drives (pure Python, no packages).
+function Test-InstallerDisks {
+    Step "installer drives (lint and self-test; the choice of the one erased drive on made-up drives)"
+    & (Join-Path $PSScriptRoot "lint-installer-disks.ps1") -SelfTest
+    Record "installer drive lint" ($LASTEXITCODE -eq 0)
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $py) {
+        Write-Host "FAIL: python is not on PATH; scripts\test-installer-disks.py needs it" -ForegroundColor Red
+        Record "installer drive tests (python missing)" $false
+        return
+    }
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $out = & $py.Source -I (Join-Path $PSScriptRoot "test-installer-disks.py") 2>&1 | ForEach-Object { "$_" }
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $old
+    if ($code -ne 0) { $out | ForEach-Object { Write-Host "  $_" } }
+    Record "installer drive tests" ($code -eq 0)
+}
+
 # Every QML file is named in 04-design-system.md (or on the baseline): scripts\lint-spec-components.ps1 (shared with CI).
 function Test-SpecComponents {
     Step "spec lint (every shell\qml file is named in 04-design-system.md)"
@@ -4111,6 +4132,7 @@ function Test-SourceLints {
     Test-Icons
     Test-SpecComponents
     Test-FontCoverage
+    Test-InstallerDisks
     Test-QmlTests
     Test-ExceptionTraps
     Test-LinuxPaths

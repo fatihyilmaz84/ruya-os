@@ -1418,6 +1418,10 @@ Item {
                     continue        // Home with a toast is no state of the sheet
                 showBoard(b, 0)
                 const found = faults()
+                // A line of text is a pixel higher on Linux: a view that fits to the pixel here does not there.
+                const preview = find("importSheetPreview")
+                if (b.after === "why" && preview.height > preview.room - Theme.spaceXxs * sheet().u)
+                    found.push("no slack: " + Math.round(preview.height) + " of " + Math.round(preview.room))
                 if (b.view === "preview" && !b.after && !b.pull && !b.delay)
                     found.push(...walkPreview(), ...faults())
                 bad.push(...found.map(f => b.name + ": " + f))

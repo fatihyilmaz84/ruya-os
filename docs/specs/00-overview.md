@@ -2020,7 +2020,7 @@ Amends ADR-028's Rejected list by the owner's answer of 2026-12-23: a player's i
 *Context.* The owner wants an admin to use a second or third internal drive for ROMs, `.play` packages and Store games, chosen at install. Today internal disks are never mounted, ADR-070 keeps the eraser out of them, and every service assumes one Flatpak installation. `ruya-devices` runs as `ruya-shell`, so it may not decide what is mounted executable.
 
 *Decision.*
-1. **What it is.** A storage drive is a whole internal disk that RuyaOS erased and set up: GPT, one partition with RuyaOS's own type GUID, XFS with reflinks.
+1. **What it is.** A storage drive is a whole internal disk that RuyaOS erased and set up: GPT, one partition with RuyaOS's own type GUID (`75494720-88c0-4794-821b-fe31c915e6c1`), XFS with reflinks.
    - The file system is made 64 MiB smaller than its partition. XFS cannot shrink, and LUKS needs that room to be added in place later.
    - A drive with data is never used without erasing it. The one exception is a drive RuyaOS set up itself (point 9).
    - "Internal" means: not removable, not USB or SD, and no parent device the kernel calls removable (Thunderbolt). Everything else is refused in this version.
