@@ -6839,7 +6839,13 @@ if tool == "busctl":
             return None, False
         place, uuid = doc["locations"][0], disk_uuid()
         there = uuid == place["fs_uuid"] or ("attach_any" in bugs and uuid != "") or "attach_stays" in bugs
+        there = there and not os.path.exists(os.path.join(rt, "ntfs-unmounted"))
         return place, there and "attach_never" not in bugs
+    # RUY-2324 (drive-move): the service learns of an NTFS unmount or mount a look later: $rt/ntfs-news has a line for each it
+    # has not heard of yet, the state before it (1: mounted). ListLocations hears the oldest; a Move meanwhile answers away.
+    def news():
+        path = os.path.join(rt, "ntfs-news")
+        return open(path).read().split() if os.path.exists(path) else []
     # RUY-2277 (drive-move): the disk whose scsi device is deleted goes with its files, and is back when its host is scanned.
     # $rt/move-job is the job, which runs while the disk is slowed; what is cut short leaves a part at the new place and a plan.
     job_p = os.path.join(rt, "move-job")
@@ -6902,6 +6908,9 @@ if tool == "busctl":
             os.rename(disk, os.path.join(kept, "disk"))
             os.rename(files, os.path.join(kept, "files"))
             open(out, "w").close()
+            for name in ("ntfs-unmounted", "ntfs-news", "drive-ro"):   # (mounted anew when it is back)
+                if os.path.exists(os.path.join(rt, name)):
+                    os.remove(os.path.join(rt, name))
             # mv_blames: a move puts the pull down to a game.
             job = json.load(open(job_p, encoding="utf-8")) if os.path.exists(job_p) else {"kind": ""}
             move_end(status="failed", reason="drive-gone", problems=job.get("problems", []) if "kind" in job else ["copy-failed" if "mv_blames" in bugs else "drive-gone"])
@@ -6987,7 +6996,7 @@ if tool == "busctl":
         elif disk[3:7] == b"NTFS":
             dirty = disk[0x1000 + 3 * 1024 + 0x38 + 0x18 + 10] & 1 and disk[0x2000 + 3 * 1024 + 0x38 + 0x18 + 10] & 1
             open(os.path.join(rt, "ntfs-seen"), "a").write("dirty\n" if dirty else "clean\n")
-            up = not (dirty and "ntfs_dirty_unmounted" in bugs)
+            up = not (dirty and "ntfs_dirty_unmounted" in bugs) and not os.path.exists(os.path.join(rt, "ntfs-unmounted"))
             vols.append({"id": var("s", "ntfs-1"), "fs_uuid": var("s", "6257-3969"), "label": var("s", ram_label), "removable": var("b", True), "mounted": var("b", up),
                          "mount_point": var("s", os.environ["ROMS_MEDIA"] + "/NTFS" if up else "")})
         print(json.dumps(var("aa{sv}", [vols])))
@@ -7029,6 +7038,10 @@ if tool == "busctl":
         return True
     if member == "ListLocations" and place:
         there = there and not drive_unseen()
+        unheard = news()
+        if unheard:
+            there = unheard[0] == "1"
+            open(os.path.join(rt, "ntfs-news"), "w").write(" ".join(unheard[1:]))
         inside = {"id": var("s", "internal"), "present": var("b", True)}
         drive = {"id": var("s", place["id"]), "present": var("b", there), "read_only": var("b", False),
                  "entries": var("u", len(json.load(open(os.path.join(rt, "state", "index.json"), encoding="utf-8")).get("entries", []))),
@@ -7169,6 +7182,9 @@ if tool == "busctl":
         if to != "internal" and full:
             print('ss "no-space" ""')
             sys.exit(0)
+        if to != "internal" and news():
+            print('ss "away" ""')
+            sys.exit(0)
         job = {"id": "job-1", "state": "finished", "status": "ok", "moved": 0, "bytes": 0, "done": 0, "problems": [], "part": "",
                "location": "internal" if "mv_place" in bugs else to}
         places = {e.get("location") or "internal" for e in asked}
@@ -7214,6 +7230,9 @@ if tool == "busctl":
         # RUY-2235: the marker is on the drive and the index names it. loc_refused: failed; loc_new_id: another id each time;
         # loc_no_marker: none is written; loc_touches: a file of the player's changes; loc_absent: Remove wants the drive;
         # loc_remove_wipes: Remove takes the marker; loc_remove_keeps: the location stays.
+        if member == "AddLocation" and os.path.exists(os.path.join(rt, "ntfs-unmounted")):
+            print('sss "not-found" "" ""')   # RUY-2324: a drive that is not mounted cannot be added.
+            sys.exit(0)
         rest = args[args.index(member) + 1:]
         path = os.path.join(rt, "state", "index.json")
         doc = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {"version": 1, "entries": []}
@@ -8109,26 +8128,40 @@ chmod +x "$rt/bin/nsenter"
 printf '#!/bin/sh\nfor a in "$@"; do f="$a"; done\n: > "$f"\n' > "$rt/bin/mkfifo"; chmod +x "$rt/bin/mkfifo"
 printf '#!/bin/sh\nfor a in "$@"; do f="$a"; done\n: > "$f"\n' > "$rt/bin/ln"; chmod +x "$rt/bin/ln"
 # A bind (xdev) is one line in $rt/binds, the drive (inplace) the file $rt/mounted.
+# RUY-2324: an NTFS volume is on scsi_debug's disk.
+printf '#!/bin/sh\n[ "$(head -c 7 "%s" 2>/dev/null | tail -c 4)" = NTFS ]\n' "$rt/ntfs-disk" > "$rt/bin/disk-is-ntfs"; chmod +x "$rt/bin/disk-is-ntfs"
 # RUY-1745: the stick of the media folder unmounted is the file $rt/unplugged until it is mounted again (matched by
 # the folder's name: on a Windows host Devices1's fake gives the mount point in its Windows form); findmnt names its source.
 cat > "$rt/bin/mount" <<SHIMEOF
 #!/bin/sh
 case "\$*" in
     --bind*) echo "\$3" >> "$rt/binds" ;;
-    *remount,ro*) : > "$rt/drive-ro" ;;
-    *remount,rw*) rm -f "$rt/drive-ro" ;;
+    # RUY-2324: ntfs-3g refuses a remount, in the VM's words; a new mount of it may be ro (mv_ro_no_mount: it fails).
+    *remount,*)
+        if "$rt/bin/disk-is-ntfs"; then
+            echo "mount: fsconfig() failed: fuseblk: No changes allowed in reconfigure." >&2; exit 32
+        fi
+        case "\$*" in *remount,ro*) : > "$rt/drive-ro" ;; *) rm -f "$rt/drive-ro" ;; esac ;;
+    "-t ntfs-3g "*)
+        case ",\$FAKE_BUG," in *,mv_ro_no_mount,*) exit 32 ;; esac
+        rm -f "$rt/ntfs-unmounted"; echo 0 >> "$rt/ntfs-news"
+        case "\$*" in *"-o ro,"*) : > "$rt/drive-ro" ;; esac ;;
     */media/ruya-shell/*) rm -f "$rt/unplugged" ;;
     *) : > "$rt/mounted" ;;
 esac
 SHIMEOF
 cat > "$rt/bin/umount" <<SHIMEOF
 #!/bin/sh
-case "\$1" in */media/ruya-shell/*) : > "$rt/unplugged"; exit 0 ;; esac
+case "\$1" in
+    */media/ruya-shell/*) : > "$rt/unplugged"; exit 0 ;;
+    "$rt/ntfs-disk") if "$rt/bin/disk-is-ntfs"; then : > "$rt/ntfs-unmounted"; echo 1 >> "$rt/ntfs-news"; exit 0; fi ;;
+esac
 if grep -qxF "\$1" "$rt/binds" 2>/dev/null; then grep -vxF "\$1" "$rt/binds" > "$rt/binds.new"; mv "$rt/binds.new" "$rt/binds"; else rm -f "$rt/mounted"; fi
 SHIMEOF
 cat > "$rt/bin/findmnt" <<SHIMEOF
 #!/bin/sh
 case "\$*" in
+    "-n $rt/ntfs-disk") [ ! -e "$rt/ntfs-unmounted" ] || exit 1 ;;
     *"FSTYPE "*/NTFS) case ",\$FAKE_BUG," in *,ntfs_kernel,*) echo ntfs3 ;; *) echo fuseblk ;; esac ;;
     *"OPTIONS "*/NTFS) case ",\$FAKE_BUG," in *,drive_exec,*) echo rw,nosuid,nodev,relatime ;; *) echo rw,nosuid,nodev,noexec,relatime ;; esac ;;
     *"SOURCE "*/NTFS) case ",\$FAKE_BUG," in *,ntfs_other_disk,*) echo /dev/sdb1 ;; *) echo "$rt/ntfs-disk" ;; esac ;;
@@ -8150,7 +8183,7 @@ case ",\$FAKE_BUG,:\$1" in
     *:-r) rm -rf "$rt/ntfs-disk" "$rt/drive-kept"
         # A kept volume (ram_save) keeps its files (RUY-2235).
         if [ -e "$rt/work/ram-saved.img" ]; then mv "$rt/media/ruya-shell/NTFS" "$rt/drive-kept"; else rm -rf "$rt/media/ruya-shell/NTFS"; fi ;;
-    *) mkdir -p "$rt/media/ruya-shell/NTFS"; : > "$rt/ntfs-disk" ;;
+    *) rm -f "$rt/ntfs-unmounted" "$rt/ntfs-news"; mkdir -p "$rt/media/ruya-shell/NTFS"; : > "$rt/ntfs-disk" ;;   # (a new disk is mounted)
 esac
 SHIMEOF
 # RUY-2204 (room): the collection's file system: 100 MiB used, a 1 GiB game more while it is filed (room_two_copies: twice
@@ -8217,7 +8250,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" "${GD_GROUPS:-955 968}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/move-job" "$rt/drive-ro" "$rt/drive-restarted" "$rt/opened" "$rt/pull-wait" "$rt/exfat-made" "$rt/loc-made" "$rt/loc-late" "$rt/ejected"; rm -rf "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/move-job" "$rt/drive-ro" "$rt/drive-restarted" "$rt/opened" "$rt/pull-wait" "$rt/exfat-made" "$rt/loc-made" "$rt/loc-late" "$rt/ejected" "$rt/ntfs-unmounted" "$rt/ntfs-news"; rm -rf "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
@@ -9014,10 +9047,13 @@ for case in "mv_refused:FAIL: exFAT, to the drive, Move answers" "mv_two_copies,
     "mv_unread:FAIL: exFAT, pulled out while the copy is read back, that is when the drive went" \
     "mv_bytes_need:FAIL: exFAT, the drive is nearly full, CountMove needs more than the files have" \
     "mv_large,mv_ro_takes:FAIL: FAT, a file of 4 GiB stays and is a problem" "mv_large,mv_ro_takes:FAIL: FAT, read-only, the move is refused" \
+    "mv_large,mv_ro_takes:FAIL: clean NTFS, read-only, the move is refused" "mv_ro_no_mount:FAIL: clean NTFS, the drive cannot be made read-only" \
     "mv_blames,ck_few:FAIL: exFAT, many small games, pulled out, a game is blamed" \
     "mv_blames,ck_few:FAIL: exFAT, many small games, plugged in again, each small game is listed once" \
     "mv_place:FAIL: exFAT, to the drive, the job ends ok" "mv_no_from:FAIL: exFAT, back to the console, the job ends ok"; do
     roms_case drive-move "$case"
+    # RUY-2324: a drive that could not be made read-only is left writable for the next step.
+    case "$case" in mv_ro_no_mount:*) expect_contains "roms drive-move: mv_ro_no_mount, the next step has a writable drive" "$out" "PASS: clean NTFS, many small games, added, each small game is listed once" ;; esac
     rm -rf "$rt/pulled" "$rt/drive-ro"
 done
 rm -rf "$rt/ntfs-disk" "$rt/pulled" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/state/pending.json" "$rt/scsi_debug" "$rt/drop_caches" "$rt/sys" "$rt/move-job"
