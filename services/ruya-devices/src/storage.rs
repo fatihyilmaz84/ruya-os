@@ -11,6 +11,7 @@
 //! [`MEDIA_GROUP`], whose members may change its folders (ADR-048 A42.3). A filesystem we do not
 //! know is listed but never mounted.
 
+use crate::blockdev::SystemUse;
 use crate::log;
 use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard};
@@ -116,6 +117,9 @@ pub struct RawVolume {
     pub bus: String,
     pub mount_points: Vec<String>,
     pub read_only: bool,
+    /// Whether its disk is one the running system stands on (`blockdev.rs`): what udisks' hints do
+    /// not say about a disk on USB.
+    pub system: SystemUse,
 }
 
 /// A listed volume (the contract's dictionary).
@@ -143,13 +147,19 @@ fn filesystem_of(id_type: &str) -> &'static str {
 }
 
 /// USB sticks, SD cards (an SDIO bus) and drives whose media can be taken out, unless udisks
-/// says the device belongs to the machine.
+/// says the device belongs to the machine or the running system is on it (udisks gives no such hint
+/// for a disk on USB, so a console that starts from one would offer its own disk for ejecting). Not
+/// knowing the system's disks changes nothing here: a stick is still mounted and ejected, which can
+/// be undone; only a format is refused then (`format.rs`).
 fn is_removable(raw: &RawVolume) -> bool {
-    !raw.hint_system && (raw.drive_removable || raw.bus == "usb" || raw.bus == "sdio")
+    raw.system != SystemUse::Yes
+        && !raw.hint_system
+        && (raw.drive_removable || raw.bus == "usb" || raw.bus == "sdio")
 }
 
+/// Below `/sysroot` too: ostree mounts each deployment's `/var` there a second time.
 fn is_system_mount(point: &str) -> bool {
-    SYSTEM_MOUNTS.contains(&point)
+    SYSTEM_MOUNTS.contains(&point) || point.starts_with("/sysroot/")
 }
 
 /// The listed form of a block device, or `None` when it is not for the shell: ignored by udisks,
@@ -586,6 +596,7 @@ mod tests {
             bus: "usb".to_owned(),
             mount_points: Vec::new(),
             read_only: false,
+            system: SystemUse::No,
         }
     }
 
@@ -645,6 +656,40 @@ mod tests {
             ..stick("/b/sdb1", "/d/sdb")
         };
         assert!(!classify(&r).expect("listed").removable);
+    }
+
+    /// The disk the console started from is on USB (udisks: no `HintSystem`): neither its partitions
+    /// of the OS nor the one left over is offered, mounted or ejected.
+    #[test]
+    fn the_disk_the_system_started_from_is_never_offered_on_usb_either() {
+        let part = |n: u8, fs: &str, mounts: &[&str]| RawVolume {
+            system: SystemUse::Yes,
+            mount_points: mounts.iter().map(|m| (*m).to_owned()).collect(),
+            ..raw(&format!("/b/sdb{n}"), "/d/sdb", fs)
+        };
+        let deployed = "/sysroot/ostree/deploy/default/var";
+        let s = storage(vec![
+            part(1, "vfat", &["/boot/efi"]),
+            part(2, "ext4", &["/var", deployed, "/sysroot", "/etc"]),
+            part(3, "exfat", &[]),
+        ]);
+        s.refresh().expect("refresh");
+        assert!(s.list().is_empty(), "{:?}", s.list());
+        for id in ["/b/sdb1", "/b/sdb2", "/b/sdb3"] {
+            assert_ne!(s.eject(id), Status::Ok, "{id}");
+        }
+        assert_eq!(s.udisks.calls(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_stick_is_mounted_and_ejected_when_the_systems_disks_are_not_known() {
+        let s = storage(vec![RawVolume {
+            system: SystemUse::Unknown,
+            ..stick("/b/sdb1", "/d/sdb")
+        }]);
+        s.refresh().expect("refresh");
+        assert!(s.list()[0].mounted);
+        assert_eq!(s.eject("/b/sdb1"), Status::Ok);
     }
 
     #[test]

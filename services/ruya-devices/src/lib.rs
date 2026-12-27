@@ -13,6 +13,7 @@
 pub mod audio;
 pub mod backlight;
 pub mod battery;
+pub mod blockdev;
 pub mod bluetooth;
 #[cfg(target_os = "linux")]
 pub mod bluez;

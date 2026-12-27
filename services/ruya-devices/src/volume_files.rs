@@ -214,6 +214,7 @@ mod tests {
                 vec![mount.to_owned()]
             },
             read_only: true,
+            system: crate::blockdev::SystemUse::No,
         }
     }
 

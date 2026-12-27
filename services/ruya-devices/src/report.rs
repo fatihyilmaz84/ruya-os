@@ -186,6 +186,7 @@ mod tests {
                 vec![mount.to_owned()]
             },
             read_only,
+            system: crate::blockdev::SystemUse::No,
         }
     }
 

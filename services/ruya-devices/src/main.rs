@@ -13,6 +13,7 @@ use ruya_bus::Instance;
 use ruya_devices::audio::{Audio, FakePipeWire};
 use ruya_devices::backlight::Backlight;
 use ruya_devices::battery::{Batteries, FakeUPower, RawDevice, KIND_GAMING_INPUT};
+use ruya_devices::blockdev::SystemUse;
 use ruya_devices::bluetooth::{AgentHandler, AgentSlot, Bluetooth, FakeBluez};
 use ruya_devices::dbus::{
     announce_network, AudioIface, BatteriesIface, BluetoothIface, DisplayIface, DynBluez, DynNm,
@@ -207,6 +208,7 @@ fn udisks(session: bool) -> Result<DynUdisks, Box<dyn Error>> {
         bus: "usb".to_owned(),
         mount_points: Vec::new(),
         read_only: false,
+        system: SystemUse::No,
     }])))
 }
 
