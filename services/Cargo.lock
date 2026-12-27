@@ -1494,6 +1494,7 @@ dependencies = [
  "blocking",
  "futures-lite",
  "libc",
+ "rustix",
  "ruya-bus",
  "ruya-contract-test",
  "ruya-flatpak",

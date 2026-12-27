@@ -23,6 +23,7 @@ blocking = "1"  # runs the blocking NetworkManager calls off the executor; alrea
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ruya-users = { path = "../ruya-users" }  # the gid of ruya-media (getgrnam_r), the one copy of the NSS calls
+rustix = { version = "1", default-features = false, features = ["std", "process"] }  # the non-dumpable process: a safe API, already in the tree
 libc = "0.2"  # statvfs: free space of a mounted volume (already in the tree through ruya-update)
 
 [dev-dependencies]

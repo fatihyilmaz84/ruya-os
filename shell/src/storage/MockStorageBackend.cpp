@@ -8,6 +8,7 @@
 
 namespace {
 const QString StickId = QStringLiteral("vol-stick");
+constexpr const char *BlankDrive = "drive-blank";
 constexpr const char *CardDrive = "drive-card"; // an SD card in the console's own reader
 constexpr qint64 GB = 1000LL * 1000 * 1000;
 
@@ -73,17 +74,36 @@ void MockStorageBackend::eject(const QString &id)
     doEject(id);
 }
 
+// Why a call for this volume cannot go on, or "".
+QString MockStorageBackend::unavailable(const QString &id) const
+{
+    const int at = indexOf(id);
+    if (id.isEmpty())
+        return QStringLiteral("invalid");
+    if (at < 0 || !m_entries.at(at).present)
+        return QStringLiteral("unknown-volume");
+    return formatting(id) ? QStringLiteral("busy") : QString();
+}
+
+// The same for one that works with its files.
+QString MockStorageBackend::unusable(const QString &id) const
+{
+    const QString no = unavailable(id);
+    if (!no.isEmpty())
+        return no;
+    const StorageVolume &vol = m_entries.at(indexOf(id)).vol;
+    return vol.removable && vol.mounted ? QString() : QStringLiteral("unsupported");
+}
+
 void MockStorageBackend::saveReport(const QString &id, const QMap<QString, QString> &files)
 {
     ++m_saveCalls;
     const int at = indexOf(id);
     QString status = QStringLiteral("ok");
-    if (id.isEmpty() || files.isEmpty()) {
+    if (files.isEmpty()) {
         status = QStringLiteral("invalid");
-    } else if (at < 0 || !m_entries.at(at).present) {
-        status = QStringLiteral("unknown-volume");
-    } else if (!m_entries.at(at).vol.removable || !m_entries.at(at).vol.mounted) {
-        status = QStringLiteral("unsupported");
+    } else if (const QString no = unusable(id); !no.isEmpty()) {
+        status = no;
     } else if (m_entries.at(at).vol.readOnly) {
         status = QStringLiteral("read-only");
     } else if (!m_saveStatus.isEmpty()) {
@@ -120,15 +140,12 @@ bool validFileName(const QString &name)
 
 void MockStorageBackend::listFiles(const QString &id, const QString &suffix)
 {
-    const int at = indexOf(id);
     QString status = QStringLiteral("ok");
     QVariantList rows;
-    if (id.isEmpty() || !validSuffix(suffix)) {
+    if (!validSuffix(suffix)) {
         status = QStringLiteral("invalid");
-    } else if (at < 0 || !m_entries.at(at).present) {
-        status = QStringLiteral("unknown-volume");
-    } else if (!m_entries.at(at).vol.removable || !m_entries.at(at).vol.mounted) {
-        status = QStringLiteral("unsupported");
+    } else if (const QString no = unusable(id); !no.isEmpty()) {
+        status = no;
     } else {
         struct Row
         {
@@ -159,15 +176,12 @@ void MockStorageBackend::listFiles(const QString &id, const QString &suffix)
 void MockStorageBackend::readFile(const QString &id, const QString &name, quint32 maxBytes)
 {
     m_readCalls.append(id + QLatin1Char('/') + name);
-    const int at = indexOf(id);
     QString status = QStringLiteral("ok");
     QString text;
-    if (id.isEmpty() || !validFileName(name) || maxBytes == 0 || maxBytes > (1u << 20)) {
+    if (!validFileName(name) || maxBytes == 0 || maxBytes > (1u << 20)) {
         status = QStringLiteral("invalid");
-    } else if (at < 0 || !m_entries.at(at).present) {
-        status = QStringLiteral("unknown-volume");
-    } else if (!m_entries.at(at).vol.removable || !m_entries.at(at).vol.mounted) {
-        status = QStringLiteral("unsupported");
+    } else if (const QString no = unusable(id); !no.isEmpty()) {
+        status = no;
     } else if (!m_files.value(id).contains(name)) {
         status = QStringLiteral("not-found");
     } else if (quint32(m_files.value(id).value(name).text.toUtf8().size()) > maxBytes) {
@@ -195,6 +209,179 @@ void MockStorageBackend::holdEject(bool hold)
         doEject(id);
 }
 
+bool MockStorageBackend::formatting(const QString &id) const
+{
+    const int at = indexOf(id);
+    return m_format.state == QLatin1String("working") && at >= 0 && m_entries.at(at).vol.drive == m_format.drive;
+}
+
+QList<FormatDrive> MockStorageBackend::formatDrives() const
+{
+    const bool working = m_format.state == QLatin1String("working");
+    QList<FormatDrive> out;
+    for (const Entry &e : m_entries) {
+        if (!e.present || !e.vol.removable)
+            continue;
+        auto d = std::find_if(out.begin(), out.end(), [&e](const FormatDrive &f) { return f.drive == e.vol.drive; });
+        if (d == out.end()) {
+            FormatDrive drive;
+            drive.drive = e.vol.drive;
+            drive.name = e.vol.label;
+            out.append(drive);
+            d = out.end() - 1;
+        }
+        d->sizeBytes += e.vol.sizeBytes;
+        d->volumes.append(e.vol.id);
+        d->token += e.vol.id + QLatin1Char('=') + e.vol.fsUuid + QLatin1Char(';');
+    }
+    if (m_blank) {
+        FormatDrive blank;
+        blank.drive = QString::fromLatin1(BlankDrive);
+        blank.name = QStringLiteral("Blank Stick");
+        blank.sizeBytes = 32 * GB;
+        blank.token = QStringLiteral("blank");
+        out.append(blank);
+    }
+    for (FormatDrive &d : out) {
+        d.filesystems = QStringList{QStringLiteral("exfat")};
+        d.recommended = QStringLiteral("exfat");
+        d.maxLabel = 11;
+        if (working) {
+            d.refused = QStringLiteral("busy");
+            d.token.clear();
+        }
+    }
+    return out;
+}
+
+void MockStorageBackend::refreshFormatDrives()
+{
+    refreshFormatDrivesDelayed(m_delay);
+}
+
+void MockStorageBackend::refreshFormatDrivesDelayed(int ms)
+{
+    const quint64 request = beginFormatDrivesRequest();
+    const QList<FormatDrive> drives = formatDrives();
+    if (ms > 0)
+        ++m_pending;
+    QTimer::singleShot(ms, this, [this, request, drives, ms] {
+        if (ms > 0)
+            --m_pending;
+        deliverFormatDrives(request, drives);
+    });
+}
+
+void MockStorageBackend::refreshFormat()
+{
+    const quint64 request = beginFormatRequest();
+    QTimer::singleShot(0, this, [this, request, state = m_format] { deliverFormat(request, state); });
+}
+
+void MockStorageBackend::setFormatState(const FormatState &state)
+{
+    m_format = state;
+    refreshFormat();
+}
+
+void MockStorageBackend::format(const QString &token, const QString &filesystem, const QString &label, const QString &adminId,
+                                const QString &adminPin)
+{
+    const QList<FormatDrive> drives = formatDrives();
+    const auto drive = std::find_if(drives.cbegin(), drives.cend(),
+                                    [&token](const FormatDrive &d) { return d.token == token; });
+    const bool badLabel = label.trimmed().isEmpty() || label.size() > 11 || label == QLatin1String(".") || label == QLatin1String("..")
+        || std::any_of(label.cbegin(), label.cend(), [](QChar c) {
+               return c == QLatin1Char('/') || c == QLatin1Char('\\') || c.category() == QChar::Other_Control
+                   || c.category() == QChar::Other_Format;
+           });
+    QString status = QStringLiteral("ok");
+    int left = 0;
+    if (token.isEmpty() || filesystem.isEmpty() || badLabel) {
+        status = QStringLiteral("invalid");
+    } else if (filesystem != QLatin1String("exfat")) {
+        status = QStringLiteral("unsupported");
+    } else if (adminId != QLatin1String("p1")) {
+        status = QStringLiteral("forbidden");
+    } else if (m_format.state == QLatin1String("working")) {
+        status = QStringLiteral("busy");
+    } else if (drive == drives.cend()) {
+        status = QStringLiteral("changed");
+    } else if (adminPin.isEmpty()) {
+        status = QStringLiteral("pin-required");
+    } else if (adminPin != QLatin1String("1234")) {
+        m_pinTries = std::max(0, m_pinTries - 1);
+        left = m_pinTries;
+        status = QStringLiteral("wrong-pin");
+    } else {
+        m_pinTries = 5;
+        m_formatLabel = label;
+        FormatState working;
+        working.state = QStringLiteral("working");
+        working.drive = drive->drive;
+        setFormatState(working);
+        if (!m_holdFormat)
+            QTimer::singleShot(0, this, &MockStorageBackend::finishFormat);
+    }
+    QTimer::singleShot(0, this, [this, token, status, left] { emit formatAnswered(token, status, left, 0); });
+}
+
+void MockStorageBackend::holdFormat(bool hold)
+{
+    m_holdFormat = hold;
+    if (!hold)
+        finishFormat();
+}
+
+void MockStorageBackend::failFormat(const QString &reason, bool erased)
+{
+    m_formatFailure.reason = reason;
+    m_formatFailure.erased = erased;
+}
+
+// The end of the running format: the drive's volumes give way to one new volume (or to none).
+void MockStorageBackend::finishFormat()
+{
+    if (m_format.state != QLatin1String("working"))
+        return;
+    FormatState end = std::exchange(m_formatFailure, {});
+    end.drive = m_format.drive;
+    end.state = QStringLiteral("failed");
+    const bool ok = end.reason.isEmpty();
+    if (ok || end.erased) {
+        qint64 size = end.drive == QLatin1String(BlankDrive) ? 32 * GB : 0;
+        for (Entry &e : m_entries) {
+            if (e.vol.drive != end.drive || !e.present)
+                continue;
+            size += e.vol.sizeBytes;
+            e.present = false;
+        }
+        dropScans(end.drive);
+        if (ok) {
+            Entry made;
+            made.vol.id = QStringLiteral("vol-new-%1").arg(++m_formats);
+            made.vol.drive = end.drive;
+            made.vol.fsUuid = QStringLiteral("uuid-") + made.vol.id;
+            made.vol.label = m_formatLabel;
+            made.vol.filesystem = QStringLiteral("exfat");
+            made.vol.sizeBytes = size;
+            made.vol.freeBytes = size;
+            made.vol.removable = true;
+            made.vol.mounted = true;
+            made.vol.mountPoint = QStringLiteral("/run/media/mock/") + m_formatLabel;
+            m_entries.append(made);
+            m_blank = m_blank && end.drive != QLatin1String(BlankDrive);
+            end.state = QStringLiteral("ok");
+            end.erased = true;
+            end.volume = made.vol.id;
+            plug({made.vol.id}); // announced, and in the list
+        } else {
+            publish();
+        }
+    }
+    setFormatState(end);
+}
+
 void MockStorageBackend::republish()
 {
     publish();
@@ -204,10 +391,8 @@ void MockStorageBackend::doEject(const QString &id)
 {
     const int at = indexOf(id);
     QString status = QStringLiteral("ok");
-    if (id.isEmpty()) {
-        status = QStringLiteral("invalid");
-    } else if (at < 0 || !m_entries.at(at).present) {
-        status = QStringLiteral("unknown-volume");
+    if (const QString no = unavailable(id); !no.isEmpty()) {
+        status = no;
     } else if (!m_entries.at(at).vol.removable) {
         status = QStringLiteral("failed");
     } else if (!m_entries.at(at).vol.mounted) {
@@ -317,6 +502,7 @@ void MockStorageBackend::reset(bool plugStick)
     initState();
     publish();
     publishUsage();
+    refreshFormat();
     if (plugStick)
         m_plugTimer.start();
 }
@@ -334,6 +520,11 @@ void MockStorageBackend::initState()
     m_files.clear();
     m_readStatus.clear();
     m_readCalls.clear();
+    m_blank = false;
+    m_holdFormat = false;
+    m_format = {};
+    m_formatFailure = {};
+    m_pinTries = 5;
     m_scans.clear();
     m_scanning.clear();
     m_holdScan = false;
@@ -403,14 +594,9 @@ void MockStorageBackend::scanVolume(const QString &id, bool force)
     m_scanCalls.append(id);
     if (force)
         m_rescanCalls.append(id);
-    const int at = indexOf(id);
     QString status = QStringLiteral("ok");
-    if (id.isEmpty()) {
-        status = QStringLiteral("invalid");
-    } else if (at < 0 || !m_entries.at(at).present) {
-        status = QStringLiteral("unknown-volume");
-    } else if (!m_entries.at(at).vol.removable || !m_entries.at(at).vol.mounted) {
-        status = QStringLiteral("unsupported");
+    if (const QString no = unusable(id); !no.isEmpty()) {
+        status = no;
     } else if (!m_scanning.isEmpty() && m_scanning != id) {
         status = QStringLiteral("busy");
     }

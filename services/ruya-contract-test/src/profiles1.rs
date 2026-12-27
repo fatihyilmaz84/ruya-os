@@ -76,8 +76,10 @@ impl Served {
         Ok(ids
             .into_iter()
             .map(|id| {
+                let has_pin =
+                    matches!(&admin, Some((admin, pin)) if *admin == id && !pin.is_empty());
                 let role = text(role(&id));
-                (id, text("Player"), text("#5b8def"), role, false)
+                (id, text("Player"), text("#5b8def"), role, has_pin)
             })
             .collect())
     }
@@ -172,7 +174,7 @@ impl Profiles1 {
         answers.guests = own(guests);
     }
 
-    /// `id` is an admin with this PIN from now on.
+    /// `id` is an admin with this PIN from now on, "" for none.
     pub fn admin(&self, id: &str, pin: &str) {
         self.answers.lock().unwrap().admin = Some((id.into(), pin.into()));
     }

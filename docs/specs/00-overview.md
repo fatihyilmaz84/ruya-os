@@ -1981,3 +1981,36 @@ Amends ADR-028's Rejected list by the owner's answer of 2026-12-23: a player's i
 *Decision.* (1) Player name, avatar and colour are in ruya-profiles' record. (2) Wallpaper, dim, theme and the performance overlay are in one shell-owned store, `ProfileSettings`, keyed by profile id, the only place for per-profile shell settings. (3) DeviceSettings keeps the console's wallpaper and theme for the picker, the lock screen, boot, guests and new profiles (the owner confirms the picker's look in RUY-2356). (4) A temporary guest's choices live in memory. (5) The store drops ids that are gone, by ADR-062's rule. (6) `ui.json` carries each profile's own theme; its sound theme stays the console's (amends ADR-015 A4.5's context and the schema's "every value is the console's").
 
 *Rejected.* Profiles1 for wallpaper and theme: a slider would rewrite the PIN file, and no service needs them. One map per setting in DeviceSettings.
+
+### ADR-070 — Only `ruya-drive-format` erases a drive, and it checks the PIN itself — *Accepted (architect, 2026-12-27; RUY-56 review); to be built*
+
+*Context.* Formatting needs an admin and the PIN. `ruya-devices` runs as `ruya-shell`, the same user as the shell. If polkit allowed that user udisks2's `modify-device`, any code of that user could erase a drive without the PIN. On a console started from USB it could also change the system disk's partitions. Over D-Bus there is also a gap between the last look at the drive and udisks opening it.
+
+*Decision.*
+1. `ruya-shell` gets no udisks2 `modify-device*` action. Mount, eject and power-off stay as they are. udisks2 and `ruya-devices` keep listing, mounting and unmounting.
+2. `ruya-drive-format@.service` is socket-activated (ADR-022 decision 4's socket pattern, `ruya-seqpacket`).
+   - The socket is `0660 root:ruya-shell`. The peer must be the `ruya-shell` uid. One format runs at a time.
+   - It runs as the system user `ruya-drives` with an empty capability set and no network.
+   - `DevicePolicy=closed` with only the `sd` and `mmc` block classes.
+   - A udev rule gives group `ruya-drives` to USB disks and SD cards only. The user is not in group `disk`, so internal disks stay closed to it.
+3. It is not bus-less: it must ask Profiles1 itself. `method_callers` gets exactly `ListProfiles`, `Properties.Get` and `VerifyAdmin` for `ruya-drives`. It owns no name and follows no signal.
+4. The request holds the device number, `diskseq`, size, filesystem, label, admin id and PIN. It never holds a path. Everything `ruya-devices` says is a claim that the helper checks again.
+5. One connection is one approval for one drive:
+   - The helper opens the disk, compares `diskseq` and size on that descriptor, applies the admin rule, and asks for the PIN last. It answers `accepted` or the refusal with attempts and wait.
+   - `ruya-devices` unmounts through udisks2 and sends `go`. A closed connection or no `go` in time means nothing was written.
+   - The helper then opens the disk exclusively (`O_EXCL`). The kernel refuses while any partition is mounted, used as swap or held, in any mount namespace. That refusal, not a list of mounts, protects the running system.
+6. The first descriptor stays open to the end, and every later open goes through it. It holds the block-device lock (`flock`) while writing, so udev and udisks2 do not probe a half-made drive.
+7. The helper clears the old signatures first, so no tool reads the old contents. `sfdisk` writes the table and `mkfs.exfat` makes the filesystem, both as children in the same sandbox. Neither path nor option comes from the caller.
+8. It reports `erased` false before its first write and true from then on, and at the end the new UUID. `ruya-devices` waits, with a limit, until udisks2 shows that UUID, then mounts it.
+
+*Consequences.*
+- `Devices1.Storage` does not change for the shell.
+- A compromised shell can still use a PIN it saw typed, format for an active admin who has no PIN, and delete files on FAT, exFAT and NTFS sticks it has mounted. It can no longer erase a drive without the approval.
+- On a console started from USB the udev group includes the system disk. Point 5 protects it from a request, not from a taken-over helper. That start is a test configuration today; the installer work (Phase 6) must settle it.
+- Cost: one small crate, one user, one udev rule, one baseline row, three bus lines.
+
+*Rejected.*
+- `UDISKS_SYSTEM=1` alone: it leaves the PIN bypass and the race.
+- Root: it could call every admin method on the bus.
+- Group `disk`: it opens the system disk.
+- The rule with a written limit: there is an affordable boundary.
