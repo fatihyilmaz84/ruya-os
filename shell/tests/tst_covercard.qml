@@ -221,6 +221,31 @@ Item {
             verify(!detail.visible)
         }
 
+        // The drive is back and the game is not on it: the pill stays, its line goes, and no later fade shows that line again.
+        function test_a_line_that_ends_before_unavailable_is_gone() {
+            Theme.motionFactor = 1.0
+            const card = make({ title: host.longTitle })
+            const pill = findChild(card, "artCardPill"), detail = findChild(card, "artCardDetail")
+            card.unavailable = true
+            card.detail = "On SANDISK"
+            card.detail = ""
+            compare([pill.visible, pill.opacity, detail.visible], [true, 1, false])
+            wait(0)
+            card.unavailable = false
+            compare([pill.visible, detail.visible], [true, false], "the pill fades alone")
+            tryVerify(() => !pill.visible, 1000)
+            // The same after a line that did fade.
+            card.unavailable = true
+            card.detail = "On SANDISK"
+            card.detail = ""                            // the two changes of a return, in the other order
+            card.unavailable = false
+            compare([detail.visible, detail.text], [true, "On SANDISK"])
+            tryVerify(() => !pill.visible && !detail.visible, 1000)
+            card.unavailable = true
+            card.unavailable = false
+            compare([pill.visible, detail.visible], [true, false])
+        }
+
         function test_the_one_line_form_draws_the_name_only() {
             const card = make({ width: 224, captionLines: 1, title: host.longTitle, detail: "3 discs" })
             const title = findChild(card, "artCardTitle")

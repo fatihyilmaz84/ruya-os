@@ -1025,10 +1025,14 @@ Item {
             quiet()
             comeBack()
             verify(GameDrives.settling(place) && !GameDrives.returning(place))
+            openGames()
+            const drawn = findChild(gameCard(), "artCardDetail")
             Library.mockSetRomPlace([quest], place, false)      // e2 is still there
             tryVerify(() => InstallationText.unavailable(Library.item(quest)))
             compare(InstallationText.romPlayReason(Library.item(quest)), "Connect SANDISK to play this game.")
+            compare([drawn.visible, drawn.text], [true, "On SANDISK"])
             tryVerify(() => !GameDrives.settling(place), GameDrives.settleWait.interval + 2000)
+            compare([drawn.visible, gameCard().stateText], [false, "Unavailable"], "the card names no drive that is there")
             compare(InstallationText.romPlayReason(Library.item(quest)), "This game is no longer on SANDISK.")
         }
         // The library never has them back: it is waited for once, and then said as it is.
@@ -1249,6 +1253,7 @@ Item {
                     tryVerify(() => find("page_appDetail") === null, 3000)
                 }
                 if (name === longName) {
+                    Library.mockRemoveItem(quest)          // the mock adds, it does not rename
                     Library.mockAddRom(quest, longTitle + " (Europe)", "vectrex", "")
                     Library.mockSetRomPlace([quest], place, false)
                     tryVerify(() => Library.item(quest).title.startsWith(longTitle))
@@ -1259,6 +1264,7 @@ Item {
                         focusGame(quest)
                         shoot("away-long" + shot[0])
                     }
+                    Library.mockRemoveItem(quest)
                     Library.mockAddRom(quest, "Mock Quest", "vectrex", "")
                     Library.mockSetRomPlace([quest], place, false)
                 }

@@ -24,12 +24,31 @@ CardBase {
     // 1: the one-line name of Home's rows (04 §5.7), 30 u under the art; the detail is not drawn.
     property int captionLines: 2
     readonly property bool detailShown: captionLines > 1 && (detail.length > 0 || detailLeaving)
-    // A line that ended with Unavailable: it is drawn until the pill's fade is over.
+    // A line that ended with Unavailable: it is drawn until the pill's fade is over. One that ended before (the drive is there and
+    // the game is not) goes at once, and no later fade brings it back.
     property string lastDetail
     property string lastTail
-    readonly property bool detailLeaving: detail === "" && lastDetail !== "" && awayFade.shown > 0
-    onDetailChanged: if (detail !== "") lastDetail = detail
+    readonly property bool detailLeaving: detail === "" && lastDetail !== "" && awayFade.leaving
+    onDetailChanged: {
+        if (detail !== "")
+            lastDetail = detail
+        else
+            Qt.callLater(forgetDetail)      // the pill's own change may come just after this one
+    }
     onDetailTailChanged: if (detailTail !== "") lastTail = detailTail
+    function forgetDetail() {
+        if (detail !== "" || awayFade.leaving)
+            return
+        lastDetail = ""
+        lastTail = ""
+    }
+    Connections {
+        target: card.awayFade
+        function onLeavingChanged() {
+            if (!card.awayFade.leaving)
+                Qt.callLater(card.forgetDetail)
+        }
+    }
     // A fixed line box: the font's own metrics differ between hosts.
     readonly property real lineBox: Math.round(Theme.typeCaption * Theme.lineFactor * u)
     readonly property real captionHeight: Theme.cardCoverCaption(captionLines) * u
