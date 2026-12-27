@@ -1,18 +1,22 @@
 # Appended to the bootc-image-builder config by scripts/make-disk.sh for anaconda-iso builds only
 # (qcow2/raw disks take their root size from [[customizations.filesystem]] instead).
 #
-# Why: the default kickstart is `autopart --nohome`, and Anaconda's autopart gives `/` at most
-# 70 GiB and, with --nohome, leaves the rest of the disk unused. Flatpak apps and games live in
-# /var on that root, so a 465 GB disk allowed ~64 GB of games (found on the Dell, 2026-11-06).
-# bootc-image-builder replaces its default kickstart with this one and then refuses generated
-# users, so the dev root key is added to it by scripts/bib-iso-config.py (the marker below).
-# Partition by hand instead: EFI (reqpart), a 2 GiB /boot, and / on the whole rest of the disk.
+# Which drive is erased is decided while the installer runs, by installer-disks.py (RUY-2404): the
+# %pre section runs it, and it writes the only drive commands into /tmp/ruya-disk.ks, or nothing.
+# No command that touches a drive belongs in this file (scripts/lint-installer-disks.ps1).
+# The partitions it writes are by hand, not Anaconda's automatic ones: those give `/` at most 70 GiB
+# and leave the rest of the disk unused, and Flatpak apps and games live in /var on that root (found
+# on the Dell, 2026-11-06). EFI (reqpart), a 2 GiB /boot, and / on the whole rest of the drive.
+#
+# bootc-image-builder replaces its default kickstart (which erases every drive) with this one and then
+# refuses generated users, so scripts/bib-iso-config.py puts the dev root key and the script in at the
+# two markers below. --erroronfail: a failed script ends the installer before it reads a partition.
 [customizations.installer.kickstart]
 contents = """
 # @ROOT_KEY@
-clearpart --all --initlabel --disklabel=gpt
-reqpart --add-boot
-part /boot --fstype=xfs --size=2048
-part / --fstype=xfs --grow
+%pre --interpreter=/usr/bin/python3 --erroronfail
+# @DISK_SCRIPT@
+%end
+%include /tmp/ruya-disk.ks
 reboot --eject
 """

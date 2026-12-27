@@ -165,7 +165,13 @@ The console watches its own temperatures and fans. Normal use shows nothing; a w
 ## 5. Installer, first boot, recovery
 
 ### 5.1 Installer
-- Phase 0–5: `bootc-image-builder` outputs (`qcow2`, `raw`, `anaconda-iso`) with a kickstart that does an unattended install to the largest disk. No user creation in Anaconda.
+- Phase 0–5: `bootc-image-builder` outputs (`qcow2`, `raw`, `anaconda-iso`). The installer ISO installs on **one internal drive, erases that drive only and touches no other** (RUY-2404). No user creation in Anaconda.
+  - The kickstart (`image/bib/iso-kickstart.toml`) runs `image/bib/installer-disks.py` as its `%pre` script and includes the file the script writes: `ignoredisk --only-use`, `clearpart --drives`, the boot drive and the partitions, all naming the one drive by a stable path (`/dev/disk/by-id`, else `by-path`). The file is written last. Without it the installer ends, and a failed script ends it too (`--erroronfail`).
+  - **Internal** drives are the SATA, NVMe, SAS, virtio and eMMC drives that are not removable, read-only, USB, iSCSI or Fibre Channel, not an SD card and have no parent the kernel calls removable (Thunderbolt). The drive the installer runs from is never offered; when the installer cannot tell which that is, it stops.
+  - A drive can take RuyaOS when it is internal, at least **40 GB** (`MIN_DISK_BYTES`), not a member of an assembled RAID or multipath set, and has a stable name.
+  - **A computer with exactly one internal drive** that can take RuyaOS installs without a question, as before. **With more than one internal drive** (also when only one of them can take it) the installer waits: a numbered list with size, model, the end of the serial number and what is on each drive, then `YES` typed for the one chosen. No default, no time limit, and it needs a keyboard. **With none** it says why.
+  - Every stop says that nothing was erased; Enter restarts the computer. Right before the file is written the drives are read again: the chosen path must still be the drive with that size, model and serial number.
+  - `scripts/lint-installer-disks.ps1` keeps drive commands out of the kickstart and refuses a `clearpart --all` that names no drive; `make-disk.sh` builds `qcow2`, `raw` and `anaconda-iso` only, because bootc-image-builder's own installer kickstart erases every drive.
 - Phase 6: a **controller-driven installer**. A live ISO boots the RuyaOS shell in "installer mode", where you pick a disk, encryption on or off, confirm, and the installer runs `bootc install to-disk`. This replaces the keyboard/mouse Anaconda UI.
 
 ### 5.2 First-boot setup (OOBE), run by the shell

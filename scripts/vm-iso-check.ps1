@@ -1,13 +1,21 @@
 # Lead-run VM check (T-178): install the installer ISO onto a blank scratch disk in QEMU, boot the
 # installed disk and require that it reaches the shell and greenboot's success with no manual step.
 #   .\scripts\vm-iso-check.ps1 [-Iso output\bootiso\install.iso] [-Disk output\iso-test.qcow2]
-#                              [-InstallTimeoutSec 1800] [-BootTimeoutSec 900] [-KeepDisk]
+#                              [-InstallTimeoutSec 1800] [-BootTimeoutSec 900] [-KeepDisk] [-ThreeDisks]
 # Steps: 1. blank 128G (sparse) qcow2  2. QEMU boots the ISO (it installs automatically and erases the disk;
 # the serial log ends with "Install finished" and -no-reboot makes QEMU exit)  3. smoke-test.ps1
 # -Disk ... -Persistent -Keep must print RUYA_BOOT_OK  4. over SSH: default.target, greenboot's
 # health check, the version. The scratch disk is deleted at the end, also on failure (-KeepDisk keeps it).
 # Takes about 10 minutes; not part of dev.ps1 test. Needs image/bib/config.toml's SSH key
 # (%USERPROFILE%\.ssh\ruyaos_dev) in the ISO, as for every VM check. Exits 0 when everything holds.
+#
+# -ThreeDisks (RUY-2404): the computer has three drives and the installer is a USB stick. Two of the
+# drives (output\iso-test-other1.qcow2 and -other2) hold a partition with a pattern. The check reads the
+# installer's "RUYA_DISK" lines on the serial port and types through the QEMU monitor: it requires a
+# question, exactly these three drives in the list (not the stick), goes back once from the
+# confirmation, then chooses the middle drive and types YES. The two other drive files must have the
+# same SHA-256 before and after, and the chosen one must boot alone. Screenshots of the list and the
+# confirmation: output\iso-disk-list.ppm and output\iso-disk-confirm.ppm.
 param(
     [string]$Iso = "output\bootiso\install.iso",
     [string]$Disk = "output\iso-test.qcow2",
@@ -17,7 +25,8 @@ param(
     [int]$DiskGiB = 128,
     [string]$QemuDir = "C:\Program Files\qemu",
     [string]$Key = (Join-Path $env:USERPROFILE ".ssh\ruyaos_dev"),
-    [switch]$KeepDisk
+    [switch]$KeepDisk,
+    [switch]$ThreeDisks
 )
 $ErrorActionPreference = "Continue"
 $Repo = Split-Path -Parent $PSScriptRoot
@@ -41,6 +50,8 @@ function Resolve-ScratchDisk([string]$Path, [string]$Root) {
     return $full
 }
 $diskFull = Resolve-ScratchDisk $Disk $Repo
+$others = @()
+if ($ThreeDisks) { $others = @("output\iso-test-other1.qcow2", "output\iso-test-other2.qcow2" | ForEach-Object { Resolve-ScratchDisk $_ $Repo }) }
 
 $qemu = Join-Path $QemuDir "qemu-system-x86_64.exe"
 $qemuImg = Join-Path $QemuDir "qemu-img.exe"
@@ -55,6 +66,71 @@ function Stop-Qemu { Get-Process qemu-system-x86_64 -ErrorAction SilentlyContinu
 
 if (Get-Process qemu-system-x86_64 -ErrorAction SilentlyContinue) { throw "a QEMU is already running; stop it first (one VM at a time)" }
 
+# A drive somebody would miss: an MBR with one partition of the given type, a pattern at its start.
+function New-OtherDisk([string]$Path, [byte]$PartitionType) {
+    $raw = "$Path.raw"
+    $bytes = New-Object byte[] (64MB)
+    $bytes[446 + 4] = $PartitionType
+    [BitConverter]::GetBytes([uint32]2048).CopyTo($bytes, 446 + 8)
+    [BitConverter]::GetBytes([uint32]100000).CopyTo($bytes, 446 + 12)
+    $bytes[510] = 0x55; $bytes[511] = 0xAA
+    for ($i = 1MB; $i -lt 1MB + 64KB; $i++) { $bytes[$i] = ($i % 251) }
+    [IO.File]::WriteAllBytes($raw, $bytes)
+    Remove-Item $Path -ErrorAction SilentlyContinue
+    & $qemuImg convert -f raw -O qcow2 $raw $Path
+    & $qemuImg resize -f qcow2 $Path 64G | Out-Null
+    Remove-Item $raw
+    if (-not (Test-Path $Path)) { throw "could not create $Path" }
+}
+
+function Get-DiskHashes { @($others | ForEach-Object { (Get-FileHash -Algorithm SHA256 $_).Hash }) }
+
+function Send-Monitor([string[]]$Commands) {
+    $client = New-Object System.Net.Sockets.TcpClient("127.0.0.1", 4445)
+    try {
+        $stream = $client.GetStream()
+        foreach ($command in $Commands) {
+            $line = [Text.Encoding]::ASCII.GetBytes("$command`n")
+            $stream.Write($line, 0, $line.Length)
+            Start-Sleep -Milliseconds 400
+        }
+    } finally { $client.Close() }
+}
+
+# Waits for the Nth "RUYA_DISK <word> ..." line and returns what follows the word. A stop, or an
+# installer that did not ask, ends the check at once.
+function Wait-DiskLine($Vm, [string]$Word, [int]$Count) {
+    $deadline = (Get-Date).AddSeconds(900)
+    while ((Get-Date) -lt $deadline -and -not $Vm.HasExited) {
+        $t = Get-Content $installLog -Raw -ErrorAction SilentlyContinue
+        if ($t -match "RUYA_DISK (stop|auto)[^\r\n]*") { throw "the installer did not ask: $($Matches[0])" }
+        $found = @([regex]::Matches("$t", "RUYA_DISK $Word ([^\r\n]*)[\r\n]"))
+        if ($found.Count -ge $Count) { Start-Sleep -Seconds 1; return $found[$Count - 1].Groups[1].Value.Trim() }
+        Start-Sleep -Seconds 2
+    }
+    throw "no line 'RUYA_DISK $Word' number $Count in $installLog"
+}
+
+# The person at the screen: list, back from the confirmation once, then the middle drive and YES.
+function Select-TargetDisk($Vm) {
+    $list = Wait-DiskLine $Vm "ask" 1
+    Write-Host "drives offered: $list"
+    $offered = @{}
+    foreach ($entry in $list -split " ") { $number, $serial = $entry -split "="; $offered[$serial] = $number }
+    if ((@($offered.Keys | Sort-Object) -join ",") -ne "OTHER1,OTHER2,TARGET") { throw "the list must hold the three drives and not the stick: $list" }
+    $shots = (Join-Path $Repo "output").Replace('\', '/')
+    $number = $offered["TARGET"]
+    Send-Monitor "screendump $shots/iso-disk-list.ppm", "sendkey $number", "sendkey ret"
+    Wait-DiskLine $Vm "confirm" 1 | Out-Null
+    Send-Monitor "screendump $shots/iso-disk-confirm.ppm", "sendkey ret"
+    Wait-DiskLine $Vm "ask" 2 | Out-Null
+    Send-Monitor "sendkey $number", "sendkey ret"
+    Wait-DiskLine $Vm "confirm" 2 | Out-Null
+    Send-Monitor "sendkey shift-y", "sendkey shift-e", "sendkey shift-s", "sendkey ret"
+    $chosen = Wait-DiskLine $Vm "chosen" 1
+    if ($chosen -ne "TARGET") { throw "the installer chose '$chosen', not TARGET" }
+}
+
 $report = [ordered]@{}
 $ok = $false
 try {
@@ -62,16 +138,33 @@ try {
     Remove-Item $diskFull, $installLog -ErrorAction SilentlyContinue
     & $qemuImg create -f qcow2 $diskFull ${DiskGiB}G | Out-Null
     if (-not (Test-Path $diskFull)) { throw "could not create $diskFull" }
+    if ($ThreeDisks) {
+        New-OtherDisk $others[0] 0x07
+        New-OtherDisk $others[1] 0x83
+        $before = Get-DiskHashes
+    }
 
     # 2. install. The disk is blank, so UEFI falls through to the ISO. No monitor or port forward:
     # the install needs no network, and smoke-test.ps1 uses those ports for the boot afterwards.
+    if ($ThreeDisks) {
+        # The stick first in the boot order; the chosen drive between the two others.
+        $media = @("-device", "qemu-xhci",
+            "-drive", "file=$isoFull,if=none,id=stick,format=raw,readonly=on",
+            "-device", "usb-storage,drive=stick,removable=on,bootindex=0")
+        $number = 0
+        foreach ($d in @($others[0], "RUYA-OTHER1"), @($diskFull, "RUYA-TARGET"), @($others[1], "RUYA-OTHER2")) {
+            $number++
+            $media += "-drive", "file=$($d[0]),if=none,id=d$number,format=qcow2", "-device", "virtio-blk-pci,drive=d$number,serial=$($d[1])"
+        }
+        $media += "-monitor", "tcp:127.0.0.1:4445,server,nowait"
+    } else {
+        $media = @("-drive", "file=$diskFull,if=virtio,format=qcow2", "-drive", "file=$isoFull,media=cdrom,readonly=on", "-device", "qemu-xhci")
+    }
     $args1 = @(
         "-machine", "q35", "-accel", "whpx,kernel-irqchip=off", "-cpu", "max", "-smp", "4", "-m", "4096",
-        "-drive", "if=pflash,format=raw,readonly=on,file=$ovmf",
-        "-drive", "file=$diskFull,if=virtio,format=qcow2",
-        "-drive", "file=$isoFull,media=cdrom,readonly=on",
+        "-drive", "if=pflash,format=raw,readonly=on,file=$ovmf") + $media + @(
         "-device", "virtio-vga", "-display", "none",
-        "-device", "qemu-xhci", "-device", "usb-kbd",
+        "-device", "usb-kbd",
         "-nic", "user,model=virtio-net-pci",
         "-serial", "file:$installLog",
         "-no-reboot"
@@ -79,6 +172,7 @@ try {
     $vm = Start-Process -FilePath $qemu -ArgumentList $args1 -PassThru -WindowStyle Hidden
     Write-Host "installing: QEMU pid $($vm.Id), up to $InstallTimeoutSec s ($installLog)"
     $start = Get-Date
+    if ($ThreeDisks) { Select-TargetDisk $vm }
     $deadline = $start.AddSeconds($InstallTimeoutSec)
     $finished = $false
     while ((Get-Date) -lt $deadline) {
@@ -94,6 +188,13 @@ try {
     Stop-Qemu
     Write-Host $report["install"]
     if (-not $finished) { throw "install did not finish; see $installLog" }
+
+    if ($ThreeDisks) {
+        $same = ((Get-DiskHashes) -join " ") -eq ($before -join " ")
+        $report["others"] = if ($same) { "both other drives unchanged (SHA-256)" } else { "A DRIVE NOBODY CHOSE WAS WRITTEN TO" }
+        Write-Host $report["others"]
+        if (-not $same) { throw $report["others"] }
+    }
 
     # 3. first boot of the installed disk: persistent (the first boots write to it), VM kept for SSH.
     & (Join-Path $PSScriptRoot "smoke-test.ps1") -Disk $diskFull -Persistent -Keep -TimeoutSec $BootTimeoutSec
@@ -139,11 +240,12 @@ try {
     Write-Host "FAILED: $_"
 } finally {
     Stop-Qemu
-    if (-not $KeepDisk) { Remove-Item $diskFull -ErrorAction SilentlyContinue; Write-Host "deleted $diskFull" }
+    if (-not $KeepDisk) { foreach ($d in @($diskFull) + $others) { Remove-Item $d -ErrorAction SilentlyContinue; Write-Host "deleted $d" } }
 }
 
 Write-Host ""
 Write-Host "vm-iso-check: install=$($report['install']); boot=$($report['boot']); greenboot=$($report['greenboot']); root=$($report['varsize'])"
+if ($ThreeDisks) { Write-Host "vm-iso-check: others=$($report['others'])" }
 if ($ok) { Write-Host "ISO CHECK PASSED"; exit 0 }
 Write-Host "ISO CHECK FAILED"
 exit 1
