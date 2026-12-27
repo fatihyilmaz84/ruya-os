@@ -570,7 +570,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+267"/>
+        <location filename="../qml/AppDetailPage.qml" line="+268"/>
         <source>App options</source>
         <translation>App options</translation>
     </message>
@@ -3702,8 +3702,24 @@ This can&apos;t be undone.</translation>
         <source>The drive can&apos;t be written to.</source>
         <translation>The drive can&apos;t be written to.</translation>
     </message>
+    <message numerus="yes">
+        <location line="+19"/>
+        <source>%n game(s) were moved.</source>
+        <translation>
+            <numerusform>%n game was moved.</numerusform>
+            <numerusform>%n games were moved.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+0"/>
+        <source>%n game(s) were added.</source>
+        <translation>
+            <numerusform>%n game was added.</numerusform>
+            <numerusform>%n games were added.</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="+20"/>
+        <location line="+6"/>
         <source>The move did not finish</source>
         <translation>The move did not finish</translation>
     </message>
@@ -3739,7 +3755,7 @@ This can&apos;t be undone.</translation>
         <translation>No games added</translation>
     </message>
     <message numerus="yes">
-        <location line="+13"/>
+        <location line="+15"/>
         <source>%n not moved</source>
         <comment>Games that a move left where they were</comment>
         <translation>
@@ -5002,12 +5018,12 @@ This can&apos;t be undone.</translation>
     <name>ImportSheet</name>
     <message>
         <location filename="../qml/ImportSheet.qml" line="+128"/>
-        <location line="+600"/>
+        <location line="+603"/>
         <source>USB drive</source>
         <translation>USB drive</translation>
     </message>
     <message>
-        <location line="-584"/>
+        <location line="-587"/>
         <source>Needs a system</source>
         <translation>Needs a system</translation>
     </message>
@@ -5098,7 +5114,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
-        <location line="+835"/>
+        <location line="+842"/>
         <source>and %n more</source>
         <translation>
             <numerusform>and %n more</numerusform>
@@ -5106,7 +5122,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="-828"/>
+        <location line="-835"/>
         <source>%n file(s) can&apos;t be imported.</source>
         <translation>
             <numerusform>%n file can&apos;t be imported.</numerusform>
@@ -5245,20 +5261,20 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+490"/>
+        <location line="+493"/>
         <location line="+191"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-680"/>
+        <location line="-683"/>
         <location line="+18"/>
-        <location line="+820"/>
+        <location line="+827"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-836"/>
+        <location line="-843"/>
         <location line="+12"/>
         <location line="+3"/>
         <source>Select</source>
@@ -5291,17 +5307,17 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+656"/>
+        <location line="+659"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
     <message>
-        <location line="-512"/>
+        <location line="-515"/>
         <source>Follow it in ROM Manager.</source>
         <translation>Follow it in ROM Manager.</translation>
     </message>
     <message>
-        <location line="+304"/>
+        <location line="+307"/>
         <source>Looking at the drive…</source>
         <translation>Looking at the drive…</translation>
     </message>
@@ -5323,12 +5339,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+31"/>
-        <location line="+237"/>
+        <location line="+241"/>
         <source>Show problems</source>
         <translation>Show problems</translation>
     </message>
     <message>
-        <location line="-203"/>
+        <location line="-207"/>
         <source>To copy</source>
         <translation>To copy</translation>
     </message>
@@ -5351,9 +5367,15 @@ This can&apos;t be undone.</translation>
         <translation>Games that need a system wait in ROM Manager until you pick one.</translation>
     </message>
     <message>
-        <location line="+27"/>
+        <location line="+28"/>
         <source>Can&apos;t be imported</source>
         <translation>Can&apos;t be imported</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>%1 · %2 / %3</source>
+        <comment>A list&apos;s title, the focused row&apos;s place and the number of rows</comment>
+        <translation>%1 · %2 / %3</translation>
     </message>
     <message>
         <location line="+99"/>
@@ -5644,7 +5666,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>JobResult</name>
     <message>
-        <location filename="../qml/JobResult.qml" line="+36"/>
+        <location filename="../qml/JobResult.qml" line="+37"/>
         <source>Result</source>
         <comment>Title: what a move or a search for games did</comment>
         <translation>Result</translation>
@@ -5695,6 +5717,11 @@ This can&apos;t be undone.</translation>
         <location line="+0"/>
         <source>Not added</source>
         <translation>Not added</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Other games may not have been moved either.</source>
+        <translation>Other games may not have been moved either.</translation>
     </message>
     <message>
         <location line="+37"/>
@@ -6735,8 +6762,9 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+48"/>
-        <source>%1 is in Notifications</source>
-        <translation>%1 is in Notifications</translation>
+        <source>In Notifications: %1</source>
+        <comment>%1 is a button there, such as Details</comment>
+        <translation>In Notifications: %1</translation>
     </message>
 </context>
 <context>
@@ -7288,17 +7316,17 @@ This can&apos;t be undone.</translation>
         <translation>Whose PIN?</translation>
     </message>
     <message>
-        <location line="+82"/>
+        <location line="+85"/>
         <source>Enter an admin&apos;s PIN</source>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+42"/>
         <source>Enter %1&apos;s PIN</source>
         <translation>Enter %1&apos;s PIN</translation>
     </message>
     <message>
-        <location line="+113"/>
+        <location line="+112"/>
         <source>PINs don&apos;t match</source>
         <translation>PINs don&apos;t match</translation>
     </message>
@@ -7316,7 +7344,7 @@ This can&apos;t be undone.</translation>
         <translation>Could not sign in (%1).</translation>
     </message>
     <message>
-        <location line="-270"/>
+        <location line="-273"/>
         <source>Enter PIN for %1</source>
         <translation>Enter PIN for %1</translation>
     </message>
@@ -7326,7 +7354,7 @@ This can&apos;t be undone.</translation>
         <translation>Confirm PIN</translation>
     </message>
     <message>
-        <location line="+506"/>
+        <location line="+516"/>
         <source>Too many attempts. Try again in %1 s.</source>
         <translation>Too many attempts. Try again in %1 s.</translation>
     </message>
@@ -8307,7 +8335,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ProblemList</name>
     <message>
-        <location filename="../qml/ProblemList.qml" line="+87"/>
+        <location filename="../qml/ProblemList.qml" line="+88"/>
         <source>Details: %1</source>
         <translation>Details: %1</translation>
     </message>
@@ -8476,7 +8504,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Profiles</name>
     <message>
-        <location filename="../src/profiles/Profiles.cpp" line="+210"/>
+        <location filename="../src/profiles/Profiles.cpp" line="+211"/>
         <source>Guest</source>
         <translation>Guest</translation>
     </message>
@@ -9943,11 +9971,6 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <source>The search did not finish</source>
-        <translation>The search did not finish</translation>
-    </message>
-    <message>
-        <location line="+0"/>
         <source>Search</source>
         <comment>Noun: the search for games on a drive</comment>
         <translation>Search</translation>
@@ -10703,24 +10726,24 @@ This can&apos;t be undone.</translation>
 <context>
     <name>SystemPane</name>
     <message>
-        <location filename="../qml/SystemPane.qml" line="+149"/>
+        <location filename="../qml/SystemPane.qml" line="+150"/>
         <source>The console is too hot. Apps are closed and it turns off if it does not cool down.</source>
         <translation>The console is too hot. Apps are closed and it turns off if it does not cool down.</translation>
     </message>
     <message>
         <location line="+19"/>
-        <location line="+356"/>
+        <location line="+357"/>
         <source>Beta</source>
         <translation>Beta</translation>
     </message>
     <message>
-        <location line="-356"/>
-        <location line="+355"/>
+        <location line="-357"/>
+        <location line="+356"/>
         <source>Stable</source>
         <translation>Stable</translation>
     </message>
     <message>
-        <location line="-350"/>
+        <location line="-351"/>
         <source>Last checked %1</source>
         <translation>Last checked %1</translation>
     </message>
@@ -10800,7 +10823,7 @@ This can&apos;t be undone.</translation>
         <translation>Roll back now</translation>
     </message>
     <message>
-        <location line="+109"/>
+        <location line="+110"/>
         <source>The previous version starts after the next restart.</source>
         <translation>The previous version starts after the next restart.</translation>
     </message>
@@ -10871,7 +10894,7 @@ This can&apos;t be undone.</translation>
         <translation>Only an admin can do this.</translation>
     </message>
     <message>
-        <location line="-224"/>
+        <location line="-225"/>
         <source>The console is warm. Nothing needs to be done.</source>
         <translation>The console is warm. Nothing needs to be done.</translation>
     </message>
@@ -10881,7 +10904,7 @@ This can&apos;t be undone.</translation>
         <translation>The console is running hot. Visual effects are reduced until it cools down.</translation>
     </message>
     <message>
-        <location line="+237"/>
+        <location line="+238"/>
         <source>Language</source>
         <translation>Language</translation>
     </message>

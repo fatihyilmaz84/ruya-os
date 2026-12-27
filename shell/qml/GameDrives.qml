@@ -355,7 +355,7 @@ QtObject {
     function stop(job, quiet) {
         if (!watched.some(w => w.job === job.id && w.stop !== 0))       // asked already
             watched = watched.concat([{ job: job.id, by: Profiles.activeProfile, name: "", stop: GameData.cancelJob(job.id) }])
-        if (quiet)
+        if (quiet && seen[job.id] !== "told")
             mark(job.id, "quiet")
     }
     function mark(id, how) {

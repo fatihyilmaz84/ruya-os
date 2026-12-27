@@ -257,7 +257,7 @@ QtObject {
 
     // The footer of a toast whose item has actions: where to find them (RUY-413).
     function linkFooter(actions) {
-        return actions && actions.length > 0 ? qsTr("%1 is in Notifications").arg(actions[0].label) : ""
+        return actions && actions.length > 0 ? qsTr("In Notifications: %1", "%1 is a button there, such as Details").arg(actions[0].label) : ""
     }
 
     // A run of white space, line separators and control characters is one space: a toast's words come partly from

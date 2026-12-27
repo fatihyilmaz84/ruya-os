@@ -1015,9 +1015,11 @@ void MockGameDataBackend::move(quint64 call, const QVariantMap &filter, const QS
                 m_steps.append({at(finished, QStringLiteral("ok"), QString(), bytes, counts), going.mid(firstBatch.size())});
                 m_jobProblems.insert(job, problems);
             } else {
+                const QStringList there = going.mid(0, m_move.value(QStringLiteral("moved")).toInt());
                 JobCounts failed;
                 failed.problems = quint32(more.size());
-                m_steps.append({at(finished, QStringLiteral("failed"), m_jobFailure, bytes * 15 / 100, failed), {}});
+                failed.moved = quint32(there.size());
+                m_steps.append({at(finished, QStringLiteral("failed"), m_jobFailure, bytes * 15 / 100, failed), there});
                 m_jobProblems.insert(job, more);
             }
             m_jobTarget = location;

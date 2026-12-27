@@ -158,7 +158,7 @@ SettingsPane {
                              count > 0 ? { briefName: qsTr("%n game(s)", "", count), briefDetail: Storage.formatBytes(record.bytes ?? 0) } : {}))
         const result = running || !drive.connected ? null : GameDrives.result(drive.location)
         if (result && result.status === "failed")
-            rows.push(subRow(drive, "result", qsTr("The search did not finish"), "", { briefName: qsTr("Search", "Noun: the search for games on a drive"), briefDetail: qsTr("Not finished") }))
+            rows.push(subRow(drive, "result", GameDriveText.resultTitle(result), "", { briefName: qsTr("Search", "Noun: the search for games on a drive"), briefDetail: qsTr("Not finished") }))
         else if (result)
             rows.push(subRow(drive, "result", qsTr("%n game(s) were not added", "", result.problems), "",
                              { briefName: qsTr("%n game(s)", "", result.problems), briefDetail: qsTr("Not added") }))

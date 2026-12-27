@@ -300,11 +300,16 @@ QtObject {
     function doneBy(job) {
         return isMove(job) ? job.moved : job.added
     }
-    // Why it ended before it was done; "" for one that ended "ok" (the ROM Manager says the same words).
+    // Why it ended before it was done, and how many games it moved or added by then; "" for one that ended "ok". The reasons are
+    // the ROM Manager's too; a stop and a pull have the number in their sentence.
     function ended(job) {
-        return job.state === "finished" ? ImportWords.ended(job.kind, job.status, job.reason, doneBy(job)) : ""
+        const why = job.state === "finished" ? ImportWords.ended(job.kind, job.status, job.reason, doneBy(job)) : ""
+        if (why === "" || doneBy(job) === 0 || job.status === "cancelled" || job.reason === "drive-gone")
+            return why
+        return why + " " + (isMove(job) ? qsTr("%n game(s) were moved.", "", job.moved) : qsTr("%n game(s) were added.", "", job.added))
     }
-    // The title of its result and of its notification, and their kind ("success", "info" or "warning").
+    // The title of its result and of its notification, and their kind ("success", "info" or "warning"): a warning when a game was
+    // left behind, too. A stop was the player's own.
     function resultTitle(job) {
         if (job.status !== "ok")
             return isMove(job) ? qsTr("The move did not finish") : qsTr("The search did not finish")
@@ -313,7 +318,9 @@ QtObject {
         return job.added > 0 ? qsTr("%n game(s) added", "", job.added) : qsTr("No games added")
     }
     function resultKind(job) {
-        return job.status === "ok" ? (doneBy(job) > 0 ? "success" : "info") : job.status === "cancelled" ? "info" : "warning"
+        if (job.status === "cancelled")
+            return "info"
+        return job.status !== "ok" || job.problems > 0 ? "warning" : doneBy(job) > 0 ? "success" : "info"
     }
     // "To SANDISK", of a check "SANDISK".
     function resultPlace(job, drive) {

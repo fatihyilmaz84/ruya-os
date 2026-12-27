@@ -12,8 +12,9 @@ import RuyaShell
 //   phase              "loading", "ok", "failed" (it can't be read now: open() again) or "gone" (no longer kept)
 //   problems           JobProblems' records, at most 16; nameOf(record), reasonOf(record), detailsOf(record)
 //   glyph, warns       the header's glyph, and whether it is drawn as a warning
-//   title, lines       the header's title, and the lines under it: { text, warn }
+//   title, lines       the header's title, and the lines under it: { text, warn, whole }; `whole`: never cut
 //   listTitle          the label over the problems
+//   rest               the line under them, "" for none: what a move that ended early says nothing of
 QtObject {
     id: result
 
@@ -39,20 +40,20 @@ QtObject {
             return []
         const small = Theme.uiScale >= 2        // little room (04 §5.6, §5.18)
         const out = []
-        if (!complete)
-            out.push({ text: GameDriveText.ended(told), warn: warns })
         const where = [GameDriveText.resultPlace(told, drive)]
+        if (!complete)      // with no room for the place's own line it names the drive too
+            out.push({ text: (small ? where : []).concat(GameDriveText.ended(told)).join(" · "), warn: warns, whole: true })
         const bytes = move ? told.bytesMoved : told.bytesAdded
         if (bytes > 0)
             where.push(Storage.formatBytes(bytes))
         where.push(Notifications.ageText(told.finished * 1000, now))
         // The place gives way first; of a move that is done, how many stayed: the list under it says it too.
         if (!small || (move && complete))
-            out.push({ text: where.join(" · "), warn: false })
+            out.push({ text: where.join(" · "), warn: false, whole: false })
         if (move) {
             // After a stop or a failure the numbers are the least it can be: nothing is said of the games that stayed.
             if (complete && told.problems > 0 && !small)
-                out.push({ text: qsTr("%n game(s) stay where they were", "", told.problems), warn: false })
+                out.push({ text: qsTr("%n game(s) stay where they were", "", told.problems), warn: false, whole: false })
             return out
         }
         const counts = []
@@ -61,7 +62,7 @@ QtObject {
         if (told.duplicates > 0)
             counts.push(qsTr("%n already in the library", "Games a check found that the library has already", told.duplicates))
         if (counts.length > 0)
-            out.push({ text: counts.join(" · "), warn: false })
+            out.push({ text: counts.join(" · "), warn: false, whole: false })
         return out
     }
     readonly property int total: told ? told.problems + told.duplicates : 0
@@ -69,6 +70,7 @@ QtObject {
     readonly property string listTitle: move
         ? (more ? qsTr("Not moved · showing %1 of %2", "%1 and %2 are numbers of games").arg(problems.length).arg(total) : qsTr("Not moved"))
         : more ? qsTr("Not added · showing %1 of %2", "%1 and %2 are numbers of files").arg(problems.length).arg(total) : qsTr("Not added")
+    readonly property string rest: move && !complete ? qsTr("Other games may not have been moved either.") : ""
 
     function open(id) {
         jobId = id

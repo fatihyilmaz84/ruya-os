@@ -608,7 +608,7 @@ FocusScope {
 
     // ---- geometry (pixels): the sheet 1296 u wide (capped by the screen minus `spaceXl` each side), from the top
     // safe-area edge, as high as its content up to the hint bar's band (54 to 962 at 1080p), as the access picker ----
-    readonly property real padding: Theme.spaceXl * u
+    readonly property real padding: (forResult && Theme.uiScale >= 2 ? Theme.spaceL : Theme.spaceXl) * u     // a result needs the room (04 §5.18)
     readonly property real sheetWidth: Math.min(1296 * u, width - 2 * Theme.spaceXl * u) // token-ok: the import sheet's width, 04 §5.6
     readonly property real bandTop: Theme.bandTop(height)
     readonly property real bandBottom: Theme.bandBottom(height, u)
@@ -699,8 +699,8 @@ FocusScope {
                         objectName: "importSheetResultLine"
                         width: headerText.width
                         elide: Text.ElideRight
-                        wrapMode: modelData.warn ? Text.Wrap : Text.NoWrap      // why it ended early is always whole
-                        maximumLineCount: modelData.warn ? 2 : 1
+                        wrapMode: modelData.whole ? Text.Wrap : Text.NoWrap     // why it ended early
+                        maximumLineCount: modelData.whole ? 2 : 1
                         textFormat: Text.PlainText      // a drive's label
                         text: modelData.text
                         color: modelData.warn ? Theme.warningText : Theme.text
@@ -1008,14 +1008,18 @@ FocusScope {
 
                 GroupLabel {
                     id: problemsLabel
+                    objectName: "importSheetProblemsLabel"
                     u: sheet.u
-                    text: sheet.showsResult ? sheet.outcome.listTitle : qsTr("Can't be imported")
+                    readonly property string words: sheet.showsResult ? sheet.outcome.listTitle : qsTr("Can't be imported")
+                    // Rows that no peek announces: the focused one's place among them does.
+                    text: !problemList.scrolls || problemList.peeks ? words
+                        : qsTr("%1 · %2 / %3", "A list's title, the focused row's place and the number of rows").arg(words).arg(problemList.currentIndex + 1).arg(problemList.count)
                 }
                 ProblemList {
                     id: problemList
                     objectName: "importSheetProblemList"
                     prefix: "importSheet"
-                    Accessible.name: problemsLabel.text
+                    Accessible.name: problemsLabel.words
                     width: parent.width
                     u: sheet.u
                     shown: sheet.shown
@@ -1033,11 +1037,11 @@ FocusScope {
                 Text {
                     id: moreLine
                     objectName: "importSheetProblemsMore"
-                    visible: !sheet.showsResult && sheet.problemsMore > 0
+                    visible: text !== ""
                     x: Theme.spaceL * sheet.u
                     width: parent.width - 2 * Theme.spaceL * sheet.u
                     textFormat: Text.PlainText
-                    text: qsTr("and %n more", "", sheet.problemsMore)
+                    text: sheet.showsResult ? sheet.outcome.rest : sheet.problemsMore > 0 ? qsTr("and %n more", "", sheet.problemsMore) : ""
                     color: Theme.text
                     font.pixelSize: Theme.typeCaption * sheet.u
                 }

@@ -100,7 +100,8 @@ public:
     // and `bytes` for games the collection does not hold. An empty map ends it.
     void setCheck(const QVariantMap &check) { m_check = check; }
     // The next moves also could not move this, whether they end "ok" or fail: `problems` (JobProblems' records) and `total` (how
-    // many there are, when more than those). An empty map ends it.
+    // many there are, when more than those). `moved`: how many games are at the target when one fails, 0 if not given. An empty
+    // map ends it.
     void setMove(const QVariantMap &move) { m_move = move; }
     // The entries that are open in an app: Move of one of them is "in-use".
     void setOpen(const QStringList &ids) { m_open = ids; }

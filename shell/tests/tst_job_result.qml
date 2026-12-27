@@ -165,7 +165,7 @@ Item {
             if (!page())
                 openPage()
             page().showResult(id)
-            tryVerify(() => sheet().shown && sheet().view === state, 3000, state)
+            tryVerify(() => sheet().visible && sheet().shown && sheet().view === state, 3000, state)
         }
         function close() {
             keyClick(Qt.Key_Escape)
@@ -176,9 +176,9 @@ Item {
         // ---- the sheet ----
         function test_a_move_that_is_done_data() {
             return [{ tag: "all moved", title: "2 games moved", place: "To SANDISK · ", glyph: "check_circle", state: "resultNone", says: "There were no problems." },
-                    { tag: "some stayed", total: 20, title: "2 games moved", place: "To SANDISK · ", stay: "20 games stay where they were", glyph: "check_circle",
+                    { tag: "some stayed", total: 20, title: "2 games moved", place: "To SANDISK · ", stay: "20 games stay where they were", glyph: "warning",
                       state: "result", list: "Not moved · showing 10 of 20" },
-                    { tag: "none moved", fill: 1, title: "No games moved", place: "To SANDISK · ", stay: "2 games stay where they were", glyph: "info",
+                    { tag: "none moved", fill: 1, title: "No games moved", place: "To SANDISK · ", stay: "2 games stay where they were", glyph: "warning",
                       state: "result", list: "Not moved" },
                     { tag: "to the console", home: true, title: "2 games moved", place: "To this console · ", glyph: "check_circle", state: "resultNone",
                       says: "There were no problems." },
@@ -198,7 +198,8 @@ Item {
             compare(part("importSheetTitle").text, data.title)
             verify(lines()[0].startsWith(data.place), lines()[0])
             compare(lines().slice(1), data.stay ? [data.stay] : [])
-            compare([part("importSheetIcon").name, sheet().outcome.warns], [data.glyph, false])
+            compare([part("importSheetIcon").name, sheet().outcome.rest], [data.glyph, ""])
+            verify(!part("importSheetProblemsMore").visible, "it went through its whole list")
             if (data.list) {
                 compare(sheet().outcome.listTitle, data.list)
                 tryVerify(() => part("importSheetProblem_0").activeFocus)
@@ -236,10 +237,33 @@ Item {
             compare(lines()[0], data.says)
             compare(lines().length, 2)
             verify(lines()[1].startsWith("To SANDISK · "))
+            compare(sheet().outcome.rest, "Other games may not have been moved either.")
+            compare(part("importSheetProblemsMore").visible && part("importSheetProblems").visible, !stopped, "under the list, when there is one")
             compare([sheet().outcome.glyph, sheet().outcome.lines[0].warn], stopped ? ["info", false] : ["warning", true])
             compare(sheet().outcome.listTitle, "Not moved")
             if (stopped)
                 verify(!part("importSheetMessageText").visible, "not \"There were no problems\" after a stop")
+        }
+
+        // Each early end says how many games were moved by then, once; none is no number.
+        function test_an_early_end_says_how_many_data() {
+            const out = []
+            for (const kind of ["rom-move", "rom-check"]) {
+                for (const reason of ["interrupted", "drive-gone", "drive-read-only", "collection-failed", "brand-new-reason", "cancelled"])
+                    out.push({ tag: kind + " " + reason, kind: kind, reason: reason })
+            }
+            return out
+        }
+        function test_an_early_end_says_how_many(data) {
+            const job = n => ({ kind: data.kind, state: "finished", status: data.reason === "cancelled" ? "cancelled" : "failed", reason: data.reason, moved: n, added: n })
+            const says = data.kind === "rom-move" ? "moved" : "added"
+            for (const [n, words] of [[1, "1 game was " + says + "."], [3, "3 games were " + says + "."]]) {
+                const text = GameDriveText.ended(job(n))
+                compare(text.split(words).length, 2, text)
+                verify(text.endsWith(" " + words), text)
+            }
+            if (data.reason !== "cancelled" && data.reason !== "drive-gone")
+                verify(!/[0-9]/.test(GameDriveText.ended(job(0))), GameDriveText.ended(job(0)))
         }
 
         // The nine codes of the contract and one it may get later, in the rows at the biggest size: whole, and never the bare code.
@@ -282,7 +306,7 @@ Item {
         function test_why_it_ended_early_is_whole_data() {
             const out = []
             for (const language of ["en", "tr"]) {
-                for (const reason of ["interrupted", "drive-gone", "drive-read-only", "collection-failed", "brand-new-reason"])
+                for (const reason of ["interrupted", "drive-gone", "drive-read-only", "collection-failed", "brand-new-reason", "cancelled"])
                     out.push({ tag: language + " " + reason, language: language, reason: reason })
             }
             return out
@@ -294,16 +318,44 @@ Item {
             DeviceSettings.language = data.language
             Display.setUiScale(200)
             tryCompare(Theme, "uiScale", 2)
-            GameData.mockSetMove({ problems: ["no-space", "in-use"].map(problem) })
-            GameData.mockJobFailure(data.reason)
-            show(run("to"), "result")
-            const why = part("importSheetResultLine"), row = part("importSheetProblem_0"), list = part("importSheetProblemList")
-            compare(why.text, lines()[0])
+            GameData.mockSetMove({ problems: ["no-space", "in-use"].map(problem), moved: 1 })
+            const stopped = data.reason === "cancelled"
+            GameData.mockJobFailure(stopped ? "" : data.reason)
+            const id = hold("to")
+            if (stopped)
+                GameData.cancelJob(id)
+            finish(id)
+            show(id, stopped ? "resultNone" : "result")
+            const why = part("importSheetResultLine")
+            compare([why.text, lines().length], [lines()[0], 1])
             verify(!why.truncated, why.text)
+            verify(why.text.includes("My very long drive name 123456"), "the drive is named: " + why.text)
+            if (stopped)
+                return
+            const row = part("importSheetProblem_0"), list = part("importSheetProblemList")
+            verify(part("importSheetProblemsMore").visible && !part("importSheetProblemsMore").truncated)
+            // No peek fits under it: the title says where the focus is.
+            const title = data.language === "en" ? "Not moved · " : "Taşınmayanlar · "
+            const label = () => findChild(part("importSheetProblems"), "importSheetProblemsLabel").text
+            compare(label(), title + "1 / 2")
+            compare(list.height, row.height, "nor a few pixels of the next row")
             tryVerify(() => row.activeFocus, 2000)
             const at = row.mapToItem(list, 0, 0).y
             verify(at >= -0.5 && at + row.height <= list.height + 0.5, "the first row is whole under it: " + [at, row.height, list.height])
             verifyInside()
+            keyClick(Qt.Key_Down)
+            tryVerify(() => part("importSheetProblem_1").activeFocus, 2000)
+            compare(label(), title + "2 / 2")
+        }
+        // A peek that shows enough of the next row says it already.
+        function test_a_list_that_peeks_has_no_place() {
+            start()
+            GameData.mockSetMove({ problems: codes.map(problem) })
+            show(run("to"), "result")
+            const list = part("importSheetProblemList")
+            verify(list.scrolls && list.peeks)
+            verify(list.height - list.wholeHeight - list.spacing >= Theme.radiusM * sheet().u)
+            compare(findChild(part("importSheetProblems"), "importSheetProblemsLabel").text, "Not moved")
         }
         function test_the_console_has_no_room() {
             start()
@@ -369,12 +421,14 @@ Item {
         // ---- the notification ----
         function test_the_words_of_the_end_data() {
             return [{ tag: "all", says: "2 games moved|To SANDISK", kind: "success", tr: "2 oyun taşındı|SANDISK sürücüsüne" },
-                    { tag: "some", problems: 4, says: "2 games moved|To SANDISK · 4 not moved", kind: "success", tr: "2 oyun taşındı|SANDISK sürücüsüne · 4 taşınmadı" },
-                    { tag: "none", fill: 1, says: "No games moved|To SANDISK · 2 not moved", kind: "info", tr: "Hiç oyun taşınmadı|SANDISK sürücüsüne · 2 taşınmadı" },
-                    { tag: "failed", reason: "collection-failed", kind: "warning",
-                      says: "The move did not finish|The game library couldn't be saved. Restart the console, then try again.",
-                      tr: "Taşıma tamamlanmadı|Oyun kitaplığı kaydedilemedi. Konsolu yeniden başlatıp deneyin." },
-                    { tag: "check", check: { added: 212, problems: [problem("duplicate", 1), problem("unreadable", 2)] }, kind: "success",
+                    { tag: "some", problems: 4, says: "2 games moved|To SANDISK · 4 not moved", kind: "warning", tr: "2 oyun taşındı|SANDISK sürücüsüne · 4 taşınmadı" },
+                    { tag: "none", fill: 1, says: "No games moved|To SANDISK · 2 not moved", kind: "warning", tr: "Hiç oyun taşınmadı|SANDISK sürücüsüne · 2 taşınmadı" },
+                    { tag: "failed", reason: "collection-failed", moved: 1, kind: "warning",
+                      says: "The move did not finish|The game library couldn't be saved. Restart the console, then try again. 1 game was moved.",
+                      tr: "Taşıma tamamlanmadı|Oyun kitaplığı kaydedilemedi. Konsolu yeniden başlatıp deneyin. 1 oyun taşındı." },
+                    { tag: "failed at once", reason: "interrupted", kind: "warning",
+                      says: "The move did not finish|The console was turned off before it was done.", tr: "Taşıma tamamlanmadı|Bitmeden konsol kapandı." },
+                    { tag: "check", check: { added: 212, problems: [problem("duplicate", 1), problem("unreadable", 2)] }, kind: "warning",
                       says: "212 games added|SANDISK · 1 not added", tr: "212 oyun eklendi|SANDISK · 1 eklenmedi" },
                     { tag: "nothing new", check: { duplicates: 2 }, kind: "info", says: "No games added|SANDISK", tr: "Hiç oyun eklenmedi|SANDISK" }]
         }
@@ -385,6 +439,8 @@ Item {
                 init()
                 start()
                 DeviceSettings.language = lang
+                if (data.moved)
+                    GameData.mockSetMove({ moved: data.moved })
                 if (data.problems)
                     GameData.mockSetMove({ problems: Array(data.problems).fill(0).map((_, i) => problem("changed", i)) })
                 GameData.mockFillDuringMove(data.fill ?? 0)
@@ -548,6 +604,31 @@ Item {
             compare(said, ["SANDISK: no new games|"])
             compare(NotificationCentre.items.map(i => i.title), ["SANDISK: no new games"])
         }
+        // Whoever asked is signed out when it ends: the item comes at the next sign-in.
+        function test_nothing_new_waits_for_who_asked() {
+            start()
+            GameData.mockSetCheck({ duplicates: 2 })
+            GameData.mockHoldJob(true)
+            GameDrives.add("vol-stick", "SANDISK", "look", false)
+            tryVerify(() => GameDrives.watched.length === 1, 3000)
+            const id = GameDrives.watched[0].job
+            lock()
+            finish(id)
+            signIn("p2")
+            compare(ends(), [])
+            lock()
+            signIn("p1")
+            compare(ends(), ["No games added|SANDISK"])
+        }
+        // A stop that comes after the end was told does not tell it again.
+        function test_a_quiet_stop_of_a_told_end() {
+            start()
+            const id = run("to")
+            compare(ends().length, 1)
+            GameDrives.stop(GameData.job(id), true)
+            GameData.refreshJobs()
+            compare(ends().length, 1)
+        }
         // A source that is off keeps no item and shows no toast, a pull's included.
         function test_the_source_can_be_off() {
             start()
@@ -662,9 +743,8 @@ Item {
             show(id, "result")
             const panel = part("importSheetPanel"), foot = () => panel.mapToItem(null, 0, panel.height).y
             const shade = () => find("hintShade").mapToItem(null, 0, 0).y
-            tryVerify(() => Math.abs(foot() - sheet().bandBottom) < 1, 1000, "it is as high as it can be")
             tryVerify(() => foot() <= shade() + 0.5, 1500, "clear of the shade")
-            const edge = foot()             // the sheet is emptied as it closes
+            const edge = foot()             // it reaches into the page's shade; the sheet is emptied as it closes
             close()
             tryVerify(() => shade() < edge - 1, 1500, "the page has its shade again")
         }
@@ -679,6 +759,15 @@ Item {
             wait(900)
             grabImage(tc.shell).save(shotsDir + "/job-result-" + name + ".png")
         }
+        // A move that ends early with one game at the drive; that game is on this console again after it.
+        function early(reason, problems) {
+            GameData.mockSetMove({ problems: problems, moved: 1 })
+            GameData.mockJobFailure(reason)
+            const id = run("to", [e3])
+            GameData.mockJobFailure("")
+            run("home", [e3])
+            return id
+        }
         function test_zz_screenshots() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
@@ -687,13 +776,12 @@ Item {
             for (const shot of looks) {
                 look(shot)
                 GameData.mockJobFailure("")
-                GameData.mockSetMove({ problems: [named("Glass Meridian.iso", "too-big"), named("Lanternfall: Gold.cue", "name-not-allowed"),
-                                                  named("Tin Parade.sfc", "source-changed"), named("Harbour Kart.z64", "no-space"), named("Brass Harbor.sfc", "in-use")] })
-                const moved = run(shot === looks[0] ? "to" : "home")
-                run(shot === looks[0] ? "home" : "to")
-                GameData.mockJobFailure("collection-failed")
-                const failed = run("to", [e3])
-                GameData.mockJobFailure("")
+                const stay = [named("Glass Meridian.iso", "too-big"), named("Lanternfall: Gold.cue", "name-not-allowed"),
+                              named("Tin Parade.sfc", "source-changed"), named("Harbour Kart.z64", "no-space"), named("Brass Harbor.sfc", "in-use")]
+                GameData.mockSetMove({ problems: stay })
+                const moved = run("to")
+                run("home")
+                const failed = early("collection-failed", stay), pulled = early("drive-gone", stay)
                 GameData.mockSetMove({})
                 GameData.mockSetCheck({ added: 212, bytes: 18100000000, problems: [named("RuyaOS/ROMs/snes/Moss.sfc", "member-missing")] })
                 run("check")
@@ -706,15 +794,16 @@ Item {
                 show(failed, "result")
                 save("failed" + shot[0])
                 close()
+                show(pulled, "result")
+                save("pulled" + shot[0])
+                close()
                 show("job-99", "resultGone")
                 save("gone" + shot[0])
                 close()
                 save("page" + shot[0])
                 tc.shell.closePage()
                 tryCompare(tc.shell, "slotCount", 0)
-                if (shot !== looks[0])      // the games are on this console after the first look
-                    run("home")
-                run("to")
+                early("collection-failed", stay)
                 settle()
                 save("toast" + shot[0])
                 NotificationCentre.dismissAll()
