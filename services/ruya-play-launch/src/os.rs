@@ -105,6 +105,10 @@ pub trait LaunchOs {
     fn symlink(&mut self, target: &str, base: &str, rel: &str) -> io::Result<()>;
     /// Write `base/rel` atomically: a temporary file next to it, flushed, then renamed.
     fn write_atomic(&mut self, base: &str, rel: &str, bytes: &[u8]) -> io::Result<()>;
+    /// Flush everything on the file system `base` is on to disk: after it, all that was written
+    /// before survives a power cut. It waits for other programs' writes there too, so it is for
+    /// the moments a record is about to vouch for a copy ([`Self::copy`] flushes nothing).
+    fn sync(&mut self, base: &str) -> io::Result<()>;
     /// Run `cmds` one after the other while each exits 0, all of them within `timeout`; returns
     /// how the last one run ended and how long they took. Each runs in its own process group; on
     /// the timeout every group started is killed.

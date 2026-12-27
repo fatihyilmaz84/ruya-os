@@ -159,6 +159,8 @@
 #          it back; a fourth launch reads the first build's check.ini (edition=1), beside.txt and the prefix
 #          save keep counting (4) and game_build is the first build again; the next build installs again over
 #          it and a fifth launch is edition=2, counting on (5). (The native rollback mode has the rest.)
+#          RUY-2350: then the state a cut in the middle of a prefix rebuild leaves is planted (backup_of 0, the save
+#          only in epoch-0-backup/, no prefix) and a sixth launch has the save back (launches=6), nothing pending
 #          RUY-2272: none of these launches left a line of the game in the journal; then a build whose check.exe
 #          needs a DLL nobody has (NOSUCH.dll) crashes, and the journal has the launcher's lines that name it, no
 #          path of the player's home in them
@@ -220,7 +222,8 @@
 #          Unix path Wine maps it to (Z:\a\b is /a/b); nothing and status 1 for another drive or no line
 #   lstate host fixtures only: `lstate <state.json>` prints the launcher's status file as
 #          "epoch=<n> setup_done=<ids> runner=<source>/<family>/<version>" ("none" for a native game),
-#          then " game=<n>" when it records the build of a game tree (game_build, RUY-1019)
+#          then " game=<n>" when it records the build of a game tree (game_build, RUY-1019) and " backup_of=<n>"
+#          while a prefix rebuild is pending (RUY-2350)
 #   sysrunner host fixtures only: `sysrunner <runners dir>` prints "<family>/<version>" of the newest
 #          proton-ge runner.json below it (the OS's GE-Proton launch-windows expects in the status file);
 #          which folder is the newest is `vm-runner-check.sh newest`, so that script must be next to this one
@@ -983,7 +986,8 @@ except (OSError, ValueError) as e:
 r = state.get("runner")
 runner = "none" if r is None else "%s/%s/%s" % (r.get("source"), r.get("family"), r.get("version"))
 game = "" if state.get("game_build") is None else " game=%s" % state.get("game_build")
-print("epoch=%s setup_done=%s runner=%s%s" % (state.get("epoch"), ",".join(state.get("setup_done", [])), runner, game))
+pending = "" if state.get("backup_of") is None else " backup_of=%s" % state.get("backup_of")
+print("epoch=%s setup_done=%s runner=%s%s%s" % (state.get("epoch"), ",".join(state.get("setup_done", [])), runner, game, pending))
 PY
 }
 
@@ -1873,6 +1877,36 @@ launch_windows_rollback() {
     [ "$got" = "$want" ] && ok "the status file records build $next's tree again: $got" || bad "the launcher's status file after the second update says '$got', want '$want'"
 }
 
+# launch_windows_cut <app> <n> <data> <status> (RUY-2350): launch <n> of <app>, whose last launch left the save at <n>-1
+# and the status file at <status>, from the state a cut leaves after a rebuild from epoch 0 removed the old prefix: the
+# save is in epoch-0-backup/ only, the status file says backup_of 0, there is no prefix.
+launch_windows_cut() {
+    local app="$1" n="$2" data="$3" want="$4" save="drive_c/users/steamuser/Documents/Hello Play" got backup pfx last
+    backup="$data/.ruya-play/epoch-0-backup"; pfx="$data/proton/pfx"; last=$((n - 1))
+    echo "--- a prefix rebuild that was cut short: the save is in the backup, the prefix is gone"
+    [ "$(kv "$pfx/$save/check.txt" launches)" = "$last" ] || { bad "the save before the cut says launches=$(kv "$pfx/$save/check.txt" launches), want $last"; return 1; }
+    { mkdir -p "$backup/${save%/*}" && mv "$pfx/$save" "$backup/$save" && chown -R --reference="$data" "$backup" && rm -rf "$pfx" \
+        && python3 - "$data/.ruya-play/state.json" <<'PY'
+import json, sys
+with open(sys.argv[1], "r+", encoding="utf-8") as f:
+    state = json.load(f)
+    state.update(epoch=0, backup_of=0)
+    f.seek(0)
+    json.dump(state, f)
+    f.truncate()
+PY
+    } || { bad "the state of a cut rebuild could not be made in $data"; return 1; }
+    got="$(launcher_state "$data/.ruya-play/state.json")"
+    [ "$got" = "epoch=0 ${want#* } backup_of=0" ] && [ ! -e "$pfx" ] && ok "the rebuild is pending: $got, no prefix" || { bad "the planted status file says '$got'"; return 1; }
+    start_app "$app" "$n" || return 1
+    # The prefix is made again: as long as the first launch may take.
+    expect_exit "$app" "$n" 600 '0 quit' "check.exe ends by itself after the cut" || return 1
+    [ "$(kv "$pfx/$save/check.txt" launches)" = "$n" ] && ok "the save is back in the new prefix (launches=$n)" || bad "launches is $(kv "$pfx/$save/check.txt" launches) after the cut rebuild, not $n: the save is lost"
+    got="$(launcher_state "$data/.ruya-play/state.json")"
+    [ "$got" = "$want" ] && ok "the rebuild is done: $got" || bad "the status file after the cut rebuild says '$got', want '$want'"
+    [ "$(kv "$backup/$save/check.txt" launches)" = "$last" ] && ok "the backup stays (launches=$last)" || bad "the backup is gone or changed: launches=$(kv "$backup/$save/check.txt" launches)"
+}
+
 # pad_helper: is there a winedevice.exe that catches SIGTERM (signal 15, bit 14 of SigCgt), the process that outlives
 # a stopped game (RUY-2273)?
 pad_helper() {
@@ -2073,9 +2107,10 @@ launch_windows_checks() {
     [ ! -e "$data/.ruya-play/game.new" ] && ok "no rebuild is left half-done (no game.new)" || bad "$data/.ruya-play/game.new is still there after the update"
     launch_windows_rollback "$app" "$report" "$game" "$data" "$next" "$runner" || return
     offline off "$work" && lrouted=0 || bad "the default routes could not be restored"
-    launch_windows_ends "$app" "$work/launchwindows-next.play.zip" 6 "$lsince" || return
-    # launch_windows_ends made launches 6 to 8 and the two builds after <next>.
-    launch_windows_wine "$app" "$work/launchwindows-next.play.zip" 9 "$((next + 3))" "$data" || return
+    launch_windows_cut "$app" 6 "$data" "$want" || return
+    launch_windows_ends "$app" "$work/launchwindows-next.play.zip" 7 "$lsince" || return
+    # launch_windows_ends made launches 7 to 9 and the two builds after <next>.
+    launch_windows_wine "$app" "$work/launchwindows-next.play.zip" 10 "$((next + 3))" "$data" || return
     avc_checks
     sigsys_checks
 }

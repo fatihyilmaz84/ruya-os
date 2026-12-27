@@ -5,7 +5,7 @@
 use crate::door::{status, DoorClient, DoorError, DoorEvent, HeldRom};
 use crate::os::{join, too_deep, Command, Exit, Kind, LaunchOs, NotFollowed, MAX_COPY_DEPTH};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Read};
 use std::time::Duration;
 
@@ -32,7 +32,7 @@ pub struct RunRule {
 }
 
 /// The fake.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct FakeOs {
     /// Absolute path to node; folders above a node are present too.
     pub nodes: BTreeMap<String, Node>,
@@ -58,6 +58,14 @@ pub struct FakeOs {
     pub write_errors: BTreeMap<String, io::ErrorKind>,
     /// The fds [`LaunchOs::inherit`] let pass, in order.
     pub inherited: Vec<i32>,
+    /// How many changes are left before the launcher is killed ([`Self::cut_after`]).
+    pub changes_left: Option<usize>,
+    /// The files [`LaunchOs::copy`] made since the last flush: a power cut empties them.
+    pub unflushed: BTreeSet<String>,
+    /// How many times [`LaunchOs::sync`] was called.
+    pub syncs: usize,
+    /// The calls of [`LaunchOs::sync`] that fail, counted from 1, and with what.
+    pub sync_errors: BTreeMap<usize, io::ErrorKind>,
 }
 
 fn parent(path: &str) -> Option<&str> {
@@ -194,11 +202,61 @@ impl FakeOs {
         }
     }
 
+    fn remove_node(&mut self, path: &str) {
+        self.nodes.remove(path);
+        self.modes.remove(path);
+        self.unflushed.remove(path);
+    }
+
     fn remove_tree(&mut self, path: &str) {
         for k in self.below(path) {
-            self.nodes.remove(&k);
-            self.modes.remove(&k);
+            self.remove_node(&k);
         }
+    }
+
+    /// Kill the launcher after `n` more changes: a node made, copied or removed, a move, a mode, a
+    /// flush. Every change and every program start after them fails, until [`Self::restart`].
+    pub fn cut_after(&mut self, n: usize) -> &mut Self {
+        self.changes_left = Some(n);
+        self
+    }
+
+    /// The launcher can run again after a [`Self::cut_after`]; the disk is as the kill left it.
+    pub fn restart(&mut self) -> &mut Self {
+        self.changes_left = None;
+        self
+    }
+
+    /// The power went, and the console is on again ([`Self::restart`]): a file copied since the
+    /// last flush is there without its bytes. What [`LaunchOs::write_atomic`] wrote is flushed by
+    /// that call and stays.
+    pub fn power_cut(&mut self) -> &mut Self {
+        for path in std::mem::take(&mut self.unflushed) {
+            self.nodes.insert(path, Node::File(Vec::new()));
+        }
+        self.restart()
+    }
+
+    /// Make the `n`-th call of [`LaunchOs::sync`] from now (1 is the next) fail with `kind`.
+    pub fn fail_sync(&mut self, n: usize, kind: io::ErrorKind) -> &mut Self {
+        self.sync_errors.insert(self.syncs + n, kind);
+        self
+    }
+
+    fn alive(&self) -> io::Result<()> {
+        match self.changes_left {
+            Some(0) => Err(io::Error::other("the launcher was killed")),
+            _ => Ok(()),
+        }
+    }
+
+    /// One change: an error once the launcher is killed ([`Self::cut_after`]).
+    fn change(&mut self) -> io::Result<()> {
+        self.alive()?;
+        if let Some(n) = &mut self.changes_left {
+            *n -= 1;
+        }
+        Ok(())
     }
 
     /// Every node at or below `src` with its mode, at the path it has below `dst` instead (what a
@@ -308,7 +366,10 @@ impl LaunchOs for FakeOs {
         let mut cur = base.trim_end_matches('/').to_string();
         for part in rel.split('/').filter(|c| !c.is_empty()) {
             cur = join(&cur, part);
-            self.nodes.entry(cur.clone()).or_insert(Node::Dir);
+            if !self.nodes.contains_key(&cur) {
+                self.change()?;
+                self.nodes.insert(cur.clone(), Node::Dir);
+            }
         }
         Ok(())
     }
@@ -339,6 +400,7 @@ impl LaunchOs for FakeOs {
             (self.nodes.get(&dst), self.nodes.get(&src)),
             (Some(Node::Dir), Some(Node::Dir))
         );
+        self.alive()?;
         if !merge {
             self.remove_tree(&dst);
         }
@@ -346,7 +408,11 @@ impl LaunchOs for FakeOs {
             if matches!(self.nodes.get(&k), Some(Node::Dir)) && n == Node::Dir {
                 continue;
             }
+            self.change()?;
             self.remove_tree(&k);
+            if matches!(n, Node::File(_)) {
+                self.unflushed.insert(k.clone());
+            }
             self.put(k, n, mode);
         }
         Ok(true)
@@ -385,12 +451,20 @@ impl LaunchOs for FakeOs {
             }
             _ => {}
         }
+        self.change()?;
         let moved = self.subtree(&src, &dst);
+        let unflushed: Vec<String> = self
+            .below(&src)
+            .into_iter()
+            .filter(|k| self.unflushed.contains(k))
+            .map(|k| format!("{dst}{}", &k[src.len()..]))
+            .collect();
         self.remove_tree(&src);
         self.remove_tree(&dst);
         for (k, n, mode) in moved {
             self.put(k, n, mode);
         }
+        self.unflushed.extend(unflushed);
         Ok(())
     }
 
@@ -401,6 +475,7 @@ impl LaunchOs for FakeOs {
             None => Err(io::Error::new(io::ErrorKind::NotFound, path)),
             Some(Node::Link(_)) => Err(NotFollowed::error(&path)),
             Some(_) => {
+                self.change()?;
                 self.modes.insert(path, mode);
                 Ok(())
             }
@@ -422,13 +497,18 @@ impl LaunchOs for FakeOs {
 
     fn remove(&mut self, base: &str, rel: &str) -> io::Result<()> {
         self.check(base, rel, false)?;
-        self.remove_tree(&join(base, rel));
+        // What is in a folder goes before the folder, as on a disk.
+        for k in self.below(&join(base, rel)).into_iter().rev() {
+            self.change()?;
+            self.remove_node(&k);
+        }
         Ok(())
     }
 
     fn symlink(&mut self, target: &str, base: &str, rel: &str) -> io::Result<()> {
         self.check(base, rel, false)?;
         let path = join(base, rel);
+        self.change()?;
         self.remove_tree(&path);
         self.nodes.insert(path, Node::Link(target.to_string()));
         Ok(())
@@ -437,12 +517,24 @@ impl LaunchOs for FakeOs {
     fn write_atomic(&mut self, base: &str, rel: &str, bytes: &[u8]) -> io::Result<()> {
         self.writable(&join(base, rel))?;
         let path = self.make_parent(base, rel)?;
+        self.change()?;
         self.remove_tree(&path);
         self.nodes.insert(path, Node::File(bytes.to_vec()));
         Ok(())
     }
 
+    fn sync(&mut self, _base: &str) -> io::Result<()> {
+        self.change()?;
+        self.syncs += 1;
+        if let Some(kind) = self.sync_errors.get(&self.syncs) {
+            return Err(io::Error::from(*kind));
+        }
+        self.unflushed.clear();
+        Ok(())
+    }
+
     fn run(&mut self, cmds: &[Command], timeout: Duration) -> io::Result<(Exit, Duration)> {
+        self.alive()?;
         let (mut exit, mut total) = (Exit::Code(0), Duration::ZERO);
         for cmd in cmds {
             self.runs.push(cmd.clone());
@@ -630,6 +722,37 @@ mod tests {
         assert_eq!(os.read("/d/p/f"), Some(&b"x"[..]));
         assert_eq!(os.nodes.get("/d/p/l"), Some(&Node::Link("/etc".into())));
         assert!(!os.copy("/a", "none", "/d", "q").unwrap());
+    }
+
+    #[test]
+    fn a_cut_stops_every_change_after_it_and_a_removal_ends_with_the_folder() {
+        let mut os = FakeOs::new();
+        os.file("/d/p/a", "1").file("/d/p/b", "2");
+        os.cut_after(2);
+        os.remove("/d", "p").unwrap_err();
+        assert_eq!(os.below("/d/p"), ["/d/p"]);
+        os.write_atomic("/d", "x", b"y").unwrap_err();
+        os.sync("/d").unwrap_err();
+        os.run(&[], Duration::ZERO).unwrap_err();
+        os.restart().write_atomic("/d", "x", b"y").unwrap();
+    }
+
+    #[test]
+    fn a_power_cut_empties_what_was_copied_after_the_last_flush() {
+        let mut os = FakeOs::new();
+        os.file("/a/f", "x");
+        os.copy("/a", "f", "/d", "flushed").unwrap();
+        os.sync("/d").unwrap();
+        os.copy("/a", "f", "/d", "copied").unwrap();
+        os.copy("/a", "f", "/d", "old-name").unwrap();
+        os.rename("/d", "old-name", "/d", "moved").unwrap();
+        os.write_atomic("/d", "written", b"x").unwrap();
+        os.power_cut();
+        let left = |p: &str| os.read(p).map(<[u8]>::len);
+        assert_eq!(left("/d/flushed"), Some(1));
+        assert_eq!(left("/d/written"), Some(1));
+        assert_eq!(left("/d/copied"), Some(0));
+        assert_eq!((left("/d/moved"), left("/d/old-name")), (Some(0), None));
     }
 
     #[test]
