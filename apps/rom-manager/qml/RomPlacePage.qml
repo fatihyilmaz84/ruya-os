@@ -112,6 +112,7 @@ RomPage {
     RomEntries {
         id: entries
         filter: ({ location: page.placeId })
+        shown: page.visible
         onListChanged: grid.sync()
     }
 

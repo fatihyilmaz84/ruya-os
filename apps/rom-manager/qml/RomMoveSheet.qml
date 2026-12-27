@@ -24,8 +24,9 @@ import RuyaPlatform
 // the sheet as it was; a refusal is the line under the list. A profile that turns out to be no admin has the sheet closed
 // (`settings.notAdmin`). A second move that is cancelled, refused or has nothing to do leaves the first one running.
 //
-//   news       what the page has to say of it, { text, color } or null: why the last request did nothing (once the sheet is closed),
-//              that nothing had to be moved, or that a move runs. The first two go with forget()
+//   news       what the page has to say of it, { text, color, parts } or null: why the last request did nothing (once the sheet is
+//              closed), else that nothing had to be moved and that a move runs, both when both hold (`parts`, the older news
+//              last: a line with little room drops the first). The first two go with forget()
 RomSheet {
     id: sheet
 
@@ -52,10 +53,16 @@ RomSheet {
     // Why the last request did nothing.
     readonly property string refusal: move.problem !== "" ? host.requestCaption(move, moveWords) : host.addDriveCaption(add)
 
-    readonly property var news: !shown && refusal !== "" ? { text: refusal, color: Theme.errorText }
-        : nothingMoved ? { text: qsTr("Nothing had to be moved."), color: Theme.text }
-        : running ? { text: runningText, color: Theme.text }
-        : null
+    readonly property var news: {
+        if (!shown && refusal !== "")
+            return { text: refusal, color: Theme.errorText, parts: [refusal] }
+        const parts = []
+        if (nothingMoved)
+            parts.push(qsTr("Nothing had to be moved."))
+        if (running)
+            parts.push(runningText)
+        return parts.length > 0 ? { text: parts.join(" "), color: Theme.text, parts: parts } : null
+    }
 
     readonly property var modalHints: (usable(list.currentIndex) ? [{ action: "accept", text: qsTr("Select") }] : [])
         .concat([{ action: "back", text: qsTr("Cancel") }])

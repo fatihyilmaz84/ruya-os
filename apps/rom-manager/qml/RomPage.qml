@@ -29,8 +29,8 @@ import RuyaKit
 // words for a state are its `stateTexts` (the system page's failed state says it can't load these games, the tab roots
 // keep "can't reach your game library").
 //
-// A page with a dialog puts it on `overlay` (the frame's layer over the bar, the title and the hint bar) and sets
-// `modal` while it is open, so the hint bar names the dialog's buttons and not the tabs. A page with its own words
+// A page with a dialog puts it on `overlay` (the frame's layer over the page, the tab bar and the title, under the hint
+// bar) and sets `modal` while it is open, so the hint bar names the dialog's buttons (`readyHints`) and not the tabs. A page with its own words
 // for a state (the Import tab's empty state is no first run) lists them in `stateTexts`: { <state>: { sentence,
 // detail, buttonText, reason, note, caption, icon } }, each key optional ("" is a word: no button, no note); what a state
 // leaves out is the frame's own.
@@ -54,6 +54,8 @@ FocusScope {
     // The app's import jobs (RomJobs), given by the frame to every page like `library`.
     property RomJobs jobs: null
     property bool modal: false
+    // Asked before the page is taken away by Back or another tab (RomLeaveCard); null: it goes at once.
+    property RomLeaveCard guard: null
     property var stateTexts: ({})
     // How far the content's viewport may reach past the content area, set by the frame like `overlay`: sideways (the
     // safe-area margin: focus rings and art draw freely past the content) and below (the hint bar's band, where content
@@ -97,6 +99,9 @@ FocusScope {
     property string focusedName: ""
 
     readonly property var hints: {
+        // A dialog's hints are all there is, whatever the page under it turned into meanwhile.
+        if (modal)
+            return readyHints
         switch (condition) {
         case "ready": return readyHints
         case "empty":
@@ -194,7 +199,7 @@ FocusScope {
     // The caption under the button: the first run's refused import, or a Try again that failed again.
     function captionOf(state) {
         if (state === "empty")
-            return importCaption(library.importProblem)
+            return importCaption(library.importing)
         return state === "failed" && stillFailing ? qsTr("Still no answer. Try again in a moment.") : ""
     }
     function buttonOf(state) {
@@ -221,9 +226,9 @@ FocusScope {
         return problem === "rate-limited" ? qsTr("Wait a moment, then try again.") : wentWrong
     }
     // The caption under the first run's button and the Import tab's drive row when StartImport was refused (04 §5.6
-    // "Import").
-    function importCaption(problem) {
-        return refusalCaption(problem, {
+    // "Import"): `request` is the library's `importing`.
+    function importCaption(request) {
+        return requestCaption(request, {
             "not-found": qsTr("The drive was unplugged."),     // as the shell's sheet said
             "rate-limited": qsTr("Wait a moment before importing again."),
             "not-allowed": qsTr("This profile can't import games.")
@@ -233,7 +238,7 @@ FocusScope {
     // has taken the call, a job that runs.
     function requestCaption(request, own) {
         return refusalCaption(request.problem, Object.assign({
-            "busy": request.taken ? qsTr("The game library is busy. Try again when that is done.") : undefined
+            "busy": request.taken ? qsTr("The game library is busy with another job. Try again when it is done.") : undefined
         }, own))
     }
     // A profile that is no admin asked for a move.

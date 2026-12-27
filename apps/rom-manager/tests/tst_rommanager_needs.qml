@@ -327,7 +327,7 @@ Item {
             compare(app.page.rows.map(r => r.name + " / " + r.detail),
                     ["All files / 2 files · 1.9 GB", "Lanternfall / 2 discs · 1.3 GB", "Zeta.iso / 640 MB"])
             tryVerify(() => row(app, 1).activeFocus, 2000, "the focus starts on the first file")
-            compare(hintTexts(app), "Choose|Back|Tabs")
+            compare(hintTexts(app), "Choose|Jump|Back")
             compare([row(app, 1).width, row(app, 1).height], [1200, 112])
             compare(row(app, 1).mapToItem(app, 0, 0).y, 258 + 128)
             hooks.setLanguage("tr")
@@ -365,11 +365,11 @@ Item {
             press(Qt.Key_Return)
             verify(row(app, 3).current)
             verify(findChild(row(app, 3), "currentMark").visible)
-            compare([count.text, hintTexts(app)], ["1 of 3 chosen", "Leave out|Back|Tabs"])
+            compare([count.text, hintTexts(app)], ["1 of 3 chosen", "Leave out|Jump|Back"])
             verify(!del.dimmed && !sys.dimmed)
             press(Qt.Key_Down)
             verify(sys.activeFocus, "Down from the last row")
-            compare(hintTexts(app), "Select|Back|Tabs")
+            compare(hintTexts(app), "Select|Jump|Back")
             press(Qt.Key_Left)
             verify(del.activeFocus)
             press(Qt.Key_Up)
@@ -386,7 +386,7 @@ Item {
             compare(count.text, "3 of 3 chosen")
             verify(row(app, 0).current && row(app, 1).current)
             hooks.setLanguage("tr")
-            compare([count.text, hintTexts(app)], ["Seçilen: 3 / 3", "Çıkar|Geri|Sekmeler"])
+            compare([count.text, hintTexts(app)], ["Seçilen: 3 / 3", "Çıkar|Atla|Geri"])
             hooks.setLanguage("en")
             press(Qt.Key_Return)
             compare(count.text, "None chosen")
@@ -840,7 +840,7 @@ Item {
             press(Qt.Key_Return)
             compare(app.page.chosenCount, 1)
             verify(!row(app, 2).current)
-            compare(hintTexts(app), "Back|Tabs", "no Choose")
+            compare(hintTexts(app), "Jump|Back", "no Choose")
             RomsManage.mockHold("SetSystem", false)
             tryCompare(app.page, "files", 2)
         }
@@ -884,6 +884,50 @@ Item {
             compare(app.page.result, null)
         }
 
+        // Leaving with files chosen by hand asks first (RomLeaveCard, as in "Choose what moves").
+        function test_leaving_with_files_chosen_asks_first() {
+            putFiles(3)
+            const app = openNeeds()
+            tryVerify(() => row(app, 1).activeFocus)
+            press(Qt.Key_Return)
+            press(Qt.Key_Escape)
+            const card = findChild(app, "needsLeave")
+            tryCompare(card, "shown", true)
+            compare([card.detail, hintTexts(app)], ["1 file chosen. If you leave, this choice is lost.", "Select|Keep choosing"])
+            verify(card.safeButton.activeFocus)
+            press(Qt.Key_Return)
+            tryCompare(card, "shown", false)
+            compare([app.pushed, app.page.chosenCount], [true, 1])
+            tryVerify(() => row(app, 1).activeFocus)
+            press(Qt.Key_Escape)
+            press(Qt.Key_Right)
+            press(Qt.Key_Return)
+            tryVerify(() => !app.pushed, 1000, "Leave")
+        }
+        function test_leaving_with_all_files_chosen_asks_nothing() {
+            putFiles(3)
+            const app = openNeeds()
+            tryVerify(() => row(app, 1).activeFocus)
+            press(Qt.Key_Up)
+            press(Qt.Key_Return)
+            compare(app.page.chosenCount, 3)
+            press(Qt.Key_Escape)
+            tryVerify(() => !app.pushed, 1000, "left at once")
+        }
+        // Every file, one by one, is work done by hand: it asks.
+        function test_leaving_with_every_file_chosen_one_by_one_asks() {
+            putFiles(2)
+            const app = openNeeds()
+            tryVerify(() => row(app, 1).activeFocus)
+            press(Qt.Key_Return)
+            press(Qt.Key_Down)
+            press(Qt.Key_Return)
+            compare(app.page.chosenCount, 2)
+            press(Qt.Key_Escape)
+            tryCompare(findChild(app, "needsLeave"), "shown", true)
+            compare(findChild(app, "needsLeave").detail, "2 files chosen. If you leave, this choice is lost.")
+        }
+
         // Not an admin: known from the refusal; the rows are facts, the buttons dimmed, the line says why, from the start next time.
         function test_a_non_admin() {
             putFiles(3)
@@ -898,7 +942,7 @@ Item {
             compare(child(app.page, "needsLine").color, Theme.text)
             tryVerify(() => row(app, 1).activeFocus)
             verify(child(app.page, "needsSystem").dimmed && child(app.page, "needsDelete").dimmed)
-            compare(hintTexts(app), "Back|Tabs")
+            compare(hintTexts(app), "Jump|Back")
             press(Qt.Key_Escape)
             press(Qt.Key_Return)
             tryVerify(() => app.page.rows.length > 0 && row(app, 1).activeFocus)
@@ -936,7 +980,12 @@ Item {
             press(Qt.Key_Return)
             tryVerify(() => line(app) === "The game library is busy. Try again in a moment.")
             verify(del.activeFocus)
+            // Taken by the door and then refused: a job runs.
             RomsManage.mockFail("Delete", "")
+            press(Qt.Key_Return)
+            tryVerify(() => RomsManage.mockOpenRequest() !== "")
+            RomsManage.mockAnswer("busy")
+            tryVerify(() => line(app) === "The game library is busy with another job. Try again when it is done.")
             press(Qt.Key_Return)
             tryVerify(() => RomsManage.mockOpenRequest() !== "")
             RomsManage.mockAnswer("ok")

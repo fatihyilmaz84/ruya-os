@@ -3,6 +3,7 @@ import QtTest
 import RuyaKit
 import RuyaPlatform
 import RomManager
+import "layout.js" as Layout
 
 // Moving games in the ROM Manager (RUY-2334; 04 §5.18 "Choose what moves", "Choose where", "A game"), on the mock backends: the
 // games of a place and of a system, all of them as a filter and up to 500 one by one, the places they can go to and why one
@@ -171,7 +172,7 @@ Item {
             pick(page, alpha)
             compare(page.choice.chosenCount, 2)
             verify(child(page, "moveCount").text.startsWith("2 of 3 chosen · 1 GB"), child(page, "moveCount").text)
-            compare(hints(app), "Leave out|Back|Tabs")
+            compare(hints(app), "Leave out|Jump|Back")
             const sheet = where(app, page)
             compare(sheet.title, "Move 2 games")
             compare(sheet.file, "1 GB, now on SANDISK")
@@ -198,9 +199,9 @@ Item {
             pick(page, "")
             verify(page.choice.all && page.choice.isChosen(3))
             compare(page.choice.chosenCount, page.total)
-            compare(hints(app), "Leave out|Back|Tabs", "on All games itself")
+            compare(hints(app), "Leave out|Jump|Back", "on All games itself")
             rowOf(page, ids[4])
-            compare(hints(app), "Only this one|Back|Tabs", "what A does at a game: the others are no longer chosen")
+            compare(hints(app), "Only this one|Jump|Back", "what A does at a game: the others are no longer chosen")
             hooks.setLanguage("tr")
             verify(hints(app).startsWith("Yalnızca bunu|"), hints(app))
             hooks.setLanguage("en")
@@ -275,7 +276,7 @@ Item {
             compare(page.title, "Move PlayStation games")
             const gone = rowOf(page, id(2))
             compare([gone.detail, gone.dimmed], ["Not on a connected drive.", true])
-            compare(hints(app), "Back|Tabs", "A does nothing there")
+            compare(hints(app), "Jump|Back", "A does nothing there")
             keyClick(Qt.Key_Return)
             compare(page.choice.chosenCount, 0)
             compare(rowOf(page, id(1)).detail, "SANDISK · 1 GB")
@@ -406,7 +407,7 @@ Item {
         function test_another_drive_is_not_added_data() {
             return [{ tag: "cancelled", status: "cancelled", text: "", tr: "" },
                     { tag: "failed", status: "failed", text: "No drive was added.", tr: "Sürücü eklenmedi." },
-                    { tag: "a job runs", status: "busy", text: "The game library is busy. Try again when that is done.", tr: "Oyun kitaplığı meşgul. Bitince yeniden deneyin." },
+                    { tag: "a job runs", status: "busy", text: "The game library is busy with another job. Try again when it is done.", tr: "Oyun kitaplığı başka bir işle meşgul. Bitince yeniden deneyin." },
                     { tag: "another request", call: true, status: "busy", text: "The game library is busy. Try again in a moment.", tr: "Oyun kitaplığı meşgul. Biraz sonra yeniden deneyin." }]
         }
         function test_another_drive_is_not_added(data) {
@@ -501,7 +502,7 @@ Item {
         // A second move that starts nothing leaves the first one running, and the page still says so, once what came of the second has
         // been read.
         function test_a_second_move_leaves_the_first_running_data() {
-            return [{ tag: "cancelled", status: "cancelled", text: "" }, { tag: "refused", status: "busy", text: "The game library is busy. Try again when that is done." }]
+            return [{ tag: "cancelled", status: "cancelled", text: "" }, { tag: "refused", status: "busy", text: "The game library is busy with another job. Try again when it is done." }]
         }
         function test_a_second_move_leaves_the_first_running(data) {
             const ids = shelf(3)
@@ -538,7 +539,7 @@ Item {
                 { status: "unavailable", text: "These games can't be moved now. Check that the drives are connected and not locked.",
                   tr: "Bu oyunlar şu anda taşınamıyor. Sürücülerin bağlı ve kilitsiz olduğundan emin olun." },
                 { status: "read-only", text: "The drive is read-only.", tr: "Sürücü salt okunur." },
-                { status: "busy", text: "The game library is busy. Try again when that is done.", tr: "Oyun kitaplığı meşgul. Bitince yeniden deneyin." },
+                { status: "busy", text: "The game library is busy with another job. Try again when it is done.", tr: "Oyun kitaplığı başka bir işle meşgul. Bitince yeniden deneyin." },
                 { status: "failed", text: "The move could not start. Try again.", tr: "Taşıma başlatılamadı. Yeniden deneyin." },
                 { status: "cancelled", text: "", tr: "" }]
             return answered.map(a => Object.assign({ tag: a.status, call: false }, a)).concat([
@@ -586,7 +587,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => sheet.caption !== "")
             compare(sheet.caption, page.refusalCaption("busy"))
-            verify(sheet.caption !== "The game library is busy. Try again when that is done.")
+            verify(sheet.caption !== "The game library is busy with another job. Try again when it is done.")
         }
 
         // A profile that is no admin: known once Move says it. The sheet goes, the rows are facts, and the pages under this one know.
@@ -603,7 +604,7 @@ Item {
             tryVerify(() => page.choice.list.activeFocus)
             verify(page.settings.notAdmin)
             compare([line(page), page.choice.chosenCount], ["This profile can't move games.", 0])
-            compare(hints(app), "Back|Tabs")
+            compare(hints(app), "Jump|Back")
             hooks.setLanguage("tr")
             compare(line(page), "Bu profil oyun taşıyamaz.")
             hooks.setLanguage("en")
@@ -661,6 +662,7 @@ Item {
             tryVerify(() => app.stack.length === 2 && app.page.games.loaded && app.page.ready)
             const row = child(app, "defaultAppRow")
             const button = child(app, "moveGames")
+            laidOut(app.page)
             verify(button.x >= row.width && button.x + button.width <= app.page.width)
             row.forceActiveFocus()
             keyClick(Qt.Key_Right)
@@ -700,6 +702,7 @@ Item {
             const page = openGame(app, game(1).id, "Game 0001")
             const row = child(page, "gameFact_stored")
             compare([row.label, row.value, row.kind], ["Stored on", "This console", "page"])
+            laidOut(page)
             fuzzyCompare(row.width, 1200 * page.u, 0.5)
             row.forceActiveFocus()
             compare(hints(app), "Move|Back|Tabs")
@@ -716,6 +719,7 @@ Item {
             tryVerify(() => row.activeFocus, 2000, "the focus is back on the row")
             const running = "The game is being moved. The Storage tab shows how far it is."
             tryVerify(() => moveLine(page) === running)
+            laidOut(page)
             verify(child(page, "gameMoveLine").y >= row.y + row.height && child(page, "gameFact_file").y >= child(page, "gameMoveLine").y + child(page, "gameMoveLine").height,
                    "between the row and the next facts")
 
@@ -752,8 +756,8 @@ Item {
             tryVerify(() => !sheet.shown && child(page, "gameFact_stored").activeFocus)
             compare(moveLine(page), said)
             const line = child(page, "gameMoveLine"), viewport = child(page, "gameViewport")
+            tryVerify(() => Layout.settled(testCase, viewport), 2000, "the glide has landed")
             verify(!line.truncated)
-            tryVerify(() => Math.abs(viewport.column.y + viewport.offset) < 0.5, 2000, "the glide has landed")
             const top = line.mapToItem(viewport, 0, 0).y
             verify(top >= 0 && top + line.height <= viewport.viewHeight + 0.5, [top, line.height, viewport.viewHeight].join())
             const next = child(page, "gameFact_file")
@@ -836,6 +840,371 @@ Item {
             tryVerify(() => moveLine(page) === "", 2000, "the library changed: it was of the state before")
         }
 
+        // A page under another one reads nothing; when it is shown again it reads once and is current.
+        function test_a_page_below_reads_when_it_is_shown_data() {
+            return [{ tag: "a system", from: app => fromSystem(app, "psx") },
+                    { tag: "a place", from: app => fromPlace(app, "internal") }]
+        }
+        function test_a_page_below_reads_when_it_is_shown(data) {
+            shelf(3)
+            drive({})
+            const app = makeApp()
+            const page = data.from(app)
+            const below = app.stack[1]
+            tryCompare(below.games, "call", 0)
+            const had = below.games.list.length
+            entriesSpy.clear()
+            RomsManage.mockPut([game(7)])
+            tryCompare(entriesSpy, "count", 1, 2000, "the page on top reads")
+            tryVerify(() => page.games.list.length === had + 1)
+            wait(3 * page.games.quiet)
+            compare(entriesSpy.count, 1, "the page below does not")
+            compare(below.games.list.length, had)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => app.page === below)
+            tryCompare(entriesSpy, "count", 2)
+            tryVerify(() => below.games.list.length === had + 1, 2000, "it is current")
+            wait(3 * below.games.quiet)
+            compare(entriesSpy.count, 2, "one read")
+        }
+
+        // LB and RB jump through the list and never leave the page: from letter to letter, back to "All games" and no
+        // further, with games chosen and with none.
+        function test_lb_and_rb_jump_and_keep_the_choice() {
+            const titles = ["Alpha", "Another", "Bravo", "Charlie"]
+            RomsManage.mockPut(titles.map((t, i) => game(i, { title: t })))
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            const list = page.choice.list
+            const at = () => page.choice.rows[list.currentIndex].name
+            const letters = ["All games"].concat(page.choice.rows.slice(1).map(r => r.name))
+            verify(letters.indexOf("Alpha") > 0 && letters.indexOf("Charlie") > letters.indexOf("Bravo"), letters.join())
+            page.choice.focusRow(0)
+            compare(hints(app), "Choose|Jump|Back")
+            keyClick(Qt.Key_PageUp)
+            compare([app.stack.length, list.currentIndex], [3, 0], "LB on the first row does nothing")
+            keyClick(Qt.Key_PageDown)
+            compare(at(), page.choice.rows[1].name, "RB from All games: the first game")
+            const first = list.currentIndex
+            keyClick(Qt.Key_PageDown)
+            verify(at().charAt(0) !== page.choice.rows[first].name.charAt(0), "the next letter: " + at())
+            tryVerify(() => list.currentItem.activeFocus)
+            keyClick(Qt.Key_Return)
+            compare(page.choice.chosenCount, 1)
+            for (let i = 0; i < 6; ++i)
+                keyClick(Qt.Key_PageUp)
+            compare([app.stack.length, list.currentIndex, page.choice.chosenCount], [3, 0, 1], "back at the top, the choice kept")
+            // From a button too.
+            keyClick(Qt.Key_Right)
+            verify(child(page, "moveWhere").activeFocus)
+            compare(hints(app), "Select|Jump|Back")
+            keyClick(Qt.Key_PageDown)
+            tryVerify(() => list.activeFocus)
+            compare([list.currentIndex, page.choice.chosenCount], [1, 1])
+            // The tab bar keeps the two keys for the tabs, and says so.
+            page.choice.focusRow(0)
+            keyClick(Qt.Key_Up)
+            tryVerify(() => child(app, "tabBar").activeFocus)
+            compare(hints(app), "Back|Tabs")
+        }
+
+        // At a place with several systems the two jump from system to system.
+        function test_lb_and_rb_jump_by_system_at_a_place() {
+            RomsManage.mockPut([game(1, { system: "nes" }), game(2, { system: "nes" }), game(3), game(4)])
+            drive({})
+            const app = makeApp()
+            const page = fromPlace(app, "internal")
+            const list = page.choice.list
+            const group = () => page.choice.rows[list.currentIndex].group
+            page.choice.focusRow(0)
+            const seen = []
+            let before = -1
+            while (list.currentIndex !== before) {
+                before = list.currentIndex
+                keyClick(Qt.Key_PageDown)
+                if (list.currentIndex !== before)
+                    seen.push(group())
+            }
+            const groups = page.choice.rows.slice(1).map(r => r.group).filter((g, i, all) => i === 0 || all[i - 1] !== g)
+            compare(seen.join(), groups.join(), "one press for each system")
+            compare(app.stack.length, 3)
+        }
+
+        // Alpha, then Bravo over the first two reads of 500, then Charlie in the third.
+        function letters() {
+            RomsManage.mockClear()
+            const games = []
+            for (let i = 0; i < 1201; ++i)
+                games.push(game(i, { title: (i < 300 ? "Alpha " : i < 1100 ? "Bravo " : "Charlie ") + String(i).padStart(4, "0") }))
+            RomsManage.mockPut(games)
+        }
+        // On the first Bravo, the last group of the rows read.
+        function onBravo() {
+            letters()
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            page.choice.focusRow(1)
+            keyClick(Qt.Key_PageDown)
+            compare([page.choice.list.currentIndex, page.choice.rows.length], [301, 501])
+            return page
+        }
+        function nameAt(page) {
+            return page.choice.rows[page.choice.list.currentIndex].name
+        }
+
+        // RB stops only at the real end: the rows not read yet are asked for, over as many reads as it takes.
+        function test_rb_goes_on_into_the_rows_not_read_yet() {
+            const page = onBravo()
+            keyClick(Qt.Key_PageDown)
+            tryVerify(() => nameAt(page) === "Charlie 1100", 5000, nameAt(page))
+            tryVerify(() => page.choice.list.currentItem.activeFocus)
+            const at = page.choice.list.currentIndex
+            keyClick(Qt.Key_PageDown)
+            compare([page.choice.list.currentIndex, page.games.more], [at, false], "the end")
+        }
+
+        // What moves the player ends the wait: the rows come, and the focus stays where it is.
+        function test_rb_waits_no_more_once_the_player_moved_data() {
+            return [{ tag: "a row up", keys: [Qt.Key_Up], at: 300 },
+                    { tag: "up and down again", keys: [Qt.Key_Up, Qt.Key_Down], at: 301 },
+                    { tag: "a game chosen", keys: [Qt.Key_Return], at: 301 },
+                    { tag: "to the buttons and back", keys: [Qt.Key_Return, Qt.Key_Right, Qt.Key_Up], at: 301 },
+                    { tag: "the card from a button", before: [Qt.Key_Return, Qt.Key_Right], keys: [Qt.Key_Escape, Qt.Key_Return], at: 301 }]
+        }
+        function test_rb_waits_no_more_once_the_player_moved(data) {
+            const page = onBravo()
+            for (const key of data.before ?? [])
+                keyClick(key)
+            RomsManage.mockHold("ListEntries", true)
+            keyClick(Qt.Key_PageDown)
+            for (const key of data.keys)
+                keyClick(key)
+            tryVerify(() => page.choice.holdsFocus && !page.modal)
+            RomsManage.mockHold("ListEntries", false)
+            tryVerify(() => page.choice.rows.length > 501, 2000, "the next games are read")
+            wait(100)
+            compare(page.choice.list.currentIndex, data.at)
+        }
+
+        // A read that fails ends the wait too: rows that come later move nothing, and RB asks again.
+        function test_rb_waits_no_more_after_a_failed_read() {
+            const page = onBravo()
+            RomsManage.mockFail("ListEntries", "failed")
+            entriesSpy.clear()
+            keyClick(Qt.Key_PageDown)
+            tryCompare(entriesSpy, "count", 1)
+            RomsManage.mockFail("ListEntries", "")
+            page.games.reload()
+            tryCompare(entriesSpy, "count", 2)
+            wait(100)
+            compare([page.choice.list.currentIndex, page.choice.rows.length], [301, 501])
+            keyClick(Qt.Key_PageDown)
+            tryVerify(() => nameAt(page) === "Charlie 1100", 5000, nameAt(page))
+        }
+
+        // A place whose first 500 games are all of one system, and which holds another: the two jump from system to system.
+        function test_lb_and_rb_jump_by_system_past_the_first_rows() {
+            RomsManage.mockClear()
+            const games = []
+            for (let i = 0; i < 610; ++i)
+                games.push(game(i, { system: i < 600 ? "nes" : "psx", title: (i < 300 ? "Alpha " : "Bravo ") + String(i).padStart(4, "0") }))
+            RomsManage.mockPut(games)
+            drive({})
+            const app = makeApp()
+            const page = fromPlace(app, "internal")
+            compare(page.choice.rows.length, 501)
+            tryCompare(page, "last", "psx")
+            page.choice.focusRow(1)
+            keyClick(Qt.Key_PageDown)
+            tryVerify(() => page.choice.rows[page.choice.list.currentIndex].id === game(600).id, 5000, nameAt(page))
+        }
+
+        // Leaving with games chosen by hand asks first; "Keep choosing" has the focus.
+        function test_leaving_asks_only_with_games_chosen_by_hand_data() {
+            return [{ tag: "none chosen", rows: [], asks: false },
+                    { tag: "All games", rows: [0], asks: false },
+                    { tag: "one game", rows: [1], asks: true },
+                    { tag: "every game one by one", rows: [1, 2, 3], asks: true, detail: "3 games chosen. If you leave, this choice is lost." }]
+        }
+        function test_leaving_asks_only_with_games_chosen_by_hand(data) {
+            shelf(3)
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            for (const row of data.rows) {
+                page.choice.focusRow(row)
+                keyClick(Qt.Key_Return)
+            }
+            keyClick(Qt.Key_Escape)
+            const card = findChild(app, "moveLeave")
+            if (!data.asks) {
+                tryVerify(() => app.stack.length === 2, 1000, "left at once")
+                return
+            }
+            tryCompare(card, "shown", true)
+            compare([app.stack.length, card.title, card.detail], [3, "Leave this list?", data.detail ?? "1 game chosen. If you leave, this choice is lost."])
+            verify(card.safeButton.activeFocus)
+            compare([card.safeButton.text, card.confirmButton.text, hints(app)], ["Keep choosing", "Leave", "Select|Keep choosing"])
+            // Keep choosing, by the button and by Back.
+            for (const key of [Qt.Key_Return, Qt.Key_Escape]) {
+                if (!card.shown)
+                    keyClick(Qt.Key_Escape)
+                tryCompare(card, "shown", true)
+                keyClick(key)
+                tryCompare(card, "shown", false)
+                compare([app.stack.length, page.choice.chosenCount], [3, data.rows.length])
+                tryVerify(() => page.choice.list.activeFocus)
+            }
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Right)
+            verify(card.confirmButton.activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => app.stack.length === 2, 1000, "Leave")
+        }
+
+        // Another tab, from the tab pill: the same question, and the pill stays until it is answered.
+        function test_another_tab_asks_too_data() {
+            return [{ tag: "Right", key: Qt.Key_Right }, { tag: "RB", key: Qt.Key_PageDown }, { tag: "Back", key: Qt.Key_Escape }]
+        }
+        function test_another_tab_asks_too(data) {
+            shelf(3)
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            const tabs = child(app, "tabBar")
+            pick(page, game(0).id)
+            page.choice.focusRow(0)
+            keyClick(Qt.Key_Up)
+            tryVerify(() => tabs.activeFocus)
+            keyClick(data.key)
+            const card = findChild(app, "moveLeave")
+            tryCompare(card, "shown", true)
+            compare([app.stack.length, tabs.currentIndex, app.page === page], [3, 0, true])
+            keyClick(Qt.Key_Return)
+            tryVerify(() => tabs.activeFocus)
+            compare([app.stack.length, tabs.currentIndex, page.choice.chosenCount], [3, 0, 1])
+            keyClick(data.key)
+            tryCompare(card, "shown", true)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            const back = data.key === Qt.Key_Escape
+            tryVerify(() => app.stack.length === (back ? 2 : 1), 1000, "Leave")
+            compare(tabs.currentIndex, back ? 0 : 1)
+        }
+
+        // What it asks about ends while it is open: it closes by itself.
+        function test_the_question_closes_when_nothing_is_chosen_any_more() {
+            const ids = shelf(3)
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            pick(page, ids[0])
+            keyClick(Qt.Key_Escape)
+            const card = findChild(app, "moveLeave")
+            tryCompare(card, "shown", true)
+            RomsManage.mockRemove([ids[0]])
+            tryCompare(card, "shown", false)
+            compare([page.choice.chosenCount, card.detail], [0, "1 game chosen. If you leave, this choice is lost."], "as it fades")
+            compare(app.stack.length, 3)
+            tryVerify(() => page.choice.list.activeFocus)
+        }
+
+        // A second move with nothing to do leaves the first one's line beside its own answer.
+        function test_nothing_moved_keeps_the_running_line() {
+            const ids = shelf(2)
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            pick(page, ids[0])
+            const sheet = where(app, page)
+            keyClick(Qt.Key_Return)
+            openAction()
+            verify(RomsManage.mockAnswer("ok"))
+            tryCompare(sheet, "shown", false)
+            const running = "The game is being moved. The Storage tab shows how far it is."
+            tryCompare(sheet, "running", true)
+            compare(line(page), running)
+            pick(page, ids[1])
+            where(app, page)
+            keyClick(Qt.Key_Return)
+            openAction()
+            drive({ ids: [ids[1]] })
+            tryVerify(() => sheet.subject.from === one)
+            verify(RomsManage.mockAnswer("ok"))
+            tryCompare(sheet, "shown", false)
+            compare(line(page), "Nothing had to be moved. " + running)
+        }
+
+        // A search that fails, or whose drive leaves the list, gives the rows of Choose where back.
+        function test_the_rows_come_back_after_a_search_data() {
+            return [{ tag: "failed", end: () => check({ state: "finished", status: "failed", finished: 2000 }) },
+                    // The door ends the search of a drive that left, after the list lost it.
+                    { tag: "drive gone", end: () => { drive({ id: two, name: "Family disk", state: "none" })
+                                                      check({ state: "finished", status: "unavailable", finished: 2000 }) } }]
+        }
+        function test_the_rows_come_back_after_a_search(data) {
+            const ids = shelf(1)
+            drive({})
+            drive({ id: two, name: "Family disk" })
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            pick(page, ids[0])
+            const sheet = where(app, page)
+            const row = child(sheet, "moveTo_" + one)
+            verify(!row.dimmed)
+            check({})
+            tryVerify(() => row.dimmed && sheet.caption !== "", 2000, "the search holds the rows")
+            data.end()
+            tryVerify(() => !row.dimmed && sheet.caption === "", 2000, "the rows are back")
+            compare(sheet.modalHints.map(h => h.text).join("|"), "Select|Cancel")
+        }
+
+        // The line under a "Stored on" that is a fact stands between it and the facts under it.
+        function test_the_line_under_a_fact_row() {
+            RomsManage.mockPut([game(1)])
+            drive({})
+            const app = makeApp()
+            const page = openGame(app, game(1).id, "Game 0001")
+            const sheet = whereOne(app, page)
+            keyClick(Qt.Key_Return)
+            openAction()
+            verify(RomsManage.mockAnswer("ok"))
+            tryCompare(sheet, "shown", false)
+            const row = child(page, "gameFact_stored"), said = child(page, "gameMoveLine")
+            tryVerify(() => sheet.running && said.visible)
+            page.settings.notAdmin = true           // Stored on is a fact now
+            tryCompare(row, "kind", "info")
+            verify(said.visible, "the move still runs")
+            const next = child(page, "gameFact_file")
+            tryVerify(() => said.y >= row.y + row.height && next.y >= said.y + said.height + Theme.spaceM * page.u - 0.5, 2000,
+                      [row.y, row.height, said.y, said.height, next.y].join())
+        }
+
+        // The line fades with the facts around it when the column has scrolled it away.
+        function test_the_line_fades_with_its_facts() {
+            hooks.setUiScale(2)
+            const members = []
+            for (let i = 0; i < 12; ++i)            // enough files that the column scrolls far past Stored on
+                members.push({ name: "Game 1 (Track " + i + ").bin", size: 1000, sha1: String(i).padStart(40, "0") })
+            RomsManage.mockPut([game(1, { members: members })])
+            drive({})
+            const app = makeApp(1280, 720)
+            const page = openGame(app, game(1).id, "Game 0001")
+            const sheet = whereOne(app, page)
+            RomsManage.mockFail("Move", "unavailable")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => sheet.caption !== "")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown && child(page, "gameFact_stored").activeFocus)
+            const said = child(page, "gameMoveLine"), row = child(page, "gameFact_stored")
+            tryCompare(said, "opacity", 1)
+            child(page, "gameFilesBlock").forceActiveFocus()
+            tryCompare(row, "opacity", 0)
+            tryCompare(said, "opacity", 0)
+        }
+
         // A fact row, no more: with one place only, and for a game that can't leave its place.
         function test_stored_on_is_a_fact() {
             RomsManage.mockPut([game(1)])
@@ -865,6 +1234,10 @@ Item {
                     rows.push(Object.assign({ tag: [lang, s.h, s.ui].join(" "), lang: lang }, s))
             return rows
         }
+        // Before anything of `item` is measured, after an answer or another state.
+        function laidOut(item) {
+            tryVerify(() => Layout.laidOut(testCase, item), 2000, "laid out: " + item.objectName)
+        }
         function inside(item, box, what) {
             const at = item.mapToItem(box, 0, 0)
             verify(at.x >= -0.5 && at.y > -1 && at.x + item.width <= box.width + 0.5 && at.y + item.height < box.height + 1,
@@ -883,7 +1256,7 @@ Item {
             const page = openGame(app, game(1).id, longName)
             const sheet = whereOne(app, page)
             const title = child(sheet, "moveTitle")
-            waitForRendering(app)
+            laidOut(sheet)
             verify(!title.truncated, title.text)
             verify(title.contentWidth <= title.width + 0.5)
             const ends = data.lang === "en" ? ["Move “", "”"] : ["“", "” oyununu taşı"]
@@ -905,7 +1278,7 @@ Item {
             const app = makeApp(data.w, data.h)
             const page = fromSystem(app, "psx")
             pick(page, ids[0])
-            waitForRendering(app)
+            laidOut(page)
             inside(child(page, "moveFooter"), app, "the footer")
             inside(child(page, "moveLine"), app, "the line")
             verify(!child(page, "moveCount").truncated && !child(page, "moveLine").truncated, "whole words: " + child(page, "moveCount").text)
@@ -914,6 +1287,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => sheet.caption !== "")
             tryVerify(() => child(sheet, "moveTo_" + "d".repeat(32)).activeFocus)
+            laidOut(sheet)
             verify(!child(sheet, "moveCaption").truncated, "the refusal is whole")
             inside(child(sheet, "moveCaption"), child(sheet, "moveSheetPanel"), "the refusal")
             inside(child(sheet, "moveSheetPanel"), app, "the sheet")
@@ -925,6 +1299,7 @@ Item {
             for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Up)
             for (let i = 0; i < 5; ++i) {
+                laidOut(sheet)
                 inside(list.currentItem, list, "row " + i + " is whole")
                 inside(list.currentItem, app, "row " + i + " is on the screen")
                 keyClick(Qt.Key_Down)
