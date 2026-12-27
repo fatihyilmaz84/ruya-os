@@ -297,6 +297,43 @@ Item {
             compare(lines().length, 1, "nor for how many stayed")
             verifyInside()
         }
+        // The result view at every UI size on both screens (RUY-2408; 200 % with each reason is the table above): inside the
+        // sheet, clear of the hint shade, and Down reaches every row whole.
+        function test_the_result_fits_every_size_data() {
+            const out = []
+            for (const size of [[1920, 1080], [1280, 720]]) {
+                for (const scale of [100, 125, 150, 200]) {
+                    for (const language of ["en", "tr"])
+                        out.push({ tag: size[1] + "p " + scale + " " + language, size: size, scale: scale, language: language })
+                }
+            }
+            return out
+        }
+        function test_the_result_fits_every_size(data) {
+            start("p1", "My very long drive name 123456")
+            host.width = data.size[0]
+            host.height = data.size[1]
+            DeviceSettings.language = data.language
+            Display.setUiScale(data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            GameData.mockSetMove({ problems: codes.map(problem) })
+            const id = run("to")
+            show(id, "result")
+            const list = part("importSheetProblemList")
+            for (let i = 0; i < codes.length; ++i) {
+                tryVerify(() => part("importSheetProblem_" + i)?.activeFocus === true, 2000, codes[i])
+                const row = part("importSheetProblem_" + i)
+                tryVerify(() => !list.moving)
+                const at = row.mapToItem(list, 0, 0).y
+                verify(at >= -0.5 && at + row.height <= list.height + 0.5, codes[i] + " is whole: " + [at, row.height, list.height])
+                const reason = findChild(row, "importSheetProblemReason")
+                verify(!reason.truncated, codes[i] + ": " + reason.text)
+                keyClick(Qt.Key_Down)
+            }
+            verifyInside()
+            const panel = part("importSheetPanel")
+            verify(panel.mapToItem(null, 0, panel.height).y <= find("hintShade").mapToItem(null, 0, 0).y + 0.5, "clear of the shade")
+        }
         // What the sheet shows keeps its padding above the sheet's edge.
         function verifyInside() {
             const content = part("importSheetContent"), panel = part("importSheetPanel")

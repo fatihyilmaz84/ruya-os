@@ -5017,13 +5017,13 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ImportSheet</name>
     <message>
-        <location filename="../qml/ImportSheet.qml" line="+128"/>
-        <location line="+603"/>
+        <location filename="../qml/ImportSheet.qml" line="+140"/>
+        <location line="+669"/>
         <source>USB drive</source>
         <translation>USB drive</translation>
     </message>
     <message>
-        <location line="-587"/>
+        <location line="-653"/>
         <source>Needs a system</source>
         <translation>Needs a system</translation>
     </message>
@@ -5051,7 +5051,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 free</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+10"/>
         <source>Import from USB</source>
         <translation>Import from USB</translation>
     </message>
@@ -5065,8 +5065,14 @@ This can&apos;t be undone.</translation>
         <source>More than one drive is plugged in.</source>
         <translation>More than one drive is plugged in.</translation>
     </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 to copy</source>
+        <comment>The size of an import</comment>
+        <translation>%1 to copy</translation>
+    </message>
     <message numerus="yes">
-        <location line="+6"/>
+        <location line="+3"/>
         <source>%n file(s) in %1</source>
         <comment>Files found on a drive; %1 is how many folders</comment>
         <translation>
@@ -5099,8 +5105,21 @@ This can&apos;t be undone.</translation>
             <numerusform>%n are already in your library and are skipped.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location line="+9"/>
+        <source>%n set(s) are missing files and are skipped: %1, %2 and %3 more.</source>
+        <translation>
+            <numerusform>%n set is missing files and is skipped: %1, %2 and %3 more.</numerusform>
+            <numerusform>%n sets are missing files and are skipped: %1, %2 and %3 more.</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="+7"/>
+        <location line="+1"/>
+        <source>2 sets are missing files and are skipped: %1, %2.</source>
+        <translation>2 sets are missing files and are skipped: %1, %2.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>1 set is missing files and is skipped: %1.</source>
         <translation>1 set is missing files and is skipped: %1.</translation>
     </message>
@@ -5114,7 +5133,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
-        <location line="+842"/>
+        <location line="+949"/>
         <source>and %n more</source>
         <translation>
             <numerusform>and %n more</numerusform>
@@ -5122,7 +5141,43 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="-835"/>
+        <location line="-937"/>
+        <source>%n incomplete</source>
+        <comment>Sets of games that miss files</comment>
+        <translation>
+            <numerusform>%n incomplete</numerusform>
+            <numerusform>%n incomplete</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%n can&apos;t be imported</source>
+        <comment>Files</comment>
+        <translation>
+            <numerusform>%n can&apos;t be imported</numerusform>
+            <numerusform>%n can&apos;t be imported</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%n already there</source>
+        <comment>Games already in the library</comment>
+        <translation>
+            <numerusform>%n already there</numerusform>
+            <numerusform>%n already there</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%n not games</source>
+        <comment>Files</comment>
+        <translation>
+            <numerusform>%n not a game</numerusform>
+            <numerusform>%n not games</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
         <source>%n file(s) can&apos;t be imported.</source>
         <translation>
             <numerusform>%n file can&apos;t be imported.</numerusform>
@@ -5210,7 +5265,17 @@ This can&apos;t be undone.</translation>
         <translation>Only %1 is free on this console. Free some space first.</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+9"/>
+        <source>Only %1 is free, and %2 is needed: games you have are copied too. Turn a system off, or free some space.</source>
+        <translation>Only %1 is free, and %2 is needed: games you have are copied too. Turn a system off, or free some space.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Only %1 is free, and %2 is needed: games you have are copied too. Free some space first.</source>
+        <translation>Only %1 is free, and %2 is needed: games you have are copied too. Free some space first.</translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>No games found on this drive.</source>
         <translation>No games found on this drive.</translation>
     </message>
@@ -5261,27 +5326,28 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+493"/>
-        <location line="+191"/>
+        <location line="+521"/>
+        <location line="+243"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-683"/>
-        <location line="+18"/>
-        <location line="+827"/>
+        <location line="-763"/>
+        <location line="+22"/>
+        <location line="+905"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-843"/>
-        <location line="+12"/>
+        <location line="-925"/>
+        <location line="+5"/>
+        <location line="+11"/>
         <location line="+3"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="-41"/>
+        <location line="-45"/>
         <source>Loading…</source>
         <translation>Loading…</translation>
     </message>
@@ -5292,32 +5358,38 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+27"/>
+        <location line="+2"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="-26"/>
+        <location line="-28"/>
         <source>The files can&apos;t be listed right now.</source>
         <translation>The files can&apos;t be listed right now.</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+37"/>
         <source>Toggle</source>
         <translation>Toggle</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>Read</source>
+        <translation>Read</translation>
+    </message>
+    <message>
         <location line="+2"/>
-        <location line="+659"/>
+        <location line="+735"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
     <message>
-        <location line="-515"/>
+        <location line="-574"/>
         <source>Follow it in ROM Manager.</source>
         <translation>Follow it in ROM Manager.</translation>
     </message>
     <message>
-        <location line="+307"/>
+        <location line="+314"/>
         <source>Looking at the drive…</source>
         <translation>Looking at the drive…</translation>
     </message>
@@ -5327,29 +5399,32 @@ This can&apos;t be undone.</translation>
         <translation>Every folder is searched. Nothing on it is run.</translation>
     </message>
     <message>
-        <location line="+34"/>
-        <location line="+7"/>
+        <location line="+41"/>
+        <location line="+8"/>
         <source>Found on the drive</source>
         <translation>Found on the drive</translation>
     </message>
     <message>
-        <location line="+42"/>
+        <location line="-720"/>
+        <location line="+772"/>
+        <location line="+15"/>
         <source>Not imported</source>
         <translation>Not imported</translation>
     </message>
     <message>
-        <location line="+31"/>
-        <location line="+241"/>
+        <location line="+33"/>
+        <location line="+260"/>
         <source>Show problems</source>
         <translation>Show problems</translation>
     </message>
     <message>
-        <location line="-207"/>
+        <location line="-209"/>
         <source>To copy</source>
         <translation>To copy</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="-757"/>
+        <location line="+787"/>
         <source>The drive is not changed, and nothing on it is run.</source>
         <translation>The drive is not changed, and nothing on it is run.</translation>
     </message>
@@ -5378,7 +5453,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 · %2 / %3</translation>
     </message>
     <message>
-        <location line="+99"/>
+        <location line="+101"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
@@ -8335,7 +8410,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ProblemList</name>
     <message>
-        <location filename="../qml/ProblemList.qml" line="+88"/>
+        <location filename="../qml/ProblemList.qml" line="+91"/>
         <source>Details: %1</source>
         <translation>Details: %1</translation>
     </message>
