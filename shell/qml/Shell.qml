@@ -2627,6 +2627,8 @@ FocusScope {
             focus: true
             u: root.u
             width: Math.min(960 * root.u, root.width * 0.55)
+            // Between the top bar and the hint shade, at a big UI size with a long reason too: the title gives the line.
+            maxHeight: Theme.shadeTop(root.height, root.u) - root.homeTop
             anchors { left: parent.left; leftMargin: root.marginX }
             y: homeColumn.slot - homeColumn.heroRoom        // it hangs from the first row's title and moves with it (04 §5.7)
             // Where it would rise into the top bar with the rows up, it fades out on the way.
@@ -4184,6 +4186,9 @@ FocusScope {
         marginX: root.marginX
         marginY: root.marginY
         underTray: !compact || systemPanel.visible
+        // Above the hint shade where there is one. Its resting place, not `hintShade.y`: a card's open and close must not
+        // move cards in and out of the stack.
+        clearBottom: hintShade.visible ? Theme.shadeTop(height, root.u) : height - root.marginY
     }
 
     // The hint bar (04 §5): one instance above everything, saying what the buttons do on the
@@ -4209,7 +4214,9 @@ FocusScope {
     // The focus is in a dialog card or a sheet that may reach down to the hint band.
     readonly property bool cardOnBand: {
         for (let p = activeItem; p; p = p.parent) {
-            if (p.fitAboveHints !== undefined)
+            if ((p as DialogCard) !== null)
+                return true
+            if (p.fitAboveHints !== undefined)      // the import sheet, which is no DialogCard
                 return p.fitAboveHints
         }
         return false
@@ -4295,7 +4302,7 @@ FocusScope {
         u: root.u
         marginY: root.marginY
         // The Hub's panel, a dialog card and the import sheet stand on the hint band: the shade ends there, and their foot is as bright as the rest.
-        rise: systemPanel.open || root.cardOnBand ? 0 : Theme.spaceXxl * root.u
+        rise: systemPanel.open || root.cardOnBand ? 0 : Theme.shadeRise(root.u)
         Behavior on rise { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         hintBar: hintBar
     }

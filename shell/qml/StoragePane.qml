@@ -10,7 +10,7 @@ import RuyaShell
 // A mounted removable drive has several actions and none main (RUY-1178, 02 section 1.7), so Accept on its
 // row opens its Options menu (`Page.surfaceOptions` is `surfaceOptions` below; Start does too):
 // "Packages on this drive" (RUY-98: the list of .play packages on that drive, `packagesRequested`,
-// Install from USB; only while ruya-play is there, RUY-809), "Rescan" and, after a divider, "Eject".
+// Install from USB; only while ruya-play is there, RUY-809), "Measure space again" and, after a divider, "Eject".
 // The menu closes when the drive is ejected or unplugged. The console's own disk is a fact row (kind "info",
 // no hint for A, RUY-1233); on a drive whose filesystem is not supported it says why it can't be used (hint "A Why", RUY-1225).
 //
@@ -19,7 +19,7 @@ import RuyaShell
 // category (Games, Backups, ...) with its size, "Other" for the rest, or the one line "Nothing
 // from RuyaOS on this drive"; a partial result reads "at least". The scan (Storage.scan) starts
 // when the pane is shown, one drive at a time (the focused drive first), and is cancelled when the
-// pane hides or the drive is ejected. "Rescan" in the drive's menu walks the drive again (what
+// pane hides or the drive is ejected. "Measure space again" in the drive's menu walks the drive again (what
 // was written since changed no property the service watches); it does nothing while that drive
 // scans, and the menu says so. A scan refused as busy (another client scans) is asked again after
 // 1.5, 3, 6, then every 10 s. Rows are updated in place, so focus stays on its row.
@@ -332,7 +332,7 @@ SettingsPane {
         }
     }
 
-    // Rescan (in the drive's menu): writes that change no property of the volume leave a finished result looking
+    // "Measure space again" (in the drive's menu): writes that change no property of the volume leave a finished result looking
     // fresh to the service, so one call (ScanVolume with force) drops it and walks again. Nothing
     // while that drive is being scanned already (the menu's note says so).
     function rescanBlocked(id) {
@@ -452,7 +452,7 @@ SettingsPane {
         }
         if (PlayCopy.installFromUsbAllowed)     // comes and goes with ruya-play (RUY-809)
             rows.push({ id: "packages", label: qsTr("Packages on this drive"), icon: "" })
-        rows.push({ id: "rescan", label: qsTr("Rescan"), icon: "" })
+        rows.push({ id: "rescan", label: qsTr("Measure space again"), icon: "" })
         const stops = idle && games !== ""
         if (stops)
             rows.push({ id: "stopUsing", label: qsTr("Stop using for games…"), icon: "", divider: true })
@@ -460,13 +460,13 @@ SettingsPane {
         return rows
     }
 
-    // Under the menu's rows: why the drive can't be used for games, and why Rescan does nothing now.
+    // Under the menu's rows: why the drive can't be used for games, and why it cannot measure now.
     function volumeNote(id) {
         const notes = []
         if (GameDrives.allowed && GameDrives.locationOn(id) === "")
             notes.push(GameDriveText.cannotUse(GameDrives.stateOf(id)))
         if (rescanBlocked(id))
-            notes.push(qsTr("Rescan is not available while this drive is being read."))
+            notes.push(qsTr("Measuring is not available while this drive is being read."))
         return notes.filter(n => n !== "").join(" ")
     }
 
@@ -714,8 +714,15 @@ SettingsPane {
             barWidth: Theme.uiScale >= 1.5 ? 120 : 260      // the label needs the room
             // At a big UI size a drive and the rows about games say their value on a second line: cut short beside the label,
             // "Bağlı değil" (not connected) would read "Bağlı" (connected), and a size would lose its unit.
+            // Every other drive row and the rows about a check take it as soon as their value does not fit beside the label.
             readonly property bool twoLines: rowMode === "away" || locId !== "" && sub === "cat:games" ? Theme.uiScale >= 1.5
-                : Theme.uiScale >= 2 && (entryKind === "volume" || locId !== "" && (sub === "check" || sub === "result"))
+                : (entryKind === "volume" || locId !== "" && (sub === "check" || sub === "result"))
+                  && valueText !== "" && !holdsValue(width, valueMetrics.advanceWidth)
+            TextMetrics {                  // the value as it would be beside the label, also while it stands under it
+                id: valueMetrics
+                font.pixelSize: Theme.typeBody * pane.u
+                text: driveRow.valueText
+            }
             barShown: fraction >= 0 && !twoLines
             anchored: entryKind === "volume" && pane.optionsOpenFor === volId
             u: pane.u

@@ -16,11 +16,11 @@ import RuyaKit
 //                `Keys.onPressed` (Back). false: a card inside a modal that takes the keys itself ("Who's playing?")
 //   scrimShown, cardShown   hide the scrim, or the scrim and the card (a step of the dialog that shows something else,
 //                such as a PIN pad in `above`)
-//   cardScale, cardShift    scale the card about its centre and move it down, for a dialog that fits it into a band
-//   fitAboveHints  the console's confirm cards: the card is centred in the band from the top safe-area edge down to the
-//                hint bar's band (screen height - safe area - glyphSize - spaceM, the bound the Options menu and
-//                TextSheet keep to) and, where it is taller (stacked buttons at a big UI size), scaled down about its
-//                centre until it fits (1 whenever it already does), so it never covers the hint bar
+//   placing      the card is centred in the band from the top safe-area edge down to the hint bar's band
+//                (Theme.bandBottom, the bound the Options menu and TextSheet keep to) and, where it is taller (stacked
+//                buttons at a big UI size), scaled down about its centre until it fits (1 whenever it already does), so it
+//                never covers the hint bar. A host with a HintShade ends the shade on the band while the focus is in a
+//                DialogCard (HintShade.rise 0), so nothing of the card lies in it
 //   compact      less air, for a card with much text at the largest UI size (04 §5.18): 20 u between
 //                the parts, 40 u each side and 32 u above and below; the owner makes its title `compactTitle`
 //   above        items over the card, filling the dialog (a PIN pad that replaces it)
@@ -35,11 +35,10 @@ FocusScope {
     property bool modal: true
     property bool scrimShown: true
     property bool cardShown: true
-    property bool fitAboveHints: false
     property bool compact: false
     readonly property real compactTitle: 40     // token-ok: component-local, 04 §5.18 (the title's size of a compact card)
-    property real cardScale: fitAboveHints ? Math.min(1, (bandBottom - bandTop) / (column.height + 2 * paddingY)) : 1
-    property real cardShift: fitAboveHints ? (bandTop + bandBottom) / 2 - height / 2 : 0
+    readonly property real cardScale: Math.min(1, (bandBottom - bandTop) / (column.height + 2 * paddingY))
+    readonly property real cardShift: (bandTop + bandBottom) / 2 - height / 2
 
     default property alias content: column.data
     property alias above: aboveLayer.data
@@ -54,7 +53,7 @@ FocusScope {
     // The widest the content may be, and a wrapped text in it (never under 200 u: a tiny window still shows a word).
     readonly property real contentMax: Math.max(200 * u, Math.min(maxWidth * u, room) - 2 * paddingX) // token-ok: component-local, 04 §5
     readonly property real textMax: Math.min(1100 * u, contentMax) // token-ok: component-local, 04 §5 "Dialog card"
-    // The band of `fitAboveHints`.
+    // The band the card stands in.
     readonly property real bandTop: Theme.bandTop(height)
     readonly property real bandBottom: Theme.bandBottom(height, u)
 

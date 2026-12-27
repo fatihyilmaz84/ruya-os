@@ -185,7 +185,7 @@
         </translation>
     </message>
     <message>
-        <location line="+215"/>
+        <location line="+214"/>
         <source>Couldn&apos;t send your answer. Try again.</source>
         <translation>Couldn&apos;t send your answer. Try again.</translation>
     </message>
@@ -2974,13 +2974,13 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+254"/>
+        <location line="+253"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-254"/>
-        <location line="+254"/>
+        <location line="-253"/>
+        <location line="+253"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -3702,24 +3702,8 @@ This can&apos;t be undone.</translation>
         <source>The drive can&apos;t be written to.</source>
         <translation>The drive can&apos;t be written to.</translation>
     </message>
-    <message numerus="yes">
-        <location line="+19"/>
-        <source>%n game(s) were moved.</source>
-        <translation>
-            <numerusform>%n game was moved.</numerusform>
-            <numerusform>%n games were moved.</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+0"/>
-        <source>%n game(s) were added.</source>
-        <translation>
-            <numerusform>%n game was added.</numerusform>
-            <numerusform>%n games were added.</numerusform>
-        </translation>
-    </message>
     <message>
-        <location line="+6"/>
+        <location line="+22"/>
         <source>The move did not finish</source>
         <translation>The move did not finish</translation>
     </message>
@@ -5947,17 +5931,17 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ManageConfirm</name>
     <message>
-        <location filename="../qml/ManageConfirm.qml" line="+279"/>
+        <location filename="../qml/ManageConfirm.qml" line="+278"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-138"/>
+        <location line="-137"/>
         <source>Delete “%1”?</source>
         <translation>Delete “%1”?</translation>
     </message>
     <message numerus="yes">
-        <location line="+40"/>
+        <location line="+39"/>
         <source>Delete %n game(s)?</source>
         <translation>
             <numerusform>Delete %n game?</numerusform>
@@ -8110,12 +8094,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="-18"/>
-        <location line="+131"/>
+        <location line="+130"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-131"/>
+        <location line="-130"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -9350,7 +9334,7 @@ This can&apos;t be undone.</translation>
         <translation>Wallpaper could not be loaded</translation>
     </message>
     <message>
-        <location line="+297"/>
+        <location line="+299"/>
         <source>Your library is empty</source>
         <translation>Your library is empty</translation>
     </message>
@@ -9366,15 +9350,15 @@ This can&apos;t be undone.</translation>
         <translation>Play</translation>
     </message>
     <message>
-        <location line="-1211"/>
-        <location line="+955"/>
+        <location line="-1213"/>
+        <location line="+957"/>
         <location line="+261"/>
-        <location line="+1378"/>
+        <location line="+1383"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-3159"/>
+        <location line="-3166"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -9405,7 +9389,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+1221"/>
+        <location line="+1223"/>
         <source>App options</source>
         <translation>App options</translation>
     </message>
@@ -9438,20 +9422,20 @@ This can&apos;t be undone.</translation>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="-1209"/>
-        <location line="+962"/>
+        <location line="-1211"/>
+        <location line="+964"/>
         <location line="+250"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="-1762"/>
+        <location line="-1764"/>
         <source>Could not switch the audio output</source>
         <translation>Could not switch the audio output</translation>
     </message>
     <message>
         <location line="+549"/>
-        <location line="+1217"/>
+        <location line="+1219"/>
         <source>Close app</source>
         <translation>Close app</translation>
     </message>
@@ -9538,7 +9522,7 @@ This can&apos;t be undone.</translation>
         <translation>The volume is 0</translation>
     </message>
     <message>
-        <location line="+624"/>
+        <location line="+629"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -9565,12 +9549,12 @@ This can&apos;t be undone.</translation>
         <translation>The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-351"/>
+        <location line="-353"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-3037"/>
+        <location line="-3042"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -9592,13 +9576,13 @@ This can&apos;t be undone.</translation>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1150"/>
+        <location line="+1152"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+1320"/>
+        <location line="+1325"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>
@@ -10005,7 +9989,17 @@ This can&apos;t be undone.</translation>
         <translation>Packages on this drive</translation>
     </message>
     <message>
-        <location line="+259"/>
+        <location line="+1"/>
+        <source>Measure space again</source>
+        <translation>Measure space again</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Measuring is not available while this drive is being read.</source>
+        <translation>Measuring is not available while this drive is being read.</translation>
+    </message>
+    <message>
+        <location line="+244"/>
         <source>Stop using…</source>
         <translation>Stop using…</translation>
     </message>
@@ -10059,22 +10053,12 @@ This can&apos;t be undone.</translation>
         <translation>Read-only</translation>
     </message>
     <message>
-        <location line="+27"/>
-        <source>Rescan</source>
-        <translation>Rescan</translation>
-    </message>
-    <message>
-        <location line="+4"/>
+        <location line="+31"/>
         <source>Eject</source>
         <translation>Eject</translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>Rescan is not available while this drive is being read.</source>
-        <translation>Rescan is not available while this drive is being read.</translation>
-    </message>
-    <message>
-        <location line="+156"/>
+        <location line="+166"/>
         <source>This console</source>
         <translation>This console</translation>
     </message>
@@ -11063,7 +11047,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ToastLayer</name>
     <message>
-        <location filename="../qml/ToastLayer.qml" line="+108"/>
+        <location filename="../qml/ToastLayer.qml" line="+110"/>
         <source>Controller battery low</source>
         <translation>Controller battery low</translation>
     </message>
@@ -11131,12 +11115,12 @@ This can&apos;t be undone.</translation>
     <name>UninstallConfirm</name>
     <message>
         <location filename="../qml/UninstallConfirm.qml" line="+55"/>
-        <location line="+239"/>
+        <location line="+237"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-239"/>
+        <location line="-237"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -11176,7 +11160,7 @@ This can&apos;t be undone.</translation>
         <translation>Uninstall %1?</translation>
     </message>
     <message>
-        <location line="+122"/>
+        <location line="+120"/>
         <source>Saved data stays on this console.</source>
         <translation>Saved data stays on this console.</translation>
     </message>

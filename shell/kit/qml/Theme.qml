@@ -238,10 +238,15 @@ QtObject {
     readonly property real safeArea: ThemeSource.safeArea   // fraction of width/height
     // The band a modal part lives in (04 §5.15), in pixels: from the top safe edge down to `spaceM` over a HintBar on
     // the bottom safe margin (`hintBand` over the bottom safe edge). `height` is the window's, `u` the window's unit
-    // (the one the hint bar has), not a fitted one. Experimental for apps: hintBand, bandTop, bandBottom.
+    // (the one the hint bar has), not a fitted one. Above that band the hint shade fades out over `shadeRise`: whatever
+    // has the focus lies wholly above `shadeTop` (04 §3, "Hint shade"); a card that stands on the band is the one
+    // exception, the shade then ends at `bandBottom` (HintShade.rise 0).
+    // Experimental for apps: hintBand, bandTop, bandBottom, shadeRise, shadeTop.
     function hintBand(u) { return (glyphSize + spaceM) * u }
     function bandTop(height) { return height * safeArea }
     function bandBottom(height, u) { return height - height * safeArea - hintBand(u) }
+    function shadeRise(u) { return spaceXxl * u }
+    function shadeTop(height, u) { return bandBottom(height, u) - shadeRise(u) }
     // Internal (the kit and the shell's PIN pad): a part centred on the screen that may not fit the band draws in
     // `u * bandFit(..)` (`part`: its height at `u`; never up, exactly 1 when it fits, never under 0; 1 while `height`
     // or `part` is 0) and moves by `bandShift(..)` (`part`: its drawn height; 0 when the centred part already lies

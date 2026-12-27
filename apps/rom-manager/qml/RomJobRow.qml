@@ -138,6 +138,8 @@ SettingControl {
         Text {
             objectName: "jobLine"
             width: parent.width
+            wrapMode: Text.Wrap             // why a job ended early and how far it came: two lines
+            maximumLineCount: 2
             elide: Text.ElideRight
             textFormat: Text.PlainText
             text: row.line

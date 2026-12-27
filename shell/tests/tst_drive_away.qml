@@ -788,6 +788,17 @@ Item {
             Library.mockSetRomPlace([quest, "rom:" + e2], place, there)
             tryVerify(() => Library.mockPendingReplies() === 0 && Library.item(quest).installations[0].available === there)
         }
+        // Home with `id` as the only card: its hero, focused.
+        function showOnHome(id) {
+            keyClick(Qt.Key_PageUp)
+            tryCompare(tc.shell, "currentPage", "")      // Home has no page name
+            Library.pinItem(id)
+            tryVerify(() => find("homeColumn").select(id), 2000)
+            for (const row of find("homeColumn").rows.filter(r => !r.ids.includes(id)))
+                Library.setHomeRowHidden(row.id, true)
+            tryVerify(() => find("homeColumn").rows[0].ids.includes(id) && find("homeColumn").select(id), 2000)
+            find("heroBlock").focusFirst()
+        }
         function openGames() {
             keyClick(Qt.Key_PageDown)
             tryCompare(tc.shell, "currentPage", "games")
@@ -1185,6 +1196,45 @@ Item {
             }
         }
 
+        // RUY-2318: Home's hero with a game whose drive is away. At 200 % its reason takes two lines; Play and Details
+        // still end above the hint shade, the reason is whole and the title gives the room.
+        function test_the_heros_buttons_are_clear_of_the_shade_data() {
+            const out = []
+            for (const lang of ["en", "tr"])
+                for (const scale of [100, 150, 200])
+                    out.push({ tag: lang + " " + scale, lang: lang, scale: scale })
+            return out
+        }
+        function test_the_heros_buttons_are_clear_of_the_shade(data) {
+            start()
+            shelve()
+            focusGame(quest)
+            pull()
+            place_(false)
+            showOnHome(quest)
+            host.width = 1920
+            host.height = 1080
+            DeviceSettings.language = data.lang
+            Display.setUiScale(data.scale === 100 ? 0 : data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            keyClick(Qt.Key_Down)                   // the block comes back when it is entered
+            for (let i = 0; i < 2 && !find("heroBlock").activeFocus; ++i)
+                keyClick(Qt.Key_Up)
+            const hero = find("heroBlock")
+            const foot = item => item.mapToItem(tc.shell, 0, item.height).y
+            const shade = () => find("hintShade").mapToItem(tc.shell, 0, 0).y
+            tryVerify(() => hero.activeFocus && hero.opacity === 1)
+            for (const button of [hero.playButton, hero.detailsButton])
+                tryVerify(() => foot(button) <= shade() + 0.5, 2000,
+                          button.objectName + " ends at " + Math.round(foot(button)) + ", the shade starts at " + Math.round(shade()))
+            const note = find("heroNote")
+            verify(note.text !== "" && !note.truncated, "the reason is whole: " + note.text)
+            verify(!find("heroTitle").truncated, "the title is whole")
+            verify(hero.mapToItem(tc.shell, 0, 0).y >= find("sectionNav").mapToItem(tc.shell, 0, find("sectionNav").height).y, "under the top bar")
+            if (data.scale === 100)
+                compare(hero.titleHeight, hero.fullTitleHeight, "the title keeps its line where there is room")
+        }
+
         readonly property var looks: [["", "en", 100, 1080], ["-tr", "tr", 100, 1080], ["-720", "en", 100, 720], ["-200", "en", 200, 1080], ["-200-tr", "tr", 200, 1080]]
         function look(shot) {
             host.width = shot[3] * 16 / 9
@@ -1277,14 +1327,7 @@ Item {
                 shoot("away-twin" + shot[0])
             }
             // Home's hero.
-            keyClick(Qt.Key_PageUp)
-            tryCompare(tc.shell, "currentPage", "")      // Home has no page name
-            Library.pinItem(quest)
-            tryVerify(() => find("homeColumn").select(quest), 2000)
-            for (const row of find("homeColumn").rows.filter(r => !r.ids.includes(quest)))
-                Library.setHomeRowHidden(row.id, true)
-            tryVerify(() => find("homeColumn").rows[0].ids.includes(quest) && find("homeColumn").select(quest), 2000)
-            find("heroBlock").focusFirst()
+            showOnHome(quest)
             for (const shot of tc.looks) {
                 look(shot)
                 keyClick(Qt.Key_Down)               // the block comes back when it is entered

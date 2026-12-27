@@ -86,8 +86,9 @@ SettingControl {
         return Math.min(rowWidth * 0.5, Math.max(rowWidth * 0.25, labelLeaves))     // 0.5, 0.25: layout ratios, not design tokens
     }
     // The value would be whole in a row this wide: for a page that gives a row more room only then (internal).
-    function holdsValue(rowWidth) {
-        return valueText.implicitWidth <= valueRoom(rowWidth)
+    // `textWidth`: the value's, for a row that does not show it here now (it stands under the label).
+    function holdsValue(rowWidth, textWidth = valueText.implicitWidth) {
+        return textWidth <= valueRoom(rowWidth)
     }
 
     Text {

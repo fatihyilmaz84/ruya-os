@@ -168,7 +168,7 @@
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+203"/>
+        <location line="+204"/>
         <source>on</source>
         <translation>açık</translation>
     </message>
@@ -392,12 +392,12 @@
         </translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+12"/>
         <source>The console was turned off before it was done.</source>
         <translation>Bitmeden konsol kapandı.</translation>
     </message>
     <message numerus="yes">
-        <location line="+1"/>
+        <location line="-10"/>
         <source>The drive was unplugged. %Ln game(s) were moved.</source>
         <translation>
             <numerusform>Sürücünün bağlantısı kesildi. %Ln oyun taşındı.</numerusform>
@@ -410,8 +410,22 @@
             <numerusform>Sürücünün bağlantısı kesildi. %Ln oyun eklendi.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>%Ln game(s) were moved.</source>
+        <translation>
+            <numerusform>%Ln oyun taşındı.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+0"/>
+        <source>%Ln game(s) were added.</source>
+        <translation>
+            <numerusform>%Ln oyun eklendi.</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="+1"/>
+        <location line="+6"/>
         <source>The drive can&apos;t be written to any more.</source>
         <translation>Sürücüye artık yazılamıyor.</translation>
     </message>
@@ -534,7 +548,7 @@
 <context>
     <name>SettingsPane</name>
     <message>
-        <location filename="../qml/SettingsPane.qml" line="+20"/>
+        <location filename="../qml/SettingsPane.qml" line="+25"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>

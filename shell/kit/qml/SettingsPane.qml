@@ -6,11 +6,16 @@ import RuyaKit
 // (exitRequested). Rows keep the keys they use (Left/Right on a ChoiceRow or SliderRow never reach this pane).
 // Being a FocusScope, the pane remembers its last focused row: forceActiveFocus() on it
 // re-enters at that row. Rows live in a Flickable that follows focus, so a pane may have
-// more rows than fit on the screen.
+// more rows than fit on the screen. The focused row lies wholly above the hint shade (`underShade`): the pane's
+// foot is under it, so rows below the focused one may fade into it, the focused one never does.
 FocusScope {
     id: pane
 
     property real u: 1
+
+    // How much of the pane's foot lies under the hint shade. The default is a pane that stands on the hint band (a page's);
+    // a host whose pane ends above the shade (a sheet) sets 0.
+    property real underShade: Theme.shadeRise(u)
 
     // What the buttons do while this pane has focus (the hint bar, T-158): a list of
     // { button, text }. By default the focused row's own (`SettingControl.hints`, by kind, RUY-512); a pane that sets
@@ -257,7 +262,7 @@ FocusScope {
             settleFocus()
     }
 
-    // Scrolls so the focused row is fully visible and, when there is room, so is the row above
+    // Scrolls so the focused row is fully visible above the hint shade (`underShade`) and, when there is room, so is the row above
     // and the row below it (look-ahead, T-185): a focused row touches the pane edge only when it
     // is the first or last row, so the peek row (dimmed by updatePeek) is never the focused one.
     // On the last stop, everything below it that fits (RUY-1907).
@@ -283,10 +288,12 @@ FocusScope {
                 b = k
             return b
         }
-        // The top row nearest to the current one that shows rows lo..hi whole, or -1.
+        // With row t on top, the focused row ends above the hint shade.
+        const clear = t => row.y + row.height - topOf(list[t]) <= pane.height - pane.underShade + 0.5
+        // The top row nearest to the current one that shows rows lo..hi whole and the focused one clear, or -1.
         const place = (lo, hi) => {
             for (let t = 0; t <= lo; ++t) {
-                if (lastFit(t) >= hi)
+                if (lastFit(t) >= hi && clear(t))
                     return Math.max(t, Math.min(cur, lo))
             }
             return -1
