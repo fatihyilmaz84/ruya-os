@@ -491,7 +491,13 @@ fn create_prefix(os: &mut dyn LaunchOs, data: &str, p: &PrefixPlan) -> Result<()
 
 /// The epoch rebuild (ADR-037): saves out, prefix gone, prefix new, saves back. The backup stays
 /// in `epoch-<from>-backup/`, the only one kept: older ones go once the rebuild is done
-/// ([`prune_backups`]). A save behind a planted link is not followed and not kept (what the link
+/// ([`prune_sets`]).
+///
+/// It may be cut at any moment, by a kill or by the power (05 §6.3): each of its two records in the
+/// status file, "the backup counts" and "the prefix counts", is written only once the copy it
+/// vouches for is flushed to disk, and nothing starts in the new prefix before the second one.
+///
+/// A save behind a planted link is not followed and not kept (what the link
 /// points at is not in the prefix, and removing the prefix removes only the link).
 fn rebuild(
     os: &mut dyn LaunchOs,
@@ -524,6 +530,7 @@ fn rebuild(
                 Err(e) => return Err(fail(e)),
             }
         }
+        os.sync(data).map_err(fail)?;
         state.backup_of = Some(from);
         save(os, data, state)?;
     }
@@ -536,6 +543,7 @@ fn rebuild(
             Err(e) => return Err(fail(e)),
         }
     }
+    os.sync(data).map_err(fail)?;
     state.new_prefix(to);
     state.backup_of = None;
     save(os, data, state)?;

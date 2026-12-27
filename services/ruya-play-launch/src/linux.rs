@@ -141,6 +141,10 @@ impl LaunchOs for LinuxOs {
         base_dir(base)?.write(&rel_path(rel)?, bytes)
     }
 
+    fn sync(&mut self, base: &str) -> io::Result<()> {
+        base_dir(base)?.sync_file_system()
+    }
+
     fn run(&mut self, cmds: &[Command], timeout: Duration) -> io::Result<(Exit, Duration)> {
         let start = Instant::now();
         let mut groups: Vec<libc::pid_t> = Vec::new();
