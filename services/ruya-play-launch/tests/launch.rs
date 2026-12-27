@@ -864,9 +864,15 @@ fn left(os: &FakeOs, prefix: &str) -> Left {
     }
 }
 
+/// The backup an earlier rebuild left: it goes only once this one is done.
+fn older_backup() -> String {
+    format!("{DATA}/.ruya-play/epoch-0-backup/old.sav")
+}
+
 /// A game played at epoch 1 whose package was updated to epoch 2.
 fn to_rebuild() -> FakeOs {
     let mut os = played_once();
+    os.file(&older_backup(), "older");
     os.file(&format!("{PREFIX}/{OLD}"), "1");
     update_to_epoch(&mut os, 2);
     os.runs.clear();
@@ -1008,7 +1014,11 @@ fn a_rebuild_cut_after_any_change_ends_at_the_next_launch_with_the_saves() {
         for (n, os) in every_cut(&to_rebuild(), cut) {
             let at = left(&os, PREFIX);
             met.insert(at);
-            assert_recovers(os, PREFIX, 2, &format!("{how} after change {n}, {at:?}"));
+            let why = format!("{how} after change {n}, {at:?}");
+            if at != Left::Done {
+                assert!(os.read(&older_backup()).is_some(), "{why}: older backup");
+            }
+            assert_recovers(os, PREFIX, 2, &why);
         }
         use Left::*;
         assert_eq!(
