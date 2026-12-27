@@ -13,6 +13,8 @@ import RuyaShell
 Page {
     id: page
 
+    shadeOnBand: true
+
     readonly property string padId: String((params ?? {}).id ?? "")
     readonly property var pad: GameControls.padFor(padId)
     // The hint bar draws this pad's buttons (RUY-41).

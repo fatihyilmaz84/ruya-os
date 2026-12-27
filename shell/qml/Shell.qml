@@ -2608,7 +2608,8 @@ FocusScope {
             storedPins: Library.pinnedIds
             heroRoom: heroBlock.height + Theme.spaceM * root.u
             topLimit: root.homeTop
-            clearBottom: hintShade.y
+            // The shade's resting place, not `hintShade.y`: the rows do not move when it steps back.
+            clearBottom: Theme.shadeTop(root.height, root.u)
             optionsOpenFor: root.optionsOn && root.optionsSurface === "home" ? root.optionsItemId : ""
             optionsOffered: root.homeOptionsAvailable
             titleStops: root.notGuest
@@ -2626,9 +2627,12 @@ FocusScope {
             objectName: "heroBlock"
             focus: true
             u: root.u
-            width: Math.min(960 * root.u, root.width * 0.55)
-            // Between the top bar and the hint shade, at a big UI size with a long reason too: the title gives the line.
-            maxHeight: Theme.shadeTop(root.height, root.u) - root.homeTop
+            readonly property real restWidth: Math.min(960 * root.u, root.width * 0.55)
+            width: tight ? root.width - 2 * root.marginX : restWidth
+            // Between the top bar and the hint band, at a big UI size with a long reason too.
+            maxHeight: Theme.bandBottom(root.height, root.u) - root.homeTop
+            // Its buttons reach the shade's ramp where the hero rests (04 §2 "Hint shade").
+            readonly property bool shadeOnBand: homeColumn.restTop - Theme.spaceM * root.u > Theme.shadeTop(root.height, root.u)
             anchors { left: parent.left; leftMargin: root.marginX }
             y: homeColumn.slot - homeColumn.heroRoom        // it hangs from the first row's title and moves with it (04 §5.7)
             // Where it would rise into the top bar with the rows up, it fades out on the way.
@@ -3902,6 +3906,7 @@ FocusScope {
     ModalLayer {
         id: modalLayer
         objectName: "modalLayer"
+        readonly property bool shadeOnBand: true    // sheets, menus and pickers may reach the band (04 §2 "Hint shade")
         anchors.fill: parent
         // Raised above the Hub (z 20) and its tray while "Who's playing?" or the Options menu of one of its apps shows over it.
         z: systemPanel.open && (whosPlaying.visible || (optionsMenu.visible && root.optionsSurface === "hub")) ? 21 : 15
@@ -4211,16 +4216,16 @@ FocusScope {
         }
         return [{ action: "back", text: qsTr("Cancel") }]
     }
-    // The focus is in something that may reach down to the hint band: a dialog card, a sheet, or a settings row higher
-    // than the room above the shade.
-    readonly property bool cardOnBand: {
+    // Whether what has the focus may take it down to the hint band (04 §2 "Hint shade"): the nearest item around it that
+    // declares `shadeOnBand` (a page, a modal, a card, Home's hero) says so; with the focus outside them all, the page does.
+    readonly property bool shadeOnBand: {
+        if (systemPanel.open)
+            return true
         for (let p = activeItem; p; p = p.parent) {
-            if ((p as DialogCard) !== null || (p as SettingsPane)?.rowNeedsBand === true)
-                return true
-            if (p.fitAboveHints !== undefined)      // the import sheet, which is no DialogCard
-                return p.fitAboveHints
+            if (p.shadeOnBand !== undefined)
+                return p.shadeOnBand
         }
-        return false
+        return pageOpen && slots.length > 0 && (slots[slots.length - 1].page?.shadeOnBand ?? false)
     }
 
     // The hint bar shows what the screen on top declares through the one resolver (ADR-054, ControlState.resolveHints):
@@ -4302,8 +4307,7 @@ FocusScope {
         z: 29.5
         u: root.u
         marginY: root.marginY
-        // The Hub's panel, a dialog card and the import sheet stand on the hint band: the shade ends there, and their foot is as bright as the rest.
-        rise: systemPanel.open || root.cardOnBand ? 0 : Theme.shadeRise(root.u)
+        rise: root.shadeOnBand ? 0 : Theme.shadeRise(root.u)
         Behavior on rise { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         hintBar: hintBar
     }

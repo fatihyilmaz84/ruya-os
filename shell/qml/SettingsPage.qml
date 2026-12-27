@@ -10,6 +10,8 @@ import RuyaShell
 Page {
     id: page
 
+    shadeOnBand: true
+
     title: qsTr("Settings")
 
     // Keys only: the list's model must not change with the language (that would reset its
@@ -151,9 +153,9 @@ Page {
         objectName: "categoryList"
         Accessible.role: Accessible.List
         Accessible.name: currentItem ? currentItem.Accessible.name : qsTr("Settings")
-        // Whole rows only: when the categories don't fit above the hint shade the list ends at
+        // Whole rows only: when the categories don't fit above the hint bar the list ends at
         // the last row that does and scrolls by rows (the focused row is always in view).
-        readonly property real availableHeight: parent.height - Theme.shadeRise(page.u)     // the content area, above the shade
+        readonly property real availableHeight: parent.height     // the content area, above the hint bar
         readonly property real rowHeight: 72 * page.u
         readonly property real stride: rowHeight + spacing
         readonly property int fitRows: Math.max(1, Math.floor((categoryList.availableHeight + spacing) / stride))

@@ -1,7 +1,7 @@
 import QtQuick
 import RuyaKit
 
-// The hint shade (04 §3, "Hint shade"; owner, lead-27; a kit component since RUY-1568): a soft gradient behind
+// The hint shade (04 §2, "Hint shade"; owner, lead-27; a kit component since RUY-1568): a soft gradient behind
 // the hint bar instead of a hard edge where a screen's content is clipped above it. Full width along its
 // parent's bottom; it starts `spaceXxl` above the content's bottom edge (the bottom margin + glyphSize +
 // spaceM), clear, through `hintShadeMid` to the opaque `background` at the top of `hintBar`, and stays
@@ -16,7 +16,7 @@ Rectangle {
     property real u: 1
     // The bottom margin under the hint bar (the safe area's share of the height).
     property real marginY: 0
-    // How far it starts above the hint bar's band. The shell takes it to 0 over what stands on that band (the Hub's panel, a dialog card).
+    // How far it starts above the hint bar's band. 0 over what may take the focus down to that band (04 §2 "Hint shade").
     property real rise: Theme.shadeRise(u)
     // Over a game's picture: dark on every theme, as its bar (04 §5.14).
     readonly property bool dark: hintBar !== null && hintBar.dark

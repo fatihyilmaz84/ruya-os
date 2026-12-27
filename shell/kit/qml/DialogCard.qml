@@ -19,8 +19,8 @@ import RuyaKit
 //   placing      the card is centred in the band from the top safe-area edge down to the hint bar's band
 //                (Theme.bandBottom, the bound the Options menu and TextSheet keep to) and, where it is taller (stacked
 //                buttons at a big UI size), scaled down about its centre until it fits (1 whenever it already does), so it
-//                never covers the hint bar. A host with a HintShade ends the shade on the band while the focus is in a
-//                DialogCard (HintShade.rise 0), so nothing of the card lies in it
+//                never covers the hint bar. It declares `shadeOnBand`: a host with a HintShade ends the shade on
+//                the band while the focus is in it (HintShade.rise 0; 04 §2 "Hint shade")
 //   compact      less air, for a card with much text at the largest UI size (04 §5.18): 20 u between
 //                the parts, 40 u each side and 32 u above and below; the owner makes its title `compactTitle`
 //   above        items over the card, filling the dialog (a PIN pad that replaces it)
@@ -33,6 +33,7 @@ FocusScope {
     property real maxWidth: 1300 // token-ok: component-local, 04 §5 "Dialog card"
     property bool fitToScreen: false
     property bool modal: true
+    readonly property bool shadeOnBand: true    // Theme.qml, "Hint shade"
     property bool scrimShown: true
     property bool cardShown: true
     property bool compact: false

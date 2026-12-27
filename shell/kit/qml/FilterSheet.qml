@@ -227,7 +227,6 @@ FocusScope {
             y: sheet.columnTop
             width: sheet.panelWidth - 2 * Theme.spaceL * sheet.u
             height: sheet.panelHeight - sheet.columnTop - Theme.spaceL * sheet.u
-            underShade: 0                  // the panel ends above the hint shade (panelBottom)
             u: sheet.u
             grouped: true
             nextPeeks: Theme.uiScale > 1

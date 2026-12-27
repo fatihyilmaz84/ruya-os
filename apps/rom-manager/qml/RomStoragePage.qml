@@ -26,6 +26,8 @@ import "modelSync.js" as ModelSync
 RomPage {
     id: page
 
+    shadeOnBand: true
+
     required property RomSettings settings
 
     // The AddLocation request (the page's tests read it).

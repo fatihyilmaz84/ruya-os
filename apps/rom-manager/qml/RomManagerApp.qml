@@ -301,7 +301,8 @@ FocusScope {
         marginY: root.marginY
         // A dialog stands on the hint band, and the shade starts under it, so its foot is as bright as the rest (as the
         // shell's): a sheet may reach to `spaceXs` over the bar (RomSheet), lower than the band's `spaceM`.
-        rise: root.page && root.page.modal ? (Theme.spaceXs - Theme.spaceM) * root.u : Theme.spaceXxl * root.u
+        rise: root.page && root.page.modal ? (Theme.spaceXs - Theme.spaceM) * root.u
+              : root.page && root.page.shadeOnBand ? 0 : Theme.shadeRise(root.u)
         Behavior on rise { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         hintBar: hintBar
     }

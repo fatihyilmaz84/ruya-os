@@ -72,6 +72,8 @@ FocusScope {
     // The page's content runs under the hint bar, so the frame's shade fades it. A page whose last line stands just over the bar
     // says no, and so does a state panel that fits or is scrolled to its end.
     property bool hintShade: true
+    // Its rows may take the focus down to the hint band: the shade ends on the band (04 §2 "Hint shade").
+    property bool shadeOnBand: false
     readonly property bool shadeShown: ready ? hintShade : lift < panelOver
 
     // The state panel is taller than its place (a large UI size), by `panelOver` px: it starts at the top, and scrolls up by

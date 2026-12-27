@@ -14,6 +14,8 @@ import RuyaShell
 Page {
     id: page
 
+    shadeOnBand: true
+
     readonly property string itemId: String((params ?? {}).id ?? "")
     readonly property var item: Library.items.find(i => i.id === page.itemId) ?? ({})
     readonly property string appId: item.id !== undefined ? Library.sessionAppId(item.id) : ""

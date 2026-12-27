@@ -13,6 +13,8 @@ import RuyaShell
 Page {
     id: page
 
+    shadeOnBand: true
+
     readonly property string padId: String((params ?? {}).id ?? "")
     readonly property string side: (params ?? {}).side === "right" ? "right" : "left"
     readonly property var pad: GameControls.padFor(padId)
