@@ -355,9 +355,14 @@ Item {
             keyClick(Qt.Key_Escape)
             addAdmin("Grace", "5678")
             tc.pad.approve()
-            tryVerify(() => Math.abs(y() - at) < 1, 1000, "the list's title at " + y() + ", the keys' at " + at)
+            // The step is laid out first: until then the title still stands where the last one had it.
+            const column = find("pinTitle").parent
+            const keysHeight = column.height
+            tryVerify(() => Math.abs(column.height - find("pinTitle").height - column.spacing - find("pinAdmins").height) < 1, 1000)
+            fuzzyCompare(y(), at, 1, "the list's title is where the keys' is")
             keyClick(Qt.Key_Return)
-            tryVerify(() => Math.abs(y() - at) < 1, 1000)
+            tryCompare(column, "height", keysHeight)
+            fuzzyCompare(y(), at, 1)
             keyClick(Qt.Key_Escape)
             for (let i = 0; i < 6; ++i)
                 addAdmin("Admin " + i, "1111")          // eight rows
