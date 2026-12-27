@@ -8,7 +8,7 @@ use common::*;
 use ruya_play_format::state::launch_codes;
 use ruya_play_launch::fake::{FakeDoor, FakeOs, Node};
 use ruya_play_launch::os::{Exit, LaunchOs, MAX_COPY_DEPTH};
-use ruya_play_launch::plan::{substitute, Places};
+use ruya_play_launch::plan::{plan, substitute, Action, Inputs, Places};
 use ruya_play_launch::runners::{scan, MAX_RUNNER_DIRS};
 use ruya_play_launch::state::{RunnerInUse, State};
 use ruya_play_launch::windows::Server;
@@ -212,19 +212,26 @@ fn wine_runs_through_its_loader() {
     );
 }
 
-/// The wine game turned into a Proton one with the system GE-Proton, before the first launch.
-fn proton_os(cwd: Option<&str>) -> FakeOs {
+/// The wine game turned into a Proton one on the system's runner, with this prefix epoch.
+fn proton_game(epoch: u64) -> Game {
     let mut g = Game::wine();
     g.set(
         "/components/0",
         json!({"id": "proton", "type": "proton", "source": "system", "min": "9"}),
     )
     .set("/run/component", json!("proton"))
-    .set("/run/runner", json!("proton"));
+    .set("/run/runner", json!("proton"))
+    .set("/run/prefix/epoch", json!(epoch));
+    g.files.retain(|(p, _)| !p.starts_with("components/"));
+    g
+}
+
+/// [`proton_game`] with the system GE-Proton, before the first launch.
+fn proton_os(cwd: Option<&str>) -> FakeOs {
+    let mut g = proton_game(1);
     if let Some(cwd) = cwd {
         g.manifest["run"]["cwd"] = json!(cwd);
     }
-    g.files.retain(|(p, _)| !p.starts_with("components/"));
     let mut os = g.install();
     add_system_runner(
         &mut os,
@@ -824,28 +831,292 @@ fn only_the_newest_epoch_backup_is_kept() {
     assert_eq!(state(&os).epoch, 3);
 }
 
-#[test]
-fn a_rebuild_cut_short_resumes_from_the_complete_backup() {
-    let mut os = played_once();
-    update_to_epoch(&mut os, 2);
-    // A crash after the backup and the removal: the status file says the backup is complete.
-    let backup = format!("{DATA}/.ruya-play/epoch-1-backup/drive_c/users/steamuser/Documents/Hop");
-    os.file(&format!("{backup}/slot1.sav"), "level 7");
-    for k in os.below(PREFIX) {
-        os.nodes.remove(&k);
+// ---- a rebuild cut short (RUY-2350) ----
+
+const SAVE: &str = "drive_c/users/steamuser/Documents/Hop/slot1.sav";
+/// A file at the root of the prefix that was there: the last one a removal reaches, so it tells an
+/// old prefix from a new one.
+const OLD: &str = ".update-timestamp";
+
+/// Where a cut left the rebuild, by the status file and the prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Left {
+    /// The backup is not recorded: the old prefix is whole.
+    BackingUp,
+    /// The backup is recorded and the old prefix is still there, or a part of it.
+    Removing,
+    /// The backup is recorded and there is no prefix.
+    Gone,
+    /// The backup is recorded and the new prefix is there, or a part of it.
+    Making,
+    /// The rebuild is recorded as done.
+    Done,
+}
+
+fn left(os: &FakeOs, prefix: &str) -> Left {
+    let there = |p: &str| os.nodes.contains_key(p);
+    match state(os).backup_of {
+        None if state(os).epoch == 1 => Left::BackingUp,
+        None => Left::Done,
+        Some(_) if !there(prefix) => Left::Gone,
+        Some(_) if there(&format!("{prefix}/{OLD}")) => Left::Removing,
+        Some(_) => Left::Making,
     }
-    os.dir(PREFIX);
-    let mut s = state(&os);
-    s.backup_of = Some(1);
-    os.file(&format!("{DATA}/.ruya-play/state.json"), s.to_bytes());
+}
+
+/// The backup an earlier rebuild left: it goes only once this one is done.
+fn older_backup() -> String {
+    format!("{DATA}/.ruya-play/epoch-0-backup/old.sav")
+}
+
+/// A game played at epoch 1 whose package was updated to epoch 2.
+fn to_rebuild() -> FakeOs {
+    let mut os = played_once();
+    os.file(&older_backup(), "older");
+    os.file(&format!("{PREFIX}/{OLD}"), "1");
+    update_to_epoch(&mut os, 2);
+    os.runs.clear();
+    os
+}
+
+/// The two ways a launch ends half way.
+type Cut = fn(&mut FakeOs) -> &mut FakeOs;
+const CUTS: [(&str, Cut); 2] = [
+    ("a kill", FakeOs::restart),
+    ("a power cut", FakeOs::power_cut),
+];
+
+/// `os` after a launch that ends with `cut` once `n` things changed; none when the launch got to
+/// its end before.
+fn cut_launch(os: &FakeOs, n: usize, cut: Cut) -> Option<FakeOs> {
+    let mut os = os.clone();
+    os.cut_after(n);
+    launch(&mut os, &[]).err()?;
+    cut(&mut os);
+    Some(os)
+}
+
+/// Every state the next launch can leave behind when it is cut: after its first change, its
+/// second, and so on to its end.
+fn every_cut(os: &FakeOs, cut: Cut) -> impl Iterator<Item = (usize, FakeOs)> + '_ {
+    (0..).map_while(move |n| Some((n, cut_launch(os, n, cut)?)))
+}
+
+/// The first cut that leaves the rebuild at `at`.
+fn cut_at(os: &FakeOs, prefix: &str, at: Left) -> FakeOs {
+    every_cut(os, FakeOs::restart)
+        .map(|(_, os)| os)
+        .find(|os| left(os, prefix) == at)
+        .expect("a cut there")
+}
+
+/// The next launch, from `os`, ends the rebuild to `epoch`: the save is back, the prefix is new and
+/// set up, nothing is pending. Then the game saves again, and one more launch leaves that alone.
+fn assert_recovers(mut os: FakeOs, prefix: &str, epoch: u64, why: &str) {
+    launch(&mut os, &[]).unwrap_or_else(|e| panic!("{why}: {e}"));
+    let save = format!("{prefix}/{SAVE}");
+    let text = |os: &FakeOs| {
+        os.read(&save)
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+    };
+    assert_eq!(text(&os).as_deref(), Some("level 7"), "{why}: the save");
+    for old in [OLD, "drive_c/windows/junk.dll"] {
+        let old = format!("{prefix}/{old}");
+        assert!(!os.nodes.contains_key(&old), "{why}: {old} is still there");
+    }
+    let s = state(&os);
+    assert_eq!((s.epoch, s.backup_of), (epoch, None), "{why}");
+    assert_eq!(s.setup_done, ["vcredist"], "{why}");
+    let setup = |os: &FakeOs| os.runs.iter().any(|c| c.argv.join(" ").contains("vc.exe"));
+    assert!(setup(&os), "{why}: setup runs in the new prefix");
+
+    os.runs.clear();
+    os.file(&save, "level 8");
+    let flushed = os.syncs;
     launch(&mut os, &[]).unwrap();
-    assert_eq!(
-        os.read(&format!(
-            "{PREFIX}/drive_c/users/steamuser/Documents/Hop/slot1.sav"
-        )),
-        Some(&b"level 7"[..])
-    );
-    assert_eq!(state(&os).epoch, 2);
+    assert_eq!(text(&os).as_deref(), Some("level 8"), "{why}: a newer save");
+    assert!(!setup(&os), "{why}: the prefix stays");
+    assert_eq!(os.syncs, flushed, "{why}: a normal launch flushes nothing");
+}
+
+/// The prefix work by what the status file has pending, whether the folder is there, and the epochs:
+/// a pending backup decides first, then the folder, then the epoch.
+#[test]
+fn the_status_file_decides_the_prefix_work_before_the_folder_does() {
+    let create = |epoch| Some(Action::Create { epoch });
+    let rebuild = |from, to| {
+        Some(Action::Rebuild {
+            from,
+            to,
+            saves: vec!["drive_c/users/steamuser/Documents/Hop".into()],
+        })
+    };
+    // backup_of, prefix there, recorded epoch, the package's epoch.
+    let cases = [
+        (None, false, 0, 0, create(0)),
+        (None, false, 1, 2, create(2)),
+        (None, true, 1, 2, rebuild(1, 2)),
+        (None, true, 2, 2, None),
+        (None, true, 3, 2, None),
+        (Some(1), false, 1, 2, rebuild(1, 2)),
+        (Some(1), true, 1, 2, rebuild(1, 2)),
+        (Some(1), false, 1, 1, rebuild(1, 1)),
+        (Some(1), true, 1, 0, rebuild(1, 0)),
+        (Some(1), false, 2, 3, rebuild(1, 3)),
+        (Some(1), true, 2, 2, rebuild(1, 2)),
+    ];
+    for (backup_of, prefix_exists, epoch, to, want) in cases {
+        let mut g = Game::wine();
+        g.set("/run/prefix/epoch", json!(to));
+        let loaded = ruya_play_launch::load(&g.install()).unwrap();
+        let state = State {
+            epoch,
+            backup_of,
+            ..State::default()
+        };
+        let plan = plan(&Inputs {
+            manifest: &loaded.manifest,
+            bundled: &loaded.bundled,
+            system: &[],
+            over: ruya_play_format::resolve::Override::PackageDefault,
+            base_env: &base_env(),
+            state: &state,
+            prefix_exists,
+            rom: None,
+        })
+        .unwrap();
+        let got = plan
+            .actions
+            .into_iter()
+            .find(|a| matches!(a, Action::Create { .. } | Action::Rebuild { .. }));
+        let case = (backup_of, prefix_exists, epoch, to);
+        assert_eq!(got, want, "{case:?}");
+        let fresh = plan.command.env.contains_key("WINEARCH");
+        assert_eq!(fresh, want.is_some(), "{case:?}: the prefix is made");
+    }
+}
+
+/// The quickest way to a missing prefix with its saves in the backup: no cut, a failure.
+#[test]
+fn a_prefix_that_cannot_be_made_again_gets_its_saves_at_the_next_launch() {
+    let mut os = to_rebuild();
+    os.fail_write(PREFIX, std::io::ErrorKind::PermissionDenied);
+    launch(&mut os, &[]).unwrap_err();
+    assert_eq!(left(&os, PREFIX), Left::Gone);
+    os.write_errors.clear();
+    assert_recovers(os, PREFIX, 2, "the prefix could not be made");
+}
+
+#[test]
+fn a_rebuild_cut_after_any_change_ends_at_the_next_launch_with_the_saves() {
+    for (how, cut) in CUTS {
+        let mut met = std::collections::BTreeSet::new();
+        for (n, os) in every_cut(&to_rebuild(), cut) {
+            let at = left(&os, PREFIX);
+            met.insert(at);
+            let why = format!("{how} after change {n}, {at:?}");
+            if at != Left::Done {
+                assert!(os.read(&older_backup()).is_some(), "{why}: older backup");
+            }
+            assert_recovers(os, PREFIX, 2, &why);
+        }
+        use Left::*;
+        assert_eq!(
+            met.into_iter().collect::<Vec<_>>(),
+            [BackingUp, Removing, Gone, Making, Done],
+            "{how}: every step was cut"
+        );
+    }
+}
+
+#[test]
+fn a_second_cut_while_the_rebuild_is_ended_costs_no_save() {
+    for at in [Left::Removing, Left::Gone, Left::Making] {
+        let first = cut_at(&to_rebuild(), PREFIX, at);
+        for (how, cut) in CUTS {
+            let mut cuts = 0;
+            for (n, os) in every_cut(&first, cut) {
+                assert_recovers(
+                    os,
+                    PREFIX,
+                    2,
+                    &format!("{at:?}, then {how} after change {n}"),
+                );
+                cuts += 1;
+            }
+            assert!(cuts > 10, "{at:?}: only {cuts} cuts");
+        }
+    }
+}
+
+/// Another build of the package is installed between the cut and the next launch: the backup that
+/// is recorded is still the one the saves come from.
+#[test]
+fn a_rebuild_cut_short_ends_with_the_package_that_is_there() {
+    for epoch in [3, 1, 0] {
+        let mut os = cut_at(&to_rebuild(), PREFIX, Left::Gone);
+        update_to_epoch(&mut os, epoch);
+        assert_recovers(os.clone(), PREFIX, epoch, &format!("epoch {epoch}"));
+        launch(&mut os, &[]).unwrap();
+        let backup = format!("{DATA}/.ruya-play/epoch-1-backup/{SAVE}");
+        assert_eq!(os.read(&backup), Some(&b"level 7"[..]), "epoch {epoch}");
+    }
+}
+
+#[test]
+fn a_rebuild_cut_short_ends_without_a_template_and_under_proton_too() {
+    let no_template = |epoch: u64| {
+        let mut g = Game::wine();
+        g.set("/run/prefix", json!({"arch": "win64", "epoch": epoch}));
+        g
+    };
+    let proton = format!("{DATA}/proton/pfx");
+    let runs: [(&str, FakeOs, Game, &str); 2] = [
+        (
+            "no template",
+            no_template(1).install(),
+            no_template(2),
+            PREFIX,
+        ),
+        ("proton", proton_os(None), proton_game(2), &proton),
+    ];
+    for (what, mut os, update, prefix) in runs {
+        launch(&mut os, &[]).unwrap();
+        os.file(&format!("{prefix}/{SAVE}"), "level 7");
+        os.file(&format!("{prefix}/{OLD}"), "1");
+        update.install_into(&mut os);
+        os.runs.clear();
+        let os = cut_at(&os, prefix, Left::Gone);
+        assert_recovers(os, prefix, 2, what);
+    }
+}
+
+/// Without the flush nothing says that the copy is on disk, so the rebuild does not go on: the old
+/// prefix stays until the backup is, and the backup is what counts until the new prefix is.
+#[test]
+fn a_flush_that_fails_leaves_the_rebuild_where_it_was() {
+    use std::io::ErrorKind::{Other, StorageFull};
+    for (kind, code) in [(Other, None), (StorageFull, Some(launch_codes::NO_SPACE))] {
+        for (flush, at) in [(1, Left::BackingUp), (2, Left::Making)] {
+            let mut os = to_rebuild();
+            let before = os.clone();
+            os.fail_sync(flush, kind);
+            let why = format!("flush {flush}, {kind:?}");
+            assert_eq!(
+                launch(&mut os, &[]).unwrap_err().code,
+                "launch.epoch",
+                "{why}"
+            );
+            assert_eq!(left(&os, PREFIX), at, "{why}");
+            assert_eq!(state(&os).launch_failed.as_deref(), code, "{why}");
+            assert!(os.runs.is_empty(), "{why}: nothing ran");
+            if at == Left::BackingUp {
+                let whole = before.below(PREFIX);
+                assert_eq!(os.below(PREFIX), whole, "{why}: the prefix is untouched");
+            }
+            assert_recovers(os, PREFIX, 2, &why);
+        }
+    }
 }
 
 #[test]
