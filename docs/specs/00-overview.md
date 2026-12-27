@@ -27,7 +27,7 @@ RuyaOS is an immutable, image-based Linux OS for living-room PCs. It boots strai
 - Gaming: Steam (Proton) and RetroArch are **separate apps** too (owner, 2026-11-06), not part of the first MVP. The MVP proves the gaming building blocks with a sample Flatpak game: launch, controller input, the Guide overlay over the running game, audio routing, and save locations that survive an OS update.
 
 ### Later / stretch
-SDK and public developer programme, optical media, HDMI-CEC, HDR/VRR, cloud saves, parental controls UI, web-app runtime, custom "console bundle" format (the `.play` package: ADR-014 *Accepted, spike first; parked*, [`05-play-packages.md`](05-play-packages.md), epic T-228).
+SDK and public developer programme, optical media, HDMI-CEC, HDR/VRR, cloud saves, parental controls UI, web-app runtime. (The custom "console bundle" format once listed here is the `.play` package, and it is built: ADR-014, [`05-play-packages.md`](05-play-packages.md), whose head says what is not.)
 
 ### Explicit non-goals
 - Our own sandbox, package manager or display protocol.
@@ -129,7 +129,7 @@ Wayland has no gamepad protocol, so games read evdev/hidraw directly. **Recommen
 - The PIN is a profile lock, checked by `ruya-profiles` (argon2id hash, 5 attempts then exponential back-off). It is a security boundary only together with full-disk encryption (01 §3.4).
 
 ### ADR-005 — Application format — *Accepted (2026-10-22)*
-**Flatpak is the only third-party format.** Console-specific metadata uses **AppStream** (localized name/description, screenshots, categories, OARS content rating, `<supports><control>gamepad</control>`), plus a small set of `x-ruya-*` custom keys (hero art, logo, background art, launch hints). Sources are Flatpak remotes: Official (ours, signed), Community (Flathub, filtered to gamepad-capable apps by default), Developer. A custom `.cbundle` archive is deferred until a concrete need appears. If one does, it will be a Flatpak bundle plus artwork, not a new runtime. *See ADR-014 (Accepted, parked): the `.play` container.*
+**Flatpak is the only third-party format.** Console-specific metadata uses **AppStream** (localized name/description, screenshots, categories, OARS content rating, `<supports><control>gamepad</control>`), plus a small set of `x-ruya-*` custom keys (hero art, logo, background art, launch hints). Sources are Flatpak remotes: Official (ours, signed), Community (Flathub, filtered to gamepad-capable apps by default), Developer. The one bundle of our own is the `.play` package: a container the console installs as a Flatpak app with its art and policy, not a new runtime. *See ADR-014 and [`05-play-packages.md`](05-play-packages.md): built, [experimental until the first release](05-play-packages.md).*
 
 ### ADR-006 — OS updates — *Accepted*
 bootc images signed with cosign, served from an OCI registry, verified via `containers-policy.json`. greenboot health checks give automatic rollback. Channels are tags (`stable`, `beta`, `dev`). Details are in 01 §4.
@@ -470,7 +470,7 @@ A per-game switch forces Xbox 360 for a game that handles the other families bad
 
 **Owner answers (2026-11-10).** Codecs: ship them as other gaming distributions do (Bazzite, a Fedora Atomic image like ours, ships the RPM Fusion codecs; CachyOS and SteamOS ship full FFmpeg); if T-381 finds a reason we cannot, make them one easy download. Source: mirror the exact sources of every shipped GE-Proton release and link them in About. A legal look before any public release stays on the release checklist. **Original questions (kept):** (1) Licences: GE-Proton bundles Wine and vkd3d-proton (LGPL: a source offer for what we ship), DXVK (zlib) and more; the full list and the notice in About. (2) **Codecs:** GE-Proton ships media playback pieces (GStreamer with FFmpeg/libav for H.264, AAC and others) that Fedora leaves out for patent reasons; ship as is, strip them, or ship them as an optional extension. (3) The Steam default: Steam is a separate Store app (§2); setting its default tool edits Steam's own config once at install.
 
-**Consequences.** Tasks T-381 (spike, lead), T-382 (preinstall and update), T-383 (Steam default), T-384 (developer chapter and sample), T-385 (the runner catalogue and per-game choice). The `.play` epic (T-228) stays parked; T-244 (the Wine runner pack) becomes part of T-385's catalogue.
+**Consequences.** Tasks T-381 (spike, lead), T-382 (preinstall and update), T-383 (Steam default), T-384 (developer chapter and sample), T-385 (the runner catalogue and per-game choice). The `.play` epic (T-228) stays parked *(superseded: started 2026-11-17 and built, ADR-014)*; T-244 (the Wine runner pack) becomes part of T-385's catalogue.
 
 ### ADR-026 — Downloads: one job record in Store1 and Update1, one manager in the shell, no new service — *Accepted (lead, 2026-11-09; owner request: "a download manager: current downloads, speeds, actions, stats")*
 **Question.** The console downloads through two root services: `ruya-store` (Flatpak installs and updates, later runner extensions and `.play` imports) and `ruya-update` (the OS image through bootc). Both report only a percent; nothing can be cancelled, paused or reordered, and nothing is counted. The owner wants one place to see and act on all of it.

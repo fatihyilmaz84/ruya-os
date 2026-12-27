@@ -63,9 +63,9 @@ No code, so no bus permission, and the safest way to extend the console. The for
 | Game settings schema (`/app/share/ruya/settings.json`, ADR-035) | [Game settings](game-settings.md), `api/settings/game-settings.schema.json` | experimental, written (format only; delivering values to the console is Platform1, planned) |
 | Sound themes (cues, ambient bed) | [Sound themes](sound-themes.md) | public, written, checker built |
 | Controller profiles (the player's controls in games, exported to a USB drive; schema v1, `docs/specs/schemas/input-profile-v1.json`, RUY-42) | [Controller input](controller-input.md#the-players-controls-what-your-game-sees-is-already-remapped), `samples/controller-profile-example` | experimental, written (the service applies buttons, sticks and triggers; keys, mouse, layers and macros are planned, T-372) |
-| `.play` packages (`play.json`) | [Play packages](play-packages.md), `api/play/play.schema.json`, `05-play-packages.md` | written, experimental; the format, `ruya-pack`, install from USB and the launcher are built; update feeds and a store for packages are planned |
-| System runners: extension ids (`org.ruyaos.Play.Runner.<Family><major>`, branch `1`) and `runner.json` as an app reads them from `/app/runners` (ADR-037, ADR-038) | [Windows games](windows-games.md), `samples/hello-runner`, `api/play/runner.schema.json` | experimental, written (GE-Proton in the image; the previous major and Wine stable are planned, RUY-915, RUY-37; no D-Bus call, ADR-025) |
-| `runner.json` of a runner (format 1, ADR-037) | [Play packages](play-packages.md), `api/play/runner.schema.json`, `05` §6.2.1 | experimental, written (the parser and `ruya-pack validate` are built; the launcher that starts a runner through it is planned, RUY-901) |
+| `.play` packages (`play.json`) | [Play packages](play-packages.md), `api/play/play.schema.json`, `05-play-packages.md` | written, [experimental until the first release](../specs/05-play-packages.md); the format, `ruya-pack`, install from USB and the launcher are built; update feeds (RUY-103) and a store for packages (RUY-106) are planned |
+| System runners: extension ids (`org.ruyaos.Play.Runner.<Family><major>`, branch `1`) and `runner.json` as an app reads them from `/app/runners` (ADR-037, ADR-038) | [Windows games](windows-games.md), `samples/hello-runner`, `api/play/runner.schema.json` | experimental, written (GE-Proton and Wine stable in the image; the previous GE-Proton major is planned, RUY-915; no D-Bus call, ADR-025) |
+| `runner.json` of a runner (format 1, ADR-037) | [Play packages](play-packages.md), `api/play/runner.schema.json`, `05` §6.2.1 | experimental, written (the parser, `ruya-pack validate` and the `.play` launcher that starts a runner through it are built) |
 | Theme, wallpaper and icon packs | none | unplanned |
 
 ## How a public thing is made
@@ -132,7 +132,7 @@ One-time audit by the lead: T-245 to T-247, T-262 to T-268, T-217, T-248 to T-25
 | T-305 captures, T-311 saves for external emulators | public-API | chapter paragraph, conformance |
 | T-309, T-310 saves manager | internal / none | none |
 | T-316 RA hand-over | public-API | what an emulator is handed is a contract: chapter, sample |
-| T-228 `.play` epic, T-230, T-233, T-243 | public-format | covered by T-243 once unparked |
+| T-228 `.play` epic, T-230, T-233, T-243 | public-format | covered by T-243 (done: [Play packages](play-packages.md)) |
 
 ## Sources
 
