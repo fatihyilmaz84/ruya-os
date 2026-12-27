@@ -247,6 +247,17 @@ Item {
             compare(hintTexts(app), said)
         }
 
+        // A held Back pops one page (the repeats of the press do nothing).
+        function test_a_held_back_pops_one_page() {
+            const app = makeApp()
+            app.push("system", { systemId: "nes", title: "NES" })
+            app.push("game", { entryId: alpha, title: "Alpha Quest" })
+            tryVerify(() => app.stack.length === 3 && app.page.ready)
+            keySender.hold(host.Window.window, Qt.Key_Escape, 6)
+            compare(app.stack.length, 2, "one level for one press")
+            tryVerify(() => app.page.activeFocus, 2000, "the focus is on the page below")
+        }
+
         // ---- the first run ------------------------------------------------------------------------
 
         // An empty library: the first-run panel, the primary button focused, dimmed while no drive is plugged in

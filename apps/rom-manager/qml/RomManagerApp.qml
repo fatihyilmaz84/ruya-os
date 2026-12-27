@@ -366,8 +366,7 @@ FocusScope {
             root.leaveToTab()
             event.accepted = true
         } else if (BackKey.isBackOrBackspace(event.key)) {
-            root.back()
-            event.accepted = true
+            ControlState.once(event, root.back)      // one press, one level
         }
     }
 
