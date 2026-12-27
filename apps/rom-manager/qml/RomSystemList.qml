@@ -36,6 +36,9 @@ FocusScope {
     }
     readonly property int count: rows.length
     readonly property alias currentIndex: view.currentIndex
+    readonly property alias jumpHint: jumps.hint
+
+    RomJumps { id: jumps }
 
     // ---- geometry: a row that begins a group has the label over it ----
     readonly property real peek: 48 * u          // token-ok: component-local, 04 §5.6 (the ROM Manager's list peek)
@@ -129,39 +132,10 @@ FocusScope {
             focusRow(i)
     }
 
-    function initialOf(i) {
-        const first = rows[i].name.charAt(0)
-        return first >= "0" && first <= "9" ? "0" : first.toLocaleUpperCase()
-    }
-
-    // Where LB (-1) and RB (1) go from row `at`.
-    function jumpTarget(at, dir) {
-        const start = held.length
-        if (at < start)
-            return dir > 0 ? start : 0
-        const initial = initialOf(at)
-        if (dir > 0) {
-            for (let i = at + 1; i < count; ++i) {
-                if (initialOf(i) !== initial)
-                    return i
-            }
-            return at
-        }
-        let i = at
-        while (i > start && initialOf(i - 1) === initial)
-            --i
-        if (i === start)
-            return 0
-        --i
-        while (i > start && initialOf(i - 1) === initialOf(i))
-            --i
-        return i
-    }
-
     function jump(dir) {
         if (count === 0)
             return
-        const i = jumpTarget(view.currentIndex, dir)
+        const i = jumps.target(view.currentIndex, dir, count, held.length, at => jumps.initial(rows[at].name))
         if (goTo(i)) {
             scrollTo(i)
             focusRow(i)

@@ -171,7 +171,7 @@ Item {
             pick(page, alpha)
             compare(page.choice.chosenCount, 2)
             verify(child(page, "moveCount").text.startsWith("2 of 3 chosen · 1 GB"), child(page, "moveCount").text)
-            compare(hints(app), "Leave out|Back|Tabs")
+            compare(hints(app), "Leave out|Jump|Back")
             const sheet = where(app, page)
             compare(sheet.title, "Move 2 games")
             compare(sheet.file, "1 GB, now on SANDISK")
@@ -198,9 +198,9 @@ Item {
             pick(page, "")
             verify(page.choice.all && page.choice.isChosen(3))
             compare(page.choice.chosenCount, page.total)
-            compare(hints(app), "Leave out|Back|Tabs", "on All games itself")
+            compare(hints(app), "Leave out|Jump|Back", "on All games itself")
             rowOf(page, ids[4])
-            compare(hints(app), "Only this one|Back|Tabs", "what A does at a game: the others are no longer chosen")
+            compare(hints(app), "Only this one|Jump|Back", "what A does at a game: the others are no longer chosen")
             hooks.setLanguage("tr")
             verify(hints(app).startsWith("Yalnızca bunu|"), hints(app))
             hooks.setLanguage("en")
@@ -275,7 +275,7 @@ Item {
             compare(page.title, "Move PlayStation games")
             const gone = rowOf(page, id(2))
             compare([gone.detail, gone.dimmed], ["Not on a connected drive.", true])
-            compare(hints(app), "Back|Tabs", "A does nothing there")
+            compare(hints(app), "Jump|Back", "A does nothing there")
             keyClick(Qt.Key_Return)
             compare(page.choice.chosenCount, 0)
             compare(rowOf(page, id(1)).detail, "SANDISK · 1 GB")
@@ -603,7 +603,7 @@ Item {
             tryVerify(() => page.choice.list.activeFocus)
             verify(page.settings.notAdmin)
             compare([line(page), page.choice.chosenCount], ["This profile can't move games.", 0])
-            compare(hints(app), "Back|Tabs")
+            compare(hints(app), "Jump|Back")
             hooks.setLanguage("tr")
             compare(line(page), "Bu profil oyun taşıyamaz.")
             hooks.setLanguage("en")
@@ -863,6 +863,69 @@ Item {
             tryVerify(() => below.games.list.length === had + 1, 2000, "it is current")
             wait(3 * below.games.quiet)
             compare(entriesSpy.count, 2, "one read")
+        }
+
+        // LB and RB jump through the list and never leave the page: from letter to letter, back to "All games" and no
+        // further, with games chosen and with none.
+        function test_lb_and_rb_jump_and_keep_the_choice() {
+            const titles = ["Alpha", "Another", "Bravo", "Charlie"]
+            RomsManage.mockPut(titles.map((t, i) => game(i, { title: t })))
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            const list = page.choice.list
+            const at = () => page.choice.rows[list.currentIndex].name
+            const letters = ["All games"].concat(page.choice.rows.slice(1).map(r => r.name))
+            verify(letters.indexOf("Alpha") > 0 && letters.indexOf("Charlie") > letters.indexOf("Bravo"), letters.join())
+            page.choice.focusRow(0)
+            compare(hints(app), "Choose|Jump|Back")
+            keyClick(Qt.Key_PageUp)
+            compare([app.stack.length, list.currentIndex], [3, 0], "LB on the first row does nothing")
+            keyClick(Qt.Key_PageDown)
+            compare(at(), page.choice.rows[1].name, "RB from All games: the first game")
+            const first = list.currentIndex
+            keyClick(Qt.Key_PageDown)
+            verify(at().charAt(0) !== page.choice.rows[first].name.charAt(0), "the next letter: " + at())
+            tryVerify(() => list.currentItem.activeFocus)
+            keyClick(Qt.Key_Return)
+            compare(page.choice.chosenCount, 1)
+            for (let i = 0; i < 6; ++i)
+                keyClick(Qt.Key_PageUp)
+            compare([app.stack.length, list.currentIndex, page.choice.chosenCount], [3, 0, 1], "back at the top, the choice kept")
+            // From a button too.
+            keyClick(Qt.Key_Right)
+            verify(child(page, "moveWhere").activeFocus)
+            compare(hints(app), "Select|Jump|Back")
+            keyClick(Qt.Key_PageDown)
+            tryVerify(() => list.activeFocus)
+            compare([list.currentIndex, page.choice.chosenCount], [1, 1])
+            // The tab bar keeps the two keys for the tabs, and says so.
+            page.choice.focusRow(0)
+            keyClick(Qt.Key_Up)
+            tryVerify(() => child(app, "tabBar").activeFocus)
+            compare(hints(app), "Back|Tabs")
+        }
+
+        // At a place with several systems the two jump from system to system.
+        function test_lb_and_rb_jump_by_system_at_a_place() {
+            RomsManage.mockPut([game(1, { system: "nes" }), game(2, { system: "nes" }), game(3), game(4)])
+            drive({})
+            const app = makeApp()
+            const page = fromPlace(app, "internal")
+            const list = page.choice.list
+            const group = () => page.choice.rows[list.currentIndex].group
+            page.choice.focusRow(0)
+            const seen = []
+            let before = -1
+            while (list.currentIndex !== before) {
+                before = list.currentIndex
+                keyClick(Qt.Key_PageDown)
+                if (list.currentIndex !== before)
+                    seen.push(group())
+            }
+            const groups = page.choice.rows.slice(1).map(r => r.group).filter((g, i, all) => i === 0 || all[i - 1] !== g)
+            compare(seen.join(), groups.join(), "one press for each system")
+            compare(app.stack.length, 3)
         }
 
         // A second move with nothing to do leaves the first one's line beside its own answer.

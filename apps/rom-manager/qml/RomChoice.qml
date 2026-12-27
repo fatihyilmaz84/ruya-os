@@ -13,7 +13,11 @@ import RuyaKit
 //            either back to the row
 //   line     one line under it: `lineParts`; with too little room for all of them the first ones give way
 //
-//   setRows(rows)     the rows ({ id, name, detail, reason }, the one for all first with the id ""): what is gone, or can't be
+// LB and RB, from a row or a button, jump through the list (RomJumps; the row for all is its own group, then each run of rows
+// with the same `group`, or else the same first letter) and never leave the page: what is chosen stays. The frame's tabs
+// have the two keys only while the focus is on the tab bar (RUY-2344).
+//
+//   setRows(rows)     the rows ({ id, name, detail, reason, group }, the one for all first with the id ""): what is gone, or can't be
 //                     chosen any more, is no longer chosen, and the focus stays on its row (the row that now stands in its place,
 //                     when it went). The first time it goes to `openOn`, else to the first entry
 //   chosen, all       the chosen ids; "all" is every id, or with `allIsOne` one choice of its own (`all`): the caller then acts
@@ -64,13 +68,37 @@ Item {
 
     // What the hint bar says for the row or the button with the focus.
     readonly property var hints: {
-        if (buttonFocused)
-            return [{ action: "accept", text: qsTr("Select") }]
-        if (!view.activeFocus || rows.length === 0 || settled || busy || (rows[view.currentIndex]?.reason ?? "") !== "")
+        if (!view.activeFocus && !buttonFocused)
             return []
+        const jump = [jumps.hint]
+        if (buttonFocused)
+            return [{ action: "accept", text: qsTr("Select") }].concat(jump)
+        if (rows.length === 0 || settled || busy || (rows[view.currentIndex]?.reason ?? "") !== "")
+            return jump
         return [{ action: "accept", text: all && view.currentIndex > 0 ? qsTr("Only this one", "A hint: all are chosen, and A keeps this one alone")
             : isChosen(view.currentIndex) ? qsTr("Leave out", "A hint: it is no longer chosen")
-            : qsTr("Choose", "A hint: choose it") }]
+            : qsTr("Choose", "A hint: choose it") }].concat(jump)
+    }
+
+    RomJumps { id: jumps }
+
+    // LB (-1) and RB (1).
+    function jump(dir) {
+        if (rows.length === 0)
+            return
+        const to = jumps.target(view.currentIndex, dir, rows.length, 1, i => rows[i].group ?? jumps.initial(rows[i].name))
+        if (to === view.currentIndex)
+            return
+        Sfx.navigate()
+        focusRow(to)
+        checkEnd()
+    }
+
+    Keys.onPressed: event => {
+        if (event.key === Qt.Key_PageDown || event.key === Qt.Key_PageUp) {
+            event.accepted = true
+            jump(event.key === Qt.Key_PageDown ? 1 : -1)
+        }
     }
 
     signal secondAccepted()

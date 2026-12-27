@@ -82,7 +82,7 @@
 <context>
     <name>RomChoice</name>
     <message>
-        <location filename="../qml/RomChoice.qml" line="+68"/>
+        <location filename="../qml/RomChoice.qml" line="+75"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -105,7 +105,7 @@
         <translation>Choose</translation>
     </message>
     <message>
-        <location line="+219"/>
+        <location line="+240"/>
         <source>%1 · %2</source>
         <comment>How many are chosen, then how large they are</comment>
         <translation>%1 · %2</translation>
@@ -156,13 +156,7 @@
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Jump</source>
-        <comment>The hint for LB and RB in the list of systems: to the next group or letter</comment>
-        <translation>Jump</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
@@ -645,9 +639,18 @@
     </message>
 </context>
 <context>
+    <name>RomJumps</name>
+    <message>
+        <location filename="../qml/RomJumps.qml" line="+12"/>
+        <source>Jump</source>
+        <comment>The hint for LB and RB in a long list: to the next group or letter</comment>
+        <translation>Jump</translation>
+    </message>
+</context>
+<context>
     <name>RomManagerApp</name>
     <message>
-        <location filename="../qml/RomManagerApp.qml" line="+37"/>
+        <location filename="../qml/RomManagerApp.qml" line="+38"/>
         <source>ROM Manager</source>
         <translation>ROM Manager</translation>
     </message>
@@ -672,7 +675,7 @@
         <translation>Storage</translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="+20"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
@@ -682,7 +685,7 @@
         <translation>Tabs</translation>
     </message>
     <message>
-        <location line="+217"/>
+        <location line="+218"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -742,12 +745,12 @@
         <translation>Its drive is read-only.</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+24"/>
         <source>Needs a system</source>
         <translation>Needs a system</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+14"/>
         <source>All games</source>
         <translation>All games</translation>
     </message>
@@ -779,7 +782,7 @@
 <context>
     <name>RomMoveSheet</name>
     <message>
-        <location filename="../qml/RomMoveSheet.qml" line="+47"/>
+        <location filename="../qml/RomMoveSheet.qml" line="+48"/>
         <source>The game is being moved. The Storage tab shows how far it is.</source>
         <translation>The game is being moved. The Storage tab shows how far it is.</translation>
     </message>
@@ -789,12 +792,12 @@
         <translation>The games are being moved. The Storage tab shows how far it is.</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+12"/>
         <source>Nothing had to be moved.</source>
         <translation>Nothing had to be moved.</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+6"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -889,13 +892,7 @@
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Jump</source>
-        <comment>The hint for LB and RB in the list of systems: to the next group or letter</comment>
-        <translation>Jump</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
@@ -935,7 +932,7 @@
         <translation>%1 · %2</translation>
     </message>
     <message>
-        <location line="+142"/>
+        <location line="+143"/>
         <source>Working…</source>
         <translation>Working…</translation>
     </message>
@@ -1052,7 +1049,7 @@
         <translation>Add</translation>
     </message>
     <message>
-        <location line="-247"/>
+        <location line="-248"/>
         <source>Not on a connected drive.</source>
         <translation>Not on a connected drive.</translation>
     </message>
@@ -1060,7 +1057,7 @@
 <context>
     <name>RomPage</name>
     <message>
-        <location filename="../qml/RomPage.qml" line="+105"/>
+        <location filename="../qml/RomPage.qml" line="+108"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
@@ -1214,7 +1211,7 @@
         <translation>Details</translation>
     </message>
     <message>
-        <location line="+86"/>
+        <location line="+87"/>
         <source>Move games…</source>
         <translation>Move games…</translation>
     </message>
@@ -1472,7 +1469,7 @@
         <translation>All systems</translation>
     </message>
     <message>
-        <location line="+150"/>
+        <location line="+124"/>
         <source>Which system is it?</source>
         <translation>Which system is it?</translation>
     </message>
@@ -1516,7 +1513,7 @@
         <translation>Details: %1</translation>
     </message>
     <message>
-        <location line="+115"/>
+        <location line="+116"/>
         <source>Default app</source>
         <translation>Default app</translation>
     </message>

@@ -43,7 +43,7 @@ RomPage {
             return question.modalHints
         if (sheet.shown)
             return [{ action: "accept", text: qsTr("Select") },
-                    { actions: ["tabPrev", "tabNext"], text: qsTr("Jump", "The hint for LB and RB in the list of systems: to the next group or letter") },
+                    systems.jumpHint,
                     { action: "back", text: qsTr("Close") }]
         return choice.hints
     }

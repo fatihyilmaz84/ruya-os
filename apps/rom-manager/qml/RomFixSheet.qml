@@ -98,7 +98,7 @@ RomSheet {
 
     readonly property var modalHints: textEntry.shown ? textEntry.entryHints
         : [{ action: "accept", text: qsTr("Select") }].concat(
-            mode === "system" ? [{ actions: ["tabPrev", "tabNext"], text: qsTr("Jump", "The hint for LB and RB in the list of systems: to the next group or letter") }] : [],
+            mode === "system" ? [systemPicker.jumpHint] : [],
             [{ action: "back", text: backGoesUp ? qsTr("Back") : qsTr("Close") }])
 
     function open() {

@@ -19,7 +19,8 @@ import RuyaPlatform
 //               place, a game). Every page is a RomPage: it has a `title`, its `hints` and `focusFirst()`
 //   hint bar    the kit's HintBar and HintShade: the page's hints, Back on a pushed page, Tabs always
 //
-// Keys. LB/RB (PageUp/PageDown) switch the tab and stop at the ends (no wrap), from the bar and from a page. Up
+// Keys. LB/RB (PageUp/PageDown) switch the tab and stop at the ends (no wrap), from the bar and from a page that does
+// not take them for itself (the lists that choose games jump with them, RomChoice). Up
 // that no item of a page took (its first row) goes to the tab pill, and Down from the pill returns to the item
 // the focus left (remembered here); a page with no focus stop rests the focus on the pill. Back pops a pushed page;
 // at a tab root it is accepted and does nothing (never a quit: the Guide is the way out, and it is the shell's:
@@ -55,10 +56,16 @@ FocusScope {
     property Item returnItem: null
 
     // What the buttons declare: the page's, Back when a page is pushed (never at a tab root), the tabs. A page with a
-    // dialog open (`modal`) says what the dialog's buttons do and nothing else: the dialog takes every key.
-    readonly property var declaredHints: page && page.modal ? page.hints : (page ? page.hints : []).concat(
-        pushed ? [{ action: "back", text: qsTr("Back") }] : [],
-        [{ actions: ["tabPrev", "tabNext"], text: qsTr("Tabs") }])
+    // dialog open (`modal`) says what the dialog's buttons do and nothing else: the dialog takes every key. A page that
+    // names LB and RB itself (a long list that they jump through, RomChoice) has them: the bar says no "Tabs" then.
+    readonly property var declaredHints: {
+        const own = page ? page.hints : []
+        if (page && page.modal)
+            return own
+        const taken = own.some(h => h.actions?.includes("tabNext"))
+        return own.concat(pushed ? [{ action: "back", text: qsTr("Back") }] : [],
+                          taken ? [] : [{ actions: ["tabPrev", "tabNext"], text: qsTr("Tabs") }])
+    }
     // What the hint bar shows: the declared list through the one resolver (ADR-054), as the shell's bar does. A dimmed
     // control under the focus (a header button, a settings row) drops A; a page never filters for it itself.
     readonly property var hints: ControlState.resolveHints(root.Window.activeFocusItem, declaredHints)

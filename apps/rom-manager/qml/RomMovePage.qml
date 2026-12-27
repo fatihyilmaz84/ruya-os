@@ -98,10 +98,12 @@ RomPage {
         return entry.system === "" ? fileName(entry) : entry.title
     }
 
-    function rowOf(entry) {
+    // `mixed`: the games are of several systems, and LB/RB jump from system to system; else from letter to letter.
+    function rowOf(entry, mixed) {
         const first = !ofPlace ? (settings.locations.length > 1 ? settings.placeName(entry.location) : "")
             : entry.system === "" ? qsTr("Needs a system") : library.systemName(entry.system)
-        return { id: entry.id, name: nameOf(entry), detail: [first, sizeText(entry)].filter(t => t !== "").join(" · "), reason: stays(entry) }
+        return { id: entry.id, name: nameOf(entry), detail: [first, sizeText(entry)].filter(t => t !== "").join(" · "), reason: stays(entry),
+                 group: mixed ? "system " + entry.system : undefined }
     }
 
     function sync() {
@@ -111,11 +113,12 @@ RomPage {
             popRequested()
             return
         }
+        const mixed = new Set(entries.list.map(e => e.system)).size > 1
         chooser.setRows([{
             id: "", name: qsTr("All games"),
             detail: [qsTr("%Ln game(s)", "How many games there are to move", total), Format.bytes(bytes)].join(" · "),
             reason: !ofPlace ? "" : settings.away(placeId) ? awayText : settings.stuck(placeId) ? lockedText : ""
-        }].concat(entries.list.map(rowOf)))
+        }].concat(entries.list.map(e => rowOf(e, mixed))))
         if (sheet.shown && chooser.chosenCount === 0) {
             sheet.hide()
             chooser.focusRow(chooser.list.currentIndex)

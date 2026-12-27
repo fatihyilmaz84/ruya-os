@@ -69,6 +69,7 @@ qt_add_qml_module(rommanager
         qml/RomGamePage.qml
         qml/RomSheet.qml
         qml/RomSystemList.qml
+        qml/RomJumps.qml
         qml/RomFixSheet.qml
         qml/RomChoice.qml
         qml/RomMovePage.qml
