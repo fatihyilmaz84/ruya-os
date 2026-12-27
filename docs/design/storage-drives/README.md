@@ -1,7 +1,7 @@
 # Storage drives
 
 Boards for RUY-2388 (2026-12-27): a second or third drive inside the console, set up by RuyaOS for games (ADR-071).
-**A proposal, after one design and one UX review (round 2): not approved by the owner, nothing here is built.** It adds to `docs/design/rom-drives` (04 §5.18,
+**A proposal, after a design and a UX review (round 3): not approved by the owner, nothing here is built.** It adds to `docs/design/rom-drives` (04 §5.18,
 02 §1.12), whose cards, rows, sheets and rules for drive names hold here too. Builders: RUY-2389 (Storage), RUY-2391 (Install to),
 RUY-2394 (missing), RUY-2396 (Store), RUY-2398 (package page), RUY-2401 (move, stop using), RUY-2402 (failing), RUY-2403 (a drive from
 before), RUY-57 (format a stick: the erase card is shared).
@@ -21,7 +21,7 @@ Turkish, `-200` the UI size, `-720` a 1280 x 720 screen. The strip under a scree
 |---|---|
 | 1 Settings > Storage | `Storage`, `Storage-top` (the page's top), `Disk` (not set up, with what is on it), `Disk-cant` (why not), `States` (read-only, missing, different, damaged), `Disk-cut` (after a power cut) |
 | 2 Set up a drive | `Erase` (with Windows), `Erase-plain`, `Erase-stick` (RUY-57), `Pin`, `Pin-who`, `Busy`, `Ready`, `Refused` (nothing changed), `Refused-erased` |
-| 3 Install to | `Install` (Store), `Install-one` (one place), `Install-package`, `Install-import`, `Choose`, `Choose-four` (four places), `Room`, `Room-disk` (full, and a drive is not set up), `Choose-room`, `Default-away`, `Nowhere`, `Choose-none` (its sheet), `Default` (the setting) |
+| 3 Install to | `Install` (Store), `Install-one` (one place), `Install-package`, `Install-import`, at 200 % also `Import-one` (one place), `Import-full`, `Import-known`, `Import-room` (no room), `Import-skipped`, `Import-why` (what is not imported), `Choose`, `Choose-four` (four places), `Room`, `Room-disk` (full, and a drive is not set up), `Choose-room`, `Default-away`, `Nowhere`, `Choose-none` (its sheet), `Default` (the setting) |
 | 4 A drive's menu, its cards | `Menu`, `Missing`, `Missing-empty`, `Different`, `Damaged` |
 | 5 A game on a missing or full drive | `Grid-away`, `Page-away`, `Update-full` |
 | 6 Stop using, move | `Stop`, `Stop-drives` (another drive), `Stop-empty`, `Stop-room`, `Leave`, `Left` (after it), `Stop-moving`, `Move-game` |
@@ -53,7 +53,7 @@ At 200 % a page is drawn scrolled to what has the focus.
 | S17 | A failing or read-only drive has "Move its games…" as a row of its own under it | The way out must be seen, not found in a menu |
 | S18 | From a failing drive, what fits is moved, the games played last first; the row says how many stay | All or nothing (S16) is right for tidying up, wrong for a rescue |
 | S19 | A drive from before: "Keep the ROMs" first, then "Erase and set up", which goes on to the erase card | The one that keeps something comes first |
-| S20 | At 200 % the import sheet has a form of its own (`Install-import-200`): Install to, Import and Cancel keep their place at the right, what was found scrolls at the left | See "The import sheet at 200 %" |
+| S20 | At 200 % the import sheet has a form of its own (`Import-one-200`, with the row `Install-import-200`): the answer keeps its place at the right, what was found scrolls at the left | See "The import sheet at 200 %" |
 | S21 | An admin is told once for each drive and cause: a new one that can be used, one that is away or can't be read, one that fails | A drive that is silently there or silently gone is the player's riddle. Never at a child's or guest's sign-in |
 | S22 | When no place has room and a drive is not set up, the page says so to an admin (`Room-disk`) | That is the moment the drive is wanted. While another place has room, `Choose-room` is the shorter way and the line is left out |
 | S23 | After Stop using, the drive's row stays as "Used by RuyaOS before", and the toast says when it may be taken out | The drive is still in the console |
@@ -87,8 +87,10 @@ The lead amends the ADR and the tickets for these.
 - **One named gap for 04: `InstallPlaceRow`** with its sheet, below. It is a thin wrapper of `SettingRow` (kind page, `detail`, `detailColor`).
   `detail` elides at its end, so the wrapper shortens the **name** itself and never the free space.
 - **Sheet rows:** 112 high, 16 apart; two text lines under the label come from `SettingControl.detailExplains`, which works on any row (its
-  comment and 04 only need to say so). At 200 % rows of places are 112, rows of ways 124, both 12 apart.
-- **A list that does not fit** shows whole rows and a peek of the next at `peekOpacity`, as the built pickers do. It opens scrolled to the row
+  comment and 04 only need to say so). At 200 % rows are 96 with one line under the label (places, `Stop`), 124 with
+  two (`Failing-move`, `Before-choose`), 12 apart; sheet padding 48 at the sides, 24 above and below, in the band 27 to 449.
+- **A list that does not fit** is a `WholeRowsList`: whole rows, then `peek` 48 (12 of it the gap) of the next at `peekOpacity`; the sheet's padding stays
+  free below it. It opens scrolled to the row
   with the focus and follows it row by row. At 200 % that is two rows and the peek (`Choose-four-200`, `Stop-drives-200`).
 - `GameDriveCard` can carry the erase card. **It needs one named slot, `warning`:** a line in `warningText` between title and text.
 
@@ -101,7 +103,9 @@ The lead amends the ADR and the tickets for these.
 | What moves | nothing: 280 + 24 + 536 is the text column's 840 | nothing: "Room" as built keeps the title and one status line |
 | Status lines | above the buttons as built: "Download …", then "An admin's PIN is needed to install this app." | the latest only: the PIN line when there is one, else "Download …" |
 
-The row is there only while the button says Install and there are two places or more. It goes when the job
+The row takes what is left of the text column (840) beside the button and the gap of 24: 536 beside a button of 280, less when its word is longer.
+It is there only while the button says Install, there are two places or more, and **no other button stands there**: while the Store is down
+"Try again" does, and the row is hidden until it has gone. It goes when the job
 starts, with the focus on the button. `GameHeader.actions` needs one more kind of entry, a place, so that Left, Right and "Room" count it.
 Down from either goes to the first block, as from every button of the header.
 
@@ -109,35 +113,72 @@ Down from either goes to the first block, as from every button of the header.
 has no form for 200 % (its text column is 124 wide there by the code: 864 less the 704 picture and 36), so `Install-package-200` shows the
 header it gets with RUY-2157; where its trust row stands at that size is that ticket's.
 
-**The import sheet at 200 %** (S20). As built it has one form for all sizes. By the numbers in `ImportSheet.qml` its preview does not fit there:
-the sheet may be 422 high, but header, "To copy" card and gaps put Import at about y 550 of 540, under the screen's edge. (Worked out from the
-code, not run.) With the row in that column it would be worse. So, only there:
+**The import sheet at 200 %** (S20; RUY-2408 builds it without the row, RUY-2391 adds the row). As built it has one form for all sizes. By the
+numbers in `ImportSheet.qml` its preview does not fit there: the sheet may be 422 high, but header, "To copy" card and gaps put Import at about
+y 550 of 540, under the screen's edge. (Worked out from the code, not run.) So, at every size where it does not fit:
 
-| Built part | At 200 % |
+| Built part | In this form |
 |---|---|
-| glyph, title, caption | no glyph, as the result form does; title up to two lines; "3 GB to copy" stands first in the caption |
-| "To copy" card | goes: the size is in the caption, the free space in the row |
-| "Found on the drive" label | goes: the rows say it |
-| all groups | the list at the left scrolls, two rows and a peek; rows with 24 inside, so that "Game Boy Advance" is whole |
-| "Not imported" and its lines | the **last row** of that list, which takes the focus: "Not imported" with "2 already there · 1 set is missing files" in `warningText`, two lines |
-| "Show problems" | after that row, as built |
+| glyph, title, caption | no glyph, as the result form does. The title is the drive's name, one line; the caption "3 GB to copy · exFAT · 64 GB", `typeCaption` |
+| "To copy" card | goes: the size is in the caption, its sentences are **the line above Import** (below) |
+| "Found on the drive" label | goes |
+| all groups | left column 448, rows 96, 12 apart, two and a peek; 24 inside the rows, so that "Game Boy Advance" is whole |
+| "Not imported" and its lines | **the last row of that list** (`Import-skipped-200`): "Not imported", under it the short forms below, a chevron. A ("Read") opens the sentences as built, in full, as a view of the same sheet (`Import-why-200`) |
+| "Show problems" | the last row of that view |
 | the needs-a-system note | goes; its row says "Needs a system" |
-| Import, Cancel | right column 320, under the row; always in view |
+| right column | 320, standing on the sheet's inner end, so that no button moves when the line changes. **One place:** the line, Import, Cancel (12 apart). **With the row:** the row at the top, the line, Import. The Cancel button has no room there: B is Cancel, as everywhere, and the hint bar says so |
 
-At 100 % the row replaces "212 GB free on this console" in the To copy card; with one place that line stays.
-**A default without room, in this sheet:** the row is amber, Import stays lit, and A on it opens the sheet `Choose-room` with the hint "Import here".
+**The line above Import** (`typeCaption`, ends 14 above the button, grows upwards; up to 5 rows with one place, 3 with the row). Its numbers are those
+of the systems that are **on**, as built: turn one off, and the line and Import change at once. "Turn a system off" is said only when the scan found
+more than one group, else the last sentence is the one in brackets.
+
+| When | Colour | Import | EN | TR |
+|---|---|---|---|---|
+| room enough, or nothing is on | `textDim` | as built | The drive is not changed, and nothing on it is run. | Sürücü değiştirilmez ve içindeki hiçbir şey çalıştırılmaz. |
+| one place, no room (`Import-full`) | `errorText` | dimmed | as built: Only 1.1 GB is free on this console. Turn a system off, or free some space. (Free some space first.) | as built |
+| the same, and games that are there need the room (`Import-known`; `knownTooBig`) | `errorText` | dimmed | Only 1.1 GB is free, and 9.3 GB is needed: games you have are copied too. Turn a system off, or free some space. (Free some space first.) | 1,1 GB boş, 9,3 GB gerekiyor: sizde olanlar da kopyalanır. Bir sistemi kapatın ya da yer açın. (Önce biraz yer açın.) |
+| the place in the row has no room, another has (`Import-room`) | `warningText` | lit, asks where | Needs 3 GB. Choose another place, or turn a system off. (Choose another place.) | 3 GB gerekiyor. Başka bir yer seçin ya da bir sistemi kapatın. (Başka bir yer seçin.) |
+| no place has room | `errorText` | dimmed | No place has 3 GB free. Turn a system off, or free some space. (Free some space first.) | Hiçbir yerde 3 GB boş yok. Bir sistemi kapatın ya da yer açın. (Önce biraz yer açın.) |
+
+With the row the number is what the import needs while it runs, so it needs no word for `knownTooBig`. The free space is in the row; with one place
+and room enough it is not said. First focus as built: Import, or the first system when nothing can be imported.
+
+**The short forms of "Not imported"**, joined with " · ", warnings first, the end elided (A reads all). The row is `warningText` when a warning is in it, else `textDim`.
+
+| Line as built | EN | TR |
+|---|---|---|
+| set(s) missing files (warning) | 1 incomplete | 1 set eksik |
+| file(s) can't be imported (warning) | 3 can't be imported | 3 dosya aktarılamıyor |
+| already in your library | 2 already there | 2 oyun zaten var |
+| file(s) are not games | 5 not games | 5 dosya oyun değil |
+
+In the full view more than two incomplete sets are one sentence: "12 sets are missing files and are skipped: A, B and 10 more." / "12 set eksik dosyalar
+yüzünden atlandı: A, B ve 10 set daha."
+
+At 100 % the row replaces "212 GB free on this console" in the To copy card; with one place that line stays. **A place without room at 100 %:** the card says
+the sentences above for the row, Import stays lit while another place has room, and A on it opens the sheet `Choose-room` with the hint "Import here".
 
 ## Text for 04 §5.18
 
 > **`InstallPlaceRow`** ("Install to"): a page `SettingRow` with `detail` "<name> · <free> free" in `text`, or the reason in `warningText` when the place
-> can't take the game. The name elides, never the free space. Beside a header's Install 536 x 84; under 500 wide name and free space are two
-> lines, 144 high. Hint: Change. It is shown with two places or more. **`InstallPlaceSheet`:** `GlassSheet` 996, title, what the game needs, a
-> 112 row for each place (the console first, then drives by name, those that can't take it dimmed with the reason); the chosen one has
-> `check_circle`, the default the value "Default". Whole rows scroll with a peek. A sets the choice and returns to Install; opened by Install
-> or Import itself, A acts at once (hint: Install here, Import here).
+> can't take the game. The name elides, never the free space. Beside a header's Install it is 84 high and takes what is left of the text
+> column; under 500 wide name and free space are two lines, 144 high ("1.1 GB free" in `warningText`, without "Only"). Hint: Change. It is shown with two places or more. **`InstallPlaceSheet`:** `GlassSheet` 996, title, what the game needs, a
+> 112 row (96 at 200 %) for each place (the console first, then drives by name, those that can't take it dimmed with the reason); the chosen one has
+> `check_circle`, the default the value "Default". Whole rows scroll with a peek. A sets the choice and returns to Install. Opened from Settings, A sets the default and returns to its row; opened by Install
+> or Import itself, A acts at once (hint: Install here, Import here). When no place can take it, no row names A.
 
 > **A drive's value colours:** Failing and Can't be read `errorText`; Read-only and Not recognised `warningText`; Not found and all others the
 > label's colour. The word always says it, never the colour alone.
+
+## Text for 04 §5.16 and §5
+
+> §5.16, Buttons: **An action of kind `place`** ("Install to", §5.18) is an `InstallPlaceRow` after the primary button: 84 high, as wide as what is left
+> of the text column. It is a stop of the button row (Left, Right), counts in `textRight`, and is hidden while any other secondary button shows.
+
+> §5, Setting row kinds: `detailExplains` lets the second line wrap to two lines and keeps it undimmed, on **any** row, not only a dimmed one; the
+> owner gives the row its height.
+> §5, Dialog card: `GameDriveCard` has a line `warning` between title and text, `typeBody` in `warningText`, "" for none: what the player must not miss
+> (a system on the drive, games that leave the library).
 
 **The erase card's slots (RUY-2389 and RUY-57)**
 
@@ -163,7 +204,8 @@ shows the eject's cards of `rom-drives` instead; its note "Formatting it as exFA
 | Ready | This console | sets the default, closes; focus on the drive's row | This console |
 | Refused | Close | closes | Close; the disk's row |
 | Store, package | Install; Right the row (hint Change) | installs to the place in the row | back, as today |
-| Import sheet | Import; Up the row (hint Change), Left the systems | imports | Cancel |
+| Import sheet | Import, or the first system when nothing can be imported; Up the row (hint Change), Left the systems | imports | Cancel |
+| Import-why | Show problems, if there | opens the problems, as built | back to the row Not imported |
 | Choose | the chosen place | takes it, closes, focus on Install (or Import) | nothing changes; the row |
 | Choose-room | the first place with room | **installs there** (hint "Install here") | nothing is installed; Install |
 | Choose-none | the first row; no row can be chosen | nothing, no hint | closes; the row |

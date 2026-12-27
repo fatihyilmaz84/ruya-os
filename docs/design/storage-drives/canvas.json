@@ -540,9 +540,105 @@
    "title": "Install-import-tr-200",
    "page": "install"
   },
-  "Choose.dc.html": {
+  "Import-one-200.dc.html": {
    "x": 0,
    "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-one-200",
+   "page": "install"
+  },
+  "Import-one-tr-200.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-one-tr-200",
+   "page": "install"
+  },
+  "Import-full-200.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-full-200",
+   "page": "install"
+  },
+  "Import-full-tr-200.dc.html": {
+   "x": 2000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-full-tr-200",
+   "page": "install"
+  },
+  "Import-known-200.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-known-200",
+   "page": "install"
+  },
+  "Import-known-tr-200.dc.html": {
+   "x": 2000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-known-tr-200",
+   "page": "install"
+  },
+  "Import-room-200.dc.html": {
+   "x": 0,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-room-200",
+   "page": "install"
+  },
+  "Import-room-tr-200.dc.html": {
+   "x": 2000,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-room-tr-200",
+   "page": "install"
+  },
+  "Import-skipped-200.dc.html": {
+   "x": 0,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-skipped-200",
+   "page": "install"
+  },
+  "Import-skipped-tr-200.dc.html": {
+   "x": 2000,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-skipped-tr-200",
+   "page": "install"
+  },
+  "Import-why-200.dc.html": {
+   "x": 0,
+   "y": 12600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-why-200",
+   "page": "install"
+  },
+  "Import-why-tr-200.dc.html": {
+   "x": 2000,
+   "y": 12600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-why-tr-200",
+   "page": "install"
+  },
+  "Choose.dc.html": {
+   "x": 0,
+   "y": 14000,
    "w": 1920,
    "h": 1270,
    "title": "Choose",
@@ -550,7 +646,7 @@
   },
   "Choose-tr.dc.html": {
    "x": 2000,
-   "y": 5600,
+   "y": 14000,
    "w": 1920,
    "h": 1270,
    "title": "Choose-tr",
@@ -558,7 +654,7 @@
   },
   "Choose-200.dc.html": {
    "x": 4000,
-   "y": 5600,
+   "y": 14000,
    "w": 1920,
    "h": 1270,
    "title": "Choose-200",
@@ -566,7 +662,7 @@
   },
   "Choose-four.dc.html": {
    "x": 0,
-   "y": 7000,
+   "y": 15400,
    "w": 1920,
    "h": 1270,
    "title": "Choose-four",
@@ -574,7 +670,7 @@
   },
   "Choose-four-tr.dc.html": {
    "x": 2000,
-   "y": 7000,
+   "y": 15400,
    "w": 1920,
    "h": 1270,
    "title": "Choose-four-tr",
@@ -582,7 +678,7 @@
   },
   "Choose-four-200.dc.html": {
    "x": 4000,
-   "y": 7000,
+   "y": 15400,
    "w": 1920,
    "h": 1270,
    "title": "Choose-four-200",
@@ -590,7 +686,7 @@
   },
   "Room.dc.html": {
    "x": 0,
-   "y": 8400,
+   "y": 16800,
    "w": 1920,
    "h": 1270,
    "title": "Room",
@@ -598,7 +694,7 @@
   },
   "Room-tr.dc.html": {
    "x": 2000,
-   "y": 8400,
+   "y": 16800,
    "w": 1920,
    "h": 1270,
    "title": "Room-tr",
@@ -606,7 +702,7 @@
   },
   "Room-200.dc.html": {
    "x": 4000,
-   "y": 8400,
+   "y": 16800,
    "w": 1920,
    "h": 1270,
    "title": "Room-200",
@@ -614,7 +710,7 @@
   },
   "Room-tr-200.dc.html": {
    "x": 6000,
-   "y": 8400,
+   "y": 16800,
    "w": 1920,
    "h": 1270,
    "title": "Room-tr-200",
@@ -622,7 +718,7 @@
   },
   "Room-disk.dc.html": {
    "x": 0,
-   "y": 9800,
+   "y": 18200,
    "w": 1920,
    "h": 1270,
    "title": "Room-disk",
@@ -630,7 +726,7 @@
   },
   "Room-disk-tr.dc.html": {
    "x": 2000,
-   "y": 9800,
+   "y": 18200,
    "w": 1920,
    "h": 1270,
    "title": "Room-disk-tr",
@@ -638,7 +734,7 @@
   },
   "Room-disk-200.dc.html": {
    "x": 4000,
-   "y": 9800,
+   "y": 18200,
    "w": 1920,
    "h": 1270,
    "title": "Room-disk-200",
@@ -646,7 +742,7 @@
   },
   "Room-disk-tr-200.dc.html": {
    "x": 6000,
-   "y": 9800,
+   "y": 18200,
    "w": 1920,
    "h": 1270,
    "title": "Room-disk-tr-200",
@@ -654,7 +750,7 @@
   },
   "Choose-room.dc.html": {
    "x": 0,
-   "y": 11200,
+   "y": 19600,
    "w": 1920,
    "h": 1270,
    "title": "Choose-room",
@@ -662,7 +758,7 @@
   },
   "Choose-room-tr.dc.html": {
    "x": 2000,
-   "y": 11200,
+   "y": 19600,
    "w": 1920,
    "h": 1270,
    "title": "Choose-room-tr",
@@ -670,7 +766,7 @@
   },
   "Choose-room-200.dc.html": {
    "x": 4000,
-   "y": 11200,
+   "y": 19600,
    "w": 1920,
    "h": 1270,
    "title": "Choose-room-200",
@@ -678,7 +774,7 @@
   },
   "Choose-room-tr-200.dc.html": {
    "x": 6000,
-   "y": 11200,
+   "y": 19600,
    "w": 1920,
    "h": 1270,
    "title": "Choose-room-tr-200",
@@ -686,7 +782,7 @@
   },
   "Default-away.dc.html": {
    "x": 0,
-   "y": 12600,
+   "y": 21000,
    "w": 1920,
    "h": 1270,
    "title": "Default-away",
@@ -694,7 +790,7 @@
   },
   "Default-away-tr.dc.html": {
    "x": 2000,
-   "y": 12600,
+   "y": 21000,
    "w": 1920,
    "h": 1270,
    "title": "Default-away-tr",
@@ -702,7 +798,7 @@
   },
   "Default-away-200.dc.html": {
    "x": 4000,
-   "y": 12600,
+   "y": 21000,
    "w": 1920,
    "h": 1270,
    "title": "Default-away-200",
@@ -710,7 +806,7 @@
   },
   "Nowhere.dc.html": {
    "x": 0,
-   "y": 14000,
+   "y": 22400,
    "w": 1920,
    "h": 1270,
    "title": "Nowhere",
@@ -718,7 +814,7 @@
   },
   "Nowhere-tr.dc.html": {
    "x": 2000,
-   "y": 14000,
+   "y": 22400,
    "w": 1920,
    "h": 1270,
    "title": "Nowhere-tr",
@@ -726,7 +822,7 @@
   },
   "Nowhere-200.dc.html": {
    "x": 4000,
-   "y": 14000,
+   "y": 22400,
    "w": 1920,
    "h": 1270,
    "title": "Nowhere-200",
@@ -734,7 +830,7 @@
   },
   "Choose-none.dc.html": {
    "x": 0,
-   "y": 15400,
+   "y": 23800,
    "w": 1920,
    "h": 1270,
    "title": "Choose-none",
@@ -742,7 +838,7 @@
   },
   "Choose-none-tr.dc.html": {
    "x": 2000,
-   "y": 15400,
+   "y": 23800,
    "w": 1920,
    "h": 1270,
    "title": "Choose-none-tr",
@@ -750,7 +846,7 @@
   },
   "Choose-none-200.dc.html": {
    "x": 4000,
-   "y": 15400,
+   "y": 23800,
    "w": 1920,
    "h": 1270,
    "title": "Choose-none-200",
@@ -758,7 +854,7 @@
   },
   "Choose-none-tr-200.dc.html": {
    "x": 6000,
-   "y": 15400,
+   "y": 23800,
    "w": 1920,
    "h": 1270,
    "title": "Choose-none-tr-200",
@@ -766,7 +862,7 @@
   },
   "Default.dc.html": {
    "x": 0,
-   "y": 16800,
+   "y": 25200,
    "w": 1920,
    "h": 1270,
    "title": "Default",
@@ -774,7 +870,7 @@
   },
   "Default-tr.dc.html": {
    "x": 2000,
-   "y": 16800,
+   "y": 25200,
    "w": 1920,
    "h": 1270,
    "title": "Default-tr",
@@ -782,7 +878,7 @@
   },
   "Default-200.dc.html": {
    "x": 4000,
-   "y": 16800,
+   "y": 25200,
    "w": 1920,
    "h": 1270,
    "title": "Default-200",
