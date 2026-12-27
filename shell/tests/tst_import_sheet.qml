@@ -1316,6 +1316,21 @@ Item {
             verify(!find("importSheetShowProblems").visible)
         }
 
+        // Problems opened from "Not imported", then the size goes to 100 %, where that view is not: Back goes to the preview.
+        function test_back_from_problems_after_the_size_went_to_100() {
+            openLarge({ systems: [{ system: "snes", games: 2, multi_disc: 0, bytes: mib }],
+                        result: { files: 3, folders: 1, problems: 1 },
+                        problems: [{ file: "a.zip", member: "", reason: "damaged", code: "bad-archive" }] }, 0)
+            sheet().openWhy()
+            waitView("why")
+            sheet().openProblems()
+            waitView("problems")
+            Display.setUiScale(100)
+            tryCompare(Theme, "uiScale", 1)
+            keyClick(Qt.Key_Escape)
+            waitView("preview")
+        }
+
         // The one line above Import, by priority: no room, something left out, games that wait for a system, the drive.
         function test_the_line_above_import_by_priority_data() {
             const snes = { system: "snes", games: 2, multi_disc: 0, bytes: 4 * mib }

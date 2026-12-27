@@ -458,7 +458,7 @@ FocusScope {
     }
     function closeProblems() {
         problemsBack = true
-        view = problemsFrom === "why" && liveView === "preview" ? "why" : liveView
+        view = compact && problemsFrom === "why" && liveView === "preview" ? "why" : liveView
         placeFocus()
     }
     // The Not imported row's A; Back returns to that row.
