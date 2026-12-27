@@ -455,7 +455,7 @@ exit 0
 SHIMEOF
 cat > "$fmt/bin/fake.py" <<'SHIMEOF'
 """busctl, lsblk, blkid, findmnt, umount and blockdev of the made-up console; its state is a JSON file."""
-import json, os, sys
+import json, os, sys, time
 root, bug = os.environ["FMT"], os.environ.get("FAKE_BUG", "")
 file = root + "/state.json"
 s = json.load(open(file))
@@ -471,7 +471,9 @@ if not s["there"] and os.path.getsize(scan):
     open(root + "/sys/block/sdb/diskseq", "w").write(str(s["seq"]))
 DRIVE, SYSTEM = "/drives/stick", "/drives/system"
 def save(code=0):
-    json.dump(s, open(file, "w"))
+    with open(file + ".new", "w") as f:
+        json.dump(s, f)
+    os.replace(file + ".new", file)
     sys.exit(code)
 def v(x):
     kind = {bool: "b", int: "x", str: "s", list: "as"}[type(x)]
@@ -505,11 +507,18 @@ elif me == "findmnt":
         print("rw,nosuid,nodev,noexec,relatime,uid=972,gid=964,fmask=0133" + ("" if bug == "mask" else ",dmask=0002"))
 elif me == "busctl":
     if "monitor" in args:
+        # It runs beside the calls: it changes no state, and prints all in one write when it ends.
+        if bug == "no-monitor":
+            sys.exit("Failed to become monitor: Access denied")
+        if bug == "slow-monitor":
+            time.sleep(1)
+        print("Monitoring bus message stream.")
         names = ["FormatChanged", "VolumeAdded", "VolumesChanged", "FormatChanged"]
         if bug == "order":
             names[1], names[3] = names[3], names[1]
         for n in names:
             print("  Path=/x  Interface=y  Member=" + n)
+        sys.exit(0)
     elif "ListFormatDrives" in args:
         volumes = ["/b/sdb%d" % (n + 1) for n in range(min(s["parts"], 2))]
         others = 0 if bug == "hidden" else s["parts"] - len(volumes)
@@ -587,6 +596,7 @@ fmt_run() { # <step> <bug, or ""> [partitions before]
     head -c 8388608 /dev/zero > "$run/dev/sdb"; echo 5 > "$run/sys/block/sdb/diskseq"
     : > "$run/sys/block/sdb/device/delete"; : > "$run/sys/class/scsi_host/host0/scan"
     printf '{"there": true, "mounted": true, "seq": 5, "token": "t", "parts": %s, "uuid": "OLD-1", "label": "Küçük İş", "format": {"state": "idle", "drive": "", "reason": "", "erased": false, "volume": ""}}' "${3:-1}" > "$run/state.json"
+    echo "Monitoring bus message stream." > "$run/storage-signals.log"   # what a run before this one left
     FMT="$run" FAKE_BUG="$2" STORAGE_VENDOR="$run/vendor" STORAGE_DEV="$run/dev" STORAGE_SYS="$run/sys" CHECK_TMP="$run" STORAGE_MOUNTED_TRIES=2 STORAGE_FORMAT_TRIES=2 \
         PYTHONIOENCODING=utf-8 PATH="$fmt/bin:$PATH" bash "$here/vm-storage-check.sh" "$1" 2>&1
 }
@@ -596,6 +606,9 @@ for parts in 0 3; do
     expect_contains "a good format of $parts partitions: OK" "$out" "STEP OK: fmtservice"
     expect_lacks "a good format of $parts partitions: no FAIL" "$out" "FAIL"
 done
+# Every call is answered long before this monitor listens: the step waits for it, or it loses the signals.
+out="$(fmt_run fmtservice slow-monitor)"
+expect_contains "a monitor that starts late: OK" "$out" "STEP OK: fmtservice"
 out="$(fmt_run fmtrefuse "")"
 expect_contains "good refusals: OK" "$out" "STEP OK: fmtrefuse"
 expect_lacks "good refusals: no FAIL" "$out" "FAIL"
@@ -631,6 +644,7 @@ while IFS='|' read -r step bug want; do
     expect_contains "$step, $bug: FAIL" "$out" "FAIL: $want"
     expect_contains "$step, $bug: the step fails" "$out" "STEP FAILED: $step"
 done <<'BUGS'
+fmtservice|no-monitor|busctl monitor did not start: Failed to become monitor
 fmtservice|hidden|2 volumes and 0 others of 3 partitions
 fmtservice|fails|GetFormat ended 'failed failed true'
 fmtservice|old-uuid|UUID 'OLD-1'

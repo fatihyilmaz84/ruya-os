@@ -9,6 +9,7 @@ import RuyaShell
 //   prefix        the rows' objectNames: "<prefix>Problem_<n>", "<prefix>ProblemFile", "...Reason", "...Details"
 //   nameOf(record), reasonOf(record), detailsOf(record)   the words; details "" leaves the Details word out
 //   wraps         the sentence is never cut: when one does not fit on a line, the rows are 126 u high and it takes two
+//   detailsBelow  the Details word under the sentence, which has the row's width (rows 160 u): large text (RUY-2408)
 WholeRowsList {
     id: list
 
@@ -18,11 +19,15 @@ WholeRowsList {
     property var reasonOf: record => ""
     property var detailsOf: record => ""
     property bool wraps: false
+    property bool detailsBelow: false
 
     readonly property real textWidth: width - 2 * Theme.spaceL * u
-    readonly property bool twoLines: wraps && (model ?? []).some(p => reasonMetrics.advanceWidth(reasonOf(p)) > textWidth - (detailsOf(p) === "" ? 0 : textWidth / 3))
+    // The metrics' advance can be a few pixels under what the Text lays out: `spaceS` of slack, so that a sentence
+    // just over the line gets its second one (RUY-2408).
+    readonly property bool twoLines: wraps && (model ?? []).some(p => reasonMetrics.advanceWidth(reasonOf(p))
+                                     > textWidth - Theme.spaceS * u - (detailsOf(p) === "" || detailsBelow ? 0 : textWidth / 3))
 
-    rowHeight: (twoLines ? 126 : 96) * u // token-ok: a problem's row, 04 §5.6
+    rowHeight: (detailsBelow ? 160 : twoLines ? 126 : 96) * u // token-ok: a problem's row, 04 §5.6
     peek: 48 * u // token-ok: the next row's peek under the viewport, 04 §5.6
     leastPeek: Theme.radiusM * u
     spacing: Theme.spaceS * u
@@ -63,11 +68,11 @@ WholeRowsList {
             }
             Item {
                 width: parent.width
-                height: reasonLine.implicitHeight
+                height: reasonLine.implicitHeight + (list.detailsBelow && detailsLine.visible ? detailsLine.implicitHeight : 0)
                 Text {
                     id: reasonLine
                     objectName: list.prefix + "ProblemReason"
-                    width: parent.width - (detailsLine.visible ? detailsLine.width + Theme.spaceM * list.u : 0)
+                    width: parent.width - (detailsLine.visible && !list.detailsBelow ? detailsLine.width + Theme.spaceM * list.u : 0)
                     elide: Text.ElideRight
                     wrapMode: list.twoLines ? Text.Wrap : Text.NoWrap
                     maximumLineCount: list.twoLines ? 2 : 1
@@ -81,8 +86,9 @@ WholeRowsList {
                     objectName: list.prefix + "ProblemDetails"
                     readonly property string word: list.detailsOf(problem.modelData)
                     visible: word !== ""
-                    anchors.right: parent.right
-                    width: Math.min(implicitWidth, parent.width / 2)
+                    x: list.detailsBelow ? 0 : parent.width - width
+                    y: list.detailsBelow ? reasonLine.height : 0
+                    width: Math.min(implicitWidth, list.detailsBelow ? parent.width : parent.width / 2)
                     elide: Text.ElideRight
                     textFormat: Text.PlainText      // the helper's word, as it is
                     text: qsTr("Details: %1").arg(word)

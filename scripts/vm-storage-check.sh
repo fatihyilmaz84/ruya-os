@@ -3,6 +3,8 @@
 # Checks Devices1.Storage (udisks2, T-174) inside a running VM. Normally driven from the host by
 # scripts/vm-storage-check.ps1, which hot-plugs a USB stick through the QEMU monitor
 # (device_add usb-storage) between these steps. Run as root in the guest:
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-storage-check.sh root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-storage-check.sh <step>
 # It formats disks, so it runs on the QEMU VM only (the DMI vendor), and never touches a disk the system runs from.
@@ -44,6 +46,7 @@
 #              again), the system's disk, and the token of before a replug
 #   security   systemd-analyze --user security ruya-devices
 set -u
+. "$(dirname "${BASH_SOURCE[0]}")/lib/vm-wait.sh" || { echo "FAIL: lib/vm-wait.sh must be next to this script"; exit 1; }
 svc=org.ruyaos.Devices1
 path=/org/ruyaos/Devices1
 st=org.ruyaos.Devices1.Storage
@@ -54,6 +57,21 @@ log="${CHECK_TMP:-/tmp}/storage-signals.log"   # CHECK_TMP: the host fixtures ru
 uid="$(id -u ruya-shell)"
 as_shell() { runuser -u ruya-shell -- env XDG_RUNTIME_DIR="/run/user/$uid" "$@"; }
 fail=0
+
+# start_monitor: the signals of $svc go to $log, and it listens: a signal sent before its first line is lost. $monitor is
+# its pid. The log is emptied here, not by the child: a run before this one left that line in it.
+monitor_begun() { grep -q "^Monitoring bus message stream" "$log"; }
+monitor_begun_or_gone() { monitor_begun || ! kill -0 "$monitor" 2>/dev/null; }
+start_monitor() {
+    : > "$log"
+    nohup busctl --system monitor "$svc" >> "$log" 2>&1 &
+    monitor=$!
+    wait_for 10 monitor_begun_or_gone
+    monitor_begun && return
+    bad "busctl monitor did not start: $(head -c 200 "$log")"
+    kill "$monitor" 2>/dev/null
+    return 1
+}
 ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 
@@ -201,10 +219,7 @@ gone() {
 watch() {
     echo "--- watch: recording Storage signals"
     pkill -f "busctl --system monitor $svc" 2>/dev/null
-    : > "$log"
-    nohup busctl --system monitor "$svc" > "$log" 2>&1 &
-    sleep 1
-    ok "recording to $log"
+    start_monitor && ok "recording to $log"
 }
 
 # mounted: the stick is listed mounted inside $media (the wait vm-queue.ps1 makes before a check that needs a stick).
@@ -428,8 +443,7 @@ fmtservice() {
     [ "$(fmt_drive filesystems)" = exfat ] && ok "exFAT can be made" || bad "filesystems '$(fmt_drive filesystems)'"
     old="$(blkid -p -o value -s UUID "$disk" "$disk"[0-9]* 2>/dev/null)"
     before="$(fmt_state state)"; seq="$(cat "$sys/block/${disk##*/}/diskseq")"
-    nohup busctl --system monitor "$svc" > "$log" 2>&1 &
-    monitor=$!; sleep 1
+    start_monitor || return
     r="$(fmt_call "$token" exfat "$fmt_label" "" "" 0)"
     [ "$r" = 'suu "ok" 0 0' ] && ok "Format answers ok: it has started (GetFormat was $before)" || { bad "Format answered '$r'"; kill "$monitor"; return; }
     end="$(fmt_wait)"; sleep 1; kill "$monitor" 2>/dev/null
