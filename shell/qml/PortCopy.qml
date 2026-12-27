@@ -37,6 +37,12 @@ QtObject {
         return undefined
     }
 
+    // The library has the copy `id`, and its files are not there now.
+    function copyAway(id) {
+        const copy = installationOf(id)
+        return copy !== undefined && !InstallationText.isHere(copy)
+    }
+
     function isPort(item) {
         return item?.play === true && item.playRomSystem !== undefined     // Library1 serves play_rom_* for requires.rom only
     }
@@ -52,7 +58,7 @@ QtObject {
             return "unknown"
         if (matches.length === 0)
             return "needs"
-        if (matches.every(id => installationOf(id)?.available === false))
+        if (matches.every(id => copyAway(id)))
             return "absent"
         return matches.length === 1 ? "has" : "several"
     }
@@ -85,8 +91,13 @@ QtObject {
     // What the player does about a port whose copies are all on an absent drive: the game page's status line, and the toast
     // wherever its dimmed Play is accepted. `forToast`: the game's name is capped there (04 §6), so what to do is never cut.
     function absentText(item, forToast) {
-        const name = item?.playRomName ?? ""
-        return language === undefined ? "" : qsTr("Connect the drive with your copy of %1.").arg(forToast ? Notifications.named(name) : name)
+        if (language === undefined)
+            return ""
+        const name = forToast ? Notifications.named(item?.playRomName ?? "") : item?.playRomName ?? ""
+        // Of copies on several drives the first one that Play would take.
+        const drive = (item?.playRomMatches ?? []).map(id => InstallationText.awayDrive(installationOf(id))).find(d => d !== "") ?? ""
+        return drive === "" ? qsTr("Connect the drive with your copy of %1.").replace("%1", () => name)
+             : TextTemplate.fill(qsTr("Connect %1, the drive with your copy of %2.", "%1 is a drive, %2 a game"), drive, name)
     }
     // Why Play of `item` cannot start now, for a surface that knows only the Library's record: its files, or the copy it
     // plays, are on an absent drive; "" when nothing the Library knows stops it. Home's hero dims Play with it and

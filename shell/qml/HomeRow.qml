@@ -229,6 +229,7 @@ Item {
                 width: row.cardWidth
                 captionLines: 1
                 facts: item
+                detail: item.driveLine          // spoken: these cards draw no second line
                 focused: ListView.isCurrentItem && row.focused
                 anchored: ListView.isCurrentItem && row.optionsOpenFor === itemId
                 lifted: row.liftedId === itemId

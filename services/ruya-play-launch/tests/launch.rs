@@ -6,9 +6,9 @@ mod common;
 
 use common::*;
 use ruya_play_format::state::launch_codes;
-use ruya_play_launch::fake::{FakeDoor, FakeOs, Node};
+use ruya_play_launch::fake::{FakeDoor, FakeOs, Node, MADE};
 use ruya_play_launch::os::{Exit, LaunchOs, MAX_COPY_DEPTH};
-use ruya_play_launch::plan::{plan, substitute, Action, Inputs, Places};
+use ruya_play_launch::plan::{plan, substitute, Action, Inputs, Places, PrefixWork, Rebuild};
 use ruya_play_launch::runners::{scan, MAX_RUNNER_DIRS};
 use ruya_play_launch::state::{RunnerInUse, State};
 use ruya_play_launch::windows::Server;
@@ -278,10 +278,10 @@ fn proton_runs_waitforexitandrun_with_its_compat_folders() {
     assert!(os
         .read(&format!("{DATA}/proton/pfx/drive_c/windows/system.ini"))
         .is_some());
-    // The setup step runs through "proton run", with no wineserver step.
-    assert_eq!(os.runs.len(), 1);
+    // The setup step runs through "proton run", with no wineserver step, after the first program.
+    assert_eq!(os.runs.len(), 2);
     assert_eq!(
-        args_of(&os.runs[0])[..3],
+        args_of(&os.runs[1])[..3],
         [
             "/app/runners/ProtonGE10/proton",
             "run",
@@ -340,8 +340,8 @@ fn nothing_of_a_package_puts_proton_back_on_hidraw() {
     });
     os.file("/app/play.json", m.to_string());
     let cmd = launch(&mut os, &[]).unwrap();
-    assert_eq!(os.runs.len(), 1, "the setup step, and no registry step");
-    for env in [&cmd.env, &os.runs[0].env] {
+    assert_eq!(os.runs.len(), 2, "the first program and the setup step");
+    for env in [&cmd.env, &os.runs[0].env, &os.runs[1].env] {
         assert_eq!(env["PROTON_DISABLE_HIDRAW"], "1");
         for name in fallbacks {
             assert!(!env.contains_key(name), "{name}");
@@ -497,111 +497,71 @@ fn a_wine_prefix_is_kept_off_hidraw_once_when_it_is_made() {
 fn a_rebuilt_wine_prefix_is_kept_off_hidraw_again() {
     let mut os = played_once();
     update_to_epoch(&mut os, 2);
-    // A failure in the new prefix is not hidden by the old one's success.
-    os.runs.clear();
-    os.on_run("DisableHidraw", Exit::Code(1), Duration::from_secs(5));
-    launch(&mut os, &[]).unwrap();
-    assert_eq!(registry_runs(&os), 1);
-    assert!(!state(&os).hidraw_off);
-    os.rules.clear();
     os.runs.clear();
     launch(&mut os, &[]).unwrap();
     assert_eq!(registry_runs(&os), 1);
-    after_registry(&os);
-    assert!(state(&os).hidraw_off);
+    assert_eq!(after_registry(&os).len(), 2, "then the setup step");
 }
 
+/// A new Proton prefix has a first program too, before the package's: one that ends at once.
 #[test]
-fn a_failed_registry_step_is_a_log_line_and_the_game_starts() {
-    for (needle, exit, took, why) in [
-        ("DisableHidraw", Exit::Code(1), 5, "ended with code 1"),
-        (
-            "DisableHidraw",
-            Exit::Signal(6),
-            5,
-            "was stopped by signal 6",
-        ),
-        (
-            "wineserver",
-            Exit::Code(0),
-            11 * 60,
-            "did not finish within 10 minutes",
-        ),
-    ] {
-        let mut g = Game::wine();
-        g.set("/run/setup", json!([]));
-        let mut os = g.install();
-        os.on_run(needle, exit, Duration::from_secs(took));
-        let cmd = launch(&mut os, &[]).unwrap();
-        assert_eq!(args_of(&cmd)[1], "/app/payload/Hop.exe");
-        let want = format!("the prefix is not kept off hidraw: the registry step {why}");
-        assert!(os.lines.borrow().contains(&want), "{:?}", os.lines);
-        let s = state(&os);
-        assert_eq!((s.setup_failed, s.launch_failed), (None, None));
-        assert!(!s.hidraw_off, "not recorded as done: {why}");
+fn a_new_proton_prefix_is_completed_by_a_program_that_ends_at_once() {
+    let mut os = proton_os(None);
+    launch(&mut os, &[]).unwrap();
+    let run = |c: &ruya_play_launch::os::Command| args_of(c)[1..].join(" ");
+    let runs: Vec<String> = os.runs.iter().map(run).collect();
+    let first = r"run c:\windows\system32\cmd.exe /c exit";
+    assert_eq!(runs, [first, "run /app/payload/redist/vc.exe /q"]);
+    // What Proton makes of it.
+    os.dir(&format!("{DATA}/proton/pfx"));
+    os.runs.clear();
+    launch(&mut os, &[]).unwrap();
+    assert!(os.runs.is_empty(), "not at the next launch: {:?}", os.runs);
+}
 
-        // The next launch tries again, in the prefix as it is, and the one after that does not.
-        os.rules.clear();
-        os.runs.clear();
-        launch(&mut os, &[]).unwrap();
-        assert!(after_registry(&os).is_empty(), "{:?}", os.runs);
-        assert!(!os.runs[0].env.contains_key("WINEARCH"));
-        assert!(state(&os).hidraw_off);
-        os.runs.clear();
-        launch(&mut os, &[]).unwrap();
-        assert!(os.runs.is_empty(), "{:?}", os.runs);
+/// The runner fills the prefix while its first program runs: when that does not end well, nothing of
+/// the package starts, and the next launch makes the prefix again, with the same 10 minutes.
+#[test]
+fn a_prefix_whose_first_program_fails_is_made_again_before_anything_starts() {
+    let fails = [
+        (Exit::Code(1), 5, "ended with code 1"),
+        (Exit::Signal(6), 5, "was stopped by signal 6"),
+        (Exit::Code(0), 11 * 60, "did not finish within 10 minutes"),
+    ];
+    for start in new_prefixes().into_iter().chain([rebuilt()]) {
+        for (exit, took, why) in fails {
+            let what = format!("{}, {why}", start.what);
+            let mut os = start.os.clone();
+            os.runs.clear();
+            os.on_run(start.first, exit, Duration::from_secs(took));
+            for _ in 0..2 {
+                let e = launch(&mut os, &[]).unwrap_err();
+                assert_eq!(e.code, "launch.setup_failed", "{what}");
+                assert!(e.message.ends_with(&format!("{why}.")), "{}", e.message);
+                let code = state(&os).launch_failed;
+                assert_eq!(code.as_deref(), Some("launch.setup_failed"), "{what}");
+                assert_eq!(
+                    state(&os).setup_failed,
+                    None,
+                    "{what}: no step of the package"
+                );
+                assert_nothing_started(&os, &what);
+            }
+            os.rules.clear();
+            // Nearly the whole limit is there for a prefix that is made again.
+            os.on_run(start.first, Exit::Code(0), Duration::from_secs(9 * 60));
+            assert_whole(os, &start, &what);
+        }
     }
 }
 
-/// Wine fills a new prefix within the first try, so that one has the time of a setup step; a step
-/// that hangs costs the player 2 minutes at a later launch, not 10.
+/// The prefix is recorded before the setup steps: one that fails does not make it again.
 #[test]
-fn a_registry_step_that_is_tried_again_has_a_limit_of_its_own() {
-    let failed = |os: &FakeOs| {
-        let lines = os.lines.borrow();
-        let line = lines.iter().find(|l| l.contains("off hidraw"));
-        line.map(|l| l.rsplit("the registry step ").next().unwrap().to_string())
-    };
-    let mut os = Game::wine().install();
-    os.on_run("DisableHidraw", Exit::Code(0), Duration::from_secs(9 * 60));
-    launch(&mut os, &[]).unwrap();
-    assert_eq!(failed(&os), None, "9 minutes are enough in a new prefix");
-
-    let mut os = Game::wine().install();
-    os.on_run("DisableHidraw", Exit::Code(1), Duration::from_secs(5));
-    launch(&mut os, &[]).unwrap();
-    os.rules.clear();
-    os.lines.borrow_mut().clear();
-    os.on_run("DisableHidraw", Exit::Code(0), Duration::from_secs(3 * 60));
-    launch(&mut os, &[]).unwrap();
-    let why = failed(&os);
-    assert_eq!(why.as_deref(), Some("did not finish within 2 minutes"));
-    assert!(!state(&os).hidraw_off);
-}
-
-/// A Stop or a power cut ends the launcher while the step runs: the file is the one saved when the
-/// prefix was made.
-#[test]
-fn a_registry_step_cut_off_by_a_stop_runs_at_the_next_launch() {
-    let mut os = played_once();
-    let mut s = state(&os);
-    assert!(s.hidraw_off);
-    s.new_prefix(1);
-    s.runner = None;
-    os.file(STATE, s.to_bytes());
-    os.runs.clear();
-    launch(&mut os, &[]).unwrap();
-    assert_eq!(after_registry(&os).len(), 2, "then the once step, again");
-    assert!(state(&os).hidraw_off);
-}
-
-/// The value is saved as set before the setup steps: one that fails does not repeat it.
-#[test]
-fn a_failed_setup_step_does_not_undo_the_registry_step() {
+fn a_failed_setup_step_does_not_make_the_prefix_again() {
     let mut os = Game::wine().install();
     os.on_run("vc.exe", Exit::Code(3), Duration::from_secs(5));
     launch(&mut os, &[]).unwrap_err();
-    assert!(state(&os).hidraw_off);
+    assert_eq!(state(&os).epoch, Some(1));
     os.runs.clear();
     launch(&mut os, &[]).unwrap_err();
     assert_eq!(registry_runs(&os), 0);
@@ -623,7 +583,7 @@ fn a_new_prefix_is_the_template_copied_with_dosdevices() {
         os.nodes.get(&format!("{PREFIX}/dosdevices/z:")),
         Some(&Node::Link("/".into()))
     );
-    assert_eq!(state(&os).epoch, 1);
+    assert_eq!(state(&os).epoch, Some(1));
 }
 
 #[test]
@@ -761,9 +721,16 @@ fn played_once() -> FakeOs {
     os
 }
 
+/// The template has a file where the game keeps its save: the player's wins, and it is whole.
+fn template_save(g: &mut Game) {
+    g.put(&format!("payload/prefix-template/{SAVE}"), b"level 1");
+}
+
+/// `game` after the update to `epoch`.
 fn update_to_epoch(os: &mut FakeOs, epoch: u64) {
     let mut g = Game::wine();
     g.set("/run/prefix/epoch", json!(epoch));
+    template_save(&mut g);
     g.install_into(os);
 }
 
@@ -791,7 +758,7 @@ fn an_epoch_rebuild_keeps_the_saves() {
         "the backup stays"
     );
     let s = state(&os);
-    assert_eq!((s.epoch, s.backup_of), (2, None));
+    assert_eq!((s.epoch, s.backup_of), (Some(2), None));
     assert_eq!(
         after_registry(&os).len(),
         2,
@@ -828,7 +795,7 @@ fn only_the_newest_epoch_backup_is_kept() {
         "the newest backup stays"
     );
     assert_eq!(os.read("/home/p/keep/f"), Some(&b"not the launcher's"[..]));
-    assert_eq!(state(&os).epoch, 3);
+    assert_eq!(state(&os).epoch, Some(3));
 }
 
 // ---- a rebuild cut short (RUY-2350) ----
@@ -856,7 +823,7 @@ enum Left {
 fn left(os: &FakeOs, prefix: &str) -> Left {
     let there = |p: &str| os.nodes.contains_key(p);
     match state(os).backup_of {
-        None if state(os).epoch == 1 => Left::BackingUp,
+        None if state(os).epoch == Some(1) => Left::BackingUp,
         None => Left::Done,
         Some(_) if !there(prefix) => Left::Gone,
         Some(_) if there(&format!("{prefix}/{OLD}")) => Left::Removing,
@@ -875,31 +842,20 @@ fn to_rebuild() -> FakeOs {
     os.file(&older_backup(), "older");
     os.file(&format!("{PREFIX}/{OLD}"), "1");
     update_to_epoch(&mut os, 2);
+    fills(&mut os, "DisableHidraw", PREFIX);
     os.runs.clear();
     os
 }
 
-/// The two ways a launch ends half way.
-type Cut = fn(&mut FakeOs) -> &mut FakeOs;
-const CUTS: [(&str, Cut); 2] = [
-    ("a kill", FakeOs::restart),
-    ("a power cut", FakeOs::power_cut),
-];
-
-/// `os` after a launch that ends with `cut` once `n` things changed; none when the launch got to
-/// its end before.
-fn cut_launch(os: &FakeOs, n: usize, cut: Cut) -> Option<FakeOs> {
-    let mut os = os.clone();
-    os.cut_after(n);
-    launch(&mut os, &[]).err()?;
-    cut(&mut os);
-    Some(os)
-}
-
-/// Every state the next launch can leave behind when it is cut: after its first change, its
-/// second, and so on to its end.
-fn every_cut(os: &FakeOs, cut: Cut) -> impl Iterator<Item = (usize, FakeOs)> + '_ {
-    (0..).map_while(move |n| Some((n, cut_launch(os, n, cut)?)))
+/// What the runner makes of the prefix while its `first` program runs, and what its server writes
+/// when it ends.
+fn fills(os: &mut FakeOs, first: &str, prefix: &str) {
+    let at = |f: &str| format!("{prefix}/{f}");
+    os.on_run_make(
+        first,
+        &["user.reg", "drive_c/windows/a.dll", "drive_c/b"].map(at),
+    );
+    os.server_files = vec![at("system.reg")];
 }
 
 /// The first cut that leaves the rebuild at `at`.
@@ -924,8 +880,13 @@ fn assert_recovers(mut os: FakeOs, prefix: &str, epoch: u64, why: &str) {
         let old = format!("{prefix}/{old}");
         assert!(!os.nodes.contains_key(&old), "{why}: {old} is still there");
     }
+    for f in os.made_by.values().flatten().chain(&os.server_files) {
+        // Whole: what the runner made, or the player's own when it is a declared save.
+        let whole = [Some(MADE), Some(&b"the player's"[..])];
+        assert!(whole.contains(&os.read(f)), "{why}: {f}: {:?}", os.read(f));
+    }
     let s = state(&os);
-    assert_eq!((s.epoch, s.backup_of), (epoch, None), "{why}");
+    assert_eq!((s.epoch, s.backup_of), (Some(epoch), None), "{why}");
     assert_eq!(s.setup_done, ["vcredist"], "{why}");
     let setup = |os: &FakeOs| os.runs.iter().any(|c| c.argv.join(" ").contains("vc.exe"));
     assert!(setup(&os), "{why}: setup runs in the new prefix");
@@ -939,39 +900,63 @@ fn assert_recovers(mut os: FakeOs, prefix: &str, epoch: u64, why: &str) {
     assert_eq!(os.syncs, flushed, "{why}: a normal launch flushes nothing");
 }
 
-/// The prefix work by what the status file has pending, whether the folder is there, and the epochs:
-/// a pending backup decides first, then the folder, then the epoch.
+/// The prefix work by what the status file has pending and recorded, and whether the folder is
+/// there: a pending backup decides first, then the folder, then the record.
 #[test]
 fn the_status_file_decides_the_prefix_work_before_the_folder_does() {
-    let create = |epoch| Some(Action::Create { epoch });
-    let rebuild = |from, to| {
-        Some(Action::Rebuild {
-            from,
-            to,
-            saves: vec!["drive_c/users/steamuser/Documents/Hop".into()],
+    let create = |epoch| {
+        Some(PrefixWork {
+            epoch,
+            rebuild: None,
         })
     };
-    // backup_of, prefix there, recorded epoch, the package's epoch.
+    let rebuild = |from, epoch| {
+        let saves = vec!["drive_c/users/steamuser/Documents/Hop".into()];
+        Some(PrefixWork {
+            epoch,
+            rebuild: Some(Rebuild { from, saves }),
+        })
+    };
+    // The prefix that is being made, backup_of, prefix there, recorded epoch, the package's epoch.
     let cases = [
-        (None, false, 0, 0, create(0)),
-        (None, false, 1, 2, create(2)),
-        (None, true, 1, 2, rebuild(1, 2)),
-        (None, true, 2, 2, None),
-        (None, true, 3, 2, None),
-        (Some(1), false, 1, 2, rebuild(1, 2)),
-        (Some(1), true, 1, 2, rebuild(1, 2)),
-        (Some(1), false, 1, 1, rebuild(1, 1)),
-        (Some(1), true, 1, 0, rebuild(1, 0)),
-        (Some(1), false, 2, 3, rebuild(1, 3)),
-        (Some(1), true, 2, 2, rebuild(1, 2)),
+        (None, false, None, 0, create(0)),
+        (None, false, Some(1), 2, create(2)),
+        (None, true, None, 0, rebuild(0, 0)),
+        (None, true, None, 1, rebuild(0, 1)),
+        (None, true, Some(0), 0, None),
+        (None, true, Some(1), 2, rebuild(1, 2)),
+        (None, true, Some(2), 2, None),
+        (None, true, Some(3), 2, None),
+        (Some(1), false, Some(1), 2, rebuild(1, 2)),
+        (Some(1), true, Some(1), 2, rebuild(1, 2)),
+        (Some(1), false, Some(1), 1, rebuild(1, 1)),
+        (Some(1), true, Some(1), 0, rebuild(1, 0)),
+        (Some(1), false, Some(2), 3, rebuild(1, 3)),
+        (Some(1), true, Some(2), 2, rebuild(1, 2)),
+        (Some(0), true, None, 0, rebuild(0, 0)),
     ];
-    for (backup_of, prefix_exists, epoch, to, want) in cases {
+    let made_anew = [
+        (Some("prefix"), None, true, None, 0, create(0)),
+        (Some("prefix"), None, true, None, 1, create(1)),
+        (Some("prefix"), None, false, None, 1, create(1)),
+        // The backup still says where the saves are.
+        (Some("prefix"), Some(1), true, None, 2, rebuild(1, 2)),
+        (Some("prefix"), Some(1), false, None, 2, rebuild(1, 2)),
+        // Another prefix than the one of this package's runner.
+        (Some("proton/pfx"), None, true, None, 1, rebuild(0, 1)),
+        (Some("proton/pfx"), None, true, Some(1), 1, None),
+    ];
+    let not_making = cases.map(|(b, p, e, to, want)| (None, b, p, e, to, want));
+    for (making, backup_of, prefix_exists, epoch, to, want) in
+        not_making.into_iter().chain(made_anew)
+    {
         let mut g = Game::wine();
         g.set("/run/prefix/epoch", json!(to));
         let loaded = ruya_play_launch::load(&g.install()).unwrap();
         let state = State {
             epoch,
             backup_of,
+            making: making.map(String::from),
             ..State::default()
         };
         let plan = plan(&Inputs {
@@ -985,11 +970,11 @@ fn the_status_file_decides_the_prefix_work_before_the_folder_does() {
             rom: None,
         })
         .unwrap();
-        let got = plan
-            .actions
-            .into_iter()
-            .find(|a| matches!(a, Action::Create { .. } | Action::Rebuild { .. }));
-        let case = (backup_of, prefix_exists, epoch, to);
+        let got = plan.actions.into_iter().find_map(|a| match a {
+            Action::Prefix { work, .. } => Some(work),
+            _ => None,
+        });
+        let case = (making, backup_of, prefix_exists, epoch, to);
         assert_eq!(got, want, "{case:?}");
         let fresh = plan.command.env.contains_key("WINEARCH");
         assert_eq!(fresh, want.is_some(), "{case:?}: the prefix is made");
@@ -1064,7 +1049,7 @@ fn a_rebuild_cut_short_ends_with_the_package_that_is_there() {
 }
 
 #[test]
-fn a_rebuild_cut_short_ends_without_a_template_and_under_proton_too() {
+fn a_rebuild_cut_after_any_change_ends_without_a_template_and_under_proton_too() {
     let no_template = |epoch: u64| {
         let mut g = Game::wine();
         g.set("/run/prefix", json!({"arch": "win64", "epoch": epoch}));
@@ -1084,10 +1069,24 @@ fn a_rebuild_cut_short_ends_without_a_template_and_under_proton_too() {
         launch(&mut os, &[]).unwrap();
         os.file(&format!("{prefix}/{SAVE}"), "level 7");
         os.file(&format!("{prefix}/{OLD}"), "1");
+        let mut update = update;
+        if what == "proton" {
+            os.file(&format!("{prefix}/user.reg"), "the player's");
+            declare_registry(&mut update);
+        }
         update.install_into(&mut os);
+        let first = if what == "proton" {
+            "cmd.exe"
+        } else {
+            "DisableHidraw"
+        };
+        fills(&mut os, first, prefix);
         os.runs.clear();
-        let os = cut_at(&os, prefix, Left::Gone);
-        assert_recovers(os, prefix, 2, what);
+        for (how, cut) in CUTS {
+            for (n, os) in every_cut(&os, cut) {
+                assert_recovers(os, prefix, 2, &format!("{what}, {how} after change {n}"));
+            }
+        }
     }
 }
 
@@ -1104,12 +1103,12 @@ fn a_flush_that_fails_leaves_the_rebuild_where_it_was() {
             let why = format!("flush {flush}, {kind:?}");
             assert_eq!(
                 launch(&mut os, &[]).unwrap_err().code,
-                "launch.epoch",
+                ["launch.epoch", "launch.prefix"][flush - 1],
                 "{why}"
             );
             assert_eq!(left(&os, PREFIX), at, "{why}");
             assert_eq!(state(&os).launch_failed.as_deref(), code, "{why}");
-            assert!(os.runs.is_empty(), "{why}: nothing ran");
+            assert_nothing_started(&os, &why);
             if at == Left::BackingUp {
                 let whole = before.below(PREFIX);
                 assert_eq!(os.below(PREFIX), whole, "{why}: the prefix is untouched");
@@ -1117,6 +1116,204 @@ fn a_flush_that_fails_leaves_the_rebuild_where_it_was() {
             assert_recovers(os, PREFIX, 2, &why);
         }
     }
+}
+
+// ---- a new prefix that was not completed (RUY-2351) ----
+
+/// A launch that makes a prefix.
+struct Start {
+    what: String,
+    os: FakeOs,
+    /// Where the prefix is.
+    prefix: String,
+    /// What the argv of the first program in it has.
+    first: &'static str,
+}
+
+/// The package keeps its game's registry as a save: Proton itself makes that file too.
+fn declare_registry(g: &mut Game) {
+    let saves = g.manifest["data"]["saves"].as_array_mut().unwrap();
+    saves.push(json!("prefix:user.reg"));
+}
+
+/// The first launch of a game: wine with a template (also with a file at a save's path) and
+/// without, and Proton (with its registry as a save), at epoch 0 and 1; and a later one, after the
+/// prefix of a recorded epoch was deleted, with an older backup beside it.
+fn new_prefixes() -> Vec<Start> {
+    let mut starts = Vec::new();
+    for epoch in [0, 1] {
+        let mut template = Game::wine();
+        template.set("/run/prefix/epoch", json!(epoch));
+        let mut plain = Game::wine();
+        plain.set("/run/prefix", json!({"arch": "win64", "epoch": epoch}));
+        let mut with_save = Game::wine();
+        with_save.set("/run/prefix/epoch", json!(epoch));
+        template_save(&mut with_save);
+        let mut proton = proton_game(epoch);
+        declare_registry(&mut proton);
+        let mut with_save_proton = proton_game(epoch);
+        template_save(&mut with_save_proton);
+        let [mut proton, mut with_save_proton] = [proton, with_save_proton].map(|g| g.install());
+        for os in [&mut proton, &mut with_save_proton] {
+            add_system_runner(os, "P", "proton-ge", "proton", "GE-Proton10-9");
+        }
+        let wine = (PREFIX.to_string(), "DisableHidraw");
+        let pfx = (format!("{DATA}/proton/pfx"), "cmd.exe");
+        for (what, mut os, (prefix, first)) in [
+            ("a template", template.install(), wine.clone()),
+            ("a template with a save", with_save.install(), wine.clone()),
+            ("no template", plain.install(), wine),
+            ("proton", proton, pfx.clone()),
+            ("proton, a template with a save", with_save_proton, pfx),
+        ] {
+            fills(&mut os, first, &prefix);
+            starts.push(Start {
+                what: format!("{what}, epoch {epoch}"),
+                os,
+                prefix,
+                first,
+            });
+        }
+    }
+    let mut deleted = Game::wine();
+    template_save(&mut deleted);
+    let mut deleted = deleted.install();
+    fills(&mut deleted, "DisableHidraw", PREFIX);
+    launch(&mut deleted, &[]).unwrap();
+    deleted.file(&older_backup(), "older");
+    deleted.remove(PREFIX, "").unwrap();
+    deleted.runs.clear();
+    starts.push(Start {
+        what: "a deleted prefix".into(),
+        os: deleted,
+        prefix: PREFIX.into(),
+        first: "DisableHidraw",
+    });
+    starts
+}
+
+/// A launch that makes a prefix again for an update.
+fn rebuilt() -> Start {
+    Start {
+        what: "a rebuild".into(),
+        os: to_rebuild(),
+        prefix: PREFIX.into(),
+        first: "DisableHidraw",
+    }
+}
+
+/// The next launch, from `os`, leaves the prefix and the status file that `start` leaves when
+/// nothing goes wrong, and the one after it does nothing to them.
+fn assert_whole(mut os: FakeOs, start: &Start, why: &str) {
+    let prefix = |os: &FakeOs| -> Vec<(String, Node)> {
+        let paths = os.below(&start.prefix).into_iter();
+        paths.map(|p| (p.clone(), os.nodes[&p].clone())).collect()
+    };
+    let mut whole = start.os.clone();
+    launch(&mut whole, &[]).unwrap();
+    assert!(!prefix(&whole).is_empty(), "{why}: a prefix is made");
+
+    launch(&mut os, &[]).unwrap_or_else(|e| panic!("{why}: {e}"));
+    assert_eq!(prefix(&os), prefix(&whole), "{why}: the prefix");
+    assert_eq!(state(&os), state(&whole), "{why}: the status file");
+    let backup = |os: &FakeOs| os.read(&older_backup()).map(<[u8]>::to_vec);
+    assert_eq!(backup(&os), backup(&whole), "{why}: an older backup");
+    let flushed = os.syncs;
+    os.runs.clear();
+    launch(&mut os, &[]).unwrap();
+    assert_eq!(prefix(&os), prefix(&whole), "{why}: at the next launch");
+    assert!(os.runs.is_empty(), "{why}: {:?}", os.runs);
+    assert_eq!(os.syncs, flushed, "{why}: a normal launch flushes nothing");
+}
+
+#[test]
+fn a_new_prefix_cut_after_any_change_is_made_again_at_the_next_launch() {
+    for start in new_prefixes() {
+        for (how, cut) in CUTS {
+            // Whether a cut met the prefix missing, there and not recorded, and recorded.
+            let mut met = std::collections::BTreeSet::new();
+            for (n, os) in every_cut(&start.os, cut) {
+                let recorded = os
+                    .read(STATE)
+                    .and_then(State::parse)
+                    .unwrap_or_default()
+                    .epoch;
+                met.insert((os.nodes.contains_key(&start.prefix), recorded.is_some()));
+                assert_whole(
+                    os,
+                    &start,
+                    &format!("{}, {how} after change {n}", start.what),
+                );
+            }
+            for at in [(false, false), (true, false), (true, true)] {
+                assert!(met.contains(&at), "{}, {how}: no cut at {at:?}", start.what);
+            }
+        }
+    }
+}
+
+/// The retry is cut too: what the first cut left still counts as nobody's save.
+#[test]
+fn a_new_prefix_cut_twice_is_made_again_all_the_same() {
+    for start in new_prefixes() {
+        for (how, cut) in CUTS {
+            // The runner has made a part of the prefix, the last file cut off.
+            let (n, first) = every_cut(&start.os, cut)
+                .filter(|(_, os)| os.nodes.contains_key(&format!("{}/user.reg", start.prefix)))
+                .find(|(_, os)| state(os).making.is_some())
+                .expect("a cut there");
+            for (m, os) in every_cut(&first, cut) {
+                let why = format!("{}, {how} after change {n}, then {m}", start.what);
+                assert_whole(os, &start, &why);
+            }
+        }
+    }
+}
+
+/// The runner's server writes the registry when it ends: one that does not end in time is a first
+/// program that did not finish.
+#[test]
+fn a_prefix_whose_server_does_not_end_is_not_recorded() {
+    for start in new_prefixes().into_iter().chain([rebuilt()]) {
+        let mut os = start.os.clone();
+        os.server_took = Duration::from_secs(10 * 60);
+        let e = launch(&mut os, &[]).unwrap_err();
+        assert_eq!(e.code, "launch.setup_failed", "{}", start.what);
+        assert!(e.message.ends_with("did not finish within 10 minutes."));
+        assert_nothing_started(&os, &start.what);
+        os.server_took = Duration::from_secs(9 * 60);
+        assert_whole(os, &start, &start.what);
+    }
+}
+
+/// The game may have damaged the status file after it was played: at epoch 0 too, the declared
+/// saves of the prefix are kept.
+#[test]
+fn a_played_prefix_without_a_record_is_made_again_with_its_saves() {
+    for damage in ["{not json", r#"{"format":1,"epoch":null}"#] {
+        let mut os = played_once();
+        update_to_epoch(&mut os, 0);
+        fills(&mut os, "DisableHidraw", PREFIX);
+        os.runs.clear();
+        os.file(STATE, damage);
+        assert_recovers(os, PREFIX, 0, damage);
+    }
+}
+
+/// The record says that the prefix is on disk: without the flush there is none.
+#[test]
+fn a_new_prefix_that_cannot_be_flushed_is_not_recorded() {
+    let start = &new_prefixes()[0];
+    let mut os = start.os.clone();
+    os.fail_sync(1, std::io::ErrorKind::StorageFull);
+    let e = launch(&mut os, &[]).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), e.player_code),
+        ("launch.prefix", Some(launch_codes::NO_SPACE))
+    );
+    assert_eq!(state(&os).epoch, None);
+    assert_nothing_started(&os, "no flush");
+    assert_whole(os, start, "after a flush that failed");
 }
 
 #[test]
@@ -1169,7 +1366,7 @@ fn an_epoch_rebuild_never_follows_a_planted_link() {
         "{:?}",
         os.lines.borrow()
     );
-    assert_eq!(state(&os).epoch, 2);
+    assert_eq!(state(&os).epoch, Some(2));
 }
 
 #[test]
@@ -1177,7 +1374,7 @@ fn the_status_file_is_not_followed_when_it_is_a_link() {
     let mut os = Game::native().install();
     os.file("/srv/p/notes.txt", "mine");
     let planted = State {
-        epoch: 9,
+        epoch: Some(9),
         ..State::default()
     };
     os.file("/srv/p/state.json", planted.to_bytes());
@@ -1232,7 +1429,7 @@ fn a_prefix_that_cannot_be_checked_fails_the_launch() {
 fn a_missing_status_file_and_prefix_are_absent_not_errors() {
     let mut os = Game::wine().install();
     launch(&mut os, &[]).unwrap();
-    assert_eq!(state(&os).epoch, 1);
+    assert_eq!(state(&os).epoch, Some(1));
 }
 
 #[test]
@@ -1253,8 +1450,8 @@ fn a_status_file_the_game_scribbled_counts_as_absent() {
     os.file(&format!("{DATA}/.ruya-play/state.json"), "{not json");
     os.dir(PREFIX);
     launch(&mut os, &[]).unwrap();
-    // Epoch 0 against the package's 1: rebuilt with saves kept, setup again.
-    assert_eq!(state(&os).epoch, 1);
+    // A prefix without a record: rebuilt with saves kept, setup again.
+    assert_eq!(state(&os).epoch, Some(1));
     assert!(os.lines.borrow().iter().any(|l| l.contains("status file")));
 }
 
@@ -1456,8 +1653,6 @@ fn the_status_file_keeps_the_last_runner() {
 }
 
 // ----- the codes of a launch that failed (ADR-060 amendment 2, RUY-2074) ----------------------
-
-const STATE: &str = "/home/p/.var/app/play.com.example.hop/data/.ruya-play/state.json";
 
 /// A status file of a past launch, with a code and declared exits of its own.
 fn past_run() -> State {

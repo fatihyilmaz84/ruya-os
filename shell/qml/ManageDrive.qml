@@ -18,7 +18,8 @@ import RuyaShell
 //                    card shows it.
 //   add-location     GameDrives reads the drives. One that can be used and no other: the card at once. Else the list, whose rows that can't be
 //                    used say why, take the focus and do nothing. Back on the card of a drive from the list is the list again. A refusal
-//                    stays on the card, for the player alone ("busy", "not-allowed", else "failed" to the app).
+//                    stays on the card, for the player alone; closing it is the list again too, or with no list (and for "not-allowed")
+//                    the answer ("busy", "not-allowed", else "failed" to the app).
 //   remove-location  listLocations. No such location: "not-found" and no card.
 //
 // The numbers of a move and of a remove are what will move or be removed: they are read again with every change of the entries or
@@ -523,7 +524,8 @@ FocusScope {
             if (page.openFor === "")
                 return
             const word = card.outcome.status
-            if (word === "cancelled" && page.fromList) {
+            // Another drive may do; a profile that may not is refused with every one.
+            if (page.fromList && word !== "ok" && word !== "not-allowed") {
                 page.fromList = false
                 page.choosing = true
                 page.focusList()

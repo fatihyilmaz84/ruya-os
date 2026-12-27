@@ -4,6 +4,9 @@
 //! below it (`PR_SET_CHILD_SUBREAPER`), so a process whose parent ended becomes the launcher's child,
 //! and "nothing is left" is the kernel's own answer to `waitpid`.
 //!
+//! It takes that part earlier when it makes a prefix: the registry is on disk only once Wine's server
+//! has ended ([`server_gone`], RUY-2351).
+//!
 //! **What it may end.** Only its own children, and only between two reaps: the id of a child that has
 //! not been waited for cannot be another process's. What a child leaves behind is the launcher's child
 //! at the next look. So no signal of it can reach a process it did not start (the sandbox's pid 1, its
@@ -39,11 +42,23 @@ const LOOK_HANDED_OVER: Duration = Duration::from_millis(500);
 /// unless a process outside the sandbox was given the pipe.
 const DRAIN: Duration = Duration::from_secs(1);
 
+/// How long [`end_children`] tries.
+const END: Duration = Duration::from_secs(5);
+
 /// A SIGTERM came.
 static STOPPED: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn stopped(_signal: libc::c_int) {
     STOPPED.store(true, Ordering::Relaxed);
+}
+
+/// Become the reaper of every process below, whatever its own parent does.
+pub(crate) fn become_reaper() -> io::Result<()> {
+    // SAFETY: prctl(2) with PR_SET_CHILD_SUBREAPER takes plain integers.
+    match unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
 }
 
 /// The launcher as the parent of a game. Made right before the game starts: from then on a SIGTERM
@@ -54,10 +69,7 @@ pub struct Supervisor(());
 impl Supervisor {
     /// Take the part: catch SIGTERM and become the reaper of every process below.
     pub fn new() -> io::Result<Self> {
-        // SAFETY: prctl(2) with PR_SET_CHILD_SUBREAPER takes plain integers.
-        if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
+        become_reaper()?;
         // A handler, not SIG_IGN: an ignored signal stays ignored in the game, a caught one does not.
         // SAFETY: the zeroed sigaction is a valid one (no flags, an empty mask); the handler only
         // stores to an atomic, which a signal handler may.
@@ -194,6 +206,58 @@ fn reap(flags: libc::c_int) -> io::Result<Reaped> {
     }
 }
 
+/// Take every child that has ended; whether any is left.
+fn reap_ended() -> io::Result<bool> {
+    loop {
+        match reap(libc::WNOHANG)? {
+            Reaped::Child(..) => {}
+            Reaped::Running => return Ok(true),
+            Reaped::NoneLeft => return Ok(false),
+        }
+    }
+}
+
+/// The launcher's own id.
+fn me() -> i32 {
+    // SAFETY: getpid(2) takes nothing and cannot fail.
+    unsafe { libc::getpid() }
+}
+
+/// SIGKILL to those of `procs` that are the launcher's own children; how many. They were listed
+/// since the last [`reap`], so none of their ids can be another's.
+fn kill_children(procs: &[Proc]) -> usize {
+    let me = me();
+    let children: Vec<&Proc> = procs.iter().filter(|p| p.parent == me).collect();
+    for p in &children {
+        // SAFETY: kill(2) takes plain integers; `p` is a child not waited for, so the id is its own.
+        unsafe { libc::kill(p.pid, libc::SIGKILL) };
+    }
+    children.len()
+}
+
+/// Wait until the `server` no longer runs below the launcher, which is the reaper
+/// ([`become_reaper`]); false when it still does at `until`.
+pub(crate) fn server_gone(server: &Server, until: Instant) -> io::Result<bool> {
+    // One that has ended is in the list until it is reaped.
+    while reap_ended()? && server_runs(server, me(), &processes()?) {
+        if Instant::now() >= until {
+            return Ok(false);
+        }
+        thread::sleep(LOOK);
+    }
+    Ok(true)
+}
+
+/// End everything below the launcher, which is the reaper: a child's children become its own when
+/// the child is gone. Given up after [`END`], for what the kernel itself does not let go.
+pub(crate) fn end_children() {
+    let start = Instant::now();
+    while start.elapsed() < END && reap_ended().unwrap_or(false) {
+        kill_children(&processes().unwrap_or_default());
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Every process of the sandbox's `/proc`; an error when it cannot be listed.
 fn processes() -> io::Result<Vec<Proc>> {
     Ok(std::fs::read_dir("/proc")?
@@ -207,39 +271,28 @@ fn processes() -> io::Result<Vec<Proc>> {
 
 /// Wait until nothing below the launcher is left, ending what [`Rest`] says is over.
 fn end_the_rest(os: &dyn LaunchOs, server: &Server) {
-    // SAFETY: getpid(2) takes nothing and cannot fail.
-    let me = unsafe { libc::getpid() };
     let mut rest = Rest::default();
     let mut told = false;
     loop {
-        loop {
-            match reap(libc::WNOHANG) {
-                Ok(Reaped::Child(..)) => {}
-                Ok(Reaped::Running) => break,
-                Ok(Reaped::NoneLeft) => return,
-                Err(e) => {
-                    os.log(&format!("what the game left cannot be waited for ({e})"));
-                    return;
-                }
+        match reap_ended() {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(e) => {
+                os.log(&format!("what the game left cannot be waited for ({e})"));
+                return;
             }
         }
         let stopped = STOPPED.load(Ordering::Relaxed);
         // Only a stop lets anything be ended, so only then is the list read. Nothing is ended blind:
         // without the list a server may be running.
         let procs = stopped.then(processes).and_then(Result::ok);
-        let runs = procs.as_ref().is_none_or(|p| server_runs(server, me, p));
+        let runs = procs.as_ref().is_none_or(|p| server_runs(server, me(), p));
         if rest.over(Instant::now(), runs, stopped) {
-            let left: Vec<&Proc> = procs.iter().flatten().filter(|p| p.parent == me).collect();
-            for p in &left {
-                // SAFETY: kill(2) takes plain integers; `p` is a child, and none has been waited
-                // for since it was listed, so its id is still its own.
-                unsafe { libc::kill(p.pid, libc::SIGKILL) };
-            }
-            if !told && !left.is_empty() {
+            let left = kill_children(procs.as_deref().unwrap_or_default());
+            if !told && left > 0 {
                 told = true;
                 os.log(&format!(
-                    "ended what the game left behind: {} process(es)",
-                    left.len()
+                    "ended what the game left behind: {left} process(es)"
                 ));
             }
         }

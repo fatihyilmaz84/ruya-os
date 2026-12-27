@@ -892,6 +892,42 @@ Item {
             keyClick(Qt.Key_Return)
             ended(id, data.status, "")
         }
+        // From the list it is the list again, as after Cancel: another drive may do.
+        function test_a_refused_drive_from_the_list_data() {
+            return [{ tag: "Close", key: Qt.Key_Return, fault: "twin" }, { tag: "Back", key: Qt.Key_Escape, fault: "no-space" },
+                    { tag: "no admin", key: Qt.Key_Return, fault: "not-allowed", status: "not-allowed" }]
+        }
+        function test_a_refused_drive_from_the_list(data) {
+            plugAll(["vol-stick", "vol-card"], { "vol-stick": "free", "vol-card": "free" })
+            start()
+            const id = ask("add-location")
+            listUp()
+            for (let i = 0; i < 3 && !row("vol-card").activeFocus; ++i)
+                keyClick(Qt.Key_Down)
+            verify(row("vol-card").activeFocus)
+            keyClick(Qt.Key_Return)
+            cardUp()
+            GameData.mockFault(data.fault)
+            press("gameDriveGo")
+            tryVerify(() => card().step === "refused", 2000)
+            GameData.mockFault("")
+            tryVerify(() => button("gameDriveCancel").activeFocus)
+            keyClick(data.key)
+            if (data.status) {
+                ended(id, data.status, "")
+                return
+            }
+            listUp()
+            tryVerify(() => row("vol-card").activeFocus, 2000, "on the drive that was refused")
+            compare(answers().length, 0, "the app hears nothing yet")
+            // The other drive, and its own answer.
+            for (let i = 0; i < 3 && !row("vol-stick").activeFocus; ++i)
+                keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Return)
+            cardUp()
+            press("gameDriveGo")
+            ended(id, "ok", "")
+        }
 
         // ---- remove-location ----
         function test_a_drive_is_no_longer_used() {

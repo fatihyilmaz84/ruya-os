@@ -24,6 +24,8 @@ FocusScope {
     property real headOpacity: 1
     // The full name of the focused cover card, for the line over the hint bar (04 §5.13): CoverGrid's `focusedName`.
     property string focusedName: ""
+    property string focusedLead: ""         // what stands before it, and the end of that which is never cut (FocusedName)
+    property string focusedLeadTail: ""
     // The whole top bar lies over the page (04 §5.16): the section nav and the bell too, which a page that is not a section has
     // not. The section it was opened from stays marked; Up from the page's first row (`upFromTop`) and LB/RB lead there.
     property bool wholeBar: false

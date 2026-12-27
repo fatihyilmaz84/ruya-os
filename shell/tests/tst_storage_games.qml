@@ -915,7 +915,7 @@ Item {
             choose("stopUsing")
             cardOpen("ask")
             keyClick(Qt.Key_Right)
-            GameData.mockReplyDelay(100)
+            GameData.mockReplyDelay(600)           // long enough that a busy PC still sees the wait
             GameData.mockFault("failed")
             GameData.entriesChanged()
             GameData.mockFault("")
