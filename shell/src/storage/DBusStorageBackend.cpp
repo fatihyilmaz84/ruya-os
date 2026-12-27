@@ -1,11 +1,10 @@
 #include "DBusStorageBackend.h"
 
+#include "../common/DBusRead.h"
 #include "DBusValues.h"
 
 #include <QDBusArgument>
 #include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDBusVariant>
 
 namespace {
@@ -110,32 +109,25 @@ DBusStorageBackend::DBusStorageBackend(QObject *parent)
     m_bus.connect(Service, Path, Interface, QStringLiteral("FormatChanged"), this, SLOT(onFormatChanged()));
 }
 
+void DBusStorageBackend::call(const char *method, const QVariantList &arguments, const Done &done, int timeoutMs)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QString::fromLatin1(method));
+    msg.setArguments(arguments);
+    ruya::callService(this, m_bus, msg, done, 1, timeoutMs);
+}
+
 void DBusStorageBackend::refresh()
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListVolumes"));
-    const quint64 request = beginRequest();
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
-            qWarning("ruya-shell: Devices1.Storage ListVolumes failed: %s", qPrintable(reply.errorMessage()));
-            return;
-        }
-        deliver(request, parseVolumes(reply.arguments().constFirst().value<QDBusArgument>()));
+    call("ListVolumes", {}, [this, request = beginRequest()](const QDBusMessage &reply) {
+        if (!reply.arguments().isEmpty())
+            deliver(request, parseVolumes(reply.arguments().constFirst().value<QDBusArgument>()));
     });
 }
 
 void DBusStorageBackend::refreshUsage()
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("GetSystemUsage"));
-    const quint64 request = beginUsageRequest();
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
-            qWarning("ruya-shell: Devices1.Storage GetSystemUsage failed: %s", qPrintable(reply.errorMessage()));
+    call("GetSystemUsage", {}, [this, request = beginUsageRequest()](const QDBusMessage &reply) {
+        if (reply.arguments().isEmpty()) {
             acceptUsage(request); // an outcome too: an older reply must not land after it
             return;
         }
@@ -152,16 +144,8 @@ void DBusStorageBackend::refreshUsage()
 
 void DBusStorageBackend::scanVolume(const QString &id, bool force)
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ScanVolume"));
-    msg << id << force;
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        const bool ok = reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty();
-        if (!ok)
-            qWarning("ruya-shell: Devices1.Storage ScanVolume failed: %s", qPrintable(reply.errorMessage()));
-        const QString status = ok ? reply.arguments().constFirst().toString() : QStringLiteral("failed");
+    call("ScanVolume", {id, force}, [this, id](const QDBusMessage &reply) {
+        const QString status = ruya::dbus::statusOf(reply, 1);
         if (status == QLatin1String("ok"))
             readScan(id); // running, or a cached result
         else
@@ -178,39 +162,24 @@ void DBusStorageBackend::cancelScan(const QString &id)
 
 void DBusStorageBackend::readScan(const QString &id)
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("GetVolumeScan"));
-    msg << id;
-    const quint64 request = beginScanRequest(id);
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id, request](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
-            qWarning("ruya-shell: Devices1.Storage GetVolumeScan failed: %s", qPrintable(reply.errorMessage()));
+    call("GetVolumeScan", {id}, [this, id, request = beginScanRequest(id)](const QDBusMessage &reply) {
+        if (reply.arguments().isEmpty())
             acceptScan(id, request); // an outcome too: an older reply must not land after it
-            return;
-        }
-        deliverScan(id, request, parseScan(parseDict(reply.arguments().constFirst().value<QDBusArgument>())));
+        else
+            deliverScan(id, request, parseScan(parseDict(reply.arguments().constFirst().value<QDBusArgument>())));
     });
 }
 
 void DBusStorageBackend::eject(const QString &id)
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("Eject"));
-    msg << id;
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg, ruya::dbus::DriveFlushMs), this); // unmounting flushes the drive
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        QDBusPendingReply<QString> reply = *w;
-        if (!reply.isValid())
-            qWarning("ruya-shell: Devices1.Storage Eject failed: %s", qPrintable(reply.error().message()));
-        emit finished(QStringLiteral("eject"), id, reply.isValid() ? reply.value() : QStringLiteral("failed"));
-    });
+    const auto done = [this, id](const QDBusMessage &reply) {
+        emit finished(QStringLiteral("eject"), id, ruya::dbus::statusOf(reply, 1));
+    };
+    call("Eject", {id}, done, ruya::dbus::DriveFlushMs); // unmounting flushes the drive
 }
 
 void DBusStorageBackend::saveReport(const QString &id, const QMap<QString, QString> &files)
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("SaveReport"));
     // a{ss}
     QDBusArgument map;
     map.beginMap(QMetaType::fromType<QString>(), QMetaType::fromType<QString>());
@@ -220,29 +189,15 @@ void DBusStorageBackend::saveReport(const QString &id, const QMap<QString, QStri
         map.endMapEntry();
     }
     map.endMap();
-    msg << id << QVariant::fromValue(map);
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        const bool ok = reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty();
-        if (!ok)
-            qWarning("ruya-shell: Devices1.Storage SaveReport failed: %s", qPrintable(reply.errorMessage()));
-        emit finished(QStringLiteral("saveReport"), id,
-                      ok ? reply.arguments().constFirst().toString() : QStringLiteral("failed"));
+    call("SaveReport", {id, QVariant::fromValue(map)}, [this, id](const QDBusMessage &reply) {
+        emit finished(QStringLiteral("saveReport"), id, ruya::dbus::statusOf(reply, 1));
     });
 }
 
 void DBusStorageBackend::listFiles(const QString &id, const QString &suffix)
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListFiles"));
-    msg << id << suffix;
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id, suffix](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 2) {
-            qWarning("ruya-shell: Devices1.Storage ListFiles failed: %s", qPrintable(reply.errorMessage()));
+    call("ListFiles", {id, suffix}, [this, id, suffix](const QDBusMessage &reply) {
+        if (reply.arguments().size() < 2) {
             emit filesListed(id, suffix, QStringLiteral("failed"), {});
             return;
         }
@@ -275,37 +230,18 @@ void DBusStorageBackend::listFiles(const QString &id, const QString &suffix)
 
 void DBusStorageBackend::readFile(const QString &id, const QString &name, quint32 maxBytes)
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ReadFile"));
-    msg << id << name << maxBytes;
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id, name](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 2) {
-            qWarning("ruya-shell: Devices1.Storage ReadFile failed: %s", qPrintable(reply.errorMessage()));
-            emit fileRead(id, name, QStringLiteral("failed"), QString());
-            return;
-        }
-        emit fileRead(id, name, reply.arguments().at(0).toString(), reply.arguments().at(1).toString());
+    call("ReadFile", {id, name, maxBytes}, [this, id, name](const QDBusMessage &reply) {
+        emit fileRead(id, name, ruya::dbus::statusOf(reply, 2), reply.arguments().value(1).toString());
     });
 }
 
 void DBusStorageBackend::refreshFormatDrives()
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListFormatDrives"));
-    const quint64 request = beginFormatDrivesRequest();
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        QList<FormatDrive> drives;
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
-            // None: a token of an older answer must not stay on the screen.
-            qWarning("ruya-shell: Devices1.Storage ListFormatDrives failed: %s", qPrintable(reply.errorMessage()));
-            deliverFormatDrives(request, drives);
-            return;
-        }
-        const auto rows = ruya::dbus::parseDicts(reply.arguments().constFirst().value<QDBusArgument>());
+    call("ListFormatDrives", {}, [this, request = beginFormatDrivesRequest()](const QDBusMessage &reply) {
+        QList<FormatDrive> drives; // none after a failure: a token of an older answer must not stay on the screen
+        const auto rows = reply.arguments().isEmpty()
+            ? QList<QVariantMap>()
+            : ruya::dbus::parseDicts(reply.arguments().constFirst().value<QDBusArgument>());
         for (const QVariantMap &row : rows) {
             FormatDrive d;
             d.drive = row.value(QStringLiteral("drive")).toString();
@@ -326,14 +262,8 @@ void DBusStorageBackend::refreshFormatDrives()
 
 void DBusStorageBackend::refreshFormat()
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("GetFormat"));
-    const quint64 request = beginFormatRequest();
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
-            qWarning("ruya-shell: Devices1.Storage GetFormat failed: %s", qPrintable(reply.errorMessage()));
+    call("GetFormat", {}, [this, request = beginFormatRequest()](const QDBusMessage &reply) {
+        if (reply.arguments().isEmpty()) {
             acceptFormat(request); // an outcome too: an older reply must not land after it
             return;
         }
@@ -351,18 +281,10 @@ void DBusStorageBackend::refreshFormat()
 void DBusStorageBackend::format(const QString &token, const QString &filesystem, const QString &label, const QString &adminId,
                                 const QString &adminPin)
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("Format"));
-    msg << token << filesystem << label << adminId << adminPin << QVariantMap();
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        if (reply.type() != QDBusMessage::ReplyMessage)
-            qWarning("ruya-shell: Devices1.Storage Format failed: %s", qPrintable(reply.errorMessage()));
-        const QString status = ruya::dbus::statusOf(reply, 3);
-        const bool answered = reply.arguments().size() == 3;
-        emit formatAnswered(token, status, answered ? reply.arguments().at(1).toInt() : 0,
-                            answered ? reply.arguments().at(2).toInt() : 0);
+    const QVariantList asked = {token, filesystem, label, adminId, adminPin, QVariantMap()};
+    call("Format", asked, [this, token](const QDBusMessage &reply) {
+        const QVariantList answer = reply.arguments();
+        emit formatAnswered(token, ruya::dbus::statusOf(reply, 3), answer.value(1).toInt(), answer.value(2).toInt());
     });
 }
 

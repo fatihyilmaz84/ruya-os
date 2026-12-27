@@ -117,6 +117,8 @@ private:
     void finishScan(const QString &id);
     void dropScans(const QString &drive); // the drive left: its volumes' scans go
     VolumeScan contentFor(const QString &id) const;
+    QString unavailable(const QString &id) const;
+    QString unusable(const QString &id) const;
     QList<FormatDrive> formatDrives() const;
     void finishFormat();
     void setFormatState(const FormatState &state);

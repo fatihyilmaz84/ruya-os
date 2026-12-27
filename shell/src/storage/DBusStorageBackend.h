@@ -3,7 +3,10 @@
 #include "StorageBackend.h"
 
 #include <QDBusConnection>
+#include <QDBusMessage>
 #include <QDBusServiceWatcher>
+
+#include <functional>
 
 // Client of org.ruyaos.Devices1.Storage (api/dbus/org.ruyaos.Devices1.xml) on the system bus,
 // or the session bus when RUYA_DBUS=session. The service may start after the shell, so the
@@ -37,6 +40,8 @@ private slots:
     void onFormatChanged();
 
 private:
+    using Done = std::function<void(const QDBusMessage &reply)>;
+    void call(const char *method, const QVariantList &arguments, const Done &done, int timeoutMs = -1);
     void readScan(const QString &id);
 
     QDBusConnection m_bus;

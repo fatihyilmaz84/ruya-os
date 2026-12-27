@@ -74,19 +74,36 @@ void MockStorageBackend::eject(const QString &id)
     doEject(id);
 }
 
+// Why a call for this volume cannot go on, or "".
+QString MockStorageBackend::unavailable(const QString &id) const
+{
+    const int at = indexOf(id);
+    if (id.isEmpty())
+        return QStringLiteral("invalid");
+    if (at < 0 || !m_entries.at(at).present)
+        return QStringLiteral("unknown-volume");
+    return formatting(id) ? QStringLiteral("busy") : QString();
+}
+
+// The same for one that works with its files.
+QString MockStorageBackend::unusable(const QString &id) const
+{
+    const QString no = unavailable(id);
+    if (!no.isEmpty())
+        return no;
+    const StorageVolume &vol = m_entries.at(indexOf(id)).vol;
+    return vol.removable && vol.mounted ? QString() : QStringLiteral("unsupported");
+}
+
 void MockStorageBackend::saveReport(const QString &id, const QMap<QString, QString> &files)
 {
     ++m_saveCalls;
     const int at = indexOf(id);
     QString status = QStringLiteral("ok");
-    if (id.isEmpty() || files.isEmpty()) {
+    if (files.isEmpty()) {
         status = QStringLiteral("invalid");
-    } else if (at < 0 || !m_entries.at(at).present) {
-        status = QStringLiteral("unknown-volume");
-    } else if (formatting(id)) {
-        status = QStringLiteral("busy");
-    } else if (!m_entries.at(at).vol.removable || !m_entries.at(at).vol.mounted) {
-        status = QStringLiteral("unsupported");
+    } else if (const QString no = unusable(id); !no.isEmpty()) {
+        status = no;
     } else if (m_entries.at(at).vol.readOnly) {
         status = QStringLiteral("read-only");
     } else if (!m_saveStatus.isEmpty()) {
@@ -123,17 +140,12 @@ bool validFileName(const QString &name)
 
 void MockStorageBackend::listFiles(const QString &id, const QString &suffix)
 {
-    const int at = indexOf(id);
     QString status = QStringLiteral("ok");
     QVariantList rows;
-    if (id.isEmpty() || !validSuffix(suffix)) {
+    if (!validSuffix(suffix)) {
         status = QStringLiteral("invalid");
-    } else if (at < 0 || !m_entries.at(at).present) {
-        status = QStringLiteral("unknown-volume");
-    } else if (formatting(id)) {
-        status = QStringLiteral("busy");
-    } else if (!m_entries.at(at).vol.removable || !m_entries.at(at).vol.mounted) {
-        status = QStringLiteral("unsupported");
+    } else if (const QString no = unusable(id); !no.isEmpty()) {
+        status = no;
     } else {
         struct Row
         {
@@ -164,17 +176,12 @@ void MockStorageBackend::listFiles(const QString &id, const QString &suffix)
 void MockStorageBackend::readFile(const QString &id, const QString &name, quint32 maxBytes)
 {
     m_readCalls.append(id + QLatin1Char('/') + name);
-    const int at = indexOf(id);
     QString status = QStringLiteral("ok");
     QString text;
-    if (id.isEmpty() || !validFileName(name) || maxBytes == 0 || maxBytes > (1u << 20)) {
+    if (!validFileName(name) || maxBytes == 0 || maxBytes > (1u << 20)) {
         status = QStringLiteral("invalid");
-    } else if (at < 0 || !m_entries.at(at).present) {
-        status = QStringLiteral("unknown-volume");
-    } else if (formatting(id)) {
-        status = QStringLiteral("busy");
-    } else if (!m_entries.at(at).vol.removable || !m_entries.at(at).vol.mounted) {
-        status = QStringLiteral("unsupported");
+    } else if (const QString no = unusable(id); !no.isEmpty()) {
+        status = no;
     } else if (!m_files.value(id).contains(name)) {
         status = QStringLiteral("not-found");
     } else if (quint32(m_files.value(id).value(name).text.toUtf8().size()) > maxBytes) {
@@ -384,12 +391,8 @@ void MockStorageBackend::doEject(const QString &id)
 {
     const int at = indexOf(id);
     QString status = QStringLiteral("ok");
-    if (id.isEmpty()) {
-        status = QStringLiteral("invalid");
-    } else if (at < 0 || !m_entries.at(at).present) {
-        status = QStringLiteral("unknown-volume");
-    } else if (formatting(id)) {
-        status = QStringLiteral("busy");
+    if (const QString no = unavailable(id); !no.isEmpty()) {
+        status = no;
     } else if (!m_entries.at(at).vol.removable) {
         status = QStringLiteral("failed");
     } else if (!m_entries.at(at).vol.mounted) {
@@ -591,16 +594,9 @@ void MockStorageBackend::scanVolume(const QString &id, bool force)
     m_scanCalls.append(id);
     if (force)
         m_rescanCalls.append(id);
-    const int at = indexOf(id);
     QString status = QStringLiteral("ok");
-    if (id.isEmpty()) {
-        status = QStringLiteral("invalid");
-    } else if (at < 0 || !m_entries.at(at).present) {
-        status = QStringLiteral("unknown-volume");
-    } else if (formatting(id)) {
-        status = QStringLiteral("busy");
-    } else if (!m_entries.at(at).vol.removable || !m_entries.at(at).vol.mounted) {
-        status = QStringLiteral("unsupported");
+    if (const QString no = unusable(id); !no.isEmpty()) {
+        status = no;
     } else if (!m_scanning.isEmpty() && m_scanning != id) {
         status = QStringLiteral("busy");
     }

@@ -950,6 +950,8 @@ mod tests {
         assert_eq!(
             short,
             [
+                "Devices1.xml FormatDrive",
+                "Devices1.xml FormatState",
                 "Devices1.xml Output",
                 "Devices1.xml PendingOutput",
                 "Devices1.xml Volume",

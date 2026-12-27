@@ -3244,10 +3244,10 @@ mod tests {
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    use crate::blockdev::SystemUse;
     use crate::drive_scan::FakeTree;
-    use crate::format::{RawDisk, Status};
-    use crate::storage::{FakeUdisks, RawVolume};
+    use crate::format::tests::{stick, volume};
+    use crate::format::Status;
+    use crate::storage::FakeUdisks;
     use crate::sysusage::FakeSource;
     use futures_lite::future::block_on;
     use ruya_contract_test::profiles1::Profiles1;
@@ -3256,45 +3256,8 @@ mod format_tests {
     const VOLUME: &str = "/b/sdb1";
 
     fn iface() -> StorageIface {
-        let fake = FakeUdisks::new(vec![RawVolume {
-            id: VOLUME.to_owned(),
-            drive: "/d/sdb".to_owned(),
-            label: "STICK".to_owned(),
-            model: String::new(),
-            id_type: "exfat".to_owned(),
-            fs_uuid: "A".to_owned(),
-            size_bytes: 8 << 30,
-            free_bytes: 0,
-            hint_system: false,
-            hint_ignore: false,
-            drive_removable: true,
-            bus: "usb".to_owned(),
-            mount_points: Vec::new(),
-            read_only: false,
-            system: SystemUse::No,
-        }]);
-        fake.set_drives(vec![RawDrive {
-            id: "/d/sdb".to_owned(),
-            model: "Stick".to_owned(),
-            serial: "1".to_owned(),
-            wwn: String::new(),
-            removable: true,
-            bus: "usb".to_owned(),
-            optical: false,
-            disks: vec![RawDisk {
-                id: "/b/sdb".to_owned(),
-                size_bytes: 8 << 30,
-                diskseq: Some(5),
-                hint_system: false,
-                hint_ignore: false,
-                read_only: false,
-                system: SystemUse::No,
-                held: Some(false),
-                content: String::new(),
-                partitions: Vec::new(),
-            }],
-            volumes: Vec::new(),
-        }]);
+        let fake = FakeUdisks::new(vec![volume(VOLUME, "/d/sdb", "A")]);
+        fake.set_drives(vec![stick(Vec::new())]);
         let storage: SharedStorage = Arc::new(Storage::new(Box::new(fake) as DynUdisks));
         storage.refresh().expect("refresh");
         let usage = Box::new(FakeSource::new(1, 1, 1, 1)) as DynSource;

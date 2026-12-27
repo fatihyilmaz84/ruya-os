@@ -677,7 +677,7 @@ impl<U: Udisks> Formats<U> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::storage::FakeUdisks;
     use std::sync::atomic::{AtomicU8, Ordering};
@@ -692,7 +692,7 @@ mod tests {
         }
     }
 
-    fn volume(id: &str, drive: &str, uuid: &str) -> RawVolume {
+    pub(crate) fn volume(id: &str, drive: &str, uuid: &str) -> RawVolume {
         RawVolume {
             id: id.to_owned(),
             drive: drive.to_owned(),
@@ -713,7 +713,7 @@ mod tests {
     }
 
     /// The stick `/d/sdb` on `/b/sdb` with these partitions.
-    fn stick(partitions: Vec<RawPartition>) -> RawDrive {
+    pub(crate) fn stick(partitions: Vec<RawPartition>) -> RawDrive {
         RawDrive {
             id: "/d/sdb".to_owned(),
             model: " Ruya Stick ".to_owned(),
