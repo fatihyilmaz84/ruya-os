@@ -283,10 +283,15 @@ FocusScope {
     HintShade {
         id: hintShade
         objectName: "hintShade"
-        opacity: root.page && !root.page.shadeShown ? 0 : 1
+        // Under an open dialog too, whatever its page says: the hints it shows are the dialog's.
+        opacity: root.page && !root.page.shadeShown && !root.page.modal ? 0 : 1
         z: 29.5
         u: root.u
         marginY: root.marginY
+        // A dialog stands on the hint band, and the shade starts under it, so its foot is as bright as the rest (as the
+        // shell's): a sheet may reach to `spaceXs` over the bar (RomSheet), lower than the band's `spaceM`.
+        rise: root.page && root.page.modal ? (Theme.spaceXs - Theme.spaceM) * root.u : Theme.spaceXxl * root.u
+        Behavior on rise { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         hintBar: hintBar
     }
 
@@ -337,11 +342,12 @@ FocusScope {
         onDownRequested: root.returnToPage()
     }
 
-    // Over everything, the tab bar and the hint bar too: where a page puts its dialog (RomPage.overlay).
+    // Where a page puts its dialog (RomPage.overlay): over the page and the tab bar, under the hint shade and the hint
+    // bar, which names the dialog's buttons (04 §3, the draw order: modals L3 at z 20, the hint bar at z 30).
     Item {
         id: dialogLayer
         objectName: "dialogLayer"
-        z: 40
+        z: 20
         anchors.fill: parent
     }
 

@@ -29,8 +29,8 @@ import RuyaKit
 // words for a state are its `stateTexts` (the system page's failed state says it can't load these games, the tab roots
 // keep "can't reach your game library").
 //
-// A page with a dialog puts it on `overlay` (the frame's layer over the bar, the title and the hint bar) and sets
-// `modal` while it is open, so the hint bar names the dialog's buttons and not the tabs. A page with its own words
+// A page with a dialog puts it on `overlay` (the frame's layer over the page, the tab bar and the title, under the hint
+// bar) and sets `modal` while it is open, so the hint bar names the dialog's buttons (`readyHints`) and not the tabs. A page with its own words
 // for a state (the Import tab's empty state is no first run) lists them in `stateTexts`: { <state>: { sentence,
 // detail, buttonText, reason, note, caption, icon } }, each key optional ("" is a word: no button, no note); what a state
 // leaves out is the frame's own.
@@ -97,6 +97,9 @@ FocusScope {
     property string focusedName: ""
 
     readonly property var hints: {
+        // A dialog's hints are all there is, whatever the page under it turned into meanwhile.
+        if (modal)
+            return readyHints
         switch (condition) {
         case "ready": return readyHints
         case "empty":
