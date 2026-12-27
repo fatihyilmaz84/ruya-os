@@ -50,22 +50,12 @@ fn launch_item_of_a_rom_asks_library1_and_starts_the_chosen_app_with_it() {
     let asked = Asked::default();
     let (served, called) = Channel::pair();
     let guid = zbus::Guid::generate();
-    let end = |socket| {
-        Builder::authenticated_socket(socket, guid.clone())
-            .unwrap()
-            .p2p()
-    };
+    let end = |socket| Builder::authenticated_socket(socket, guid.clone()).p2p();
     let item = format!("rom:{ENTRY}");
     let (status, instance) = zbus::block_on(async {
-        let _server = end(served)
-            .serve_at(PATH, iface)
-            .unwrap()
-            .build()
-            .await
-            .unwrap();
+        let _server = end(served).serve_at(PATH, iface).build().await.unwrap();
         let caller = end(called)
             .serve_at(LIBRARY_PATH, Library1(asked.clone()))
-            .unwrap()
             .build()
             .await
             .unwrap();

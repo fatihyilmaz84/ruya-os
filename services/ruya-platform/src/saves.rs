@@ -5,12 +5,12 @@
 
 use std::future::Future;
 
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 use crate::record::Record;
 
 /// A record Saves1 or the door serves, as the bus carries it.
-pub type SavesRecord = Record<OwnedValue>;
+pub type SavesRecord = Record<OwnedVariant>;
 
 /// Saves1's status strings, the ones its header lists (`api/dbus/org.ruyaos.Saves1.xml`). A status the
 /// client does not know, or a call that failed on the bus, is `Failed`.

@@ -8,7 +8,7 @@ use std::time::Instant;
 use ruya_library::choices::Status;
 use ruya_library::dbus::{Dict, LibraryIface, Sources};
 use ruya_library::flatpak::FixtureLister;
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 mod common;
 use common::{choice_files, full_deployment, listed, FULL_ROW};
@@ -37,7 +37,7 @@ fn library(root: &Path, state: &Path, with_flatpak: bool) -> LibraryIface {
     })
 }
 
-fn text(v: &OwnedValue) -> String {
+fn text(v: &OwnedVariant) -> String {
     String::try_from(v.try_clone().unwrap()).unwrap()
 }
 

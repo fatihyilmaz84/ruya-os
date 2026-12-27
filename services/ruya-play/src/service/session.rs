@@ -9,7 +9,7 @@
 use crate::core::deps::{RunningApp, RunningApps};
 use std::collections::HashMap;
 use std::time::Duration;
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 /// Session1's name, object and interface (`api/dbus/org.ruyaos.Session1.xml`).
 const SESSION: &str = "org.ruyaos.Session1";
@@ -21,12 +21,12 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// `app_id` as strings (other keys are ignored, as the contract asks). A record without them is a
 /// malformed answer, so the whole answer is refused: the guard never reads "not running" from an
 /// answer it could not read.
-pub fn parse_running(records: &[HashMap<String, OwnedValue>]) -> Result<Vec<RunningApp>, String> {
-    let text = |record: &HashMap<String, OwnedValue>, key: &str| match record.get(key).map(|v| &**v)
-    {
-        Some(Value::Str(s)) => Ok(s.to_string()),
-        _ => Err(format!("a ListRunning record has no string {key}")),
-    };
+pub fn parse_running(records: &[HashMap<String, OwnedVariant>]) -> Result<Vec<RunningApp>, String> {
+    let text =
+        |record: &HashMap<String, OwnedVariant>, key: &str| match record.get(key).map(|v| &**v) {
+            Some(Variant::Str(s)) => Ok(s.to_string()),
+            _ => Err(format!("a ListRunning record has no string {key}")),
+        };
     records
         .iter()
         .map(|r| {
@@ -43,8 +43,8 @@ pub fn parse_running(records: &[HashMap<String, OwnedValue>]) -> Result<Vec<Runn
 pub struct Session1Running;
 
 impl Session1Running {
-    async fn list_running() -> Result<Vec<HashMap<String, OwnedValue>>, zbus::Error> {
-        let conn = zbus::connection::Builder::system()?
+    async fn list_running() -> Result<Vec<HashMap<String, OwnedVariant>>, zbus::Error> {
+        let conn = zbus::connection::Builder::system()
             .method_timeout(TIMEOUT)
             .build()
             .await?;
@@ -67,10 +67,10 @@ impl RunningApps for Session1Running {
 mod tests {
     use super::*;
 
-    fn record(pairs: &[(&str, Value<'_>)]) -> HashMap<String, OwnedValue> {
+    fn record(pairs: &[(&str, Variant<'_>)]) -> HashMap<String, OwnedVariant> {
         pairs
             .iter()
-            .map(|(k, v)| (k.to_string(), OwnedValue::try_from(v.clone()).unwrap()))
+            .map(|(k, v)| (k.to_string(), OwnedVariant::try_from(v.clone()).unwrap()))
             .collect()
     }
 
@@ -78,20 +78,20 @@ mod tests {
     fn every_record_is_read_whatever_its_state_profile_or_freeze() {
         let records = vec![
             record(&[
-                ("instance", Value::from("ruya-app-p1-play.a.b.c.service")),
-                ("app_id", Value::from("play.a.b.c")),
-                ("profile", Value::from("p1")),
-                ("state", Value::from("starting")),
-                ("frozen", Value::from(false)),
+                ("instance", Variant::from("ruya-app-p1-play.a.b.c.service")),
+                ("app_id", Variant::from("play.a.b.c")),
+                ("profile", Variant::from("p1")),
+                ("state", Variant::from("starting")),
+                ("frozen", Variant::from(false)),
             ]),
             record(&[
-                ("instance", Value::from("i2")),
-                ("app_id", Value::from("play.d.e.f")),
-                ("profile", Value::from("p2")),
-                ("state", Value::from("stopping")),
-                ("frozen", Value::from(true)),
-                ("started", Value::from(7i64)),
-                ("some_later_key", Value::from(1u32)),
+                ("instance", Variant::from("i2")),
+                ("app_id", Variant::from("play.d.e.f")),
+                ("profile", Variant::from("p2")),
+                ("state", Variant::from("stopping")),
+                ("frozen", Variant::from(true)),
+                ("started", Variant::from(7i64)),
+                ("some_later_key", Variant::from(1u32)),
             ]),
         ];
         let apps = parse_running(&records).unwrap();
@@ -106,15 +106,15 @@ mod tests {
     #[test]
     fn a_malformed_record_refuses_the_whole_answer() {
         let good = record(&[
-            ("instance", Value::from("i")),
-            ("app_id", Value::from("play.a.b.c")),
+            ("instance", Variant::from("i")),
+            ("app_id", Variant::from("play.a.b.c")),
         ]);
         for bad in [
-            record(&[("instance", Value::from("i"))]),
-            record(&[("app_id", Value::from("play.x.y.z"))]),
+            record(&[("instance", Variant::from("i"))]),
+            record(&[("app_id", Variant::from("play.x.y.z"))]),
             record(&[
-                ("instance", Value::from("i")),
-                ("app_id", Value::from(3u32)),
+                ("instance", Variant::from("i")),
+                ("app_id", Variant::from(3u32)),
             ]),
         ] {
             assert!(parse_running(&[good.clone(), bad]).is_err());

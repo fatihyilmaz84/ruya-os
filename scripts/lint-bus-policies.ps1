@@ -668,7 +668,7 @@ function Get-FollowedSenders([string]$Root, $NotFollowers) {
             $body = [IO.File]::ReadAllText($f.FullName)
             [void]$text.Append($body).Append("`n")
             foreach ($m in [regex]::Matches($body, 'MatchRule::builder\(\)(.*?)\.build\(\)', [Text.RegularExpressions.RegexOptions]::Singleline)) {
-                $s = [regex]::Match($m.Groups[1].Value, '\.sender\(\s*(.*?)\s*\)(?=\s*[?.;)])', [Text.RegularExpressions.RegexOptions]::Singleline)
+                $s = [regex]::Match($m.Groups[1].Value, '\.sender\(\s*(.*?)\s*\)(?=\s*(?:[?.;)]|$))', [Text.RegularExpressions.RegexOptions]::Singleline)
                 if (-not $s.Success) { $problems += "${rel}: a MatchRule without a .sender(...): the scan cannot tell whom it follows"; continue }
                 $chains += @{ File = $rel; Arg = $s.Groups[1].Value }
             }
@@ -1093,14 +1093,14 @@ if ($SelfTest) {
     # tool's probe (like the conformance runner) follows S1 too and is a not_followers path.
     $tree = @{
         "services/lib-c/Cargo.toml" = "[package]`nname = `"lib-c`"`n"
-        "services/lib-c/src/lib.rs" = "pub const NAME: &str = `"org.ruyaos.S1`";`nfn rule() { MatchRule::builder().sender(NAME).and_then(|b| b.member(`"Changed`")).map(|b| b.build()); }`n"
+        "services/lib-c/src/lib.rs" = "pub const NAME: &str = `"org.ruyaos.S1`";`nfn rule() { MatchRule::builder().member(`"Changed`").sender(NAME).build(); }`n"
         "services/fol-a/Cargo.toml" = "[package]`nname = `"fol-a`"`n`n[dependencies]`nlib-c = { path = `"../lib-c`" }`n"
-        "services/fol-a/src/main.rs" = "fn main() { MatchRule::builder().sender(`"org.ruyaos.S3`").and_then(|b| b.member(`"Moved`")).map(|b| b.build()); }`n"
+        "services/fol-a/src/main.rs" = "fn main() { MatchRule::builder().sender(`"org.ruyaos.S3`").member(`"Moved`").build(); }`n"
         "services/fol-b/Cargo.toml" = "[package]`nname = `"fol-b`"`n"
-        "services/fol-b/src/main.rs" = "const STORE: &str = `"org.ruyaos.S2`";`nfn main() { MatchRule::builder().sender(STORE).and_then(|b| b.member(`"Done`")).map(|b| b.build()); }`n"
+        "services/fol-b/src/main.rs" = "const STORE: &str = `"org.ruyaos.S2`";`nfn main() { MatchRule::builder().member(`"Done`").sender(STORE).build(); }`n"
         "services/fol-b/src/other.rs" = "fn other() {}`n"
         "services/tool/Cargo.toml" = "[package]`nname = `"tool`"`n"
-        "services/tool/src/bin/probe/main.rs" = "fn main() { MatchRule::builder().sender(`"org.ruyaos.S1`").map(|b| b.build()); }`n"
+        "services/tool/src/bin/probe/main.rs" = "fn main() { MatchRule::builder().sender(`"org.ruyaos.S1`").build(); }`n"
         "image/rootfs/usr/lib/systemd/system/snd.service" = "[Unit]`nDescription=s`n`n[Service]`nUser=svc-s`nExecStart=/x`n"
         "image/rootfs/usr/lib/systemd/system/snd2.service" = "[Service]`nExecStart=/x`n"
         "image/rootfs/usr/lib/systemd/system/fol-a.service" = "[Service]`nExecStart=/x`n"

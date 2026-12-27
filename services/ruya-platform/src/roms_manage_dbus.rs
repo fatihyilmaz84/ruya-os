@@ -21,8 +21,8 @@ use async_executor::Executor;
 use serde::de::DeserializeOwned;
 use zbus::message::Header;
 use zbus::object_server::{ResponseDispatchNotifier, SignalEmitter};
-use zbus::zvariant::{OwnedValue, Type, Value};
 use zbus::{interface, Connection, MatchRule};
+use zbus::{OwnedVariant, Type, Variant};
 
 use crate::dbus::{
     after_reply, answered, as_app, for_app, AppCall, ManageIfaceSignals, Shared, OBJECT_PATH,
@@ -47,13 +47,13 @@ use crate::roms_manage::{
 use crate::Status;
 
 /// A record the manager door serves, as the bus carries it (`a{sv}`).
-pub type ManageRecord = Record<OwnedValue>;
+pub type ManageRecord = Record<OwnedVariant>;
 
 /// GameData1's manager side the adapter serves from: the bus client, or the developer mock's
 /// collection. It is the ROM door's GameData1 too ([`BusGameData`]): the manager's OpenArt is
 /// GameData1's one OpenArt (RUY-1834).
-pub trait BusManage: GameDataManage<Value = OwnedValue> + BusGameData {}
-impl<T: GameDataManage<Value = OwnedValue> + BusGameData> BusManage for T {}
+pub trait BusManage: GameDataManage<Value = OwnedVariant> + BusGameData {}
+impl<T: GameDataManage<Value = OwnedVariant> + BusGameData> BusManage for T {}
 
 // ---- GameData1's manage methods on the bus (the one client, `roms_dbus::GameDataClient`) ----
 
@@ -81,7 +81,7 @@ fn reply_status(member: &str, reply: &zbus::Message) -> Result<(), GameDataStatu
 }
 
 /// `ManageList`'s filter as GameData1 takes it: the keys that are set.
-fn manage_filter_dict(filter: &ManageFilter) -> HashMap<&'static str, Value<'static>> {
+fn manage_filter_dict(filter: &ManageFilter) -> HashMap<&'static str, Variant<'static>> {
     let mut dict = HashMap::new();
     for (key, value) in [
         ("system", &filter.system),
@@ -89,22 +89,22 @@ fn manage_filter_dict(filter: &ManageFilter) -> HashMap<&'static str, Value<'sta
         ("state", &filter.state),
     ] {
         if let Some(value) = value {
-            dict.insert(key, Value::from(value.clone()));
+            dict.insert(key, Variant::from(value.clone()));
         }
     }
     if let Some(ids) = &filter.ids {
-        dict.insert("ids", Value::from(ids.clone()));
+        dict.insert("ids", Variant::from(ids.clone()));
     }
     dict
 }
 
 /// `FixMatch`'s fix as GameData1 takes it: its one key.
-fn fix_dict(fix: &Fix) -> HashMap<&'static str, Value<'static>> {
+fn fix_dict(fix: &Fix) -> HashMap<&'static str, Variant<'static>> {
     let (key, value) = match fix {
         Fix::Match(m) => ("match", m),
         Fix::Title(t) => ("title", t),
     };
-    HashMap::from([(key, Value::from(value.clone()))])
+    HashMap::from([(key, Variant::from(value.clone()))])
 }
 
 /// `CancelJob`'s arguments in GameData1's order: the job, then the actor the door identified
@@ -115,7 +115,7 @@ fn cancel_job_args<'a>(job: &'a str, actor: &'a Actor) -> (&'a str, &'a str, boo
 }
 
 impl GameDataManage for GameDataClient {
-    type Value = OwnedValue;
+    type Value = OwnedVariant;
 
     async fn manage_list(
         &self,
@@ -151,7 +151,7 @@ impl GameDataManage for GameDataClient {
     }
     async fn set_setting(&self, setting: Setting) -> Result<(), GameDataStatus> {
         let body = match setting {
-            Setting::Artwork(on) => ("artwork", Value::from(on)),
+            Setting::Artwork(on) => ("artwork", Variant::from(on)),
         };
         reply_status("SetSetting", &self.call("SetSetting", &body).await?)
     }
@@ -177,7 +177,7 @@ impl GameDataManage for GameDataClient {
 
 /// One of GameData1's signals as the follower takes it; `None` for another member or a body not
 /// of its shape (logged).
-fn announced_of(msg: &zbus::Message) -> Option<Announced<OwnedValue>> {
+fn announced_of(msg: &zbus::Message) -> Option<Announced<OwnedVariant>> {
     let header = msg.header();
     let member = header.member()?.as_str().to_owned();
     let body = msg.body();
@@ -212,14 +212,14 @@ fn announced_of(msg: &zbus::Message) -> Option<Announced<OwnedValue>> {
 /// receive: `signal_followers`) and a new owner of its name (`Restarted`).
 pub async fn watch_gamedata(
     connection: Connection,
-    to: async_channel::Sender<Announced<OwnedValue>>,
+    to: async_channel::Sender<Announced<OwnedVariant>>,
 ) {
     let signals = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(GAMEDATA_NAME)
-        .and_then(|b| b.path(GAMEDATA_PATH))
-        .and_then(|b| b.interface(GAMEDATA_NAME))
-        .map(|b| b.build());
+        .path(GAMEDATA_PATH)
+        .interface(GAMEDATA_NAME)
+        .build();
     let restarted = || Announced::Restarted;
     follow::watch(
         &connection,
@@ -233,7 +233,7 @@ pub async fn watch_gamedata(
 }
 
 /// Sends `signals`, each to its connections alone (unicast: the message names its destination).
-pub async fn send_signals(conn: &Connection, signals: Vec<Signal<OwnedValue>>) {
+pub async fn send_signals(conn: &Connection, signals: Vec<Signal<OwnedVariant>>) {
     for signal in signals {
         let Ok(emitter) = SignalEmitter::new(conn, OBJECT_PATH) else {
             continue;
@@ -262,7 +262,7 @@ pub async fn follow_gamedata<M: BusManage>(
     conn: Connection,
     core: Shared,
     gd: Arc<M>,
-    announced: async_channel::Receiver<Announced<OwnedValue>>,
+    announced: async_channel::Receiver<Announced<OwnedVariant>>,
 ) {
     let mut follower = Follower::default();
     loop {
@@ -284,7 +284,7 @@ impl Unread<Args> for Dict {
 }
 
 /// `SetSetting`'s value, read within [`MANAGE_ARGS`] once the caller is admitted.
-impl Unread<ArgValue> for OwnedValue {
+impl Unread<ArgValue> for OwnedVariant {
     fn read(&self) -> Result<ArgValue, Status> {
         arg_value(self, &MANAGE_ARGS)
     }
@@ -293,15 +293,15 @@ impl Unread<ArgValue> for OwnedValue {
 /// The ManageRequest record of `ListAccessRequests` (Platform1.xml): ManageRequested's arguments.
 pub fn manage_request_record(p: &ManagePending) -> Dict {
     let entries = [
-        ("request", Value::from(p.request.clone())),
-        ("profile", Value::from(p.profile.clone())),
-        ("app", Value::from(p.app.clone())),
-        ("action", Value::from(p.action.clone())),
-        ("args", Value::from(args_dict(&p.args))),
+        ("request", Variant::from(p.request.clone())),
+        ("profile", Variant::from(p.profile.clone())),
+        ("app", Variant::from(p.app.clone())),
+        ("action", Variant::from(p.action.clone())),
+        ("args", Variant::from(args_dict(&p.args))),
     ];
     entries
         .into_iter()
-        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
         .collect()
 }
 
@@ -435,7 +435,7 @@ impl<M: BusManage, L: PlayWith + 'static> RomsManageIface<M, L> {
     }
 }
 
-/// The RomsManage interface. zvariant has no fd type off Unix, so the host build serves no OpenArt
+/// The RomsManage interface. zbus has no fd type off Unix, so the host build serves no OpenArt
 /// (as the Roms interface serves no OpenRom there); the contract test lists it as not built there.
 /// One macro holds the shared methods, so both builds serve the same code.
 macro_rules! roms_manage_interface {
@@ -649,7 +649,7 @@ macro_rules! roms_manage_interface {
             async fn set_setting(
                 &self,
                 key: &str,
-                value: OwnedValue,
+                value: OwnedVariant,
                 #[zbus(header)] header: Header<'_>,
                 #[zbus(connection)] conn: &Connection,
             ) -> String {
@@ -726,7 +726,7 @@ macro_rules! roms_manage_interface {
             #[zbus(signal)]
             pub async fn job_changed(
                 emitter: &SignalEmitter<'_>,
-                job: &BTreeMap<String, OwnedValue>,
+                job: &BTreeMap<String, OwnedVariant>,
             ) -> zbus::Result<()>;
 
             /// GameData1's LocationsChanged passed on ([`follow_gamedata`]), and sent once when GameData1
@@ -770,12 +770,12 @@ mod tests {
     use crate::gamedata::RecordValue;
     use crate::limits::{MAX_PAGE, MAX_QUERY};
 
-    fn owned(v: Value<'_>) -> OwnedValue {
-        OwnedValue::try_from(v).expect("no fd")
+    fn owned(v: Variant<'_>) -> OwnedVariant {
+        OwnedVariant::try_from(v).expect("no fd")
     }
 
-    fn ids(n: usize) -> OwnedValue {
-        owned(Value::from(
+    fn ids(n: usize) -> OwnedVariant {
+        owned(Variant::from(
             (0..n).map(|i| format!("{i:032x}")).collect::<Vec<_>>(),
         ))
     }
@@ -787,36 +787,33 @@ mod tests {
         let mut filter = Dict::new();
         filter.insert("ids".into(), ids(MAX_PAGE as usize));
         for key in ["system", "location", "state"] {
-            filter.insert(key.into(), owned(Value::from("x")));
+            filter.insert(key.into(), owned(Variant::from("x")));
         }
         let read = Unread::<Args>::read(&filter).expect("within the bounds");
         assert_eq!(read.len(), 4);
         let mut more = filter.clone();
-        more.insert("fifth".into(), owned(Value::from("x")));
+        more.insert("fifth".into(), owned(Variant::from("x")));
         assert_eq!(Unread::<Args>::read(&more), Err(Status::InvalidArgument));
         filter.insert("ids".into(), ids(MAX_PAGE as usize + 1));
         assert_eq!(Unread::<Args>::read(&filter), Err(Status::InvalidArgument));
-        let title =
-            |n: usize| -> Dict { [("title".to_owned(), owned(Value::from("t".repeat(n))))].into() };
+        let title = |n: usize| -> Dict {
+            [("title".to_owned(), owned(Variant::from("t".repeat(n))))].into()
+        };
         assert!(Unread::<Args>::read(&title(MAX_QUERY)).is_ok());
         assert_eq!(
             Unread::<Args>::read(&title(MAX_QUERY + 1)),
             Err(Status::InvalidArgument)
         );
         assert_eq!(
-            Unread::<ArgValue>::read(&owned(Value::from(true))),
+            Unread::<ArgValue>::read(&owned(Variant::from(true))),
             Ok(ArgValue::Bool(true))
         );
     }
 
     /// A message with `body`, as GameData1's reply or signal carries it (a bus-less stand-in: the
     /// client reads only the body, and the follower the member too).
-    fn message<B: serde::Serialize + zbus::zvariant::DynamicType>(
-        member: &str,
-        body: &B,
-    ) -> zbus::Message {
+    fn message<B: serde::Serialize + zbus::DynamicType>(member: &str, body: &B) -> zbus::Message {
         zbus::Message::signal(GAMEDATA_PATH, GAMEDATA_NAME, member)
-            .expect("a message")
             .build(body)
             .expect("built")
     }
@@ -925,7 +922,7 @@ mod tests {
             ),
             other => panic!("{other:?}"),
         }
-        let job: ManageRecord = [("id".to_owned(), owned(Value::from("job-1")))].into();
+        let job: ManageRecord = [("id".to_owned(), owned(Variant::from("job-1")))].into();
         match announced_of(&message("JobChanged", &("p1", job))) {
             Some(Announced::JobChanged { owner, job }) => {
                 assert_eq!(owner, "p1");

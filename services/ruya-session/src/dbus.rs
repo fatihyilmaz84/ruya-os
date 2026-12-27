@@ -7,8 +7,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_channel::{Receiver, Sender};
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{OwnedValue, Value};
 use zbus::{interface, Connection, MatchRule, MessageStream};
+use zbus::{OwnedVariant, Variant};
 
 use crate::directory::{profile_ids, ProfileDirectory, ProfileRow, ProfileSnapshot};
 use crate::profile_scan::Trigger;
@@ -39,7 +39,7 @@ pub type SharedUsage = Arc<Mutex<Tracker<FileStore, SystemZone>>>;
 /// How often (seconds) the usage data of deleted profiles is looked for.
 const PURGE_EVERY_SECS: u64 = 60;
 
-type Dict = HashMap<String, OwnedValue>;
+type Dict = HashMap<String, OwnedVariant>;
 
 pub(crate) fn lock(shared: &Shared) -> MutexGuard<'_, Session<DynSpawner, ProfileSnapshot>> {
     // A poisoned lock means a handler panicked; the registry is still consistent enough to serve.
@@ -222,10 +222,10 @@ async fn watch_delay_lock<S, SF, E>(
     let rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(LOGIND_NAME)
-        .and_then(|b| b.path(LOGIND_PATH))
-        .and_then(|b| b.interface(LOGIND_MANAGER))
-        .and_then(|b| b.member(kind.signal))
-        .map(|b| b.build());
+        .path(LOGIND_PATH)
+        .interface(LOGIND_MANAGER)
+        .member(kind.signal)
+        .build();
     // Subscribed before the lock is taken, so a shutdown or sleep that starts in between is not
     // missed.
     let stream = match rule {
@@ -260,7 +260,7 @@ async fn watch_delay_lock<S, SF, E>(
                 &(kind.what, INHIBIT_WHO, kind.why, "delay"),
             )
             .await;
-        match reply.and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedFd>()) {
+        match reply.and_then(|m| m.body().deserialize::<zbus::OwnedFd>()) {
             Ok(fd) => {
                 eprintln!("ruya-session: holding logind's {} delay lock", kind.what);
                 Some(fd)
@@ -370,18 +370,18 @@ fn unix_now() -> i64 {
 
 pub fn running_dict(app: RunningApp) -> Dict {
     [
-        ("instance", Value::from(app.instance)),
-        ("app_id", Value::from(app.app_id)),
-        ("item", Value::from(app.item)),
-        ("parent", Value::from(app.parent)),
-        ("profile", Value::from(app.profile)),
-        ("started", Value::from(app.started)),
-        ("state", Value::from(app.state.as_str())),
-        ("frozen", Value::from(app.frozen)),
-        ("frozen_by", Value::from(app.frozen_by)),
+        ("instance", Variant::from(app.instance)),
+        ("app_id", Variant::from(app.app_id)),
+        ("item", Variant::from(app.item)),
+        ("parent", Variant::from(app.parent)),
+        ("profile", Variant::from(app.profile)),
+        ("started", Variant::from(app.started)),
+        ("state", Variant::from(app.state.as_str())),
+        ("frozen", Variant::from(app.frozen)),
+        ("frozen_by", Variant::from(app.frozen_by)),
     ]
     .into_iter()
-    .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+    .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
     .collect()
 }
 
@@ -586,10 +586,10 @@ async fn read_active_profile(connection: &Connection) -> Option<String> {
         .ok()
 }
 
-fn dict_of<const N: usize>(pairs: [(&str, Value<'_>); N]) -> Dict {
+fn dict_of<const N: usize>(pairs: [(&str, Variant<'_>); N]) -> Dict {
     pairs
         .into_iter()
-        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
         .collect()
 }
 
@@ -600,28 +600,28 @@ pub fn session_dict(s: SessionRecord) -> Dict {
         .first()
         .map_or_else(String::new, |d| crate::usage::format_day(d.0));
     dict_of([
-        ("day", Value::from(day)),
-        ("app_id", Value::from(s.app_id)),
-        ("item", Value::from(s.item)),
-        ("app_version", Value::from(s.app_version)),
-        ("start", Value::from(s.start)),
-        ("end", Value::from(s.end)),
-        ("foreground_seconds", Value::from(s.foreground_seconds)),
-        ("exit_reason", Value::from(s.reason.as_str())),
-        ("open", Value::from(s.open)),
+        ("day", Variant::from(day)),
+        ("app_id", Variant::from(s.app_id)),
+        ("item", Variant::from(s.item)),
+        ("app_version", Variant::from(s.app_version)),
+        ("start", Variant::from(s.start)),
+        ("end", Variant::from(s.end)),
+        ("foreground_seconds", Variant::from(s.foreground_seconds)),
+        ("exit_reason", Variant::from(s.reason.as_str())),
+        ("open", Variant::from(s.open)),
     ])
 }
 
 pub fn row_dict(r: DayRow) -> Dict {
     dict_of([
-        ("app_id", Value::from(r.app_id)),
-        ("item", Value::from(r.item)),
-        ("day", Value::from(crate::usage::format_day(r.day))),
-        ("seconds", Value::from(r.seconds)),
-        ("sessions", Value::from(r.sessions)),
-        ("longest", Value::from(r.longest)),
-        ("first", Value::from(r.first)),
-        ("last", Value::from(r.last)),
+        ("app_id", Variant::from(r.app_id)),
+        ("item", Variant::from(r.item)),
+        ("day", Variant::from(crate::usage::format_day(r.day))),
+        ("seconds", Variant::from(r.seconds)),
+        ("sessions", Variant::from(r.sessions)),
+        ("longest", Variant::from(r.longest)),
+        ("first", Variant::from(r.first)),
+        ("last", Variant::from(r.last)),
     ])
 }
 
@@ -1121,9 +1121,9 @@ pub fn owner_rule(name: &'static str) -> zbus::Result<MatchRule<'static>> {
     MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, name))
-        .map(|b| b.build())
+        .member("NameOwnerChanged")
+        .arg(0, name)
+        .build()
 }
 
 /// Follows the signed-in profile (T-165, ADR-004): on every `PropertiesChanged` of `Profiles1` and
@@ -1144,10 +1144,10 @@ pub async fn watch_active_profile(
     let signals = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(PROFILES_NAME)
-        .and_then(|b| b.path("/org/ruyaos/Profiles1"))
-        .and_then(|b| b.interface("org.freedesktop.DBus.Properties"))
-        .and_then(|b| b.member("PropertiesChanged"))
-        .map(|b| b.build());
+        .path("/org/ruyaos/Profiles1")
+        .interface("org.freedesktop.DBus.Properties")
+        .member("PropertiesChanged")
+        .build();
     let owner = owner_rule(PROFILES_NAME);
     let (Ok(signals), Ok(owner)) = (signals, owner) else {
         return eprintln!("ruya-session: cannot follow the signed-in profile");

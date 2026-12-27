@@ -93,7 +93,7 @@ fn lister(session: bool) -> Box<dyn AppLister> {
 }
 
 fn run(session: bool) -> Result<(), Box<dyn Error>> {
-    let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
+    let instance = block_on(Instance::open(ruya_bus::bus(session), BUS_NAME))?;
     // Looked at before the first scan, so an install in between is seen by the watcher.
     let root = std::env::var_os("RUYA_FLATPAK_ROOT")
         .map(PathBuf::from)
@@ -207,16 +207,16 @@ async fn follow_gamedata(connection: &zbus::Connection, wanted: &Sender<()>) {
     let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, GAMEDATA_NAME))
-        .map(|b| b.build());
+        .member("NameOwnerChanged")
+        .arg(0, GAMEDATA_NAME)
+        .build();
     let changed = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(GAMEDATA_NAME)
-        .and_then(|b| b.path(GAMEDATA_PATH))
-        .and_then(|b| b.interface(GAMEDATA_NAME))
-        .and_then(|b| b.member("EntriesChanged"))
-        .map(|b| b.build());
+        .path(GAMEDATA_PATH)
+        .interface(GAMEDATA_NAME)
+        .member("EntriesChanged")
+        .build();
     let owner = match owner {
         Ok(rule) => MessageStream::for_match_rule(rule, connection, None).await,
         Err(err) => Err(err),

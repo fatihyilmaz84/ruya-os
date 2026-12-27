@@ -898,7 +898,7 @@ pub(crate) mod tests {
     use ruya_jobs::record::ROM_IMPORT;
     use ruya_romimport_wire::Problem as HelperProblem;
     use std::sync::atomic::AtomicUsize;
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
     pub(crate) const NOW: i64 = 1_764_460_800;
 
@@ -1112,8 +1112,8 @@ pub(crate) mod tests {
         }
         job.finish(STATUS_OK, "", NOW + 5);
         let d = job.to_record();
-        assert_eq!(&*d["percent"], &Value::from(100u32));
-        assert_eq!(&*d["finished"], &Value::from(NOW + 5));
+        assert_eq!(&*d["percent"], &Variant::from(100u32));
+        assert_eq!(&*d["finished"], &Variant::from(NOW + 5));
     }
 
     /// One job at a time: a second start is `busy` until the first finished; ids count up.
@@ -1206,15 +1206,15 @@ pub(crate) mod tests {
         assert_eq!(list.len(), 1, "the line with a bad owner is left out");
         let (owner, record) = &list[0];
         assert_eq!(owner, "p7");
-        assert_eq!(&*record["state"], &Value::from("finished"));
-        assert_eq!(&*record["status"], &Value::from("failed"));
-        assert_eq!(&*record["reason"], &Value::from("interrupted"));
-        assert_eq!(&*record["finished"], &Value::from(NOW + 9));
+        assert_eq!(&*record["state"], &Variant::from("finished"));
+        assert_eq!(&*record["status"], &Variant::from("failed"));
+        assert_eq!(&*record["reason"], &Variant::from("interrupted"));
+        assert_eq!(&*record["finished"], &Variant::from(NOW + 9));
         let again = Jobs::load(table_in(dir.path()), NOW + 20);
         let list = again.list().unwrap();
         assert_eq!(
             &*list[0].1["finished"],
-            &Value::from(NOW + 9),
+            &Variant::from(NOW + 9),
             "written at the start"
         );
         assert_eq!(
@@ -1259,14 +1259,14 @@ pub(crate) mod tests {
         tx.send(change("job-1", 1, false)).unwrap();
         assert_eq!(
             &*out.recv_timeout(wait).unwrap().record["bytes_done"],
-            &Value::from(1u64)
+            &Variant::from(1u64)
         );
         tx.send(change("job-1", 2, false)).unwrap();
         tx.send(change("job-1", 3, false)).unwrap();
         // The held one goes out when the interval is over: the latest, 3, never 2.
         assert_eq!(
             &*out.recv_timeout(wait).unwrap().record["bytes_done"],
-            &Value::from(3u64)
+            &Variant::from(3u64)
         );
         tx.send(change("job-1", 4, false)).unwrap();
         tx.send(change("job-1", 5, true)).unwrap();
@@ -1275,7 +1275,7 @@ pub(crate) mod tests {
             .recv_timeout(ruya_jobs::pace::JOB_INTERVAL * 3 / 5)
             .expect("the final state goes out at once, before the interval is over");
         assert!(fin.last, "the final state goes out at once");
-        assert_eq!(&*fin.record["bytes_done"], &Value::from(5u64));
+        assert_eq!(&*fin.record["bytes_done"], &Variant::from(5u64));
         drop(tx);
         thread.join().unwrap();
         assert!(
@@ -1345,12 +1345,12 @@ pub(crate) mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 3);
         assert!(seen.iter().all(|c| c.owner == "p1" && c.id == id));
-        assert_eq!(&*seen[1].record["bytes_done"], &Value::from(7u64));
+        assert_eq!(&*seen[1].record["bytes_done"], &Variant::from(7u64));
         assert_eq!(
             seen.iter().map(|c| c.last).collect::<Vec<_>>(),
             [false, false, true]
         );
-        assert_eq!(&*seen[2].record["status"], &Value::from("cancelled"));
+        assert_eq!(&*seen[2].record["status"], &Variant::from("cancelled"));
         assert!(!jobs.busy().unwrap());
     }
 }

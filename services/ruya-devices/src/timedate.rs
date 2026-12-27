@@ -4,8 +4,8 @@
 //! `interactive = false`: nobody is there to type a password on a TV.
 
 use futures_lite::future;
-use zbus::zvariant::OwnedValue;
 use zbus::Connection;
+use zbus::OwnedVariant;
 
 use crate::time::Timedate;
 
@@ -25,7 +25,7 @@ impl TimedateClient {
             .map_err(|e| e.to_string())
     }
 
-    async fn property(&self, name: &str) -> Result<OwnedValue, zbus::Error> {
+    async fn property(&self, name: &str) -> Result<OwnedVariant, zbus::Error> {
         let reply = self
             .conn
             .call_method(
@@ -36,7 +36,7 @@ impl TimedateClient {
                 &(IFACE, name),
             )
             .await?;
-        reply.body().deserialize::<OwnedValue>()
+        reply.body().deserialize::<OwnedVariant>()
     }
 }
 

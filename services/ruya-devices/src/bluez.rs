@@ -2,14 +2,15 @@
 //! there (not installed, not startable) reads as "no adapter", never as an error. The pure
 //! rules are in `bluetooth.rs`.
 
+use ruya_bus::call::error_name;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use blocking::unblock;
 use futures_lite::future;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 use zbus::{interface, Connection, DBusError};
+use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::bluetooth::{
     adapter_name, AdapterInfo, AgentCall, AgentSlot, Bluez, BtError, Raw, RawAdapter, RawDevice,
@@ -34,7 +35,7 @@ const AGENT_CAPABILITY: &str = "NoInputNoOutput";
 /// Longest the cancelling call after a timeout may take.
 const UNDO_LIMIT: Duration = Duration::from_secs(2);
 
-type Dict = HashMap<String, OwnedValue>;
+type Dict = HashMap<String, OwnedVariant>;
 
 pub struct BluezClient {
     conn: Connection,
@@ -136,22 +137,21 @@ impl AgentIface {
 }
 
 fn flag(d: &Dict, key: &str) -> bool {
-    matches!(d.get(key).map(|v| &**v), Some(Value::Bool(true)))
+    matches!(d.get(key).map(|v| &**v), Some(Variant::Bool(true)))
 }
 
 fn text(d: &Dict, key: &str) -> String {
     match d.get(key).map(|v| &**v) {
-        Some(Value::Str(s)) => s.as_str().to_owned(),
+        Some(Variant::Str(s)) => s.as_str().to_owned(),
         _ => String::new(),
     }
 }
 
 /// The error name of a failed call; anything that is not a D-Bus error reply is a plain failure.
 fn name_of(err: &zbus::Error) -> BtError {
-    match err {
-        zbus::Error::MethodError(name, _, _) => BtError(name.as_str().to_owned()),
-        zbus::Error::FDO(e) => BtError(e.name().as_str().to_owned()),
-        other => BtError(format!("org.ruyaos.Error.Io: {other}")),
+    match error_name(err) {
+        Some(name) => BtError(name.as_str().to_owned()),
+        None => BtError(format!("org.ruyaos.Error.Io: {err}")),
     }
 }
 
@@ -203,7 +203,7 @@ impl BluezClient {
         path: &str,
         iface: &str,
         member: &str,
-        body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+        body: &(impl serde::Serialize + zbus::DynamicType),
     ) -> Result<zbus::Message, BtError> {
         self.conn
             .call_method(Some(BLUEZ), path, Some(iface), member, body)
@@ -280,7 +280,7 @@ impl BluezClient {
                     .and_then(|b| b.get("Percentage"))
                     .map(|v| &**v)
                 {
-                    Some(Value::U8(p)) => Some(*p),
+                    Some(Variant::U8(p)) => Some(*p),
                     _ => None,
                 };
                 devices.push(RawDevice {
@@ -295,11 +295,11 @@ impl BluezClient {
                     trusted: flag(d, "Trusted"),
                     battery,
                     class: match d.get("Class").map(|v| &**v) {
-                        Some(Value::U32(c)) => Some(*c),
+                        Some(Variant::U32(c)) => Some(*c),
                         _ => None,
                     },
                     appearance: match d.get("Appearance").map(|v| &**v) {
-                        Some(Value::U16(a)) => Some(*a),
+                        Some(Variant::U16(a)) => Some(*a),
                         _ => None,
                     },
                     // `/org/bluez/hci1/dev_..` is the device of `/org/bluez/hci1`.
@@ -311,7 +311,7 @@ impl BluezClient {
     }
 
     async fn set(&self, path: &str, iface: &str, prop: &str, on: bool) -> Result<(), BtError> {
-        self.call(path, PROPERTIES, "Set", &(iface, prop, Value::from(on)))
+        self.call(path, PROPERTIES, "Set", &(iface, prop, Variant::from(on)))
             .await
             .map(|_| ())
     }
@@ -323,7 +323,7 @@ impl BluezClient {
         prop: &str,
         text: &str,
     ) -> Result<(), BtError> {
-        self.call(path, PROPERTIES, "Set", &(iface, prop, Value::from(text)))
+        self.call(path, PROPERTIES, "Set", &(iface, prop, Variant::from(text)))
             .await
             .map(|_| ())
     }

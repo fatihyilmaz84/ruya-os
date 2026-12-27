@@ -23,7 +23,7 @@ fn it_runs_once_and_ends_when_the_bus_is_lost() {
 
 fn look(bus: &Bus) -> Look {
     let address = bus.address();
-    Box::pin(async move { Instance::open(Builder::address(address.as_str())?, BUS_NAME).await })
+    Box::pin(async move { Instance::open(Builder::address(address.as_str()), BUS_NAME).await })
 }
 
 #[test]

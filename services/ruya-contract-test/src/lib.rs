@@ -495,7 +495,7 @@ fn read_records(xml: &str) -> Result<BTreeMap<String, BTreeMap<String, WrittenKe
                 errors.push(format!("line {}: {name}: a key without a signature", n + 1));
                 continue;
             };
-            if zbus::zvariant::Signature::from_str(sig).is_err() {
+            if zbus::Signature::from_str(sig).is_err() {
                 errors.push(format!(
                     "line {}: {name}.{key}: unknown signature {sig}",
                     n + 1
@@ -558,7 +558,7 @@ pub fn compare_record(want: &Record, served: &BTreeMap<String, String>) -> Vec<S
 /// The key -> signature map of a served `a{sv}` record, the shape `assert_record_served` takes.
 pub fn record_signatures<'a, I>(record: I) -> BTreeMap<String, String>
 where
-    I: IntoIterator<Item = (&'a String, &'a zbus::zvariant::OwnedValue)>,
+    I: IntoIterator<Item = (&'a String, &'a zbus::OwnedVariant)>,
 {
     record
         .into_iter()
@@ -571,9 +571,9 @@ where
 /// on the wire fails it (RUY-1312). A `HashMap` record reads in the same order as a `BTreeMap`.
 pub fn record_lines<'a, I>(record: I) -> Vec<String>
 where
-    I: IntoIterator<Item = (&'a String, &'a zbus::zvariant::OwnedValue)>,
+    I: IntoIterator<Item = (&'a String, &'a zbus::OwnedVariant)>,
 {
-    let sorted: BTreeMap<&String, &zbus::zvariant::OwnedValue> = record.into_iter().collect();
+    let sorted: BTreeMap<&String, &zbus::OwnedVariant> = record.into_iter().collect();
     sorted
         .into_iter()
         .map(|(k, v)| format!("{k} {} {}", v.value_signature(), **v))

@@ -12,8 +12,8 @@ use futures_lite::StreamExt;
 use ruya_bus::Instance;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{OwnedValue, Value};
 use zbus::{interface, Connection, MatchRule, MessageStream};
+use zbus::{OwnedVariant, Variant};
 
 use crate::book::Summary;
 use crate::routing::{Backend, DeviceRecord, Notice, Router, Status};
@@ -22,7 +22,7 @@ use crate::seats::Player;
 pub const BUS_NAME: &str = "org.ruyaos.Input1";
 pub const OBJECT_PATH: &str = "/org/ruyaos/Input1";
 
-type Dict = HashMap<String, OwnedValue>;
+type Dict = HashMap<String, OwnedVariant>;
 /// One capability of `GetCapabilities`, `(sbbbb)`: name, hardware, driver, available, output.
 type CapTuple = (String, bool, bool, bool, bool);
 
@@ -189,23 +189,23 @@ impl Shared {
 /// A device record of `ListDevices` and the device signals (the keys of the XML header).
 pub fn record(d: &DeviceRecord) -> Dict {
     let entries = vec![
-        ("id", Value::from(d.id.clone())),
-        ("instance", Value::from(d.instance.clone())),
-        ("name", Value::from(d.name.clone())),
-        ("family", Value::from(d.family.clone())),
-        ("connection", Value::from(d.connection.clone())),
-        ("model", Value::from(d.model.clone())),
-        ("layout", Value::from(d.layout.clone())),
-        ("battery", Value::from(d.battery)),
-        ("charging", Value::from(d.charging)),
-        ("slot", Value::from(d.slot)),
-        ("profile", Value::from(d.profile.clone())),
-        ("owner", Value::from(d.owner.clone())),
-        ("routed", Value::from(d.routed)),
+        ("id", Variant::from(d.id.clone())),
+        ("instance", Variant::from(d.instance.clone())),
+        ("name", Variant::from(d.name.clone())),
+        ("family", Variant::from(d.family.clone())),
+        ("connection", Variant::from(d.connection.clone())),
+        ("model", Variant::from(d.model.clone())),
+        ("layout", Variant::from(d.layout.clone())),
+        ("battery", Variant::from(d.battery)),
+        ("charging", Variant::from(d.charging)),
+        ("slot", Variant::from(d.slot)),
+        ("profile", Variant::from(d.profile.clone())),
+        ("owner", Variant::from(d.owner.clone())),
+        ("routed", Variant::from(d.routed)),
     ];
     entries
         .into_iter()
-        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
         .collect()
 }
 
@@ -213,40 +213,40 @@ pub fn record(d: &DeviceRecord) -> Dict {
 /// what the hold has left at `now` (RUY-627).
 pub fn player(p: &Player, now: Instant) -> Dict {
     let entries = vec![
-        ("slot", Value::from(p.slot)),
-        ("profile", Value::from(p.profile.clone())),
-        ("device_id", Value::from(p.device_id.clone())),
-        ("held", Value::from(p.held_until.is_some())),
-        ("held_secs", Value::from(p.held_secs(now))),
+        ("slot", Variant::from(p.slot)),
+        ("profile", Variant::from(p.profile.clone())),
+        ("device_id", Variant::from(p.device_id.clone())),
+        ("held", Variant::from(p.held_until.is_some())),
+        ("held_secs", Variant::from(p.held_secs(now))),
     ];
     entries
         .into_iter()
-        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
         .collect()
 }
 
 /// A profile summary of `ListProfiles` (the keys of the XML header).
 fn summary(s: &Summary) -> Dict {
     let entries = vec![
-        ("id", Value::from(s.id.clone())),
-        ("name", Value::from(s.name.clone())),
-        ("scope", Value::from(s.scope.clone())),
-        ("scope_id", Value::from(s.scope_id.clone())),
-        ("inherits", Value::from(s.inherits.clone())),
-        ("builtin", Value::from(s.builtin)),
-        ("assigned", Value::from(s.assigned)),
-        ("global_slot", Value::from(s.global_slot.clone())),
-        ("match_family", Value::from(s.match_family.clone())),
-        ("match_device", Value::from(s.match_device.clone())),
-        ("layout", Value::from(s.layout.clone())),
-        ("remapped", Value::from(s.remapped)),
-        ("left_stick_changed", Value::from(s.left_stick_changed)),
-        ("right_stick_changed", Value::from(s.right_stick_changed)),
-        ("changed", Value::from(s.changed)),
+        ("id", Variant::from(s.id.clone())),
+        ("name", Variant::from(s.name.clone())),
+        ("scope", Variant::from(s.scope.clone())),
+        ("scope_id", Variant::from(s.scope_id.clone())),
+        ("inherits", Variant::from(s.inherits.clone())),
+        ("builtin", Variant::from(s.builtin)),
+        ("assigned", Variant::from(s.assigned)),
+        ("global_slot", Variant::from(s.global_slot.clone())),
+        ("match_family", Variant::from(s.match_family.clone())),
+        ("match_device", Variant::from(s.match_device.clone())),
+        ("layout", Variant::from(s.layout.clone())),
+        ("remapped", Variant::from(s.remapped)),
+        ("left_stick_changed", Variant::from(s.left_stick_changed)),
+        ("right_stick_changed", Variant::from(s.right_stick_changed)),
+        ("changed", Variant::from(s.changed)),
     ];
     entries
         .into_iter()
-        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
         .collect()
 }
 
@@ -615,7 +615,7 @@ pub async fn announce(connection: Connection, notices: async_channel::Receiver<N
 
 /// The one process of the name, before it touches any device or state. `session`: on the session bus.
 pub async fn instance(session: bool) -> Result<Instance, ruya_bus::Error> {
-    Instance::open(ruya_bus::bus(session)?, BUS_NAME).await
+    Instance::open(ruya_bus::bus(session), BUS_NAME).await
 }
 
 /// What a look for another process of the name found.
@@ -659,8 +659,8 @@ pub async fn follow_callers(connection: Connection, shared: Arc<Shared>) {
     let rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .map(|b| b.build());
+        .member("NameOwnerChanged")
+        .build();
     let Ok(rule) = rule else {
         return eprintln!("ruya-inputd: cannot follow callers");
     };
@@ -681,7 +681,7 @@ pub async fn follow_callers(connection: Connection, shared: Arc<Shared>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
     #[test]
     fn a_device_record_has_the_model_key_next_to_the_family() {
@@ -702,7 +702,7 @@ mod tests {
         };
         let dict = record(&d);
         let text = |key: &str| match dict.get(key).map(|v| &**v) {
-            Some(Value::Str(s)) => s.as_str().to_owned(),
+            Some(Variant::Str(s)) => s.as_str().to_owned(),
             other => panic!("{key}: {other:?}"),
         };
         assert_eq!(text("family"), "playstation");
@@ -720,16 +720,16 @@ mod tests {
             held_until: None,
         };
         let dict = player(&p, now);
-        assert_eq!(dict.get("slot").map(|v| &**v), Some(&Value::U32(2)));
-        assert_eq!(dict.get("held").map(|v| &**v), Some(&Value::Bool(false)));
-        assert_eq!(dict.get("held_secs").map(|v| &**v), Some(&Value::U32(0)));
+        assert_eq!(dict.get("slot").map(|v| &**v), Some(&Variant::U32(2)));
+        assert_eq!(dict.get("held").map(|v| &**v), Some(&Variant::Bool(false)));
+        assert_eq!(dict.get("held_secs").map(|v| &**v), Some(&Variant::U32(0)));
         // A held seat (RUY-627): held, and the seconds left, rounded up.
         p.held_until = Some(now + std::time::Duration::from_millis(41_500));
         let held = player(&p, now);
-        assert_eq!(held.get("held").map(|v| &**v), Some(&Value::Bool(true)));
-        assert_eq!(held.get("held_secs").map(|v| &**v), Some(&Value::U32(42)));
+        assert_eq!(held.get("held").map(|v| &**v), Some(&Variant::Bool(true)));
+        assert_eq!(held.get("held_secs").map(|v| &**v), Some(&Variant::U32(42)));
         match dict.get("device_id").map(|v| &**v) {
-            Some(Value::Str(s)) => assert_eq!(s.as_str(), "usb-045e-028e-0123456789ab"),
+            Some(Variant::Str(s)) => assert_eq!(s.as_str(), "usb-045e-028e-0123456789ab"),
             other => panic!("device_id: {other:?}"),
         }
         assert_eq!(dict.len(), 5, "the contract's keys, no more");

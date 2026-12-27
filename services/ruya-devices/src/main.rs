@@ -534,7 +534,7 @@ async fn follow_system(
 fn run(session: bool) -> Result<(), Box<dyn Error>> {
     // Format's PIN passes through this process.
     ruya_devices::process::refuse_peer_access()?;
-    let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
+    let instance = block_on(Instance::open(ruya_bus::bus(session), BUS_NAME))?;
     let store = state_file().map_or_else(Store::in_memory, |p| Store::at(&p));
     let choice_store = state_file().map_or_else(ChoiceStore::in_memory, |p| {
         ChoiceStore::at(&p.with_file_name("outputs.toml"))

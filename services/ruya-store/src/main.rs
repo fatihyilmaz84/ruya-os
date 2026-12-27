@@ -118,7 +118,7 @@ fn report_ready(floors: mpsc::Receiver<()>) {
 }
 
 fn run(session: bool) -> Result<(), Box<dyn Error>> {
-    let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
+    let instance = block_on(Instance::open(ruya_bus::bus(session), BUS_NAME))?;
     let store = match jobs_file() {
         Some(path) => Store::with_jobs_file(flatpak(session), path),
         None => Store::new(flatpak(session)),

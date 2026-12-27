@@ -11,8 +11,8 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{DynamicType, Type};
 use zbus::{interface, Connection, MatchRule};
+use zbus::{DynamicType, Type};
 
 use crate::dbus::{answered, for_app, AppCall, Shared, OBJECT_PATH};
 use crate::follow;
@@ -185,9 +185,9 @@ pub async fn watch_saves(connection: Connection, to: async_channel::Sender<Annou
     let signals = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(SAVES_NAME)
-        .and_then(|b| b.path(SAVES_PATH))
-        .and_then(|b| b.interface(SAVES_NAME))
-        .map(|b| b.build());
+        .path(SAVES_PATH)
+        .interface(SAVES_NAME)
+        .build();
     let restarted = || Announced::Restarted;
     follow::watch(
         &connection,
@@ -383,7 +383,6 @@ mod tests {
 
     fn signal<B: Serialize + DynamicType>(member: &str, body: &B) -> zbus::Message {
         zbus::Message::signal(SAVES_PATH, SAVES_NAME, member)
-            .expect("a message")
             .build(body)
             .expect("built")
     }

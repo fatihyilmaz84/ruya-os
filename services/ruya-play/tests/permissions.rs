@@ -9,15 +9,15 @@ use common::*;
 use ruya_play::dbus::inspect_record;
 use ruya_play::{JobStatus, MethodStatus};
 use serde_json::json;
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 type Triples = Vec<(String, String, String)>;
 
-fn triples(v: &OwnedValue) -> Triples {
+fn triples(v: &OwnedVariant) -> Triples {
     Triples::try_from(v.try_clone().unwrap()).unwrap()
 }
 
-fn record_of(h: &Harness) -> std::collections::BTreeMap<String, OwnedValue> {
+fn record_of(h: &Harness) -> std::collections::BTreeMap<String, OwnedVariant> {
     let (status, report) = h.importer.inspect(&pkg_path("game.play"));
     assert_eq!(status, MethodStatus::Ok);
     inspect_record(&report.unwrap())
@@ -26,9 +26,9 @@ fn record_of(h: &Harness) -> std::collections::BTreeMap<String, OwnedValue> {
 #[test]
 fn inspect_reports_the_gate_of_the_tier() {
     let h = Setup::with(Pkg::signed(&asking(json!({"network": true}), 1))).build();
-    assert_eq!(&*record_of(&h)["gate"], &Value::from("allowed"));
+    assert_eq!(&*record_of(&h)["gate"], &Variant::from("allowed"));
     let h = Setup::with(Pkg::signed(&asking(json!({"devel": true}), 1))).build();
-    assert_eq!(&*record_of(&h)["gate"], &Value::from("admin-pin-warning"));
+    assert_eq!(&*record_of(&h)["gate"], &Variant::from("admin-pin-warning"));
     let official = Pkg::Signed(
         Box::new(Pkg::Mem(asking(json!({"input": "all-devices"}), 1).mem())),
         std::sync::Arc::new(dev_key()),
@@ -36,8 +36,8 @@ fn inspect_reports_the_gate_of_the_tier() {
     );
     let h = Setup::with(official).build();
     let r = record_of(&h);
-    assert_eq!(&*r["tier"], &Value::from("official"));
-    assert_eq!(&*r["gate"], &Value::from("admin-pin"));
+    assert_eq!(&*r["tier"], &Variant::from("official"));
+    assert_eq!(&*r["gate"], &Variant::from("admin-pin"));
 }
 
 #[test]
@@ -87,7 +87,7 @@ fn inspect_of_an_update_lists_what_it_adds_and_drops() {
             "medium".to_string()
         )]
     );
-    assert_eq!(&*r["adds_high_risk"], &Value::from(true));
+    assert_eq!(&*r["adds_high_risk"], &Variant::from(true));
 }
 
 #[test]
@@ -102,7 +102,7 @@ fn an_update_that_adds_only_network_is_not_high_risk() {
         ["network"]
     );
     assert!(triples(&r["permissions_removed"]).is_empty());
-    assert_eq!(&*r["adds_high_risk"], &Value::from(false));
+    assert_eq!(&*r["adds_high_risk"], &Variant::from(false));
 }
 
 #[test]
@@ -141,13 +141,13 @@ fn inspect_names_the_rom_door_and_an_update_that_adds_or_drops_it() {
     let h = Setup::with(Pkg::signed(&rom())).build();
     let r = record_of(&h);
     assert!(triples(&r["permissions"]).contains(&door), "{:?}", r);
-    assert_eq!(&*r["gate"], &Value::from("allowed"));
+    assert_eq!(&*r["gate"], &Variant::from("allowed"));
 
     let h = installed_with(json!({}), rom());
     let r = record_of(&h);
     assert_eq!(triples(&r["permissions_added"]), vec![door.clone()]);
     assert!(triples(&r["permissions_removed"]).is_empty());
-    assert_eq!(&*r["adds_high_risk"], &Value::from(false));
+    assert_eq!(&*r["adds_high_risk"], &Variant::from(false));
 
     // The installed build needed it, the new one does not.
     let h = installed_with(json!({}), asking(json!({}), 2));

@@ -5,8 +5,8 @@
 use ruya_library::dbus::{LibraryIface, Sources, OBJECT_PATH};
 use serde_json::Value as Json;
 use zbus::export::serde::Serialize;
-use zbus::zvariant::{DynamicType, OwnedValue};
 use zbus::{Connection, MessageStream};
+use zbus::{DynamicType, OwnedVariant};
 
 mod common;
 use common::{served, signalled, steam_read, Lister};
@@ -102,7 +102,7 @@ impl Bus {
 
     /// `GetHome` as a `home` step writes it.
     async fn home(&self, profile: &str) -> Json {
-        type Record = std::collections::HashMap<String, OwnedValue>;
+        type Record = std::collections::HashMap<String, OwnedVariant>;
         let reply = self.reply("GetHome", &(profile,)).await;
         let (status, mut home): (String, Record) = reply.body().deserialize().unwrap();
         assert_eq!(status, "ok");

@@ -9,8 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_channel::{Receiver, Sender};
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{OwnedValue, Value};
 use zbus::{fdo, interface, Connection};
+use zbus::{OwnedVariant, Variant};
 
 use crate::bootc::Bootc;
 use crate::job::JobRecord;
@@ -111,12 +111,12 @@ async fn active_profile_is_admin(connection: &Connection) -> bool {
     profiles.iter().any(|p| p.0 == active && p.3 == "admin")
 }
 
-type Dict = HashMap<String, OwnedValue>;
+type Dict = HashMap<String, OwnedVariant>;
 
-fn dict(entries: Vec<(&str, Value<'_>)>) -> Dict {
+fn dict(entries: Vec<(&str, Variant<'_>)>) -> Dict {
     entries
         .into_iter()
-        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
         .collect()
 }
 
@@ -129,26 +129,26 @@ pub fn job_dict(j: &JobRecord) -> JobDict {
 /// One entry of GetDownloadStats.
 pub fn day_dict(d: &Day) -> Dict {
     dict(vec![
-        ("day", Value::from(d.day.clone())),
-        ("bytes", Value::from(d.bytes)),
-        ("jobs", Value::from(d.jobs)),
-        ("failed", Value::from(d.failed)),
+        ("day", Variant::from(d.day.clone())),
+        ("bytes", Variant::from(d.bytes)),
+        ("jobs", Variant::from(d.jobs)),
+        ("failed", Variant::from(d.failed)),
     ])
 }
 
 pub fn record(r: &Record) -> Dict {
     dict(vec![
-        ("state", Value::from(r.state.as_str())),
-        ("current", Value::from(r.current.clone())),
-        ("available", Value::from(r.available.clone())),
-        ("staged", Value::from(r.staged.clone())),
-        ("channel", Value::from(r.channel.clone())),
-        ("auto_restart", Value::from(r.auto_restart)),
-        ("last_check", Value::from(r.last_check)),
-        ("restart_at", Value::from(r.restart_at)),
-        ("progress", Value::from(r.progress)),
-        ("rollback_available", Value::from(r.rollback_available)),
-        ("error", Value::from(r.error.clone())),
+        ("state", Variant::from(r.state.as_str())),
+        ("current", Variant::from(r.current.clone())),
+        ("available", Variant::from(r.available.clone())),
+        ("staged", Variant::from(r.staged.clone())),
+        ("channel", Variant::from(r.channel.clone())),
+        ("auto_restart", Variant::from(r.auto_restart)),
+        ("last_check", Variant::from(r.last_check)),
+        ("restart_at", Variant::from(r.restart_at)),
+        ("progress", Variant::from(r.progress)),
+        ("rollback_available", Variant::from(r.rollback_available)),
+        ("error", Variant::from(r.error.clone())),
     ])
 }
 

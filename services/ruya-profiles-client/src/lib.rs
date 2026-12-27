@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use futures_lite::{Stream, StreamExt};
 use zbus::export::serde::de::DeserializeOwned;
-use zbus::zvariant::Type;
+use zbus::Type;
 use zbus::{Connection, MatchRule, Message, MessageStream};
 
 pub const NAME: &str = "org.ruyaos.Profiles1";
@@ -103,11 +103,11 @@ async fn signal(
 ) -> zbus::Result<MessageStream> {
     let rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
-        .sender(NAME)?
-        .path(PATH)?
-        .interface(interface)?
-        .member(member)?
-        .build();
+        .sender(NAME)
+        .path(PATH)
+        .interface(interface)
+        .member(member)
+        .build()?;
     MessageStream::for_match_rule(rule, connection, None).await
 }
 
@@ -118,10 +118,10 @@ async fn directory_changes(
 ) -> zbus::Result<impl Stream<Item = zbus::Result<Message>> + Unpin> {
     let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
-        .sender("org.freedesktop.DBus")?
-        .member("NameOwnerChanged")?
-        .arg(0, NAME)?
-        .build();
+        .sender("org.freedesktop.DBus")
+        .member("NameOwnerChanged")
+        .arg(0, NAME)
+        .build()?;
     let changed = signal(connection, NAME, "ProfilesChanged").await?;
     let owner = MessageStream::for_match_rule(owner, connection, None).await?;
     Ok(changed.or(owner))

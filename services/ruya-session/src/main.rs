@@ -215,7 +215,7 @@ fn system_spawner(_events: Sender<UnitEvent>) -> Result<DynSpawner, Box<dyn Erro
 }
 
 fn run(dev: bool) -> Result<(), Box<dyn Error>> {
-    let instance = block_on(Instance::open(ruya_bus::bus(dev)?, BUS_NAME))?;
+    let instance = block_on(Instance::open(ruya_bus::bus(dev), BUS_NAME))?;
     let (tx, rx): (Sender<UnitEvent>, Receiver<UnitEvent>) = async_channel::unbounded();
     type Setup = (
         DynSpawner,

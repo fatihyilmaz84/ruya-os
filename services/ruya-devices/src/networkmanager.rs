@@ -5,28 +5,28 @@
 
 use std::collections::HashMap;
 
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 use crate::network::{ConnectError, Saved, Security};
 
 /// `GetSettings` of a connection: section → key → value.
-pub type Settings = HashMap<String, HashMap<String, OwnedValue>>;
+pub type Settings = HashMap<String, HashMap<String, OwnedVariant>>;
 
 /// A saved Wi-Fi connection from its settings; `None` for anything else (ethernet, VPN, …).
 pub fn saved_from_settings(settings: &Settings) -> Option<Saved> {
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
     let kind = settings.get("connection")?.get("type")?;
-    if !matches!(&**kind, Value::Str(s) if s.as_str() == "802-11-wireless") {
+    if !matches!(&**kind, Variant::Str(s) if s.as_str() == "802-11-wireless") {
         return None;
     }
-    let Value::Array(bytes) = &**settings.get("802-11-wireless")?.get("ssid")? else {
+    let Variant::Array(bytes) = &**settings.get("802-11-wireless")?.get("ssid")? else {
         return None;
     };
     let raw: Vec<u8> = bytes
         .iter()
         .filter_map(|b| match b {
-            Value::U8(b) => Some(*b),
+            Variant::U8(b) => Some(*b),
             _ => None,
         })
         .collect();
@@ -37,7 +37,7 @@ pub fn saved_from_settings(settings: &Settings) -> Option<Saved> {
         .map(|k| &**k)
     {
         None => Security::Open,
-        Some(Value::Str(k)) if k.as_str() == "wpa-eap" || k.as_str() == "ieee8021x" => {
+        Some(Variant::Str(k)) if k.as_str() == "wpa-eap" || k.as_str() == "ieee8021x" => {
             Security::Enterprise
         }
         // wpa-psk, sae; WEP ("none") is not offered either, but a saved one shows as WPA.
@@ -66,8 +66,8 @@ mod linux {
     use async_io::Timer;
     use futures_lite::{future, StreamExt};
     use serde::de::DeserializeOwned;
-    use zbus::zvariant::{ObjectPath, OwnedValue, Type, Value};
     use zbus::{Connection, MatchRule, MessageStream};
+    use zbus::{ObjectPath, OwnedVariant, Type, Variant};
 
     use super::{failure_from_reason, saved_from_settings, Settings};
     use crate::network::{
@@ -97,7 +97,7 @@ mod linux {
     /// How long a join may take before it counts as failed.
     const JOIN_TIMEOUT: Duration = Duration::from_secs(45);
 
-    type Dict = HashMap<String, OwnedValue>;
+    type Dict = HashMap<String, OwnedVariant>;
 
     pub struct NmClient {
         conn: Connection,
@@ -107,29 +107,29 @@ mod linux {
     // reads as empty, never as an error (NetworkManager versions differ in what they offer).
     fn num(d: &Dict, key: &str) -> u32 {
         match d.get(key).map(|v| &**v) {
-            Some(Value::U32(n)) => *n,
-            Some(Value::U8(n)) => u32::from(*n),
+            Some(Variant::U32(n)) => *n,
+            Some(Variant::U8(n)) => u32::from(*n),
             _ => 0,
         }
     }
 
     fn flag(d: &Dict, key: &str) -> bool {
-        matches!(d.get(key).map(|v| &**v), Some(Value::Bool(true)))
+        matches!(d.get(key).map(|v| &**v), Some(Variant::Bool(true)))
     }
 
     fn path(d: &Dict, key: &str) -> String {
         match d.get(key).map(|v| &**v) {
-            Some(Value::ObjectPath(p)) => p.as_str().to_owned(),
+            Some(Variant::ObjectPath(p)) => p.as_str().to_owned(),
             _ => "/".to_owned(),
         }
     }
 
     fn paths(d: &Dict, key: &str) -> Vec<String> {
         match d.get(key).map(|v| &**v) {
-            Some(Value::Array(a)) => a
+            Some(Variant::Array(a)) => a
                 .iter()
                 .filter_map(|p| match p {
-                    Value::ObjectPath(p) => Some(p.as_str().to_owned()),
+                    Variant::ObjectPath(p) => Some(p.as_str().to_owned()),
                     _ => None,
                 })
                 .collect(),
@@ -139,11 +139,11 @@ mod linux {
 
     fn ssid_of(d: &Dict) -> String {
         match d.get("Ssid").map(|v| &**v) {
-            Some(Value::Array(a)) => {
+            Some(Variant::Array(a)) => {
                 let raw: Vec<u8> = a
                     .iter()
                     .filter_map(|b| match b {
-                        Value::U8(b) => Some(*b),
+                        Variant::U8(b) => Some(*b),
                         _ => None,
                     })
                     .collect();
@@ -179,7 +179,7 @@ mod linux {
             body: &B,
         ) -> Result<R, String>
         where
-            B: serde::Serialize + zbus::zvariant::DynamicType,
+            B: serde::Serialize + zbus::DynamicType,
             R: DeserializeOwned + Type,
         {
             let reply = self
@@ -195,7 +195,7 @@ mod linux {
         }
 
         async fn wifi_devices(&self) -> Result<Vec<String>, String> {
-            let devices: Vec<zbus::zvariant::OwnedObjectPath> =
+            let devices: Vec<zbus::OwnedObjectPath> =
                 self.call(NM_PATH, NM_IFACE, "GetDevices", &()).await?;
             let mut out = Vec::new();
             for dev in devices {
@@ -209,7 +209,7 @@ mod linux {
         }
 
         async fn saved_connections(&self) -> Result<Vec<(String, Saved)>, String> {
-            let list: Vec<zbus::zvariant::OwnedObjectPath> = self
+            let list: Vec<zbus::OwnedObjectPath> = self
                 .call(SETTINGS_PATH, SETTINGS_IFACE, "ListConnections", &())
                 .await?;
             let mut out = Vec::new();
@@ -280,18 +280,18 @@ mod linux {
                 return String::new();
             }
             let Ok(v) = self
-                .call::<_, OwnedValue>(config, PROPERTIES, "Get", &(IP4, "AddressData"))
+                .call::<_, OwnedVariant>(config, PROPERTIES, "Get", &(IP4, "AddressData"))
                 .await
             else {
                 return String::new();
             };
-            let Ok(list) = Vec::<HashMap<String, OwnedValue>>::try_from(v) else {
+            let Ok(list) = Vec::<HashMap<String, OwnedVariant>>::try_from(v) else {
                 return String::new();
             };
             list.into_iter()
                 .next()
                 .and_then(|a| match a.get("address").map(|v| &**v) {
-                    Some(Value::Str(s)) => Some(s.as_str().to_owned()),
+                    Some(Variant::Str(s)) => Some(s.as_str().to_owned()),
                     _ => None,
                 })
                 .unwrap_or_default()
@@ -335,14 +335,14 @@ mod linux {
                 NM_PATH,
                 PROPERTIES,
                 "Set",
-                &(NM_IFACE, "WirelessEnabled", Value::from(on)),
+                &(NM_IFACE, "WirelessEnabled", Variant::from(on)),
             )
             .await
         }
 
         async fn scan_async(&self) -> Result<(), String> {
             for device in self.wifi_devices().await? {
-                let options: HashMap<&str, Value<'_>> = HashMap::new();
+                let options: HashMap<&str, Variant<'_>> = HashMap::new();
                 // NetworkManager refuses a scan right after another one; the result of the
                 // last one is still fine, so that is not an error.
                 let _ = self
@@ -412,10 +412,10 @@ mod linux {
             let rule = MatchRule::builder()
                 .msg_type(zbus::message::Type::Signal)
                 .sender(NM)
-                .and_then(|b| b.path(device.as_str()))
-                .and_then(|b| b.interface(DEVICE))
-                .and_then(|b| b.member("StateChanged"))
-                .map(|b| b.build())
+                .path(device.as_str())
+                .interface(DEVICE)
+                .member("StateChanged")
+                .build()
                 .map_err(|e| ConnectError::Failed(e.to_string()))?;
             let mut stream = MessageStream::for_match_rule(rule, &self.conn, None)
                 .await
@@ -426,7 +426,7 @@ mod linux {
             let created: Option<String> = match &saved {
                 Some(connection) => {
                     let connection = object_path(connection).map_err(ConnectError::Failed)?;
-                    self.call::<_, zbus::zvariant::OwnedObjectPath>(
+                    self.call::<_, zbus::OwnedObjectPath>(
                         NM_PATH,
                         NM_IFACE,
                         "ActivateConnection",
@@ -438,11 +438,8 @@ mod linux {
                 }
                 None => {
                     let settings = new_connection(ssid, password, sae_only);
-                    let (connection, _active): (
-                        zbus::zvariant::OwnedObjectPath,
-                        zbus::zvariant::OwnedObjectPath,
-                    ) = self
-                        .call(
+                    let (connection, _active): (zbus::OwnedObjectPath, zbus::OwnedObjectPath) =
+                        self.call(
                             NM_PATH,
                             NM_IFACE,
                             "AddAndActivateConnection",
@@ -483,19 +480,19 @@ mod linux {
         ssid: &'a str,
         password: Option<&'a str>,
         sae_only: bool,
-    ) -> HashMap<&'static str, HashMap<&'static str, Value<'a>>> {
+    ) -> HashMap<&'static str, HashMap<&'static str, Variant<'a>>> {
         let mut settings = HashMap::new();
         settings.insert(
             "connection",
             HashMap::from([
-                ("type", Value::from("802-11-wireless")),
-                ("id", Value::from(ssid)),
-                ("autoconnect", Value::from(true)),
+                ("type", Variant::from("802-11-wireless")),
+                ("id", Variant::from(ssid)),
+                ("autoconnect", Variant::from(true)),
             ]),
         );
         settings.insert(
             "802-11-wireless",
-            HashMap::from([("ssid", Value::from(ssid.as_bytes().to_vec()))]),
+            HashMap::from([("ssid", Variant::from(ssid.as_bytes().to_vec()))]),
         );
         if let Some(password) = password {
             settings.insert(
@@ -503,9 +500,9 @@ mod linux {
                 HashMap::from([
                     (
                         "key-mgmt",
-                        Value::from(if sae_only { "sae" } else { "wpa-psk" }),
+                        Variant::from(if sae_only { "sae" } else { "wpa-psk" }),
                     ),
-                    ("psk", Value::from(password)),
+                    ("psk", Variant::from(password)),
                 ]),
             );
         }
@@ -570,29 +567,29 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
-    fn own(v: Value<'_>) -> OwnedValue {
-        OwnedValue::try_from(v).expect("no file descriptors")
+    fn own(v: Variant<'_>) -> OwnedVariant {
+        OwnedVariant::try_from(v).expect("no file descriptors")
     }
 
     fn settings(kind: &str, ssid: &str, key_mgmt: Option<&str>) -> Settings {
         let mut s = Settings::new();
         s.insert(
             "connection".to_owned(),
-            HashMap::from([("type".to_owned(), own(Value::from(kind)))]),
+            HashMap::from([("type".to_owned(), own(Variant::from(kind)))]),
         );
         s.insert(
             "802-11-wireless".to_owned(),
             HashMap::from([(
                 "ssid".to_owned(),
-                own(Value::from(ssid.as_bytes().to_vec())),
+                own(Variant::from(ssid.as_bytes().to_vec())),
             )]),
         );
         if let Some(k) = key_mgmt {
             s.insert(
                 "802-11-wireless-security".to_owned(),
-                HashMap::from([("key-mgmt".to_owned(), own(Value::from(k)))]),
+                HashMap::from([("key-mgmt".to_owned(), own(Variant::from(k)))]),
             );
         }
         s

@@ -11,7 +11,7 @@ ruya-ids = { path = "../ruya-ids" }  # the one profile-id rule and profile user 
 ruya-profiles-client = { path = "../ruya-profiles-client" }  # who exists: a deleted profile's data goes (ADR-062)
 ruya-fs = { path = "../ruya-fs" }  # Steam files read below the root, never through a link, with a size cap (RUY-960)
 ruya-vdf = { path = "../ruya-vdf" }  # the one Steam VDF reader (RUY-960)
-zbus = { version = "5", default-features = false, features = ["async-io"] }
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
 ruya-bus = { path = "../ruya-bus" }  # the arguments, and serving as the only process of its name (RUY-2270)
 futures-lite = "2"
 serde_json = "1"  # play.json and trust.json of a .play app; already built for ruya-play, no new download
@@ -20,7 +20,7 @@ ruya-artvet-wire = { path = "../ruya-artvet-wire" }  # the picture helper's clie
 ruya-flatpak = { path = "../ruya-flatpak" }  # PLAY_REMOTE, shared with ruya-play and ruya-store (RUY-1270); who made an app (ADR-064)
 ruya-play-launch = { path = "../ruya-play-launch" }  # dry_run: the launcher's own runner resolution, so the item says what the launch will say (pulls in ruya-play-format)
 ruya-play-format = { path = "../ruya-play-format" }  # Override, the runner choice dry_run takes (already built for ruya-play-launch)
-blocking = "1"  # runs the scan (file and process I/O) off the executor; already in the tree through zbus
+blocking = "1"  # runs the scan (file and process I/O) off the executor
 ruya-systems = { path = "../ruya-systems" }  # the systems' display names of ROM items: the one reader of systems.toml (RUY-144); the x-ruya-systems validator (RUY-1413)
 quick-xml = "0.37"  # an app's metainfo <custom> value x-ruya-systems (RUY-1413); already built for ruya-store and ruya-contract-test
 
@@ -32,4 +32,4 @@ ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface 
 ruya-gamedata = { path = "../ruya-gamedata" }  # its served Entry record, decoded by roms.rs in a test (RUY-144): both ends of ListEntries agree
 ruya-systems = { path = "../ruya-systems", features = ["image-copy"] }  # the image's systems.toml in tests/views.rs
 tempfile = "3"
-zbus = { version = "5", default-features = false, features = ["async-io", "p2p"] }  # p2p: the interface over a connected pair, no bus (RUY-1879)
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service", "p2p"] }  # p2p: the interface over a connected pair, no bus (RUY-1879)

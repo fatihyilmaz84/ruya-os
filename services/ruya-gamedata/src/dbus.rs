@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use zbus::interface;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 use ruya_fd_door::open::ViewOpener;
 use ruya_ids::ArtRole;
@@ -56,7 +56,7 @@ use crate::volume::{self, Volume};
 pub const BUS_NAME: &str = "org.ruyaos.GameData1";
 pub const OBJECT_PATH: &str = "/org/ruyaos/GameData1";
 
-pub type Dict = HashMap<String, OwnedValue>;
+pub type Dict = HashMap<String, OwnedVariant>;
 /// ScanResult's reply: status, the Scan record, the ScanSystem, ScanIncomplete and ScanProblem
 /// records.
 pub type ScanResultReply = (String, Dict, Vec<Dict>, Vec<Dict>, Vec<Dict>);
@@ -227,7 +227,7 @@ impl GameDataIface {
         &self,
         volume: &str,
         owner: &str,
-        args: &HashMap<String, OwnedValue>,
+        args: &HashMap<String, OwnedVariant>,
     ) -> Result<ImportArgs, Status> {
         check_owned_volume(volume, owner)?;
         let args = import_args_of(args, self.read()?.systems_file())?;
@@ -247,7 +247,7 @@ impl GameDataIface {
         &self,
         volume: &str,
         owner: &str,
-        args: &HashMap<String, OwnedValue>,
+        args: &HashMap<String, OwnedVariant>,
     ) -> Result<(), Status> {
         check_owned_volume(volume, owner)?;
         no_args_yet(args)?;
@@ -266,10 +266,10 @@ impl GameDataIface {
     /// that runs `Busy`.
     pub fn move_check(
         &self,
-        filter: &HashMap<String, OwnedValue>,
+        filter: &HashMap<String, OwnedVariant>,
         location: &str,
         owner: &str,
-        args: &HashMap<String, OwnedValue>,
+        args: &HashMap<String, OwnedVariant>,
     ) -> Result<Option<Asked>, Status> {
         check_owner(owner)?;
         no_args_yet(args)?;
@@ -288,7 +288,7 @@ impl GameDataIface {
     /// the numbers are 0 and `from` "" with another status than "ok". In memory, as `move_check`.
     pub fn count_move_reply(
         &self,
-        filter: &HashMap<String, OwnedValue>,
+        filter: &HashMap<String, OwnedVariant>,
         location: &str,
     ) -> (String, u32, u64, u64, u32, u32, String) {
         let counted = manage_filter_of(filter)
@@ -350,7 +350,7 @@ impl GameDataIface {
     pub fn remove_location_reply(
         &self,
         location: &str,
-        args: &HashMap<String, OwnedValue>,
+        args: &HashMap<String, OwnedVariant>,
     ) -> (String, News) {
         remove_location_in(
             &self.collection,
@@ -541,7 +541,7 @@ impl GameDataIface {
     pub fn fix_match_reply(
         &self,
         id: &str,
-        fix: &HashMap<String, OwnedValue>,
+        fix: &HashMap<String, OwnedVariant>,
     ) -> (String, Vec<String>) {
         fix_in(
             &self.collection,
@@ -582,7 +582,7 @@ impl GameDataIface {
         (Status::Ok.as_str().to_owned(), systems)
     }
 
-    pub fn count_reply(&self, filter: &HashMap<String, OwnedValue>) -> (String, u32, u64) {
+    pub fn count_reply(&self, filter: &HashMap<String, OwnedVariant>) -> (String, u32, u64) {
         match filter_of(filter).and_then(|f| self.read()?.count(&f)) {
             Ok((entries, bytes)) => (Status::Ok.as_str().to_owned(), entries, bytes),
             Err(status) => (status.as_str().to_owned(), 0, 0),
@@ -592,7 +592,7 @@ impl GameDataIface {
     /// ListEntries: one page of Entry records.
     pub fn entries_reply(
         &self,
-        filter: &HashMap<String, OwnedValue>,
+        filter: &HashMap<String, OwnedVariant>,
         offset: u32,
         limit: u32,
     ) -> (String, Vec<Dict>) {
@@ -612,7 +612,7 @@ impl GameDataIface {
     /// ManageList: one page of ManageEntry records.
     pub fn manage_list_reply(
         &self,
-        filter: &HashMap<String, OwnedValue>,
+        filter: &HashMap<String, OwnedVariant>,
         offset: u32,
         limit: u32,
     ) -> (String, Vec<Dict>) {
@@ -652,7 +652,7 @@ impl GameDataIface {
     /// SetSetting; artwork turned on wakes the identification of every system with an
     /// unidentified entry and the cover fetch of every identified entry without art (ADR-048 A14
     /// point 4: nothing was fetched while it was off); turned off, it ends the tries by itself.
-    pub fn set_setting_reply(&self, key: &str, value: &Value<'_>) -> String {
+    pub fn set_setting_reply(&self, key: &str, value: &Variant<'_>) -> String {
         let set = Setting::parse(key, value).and_then(|s| self.settings.set(s).map(|()| s));
         if set == Ok(Setting::Artwork(true)) {
             self.collection.wake_unidentified();
@@ -717,7 +717,7 @@ fn remove_location_in(
     art: &ArtStore,
     folders: &Folders,
     location: &str,
-    args: &HashMap<String, OwnedValue>,
+    args: &HashMap<String, OwnedVariant>,
 ) -> (String, News) {
     let removed = no_args_yet(args).and_then(|()| {
         let mut store = open_state("RemoveLocation", &folders.state)?;
@@ -755,7 +755,7 @@ fn check_owned_volume(volume: &str, owner: &str) -> Result<(), Status> {
 }
 
 /// The `args` of a call that knows no key yet (ADR-048 A42.1): any is `InvalidArgument`.
-fn no_args_yet(args: &HashMap<String, OwnedValue>) -> Result<(), Status> {
+fn no_args_yet(args: &HashMap<String, OwnedVariant>) -> Result<(), Status> {
     match args.is_empty() {
         true => Ok(()),
         false => Err(Status::InvalidArgument),
@@ -800,7 +800,7 @@ fn fix_in(
     art: &ArtStore,
     folders: &Folders,
     id: &str,
-    fix: &HashMap<String, OwnedValue>,
+    fix: &HashMap<String, OwnedVariant>,
 ) -> (String, Vec<String>) {
     let changed = fix_of(fix).and_then(|fix| {
         folders.change("FixMatch", |_, store| {
@@ -1142,7 +1142,7 @@ fn start_scan(start: ScanStart, volumes: &[Volume], id: &str) -> Result<String, 
 /// `ImportArgs::new`'s against `systems`; another key (`location` included, RUY-1420) or another
 /// type is `InvalidArgument`.
 pub fn import_args_of(
-    dict: &HashMap<String, OwnedValue>,
+    dict: &HashMap<String, OwnedVariant>,
     systems: &ruya_systems::Systems,
 ) -> Result<ImportArgs, Status> {
     let (mut scan, mut chosen) = (None, None);
@@ -1158,7 +1158,7 @@ pub fn import_args_of(
 
 /// FixMatch's `fix` from its `a{sv}`: exactly one key, its value an `s` (`Fix::new` checks the
 /// rest); anything else is `InvalidArgument`.
-pub fn fix_of(dict: &HashMap<String, OwnedValue>) -> Result<Fix, Status> {
+pub fn fix_of(dict: &HashMap<String, OwnedVariant>) -> Result<Fix, Status> {
     let mut pairs = dict.iter();
     match (pairs.next(), pairs.next()) {
         (Some((key, value)), None) => Fix::new(key, &string(value)?),
@@ -1176,10 +1176,10 @@ fn reply<T: Default>(result: Result<T, Status>) -> (String, T) {
 
 /// A record from its keys and values (an fd, the one value that cannot be owned this way, is
 /// never one here).
-fn dict<'a>(entries: impl IntoIterator<Item = (&'a str, Value<'static>)>) -> Dict {
+fn dict<'a>(entries: impl IntoIterator<Item = (&'a str, Variant<'static>)>) -> Dict {
     entries
         .into_iter()
-        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
         .collect()
 }
 
@@ -1189,7 +1189,7 @@ pub fn entry_record(e: &Entry, art: &Tokens, reach: Reach) -> Dict {
     let mut record = shared_record(e, art, reach);
     // The picture behind it (ADR-048 A35 point 13): the console's own, so the manager's record,
     // which an app reads, has neither.
-    let token = |role| Value::from(art.of(&e.id, role).to_owned());
+    let token = |role| Variant::from(art.of(&e.id, role).to_owned());
     record.extend(dict([
         ("art_snap", token(ArtRole::Snap)),
         ("art_title", token(ArtRole::Title)),
@@ -1206,28 +1206,31 @@ fn shared_record(e: &Entry, art: &Tokens, reach: Reach) -> Dict {
         .map(|m| (m.name.clone(), m.size, hashes(&m.sha1)))
         .collect();
     let mut entries = vec![
-        ("id", Value::from(e.id.clone())),
-        ("title", Value::from(e.title.clone())),
-        ("system", Value::from(e.system.clone())),
-        ("hashes", Value::from(hashes(&e.primary().sha1))),
+        ("id", Variant::from(e.id.clone())),
+        ("title", Variant::from(e.title.clone())),
+        ("system", Variant::from(e.system.clone())),
+        ("hashes", Variant::from(hashes(&e.primary().sha1))),
         // The bytes before the dump in the primary member, as the mover hashed it (ADR-048 A23).
-        ("header", Value::from(e.header())),
-        ("members", Value::from(members)),
+        ("header", Variant::from(e.header())),
+        ("members", Variant::from(members)),
         // The index's count, the import's (RUY-1591); never more than 128 (`check_disc_count`).
         (
             "discs",
-            Value::from(u32::try_from(e.discs()).unwrap_or(u32::MAX)),
+            Variant::from(u32::try_from(e.discs()).unwrap_or(u32::MAX)),
         ),
-        ("available", Value::from(reach.is_here())),
-        ("location", Value::from(e.location().to_owned())),
+        ("available", Variant::from(reach.is_here())),
+        ("location", Variant::from(e.location().to_owned())),
         // Whether the entry matched a row of its system's table (RUY-1767): when not, its title is
         // the file's stem and `region` is absent.
-        ("identified", Value::from(e.identified())),
+        ("identified", Variant::from(e.identified())),
         // The version token of its box art (RUY-1796); "" when it has none.
-        ("art", Value::from(art.of(&e.id, ArtRole::Cover).to_owned())),
+        (
+            "art",
+            Variant::from(art.of(&e.id, ArtRole::Cover).to_owned()),
+        ),
     ];
     if let Some(region) = &e.region {
-        entries.push(("region", Value::from(region.clone())));
+        entries.push(("region", Variant::from(region.clone())));
     }
     dict(entries)
 }
@@ -1242,9 +1245,9 @@ pub fn manage_record(e: &Entry, art: &Tokens, reach: Reach) -> Dict {
         Reach::Here | Reach::Away => Vec::new(),
     };
     record.extend(dict([
-        ("match", Value::from(e.match_id().to_owned())),
-        ("added", Value::from(e.added)),
-        ("missing", Value::from(missing)),
+        ("match", Variant::from(e.match_id().to_owned())),
+        ("added", Variant::from(e.added)),
+        ("missing", Variant::from(missing)),
     ]));
     record
 }
@@ -1252,12 +1255,12 @@ pub fn manage_record(e: &Entry, art: &Tokens, reach: Reach) -> Dict {
 /// The `Candidate` record `Candidates` serves (public for the contract test).
 pub fn candidate_record(c: &Candidate) -> Dict {
     let mut entries = vec![
-        ("match", Value::from(c.match_id.clone())),
-        ("title", Value::from(c.title.clone())),
-        ("system", Value::from(c.system.clone())),
+        ("match", Variant::from(c.match_id.clone())),
+        ("title", Variant::from(c.title.clone())),
+        ("system", Variant::from(c.system.clone())),
     ];
     if let Some(region) = &c.region {
-        entries.push(("region", Value::from(region.clone())));
+        entries.push(("region", Variant::from(region.clone())));
     }
     dict(entries)
 }
@@ -1265,12 +1268,12 @@ pub fn candidate_record(c: &Candidate) -> Dict {
 /// The `KeptEntry` record `SetSystem` serves (public for the contract test).
 pub fn kept_record(k: &Kept) -> Dict {
     let mut entries = vec![
-        ("id", Value::from(k.id.clone())),
-        ("reason", Value::from(k.reason.as_str())),
+        ("id", Variant::from(k.id.clone())),
+        ("reason", Variant::from(k.reason.as_str())),
     ];
     if let Reason::Duplicate { twin, twin_title } = &k.reason {
-        entries.push(("twin", Value::from(twin.clone())));
-        entries.push(("twin_title", Value::from(twin_title.clone())));
+        entries.push(("twin", Variant::from(twin.clone())));
+        entries.push(("twin_title", Variant::from(twin_title.clone())));
     }
     dict(entries)
 }
@@ -1278,25 +1281,25 @@ pub fn kept_record(k: &Kept) -> Dict {
 /// The `Location` record `ListLocations` serves (public for the contract test).
 pub fn location_record(l: &Location) -> Dict {
     dict([
-        ("id", Value::from(l.id.clone())),
-        ("name", Value::from(l.name.clone())),
-        ("kind", Value::from(l.kind.as_str())),
-        ("present", Value::from(l.present)),
-        ("read_only", Value::from(l.read_only)),
-        ("entries", Value::from(l.entries)),
-        ("needs_system", Value::from(l.needs_system)),
-        ("bytes", Value::from(l.bytes)),
-        ("size", Value::from(l.size)),
-        ("free", Value::from(l.free)),
+        ("id", Variant::from(l.id.clone())),
+        ("name", Variant::from(l.name.clone())),
+        ("kind", Variant::from(l.kind.as_str())),
+        ("present", Variant::from(l.present)),
+        ("read_only", Variant::from(l.read_only)),
+        ("entries", Variant::from(l.entries)),
+        ("needs_system", Variant::from(l.needs_system)),
+        ("bytes", Variant::from(l.bytes)),
+        ("size", Variant::from(l.size)),
+        ("free", Variant::from(l.free)),
     ])
 }
 
 /// The `LocationDrive` record `LocationDrives` serves (public for the contract test).
 pub fn location_drive_record(d: &DriveRow) -> Dict {
     dict([
-        ("volume", Value::from(d.volume.clone())),
-        ("location", Value::from(d.location.clone())),
-        ("state", Value::from(d.state.as_str())),
+        ("volume", Variant::from(d.volume.clone())),
+        ("location", Variant::from(d.location.clone())),
+        ("state", Variant::from(d.state.as_str())),
     ])
 }
 
@@ -1312,38 +1315,38 @@ pub fn scan_record(view: &View) -> Dict {
         View::Finished(s) => (scan::STATE_FINISHED, s.status, s.reason, &s.counts),
     };
     dict([
-        ("state", Value::from(state)),
-        ("status", Value::from(status)),
-        ("reason", Value::from(reason)),
-        ("files", Value::from(c.files)),
-        ("folders", Value::from(c.folders)),
-        ("games", Value::from(c.games)),
-        ("bytes", Value::from(c.bytes)),
-        ("duplicates", Value::from(c.duplicates)),
-        ("not_games", Value::from(c.not_games)),
-        ("incomplete", Value::from(c.incomplete)),
-        ("problems", Value::from(c.problems)),
+        ("state", Variant::from(state)),
+        ("status", Variant::from(status)),
+        ("reason", Variant::from(reason)),
+        ("files", Variant::from(c.files)),
+        ("folders", Variant::from(c.folders)),
+        ("games", Variant::from(c.games)),
+        ("bytes", Variant::from(c.bytes)),
+        ("duplicates", Variant::from(c.duplicates)),
+        ("not_games", Variant::from(c.not_games)),
+        ("incomplete", Variant::from(c.incomplete)),
+        ("problems", Variant::from(c.problems)),
     ])
 }
 
 /// The ScanSystem record (public for the contract test).
 pub fn scan_system_record(row: &SystemRow) -> Dict {
     dict([
-        ("system", Value::from(row.system.clone())),
-        ("games", Value::from(row.games)),
-        ("multi_disc", Value::from(row.multi_disc)),
-        ("bytes", Value::from(row.bytes)),
-        ("unchecked", Value::from(row.unchecked)),
-        ("duplicates", Value::from(row.duplicates)),
-        ("room", Value::from(row.room)),
+        ("system", Variant::from(row.system.clone())),
+        ("games", Variant::from(row.games)),
+        ("multi_disc", Variant::from(row.multi_disc)),
+        ("bytes", Variant::from(row.bytes)),
+        ("unchecked", Variant::from(row.unchecked)),
+        ("duplicates", Variant::from(row.duplicates)),
+        ("room", Variant::from(row.room)),
     ])
 }
 
 /// The ScanIncomplete record (public for the contract test): names only, never a path.
 pub fn scan_incomplete_record(i: &ruya_romimport_wire::wire::ScanIncomplete) -> Dict {
     dict([
-        ("title", Value::from(i.title.clone())),
-        ("missing", Value::from(i.missing.clone())),
+        ("title", Variant::from(i.title.clone())),
+        ("missing", Variant::from(i.missing.clone())),
     ])
 }
 
@@ -1351,21 +1354,21 @@ pub fn scan_incomplete_record(i: &ruya_romimport_wire::wire::ScanIncomplete) -> 
 /// path or a mount point (A16 point 12); `reason` the stable word, `code` the problem's exact name.
 pub fn scan_problem_record(p: &NamedProblem) -> Dict {
     dict([
-        ("file", Value::from(p.file.clone())),
-        ("member", Value::from(p.member.clone())),
-        ("reason", Value::from(p.code.reason())),
-        ("code", Value::from(p.code.name())),
+        ("file", Variant::from(p.file.clone())),
+        ("member", Variant::from(p.member.clone())),
+        ("reason", Variant::from(p.code.reason())),
+        ("code", Variant::from(p.code.name())),
     ])
 }
 
 /// The `Settings` record `GetSettings` serves (public for the contract test).
 pub fn settings_record(s: Settings) -> Dict {
-    dict([("artwork", Value::from(s.artwork))])
+    dict([("artwork", Variant::from(s.artwork))])
 }
 
 /// The filter of `ListEntries` from its `a{sv}`: the keys `system` (s), `sha1s` and `ids` (as);
 /// another key or another type is `InvalidArgument`, and so is a value `Filter::new` refuses.
-pub fn filter_of(dict: &HashMap<String, OwnedValue>) -> Result<Filter, Status> {
+pub fn filter_of(dict: &HashMap<String, OwnedVariant>) -> Result<Filter, Status> {
     let (mut system, mut sha1s, mut ids) = (None, None, None);
     for (key, value) in dict {
         match key.as_str() {
@@ -1381,7 +1384,7 @@ pub fn filter_of(dict: &HashMap<String, OwnedValue>) -> Result<Filter, Status> {
 /// The filter of `ManageList` from its `a{sv}`: the keys `system`, `location` and `state` (s) and
 /// `ids` (as); another key, another type, a state that is not one of its words, or a value
 /// `ManageFilter::new` refuses is `InvalidArgument`.
-pub fn manage_filter_of(dict: &HashMap<String, OwnedValue>) -> Result<ManageFilter, Status> {
+pub fn manage_filter_of(dict: &HashMap<String, OwnedVariant>) -> Result<ManageFilter, Status> {
     let (mut system, mut ids, mut location, mut state) = (None, None, None, None);
     for (key, value) in dict {
         match key.as_str() {
@@ -1399,14 +1402,14 @@ pub fn manage_filter_of(dict: &HashMap<String, OwnedValue>) -> Result<ManageFilt
 }
 
 /// An `s` value.
-fn string(value: &Value) -> Result<String, Status> {
+fn string(value: &Variant) -> Result<String, Status> {
     <&str>::try_from(value)
         .map(str::to_owned)
         .map_err(|_| Status::InvalidArgument)
 }
 
 /// An `as` value.
-fn strings(value: &Value) -> Result<Vec<String>, Status> {
+fn strings(value: &Variant) -> Result<Vec<String>, Status> {
     if value.value_signature() != "as" {
         return Err(Status::InvalidArgument);
     }
@@ -1428,7 +1431,7 @@ fn holder_of(header: &zbus::message::Header<'_>, token: &str) -> Result<Option<H
     }
 }
 
-/// The interface. zvariant has no fd type off Unix, so the host build (development on the session
+/// The interface. zbus has no fd type off Unix, so the host build (development on the session
 /// bus, the Windows tests) serves every method but OpenEntry and OpenArt; the contract test lists
 /// them as not built there. One macro holds the shared methods, so both builds serve the same
 /// code (a `#[cfg]` on one method of an `#[interface]` would still introspect it, as `()`).
@@ -1442,20 +1445,20 @@ macro_rules! gamedata_interface {
 
             fn list_entries(
                 &self,
-                filter: HashMap<String, OwnedValue>,
+                filter: HashMap<String, OwnedVariant>,
                 offset: u32,
                 limit: u32,
             ) -> (String, Vec<Dict>) {
                 self.entries_reply(&filter, offset, limit)
             }
 
-            fn count_entries(&self, filter: HashMap<String, OwnedValue>) -> (String, u32, u64) {
+            fn count_entries(&self, filter: HashMap<String, OwnedVariant>) -> (String, u32, u64) {
                 self.count_reply(&filter)
             }
 
             fn count_move(
                 &self,
-                filter: HashMap<String, OwnedValue>,
+                filter: HashMap<String, OwnedVariant>,
                 location: String,
             ) -> (String, u32, u64, u64, u32, u32, String) {
                 self.count_move_reply(&filter, &location)
@@ -1476,7 +1479,7 @@ macro_rules! gamedata_interface {
 
             fn manage_list(
                 &self,
-                filter: HashMap<String, OwnedValue>,
+                filter: HashMap<String, OwnedVariant>,
                 offset: u32,
                 limit: u32,
             ) -> (String, Vec<Dict>) {
@@ -1496,7 +1499,7 @@ macro_rules! gamedata_interface {
             }
 
             /// Writes the settings file (one small atomic write) on the bus's thread.
-            fn set_setting(&self, key: String, value: OwnedValue) -> String {
+            fn set_setting(&self, key: String, value: OwnedVariant) -> String {
                 self.set_setting_reply(&key, &value)
             }
 
@@ -1529,7 +1532,7 @@ macro_rules! gamedata_interface {
                 #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
                 volume: String,
                 owner: String,
-                args: HashMap<String, OwnedValue>,
+                args: HashMap<String, OwnedVariant>,
             ) -> (String, String, String) {
                 let refused = |status: Status| (status.as_str().to_owned(), String::new(), String::new());
                 if let Err(status) = self.add_location_check(&volume, &owner, &args) {
@@ -1557,7 +1560,7 @@ macro_rules! gamedata_interface {
                 &self,
                 #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
                 location: String,
-                args: HashMap<String, OwnedValue>,
+                args: HashMap<String, OwnedVariant>,
             ) -> String {
                 let (shared, jobs, art) = (self.shared(), self.jobs(), self.art());
                 let folders = self.folders.clone();
@@ -1576,10 +1579,10 @@ macro_rules! gamedata_interface {
             async fn move_entries(
                 &self,
                 #[zbus(connection)] connection: &zbus::Connection,
-                filter: HashMap<String, OwnedValue>,
+                filter: HashMap<String, OwnedVariant>,
                 location: String,
                 owner: String,
-                args: HashMap<String, OwnedValue>,
+                args: HashMap<String, OwnedVariant>,
             ) -> (String, String) {
                 let asked = match self.move_check(&filter, &location, &owner, &args) {
                     Ok(Some(asked)) => asked,
@@ -1601,7 +1604,7 @@ macro_rules! gamedata_interface {
                 &self,
                 #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
                 id: String,
-                fix: HashMap<String, OwnedValue>,
+                fix: HashMap<String, OwnedVariant>,
             ) -> String {
                 let (shared, tables, art, folders) =
                     (self.shared(), self.tables(), self.art(), self.folders.clone());
@@ -1706,7 +1709,7 @@ macro_rules! gamedata_interface {
                 #[zbus(connection)] connection: &zbus::Connection,
                 volume: String,
                 owner: String,
-                args: HashMap<String, OwnedValue>,
+                args: HashMap<String, OwnedVariant>,
             ) -> (String, String) {
                 let args = match self.import_check(&volume, &owner, &args) {
                     Ok(args) => args,
@@ -1796,7 +1799,7 @@ gamedata_interface! {
         #[zbus(header)] header: zbus::message::Header<'_>,
         id: String,
         holder: String,
-    ) -> (String, Vec<(String, zbus::zvariant::OwnedFd)>) {
+    ) -> (String, Vec<(String, zbus::OwnedFd)>) {
         let holder = match holder_of(&header, &holder) {
             Ok(holder) => holder,
             Err(status) => return (status.as_str().to_owned(), Vec::new()),
@@ -1824,7 +1827,7 @@ gamedata_interface! {
     fn open_art(
         &self,
         ids: Vec<String>,
-    ) -> (String, Vec<(String, String, zbus::zvariant::OwnedFd)>) {
+    ) -> (String, Vec<(String, String, zbus::OwnedFd)>) {
         let covers = self
             .read()
             .and_then(|c| crate::art::covers(&c, &*self.art.tokens()?, ids));
@@ -1846,13 +1849,13 @@ gamedata_interface! {}
 mod tests {
     use super::*;
 
-    fn dict(pairs: &[(&str, Value<'static>)]) -> HashMap<String, OwnedValue> {
+    fn dict(pairs: &[(&str, Variant<'static>)]) -> HashMap<String, OwnedVariant> {
         pairs
             .iter()
             .map(|(k, v)| {
                 (
                     (*k).to_owned(),
-                    OwnedValue::try_from(v.try_clone().unwrap()).unwrap(),
+                    OwnedVariant::try_from(v.try_clone().unwrap()).unwrap(),
                 )
             })
             .collect()
@@ -1862,16 +1865,16 @@ mod tests {
     #[test]
     fn a_fix_is_one_key_and_a_string() {
         assert_eq!(
-            fix_of(&dict(&[("title", Value::from(" A "))])),
+            fix_of(&dict(&[("title", Variant::from(" A "))])),
             Ok(Fix::Title("A".into()))
         );
         for bad in [
             dict(&[]),
-            dict(&[("title", Value::from("A")), ("match", Value::from("m"))]),
-            dict(&[("title", Value::from(7u32))]),
+            dict(&[("title", Variant::from("A")), ("match", Variant::from("m"))]),
+            dict(&[("title", Variant::from(7u32))]),
             // ADR-048 A36: a system is SetSystem's.
-            dict(&[("system", Value::from("nes"))]),
-            dict(&[("region", Value::from("Europe"))]),
+            dict(&[("system", Variant::from("nes"))]),
+            dict(&[("region", Variant::from("Europe"))]),
         ] {
             assert_eq!(fix_of(&bad), Err(Status::InvalidArgument), "{bad:?}");
         }
@@ -2001,11 +2004,14 @@ mod tests {
             .on_wake(Box::new(move |w| told.lock().unwrap().push(w)));
         let take = || std::mem::take(&mut *woken.lock().unwrap());
         assert_eq!(
-            iface.set_setting_reply("artwork", &Value::Bool(false)),
+            iface.set_setting_reply("artwork", &Variant::Bool(false)),
             "ok"
         );
         assert_eq!(take(), [Work::ArtOff]);
-        assert_eq!(iface.set_setting_reply("artwork", &Value::Bool(true)), "ok");
+        assert_eq!(
+            iface.set_setting_reply("artwork", &Variant::Bool(true)),
+            "ok"
+        );
         assert_eq!(take(), [Work::ArtAll]);
         let sha = "b".repeat(40);
         iface.missed().insert("nes", &sha, ArtKind::Boxart);
@@ -2213,7 +2219,7 @@ mod tests {
     fn an_import_of_a_scan_asks_for_and_adds_only_the_chosen_systems() {
         use crate::testsupport::World;
         use ruya_romimport_wire::wire::{self, EntryKind, Message, Request};
-        use zbus::zvariant::{OwnedValue, Value};
+        use zbus::{OwnedVariant, Variant};
         let state = tempfile::tempdir().unwrap();
         let iface = iface_in(state.path());
         let now = Instant::now();
@@ -2221,12 +2227,12 @@ mod tests {
         let mut found = crate::scan::Summary::ended("ok", "");
         found.to_stage = [("nes".to_owned(), 500), (String::new(), 9000)].into();
         iface.scans().finish(&scan, found, now);
-        let args: HashMap<String, OwnedValue> = [
-            ("scan", Value::from(scan.clone())),
-            ("systems", Value::from(vec!["nes".to_owned()])),
+        let args: HashMap<String, OwnedVariant> = [
+            ("scan", Variant::from(scan.clone())),
+            ("systems", Variant::from(vec!["nes".to_owned()])),
         ]
         .into_iter()
-        .map(|(k, v)| (k.to_owned(), OwnedValue::try_from(v).unwrap()))
+        .map(|(k, v)| (k.to_owned(), OwnedVariant::try_from(v).unwrap()))
         .collect();
         let parsed = iface.import_check("v1", "p1", &args).unwrap();
 
@@ -2295,9 +2301,9 @@ mod tests {
         iface
             .scans()
             .finish(&first, crate::scan::Summary::ended("ok", ""), now);
-        let args: HashMap<String, OwnedValue> = [("scan", Value::from(first.clone()))]
+        let args: HashMap<String, OwnedVariant> = [("scan", Variant::from(first.clone()))]
             .into_iter()
-            .map(|(k, v)| (k.to_owned(), OwnedValue::try_from(v).unwrap()))
+            .map(|(k, v)| (k.to_owned(), OwnedVariant::try_from(v).unwrap()))
             .collect();
         let parsed = iface.import_check("v1", "p1", &args).unwrap();
         iface.scans().start(&stick(), now).unwrap();

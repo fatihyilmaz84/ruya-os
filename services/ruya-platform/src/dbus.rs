@@ -710,9 +710,9 @@ pub async fn watch_names(connection: Connection, core: Shared) {
     let rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
-        .and_then(|b| b.interface("org.freedesktop.DBus"))
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .map(|b| b.build());
+        .interface("org.freedesktop.DBus")
+        .member("NameOwnerChanged")
+        .build();
     let Ok(rule) = rule else {
         return eprintln!("ruya-platform: cannot follow the bus's names");
     };
@@ -798,17 +798,13 @@ mod tests {
     /// `until` is there: every message's type and member, in the order they arrived.
     fn call<B>(core: &Shared, member: &str, flags: &[Flags], body: &B, until: &str) -> Vec<String>
     where
-        B: serde::Serialize + zbus::zvariant::DynamicType,
+        B: serde::Serialize + zbus::DynamicType,
     {
         let after = Arc::new(Executor::new());
         let read = async {
             let (served, called) = Channel::pair();
             let guid = zbus::Guid::generate();
-            let end = |socket| {
-                Builder::authenticated_socket(socket, guid.clone())
-                    .expect("socket")
-                    .p2p()
-            };
+            let end = |socket| Builder::authenticated_socket(socket, guid.clone()).p2p();
             let caller = end(called).build().await.expect("the caller's end");
             let checks = Checks {
                 enforce: false,
@@ -820,16 +816,13 @@ mod tests {
             let iface = ManageIface::new(core.clone(), checks, gd, apps, after.clone());
             let _served = end(served)
                 .serve_at(OBJECT_PATH, iface)
-                .expect("serves")
                 .build()
                 .await
                 .expect("the service's end");
             let mut messages = MessageStream::from(&caller);
-            let mut message = Message::method_call(OBJECT_PATH, member)
-                .and_then(|m| m.interface(MANAGE))
-                .expect("a call");
+            let mut message = Message::method_call(OBJECT_PATH, member).interface(MANAGE);
             for flag in flags {
-                message = message.with_flags(*flag).expect("a flag");
+                message = message.with_flags(*flag);
             }
             let message = message.build(body).expect("builds");
             caller.send(&message).await.expect("sends");
@@ -881,7 +874,7 @@ mod tests {
 
     #[test]
     fn answer_access_replies_before_its_notices() {
-        for flags in [&[][..], &[Flags::NoReplyExpected][..]] {
+        for flags in [&[][..], &[Flags::NO_REPLY_EXPECTED][..]] {
             let (t, apps) = setup(&[(1, crate::door::tests::APP, "1")]);
             let opened = t.request(&apps[0], "system", &sys("snes"));
             t.notices();

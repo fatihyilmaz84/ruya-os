@@ -180,12 +180,12 @@ fn answer(args: &[String]) -> Result<(), Box<dyn Error>> {
                     &(),
                 )
                 .await?;
-            let (status, list): (String, Vec<HashMap<String, zbus::zvariant::OwnedValue>>) =
+            let (status, list): (String, Vec<HashMap<String, zbus::OwnedVariant>>) =
                 reply.body().deserialize()?;
             if status != "ok" {
                 return Err(format!("ListAccessRequests: {status}").into());
             }
-            let text = |r: &HashMap<String, zbus::zvariant::OwnedValue>, k: &str| {
+            let text = |r: &HashMap<String, zbus::OwnedVariant>, k: &str| {
                 r.get(k)
                     .and_then(|v| <&str>::try_from(&**v).ok())
                     .unwrap_or_default()
@@ -231,7 +231,7 @@ fn answer(args: &[String]) -> Result<(), Box<dyn Error>> {
 /// Calls `member` of the control interface and prints its status.
 fn control<B>(member: &str, body: B) -> Result<(), Box<dyn Error>>
 where
-    B: serde::Serialize + zbus::zvariant::DynamicType,
+    B: serde::Serialize + zbus::DynamicType,
 {
     println!("{}", control_status(member, body)?);
     Ok(())
@@ -240,7 +240,7 @@ where
 /// Calls `member` of the control interface and returns its status.
 fn control_status<B>(member: &str, body: B) -> Result<String, Box<dyn Error>>
 where
-    B: serde::Serialize + zbus::zvariant::DynamicType,
+    B: serde::Serialize + zbus::DynamicType,
 {
     futures_lite::future::block_on(async {
         let conn = Connection::session().await?;
@@ -341,14 +341,14 @@ mod serve {
         let saves_announced = objects.saves.announced();
 
         futures_lite::future::block_on(after.run(async {
-            let connection = zbus::connection::Builder::session()?
+            let connection = zbus::connection::Builder::session()
                 .method_timeout(Duration::from_secs(10))
-                .serve_at(OBJECT_PATH, objects.lifecycle)?
-                .serve_at(OBJECT_PATH, objects.manage)?
-                .serve_at(OBJECT_PATH, objects.roms)?
-                .serve_at(OBJECT_PATH, objects.roms_manage)?
-                .serve_at(OBJECT_PATH, objects.saves_manage)?
-                .serve_at(MOCK_PATH, objects.control)?
+                .serve_at(OBJECT_PATH, objects.lifecycle)
+                .serve_at(OBJECT_PATH, objects.manage)
+                .serve_at(OBJECT_PATH, objects.roms)
+                .serve_at(OBJECT_PATH, objects.roms_manage)
+                .serve_at(OBJECT_PATH, objects.saves_manage)
+                .serve_at(MOCK_PATH, objects.control)
                 .build()
                 .await?;
             // The recipe needs the caller's pidfd: a bus that gives none makes every caller
