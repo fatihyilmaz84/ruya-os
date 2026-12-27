@@ -596,6 +596,7 @@ fmt_run() { # <step> <bug, or ""> [partitions before]
     head -c 8388608 /dev/zero > "$run/dev/sdb"; echo 5 > "$run/sys/block/sdb/diskseq"
     : > "$run/sys/block/sdb/device/delete"; : > "$run/sys/class/scsi_host/host0/scan"
     printf '{"there": true, "mounted": true, "seq": 5, "token": "t", "parts": %s, "uuid": "OLD-1", "label": "Küçük İş", "format": {"state": "idle", "drive": "", "reason": "", "erased": false, "volume": ""}}' "${3:-1}" > "$run/state.json"
+    echo "Monitoring bus message stream." > "$run/storage-signals.log"   # what a run before this one left
     FMT="$run" FAKE_BUG="$2" STORAGE_VENDOR="$run/vendor" STORAGE_DEV="$run/dev" STORAGE_SYS="$run/sys" CHECK_TMP="$run" STORAGE_MOUNTED_TRIES=2 STORAGE_FORMAT_TRIES=2 \
         PYTHONIOENCODING=utf-8 PATH="$fmt/bin:$PATH" bash "$here/vm-storage-check.sh" "$1" 2>&1
 }
