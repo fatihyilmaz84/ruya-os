@@ -205,10 +205,11 @@ pub fn state(os: &FakeOs) -> State {
     State::parse(bytes).expect("the status file parses")
 }
 
-/// Nothing of the package ran in a prefix that is not recorded, or whose saves are in the backup.
+/// Nothing of the package ran in a prefix that is not recorded, that is being made, or whose saves
+/// are in the backup.
 pub fn assert_nothing_started(os: &FakeOs, why: &str) {
     let recorded = os.read(STATE).and_then(State::parse).unwrap_or_default();
-    if recorded.epoch.is_none() || recorded.backup_of.is_some() {
+    if recorded.epoch.is_none() || recorded.backup_of.is_some() || recorded.making.is_some() {
         let of_package = |c: &Command| c.argv.join(" ").contains("/app/payload");
         assert!(!os.runs.iter().any(of_package), "{why}: {:?}", os.runs);
     }

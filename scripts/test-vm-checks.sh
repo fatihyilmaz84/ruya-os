@@ -5141,7 +5141,7 @@ expect_contains "launch-windows cut rebuild step: a removed backup FAILs" "$(lwc
 expect_contains "launch-windows cut rebuild step: no save to begin with stops the step" "$(lwc_run nosave)" "rc=1 fail=1"
 grep -qx '    launch_windows_cut "$app" 6 "$data" "$want" || return' "$here/vm-play-check.sh" && pass "launch-windows runs the cut rebuild step" || fail "launch_windows_checks does not call launch_windows_cut"
 # RUY-2351: the Stop while GE-Proton fills a prefix that was deleted, then a start that makes it again.
-lwh_run() { # <good|recorded|late|noline|other>: the step's output, then its exit code
+lwh_run() { # <good|recorded|nomark|late|noline|other>: the step's output, then its exit code
     local w="$tmp/lwh" m="$1"
     rm -rf "$w"; mkdir -p "$w/data/.ruya-play" "$w/data/proton/pfx/drive_c"
     echo '{"epoch": 1, "setup_done": ["first-run"], "runner": {"source": "system", "family": "f", "version": "1"}, "game_build": 5}' > "$w/done.json"
@@ -5156,7 +5156,8 @@ lwh_run() { # <good|recorded|late|noline|other>: the step's output, then its exi
             [ "$m" = late ] || mkdir -p "$w/data/proton/pfx/drive_c"
             case "$2$m" in
                 7recorded) : ;;
-                7* | 8other) echo '{"epoch": null, "setup_done": []}' > "$w/data/.ruya-play/state.json" ;;
+                7nomark) echo '{"epoch": null, "setup_done": []}' > "$w/data/.ruya-play/state.json" ;;
+                7* | 8other) echo '{"epoch": null, "making": "proton/pfx", "setup_done": []}' > "$w/data/.ruya-play/state.json" ;;
                 *) cp "$w/done.json" "$w/data/.ruya-play/state.json" ;;
             esac
         }
@@ -5171,6 +5172,7 @@ got="$(lwh_run good)"
 [ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && echo "$got" | grep -qx "PASS: Proton's extra start took 7.0 s" && [ "$(tr '\n' ',' < "$tmp/lwh/log")" = 'start 7 proton=gone,stop 7,start 8 proton=there,exit 8 600 0 quit,' ] \
     && pass "launch-windows half prefix step: a Stop with no epoch recorded, then a start that records it, and the time of the extra start" || fail "launch-windows half prefix step: '$got', calls '$(tr '\n' ',' < "$tmp/lwh/log")'"
 expect_contains "launch-windows half prefix step: a half made prefix that is recorded FAILs" "$(lwh_run recorded)" "FAIL: after the Stop the status file says 'epoch=1 "
+expect_contains "launch-windows half prefix step: a half made prefix without the mark FAILs" "$(lwh_run nomark)" "FAIL: after the Stop the status file says 'epoch=none setup_done= runner=none'"
 expect_contains "launch-windows half prefix step: no prefix within 300 s FAILs" "$(lwh_run late)" "FAIL: no $tmp/lwh/data/proton/pfx/drive_c within 300 s"
 expect_contains "launch-windows half prefix step: a second start that records nothing FAILs" "$(lwh_run other)" "FAIL: the status file after the second start says 'epoch=none "
 expect_contains "launch-windows half prefix step: a journal without the time FAILs" "$(lwh_run noline)" "FAIL: the journal does not say how long"
@@ -5261,7 +5263,7 @@ lww_run() { # <good|other|zero|proton|crash|recorded>: the step's output, then i
         start_app() {
             echo "start $2" >> "$w/log"
             mkdir -p "$w/data/prefix/drive_c"
-            if [ "$2" = 9 ] && [ "$m" != recorded ]; then echo '{"epoch": null}' > "$w/data/.ruya-play/state.json"; return; fi
+            if [ "$2" = 9 ] && [ "$m" != recorded ]; then echo '{"epoch": null, "making": "prefix"}' > "$w/data/.ruya-play/state.json"; return; fi
             cp "$w/done.json" "$w/data/.ruya-play/state.json"; cp "$w/system.reg" "$w/data/prefix/"
         }
         stop_wait() { echo "stop $2" >> "$w/log"; }

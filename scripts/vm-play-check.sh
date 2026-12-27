@@ -992,6 +992,7 @@ runner = "none" if r is None else "%s/%s/%s" % (r.get("source"), r.get("family")
 game = "" if state.get("game_build") is None else " game=%s" % state.get("game_build")
 epoch = "none" if state.get("epoch") is None else state.get("epoch")
 pending = "" if state.get("backup_of") is None else " backup_of=%s" % state.get("backup_of")
+pending += "" if state.get("making") is None else " making=%s" % state.get("making")
 print("epoch=%s setup_done=%s runner=%s%s%s" % (epoch, ",".join(state.get("setup_done", [])), runner, game, pending))
 PY
 }
@@ -1913,7 +1914,7 @@ PY
 }
 
 # stop_half <app> <n> <data> <prefix> (RUY-2351): start <n> of <app>, whose prefix is not there, stopped as soon as the
-# runner makes it: the prefix is there and the status file does not record it.
+# runner makes it: the prefix is there, and the status file says that it is being made and has no epoch.
 stop_half() {
     local app="$1" n="$2" data="$3" pfx="$4" got
     [ ! -e "$pfx" ] || { bad "$pfx is there before the start"; return 1; }
@@ -1922,8 +1923,8 @@ stop_half() {
     stop_wait "$app" "$n" "a Stop while the prefix is filled" || return 1
     got="$(launcher_state "$data/.ruya-play/state.json")"
     case "$got" in
-        "epoch=none "*) ok "the half made prefix is not recorded: $got" ;;
-        *) bad "after the Stop the status file says '$got', want no epoch (or the Stop came after the prefix was complete)"; return 1 ;;
+        "epoch=none "*" making=${pfx#"$data/"}") ok "the half made prefix is not recorded: $got" ;;
+        *) bad "after the Stop the status file says '$got', want no epoch and the prefix in the making (or the Stop came after the prefix was complete)"; return 1 ;;
     esac
 }
 

@@ -8,6 +8,8 @@ use crate::door::{
     SCOPE_HASH, SCOPE_HELD,
 };
 use crate::os::{Command, Exit, Kind, LaunchOs, MAX_COPY_DEPTH};
+use crate::supervise;
+use crate::windows::Server;
 use ruya_fs::Dir;
 use std::collections::HashMap;
 use std::future::Future;
@@ -180,6 +182,25 @@ impl LaunchOs for LinuxOs {
             }
         }
         Ok((last, start.elapsed()))
+    }
+
+    fn run_to_server_end(
+        &mut self,
+        cmds: &[Command],
+        server: &Server,
+        timeout: Duration,
+    ) -> io::Result<(Exit, Duration)> {
+        let start = Instant::now();
+        // Before the first program: the server leaves its parent, and only then stays below us.
+        supervise::become_reaper()?;
+        let ended = self.run(cmds, timeout).and_then(|(exit, _)| {
+            let over = exit != Exit::Code(0) || supervise::server_gone(server, start + timeout)?;
+            Ok(if over { exit } else { Exit::TimedOut })
+        });
+        if !matches!(ended, Ok(Exit::Code(0))) {
+            supervise::end_children();
+        }
+        ended.map(|exit| (exit, start.elapsed()))
     }
 
     fn inherit(&mut self, fds: &[i32]) -> io::Result<()> {

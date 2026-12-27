@@ -15,8 +15,8 @@
 //!   `WINEDEBUG` ([`WINE_ERRORS`]) unless `WINEDEBUG` or `PROTON_LOG` is set already.
 //! * **Prefix** (wine, proton): `runner::prefix_dir`. A missing prefix is created from
 //!   `run.prefix.template` (copied, then `dosdevices`), else by the runner; a prefix made for a
-//!   lower `run.prefix.epoch` is rebuilt with the `prefix:` saves kept. A wine prefix then
-//!   gets [`WINE_NO_HIDRAW`], before any setup step, unless the status file says it has it.
+//!   lower `run.prefix.epoch` is rebuilt with the `prefix:` saves kept. In each prefix made so a first
+//!   program runs before any setup step: [`WINE_NO_HIDRAW`] or [`PROTON_FIRST`].
 //! * **Setup:** a `once` step runs when this prefix has not done it; a step without `once` runs at
 //!   every launch.
 //! * **Game tree** (`run.writable`, ADR-040): `${game}` is `${data}/.ruya-play/game`, which
@@ -106,7 +106,8 @@ pub enum Action {
         work: PrefixWork,
         /// The first program that runs in it, and for wine `wineserver -w` after it: while they run
         /// the runner fills the prefix (or brings the template's up to date). Only when they ended
-        /// with 0 is the prefix complete; nothing of the package starts in one that is not.
+        /// with 0 and the server ([`Plan::server`]) is gone is the prefix complete; nothing of the
+        /// package starts in one that is not.
         complete: Vec<Command>,
     },
     /// Run a setup step.
@@ -118,7 +119,8 @@ pub enum Action {
 pub struct PrefixWork {
     /// The package's `run.prefix.epoch`.
     pub epoch: u64,
-    /// None: there is no prefix, a new one is created (from the template when the package has one).
+    /// None: there is no prefix, or only what the launcher left of one it was making: that goes, and
+    /// a new one is created (from the template when the package has one).
     pub rebuild: Option<Rebuild>,
 }
 
@@ -281,14 +283,16 @@ fn names_rom(args: &[String]) -> bool {
 /// prefix that is recorded and up to date.
 ///
 /// The status file decides before the folder does (RUY-2350): while it has a backup, the saves are
-/// there and not in the prefix, so a missing prefix is a rebuild to end, not a new game. And a
-/// folder without a record is a prefix a cut or a failure left half made (RUY-2351).
+/// there and not in the prefix, so a missing prefix is a rebuild to end, not a new game. A prefix
+/// the launcher was making when it was cut or failed is made anew: nothing in it is a save, and one
+/// of its files may be cut off (RUY-2351). A folder without either record is one whose status file
+/// was lost, and saves may be in it.
 fn prefix_work(m: &Manifest, state: &State, prefix_exists: bool) -> Option<PrefixWork> {
-    runner::prefix_rel(&m.run.runner)?;
+    let rel = runner::prefix_rel(&m.run.runner)?;
     let epoch = m.run.prefix.as_ref().map_or(0, |p| p.epoch);
     let from = match (state.backup_of, state.epoch) {
         (Some(from), _) => from,
-        (None, _) if !prefix_exists => {
+        (None, _) if !prefix_exists || state.making.as_deref() == Some(rel) => {
             return Some(PrefixWork {
                 epoch,
                 rebuild: None,

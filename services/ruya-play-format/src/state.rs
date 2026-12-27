@@ -131,6 +131,11 @@ pub struct State {
     /// program of the package ran since, and the prefix, whether it is there or not, is made again
     /// from it. It decides before the presence of the prefix does (RUY-2350).
     pub backup_of: Option<u64>,
+    /// The prefix below `${data}` (`prefix`, `proton/pfx`) that the launcher is making: written
+    /// before its first change there, cleared with the record that it is complete. No program of the
+    /// package ran in it since, so what is in it is the launcher's and the runner's, perhaps cut
+    /// off, and no save (RUY-2351). None in a file that was lost or damaged: then saves may be there.
+    pub making: Option<String>,
     /// The `once` setup steps done for this prefix.
     pub setup_done: Vec<String>,
     /// The last setup step that failed, until a launch passes every step.
@@ -192,11 +197,19 @@ fn failure_of(v: &Value) -> Option<SetupFailure> {
 }
 
 impl State {
+    /// The launcher starts to make the prefix at `rel`: until [`Self::prefix_done`] there is no
+    /// complete one, and nothing of the player's is in it.
+    pub fn prefix_begun(&mut self, rel: &str) {
+        self.epoch = None;
+        self.making = Some(rel.to_string());
+    }
+
     /// The prefix was made (again) for `epoch`, is complete and is on disk: it is the copy of the
     /// saves that counts, and no setup step ran in it yet.
     pub fn prefix_done(&mut self, epoch: u64) {
         self.epoch = Some(epoch);
         self.backup_of = None;
+        self.making = None;
         self.setup_done.clear();
     }
 
@@ -221,6 +234,7 @@ impl State {
                 epoch => Some(epoch.as_u64()?),
             },
             backup_of: o.get("backup_of").and_then(Value::as_u64),
+            making: text(o.get("making")),
             setup_done,
             setup_failed: o.get("setup_failed").and_then(failure_of),
             launch_failed: o.get("launch_failed").and_then(code_of),
@@ -244,6 +258,7 @@ impl State {
             "format": FORMAT,
             "epoch": self.epoch,
             "backup_of": self.backup_of,
+            "making": self.making,
             "setup_done": self.setup_done,
             "setup_failed": failed,
             "launch_failed": self.launch_failed.as_ref().map(|code| json!({"code": code})),
@@ -284,6 +299,7 @@ mod tests {
         let s = State {
             epoch: Some(3),
             backup_of: Some(2),
+            making: Some("proton/pfx".into()),
             setup_done: vec!["vcredist".into()],
             setup_failed: Some(SetupFailure {
                 step: "dx".into(),
@@ -328,6 +344,9 @@ mod tests {
             game_build: Some(4),
             ..State::default()
         };
+        s.prefix_begun("prefix");
+        assert_eq!((s.epoch, s.backup_of), (None, Some(1)));
+        assert_eq!(s.making.as_deref(), Some("prefix"));
         s.prefix_done(2);
         let want = State {
             epoch: Some(2),
