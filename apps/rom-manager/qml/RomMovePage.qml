@@ -239,6 +239,6 @@ RomPage {
         anchors.fill: parent
         u: page.u
         list: chooser
-        detail: qsTr("%Ln chosen game(s) will no longer be chosen.", "", count)
+        detail: qsTr("%Ln game(s) chosen. If you leave, this choice is lost.", "", said)
     }
 }

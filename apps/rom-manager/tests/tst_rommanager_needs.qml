@@ -893,7 +893,7 @@ Item {
             press(Qt.Key_Escape)
             const card = findChild(app, "needsLeave")
             tryCompare(card, "shown", true)
-            compare([card.detail, hintTexts(app)], ["1 chosen file will no longer be chosen.", "Select|Back"])
+            compare([card.detail, hintTexts(app)], ["1 file chosen. If you leave, this choice is lost.", "Select|Keep choosing"])
             verify(card.safeButton.activeFocus)
             press(Qt.Key_Return)
             tryCompare(card, "shown", false)
@@ -913,6 +913,19 @@ Item {
             compare(app.page.chosenCount, 3)
             press(Qt.Key_Escape)
             tryVerify(() => !app.pushed, 1000, "left at once")
+        }
+        // Every file, one by one, is work done by hand: it asks.
+        function test_leaving_with_every_file_chosen_one_by_one_asks() {
+            putFiles(2)
+            const app = openNeeds()
+            tryVerify(() => row(app, 1).activeFocus)
+            press(Qt.Key_Return)
+            press(Qt.Key_Down)
+            press(Qt.Key_Return)
+            compare(app.page.chosenCount, 2)
+            press(Qt.Key_Escape)
+            tryCompare(findChild(app, "needsLeave"), "shown", true)
+            compare(findChild(app, "needsLeave").detail, "2 files chosen. If you leave, this choice is lost.")
         }
 
         // Not an admin: known from the refusal; the rows are facts, the buttons dimmed, the line says why, from the start next time.

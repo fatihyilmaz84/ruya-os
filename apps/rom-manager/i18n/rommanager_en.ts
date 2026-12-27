@@ -82,7 +82,7 @@
 <context>
     <name>RomChoice</name>
     <message>
-        <location filename="../qml/RomChoice.qml" line="+80"/>
+        <location filename="../qml/RomChoice.qml" line="+82"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -105,7 +105,7 @@
         <translation>Choose</translation>
     </message>
     <message>
-        <location line="+269"/>
+        <location line="+271"/>
         <source>%1 · %2</source>
         <comment>How many are chosen, then how large they are</comment>
         <translation>%1 · %2</translation>
@@ -650,7 +650,7 @@
 <context>
     <name>RomLeaveCard</name>
     <message>
-        <location filename="../qml/RomLeaveCard.qml" line="+18"/>
+        <location filename="../qml/RomLeaveCard.qml" line="+21"/>
         <source>Leave this list?</source>
         <translation>Leave this list?</translation>
     </message>
@@ -799,10 +799,10 @@
     </message>
     <message numerus="yes">
         <location line="+35"/>
-        <source>%Ln chosen game(s) will no longer be chosen.</source>
+        <source>%Ln game(s) chosen. If you leave, this choice is lost.</source>
         <translation>
-            <numerusform>%Ln chosen game will no longer be chosen.</numerusform>
-            <numerusform>%Ln chosen games will no longer be chosen.</numerusform>
+            <numerusform>%Ln game chosen. If you leave, this choice is lost.</numerusform>
+            <numerusform>%Ln games chosen. If you leave, this choice is lost.</numerusform>
         </translation>
     </message>
 </context>
@@ -1046,10 +1046,10 @@
     </message>
     <message numerus="yes">
         <location line="+56"/>
-        <source>%Ln chosen file(s) will no longer be chosen.</source>
+        <source>%Ln file(s) chosen. If you leave, this choice is lost.</source>
         <translation>
-            <numerusform>%Ln chosen file will no longer be chosen.</numerusform>
-            <numerusform>%Ln chosen files will no longer be chosen.</numerusform>
+            <numerusform>%Ln file chosen. If you leave, this choice is lost.</numerusform>
+            <numerusform>%Ln files chosen. If you leave, this choice is lost.</numerusform>
         </translation>
     </message>
     <message>

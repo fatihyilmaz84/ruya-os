@@ -1025,7 +1025,8 @@ Item {
         function test_leaving_asks_only_with_games_chosen_by_hand_data() {
             return [{ tag: "none chosen", rows: [], asks: false },
                     { tag: "All games", rows: [0], asks: false },
-                    { tag: "one game", rows: [1], asks: true }]
+                    { tag: "one game", rows: [1], asks: true },
+                    { tag: "every game one by one", rows: [1, 2, 3], asks: true, detail: "3 games chosen. If you leave, this choice is lost." }]
         }
         function test_leaving_asks_only_with_games_chosen_by_hand(data) {
             shelf(3)
@@ -1043,9 +1044,9 @@ Item {
                 return
             }
             tryCompare(card, "shown", true)
-            compare([app.stack.length, card.title, card.detail], [3, "Leave this list?", "1 chosen game will no longer be chosen."])
+            compare([app.stack.length, card.title, card.detail], [3, "Leave this list?", data.detail ?? "1 game chosen. If you leave, this choice is lost."])
             verify(card.safeButton.activeFocus)
-            compare([card.safeButton.text, card.confirmButton.text, hints(app)], ["Keep choosing", "Leave", "Select|Back"])
+            compare([card.safeButton.text, card.confirmButton.text, hints(app)], ["Keep choosing", "Leave", "Select|Keep choosing"])
             // Keep choosing, by the button and by Back.
             for (const key of [Qt.Key_Return, Qt.Key_Escape]) {
                 if (!card.shown)
@@ -1053,7 +1054,7 @@ Item {
                 tryCompare(card, "shown", true)
                 keyClick(key)
                 tryCompare(card, "shown", false)
-                compare([app.stack.length, page.choice.chosenCount], [3, 1])
+                compare([app.stack.length, page.choice.chosenCount], [3, data.rows.length])
                 tryVerify(() => page.choice.list.activeFocus)
             }
             keyClick(Qt.Key_Escape)
@@ -1105,6 +1106,7 @@ Item {
             tryCompare(card, "shown", true)
             RomsManage.mockRemove([ids[0]])
             tryCompare(card, "shown", false)
+            compare([page.choice.chosenCount, card.detail], [0, "1 game chosen. If you leave, this choice is lost."], "as it fades")
             compare(app.stack.length, 3)
             tryVerify(() => page.choice.list.activeFocus)
         }

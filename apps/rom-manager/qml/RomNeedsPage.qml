@@ -381,6 +381,6 @@ RomPage {
         anchors.fill: parent
         u: page.u
         list: choice
-        detail: qsTr("%Ln chosen file(s) will no longer be chosen.", "", count)
+        detail: qsTr("%Ln file(s) chosen. If you leave, this choice is lost.", "", said)
     }
 }

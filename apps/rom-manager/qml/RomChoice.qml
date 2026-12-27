@@ -24,6 +24,7 @@ import RuyaKit
 //   chosen, all       the chosen ids; "all" is every id, or with `allIsOne` one choice of its own (`all`): the caller then acts
 //                     on the whole set and names no id, and A on one row ends it and chooses that row alone
 //   limit             the most ids that can be chosen one by one, 0 for any number; one more is `limitReached()`
+//   byHand            what is chosen was put together row by row: not by the one press on the row for all of them
 //   total             how many there are in all: the rows that have been read, or what the page knows of a longer list
 //   noteOf(id)        { text, color } in place of a row's detail, or null
 //   clear()           nothing is chosen any more
@@ -63,6 +64,7 @@ Item {
     property var rows: []
     property var chosen: ({})
     property bool all: false
+    property bool byHand: false
     readonly property int files: Math.max(0, rows.length - 1)
     readonly property int chosenCount: all ? total : Object.keys(chosen).length
     readonly property bool canAct: chosenCount > 0 && !settled
@@ -196,12 +198,14 @@ Item {
             return
         }
         all = index === 0 && allIsOne && on
+        byHand = index > 0
         chosen = next
         toggled()
     }
 
     // Nothing is chosen any more.
     function clear() {
+        byHand = false
         all = false
         chosen = {}
         if (buttonFocused)
