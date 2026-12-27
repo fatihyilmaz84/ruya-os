@@ -1012,6 +1012,25 @@ Item {
             place_(false)                               // a list of now
             compare(InstallationText.romPlayReason(Library.item(quest)), "This game is no longer on SANDISK.")
         }
+        // A loose plug that the library never heard of: its list counts again after the wait, also for one game of several. A
+        // drive the library lists no games for has nothing to wait for.
+        function test_a_drive_that_was_gone_for_a_moment_settles() {
+            start()
+            pull()
+            quiet()
+            comeBack()
+            verify(!GameDrives.settling(place), "no games of it are listed")
+            shelve()
+            pull()
+            quiet()
+            comeBack()
+            verify(GameDrives.settling(place) && !GameDrives.returning(place))
+            Library.mockSetRomPlace([quest], place, false)      // e2 is still there
+            tryVerify(() => InstallationText.unavailable(Library.item(quest)))
+            compare(InstallationText.romPlayReason(Library.item(quest)), "Connect SANDISK to play this game.")
+            tryVerify(() => !GameDrives.settling(place), GameDrives.settleWait.interval + 2000)
+            compare(InstallationText.romPlayReason(Library.item(quest)), "This game is no longer on SANDISK.")
+        }
         // The library never has them back: it is waited for once, and then said as it is.
         function test_a_return_without_the_library_ends() {
             start()
@@ -1232,6 +1251,8 @@ Item {
                 if (name === longName) {
                     Library.mockAddRom(quest, longTitle + " (Europe)", "vectrex", "")
                     Library.mockSetRomPlace([quest], place, false)
+                    tryVerify(() => Library.item(quest).title.startsWith(longTitle))
+                    focusGame(quest)                    // the name has moved it: at 200 % its card may be out of view
                     tryVerify(() => gameCard()?.title.startsWith(longTitle) && gameCard().detail !== "")
                     for (const shot of tc.looks) {
                         look(shot)

@@ -142,7 +142,11 @@ QtObject {
         return returning(location) || unsettled.includes(location)
     }
     function cameBack(locations) {
-        unsettled = unsettled.concat(locations.filter(l => !unsettled.includes(l) && !missedByLibrary(l)))
+        const early = locations.filter(l => !unsettled.includes(l) && listedByLibrary(l) && !missedByLibrary(l))
+        if (early.length > 0) {
+            unsettled = unsettled.concat(early)
+            settleWait.restart()
+        }
         waitFor(locations)
     }
     function waitFor(locations) {
@@ -152,10 +156,15 @@ QtObject {
         comingBack = comingBack.concat(waiting)
         backWait.restart()
     }
+    function gamesOn(location) {
+        return [].concat(...Library.items.map(i => (i.installations ?? []).filter(n => n.location === location)))
+    }
+    function listedByLibrary(location) {
+        return gamesOn(location).length > 0
+    }
     // The library lists games of this location, and not one of them can be played.
     function missedByLibrary(location) {
-        const games = [].concat(...Library.items.map(i => (i.installations ?? []).filter(n => n.location === location)))
-        return games.length > 0 && games.every(n => n.available === false)
+        return listedByLibrary(location) && gamesOn(location).every(n => n.available === false)
     }
     function askLibrary() {
         stillComing(comingBack.filter(missedByLibrary))
@@ -171,6 +180,11 @@ QtObject {
     property Timer backWait: Timer {
         interval: 5000      // token-ok: how long the library is waited for, no animation
         onTriggered: self.stillComing([])
+    }
+    // The library may never have missed them: after the same wait its list is of now, and a game that is gone is called gone.
+    property Timer settleWait: Timer {
+        interval: self.backWait.interval
+        onTriggered: self.unsettled = []
     }
     function stateOf(volume) {
         return statesFailed ? "failed" : driveStates[volume] ?? ""
