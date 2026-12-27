@@ -2014,3 +2014,72 @@ Amends ADR-028's Rejected list by the owner's answer of 2026-12-23: a player's i
 - Root: it could call every admin method on the bus.
 - Group `disk`: it opens the system disk.
 - The rule with a written limit: there is an affordable boundary.
+
+### ADR-071 — Storage drives: the console owns whole internal drives, one service keeps the list — *Accepted (architect, 2026-12-27; owner decision of the same day); to be built in RUY-2385 to RUY-2403*
+
+*Context.* The owner wants an admin to use a second or third internal drive for ROMs, `.play` packages and Store games, chosen at install. Today internal disks are never mounted, ADR-070 keeps the eraser out of them, and every service assumes one Flatpak installation. `ruya-devices` runs as `ruya-shell`, so it may not decide what is mounted executable.
+
+*Decision.*
+1. **What it is.** A storage drive is a whole internal disk that RuyaOS erased and set up: GPT, one partition with RuyaOS's own type GUID, XFS with reflinks.
+   - The file system is made 64 MiB smaller than its partition. XFS cannot shrink, and LUKS needs that room to be added in place later.
+   - A drive with data is never used without erasing it. The one exception is a drive RuyaOS set up itself (point 9).
+   - "Internal" means: not removable, not USB or SD, and no parent device the kernel calls removable (Thunderbolt). Everything else is refused in this version.
+2. **Identity.** Each drive has a 32-hex id, in the console's list and in `ruyaos-storage.json` on the drive.
+   - The list also holds the partition UUID, the file system UUID, the disk's serial or WWN, and `encrypted` (false today).
+   - A drive is mounted only when all of them match and the disk is internal. The marker is compared after the mount and before anything is announced. Any difference gives state `different`, and nothing on the drive is used.
+   - A drive on the list has the same trust as the console's own unencrypted disk. Whoever opens the case can change both.
+3. **Encryption** follows the system disk: when Phase 6 encrypts that one, storage drives get LUKS2 sealed to the same TPM. Until then none is offered. A key file beside an unencrypted system would protect nothing.
+4. **Who erases.** `ruya-drive-format` (ADR-070) stays the only eraser, with the same protocol, `diskseq` check, `O_EXCL` and own PIN check. Its request gains `use`: `stick` (removable, exFAT) or `storage` (internal, XFS). The helper decides the disk's class itself.
+   - ADR-070 point 2 is amended. The udev rule gives group `ruya-drives` to a disk only when a small root program, run by udev, has shown that nothing of `/`, `/sysroot`, `/var`, `/boot`, the ESP, the disk the firmware started from, or a swap is on it, also through dm, LUKS and RAID. Not knowing means no group.
+   - So the system's disk is closed by the kernel, also to a taken-over helper and also when the console starts from USB.
+   - The helper repeats that check, and `O_EXCL` refuses a disk any part of which is in use.
+5. **One owner of the list: `ruya-storage`, `org.ruyaos.Storage1`,** a system service.
+   - It runs as root with `CAP_CHOWN` only and no network. It has PID 1 make the mounts (transient mount units). Whoever may ask PID 1 for that is as good as root, so the service stays small, parses nothing from a drive but the bounded marker, and takes no path or option from a caller.
+   - It drives the set-up. The shell calls `Prepare` with the admin and the PIN, the helper checks them, and only the UUID the helper reports is entered in the list. A compromised shell cannot enter a drive.
+   - `Use` and `Release` need an admin and the PIN too, checked with `VerifyAdmin`. `SetDefault` and `Rename` need an admin and no PIN: they lose nothing, and a second PIN right after a set-up teaches people to type it without reading.
+6. **The contract.** `ListDrives` gives `id`, `name`, `disk`, `state` (`ready`, `read-only`, `missing`, `different`, `damaged`), `size`, `free`, `default`.
+   - "Full" is no state: `free` leaves out a 2 GiB reserve.
+   - Health stays Devices1's (SMART), joined by `disk`.
+   - The console itself is `internal`, GameData1's word, in every contract.
+   - Other calls: `ListCandidates` (with what is on each disk), `Prepare`, `Use`, `Rename`, `SetDefault`, `Release`, a job record and `DrivesChanged`. No path is on the bus.
+7. **Mounting.** `/var/lib/ruyaos/drives/<id>`, options `nosuid,nodev`, plus `noexec` until apps can be installed there (D9).
+   - No fstab line and no unit that boot depends on. `ruya-storage` starts early, mounts what is there and says ready after at most 5 s; a later drive is announced when it comes.
+   - store, play, gamedata and library are ordered after it and never require it. A missing, slow or broken drive delays or fails no boot and no greenboot check.
+   - Nothing is repaired without asking.
+   - The root folder gets its SELinux label at set-up and new files inherit it. A `context=` mount is not used.
+8. **What is on it.** `flatpak/` (root), `roms/` (0700, `ruya-gamedata`), `play-work/` (root), later `steam/<profile>/`. Saves, profiles, settings, runtimes, the ROM index and the device key stay on the console (ADR-020).
+9. **A drive from before a reinstall or from another console** is recognised by its partition type and offered as "Set up again (erase)" or "Keep the ROMs".
+   - Keeping needs an admin. Its ROMs are checked and filed by the existing check job.
+   - Its apps are removed and never run. The deployed metadata of a Flatpak decides its sandbox, so files another system could write are not trusted.
+10. **Flatpak.** One installation per drive, `ruya-<id>`. Its file in `/etc/flatpak/installations.d` exists only while the drive is mounted, and leftovers go at start. So nothing writes into an empty mount folder, and an update never sees a missing drive.
+    - `ruya_flatpak` reads the installations from there; no caller builds a path.
+    - An app id is in one installation only. An install that finds it elsewhere, also on a missing drive, is refused with `elsewhere`.
+    - Runtimes are installed on the console first, so an app on a drive never brings its own copy.
+    - An update goes where the app is. A missing drive's apps are skipped and said so.
+11. **A missing drive's titles** stay in the Library as unavailable, and in `InstalledApps` with `present` false. Records, choices, permissions and saves of such an app are never cleaned up. "Forget its games" is an explicit act.
+12. **Choosing the drive.** With one place nothing is shown. With two or more, each install surface has one row, "Install to: <drive>, <free>", with the console's default chosen, so A still installs at once. A choice holds for that install only.
+    - The default is set in Settings > Storage and starts as the console. It is never changed silently: without room, or with the drive missing, the row says so and offers the places that have room.
+    - The place is fixed when the job is queued. Whoever may install may choose; only an admin sets the default.
+    - The Store page, the package page and the shell's import sheet (also for the ROM Manager) use one component.
+13. **Moving.** Copy whole, verify, switch the record, then remove the source: ADR-048 A42.8's rule.
+    - ROMs keep their mover. Apps are pulled as the same OSTree commit, so ADR-064's choices stay valid.
+    - Refused while the title runs, updates or is held. While it moves it cannot start.
+    - A journal names the one valid copy at every step. After a power cut the start removes the other one.
+    - Only the current build moves; the kept older one is dropped, and the card says so.
+14. **Taking a drive out of use.** "Move everything back" (refused before it starts when there is no room), or "Leave it". Then unmount and forget. Nothing is erased.
+    - A drive whose SMART fails, or that turned read-only, takes no installs. When it is the default it stays the setting, and the row says "Takes no new games" (point 12: never changed silently). Its games still start, and the shell offers to move them off: what fits, last played first, with the number that stays behind said before it starts. A move off a drive that cannot be written ends when the record points to the new copy; the old one is left where it is and never counts again.
+    - An OS update does not touch the list. A factory reset (RUY-15) must name the drives and ask.
+15. **USB drives** keep A42 for ROMs: a folder on the player's own drive, owned by gamedata. They share only the id form and the shell's presentation. A USB games drive (RUY-139) will be a second class of storage drive in `Storage1`, with the owner's verification before the first start.
+
+*Consequences.* One service, one contract, one more use of the helper. A42.2 is amended: a storage drive is a location by itself, without AddLocation. ADR-056 stands: the collection keeps one owner.
+
+*Rejected.*
+- exFAT: no owners, modes or links, so no Flatpak.
+- ext4 or btrfs: no gain over the console's own XFS; ext4 has no reflinks, which `.play`'s commit needs.
+- A partition beside Windows: a partition editor and a boot risk for little.
+- `ruya-devices` as the owner: a compromised shell would decide what is mounted executable.
+- fstab or enabled mount units: boot would depend on a drive.
+- Group `disk` or a root eraser: both open the system disk.
+- Each service with its own list: four truths about one drive.
+- One LVM or btrfs pool: one broken drive loses everything, and the owner wants to choose.
+- Asking at every install: a question that is nearly always answered the same way.
