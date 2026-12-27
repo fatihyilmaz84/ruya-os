@@ -66,7 +66,7 @@ Item {
 
     function startAdminPin() {
         jobs.errorText = ""
-        if (pad.collectAdmin())
+        if (pad.collectAdmin(jobs.adminId))     // on the admin whose PIN was wrong
             jobs.pinStep = "pin"
         else
             jobs.fail(ProfileStatus.describe("not-allowed", 0, 0))
@@ -142,16 +142,20 @@ Item {
 
     Connections {
         target: Profiles
-        function onVerifyAdminFinished(adminId, status, attemptsLeft, retryAfterSecs) {
-            if (jobs.pinStep !== "working")
+        function onVerifyAdminFinished(id, status, attemptsLeft, retryAfterSecs) {
+            if (jobs.pinStep !== "working" || id !== jobs.adminId)
                 return
             jobs.pinStep = "idle"
             jobs.owner.toContent()
             if (status === "ok") {
                 jobs.start(jobs.about.installed ? "update" : "install")
+                jobs.adminId = ""
             } else {
                 Sfx.back()
-                jobs.fail(ProfileStatus.describe(status, attemptsLeft, retryAfterSecs))
+                const why = ProfileStatus.describe(status, attemptsLeft, retryAfterSecs)
+                // With several admins it says whose tries or wait these are.
+                const theirs = pad.listed && (status === "wrong-pin" || status === "locked-out")
+                jobs.fail(theirs ? Profiles.nameOf(id) + ": " + why : why)
             }
             jobs.adminPin = ""
         }

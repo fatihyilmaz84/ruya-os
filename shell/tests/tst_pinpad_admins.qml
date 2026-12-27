@@ -12,6 +12,7 @@ Item {
     height: 1080
 
     readonly property string longName: "Wilhelmina Alexandra Oosterhuis"       // 31 characters
+    readonly property string widest: "W".repeat(32)
 
     Component {
         id: screenComponent
@@ -31,6 +32,8 @@ Item {
                 hints: pinPad.modalHints
             }
             PinPad { id: pinPad; anchors.fill: parent; u: screen.u }
+            property alias over: overItem
+            Item { id: overItem }               // something above the pad that can have the focus
         }
     }
 
@@ -46,6 +49,7 @@ Item {
         SignalSpy { id: cancelledSpy; signalName: "cancelled" }
         SignalSpy { id: createdSpy; target: Profiles; signalName: "createFinished" }
         SignalSpy { id: answerSpy; target: Profiles; signalName: "verifyAdminFinished" }
+        SignalSpy { id: lockoutSpy; target: Profiles; signalName: "adminLockout" }
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
@@ -113,11 +117,12 @@ Item {
             Profiles.mockSetRole("p3", "admin")         // Sam has no PIN: no way in, so not a choice
             tryVerify(() => Profiles.profiles[2].role === "admin")
             answerSpy.clear()
+            lockoutSpy.clear()
             tc.pad.approve()
             onKeys()
             compare(title(), "Enter an admin's PIN")
             wait(0)
-            compare(answerSpy.count, 0, "the service is asked nothing before the PIN")
+            compare(answerSpy.count + lockoutSpy.count, 0, "the service is asked nothing before the PIN")
             keyClick(Qt.Key_Escape)
             verify(!tc.pad.shown)
             compare(cancelledSpy.count, 1)
@@ -287,6 +292,7 @@ Item {
             tryCompare(find("pinTitle"), "text", "Enter Hopper's PIN")
             compare(tc.pad.entered, "56")
             answerSpy.clear()
+            lockoutSpy.clear()
             Profiles.mockSetRole("p4", "standard")
             tryVerify(() => tc.pad.choosing, 1000, "who, again: a PIN half typed for her goes to nobody")
             onList("p1")
@@ -295,8 +301,71 @@ Item {
             keyClick(Qt.Key_Return)
             onKeys()
             compare(title(), "Enter Player One's PIN")
-            tryCompare(answerSpy, "count", 1)
-            compare(answerSpy.signalArguments[0][0], "p1", "the one who is gone was never verified")
+            tryCompare(lockoutSpy, "count", 1)
+            compare(lockoutSpy.signalArguments[0][0], "p1")
+            compare(answerSpy.count, 0, "the one who is gone was never verified")
+        }
+
+        // What the service says about another admin, late, is not about the one who is asked now.
+        function test_a_late_answer_of_another_admin_is_dropped() {
+            addAdmin("Grace", "5678")
+            tc.pad.approve()
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            type("56")
+            Profiles.verifyAdminFinished("p1", "ok", 0, 0)
+            onKeys()
+            compare(verifiedSpy.count, 0, "nobody approved")
+            Profiles.verifyAdminFinished("p1", "wrong-pin", 4, 0)
+            compare(message(), "")
+            Profiles.adminLockout("p1", 30)
+            verify(!tc.pad.locked)
+            compare(tc.pad.entered, "56")
+        }
+
+        // Something above the pad has the focus while the profiles change (the Hub, an admin elsewhere).
+        function test_a_change_of_the_profiles_takes_no_focus() {
+            addAdmin("Grace", "5678")
+            addAdmin("Lin", "9012")
+            tc.pad.approve()
+            tc.screen.over.forceActiveFocus()
+            Profiles.mockSetRole("p5", "standard")
+            tryCompare(find("pinAdmins"), "count", 2)
+            verify(tc.screen.over.activeFocus, "the list changed under it")
+            tc.pad.forceActiveFocus()
+            onList("p1")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            onKeys()
+            tc.screen.over.forceActiveFocus()
+            Profiles.mockSetRole("p4", "standard")
+            tryVerify(() => tc.pad.choosing)
+            verify(tc.screen.over.activeFocus, "the keys became the list under it")
+            tc.pad.forceActiveFocus()
+            onList("p1")
+        }
+
+        // 04 "PIN pad": the title does not move from one step to the next; a list that is too long moves it up.
+        function test_the_title_keeps_its_place() {
+            function y() { return find("pinTitle").mapToItem(tc.screen, 0, 0).y }
+            tc.pad.approve()
+            tryVerify(() => find("pinTitle").visible && y() > 0)
+            wait(50)
+            const at = y()
+            keyClick(Qt.Key_Escape)
+            addAdmin("Grace", "5678")
+            tc.pad.approve()
+            tryVerify(() => Math.abs(y() - at) < 1, 1000, "the list's title at " + y() + ", the keys' at " + at)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => Math.abs(y() - at) < 1, 1000)
+            keyClick(Qt.Key_Escape)
+            for (let i = 0; i < 6; ++i)
+                addAdmin("Admin " + i, "1111")          // eight rows
+            const bottom = Theme.bandBottom(tc.screen.height, tc.screen.u)
+            const list = find("pinAdmins")
+            tryVerify(() => Math.abs(list.mapToItem(tc.screen, 0, list.height).y - bottom) < 1, 1000, "as far as it must")
+            verify(y() < at)
+            verify(y() >= Theme.bandTop(tc.screen.height) - 1)
         }
 
         // The only admin, whose pad opened without a list, is replaced while it is up.
@@ -377,15 +446,21 @@ Item {
 
         function test_a_long_name_is_cut_and_not_the_words() {
             addAdmin(host.longName, "5678")
+            addAdmin(host.widest, "5678")
             DeviceSettings.language = "tr"
             tc.pad.approve()
             compare(title(), "Kimin PIN'i?")
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
+            tryCompare(find("pinTitle"), "text", host.longName + " profilinin PIN'ini girin", 1000, "it fits whole")
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
             tryVerify(() => title().includes("…"), 1000, title())
-            verify(title().startsWith("Wilhel") && title().endsWith(" profilinin PIN'ini girin"), title())
+            verify(title().startsWith("WWWW") && title().endsWith(" profilinin PIN'ini girin"), title())
             verify(!find("pinTitle").truncated)
-            compare(find("pinTitle").Accessible.name, host.longName + " profilinin PIN'ini girin")
+            verify(find("pinTitle").width <= tc.screen.width * (1 - 2 * Theme.safeArea) + 0.5)
+            compare(find("pinTitle").Accessible.name, host.widest + " profilinin PIN'ini girin")
         }
 
         function test_zz_screenshots() {

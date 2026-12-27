@@ -161,8 +161,8 @@
       Check that admin_id is an admin and admin_pin is its PIN; nothing changes. For actions of
       other services that the shell gates behind an admin PIN (T-135: a system rollback).
       "not-allowed" when admin_id is unknown, not an admin, or an admin without a PIN (it proves
-      nothing about who asks). Counts towards the shared lockout, which is each admin's own. With admin_pin "" it only
-      asks: "locked-out" with its time, or "pin-required"; that is no try.
+      nothing about who asks). Counts towards the shared lockout, which is each admin's own.
+      With admin_pin "" it only asks: "locked-out" with its time, or "pin-required"; that is no try.
     -->
     <method name="VerifyAdmin">
       <arg name="admin_id" type="s" direction="in"/>

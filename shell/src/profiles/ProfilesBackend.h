@@ -47,6 +47,9 @@ public:
     virtual void deleteProfile(const QString &adminId, const QString &adminPin, const QString &id) = 0;
     // Mirrors VerifyAdmin: checks the admin's PIN and changes nothing.
     virtual void verifyAdmin(const QString &adminId, const QString &adminPin) = 0;
+    // VerifyAdmin without a PIN: is this admin locked out? No try. The answer is adminLockout, never verifyAdminFinished,
+    // so nobody can take it for the result of a PIN.
+    virtual void askAdminLockout(const QString &adminId) = 0;
     // Mirror VerifyPin (a profile's PIN, no sign-in), CreateGuest and RemoveGuest (RUY-125).
     virtual void verifyPin(const QString &id, const QString &pin) = 0;
     virtual void createGuest() = 0;
@@ -64,6 +67,8 @@ signals:
     void renameFinished(const QString &id, const QString &status, int attemptsLeft, int retryAfterSecs);
     void deleteFinished(const QString &id, const QString &status, int attemptsLeft, int retryAfterSecs);
     void verifyAdminFinished(const QString &adminId, const QString &status, int attemptsLeft, int retryAfterSecs);
+    // retryAfterSecs 0: not locked out. A call that failed answers nothing.
+    void adminLockout(const QString &adminId, int retryAfterSecs);
     void pinVerified(const QString &id, const QString &status, int attemptsLeft, int retryAfterSecs);
     // `id` and `number` are set on "ok" ("" and 0 otherwise).
     void guestCreated(const QString &status, const QString &id, int number);

@@ -21,7 +21,7 @@ import RuyaShell
 //                      own profile gives it at once (verified(), no pad), anyone else enters an admin's PIN, and with no
 //                      admin who can approve (`approvers`) it says so and answers cancelled().
 //                      collectAdmin() asks the same for a caller whose service needs the PIN: collected(pin, adminId),
-//                      nothing checked; false, and no pad, when nobody can approve.
+//                      nothing checked; false, and no pad, when nobody can approve. collectAdmin(id) opens the list on `id`.
 //                      With several admins both ask first whose PIN it will be (RUY-2310): a list in the place of the
 //                      keys, so a wrong try counts for the one who was chosen. Back on the empty pad returns to it.
 //   "player"           verifyPlayer(profile, deviceId): checks a joining player's PIN with
@@ -100,8 +100,11 @@ FocusScope {
     readonly property real naturalHeight: (padLineShown ? padLineNatural + Theme.spaceM * u : 0)
         + titleProbe.implicitHeight + (dotSize + messageHeight + 4 * (keySize + keySpacing) + 3 * Theme.spaceM) * u
     // The list of admins is not scaled: it shows fewer rows and scrolls.
-    readonly property real fit: choosing ? 1 : Theme.bandFit(height, u, naturalHeight)
+    readonly property real keysFit: Theme.bandFit(height, u, naturalHeight)
+    readonly property real fit: choosing ? 1 : keysFit
     readonly property real du: u * fit
+    // Where the title of the keys step starts; the list's starts there too (04 "PIN pad").
+    readonly property real keysTop: (height - naturalHeight * keysFit) / 2 + Theme.bandShift(height, u, naturalHeight * keysFit)
 
     // The screen saver starts (T-202): a PIN pad never stays up, half typed, behind it.
     Connections {
@@ -152,16 +155,16 @@ FocusScope {
     function approve() {
         if ((Profiles.active.role ?? "") === "admin")
             verified("")
-        else if (!askAdmin("admin"))
+        else if (!askAdmin("admin", ""))
             nobodyApproves()
     }
 
-    function collectAdmin() {
-        return askAdmin("collect")
+    function collectAdmin(first) {
+        return askAdmin("collect", first ?? "")
     }
 
     // One admin who can approve: the keys at once. Several: whose PIN it will be, first. None: false, and nothing opens.
-    function askAdmin(flow) {
+    function askAdmin(flow, first) {
         forgetAdmins()
         if (approvers.length === 0)
             return false
@@ -169,7 +172,7 @@ FocusScope {
         if (approvers.length === 1)
             ask(flow, qsTr("Enter an admin's PIN"), "", approvers[0].id)
         else
-            showAdmins("")
+            showAdmins(approvers.some(p => p.id === first) ? first : "", true)
         return true
     }
 
@@ -182,8 +185,9 @@ FocusScope {
             cancelled()
     }
 
-    // The list of who can approve, on the row of `id` (the first one without it).
-    function showAdmins(id) {
+    // The list of who can approve, on the row of `id` (the first one without it). `take`: with the focus; false when the
+    // profiles changed under something that has it.
+    function showAdmins(id, take) {
         mode = adminFlow
         listed = true
         choosing = true
@@ -193,15 +197,15 @@ FocusScope {
         lockSecs = 0
         busy = false
         shown = true
-        fillAdmins(id)
+        fillAdmins(id, take)
     }
-    function fillAdmins(id) {
+    function fillAdmins(id, take) {
         const before = adminList.currentIndex
         adminIds.sync(approvers.map(p => p.id))
         adminList.forceLayout()
         const at = adminIds.indexOf(id)
         adminList.currentIndex = at >= 0 ? at : id === "" ? 0 : Math.min(before, adminIds.count - 1)
-        focusAdmin()
+        focusAdmin(take)
     }
 
     function chooseAdmin(id) {
@@ -209,9 +213,7 @@ FocusScope {
         if (!admin)
             return
         ask(adminFlow, qsTr("Enter %1's PIN"), admin.name, id)
-        // Is this admin locked out? Without a PIN it is a question, never a try (Profiles1): the service alone knows, from a
-        // sign-in too. The answer is in onVerifyAdminFinished.
-        Profiles.verifyAdmin(id, "")
+        Profiles.askAdminLockout(id)    // the service alone knows, from a sign-in too; the answer is onAdminLockout
     }
 
     // The profiles changed while an admin's PIN is asked: nobody who can't approve any more is listed or asked. A PIN half
@@ -219,13 +221,14 @@ FocusScope {
     onApproversChanged: {
         if (!shown || adminFlow === "")
             return
+        const had = activeFocus
         const asked = approvers.find(p => p.id === adminId)
         if (approvers.length === 0)
             nobodyApproves()
         else if (choosing)
-            fillAdmins(focusedAdmin)
+            fillAdmins(focusedAdmin, had)
         else if (!asked)
-            showAdmins("")
+            showAdmins("", had)
         else if (listed)
             promptName = asked.name
     }
@@ -363,15 +366,8 @@ FocusScope {
     Connections {
         target: Profiles
         function onVerifyAdminFinished(id, status, attemptsLeft, retryAfterSecs) {
-            if (!pad.shown || pad.adminId === "" || id !== pad.adminId || status === "pin-required")
+            if (!pad.shown || pad.mode !== "admin" || id !== pad.adminId)
                 return
-            if (!pad.busy) {            // no try: chooseAdmin asked whether this admin is locked out
-                if (status === "locked-out") {
-                    pad.entered = ""
-                    pad.lockSecs = retryAfterSecs
-                }
-                return
-            }
             pad.busy = false
             pad.entered = ""
             if (status === "ok") {
@@ -388,6 +384,16 @@ FocusScope {
                 Sfx.error()
                 pad.shakeDots()
             }
+        }
+    }
+
+    Connections {
+        target: Profiles
+        function onAdminLockout(id, retryAfterSecs) {
+            if (!pad.shown || id !== pad.adminId || retryAfterSecs === 0)
+                return
+            pad.entered = ""
+            pad.lockSecs = retryAfterSecs
         }
     }
 
@@ -453,14 +459,17 @@ FocusScope {
     Column {
         id: content
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: Theme.bandShift(pad.height, pad.u, height)
+        // The list hangs under the title where the keys step has it, and moves up only as far as a long one must.
+        anchors.verticalCenterOffset: pad.choosing
+            ? Math.max(Theme.bandTop(pad.height), Math.min(pad.keysTop, Theme.bandBottom(pad.height, pad.u) - height)) - (pad.height - height) / 2
+            : Theme.bandShift(pad.height, pad.u, height)
         spacing: Theme.spaceM * pad.du
 
-        // The title is one line, at most three card widths (T-312). Only the name in it is cut (an ellipsis
+        // The title is one line, at most the safe width (04 "PIN pad"). Only the name in it is cut (an ellipsis
         // inside it), so the instruction stays whatever the language puts after the name ("%1 için PIN
         // girin"): `frameMetrics` measures the sentence around an empty name and `nameMetrics` fits the name
         // into what is left. A Turkish sentence puts no suffix on "%1". The accessible name is the whole title.
-        readonly property real titleCap: 3 * Theme.cardProfileWidth * pad.du
+        readonly property real titleCap: pad.width * (1 - 2 * Theme.safeArea)
         function titled(name) { return pad.titleSentence.replace("%1", () => name) }   // an empty name too: never a bare "%1"
 
         TextMetrics {
@@ -667,9 +676,14 @@ FocusScope {
     }
 
     property string focusedAdmin: ""    // whose row has the focus: the list finds it again when the profiles change
-    function focusAdmin() {
+    function focusAdmin(take) {
         focusedAdmin = adminIds.get(adminList.currentIndex).itemId
-        adminList.currentItem.forceActiveFocus()
+        if (take) {
+            adminList.currentItem.forceActiveFocus()
+        } else {                            // it has it when the pad gets the focus back
+            adminList.currentItem.focus = true
+            adminList.focus = true
+        }
     }
     function moveAdmin(by) {
         const to = adminList.currentIndex + by
@@ -677,7 +691,7 @@ FocusScope {
             return
         Sfx.navigate()
         adminList.currentIndex = to
-        focusAdmin()
+        focusAdmin(true)
     }
 
     Keys.onPressed: event => {
@@ -697,7 +711,7 @@ FocusScope {
                 Sfx.back()
                 press("del")
             } else {                    // a held Back stops here: it never deletes and then leaves
-                ControlState.once(event, () => { Sfx.back(); if (listed) showAdmins(adminId); else cancel() })
+                ControlState.once(event, () => { Sfx.back(); if (listed) showAdmins(adminId, true); else cancel() })
             }
         }
         event.accepted = true   // modal: nothing reaches the picker underneath

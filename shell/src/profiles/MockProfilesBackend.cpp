@@ -380,6 +380,15 @@ void MockProfilesBackend::verifyAdmin(const QString &adminId, const QString &adm
     reply(auth.status, auth.attemptsLeft, auth.retryAfterSecs);
 }
 
+void MockProfilesBackend::askAdminLockout(const QString &adminId)
+{
+    // authenticate() without a PIN is no try.
+    const Entry *admin = find(adminId);
+    const bool approves = admin && admin->info.role == QLatin1String("admin") && !admin->pin.isEmpty();
+    const int secs = approves ? authenticate(adminId, {}).retryAfterSecs : 0;
+    QTimer::singleShot(0, this, [this, adminId, secs] { emit adminLockout(adminId, secs); });
+}
+
 void MockProfilesBackend::verifyPin(const QString &id, const QString &pin)
 {
     auto reply = [this, id](const QString &status, int attemptsLeft = 0, int retryAfterSecs = 0) {

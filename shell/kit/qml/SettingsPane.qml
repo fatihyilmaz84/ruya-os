@@ -559,7 +559,7 @@ FocusScope {
         default:
             if (!BackKey.isBackOrBackspace(event.key))
                 return                 // Guide/Menu and the rest bubble up
-            exit()
+            ControlState.once(event, exit)      // a held Back leaves one level (Page.qml)
         }
         event.accepted = true
     }
