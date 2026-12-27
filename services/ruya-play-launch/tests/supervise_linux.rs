@@ -8,7 +8,7 @@
 #![cfg(target_os = "linux")]
 
 use ruya_play_launch::linux::LinuxOs;
-use ruya_play_launch::os::Command;
+use ruya_play_launch::os::{Command, Exit, LaunchOs};
 use ruya_play_launch::supervise::Supervisor;
 use ruya_play_launch::windows::Server;
 use ruya_play_launch::Game;
@@ -56,6 +56,32 @@ fn the_launcher() {
     std::process::exit(i32::from(status));
 }
 
+/// Names the folder with the scripts, for the launcher that makes a prefix; `game` in it is the first
+/// program there.
+const FIRST_PROGRAM: &str = "RUYA_TEST_FIRST_PROGRAM";
+
+/// Not a test: a launcher that makes a prefix, with 3 s for it (nothing in an ordinary run). Its
+/// status: 0 when the program and the server ended, 1 when they did not in time.
+#[test]
+fn the_launcher_of_a_new_prefix() {
+    let Ok(dir) = std::env::var(FIRST_PROGRAM) else {
+        return;
+    };
+    let first = Command {
+        argv: vec![format!("{dir}/game")],
+        env: [("PATH".to_string(), "/usr/bin:/bin".to_string())].into(),
+        cwd: dir,
+    };
+    let (exit, _) = LinuxOs
+        .run_to_server_end(&[first], &Server::new(None), Duration::from_secs(3))
+        .expect("it runs");
+    std::process::exit(match exit {
+        Exit::Code(0) => 0,
+        Exit::TimedOut => 1,
+        _ => 2,
+    });
+}
+
 /// Held while a script is written and while a process is started. The tests run in threads of one
 /// process: a child forked in the middle of another test's write holds that script open for writing
 /// until it `exec`s, and the kernel does not run such a file (ETXTBSY).
@@ -101,10 +127,15 @@ impl Scripts {
     }
 
     fn launch_with(&self, env: &[(&str, &str)]) -> Launcher {
+        self.start_as("the_launcher", SCRIPTS, env)
+    }
+
+    /// The launcher `test` of this program, with this folder in `folder`.
+    fn start_as(&self, test: &str, folder: &str, env: &[(&str, &str)]) -> Launcher {
         start(
             std::process::Command::new(std::env::current_exe().expect("this program"))
-                .args(["--exact", "the_launcher", "--nocapture"])
-                .env(SCRIPTS, self.0.path())
+                .args(["--exact", test, "--nocapture"])
+                .env(folder, self.0.path())
                 .envs(env.iter().copied())
                 .stdout(Stdio::null())
                 .stderr(File::create(self.path("journal")).expect("the journal")),
@@ -188,6 +219,41 @@ fn windows_game(first: &str, then: &str) -> Scripts {
         ("wineserver", SERVER),
         ("winedevice.exe", HELPER),
     ])
+}
+
+/// A new prefix's first program (RUY-2351) ends at once, as Proton's does, and leaves a server that
+/// is nobody's child and writes the registry later: the launcher goes on only then.
+#[test]
+fn the_server_of_a_new_prefix_is_waited_for() {
+    let s = Scripts::new(&[
+        ("game", "(./wineserver &)"),
+        ("wineserver", "sleep 1; echo registry > system.reg"),
+    ]);
+    let mut launcher = s.start_as("the_launcher_of_a_new_prefix", FIRST_PROGRAM, &[]);
+    assert_eq!(launcher.end().0, Some(0));
+    assert!(s.path("system.reg").exists(), "the launcher did not wait");
+}
+
+/// One that does not end is given up in time, and neither it nor a helper is left: they would hold
+/// the sandbox, and the player would wait for a game that does not come.
+#[test]
+fn a_server_of_a_new_prefix_that_does_not_end_is_ended() {
+    let s = Scripts::new(&[
+        (
+            "game",
+            &format!("(./winedevice.exe &)\n(./wineserver &)\n{BOTH_UP}"),
+        ),
+        ("wineserver", "echo $$ > server; sleep 30; true"),
+        (
+            "winedevice.exe",
+            "trap '' TERM; echo $$ > helper; exec sleep 30",
+        ),
+    ]);
+    let mut launcher = s.start_as("the_launcher_of_a_new_prefix", FIRST_PROGRAM, &[]);
+    let (status, took) = launcher.end();
+    assert_eq!(status, Some(1), "it ran out of time");
+    assert!(took >= Duration::from_secs(3), "{took:?}");
+    assert!(!runs(&s.path("server")) && !runs(&s.path("helper")));
 }
 
 #[test]

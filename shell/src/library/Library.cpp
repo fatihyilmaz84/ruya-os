@@ -748,6 +748,12 @@ void Library::mockSetRomName(const QString &port, const QString &name)
         mock->setRomName(port, name);
 }
 
+void Library::mockSetRomPlace(const QStringList &roms, const QString &location, bool available)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->setRomPlace(roms, location, available);
+}
+
 void Library::mockAddRom(const QString &id, const QString &title, const QString &system, const QString &sha1, bool available)
 {
     if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))

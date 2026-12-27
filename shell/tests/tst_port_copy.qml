@@ -327,6 +327,26 @@ Item {
             compare(launchSpy.count, 0, "nothing starts")
         }
 
+        // The drive of the copy is known (04 §5.10): the sentence names it, unless the drive is there and the copy is gone from it.
+        function test_absent_copy_names_its_drive() {
+            const before = GameDrives.locations, at = "c".repeat(32)
+            const drive = { id: at, kind: "drive", name: "SANDISK", size: 64e9, present: false }
+            start()
+            openPage(tc.blip)
+            tryVerify(() => !GameDrives.reading)
+            GameDrives.locations = [drive]
+            Library.mockSetRomPlace([tc.blipRom], at, false)
+            tryVerify(() => line().text === "Connect SANDISK, the drive with your copy of Blip Quest.", 2000, line().text)
+            DeviceSettings.language = "tr"
+            tryVerify(() => line().text === "Kendi Blip Quest kopyanızın bulunduğu SANDISK sürücüsünü takın.", 2000, line().text)
+            DeviceSettings.language = "en"
+            GameDrives.locations = [Object.assign({}, drive, { name: "%2" })]
+            compare(line().text, "Connect %2, the drive with your copy of Blip Quest.")
+            GameDrives.locations = [Object.assign({}, drive, { present: true })]
+            compare(line().text, "Connect the drive with your copy of Blip Quest.")
+            GameDrives.locations = before
+        }
+
         function test_denied_by_a_stored_choice_for_a_hash_key() {
             start()
             Platform.refreshCapabilities()
@@ -754,7 +774,7 @@ Item {
             verify(!tc.shell.hintList.some(h => h.action === "accept"), "no A verb for a dimmed Play")
             Library.mockSetRomMatches(tc.blip, [tc.tanksRom])
             tryCompare(play, "dimmed", false)
-            verify(!note.visible)
+            tryCompare(note, "visible", false)          // it fades (04 §5.18)
             compare(find("heroBlock").height, 218 * tc.shell.u, "the hero is its own height again")
             verify(play.activeFocus)
             keyClick(Qt.Key_Return)

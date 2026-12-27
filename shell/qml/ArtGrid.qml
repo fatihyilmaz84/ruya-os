@@ -44,6 +44,11 @@ CoverGrid {
     readonly property bool currentRunning: activeFocus && currentIndex >= 0 && runState !== null
         && runState(ids[currentIndex] ?? "") === "running"
 
+    // The drive of the focused card while that is away, for the line over the hint bar: the card has no room for it at a large
+    // UI size.
+    readonly property string focusedLead: focusedName !== "" ? (currentItem as CoverCard)?.detail ?? "" : ""
+    readonly property string focusedLeadTail: focusedLead !== "" ? (currentItem as CoverCard)?.detailTail ?? "" : ""
+
     signal optionsRequested(string id, Item anchor)
     // Up from the top row.
     signal topReached()
@@ -101,8 +106,8 @@ CoverGrid {
             Sfx.navigate()
     }
 
-    // A card shows the grid's state and the item's (`LibraryCardState`), the title alone and no detail line (RUY-1870: a ROM
-    // game's system is on the game page and in the filters). A card not whole in the clear zone (cut by the clip above or
+    // A card shows the grid's state and the item's (`LibraryCardState`), the title alone (RUY-1870: a ROM game's system is on
+    // the game page and in the filters) but for a game whose drive is away: the line under it names the drive (RUY-2330). A card not whole in the clear zone (cut by the clip above or
     // reaching into the shade's fade below) is drawn at `peekOpacity`, the scroll cue; the focused card never is: the grid
     // scrolls it into the clear zone.
     delegate: CoverCard {
@@ -116,6 +121,8 @@ CoverGrid {
         width: grid.cardWidth
         captionLines: grid.captionLines
         facts: item
+        detail: item.driveLine
+        detailTail: item.driveTail
         focused: GridView.isCurrentItem && GridView.view.activeFocus
         anchored: GridView.isCurrentItem && grid.optionsOpenFor === itemId
         optionsOffered: grid.optionsOffered

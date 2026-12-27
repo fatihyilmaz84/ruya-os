@@ -4,6 +4,7 @@
 
 use crate::door::{status, DoorClient, DoorError, DoorEvent, HeldRom};
 use crate::os::{join, too_deep, Command, Exit, Kind, LaunchOs, NotFollowed, MAX_COPY_DEPTH};
+use crate::windows::Server;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Read};
@@ -19,6 +20,9 @@ pub enum Node {
     /// A link and its target as written.
     Link(String),
 }
+
+/// What is in a file a program made.
+pub const MADE: &[u8] = b"made by the runner";
 
 /// How a program run ends, for the runs whose argv contains `needle`.
 #[derive(Debug, Clone)]
@@ -40,6 +44,8 @@ pub struct FakeOs {
     pub runs: Vec<Command>,
     /// How runs end (first match); unmatched runs exit 0 after one second.
     pub rules: Vec<RunRule>,
+    /// What a run leaves on the disk, by a text of its argv ([`Self::on_run_make`]).
+    pub made_by: BTreeMap<String, Vec<String>>,
     /// Every log line.
     pub lines: RefCell<Vec<String>>,
     /// Paths whose [`LaunchOs::kind`] fails with this error instead of answering (an `EACCES`).
@@ -60,8 +66,13 @@ pub struct FakeOs {
     pub inherited: Vec<i32>,
     /// How many changes are left before the launcher is killed ([`Self::cut_after`]).
     pub changes_left: Option<usize>,
-    /// The files [`LaunchOs::copy`] made since the last flush: a power cut empties them.
+    /// The files [`LaunchOs::copy`] and the programs made since the last flush: a power cut empties them.
     pub unflushed: BTreeSet<String>,
+    /// The files Wine's server writes as it ends: only [`LaunchOs::run_to_server_end`] waits for
+    /// them.
+    pub server_files: Vec<String>,
+    /// How long the server takes to end after the last program did.
+    pub server_took: Duration,
     /// How many times [`LaunchOs::sync`] was called.
     pub syncs: usize,
     /// The calls of [`LaunchOs::sync`] that fail, counted from 1, and with what.
@@ -133,6 +144,13 @@ impl FakeOs {
                 took,
             },
         );
+        self
+    }
+
+    /// A run whose argv contains `needle` makes those of `files` that are not there ([`MADE`])
+    /// before it ends; one that does not end with 0 in time makes the first half of them.
+    pub fn on_run_make(&mut self, needle: &str, files: &[String]) -> &mut Self {
+        self.made_by.insert(needle.to_string(), files.to_vec());
         self
     }
 
@@ -214,8 +232,8 @@ impl FakeOs {
         }
     }
 
-    /// Kill the launcher after `n` more changes: a node made, copied or removed, a move, a mode, a
-    /// flush. Every change and every program start after them fails, until [`Self::restart`].
+    /// Kill the launcher after `n` more changes: a node made, half a file copied, a node removed, a
+    /// move, a mode, a flush. Every change and every program start after them fails, until [`Self::restart`].
     pub fn cut_after(&mut self, n: usize) -> &mut Self {
         self.changes_left = Some(n);
         self
@@ -235,6 +253,17 @@ impl FakeOs {
             self.nodes.insert(path, Node::File(Vec::new()));
         }
         self.restart()
+    }
+
+    /// Write a file as a copy does, in two changes: a cut between them leaves half its bytes.
+    fn write_file(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        for part in [&bytes[..bytes.len() / 2], bytes] {
+            self.change()?;
+            self.remove_tree(path);
+            self.file(path, part);
+            self.unflushed.insert(path.to_string());
+        }
+        Ok(())
     }
 
     /// Make the `n`-th call of [`LaunchOs::sync`] from now (1 is the next) fail with `kind`.
@@ -408,10 +437,11 @@ impl LaunchOs for FakeOs {
             if matches!(self.nodes.get(&k), Some(Node::Dir)) && n == Node::Dir {
                 continue;
             }
-            self.change()?;
-            self.remove_tree(&k);
-            if matches!(n, Node::File(_)) {
-                self.unflushed.insert(k.clone());
+            if let Node::File(bytes) = &n {
+                self.write_file(&k, bytes)?;
+            } else {
+                self.change()?;
+                self.remove_tree(&k);
             }
             self.put(k, n, mode);
         }
@@ -547,6 +577,16 @@ impl LaunchOs for FakeOs {
                     (r.exit, r.took)
                 });
             total += took;
+            let made = self.made_by.iter().find(|(n, _)| line.contains(*n));
+            let mut made = made.map_or_else(Vec::new, |(_, files)| files.clone());
+            // As Proton does: a file that is there already is left as it is.
+            made.retain(|path| !self.nodes.contains_key(path));
+            if total > timeout || e != Exit::Code(0) {
+                made.truncate(made.len() / 2);
+            }
+            for path in made {
+                self.write_file(&path, MADE)?;
+            }
             if total > timeout {
                 return Ok((Exit::TimedOut, timeout));
             }
@@ -556,6 +596,28 @@ impl LaunchOs for FakeOs {
             }
         }
         Ok((exit, total))
+    }
+
+    fn run_to_server_end(
+        &mut self,
+        cmds: &[Command],
+        _server: &Server,
+        timeout: Duration,
+    ) -> io::Result<(Exit, Duration)> {
+        let (exit, mut took) = self.run(cmds, timeout)?;
+        if exit != Exit::Code(0) {
+            return Ok((exit, took));
+        }
+        took += self.server_took;
+        if took > timeout {
+            return Ok((Exit::TimedOut, timeout));
+        }
+        for path in self.server_files.clone() {
+            self.change()?;
+            self.file(&path, MADE);
+            self.unflushed.insert(path);
+        }
+        Ok((exit, took))
     }
 
     fn inherit(&mut self, fds: &[i32]) -> io::Result<()> {

@@ -6,8 +6,9 @@
 //!   `${payload}`; inside them folders are 0700 and files are copies, 0700 when the table marks
 //!   the file executable, else 0600. The file `run.command[0]` names is always a copy, so
 //!   `/proc/self/exe` and `getcwd` stay in the tree. Copies are made with a reflink where the file
-//!   system can (`ruya-fs`), into a staging file outside the tree that is renamed into place, so a
-//!   file in the tree is always whole.
+//!   system can (`ruya-fs`), all of them first into a staging folder outside the tree; then the
+//!   disk is flushed once and each is renamed into place, so a file in the tree is always whole,
+//!   also after a power cut.
 //! * **Record.** `${data}/.ruya-play/game-base.json` holds the `play.files` SHA-256 of every copy
 //!   (known from the table: nothing is hashed when a copy is made), the status file the `build`
 //!   the tree was made from (`game_build`). The game can write both: the base is read as
@@ -50,7 +51,8 @@ use std::io;
 pub const TREE: &str = ".ruya-play/game";
 /// The tree being built, below `${data}`; renamed to [`TREE`] when it is complete.
 pub const NEW: &str = ".ruya-play/game.new";
-/// Where each copy is made before it is renamed into [`NEW`], below `${data}`.
+/// The folder the copies are made in, below `${data}`, before they are flushed and renamed into
+/// [`NEW`]: what a build cut short left there is worth nothing.
 pub const STAGE: &str = ".ruya-play/game.tmp";
 /// The record of the copies, below `${data}`.
 pub const BASE: &str = ".ruya-play/game-base.json";
@@ -554,12 +556,15 @@ impl Sort<'_, '_> {
     }
 }
 
-/// Every table entry of `payload/` into `game.new/`: a copy (made in [`STAGE`], its mode set,
-/// renamed into place) or a link to the original. What is already there is kept when it is the
+/// Every table entry of `payload/` into `game.new/`: a copy (made in [`STAGE`], its mode set, and
+/// renamed into place once all of them are flushed) or a link to the original. What is already there is kept when it is the
 /// game's (moved in) or a whole copy from a rebuild of this build cut short; anything else that is
 /// not a link is kept aside before the entry takes its place, so nothing the game wrote is
 /// removed.
 fn fill(os: &mut dyn LaunchOs, data: &str, layout: &Layout, keeper: &mut Keeper) -> io::Result<()> {
+    os.remove(data, STAGE)?;
+    // Each copy in the staging folder and its place in the tree.
+    let mut staged: Vec<(String, String)> = Vec::new();
     for (rel, e) in &layout.items {
         let at = join(NEW, rel);
         let there = os.kind(data, &at)?;
@@ -572,14 +577,15 @@ fn fill(os: &mut dyn LaunchOs, data: &str, layout: &Layout, keeper: &mut Keeper)
                     Some(Kind::Link) | None => {}
                     Some(_) => keeper.keep(os, data, NEW, rel)?,
                 }
-                if !os.copy(layout.app, &format!("payload/{rel}"), data, STAGE)? {
+                let stage = join(STAGE, &staged.len().to_string());
+                if !os.copy(layout.app, &format!("payload/{rel}"), data, &stage)? {
                     return Err(io::Error::new(
                         io::ErrorKind::NotFound,
                         format!("payload/{rel} is missing from the package; reinstall it"),
                     ));
                 }
-                os.set_mode(data, STAGE, if *executable { PROGRAM } else { COPY })?;
-                os.rename(data, STAGE, data, &at)?;
+                os.set_mode(data, &stage, if *executable { PROGRAM } else { COPY })?;
+                staged.push((stage, at));
             }
             FileEntry::File { .. } | FileEntry::Link { .. } => {
                 let target = layout.link_target(rel);
@@ -593,7 +599,16 @@ fn fill(os: &mut dyn LaunchOs, data: &str, layout: &Layout, keeper: &mut Keeper)
             FileEntry::Dir { .. } => {}
         }
     }
-    Ok(())
+    if staged.is_empty() {
+        return Ok(());
+    }
+    // A file in the tree that is not the package's counts as the game's, also when a power cut
+    // emptied it: nothing gets its place before its bytes are on disk.
+    os.sync(data)?;
+    for (stage, at) in &staged {
+        os.rename(data, stage, data, at)?;
+    }
+    os.remove(data, STAGE)
 }
 
 /// The modes of the full tree: 0700 inside the writable folders, 0500 outside them and at the

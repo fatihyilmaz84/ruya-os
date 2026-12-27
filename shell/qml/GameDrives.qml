@@ -22,6 +22,8 @@ import RuyaShell
 //   whoHas(held, games, profile)  which running apps have one of `games` open
 //   record(location)        its ListLocations record, or undefined
 //   away()                  the records of the locations whose drive is not connected
+//   left(location)          its drive went, and the library may not know it yet
+//   returning(location)     its drive is back, and the library does not have its games back yet
 //   stateOf(volume)         LocationDrives' `state` of a volume; "failed" when the call failed, "" while it is not known
 //   add(volume, name, how, held)  AddLocation, `how` "add" (the player uses the drive) or "look" (for new games). Answers the
 //                           ask's token, 0 when one is on its way for the drive. `held`: a card waits for the answer
@@ -58,6 +60,8 @@ QtObject {
     // What is on its way: { token, how, name, by, held, volume, location, games }. `token` is GameData's number of the call, `how`
     // "add", "look", "remove" or "move"; `volume` is "" once that drive went. `location` and `games` are of a "remove".
     property var asks: []
+    property var comingBack: []         // the locations of `returning`
+    property var unsettled: []          // back before the library had said a word of the pull: a list that misses them is of then
     property var watched: []            // checks whose end is told: { job, by, name, stop, quiet }, `stop` the CancelJob call or 0
     property var settled: ({})          // ids of checks that have nothing more to tell
 
@@ -124,13 +128,77 @@ QtObject {
     function away() {
         return allowed ? locations.filter(l => !there(l.id)) : []
     }
+    // Who shows a game asks these two beside Library1's `available`, which follows a drive by some calls (ruya-library reads the
+    // collection again): a card then says it at the pull, before the toast does, and nothing calls a game gone that is about to
+    // be back. Without LocationDrives nobody here knows the volume of a drive that is back: the location's `present` counts.
+    function left(location) {
+        return volumeOf[location] === "" && !(statesFailed && (record(location)?.present ?? false))
+    }
+    function returning(location) {
+        return comingBack.includes(location)
+    }
+    // The library's word on it may be older than its return: nothing is called gone from it yet.
+    function settling(location) {
+        return returning(location) || unsettled.includes(location)
+    }
+    function cameBack(locations) {
+        const early = locations.filter(l => !unsettled.includes(l) && listedByLibrary(l) && !missedByLibrary(l))
+        if (early.length > 0) {
+            unsettled = unsettled.concat(early)
+            settleWait.restart()
+        }
+        waitFor(locations)
+    }
+    function waitFor(locations) {
+        const waiting = locations.filter(l => !comingBack.includes(l) && missedByLibrary(l))
+        if (waiting.length === 0)
+            return
+        comingBack = comingBack.concat(waiting)
+        backWait.restart()
+    }
+    function gamesOn(location) {
+        return [].concat(...Library.items.map(i => (i.installations ?? []).filter(n => n.location === location)))
+    }
+    function listedByLibrary(location) {
+        return gamesOn(location).length > 0
+    }
+    // The library lists games of this location, and not one of them can be played.
+    function missedByLibrary(location) {
+        return listedByLibrary(location) && gamesOn(location).every(n => n.available === false)
+    }
+    function askLibrary() {
+        stillComing(comingBack.filter(missedByLibrary))
+    }
+    function stillComing(locations) {
+        if (locations.length === comingBack.length)
+            return
+        comingBack = locations
+        if (locations.length === 0)
+            backWait.stop()
+        changed()                           // the toast of a drive that is back waits for this
+    }
+    property Timer backWait: Timer {
+        interval: 5000      // token-ok: how long the library is waited for, no animation
+        onTriggered: self.stillComing([])
+    }
+    // The library may never have missed them: after the same wait its list is of now, and a game that is gone is called gone.
+    property Timer settleWait: Timer {
+        interval: self.backWait.interval
+        onTriggered: self.unsettled = []
+    }
     function stateOf(volume) {
         return statesFailed ? "failed" : driveStates[volume] ?? ""
     }
     function nameOf(location) {
+        return GameDriveText.nameAmong(named(location), locations)
+    }
+    function sizeTailOf(location) {
+        return GameDriveText.sizeTail(named(location), locations)
+    }
+    function named(location) {
         const now = Storage.volumes.find(v => v.id === volumeOf[location])
         const known = record(location)
-        return GameDriveText.nameAmong({ id: location, name: now?.label ?? known?.name ?? "", size: known?.size ?? 0 }, locations)
+        return { id: location, name: now?.label ?? known?.name ?? "", size: known?.size ?? 0 }
     }
     // Of the running apps that have one of `games` open: `mine`, those of `profile` (HeldOpen's records), whether another
     // profile's app has one (`elsewhere`), and the app when it is one alone, else "".
@@ -147,6 +215,8 @@ QtObject {
             volumeOf = Object.assign({}, volumeOf, { [location]: "" })
             leftFrom = Object.assign({}, leftFrom, { [volume]: location })
         }
+        comingBack = comingBack.filter(l => l !== location)
+        unsettled = unsettled.filter(l => l !== location)
         const states = Object.assign({}, driveStates)
         delete states[volume]
         driveStates = states
@@ -300,8 +370,11 @@ QtObject {
             self.locationsFailed = status !== "ok"
             // A failed read leaves what was known: the rows of a drive don't come and go with one bad answer.
             if (status === "ok") {
+                const before = self.locations
                 self.locations = list.filter(l => l.kind === "drive")
                 self.locationsKnown = true
+                self.unsettled = self.unsettled.filter(id => self.record(id))       // else it is not used for games any more
+                self.cameBack(self.locations.filter(l => l.present && before.some(b => b.id === l.id && !b.present)).map(l => l.id))
             }
             if (self.locationsAgain) {
                 self.locationsAgain = false
@@ -325,11 +398,13 @@ QtObject {
                     }
                 }
                 for (const d of drives) {
-                    if (d.location !== "")
-                        at[d.location] = d.volume
+                    if (d.location !== "")      // the service may not know yet that the drive went
+                        at[d.location] = self.leftFrom[d.volume] === undefined ? d.volume : ""
                 }
+                const back = Object.keys(at).filter(l => at[l] !== "" && self.volumeOf[l] === "")
                 self.driveStates = states
                 self.volumeOf = at
+                self.cameBack(back)
             }
             if (self.drivesAgain) {
                 self.drivesAgain = false
@@ -359,6 +434,19 @@ QtObject {
                 Notifications.show(GameData.job(asked.job).kind === "rom-move" ? qsTr("Could not stop moving") : qsTr("Could not stop looking"),
                                    "warning", "", "", NamedToasts.tryAgain, { answersPlayer: true })
             self.stopRefused(asked.job)
+        }
+    }
+    property Connections library: Connections {
+        target: Library
+        function onItemsChanged() {
+            const late = self.unsettled.filter(self.missedByLibrary)
+            if (late.length > 0) {
+                self.waitFor(late)
+                self.unsettled = self.unsettled.filter(l => !late.includes(l))
+            }
+            // After everybody who shows a game has read the new list: ended before that, a game that is back was "no longer" there.
+            if (self.comingBack.length > 0)
+                Qt.callLater(self.askLibrary)
         }
     }
     property Connections drives: Connections {

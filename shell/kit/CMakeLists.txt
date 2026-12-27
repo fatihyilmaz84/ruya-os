@@ -113,6 +113,7 @@ qt_add_qml_module(ruyakit
         qml/ButtonGlyph.qml
         qml/HintBar.qml
         qml/HintShade.qml
+        qml/AwayFade.qml
         qml/FocusedName.qml
         qml/TailText.qml
         qml/LineBox.qml
