@@ -13,6 +13,8 @@ pub const DATA: &str = "/home/p/.var/app/play.com.example.hop/data";
 pub const CONFIG: &str = "/home/p/.var/app/play.com.example.hop/config";
 pub const PREFIX: &str = "/home/p/.var/app/play.com.example.hop/data/prefix";
 
+pub const STATE: &str = "/home/p/.var/app/play.com.example.hop/data/.ruya-play/state.json";
+
 /// A package as installed.
 pub struct Game {
     pub manifest: Value,
@@ -201,4 +203,37 @@ pub fn state(os: &FakeOs) -> State {
         .read(&format!("{DATA}/.ruya-play/state.json"))
         .expect("the status file exists");
     State::parse(bytes).expect("the status file parses")
+}
+
+/// Nothing of the package ran in a prefix that is not recorded, or whose saves are in the backup.
+pub fn assert_nothing_started(os: &FakeOs, why: &str) {
+    let recorded = os.read(STATE).and_then(State::parse).unwrap_or_default();
+    if recorded.epoch.is_none() || recorded.backup_of.is_some() {
+        let of_package = |c: &Command| c.argv.join(" ").contains("/app/payload");
+        assert!(!os.runs.iter().any(of_package), "{why}: {:?}", os.runs);
+    }
+}
+
+/// The two ways a launch ends half way.
+pub type Cut = fn(&mut FakeOs) -> &mut FakeOs;
+pub const CUTS: [(&str, Cut); 2] = [
+    ("a kill", FakeOs::restart),
+    ("a power cut", FakeOs::power_cut),
+];
+
+/// `os` after a launch that ends with `cut` once `n` things changed; none when the launch got to
+/// its end before.
+pub fn cut_launch(os: &FakeOs, n: usize, cut: Cut) -> Option<FakeOs> {
+    let mut os = os.clone();
+    os.cut_after(n);
+    launch(&mut os, &[]).err()?;
+    cut(&mut os);
+    assert_nothing_started(&os, &format!("cut after change {n}"));
+    Some(os)
+}
+
+/// Every state the next launch can leave behind when it is cut: after its first change, its
+/// second, and so on to its end.
+pub fn every_cut(os: &FakeOs, cut: Cut) -> impl Iterator<Item = (usize, FakeOs)> + '_ {
+    (0..).map_while(move |n| Some((n, cut_launch(os, n, cut)?)))
 }

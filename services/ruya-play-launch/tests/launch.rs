@@ -851,40 +851,6 @@ fn filled(prefix: &str) -> [String; 4] {
     .map(|f| format!("{prefix}/{f}"))
 }
 
-/// Nothing of the package ran in a prefix that is not recorded, or whose saves are in the backup.
-fn assert_nothing_started(os: &FakeOs, why: &str) {
-    let recorded = os.read(STATE).and_then(State::parse).unwrap_or_default();
-    if recorded.epoch.is_none() || recorded.backup_of.is_some() {
-        let of_package =
-            |c: &ruya_play_launch::os::Command| c.argv.join(" ").contains("/app/payload");
-        assert!(!os.runs.iter().any(of_package), "{why}: {:?}", os.runs);
-    }
-}
-
-/// The two ways a launch ends half way.
-type Cut = fn(&mut FakeOs) -> &mut FakeOs;
-const CUTS: [(&str, Cut); 2] = [
-    ("a kill", FakeOs::restart),
-    ("a power cut", FakeOs::power_cut),
-];
-
-/// `os` after a launch that ends with `cut` once `n` things changed; none when the launch got to
-/// its end before.
-fn cut_launch(os: &FakeOs, n: usize, cut: Cut) -> Option<FakeOs> {
-    let mut os = os.clone();
-    os.cut_after(n);
-    launch(&mut os, &[]).err()?;
-    cut(&mut os);
-    assert_nothing_started(&os, &format!("cut after change {n}"));
-    Some(os)
-}
-
-/// Every state the next launch can leave behind when it is cut: after its first change, its
-/// second, and so on to its end.
-fn every_cut(os: &FakeOs, cut: Cut) -> impl Iterator<Item = (usize, FakeOs)> + '_ {
-    (0..).map_while(move |n| Some((n, cut_launch(os, n, cut)?)))
-}
-
 /// The first cut that leaves the rebuild at `at`.
 fn cut_at(os: &FakeOs, prefix: &str, at: Left) -> FakeOs {
     every_cut(os, FakeOs::restart)
@@ -1601,8 +1567,6 @@ fn the_status_file_keeps_the_last_runner() {
 }
 
 // ----- the codes of a launch that failed (ADR-060 amendment 2, RUY-2074) ----------------------
-
-const STATE: &str = "/home/p/.var/app/play.com.example.hop/data/.ruya-play/state.json";
 
 /// A status file of a past launch, with a code and declared exits of its own.
 fn past_run() -> State {
