@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "Admins.js" as Admins
 
 // Install from USB (05 §7.3, 04 §5.4, RUY-98): the sources list, the package page for every mock fixture (trust
 // badge, permission words, why Install is dimmed), the confirm sheet, the admin's PIN for a profile that is not
@@ -73,6 +74,7 @@ Item {
 
         function cleanup() {
             Play.mockPauseJobs(false)
+            Admins.remove(tc, Profiles)
             DeviceSettings.language = "en"
             Library.resetMockForTests("")
             Display.setUiScale(0)
@@ -415,6 +417,27 @@ Item {
             enterPin("1234")
             tryVerify(() => page().working, 3000, "the right PIN starts the job")
             tryVerify(() => !find("installPinPad").shown, 2000)
+        }
+
+        // RUY-2310: Back from the list of admins leaves as Back on the pad does.
+        function test_the_second_of_two_admins_can_approve() {
+            start("ada")
+            Admins.add(tc, Profiles)
+            openPackage("rawaccess.play.zip")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("installConfirmInstall").activeFocus, 2000)
+            keyClick(Qt.Key_Return)
+            const pad = find("installPinPad")
+            tryVerify(() => pad.choosing, 2000)
+            keySender.hold(host.Window.window, Qt.Key_Escape, 4)
+            verify(page() !== null && tc.shell.currentPage === "installPackage", "a held Back goes no further")
+            tryVerify(() => !pad.shown && find("installButton").activeFocus, 2000, "back on Install")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("installConfirmInstall").activeFocus, 2000)
+            keyClick(Qt.Key_Return)
+            Admins.chooseSecond(tc, pad)
+            enterPin("5678")
+            tryVerify(() => page().working, 3000, "her PIN starts the job")
         }
 
         function test_back_from_the_pin_pad_cancels_and_focus_returns_to_install() {
