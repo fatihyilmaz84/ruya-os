@@ -607,6 +607,20 @@ Item {
 
         // ---- screenshots (dev.ps1 shots) ----
         readonly property var looks: [["", "en", 100], ["-tr", "tr", 100], ["-200", "en", 200], ["-200-tr", "tr", 200]]
+        function test_the_foot_is_clear_of_the_hint_shade() {
+            start()
+            GameData.mockSetMove({ problems: ["too-big", "in-use", "changed", "no-space", "copy-failed", "too-big", "in-use", "changed", "no-space"].map(problem) })
+            const id = run("to")
+            Display.setUiScale(200)
+            tryCompare(Theme, "uiScale", 2)
+            show(id, "result")
+            const panel = part("importSheetPanel"), foot = () => panel.mapToItem(null, 0, panel.height).y
+            const shade = () => find("hintShade").mapToItem(null, 0, 0).y
+            tryVerify(() => Math.abs(foot() - sheet().bandBottom) < 1, 1000, "it is as high as it can be")
+            tryVerify(() => foot() <= shade() + 0.5, 1500, "clear of the shade")
+            close()
+            tryVerify(() => foot() > shade() + 1, 1500, "the page has its shade again")
+        }
         function look(shot) {
             host.width = 1920
             host.height = 1080

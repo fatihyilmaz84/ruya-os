@@ -612,6 +612,7 @@ FocusScope {
     readonly property real sheetWidth: Math.min(1296 * u, width - 2 * Theme.spaceXl * u) // token-ok: the import sheet's width, 04 §5.6
     readonly property real bandTop: Theme.bandTop(height)
     readonly property real bandBottom: Theme.bandBottom(height, u)
+    readonly property bool fitAboveHints: true                  // it stands on the band: the shade under the hints ends there (Shell.cardOnBand)
     readonly property real sheetHeight: Math.min(bandBottom - bandTop, content.implicitHeight + 2 * padding)
     readonly property real rowHeight: 96 * u // token-ok: the import sheet's two-line row, 04 §5.6
     readonly property real rightWidth: 384 * u // token-ok: the import sheet's right column, 04 §5.6

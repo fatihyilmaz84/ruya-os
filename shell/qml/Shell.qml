@@ -4206,7 +4206,7 @@ FocusScope {
         }
         return [{ action: "back", text: qsTr("Cancel") }]
     }
-    // The focus is in a dialog card that may reach down to the hint band.
+    // The focus is in a dialog card or a sheet that may reach down to the hint band.
     readonly property bool cardOnBand: {
         for (let p = activeItem; p; p = p.parent) {
             if (p.fitAboveHints !== undefined)
@@ -4294,7 +4294,7 @@ FocusScope {
         z: 29.5
         u: root.u
         marginY: root.marginY
-        // The Hub's panel and a dialog card stand on the hint band: the shade ends there, and their foot is as bright as the rest.
+        // The Hub's panel, a dialog card and the import sheet stand on the hint band: the shade ends there, and their foot is as bright as the rest.
         rise: systemPanel.open || root.cardOnBand ? 0 : Theme.spaceXxl * root.u
         Behavior on rise { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         hintBar: hintBar
