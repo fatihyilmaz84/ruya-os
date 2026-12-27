@@ -115,11 +115,19 @@ GameHeader {
     art: about.coverArt
     game: !about.isApp
 
+    // Its files, or the copy it plays, are on a drive that is away: the pill, and the line that says so unless the game runs on.
+    readonly property bool filesAway: (about.isRom && InstallationText.unavailable(about.item)) || about.portCopy.match === "absent"
+    readonly property AwayFade awayFade: AwayFade {
+        text: !header.filesAway || replaced ? "" : header.about.isRom ? header.about.romStatusLine : header.about.portCopy.statusText
+        replaced: header.about.running || header.about.closing
+    }
+    leavingOpacity: awayFade.shown
+
     // States only (04 §5.16); what a game is and where it comes from is in Information.
     badges: [
         { name: "detailTrustBadge", shown: about.trustShown && trust.kind === "error", kind: "error", text: trust.badge ?? "" },
         { name: "detailNeedsCopy", shown: about.portCopy.badgeText !== "", text: about.portCopy.badgeText },
-        { name: "detailUnavailable", shown: (about.isRom && InstallationText.unavailable(about.item)) || about.portCopy.match === "absent",
+        { name: "detailUnavailable", shown: filesAway || awayFade.leaving, leaving: awayFade.leaving,
           text: qsTr("Unavailable", "A card's state pill: the game's files are not connected") },
         { name: "detailRunning", shown: about.running, kind: "success", text: qsTr("Running") },
         { name: "detailUpdateBadge", shown: about.hasUpdate, kind: "info", text: qsTr("Update ready") }
@@ -146,10 +154,13 @@ GameHeader {
     // so each one names the button it explains; at most one is true.
     status: [
         // A ROM: which app Play starts, or what comes first (RUY-1702); while the drive is absent, that reason instead.
-        { name: "detailPlayWith", shown: about.isRom && about.romStatusLine !== "", text: about.romStatusLine,
+        // What takes the reason's place comes when that has faded.
+        { name: "detailPlayWith", shown: about.isRom && (awayFade.leaving || about.romStatusLine !== ""),
+          text: awayFade.leaving ? awayFade.drawn : about.romStatusLine, leaving: awayFade.leaving,
           reason: primaryKind === "play" && about.romBlockedReason !== "" },
         // A port that needs your copy: what its state means, then one more line (04 §5.10).
-        { name: "detailPortCopy", shown: about.isPort && about.portCopy.statusText !== "", text: about.portCopy.statusText,
+        { name: "detailPortCopy", shown: about.isPort && (awayFade.leaving || about.portCopy.statusText !== ""),
+          text: awayFade.leaving ? awayFade.drawn : about.portCopy.statusText, leaving: awayFade.leaving,
           reason: (primaryKind === "import" && about.portCopy.copyState === "importing") || (primaryKind === "play" && about.portCopy.copyState === "absent") },
         { name: "detailPortNote", shown: about.isPort && about.portCopy.noteText !== "", tone: about.portCopy.noteTone, text: about.portCopy.noteText,
           reason: primaryKind === "import" && about.portCopy.copyState === "nodrive" },

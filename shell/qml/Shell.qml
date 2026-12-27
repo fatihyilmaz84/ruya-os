@@ -2626,6 +2626,7 @@ FocusScope {
             opacity: homeColumn.heroOpacityAt(homeColumn.lift)
             onActiveFocusChanged: if (activeFocus) homeColumn.toTop()
 
+            itemId: root.homeEmpty ? "" : root.heroItem.id ?? ""
             title: root.libraryEmpty ? qsTr("Your library is empty") : root.homeEmpty ? qsTr("Nothing to show", "Home has no card because of what the player hid: every row, or the games and apps that a row would show") : (root.heroItem.title ?? "")
             // A .play app's logo replaces the title text (RUY-856); only for an item Library1 says is a .play app.
             logo: !root.homeEmpty && root.heroItem.play === true && root.heroItem.art ? (root.heroItem.art.logo ?? "") : ""
@@ -4300,7 +4301,10 @@ FocusScope {
         marginX: root.marginX
         hintBar: hintBar
         // Not while a cover flies back: the page that leaves still shows there. It is back at the landing, like the card's ring.
-        fullName: root.slots.length > 0 && !coverMove.flying ? root.slots[root.slots.length - 1].page?.focusedName ?? "" : ""
+        readonly property Page page: root.slots.length > 0 && !coverMove.flying ? root.slots[root.slots.length - 1].page : null
+        fullName: page?.focusedName ?? ""
+        lead: page?.focusedLead ?? ""
+        leadTail: page?.focusedLeadTail ?? ""
     }
 
     HintBar {

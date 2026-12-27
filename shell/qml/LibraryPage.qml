@@ -22,6 +22,8 @@ Page {
 
     headOpacity: Math.min(grid.headOpacity, 1 - noMatch.risen)
     focusedName: grid.focusedName
+    focusedLead: grid.focusedLead
+    focusedLeadTail: grid.focusedLeadTail
 
     // ---- what it shows ----
     // The player's choice (LibraryQuery), as the profile left this page (Library.views, RUY-1914); null until that is read. The

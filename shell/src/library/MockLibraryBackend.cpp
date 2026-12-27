@@ -371,6 +371,7 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_preferred.clear();
     m_versions.clear();
     m_unavailable.clear();
+    m_places.clear();
     m_romSha1.clear();
     m_collectionRead = true;
     m_emulates.clear();
@@ -834,6 +835,18 @@ void MockLibraryBackend::setRomName(const QString &port, const QString &name)
     emit itemsChanged();
 }
 
+void MockLibraryBackend::setRomPlace(const QStringList &roms, const QString &location, bool available)
+{
+    for (const QString &id : roms) {
+        m_places.insert(id, location);
+        if (available)
+            m_unavailable.remove(id);
+        else
+            m_unavailable.insert(id);
+    }
+    emit itemsChanged();
+}
+
 void MockLibraryBackend::addRom(const QString &id, const QString &title, const QString &system, const QString &sha1,
                                 bool available)
 {
@@ -979,7 +992,7 @@ QList<LibraryItem> MockLibraryBackend::gamesOf(const QString &profile) const
             i.available = !m_unavailable.contains(m.id);
             i.preferred = n == preferred;
             if (m.source == QLatin1String("rom"))
-                i.location = i.available ? QStringLiteral("internal") : MockDrive;
+                i.location = m_places.value(m.id, i.available ? QStringLiteral("internal") : MockDrive);
             game.installations.append(i);
         }
         games.append(game);
