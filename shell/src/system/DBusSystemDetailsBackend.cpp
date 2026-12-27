@@ -1,8 +1,9 @@
 #include "DBusSystemDetailsBackend.h"
 
+#include "../common/DBusRead.h"
+
 #include <QDBusArgument>
 #include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
 #include <QDBusVariant>
 
 namespace {
@@ -70,15 +71,6 @@ void DBusSystemDetailsBackend::refresh()
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("GetInfo"));
     const quint64 request = beginRequest();
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
-            qWarning("ruya-shell: Devices1.System GetInfo failed: %s", qPrintable(reply.errorMessage()));
-            acceptFailure(request);
-            return;
-        }
-        deliver(request, parseDict(reply.arguments().constFirst().value<QDBusArgument>()));
-    });
+    ruya::readArgument(this, m_bus, msg, 0, [this, request](const QDBusArgument &info) { deliver(request, parseDict(info)); },
+                       [this, request] { acceptFailure(request); });
 }

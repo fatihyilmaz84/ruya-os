@@ -398,15 +398,20 @@ cat "$tmp/storage1.out"
 fails=$((fails + $(grep -c '^    FAIL' "$tmp/storage1.out")))
 
 echo "vm-storage-check.sh: a failed ListVolumes is not 'the volume left the list'"
+echo QEMU > "$tmp/vendor"; export STORAGE_VENDOR="$tmp/vendor"
+# /sysroot is on sda; the shims' lsblk knows no other disk.
+storage_bin="$tmp/storage-bin"; mkdir -p "$storage_bin"
+printf '#!/bin/sh\necho /dev/sda3\n' > "$storage_bin/findmnt"; printf '#!/bin/sh\ncase "$*" in *-nrso*) echo "sda disk" ;; esac\n' > "$storage_bin/lsblk"
+chmod +x "$storage_bin"/*
 # gone: the host detached the stick, wait until the service lists nothing. With busctl failing
 # (service down, call refused) the old check printed PASS.
-out="$(FAKE_BUSCTL_RC=1 FAKE_BUSCTL_OUT='Failed to call method: Access denied' bash "$here/vm-storage-check.sh" gone 2>&1)"
+out="$(FAKE_BUSCTL_RC=1 FAKE_BUSCTL_OUT='Failed to call method: Access denied' PATH="$storage_bin:$PATH" bash "$here/vm-storage-check.sh" gone 2>&1)"
 expect_contains "busctl error: FAIL" "$out" "FAIL: ListVolumes failed"
 expect_lacks "busctl error: no PASS for an empty list" "$out" "PASS: the service lists no volume"
-out="$(FAKE_BUSCTL_OUT='{"type":"aa{sv}","data":[[]]}' bash "$here/vm-storage-check.sh" gone 2>&1)"
+out="$(FAKE_BUSCTL_OUT='{"type":"aa{sv}","data":[[]]}' PATH="$storage_bin:$PATH" bash "$here/vm-storage-check.sh" gone 2>&1)"
 expect_contains "an empty list: PASS" "$out" "PASS: the service lists no volume"
 expect_lacks "an empty list: no FAIL" "$out" "FAIL"
-out="$(FAKE_BUSCTL_OUT='{"type":"aa{sv}","data":[[{"label":{"type":"s","data":"RUYASTICK"}}]]}' bash "$here/vm-storage-check.sh" gone 2>&1)"
+out="$(FAKE_BUSCTL_OUT='{"type":"aa{sv}","data":[[{"label":{"type":"s","data":"RUYASTICK"}}]]}' PATH="$storage_bin:$PATH" bash "$here/vm-storage-check.sh" gone 2>&1)"
 expect_contains "a listed volume: FAIL" "$out" "FAIL: the service still lists volumes"
 
 echo "vm-storage-check.sh: eject and meject need a successful ListVolumes to call a volume gone"
@@ -426,6 +431,220 @@ for step in eject meject; do
     expect_lacks "$step: an empty list is not 'ListVolumes failed'" "$out" "ListVolumes failed"
 done
 
+#@@ section storage-format
+# --- vm-storage-check.sh fmtservice, fmtrefuse and the polkit list (RUY-56) --------------------------------------------
+# A made-up console with one stick: a service that follows the contract, but for the one rule FAKE_BUG breaks. The good one
+# passes every line; each bug must FAIL the line that is about it.
+echo "vm-storage-check.sh: polkit_all wants every udisks2 action to have the right verdict"
+fmt="$tmp/fmt"; mkdir -p "$fmt/bin"
+cat > "$fmt/bin/pkaction" <<'SHIMEOF'
+#!/bin/sh
+[ $# -gt 0 ] && exit 0
+for a in filesystem-mount filesystem-mount-other-seat filesystem-mount-system filesystem-unmount-others eject-media eject-media-other-seat \
+    power-off-drive power-off-drive-other-seat modify-device-other-seat modify-device-system loop-setup; do echo "org.freedesktop.udisks2.$a"; done
+[ "${FAKE_BUG:-}" = no-action ] || echo org.freedesktop.udisks2.modify-device
+echo org.example.other
+SHIMEOF
+cat > "$fmt/bin/pkcheck" <<'SHIMEOF'
+#!/bin/sh
+a="${2#org.freedesktop.udisks2.}"
+[ "$a" = "${FAKE_ALLOWED:-}" ] && exit 0
+[ "$a" = "${FAKE_DENIED:-}" ] && exit 1
+case "$a" in modify-device*|*-system|*-others|loop-setup) exit 1 ;; esac
+exit 0
+SHIMEOF
+cat > "$fmt/bin/fake.py" <<'SHIMEOF'
+"""busctl, lsblk, blkid, findmnt, umount and blockdev of the made-up console; its state is a JSON file."""
+import json, os, sys
+root, bug = os.environ["FMT"], os.environ.get("FAKE_BUG", "")
+file = root + "/state.json"
+s = json.load(open(file))
+me, args = sys.argv[1], sys.argv[2:]
+delete, scan = root + "/sys/block/sdb/device/delete", root + "/sys/class/scsi_host/host0/scan"
+if s["there"] and os.path.getsize(delete):
+    s["there"] = False
+if not s["there"] and os.path.getsize(scan):
+    s.update(there=True, mounted=True, seq=s["seq"] + 1)
+    if bug != "stale-token":
+        s["token"] += "x"
+    open(delete, "w").close()
+    open(root + "/sys/block/sdb/diskseq", "w").write(str(s["seq"]))
+DRIVE, SYSTEM = "/drives/stick", "/drives/system"
+def save(code=0):
+    json.dump(s, open(file, "w"))
+    sys.exit(code)
+def v(x):
+    kind = {bool: "b", int: "x", str: "s", list: "as"}[type(x)]
+    return {"type": kind, "data": x}
+def reply(rows):
+    print(json.dumps({"data": [rows]}))
+def write():
+    with open(root + "/dev/sdb", "r+b") as f:
+        f.seek(5 << 20)
+        f.write(os.urandom(64))
+if me == "blockdev":
+    print(8 << 20)
+elif me == "umount":
+    s["mounted"] = False
+elif me == "lsblk":
+    line = " ".join(args)
+    if "NAME,TRAN" in line:
+        print("sda usb" + ("\nsdb usb" if s["there"] else ""))
+    elif "PARTTYPE" in line and "NAME" not in line:
+        print("0x83" if bug == "part-type" else "0x7")
+    elif "-nrso" in line:
+        print("sda3 part\nsda disk")
+    else:
+        print("disk" + "\npart" * s["parts"])
+elif me == "blkid":
+    print("dos" if "PTTYPE" in args else s["uuid"])
+elif me == "findmnt":
+    if "SOURCE" in args:
+        print("/dev/sda3[/x]")
+    else:
+        print("rw,nosuid,nodev,noexec,relatime,uid=972,gid=964,fmask=0133" + ("" if bug == "mask" else ",dmask=0002"))
+elif me == "busctl":
+    if "monitor" in args:
+        names = ["FormatChanged", "VolumeAdded", "VolumesChanged", "FormatChanged"]
+        if bug == "order":
+            names[1], names[3] = names[3], names[1]
+        for n in names:
+            print("  Path=/x  Interface=y  Member=" + n)
+    elif "ListFormatDrives" in args:
+        volumes = ["/b/sdb%d" % (n + 1) for n in range(min(s["parts"], 2))]
+        others = 0 if bug == "hidden" else s["parts"] - len(volumes)
+        rows = [dict(drive=v(DRIVE), token=v(s["token"]), name=v("QEMU"), size_bytes=v(8 << 20), volumes=v(volumes), other_partitions=v(others), filesystems=v(["exfat"]), refused=v(""))]
+        # The console runs from a USB disk, and that one comes first everywhere.
+        rows.insert(0, dict(rows[0], drive=v(SYSTEM), token=v(""), volumes=v([]), refused=v("system-drive")))
+        if bug == "offers-system":
+            rows = [dict(rows[0], token=v("t"), refused=v(""))]
+        if bug == "system":
+            rows.append(dict(rows[1], token=v(""), refused=v("busy")))
+        reply(rows if s["there"] else rows[:1])
+    elif "get-property" in args:
+        print('o "%s"' % (SYSTEM if args[3].endswith("/sda") else DRIVE))
+    elif "GetFormat" in args:
+        reply({k: v(x) for k, x in s["format"].items()})
+    elif "ListVolumes" in args:
+        reply([dict(id=v("/b/sdb1"), label=v(s["label"]), filesystem=v("exfat"), fs_uuid=v(s["uuid"]), drive=v(DRIVE), mounted=v(s["mounted"]), mount_point=v(root + "/mnt"))] if s["there"] else [])
+    elif "Format" in args:
+        token, fs, label, admin, pin, n = args[args.index("Format") + 2:][:6]
+        user = os.environ.get("AS_USER", "root")
+        if user == "nobody":
+            print("Call failed: Access denied")
+            sys.exit(1)
+        status = "ok"
+        if not token or int(n) or not 0 < len(label) < 12 or any(c in label for c in "/\\\n"):
+            status = "invalid"
+        elif fs != "exfat":
+            status = "unsupported"
+        elif user != "root" and bug != "anyone":
+            status = "forbidden"
+        elif token != s["token"]:
+            status = "changed"
+        print('suu "%s" 0 0' % status)
+        if status == "ok" and os.path.exists(root + "/mnt/keep.bin"):
+            s["format"] = dict(state="failed", drive="d", reason="busy", erased=bug == "erased", volume="")
+            if bug == "wrote":
+                write()
+            if bug == "left-unmounted":
+                s["mounted"] = False
+        elif status == "ok":
+            s.update(parts=1, label=label, token=s["token"] + "n", mounted=True)
+            s["uuid"] = s["uuid"] if bug == "old-uuid" else "NEW-1"
+            s["format"] = dict(state="ok", drive="d", reason="", erased=True, volume="/b/sdb1")
+            if bug == "fails":
+                s["format"] = dict(state="failed", drive="d", reason="failed", erased=True, volume="")
+save()
+SHIMEOF
+for name in busctl lsblk blkid findmnt umount blockdev; do
+    printf '#!/bin/sh\nexec python3 "$FMT/bin/fake.py" %s "$@"\n' "$name" > "$fmt/bin/$name"
+done
+for name in mkfs.exfat mkfs.ext2 sfdisk udevadm; do
+    printf '#!/bin/sh\necho "%s $*" >> "$FMT/writes"\n' "$name" > "$fmt/bin/$name"
+done
+printf '#!/bin/sh\necho "ruya-media:x:964:"\n' > "$fmt/bin/getent"
+printf '#!/bin/sh\nAS_USER="$2"; export AS_USER; shift 3; exec "$@"\n' > "$fmt/bin/runuser"
+printf '#!/bin/sh\nexit 0\n' > "$fmt/bin/sleep"; cp "$fmt/bin/sleep" "$fmt/bin/sync"
+chmod +x "$fmt"/bin/*
+pkall() { VM_CHECK_LIB_ONLY=1 PATH="$fmt/bin:$PATH" bash -c ". '$here/vm-storage-check.sh'; polkit_all 1; echo fail=\$fail" 2>&1; }
+out="$(pkall)"
+expect_contains "the rule as shipped: PASS" "$out" "fail=0"
+expect_contains "erasing is refused" "$out" "PASS: polkit does not allow ruya-devices: modify-device (exit 1)"
+expect_contains "an action nobody named is refused" "$out" "PASS: polkit does not allow ruya-devices: loop-setup (exit 1)"
+for a in modify-device modify-device-other-seat modify-device-system; do
+    expect_contains "$a allowed: FAIL" "$(FAKE_ALLOWED=$a pkall)" "FAIL: polkit allows org.freedesktop.udisks2.$a, it must not"
+done
+expect_contains "eject-media refused: FAIL" "$(FAKE_DENIED=eject-media pkall)" "FAIL: polkit verdict for org.freedesktop.udisks2.eject-media: exit 1"
+expect_contains "an action that is not there: FAIL" "$(FAKE_BUG=no-action pkall)" "FAIL: pkaction does not list org.freedesktop.udisks2.modify-device"
+
+echo "vm-storage-check.sh: fmtservice and fmtrefuse pass for a service that keeps the contract, and for no other"
+fmt_run() { # <step> <bug, or ""> [partitions before]
+    local run="$fmt/run-$1-${2:-good}"
+    mkdir -p "$run/dev" "$run/mnt" "$run/sys/block/sdb/device" "$run/sys/block/sda/device" "$run/sys/class/scsi_host/host0"
+    : > "$run/writes"; echo untouched > "$run/dev/sda"; : > "$run/sys/block/sda/device/delete"; echo 1 > "$run/sys/block/sda/diskseq"; echo "${VENDOR:-QEMU}" > "$run/vendor"
+    ln -s "$fmt/bin" "$run/bin"
+    head -c 8388608 /dev/zero > "$run/dev/sdb"; echo 5 > "$run/sys/block/sdb/diskseq"
+    : > "$run/sys/block/sdb/device/delete"; : > "$run/sys/class/scsi_host/host0/scan"
+    printf '{"there": true, "mounted": true, "seq": 5, "token": "t", "parts": %s, "uuid": "OLD-1", "label": "Küçük İş", "format": {"state": "idle", "drive": "", "reason": "", "erased": false, "volume": ""}}' "${3:-1}" > "$run/state.json"
+    FMT="$run" FAKE_BUG="$2" STORAGE_VENDOR="$run/vendor" STORAGE_DEV="$run/dev" STORAGE_SYS="$run/sys" CHECK_TMP="$run" STORAGE_MOUNTED_TRIES=2 STORAGE_FORMAT_TRIES=2 \
+        PYTHONIOENCODING=utf-8 PATH="$fmt/bin:$PATH" bash "$here/vm-storage-check.sh" "$1" 2>&1
+}
+for parts in 0 3; do
+    rm -rf "$fmt/run-fmtservice-good"
+    out="$(fmt_run fmtservice "" $parts)"
+    expect_contains "a good format of $parts partitions: OK" "$out" "STEP OK: fmtservice"
+    expect_lacks "a good format of $parts partitions: no FAIL" "$out" "FAIL"
+done
+out="$(fmt_run fmtrefuse "")"
+expect_contains "good refusals: OK" "$out" "STEP OK: fmtrefuse"
+expect_lacks "good refusals: no FAIL" "$out" "FAIL"
+expect_contains "the replug was seen" "$out" "PASS: Format: the token of before the replug: changed"
+
+echo "vm-storage-check.sh: the system's own disk, a USB one listed first, is never touched"
+system_untouched() { # <text> <run>
+    if [ "$(cat "$fmt/$2/dev/sda")" = untouched ] && [ ! -s "$fmt/$2/sys/block/sda/device/delete" ] && ! grep -q sda "$fmt/$2/writes"; then pass "$1: untouched"; else fail "$1: the system's disk was touched: $(cat "$fmt/$2/writes")"; fi
+}
+for step in fmtservice fmtrefuse; do system_untouched "$step" "run-$step-good"; done
+out="$(fmt_run format "")"
+expect_contains "format takes the stick" "$(cat "$fmt/run-format-good/writes")" "$fmt/run-format-good/dev/sdb"
+system_untouched format run-format-good
+out="$(fmt_run mformat "")"
+expect_contains "mformat takes the stick" "$(cat "$fmt/run-mformat-good/writes")" "sfdisk -q $fmt/run-mformat-good/dev/sdb"
+system_untouched mformat run-mformat-good
+for step in fmtservice fmtrefuse; do
+    out="$(fmt_run "$step" offers-system)"
+    expect_contains "$step: a service that offers only the system's disk: FAIL" "$out" "FAIL: no drive"
+    system_untouched "$step, offered the system's disk" "run-$step-offers-system"
+    expect_lacks "$step: nothing was asked for it" "$(cat "$fmt/run-$step-offers-system/state.json")" '"state": "ok"'
+done
+echo "vm-storage-check.sh: no step runs on a machine that is not the QEMU VM"
+for step in format mformat fmtservice fmtrefuse baseline; do
+    out="$(VENDOR='Dell Inc.' fmt_run "$step" elsewhere; echo "rc=$?")"
+    expect_contains "$step on a Dell: not run" "$out" "STORAGE CHECK NOT RUN"
+    expect_contains "$step on a Dell: exit 2" "$out" "rc=2"
+    expect_lacks "$step on a Dell: no step" "$out" "--- $step"
+done
+
+while IFS='|' read -r step bug want; do
+    out="$(fmt_run "$step" "$bug" 3)"
+    expect_contains "$step, $bug: FAIL" "$out" "FAIL: $want"
+    expect_contains "$step, $bug: the step fails" "$out" "STEP FAILED: $step"
+done <<'BUGS'
+fmtservice|hidden|2 volumes and 0 others of 3 partitions
+fmtservice|fails|GetFormat ended 'failed failed true'
+fmtservice|old-uuid|UUID 'OLD-1'
+fmtservice|part-type|partitions:
+fmtservice|mask|mount option dmask=0002 missing
+fmtservice|order|VolumeAdded at
+fmtrefuse|anyone|ruya-shell with a wrong admin answered
+fmtrefuse|system|2 drives offered, 1 USB disks
+fmtrefuse|erased|an open file:
+fmtrefuse|wrote|the drive changed
+fmtrefuse|left-unmounted|not mounted after busy
+fmtrefuse|stale-token|token 't' after a replug
+BUGS
+
 #@@ section storage-mounted
 # --- vm-storage-check.sh mounted (RUY-1762): the wait before a check that declares `# needs: stick` -------------------
 # The stick counts when Devices1 lists the volume labelled RUYASTICK, mounted, with its mount point one name inside
@@ -436,7 +655,8 @@ sm_vol() { # <label> <mounted true|false> <mount point>
     printf '{"type":"aa{sv}","data":[[{"label":{"type":"s","data":"%s"},"mounted":{"type":"b","data":%s},"mount_point":{"type":"s","data":"%s"}}]]}' "$1" "$2" "$3"
 }
 sm_run() { # <ListVolumes reply> [busctl exit code]
-    STORAGE_MOUNTED_TRIES=2 FAKE_BUSCTL_OUT="$1" FAKE_BUSCTL_RC="${2:-0}" bash "$here/vm-storage-check.sh" mounted 2>&1; echo "rc=$?"
+    echo QEMU > "$tmp/vendor"
+    STORAGE_VENDOR="$tmp/vendor" STORAGE_MOUNTED_TRIES=2 FAKE_BUSCTL_OUT="$1" FAKE_BUSCTL_RC="${2:-0}" bash "$here/vm-storage-check.sh" mounted 2>&1; echo "rc=$?"
 }
 out="$(sm_run "$(sm_vol RUYASTICK true /run/media/ruya-shell/RUYASTICK)")"
 expect_contains "the stick mounted in the media folder: PASS" "$out" "PASS: ListVolumes lists RUYASTICK mounted at /run/media/ruya-shell/RUYASTICK"

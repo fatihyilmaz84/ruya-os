@@ -25,6 +25,9 @@ Item {
     SignalSpy { id: addedSpy; target: Storage; signalName: "driveAdded" }
     SignalSpy { id: goneSpy; target: Storage; signalName: "volumeGone" }
     SignalSpy { id: listedSpy; target: Storage; signalName: "volumesChanged" }
+    SignalSpy { id: drivesSpy; target: Storage; signalName: "formatDrivesChanged" }
+    SignalSpy { id: answeredSpy; target: Storage; signalName: "formatAnswered" }
+    SignalSpy { id: answers; target: Storage; signalName: "finished" }
 
     Component {
         id: shellComponent
@@ -200,6 +203,92 @@ Item {
             tryVerify(() => Storage.volumes.some(v => v.id === "vol-stick"))
             compare(goneSpy.count, 2)
         }
+        // ---- formatting (RUY-56): the backend's side; the screens are RUY-57
+
+        function formatDrive(drive) { return Storage.formatDrives.find(d => d.drive === drive) }
+        function askFormatDrives(count) {
+            drivesSpy.clear()
+            Storage.refreshFormatDrives()
+            tryCompare(drivesSpy, "count", 1)
+            compare(Storage.formatDrives.length, count)
+        }
+        function askFormat(token, label, admin, pin) {
+            answeredSpy.clear()
+            Storage.format(token, "exfat", label, admin, pin)
+            tryCompare(answeredSpy, "count", 1)
+            compare(answeredSpy.signalArguments[0][0], token)
+            return answeredSpy.signalArguments[0][1]
+        }
+
+        function test_a_format_makes_one_new_volume_of_the_whole_drive() {
+            Storage.mockPlug(["vol-stick", "vol-stick-2"])
+            tryVerify(() => Storage.volumes.length === 4)
+            askFormatDrives(2)
+            const drive = formatDrive("drive-stick")
+            const token = drive.token     // `drive` reads the live list
+            compare(drive.volumes.length, 2)
+            compare(drive.recommended, "exfat")
+            compare(drive.maxLabel, 11)
+            Storage.mockHoldFormat(true)
+            compare(askFormat(token, "GAMES", "p1", "1234"), "ok", "it has started")
+            tryVerify(() => Storage.formatState.state === "working")
+            compare(Storage.formatState.drive, "drive-stick")
+            answers.clear()
+            Storage.eject("vol-stick-2")
+            tryCompare(answers, "count", 1)
+            compare(answers.signalArguments[0][2], "busy")
+            askFormatDrives(2)
+            verify(Storage.formatDrives.every(d => d.refused === "busy" && d.token === ""))
+            compare(askFormat(token, "GAMES", "p1", "1234"), "busy")
+            Storage.mockHoldFormat(false)
+            tryVerify(() => Storage.formatState.state === "ok")
+            tryVerify(() => Storage.volumes.length === 3)
+            const made = Storage.volumes.find(v => v.id === Storage.formatState.volume)
+            compare(made.label, "GAMES")
+            compare(made.drive, "drive-stick")
+            verify(made.mounted && Storage.formatState.erased)
+            compare(askFormat(token, "GAMES", "p1", "1234"), "changed", "a token is used once")
+        }
+
+        function test_a_format_is_refused_by_the_services_rules() {
+            askFormatDrives(1)
+            const token = Storage.formatDrives[0].token
+            compare(askFormat(token, "TWELVE UNITS", "p1", "1234"), "invalid")
+            compare(askFormat(token, "a/b", "p1", "1234"), "invalid")
+            compare(askFormat("", "GAMES", "p1", "1234"), "invalid")
+            compare(askFormat(token, "GAMES", "p2", "1234"), "forbidden")
+            compare(askFormat("another", "GAMES", "p1", ""), "changed", "the drive before the PIN")
+            compare(askFormat(token, "GAMES", "p1", ""), "pin-required")
+            compare(askFormat(token, "GAMES", "p1", "9999"), "wrong-pin")
+            compare(answeredSpy.signalArguments[0][2], 4)
+            compare(Storage.formatState.state, "idle")
+            compare(Storage.volumes.length, 2)
+        }
+
+        function test_a_failed_format_says_whether_the_drive_is_empty() {
+            for (const erased of [false, true]) {
+                Storage.mockReset()
+                Storage.mockPlugBlank(true)
+                tryVerify(() => Storage.formatState.state === "idle")
+                askFormatDrives(2)
+                compare(formatDrive("drive-blank").volumes.length, 0)
+                Storage.mockFailFormat(erased ? "failed" : "busy", erased)
+                compare(askFormat(formatDrive("drive-old").token, "GAMES", "p1", "1234"), "ok")
+                tryVerify(() => Storage.formatState.state === "failed")
+                compare(Storage.formatState.reason, erased ? "failed" : "busy")
+                compare(Storage.formatState.erased, erased)
+                tryVerify(() => Storage.volumes.length === (erased ? 1 : 2))
+            }
+        }
+
+        function test_a_late_answer_does_not_bring_an_old_token_back() {
+            Storage.mockRefreshFormatDrivesDelayed(60)
+            Storage.mockPlugStick()
+            askFormatDrives(2)
+            tryVerify(() => Storage.mockPendingReplies() === 0)
+            compare(Storage.formatDrives.length, 2)
+        }
+
         function test_two_partitions_of_one_drive_give_one_toast() {
             verify(Storage.groupWindowMs > 0, "the window is visible to QML (the waits below depend on it)")
             Storage.mockPlug(["vol-stick", "vol-stick-2"])

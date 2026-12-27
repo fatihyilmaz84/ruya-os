@@ -25,6 +25,7 @@ pub enum FileStatus {
     Ok,
     UnknownVolume,
     Unsupported,
+    Busy,
     Invalid,
     NotFound,
     TooLarge,
@@ -38,6 +39,7 @@ impl FileStatus {
             FileStatus::Ok => "ok",
             FileStatus::UnknownVolume => "unknown-volume",
             FileStatus::Unsupported => "unsupported",
+            FileStatus::Busy => "busy",
             FileStatus::Invalid => "invalid",
             FileStatus::NotFound => "not-found",
             FileStatus::TooLarge => "too-large",
@@ -74,6 +76,9 @@ pub use ruya_fs::valid_file_name as valid_name;
 pub fn mount_of<U: Udisks>(storage: &Storage<U>, id: &str) -> Result<PathBuf, FileStatus> {
     if id.is_empty() {
         return Err(FileStatus::Invalid);
+    }
+    if storage.is_formatting(id) {
+        return Err(FileStatus::Busy);
     }
     let volume = storage
         .list()

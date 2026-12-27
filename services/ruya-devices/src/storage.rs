@@ -12,6 +12,7 @@
 //! know is listed but never mounted.
 
 use crate::blockdev::SystemUse;
+use crate::format::{EraseError, RawDrive, RawPartition, Table};
 use crate::log;
 use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard};
@@ -152,9 +153,21 @@ fn filesystem_of(id_type: &str) -> &'static str {
 /// knowing the system's disks changes nothing here: a stick is still mounted and ejected, which can
 /// be undone; only a format is refused then (`format.rs`).
 fn is_removable(raw: &RawVolume) -> bool {
-    raw.system != SystemUse::Yes
-        && !raw.hint_system
-        && (raw.drive_removable || raw.bus == "usb" || raw.bus == "sdio")
+    raw.system != SystemUse::Yes && removable_drive(raw.hint_system, raw.drive_removable, &raw.bus)
+}
+
+/// The same for a drive, by udisks' hints alone.
+pub(crate) fn removable_drive(hint_system: bool, removable: bool, bus: &str) -> bool {
+    !hint_system && (removable || bus == "usb" || bus == "sdio")
+}
+
+/// What a drive is called when nobody gave it a name: its model, or a word for its kind.
+pub(crate) fn drive_name(model: &str, removable: bool) -> &str {
+    match (model.trim(), removable) {
+        ("", true) => "USB drive",
+        ("", false) => "Internal drive",
+        (model, _) => model,
+    }
 }
 
 /// Below `/sysroot` too: ostree mounts each deployment's `/var` there a second time.
@@ -179,15 +192,10 @@ pub fn classify(raw: &RawVolume) -> Option<Volume> {
         }
     }
     let label = raw.label.trim();
-    let model = raw.model.trim();
-    let label = if !label.is_empty() {
-        label
-    } else if !model.is_empty() {
-        model
-    } else if removable {
-        "USB drive"
+    let label = if label.is_empty() {
+        drive_name(&raw.model, removable)
     } else {
-        "Internal drive"
+        label
     };
     Some(Volume {
         id: raw.id.clone(),
@@ -211,8 +219,12 @@ pub fn classify(raw: &RawVolume) -> Option<Volume> {
 /// Internal volumes first, then removable ones; each group by id (a stable order).
 pub fn listed(raws: &[RawVolume]) -> Vec<Volume> {
     let mut out: Vec<Volume> = raws.iter().filter_map(classify).collect();
-    out.sort_by(|a, b| a.removable.cmp(&b.removable).then_with(|| a.id.cmp(&b.id)));
+    sort(&mut out);
     out
+}
+
+fn sort(volumes: &mut [Volume]) {
+    volumes.sort_by(|a, b| a.removable.cmp(&b.removable).then_with(|| a.id.cmp(&b.id)));
 }
 
 /// Why an unmount did not happen.
@@ -234,6 +246,20 @@ pub trait Udisks: Send + Sync {
     fn unmount(&self, id: &str) -> Result<(), UnmountError>;
     /// Powers the drive of this volume off (or ejects its media when it cannot be powered off).
     fn power_off(&self, id: &str) -> Result<(), String>;
+    /// Every drive, with its disk, partitions and filesystems.
+    fn drives(&self) -> Result<Vec<RawDrive>, String>;
+    /// Whether this filesystem can be made here.
+    fn can_format(&self, filesystem: &str) -> Result<bool, String>;
+    /// Erases the whole disk (a whole-disk block device) and writes an empty partition table.
+    fn erase(&self, disk: &str, table: Table) -> Result<(), EraseError>;
+    /// One partition over the whole of an erased disk, with this filesystem; its block device.
+    fn make_filesystem(
+        &self,
+        disk: &str,
+        table: Table,
+        filesystem: &str,
+        label: &str,
+    ) -> Result<String, String>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -286,6 +312,19 @@ struct State {
     /// Removable volumes with a supported filesystem that we have seen. A volume is mounted once,
     /// when first seen; after an eject or a manual unmount it stays as it is.
     seen: HashSet<Identity>,
+    /// The drive that is being formatted (`format.rs`). Its volumes stay in the list as they were, not
+    /// mounted; nothing here mounts, ejects or announces them until it ended.
+    formatting: Option<String>,
+}
+
+/// How a format ended, for the drive's volumes.
+pub(crate) enum After {
+    /// The new filesystem is there: it is mounted.
+    Made,
+    /// Nothing was erased; these ids had been unmounted for it and are mounted again.
+    Untouched(Vec<String>),
+    /// The erase had begun: whatever is there now stays unmounted.
+    Erased,
 }
 
 pub struct Storage<U: Udisks> {
@@ -298,6 +337,15 @@ pub struct Storage<U: Udisks> {
 impl Volume {
     fn identity(&self) -> Identity {
         (self.id.clone(), self.fs_uuid.clone())
+    }
+
+    fn unmounted(&self) -> Volume {
+        Volume {
+            mounted: false,
+            mount_point: String::new(),
+            free_bytes: 0,
+            ..self.clone()
+        }
     }
 }
 
@@ -347,7 +395,20 @@ impl<U: Udisks> Storage<U> {
     /// already mounted.
     pub fn refresh(&self) -> Result<Changes, String> {
         let _ops = self.ops_lock();
+        self.read_again(None)
+    }
+
+    /// Every volume but those of the drive that is being formatted.
+    fn volumes(&self) -> Result<Vec<RawVolume>, String> {
         let mut raws = self.udisks.volumes()?;
+        let state = self.state_lock();
+        raws.retain(|r| state.formatting.as_ref() != Some(&r.drive));
+        Ok(raws)
+    }
+
+    /// The refresh itself, `ops` held. New volumes of the drive `leave` count as seen and are not mounted.
+    fn read_again(&self, leave: Option<&str>) -> Result<Changes, String> {
+        let mut raws = self.volumes()?;
         // Decide under the lock, mount after releasing it: a mount is a blocking D-Bus call and
         // ListVolumes must keep answering meanwhile.
         let to_mount: Vec<(String, &str)> = {
@@ -356,6 +417,7 @@ impl<U: Udisks> Storage<U> {
                 .filter_map(classify)
                 .filter(|v| v.removable && v.filesystem != "unknown")
                 .filter(|v| state.seen.insert(v.identity()) && !v.mounted)
+                .filter(|v| leave != Some(v.drive.as_str()))
                 .map(|v| (v.id, v.filesystem))
                 .collect()
         };
@@ -367,12 +429,17 @@ impl<U: Udisks> Storage<U> {
             }
         }
         if mounted_any {
-            if let Ok(again) = self.udisks.volumes() {
+            if let Ok(again) = self.volumes() {
                 raws = again;
             }
         }
-        let now = listed(&raws);
+        let mut now = listed(&raws);
         let mut state = self.state_lock();
+        if let Some(drive) = &state.formatting {
+            let kept = state.list.iter().filter(|v| v.drive == *drive);
+            now.extend(kept.map(Volume::unmounted));
+            sort(&mut now);
+        }
         let present: HashSet<Identity> = now.iter().map(Volume::identity).collect();
         state.seen.retain(|volume| present.contains(volume));
         let added = if state.started {
@@ -398,6 +465,9 @@ impl<U: Udisks> Storage<U> {
             return Status::Invalid;
         }
         let _ops = self.ops_lock();
+        if self.is_formatting(id) {
+            return Status::Busy;
+        }
         let Ok(raws) = self.udisks.volumes() else {
             return Status::Failed;
         };
@@ -425,26 +495,10 @@ impl<U: Udisks> Storage<U> {
                 state.seen.insert((r.id.clone(), r.fs_uuid.clone()));
             }
         }
-        let mut done: Vec<&RawVolume> = Vec::new();
-        for r in &mounted {
-            match self.udisks.unmount(&r.id) {
-                Ok(()) => done.push(r),
-                Err(err) => {
-                    // Back to how it was: what we unmounted comes back.
-                    for back in done {
-                        if let Err(e) = self.mount(&back.id, &back.id_type) {
-                            log::warn(&format!("mounting {} again failed: {e}", back.id));
-                        }
-                    }
-                    return match err {
-                        UnmountError::Busy => Status::Busy,
-                        UnmountError::Failed(why) => {
-                            log::warn(&format!("unmounting {} failed: {why}", r.id));
-                            Status::Failed
-                        }
-                    };
-                }
-            }
+        match self.unmount_all(&mounted) {
+            Ok(()) => {}
+            Err(UnmountError::Busy) => return Status::Busy,
+            Err(UnmountError::Failed(_)) => return Status::Failed,
         }
         match self.udisks.power_off(id) {
             Ok(()) => Status::Ok,
@@ -453,6 +507,73 @@ impl<U: Udisks> Storage<U> {
                 Status::Failed
             }
         }
+    }
+
+    /// Unmounts all of them or none: when one cannot be, those before it are mounted again.
+    pub(crate) fn unmount_all(&self, mounted: &[&RawVolume]) -> Result<(), UnmountError> {
+        for (n, r) in mounted.iter().enumerate() {
+            let Err(err) = self.udisks.unmount(&r.id) else {
+                continue;
+            };
+            if let UnmountError::Failed(why) = &err {
+                log::warn(&format!("unmounting {} failed: {why}", r.id));
+            }
+            for back in &mounted[..n] {
+                if let Err(e) = self.mount(&back.id, &back.id_type) {
+                    log::warn(&format!("mounting {} again failed: {e}", back.id));
+                }
+            }
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    // --- the volumes' side of a format (`format.rs`)
+
+    pub(crate) fn udisks(&self) -> &U {
+        &self.udisks
+    }
+
+    /// The ids of all volumes on this one's drive; this one also when it is not listed.
+    pub fn on_the_drive_of(&self, id: &str) -> Vec<String> {
+        let list = self.list();
+        let drive = list.iter().find(|v| v.id == id).map(|v| &v.drive);
+        let others = list
+            .iter()
+            .filter(|v| Some(&v.drive) == drive && v.id != id);
+        let own = std::iter::once(id.to_owned());
+        own.chain(others.map(|v| v.id.clone())).collect()
+    }
+
+    /// Whether this volume's drive is being formatted: every call for it is answered `busy`.
+    pub fn is_formatting(&self, id: &str) -> bool {
+        let state = self.state_lock();
+        let of = |v: &Volume| v.id == id && state.formatting.as_ref() == Some(&v.drive);
+        state.list.iter().any(of)
+    }
+
+    /// From here on the drive belongs to the format; waits for a refresh or an eject that runs.
+    /// Answers the ids of its volumes.
+    pub(crate) fn begin_format(&self, drive: &str) -> Vec<String> {
+        let _ops = self.ops_lock();
+        let mut state = self.state_lock();
+        state.formatting = Some(drive.to_owned());
+        let own = state.list.iter().filter(|v| v.drive == drive);
+        own.map(|v| v.id.clone()).collect()
+    }
+
+    /// The format ended: the drive is an ordinary one again and the volumes are read.
+    pub(crate) fn end_format(&self, drive: &str, after: &After) -> Result<Changes, String> {
+        let _ops = self.ops_lock();
+        {
+            let mut state = self.state_lock();
+            state.formatting = None;
+            // A volume that is not in `seen` is mounted.
+            if let After::Untouched(ids) = after {
+                state.seen.retain(|(id, _)| !ids.contains(id));
+            }
+        }
+        self.read_again(matches!(after, After::Erased).then_some(drive))
     }
 }
 
@@ -472,9 +593,19 @@ struct FakeInner {
     unmountable: HashSet<String>,
     /// The gid of [`MEDIA_GROUP`].
     media_gid: Option<u32>,
-    /// Calls, in order: "mount:id:options", "unmount:id", "power-off:id".
+    /// Calls, in order: "mount:id:options", "unmount:id", "power-off:id", "erase:disk:table",
+    /// "make:disk:table:filesystem:label".
     calls: Vec<String>,
+    /// The drives, without their volumes.
+    drives: Vec<RawDrive>,
+    /// What happens right after a call that begins so (a stick is pulled, or another one put in).
+    then: Vec<(String, Hook)>,
+    erase_error: Option<EraseError>,
+    make_error: bool,
+    no_exfat: bool,
 }
+
+type Hook = Box<dyn FnOnce(&FakeUdisks) + Send>;
 
 /// [`FakeUdisks`]' gid of [`MEDIA_GROUP`].
 const FAKE_MEDIA_GID: u32 = 960;
@@ -519,6 +650,45 @@ impl FakeUdisks {
     pub fn calls(&self) -> Vec<String> {
         self.inner().calls.clone()
     }
+
+    pub fn set_drives(&self, drives: Vec<RawDrive>) {
+        self.inner().drives = drives;
+    }
+
+    /// Changes the drive `id`.
+    pub fn change_drive(&self, id: &str, change: impl FnOnce(&mut RawDrive)) {
+        if let Some(drive) = self.inner().drives.iter_mut().find(|d| d.id == id) {
+            change(drive);
+        }
+    }
+
+    /// Runs `hook` once, after the first call that begins with `call`.
+    pub fn after(&self, call: &str, hook: impl FnOnce(&FakeUdisks) + Send + 'static) {
+        self.inner().then.push((call.to_owned(), Box::new(hook)));
+    }
+
+    pub fn fail_erase(&self, error: EraseError) {
+        self.inner().erase_error = Some(error);
+    }
+
+    pub fn fail_make(&self) {
+        self.inner().make_error = true;
+    }
+
+    pub fn without_exfat(&self) {
+        self.inner().no_exfat = true;
+    }
+
+    fn called(&self, call: &str) {
+        let hook = {
+            let mut inner = self.inner();
+            let at = inner.then.iter().position(|(c, _)| call.starts_with(c));
+            at.map(|at| inner.then.remove(at).1)
+        };
+        if let Some(hook) = hook {
+            hook(self);
+        }
+    }
 }
 
 impl Udisks for FakeUdisks {
@@ -556,10 +726,12 @@ impl Udisks for FakeUdisks {
             Some(v) => {
                 v.mount_points.clear();
                 v.free_bytes = 0;
-                Ok(())
             }
-            None => Err(UnmountError::Failed("no such volume".to_owned())),
+            None => return Err(UnmountError::Failed("no such volume".to_owned())),
         }
+        drop(inner);
+        self.called(&format!("unmount:{id}"));
+        Ok(())
     }
 
     fn power_off(&self, id: &str) -> Result<(), String> {
@@ -572,7 +744,105 @@ impl Udisks for FakeUdisks {
             .map(|v| v.drive.clone())
             .ok_or_else(|| "no such volume".to_owned())?;
         inner.volumes.retain(|v| v.drive != drive);
+        inner.drives.retain(|d| d.id != drive);
         Ok(())
+    }
+
+    fn drives(&self) -> Result<Vec<RawDrive>, String> {
+        let inner = self.inner();
+        let mut drives = inner.drives.clone();
+        for drive in &mut drives {
+            let own = inner.volumes.iter().filter(|v| v.drive == drive.id);
+            drive.volumes = own.cloned().collect();
+        }
+        Ok(drives)
+    }
+
+    fn can_format(&self, _filesystem: &str) -> Result<bool, String> {
+        Ok(!self.inner().no_exfat)
+    }
+
+    fn erase(&self, disk: &str, table: Table) -> Result<(), EraseError> {
+        let call = format!("erase:{disk}:{}", table.name());
+        {
+            let mut inner = self.inner();
+            inner.calls.push(call.clone());
+            let error = inner.erase_error.take();
+            if let Some(EraseError::Refused(why)) = error {
+                return Err(EraseError::Refused(why));
+            }
+            let found = inner
+                .drives
+                .iter_mut()
+                .find_map(|d| Some((d.id.clone(), d.disks.iter_mut().find(|k| k.id == disk)?)));
+            let Some((drive, erased)) = found else {
+                return Err(EraseError::Failed("no such disk".to_owned()));
+            };
+            erased.content.clear();
+            erased.partitions.clear();
+            inner.volumes.retain(|v| v.drive != drive);
+            if let Some(error) = error {
+                return Err(error);
+            }
+        }
+        self.called(&call);
+        Ok(())
+    }
+
+    fn make_filesystem(
+        &self,
+        disk: &str,
+        table: Table,
+        filesystem: &str,
+        label: &str,
+    ) -> Result<String, String> {
+        let mut inner = self.inner();
+        let table = table.name();
+        inner
+            .calls
+            .push(format!("make:{disk}:{table}:{filesystem}:{label}"));
+        let made = inner.calls.len();
+        let error = inner.make_error;
+        let drive = inner
+            .drives
+            .iter_mut()
+            .find(|d| d.disks.iter().any(|k| k.id == disk))
+            .ok_or_else(|| "no such disk".to_owned())?;
+        let id = format!("{disk}1");
+        let (own, bus) = (drive.id.clone(), drive.bus.clone());
+        let mut size_bytes = 0;
+        for d in drive.disks.iter_mut().filter(|d| d.id == disk) {
+            size_bytes = d.size_bytes;
+            d.partitions = vec![RawPartition {
+                id: id.clone(),
+                offset: 1 << 20,
+                size_bytes,
+                content: String::new(),
+                container: false,
+            }];
+        }
+        // As udisks: the filesystem can be there although the call failed on its way back.
+        inner.volumes.push(RawVolume {
+            id: id.clone(),
+            drive: own,
+            label: label.to_owned(),
+            model: String::new(),
+            id_type: filesystem.to_owned(),
+            fs_uuid: format!("NEW-{made}"),
+            size_bytes,
+            free_bytes: 0,
+            hint_system: false,
+            hint_ignore: false,
+            drive_removable: true,
+            bus,
+            mount_points: Vec::new(),
+            read_only: false,
+            system: SystemUse::No,
+        });
+        if error {
+            return Err("mkfs failed".to_owned());
+        }
+        Ok(id)
     }
 }
 
@@ -970,6 +1240,24 @@ mod tests {
             }
             fn power_off(&self, id: &str) -> Result<(), String> {
                 self.fake.power_off(id)
+            }
+            fn drives(&self) -> Result<Vec<RawDrive>, String> {
+                self.fake.drives()
+            }
+            fn can_format(&self, filesystem: &str) -> Result<bool, String> {
+                self.fake.can_format(filesystem)
+            }
+            fn erase(&self, disk: &str, table: Table) -> Result<(), EraseError> {
+                self.fake.erase(disk, table)
+            }
+            fn make_filesystem(
+                &self,
+                disk: &str,
+                table: Table,
+                filesystem: &str,
+                label: &str,
+            ) -> Result<String, String> {
+                self.fake.make_filesystem(disk, table, filesystem, label)
             }
         }
 

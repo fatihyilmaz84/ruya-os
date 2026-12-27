@@ -296,6 +296,17 @@
       ]
     }
   },
+  "polkit_udisks2": {
+    "reason": "ruya-devices runs as ruya-shell and mounts, ejects and switches off removable drives (T-174). Never modify-device*: only ruya-drive-format may erase a drive (ADR-070), and polkit cannot tell ruya-devices from any other program of that user.",
+    "actions": [
+      "org.freedesktop.udisks2.filesystem-mount",
+      "org.freedesktop.udisks2.filesystem-mount-other-seat",
+      "org.freedesktop.udisks2.eject-media",
+      "org.freedesktop.udisks2.eject-media-other-seat",
+      "org.freedesktop.udisks2.power-off-drive",
+      "org.freedesktop.udisks2.power-off-drive-other-seat"
+    ]
+  },
   "signal_followers": {
     "_comment": "Every service that follows an org.ruyaos.* service's broadcasts (a zbus MatchRule on that sender, in its own source or in a path dependency such as ruya-profiles-client), one entry per signal: the sender's unit and bus name, the signal (path, interface, member) and the follower crate (its unit is services/<follower> -> <follower>.service, system or user) and the bus name it owns. dbus-broker checks a broadcast's send rules against each receiver's names and its receive rules against the receiver's user, so scripts/lint-bus-policies.ps1 (rule 6, RUY-1275, ADR-045 amendment 2026-11-28) requires: the sender's user (the unit's User=, root without one; a user unit's ConditionUser=) may send that signal to the follower's name in <follower_name>.conf (for a service user the exact signal-only allow of a service_signals entry), and the follower's user may receive it in <name>.conf; and the scan of services/*/src finds no follower missing here and no entry without one. not_followers: source folders the scan skips, each with its reason.",
     "followers": [

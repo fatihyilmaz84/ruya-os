@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use ruya_contract_test::{
-    assert_interfaces_are, assert_record_served, assert_serves, record_signatures,
+    assert_interfaces_are, assert_record_served, assert_serves, quoted_values, record_signatures,
 };
 use ruya_devices::audio::{Audio, FakePipeWire};
 use ruya_devices::backlight::Backlight;
@@ -13,14 +13,16 @@ use ruya_devices::battery::{Batteries, FakeUPower};
 use ruya_devices::blockdev::SystemUse;
 use ruya_devices::bluetooth::{Bluetooth, FakeBluez};
 use ruya_devices::dbus::{
-    output_record, pending_record, volume_record, AudioIface, BatteriesIface, BluetoothIface,
-    DisplayIface, DynBluez, DynNm, DynPipeWire, DynScanSource, DynSource, DynThermal, DynTimedate,
-    DynUPower, DynUdisks, NetworkIface, Shared, SharedBatteries, SharedBluetooth, SharedDisplay,
-    SharedInput, SharedNet, SharedPerformance, SharedScans, SharedStorage, SharedSystem,
-    SharedThermal, SharedTime, SharedUsage, StorageIface, SystemIface, ThermalIface, TimeIface,
+    format_drive_record, format_record, output_record, pending_record, volume_record, AudioIface,
+    BatteriesIface, BluetoothIface, DisplayIface, DynBluez, DynNm, DynPipeWire, DynScanSource,
+    DynSource, DynThermal, DynTimedate, DynUPower, DynUdisks, NetworkIface, Shared,
+    SharedBatteries, SharedBluetooth, SharedDisplay, SharedFormats, SharedInput, SharedNet,
+    SharedPerformance, SharedScans, SharedStorage, SharedSystem, SharedThermal, SharedTime,
+    SharedUsage, StorageIface, SystemIface, ThermalIface, TimeIface,
 };
 use ruya_devices::display::{Display, DynDrm, FakeDrm};
 use ruya_devices::drive_scan::{FakeTree, Scans};
+use ruya_devices::format::{Eraser, FormatDrive, Formats, Report, State, Status};
 use ruya_devices::input::{DynInputSource, FakeInput, InputPresence};
 use ruya_devices::network::{FakeNetworkManager, Network};
 use ruya_devices::performance::Performance;
@@ -105,7 +107,16 @@ fn storage_matches_the_contract() {
         Box::new(FakeTree::dev_stick("/media/stick")) as DynScanSource,
         MonotonicClock::new(),
     ));
-    assert_serves(FILE, &StorageIface::new(storage, usage, scans), &[]);
+    let formats: SharedFormats = Arc::new(Formats::new(
+        storage.clone(),
+        Box::new(|| None),
+        Eraser::Missing,
+    ));
+    assert_serves(
+        FILE,
+        &StorageIface::new(storage, usage, scans, formats),
+        &[],
+    );
 }
 
 /// The keys of ListVolumes' record, against the XML (services/CLAUDE.md, RUY-885).
@@ -131,6 +142,50 @@ fn a_volumes_record_matches_the_contract() {
     .expect("listed");
     let keys = record_signatures(&volume_record(&volume));
     assert_record_served(FILE, "Volume", &[("a stick", keys)]);
+}
+
+/// The keys of ListFormatDrives' and GetFormat's records, and every status the service can say (RUY-56).
+#[test]
+fn a_formats_records_and_statuses_match_the_contract() {
+    let drive = FormatDrive {
+        drive: "/d/sdb".to_owned(),
+        token: "0f".to_owned(),
+        name: "Stick".to_owned(),
+        size_bytes: 8_000_000_000,
+        volumes: vec!["/b/sdb1".to_owned()],
+        other_partitions: 1,
+        exfat: true,
+        refused: None,
+    };
+    let keys = record_signatures(&format_drive_record(&drive));
+    assert_record_served(FILE, "FormatDrive", &[("a stick", keys)]);
+    let keys = record_signatures(&format_record(&Report::default()));
+    assert_record_served(FILE, "FormatState", &[("idle", keys)]);
+
+    let xml = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../api/dbus/org.ruyaos.Devices1.xml"
+    ))
+    .expect("the contract");
+    let from = xml
+        .find("Storage.Format status strings")
+        .expect("the block");
+    let block = &xml[from..];
+    let block = &block[..block
+        .find("status strings (systemd-timedated")
+        .expect("its end")];
+    let written: Vec<&str> = block
+        .lines()
+        .filter_map(|l| {
+            l.strip_prefix("    \"")?
+                .split_once('"')
+                .map(|(word, _)| word)
+        })
+        .collect();
+    assert_eq!(written, Status::ALL.map(Status::as_str));
+    let states = quoted_values(&xml, "FormatState", "state").expect("records");
+    let own = [State::Idle, State::Working, State::Ok, State::Failed].map(State::as_str);
+    assert_eq!(states.expect("the key"), own);
 }
 
 #[test]
