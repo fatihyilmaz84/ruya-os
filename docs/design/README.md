@@ -43,6 +43,7 @@ shared `ds/` folder.
 | `covers-everywhere/` | RuyaOS Covers Everywhere | https://claude.ai/artifact/VhK5jxr2Npt1Bmf6XxX8dy | `1797927858-257f` (2026-12-22) | 36 | `04-design-system.md` 5.13 (2:3 covers on Apps, the Store, search and the ROM Manager; an app without a cover, RUY-2081); its README says what the pictures are |
 | `performance-overlay/` | RuyaOS Performance Overlay | https://claude.ai/artifact/JfeoN5van56PBrxh3orAQw | `1797895235-a566` (2026-12-22) | 46 | `02-shell.md` 1.6 (Target: the performance overlay in levels), `04-design-system.md` 5.12 (Off, FPS only, Compact, Detailed; the frame time graph; `Numbers.dc.html` says which numbers are real today, RUY-2018) |
 | `power-card/` | RuyaOS Power Card | https://claude.ai/artifact/V2gPSKW3Wdh6csGAan9Fc1 | `1797944187-be6a` (2026-12-22) | 43 | `02-shell.md` 1.4b, `04-design-system.md` 5.14 (holding Guide: the ring, the power card, its question; `Timing.dc.html` compares press and release and shows when controllers switch themselves off, RUY-2090); approved, not built |
+| `profile-look/` | RuyaOS Your Profile | https://claude.ai/artifact/6MToS2wYA3ApYWKeL1xEyj | `1798326690-8809` (2026-12-27) | 56 | `02-shell.md` 1.13, `04-design-system.md` 5.19 (Edit profile, the avatar and colour sheet, a new profile, where the look shows, the guest, RUY-2353); approved by the owner 2026-12-27, not built; the avatars are placeholders; its own `README.md`, `make-boards.js` and `render.js` |
 
 In every folder: `Main.dc.html` is the canvas itself (the components and
 states), the other `*.dc.html` files are one frame each (`-720` is the 720p
@@ -51,7 +52,7 @@ frame, `-tr` the Turkish one), and `canvas.json` is the board layout.
 `ds/ruya/` is the RuyaOS design-system export that every canvas is built on:
 `tokens.json` and `components/bundle.css`. All eight older canvases carried the
 same two files (same sha256), so they are stored once here and not eight
-times; `rom-door/`, `rom-manager-art/`, `home/`, `library-filters/`, `library-needs-copy/`, `rom-import-results/`, `saves/`, `rom-drives/`, `hub/`, `performance-overlay/`, `downloads-and-notifications/`, `covers-everywhere/` and `power-card/` link the same `ds/ruya` (its `tokens.json` and `bundle.css`
+times; `rom-door/`, `rom-manager-art/`, `home/`, `library-filters/`, `library-needs-copy/`, `rom-import-results/`, `saves/`, `rom-drives/`, `hub/`, `performance-overlay/`, `downloads-and-notifications/`, `covers-everywhere/`, `power-card/` and `profile-look/` link the same `ds/ruya` (its `tokens.json` and `bundle.css`
 were copied from the ROM Manager canvas).
 
 `rom-manager-art/` is the one folder that also holds **the art itself** (the PNG and WebP files, the Flatpak icon
