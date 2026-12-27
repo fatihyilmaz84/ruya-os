@@ -44,6 +44,7 @@
 #              again), the system's disk, and the token of before a replug
 #   security   systemd-analyze --user security ruya-devices
 set -u
+. "$(dirname "${BASH_SOURCE[0]}")/lib/vm-wait.sh" || { echo "FAIL: lib/vm-wait.sh must be next to this script"; exit 1; }
 svc=org.ruyaos.Devices1
 path=/org/ruyaos/Devices1
 st=org.ruyaos.Devices1.Storage
@@ -402,6 +403,8 @@ fmt_wait() { # until the format ended; prints "<state> <reason> <erased>"
     while s="$(fmt_state state)"; [ "$s" != ok ] && [ "$s" != failed ] && [ "$n" -lt "$fmt_tries" ]; do sleep 1; n=$((n + 1)); done
     echo "$s $(fmt_state reason) $(fmt_state erased)"
 }
+monitor_begun() { grep -q "^Monitoring bus message stream" "$log"; }
+monitor_begun_or_gone() { monitor_begun || ! kill -0 "$monitor" 2>/dev/null; }
 fmt_ready() { # waits for the drive; its token
     local n=0 t
     while t="$(fmt_drive token)"; [ -z "$t" ] && [ "$n" -lt "$mounted_tries" ]; do sleep 1; n=$((n + 1)); done
@@ -429,7 +432,9 @@ fmtservice() {
     old="$(blkid -p -o value -s UUID "$disk" "$disk"[0-9]* 2>/dev/null)"
     before="$(fmt_state state)"; seq="$(cat "$sys/block/${disk##*/}/diskseq")"
     nohup busctl --system monitor "$svc" > "$log" 2>&1 &
-    monitor=$!; sleep 1
+    monitor=$!
+    wait_for 10 monitor_begun_or_gone   # a signal sent before it listens is lost
+    monitor_begun || { bad "busctl monitor did not start: $(head -c 200 "$log")"; kill "$monitor" 2>/dev/null; return; }
     r="$(fmt_call "$token" exfat "$fmt_label" "" "" 0)"
     [ "$r" = 'suu "ok" 0 0' ] && ok "Format answers ok: it has started (GetFormat was $before)" || { bad "Format answered '$r'"; kill "$monitor"; return; }
     end="$(fmt_wait)"; sleep 1; kill "$monitor" 2>/dev/null

@@ -39,6 +39,8 @@ $image = Join-Path $outDir "stick.img"
 New-StickImage $image 64MB
 $image2 = Join-Path $outDir "stick2.img"
 
+& ssh @ssh -p $SshPort root@127.0.0.1 "mkdir -p /root/lib" | Out-Null
+& scp @ssh -P $SshPort (Join-Path $PSScriptRoot "lib\vm-wait.sh") "root@127.0.0.1:/root/lib/" | Out-Null
 & scp @ssh -P $SshPort (Join-Path $PSScriptRoot "vm-storage-check.sh") "root@127.0.0.1:/root/" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "scp failed: is the VM running (smoke-test.ps1 -Keep)?" }
 
