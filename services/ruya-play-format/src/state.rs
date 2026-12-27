@@ -128,8 +128,8 @@ pub struct State {
     pub epoch: Option<u64>,
     /// Which copy of the `prefix:` saves counts. None: the prefix's. `Some(n)`, while an epoch
     /// rebuild is under way: the one in `epoch-<n>-backup/`, which is complete and on disk; no
-    /// program of the package ran since, and the prefix, whether it is there or not, is made again from it. It
-    /// decides before the presence of the prefix does (RUY-2350).
+    /// program of the package ran since, and the prefix, whether it is there or not, is made again
+    /// from it. It decides before the presence of the prefix does (RUY-2350).
     pub backup_of: Option<u64>,
     /// The `once` setup steps done for this prefix.
     pub setup_done: Vec<String>,
