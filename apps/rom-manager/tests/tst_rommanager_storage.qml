@@ -45,6 +45,7 @@ Item {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             hooks.setLanguage("en")
             hooks.setUiScale(1)
+            hooks.setSafeArea(0.05)
             Lifecycle.mockReset()
             RomsManage.mockReset()
             for (const spy of [registerSpy, addSpy, removeSpy, cancelSpy, locationsSpy])
@@ -163,8 +164,6 @@ Item {
                 }
                 verify(last !== null)
             }
-            hooks.setUiScale(1)
-            hooks.setSafeArea(0.05)
         }
 
         // The longest sentence of an ended job is whole at the largest UI size with a 10 % edge.
@@ -179,8 +178,6 @@ Item {
             const line = findChild(rows[0], "jobLine")
             verify(line.text.indexOf("1,214") >= 0, line.text)
             tryVerify(() => !line.truncated && line.parent.height <= rows[0].height, 2000, "whole: " + line.text)
-            hooks.setUiScale(1)
-            hooks.setSafeArea(0.05)
         }
 
         // ---- the places ------------------------------------------------------------------------------
