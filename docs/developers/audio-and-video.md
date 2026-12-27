@@ -65,7 +65,7 @@ static void open_audio(void)
 - **Decode:** on the host, VA-API drivers for Intel, AMD and NVIDIA are in the image. Whether your Flatpak reaches them depends on the runtime's GL and VA-API extensions; the spec's check is running `vainfo` inside the sandbox on real hardware. **Not verified.** Do not assume hardware decode; fall back to software decode.
 - **Output size:** the display's mode; 720p, 1080p and 4K are the design targets. See [Full screen and lifecycle](fullscreen-and-lifecycle.md).
 - **HDR and VRR (variable refresh) are not supported** and out of the first release's scope (spec 00, scope list). Render in SDR (sRGB).
-- **GL on the real display:** the shell logs on real Intel hardware that its compositor lacks `EGL_WL_bind_wayland_display`; T-164 has to choose a buffer-sharing route (`linux-dmabuf`) and test a GL client. **A GPU-rendered game window has not been shown on the console yet.**
+- **GL:** the compositor gives apps GPU buffers through `linux-dmabuf`; ask for `--device=dri`. Without a GPU (a virtual machine) your game renders in software; check speed on real hardware.
 
 ## Checklist
 
