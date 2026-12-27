@@ -13,13 +13,13 @@ const pages = [
     ['Busy', 'e-busy', ' tr 200'], ['Ready', 'e-ready', ' tr 200 tr-200'], ['Refused', 'e-refused', ' tr tr-200'], ['Refused-erased', 'e-erased', ' tr 200']]],
   ['install', '3 Install to', [
     ['Install', 'i-store', ' tr 200 tr-200'], ['Install-one', 'i-one', ''], ['Install-package', 'i-package', ' tr 200'], ['Install-import', 'i-import', ' tr 200 tr-200'],
-    ['Choose', 'i-choose', ' tr 200'], ['Room', 'i-room', ' tr 200'], ['Choose-room', 'i-chooseroom', ' tr 200 tr-200'], ['Default-away', 'i-away', ' tr 200'], ['Nowhere', 'i-nowhere', ' tr 200'], ['Default', 'i-default', ' tr 200']]],
-  ['menu', '4 A drive’s menu', [['Menu', 'd-menu', ' tr 200'], ['Missing', 'd-missing', ' tr 200 tr-200']]],
-  ['away', '5 A game on a missing drive', [['Grid-away', 'g-grid', ' tr 200'], ['Page-away', 'g-page', ' tr 200 tr-200']]],
+    ['Choose', 'i-choose', ' tr 200'], ['Choose-four', 'i-four', ' tr 200'], ['Room', 'i-room', ' tr 200 tr-200'], ['Room-disk', 'i-disk', ' tr 200 tr-200'], ['Choose-room', 'i-chooseroom', ' tr 200 tr-200'], ['Default-away', 'i-away', ' tr 200'], ['Nowhere', 'i-nowhere', ' tr 200'], ['Choose-none', 'i-none', ' tr 200 tr-200'], ['Default', 'i-default', ' tr 200']]],
+  ['menu', '4 A drive’s menu', [['Menu', 'd-menu', ' tr 200'], ['Missing', 'd-missing', ' tr 200 tr-200'], ['Missing-empty', 'd-none', ' tr 200'], ['Different', 'd-different', ' tr 200 tr-200'], ['Damaged', 'd-damaged', ' tr 200 tr-200']]],
+  ['away', '5 A game on a missing or full drive', [['Grid-away', 'g-grid', ' tr 200'], ['Page-away', 'g-page', ' tr 200 tr-200'], ['Update-full', 'g-update', ' tr 200 tr-200']]],
   ['stop', '6 Stop using, move', [
-    ['Stop', 'x-stop', ' tr 200 tr-200'], ['Stop-room', 'x-room', ' tr 200 tr-200'], ['Leave', 'x-leave', ' tr 200 tr-200'], ['Stop-moving', 'x-run', ' tr 200'], ['Move-game', 'x-move', ' tr 200 tr-200']]],
-  ['failing', '7 A drive that fails', [['Failing-toast', 'f-note', ' tr 200'], ['Failing', 'f-pane', ' tr 200'], ['Failing-move', 'f-move', ' tr 200 tr-200']]],
-  ['before', '8 A drive from before', [['Before', 'o-pane', ' tr 200'], ['Before-choose', 'o-choose', ' tr 200 tr-200']]],
+    ['Stop', 'x-stop', ' tr 200 tr-200'], ['Stop-drives', 'x-drives', ' tr 200 tr-200'], ['Stop-empty', 'x-empty', ' tr 200'], ['Left', 'x-left', ' tr 200'], ['Stop-room', 'x-room', ' tr 200 tr-200'], ['Leave', 'x-leave', ' tr 200 tr-200'], ['Stop-moving', 'x-run', ' tr 200'], ['Move-game', 'x-move', ' tr 200 tr-200']]],
+  ['failing', '7 What an admin is told; a drive that fails', [['New-toast', 'f-new', ' tr 200'], ['Away-toast', 'f-away', ' tr 200'], ['Failing-toast', 'f-note', ' tr 200'], ['Failing', 'f-pane', ' tr 200'], ['Failing-move', 'f-move', ' tr 200 tr-200']]],
+  ['before', '8 A drive from before', [['Before', 'o-pane', ' tr 200'], ['Before-choose', 'o-choose', ' tr 200 tr-200'], ['Keep-confirm', 'o-keep', ' tr 200 tr-200']]],
 ];
 
 const STRIP = 190;
