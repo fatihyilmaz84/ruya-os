@@ -3,6 +3,7 @@ import QtTest
 import RuyaKit
 import RuyaPlatform
 import RomManager
+import "layout.js" as Layout
 
 // Moving games in the ROM Manager (RUY-2334; 04 §5.18 "Choose what moves", "Choose where", "A game"), on the mock backends: the
 // games of a place and of a system, all of them as a filter and up to 500 one by one, the places they can go to and why one
@@ -661,6 +662,7 @@ Item {
             tryVerify(() => app.stack.length === 2 && app.page.games.loaded && app.page.ready)
             const row = child(app, "defaultAppRow")
             const button = child(app, "moveGames")
+            laidOut(app.page)
             verify(button.x >= row.width && button.x + button.width <= app.page.width)
             row.forceActiveFocus()
             keyClick(Qt.Key_Right)
@@ -700,6 +702,7 @@ Item {
             const page = openGame(app, game(1).id, "Game 0001")
             const row = child(page, "gameFact_stored")
             compare([row.label, row.value, row.kind], ["Stored on", "This console", "page"])
+            laidOut(page)
             fuzzyCompare(row.width, 1200 * page.u, 0.5)
             row.forceActiveFocus()
             compare(hints(app), "Move|Back|Tabs")
@@ -716,6 +719,7 @@ Item {
             tryVerify(() => row.activeFocus, 2000, "the focus is back on the row")
             const running = "The game is being moved. The Storage tab shows how far it is."
             tryVerify(() => moveLine(page) === running)
+            laidOut(page)
             verify(child(page, "gameMoveLine").y >= row.y + row.height && child(page, "gameFact_file").y >= child(page, "gameMoveLine").y + child(page, "gameMoveLine").height,
                    "between the row and the next facts")
 
@@ -752,8 +756,8 @@ Item {
             tryVerify(() => !sheet.shown && child(page, "gameFact_stored").activeFocus)
             compare(moveLine(page), said)
             const line = child(page, "gameMoveLine"), viewport = child(page, "gameViewport")
+            tryVerify(() => Layout.settled(testCase, viewport), 2000, "the glide has landed")
             verify(!line.truncated)
-            tryVerify(() => Math.abs(viewport.column.y + viewport.offset) < 0.5, 2000, "the glide has landed")
             const top = line.mapToItem(viewport, 0, 0).y
             verify(top >= 0 && top + line.height <= viewport.viewHeight + 0.5, [top, line.height, viewport.viewHeight].join())
             const next = child(page, "gameFact_file")
@@ -1228,6 +1232,10 @@ Item {
                     rows.push(Object.assign({ tag: [lang, s.h, s.ui].join(" "), lang: lang }, s))
             return rows
         }
+        // Before anything of `item` is measured, after an answer or another state.
+        function laidOut(item) {
+            tryVerify(() => Layout.laidOut(testCase, item), 2000, "laid out: " + item.objectName)
+        }
         function inside(item, box, what) {
             const at = item.mapToItem(box, 0, 0)
             verify(at.x >= -0.5 && at.y > -1 && at.x + item.width <= box.width + 0.5 && at.y + item.height < box.height + 1,
@@ -1246,7 +1254,7 @@ Item {
             const page = openGame(app, game(1).id, longName)
             const sheet = whereOne(app, page)
             const title = child(sheet, "moveTitle")
-            waitForRendering(app)
+            laidOut(sheet)
             verify(!title.truncated, title.text)
             verify(title.contentWidth <= title.width + 0.5)
             const ends = data.lang === "en" ? ["Move “", "”"] : ["“", "” oyununu taşı"]
@@ -1268,7 +1276,7 @@ Item {
             const app = makeApp(data.w, data.h)
             const page = fromSystem(app, "psx")
             pick(page, ids[0])
-            waitForRendering(app)
+            laidOut(page)
             inside(child(page, "moveFooter"), app, "the footer")
             inside(child(page, "moveLine"), app, "the line")
             verify(!child(page, "moveCount").truncated && !child(page, "moveLine").truncated, "whole words: " + child(page, "moveCount").text)
@@ -1277,6 +1285,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => sheet.caption !== "")
             tryVerify(() => child(sheet, "moveTo_" + "d".repeat(32)).activeFocus)
+            laidOut(sheet)
             verify(!child(sheet, "moveCaption").truncated, "the refusal is whole")
             inside(child(sheet, "moveCaption"), child(sheet, "moveSheetPanel"), "the refusal")
             inside(child(sheet, "moveSheetPanel"), app, "the sheet")
@@ -1288,6 +1297,7 @@ Item {
             for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Up)
             for (let i = 0; i < 5; ++i) {
+                laidOut(sheet)
                 inside(list.currentItem, list, "row " + i + " is whole")
                 inside(list.currentItem, app, "row " + i + " is on the screen")
                 keyClick(Qt.Key_Down)
