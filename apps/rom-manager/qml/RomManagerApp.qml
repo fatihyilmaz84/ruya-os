@@ -106,9 +106,13 @@ FocusScope {
         })
     }
 
+    // The tab whose pages are shown.
+    property int shownTab: 0
+
     // Shows the root page of a tab, dropping what was shown. `landing`: the focus goes to the page, else it stays
     // on the tab pill when it was there (LB/RB and Left/Right on the bar keep the player on the bar).
     function showTab(index, landing) {
+        shownTab = index
         const onPill = tabBar.activeFocus
         const old = stack
         returnItem = null
@@ -138,7 +142,7 @@ FocusScope {
 
     // Back: pops a pushed page and gives the focus to the page below; at a tab root nothing (accepted, no sound).
     function back() {
-        if (!pushed)
+        if (!pushed || page.guard?.ask(root.back))
             return
         Sfx.back()
         popTo(stack[stack.length - 1])
@@ -337,8 +341,14 @@ FocusScope {
         blurX: x
         blurY: y
         onCurrentIndexChanged: {
-            if (romLibrary.phase !== "loading")
-                root.showTab(currentIndex, false)
+            // Back to the tab that is shown: the pill, put back while its page asks.
+            if (romLibrary.phase === "loading" || (root.page && currentIndex === root.shownTab))
+                return
+            const wanted = currentIndex
+            if (root.page?.guard?.ask(() => tabBar.currentIndex = wanted))
+                currentIndex = root.shownTab
+            else
+                root.showTab(wanted, false)
         }
         onActiveFocusChanged: {
             if (!activeFocus)

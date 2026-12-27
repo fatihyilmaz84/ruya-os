@@ -884,6 +884,37 @@ Item {
             compare(app.page.result, null)
         }
 
+        // Leaving with files chosen by hand asks first (RomLeaveCard, as in "Choose what moves").
+        function test_leaving_with_files_chosen_asks_first() {
+            putFiles(3)
+            const app = openNeeds()
+            tryVerify(() => row(app, 1).activeFocus)
+            press(Qt.Key_Return)
+            press(Qt.Key_Escape)
+            const card = findChild(app, "needsLeave")
+            tryCompare(card, "shown", true)
+            compare([card.detail, hintTexts(app)], ["1 chosen file will no longer be chosen.", "Select|Back"])
+            verify(card.safeButton.activeFocus)
+            press(Qt.Key_Return)
+            tryCompare(card, "shown", false)
+            compare([app.pushed, app.page.chosenCount], [true, 1])
+            tryVerify(() => row(app, 1).activeFocus)
+            press(Qt.Key_Escape)
+            press(Qt.Key_Right)
+            press(Qt.Key_Return)
+            tryVerify(() => !app.pushed, 1000, "Leave")
+        }
+        function test_leaving_with_all_files_chosen_asks_nothing() {
+            putFiles(3)
+            const app = openNeeds()
+            tryVerify(() => row(app, 1).activeFocus)
+            press(Qt.Key_Up)
+            press(Qt.Key_Return)
+            compare(app.page.chosenCount, 3)
+            press(Qt.Key_Escape)
+            tryVerify(() => !app.pushed, 1000, "left at once")
+        }
+
         // Not an admin: known from the refusal; the rows are facts, the buttons dimmed, the line says why, from the start next time.
         function test_a_non_admin() {
             putFiles(3)
@@ -941,7 +972,7 @@ Item {
             press(Qt.Key_Return)
             tryVerify(() => RomsManage.mockOpenRequest() !== "")
             RomsManage.mockAnswer("busy")
-            tryVerify(() => line(app) === "The game library is busy. Try again when that is done.")
+            tryVerify(() => line(app) === "The game library is busy with another job. Try again when it is done.")
             press(Qt.Key_Return)
             tryVerify(() => RomsManage.mockOpenRequest() !== "")
             RomsManage.mockAnswer("ok")

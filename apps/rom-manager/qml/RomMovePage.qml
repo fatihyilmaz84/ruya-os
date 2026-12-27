@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaKit
+import RuyaPlatform
 
 // Choose what moves: the games of a place or of a system, to move them somewhere else (04 §5.18, RUY-2334; board
 // docs/design/rom-drives/Rm-choose). Pushed by "Move games…" with `placeId` or `systemId`. The list, the footer and the line are
@@ -46,8 +47,9 @@ RomPage {
     onRetried: entries.reload()
     headOpacity: chooser.titleGoes ? 0 : 1
     hintShade: false                // the line under the footer stands just over the hint bar
-    modal: sheet.shown
-    readyHints: sheet.shown ? sheet.modalHints : chooser.hints
+    guard: leaveCard
+    modal: sheet.shown || leaveCard.shown
+    readyHints: leaveCard.shown ? leaveCard.modalHints : sheet.shown ? sheet.modalHints : chooser.hints
 
     // ---- what is there, and what is chosen ----
 
@@ -113,7 +115,9 @@ RomPage {
             popRequested()
             return
         }
-        const mixed = new Set(entries.list.map(e => e.system)).size > 1
+        const systems = new Set(entries.list.map(e => e.system))
+        askLast(systems)
+        const mixed = systems.size > 1 || (entries.more && last !== null && !systems.has(last))
         chooser.setRows([{
             id: "", name: qsTr("All games"),
             detail: [qsTr("%Ln game(s)", "How many games there are to move", total), Format.bytes(bytes)].join(" · "),
@@ -123,6 +127,19 @@ RomPage {
             sheet.hide()
             chooser.focusRow(chooser.list.currentIndex)
         }
+    }
+
+    // At a place whose first rows are all of one system and are not all of them, they cannot say whether it holds several:
+    // the list is ordered by system, so its last entry does. Asked once for each number of games there is.
+    property var last: null             // the last entry's system; null: not asked, or not answered
+    property int lastCall: 0
+    property int lastOf: 0
+
+    function askLast(systems) {
+        if (!ofPlace || !entries.more || systems.size > 1 || lastOf === total)
+            return
+        lastOf = total
+        lastCall = RomsManage.listEntries(everything, total - 1, 1)
     }
 
     // ---- the line under the footer ----
@@ -151,6 +168,18 @@ RomPage {
         }
     }
     Connections {
+        target: RomsManage
+        function onListEntriesFinished(reply, status, records) {
+            if (reply !== page.lastCall)
+                return
+            page.lastCall = 0
+            if (status === "ok" && records.length > 0) {
+                page.last = records[0].system
+                page.sync()
+            }
+        }
+    }
+    Connections {
         target: page.library
         function onSystemsChanged() { page.sync() }
     }
@@ -159,6 +188,7 @@ RomPage {
         id: entries
         filter: page.everything
         onListChanged: page.sync()
+        onRefused: chooser.stopJump()
     }
 
     RomChoice {
@@ -184,6 +214,8 @@ RomPage {
             page.limited = false
             sheet.forget()
         }
+        moreRows: entries.more
+        reading: entries.call !== 0
         onEndNear: entries.loadMore()
     }
 
@@ -198,5 +230,15 @@ RomPage {
         what: page.what
         needFor: page.needFor
         onStarted: chooser.clear()
+    }
+
+    RomLeaveCard {
+        id: leaveCard
+        objectName: "moveLeave"
+        parent: page.overlay ?? page
+        anchors.fill: parent
+        u: page.u
+        list: chooser
+        detail: qsTr("%Ln chosen game(s) will no longer be chosen.", "", count)
     }
 }

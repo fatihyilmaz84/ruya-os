@@ -406,7 +406,7 @@ Item {
         function test_another_drive_is_not_added_data() {
             return [{ tag: "cancelled", status: "cancelled", text: "", tr: "" },
                     { tag: "failed", status: "failed", text: "No drive was added.", tr: "Sürücü eklenmedi." },
-                    { tag: "a job runs", status: "busy", text: "The game library is busy. Try again when that is done.", tr: "Oyun kitaplığı meşgul. Bitince yeniden deneyin." },
+                    { tag: "a job runs", status: "busy", text: "The game library is busy with another job. Try again when it is done.", tr: "Oyun kitaplığı başka bir işle meşgul. Bitince yeniden deneyin." },
                     { tag: "another request", call: true, status: "busy", text: "The game library is busy. Try again in a moment.", tr: "Oyun kitaplığı meşgul. Biraz sonra yeniden deneyin." }]
         }
         function test_another_drive_is_not_added(data) {
@@ -501,7 +501,7 @@ Item {
         // A second move that starts nothing leaves the first one running, and the page still says so, once what came of the second has
         // been read.
         function test_a_second_move_leaves_the_first_running_data() {
-            return [{ tag: "cancelled", status: "cancelled", text: "" }, { tag: "refused", status: "busy", text: "The game library is busy. Try again when that is done." }]
+            return [{ tag: "cancelled", status: "cancelled", text: "" }, { tag: "refused", status: "busy", text: "The game library is busy with another job. Try again when it is done." }]
         }
         function test_a_second_move_leaves_the_first_running(data) {
             const ids = shelf(3)
@@ -538,7 +538,7 @@ Item {
                 { status: "unavailable", text: "These games can't be moved now. Check that the drives are connected and not locked.",
                   tr: "Bu oyunlar şu anda taşınamıyor. Sürücülerin bağlı ve kilitsiz olduğundan emin olun." },
                 { status: "read-only", text: "The drive is read-only.", tr: "Sürücü salt okunur." },
-                { status: "busy", text: "The game library is busy. Try again when that is done.", tr: "Oyun kitaplığı meşgul. Bitince yeniden deneyin." },
+                { status: "busy", text: "The game library is busy with another job. Try again when it is done.", tr: "Oyun kitaplığı başka bir işle meşgul. Bitince yeniden deneyin." },
                 { status: "failed", text: "The move could not start. Try again.", tr: "Taşıma başlatılamadı. Yeniden deneyin." },
                 { status: "cancelled", text: "", tr: "" }]
             return answered.map(a => Object.assign({ tag: a.status, call: false }, a)).concat([
@@ -586,7 +586,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => sheet.caption !== "")
             compare(sheet.caption, page.refusalCaption("busy"))
-            verify(sheet.caption !== "The game library is busy. Try again when that is done.")
+            verify(sheet.caption !== "The game library is busy with another job. Try again when it is done.")
         }
 
         // A profile that is no admin: known once Move says it. The sheet goes, the rows are facts, and the pages under this one know.
@@ -836,7 +836,6 @@ Item {
             tryVerify(() => moveLine(page) === "", 2000, "the library changed: it was of the state before")
         }
 
-        // A fact row, no more: with one place only, and for a game that can't leave its place.
         // A page under another one reads nothing; when it is shown again it reads once and is current.
         function test_a_page_below_reads_when_it_is_shown_data() {
             return [{ tag: "a system", from: app => fromSystem(app, "psx") },
@@ -926,6 +925,182 @@ Item {
             const groups = page.choice.rows.slice(1).map(r => r.group).filter((g, i, all) => i === 0 || all[i - 1] !== g)
             compare(seen.join(), groups.join(), "one press for each system")
             compare(app.stack.length, 3)
+        }
+
+        // Alpha, then Bravo over the first two reads of 500, then Charlie in the third.
+        function letters() {
+            RomsManage.mockClear()
+            const games = []
+            for (let i = 0; i < 1201; ++i)
+                games.push(game(i, { title: (i < 300 ? "Alpha " : i < 1100 ? "Bravo " : "Charlie ") + String(i).padStart(4, "0") }))
+            RomsManage.mockPut(games)
+        }
+        // On the first Bravo, the last group of the rows read.
+        function onBravo() {
+            letters()
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            page.choice.focusRow(1)
+            keyClick(Qt.Key_PageDown)
+            compare([page.choice.list.currentIndex, page.choice.rows.length], [301, 501])
+            return page
+        }
+        function nameAt(page) {
+            return page.choice.rows[page.choice.list.currentIndex].name
+        }
+
+        // RB stops only at the real end: the rows not read yet are asked for, over as many reads as it takes.
+        function test_rb_goes_on_into_the_rows_not_read_yet() {
+            const page = onBravo()
+            keyClick(Qt.Key_PageDown)
+            tryVerify(() => nameAt(page) === "Charlie 1100", 5000, nameAt(page))
+            tryVerify(() => page.choice.list.currentItem.activeFocus)
+            const at = page.choice.list.currentIndex
+            keyClick(Qt.Key_PageDown)
+            compare([page.choice.list.currentIndex, page.games.more], [at, false], "the end")
+        }
+
+        // What moves the player ends the wait: the rows come, and the focus stays where it is.
+        function test_rb_waits_no_more_once_the_player_moved_data() {
+            return [{ tag: "a row up", keys: [Qt.Key_Up], at: 300 },
+                    { tag: "up and down again", keys: [Qt.Key_Up, Qt.Key_Down], at: 301 },
+                    { tag: "a game chosen", keys: [Qt.Key_Return], at: 301 },
+                    { tag: "to the buttons and back", keys: [Qt.Key_Return, Qt.Key_Right, Qt.Key_Up], at: 301 },
+                    { tag: "the card open, then closed", keys: [Qt.Key_Return, Qt.Key_Escape, Qt.Key_Return], at: 301 }]
+        }
+        function test_rb_waits_no_more_once_the_player_moved(data) {
+            const page = onBravo()
+            RomsManage.mockHold("ListEntries", true)
+            keyClick(Qt.Key_PageDown)
+            for (const key of data.keys)
+                keyClick(key)
+            tryVerify(() => page.choice.list.activeFocus)
+            RomsManage.mockHold("ListEntries", false)
+            tryVerify(() => page.choice.rows.length > 501, 2000, "the next games are read")
+            wait(100)
+            compare(page.choice.list.currentIndex, data.at)
+        }
+
+        // A read that fails ends the wait too: rows that come later move nothing, and RB asks again.
+        function test_rb_waits_no_more_after_a_failed_read() {
+            const page = onBravo()
+            RomsManage.mockFail("ListEntries", "failed")
+            entriesSpy.clear()
+            keyClick(Qt.Key_PageDown)
+            tryCompare(entriesSpy, "count", 1)
+            RomsManage.mockFail("ListEntries", "")
+            page.games.reload()
+            tryCompare(entriesSpy, "count", 2)
+            wait(100)
+            compare([page.choice.list.currentIndex, page.choice.rows.length], [301, 501])
+            keyClick(Qt.Key_PageDown)
+            tryVerify(() => nameAt(page) === "Charlie 1100", 5000, nameAt(page))
+        }
+
+        // A place whose first 500 games are all of one system, and which holds another: the two jump from system to system.
+        function test_lb_and_rb_jump_by_system_past_the_first_rows() {
+            RomsManage.mockClear()
+            const games = []
+            for (let i = 0; i < 610; ++i)
+                games.push(game(i, { system: i < 600 ? "nes" : "psx", title: (i < 300 ? "Alpha " : "Bravo ") + String(i).padStart(4, "0") }))
+            RomsManage.mockPut(games)
+            drive({})
+            const app = makeApp()
+            const page = fromPlace(app, "internal")
+            compare(page.choice.rows.length, 501)
+            tryCompare(page, "last", "psx")
+            page.choice.focusRow(1)
+            keyClick(Qt.Key_PageDown)
+            tryVerify(() => page.choice.rows[page.choice.list.currentIndex].id === game(600).id, 5000, nameAt(page))
+        }
+
+        // Leaving with games chosen by hand asks first; "Keep choosing" has the focus.
+        function test_leaving_asks_only_with_games_chosen_by_hand_data() {
+            return [{ tag: "none chosen", rows: [], asks: false },
+                    { tag: "All games", rows: [0], asks: false },
+                    { tag: "one game", rows: [1], asks: true }]
+        }
+        function test_leaving_asks_only_with_games_chosen_by_hand(data) {
+            shelf(3)
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            for (const row of data.rows) {
+                page.choice.focusRow(row)
+                keyClick(Qt.Key_Return)
+            }
+            keyClick(Qt.Key_Escape)
+            const card = findChild(app, "moveLeave")
+            if (!data.asks) {
+                tryVerify(() => app.stack.length === 2, 1000, "left at once")
+                return
+            }
+            tryCompare(card, "shown", true)
+            compare([app.stack.length, card.title, card.detail], [3, "Leave this list?", "1 chosen game will no longer be chosen."])
+            verify(card.safeButton.activeFocus)
+            compare([card.safeButton.text, card.confirmButton.text, hints(app)], ["Keep choosing", "Leave", "Select|Back"])
+            // Keep choosing, by the button and by Back.
+            for (const key of [Qt.Key_Return, Qt.Key_Escape]) {
+                if (!card.shown)
+                    keyClick(Qt.Key_Escape)
+                tryCompare(card, "shown", true)
+                keyClick(key)
+                tryCompare(card, "shown", false)
+                compare([app.stack.length, page.choice.chosenCount], [3, 1])
+                tryVerify(() => page.choice.list.activeFocus)
+            }
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Right)
+            verify(card.confirmButton.activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => app.stack.length === 2, 1000, "Leave")
+        }
+
+        // Another tab, from the tab pill: the same question, and the pill stays until it is answered.
+        function test_another_tab_asks_too_data() {
+            return [{ tag: "Right", key: Qt.Key_Right }, { tag: "RB", key: Qt.Key_PageDown }, { tag: "Back", key: Qt.Key_Escape }]
+        }
+        function test_another_tab_asks_too(data) {
+            shelf(3)
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            const tabs = child(app, "tabBar")
+            pick(page, game(0).id)
+            page.choice.focusRow(0)
+            keyClick(Qt.Key_Up)
+            tryVerify(() => tabs.activeFocus)
+            keyClick(data.key)
+            const card = findChild(app, "moveLeave")
+            tryCompare(card, "shown", true)
+            compare([app.stack.length, tabs.currentIndex, app.page === page], [3, 0, true])
+            keyClick(Qt.Key_Return)
+            tryVerify(() => tabs.activeFocus)
+            compare([app.stack.length, tabs.currentIndex, page.choice.chosenCount], [3, 0, 1])
+            keyClick(data.key)
+            tryCompare(card, "shown", true)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            const back = data.key === Qt.Key_Escape
+            tryVerify(() => app.stack.length === (back ? 2 : 1), 1000, "Leave")
+            compare(tabs.currentIndex, back ? 0 : 1)
+        }
+
+        // What it asks about ends while it is open: it closes by itself.
+        function test_the_question_closes_when_nothing_is_chosen_any_more() {
+            const ids = shelf(3)
+            drive({})
+            const app = makeApp()
+            const page = fromSystem(app, "psx")
+            pick(page, ids[0])
+            keyClick(Qt.Key_Escape)
+            const card = findChild(app, "moveLeave")
+            tryCompare(card, "shown", true)
+            RomsManage.mockRemove([ids[0]])
+            tryCompare(card, "shown", false)
+            compare(app.stack.length, 3)
+            tryVerify(() => page.choice.list.activeFocus)
         }
 
         // A second move with nothing to do leaves the first one's line beside its own answer.
@@ -1022,6 +1197,7 @@ Item {
             tryCompare(said, "opacity", 0)
         }
 
+        // A fact row, no more: with one place only, and for a game that can't leave its place.
         function test_stored_on_is_a_fact() {
             RomsManage.mockPut([game(1)])
             const app = makeApp()

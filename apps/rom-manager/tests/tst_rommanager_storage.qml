@@ -363,7 +363,7 @@ Item {
             return [
                 { tag: "cancelled", status: "cancelled", en: "", tr: "" },
                 { tag: "failed", status: "failed", en: "No drive was added.", tr: "Sürücü eklenmedi." },
-                { tag: "busy", status: "busy", en: "The game library is busy. Try again when that is done.", tr: "Oyun kitaplığı meşgul. Bitince yeniden deneyin." },
+                { tag: "busy", status: "busy", en: "The game library is busy with another job. Try again when it is done.", tr: "Oyun kitaplığı başka bir işle meşgul. Bitince yeniden deneyin." },
                 { tag: "not-allowed", status: "not-allowed", en: "This profile can't change drives for games.", tr: "Bu profil oyun sürücülerini değiştiremez." }
             ]
         }
@@ -576,7 +576,7 @@ Item {
             return [
                 { tag: "cancelled", status: "cancelled", en: "" },
                 { tag: "failed", status: "failed", en: "This could not be saved. Try again." },
-                { tag: "busy", status: "busy", en: "The game library is busy. Try again when that is done." },
+                { tag: "busy", status: "busy", en: "The game library is busy with another job. Try again when it is done." },
                 { tag: "not-allowed", status: "not-allowed", en: "This profile can't change drives for games." }
             ]
         }

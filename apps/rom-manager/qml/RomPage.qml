@@ -54,6 +54,8 @@ FocusScope {
     // The app's import jobs (RomJobs), given by the frame to every page like `library`.
     property RomJobs jobs: null
     property bool modal: false
+    // Asked before the page is taken away by Back or another tab (RomLeaveCard); null: it goes at once.
+    property RomLeaveCard guard: null
     property var stateTexts: ({})
     // How far the content's viewport may reach past the content area, set by the frame like `overlay`: sideways (the
     // safe-area margin: focus rings and art draw freely past the content) and below (the hint bar's band, where content
@@ -236,7 +238,7 @@ FocusScope {
     // has taken the call, a job that runs.
     function requestCaption(request, own) {
         return refusalCaption(request.problem, Object.assign({
-            "busy": request.taken ? qsTr("The game library is busy. Try again when that is done.") : undefined
+            "busy": request.taken ? qsTr("The game library is busy with another job. Try again when it is done.") : undefined
         }, own))
     }
     // A profile that is no admin asked for a move.

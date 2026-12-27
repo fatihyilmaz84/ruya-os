@@ -151,8 +151,8 @@ Item {
             page.openMove(child(app, "gameFact_stored"))
             return child(app, "moveSheet")
         }
-        // "Choose where" from a place's "Move games…", with all of them.
-        function openMoveMany(app) {
+        // A place's "Move games…".
+        function openMovePage(app) {
             child(app, "tabBar").currentIndex = 1
             tryCompare(app.page.settings, "locationsLoaded", true)
             pressOn(app, "place_internal")
@@ -160,10 +160,27 @@ Item {
             pressOn(app, "moveGames")
             tryVerify(() => app.stack.length === 3 && app.page.choice !== undefined && app.page.games.loaded)
             tryVerify(() => app.page.choice.list.activeFocus)
-            press(Qt.Key_Return)
+            return app.page
+        }
+        // "Choose where" with five games chosen by hand.
+        function openMoveMany(app) {
+            const page = openMovePage(app)
+            for (let i = 1; i <= 5; ++i) {
+                page.choice.focusRow(i)
+                press(Qt.Key_Return)
+            }
+            compare(page.choice.chosenCount, 5)
             press(Qt.Key_Right)
             press(Qt.Key_Return)
-            return app.page.target
+            return page.target
+        }
+        // Back with a game chosen by hand.
+        function openLeave(app) {
+            const page = openMovePage(app)
+            page.choice.focusRow(1)
+            press(Qt.Key_Return)
+            press(Qt.Key_Escape)
+            return child(app, "moveLeave")
         }
         function openCancelImport(app) {
             return jobDialog(app, 2, "rom-import", "cancelDialog")
@@ -185,6 +202,7 @@ Item {
             { name: "fix-keyboard", panel: "entryKeys", open: openKeyboard },
             { name: "move-one", panel: "moveSheetPanel", open: openMoveOne },
             { name: "move-many", panel: "moveSheetPanel", open: openMoveMany },
+            { name: "leave-list", panel: "", open: openLeave },
             { name: "needs-picker", panel: "needsSheetPanel", open: openNeedsPicker, says: ["Select", "Jump", "Close"] },   // the page says them
             { name: "needs-question", panel: "", open: openNeedsQuestion },
             { name: "cancel-import", panel: "", open: openCancelImport },

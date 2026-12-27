@@ -253,7 +253,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(startSpy, "count", 3)
             verify(RomsManage.mockAnswer("busy"))
-            tryCompare(caption, "text", "The game library is busy. Try again when that is done.")
+            tryCompare(caption, "text", "The game library is busy with another job. Try again when it is done.")
             RomsManage.mockFail("StartImport", "busy")
             keyClick(Qt.Key_Return)
             tryCompare(caption, "text", "The game library is busy. Try again in a moment.")

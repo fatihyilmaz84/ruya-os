@@ -82,7 +82,7 @@
 <context>
     <name>RomChoice</name>
     <message>
-        <location filename="../qml/RomChoice.qml" line="+75"/>
+        <location filename="../qml/RomChoice.qml" line="+80"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -105,7 +105,7 @@
         <translation>Choose</translation>
     </message>
     <message>
-        <location line="+240"/>
+        <location line="+269"/>
         <source>%1 · %2</source>
         <comment>How many are chosen, then how large they are</comment>
         <translation>%1 · %2</translation>
@@ -648,6 +648,25 @@
     </message>
 </context>
 <context>
+    <name>RomLeaveCard</name>
+    <message>
+        <location filename="../qml/RomLeaveCard.qml" line="+18"/>
+        <source>Leave this list?</source>
+        <translation>Leave this list?</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Keep choosing</source>
+        <translation>Keep choosing</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Leave</source>
+        <comment>Leaves the list; what was chosen there is let go</comment>
+        <translation>Leave</translation>
+    </message>
+</context>
+<context>
     <name>RomManagerApp</name>
     <message>
         <location filename="../qml/RomManagerApp.qml" line="+38"/>
@@ -685,7 +704,7 @@
         <translation>Tabs</translation>
     </message>
     <message>
-        <location line="+218"/>
+        <location line="+222"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -703,7 +722,7 @@
 <context>
     <name>RomMovePage</name>
     <message>
-        <location filename="../qml/RomMovePage.qml" line="+37"/>
+        <location filename="../qml/RomMovePage.qml" line="+38"/>
         <source>Move %1 games</source>
         <comment>%1 is a system</comment>
         <translation>Move %1 games</translation>
@@ -730,7 +749,7 @@
         <translation>ROM Manager can&apos;t load these games.</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+44"/>
         <source>Some of its files are missing.</source>
         <translation>Some of its files are missing.</translation>
     </message>
@@ -750,7 +769,7 @@
         <translation>Needs a system</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+16"/>
         <source>All games</source>
         <translation>All games</translation>
     </message>
@@ -764,7 +783,7 @@
         </translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+31"/>
         <source>You can choose up to 500 games, or all of them.</source>
         <translation>You can choose up to 500 games, or all of them.</translation>
     </message>
@@ -774,9 +793,17 @@
         <translation>Up to 500 at a time, or all of them with “All games”.</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+52"/>
         <source>Choose where</source>
         <translation>Choose where</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+35"/>
+        <source>%Ln chosen game(s) will no longer be chosen.</source>
+        <translation>
+            <numerusform>%Ln chosen game will no longer be chosen.</numerusform>
+            <numerusform>%Ln chosen games will no longer be chosen.</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -887,7 +914,7 @@
         <translation>Needs a system</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+17"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -1017,8 +1044,16 @@
         <source>Pick the one these files all belong to.</source>
         <translation>Pick the one these files all belong to.</translation>
     </message>
+    <message numerus="yes">
+        <location line="+56"/>
+        <source>%Ln chosen file(s) will no longer be chosen.</source>
+        <translation>
+            <numerusform>%Ln chosen file will no longer be chosen.</numerusform>
+            <numerusform>%Ln chosen files will no longer be chosen.</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="-168"/>
+        <location line="-224"/>
         <source>It can&apos;t be moved back to this list.</source>
         <translation>It can&apos;t be moved back to this list.</translation>
     </message>
@@ -1057,7 +1092,7 @@
 <context>
     <name>RomPage</name>
     <message>
-        <location filename="../qml/RomPage.qml" line="+108"/>
+        <location filename="../qml/RomPage.qml" line="+110"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
@@ -1123,17 +1158,17 @@
         <translation>This profile can&apos;t import games.</translation>
     </message>
     <message>
-        <location line="-31"/>
+        <location line="+7"/>
+        <source>The game library is busy with another job. Try again when it is done.</source>
+        <translation>The game library is busy with another job. Try again when it is done.</translation>
+    </message>
+    <message>
+        <location line="-38"/>
         <source>Still no answer. Try again in a moment.</source>
         <translation>Still no answer. Try again in a moment.</translation>
     </message>
     <message>
-        <location line="+38"/>
-        <source>The game library is busy. Try again when that is done.</source>
-        <translation>The game library is busy. Try again when that is done.</translation>
-    </message>
-    <message>
-        <location line="+4"/>
+        <location line="+42"/>
         <source>This profile can&apos;t move games.</source>
         <translation>This profile can&apos;t move games.</translation>
     </message>

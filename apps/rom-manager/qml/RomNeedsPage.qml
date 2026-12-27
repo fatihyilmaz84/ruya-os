@@ -37,8 +37,11 @@ RomPage {
     onRetried: entries.reload()
     headOpacity: choice.titleGoes ? 0 : 1
     hintShade: false                // the line under the footer stands just over the hint bar
-    modal: sheet.shown
+    guard: leaveCard
+    modal: sheet.shown || leaveCard.shown
     readyHints: {
+        if (leaveCard.shown)
+            return leaveCard.modalHints
         if (question.shown)
             return question.modalHints
         if (sheet.shown)
@@ -369,5 +372,15 @@ RomPage {
             systems.openAt(page.target.id)
             page.file()
         }
+    }
+
+    RomLeaveCard {
+        id: leaveCard
+        objectName: "needsLeave"
+        parent: page.overlay ?? page
+        anchors.fill: parent
+        u: page.u
+        list: choice
+        detail: qsTr("%Ln chosen file(s) will no longer be chosen.", "", count)
     }
 }

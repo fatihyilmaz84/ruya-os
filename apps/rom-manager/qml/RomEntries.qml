@@ -50,6 +50,8 @@ QtObject {
     property bool shown: true
     // A read came due while it was not.
     property bool due: false
+    // A read was answered with a refusal.
+    signal refused()
 
     // The newest call, 0 while none is open.
     property int call: 0
@@ -114,6 +116,7 @@ QtObject {
                 entries.gathered = null
                 if (entries.loaded)
                     entries.again.refused()
+                entries.refused()
                 return
             }
             entries.again.answered()
