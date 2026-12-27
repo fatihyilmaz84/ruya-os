@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "Admins.js" as Admins
 
 // Store page and app detail page against the mock catalogue (14 apps, 9 with controller support, one needing a newer API level).
 // Controller keys only. Signs in as "Ada" (p2, no PIN).
@@ -214,6 +215,7 @@ Item {
         }
 
         function cleanup() {
+            Admins.remove(tc, Profiles)
             DeviceSettings.effectsQuality = "high"
         }
 
@@ -427,6 +429,54 @@ Item {
             tryVerify(() => find("page_appDetail").working, 2000, "the admin's PIN starts the install")
             tryVerify(() => find("detailPrimary").activeFocus)
             tryVerify(() => Store.app("org.example.Stream").installed === true)
+        }
+
+        // RUY-2310: the page's own check and the Store's call are the chosen admin's.
+        function test_either_of_two_admins_can_approve_an_install() {
+            Store.mockPermissionsCallerAdmin(false)
+            openStore()
+            openApp("org.example.Stream")
+            Admins.add(tc, Profiles)
+            keyClick(Qt.Key_Return)
+            const pad = find("detailPinPad")
+            Admins.chooseSecond(tc, pad)
+            enterPin("1234")
+            tryVerify(() => !pad.shown)
+            tryVerify(() => find("detailError").text === "Sam: Wrong PIN. 4 attempts left.", 2000, find("detailError").text)
+            tryVerify(() => find("detailPrimary").activeFocus, 2000, "focus returns to Install")
+            // A held Back closes the list and goes no further; the list opens on the admin who was tried.
+            keyClick(Qt.Key_Return)
+            verify(pad.choosing && findChild(pad, "pinAdmin_p3").activeFocus, "on Sam")
+            keySender.hold(host.Window.window, Qt.Key_Escape, 4)
+            verify(!pad.shown)
+            compare(tc.shell.currentPage, "appDetail")
+            tryVerify(() => find("detailPrimary").activeFocus, 2000)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Return)
+            verify(!pad.choosing)
+            enterPin("5678")
+            tryVerify(() => Store.app("org.example.Stream").installed === true, 5000)
+        }
+
+        // The PIN is handed over before the service has said whether the admin is locked out, and another admin's answer
+        // comes in between: neither is the result of this PIN.
+        function test_only_the_answer_to_this_pin_counts() {
+            Store.mockPermissionsCallerAdmin(false)
+            openStore()
+            openApp("org.example.Stream")
+            Admins.add(tc, Profiles)
+            keyClick(Qt.Key_Return)
+            const pad = find("detailPinPad")
+            tryVerify(() => pad.choosing)
+            pad.chooseAdmin("p3")
+            pad.entered = "5678"
+            pad.submit()
+            verify(!pad.shown)
+            Profiles.verifyAdminFinished("p1", "ok", 0, 0)
+            verify(!find("page_appDetail").working, "not by another admin's answer")
+            tryVerify(() => find("page_appDetail").working, 2000, find("detailError").text)
+            verify(!find("detailError").visible)
+            tryVerify(() => Store.app("org.example.Stream").installed === true, 5000)
         }
 
         // RUY-2315: nobody can say what the app asks for (no network): that is not "nothing".

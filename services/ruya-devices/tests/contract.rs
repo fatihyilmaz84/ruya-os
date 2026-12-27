@@ -10,6 +10,7 @@ use ruya_contract_test::{
 use ruya_devices::audio::{Audio, FakePipeWire};
 use ruya_devices::backlight::Backlight;
 use ruya_devices::battery::{Batteries, FakeUPower};
+use ruya_devices::blockdev::SystemUse;
 use ruya_devices::bluetooth::{Bluetooth, FakeBluez};
 use ruya_devices::dbus::{
     output_record, pending_record, volume_record, AudioIface, BatteriesIface, BluetoothIface,
@@ -125,6 +126,7 @@ fn a_volumes_record_matches_the_contract() {
         bus: "usb".to_owned(),
         mount_points: Vec::new(),
         read_only: false,
+        system: SystemUse::No,
     })
     .expect("listed");
     let keys = record_signatures(&volume_record(&volume));

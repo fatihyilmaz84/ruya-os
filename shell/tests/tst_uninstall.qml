@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "Admins.js" as Admins
 
 // Uninstall… on a game or app card (02 §1.7, RUY-499): the row and its conditions, the shared confirm
 // (Cancel first, the toggle and its line, stacked buttons), the admin's PIN, Store.uninstall with and
@@ -52,6 +53,7 @@ Item {
             DeviceSettings.language = "en"
             Store.mockPauseJobs(false)
             Play.mockPauseJobs(false)
+            Admins.remove(tc, Profiles)
         }
 
         // As "Ada" (p2, standard) by default; "admin" signs in as Player One (p1, PIN 1234), "guest" as Guest.
@@ -407,6 +409,24 @@ Item {
             verify(Store.app(tc.puzzleApp).installed)
             compare(Object.keys(Store.jobs).length, 0)
             enterPin("1234")
+            tryVerify(() => Store.app(tc.puzzleApp).installed === false, 5000)
+        }
+
+        // RUY-2310.
+        function test_the_second_of_two_admins_can_approve() {
+            start()
+            Admins.add(tc, Profiles)
+            toRecentItem(tc.puzzle)
+            keyClick(Qt.Key_Menu)
+            chooseUninstall()
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            Admins.chooseSecond(tc, pad())
+            keyClick(Qt.Key_Escape)
+            verify(findChild(pad(), "pinAdmin_p3").activeFocus, "Back returns to the row")
+            compare(hintVerbs(), "accept Select|back Back")
+            keyClick(Qt.Key_Return)
+            enterPin("5678")
             tryVerify(() => Store.app(tc.puzzleApp).installed === false, 5000)
         }
 

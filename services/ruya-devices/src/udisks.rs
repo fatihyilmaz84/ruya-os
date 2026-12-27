@@ -12,6 +12,7 @@ use futures_lite::future;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::{Connection, DBusError};
 
+use crate::blockdev::{Live, SystemDisks};
 use crate::log;
 use crate::smart::{AtaProps, NvmeProps, Raw};
 use crate::storage::{RawVolume, Udisks, UnmountError, MEDIA_GROUP};
@@ -45,6 +46,14 @@ fn size(d: &Dict, key: &str) -> u64 {
     match d.get(key).map(|v| &**v) {
         Some(Value::U64(n)) => *n,
         _ => 0,
+    }
+}
+
+/// `DeviceNumber` as sysfs names it (`8:17`); empty when there is none.
+fn device_number(block: &Dict) -> String {
+    match size(block, "DeviceNumber") {
+        0 => String::new(),
+        dev => format!("{}:{}", libc::major(dev), libc::minor(dev)),
     }
 }
 
@@ -117,6 +126,15 @@ fn is_absent(name: &str) -> bool {
     )
 }
 
+/// The disks of the running system; the log says why when they are not known.
+fn system_disks() -> SystemDisks {
+    let system = SystemDisks::read(&Live);
+    if let Some(why) = system.trouble() {
+        log::warn(&format!("the disks of the system are not known: {why}"));
+    }
+    system
+}
+
 impl UdisksClient {
     pub fn connect() -> Result<Self, String> {
         future::block_on(Connection::system())
@@ -151,6 +169,7 @@ impl UdisksClient {
             Err(name) if is_absent(&name) => return Ok(Vec::new()),
             Err(name) => return Err(name),
         };
+        let system = system_disks();
         let mut out = Vec::new();
         for (path, ifaces) in &objects {
             let (Some(block), Some(fs)) = (ifaces.get(BLOCK), ifaces.get(FILESYSTEM)) else {
@@ -181,6 +200,7 @@ impl UdisksClient {
                 bus: drive.map_or_else(String::new, |d| text(d, "ConnectionBus")),
                 mount_points,
                 read_only: flag(block, "ReadOnly"),
+                system: system.holds(&Live, &device_number(block)),
             });
         }
         Ok(out)

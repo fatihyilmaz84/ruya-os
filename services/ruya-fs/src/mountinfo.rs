@@ -23,6 +23,9 @@ pub struct Mount {
     /// namespace. The kernel gives it again only once nothing holds the mount any more, so it names
     /// one mount as long as a descriptor on that mount is open.
     pub id: u64,
+    /// The device number, `major:minor` as sysfs names it (`/sys/dev/block/8:17`); major 0 is a mount
+    /// without a block device of its own (tmpfs, overlay, but btrfs too). Empty when it cannot be read.
+    pub device: String,
     /// Where it is mounted (octal escapes decoded).
     pub point: PathBuf,
     /// The per-mount options (`rw,nosuid,nodev,noexec,relatime`).
@@ -76,6 +79,14 @@ fn path_of(bytes: &[u8]) -> PathBuf {
     }
 }
 
+/// `8:17`: two numbers, nothing else.
+fn device_of(field: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(field).ok()?;
+    let (major, minor) = text.split_once(':')?;
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (number(major) && number(minor)).then(|| text.to_owned())
+}
+
 /// The options, the type and the source of a line; `None` when it is not UTF-8 or of another shape.
 fn details(line: &[u8]) -> Option<(Vec<String>, String, String)> {
     let fields: Vec<&str> = std::str::from_utf8(line).ok()?.split(' ').collect();
@@ -100,10 +111,12 @@ pub fn parse_mountinfo(table: impl AsRef<[u8]>) -> Vec<Mount> {
         .filter_map(|line| {
             let mut fields = line.split(|b| *b == b' ');
             let id = std::str::from_utf8(fields.next()?).ok()?.parse().ok()?;
-            let point = path_of(&unescape(fields.nth(3)?));
+            let device = fields.nth(1)?;
+            let point = path_of(&unescape(fields.nth(1)?));
             let (options, fstype, source) = details(line).unwrap_or_default();
             Some(Mount {
                 id,
+                device: device_of(device).unwrap_or_default(),
                 point,
                 options,
                 fstype,
@@ -143,6 +156,10 @@ mod tests {
             ("", "")
         );
         assert_ne!(mounts[1].point, Path::new("/b"));
+        // The device is known whatever else is not; one that is no number is empty.
+        assert_eq!(mounts[2].device, "8:3");
+        let odd = parse_mountinfo("1 0 8:x / /a rw - xfs /dev/a rw\n");
+        assert_eq!((odd.len(), odd[0].device.as_str()), (1, ""));
     }
 
     /// The fields by their place, whatever optional fields a line has; the names decoded; a line
@@ -158,6 +175,8 @@ mod tests {
         ));
         assert_eq!(mounts.len(), 2);
         assert_eq!(mounts[0].id, 22);
+        assert_eq!(mounts[0].device, "253:0");
+        assert_eq!(mounts[1].device, "8:17");
         assert_eq!(mounts[0].fstype, "xfs");
         assert!(!mounts[0].is_safe());
         assert_eq!(mounts[1].id, 347);

@@ -168,9 +168,8 @@ FocusScope {
     // LB/RB themselves accept the key first.
     Keys.onPressed: event => {
         if (BackKey.isBackOrBackspace(event.key)) {
-            Sfx.back()
-            page.backRequested()
-            event.accepted = true
+            // A held Back leaves one level: its repeats, also of the press that closed a dialog over this page, do nothing.
+            ControlState.once(event, () => { Sfx.back(); page.backRequested() })
         } else if (event.key === Qt.Key_Up) {
             page.upFromTop()
             event.accepted = true

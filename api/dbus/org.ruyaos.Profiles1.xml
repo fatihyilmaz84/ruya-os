@@ -19,7 +19,7 @@
   Methods that check a PIN (SwitchTo, VerifyPin, CreateProfile, SetPin, RenameProfile, DeleteProfile, VerifyAdmin) also return attempts_left and
   retry_after_secs. They matter only for "wrong-pin" (attempts_left = tries before lockout) and
   "locked-out" (retry_after_secs = seconds until the next try is accepted, rounded up); they are 0
-  otherwise. SwitchTo and VerifyPin additionally report attempts_left with "pin-required".
+  otherwise. SwitchTo, VerifyPin and VerifyAdmin additionally report attempts_left with "pin-required".
 
   Temporary guests (RUY-125, ADR-017 point 7): CreateGuest makes one on demand for a player who
   joins the signed-in session. A temporary guest is a profile user ("ruya-p<N>", the passwd comment
@@ -160,7 +160,9 @@
     <!--
       Check that admin_id is an admin and admin_pin is its PIN; nothing changes. For actions of
       other services that the shell gates behind an admin PIN (T-135: a system rollback).
-      "not-allowed" when admin_id is unknown or not an admin. Counts towards the shared lockout.
+      "not-allowed" when admin_id is unknown, not an admin, or an admin without a PIN (it proves
+      nothing about who asks). Counts towards the shared lockout, which is each admin's own.
+      With admin_pin "" it only asks: "locked-out" with its time, or "pin-required"; that is no try.
     -->
     <method name="VerifyAdmin">
       <arg name="admin_id" type="s" direction="in"/>

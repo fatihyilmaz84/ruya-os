@@ -139,23 +139,33 @@ Item {
             tryVerify(() => find("pinPad") !== null && find("pinPad").visible, 2000, "the PIN pad opens")
             const title = find("pinTitle")
             verify(title !== null)
-            const cap = 3 * Theme.cardProfileWidth * tc.shell.u
+            const cap = host.width * (1 - 2 * Theme.safeArea)
             const pad = find("pinPad")
-            // English: the name is cut inside the title, which stays one line within the cap.
-            tryVerify(() => title.text.indexOf("Enter PIN for Mehmet") === 0, 2000, "title is: " + title.text)
+            // A name of 32 characters is whole where the safe width holds it.
+            tryCompare(title, "text", "Enter PIN for " + tc.longA)
+            verify(title.width <= cap + 0.5)
+            // English: a name that is too wide is cut inside the title, which stays one line within the cap.
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("profileList").activeFocus, 2000)
+            const widest = "W".repeat(32)
+            Profiles.renameProfile("p1", "1234", "p1", widest)
+            tryVerify(() => Profiles.profiles.some(p => p.name === widest))
+            find("profileList").currentIndex = 0
+            keyClick(Qt.Key_Return)
+            tryVerify(() => title.text.indexOf("Enter PIN for WWWW") === 0, 2000, "title is: " + title.text)
             verify(title.text.endsWith("…"), "the name ends in an ellipsis: " + title.text)
-            verify(title.text.length < ("Enter PIN for " + tc.longA).length, "the title is shorter than the whole text")
+            verify(title.text.length < ("Enter PIN for " + widest).length, "the title is shorter than the whole text")
             verify(title.implicitWidth <= cap + 0.5, "the title is " + title.implicitWidth + " wide, the cap " + cap)
             verify(title.width <= cap + 0.5)
             verify(!title.truncated, "the Text itself cuts nothing: the name was cut before")
-            compare(title.Accessible.name, "Enter PIN for " + tc.longA, "the accessible name is the whole title")
+            compare(title.Accessible.name, "Enter PIN for " + widest, "the accessible name is the whole title")
             // Turkish puts the name first: the instruction after it must survive.
             DeviceSettings.language = "tr"
             tryVerify(() => title.text.endsWith(" için PIN girin"), 2000, "the Turkish title keeps its instruction: " + title.text)
             verify(title.text.indexOf("…") > 0, "the name is cut: " + title.text)
             verify(title.implicitWidth <= cap + 0.5, "the Turkish title is " + title.implicitWidth + " wide, the cap " + cap)
             verify(!title.truncated)
-            compare(title.Accessible.name, tc.longA + " için PIN girin", "the accessible name is the whole Turkish title")
+            compare(title.Accessible.name, widest + " için PIN girin", "the accessible name is the whole Turkish title")
             DeviceSettings.language = "en"
             tryVerify(() => title.text.indexOf("Enter PIN for") === 0)
             verify(pad.visible)
