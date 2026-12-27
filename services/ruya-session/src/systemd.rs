@@ -51,8 +51,10 @@
 //! never holds up a user's watch, and a child's name reaches only its own scopes
 //! (`RunScopes::child`, `spawner::child_command`).
 
+use ruya_bus::call::error_name;
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
+use std::num::NonZeroUsize;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -62,8 +64,8 @@ use std::time::{Duration, Instant};
 use async_channel::Sender;
 use futures_lite::{future, StreamExt};
 use zbus::connection::Builder;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 use zbus::{Connection, MatchRule, MessageStream};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 use crate::apps::{AppTable, Children, Display, Freeze, APPS_DIR};
 use crate::bounded::{run_bounded, run_bounded_status, run_capped};
@@ -1309,7 +1311,7 @@ type ListedUnit = (
 
 /// A `CPUUsageNSec` value as a reading: `None` for systemd's "unknown" (`u64::MAX`, accounting
 /// off) and a value of another type.
-fn cpu_reading(value: OwnedValue) -> Option<u64> {
+fn cpu_reading(value: OwnedVariant) -> Option<u64> {
     u64::try_from(value).ok().filter(|n| *n != u64::MAX)
 }
 
@@ -1329,7 +1331,7 @@ fn cgroup_iface(unit: &str) -> Option<&'static str> {
 /// call (`UserLink::drain`), so it fills only while one call waits (at most `SYSTEMCTL_LIMIT`);
 /// zbus stops reading the socket when it is full, replies included (RUY-1250 review), so it is
 /// generous. A call that still stalls behind it fails after its limit and the watch falls back.
-const SIGNAL_QUEUE: usize = 4096;
+const SIGNAL_QUEUE: NonZeroUsize = NonZeroUsize::new(4096).expect("not zero");
 
 /// The connection to one profile user's manager, and the means to look at a unit when it is down.
 struct UserLink {
@@ -1391,7 +1393,7 @@ impl UserLink {
         body: &B,
     ) -> zbus::Result<zbus::Message>
     where
-        B: zbus::export::serde::Serialize + zbus::zvariant::DynamicType,
+        B: zbus::export::serde::Serialize + zbus::DynamicType,
     {
         self.drain();
         let Some(conn) = self.conn.clone() else {
@@ -1409,10 +1411,10 @@ impl UserLink {
         &mut self,
         path: &str,
         iface: &str,
-    ) -> Result<Option<HashMap<String, OwnedValue>>, zbus::Error> {
+    ) -> Result<Option<HashMap<String, OwnedVariant>>, zbus::Error> {
         match self.call(path, PROPERTIES_IFACE, "GetAll", &(iface,)) {
             Ok(reply) => Ok(Some(reply.body().deserialize()?)),
-            Err(zbus::Error::MethodError(..)) => Ok(None),
+            Err(err) if error_name(&err).is_some() => Ok(None),
             Err(err) => Err(err),
         }
     }
@@ -1423,8 +1425,8 @@ impl UserLink {
             return Ok(None);
         };
         let value = match self.call(path, PROPERTIES_IFACE, "Get", &(iface, "CPUUsageNSec")) {
-            Ok(reply) => reply.body().deserialize::<OwnedValue>()?,
-            Err(zbus::Error::MethodError(..)) => return Ok(None),
+            Ok(reply) => reply.body().deserialize::<OwnedVariant>()?,
+            Err(err) if error_name(&err).is_some() => return Ok(None),
             Err(err) => return Err(err),
         };
         Ok(cpu_reading(value))
@@ -1513,7 +1515,7 @@ impl UserLink {
             args.into_iter().map(OsString::from).collect(),
         );
         let address = Address::from(Transport::Unixexec(exec));
-        let builder = Builder::address(address).map_err(|e| e.to_string())?;
+        let builder = Builder::address(address);
         let conn = bounded(SYSTEMCTL_LIMIT, builder.build()).map_err(|e| e.to_string())?;
         // One rule for every signal of the manager, in the order it sent them: the exit status
         // of a unit comes in a PropertiesChanged before its UnitRemoved (`UnitWatch`), which
@@ -1522,8 +1524,8 @@ impl UserLink {
         let rule = MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .sender(SYSTEMD)
-            .map_err(|e| e.to_string())?
-            .build();
+            .build()
+            .map_err(|e| e.to_string())?;
         // Open the stream first: nothing sent after `Subscribe` may be missed.
         let stream = bounded(
             SYSTEMCTL_LIMIT,
@@ -1552,7 +1554,7 @@ impl UserLink {
     fn probe_bus(&mut self, unit: &str) -> Result<Probe, zbus::Error> {
         let reply = match self.call(MANAGER_PATH, MANAGER_IFACE, "GetUnit", &(unit,)) {
             Ok(reply) => reply,
-            Err(zbus::Error::MethodError(name, _, _)) if name.as_str() == NO_SUCH_UNIT => {
+            Err(err) if error_name(&err).is_some_and(|name| name.as_str() == NO_SUCH_UNIT) => {
                 return Ok(Probe::Gone);
             }
             Err(err) => return Err(err),

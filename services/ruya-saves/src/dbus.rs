@@ -19,7 +19,7 @@ use ruya_saves_format::answer::{read_done, read_list};
 use ruya_saves_format::run::Ended;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 use zbus::{interface, Connection};
 
 use crate::records;
@@ -63,7 +63,7 @@ async fn trusted_time(connection: &Connection) -> Option<i64> {
             "Get",
             &(TIMEDATE, "NTPSynchronized"),
         );
-        let value: OwnedValue = reply.await.ok()?.body().deserialize().ok()?;
+        let value: OwnedVariant = reply.await.ok()?.body().deserialize().ok()?;
         bool::try_from(value).ok()
     };
     within(ASKED, asked).await??.then(|| now().time)

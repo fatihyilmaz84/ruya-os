@@ -13,15 +13,15 @@ ruya-fd-door = { path = "../ruya-fd-door" }  # the fd rule, the opener through t
 ruya-fs = { path = "../ruya-fs" }  # the collection's writes (0700 folders, never through a link) and the capped read of the index
 serde = { version = "1", features = ["derive"] }  # the index, unknown fields refused (already in the tree)
 serde_json = { version = "1", features = ["raw_value"] }  # the index file; raw_value keeps a left-out entry as written (a feature, no crate)
-zbus = { version = "5", default-features = false, features = ["async-io"] }
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
 sha1 = "0.10"  # the mover hashes every member it copies in (RustCrypto, already in the tree for ruya-romimport)
 getrandom = "0.2"  # the entry ids' random bytes (already in the tree for ruya-play-trust)
 ruya-bus = { path = "../ruya-bus" }  # serving GameData1 on the system or session bus, the one way
 ruya-jobs = { path = "../ruya-jobs" }  # the damaged-state-file quarantine the manager settings share with the job tables (RUY-1366); the import jobs' table, record and pacing (RUY-1384)
-blocking = "1"  # Delete, FixMatch and SetSystem write the collection off the bus's executor (RUY-1399); already in the tree through zbus
+blocking = "1"  # Delete, FixMatch and SetSystem write the collection off the bus's executor (RUY-1399)
 ruya-romfetch-wire = { path = "../ruya-romfetch-wire" }  # the dat request, the reply and the identification table it decodes again (RUY-1418), without the helper's HTTPS stack
 ruya-seqpacket = { path = "../ruya-seqpacket" }  # the client's connection to ruya-romfetch's socket: connect, send, receive (RUY-1418); to ruya-romimport's: send_with_fds, shutdown (RUY-1384)
-futures-lite = "2"  # the identification thread sends EntriesChanged (block_on; already in the tree through zbus and ruya-bus)
+futures-lite = "2"  # the identification thread sends EntriesChanged (block_on)
 ruya-romimport-wire = { path = "../ruya-romimport-wire" }  # the import helper's request, replies and problem codes (RUY-1384), without its archive crates
 ruya-users = { path = "../ruya-users" }  # the import helper's uid by name, the owner of every staged file (RUY-1384)
 

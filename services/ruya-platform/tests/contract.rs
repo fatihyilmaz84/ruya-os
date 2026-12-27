@@ -42,7 +42,7 @@ const MANAGE: &str = "org.ruyaos.Platform1.Manage";
 const ROMS_MANAGE: &str = "org.ruyaos.Platform1.RomsManage";
 const SAVES_MANAGE: &str = "org.ruyaos.Platform1.SavesManage";
 
-/// What the door serves but does not build here: zvariant has no fd type off Unix, so the host
+/// What the door serves but does not build here: zbus has no fd type off Unix, so the host
 /// build serves no OpenRom and no OpenRomArt (the Linux build, CI and the image, compares both).
 fn roms_not_built() -> &'static [&'static str] {
     if cfg!(target_os = "linux") {
@@ -56,7 +56,7 @@ fn roms_not_built() -> &'static [&'static str] {
 struct NoGameData;
 
 impl GameData for NoGameData {
-    type Value = zbus::zvariant::OwnedValue;
+    type Value = zbus::OwnedVariant;
     type Record = Dict;
     type Fd = BusFd;
 
@@ -113,7 +113,7 @@ fn roms(core: Shared) -> RomsIface<NoGameData> {
 }
 
 /// The manager door's members declared and not served: none. OpenArt is served
-/// since RUY-1834, but zvariant has no fd type off Unix, so the host build serves it not (the
+/// since RUY-1834, but zbus has no fd type off Unix, so the host build serves it not (the
 /// Linux build, CI and the image, compares it); DeleteArtwork is served everywhere. Play is served
 /// since RUY-1416, HasApp, DefaultApp and ChooseDefaultApp since RUY-1817.
 fn roms_manage_not_built() -> &'static [&'static str] {
@@ -127,7 +127,7 @@ fn roms_manage_not_built() -> &'static [&'static str] {
 /// GameData1's manager side, which answers nothing either (the manager door's OpenArt is the ROM
 /// door's GameData1 OpenArt, so one fake is both).
 impl GameDataManage for NoGameData {
-    type Value = zbus::zvariant::OwnedValue;
+    type Value = zbus::OwnedVariant;
 
     async fn manage_list(
         &self,

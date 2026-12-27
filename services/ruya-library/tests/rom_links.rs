@@ -16,7 +16,7 @@ use ruya_library::roms::RomInfo;
 use ruya_library::view::View;
 use ruya_play_format::manifest::{RomDump, RomRequirement};
 use ruya_systems::Systems;
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 const SYSTEMS: &str = "[[system]]\nid = \"megadrive\"\nname = \"Mega Drive\"\nlibretro = \"Sega - Mega Drive - Genesis\"\n";
 const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -157,7 +157,7 @@ fn text(r: &Dict, key: &str) -> String {
     String::try_from(r[key].try_clone().unwrap()).unwrap()
 }
 
-fn installations(r: &Dict) -> Vec<HashMap<String, OwnedValue>> {
+fn installations(r: &Dict) -> Vec<HashMap<String, OwnedVariant>> {
     Vec::try_from(r["installations"].try_clone().unwrap()).unwrap()
 }
 

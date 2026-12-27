@@ -5,12 +5,13 @@
 //! The service runs as `ruya-shell`; polkit lets that user do what is listed in
 //! `image/rootfs/usr/share/polkit-1/rules.d/50-ruyaos-storage.rules`, and nothing more.
 
+use ruya_bus::call::error_name;
 use std::collections::HashMap;
 use std::ffi::CString;
 
 use futures_lite::future;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
-use zbus::{Connection, DBusError};
+use zbus::Connection;
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::blockdev::{self, Live, SystemDisks};
 use crate::format::{EraseError, RawDisk, RawDrive, RawPartition, Table};
@@ -28,7 +29,7 @@ const PARTITION: &str = "org.freedesktop.UDisks2.Partition";
 const TABLE: &str = "org.freedesktop.UDisks2.PartitionTable";
 const OBJECTS: &str = "org.freedesktop.DBus.ObjectManager";
 
-type Dict = HashMap<String, OwnedValue>;
+type Dict = HashMap<String, OwnedVariant>;
 type Objects = HashMap<OwnedObjectPath, HashMap<String, Dict>>;
 
 pub struct UdisksClient {
@@ -36,19 +37,19 @@ pub struct UdisksClient {
 }
 
 fn flag(d: &Dict, key: &str) -> bool {
-    matches!(d.get(key).map(|v| &**v), Some(Value::Bool(true)))
+    matches!(d.get(key).map(|v| &**v), Some(Variant::Bool(true)))
 }
 
 fn text(d: &Dict, key: &str) -> String {
     match d.get(key).map(|v| &**v) {
-        Some(Value::Str(s)) => s.as_str().to_owned(),
+        Some(Variant::Str(s)) => s.as_str().to_owned(),
         _ => String::new(),
     }
 }
 
 fn size(d: &Dict, key: &str) -> u64 {
     match d.get(key).map(|v| &**v) {
-        Some(Value::U64(n)) => *n,
+        Some(Variant::U64(n)) => *n,
         _ => 0,
     }
 }
@@ -64,24 +65,26 @@ fn device_number(block: &Dict) -> String {
 fn object(d: &Dict, key: &str) -> String {
     match d.get(key).map(|v| &**v) {
         // "/" is udisks' "no drive".
-        Some(Value::ObjectPath(p)) if p.as_str() != "/" => p.as_str().to_owned(),
+        Some(Variant::ObjectPath(p)) if p.as_str() != "/" => p.as_str().to_owned(),
         _ => String::new(),
     }
 }
 
 /// `MountPoints` is an array of NUL-terminated byte strings.
 fn mount_points(d: &Dict) -> Vec<String> {
-    let Some(Value::Array(points)) = d.get("MountPoints").map(|v| &**v) else {
+    let Some(Variant::Array(points)) = d.get("MountPoints").map(|v| &**v) else {
         return Vec::new();
     };
     points
         .iter()
         .filter_map(|p| {
-            let Value::Array(bytes) = p else { return None };
+            let Variant::Array(bytes) = p else {
+                return None;
+            };
             let raw: Vec<u8> = bytes
                 .iter()
                 .filter_map(|b| match b {
-                    Value::U8(b) if *b != 0 => Some(*b),
+                    Variant::U8(b) if *b != 0 => Some(*b),
                     _ => None,
                 })
                 .collect();
@@ -108,10 +111,9 @@ fn free_bytes(path: &str) -> u64 {
 
 /// The error name of a failed call; anything that is not a D-Bus error reply is a plain failure.
 fn name_of(err: &zbus::Error) -> String {
-    match err {
-        zbus::Error::MethodError(name, _, _) => name.as_str().to_owned(),
-        zbus::Error::FDO(e) => e.name().as_str().to_owned(),
-        other => format!("org.ruyaos.Error.Io: {other}"),
+    match error_name(err) {
+        Some(name) => name.as_str().to_owned(),
+        None => format!("org.ruyaos.Error.Io: {err}"),
     }
 }
 
@@ -275,7 +277,7 @@ impl UdisksClient {
         path: &str,
         iface: &str,
         member: &str,
-        body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+        body: &(impl serde::Serialize + zbus::DynamicType),
     ) -> Result<zbus::Message, String> {
         self.conn
             .call_method(Some(UDISKS), path, Some(iface), member, body)
@@ -348,8 +350,8 @@ impl Udisks for UdisksClient {
     }
 
     fn mount(&self, id: &str, options: &str) -> Result<(), String> {
-        let mut args: HashMap<&str, Value<'_>> = HashMap::new();
-        args.insert("options", Value::from(options));
+        let mut args: HashMap<&str, Variant<'_>> = HashMap::new();
+        args.insert("options", Variant::from(options));
         match future::block_on(self.call(id, FILESYSTEM, "Mount", &(args,))) {
             Ok(_) => Ok(()),
             Err(name) if name == "org.freedesktop.UDisks2.Error.AlreadyMounted" => Ok(()),
@@ -358,7 +360,7 @@ impl Udisks for UdisksClient {
     }
 
     fn unmount(&self, id: &str) -> Result<(), UnmountError> {
-        let args: HashMap<&str, Value<'_>> = HashMap::new();
+        let args: HashMap<&str, Variant<'_>> = HashMap::new();
         match future::block_on(self.call(id, FILESYSTEM, "Unmount", &(args,))) {
             Ok(_) => Ok(()),
             Err(name) if name == "org.freedesktop.UDisks2.Error.NotMounted" => Ok(()),
@@ -380,7 +382,7 @@ impl Udisks for UdisksClient {
                 // Nothing to switch off (an SD card in a reader): unmounted is safe to remove.
                 return Ok(());
             };
-            let args: HashMap<&str, Value<'_>> = HashMap::new();
+            let args: HashMap<&str, Variant<'_>> = HashMap::new();
             self.call(&drive, DRIVE, member, &(args,)).await.map(|_| ())
         })
     }
@@ -401,7 +403,7 @@ impl Udisks for UdisksClient {
     // No option is ever passed on the way to an erase: `tear-down`, `config-items` and `mkfs-args`
     // ask polkit for the system's actions, which stay refused (50-ruyaos-storage.rules).
     fn erase(&self, disk: &str, table: Table) -> Result<(), EraseError> {
-        let options: HashMap<&str, Value<'_>> = HashMap::new();
+        let options: HashMap<&str, Variant<'_>> = HashMap::new();
         let asked = (table.name(), options);
         match future::block_on(self.call(disk, BLOCK, "Format", &asked)) {
             Ok(_) => Ok(()),
@@ -419,8 +421,8 @@ impl Udisks for UdisksClient {
     ) -> Result<String, String> {
         const START: u64 = 1 << 20;
         const REST: u64 = 0; // "a max-sized partition" (libblockdev, bd_part_create_part)
-        let none: HashMap<&str, Value<'_>> = HashMap::new();
-        let options = HashMap::from([("label", Value::from(label))]);
+        let none: HashMap<&str, Variant<'_>> = HashMap::new();
+        let options = HashMap::from([("label", Variant::from(label))]);
         let kind = table.data_partition();
         let asked = (START, REST, kind, "", none, filesystem, options);
         let call = self.call(disk, TABLE, "CreatePartitionAndFormat", &asked);
@@ -438,14 +440,14 @@ const NVME: &str = "org.freedesktop.UDisks2.NVMe.Controller";
 /// A number of whatever width udisks2 used for it.
 fn number(d: &Dict, key: &str) -> Option<f64> {
     match d.get(key).map(|v| &**v)? {
-        Value::U8(n) => Some(f64::from(*n)),
-        Value::I16(n) => Some(f64::from(*n)),
-        Value::U16(n) => Some(f64::from(*n)),
-        Value::I32(n) => Some(f64::from(*n)),
-        Value::U32(n) => Some(f64::from(*n)),
-        Value::I64(n) => Some(*n as f64),
-        Value::U64(n) => Some(*n as f64),
-        Value::F64(n) => Some(*n),
+        Variant::U8(n) => Some(f64::from(*n)),
+        Variant::I16(n) => Some(f64::from(*n)),
+        Variant::U16(n) => Some(f64::from(*n)),
+        Variant::I32(n) => Some(f64::from(*n)),
+        Variant::U32(n) => Some(f64::from(*n)),
+        Variant::I64(n) => Some(*n as f64),
+        Variant::U64(n) => Some(*n as f64),
+        Variant::F64(n) => Some(*n),
         _ => None,
     }
 }
@@ -456,10 +458,10 @@ fn whole(d: &Dict, key: &str) -> u64 {
 
 fn words(d: &Dict, key: &str) -> Vec<String> {
     match d.get(key).map(|v| &**v) {
-        Some(Value::Array(items)) => items
+        Some(Variant::Array(items)) => items
             .iter()
             .filter_map(|i| match i {
-                Value::Str(s) => Some(s.as_str().to_owned()),
+                Variant::Str(s) => Some(s.as_str().to_owned()),
                 _ => None,
             })
             .collect(),
@@ -469,13 +471,13 @@ fn words(d: &Dict, key: &str) -> Vec<String> {
 
 /// `sda` from the block's NUL-terminated `Device` bytes (`/dev/sda`).
 fn block_name(block: &Dict) -> Option<String> {
-    let Some(Value::Array(bytes)) = block.get("Device").map(|v| &**v) else {
+    let Some(Variant::Array(bytes)) = block.get("Device").map(|v| &**v) else {
         return None;
     };
     let raw: Vec<u8> = bytes
         .iter()
         .filter_map(|b| match b {
-            Value::U8(b) if *b != 0 => Some(*b),
+            Variant::U8(b) if *b != 0 => Some(*b),
             _ => None,
         })
         .collect();
@@ -499,7 +501,7 @@ fn ata_props(d: &Dict) -> AtaProps {
 impl UdisksClient {
     /// The attributes only a method gives: spare, its threshold and the percentage used.
     async fn nvme_attributes(&self, drive: &str) -> Dict {
-        let options: HashMap<&str, Value<'_>> = HashMap::new();
+        let options: HashMap<&str, Variant<'_>> = HashMap::new();
         match self
             .call(drive, NVME, "SmartGetAttributes", &(options,))
             .await

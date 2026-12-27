@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 
 use ruya_ids::ArtRole;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use crate::catalog::{self, Item, Kind, Source};
 use crate::dbus::Dict;
@@ -87,7 +87,7 @@ pub fn read_all<E>(mut page: impl FnMut(u32, u32) -> Result<Vec<Dict>, E>) -> Re
 }
 
 fn text<'a>(record: &'a Dict, key: &str) -> Option<&'a str> {
-    let value: &Value = record.get(key)?;
+    let value: &Variant = record.get(key)?;
     <&str>::try_from(value).ok()
 }
 
@@ -181,14 +181,14 @@ pub fn items(records: &[Dict], names: &SystemNames) -> (Vec<Item>, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zbus::zvariant::OwnedValue;
+    use zbus::OwnedVariant;
 
     fn entry_id(n: u8) -> String {
         ruya_ids::entry_id_from([n; ruya_ids::ENTRY_ID_BYTES])
     }
 
-    fn owned(v: Value<'static>) -> OwnedValue {
-        OwnedValue::try_from(v).unwrap()
+    fn owned(v: Variant<'static>) -> OwnedVariant {
+        OwnedVariant::try_from(v).unwrap()
     }
 
     /// A GameData1 Entry record of entry `n`, with these member names and one disc (a set's test
@@ -200,13 +200,13 @@ mod tests {
             .map(|m| ((*m).to_owned(), 10, hashes()))
             .collect();
         Dict::from([
-            ("id".to_owned(), owned(Value::from(entry_id(n)))),
-            ("title".to_owned(), owned(Value::from(title.to_owned()))),
-            ("system".to_owned(), owned(Value::from("psx"))),
-            ("hashes".to_owned(), owned(Value::from(hashes()))),
-            ("members".to_owned(), owned(Value::from(members))),
-            ("discs".to_owned(), owned(Value::from(1u32))),
-            ("available".to_owned(), owned(Value::from(available))),
+            ("id".to_owned(), owned(Variant::from(entry_id(n)))),
+            ("title".to_owned(), owned(Variant::from(title.to_owned()))),
+            ("system".to_owned(), owned(Variant::from("psx"))),
+            ("hashes".to_owned(), owned(Variant::from(hashes()))),
+            ("members".to_owned(), owned(Variant::from(members))),
+            ("discs".to_owned(), owned(Variant::from(1u32))),
+            ("available".to_owned(), owned(Variant::from(available))),
         ])
     }
 
@@ -228,7 +228,7 @@ mod tests {
             ],
             true,
         );
-        set.insert("discs".into(), owned(Value::from(2u32)));
+        set.insert("discs".into(), owned(Variant::from(2u32)));
         let (items, left_out) = items(&[set, record(2, "Plain", &["Plain.bin"], true)], &names());
         assert_eq!(left_out, 0);
         assert_eq!(
@@ -262,7 +262,7 @@ mod tests {
         r.remove("hashes");
         assert_eq!(item_of(&r, &names()).unwrap().rom.unwrap().sha1, None);
         let bad = HashMap::from([("sha1".to_owned(), "../not-hex".to_owned())]);
-        r.insert("hashes".into(), owned(Value::from(bad)));
+        r.insert("hashes".into(), owned(Variant::from(bad)));
         assert_eq!(item_of(&r, &names()).unwrap().rom.unwrap().sha1, None);
     }
 
@@ -285,18 +285,18 @@ mod tests {
     #[test]
     fn the_location_is_the_records() {
         let drive = "d0".repeat(16);
-        let with = |location: Option<Value<'static>>| {
+        let with = |location: Option<Variant<'static>>| {
             let mut r = record(30, "Away", &["a.bin"], false);
             r.extend(location.map(|v| ("location".to_owned(), owned(v))));
             item_of(&r, &names()).unwrap().rom.unwrap().location
         };
-        assert_eq!(with(Some(Value::from("internal"))).unwrap(), "internal");
-        assert_eq!(with(Some(Value::from(drive.clone()))), Some(drive));
+        assert_eq!(with(Some(Variant::from("internal"))).unwrap(), "internal");
+        assert_eq!(with(Some(Variant::from(drive.clone()))), Some(drive));
         for none in [
             None,
-            Some(Value::from("")),
-            Some(Value::from("/run/media/ruya-shell/STICK")),
-            Some(Value::from(7u32)),
+            Some(Variant::from("")),
+            Some(Variant::from("/run/media/ruya-shell/STICK")),
+            Some(Variant::from(7u32)),
         ] {
             assert_eq!(with(none.clone()), None, "{none:?}");
         }
@@ -316,12 +316,12 @@ mod tests {
     fn a_record_that_is_not_an_entry_is_left_out_alone() {
         let good = record(7, "Good", &["g.bin"], true);
         let mut bad_id = record(8, "Bad id", &["b.bin"], true);
-        bad_id.insert("id".into(), owned(Value::from("../../etc")));
+        bad_id.insert("id".into(), owned(Variant::from("../../etc")));
         let mut bad_system = record(9, "Bad system", &["b.bin"], true);
-        bad_system.insert("system".into(), owned(Value::from("PSX/..")));
+        bad_system.insert("system".into(), owned(Variant::from("PSX/..")));
         let empty = record(10, "No files", &[], true);
         let mut wrong_type = record(11, "Wrong", &["w.bin"], true);
-        wrong_type.insert("members".into(), owned(Value::from("w.bin")));
+        wrong_type.insert("members".into(), owned(Variant::from("w.bin")));
         let (items, left_out) = items(&[good, bad_id, bad_system, empty, wrong_type], &names());
         assert_eq!(left_out, 4);
         assert_eq!(items.len(), 1);
@@ -331,8 +331,8 @@ mod tests {
     #[test]
     fn an_unnamed_system_reads_as_its_id_and_a_region_is_kept() {
         let mut r = record(12, "Kart", &["k.sfc"], true);
-        r.insert("system".into(), owned(Value::from("snes")));
-        r.insert("region".into(), owned(Value::from(" Europe\u{7} ")));
+        r.insert("system".into(), owned(Variant::from("snes")));
+        r.insert("region".into(), owned(Variant::from(" Europe\u{7} ")));
         let rom = item_of(&r, &names()).unwrap().rom.unwrap();
         assert_eq!(rom.system_name, "snes");
         assert_eq!(rom.region.as_deref(), Some("Europe"));
@@ -350,7 +350,7 @@ mod tests {
             "g (Disc 2).chd",
             "g (Disc 3).chd",
         ];
-        let with = |discs: Option<Value<'static>>| {
+        let with = |discs: Option<Variant<'static>>| {
             let mut r = record(14, "Saga", &three, true);
             match discs {
                 Some(v) => r.insert("discs".into(), owned(v)),
@@ -358,20 +358,28 @@ mod tests {
             };
             item_of(&r, &names())
         };
-        let discs_of = |v: Value<'static>| with(Some(v)).map(|i| i.rom.unwrap().discs);
-        assert_eq!(discs_of(Value::from(3u32)), Some(3));
+        let discs_of = |v: Variant<'static>| with(Some(v)).map(|i| i.rom.unwrap().discs);
+        assert_eq!(discs_of(Variant::from(3u32)), Some(3));
         // Not counted from the names: the m3u's four members serve what the record says.
-        assert_eq!(discs_of(Value::from(1u32)), Some(1));
-        assert_eq!(discs_of(Value::from(4u32)), Some(4), "at most its members");
+        assert_eq!(discs_of(Variant::from(1u32)), Some(1));
+        assert_eq!(
+            discs_of(Variant::from(4u32)),
+            Some(4),
+            "at most its members"
+        );
         assert!(with(None).is_none(), "no disc count");
-        assert_eq!(discs_of(Value::from(0u32)), None);
-        assert_eq!(discs_of(Value::from(5u32)), None, "more discs than members");
-        assert_eq!(discs_of(Value::from(u32::MAX)), None);
-        assert_eq!(discs_of(Value::from("3")), None, "another type");
-        assert_eq!(discs_of(Value::from(3i32)), None, "another type");
+        assert_eq!(discs_of(Variant::from(0u32)), None);
+        assert_eq!(
+            discs_of(Variant::from(5u32)),
+            None,
+            "more discs than members"
+        );
+        assert_eq!(discs_of(Variant::from(u32::MAX)), None);
+        assert_eq!(discs_of(Variant::from("3")), None, "another type");
+        assert_eq!(discs_of(Variant::from(3i32)), None, "another type");
         // Left out alone: the other records are still items.
         let mut bad = record(15, "Bad", &["b.bin"], true);
-        bad.insert("discs".into(), owned(Value::from(2u32)));
+        bad.insert("discs".into(), owned(Variant::from(2u32)));
         let (items, left_out) = items(&[bad, record(16, "Good", &["g.bin"], true)], &names());
         assert_eq!((items.len(), left_out), (1, 1));
     }
@@ -381,7 +389,7 @@ mod tests {
     /// valid token leaves the item without any art key (and the record an item all the same).
     #[test]
     fn a_covers_path_is_the_art_folder_and_the_records_token() {
-        let with = |token: Option<Value<'static>>| {
+        let with = |token: Option<Variant<'static>>| {
             let mut r = record(20, "Covered", &["c.bin"], true);
             if let Some(v) = token {
                 r.insert("art".into(), owned(v));
@@ -389,7 +397,7 @@ mod tests {
             item_of(&r, &names()).unwrap().art
         };
         assert_eq!(
-            with(Some(Value::from("182e8d6ec395c799"))),
+            with(Some(Variant::from("182e8d6ec395c799"))),
             vec![(
                 "cover".to_owned(),
                 format!(
@@ -402,7 +410,7 @@ mod tests {
         // RUY-1952: the pictures behind it, each by its own token; a bad one leaves the others.
         let mut r = record(20, "Covered", &["c.bin"], true);
         for (key, token) in [("art", "a1"), ("art_snap", "b2"), ("art_title", "../x")] {
-            r.insert(key.into(), owned(Value::from(token)));
+            r.insert(key.into(), owned(Variant::from(token)));
         }
         let path = |role, token| {
             let path = ruya_ids::art_path(&entry_id(20), role, token).unwrap();
@@ -412,9 +420,9 @@ mod tests {
             item_of(&r, &names()).unwrap().art,
             [path(ArtRole::Cover, "a1"), path(ArtRole::Snap, "b2")]
         );
-        r.insert("art".into(), owned(Value::from("")));
-        r.insert("art_snap".into(), owned(Value::from(7u32)));
-        r.insert("art_title".into(), owned(Value::from("c3")));
+        r.insert("art".into(), owned(Variant::from("")));
+        r.insert("art_snap".into(), owned(Variant::from(7u32)));
+        r.insert("art_title".into(), owned(Variant::from("c3")));
         assert_eq!(
             item_of(&r, &names()).unwrap().art,
             [path(ArtRole::Title, "c3")],
@@ -422,11 +430,11 @@ mod tests {
         );
         for none in [
             None,
-            Some(Value::from("")),
-            Some(Value::from("../../etc/passwd")),
-            Some(Value::from("UPPER")),
-            Some(Value::from("a".repeat(ruya_ids::MAX_ART_TOKEN + 1))),
-            Some(Value::from(7u32)),
+            Some(Variant::from("")),
+            Some(Variant::from("../../etc/passwd")),
+            Some(Variant::from("UPPER")),
+            Some(Variant::from("a".repeat(ruya_ids::MAX_ART_TOKEN + 1))),
+            Some(Variant::from(7u32)),
         ] {
             assert!(with(none.clone()).is_empty(), "{none:?}");
         }

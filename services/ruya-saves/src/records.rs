@@ -6,7 +6,7 @@ use ruya_jobs::record::Dict;
 use ruya_saves_format::answer::{Slot, Version};
 use ruya_saves_format::manifest::{Reason, SlotRecord};
 use ruya_saves_format::slot::SlotKind;
-use zbus::zvariant::{OwnedValue, Str, Value};
+use zbus::{OwnedVariant, Str, Variant};
 
 use crate::catalogue::{version_id, Game};
 use crate::service::{AppView, Summary};
@@ -16,7 +16,7 @@ use crate::service::{AppView, Summary};
 struct Record(Dict);
 
 impl Record {
-    fn with(mut self, key: &str, value: impl Into<OwnedValue>) -> Record {
+    fn with(mut self, key: &str, value: impl Into<OwnedVariant>) -> Record {
         self.0.insert(key.to_owned(), value.into());
         self
     }
@@ -32,7 +32,7 @@ impl Record {
         }
     }
 
-    fn known(self, key: &str, value: Option<impl Into<OwnedValue>>) -> Record {
+    fn known(self, key: &str, value: Option<impl Into<OwnedVariant>>) -> Record {
         match value {
             Some(value) => self.with(key, value),
             None => self,
@@ -144,10 +144,10 @@ pub fn reason(reason: Reason) -> &'static str {
 
 /// A version of `app`; `None` only when its slots cannot be made a value, which their types rule out.
 pub fn version(app: &str, version: &Version) -> Option<Dict> {
-    // zvariant makes a value of a hash map only.
+    // zbus makes a value of a hash map only.
     let slots = version.slots.iter().map(version_slot);
     let slots: Vec<HashMap<_, _>> = slots.map(|s| s.into_iter().collect()).collect();
-    let slots = OwnedValue::try_from(Value::from(slots)).ok()?;
+    let slots = OwnedVariant::try_from(Variant::from(slots)).ok()?;
     let record = Record::default()
         .text("id", &version_id(app, &version.version))
         .with("damaged", version.damaged)

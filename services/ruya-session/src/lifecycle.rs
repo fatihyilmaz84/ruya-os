@@ -67,7 +67,7 @@ pub type Notify = Arc<dyn Fn(String, String, &'static str, u64) -> Reply + Send 
 /// its status. The one way this service calls Platform1 (root-only members; this service is root).
 fn manage_call<B>(connection: Connection, member: &'static str, body: B) -> Reply
 where
-    B: zbus::export::serde::Serialize + zbus::zvariant::DynamicType + Send + Sync + 'static,
+    B: zbus::export::serde::Serialize + zbus::DynamicType + Send + Sync + 'static,
 {
     Box::pin(async move {
         connection

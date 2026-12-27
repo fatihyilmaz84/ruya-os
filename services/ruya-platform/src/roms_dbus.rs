@@ -26,8 +26,8 @@ use serde::{Serialize, Serializer};
 use zbus::message::Header;
 use zbus::names::BusName;
 use zbus::object_server::{ResponseDispatchNotifier, SignalEmitter};
-use zbus::zvariant::{OwnedValue, Signature, Type, Value};
 use zbus::{interface, Connection};
+use zbus::{OwnedVariant, Signature, Type, Variant};
 
 use crate::builds::AppList;
 use crate::dbus::{after_reply, as_app, AppCall, ManageIface, Shared, OBJECT_PATH};
@@ -43,12 +43,12 @@ use crate::roms_manage_dbus::send_manage_pending;
 use crate::Status;
 
 /// An `a{sv}` as the bus carries it: a request's `args`, an Entry record, a Request record.
-pub type Dict = HashMap<String, OwnedValue>;
+pub type Dict = HashMap<String, OwnedVariant>;
 
-/// A member's fd as the bus carries it. zvariant has no fd type off Unix: there the door serves no
+/// A member's fd as the bus carries it. zbus has no fd type off Unix: there the door serves no
 /// `OpenRom` (as ruya-gamedata serves no `OpenEntry`), and the type has no value.
 #[cfg(target_os = "linux")]
-pub type BusFd = zbus::zvariant::OwnedFd;
+pub type BusFd = zbus::OwnedFd;
 #[cfg(not(target_os = "linux"))]
 pub type BusFd = std::convert::Infallible;
 
@@ -58,16 +58,16 @@ pub(crate) type ArtRecord = (String, String, Held<BusFd>);
 
 /// A GameData1 the adapter can serve from: the bus client, or the developer mock's collection.
 pub trait BusGameData:
-    GameData<Value = OwnedValue, Record = Dict, Fd = BusFd> + Send + Sync + 'static
+    GameData<Value = OwnedVariant, Record = Dict, Fd = BusFd> + Send + Sync + 'static
 {
 }
-impl<T: GameData<Value = OwnedValue, Record = Dict, Fd = BusFd> + Send + Sync + 'static> BusGameData
-    for T
+impl<T: GameData<Value = OwnedVariant, Record = Dict, Fd = BusFd> + Send + Sync + 'static>
+    BusGameData for T
 {
 }
 
 /// A value of a record GameData1 serves, as the bus carries it.
-impl RecordValue for OwnedValue {
+impl RecordValue for OwnedVariant {
     fn signature(&self) -> String {
         self.value_signature().to_string()
     }
@@ -75,7 +75,7 @@ impl RecordValue for OwnedValue {
         <&str>::try_from(&**self).ok()
     }
     fn boolean(b: bool) -> Self {
-        OwnedValue::from(b)
+        OwnedVariant::from(b)
     }
     fn duplicate(&self) -> Option<Self> {
         self.try_clone().ok()
@@ -86,16 +86,16 @@ pub const GAMEDATA_NAME: &str = "org.ruyaos.GameData1";
 pub const GAMEDATA_PATH: &str = "/org/ruyaos/GameData1";
 
 /// `ListEntries`' filter as GameData1 takes it: the keys that are set.
-fn filter_dict(filter: &Filter) -> HashMap<&'static str, Value<'static>> {
+fn filter_dict(filter: &Filter) -> HashMap<&'static str, Variant<'static>> {
     let mut dict = HashMap::new();
     if let Some(system) = &filter.system {
-        dict.insert("system", Value::from(system.clone()));
+        dict.insert("system", Variant::from(system.clone()));
     }
     if let Some(sha1s) = &filter.sha1s {
-        dict.insert("sha1s", Value::from(sha1s.clone()));
+        dict.insert("sha1s", Variant::from(sha1s.clone()));
     }
     if let Some(ids) = &filter.ids {
-        dict.insert("ids", Value::from(ids.clone()));
+        dict.insert("ids", Variant::from(ids.clone()));
     }
     dict
 }
@@ -143,7 +143,7 @@ impl GameDataClient {
         body: &B,
     ) -> Result<zbus::Message, GameDataStatus>
     where
-        B: Serialize + zbus::zvariant::DynamicType,
+        B: Serialize + zbus::DynamicType,
     {
         self.conn
             .call_method(
@@ -173,7 +173,7 @@ pub(crate) fn answered(member: &str, status: &str) -> Result<(), GameDataStatus>
 }
 
 impl GameData for GameDataClient {
-    type Value = OwnedValue;
+    type Value = OwnedVariant;
     type Record = Dict;
     type Fd = BusFd;
 
@@ -290,7 +290,7 @@ pub fn args_within(dict: &Dict, bounds: &DictBounds) -> Result<Args, Status> {
 }
 
 /// One value as [`args_within`] reads a dict's.
-pub fn arg_value(value: &Value<'_>, bounds: &DictBounds) -> Result<ArgValue, Status> {
+pub fn arg_value(value: &Variant<'_>, bounds: &DictBounds) -> Result<ArgValue, Status> {
     let text = |s: &str| {
         if s.len() > bounds.text {
             Err(Status::InvalidArgument)
@@ -299,9 +299,9 @@ pub fn arg_value(value: &Value<'_>, bounds: &DictBounds) -> Result<ArgValue, Sta
         }
     };
     match value {
-        Value::Str(s) => text(s.as_str()).map(ArgValue::Str),
-        Value::Bool(b) => Ok(ArgValue::Bool(*b)),
-        Value::Array(items) if items.signature() == "as" => {
+        Variant::Str(s) => text(s.as_str()).map(ArgValue::Str),
+        Variant::Bool(b) => Ok(ArgValue::Bool(*b)),
+        Variant::Array(items) if items.signature() == "as" => {
             if items.len() > bounds.array {
                 return Err(Status::InvalidArgument);
             }
@@ -309,7 +309,7 @@ pub fn arg_value(value: &Value<'_>, bounds: &DictBounds) -> Result<ArgValue, Sta
                 .inner()
                 .iter()
                 .map(|item| match item {
-                    Value::Str(s) => text(s.as_str()),
+                    Variant::Str(s) => text(s.as_str()),
                     _ => Err(Status::InvalidArgument),
                 })
                 .collect::<Result<Vec<_>, _>>()
@@ -324,13 +324,13 @@ pub fn args_dict(args: &Args) -> Dict {
     args.iter()
         .filter_map(|(key, value)| {
             let value = match value {
-                ArgValue::Str(s) => Value::from(s.clone()),
-                ArgValue::Bool(b) => Value::from(*b),
-                ArgValue::Strs(l) => Value::from(l.clone()),
-                ArgValue::Dict(d) => Value::from(args_dict(d)),
+                ArgValue::Str(s) => Variant::from(s.clone()),
+                ArgValue::Bool(b) => Variant::from(*b),
+                ArgValue::Strs(l) => Variant::from(l.clone()),
+                ArgValue::Dict(d) => Variant::from(args_dict(d)),
                 ArgValue::Other => return None,
             };
-            OwnedValue::try_from(value).ok().map(|v| (key.clone(), v))
+            OwnedVariant::try_from(value).ok().map(|v| (key.clone(), v))
         })
         .collect()
 }
@@ -338,15 +338,15 @@ pub fn args_dict(args: &Args) -> Dict {
 /// The Request record of `ListAccessRequests` (Platform1.xml): AccessRequested's arguments.
 pub fn request_record(p: &Pending) -> Dict {
     let entries = [
-        ("request", Value::from(p.request.clone())),
-        ("profile", Value::from(p.profile.clone())),
-        ("app", Value::from(p.app.clone())),
-        ("scope", Value::from(p.scope.clone())),
-        ("args", Value::from(args_dict(&p.args))),
+        ("request", Variant::from(p.request.clone())),
+        ("profile", Variant::from(p.profile.clone())),
+        ("app", Variant::from(p.app.clone())),
+        ("scope", Variant::from(p.scope.clone())),
+        ("args", Variant::from(args_dict(&p.args))),
     ];
     entries
         .into_iter()
-        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
         .collect()
 }
 
@@ -650,7 +650,7 @@ fn listed<T>(answer: Result<Vec<T>, Status>) -> (String, Vec<T>) {
     }
 }
 
-/// The Roms interface. zvariant has no fd type off Unix, so the host build serves no OpenRom and no
+/// The Roms interface. zbus has no fd type off Unix, so the host build serves no OpenRom and no
 /// OpenRomArt; the contract test lists them as not built there. One macro holds the shared
 /// methods, so both builds serve the same code (as ruya-gamedata's interface).
 macro_rules! roms_interface {
@@ -748,35 +748,35 @@ roms_interface! {}
 mod tests {
     use super::*;
 
-    fn owned(v: Value<'_>) -> OwnedValue {
-        OwnedValue::try_from(v).expect("no fd")
+    fn owned(v: Variant<'_>) -> OwnedVariant {
+        OwnedVariant::try_from(v).expect("no fd")
     }
 
     #[test]
     fn args_are_read_by_type() {
         let mut dict = Dict::new();
-        dict.insert("system".into(), owned(Value::from("snes")));
-        dict.insert("sha1s".into(), owned(Value::from(vec!["a".to_owned()])));
+        dict.insert("system".into(), owned(Variant::from("snes")));
+        dict.insert("sha1s".into(), owned(Variant::from(vec!["a".to_owned()])));
         let args = args_of(&dict).expect("within the limits");
         assert_eq!(args["system"], ArgValue::Str("snes".into()));
         assert_eq!(args["sha1s"], ArgValue::Strs(vec!["a".into()]));
         // What the shell is shown reads back the same.
         assert_eq!(args_of(&args_dict(&args)), Ok(args));
         // A boolean is read; a value of another type is `Other` and copies nothing.
-        let args = args_of(&one("several", Value::from(true))).expect("a boolean");
+        let args = args_of(&one("several", Variant::from(true))).expect("a boolean");
         assert_eq!(args["several"], ArgValue::Bool(true));
-        let args = args_of(&one("other", Value::from(7u32))).expect("another type");
+        let args = args_of(&one("other", Variant::from(7u32))).expect("another type");
         assert_eq!(args["other"], ArgValue::Other);
     }
 
-    fn one(key: &str, value: Value<'_>) -> Dict {
+    fn one(key: &str, value: Variant<'_>) -> Dict {
         let mut dict = Dict::new();
         dict.insert(key.to_owned(), owned(value));
         dict
     }
 
-    fn strings(n: usize, len: usize) -> Value<'static> {
-        Value::from(vec!["a".repeat(len); n])
+    fn strings(n: usize, len: usize) -> Variant<'static> {
+        Variant::from(vec!["a".repeat(len); n])
     }
 
     /// RUY-1369: `args` is bounded on the borrowed dict, key, string and array before any of it is
@@ -788,18 +788,18 @@ mod tests {
 
         let mut keys = Dict::new();
         for key in ["system", "several", "extra"] {
-            keys.insert(key.to_owned(), owned(Value::from("x")));
+            keys.insert(key.to_owned(), owned(Variant::from("x")));
         }
         refused(keys);
         refused(one("sha1s", strings(MAX_SHA1S + 1, 40)));
         refused(one("sha1s", strings(100_000, 1)));
-        refused(one(&"k".repeat(MIB), Value::from("x")));
-        refused(one("system", Value::from("s".repeat(MIB))));
+        refused(one(&"k".repeat(MIB), Variant::from("x")));
+        refused(one("system", Variant::from("s".repeat(MIB))));
         refused(one("sha1s", strings(MAX_SHA1S, MIB)));
 
         // The boundaries still pass: two keys, sixteen SHA-1s, a key and a text at their limits.
-        let mut two = one("system", Value::from("s".repeat(MAX_ROM_ARG_TEXT)));
-        two.insert("several".to_owned(), owned(Value::from(false)));
+        let mut two = one("system", Variant::from("s".repeat(MAX_ROM_ARG_TEXT)));
+        two.insert("several".to_owned(), owned(Variant::from(false)));
         assert_eq!(args_of(&two).expect("two keys").len(), 2);
         let sha1s = args_of(&one("sha1s", strings(MAX_SHA1S, 40))).expect("sixteen");
         assert_eq!(sha1s["sha1s"], ArgValue::Strs(vec!["a".repeat(40); 16]));
@@ -825,7 +825,7 @@ mod tests {
             fail: AtomicBool,
         }
         impl GameData for Files {
-            type Value = OwnedValue;
+            type Value = OwnedVariant;
             type Record = Dict;
             type Fd = BusFd;
             async fn list_entries(
@@ -912,7 +912,6 @@ mod tests {
         let members = set.into_members();
         assert_eq!(open_here(), before + 3, "the reply's fds");
         let reply = zbus::Message::signal("/org/ruyaos/Platform1", "org.ruyaos.Test", "Reply")
-            .expect("a message")
             .build(&("ok", &members))
             .expect("built with its fds");
         // The peak of one call is 2N (limits::FD_COPIES): the members the door holds and the
@@ -945,11 +944,11 @@ mod tests {
     #[test]
     fn a_record_without_its_keys_is_not_an_entry() {
         let mut record = Dict::new();
-        record.insert("id".into(), owned(Value::from("0".repeat(32))));
-        record.insert("system".into(), owned(Value::from("snes")));
+        record.insert("id".into(), owned(Variant::from("0".repeat(32))));
+        record.insert("system".into(), owned(Variant::from("snes")));
         assert!(entry_of(record.clone()).is_none(), "no hashes");
         let hashes: HashMap<String, String> = [("sha1".to_owned(), "ab".repeat(20))].into();
-        record.insert("hashes".into(), owned(Value::from(hashes)));
+        record.insert("hashes".into(), owned(Variant::from(hashes)));
         let entry = entry_of(record).expect("an entry");
         assert_eq!(
             (

@@ -10,7 +10,7 @@ Cargo workspace. Each service is a crate named `ruya-<name>` that serves `org.ru
 | `src/<logic>.rs` | **Pure core:** all rules, no I/O except through injected traits. Time is passed in (`now: Instant`), so lockouts and timeouts are testable. |
 | `src/store.rs` (if state) | Persistence under `/var/lib/ruyaos/` with atomic writes (tmp + rename), root-only modes, and errors on corrupt data (never overwrite silently) |
 | `src/<side_effect>.rs` | A trait for OS side effects (e.g. `Accounts`), a no-op implementation for tests and dev, and a Linux implementation behind `#[cfg(target_os = "linux")]` |
-| `src/dbus.rs` | **Thin** zbus 5 adapter: converts types, calls the core, emits signals and property changes. No rules here. |
+| `src/dbus.rs` | **Thin** zbus 6 adapter: converts types, calls the core, emits signals and property changes. No rules here. |
 | `src/main.rs` | Reads its arguments through `ruya_bus::args` (`--session`: dev mode, the session bus, no privileged side effects) and env overrides, then serves through `ruya_bus::Instance`. |
 
 ## Rules

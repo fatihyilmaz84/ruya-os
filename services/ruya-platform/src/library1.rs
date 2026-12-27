@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use futures_lite::StreamExt;
 use ruya_flatpak::maker::{installed_apps, InstalledRow};
-use zbus::zvariant::{DynamicType, OwnedValue};
 use zbus::{Connection, MatchRule, Message, MessageStream};
+use zbus::{DynamicType, OwnedVariant};
 
 use crate::builds::AppList;
 use crate::dbus::Shared;
@@ -56,7 +56,7 @@ pub fn app_list(connection: Connection) -> AppList {
 }
 
 /// A Candidate record of `PlayWithCandidates` (Library1.xml).
-pub type Candidate = HashMap<String, OwnedValue>;
+pub type Candidate = HashMap<String, OwnedVariant>;
 
 /// Which apps play an item, as far as the manager door tells it (ADR-048 A17.4, A31.4).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -190,17 +190,17 @@ async fn changes(
 ) -> zbus::Result<impl futures_lite::Stream<Item = zbus::Result<Message>> + Unpin> {
     let changed = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
-        .sender(LIBRARY_NAME)?
-        .path(LIBRARY_PATH)?
-        .interface(LIBRARY_NAME)?
-        .member("InstalledAppsChanged")?
-        .build();
+        .sender(LIBRARY_NAME)
+        .path(LIBRARY_PATH)
+        .interface(LIBRARY_NAME)
+        .member("InstalledAppsChanged")
+        .build()?;
     let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
-        .sender("org.freedesktop.DBus")?
-        .member("NameOwnerChanged")?
-        .arg(0, LIBRARY_NAME)?
-        .build();
+        .sender("org.freedesktop.DBus")
+        .member("NameOwnerChanged")
+        .arg(0, LIBRARY_NAME)
+        .build()?;
     let changed = MessageStream::for_match_rule(changed, connection, None).await?;
     let owner = MessageStream::for_match_rule(owner, connection, None).await?;
     Ok(changed.or(owner))
@@ -234,11 +234,11 @@ pub(crate) mod fake {
     use super::*;
     use std::collections::BTreeMap;
     use std::sync::Mutex;
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
     /// One Candidate record, every key Library1.xml names; `origin` makes it the default.
     pub fn candidate(app: &str, name: &str, kind: &str, origin: Option<&str>) -> Candidate {
-        let mut record: Vec<(&str, Value<'_>)> = vec![
+        let mut record: Vec<(&str, Variant<'_>)> = vec![
             ("app", app.into()),
             ("name", name.into()),
             ("kind", kind.into()),
@@ -248,7 +248,7 @@ pub(crate) mod fake {
         record.extend(origin.map(|o| ("origin", o.into())));
         record
             .into_iter()
-            .map(|(k, v)| (k.to_owned(), OwnedValue::try_from(v).expect("no fd")))
+            .map(|(k, v)| (k.to_owned(), OwnedVariant::try_from(v).expect("no fd")))
             .collect()
     }
 

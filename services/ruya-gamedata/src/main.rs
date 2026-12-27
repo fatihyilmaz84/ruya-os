@@ -252,7 +252,7 @@ fn follow_devices(
 
 fn run(session: bool) -> Result<(), Box<dyn Error>> {
     close_to_peers()?;
-    let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
+    let instance = block_on(Instance::open(ruya_bus::bus(session), BUS_NAME))?;
     let systems = Systems::read(&path_from("RUYA_GAMEDATA_SYSTEMS", SYSTEMS_FILE))?;
     let state = path_from("RUYA_GAMEDATA_STATE", index::STATE_DIR);
     let (index, clean) = match Index::read(&state, &systems) {

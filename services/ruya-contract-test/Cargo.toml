@@ -8,10 +8,10 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-zbus = { version = "5", default-features = false, features = ["async-io", "p2p"] }  # p2p: the Profiles1 stand-in on a connected pair (ADR-062)
-futures-lite = "2"  # the stand-in's message stream; both already in the tree through zbus
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service", "p2p"] }  # p2p: the Profiles1 stand-in on a connected pair (ADR-062)
+futures-lite = "2"  # the stand-in's message stream
 async-io = "2"  # its deadline
-async-lock = "3"  # holds an answer back; already in the tree through zbus
+async-lock = "3"  # holds an answer back
 tempfile = "3"  # the installations' folder; every user of this crate's tests has it already
 quick-xml = "0.37"  # reads the contract and zbus's introspection (already in the tree through ruya-store)
 

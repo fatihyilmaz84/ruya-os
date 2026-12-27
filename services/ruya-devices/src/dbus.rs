@@ -12,8 +12,8 @@ use futures_lite::StreamExt;
 use ruya_bus::call::{ask_within, within};
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{Array, Dict, OwnedValue, Signature, Value};
 use zbus::{fdo, interface, Connection, MatchRule, MessageStream};
+use zbus::{Array, Dict, OwnedVariant, Signature, Variant};
 
 use crate::audio::{Audio, Changes, OutputRow};
 use crate::backlight::{Backlight, Change};
@@ -205,17 +205,17 @@ impl AudioIface {
 
 #[interface(name = "org.ruyaos.Devices1.Audio")]
 impl AudioIface {
-    fn list_sinks(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn list_sinks(&self) -> Vec<HashMap<String, OwnedVariant>> {
         self.view()
             .sinks
             .into_iter()
             .map(|(s, is_default)| {
-                let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+                let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
                 [
-                    ("id", own(Value::from(s.id.clone()))),
-                    ("name", own(Value::from(s.name.clone()))),
-                    ("kind", own(Value::from(s.kind.as_str()))),
-                    ("is_default", own(Value::from(is_default))),
+                    ("id", own(Variant::from(s.id.clone()))),
+                    ("name", own(Variant::from(s.name.clone()))),
+                    ("kind", own(Variant::from(s.kind.as_str()))),
+                    ("is_default", own(Variant::from(is_default))),
                 ]
                 .into_iter()
                 .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -224,22 +224,22 @@ impl AudioIface {
             .collect()
     }
 
-    fn list_outputs(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn list_outputs(&self) -> Vec<HashMap<String, OwnedVariant>> {
         self.view().outputs.iter().map(output_record).collect()
     }
 
-    fn list_inputs(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn list_inputs(&self) -> Vec<HashMap<String, OwnedVariant>> {
         self.view()
             .sources
             .into_iter()
             .map(|(s, is_default)| {
-                let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+                let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
                 [
-                    ("id", own(Value::from(s.id.clone()))),
-                    ("name", own(Value::from(s.name.clone()))),
-                    ("kind", own(Value::from(s.kind.as_str()))),
-                    ("available", own(Value::from(s.available.as_str()))),
-                    ("is_default", own(Value::from(is_default))),
+                    ("id", own(Variant::from(s.id.clone()))),
+                    ("name", own(Variant::from(s.name.clone()))),
+                    ("kind", own(Variant::from(s.kind.as_str()))),
+                    ("available", own(Variant::from(s.available.as_str()))),
+                    ("is_default", own(Variant::from(is_default))),
                 ]
                 .into_iter()
                 .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -355,7 +355,7 @@ impl AudioIface {
     }
 
     #[zbus(property)]
-    fn pending_output(&self) -> HashMap<String, OwnedValue> {
+    fn pending_output(&self) -> HashMap<String, OwnedVariant> {
         self.view()
             .pending
             .map(|p| pending_record(&p, Instant::now()))
@@ -407,56 +407,51 @@ impl AudioIface {
 }
 
 /// One output as `ListOutputs` returns it.
-pub fn output_record(row: &OutputRow) -> HashMap<String, OwnedValue> {
+pub fn output_record(row: &OutputRow) -> HashMap<String, OwnedVariant> {
     let o = &row.output;
     [
-        ("id", Value::from(o.id.clone())),
-        ("name", Value::from(o.name.clone())),
-        ("kind", Value::from(o.kind.as_str())),
-        ("card", Value::from(o.card.clone())),
-        ("port", Value::from(o.port.clone())),
-        ("available", Value::from(o.available.as_str())),
-        ("active", Value::from(o.node.is_some())),
-        ("is_default", Value::from(row.is_default)),
-        ("is_saved", Value::from(row.is_saved)),
-        ("no_sound", Value::from(row.no_sound)),
+        ("id", Variant::from(o.id.clone())),
+        ("name", Variant::from(o.name.clone())),
+        ("kind", Variant::from(o.kind.as_str())),
+        ("card", Variant::from(o.card.clone())),
+        ("port", Variant::from(o.port.clone())),
+        ("available", Variant::from(o.available.as_str())),
+        ("active", Variant::from(o.node.is_some())),
+        ("is_default", Variant::from(row.is_default)),
+        ("is_saved", Variant::from(row.is_saved)),
+        ("no_sound", Variant::from(row.no_sound)),
     ]
     .into_iter()
-    .filter_map(|(k, v)| Some((k.to_owned(), OwnedValue::try_from(v).ok()?)))
+    .filter_map(|(k, v)| Some((k.to_owned(), OwnedVariant::try_from(v).ok()?)))
     .collect()
 }
 
 /// `PendingOutput` of a change that is waiting.
-pub fn pending_record(p: &crate::audio::Pending, now: Instant) -> HashMap<String, OwnedValue> {
+pub fn pending_record(p: &crate::audio::Pending, now: Instant) -> HashMap<String, OwnedVariant> {
     [
-        ("output", Value::from(p.output.clone())),
-        ("name", Value::from(p.name.clone())),
-        ("before_name", Value::from(p.before_name.clone())),
-        ("seconds_left", Value::from(p.seconds_left(now))),
+        ("output", Variant::from(p.output.clone())),
+        ("name", Variant::from(p.name.clone())),
+        ("before_name", Variant::from(p.before_name.clone())),
+        ("seconds_left", Variant::from(p.seconds_left(now))),
     ]
     .into_iter()
-    .filter_map(|(k, v)| Some((k.to_owned(), OwnedValue::try_from(v).ok()?)))
+    .filter_map(|(k, v)| Some((k.to_owned(), OwnedVariant::try_from(v).ok()?)))
     .collect()
 }
 
 /// Calls `Audio::tick` at `due`: a change nobody answered, a read or a switch to try again.
 fn tick_at(connection: &Connection, due: Instant) {
     let owned = connection.clone();
-    connection
-        .executor()
-        .spawn(
-            async move {
-                async_io::Timer::at(due).await;
-                let server = owned.object_server();
-                let Ok(iface) = server.interface::<_, AudioIface>(OBJECT_PATH).await else {
-                    return;
-                };
-                let emitter = iface.signal_emitter();
-                iface.get().await.act(emitter, Audio::tick).await;
-            },
-            "audio-tick",
-        )
-        .detach();
+    zruntime::spawn(async move {
+        async_io::Timer::at(due).await;
+        let server = owned.object_server();
+        let Ok(iface) = server.interface::<_, AudioIface>(OBJECT_PATH).await else {
+            return;
+        };
+        let emitter = iface.signal_emitter();
+        iface.get().await.act(emitter, Audio::tick).await;
+    })
+    .detach();
 }
 
 /// Follows PipeWire by events (`pw-dump --monitor`, restarted with a back-off when it dies) and
@@ -580,16 +575,16 @@ impl NetworkIface {
     }
 
     #[zbus(property)]
-    fn primary(&self) -> HashMap<String, OwnedValue> {
+    fn primary(&self) -> HashMap<String, OwnedVariant> {
         let Some(p) = self.net.primary() else {
             return HashMap::new();
         };
-        let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+        let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
         [
-            ("kind", own(Value::from(p.kind.as_str()))),
-            ("name", own(Value::from(p.name.clone()))),
-            ("ip", own(Value::from(p.ip.clone()))),
-            ("signal", p.signal.and_then(|s| own(Value::from(s)))),
+            ("kind", own(Variant::from(p.kind.as_str()))),
+            ("name", own(Variant::from(p.name.clone()))),
+            ("ip", own(Variant::from(p.ip.clone()))),
+            ("signal", p.signal.and_then(|s| own(Variant::from(s)))),
         ]
         .into_iter()
         .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -629,19 +624,19 @@ impl NetworkIface {
         }
     }
 
-    fn list_wifi(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn list_wifi(&self) -> Vec<HashMap<String, OwnedVariant>> {
         self.net
             .list_wifi()
             .into_iter()
             .map(|w| {
-                let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+                let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
                 [
-                    ("id", own(Value::from(w.id().to_owned()))),
-                    ("ssid", own(Value::from(w.ssid.clone()))),
-                    ("signal", own(Value::from(w.signal))),
-                    ("security", own(Value::from(w.security.as_str()))),
-                    ("known", own(Value::from(w.known))),
-                    ("active", own(Value::from(w.active))),
+                    ("id", own(Variant::from(w.id().to_owned()))),
+                    ("ssid", own(Variant::from(w.ssid.clone()))),
+                    ("signal", own(Variant::from(w.signal))),
+                    ("security", own(Variant::from(w.security.as_str()))),
+                    ("known", own(Variant::from(w.known))),
+                    ("active", own(Variant::from(w.active))),
                 ]
                 .into_iter()
                 .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -689,7 +684,7 @@ pub async fn watch_network(connection: Connection, net: SharedNet) {
     let rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(NM_BUS_NAME)
-        .map(|b| b.build());
+        .build();
     let mut stream = match rule {
         Ok(rule) => match MessageStream::for_match_rule(rule, &connection, None).await {
             Ok(stream) => stream,
@@ -758,21 +753,21 @@ impl BatteriesIface {
 
 #[interface(name = "org.ruyaos.Devices1.Batteries")]
 impl BatteriesIface {
-    fn list_batteries(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn list_batteries(&self) -> Vec<HashMap<String, OwnedVariant>> {
         self.batteries
             .list_with(&self.bluetooth.list())
             .into_iter()
             .map(|b| {
-                let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+                let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
                 [
-                    ("id", own(Value::from(b.id.clone()))),
-                    ("name", own(Value::from(b.name.clone()))),
-                    ("kind", own(Value::from(b.kind))),
-                    ("percent", own(Value::from(b.percent))),
-                    ("state", own(Value::from(b.state.as_str()))),
-                    ("family", own(Value::from(b.family))),
-                    ("model", own(Value::from(b.pad_model))),
-                    ("address", own(Value::from(b.address.clone()))),
+                    ("id", own(Variant::from(b.id.clone()))),
+                    ("name", own(Variant::from(b.name.clone()))),
+                    ("kind", own(Variant::from(b.kind))),
+                    ("percent", own(Variant::from(b.percent))),
+                    ("state", own(Variant::from(b.state.as_str()))),
+                    ("family", own(Variant::from(b.family))),
+                    ("model", own(Variant::from(b.pad_model))),
+                    ("address", own(Variant::from(b.address.clone()))),
                 ]
                 .into_iter()
                 .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -799,13 +794,13 @@ pub async fn watch_batteries(
     let signals = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(UPOWER)
-        .map(|b| b.build());
+        .build();
     let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, UPOWER))
-        .map(|b| b.build());
+        .member("NameOwnerChanged")
+        .arg(0, UPOWER)
+        .build();
     let (Ok(signals), Ok(owner)) = (signals, owner) else {
         return log::warn("cannot follow UPower");
     };
@@ -910,16 +905,16 @@ pub type SharedInput = Arc<InputPresence<crate::input::DynInputSource>>;
 const INPUT_POLL: Duration = Duration::from_secs(2);
 
 /// `ListGamepads`: one dictionary per pad, `{ id, name, family, model, transport }`.
-fn gamepad_dicts(pads: &[crate::input::Gamepad]) -> Vec<HashMap<String, OwnedValue>> {
+fn gamepad_dicts(pads: &[crate::input::Gamepad]) -> Vec<HashMap<String, OwnedVariant>> {
     pads.iter()
         .map(|p| {
-            let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+            let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
             [
-                ("id", own(Value::from(p.id.clone()))),
-                ("name", own(Value::from(p.name.clone()))),
-                ("family", own(Value::from(p.family))),
-                ("model", own(Value::from(p.model))),
-                ("transport", own(Value::from(p.transport))),
+                ("id", own(Variant::from(p.id.clone()))),
+                ("name", own(Variant::from(p.name.clone()))),
+                ("family", own(Variant::from(p.family))),
+                ("model", own(Variant::from(p.model))),
+                ("transport", own(Variant::from(p.transport))),
             ]
             .into_iter()
             .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -1071,26 +1066,26 @@ impl BluetoothIface {
         self.bt.discovering()
     }
 
-    fn list_devices(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn list_devices(&self) -> Vec<HashMap<String, OwnedVariant>> {
         self.bt
             .list()
             .into_iter()
             .map(|d| {
-                let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+                let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
                 [
-                    ("id", own(Value::from(d.id.clone()))),
-                    ("name", own(Value::from(d.name.clone()))),
-                    ("device_name", own(Value::from(d.device_name.clone()))),
-                    ("kind", own(Value::from(d.kind))),
-                    ("keyboard", own(Value::from(d.keyboard))),
-                    ("family", own(Value::from(d.family))),
-                    ("model", own(Value::from(d.model))),
-                    ("paired", own(Value::from(d.paired))),
-                    ("bonded", own(Value::from(d.bonded))),
-                    ("connected", own(Value::from(d.connected))),
-                    ("trusted", own(Value::from(d.trusted))),
-                    ("battery", own(Value::from(d.battery))),
-                    ("adapter", own(Value::from(d.adapter.clone()))),
+                    ("id", own(Variant::from(d.id.clone()))),
+                    ("name", own(Variant::from(d.name.clone()))),
+                    ("device_name", own(Variant::from(d.device_name.clone()))),
+                    ("kind", own(Variant::from(d.kind))),
+                    ("keyboard", own(Variant::from(d.keyboard))),
+                    ("family", own(Variant::from(d.family))),
+                    ("model", own(Variant::from(d.model))),
+                    ("paired", own(Variant::from(d.paired))),
+                    ("bonded", own(Variant::from(d.bonded))),
+                    ("connected", own(Variant::from(d.connected))),
+                    ("trusted", own(Variant::from(d.trusted))),
+                    ("battery", own(Variant::from(d.battery))),
+                    ("adapter", own(Variant::from(d.adapter.clone()))),
                 ]
                 .into_iter()
                 .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -1188,7 +1183,7 @@ impl BluetoothIface {
 
     /// The game controllers present now (T-453), over USB or Bluetooth, from the same read as
     /// `InputPresent` and `GamepadConnected`. See `Devices1.xml`.
-    fn list_gamepads(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn list_gamepads(&self) -> Vec<HashMap<String, OwnedVariant>> {
         gamepad_dicts(&self.input.pads())
     }
 
@@ -1287,13 +1282,13 @@ pub async fn watch_bluetooth(connection: Connection, bt: SharedBluetooth) {
     let signals = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(BLUEZ)
-        .map(|b| b.build());
+        .build();
     let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, BLUEZ))
-        .map(|b| b.build());
+        .member("NameOwnerChanged")
+        .arg(0, BLUEZ)
+        .build();
     let (Ok(signals), Ok(owner)) = (signals, owner) else {
         return log::warn("cannot follow BlueZ");
     };
@@ -1632,20 +1627,20 @@ impl StorageIface {
 }
 
 /// ListVolumes' record of a volume.
-pub fn volume_record(v: &storage::Volume) -> BTreeMap<String, OwnedValue> {
-    let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+pub fn volume_record(v: &storage::Volume) -> BTreeMap<String, OwnedVariant> {
+    let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
     [
-        ("id", own(Value::from(v.id.clone()))),
-        ("drive", own(Value::from(v.drive.clone()))),
-        ("label", own(Value::from(v.label.clone()))),
-        ("filesystem", own(Value::from(v.filesystem))),
-        ("fs_uuid", own(Value::from(v.fs_uuid.clone()))),
-        ("size_bytes", own(Value::from(v.size_bytes))),
-        ("free_bytes", own(Value::from(v.free_bytes))),
-        ("removable", own(Value::from(v.removable))),
-        ("mounted", own(Value::from(v.mounted))),
-        ("mount_point", own(Value::from(v.mount_point.clone()))),
-        ("read_only", own(Value::from(v.read_only))),
+        ("id", own(Variant::from(v.id.clone()))),
+        ("drive", own(Variant::from(v.drive.clone()))),
+        ("label", own(Variant::from(v.label.clone()))),
+        ("filesystem", own(Variant::from(v.filesystem))),
+        ("fs_uuid", own(Variant::from(v.fs_uuid.clone()))),
+        ("size_bytes", own(Variant::from(v.size_bytes))),
+        ("free_bytes", own(Variant::from(v.free_bytes))),
+        ("removable", own(Variant::from(v.removable))),
+        ("mounted", own(Variant::from(v.mounted))),
+        ("mount_point", own(Variant::from(v.mount_point.clone()))),
+        ("read_only", own(Variant::from(v.read_only))),
     ]
     .into_iter()
     .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -1654,7 +1649,7 @@ pub fn volume_record(v: &storage::Volume) -> BTreeMap<String, OwnedValue> {
 
 #[interface(name = "org.ruyaos.Devices1.Storage")]
 impl StorageIface {
-    fn list_volumes(&self) -> Vec<BTreeMap<String, OwnedValue>> {
+    fn list_volumes(&self) -> Vec<BTreeMap<String, OwnedVariant>> {
         self.storage.list().iter().map(volume_record).collect()
     }
 
@@ -1665,20 +1660,13 @@ impl StorageIface {
     async fn get_system_usage(
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> BTreeMap<String, OwnedValue> {
+    ) -> BTreeMap<String, OwnedVariant> {
         let usage = self.usage.clone();
         let now = unblock(move || usage.current()).await;
         if self.usage.needs_refresh() {
             let connection = emitter.connection().clone();
             let usage = self.usage.clone();
-            emitter
-                .connection()
-                .executor()
-                .spawn(
-                    refresh_usage(connection, usage),
-                    "ruya-devices system usage",
-                )
-                .detach();
+            zruntime::spawn(refresh_usage(connection, usage)).detach();
         }
         [
             ("total_bytes", now.total_bytes),
@@ -1689,7 +1677,7 @@ impl StorageIface {
         ]
         .into_iter()
         .filter_map(|(k, v)| {
-            OwnedValue::try_from(Value::from(v))
+            OwnedVariant::try_from(Variant::from(v))
                 .ok()
                 .map(|v| (k.to_owned(), v))
         })
@@ -1707,14 +1695,12 @@ impl StorageIface {
         match self.scan_job(id, force) {
             Ok(Begin::Nothing) => drive_scan::Status::Ok,
             Ok(Begin::Run(job)) => {
-                emitter
-                    .connection()
-                    .executor()
-                    .spawn(
-                        run_scan(emitter.connection().clone(), self.scans.clone(), job),
-                        "ruya-devices drive scan",
-                    )
-                    .detach();
+                zruntime::spawn(run_scan(
+                    emitter.connection().clone(),
+                    self.scans.clone(),
+                    job,
+                ))
+                .detach();
                 drive_scan::Status::Ok
             }
             Err(status) => status,
@@ -1724,7 +1710,7 @@ impl StorageIface {
     }
 
     /// From the scans' state: a short lock, no walking.
-    fn get_volume_scan(&self, id: &str) -> BTreeMap<String, OwnedValue> {
+    fn get_volume_scan(&self, id: &str) -> BTreeMap<String, OwnedVariant> {
         scan_dict(&self.scans.get(&self.storage.list(), id))
     }
 
@@ -1760,19 +1746,19 @@ impl StorageIface {
         &self,
         id: &str,
         suffix: &str,
-    ) -> (String, Vec<BTreeMap<String, OwnedValue>>) {
+    ) -> (String, Vec<BTreeMap<String, OwnedVariant>>) {
         let (storage, id, suffix) = (self.storage.clone(), id.to_owned(), suffix.to_owned());
         let (status, files) = unblock(move || volume_files::list(&storage, &id, &suffix)).await;
         let rows = files
             .into_iter()
             .map(|f| {
                 dict(vec![
-                    ("name", Value::from(f.name)),
+                    ("name", Variant::from(f.name)),
                     (
                         "size_bytes",
-                        Value::from(i64::try_from(f.size_bytes).unwrap_or(i64::MAX)),
+                        Variant::from(i64::try_from(f.size_bytes).unwrap_or(i64::MAX)),
                     ),
-                    ("modified", Value::from(f.modified)),
+                    ("modified", Variant::from(f.modified)),
                 ])
             })
             .collect();
@@ -1790,7 +1776,7 @@ impl StorageIface {
     }
 
     /// The removable drives as wholes, each with the token that names it for `Format`.
-    async fn list_format_drives(&self) -> Vec<BTreeMap<String, OwnedValue>> {
+    async fn list_format_drives(&self) -> Vec<BTreeMap<String, OwnedVariant>> {
         let formats = self.formats.clone();
         let drives = unblock(move || formats.list()).await;
         drives.iter().map(format_drive_record).collect()
@@ -1806,7 +1792,7 @@ impl StorageIface {
         label: &str,
         admin_id: &str,
         admin_pin: &str,
-        args: HashMap<String, OwnedValue>,
+        args: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
@@ -1830,8 +1816,7 @@ impl StorageIface {
                     self.formats.clone(),
                     job,
                 );
-                let executor = connection.executor();
-                executor.spawn(work, "ruya-devices format").detach();
+                zruntime::spawn(work).detach();
                 if let Err(err) = Self::format_changed(&emitter).await {
                     log::warn(&format!("emitting FormatChanged failed: {err}"));
                 }
@@ -1841,7 +1826,7 @@ impl StorageIface {
         }
     }
 
-    fn get_format(&self) -> BTreeMap<String, OwnedValue> {
+    fn get_format(&self) -> BTreeMap<String, OwnedVariant> {
         format_record(&self.formats.report())
     }
 
@@ -1862,46 +1847,46 @@ impl StorageIface {
 }
 
 /// ListFormatDrives' record of a drive.
-pub fn format_drive_record(d: &format::FormatDrive) -> BTreeMap<String, OwnedValue> {
+pub fn format_drive_record(d: &format::FormatDrive) -> BTreeMap<String, OwnedVariant> {
     let filesystems: Vec<String> = d
         .exfat
         .then(|| format::EXFAT.to_owned())
         .into_iter()
         .collect();
     dict(vec![
-        ("drive", Value::from(d.drive.clone())),
-        ("token", Value::from(d.token.clone())),
-        ("name", Value::from(d.name.clone())),
+        ("drive", Variant::from(d.drive.clone())),
+        ("token", Variant::from(d.token.clone())),
+        ("name", Variant::from(d.name.clone())),
         (
             "size_bytes",
-            Value::from(i64::try_from(d.size_bytes).unwrap_or(i64::MAX)),
+            Variant::from(i64::try_from(d.size_bytes).unwrap_or(i64::MAX)),
         ),
-        ("volumes", Value::from(d.volumes.clone())),
+        ("volumes", Variant::from(d.volumes.clone())),
         (
             "other_partitions",
-            Value::from(u32::try_from(d.other_partitions).unwrap_or(u32::MAX)),
+            Variant::from(u32::try_from(d.other_partitions).unwrap_or(u32::MAX)),
         ),
-        ("filesystems", Value::from(filesystems)),
-        ("recommended", Value::from(format::EXFAT)),
-        ("max_label", Value::from(format::MAX_LABEL as u32)),
+        ("filesystems", Variant::from(filesystems)),
+        ("recommended", Variant::from(format::EXFAT)),
+        ("max_label", Variant::from(format::MAX_LABEL as u32)),
         (
             "refused",
-            Value::from(d.refused.map_or("", format::Status::as_str)),
+            Variant::from(d.refused.map_or("", format::Status::as_str)),
         ),
     ])
 }
 
 /// GetFormat's record.
-pub fn format_record(r: &format::Report) -> BTreeMap<String, OwnedValue> {
+pub fn format_record(r: &format::Report) -> BTreeMap<String, OwnedVariant> {
     dict(vec![
-        ("state", Value::from(r.state.as_str())),
-        ("drive", Value::from(r.drive.clone())),
+        ("state", Variant::from(r.state.as_str())),
+        ("drive", Variant::from(r.drive.clone())),
         (
             "reason",
-            Value::from(r.reason.map_or("", format::Status::as_str)),
+            Variant::from(r.reason.map_or("", format::Status::as_str)),
         ),
-        ("erased", Value::from(r.erased)),
-        ("volume", Value::from(r.volume.clone())),
+        ("erased", Variant::from(r.erased)),
+        ("volume", Variant::from(r.volume.clone())),
     ])
 }
 
@@ -1910,16 +1895,16 @@ const SCAN_STOP_WAIT: Duration = Duration::from_secs(2);
 
 /// The dictionary of `GetVolumeScan`: `state` s, `partial` b, `used_bytes` x, `categories`
 /// aa{sv} (always present, empty when nothing was recognised), `other_bytes` x.
-pub fn scan_dict(got: &drive_scan::VolumeScan) -> BTreeMap<String, OwnedValue> {
-    let number = |v: u64| Value::from(i64::try_from(v).unwrap_or(i64::MAX));
+pub fn scan_dict(got: &drive_scan::VolumeScan) -> BTreeMap<String, OwnedVariant> {
+    let number = |v: u64| Variant::from(i64::try_from(v).unwrap_or(i64::MAX));
     dict(vec![
-        ("state", Value::from(got.state.as_str())),
-        ("partial", Value::from(got.scan.partial)),
+        ("state", Variant::from(got.state.as_str())),
+        ("partial", Variant::from(got.scan.partial)),
         ("used_bytes", number(got.scan.used_bytes)),
         (
             "categories",
             scan_rows(&got.scan.categories).unwrap_or_else(|| {
-                Value::Array(Array::new(&Signature::dict(
+                Variant::Array(Array::new(&Signature::dict(
                     Signature::Str,
                     Signature::Variant,
                 )))
@@ -1930,23 +1915,24 @@ pub fn scan_dict(got: &drive_scan::VolumeScan) -> BTreeMap<String, OwnedValue> {
 }
 
 /// `categories` of `GetVolumeScan` as `aa{sv}`.
-fn scan_rows(totals: &[drive_scan::Total]) -> Option<Value<'static>> {
-    let number = |v: u64| Value::from(i64::try_from(v).unwrap_or(i64::MAX));
+fn scan_rows(totals: &[drive_scan::Total]) -> Option<Variant<'static>> {
+    let number = |v: u64| Variant::from(i64::try_from(v).unwrap_or(i64::MAX));
     let row_type = Signature::dict(Signature::Str, Signature::Variant);
     let mut array = Array::new(&row_type);
     for t in totals {
         let mut row = Dict::new(&Signature::Str, &Signature::Variant);
-        let fields: [(&str, Value<'static>); 3] = [
-            ("key", Value::from(t.key)),
+        let fields: [(&str, Variant<'static>); 3] = [
+            ("key", Variant::from(t.key)),
             ("bytes", number(t.bytes)),
             ("files", number(t.files)),
         ];
         for (k, v) in fields {
-            row.append(Value::from(k), Value::Value(Box::new(v))).ok()?;
+            row.append(Variant::from(k), Variant::Variant(Box::new(v)))
+                .ok()?;
         }
-        array.append(Value::Dict(row)).ok()?;
+        array.append(Variant::Dict(row)).ok()?;
     }
-    Some(Value::Array(array))
+    Some(Variant::Array(array))
 }
 
 /// One drive scan on the blocking pool, then `VolumeScanChanged` if its result changed.
@@ -2054,8 +2040,8 @@ pub async fn watch_installed(connection: Connection, usage: SharedUsage) {
     let rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.ruyaos.Store1")
-        .and_then(|b| b.member("InstalledChanged"))
-        .map(|b| b.build());
+        .member("InstalledChanged")
+        .build();
     let Ok(rule) = rule else {
         return log::warn("cannot follow the Store");
     };
@@ -2080,13 +2066,13 @@ pub async fn watch_storage(connection: Connection, storage: SharedStorage) {
     let signals = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(UDISKS)
-        .map(|b| b.build());
+        .build();
     let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, UDISKS))
-        .map(|b| b.build());
+        .member("NameOwnerChanged")
+        .arg(0, UDISKS)
+        .build();
     let (Ok(signals), Ok(owner)) = (signals, owner) else {
         return log::warn("cannot follow udisks2");
     };
@@ -2143,19 +2129,19 @@ impl ThermalIface {
 #[interface(name = "org.ruyaos.Devices1.Thermal")]
 impl ThermalIface {
     /// From the last reading: a short lock, no sysfs access, so it never holds up the executor.
-    fn list_sensors(&self) -> Vec<BTreeMap<String, OwnedValue>> {
+    fn list_sensors(&self) -> Vec<BTreeMap<String, OwnedVariant>> {
         self.monitor
             .list()
             .into_iter()
             .map(|s| {
-                let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+                let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
                 [
-                    ("id", own(Value::from(s.id.clone()))),
-                    ("label", own(Value::from(s.label))),
-                    ("class", own(Value::from(s.class.as_str()))),
-                    ("value", own(Value::from(s.value))),
-                    ("level", own(Value::from(s.level.as_str()))),
-                    ("max_seen", own(Value::from(s.max_seen))),
+                    ("id", own(Variant::from(s.id.clone()))),
+                    ("label", own(Variant::from(s.label))),
+                    ("class", own(Variant::from(s.class.as_str()))),
+                    ("value", own(Variant::from(s.value))),
+                    ("level", own(Variant::from(s.level.as_str()))),
+                    ("max_seen", own(Variant::from(s.max_seen))),
                 ]
                 .into_iter()
                 .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -2375,13 +2361,13 @@ pub async fn watch_time(connection: Connection, time: SharedTime) {
     let signals = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(TIMEDATE)
-        .map(|b| b.build());
+        .build();
     let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, TIMEDATE))
-        .map(|b| b.build());
+        .member("NameOwnerChanged")
+        .arg(0, TIMEDATE)
+        .build();
     let (Ok(signals), Ok(owner)) = (signals, owner) else {
         return log::warn("cannot follow timedated");
     };
@@ -2452,41 +2438,42 @@ async fn logind_set_brightness(
         .map(|_| ())
 }
 
-fn dict(pairs: Vec<(&str, Value<'static>)>) -> BTreeMap<String, OwnedValue> {
+fn dict(pairs: Vec<(&str, Variant<'static>)>) -> BTreeMap<String, OwnedVariant> {
     pairs
         .into_iter()
-        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
         .collect()
 }
 
 /// `modes` of one output as `aa{sv}`.
-fn mode_rows(modes: &[Mode], current: Option<usize>) -> Option<Value<'static>> {
+fn mode_rows(modes: &[Mode], current: Option<usize>) -> Option<Variant<'static>> {
     let row_type = Signature::dict(Signature::Str, Signature::Variant);
     let mut array = Array::new(&row_type);
     for (i, m) in modes.iter().enumerate() {
         let mut row = Dict::new(&Signature::Str, &Signature::Variant);
-        let fields: [(&str, Value<'static>); 5] = [
-            ("width", Value::from(m.width)),
-            ("height", Value::from(m.height)),
-            ("refresh_mhz", Value::from(m.refresh_mhz)),
-            ("preferred", Value::from(m.preferred)),
-            ("current", Value::from(current == Some(i))),
+        let fields: [(&str, Variant<'static>); 5] = [
+            ("width", Variant::from(m.width)),
+            ("height", Variant::from(m.height)),
+            ("refresh_mhz", Variant::from(m.refresh_mhz)),
+            ("preferred", Variant::from(m.preferred)),
+            ("current", Variant::from(current == Some(i))),
         ];
         for (k, v) in fields {
-            row.append(Value::from(k), Value::Value(Box::new(v))).ok()?;
+            row.append(Variant::from(k), Variant::Variant(Box::new(v)))
+                .ok()?;
         }
-        array.append(Value::Dict(row)).ok()?;
+        array.append(Variant::Dict(row)).ok()?;
     }
-    Some(Value::Array(array))
+    Some(Variant::Array(array))
 }
 
-fn output_row(view: &OutputView) -> BTreeMap<String, OwnedValue> {
+fn output_row(view: &OutputView) -> BTreeMap<String, OwnedVariant> {
     let o = &view.output;
     let mut pairs = vec![
-        ("id", Value::from(o.id.clone())),
-        ("name", Value::from(o.name.clone())),
-        ("width_mm", Value::from(o.width_mm)),
-        ("height_mm", Value::from(o.height_mm)),
+        ("id", Variant::from(o.id.clone())),
+        ("name", Variant::from(o.name.clone())),
+        ("width_mm", Variant::from(o.width_mm)),
+        ("height_mm", Variant::from(o.height_mm)),
     ];
     if let Some(modes) = mode_rows(&o.modes, view.current) {
         pairs.push(("modes", modes));
@@ -2497,7 +2484,7 @@ fn output_row(view: &OutputView) -> BTreeMap<String, OwnedValue> {
 #[interface(name = "org.ruyaos.Devices1.Display")]
 impl DisplayIface {
     /// Reads the kernel's files now, off the executor.
-    async fn list_outputs(&self) -> Vec<BTreeMap<String, OwnedValue>> {
+    async fn list_outputs(&self) -> Vec<BTreeMap<String, OwnedVariant>> {
         let display = self.display.clone();
         match unblock(move || display.list()).await {
             Ok(views) => views.iter().map(output_row).collect(),
@@ -2516,15 +2503,15 @@ impl DisplayIface {
             .to_owned()
     }
 
-    async fn get_pending(&self) -> BTreeMap<String, OwnedValue> {
+    async fn get_pending(&self) -> BTreeMap<String, OwnedVariant> {
         let display = self.display.clone();
         match unblock(move || display.pending()).await {
             Some(p) => dict(vec![
-                ("output", Value::from(p.choice.output)),
-                ("width", Value::from(p.choice.width)),
-                ("height", Value::from(p.choice.height)),
-                ("refresh_mhz", Value::from(p.choice.refresh_mhz)),
-                ("starts", Value::from(p.starts)),
+                ("output", Variant::from(p.choice.output)),
+                ("width", Variant::from(p.choice.width)),
+                ("height", Variant::from(p.choice.height)),
+                ("refresh_mhz", Variant::from(p.choice.refresh_mhz)),
+                ("starts", Variant::from(p.starts)),
             ]),
             None => BTreeMap::new(),
         }
@@ -2645,15 +2632,15 @@ pub fn performance_dict(report: &crate::performance::Report) -> BTreeMap<String,
 }
 
 /// One value of the collector as D-Bus knows it: text `s`, numbers `t`, flags `b`, a table `aa{sv}`.
-fn system_value(value: &ruya_sysinfo::Value) -> Option<Value<'static>> {
+fn system_value(value: &ruya_sysinfo::Value) -> Option<Variant<'static>> {
     match value {
-        ruya_sysinfo::Value::Text(t) => Some(Value::from(t.clone())),
-        ruya_sysinfo::Value::Unsigned(n) => Some(Value::from(*n)),
-        ruya_sysinfo::Value::Bool(b) => Some(Value::from(*b)),
-        ruya_sysinfo::Value::Int(n) => Some(Value::from(
+        ruya_sysinfo::Value::Text(t) => Some(Variant::from(t.clone())),
+        ruya_sysinfo::Value::Unsigned(n) => Some(Variant::from(*n)),
+        ruya_sysinfo::Value::Bool(b) => Some(Variant::from(*b)),
+        ruya_sysinfo::Value::Int(n) => Some(Variant::from(
             (*n).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
         )),
-        ruya_sysinfo::Value::Words(w) => Some(Value::from(w.clone())),
+        ruya_sysinfo::Value::Words(w) => Some(Variant::from(w.clone())),
         ruya_sysinfo::Value::Table(rows) => {
             let row_type = Signature::dict(Signature::Str, Signature::Variant);
             let mut array = Array::new(&row_type);
@@ -2661,22 +2648,22 @@ fn system_value(value: &ruya_sysinfo::Value) -> Option<Value<'static>> {
                 let mut dict = Dict::new(&Signature::Str, &Signature::Variant);
                 for (k, v) in row.iter() {
                     let inner = system_value(v)?;
-                    dict.append(Value::from(k.clone()), Value::Value(Box::new(inner)))
+                    dict.append(Variant::from(k.clone()), Variant::Variant(Box::new(inner)))
                         .ok()?;
                 }
-                array.append(Value::Dict(dict)).ok()?;
+                array.append(Variant::Dict(dict)).ok()?;
             }
-            Some(Value::Array(array))
+            Some(Variant::Array(array))
         }
     }
 }
 
 /// A value that cannot be converted is left out, like one that cannot be read.
-pub fn system_dict(info: &ruya_sysinfo::Info) -> BTreeMap<String, OwnedValue> {
+pub fn system_dict(info: &ruya_sysinfo::Info) -> BTreeMap<String, OwnedVariant> {
     info.iter()
         .filter_map(|(k, v)| {
             let value = system_value(v)?;
-            OwnedValue::try_from(value).ok().map(|v| (k.clone(), v))
+            OwnedVariant::try_from(value).ok().map(|v| (k.clone(), v))
         })
         .collect()
 }
@@ -2689,18 +2676,15 @@ impl SystemIface {
     async fn get_info(
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> BTreeMap<String, OwnedValue> {
+    ) -> BTreeMap<String, OwnedVariant> {
         let system = self.system.clone();
         let info = unblock(move || system.current(Instant::now())).await;
         if self.system.is_stale(Instant::now()) {
-            emitter
-                .connection()
-                .executor()
-                .spawn(
-                    refresh_system(emitter.connection().clone(), self.system.clone()),
-                    "ruya-devices system info",
-                )
-                .detach();
+            zruntime::spawn(refresh_system(
+                emitter.connection().clone(),
+                self.system.clone(),
+            ))
+            .detach();
         }
         system_dict(&info)
     }
@@ -2742,17 +2726,17 @@ pub async fn watch_smart(
         MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .sender(UDISKS)
-            .and_then(|b| b.interface("org.freedesktop.DBus.Properties"))
-            .and_then(|b| b.member("PropertiesChanged"))
-            .and_then(|b| b.arg(0, interface))
-            .map(|b| b.build())
+            .interface("org.freedesktop.DBus.Properties")
+            .member("PropertiesChanged")
+            .arg(0, interface)
+            .build()
     };
     let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, UDISKS))
-        .map(|b| b.build());
+        .member("NameOwnerChanged")
+        .arg(0, UDISKS)
+        .build();
     let (Ok(ata), Ok(nvme), Ok(owner)) = (
         changed("org.freedesktop.UDisks2.Drive.Ata"),
         changed("org.freedesktop.UDisks2.NVMe.Controller"),
@@ -2881,7 +2865,7 @@ mod tests {
         let addresses: Vec<String> = listed
             .iter()
             .filter_map(|b| match b.get("address").map(|v| &**v) {
-                Some(Value::Str(s)) => Some(s.as_str().to_owned()),
+                Some(Variant::Str(s)) => Some(s.as_str().to_owned()),
                 _ => None,
             })
             .collect();
@@ -2903,7 +2887,7 @@ mod tests {
         let models: Vec<String> = listed
             .iter()
             .map(|b| match b.get("model").map(|v| &**v) {
-                Some(Value::Str(s)) => s.as_str().to_owned(),
+                Some(Variant::Str(s)) => s.as_str().to_owned(),
                 other => panic!("model: {other:?}"),
             })
             .collect();
@@ -2938,7 +2922,7 @@ mod tests {
         let listed = iface.list_gamepads();
         assert_eq!(listed.len(), 1, "the keyboard is no pad: {listed:?}");
         let text = |key: &str| match listed[0].get(key).map(|v| &**v) {
-            Some(Value::Str(s)) => s.as_str().to_owned(),
+            Some(Variant::Str(s)) => s.as_str().to_owned(),
             other => panic!("{key}: {other:?}"),
         };
         assert_eq!(text("id"), "usb-0000:00:14.0-2/input0");
@@ -2972,7 +2956,7 @@ mod tests {
         assert_eq!(dict["power_w"], ("unsupported".to_owned(), 0.0));
         // The signature the XML names.
         assert_eq!(
-            <BTreeMap<String, (String, f64)> as zbus::zvariant::Type>::SIGNATURE.to_string(),
+            <BTreeMap<String, (String, f64)> as zbus::Type>::SIGNATURE.to_string(),
             "a{s(sd)}"
         );
     }
@@ -3008,15 +2992,15 @@ mod tests {
             );
         let info = collect(&src);
         let rows = info.get_table("storage.drives").expect("drives");
-        let Some(Value::Array(array)) = system_value(&ruya_sysinfo::Value::Table(rows.to_vec()))
+        let Some(Variant::Array(array)) = system_value(&ruya_sysinfo::Value::Table(rows.to_vec()))
         else {
             panic!("a table is an array");
         };
-        let Some(Value::Dict(row)) = array.iter().next() else {
+        let Some(Variant::Dict(row)) = array.iter().next() else {
             panic!("one record");
         };
         let signature = |key: &str| {
-            let Ok(Some(inner)) = row.get::<_, Value<'_>>(&key) else {
+            let Ok(Some(inner)) = row.get::<_, Variant<'_>>(&key) else {
                 return "absent".to_owned();
             };
             inner.value_signature().to_string()
@@ -3224,11 +3208,11 @@ mod tests {
         assert_eq!(sig("used_bytes"), "x");
         assert_eq!(sig("other_bytes"), "x");
         assert_eq!(sig("categories"), "aa{sv}");
-        let Value::Array(rows) = &*d["categories"] else {
+        let Variant::Array(rows) = &*d["categories"] else {
             panic!("categories is not an array");
         };
         assert_eq!(rows.len(), 2);
-        let Value::Dict(first) = &rows[0] else {
+        let Variant::Dict(first) = &rows[0] else {
             panic!("a category is not a dictionary");
         };
         let key: &str = first.get(&"key").unwrap().unwrap();
@@ -3241,7 +3225,7 @@ mod tests {
             scan: Scan::default(),
         });
         assert_eq!(idle["categories"].value_signature().to_string(), "aa{sv}");
-        let Value::Array(rows) = &*idle["categories"] else {
+        let Variant::Array(rows) = &*idle["categories"] else {
             panic!("categories is not an array");
         };
         assert!(rows.is_empty());

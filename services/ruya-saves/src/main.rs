@@ -32,7 +32,7 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
     // Before the bus starts its threads.
     ruya_bus::stop::on_stop(move || stopped.stop())?;
     block_on(async {
-        let instance = Instance::open(ruya_bus::bus(session)?, BUS_NAME).await?;
+        let instance = Instance::open(ruya_bus::bus(session), BUS_NAME).await?;
         instance.serve_at(OBJECT_PATH, iface).await?;
         instance.take_name().await?;
         let leave = async {

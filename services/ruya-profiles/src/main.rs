@@ -40,7 +40,7 @@ fn system_accounts(session: bool) -> DynAccounts {
 fn run(session: bool) -> Result<(), Box<dyn Error>> {
     // Before the store is read: no peer reaches it through /proc/<pid>/root (RUY-1130).
     ruya_profiles::process::refuse_peer_access()?;
-    let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
+    let instance = block_on(Instance::open(ruya_bus::bus(session), BUS_NAME))?;
     // RUYA_PROFILES_FILE (development) names the store file itself. In the image the directory is
     // the unit's StateDirectory, owned by ruya-profiles; a store this user cannot read (an older
     // image wrote it as root) stops the service (`Store::open`): it never starts empty.

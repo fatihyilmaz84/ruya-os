@@ -14,7 +14,7 @@ use ruya_library::dbus::{installation_record, record};
 use ruya_library::games::{group, GameChoices};
 use ruya_library::roms::{self, SystemNames};
 use ruya_systems::Systems;
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 const SYSTEMS: &str = "[[system]]\nid = \"psx\"\nname = \"PlayStation\"\nlibretro = \"Sony - PlayStation\"\n\
                        [[system]]\nid = \"snes\"\nname = \"Super Nintendo\"\nlibretro = \"Nintendo - SNES\"\n";
@@ -113,7 +113,7 @@ fn gamedatas_records_are_one_item_per_entry() {
     // RUY-1880: `added` is when the library first saw the entry (the store stamps it, `added.rs`),
     // never GameData1's own `added` of the entry: the item leaves roms.rs unknown.
     assert_eq!(i64::try_from(r["added"].try_clone().unwrap()).unwrap(), 0);
-    let installs: Vec<std::collections::HashMap<String, OwnedValue>> =
+    let installs: Vec<std::collections::HashMap<String, OwnedVariant>> =
         Vec::try_from(r["installations"].try_clone().unwrap()).unwrap();
     assert_eq!(installs.len(), 1);
     let kart = games
@@ -121,7 +121,7 @@ fn gamedatas_records_are_one_item_per_entry() {
         .find(|g| g.id == format!("rom:{SINGLE}"))
         .unwrap();
     // RUY-2329: where each is: the console, and the drive.
-    let place = |install: &std::collections::HashMap<String, OwnedValue>| {
+    let place = |install: &std::collections::HashMap<String, OwnedVariant>| {
         String::try_from(install["location"].try_clone().unwrap()).unwrap()
     };
     assert_eq!(place(&installs[0]), "internal");

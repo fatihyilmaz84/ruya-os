@@ -19,7 +19,7 @@
 //!
 //! What the door returns is a [`ViewFd`], not an `OwnedFd`: its field is private to this module and
 //! only `open_member` builds one, after `may_leave`, so no other fd reaches a bus reply by the
-//! types. A service's `dbus.rs` turns it into the bus's `zvariant::OwnedFd` (`From<ViewFd>`) and
+//! types. A service's `dbus.rs` turns it into the bus's `zbus::OwnedFd` (`From<ViewFd>`) and
 //! never builds one from a raw fd: its test calls [`crate::bus_source::assert_only_view_fds`].
 
 use std::path::{Path, PathBuf};
@@ -147,9 +147,9 @@ mod imp {
         }
     }
 
-    impl From<ViewFd> for zbus::zvariant::OwnedFd {
+    impl From<ViewFd> for zbus::OwnedFd {
         fn from(fd: ViewFd) -> Self {
-            zbus::zvariant::OwnedFd::from(fd.0)
+            zbus::OwnedFd::from(fd.0)
         }
     }
 

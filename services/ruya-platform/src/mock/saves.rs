@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard};
 
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 use super::MockLibrary;
 use crate::saves::{Games, Page, Saves, SavesRecord, SavesStatus};
@@ -152,9 +152,9 @@ pub struct MockSaves {
     announced: async_channel::Receiver<Announced>,
 }
 
-fn record(entries: Vec<(&str, Value<'_>)>) -> SavesRecord {
-    let owned = |(key, value): (&str, Value<'_>)| {
-        OwnedValue::try_from(value)
+fn record(entries: Vec<(&str, Variant<'_>)>) -> SavesRecord {
+    let owned = |(key, value): (&str, Variant<'_>)| {
+        OwnedVariant::try_from(value)
             .ok()
             .map(|v| (key.to_owned(), v))
     };
@@ -162,9 +162,10 @@ fn record(entries: Vec<(&str, Value<'_>)>) -> SavesRecord {
 }
 
 /// The keys of `texts` that say something.
-fn said<'a>(texts: &[(&'static str, &'a str)]) -> Vec<(&'static str, Value<'a>)> {
+fn said<'a>(texts: &[(&'static str, &'a str)]) -> Vec<(&'static str, Variant<'a>)> {
     let some = texts.iter().filter(|(_, text)| !text.is_empty());
-    some.map(|(key, text)| (*key, Value::from(*text))).collect()
+    some.map(|(key, text)| (*key, Variant::from(*text)))
+        .collect()
 }
 
 fn save(slot: &'static str, progress: &'static str, days_ago: i64, hours: u64) -> Slot {
@@ -399,7 +400,7 @@ impl State {
     fn summary(&self, bytes: u64) -> SavesRecord {
         let known = self.known();
         let mut keys = vec![
-            ("known", Value::from(known)),
+            ("known", Variant::from(known)),
             ("listing", self.on.contains(LISTING).into()),
             ("bytes", bytes.into()),
             ("low_disk", self.on.contains(LOW_DISK).into()),
@@ -480,7 +481,7 @@ impl Job {
 }
 
 /// What a slot says, now or in a version.
-fn slot_words(s: &Slot) -> Vec<(&'static str, Value<'static>)> {
+fn slot_words(s: &Slot) -> Vec<(&'static str, Variant<'static>)> {
     let mut keys = said(&[("title", s.title), ("progress", s.progress)]);
     keys.extend([
         ("saved_at", s.saved_at.into()),
@@ -492,7 +493,7 @@ fn slot_words(s: &Slot) -> Vec<(&'static str, Value<'static>)> {
 }
 
 fn slot_record(s: &Slot) -> SavesRecord {
-    let mut keys: Vec<(&str, Value<'_>)> = vec![
+    let mut keys: Vec<(&str, Variant<'_>)> = vec![
         ("kind", s.kind.into()),
         ("slot", s.slot.into()),
         ("damaged", s.damaged.into()),
@@ -511,7 +512,7 @@ fn version_record(v: &Version, bare: bool) -> SavesRecord {
     let bytes = if v.damaged() { 0 } else { v.bytes };
     let mut keys = said(&[("reason", v.reason)]);
     keys.extend([
-        ("id", Value::from(v.id.as_str())),
+        ("id", Variant::from(v.id.as_str())),
         ("damaged", v.damaged().into()),
         ("newer", v.newer.into()),
         ("kept", v.kept.into()),
@@ -527,7 +528,7 @@ fn version_record(v: &Version, bare: bool) -> SavesRecord {
     if known {
         keys.push(("app_version", "1.4.2".into()));
     }
-    let slot = |s: &Slot| -> HashMap<&str, Value<'_>> {
+    let slot = |s: &Slot| -> HashMap<&str, Variant<'_>> {
         let more = [
             ("kind", s.kind.into()),
             ("slot", s.slot.into()),
@@ -824,7 +825,7 @@ mod tests {
     /// How many slots a version's record tells.
     fn slots_of(r: &SavesRecord) -> usize {
         let slots = r["slots"].try_clone().expect("no fd");
-        let slots = Vec::<HashMap<String, OwnedValue>>::try_from(slots);
+        let slots = Vec::<HashMap<String, OwnedVariant>>::try_from(slots);
         slots.expect("a list of records").len()
     }
 

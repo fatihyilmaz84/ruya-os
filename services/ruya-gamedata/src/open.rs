@@ -7,7 +7,7 @@
 pub const VIEW_DIR: &str = "/run/ruya-gamedata/ro";
 
 /// How many descriptors one fd handed out is in the process at its peak: the opened one, and the
-/// copy zvariant's `add_fd` makes into the reply until it is sent.
+/// copy zbus's `add_fd` makes into the reply until it is sent.
 pub const FD_COPIES: usize = 2;
 /// The descriptors the process holds apart from those: the bus connections, the helpers' sockets,
 /// the state files and an import's staged files.

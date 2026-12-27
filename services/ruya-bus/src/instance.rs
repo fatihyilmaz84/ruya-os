@@ -42,7 +42,7 @@ impl From<zbus::Error> for Error {
 }
 
 /// The builder of a connection to the system bus, or to the session bus (`--session`).
-pub fn bus(session: bool) -> zbus::Result<Builder<'static>> {
+pub fn bus(session: bool) -> Builder<'static> {
     if session {
         Builder::session()
     } else {
@@ -54,7 +54,7 @@ pub fn bus(session: bool) -> zbus::Result<Builder<'static>> {
 /// through [`Instance`].
 pub async fn take_name(connection: &Connection, name: &'static str) -> Result<(), Error> {
     #[allow(clippy::disallowed_methods)]
-    let asked = connection.request_name_with_flags(name, RequestNameFlags::DoNotQueue.into());
+    let asked = connection.request_name_with_flags(name, RequestNameFlags::DO_NOT_QUEUE);
     match asked.await {
         Ok(_) => Ok(()),
         Err(zbus::Error::NameTaken) => Err(Error::AlreadyRunning(name)),
@@ -70,7 +70,7 @@ pub async fn take_name(connection: &Connection, name: &'static str) -> Result<()
 async fn listening(bus: Builder<'_>) -> zbus::Result<Connection> {
     // Not at "/": zbus panics when the last object there is removed.
     const PATH: &str = "/org/ruyaos";
-    let connection = bus.serve_at(PATH, ObjectManager)?.build().await?;
+    let connection = bus.serve_at(PATH, ObjectManager).build().await?;
     let server = connection.object_server();
     server.remove::<ObjectManager, _>(PATH).await?;
     Ok(connection)
@@ -90,7 +90,7 @@ impl Instance {
     /// From here on every call is answered; one of an object that is not served yet with an error.
     pub async fn open(bus: Builder<'_>, name: &'static str) -> Result<Self, Error> {
         let connection = listening(bus).await?;
-        let asked = BusName::try_from(name).map_err(zbus::Error::from)?;
+        let asked = BusName::try_from(name).map_err(Error::Bus)?;
         let owned = DBusProxy::new(&connection)
             .await?
             .name_has_owner(asked)
@@ -114,7 +114,14 @@ impl Instance {
 
     /// Serves `iface` at `path`, beside the other interfaces there. Before the name is taken, as clients call at once.
     pub async fn serve_at(&self, path: &'static str, iface: impl Interface) -> Result<(), Error> {
-        if self.connection.object_server().at(path, iface).await? {
+        // `at` hands `iface` back when the path already has an interface of that name.
+        if self
+            .connection
+            .object_server()
+            .at(path, iface)
+            .await?
+            .is_none()
+        {
             return Ok(());
         }
         Err(zbus::Error::Failure(format!("two interfaces of one name at {path}")).into())

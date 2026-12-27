@@ -532,7 +532,7 @@ pub(crate) mod tests {
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, Mutex};
-    use zbus::zvariant::{OwnedValue, Value};
+    use zbus::{OwnedVariant, Variant};
 
     use crate::jobs::tests::NOW;
 
@@ -959,9 +959,13 @@ pub(crate) mod tests {
         assert_eq!(word(&record, "status"), "ok");
         assert_eq!(word(&record, "reason"), "");
         assert_eq!(word(&record, "phase"), PHASE_ADD);
-        assert_eq!(&*record["bytes_total"], &Value::from(20u64));
-        assert_eq!(&*record["bytes_done"], &Value::from(20u64));
-        assert_eq!(&*record["bytes_added"], &Value::from(10u64), "one is filed");
+        assert_eq!(&*record["bytes_total"], &Variant::from(20u64));
+        assert_eq!(&*record["bytes_done"], &Variant::from(20u64));
+        assert_eq!(
+            &*record["bytes_added"],
+            &Variant::from(10u64),
+            "one is filed"
+        );
         let mut phases: Vec<String> = seen.iter().map(|c| word(&c.record, "phase")).collect();
         phases.dedup();
         assert_eq!(phases, [PHASE_SCAN, PHASE_COPY, PHASE_ADD]);
@@ -974,7 +978,7 @@ pub(crate) mod tests {
         assert!(seen.last().unwrap().last);
         assert_eq!(seen.iter().filter(|c| c.last).count(), 1);
         assert_eq!(*fake.announced.lock().unwrap(), ["a".repeat(32)]);
-        assert_eq!(&*record["percent"], &Value::from(100u32));
+        assert_eq!(&*record["percent"], &Variant::from(100u32));
     }
 
     /// ADR-048 A42.11: the helper leaves the console's folder out on a drive that is a location of this
@@ -1002,8 +1006,8 @@ pub(crate) mod tests {
 
     /// percent, bytes_done, bytes_total, rate_bps, eta_s.
     fn figures(d: &Dict) -> [u64; 5] {
-        let small = |v: &OwnedValue| u64::from(u32::try_from(&**v).expect("a u"));
-        let large = |v: &OwnedValue| u64::try_from(&**v).expect("a t");
+        let small = |v: &OwnedVariant| u64::from(u32::try_from(&**v).expect("a u"));
+        let large = |v: &OwnedVariant| u64::try_from(&**v).expect("a t");
         [
             small(&d["percent"]),
             large(&d["bytes_done"]),
