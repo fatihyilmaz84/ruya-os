@@ -55,8 +55,9 @@ fn the_environment_is_base_then_run_env_then_the_launchers_own() {
     // The base environment passes.
     assert_eq!(cmd.env["PATH"], "/app/bin:/usr/bin");
     assert_eq!(cmd.env["FLATPAK_ID"], "play.com.example.hop");
-    // run.env adds what the deny table lets through.
-    assert_eq!(cmd.env["WINEDLLOVERRIDES"], "dinput8=n,b");
+    // run.env adds what the deny table lets through, after the launcher's defaults (Wine takes
+    // the later entry).
+    assert_eq!(cmd.env["WINEDLLOVERRIDES"], "mscoree,mshtml=;dinput8=n,b");
     // The launcher's own variables win over the base environment.
     assert_eq!(cmd.env["WINEPREFIX"], PREFIX);
     assert_eq!(cmd.env["WINELOADER"], "/app/components/wine/bin/wine");
@@ -210,6 +211,60 @@ fn wine_runs_through_its_loader() {
             hash: None,
         })
     );
+}
+
+/// The `WINEDLLOVERRIDES` of the four programs of a first Wine launch (the first program of the new
+/// prefix, its server's end, the setup step, its server's end) and of the game.
+fn wine_overrides(run_env: serde_json::Value) -> Vec<Option<String>> {
+    let mut g = Game::wine();
+    g.set("/run/env", run_env);
+    let mut os = g.install();
+    let game = launch(&mut os, &[]).unwrap();
+    assert_eq!(os.runs.len(), 4);
+    os.runs
+        .iter()
+        .chain([&game])
+        .map(|c| c.env.get("WINEDLLOVERRIDES").cloned())
+        .collect()
+}
+
+#[test]
+fn plain_wine_never_asks_to_install_mono_or_gecko() {
+    let off = Some("mscoree,mshtml=".to_string());
+    assert_eq!(wine_overrides(json!({})), vec![off; 5]);
+    // The package's own overrides are joined: over the defaults in a setup step and the game, under
+    // them in the launcher's own programs, which make the prefix.
+    for package in ["dinput8=n,b", "mscoree=b;dinput8=n,b"] {
+        let own = Some(format!("{package};mscoree,mshtml="));
+        let theirs = Some(format!("mscoree,mshtml=;{package}"));
+        assert_eq!(
+            wine_overrides(json!({"WINEDLLOVERRIDES": package})),
+            [own.clone(), own, theirs.clone(), theirs.clone(), theirs],
+            "{package}"
+        );
+    }
+}
+
+/// Proton brings its own Mono and Gecko: nothing is added.
+#[test]
+fn proton_gets_no_dll_overrides_but_the_packages() {
+    for (run_env, want) in [
+        (json!({}), None),
+        (
+            json!({"WINEDLLOVERRIDES": "dinput8=n,b"}),
+            Some("dinput8=n,b"),
+        ),
+    ] {
+        let mut g = proton_game(1);
+        g.set("/run/env", run_env);
+        let mut os = g.install();
+        add_system_runner(&mut os, "ProtonGE10", "proton-ge", "proton", "10.0");
+        let game = launch(&mut os, &[]).unwrap();
+        assert!(!os.runs.is_empty());
+        for c in os.runs.iter().chain([&game]) {
+            assert_eq!(c.env.get("WINEDLLOVERRIDES").map(String::as_str), want);
+        }
+    }
 }
 
 /// The wine game turned into a Proton one on the system's runner, with this prefix epoch.
