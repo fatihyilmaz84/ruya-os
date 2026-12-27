@@ -2,7 +2,7 @@
 
 How your game is started, what the screen looks like to it, how it is stopped, and how to build screens that read from the sofa. The short version: **you get the whole screen, you do not choose the size, you stop when asked, you can be frozen at any moment (the Guide button's Hub pauses you), and the player's way back is the Guide button, not yours.**
 
-*Checked against the code as of 2026-11-11; the lifecycle events section as of 2026-11-23 (RUY-1098; its sample, RUY-158). Items marked **planned** are not built yet.*
+*Checked against the code as of 2026-11-11; the lifecycle events section as of 2026-11-23 (RUY-1098; its sample, RUY-158); GPU buffers and how pads reach a game as of 2026-12-27. Items marked **planned** are not built yet.*
 
 ## How your game is started
 

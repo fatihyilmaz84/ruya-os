@@ -2,7 +2,7 @@
 
 How sound gets from your game to the speakers, what the console does with the output, which codecs you can count on, and what is not there yet (HDR, VRR). A game started by the console gets its own PulseAudio-compatible sound server (T-365): write your audio normally.
 
-*Checked against the code as of 2026-11-12, "Sounds in a Qt app" as of 2026-12-24. Items marked **planned** are not built yet.*
+*Checked against the code as of 2026-11-12, "Sounds in a Qt app" as of 2026-12-24, GPU buffers as of 2026-12-27. Items marked **planned** are not built yet.*
 
 ## The rules
 

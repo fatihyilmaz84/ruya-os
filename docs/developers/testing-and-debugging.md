@@ -2,7 +2,7 @@
 
 How to run your game on a RuyaOS machine, watch what it does, break it on purpose, and fix the usual problems. Most of this is plain Flatpak and systemd; the RuyaOS parts are where things live and how the console starts and stops your game.
 
-*Checked against the code as of 2026-11-06; "Testing the Platform API off the console" as of 2026-11-23 (RUY-158). Items marked **planned** are not built yet.*
+*Checked against the code as of 2026-11-06; "Testing the Platform API off the console" as of 2026-11-23 (RUY-158); the controller and sound rows of "Common problems" as of 2026-12-27. Items marked **planned** are not built yet.*
 
 ## Get a dev machine
 
