@@ -182,9 +182,9 @@ pub const MAX_ART_FDS: usize = 128;
 const _: () = assert!(ruya_ids::MAX_ART_IDS <= MAX_ART_FDS);
 const _: () = assert!(MAX_ART_FDS + ruya_ids::MAX_ENTRY_MEMBERS <= MAX_FDS_IN_FLIGHT);
 /// How many descriptors one counted fd is in the process at its peak, in two separate windows of an
-/// `OpenRom`: while GameData1's reply is read (zvariant's `OwnedFd::deserialize` dups each fd, so
+/// `OpenRom`: while GameData1's reply is read (zbus's `OwnedFd::deserialize` dups each fd, so
 /// the reply message and the copies live together until the reply is dropped), and while the
-/// door's own reply is sent (zvariant's `add_fd` dups each fd into the outgoing message while the
+/// door's own reply is sent (zbus's `add_fd` dups each fd into the outgoing message while the
 /// held members live on). Never three at once.
 pub const FD_COPIES: usize = 2;
 /// The descriptors the process holds apart from the ROM fds in flight: the bus connections, the
@@ -253,7 +253,7 @@ pub const MANAGE_ARGS: DictBounds = DictBounds {
 /// refuses a larger one when it reads it (`MESSAGE_SIZE_MAX`, `src/dbus/message.h`, read at its
 /// tag v37 and on main, 2026-12-12; the bus configuration's `max_message_size` limit is parsed by
 /// dbus-broker-launch and applied nowhere), and zbus refuses the same when it reads or builds one
-/// (`message::header::MAX_MESSAGE_SIZE`, zbus 5; the test below holds it to this number). It is
+/// (`message::header::MAX_MESSAGE_SIZE`, zbus 6; the test below holds it to this number). It is
 /// what a call can cost the doors before admission (RUY-1390, Platform1.xml's RomsManage comment):
 /// zbus decodes the message's arguments before the door runs, and the door reads nothing of them
 /// into its own types until the caller is admitted; [`MANAGE_ARGS`] and [`ROM_ARGS`] bound what
@@ -272,15 +272,12 @@ mod tests {
         // padded to 8, then the string's length, its bytes and a NUL.
         let build = |len: usize| {
             let header = zbus::message::Message::method_call("/a", "M")
-                .expect("a call")
                 .build(&())
                 .expect("an empty call")
                 .data()
                 .len();
             let body = "a".repeat(len);
-            let message = zbus::message::Message::method_call("/a", "M")
-                .expect("a call")
-                .build(&(body,));
+            let message = zbus::message::Message::method_call("/a", "M").build(&(body,));
             (header, message.map(|m| m.data().len()))
         };
         let (header, _) = build(0);

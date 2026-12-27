@@ -20,8 +20,8 @@ use ruya_platform::mock::{
     IMAGE_MANAGER_APPS, MOCK_BUS_NAME, MOCK_PATH,
 };
 use ruya_platform::Status;
-use zbus::zvariant::OwnedValue;
 use zbus::Connection;
+use zbus::OwnedVariant;
 
 use crate::docs::Docs;
 use crate::peer::{Peer, PATIENCE};
@@ -585,7 +585,7 @@ impl Ctx {
         path: &str,
         iface: &str,
         member: &str,
-        body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+        body: &(impl serde::Serialize + zbus::DynamicType),
     ) -> Result<String, String> {
         futures_lite::future::block_on(call(&self.conn, dest, path, iface, member, body))
     }
@@ -671,10 +671,10 @@ impl Ctx {
     fn listed<T>(
         &self,
         member: &str,
-        body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+        body: &(impl serde::Serialize + zbus::DynamicType),
     ) -> Result<(String, Vec<T>), String>
     where
-        T: serde::de::DeserializeOwned + zbus::zvariant::Type,
+        T: serde::de::DeserializeOwned + zbus::Type,
     {
         futures_lite::future::block_on(async {
             let reply = self
@@ -812,9 +812,9 @@ impl Ctx {
     }
 
     /// Every open request of both doors (Manage.ListAccessRequests), as listed.
-    fn open_requests(&self) -> Result<Vec<HashMap<String, OwnedValue>>, String> {
+    fn open_requests(&self) -> Result<Vec<HashMap<String, OwnedVariant>>, String> {
         let (status, list) =
-            self.listed::<HashMap<String, OwnedValue>>("ListAccessRequests", &())?;
+            self.listed::<HashMap<String, OwnedVariant>>("ListAccessRequests", &())?;
         if status != Status::Ok.as_str() {
             return Err(format!("ListAccessRequests: {status}"));
         }
@@ -849,7 +849,7 @@ impl Ctx {
         let mut found = Vec::new();
         for r in list.iter().filter(|r| r.contains_key("action")) {
             let args = match r.get("args") {
-                Some(v) => HashMap::<String, OwnedValue>::try_from(
+                Some(v) => HashMap::<String, OwnedVariant>::try_from(
                     v.try_clone().map_err(|e| format!("args: {e}"))?,
                 )
                 .map_err(|e| format!("args: {e}"))?,
@@ -1040,7 +1040,7 @@ impl Ctx {
     fn mock_ok(
         &self,
         member: &str,
-        body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+        body: &(impl serde::Serialize + zbus::DynamicType),
     ) -> Result<(), String> {
         let got = self.call(MOCK_BUS_NAME, MOCK_PATH, MOCK, member, body)?;
         if got == Status::Ok.as_str() {
@@ -1054,7 +1054,7 @@ impl Ctx {
     fn mock_pair(
         &self,
         member: &str,
-        body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+        body: &(impl serde::Serialize + zbus::DynamicType),
     ) -> Result<(String, String), String> {
         futures_lite::future::block_on(async {
             let reply = self
@@ -1240,7 +1240,7 @@ fn request_id(words: &str) -> Result<String, String> {
 type ManageShown = (String, String, String, String, usize);
 
 /// A record's string `key` ("" when it has none or another type).
-fn text(record: &HashMap<String, OwnedValue>, key: &str) -> String {
+fn text(record: &HashMap<String, OwnedVariant>, key: &str) -> String {
     record
         .get(key)
         .and_then(|v| <&str>::try_from(&**v).ok())
@@ -1254,7 +1254,7 @@ async fn call(
     path: &str,
     iface: &str,
     member: &str,
-    body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+    body: &(impl serde::Serialize + zbus::DynamicType),
 ) -> Result<String, String> {
     let reply = conn
         .call_method(Some(dest), path, Some(iface), member, body)
@@ -3724,7 +3724,7 @@ mod tests {
             let dict: Dict = crate::peer::args_of(&json)
                 .expect("the peer reads the JSON")
                 .into_iter()
-                .map(|(k, v)| (k, OwnedValue::try_from(v).expect("no fds")))
+                .map(|(k, v)| (k, OwnedVariant::try_from(v).expect("no fds")))
                 .collect();
             assert_eq!(
                 args_of(&dict),
@@ -3759,16 +3759,12 @@ mod tests {
             crate::peer::args_of(json)
                 .expect("the peer reads the JSON")
                 .into_iter()
-                .map(|(k, v)| (k, OwnedValue::try_from(v).expect("no fds")))
+                .map(|(k, v)| (k, OwnedVariant::try_from(v).expect("no fds")))
                 .collect()
         };
         let size = |m: zbus::Result<Message>| m.expect("built").data().len();
-        let call = |member: &'static str| {
-            Message::method_call(OBJECT_PATH, member)
-                .expect("a call")
-                .destination(BUS_NAME)
-                .expect("a name")
-        };
+        let call =
+            |member: &'static str| Message::method_call(OBJECT_PATH, member).destination(BUS_NAME);
         // Distinct entry ids, more than a call may name.
         let too_many = |json: &str| {
             let ids: Vec<String> = serde_json::from_str(json).expect("ids");

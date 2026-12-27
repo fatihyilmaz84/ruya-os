@@ -3,7 +3,7 @@
 
 use ruya_jobs::record::{Dict, JobRecord, State, STATUS_FAILED, STATUS_OK};
 use ruya_saves_format::answer::Status as Word;
-use zbus::zvariant::{OwnedValue, Str};
+use zbus::{OwnedVariant, Str};
 
 use crate::catalogue::{version_id, Game};
 
@@ -84,7 +84,7 @@ impl Job {
             rom: None,
         }
         .dict();
-        let text = |s: String| OwnedValue::from(Str::from(s));
+        let text = |s: String| OwnedVariant::from(Str::from(s));
         if let Some(game) = &self.game {
             dict.insert("game".to_owned(), text(game.id.clone()));
         }

@@ -137,10 +137,10 @@ async fn watch_library(connection: Connection, triggers: Sender<Trigger>) {
     let wanted = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(LIBRARY_NAME)
-        .and_then(|b| b.path(LIBRARY_PATH))
-        .and_then(|b| b.interface(LIBRARY_IFACE))
-        .and_then(|b| b.member("ProfileScanWanted"))
-        .map(|b| b.build());
+        .path(LIBRARY_PATH)
+        .interface(LIBRARY_IFACE)
+        .member("ProfileScanWanted")
+        .build();
     let (Ok(owner), Ok(wanted)) = (owner, wanted) else {
         return eprintln!("ruya-session: cannot follow Library1");
     };

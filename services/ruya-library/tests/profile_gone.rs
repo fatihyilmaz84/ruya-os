@@ -9,8 +9,8 @@ use ruya_library::choices::CONSOLE_FILE;
 use ruya_library::dbus::{follow_profiles, Dict, LibraryIface, Sources, OBJECT_PATH};
 use serde_json::Value as Json;
 use zbus::object_server::InterfaceRef;
-use zbus::zvariant::Value;
 use zbus::Connection;
+use zbus::Variant;
 
 mod common;
 use common::{listed, steam_read, Lister};
@@ -37,7 +37,9 @@ fn serve(connection: Connection, state: tempfile::TempDir) -> Library {
         systems: None,
     });
     let server = connection.object_server();
-    assert!(zbus::block_on(server.at(OBJECT_PATH, lib)).unwrap());
+    assert!(zbus::block_on(server.at(OBJECT_PATH, lib))
+        .unwrap()
+        .is_none());
     let iface = zbus::block_on(server.interface(OBJECT_PATH)).unwrap();
     Library {
         iface,
@@ -57,7 +59,8 @@ impl Library {
                 assert!(lib
                     .change_home(profile, |home, _| home.set_row_hidden("continue", true))
                     .unwrap());
-                let view = Dict::from([("query".to_owned(), Value::from("x").try_into().unwrap())]);
+                let view =
+                    Dict::from([("query".to_owned(), Variant::from("x").try_into().unwrap())]);
                 assert_eq!(lib.set_page_view(profile, "games", &view), Ok(true));
             });
             library.write(&format!("{profile}.json.corrupt-1700000000"), "{");

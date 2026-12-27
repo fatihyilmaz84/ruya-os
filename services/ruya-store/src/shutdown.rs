@@ -20,8 +20,8 @@ pub async fn going_down(bus: &Connection) -> bool {
         let reply = bus
             .call_method(Some(SYSTEMD), MANAGER_PATH, of, "Get", &what)
             .await?;
-        let state: zbus::zvariant::OwnedValue = reply.body().deserialize()?;
-        Ok(String::try_from(state)?)
+        let state: zbus::OwnedVariant = reply.body().deserialize()?;
+        String::try_from(state)
     };
     match ask_within(LIMIT, state).await {
         Ok(state) => state == "stopping",

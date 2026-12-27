@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_executor::Executor;
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 use ruya_flatpak::maker::{Apps, Build};
 use ruya_flatpak::scope::{instance_scope, valid_instance_id};
@@ -694,8 +694,8 @@ pub struct MockGameData {
     /// How long a ListEntries takes, in ms (`Platform1Mock.StallGameData`).
     stall_ms: AtomicU32,
     manage: Mutex<MockManage>,
-    announce: async_channel::Sender<Announced<OwnedValue>>,
-    announced: async_channel::Receiver<Announced<OwnedValue>>,
+    announce: async_channel::Sender<Announced<OwnedVariant>>,
+    announced: async_channel::Receiver<Announced<OwnedVariant>>,
 }
 
 struct MockEntry {
@@ -887,13 +887,13 @@ impl MockEntry {
         let extra = [
             (
                 "match",
-                Value::from(self.matched.clone().unwrap_or_default()),
+                Variant::from(self.matched.clone().unwrap_or_default()),
             ),
-            ("added", Value::from(0u64)),
-            ("missing", Value::from(Vec::<String>::new())),
+            ("added", Variant::from(0u64)),
+            ("missing", Variant::from(Vec::<String>::new())),
         ];
         for (k, v) in extra {
-            if let Ok(v) = OwnedValue::try_from(v) {
+            if let Ok(v) = OwnedVariant::try_from(v) {
                 record.insert(k.to_owned(), v);
             }
         }
@@ -920,32 +920,32 @@ impl MockEntry {
             .map(|(name, size, sha1)| (name.clone(), *size, hashes(sha1)))
             .collect();
         let entries = [
-            ("id", Some(Value::from(self.id.as_str()))),
-            ("title", Some(Value::from(self.title.as_str()))),
-            ("system", Some(Value::from(self.system.as_str()))),
-            ("region", self.region.as_deref().map(Value::from)),
-            ("hashes", Some(Value::from(hashes(self.sha1())))),
-            ("header", Some(Value::from(self.header))),
-            ("members", Some(Value::from(members))),
-            ("discs", Some(Value::from(self.discs))),
-            ("available", Some(Value::from(self.available))),
+            ("id", Some(Variant::from(self.id.as_str()))),
+            ("title", Some(Variant::from(self.title.as_str()))),
+            ("system", Some(Variant::from(self.system.as_str()))),
+            ("region", self.region.as_deref().map(Variant::from)),
+            ("hashes", Some(Variant::from(hashes(self.sha1())))),
+            ("header", Some(Variant::from(self.header))),
+            ("members", Some(Variant::from(members))),
+            ("discs", Some(Variant::from(self.discs))),
+            ("available", Some(Variant::from(self.available))),
             // GameData1 has it for the console (RUY-2329); the ROM door tells no app which drive a game is on.
-            ("location", Some(Value::from(self.location))),
-            ("identified", Some(Value::from(self.matched.is_some()))),
+            ("location", Some(Variant::from(self.location))),
+            ("identified", Some(Variant::from(self.matched.is_some()))),
             // Its cover's token, "" without one (RUY-1798).
             (
                 "art",
-                Some(Value::from(self.art.as_deref().unwrap_or_default())),
+                Some(Variant::from(self.art.as_deref().unwrap_or_default())),
             ),
             // The console's own pictures (ADR-048 A35 point 13): GameData1 serves them to this
             // service, no door passes them on.
-            ("art_snap", Some(Value::from("50a9"))),
-            ("art_title", Some(Value::from("71c3"))),
+            ("art_snap", Some(Variant::from("50a9"))),
+            ("art_title", Some(Variant::from("71c3"))),
         ];
         entries
             .into_iter()
             .filter_map(|(k, v)| v.map(|v| (k, v)))
-            .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+            .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
             .collect()
     }
 }
@@ -1112,11 +1112,11 @@ impl MockGameData {
     }
 
     /// What this GameData1 announces, for the door's follower (`roms_manage_dbus::follow_gamedata`).
-    pub fn announced(&self) -> async_channel::Receiver<Announced<OwnedValue>> {
+    pub fn announced(&self) -> async_channel::Receiver<Announced<OwnedVariant>> {
         self.announced.clone()
     }
 
-    fn tell(&self, announced: Announced<OwnedValue>) {
+    fn tell(&self, announced: Announced<OwnedVariant>) {
         // Unbounded, and the receiver lives as long as `self`: it cannot fail.
         let _ = self.announce.try_send(announced);
     }
@@ -1397,10 +1397,10 @@ impl MockGameData {
 }
 
 /// The record of `entries` (key, value) pairs whose values could be made (a text never fails).
-fn record_of(entries: impl IntoIterator<Item = (&'static str, Value<'static>)>) -> ManageRecord {
+fn record_of(entries: impl IntoIterator<Item = (&'static str, Variant<'static>)>) -> ManageRecord {
     entries
         .into_iter()
-        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
         .collect()
 }
 
@@ -1415,7 +1415,7 @@ fn holds_words(title: &str, query: &str) -> bool {
 }
 
 impl GameDataManage for MockGameData {
-    type Value = OwnedValue;
+    type Value = OwnedVariant;
 
     async fn manage_list(
         &self,
@@ -1473,12 +1473,12 @@ impl GameDataManage for MockGameData {
             return Ok(Vec::new());
         }
         let mut row = vec![
-            ("match", Value::from(e.sha1().to_owned())),
-            ("title", Value::from(e.title.clone())),
-            ("system", Value::from(e.system.clone())),
+            ("match", Variant::from(e.sha1().to_owned())),
+            ("title", Variant::from(e.title.clone())),
+            ("system", Variant::from(e.system.clone())),
         ];
         if let Some(region) = &e.region {
-            row.push(("region", Value::from(region.clone())));
+            row.push(("region", Variant::from(region.clone())));
         }
         Ok(vec![record_of(row)])
     }
@@ -1529,8 +1529,8 @@ impl GameDataManage for MockGameData {
         for id in ids {
             let refused = |reason: &str| {
                 vec![
-                    ("id", Value::from(id.clone())),
-                    ("reason", Value::from(reason.to_owned())),
+                    ("id", Variant::from(id.clone())),
+                    ("reason", Variant::from(reason.to_owned())),
                 ]
             };
             let Some(at) = entries.iter().position(|e| e.id == *id) else {
@@ -1561,8 +1561,8 @@ impl GameDataManage for MockGameData {
                 .min_by(|a, b| a.id.cmp(&b.id));
             if let Some(twin) = twin {
                 let mut row = refused("duplicate");
-                row.push(("twin", Value::from(twin.id.clone())));
-                row.push(("twin_title", Value::from(twin.title.clone())));
+                row.push(("twin", Variant::from(twin.id.clone())));
+                row.push(("twin_title", Variant::from(twin.title.clone())));
                 kept.push(record_of(row));
                 continue;
             }
@@ -1594,7 +1594,7 @@ impl GameDataManage for MockGameData {
 
     async fn get_settings(&self) -> Result<ManageRecord, GameDataStatus> {
         let artwork = self.with_manage(|m| m.artwork)?;
-        Ok(record_of([("artwork", Value::from(artwork))]))
+        Ok(record_of([("artwork", Variant::from(artwork))]))
     }
 
     async fn set_setting(&self, setting: Setting) -> Result<(), GameDataStatus> {
@@ -1664,19 +1664,19 @@ impl GameDataManage for MockGameData {
             let count = u32::try_from(here().count() - needs_system).unwrap_or(u32::MAX);
             let needs_system = u32::try_from(needs_system).unwrap_or(u32::MAX);
             record_of([
-                ("id", Value::from(id)),
-                ("name", Value::from(name)),
-                ("kind", Value::from(kind)),
-                ("present", Value::from(present)),
-                ("read_only", Value::from(read_only)),
-                ("entries", Value::from(count)),
-                ("needs_system", Value::from(needs_system)),
+                ("id", Variant::from(id)),
+                ("name", Variant::from(name)),
+                ("kind", Variant::from(kind)),
+                ("present", Variant::from(present)),
+                ("read_only", Variant::from(read_only)),
+                ("entries", Variant::from(count)),
+                ("needs_system", Variant::from(needs_system)),
                 (
                     "bytes",
-                    Value::from(here().map(MockEntry::bytes).sum::<u64>()),
+                    Variant::from(here().map(MockEntry::bytes).sum::<u64>()),
                 ),
-                ("size", Value::from(size)),
-                ("free", Value::from(free)),
+                ("size", Variant::from(size)),
+                ("free", Variant::from(free)),
             ])
         };
         Ok(rows.into_iter().map(record).collect())
@@ -1745,7 +1745,7 @@ impl MockGameData {
 }
 
 impl GameData for MockGameData {
-    type Value = OwnedValue;
+    type Value = OwnedVariant;
     type Record = Dict;
     type Fd = BusFd;
 
@@ -3878,12 +3878,12 @@ mod tests {
         assert_eq!(block_on(gd.set_setting(Setting::Artwork(false))), Ok(()));
         assert_eq!(
             block_on(gd.get_settings()).expect("read")["artwork"],
-            OwnedValue::from(false)
+            OwnedVariant::from(false)
         );
         assert_eq!(gd.delete(&[CART.to_owned(), "gone".to_owned()]), 1);
         gd.restart();
         let locations = block_on(gd.list_locations()).expect("listed");
-        assert_eq!(locations[0]["entries"], OwnedValue::from(2u32));
+        assert_eq!(locations[0]["entries"], OwnedVariant::from(2u32));
         assert_eq!(
             told(&gd),
             [
@@ -3930,7 +3930,7 @@ mod tests {
         let there = || {
             let page = block_on(gd.manage_list(&on_drive, 0, 10)).expect("listed");
             page.iter()
-                .map(|r| r["available"] == OwnedValue::from(true))
+                .map(|r| r["available"] == OwnedVariant::from(true))
                 .collect::<Vec<bool>>()
         };
         assert_eq!(shown(), ["internal true false 3 free"]);

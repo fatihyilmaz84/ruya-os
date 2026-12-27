@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::future::Future;
 
 use futures_lite::StreamExt as _;
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 use zbus::{Connection, MatchRule, MessageStream};
 
 use crate::volume::{self, Volume};
@@ -42,7 +42,7 @@ pub async fn list_volumes(connection: &Connection) -> Result<Vec<Volume>, String
         )
         .await
         .map_err(|e| e.to_string())?;
-    let records: Vec<HashMap<String, OwnedValue>> =
+    let records: Vec<HashMap<String, OwnedVariant>> =
         reply.body().deserialize().map_err(|e| e.to_string())?;
     Ok(volume::volumes_of(&records))
 }
@@ -60,10 +60,10 @@ pub(crate) async fn owner_changes(
 ) -> zbus::Result<MessageStream> {
     let rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
-        .sender("org.freedesktop.DBus")?
-        .member("NameOwnerChanged")?
-        .arg(0, name)?
-        .build();
+        .sender("org.freedesktop.DBus")
+        .member("NameOwnerChanged")
+        .arg(0, name)
+        .build()?;
     MessageStream::for_match_rule(rule, connection, None).await
 }
 
@@ -75,11 +75,11 @@ async fn signals(
 ) -> zbus::Result<MessageStream> {
     let rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
-        .sender(DEVICES_NAME)?
-        .path(DEVICES_PATH)?
-        .interface(interface)?
-        .member(member)?
-        .build();
+        .sender(DEVICES_NAME)
+        .path(DEVICES_PATH)
+        .interface(interface)
+        .member(member)
+        .build()?;
     MessageStream::for_match_rule(rule, connection, None).await
 }
 

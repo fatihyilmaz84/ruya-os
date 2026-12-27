@@ -12,11 +12,8 @@ use zbus::Connection;
 pub async fn served(path: &str, iface: impl Interface) -> (Connection, Connection) {
     let (here, there) = Channel::pair();
     let guid = zbus::Guid::generate();
-    let end = |socket| {
-        let end = Builder::authenticated_socket(socket, guid.clone());
-        end.expect("a socket").p2p()
-    };
-    let service = end(here).serve_at(path, iface).expect("served");
+    let end = |socket| Builder::authenticated_socket(socket, guid.clone()).p2p();
+    let service = end(here).serve_at(path, iface);
     let both = futures_lite::future::zip(service.build(), end(there).build());
     let (service, client) = both.await;
     (service.expect("serves"), client.expect("connected"))

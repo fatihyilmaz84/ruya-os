@@ -10,7 +10,7 @@ use futures_lite::{future, StreamExt};
 use zbus::connection::{socket::Channel, Builder};
 use zbus::message::Type;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::DynamicType;
+use zbus::DynamicType;
 use zbus::{fdo, interface, Connection, Message, MessageStream};
 
 const NAME: &str = "org.ruyaos.Profiles1";
@@ -132,16 +132,13 @@ impl Profiles1 {
     pub fn absent() -> (Profiles1, Connection) {
         let (here, there) = Channel::pair();
         let guid = zbus::Guid::generate();
-        let end = |socket| {
-            let end = Builder::authenticated_socket(socket, guid.clone()).unwrap();
-            end.p2p()
-        };
+        let end = |socket| Builder::authenticated_socket(socket, guid.clone()).p2p();
         // Something served from the start, at both ends: a connection answers calls only from the first
         // object on, and loses what came before. One to Profiles1 is answered with an error while it is
         // absent, as a bus answers for a name nobody owns.
-        let here = end(here).serve_at("/", Nothing).unwrap();
-        let there = end(there).serve_at("/", Nothing).unwrap();
-        let here = here.serve_at("/org/freedesktop/DBus", Bus).unwrap();
+        let here = end(here).serve_at("/", Nothing);
+        let there = end(there).serve_at("/", Nothing);
+        let here = here.serve_at("/org/freedesktop/DBus", Bus);
         let connection = zbus::block_on(here.build()).unwrap();
         let profiles1 = Profiles1 {
             messages: MessageStream::from(&connection),
@@ -163,7 +160,7 @@ impl Profiles1 {
     pub fn serve(&self) {
         let served = Served(self.answers.clone());
         let added = zbus::block_on(self.connection.object_server().at(PATH, served));
-        assert!(added.unwrap(), "served twice");
+        assert!(added.unwrap().is_none(), "served twice");
     }
 
     /// What ListProfiles and ListGuests answer from now on; `None` is an error.
@@ -209,7 +206,7 @@ impl Profiles1 {
     pub fn active_changed(&self) {
         let changed = std::collections::HashMap::from([(
             "ActiveProfile",
-            zbus::zvariant::Value::from(self.answers.lock().unwrap().active.clone()),
+            zbus::Variant::from(self.answers.lock().unwrap().active.clone()),
         )]);
         let body = (NAME, changed, Vec::<&str>::new());
         let properties = "org.freedesktop.DBus.Properties";
@@ -221,8 +218,8 @@ impl Profiles1 {
     pub fn name_is_back(&self) {
         let bus = "org.freedesktop.DBus";
         let signal = zbus::Message::signal("/org/freedesktop/DBus", bus, "NameOwnerChanged")
-            .and_then(|signal| signal.sender(bus))
-            .and_then(|signal| signal.build(&(NAME, "", ":1.42")))
+            .sender(bus)
+            .build(&(NAME, "", ":1.42"))
             .unwrap();
         zbus::block_on(self.connection.send(&signal)).unwrap();
     }
@@ -234,9 +231,9 @@ impl Profiles1 {
         B: zbus::export::serde::Serialize + DynamicType,
     {
         let call = Message::method_call(path, method)
-            .and_then(|call| call.interface(interface))
-            .and_then(|call| call.sender(SHELL))
-            .and_then(|call| call.build(body))
+            .interface(interface)
+            .sender(SHELL)
+            .build(body)
             .unwrap();
         let serial = call.primary_header().serial_num();
         let (connection, messages) = (&self.connection, &mut self.messages);

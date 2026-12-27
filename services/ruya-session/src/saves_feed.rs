@@ -64,11 +64,11 @@ async fn watch(
     let signal = async |member: &'static str| {
         let rule = MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
-            .sender(SAVES_NAME)?
-            .path(SAVES_PATH)?
-            .interface(SAVES_NAME)?
-            .member(member)?
-            .build();
+            .sender(SAVES_NAME)
+            .path(SAVES_PATH)
+            .interface(SAVES_NAME)
+            .member(member)
+            .build()?;
         MessageStream::for_match_rule(rule, connection, None).await
     };
     let owner = owner_rule(SAVES_NAME)?;
@@ -114,7 +114,7 @@ impl Bus {
         body: &B,
     ) -> Result<Message, String>
     where
-        B: zbus::export::serde::ser::Serialize + zbus::zvariant::DynamicType,
+        B: zbus::export::serde::ser::Serialize + zbus::DynamicType,
     {
         let call = self
             .0
@@ -130,7 +130,7 @@ impl Bus {
         body: &B,
     ) -> Result<String, String>
     where
-        B: zbus::export::serde::ser::Serialize + zbus::zvariant::DynamicType,
+        B: zbus::export::serde::ser::Serialize + zbus::DynamicType,
     {
         let reply = self.call(limit, to, method, body).await?;
         reply.body().deserialize().map_err(|e| e.to_string())

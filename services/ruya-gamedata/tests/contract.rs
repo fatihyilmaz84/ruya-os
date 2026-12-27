@@ -35,7 +35,7 @@ use ruya_romimport_wire::problem::REASONS;
 use ruya_romimport_wire::wire::{ScanIncomplete, Wanted};
 use ruya_romimport_wire::Problem;
 use ruya_systems::Systems;
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 const FILE: &str = "org.ruyaos.GameData1.xml";
 const SYSTEMS: &str =
@@ -130,7 +130,7 @@ fn shell_only() -> Vec<String> {
 fn gamedata1_matches_the_contract() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
-    // zvariant has no fd type off Unix: the host build does not serve OpenEntry and OpenArt (dbus.rs);
+    // zbus has no fd type off Unix: the host build does not serve OpenEntry and OpenArt (dbus.rs);
     // the Linux build (CI, the image) compares them.
     let not_built: &[&str] = match cfg!(target_os = "linux") {
         true => &[],
@@ -237,13 +237,13 @@ fn the_entry_record_says_whether_it_was_identified() {
     );
 }
 
-fn dict(entries: &[(&str, Value<'static>)]) -> HashMap<String, OwnedValue> {
+fn dict(entries: &[(&str, Variant<'static>)]) -> HashMap<String, OwnedVariant> {
     entries
         .iter()
         .map(|(k, v)| {
             (
                 (*k).to_owned(),
-                OwnedValue::try_from(v.try_clone().unwrap()).unwrap(),
+                OwnedVariant::try_from(v.try_clone().unwrap()).unwrap(),
             )
         })
         .collect()
@@ -254,7 +254,7 @@ fn dict(entries: &[(&str, Value<'static>)]) -> HashMap<String, OwnedValue> {
 #[test]
 fn the_filter_reads_its_three_keys() {
     let c = collection();
-    let take = |f: &HashMap<String, OwnedValue>| -> Vec<String> {
+    let take = |f: &HashMap<String, OwnedVariant>| -> Vec<String> {
         let filter = filter_of(f).unwrap();
         c.entries(&filter, 0, 10)
             .unwrap()
@@ -263,24 +263,24 @@ fn the_filter_reads_its_three_keys() {
             .collect()
     };
     assert_eq!(take(&dict(&[])).len(), 2);
-    assert_eq!(take(&dict(&[("system", Value::from("psx"))])).len(), 2);
+    assert_eq!(take(&dict(&[("system", Variant::from("psx"))])).len(), 2);
     assert_eq!(
-        take(&dict(&[("sha1s", Value::from(vec!["b".repeat(40)]))])),
+        take(&dict(&[("sha1s", Variant::from(vec!["b".repeat(40)]))])),
         [ENTRY_A]
     );
     // The cue's sha1 is a member's, not the record's: it matches nothing.
-    assert!(take(&dict(&[("sha1s", Value::from(vec!["a".repeat(40)]))])).is_empty());
+    assert!(take(&dict(&[("sha1s", Variant::from(vec!["a".repeat(40)]))])).is_empty());
     assert_eq!(
-        take(&dict(&[("ids", Value::from(vec![ENTRY_B.to_owned()]))])),
+        take(&dict(&[("ids", Variant::from(vec![ENTRY_B.to_owned()]))])),
         [ENTRY_B]
     );
     for bad in [
-        dict(&[("region", Value::from("Europe"))]),
-        dict(&[("system", Value::from(7u32))]),
-        dict(&[("system", Value::from(vec!["psx"]))]),
-        dict(&[("ids", Value::from(ENTRY_A))]),
-        dict(&[("sha1s", Value::from(vec![1u32]))]),
-        dict(&[("system", Value::from("PSX"))]),
+        dict(&[("region", Variant::from("Europe"))]),
+        dict(&[("system", Variant::from(7u32))]),
+        dict(&[("system", Variant::from(vec!["psx"]))]),
+        dict(&[("ids", Variant::from(ENTRY_A))]),
+        dict(&[("sha1s", Variant::from(vec![1u32]))]),
+        dict(&[("system", Variant::from("PSX"))]),
     ] {
         assert_eq!(filter_of(&bad), Err(Status::InvalidArgument), "{bad:?}");
     }
@@ -292,32 +292,32 @@ fn the_filter_reads_its_three_keys() {
 fn count_entries_takes_the_list_filter_and_answers_the_set_once() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
-    let count = |f: &HashMap<String, OwnedValue>| iface.count_reply(f);
+    let count = |f: &HashMap<String, OwnedVariant>| iface.count_reply(f);
     assert_eq!(count(&dict(&[])), ("ok".into(), 2, 120 + 4096 + 1));
     assert_eq!(
-        count(&dict(&[("ids", Value::from(vec![ENTRY_A.to_owned()]))])),
+        count(&dict(&[("ids", Variant::from(vec![ENTRY_A.to_owned()]))])),
         ("ok".into(), 1, 120 + 4096)
     );
     assert_eq!(
-        count(&dict(&[("sha1s", Value::from(vec!["c".repeat(40)]))])),
+        count(&dict(&[("sha1s", Variant::from(vec!["c".repeat(40)]))])),
         ("ok".into(), 1, 1)
     );
     // The cue's sha1 is a member's, not the record's: it takes nothing.
     assert_eq!(
-        count(&dict(&[("sha1s", Value::from(vec!["a".repeat(40)]))])),
+        count(&dict(&[("sha1s", Variant::from(vec!["a".repeat(40)]))])),
         ("ok".into(), 0, 0)
     );
     assert_eq!(
-        count(&dict(&[("system", Value::from("psx"))])),
+        count(&dict(&[("system", Variant::from("psx"))])),
         ("ok".into(), 2, 120 + 4096 + 1)
     );
     // Every filter ListEntries refuses is refused the same way, with no count.
     let too_many: Vec<String> = (0..=500).map(|_| ENTRY_A.to_owned()).collect();
     for bad in [
-        dict(&[("region", Value::from("Europe"))]),
-        dict(&[("system", Value::from(7u32))]),
-        dict(&[("system", Value::from("PSX"))]),
-        dict(&[("ids", Value::from(too_many))]),
+        dict(&[("region", Variant::from("Europe"))]),
+        dict(&[("system", Variant::from(7u32))]),
+        dict(&[("system", Variant::from("PSX"))]),
+        dict(&[("ids", Variant::from(too_many))]),
     ] {
         assert_eq!(count(&bad), ("invalid-argument".into(), 0, 0), "{bad:?}");
     }
@@ -496,7 +496,7 @@ fn the_calls_for_a_drive_keep_the_contract() {
     assert_eq!(states.unwrap(), DriveState::ALL.map(DriveState::as_str));
 
     let none = dict(&[]);
-    let some = dict(&[("scan", Value::from("s"))]);
+    let some = dict(&[("scan", Variant::from("s"))]);
     let check = |volume, owner, args| iface.add_location_check(volume, owner, args);
     assert_eq!(check("v1", "p1", &none), Ok(()));
     assert_eq!(check("v1", "", &none), Err(Status::NotAllowed));
@@ -626,23 +626,23 @@ fn the_manager_serves_the_v1_values() {
 fn the_manage_filter_reads_its_four_keys() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
-    let ids = |f: &[(&str, Value<'static>)]| -> Vec<String> {
+    let ids = |f: &[(&str, Variant<'static>)]| -> Vec<String> {
         let (status, page) = iface.manage_list_reply(&dict(f), 0, 500);
         assert_eq!(status, "ok", "{f:?}");
         page.iter()
             .map(|r| <&str>::try_from(&*r["id"]).unwrap().to_owned())
             .collect()
     };
-    assert_eq!(ids(&[("system", Value::from("psx"))]), [ENTRY_A, ENTRY_B]);
+    assert_eq!(ids(&[("system", Variant::from("psx"))]), [ENTRY_A, ENTRY_B]);
     assert_eq!(
-        ids(&[("ids", Value::from(vec![ENTRY_C.to_owned()]))]),
+        ids(&[("ids", Variant::from(vec![ENTRY_C.to_owned()]))]),
         [ENTRY_C]
     );
-    assert_eq!(ids(&[("location", Value::from("internal"))]).len(), 3);
-    assert!(ids(&[("location", Value::from(ENTRY_A))]).is_empty());
-    assert_eq!(ids(&[("state", Value::from("needs-system"))]), [ENTRY_C]);
-    assert_eq!(ids(&[("state", Value::from("unidentified"))]).len(), 3);
-    assert!(ids(&[("state", Value::from("unavailable"))]).is_empty());
+    assert_eq!(ids(&[("location", Variant::from("internal"))]).len(), 3);
+    assert!(ids(&[("location", Variant::from(ENTRY_A))]).is_empty());
+    assert_eq!(ids(&[("state", Variant::from("needs-system"))]), [ENTRY_C]);
+    assert_eq!(ids(&[("state", Variant::from("unidentified"))]).len(), 3);
+    assert!(ids(&[("state", Variant::from("unavailable"))]).is_empty());
     assert_eq!(
         ManageFilter::default(),
         ruya_gamedata::dbus::manage_filter_of(&dict(&[])).unwrap()
@@ -657,17 +657,17 @@ fn the_manager_refuses_what_is_not_of_its_form() {
     let invalid = ("invalid-argument".to_owned(), Vec::<Dict>::new());
     let too_many: Vec<String> = (0..=500).map(|_| ENTRY_A.to_owned()).collect();
     for bad in [
-        dict(&[("sha1s", Value::from(vec!["b".repeat(40)]))]),
-        dict(&[("region", Value::from("Europe"))]),
-        dict(&[("system", Value::from(7u32))]),
-        dict(&[("system", Value::from("PSX"))]),
-        dict(&[("ids", Value::from(vec!["../x".to_owned()]))]),
-        dict(&[("ids", Value::from(too_many))]),
-        dict(&[("location", Value::from("/var/lib/ruyaos/roms"))]),
-        dict(&[("location", Value::from(""))]),
-        dict(&[("location", Value::from(vec!["internal"]))]),
-        dict(&[("state", Value::from("lost"))]),
-        dict(&[("state", Value::from(true))]),
+        dict(&[("sha1s", Variant::from(vec!["b".repeat(40)]))]),
+        dict(&[("region", Variant::from("Europe"))]),
+        dict(&[("system", Variant::from(7u32))]),
+        dict(&[("system", Variant::from("PSX"))]),
+        dict(&[("ids", Variant::from(vec!["../x".to_owned()]))]),
+        dict(&[("ids", Variant::from(too_many))]),
+        dict(&[("location", Variant::from("/var/lib/ruyaos/roms"))]),
+        dict(&[("location", Variant::from(""))]),
+        dict(&[("location", Variant::from(vec!["internal"]))]),
+        dict(&[("state", Variant::from("lost"))]),
+        dict(&[("state", Variant::from(true))]),
     ] {
         assert_eq!(iface.manage_list_reply(&bad, 0, 10), invalid, "{bad:?}");
     }
@@ -692,9 +692,9 @@ fn the_manager_refuses_what_is_not_of_its_form() {
     );
     // SetSetting: an unknown key, a value of another type; nothing is written.
     for (key, value) in [
-        ("thumbnails", Value::Bool(false)),
-        ("artwork", Value::from("off")),
-        ("artwork", Value::U32(0)),
+        ("thumbnails", Variant::Bool(false)),
+        ("artwork", Variant::from("off")),
+        ("artwork", Variant::U32(0)),
     ] {
         assert_eq!(
             iface.set_setting_reply(key, &value),
@@ -704,7 +704,7 @@ fn the_manager_refuses_what_is_not_of_its_form() {
     }
     assert!(std::fs::read_dir(state.path()).unwrap().next().is_none());
     assert_eq!(
-        iface.set_setting_reply("artwork", &Value::Bool(false)),
+        iface.set_setting_reply("artwork", &Variant::Bool(false)),
         "ok"
     );
     let (_, settings) = iface.settings_reply();
@@ -809,7 +809,7 @@ fn a_damaged_settings_file_is_quarantined_at_start() {
     );
     assert!(!state.path().join("settings.json").exists());
     assert_eq!(
-        iface.set_setting_reply("artwork", &Value::Bool(false)),
+        iface.set_setting_reply("artwork", &Variant::Bool(false)),
         "ok"
     );
     assert_eq!(
@@ -871,11 +871,11 @@ fn fix_match_set_system_and_delete_over_the_bus_types() {
     assert!(roms.join("psx").join(ENTRY_C).join("Mystery.iso").exists());
     assert!(!roms.join("needs-system").join(ENTRY_C).exists());
     assert_eq!(
-        iface.fix_match_reply(ENTRY_A, &dict(&[("title", Value::from("  Racer "))])),
+        iface.fix_match_reply(ENTRY_A, &dict(&[("title", Variant::from("  Racer "))])),
         (ok.clone(), vec![ENTRY_A.to_owned()])
     );
     assert_eq!(
-        iface.fix_match_reply(ENTRY_A, &dict(&[("title", Value::from("Racer"))])),
+        iface.fix_match_reply(ENTRY_A, &dict(&[("title", Variant::from("Racer"))])),
         (ok.clone(), none.clone()),
         "nothing to change: no id to announce"
     );
@@ -887,15 +887,15 @@ fn fix_match_set_system_and_delete_over_the_bus_types() {
     assert_eq!(listed(&iface), want, "ordered by system, then title");
     let invalid = ("invalid-argument".to_owned(), none.clone());
     for (id, fix) in [
-        (ENTRY_A, dict(&[("title", Value::from(7u32))])),
+        (ENTRY_A, dict(&[("title", Variant::from(7u32))])),
         (ENTRY_A, dict(&[])),
-        (ENTRY_A, dict(&[("system", Value::from("psx"))])),
-        ("../x", dict(&[("title", Value::from("A"))])),
+        (ENTRY_A, dict(&[("system", Variant::from("psx"))])),
+        ("../x", dict(&[("title", Variant::from("A"))])),
     ] {
         assert_eq!(iface.fix_match_reply(id, &fix), invalid, "{id} {fix:?}");
     }
     assert_eq!(
-        iface.fix_match_reply(&"0".repeat(32), &dict(&[("title", Value::from("A"))])),
+        iface.fix_match_reply(&"0".repeat(32), &dict(&[("title", Variant::from("A"))])),
         ("not-found".to_owned(), none.clone())
     );
     for (ids, system) in [(&asked[..], "snes"), (&asked[..], ""), (&[], "psx")] {
@@ -935,7 +935,7 @@ fn a_collection_that_does_not_open_fails_the_changes() {
         ("failed".to_owned(), vec![])
     );
     assert_eq!(
-        iface.fix_match_reply(ENTRY_A, &dict(&[("title", Value::from("A"))])),
+        iface.fix_match_reply(ENTRY_A, &dict(&[("title", Variant::from("A"))])),
         ("failed".to_owned(), vec![])
     );
     let (status, kept, filed) = iface.set_system_reply(&[ENTRY_C.to_owned()], "psx");
@@ -984,14 +984,14 @@ fn candidates_and_fix_match_carry_the_rows_match() {
     assert_eq!(found.len(), 1);
     assert_eq!(iface.candidates_reply(ENTRY_C, "").1, vec![], "no table");
     assert_eq!(
-        iface.fix_match_reply(ENTRY_A, &dict(&[("match", Value::from("f".repeat(40)))])),
+        iface.fix_match_reply(ENTRY_A, &dict(&[("match", Variant::from("f".repeat(40)))])),
         ("not-found".to_owned(), vec![])
     );
     assert_eq!(
-        iface.fix_match_reply(ENTRY_A, &dict(&[("match", Value::from("e".repeat(40)))])),
+        iface.fix_match_reply(ENTRY_A, &dict(&[("match", Variant::from("e".repeat(40)))])),
         ("ok".to_owned(), vec![ENTRY_A.to_owned()])
     );
-    let (_, page) = iface.manage_list_reply(&dict(&[("ids", Value::from(vec![ENTRY_A]))]), 0, 1);
+    let (_, page) = iface.manage_list_reply(&dict(&[("ids", Variant::from(vec![ENTRY_A]))]), 0, 1);
     assert_eq!(text(&page[0], "match"), "e".repeat(40));
     assert!(bool::try_from(&*page[0]["identified"]).unwrap());
     assert_eq!(
@@ -999,7 +999,7 @@ fn candidates_and_fix_match_carry_the_rows_match() {
         ("Disc Two (Japan)".to_owned(), "Japan".to_owned())
     );
     let (_, unidentified) =
-        iface.manage_list_reply(&dict(&[("state", Value::from("unidentified"))]), 0, 10);
+        iface.manage_list_reply(&dict(&[("state", Variant::from("unidentified"))]), 0, 10);
     assert!(unidentified.iter().all(|r| text(r, "id") != ENTRY_A));
 }
 
@@ -1072,7 +1072,7 @@ fn a_planted_art_file_is_the_records_art_token() {
         "the manager's record has neither"
     );
     assert_eq!(
-        iface.set_setting_reply("artwork", &Value::Bool(false)),
+        iface.set_setting_reply("artwork", &Variant::Bool(false)),
         "ok"
     );
     let (_, page) = iface.entries_reply(&dict(&[]), 0, 10);
@@ -1105,7 +1105,7 @@ fn delete_artwork_removes_the_art_only_and_names_the_entries() {
         .store("psx", &ruya_romfetch_wire::table::encode(&t))
         .unwrap();
     assert_eq!(
-        iface.fix_match_reply(ENTRY_A, &dict(&[("match", Value::from("e".repeat(40)))])),
+        iface.fix_match_reply(ENTRY_A, &dict(&[("match", Variant::from("e".repeat(40)))])),
         ("ok".to_owned(), vec![ENTRY_A.to_owned()])
     );
     let orphan = "9".repeat(32);
@@ -1312,7 +1312,7 @@ fn import_refuses_what_is_not_of_its_form_a_corrupt_index_and_a_second_job() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
     let none = dict(&[]);
-    let check = |volume: &str, owner: &str, args: &HashMap<String, OwnedValue>| {
+    let check = |volume: &str, owner: &str, args: &HashMap<String, OwnedVariant>| {
         iface
             .import_check(volume, owner, args)
             .err()
@@ -1335,7 +1335,11 @@ fn import_refuses_what_is_not_of_its_form_a_corrupt_index_and_a_second_job() {
     );
     assert_eq!(check("v\u{202e}1", "p1", &none), Some("invalid-argument"));
     assert_eq!(
-        check("v1", "p1", &dict(&[("location", Value::from("internal"))])),
+        check(
+            "v1",
+            "p1",
+            &dict(&[("location", Variant::from("internal"))])
+        ),
         Some("invalid-argument")
     );
     iface
@@ -1365,15 +1369,15 @@ fn move_refuses_what_is_not_of_its_form_and_leaves_out_what_is_there() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
     let none = dict(&[]);
-    let some = dict(&[("scan", Value::from("s"))]);
-    let check = |filter: &HashMap<String, OwnedValue>, location: &str, owner: &str, args| {
+    let some = dict(&[("scan", Variant::from("s"))]);
+    let check = |filter: &HashMap<String, OwnedVariant>, location: &str, owner: &str, args| {
         let asked = iface.move_check(filter, location, owner, args);
         asked.map(|asked| asked.map_or(0, |a| a.entries.len()))
     };
     assert_eq!(check(&none, "internal", "p1", &none), Ok(0));
     assert_eq!(check(&none, "internal", "", &some), Err(Status::NotAllowed));
-    let sha1s = dict(&[("sha1s", Value::from(vec!["a".repeat(40)]))]);
-    let elsewhere = dict(&[("location", Value::from("STICK"))]);
+    let sha1s = dict(&[("sha1s", Variant::from(vec!["a".repeat(40)]))]);
+    let elsewhere = dict(&[("location", Variant::from("STICK"))]);
     for (filter, location, owner, args) in [
         (&none, "internal", "p 1", &none),
         (&none, "internal", "p1", &some),
@@ -1420,11 +1424,11 @@ fn count_move_takes_moves_filter_and_refuses_as_move_does() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
     let none = dict(&[]);
-    let from = |place: &str| dict(&[("location", Value::from(place.to_owned()))]);
+    let from = |place: &str| dict(&[("location", Variant::from(place.to_owned()))]);
     let refused = |status: &str| (status.to_owned(), 0, 0, 0, 0, 0, String::new());
     let nothing = refused("ok");
     assert_eq!(iface.count_move_reply(&none, "internal"), nothing);
-    let sha1s = dict(&[("sha1s", Value::from(vec!["a".repeat(40)]))]);
+    let sha1s = dict(&[("sha1s", Variant::from(vec!["a".repeat(40)]))]);
     for (filter, location, status) in [
         (&sha1s, "internal", "invalid-argument"),
         (&from("STICK"), "internal", "invalid-argument"),
@@ -1742,18 +1746,18 @@ fn import_takes_a_held_scan_and_its_chosen_systems() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
     let now = std::time::Instant::now();
-    let check = |args: &HashMap<String, OwnedValue>| iface.import_check("v1", "p1", args);
+    let check = |args: &HashMap<String, OwnedVariant>| iface.import_check("v1", "p1", args);
     let invalid = Err(Status::InvalidArgument);
     let (scan, _) = iface.scans().start(&stick(), now).unwrap();
     let with = |systems: Vec<&str>| {
         let systems: Vec<String> = systems.into_iter().map(str::to_owned).collect();
         dict(&[
-            ("scan", Value::from(scan.clone())),
-            ("systems", Value::from(systems)),
+            ("scan", Variant::from(scan.clone())),
+            ("systems", Variant::from(systems)),
         ])
     };
     assert_eq!(
-        check(&dict(&[("scan", Value::from(scan.clone()))])).err(),
+        check(&dict(&[("scan", Variant::from(scan.clone()))])).err(),
         Some(Status::NotFound),
         "it still runs"
     );
@@ -1761,20 +1765,20 @@ fn import_takes_a_held_scan_and_its_chosen_systems() {
     let args = check(&with(vec!["psx", ""])).unwrap();
     assert_eq!(args.scan.as_deref(), Some(scan.as_str()));
     assert_eq!(args.wanted, Wanted::Only(vec!["psx".into(), String::new()]));
-    let args = check(&dict(&[("scan", Value::from(scan.clone()))])).unwrap();
+    let args = check(&dict(&[("scan", Variant::from(scan.clone()))])).unwrap();
     assert_eq!(args.wanted, Wanted::Every, "a scan alone: every group");
     assert_eq!(check(&dict(&[])).unwrap().wanted, Wanted::Every);
     for bad in [
-        dict(&[("location", Value::from("internal"))]),
-        dict(&[("systems", Value::from(vec!["psx"]))]),
-        dict(&[("scan", Value::from(7u32))]),
+        dict(&[("location", Variant::from("internal"))]),
+        dict(&[("systems", Variant::from(vec!["psx"]))]),
+        dict(&[("scan", Variant::from(7u32))]),
         dict(&[
-            ("scan", Value::from(scan.clone())),
-            ("systems", Value::from("psx")),
+            ("scan", Variant::from(scan.clone())),
+            ("systems", Variant::from("psx")),
         ]),
         dict(&[
-            ("scan", Value::from(scan.clone())),
-            ("location", Value::from("internal")),
+            ("scan", Variant::from(scan.clone())),
+            ("location", Variant::from("internal")),
         ]),
         with(vec![]),
         with(vec!["psx", "psx"]),
@@ -1790,7 +1794,7 @@ fn import_takes_a_held_scan_and_its_chosen_systems() {
         "a scan of another volume"
     );
     assert_eq!(
-        check(&dict(&[("scan", Value::from("scan-99"))])).err(),
+        check(&dict(&[("scan", Variant::from("scan-99"))])).err(),
         Some(Status::NotFound)
     );
     // The checks took nothing; an unplug drops the scan: not-found in ScanResult and Import.
@@ -1806,7 +1810,7 @@ fn import_takes_a_held_scan_and_its_chosen_systems() {
         .scans()
         .finish(&failed, Summary::ended("failed", "helper-failed"), now);
     assert_eq!(
-        check(&dict(&[("scan", Value::from(failed))])).err(),
+        check(&dict(&[("scan", Variant::from(failed))])).err(),
         Some(Status::NotFound)
     );
 }

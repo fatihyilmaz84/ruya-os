@@ -13,10 +13,6 @@ ignore = [
     # quick-xml 0.37 -> >=0.41 is a breaking API upgrade of ruya-store's AppStream parser.
     { id = "RUSTSEC-2026-0194", reason = "2026-11-10: quick-xml DoS (quadratic attribute check); input is the Flathub AppStream catalogue, parsed by a root-less service; needs the 0.41 upgrade" },
     { id = "RUSTSEC-2026-0195", reason = "2026-11-10: quick-xml NsReader namespace allocation DoS; ruya-store uses plain Reader, not NsReader, so the path is not reached; needs the 0.41 upgrade" },
-    # zbus 5 stack: the crates are folded into zbus 6; moving to it is a service-wide change.
-    { id = "RUSTSEC-2026-0370", reason = "2026-11-10: zvariant unmaintained, merged into zbus 6; no safe upgrade within zbus 5" },
-    { id = "RUSTSEC-2026-0371", reason = "2026-11-10: zbus_names unmaintained, merged into zbus 6; no safe upgrade within zbus 5" },
-    { id = "RUSTSEC-2026-0372", reason = "2026-11-10: zvariant_derive unmaintained, merged into zbus 6; no safe upgrade within zbus 5" },
 ]
 
 [licenses]

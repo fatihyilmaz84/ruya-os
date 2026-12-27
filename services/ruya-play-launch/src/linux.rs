@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 /// How often a running setup step is checked.
 const POLL: Duration = Duration::from_millis(100);
@@ -250,10 +250,8 @@ pub fn exec(cmd: &Command) -> io::Error {
 /// never a game's. Any other transport is refused: a TCP address would resolve a host name (NSS,
 /// which this static program cannot load), and `unixexec:` or `ibus` would start a program.
 ///
-/// The same rule holds for what is done with the stream. The static program links zbus's
-/// peer-credentials lookup (`getpwuid_r`, `getgrouplist`: NSS), which only a peer-to-peer server
-/// connection or `Connection::peer_creds` runs; a client connection authenticates by `geteuid`
-/// alone. Never call either here.
+/// The same rule holds for what is done with the stream: a client connection authenticates by
+/// `geteuid` alone (zbus 6 does no user or group lookup, so no NSS).
 pub fn connect_bus(address: &str) -> io::Result<UnixStream> {
     use zbus::address::transport::{Transport, UnixSocket};
     let address: zbus::Address = address
@@ -304,7 +302,7 @@ fn bounded<T>(limit: Duration, work: impl Future<Output = T>) -> Option<T> {
 }
 
 /// The real [`DoorClient`]: one zbus connection to the system bus (blocking on zbus's own
-/// executor), opened by [`DoorClient::open`] and closed by [`DoorClient::close`]. The fds of
+/// runtime), opened by [`DoorClient::open`] and closed by [`DoorClient::close`]. The fds of
 /// `OpenRom` are kept here until the process `exec`s or ends (a Windows game, its child, has its own copies).
 pub struct LinuxDoor {
     address: String,
@@ -317,9 +315,20 @@ pub struct LinuxDoor {
     members: Vec<OwnedFd>,
 }
 
+/// A value that would not encode or decode is the door's contract broken, anything else the bus.
 fn bus_error(e: zbus::Error) -> DoorError {
+    use zbus::Error as E;
     match e {
-        zbus::Error::Variant(_) => DoorError::Reply(format!("{e}")),
+        E::IncorrectType
+        | E::SignatureMismatch(..)
+        | E::SignatureParse(_)
+        | E::Utf8(_)
+        | E::PaddingNot0(_)
+        | E::UnknownFd
+        | E::OutOfBounds
+        | E::MaxDepthExceeded(_)
+        | E::EmptyStructure
+        | E::InvalidObjectPath => DoorError::Reply(format!("{e}")),
         e => DoorError::Bus(format!("{e}")),
     }
 }
@@ -329,9 +338,9 @@ fn reply_error(e: impl std::fmt::Display) -> DoorError {
 }
 
 /// A record's value `key` as `T`; a missing key or another type is the door breaking its contract.
-fn field<T>(r: &mut HashMap<String, OwnedValue>, key: &str) -> Result<T, DoorError>
+fn field<T>(r: &mut HashMap<String, OwnedVariant>, key: &str) -> Result<T, DoorError>
 where
-    T: TryFrom<OwnedValue>,
+    T: TryFrom<OwnedVariant>,
     T::Error: std::fmt::Display,
 {
     let v = r
@@ -341,7 +350,7 @@ where
 }
 
 /// The keys of a `ListRoms` record the launcher reads (the Entry record of the contract).
-fn held_rom(mut r: HashMap<String, OwnedValue>) -> Result<HeldRom, DoorError> {
+fn held_rom(mut r: HashMap<String, OwnedVariant>) -> Result<HeldRom, DoorError> {
     let id: String = field(&mut r, "id")?;
     let system: String = field(&mut r, "system")?;
     let hashes: HashMap<String, String> = field(&mut r, "hashes")?;
@@ -393,8 +402,8 @@ impl LinuxDoor {
 
     fn call<B, R>(&self, method: &str, body: &B) -> Result<R, DoorError>
     where
-        B: serde::Serialize + zbus::zvariant::DynamicType,
-        R: serde::de::DeserializeOwned + zbus::zvariant::Type,
+        B: serde::Serialize + zbus::DynamicType,
+        R: serde::de::DeserializeOwned + zbus::Type,
     {
         let proxy = self.proxy()?;
         let msg = bounded(self.call_limit, proxy.call_method(method, body))
@@ -420,15 +429,14 @@ impl DoorClient for LinuxDoor {
         let stream = connect_bus(&self.address)
             .map_err(|e| DoorError::Bus(format!("the system bus: {e}")))?;
         bounded(self.open_limit, async {
-            let conn = zbus::connection::Builder::async_io_unix_stream(stream)
+            let conn = zbus::connection::Builder::unix_stream(stream)
                 .build()
                 .await
                 .map_err(bus_error)?;
             let proxy: zbus::Proxy<'static> = zbus::proxy::Builder::new(&conn)
                 .destination(BUS_NAME)
-                .and_then(|b| b.path(OBJECT_PATH))
-                .and_then(|b| b.interface(INTERFACE))
-                .map_err(bus_error)?
+                .path(OBJECT_PATH)
+                .interface(INTERFACE)
                 .cache_properties(zbus::proxy::CacheProperties::No)
                 .build()
                 .await
@@ -449,7 +457,7 @@ impl DoorClient for LinuxDoor {
 
     fn list_held(&mut self) -> Result<(String, Vec<HeldRom>), DoorError> {
         let page = u32::try_from(ruya_ids::MAX_PAGE).unwrap_or(u32::MAX);
-        let (word, roms): (String, Vec<HashMap<String, OwnedValue>>) =
+        let (word, roms): (String, Vec<HashMap<String, OwnedVariant>>) =
             self.call("ListRoms", &(SCOPE_HELD, 0u32, page))?;
         let roms = roms.into_iter().map(held_rom).collect::<Result<_, _>>()?;
         Ok((word, roms))
@@ -460,7 +468,7 @@ impl DoorClient for LinuxDoor {
         system: &str,
         sha1s: &[String],
     ) -> Result<(String, String), DoorError> {
-        let mut args: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
+        let mut args: HashMap<&str, zbus::Variant<'_>> = HashMap::new();
         args.insert("system", system.into());
         args.insert("sha1s", sha1s.to_vec().into());
         self.call("RequestRomAccess", &(SCOPE_HASH, args))
@@ -502,7 +510,7 @@ impl DoorClient for LinuxDoor {
     }
 
     fn open_rom(&mut self, id: &str) -> Result<(String, Vec<(String, i32)>), DoorError> {
-        let (word, members): (String, Vec<(String, zbus::zvariant::OwnedFd)>) =
+        let (word, members): (String, Vec<(String, zbus::OwnedFd)>) =
             self.call("OpenRom", &(id, ruya_ids::MAX_ENTRY_MEMBERS as u32))?;
         let mut out = Vec::with_capacity(members.len());
         for (name, fd) in members {

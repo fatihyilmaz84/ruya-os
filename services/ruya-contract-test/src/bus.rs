@@ -1,8 +1,10 @@
 //! A bus of a test's own (RUY-2270), on every host: programs connect to its address as to a message bus. It keeps who
 //! owns which name by the rules of the D-Bus specification (`RequestName`) and carries no message from one program to
-//! another, so a call to a service gets an error at once. One call it makes itself: [`Bus::hold_call`].
+//! another, so a call to a service gets an error at once. One call it makes itself, [`Bus::hold_call`], and one
+//! message it writes by hand, [`Bus::ping_with_unknown_field`].
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -31,6 +33,8 @@ struct State {
     /// How many programs' connections there were.
     connected: usize,
     open: Vec<Connection>,
+    /// The sockets of the programs, for what zbus would not send.
+    sockets: Vec<TcpStream>,
     hides_owners: bool,
     stopped: bool,
     held: Option<Held>,
@@ -47,9 +51,9 @@ struct Held {
 impl Held {
     /// Sends the call to the program `id`, and hands its answer on when it comes.
     async fn hand_over(self, connection: &Connection, id: usize) -> zbus::Result<()> {
-        let call = Message::method_call(self.path, self.method)?
-            .destination(format!(":1.{id}"))?
-            .interface(self.interface)?
+        let call = Message::method_call(self.path, self.method)
+            .destination(format!(":1.{id}"))
+            .interface(self.interface)
             .build(&"held")?;
         let serial = call.primary_header().serial_num();
         let mut answers = MessageStream::from(connection);
@@ -121,6 +125,19 @@ impl Bus {
         (state.asked, state.connected)
     }
 
+    /// Calls `Peer.Ping` of every connected program with one header field more than the specification knows, as any
+    /// user of a system bus can, and dbus-broker passes it on. A program has to ignore the field (RUY-2409:
+    /// RUSTSEC-2026-0724, zbus before 6.9 stopped reading there). Call it while no program waits for an answer of
+    /// this bus: the bytes are written beside zbus.
+    pub fn ping_with_unknown_field(&self) {
+        let message = ping_with_unknown_field();
+        let state = lock(&self.state);
+        assert!(!state.sockets.is_empty(), "no program is connected");
+        for mut socket in &state.sockets {
+            socket.write_all(&message).expect("the message is written");
+        }
+    }
+
     /// From now on `NameHasOwner` answers no: what a program sees that looked before the owner took the name.
     pub fn hide_owners(&self) {
         lock(&self.state).hides_owners = true;
@@ -173,22 +190,55 @@ fn accept(stream: TcpStream, state: &Shared) {
         state.connected += 1;
         state.connected
     };
+    let socket = stream.try_clone().expect("the socket again");
+    lock(state).sockets.push(socket);
     let peer = Peer {
         id,
         state: state.clone(),
     };
-    let served = Builder::async_io_tcp_stream(stream)
+    let served = Builder::tcp_stream(stream)
         .server(zbus::Guid::generate())
-        .and_then(|b| b.p2p().serve_at("/org/freedesktop/DBus", peer))
-        .map(|b| block_on(b.build()));
+        .p2p()
+        .serve_at("/org/freedesktop/DBus", peer);
     // A program that ended while it connected is no fault of the bus.
-    let Ok(Ok(connection)) = served else { return };
+    let Ok(connection) = block_on(served.build()) else {
+        return;
+    };
     lock(state).open.push(connection.clone());
     let state = state.clone();
     std::thread::spawn(move || {
         block_on(connection.closed());
         lock(&state).owners.retain(|_, o| o.connection != id);
     });
+}
+
+/// The bytes of a method call without a body, little-endian, as the D-Bus specification lays a message out.
+fn ping_with_unknown_field() -> Vec<u8> {
+    fn pad(bytes: &mut Vec<u8>) {
+        bytes.resize(bytes.len().next_multiple_of(8), 0);
+    }
+    let mut message = vec![b'l', 1, 0, 1]; // byte order, METHOD_CALL, no flags, protocol 1
+    message.extend(0u32.to_le_bytes()); // the body's length
+    message.extend(0x7fff_0000u32.to_le_bytes()); // the serial
+    message.extend([0; 4]); // the header fields' length, filled in below
+    let fields = message.len();
+    // PATH, INTERFACE, MEMBER, and one with a code that is not defined.
+    for (code, signature, value) in [
+        (1u8, b'o', "/"),
+        (2, b's', "org.freedesktop.DBus.Peer"),
+        (3, b's', "Ping"),
+        (200, b's', "unknown"),
+    ] {
+        pad(&mut message);
+        message.extend([code, 1, signature, 0]);
+        message.extend(u32::try_from(value.len()).expect("short").to_le_bytes());
+        message.extend(value.as_bytes());
+        message.push(0);
+    }
+    let length = u32::try_from(message.len() - fields).expect("short");
+    message[fields - 4..fields].copy_from_slice(&length.to_le_bytes());
+    pad(&mut message);
+    message
 }
 
 /// The bus as one connection sees it.

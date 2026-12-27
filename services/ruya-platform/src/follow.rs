@@ -22,9 +22,9 @@ pub(crate) async fn watch<T>(
     let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, name))
-        .map(|b| b.build());
+        .member("NameOwnerChanged")
+        .arg(0, name)
+        .build();
     let owner = stream(connection, owner, &format!("{name}'s restarts")).await;
     let signals = stream(connection, signals, &format!("{name}'s signals")).await;
     futures_lite::future::zip(
@@ -100,7 +100,6 @@ mod tests {
             "org.freedesktop.DBus",
             "NameOwnerChanged",
         )
-        .expect("a message")
         .build(&("org.ruyaos.Saves1", old, new))
         .expect("built")
     }

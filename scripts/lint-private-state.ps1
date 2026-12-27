@@ -34,7 +34,8 @@
 #      posix_spawn, fork): a child is dumpable again after execve and lives in the owner's mount
 #      namespace; and one makes the process non-dumpable (DumpableBehavior::NotDumpable), which a
 #      peer that takes the owner's uid with CAP_SETUID meets (ADR-049 consequences). It scans that
-#      folder only, not the dependencies: zbus 5 can start a program for a `unixexec:` or `launchd:`
+#      folder only, not the dependencies: zbus, built with its unixexec feature (ruya-session turns it on for
+#      the whole workspace), can start a program for a `unixexec:`
 #      bus address, which it reaches only through DBUS_SYSTEM_BUS_ADDRESS (or a session address);
 #      ruya-profiles.service sets no such variable and the service connects with
 #      Builder::system(), so that path stays closed (RUY-1264 review).

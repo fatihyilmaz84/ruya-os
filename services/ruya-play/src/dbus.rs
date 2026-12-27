@@ -14,8 +14,8 @@ use ruya_play_format::manifest::english;
 use ruya_play_trust::{words, Continuity, Request, Risk, TrustRecord};
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{OwnedValue, Value};
 use zbus::{fdo, interface, Connection};
+use zbus::{OwnedVariant, Variant};
 
 use crate::core::art::VettedArt;
 use crate::core::importer::{Event, Importer, InspectReport, Previous};
@@ -56,20 +56,20 @@ pub enum Signal {
 }
 
 // Sorted keys: replies read the same every time (a{sv} has no order; clients must not rely on it).
-type Dict = BTreeMap<String, OwnedValue>;
+type Dict = BTreeMap<String, OwnedVariant>;
 
-fn dict(entries: Vec<(&str, Value<'_>)>) -> Dict {
+fn dict(entries: Vec<(&str, Variant<'_>)>) -> Dict {
     entries
         .into_iter()
-        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
         .collect()
 }
 
 /// A bool option: absent is `false`, another type is `None` (`invalid`).
-fn bool_option(options: &HashMap<String, OwnedValue>, key: &str) -> Option<bool> {
+fn bool_option(options: &HashMap<String, OwnedVariant>, key: &str) -> Option<bool> {
     match options.get(key).map(|v| &**v) {
         None => Some(false),
-        Some(Value::Bool(b)) => Some(*b),
+        Some(Variant::Bool(b)) => Some(*b),
         Some(_) => None,
     }
 }
@@ -77,12 +77,12 @@ fn bool_option(options: &HashMap<String, OwnedValue>, key: &str) -> Option<bool>
 /// The source record of one candidate.
 pub fn source_record(c: &sources::Candidate) -> Dict {
     dict(vec![
-        ("drive", Value::from(c.drive.clone())),
-        ("drive_label", Value::from(c.drive_label.clone())),
-        ("path", Value::from(c.path.to_string_lossy().into_owned())),
-        ("name", Value::from(c.name.clone())),
-        ("kind", Value::from(c.kind.to_string())),
-        ("size", Value::from(c.size)),
+        ("drive", Variant::from(c.drive.clone())),
+        ("drive_label", Variant::from(c.drive_label.clone())),
+        ("path", Variant::from(c.path.to_string_lossy().into_owned())),
+        ("name", Variant::from(c.name.clone())),
+        ("kind", Variant::from(c.kind.to_string())),
+        ("size", Variant::from(c.size)),
     ])
 }
 
@@ -164,45 +164,51 @@ pub fn art_roles(art: &[VettedArt]) -> (BTreeMap<String, String>, Vec<String>) {
 /// installed `trust.json` will carry. `gate` is the assessment's; `permissions_added`, `permissions_removed` and
 /// `adds_high_risk` are there only for an update whose installed requests could be read.
 pub fn inspect_record(report: &InspectReport) -> Dict {
-    let mut e: Vec<(&str, Value<'_>)> = Vec::new();
-    e.push(("verdict", Value::from(report.verdict.as_str().to_string())));
-    e.push(("revoked", Value::from(report.verdict == JobStatus::Revoked)));
+    let mut e: Vec<(&str, Variant<'_>)> = Vec::new();
+    e.push((
+        "verdict",
+        Variant::from(report.verdict.as_str().to_string()),
+    ));
+    e.push((
+        "revoked",
+        Variant::from(report.verdict == JobStatus::Revoked),
+    ));
     let unsupported = report.verdict == JobStatus::Unsupported;
     e.push((
         "requirement",
-        Value::from(if unsupported { "unsupported" } else { "ok" }.to_string()),
+        Variant::from(if unsupported { "unsupported" } else { "ok" }.to_string()),
     ));
     let problems: Vec<(String, String, String)> = report
         .problems
         .iter()
         .map(|p| (p.code.clone(), p.path.clone(), p.message.clone()))
         .collect();
-    e.push(("problems", Value::from(problems)));
+    e.push(("problems", Variant::from(problems)));
     if let Some(b) = report.installed_build {
         e.push((
             "installed_build",
-            Value::from(u32::try_from(b).unwrap_or(u32::MAX)),
+            Variant::from(u32::try_from(b).unwrap_or(u32::MAX)),
         ));
     }
     if report.verdict == JobStatus::DifferentDeveloper {
-        e.push(("key_state", Value::from("different".to_string())));
+        e.push(("key_state", Variant::from("different".to_string())));
     }
     if let Some(insp) = &report.inspection {
         let m = &insp.package.manifest;
-        e.push(("id", Value::from(m.id.clone())));
+        e.push(("id", Variant::from(m.id.clone())));
         if let Some(n) = english(&m.name) {
-            e.push(("name", Value::from(n.to_string())));
+            e.push(("name", Variant::from(n.to_string())));
         }
         if let Some(s) = m.summary.as_ref().and_then(english) {
-            e.push(("summary", Value::from(s.to_string())));
+            e.push(("summary", Variant::from(s.to_string())));
         }
-        e.push(("version", Value::from(m.version.clone())));
+        e.push(("version", Variant::from(m.version.clone())));
         e.push((
             "build",
-            Value::from(u32::try_from(m.build).unwrap_or(u32::MAX)),
+            Variant::from(u32::try_from(m.build).unwrap_or(u32::MAX)),
         ));
         if let Some(d) = &m.developer {
-            e.push(("developer", Value::from(d.name.clone())));
+            e.push(("developer", Variant::from(d.name.clone())));
         }
         if let Some(label) = m.age_rating.as_ref().and_then(|a| {
             oars::age_label(
@@ -211,42 +217,42 @@ pub fn inspect_record(report: &InspectReport) -> Dict {
                     .map(|(id, word)| (id.as_str(), word.as_str())),
             )
         }) {
-            e.push(("age_label", Value::from(label.to_string())));
+            e.push(("age_label", Variant::from(label.to_string())));
         }
-        e.push(("genres", Value::from(m.genres.clone())));
+        e.push(("genres", Variant::from(m.genres.clone())));
         if let Some(p) = &m.players {
             let text = if p.min == p.max {
                 p.min.to_string()
             } else {
                 format!("{}-{}", p.min, p.max)
             };
-            e.push(("players", Value::from(text)));
+            e.push(("players", Variant::from(text)));
         }
         if let Some(c) = &m.controller {
-            e.push(("controller", Value::from(c.clone())));
+            e.push(("controller", Variant::from(c.clone())));
         }
-        e.push(("size", Value::from(insp.package.installed_bytes)));
+        e.push(("size", Variant::from(insp.package.installed_bytes)));
         // What an installed port's Library1 record says of its requires.rom (RUY-2009), and the SHA-1s
         // Library1 MatchRom takes.
         if let Some(rom) = m.requires.rom.first() {
-            e.push(("play_rom_system", Value::from(rom.system.clone())));
+            e.push(("play_rom_system", Variant::from(rom.system.clone())));
             if let Some(name) = &report.rom_system {
-                e.push(("play_rom_system_name", Value::from(name.clone())));
+                e.push(("play_rom_system_name", Variant::from(name.clone())));
             }
             if let Some(name) = english(&rom.name) {
-                e.push(("play_rom_name", Value::from(name.to_string())));
+                e.push(("play_rom_name", Variant::from(name.to_string())));
             }
             if let Some(size) = rom.size() {
-                e.push(("play_rom_size", Value::from(size)));
+                e.push(("play_rom_size", Variant::from(size)));
             }
-            e.push(("play_rom_sha1s", Value::from(rom.sha1s())));
+            e.push(("play_rom_sha1s", Variant::from(rom.sha1s())));
         }
-        e.push(("tier", Value::from(insp.tier.tier.as_str().to_string())));
+        e.push(("tier", Variant::from(insp.tier.tier.as_str().to_string())));
         if let Some(key) = insp.signatures.key() {
-            e.push(("signer_key_id", Value::from(key.key_id())));
+            e.push(("signer_key_id", Variant::from(key.key_id())));
         }
         if let Some(name) = TrustRecord::signer_name(&insp.signatures, m) {
-            e.push(("signer_name", Value::from(name)));
+            e.push(("signer_name", Variant::from(name)));
         }
         let key_state = match insp.continuity {
             Continuity::FirstSight { .. } => Some("new"),
@@ -255,35 +261,38 @@ pub fn inspect_record(report: &InspectReport) -> Dict {
         };
         if let Some(k) = key_state {
             e.retain(|(name, _)| *name != "key_state");
-            e.push(("key_state", Value::from(k.to_string())));
+            e.push(("key_state", Variant::from(k.to_string())));
         }
         e.push((
             "permissions",
-            Value::from(permission_triples(&insp.assessment.requests)),
+            Variant::from(permission_triples(&insp.assessment.requests)),
         ));
         e.push((
             "gate",
-            Value::from(insp.assessment.gate.as_str().to_string()),
+            Variant::from(insp.assessment.gate.as_str().to_string()),
         ));
         if let Some(d) = &report.update {
             e.push((
                 "permissions_added",
-                Value::from(permission_triples(&d.added)),
+                Variant::from(permission_triples(&d.added)),
             ));
             e.push((
                 "permissions_removed",
-                Value::from(permission_triples(&d.removed)),
+                Variant::from(permission_triples(&d.removed)),
             ));
-            e.push(("adds_high_risk", Value::from(!d.high_risk_added.is_empty())));
+            e.push((
+                "adds_high_risk",
+                Variant::from(!d.high_risk_added.is_empty()),
+            ));
         }
     }
     let (roles, shots) = art_roles(&report.art);
     if !report.art.is_empty() {
         e.push((
             "art",
-            Value::from(roles.into_iter().collect::<HashMap<_, _>>()),
+            Variant::from(roles.into_iter().collect::<HashMap<_, _>>()),
         ));
-        e.push(("screenshots", Value::from(shots)));
+        e.push(("screenshots", Variant::from(shots)));
     }
     dict(e)
 }
@@ -363,7 +372,7 @@ impl PlayIface {
     /// `forbidden` when it does not count ([`Self::admin`]).
     async fn admin_gate(
         &self,
-        options: &HashMap<String, OwnedValue>,
+        options: &HashMap<String, OwnedVariant>,
         header: &Header<'_>,
         connection: &Connection,
     ) -> Result<(), MethodStatus> {
@@ -392,7 +401,7 @@ impl PlayIface {
     /// Remove and Rollback: the admin gate ([`Self::admin_gate`]), then [`Self::queue_for_app`].
     async fn admin_queue_for_app(
         &self,
-        options: &HashMap<String, OwnedValue>,
+        options: &HashMap<String, OwnedVariant>,
         header: &Header<'_>,
         connection: &Connection,
         app_id: &str,
@@ -460,7 +469,7 @@ impl PlayIface {
     async fn install(
         &self,
         path: String,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> (String, String) {
@@ -492,7 +501,7 @@ impl PlayIface {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
         app_id: String,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
     ) -> (String, String) {
         self.admin_queue_for_app(
             &options,
@@ -533,7 +542,7 @@ impl PlayIface {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
         app_id: String,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
     ) -> (String, String) {
         self.admin_queue_for_app(
             &options,
@@ -559,7 +568,7 @@ impl PlayIface {
     async fn set_developer_mode(
         &self,
         on: bool,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> String {
@@ -709,7 +718,7 @@ mod tests {
         jobs[2].state = JobState::Finished;
         assert_eq!(positions(&jobs), [0, 1, 0, 2]);
         let record = job_record(&jobs[3], 2);
-        assert_eq!(&*record["position"], &Value::from(2u32));
-        assert_eq!(&*record["state"], &Value::from("queued"));
+        assert_eq!(&*record["position"], &Variant::from(2u32));
+        assert_eq!(&*record["state"], &Variant::from("queued"));
     }
 }

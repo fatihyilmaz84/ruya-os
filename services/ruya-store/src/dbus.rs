@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender};
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{Array, OwnedValue, Signature, Value};
 use zbus::{fdo, interface, Connection};
+use zbus::{Array, OwnedVariant, Signature, Variant};
 
 use crate::app::{App, Screenshot};
 use crate::flatpak::{
@@ -345,76 +345,76 @@ async fn active_profile_is_admin(connection: &Connection) -> bool {
 
 // Sorted keys: the replies (and busctl output, logs) read the same every time. Clients must not
 // rely on it - a{sv} has no order.
-type Dict = BTreeMap<String, OwnedValue>;
+type Dict = BTreeMap<String, OwnedVariant>;
 
-fn dict(entries: Vec<(&str, Value<'_>)>) -> Dict {
+fn dict(entries: Vec<(&str, Variant<'_>)>) -> Dict {
     entries
         .into_iter()
-        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
         .collect()
 }
 
 pub fn record(app: &App, detail: bool) -> Dict {
     let mut entries = vec![
-        ("id", Value::from(app.id.clone())),
-        ("name", Value::from(app.name.clone())),
-        ("summary", Value::from(app.summary.clone())),
-        ("description", Value::from(app.description.clone())),
-        ("developer", Value::from(app.developer.clone())),
-        ("source", Value::from(app.source.clone())),
-        ("controller", Value::from(app.controller.clone())),
+        ("id", Variant::from(app.id.clone())),
+        ("name", Variant::from(app.name.clone())),
+        ("summary", Variant::from(app.summary.clone())),
+        ("description", Variant::from(app.description.clone())),
+        ("developer", Variant::from(app.developer.clone())),
+        ("source", Variant::from(app.source.clone())),
+        ("controller", Variant::from(app.controller.clone())),
         (
             "permissions",
-            Value::Array(Array::from(app.permissions.clone())),
+            Variant::Array(Array::from(app.permissions.clone())),
         ),
-        ("permissions_known", Value::from(app.permissions_known)),
+        ("permissions_known", Variant::from(app.permissions_known)),
         (
             "new_permissions",
-            Value::Array(Array::from(app.new_permissions.clone())),
+            Variant::Array(Array::from(app.new_permissions.clone())),
         ),
-        ("installed_size", Value::from(app.installed_size)),
-        ("icon", Value::from(app.icon.clone())),
-        ("tile", Value::from(app.tile.clone())),
-        ("hero", Value::from(app.hero.clone())),
-        ("installed", Value::from(app.installed)),
-        ("update_available", Value::from(app.update_available)),
-        ("compatible", Value::from(app.compatible)),
-        ("min_api_level", Value::from(app.min_api_level)),
+        ("installed_size", Variant::from(app.installed_size)),
+        ("icon", Variant::from(app.icon.clone())),
+        ("tile", Variant::from(app.tile.clone())),
+        ("hero", Variant::from(app.hero.clone())),
+        ("installed", Variant::from(app.installed)),
+        ("update_available", Variant::from(app.update_available)),
+        ("compatible", Variant::from(app.compatible)),
+        ("min_api_level", Variant::from(app.min_api_level)),
         // Always present, empty for an app that plays no system (RUY-1685).
-        ("systems", Value::Array(Array::from(app.systems.clone()))),
+        ("systems", Variant::Array(Array::from(app.systems.clone()))),
     ];
     // An unknown rating is left out: the client keeps its own default.
     if !app.age_rating.is_empty() {
-        entries.push(("age_rating", Value::from(app.age_rating.clone())));
+        entries.push(("age_rating", Variant::from(app.age_rating.clone())));
     }
     if app.download_size > 0 {
-        entries.push(("download_size", Value::from(app.download_size)));
+        entries.push(("download_size", Variant::from(app.download_size)));
     }
     if !app.version.is_empty() {
-        entries.push(("version", Value::from(app.version.clone())));
+        entries.push(("version", Variant::from(app.version.clone())));
     }
     if app.release_date > 0 {
-        entries.push(("release_date", Value::from(app.release_date)));
+        entries.push(("release_date", Variant::from(app.release_date)));
     }
     if !app.installed_version.is_empty() {
         entries.push((
             "installed_version",
-            Value::from(app.installed_version.clone()),
+            Variant::from(app.installed_version.clone()),
         ));
     }
     if !app.license.is_empty() {
-        entries.push(("license", Value::from(app.license.clone())));
+        entries.push(("license", Variant::from(app.license.clone())));
     }
     if !app.categories.is_empty() {
         entries.push((
             "categories",
-            Value::Array(Array::from(app.categories.clone())),
+            Variant::Array(Array::from(app.categories.clone())),
         ));
     }
     // Only GetApp: the lists stay small.
     if detail {
         if !app.release_notes.is_empty() {
-            entries.push(("release_notes", Value::from(app.release_notes.clone())));
+            entries.push(("release_notes", Variant::from(app.release_notes.clone())));
         }
         if !app.screenshots.is_empty() {
             entries.push(("screenshots", screenshots(&app.screenshots)));
@@ -424,24 +424,24 @@ pub fn record(app: &App, detail: bool) -> Dict {
 }
 
 /// `aa{sv}` of {image, thumb, caption}.
-fn screenshots(list: &[Screenshot]) -> Value<'static> {
+fn screenshots(list: &[Screenshot]) -> Variant<'static> {
     let element = Signature::try_from("a{sv}").unwrap_or(Signature::Str);
     let mut out = Array::new(&element);
     for s in list {
-        let mut d = zbus::zvariant::Dict::new(&Signature::Str, &Signature::Variant);
+        let mut d = zbus::Dict::new(&Signature::Str, &Signature::Variant);
         for (k, v) in [
             ("image", &s.image),
             ("thumb", &s.thumb),
             ("caption", &s.caption),
         ] {
             let _ = d.append(
-                Value::from(k),
-                Value::Value(Box::new(Value::from(v.clone()))),
+                Variant::from(k),
+                Variant::Variant(Box::new(Variant::from(v.clone()))),
             );
         }
-        let _ = out.append(Value::Dict(d));
+        let _ = out.append(Variant::Dict(d));
     }
-    Value::Array(out)
+    Variant::Array(out)
 }
 
 /// The job record v2 (ListJobs, JobChanged): every key, always (`ruya_jobs::record`).
@@ -452,10 +452,10 @@ pub fn job_record(job: &JobInfo) -> Dict {
 /// One day of GetDownloadStats.
 pub fn day_record(day: &ruya_jobs::ledger::Day) -> Dict {
     dict(vec![
-        ("day", Value::from(day.day.clone())),
-        ("bytes", Value::from(day.bytes)),
-        ("jobs", Value::from(day.jobs)),
-        ("failed", Value::from(day.failed)),
+        ("day", Variant::from(day.day.clone())),
+        ("bytes", Variant::from(day.bytes)),
+        ("jobs", Variant::from(day.jobs)),
+        ("failed", Variant::from(day.failed)),
     ])
 }
 
@@ -605,10 +605,10 @@ impl StoreIface {
             .into_iter()
             .map(|(remote, trust)| {
                 dict(vec![
-                    ("name", Value::from(remote.name)),
-                    ("title", Value::from(remote.title)),
-                    ("trust", Value::from(trust)),
-                    ("enabled", Value::from(remote.enabled)),
+                    ("name", Variant::from(remote.name)),
+                    ("title", Variant::from(remote.title)),
+                    ("trust", Variant::from(trust)),
+                    ("enabled", Variant::from(remote.enabled)),
                 ])
             })
             .collect()
@@ -934,7 +934,8 @@ mod tests {
             profiles1.admin("p1", "1234");
             profiles1.activate(active);
             let iface = StoreIface::new(store, sender, false);
-            assert!(block_on(service.object_server().at(OBJECT_PATH, iface)).unwrap());
+            let added = block_on(service.object_server().at(OBJECT_PATH, iface)).unwrap();
+            assert!(added.is_none());
             Gate {
                 profiles1,
                 events,
@@ -945,7 +946,7 @@ mod tests {
         /// The status of the method's reply; of a job it queued, the one the job ended with.
         fn ends<B>(&mut self, method: &str, body: &B) -> String
         where
-            B: zbus::export::serde::Serialize + zbus::zvariant::DynamicType,
+            B: zbus::export::serde::Serialize + zbus::DynamicType,
         {
             let reply = self
                 .profiles1
@@ -1044,11 +1045,11 @@ mod tests {
         assert_eq!(<&str>::try_from(&full["release_notes"]).unwrap(), "New.");
         let shots = &full["screenshots"];
         assert_eq!(shots.value_signature().to_string(), "aa{sv}");
-        let Value::Array(arr) = &**shots else {
+        let Variant::Array(arr) = &**shots else {
             panic!("not an array")
         };
         assert_eq!(arr.len(), 1);
-        let Value::Dict(d) = &arr[0] else {
+        let Variant::Dict(d) = &arr[0] else {
             panic!("not a dict")
         };
         assert_eq!(d.iter().count(), 3, "image, thumb and caption all landed");

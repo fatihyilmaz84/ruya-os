@@ -12,8 +12,8 @@ use ruya_store::flatpak::Operation;
 use ruya_store::saved_data::{finish, forget, Console, Home};
 use serde::{de::DeserializeOwned, Serialize};
 use tempfile::TempDir;
-use zbus::zvariant::{DynamicType, Type};
 use zbus::{Connection, MessageStream};
+use zbus::{DynamicType, Type};
 
 const APP: &str = "org.example.Game";
 const OTHER: &str = "org.example.Game2";

@@ -230,14 +230,11 @@ fn a_door_that_never_answers_fails_the_launch() {
     // The bus is there and may take its time to say so on a busy machine; the door is what is silent.
     let code = code_on(Duration::from_secs(30), |stream| {
         let _bus = zbus::block_on(
-            zbus::connection::Builder::async_io_unix_stream(stream)
+            zbus::connection::Builder::unix_stream(stream)
                 .server(zbus::Guid::generate())
-                .expect("a server")
                 .p2p()
                 .serve_at("/org/freedesktop/DBus", Bus)
-                .expect("the bus")
                 .serve_at("/org/ruyaos/Platform1", SilentDoor)
-                .expect("the door")
                 .build(),
         )
         .expect("the launcher's connection");

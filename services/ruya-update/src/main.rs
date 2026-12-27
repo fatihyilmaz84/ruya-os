@@ -78,7 +78,7 @@ fn keep_schedule(session: bool, update: Arc<Update<DynBootc>>, changes: async_ch
 }
 
 fn run(session: bool) -> Result<(), Box<dyn Error>> {
-    let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
+    let instance = block_on(Instance::open(ruya_bus::bus(session), BUS_NAME))?;
     let dir = (!session).then(|| {
         PathBuf::from(
             std::env::var("RUYA_UPDATE_STATE").unwrap_or_else(|_| "/var/lib/ruya-update".into()),

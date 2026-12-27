@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use zvariant::{OwnedValue, Str};
+use zbus::{OwnedVariant, Str};
 
 /// `status` of a job that did what it was asked.
 pub const STATUS_OK: &str = "ok";
@@ -196,17 +196,17 @@ pub struct JobRecord {
 
 /// An `a{sv}` with sorted keys: replies (and busctl output, logs) read the same every time.
 /// Clients must not rely on the order: a{sv} has none.
-pub type Dict = BTreeMap<String, OwnedValue>;
+pub type Dict = BTreeMap<String, OwnedVariant>;
 
-fn text(s: &str) -> OwnedValue {
-    OwnedValue::from(Str::from(s.to_owned()))
+fn text(s: &str) -> OwnedVariant {
+    OwnedVariant::from(Str::from(s.to_owned()))
 }
 
 impl JobRecord {
     /// The record as it goes on the wire: every common key always, an extra when it is `Some`.
     pub fn dict(&self) -> Dict {
         let mut d = Dict::new();
-        let mut put = |key: &str, value: OwnedValue| {
+        let mut put = |key: &str, value: OwnedVariant| {
             d.insert(key.to_owned(), value);
         };
         put("id", text(&self.id));
@@ -218,15 +218,15 @@ impl JobRecord {
         put("status", text(&self.status));
         put("reason", text(&self.reason));
         put("phase", text(self.phase));
-        put("percent", OwnedValue::from(self.percent));
-        put("bytes_done", OwnedValue::from(self.bytes_done));
-        put("bytes_total", OwnedValue::from(self.bytes_total));
-        put("rate_bps", OwnedValue::from(self.rate_bps));
-        put("eta_s", OwnedValue::from(self.eta_s));
-        put("position", OwnedValue::from(self.position));
-        put("resumable", OwnedValue::from(self.resumable));
-        put("started", OwnedValue::from(self.started));
-        put("finished", OwnedValue::from(self.finished));
+        put("percent", OwnedVariant::from(self.percent));
+        put("bytes_done", OwnedVariant::from(self.bytes_done));
+        put("bytes_total", OwnedVariant::from(self.bytes_total));
+        put("rate_bps", OwnedVariant::from(self.rate_bps));
+        put("eta_s", OwnedVariant::from(self.eta_s));
+        put("position", OwnedVariant::from(self.position));
+        put("resumable", OwnedVariant::from(self.resumable));
+        put("started", OwnedVariant::from(self.started));
+        put("finished", OwnedVariant::from(self.finished));
         if let Some(detail) = &self.detail {
             put("detail", text(detail));
         }
@@ -241,13 +241,13 @@ impl JobRecord {
         {
             put("location", text(location));
             put(ROM_JOB_FROM, text(from));
-            put("added", OwnedValue::from(counts.added));
-            put("bytes_added", OwnedValue::from(counts.bytes_added));
-            put("duplicates", OwnedValue::from(counts.duplicates));
-            put("not_games", OwnedValue::from(counts.not_games));
-            put("problems", OwnedValue::from(counts.problems));
-            put("moved", OwnedValue::from(counts.moved));
-            put("bytes_moved", OwnedValue::from(counts.bytes_moved));
+            put("added", OwnedVariant::from(counts.added));
+            put("bytes_added", OwnedVariant::from(counts.bytes_added));
+            put("duplicates", OwnedVariant::from(counts.duplicates));
+            put("not_games", OwnedVariant::from(counts.not_games));
+            put("problems", OwnedVariant::from(counts.problems));
+            put("moved", OwnedVariant::from(counts.moved));
+            put("bytes_moved", OwnedVariant::from(counts.bytes_moved));
         }
         d
     }
@@ -266,7 +266,7 @@ impl JobRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zvariant::Value;
+    use zbus::Variant;
 
     fn record() -> JobRecord {
         JobRecord {
@@ -324,8 +324,8 @@ mod tests {
                 "title:s",
             ]
         );
-        assert_eq!(&*d["state"], &Value::from("running"));
-        assert_eq!(&*d["rate_bps"], &Value::from(2u64));
+        assert_eq!(&*d["state"], &Variant::from("running"));
+        assert_eq!(&*d["rate_bps"], &Variant::from(2u64));
     }
 
     /// The ROM Manager's keys are common keys of the served record and a ROM job's own with the
@@ -383,8 +383,8 @@ mod tests {
         r.path = Some("/run/media/x.play".to_owned());
         let d = r.dict();
         assert_eq!(d.len(), 20);
-        assert_eq!(&*d["detail"], &Value::from(""));
-        assert_eq!(&*d["path"], &Value::from("/run/media/x.play"));
+        assert_eq!(&*d["detail"], &Variant::from(""));
+        assert_eq!(&*d["path"], &Variant::from("/run/media/x.play"));
         r.rom = Some(RomJobPart {
             location: "internal".to_owned(),
             from: "ab".repeat(16),
@@ -400,10 +400,10 @@ mod tests {
         });
         let d = r.dict();
         assert_eq!(d.len(), 29);
-        assert_eq!(&*d["location"], &Value::from("internal"));
-        assert_eq!(&*d["from"], &Value::from("ab".repeat(16)));
-        assert_eq!(&*d["bytes_added"], &Value::from(5u64));
-        assert_eq!(&*d["bytes_moved"], &Value::from(7u64));
+        assert_eq!(&*d["location"], &Variant::from("internal"));
+        assert_eq!(&*d["from"], &Variant::from("ab".repeat(16)));
+        assert_eq!(&*d["bytes_added"], &Variant::from(5u64));
+        assert_eq!(&*d["bytes_moved"], &Variant::from(7u64));
         for (key, n) in [
             ("added", 1u32),
             ("duplicates", 2),
@@ -411,7 +411,7 @@ mod tests {
             ("problems", 4),
             ("moved", 6),
         ] {
-            assert_eq!(&*d[key], &Value::from(n), "{key}");
+            assert_eq!(&*d[key], &Variant::from(n), "{key}");
         }
     }
 

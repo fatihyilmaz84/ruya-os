@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
@@ -390,12 +390,12 @@ fn the_inspect_record_has_the_contracts_keys() {
             record.keys()
         );
     }
-    assert_eq!(&*record["verdict"], &Value::from("ok"));
-    assert_eq!(&*record["key_state"], &Value::from("new"));
-    assert_eq!(&*record["tier"], &Value::from("developer"));
+    assert_eq!(&*record["verdict"], &Variant::from("ok"));
+    assert_eq!(&*record["key_state"], &Variant::from("new"));
+    assert_eq!(&*record["tier"], &Variant::from("developer"));
     // The icon role is the vetted 512 px file.
     match &*record["art"] {
-        Value::Dict(d) => {
+        Variant::Dict(d) => {
             let icon: Option<String> = d.get(&"icon").unwrap();
             assert!(icon.unwrap().ends_with("icon-512.webp"));
         }
@@ -484,10 +484,10 @@ fn the_job_record_has_the_contracts_keys() {
             "title"
         ]
     );
-    assert_eq!(&*rec["status"], &Value::from("ok"));
-    assert_eq!(&*rec["percent"], &Value::from(100u32));
-    assert_eq!(&*rec["source"], &Value::from("play"));
-    assert_eq!(&*rec["resumable"], &Value::from(false));
+    assert_eq!(&*rec["status"], &Variant::from("ok"));
+    assert_eq!(&*rec["percent"], &Variant::from(100u32));
+    assert_eq!(&*rec["source"], &Variant::from("play"));
+    assert_eq!(&*rec["resumable"], &Variant::from(false));
 }
 
 #[test]
