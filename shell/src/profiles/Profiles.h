@@ -14,7 +14,7 @@ class DeviceSettings;
 class Input;
 
 // QML face of org.ruyaos.Profiles1. Backend: RUYA_SERVICES picks it (ServicesChoice.h).
-class Profiles : public QObject
+class Profiles : public ProfilesAnswers
 {
     Q_OBJECT
     QML_ELEMENT
@@ -65,6 +65,8 @@ public:
     // Contract: VerifyAdmin. For actions of other services behind an admin PIN (a system
     // rollback). The result arrives as verifyAdminFinished.
     Q_INVOKABLE void verifyAdmin(const QString &adminId, const QString &adminPin);
+    // VerifyAdmin without a PIN: is this admin locked out? No try; the answer is adminLockout, never verifyAdminFinished.
+    Q_INVOKABLE void askAdminLockout(const QString &adminId);
     // Contract: VerifyPin. Checks a profile's PIN for a player who joins; the active profile
     // stays. The result arrives as pinVerified.
     Q_INVOKABLE void verifyPin(const QString &id, const QString &pin = {});
@@ -94,20 +96,6 @@ signals:
     void guestsChanged();
     void activeProfileChanged();
     void availableChanged();
-    // status: see api/dbus/org.ruyaos.Profiles1.xml
-    void switchFinished(const QString &id, const QString &status, int attemptsLeft, int retryAfterSecs);
-    // status: see the XML; `id` is the new profile on "ok". attemptsLeft / retryAfterSecs
-    // accompany "wrong-pin" / "locked-out" (0 when unknown).
-    void createFinished(const QString &status, const QString &id, int attemptsLeft, int retryAfterSecs);
-    void setPinFinished(const QString &id, const QString &status, int attemptsLeft, int retryAfterSecs);
-    void renameFinished(const QString &id, const QString &status, int attemptsLeft, int retryAfterSecs);
-    void deleteFinished(const QString &id, const QString &status, int attemptsLeft, int retryAfterSecs);
-    void verifyAdminFinished(const QString &adminId, const QString &status, int attemptsLeft, int retryAfterSecs);
-    void pinVerified(const QString &id, const QString &status, int attemptsLeft, int retryAfterSecs);
-    // status: "ok", "not-allowed", "full", "failed"; id and number are set on "ok".
-    void guestCreated(const QString &status, const QString &id, int number);
-    // status: "ok", "unknown-profile", "failed".
-    void guestRemoved(const QString &id, const QString &status);
 
 private:
     // RUY-468 (06 §7 "Storage"): a console profile that goes takes its controller profiles in

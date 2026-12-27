@@ -62,7 +62,6 @@ shell/src/play/DBusPlayBackend.cpp | shell/src/session/DBusSessionBackend.cpp | 
 shell/src/play/DBusPlayBackend.cpp | shell/src/store/DBusStoreBackend.cpp | 98  # debt
 shell/src/play/Play.cpp | shell/src/store/Store.cpp | 141  # debt
 shell/src/profiles/DBusProfilesBackend.cpp | shell/src/profiles/DBusProfilesBackend.cpp | 171  # debt
-shell/src/profiles/Profiles.h | shell/src/profiles/ProfilesBackend.h | 82  # debt
 shell/src/session/DBusSessionBackend.cpp | shell/src/storage/DBusStorageBackend.cpp | 114  # debt
 shell/src/storage/DBusStorageBackend.cpp | shell/src/store/DBusStoreBackend.cpp | 112  # debt
 shell/src/storage/DBusStorageBackend.cpp | shell/src/thermal/DBusThermalBackend.cpp | 81  # debt

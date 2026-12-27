@@ -372,11 +372,21 @@ void MockProfilesBackend::verifyAdmin(const QString &adminId, const QString &adm
             emit verifyAdminFinished(adminId, status, attemptsLeft, retryAfterSecs);
         });
     };
+    // An admin without a PIN approves nothing for another profile (service.rs::verify_admin).
     const Entry *admin = find(adminId);
-    if (!admin || admin->info.role != QLatin1String("admin"))
+    if (!admin || admin->info.role != QLatin1String("admin") || admin->pin.isEmpty())
         return reply(QStringLiteral("not-allowed"));
     const Outcome auth = authenticate(adminId, adminPin);
     reply(auth.status, auth.attemptsLeft, auth.retryAfterSecs);
+}
+
+void MockProfilesBackend::askAdminLockout(const QString &adminId)
+{
+    // authenticate() without a PIN is no try.
+    const Entry *admin = find(adminId);
+    const bool approves = admin && admin->info.role == QLatin1String("admin") && !admin->pin.isEmpty();
+    const int secs = approves ? authenticate(adminId, {}).retryAfterSecs : 0;
+    QTimer::singleShot(0, this, [this, adminId, secs] { emit adminLockout(adminId, secs); });
 }
 
 void MockProfilesBackend::verifyPin(const QString &id, const QString &pin)

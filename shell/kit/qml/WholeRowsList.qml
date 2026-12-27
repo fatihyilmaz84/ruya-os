@@ -24,7 +24,16 @@ ListView {
     height: count === 0 ? 0 : scrolls ? fullRows * rowStep - spacing + peek : count * rowStep - spacing
     property int firstRow: 0
     readonly property int peekIndex: scrolls && firstRow + fullRows < count ? firstRow + fullRows : -1
+    // Not while the list is made: the view changes its content's height as `spacing` arrives, and the numbers read here are
+    // then still being worked out (a binding loop, RUY-2310).
+    property bool made: false
+    Component.onCompleted: {
+        made = true
+        keepInView()
+    }
     function keepInView() {
+        if (!made)
+            return
         if (currentIndex < firstRow)
             firstRow = currentIndex
         else if (currentIndex > firstRow + fullRows - 1)
