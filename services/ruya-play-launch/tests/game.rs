@@ -428,7 +428,7 @@ fn an_epoch_rebuild_of_the_prefix_leaves_the_tree_alone() {
     game.manifest["run"]["prefix"]["epoch"] = json!(2);
     game.install_into(&mut os);
     launch(&mut os, &[]).expect("epoch 2");
-    assert_eq!(state(&os).epoch, 2);
+    assert_eq!(state(&os).epoch, Some(2));
     assert_eq!(file(&os, &g("Save/Save1.usa")), "slot 1");
 }
 

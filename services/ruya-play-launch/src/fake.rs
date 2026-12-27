@@ -40,6 +40,8 @@ pub struct FakeOs {
     pub runs: Vec<Command>,
     /// How runs end (first match); unmatched runs exit 0 after one second.
     pub rules: Vec<RunRule>,
+    /// What a run leaves on the disk, by a text of its argv ([`Self::on_run_make`]).
+    pub made_by: BTreeMap<String, Vec<String>>,
     /// Every log line.
     pub lines: RefCell<Vec<String>>,
     /// Paths whose [`LaunchOs::kind`] fails with this error instead of answering (an `EACCES`).
@@ -133,6 +135,13 @@ impl FakeOs {
                 took,
             },
         );
+        self
+    }
+
+    /// A run whose argv contains `needle` makes `files`, one change each, before it ends; one that
+    /// does not end with 0 in time makes the first half of them.
+    pub fn on_run_make(&mut self, needle: &str, files: &[String]) -> &mut Self {
+        self.made_by.insert(needle.to_string(), files.to_vec());
         self
     }
 
@@ -547,6 +556,16 @@ impl LaunchOs for FakeOs {
                     (r.exit, r.took)
                 });
             total += took;
+            let made = self.made_by.iter().find(|(n, _)| line.contains(*n));
+            let mut made = made.map_or_else(Vec::new, |(_, files)| files.clone());
+            if total > timeout || e != Exit::Code(0) {
+                made.truncate(made.len() / 2);
+            }
+            for path in made {
+                self.change()?;
+                self.file(&path, format!("made by {}", cmd.argv[0]));
+                self.unflushed.insert(path);
+            }
             if total > timeout {
                 return Ok((Exit::TimedOut, timeout));
             }

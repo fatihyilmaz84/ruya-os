@@ -4833,13 +4833,13 @@ bash "$here/vm-play-check.sh" bumpbuild "$lp/bb-in.zip" "$lp/bb-none.zip" Progra
 
 # lstate: the launcher's status file (05 section 6.3).
 echo '{"format":1,"epoch":1,"backup_of":null,"setup_done":["first-run"],"setup_failed":null,"runner":{"component":"proton","family":"proton-ge","version":"GE-Proton11-13","source":"system","hash":null}}' > "$lp/state-win.json"
-echo '{"format":1,"epoch":0,"backup_of":null,"setup_done":[],"setup_failed":null,"runner":null}' > "$lp/state-native.json"
+echo '{"format":1,"epoch":null,"backup_of":null,"setup_done":[],"setup_failed":null,"runner":null}' > "$lp/state-native.json"
 echo 'not json' > "$lp/state-bad.json"
 echo '{"format":1,"epoch":1,"backup_of":null,"setup_done":["first-run"],"setup_failed":null,"runner":{"component":"proton","family":"proton-ge","version":"GE-Proton11-13","source":"system","hash":null},"game_build":2}' > "$lp/state-game.json"
 ls_() { bash "$here/vm-play-check.sh" lstate "$1" | tr -d '\r'; }
 [ "$(ls_ "$lp/state-game.json")" = "epoch=1 setup_done=first-run runner=system/proton-ge/GE-Proton11-13 game=2" ] && pass "vm-play-check.sh lstate: the build of the game tree (game_build, RUY-1019)" || fail "lstate (game tree): '$(ls_ "$lp/state-game.json")'"
 [ "$(ls_ "$lp/state-win.json")" = "epoch=1 setup_done=first-run runner=system/proton-ge/GE-Proton11-13" ] && pass "vm-play-check.sh lstate: a system-runner launch" || fail "lstate (windows): '$(ls_ "$lp/state-win.json")'"
-[ "$(ls_ "$lp/state-native.json")" = "epoch=0 setup_done= runner=none" ] && pass "vm-play-check.sh lstate: a native game has no runner" || fail "lstate (native): '$(ls_ "$lp/state-native.json")'"
+[ "$(ls_ "$lp/state-native.json")" = "epoch=none setup_done= runner=none" ] && pass "vm-play-check.sh lstate: a native game has no runner" || fail "lstate (native): '$(ls_ "$lp/state-native.json")'"
 echo '{"format":1,"epoch":0,"backup_of":0,"setup_done":[],"setup_failed":null,"runner":null,"game_build":2}' > "$lp/state-cut.json"
 [ "$(ls_ "$lp/state-cut.json")" = "epoch=0 setup_done= runner=none game=2 backup_of=0" ] && pass "vm-play-check.sh lstate: a pending prefix rebuild (backup_of, RUY-2350)" || fail "lstate (pending rebuild): '$(ls_ "$lp/state-cut.json")'"
 case "$(ls_ "$lp/state-bad.json")" in unreadable:*) pass "vm-play-check.sh lstate: a damaged file is unreadable, not empty" ;; *) fail "lstate (bad): '$(ls_ "$lp/state-bad.json")'" ;; esac
@@ -5140,6 +5140,41 @@ expect_contains "launch-windows cut rebuild step: a rebuild that stays pending F
 expect_contains "launch-windows cut rebuild step: a removed backup FAILs" "$(lwc_run nobackup)" "FAIL: the backup is gone or changed"
 expect_contains "launch-windows cut rebuild step: no save to begin with stops the step" "$(lwc_run nosave)" "rc=1 fail=1"
 grep -qx '    launch_windows_cut "$app" 6 "$data" "$want" || return' "$here/vm-play-check.sh" && pass "launch-windows runs the cut rebuild step" || fail "launch_windows_checks does not call launch_windows_cut"
+# RUY-2351: the Stop while GE-Proton fills a prefix that was deleted, then a start that makes it again.
+lwh_run() { # <good|recorded|late|noline|other>: the step's output, then its exit code
+    local w="$tmp/lwh" m="$1"
+    rm -rf "$w"; mkdir -p "$w/data/.ruya-play" "$w/data/proton/pfx/drive_c"
+    echo '{"epoch": 1, "setup_done": ["first-run"], "runner": {"source": "system", "family": "f", "version": "1"}, "game_build": 5}' > "$w/done.json"
+    cp "$w/done.json" "$w/data/.ruya-play/state.json"
+    (
+        fail=0
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
+        journalctl() { [ "$m" = noline ] || echo "ruya-play-launch: the prefix is complete; the first program in it took 7.0 s"; }
+        sleep() { SECONDS=$((SECONDS + 300)); }
+        start_app() {
+            echo "start $2 proton=$([ -e "$w/data/proton" ] && echo there || echo gone)" >> "$w/log"
+            [ "$m" = late ] || mkdir -p "$w/data/proton/pfx/drive_c"
+            case "$2$m" in
+                7recorded) : ;;
+                7* | 8other) echo '{"epoch": null, "setup_done": []}' > "$w/data/.ruya-play/state.json" ;;
+                *) cp "$w/done.json" "$w/data/.ruya-play/state.json" ;;
+            esac
+        }
+        stop_wait() { echo "stop $2" >> "$w/log"; }
+        expect_exit() { echo "exit $2 $3 $4" >> "$w/log"; }
+        eval "$(sed -n '/^launcher_state() {/,/^}/p; /^up_within() {/,/^}/p; /^stop_half() {/,/^}/p; /^first_program() {/,/^}/p; /^launch_windows_half() {/,/^}/p' "$here/vm-play-check.sh")"
+        launch_windows_half play.x 7 "$w/data" "epoch=1 setup_done=first-run runner=system/f/1 game=5"
+        echo "rc=$? fail=$fail"
+    ) 2>&1 | tr -d '\r'
+}
+got="$(lwh_run good)"
+[ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && echo "$got" | grep -qx "PASS: Proton's extra start took 7.0 s" && [ "$(tr '\n' ',' < "$tmp/lwh/log")" = 'start 7 proton=gone,stop 7,start 8 proton=there,exit 8 600 0 quit,' ] \
+    && pass "launch-windows half prefix step: a Stop with no epoch recorded, then a start that records it, and the time of the extra start" || fail "launch-windows half prefix step: '$got', calls '$(tr '\n' ',' < "$tmp/lwh/log")'"
+expect_contains "launch-windows half prefix step: a half made prefix that is recorded FAILs" "$(lwh_run recorded)" "FAIL: after the Stop the status file says 'epoch=1 "
+expect_contains "launch-windows half prefix step: no prefix within 300 s FAILs" "$(lwh_run late)" "FAIL: no $tmp/lwh/data/proton/pfx/drive_c within 300 s"
+expect_contains "launch-windows half prefix step: a second start that records nothing FAILs" "$(lwh_run other)" "FAIL: the status file after the second start says 'epoch=none "
+expect_contains "launch-windows half prefix step: a journal without the time FAILs" "$(lwh_run noline)" "FAIL: the journal does not say how long"
+grep -qx '    launch_windows_half "$app" 7 "$data" "$want" || return' "$here/vm-play-check.sh" && pass "launch-windows runs the half prefix step" || fail "launch_windows_checks does not call launch_windows_half"
 # RUY-2272 and RUY-2273: the last step of launch-windows against a stubbed world: a game that dies while it loads and
 # says why, then the Stop of a running one. A clock of its own: `date +%s` reads $w/clock, which a Stop moves.
 lwe_run() { # <good|slow|silent|home|chatty|nohelper|undone|noenv>: the step's output, then its exit code
@@ -5207,36 +5242,44 @@ expect_contains "launch-windows end step: a package that undid the variable FAIL
 expect_contains "launch-windows end step: a game without the variables FAILs" "$(lwe_run noenv)" "FAIL: the game has 'no SDL_GAMECONTROLLER_USE_BUTTON_LABELS', want SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0"
 grep -q '"PROTON_DISABLE_HIDRAW", "1"' "$here/../services/ruya-play-launch/src/plan.rs" && grep -q '"SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0"' "$here/../services/ruya-session/src/spawner.rs" && pass "launch-windows wants the two variables the services set" || fail "the services and pad_env_checks disagree on the variables"
 # RUY-2338: the plain Wine step: what is installed, the launch, the registry value as Wine writes system.reg.
-lww_run() { # <good|other|zero|proton|crash>: the step's output, then its exit code
+lww_run() { # <good|other|zero|proton|crash|recorded>: the step's output, then its exit code
     local w="$tmp/lww" m="$1" key='System\\ControlSet001\\Services\\winebus' value=00000001
-    rm -rf "$w"; mkdir -p "$w/state/incoming" "$w/work" "$w/data/prefix" "$w/data/.ruya-play"
+    rm -rf "$w"; mkdir -p "$w/state/incoming" "$w/work" "$w/data/.ruya-play"
     [ "$m" = other ] && key='System\\ControlSet001\\Services\\winebusx'
     [ "$m" = zero ] && value=00000000
     printf '%s\n' 'WINE REGISTRY Version 2' '' '[Software\\Wine] 1766000000' '"DisableHidraw"=dword:00000007' '' "[$key] 1766000000" '#time=1dc0000000000' \
-        '"Description"="Wine HID bus driver"' "\"DisableHidraw\"=dword:$value" '' > "$w/data/prefix/system.reg"
+        '"Description"="Wine HID bus driver"' "\"DisableHidraw\"=dword:$value" '' > "$w/system.reg"
     if [ "$m" = proton ]; then got=proton-ge; else got=wine; fi
-    echo "{\"epoch\": 1, \"setup_done\": [\"first-run\"], \"runner\": {\"source\": \"system\", \"family\": \"$got\", \"version\": \"11.0\"}}" > "$w/data/.ruya-play/state.json"
+    echo "{\"epoch\": 1, \"setup_done\": [\"first-run\"], \"runner\": {\"source\": \"system\", \"family\": \"$got\", \"version\": \"11.0\"}}" > "$w/done.json"
     (
         fail=0; state="$w/state"; work="$w/work"
         ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
-        journalctl() { echo "ruya-play-launch: the prefix is not kept off hidraw: the registry step ended with code 1"; }
+        journalctl() { echo "ruya-play-launch: the prefix is complete; the first program in it took 41.5 s"; }
         install() { cp "$3" "$4"; }
         install_wait() { python3 -c 'import json, sys, zipfile; m = json.loads(zipfile.ZipFile(sys.argv[1]).read("play.json")); c = m["components"]; print("install", m["build"], m["run"]["runner"], m["run"]["component"], len(c), c[0]["id"], c[0]["type"], c[0]["source"], m["run"]["command"][0])' "$1" | tr -d '\r' >> "$w/log"; echo ok; }
-        start_app() { echo "start $2" >> "$w/log"; }
+        # The first start is stopped with a half made prefix, the second one completes it.
+        start_app() {
+            echo "start $2" >> "$w/log"
+            mkdir -p "$w/data/prefix/drive_c"
+            if [ "$2" = 9 ] && [ "$m" != recorded ]; then echo '{"epoch": null}' > "$w/data/.ruya-play/state.json"; return; fi
+            cp "$w/done.json" "$w/data/.ruya-play/state.json"; cp "$w/system.reg" "$w/data/prefix/"
+        }
+        stop_wait() { echo "stop $2" >> "$w/log"; }
         expect_exit() { echo "exit $2 $4" >> "$w/log"; [ "$m" != crash ]; }
-        eval "$(sed -n '/^patch_manifest() {/,/^}/p; /^launcher_state() {/,/^}/p; /^winebus_value() {/,/^}/p; /^launch_windows_wine() {/,/^}/p' "$here/vm-play-check.sh")"
+        eval "$(sed -n '/^patch_manifest() {/,/^}/p; /^launcher_state() {/,/^}/p; /^winebus_value() {/,/^}/p; /^up_within() {/,/^}/p; /^stop_half() {/,/^}/p; /^first_program() {/,/^}/p; /^launch_windows_wine() {/,/^}/p' "$here/vm-play-check.sh")"
         launch_windows_wine play.x "$lwe_pkg" 9 8 "$w/data"
         echo "rc=$? fail=$fail"
     ) 2>&1 | tr -d '\r'
 }
 got="$(lww_run good)"
-[ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && echo "$got" | grep -qx 'PASS: the prefix has WineBus DisableHidraw=1' && [ "$(tr '\n' ',' < "$tmp/lww/log")" = 'install 8 wine wine 1 wine wine system ${game}/Program/check.exe,start 9,exit 9 0 quit,' ] \
-    && pass "launch-windows Wine step: a good world passes: the sample on the OS's Wine, the value in its prefix" || fail "launch-windows Wine step: '$got', calls '$(tr '\n' ',' < "$tmp/lww/log")'"
-expect_contains "launch-windows Wine step: the value under another key FAILs, quoting the launcher" "$(lww_run other)" "FAIL: WineBus DisableHidraw is 'not there' in $tmp/lww/data/prefix/system.reg: ruya-play-launch: the prefix is not kept off hidraw"
+[ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && echo "$got" | grep -qx 'PASS: the prefix has WineBus DisableHidraw=1' && echo "$got" | grep -qx 'PASS: Wine filled the prefix within 41.5 s' && [ "$(tr '\n' ',' < "$tmp/lww/log")" = 'install 8 wine wine 1 wine wine system ${game}/Program/check.exe,start 9,stop 9,start 10,exit 10 0 quit,' ] \
+    && pass "launch-windows Wine step: a good world passes: the sample on the OS's Wine, a Stop, then the value in its prefix" || fail "launch-windows Wine step: '$got', calls '$(tr '\n' ',' < "$tmp/lww/log")'"
+expect_contains "launch-windows Wine step: a half made prefix that is recorded FAILs" "$(lww_run recorded)" "FAIL: after the Stop the status file says 'epoch=1 "
+expect_contains "launch-windows Wine step: the value under another key FAILs" "$(lww_run other)" "FAIL: WineBus DisableHidraw is 'not there' in $tmp/lww/data/prefix/system.reg"
 expect_contains "launch-windows Wine step: the value 0 FAILs" "$(lww_run zero)" "FAIL: WineBus DisableHidraw is 'dword:00000000'"
 expect_contains "launch-windows Wine step: a launch on Proton FAILs" "$(lww_run proton)" "want the runner system/wine"
 expect_contains "launch-windows Wine step: a crash stops the step" "$(lww_run crash)" "rc=1"
-grep -q '"DisableHidraw",' "$here/../services/ruya-play-launch/src/plan.rs" && grep -q '"the prefix is not kept off hidraw: ' "$here/../services/ruya-play-launch/src/lib.rs" && grep -qF 'launch_windows_wine "$app" "$work/launchwindows-next.play.zip" 10 "$((next + 3))" "$data"' "$here/vm-play-check.sh" \
+grep -q '"DisableHidraw",' "$here/../services/ruya-play-launch/src/plan.rs" && grep -q '"the prefix is complete; the first program in it took ' "$here/../services/ruya-play-launch/src/lib.rs" && grep -qF 'launch_windows_wine "$app" "$work/launchwindows-next.play.zip" 12 "$((next + 3))" "$data"' "$here/vm-play-check.sh" \
     && pass "launch-windows runs the Wine step, on the names the launcher uses" || fail "the launcher and launch_windows_wine disagree, or the step is not called"
 got="$(lwe_run nohelper)"
 echo "$got" | grep -q '^NOTE: no winedevice.exe' && [ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && pass "launch-windows end step: a start without the pad helper is a NOTE, not a proof" || fail "launch-windows end step: no helper: '$got'"
