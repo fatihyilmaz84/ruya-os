@@ -482,25 +482,7 @@
 <context>
     <name>RomJobRow</name>
     <message>
-        <location filename="../qml/RomJobRow.qml" line="+41"/>
-        <source>To this console</source>
-        <comment>A row&apos;s title: where games are moved to</comment>
-        <translation>To this console</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>To the USB drive</source>
-        <comment>A row&apos;s title: where games are moved to</comment>
-        <translation>To the USB drive</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>To %1</source>
-        <comment>A row&apos;s title: the drive games are moved to</comment>
-        <translation>To %1</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location filename="../qml/RomJobRow.qml" line="+42"/>
         <location line="+72"/>
         <source>%1 %</source>
         <comment>A job&apos;s progress in percent</comment>

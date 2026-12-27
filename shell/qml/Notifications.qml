@@ -288,12 +288,16 @@ QtObject {
     // it is no interruption and shows at once over an app with "Don't interrupt games" on; not `urgency:
     // "critical"`, which means the system is at risk), and `subject`: the part of `text` that is a name from
     // outside, which the toast shortens when the line is too narrow (use showNamed); `detailSubject`: the same of `detail`.
+    // `only`: "item" shows no toast (another one has just said it), "toast" keeps no item; else both.
     function show(text, kind, iconText, iconName, detail, options) {
         const k = normalKind(kind)
         const o = options ?? {}
         if (!sourceOn(o.source ?? "system", o.appId))
             return                      // a source turned off makes no toast and keeps no item (RUY-414)
-        keep("", text, k, iconName, detail, o)
+        if (o.only !== "toast")
+            keep("", text, k, iconName, detail, o)
+        if (o.only === "item")
+            return
         const link = linkFooter(o.actions)
         enqueue({ text: text, kind: k, iconText: iconText ?? "", iconName: iconName ?? "",
                   detail: detail ?? "", footer: link, footerAction: "", footerIcon: link !== "" ? "notifications" : "",

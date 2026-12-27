@@ -532,6 +532,7 @@ Item {
             // RUY-2298: a move and a check have words of their own, whatever their phase.
             verify(ImportWords.line("copy", 1200000000, 7800000000, 0, 300, "rom-move").startsWith("Moving games · " + Format.bytes(1200000000)))
             compare(ImportWords.line("scan", 0, 0, 0, 0, "rom-check"), "Looking for games")
+            compare(["internal", "a", "b"].map((l, i) => ImportWords.goesTo(l, ["", "", "SANDISK"][i])), ["To this console", "To the USB drive", "To SANDISK"])
         }
 
         // The guide's page (docs/developers/cover-cards.md) is this file.

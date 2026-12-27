@@ -332,6 +332,7 @@ void MockGameDataBackend::reset()
     m_drives.clear();
     m_driveFacts.clear();
     m_check.clear();
+    m_move.clear();
     m_locations.clear();
     m_locationCount = 0;
     m_free = 64 * 1024 * MiB;
@@ -990,6 +991,9 @@ void MockGameDataBackend::move(quint64 call, const QVariantMap &filter, const QS
                 refuse(record, QStringLiteral("no-space"));
             }
         }
+        const QList<QVariantMap> more = recordList(m_move.value(QStringLiteral("problems")));
+        counts.problems += m_move.value(QStringLiteral("total"), more.size()).toUInt();
+        problems = (problems + more).mid(0, MaxProblems);
         if (tally.entries > 0) {
             counts.moved = quint32(going.size());
             job = QStringLiteral("job-%1").arg(++m_jobCount);
@@ -1011,7 +1015,10 @@ void MockGameDataBackend::move(quint64 call, const QVariantMap &filter, const QS
                 m_steps.append({at(finished, QStringLiteral("ok"), QString(), bytes, counts), going.mid(firstBatch.size())});
                 m_jobProblems.insert(job, problems);
             } else {
-                m_steps.append({at(finished, QStringLiteral("failed"), m_jobFailure, bytes * 15 / 100), {}});
+                JobCounts failed;
+                failed.problems = quint32(more.size());
+                m_steps.append({at(finished, QStringLiteral("failed"), m_jobFailure, bytes * 15 / 100, failed), {}});
+                m_jobProblems.insert(job, more);
             }
             m_jobTarget = location;
             startJob(owner, at(running, QString(), QString(), 0),

@@ -512,38 +512,19 @@ SettingsPane {
         card().openRemove(location, name, gamesToRemove(location))
     }
 
-    // What the check of a drive did not add: the import sheet's result view.
-    property var shownResult: ({ job: null, drive: "" })
-    property Item resultReturn: null
+    // What the check of a drive did not add.
     function showResult(location) {
         const job = GameDrives.result(location)
-        if (!job)
-            return
-        shownResult = { job: job, drive: driveLabel(location) }
-        resultReturn = Window.activeFocusItem
-        resultSlot.active = true
-        const sheet = resultSlot.item as ImportSheet
-        sheet.shown = true
-        sheet.present()
-    }
-    function closeResult() {
-        (resultSlot.item as ImportSheet).shown = false
-        const back = resultReturn
-        resultReturn = null
-        if (back && back.visible && back.enabled)
-            back.forceActiveFocus()
-        else
-            pane.forceActiveFocus()
+        if (job)
+            resultSheet.open(job.id)
     }
 
-    component Slot: Loader {
+    Loader {
+        id: cardSlot
         parent: pane.overlay
         width: parent ? parent.width : 0
         height: parent ? parent.height : 0
         active: false
-    }
-    Slot {
-        id: cardSlot
         sourceComponent: Component {
             GameDriveCard {
                 id: driveCard
@@ -560,17 +541,11 @@ SettingsPane {
             }
         }
     }
-    Slot {
-        id: resultSlot
-        sourceComponent: Component {
-            ImportSheet {
-                objectName: "storageResultSheet"
-                u: pane.u
-                request: ({ request: "check-result", seq: 1, app: "", profile: Profiles.activeProfile, local: true,
-                            result: pane.shownResult.job, drive: pane.shownResult.drive })
-                onEnded: pane.closeResult()
-            }
-        }
+    JobResultSheet {
+        id: resultSheet
+        parent: pane.overlay
+        u: pane.u
+        owner: pane
     }
 
     // The volume whose menu was opened last, "" once that drive went: the next one can have its id (Storage.volumeGone).

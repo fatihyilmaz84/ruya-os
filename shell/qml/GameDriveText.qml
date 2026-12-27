@@ -3,9 +3,9 @@ import QtQuick
 import RuyaShell
 
 // The words about games on a drive (04 §5.18, `docs/design/rom-drives/README.md` "Copy"): one sentence for every code of
-// GameData1's LocationDrives, AddLocation, RemoveLocation and JobProblems (of a check) and for how a check ended. The one
-// mapping: the Storage pane, GameDriveCard, an app's drive list, the toasts and the result sheet read it, and never show a code
-// themselves.
+// GameData1's LocationDrives, AddLocation, RemoveLocation and JobProblems and for how a move or a check ended. The one
+// mapping: the Storage pane, GameDriveCard, an app's drive list, the toasts, the notifications and the result sheet read it, and
+// never show a code themselves.
 QtObject {
     // A drive's name in a sentence of its own: plain text from outside, capped; a drive without a label has a stand-in.
     function driveName(label) {
@@ -275,8 +275,56 @@ QtObject {
         return ""
     }
 
-    // Why a check ended before it was done, of a Job record; "" for one that ended "ok" (the ROM Manager says the same words).
+    // Why a move left a game where it was, as problem(). `drive` is where it goes (GameDrives.driveOf).
+    function notMoved(code, job, drive) {
+        switch (code) {
+        case "no-space": return job.location === "internal" ? qsTr("There was no room left on this console.")
+            : drive.label === "" ? qsTr("There was no room left on the drive.") : qsTr("There was no room left on %1.").arg(drive.name)
+        case "too-big": return qsTr("This drive can't hold files over 4 GB.")
+        case "name-not-allowed": return qsTr("A file name can't be used on a drive.")
+        case "source-changed": return qsTr("Its files changed since it was added. Delete it, then import it again.")
+        case "changed": return qsTr("This game was changed meanwhile. Try again.")
+        case "in-use": return qsTr("It was open, so it stayed where it is.")
+        case "copy-failed": return qsTr("It could not be copied. Try again.")
+        case "drive-gone": return qsTr("The drive was unplugged.")
+        case "drive-read-only": return qsTr("The drive can't be written to.")
+        }
+        return ""
+    }
+
+    // ---- how a move or a check ended: a finished Job record of GameData.jobs ----
+    function isMove(job) {
+        return job.kind === "rom-move"
+    }
+    // The games it moved or added; after a stop or a failure at least so many.
+    function doneBy(job) {
+        return isMove(job) ? job.moved : job.added
+    }
+    // Why it ended before it was done; "" for one that ended "ok" (the ROM Manager says the same words).
     function ended(job) {
-        return job.state === "finished" ? ImportWords.ended("rom-check", job.status, job.reason, job.added) : ""
+        return job.state === "finished" ? ImportWords.ended(job.kind, job.status, job.reason, doneBy(job)) : ""
+    }
+    // The title of its result and of its notification, and their kind ("success", "info" or "warning").
+    function resultTitle(job) {
+        if (job.status !== "ok")
+            return isMove(job) ? qsTr("The move did not finish") : qsTr("The search did not finish")
+        if (isMove(job))
+            return job.moved > 0 ? qsTr("%n game(s) moved", "", job.moved) : qsTr("No games moved")
+        return job.added > 0 ? qsTr("%n game(s) added", "", job.added) : qsTr("No games added")
+    }
+    function resultKind(job) {
+        return job.status === "ok" ? (doneBy(job) > 0 ? "success" : "info") : job.status === "cancelled" ? "info" : "warning"
+    }
+    // "To SANDISK", of a check "SANDISK".
+    function resultPlace(job, drive) {
+        return isMove(job) ? ImportWords.goesTo(job.location, drive.label === "" ? "" : drive.name) : drive.name
+    }
+    // Under the title of its notification: "To SANDISK · 4 not moved", or why it ended early.
+    function resultNote(job, drive) {
+        if (job.status !== "ok")
+            return ended(job)
+        const left = job.problems === 0 ? "" : isMove(job) ? qsTr("%n not moved", "Games that a move left where they were", job.problems)
+                                                           : qsTr("%n not added", "Games that a search found and could not add", job.problems)
+        return [resultPlace(job, drive), left].filter(t => t !== "").join(" · ")
     }
 }

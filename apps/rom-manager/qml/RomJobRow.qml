@@ -38,9 +38,7 @@ SettingControl {
     readonly property bool failed: !running && model.status !== "ok" && model.status !== "cancelled"
     // The drive, or where a move goes, running or ended.
     readonly property string title: model.kind !== "rom-move" ? settings.nameOf(isImport ? "" : model.location, model.title)
-        : model.location === "internal" ? qsTr("To this console", "A row's title: where games are moved to")
-        : model.title === "" ? qsTr("To the USB drive", "A row's title: where games are moved to")
-        : qsTr("To %1", "A row's title: the drive games are moved to").arg(model.title)
+        : ImportWords.goesTo(model.location, model.title)
     readonly property string percentText: running && !scanning && model.bytesTotal > 0 ? qsTr("%1 %", "A job's progress in percent").arg(model.percent) : ""
     readonly property string line: running ? runningLine() : endedLine()
     readonly property string glyph: running ? "usb" : failed ? "warning" : model.status === "ok" ? "check_circle" : "info"

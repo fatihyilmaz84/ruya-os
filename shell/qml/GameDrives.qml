@@ -18,6 +18,7 @@ import RuyaShell
 //   locationOn(volume)      the id of the location on a volume, "" for none
 //   holder(volume)          the same for the shell's own use, whoever is signed in
 //   nameOf(location)        the drive's name in a sentence, with its size when another drive for games has the same one
+//   driveOf(job)            the drive of a move or a check: { name, label }, also when it is no longer used for games
 //   pulled(volume, location)  the drive of a location went without an eject
 //   whoHas(held, games, profile)  which running apps have one of `games` open
 //   record(location)        its ListLocations record, or undefined
@@ -41,6 +42,10 @@ import RuyaShell
 //   mayStop(job), stop(job, quiet)  `quiet`: whoever stops it says how it ended, and there is no toast for that
 //   stopRefused(job)        CancelJob of the job with this id failed; the toast is shown here
 //
+// The end of a move and of a check is a notification for the profile that started it, once (02 §1.12): of each job this shell has
+// seen running, whoever asked for it. When that profile is not signed in it waits until it is; GameData.jobs has it meanwhile. An
+// end that no shell saw is not told, and one the player stopped has the toast of that alone.
+//
 // A volume's id is a place that the next drive can get (Storage.volumeGone): what is known by it is forgotten when its drive
 // goes, so a location is then away, whatever is plugged in there. An answer is therefore told by its token, never by the
 // volume's id, and an ask whose drive went has no volume any more. Toasts are for the profile that asked, and only while it
@@ -62,7 +67,9 @@ QtObject {
     property var asks: []
     property var comingBack: []         // the locations of `returning`
     property var unsettled: []          // back before the library had said a word of the pull: a list that misses them is of then
-    property var watched: []            // checks whose end is told: { job, by, name, stop, quiet }, `stop` the CancelJob call or 0
+    property var watched: []            // jobs somebody asked for or stopped here: { job, by, name, stop }, `stop` the CancelJob call or 0
+    // The moves and checks seen running, by id: "runs", "quiet" (stopped by who says how it ends: no toast) or "told".
+    property var seen: ({})
     property var settled: ({})          // ids of checks that have nothing more to tell
 
     signal changed()
@@ -195,6 +202,10 @@ QtObject {
     function sizeTailOf(location) {
         return GameDriveText.sizeTail(named(location), locations)
     }
+    function driveOf(job) {
+        const used = record(job.location) !== undefined
+        return { name: used ? nameOf(job.location) : GameDriveText.driveName(job.title), label: used ? named(job.location).name : job.title }
+    }
     function named(location) {
         const now = Storage.volumes.find(v => v.id === volumeOf[location])
         const known = record(location)
@@ -272,8 +283,7 @@ QtObject {
             if (asked.volume !== "")
                 volumeOf = Object.assign({}, volumeOf, { [location]: asked.volume })
             if (job !== "") {
-                watched = watched.concat([{ job: job, by: asked.by, name: asked.name, stop: 0, quiet: false }])
-                tellEnds()                  // it can be over by now
+                watched = watched.concat([{ job: job, by: asked.by, name: asked.name, stop: 0 }])
             } else {
                 settle(location)            // nothing is on the drive that the library does not have
                 if (asked.how === "look")
@@ -282,6 +292,7 @@ QtObject {
         } else if (!asked.held && stillHere(asked)) {
             sayRefusal(asked.how, asked.name, told)
         }
+        tellEnds()                          // it can be over by now
         changed()
         answered(call, told, job)
     }
@@ -343,21 +354,57 @@ QtObject {
     }
     function stop(job, quiet) {
         if (!watched.some(w => w.job === job.id && w.stop !== 0))       // asked already
-            watched = watched.concat([{ job: job.id, by: Profiles.activeProfile, name: "", stop: GameData.cancelJob(job.id), quiet: false }])
+            watched = watched.concat([{ job: job.id, by: Profiles.activeProfile, name: "", stop: GameData.cancelJob(job.id) }])
         if (quiet)
-            watched = watched.map(w => w.job === job.id ? Object.assign({}, w, { quiet: true }) : w)
+            mark(job.id, "quiet")
     }
-    // The checks somebody waits for that are over: what was stopped, and a search that found nothing. Anything else has a row.
+    function mark(id, how) {
+        seen = Object.assign({}, seen, { [id]: how })
+    }
     function tellEnds() {
+        const now = {}
+        for (const job of GameData.jobs.filter(j => j.kind === "rom-move" || j.kind === "rom-check")) {
+            if (job.state !== "finished" || seen[job.id] !== undefined)
+                now[job.id] = seen[job.id] ?? "runs"
+        }
+        seen = now
+        answerAskers()
+        for (const job of GameData.jobs) {
+            const how = seen[job.id]        // read here: telling one can come back into this function
+            if (job.state !== "finished" || how === undefined || how === "told")
+                continue
+            if (job.status !== "cancelled" && !(job.mine && canTell()))
+                continue
+            mark(job.id, "told")
+            if (job.status !== "cancelled")
+                sayEnd(job, how === "quiet" || job.reason === "drive-gone")      // the pull has told that one (GameDriveAway)
+        }
+    }
+    // The list is what the service says, the profile's notifications are read (its settings with them), and no answer is on its
+    // way that may say the same.
+    function canTell() {
+        return GameData.known && NotificationCentre.loaded && NotificationCentre.profile === Profiles.activeProfile
+               && !asks.some(a => a.how === "add" || a.how === "look")
+    }
+    function sayEnd(job, quietly) {
+        const drive = driveOf(job)
+        Notifications.show(GameDriveText.resultTitle(job), GameDriveText.resultKind(job), "", "usb", GameDriveText.resultNote(job, drive),
+                           { source: "devices", actions: [{ id: "result:" + job.id, label: qsTr("Details") }], only: quietly ? "item" : "",
+                             detailSubject: job.status === "ok" && job.location !== "internal" && drive.label !== "" ? drive.name : "" })
+    }
+    // Who asked for a search that brought nothing, or stopped a job, is told so at once, in a toast of its own.
+    function answerAskers() {
         const over = watched.map(w => ({ told: w, job: GameData.job(w.job) })).filter(e => e.job.state === "finished")
         if (over.length === 0)
             return
         watched = watched.filter(w => !over.some(e => e.told === w))
-        for (const { told, job } of over.filter(e => !e.told.quiet)) {
-            if (told.stop === 0 && job.status === "ok" && job.added === 0 && job.problems === 0)
+        for (const { told, job } of over.filter(e => seen[e.job.id] !== "quiet")) {
+            if (told.stop === 0 && job.status === "ok" && job.added === 0 && job.problems === 0 && stillHere(told)) {
+                mark(job.id, "told")
                 sayNothingNew(told)
-            else if (told.stop !== 0 && job.status === "cancelled" && stillHere(told))
-                Notifications.show(GameDriveText.ended(job), "info", "", "usb", "", { answersPlayer: true })
+            }
+            if (told.stop !== 0 && job.status === "cancelled" && stillHere(told))
+                Notifications.show(GameDriveText.ended(job), "info", "", "usb", "", { answersPlayer: true, only: "toast" })
         }
     }
 
@@ -418,6 +465,7 @@ QtObject {
                 self.readLocations()
         }
         function onJobsChanged() { self.tellEnds() }
+        function onKnownChanged() { self.tellEnds() }
         function onAddLocationFinished(call, status, location, job) { self.added(call, status, location, job) }
         function onRemoveLocationFinished(call, status) { self.removed(call, status) }
         function onMoveFinished(call, status, job) { self.moved(call, status, job) }
@@ -426,6 +474,8 @@ QtObject {
             if (!asked || status === "ok")
                 return
             self.watched = self.watched.filter(w => w !== asked)
+            if (self.seen[asked.job] === "quiet")
+                self.mark(asked.job, "runs")
             if (status === "not-found") {   // it ended, and is no longer kept: the list says so
                 GameData.refreshJobs()
                 return
@@ -435,6 +485,10 @@ QtObject {
                                    "warning", "", "", NamedToasts.tryAgain, { answersPlayer: true })
             self.stopRefused(asked.job)
         }
+    }
+    property Connections centre: Connections {
+        target: NotificationCentre
+        function onItemsChanged() { self.tellEnds() }       // the first list of the profile that signed in
     }
     property Connections library: Connections {
         target: Library

@@ -79,7 +79,7 @@ QtObject {
         if (own.length === 0)
             return (item?.appId ?? "") === "" ? [] : [{ id: "", label: qsTr("Open"), icon: "play_arrow" }]
         // An app's action has no glyph: only its words say what it does.
-        const glyph = id => item.source === "app" ? "" : id === "restart" ? "restart_alt" : id.startsWith("settings:") ? "settings" : ""
+        const glyph = id => item.source === "app" ? "" : id === "restart" ? "restart_alt" : id.startsWith("settings:") ? "settings" : id.startsWith("result:") ? "info" : ""
         return own.map(a => ({ id: a.id, label: a.label, icon: glyph(a.id) }))
     }
     function runAction(item, index) {
