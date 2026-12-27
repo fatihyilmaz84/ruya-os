@@ -759,7 +759,8 @@ FocusScope {
         x: glass.x + sheet.padding
         y: glass.y + sheet.padding
         width: glass.width - 2 * sheet.padding
-        spacing: (sheet.tight ? Theme.spaceS : Theme.spaceL) * sheet.u
+        // "why" is the fullest view: its title stands closer.
+        spacing: (sheet.why ? Theme.spaceXs : sheet.tight ? Theme.spaceS : Theme.spaceL) * sheet.u
 
         // The drive and what the scan found.
         Item {
