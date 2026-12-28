@@ -215,6 +215,13 @@ probe.monitor_bodies(monitored.splitlines(True), "ForeignInput", seen)
 check("monitor_bodies reads each ForeignInput's strings and skips other members",
       seen == [("usb-1234-5679-0123456789ab", "press"), ("usb-1234-5679-0123456789ab", "player-guide")], seen)
 
+# RUY-463: the signals that reach the probe's own connection, also those that waited while it called.
+bus = probe.Bus.__new__(probe.Bus)
+waiting = [(4, {3: "TestInput"}, b""), (2, {}, b""), (4, {3: "UserActive"}, b"")]
+bus.next_message = lambda timeout: waiting.pop(0) if waiting else None
+got = probe.members_heard(bus, 0.1)
+check("members_heard lists the signals and skips a reply", got == ["TestInput", "UserActive"], got)
+
 real_bus_class = probe.Bus
 bus = fake_bus([message(4, "TestInput"), message(4, "NameOwnerChanged"), message(2, reply_to=2), message(4, "UserActive")])
 probe.Bus = lambda: bus

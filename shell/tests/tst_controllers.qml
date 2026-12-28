@@ -702,6 +702,55 @@ Item {
             verify(find("buttonTestKeys").activeFocus)
         }
 
+        // RUY-463: under the Hub the test stops; what was held is not lit, what was tried stays.
+        function test_the_hub_over_the_button_test_stops_it_until_it_closes() {
+            openTest(ds)
+            Input.mockTestInput(ds, "south", 1, "raw:pad:1:304")
+            tryCompare(find("padCtl_south"), "look", "held")
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open, 2000, "the Hub opens over the page")
+            tryVerify(() => !Input.mockTestRunning(ds), 2000, "the stream stops")
+            compare(find("padCtl_south").look, "tried", "not lit any more")
+            Input.mockTestInput(ds, "east", 1, "raw:pad:1:305")          // nothing reads the pad now
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => !find("systemPanel").open, 2000)
+            tryVerify(() => Input.mockTestRunning(ds), 2000, "and starts again on return")
+            tryVerify(() => find("buttonTestKeys").activeFocus, 2000, "the test has the focus again")
+            compare(find("padCtl_east").look, "idle")
+            compare(find("padCtl_south").look, "tried")
+            Input.mockTestInput(ds, "north", 1, "raw:pad:1:307")
+            tryCompare(find("padCtl_north"), "look", "held")
+        }
+
+        // RUY-463: a page about the pad and Devices1's own toast both see it leave: one says so.
+        function test_a_matched_pad_going_from_its_page_gives_one_toast() {
+            const toasts = find("controllerToasts")
+            toasts.debounceMs = 50
+            addMatchedPad()
+            tryVerify(() => "AA:00:00:00:00:04" in toasts.shown, 2000, "Devices1's pad was announced")
+            openController(tc.wc)
+            clearToasts()
+            Input.mockRemoveDevice(tc.wc)
+            Bluetooth.mockGamepad(false, "AA:00:00:00:00:04", "Wireless Controller", "playstation", "bluetooth")
+            tryCompare(tc.shell, "currentPage", "settings")
+            tryVerify(() => toasts.waiting.length === 0, 2000, "Devices1's departure was handled")
+            compare(toastTexts().filter(t => t.indexOf("disconnected") >= 0),
+                    ["Controller disconnected / Wireless Controller"])
+        }
+
+        // RUY-463: Devices1's battery is the one the status cluster shows, so it is the one shown here too.
+        function test_a_matched_pad_shows_devices1s_battery_and_an_unmatched_one_input1s() {
+            addMatchedPad()
+            const shown = () => ControllerPads.controllers().find(p => p.id === tc.wc).percent
+            tryVerify(() => ControllerPads.hubPads().some(p => p.btId !== "" && p.percent >= 0), 2000)
+            const devices1 = ControllerPads.hubPads().find(p => p.id === "aa:00:00:00:00:04").percent
+            Input.mockAddDevice({ id: tc.wc, name: "Wireless Controller", family: "playstation", model: "dualsense",
+                                  connection: "bluetooth", battery: devices1 - 7 })
+            tryVerify(() => Input.devices.some(d => d.id === tc.wc && d.battery === devices1 - 7), 2000)
+            compare(shown(), devices1)
+            compare(ControllerPads.controllers().find(p => p.id === ds).percent, 62, "Devices1 does not know it")
+        }
+
         function test_two_idle_minutes_end_the_test() {
             openTest(ds)
             Input.mockEndTest(ds, "idle")

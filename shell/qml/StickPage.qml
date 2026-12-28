@@ -25,65 +25,32 @@ PadControlsPage {
     // The stick's position from the stream, -1..1 (y down, as the pad sends it).
     property real stickX: 0
     property real stickY: 0
-    // The pad whose stream runs ("" none).
-    property string testingId: ""
     PadGone { id: padGone; page: page; padId: page.padId }
     readonly property bool gone: padGone.gone
 
-    Component.onCompleted: {
-        GameControls.show(padId)
-        followPad()
-    }
-    Component.onDestruction: stopStream()
-    onPadChanged: followPad()
+    Component.onCompleted: GameControls.show(padId)
+    onCoveredChanged: if (covered) centre()
 
-    function followPad() {
-        const id = pad ? pad.id : ""
-        if (id === testingId || gone)
-            return
-        stopStream()
+    function centre() {
         stickX = 0
         stickY = 0
-        testingId = id
-        if (id !== "")
-            Input.startTest(id, page.holdsStick)
-    }
-    function stopStream() {
-        if (testingId !== "")
-            Input.stopTest(testingId)
-        testingId = ""
-    }
-    // The service runs a test in "shell" and in "overlay" (a game held behind Home, RUY-611).
-    readonly property bool testRoute: Input.route === "shell" || Input.route === "overlay"
-    function restart() {
-        if (!gone && testingId !== "" && page.testRoute)
-            Input.startTest(testingId, page.holdsStick)
     }
 
-    Connections {
-        target: Input
-        function onTestInput(deviceId, input, value, source) {
-            if (deviceId !== page.testingId || page.gone)
-                return
+    PadTest {
+        id: stream
+        padId: page.gone || !page.pad ? "" : page.pad.id
+        holdLeftStick: page.holdsStick
+        covered: page.covered
+        onPadIdChanged: page.centre()
+        onInput: (input, value, source) => {
             const v = Math.max(-1, Math.min(1, value / 32767))
             if (input === page.side + "_x")
                 page.stickX = v
             else if (input === page.side + "_y")
                 page.stickY = v
         }
-        function onTestEnded(deviceId, reason) {
-            // The service ended it (idle, a route change that is over): start it again.
-            if (deviceId === page.testingId && reason !== "stopped" && reason !== "gone")
-                Qt.callLater(page.restart)
-        }
-        function onRouteChanged() {
-            if (page.testRoute)
-                Qt.callLater(page.restart)
-        }
-        function onServiceOwnedChanged() {
-            if (Input.serviceOwned)
-                Qt.callLater(page.restart)
-        }
+        // Nothing for 2 minutes: the preview stays live.
+        onEnded: reason => { if (reason === "idle") stream.sync() }
     }
 
     // Saved: the stick's reset says so.

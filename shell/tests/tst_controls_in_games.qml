@@ -1264,6 +1264,44 @@ Item {
             tryVerify(() => !Input.mockTestRunning(ds), 2000, "the stream stops when the page closes")
         }
 
+        // RUY-463: one rule for every reader of the stream (PadTest): covered, it stops.
+        function test_the_hub_over_the_stick_page_stops_the_stream_until_it_closes() {
+            openStick("left")
+            tryVerify(() => Input.mockTestRunning(ds), 2000)
+            Input.mockTestInput(ds, "left_x", 32767, "raw:pad:3:0")
+            tryCompare(find("stickReadout"), "text", "In 1.00 · Out 1.00")
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open, 2000)
+            tryVerify(() => !Input.mockTestRunning(ds), 2000, "the stream stops under the Hub")
+            tryCompare(find("stickReadout"), "text", "In 0.00 · Out 0.00")
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => !find("systemPanel").open, 2000)
+            tryVerify(() => Input.mockTestRunning(ds), 2000, "and starts again on return")
+            verify(Input.mockTestHoldsLeftStick(ds))
+            tryVerify(() => find("rowInner").activeFocus, 2000)
+        }
+
+        // RUY-463: Guide does not open the Hub over a dialog, but the power card (Guide held) comes over the capture.
+        function test_a_covered_capture_reads_nothing_and_waits() {
+            openRemap()
+            openCapture("south")
+            const dialog = find("remapCapture")
+            tc.shell.openPowerCard()
+            tryVerify(() => !Input.mockTestRunning(ds), 2000, "the stream stops")
+            const left = dialog.remaining
+            wait(200)
+            compare(dialog.remaining, left, "the 5 s wait")
+            verify(dialog.shown)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => Input.mockTestRunning(ds), 2000, "and reads again on return")
+            tryVerify(() => dialog.activeFocus, 2000, "with the keys")
+            Input.mockTestInput(ds, "east", 1, "raw:pad:1:305")
+            tryVerify(() => !dialog.shown, 2000)
+            Input.mockTestInput(ds, "east", 0, "raw:pad:1:305")
+            tryVerify(() => find("remap_south").activeFocus, 2000, "the row has the focus")
+            compare(find("remap_south").targetName, "Circle")
+        }
+
         function test_the_left_stick_page_holds_the_stick_s_arrow_keys_and_the_right_page_does_not() {
             // The mock plays the service's stick-to-arrow path (off for every other test): a pushed
             // left stick is an arrow key unless the running test holds it (RUY-479).

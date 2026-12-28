@@ -18,6 +18,7 @@ import RuyaShell
 //  - "Disconnected" is shown only when the pad was in use: some key reached the shell while it was
 //    connected (`noteInput()`, fed by the Shell for every key), or no input device is left to drive
 //    the console. A pad that was put down and unplugged says nothing.
+//  - Nor does one a page about it has just announced (ControllerPads.announceGone): one toast.
 QtObject {
     id: toasts
 
@@ -132,7 +133,7 @@ QtObject {
         } else {
             const used = shown[w.id] ? shown[w.id].used : false
             delete shown[w.id]
-            if (used || !Bluetooth.inputPresent) {
+            if ((used || !Bluetooth.inputPresent) && !ControllerPads.wasToldGone(w.id, w.name, w.transport)) {
                 toasts.disconnectedShown += 1
                 Notifications.showNamed(NamedToasts.disconnected, displayName(w.id, w.name, w.family), "info", "",
                                         DeviceIcons.iconFor("controller", w.family, w.model), "", { source: "devices" })

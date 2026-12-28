@@ -573,6 +573,13 @@ impl InputIface {
     ) -> zbus::Result<()>;
 }
 
+/// `emitter` aimed at `name` alone: a unicast signal, which the bus delivers to that connection
+/// only. `None` for what is no bus name, so a test's stream is never broadcast.
+fn only<'a>(emitter: &'a SignalEmitter<'a>, name: &'a str) -> Option<SignalEmitter<'a>> {
+    let destination = zbus::names::BusName::try_from(name).ok()?;
+    Some(emitter.clone().set_destination(destination))
+}
+
 /// Emits what the router announced, in order.
 pub async fn announce(connection: Connection, notices: async_channel::Receiver<Notice>) {
     let iface = match connection
@@ -597,14 +604,23 @@ pub async fn announce(connection: Connection, notices: async_channel::Receiver<N
                 props.and(sig)
             }
             Notice::TestInput {
+                caller,
                 device_id,
                 input,
                 value,
                 source,
-            } => InputIface::test_input(emitter, device_id, input, *value, source).await,
-            Notice::TestEnded { device_id, reason } => {
-                InputIface::test_ended(emitter, device_id, reason).await
-            }
+            } => match only(emitter, caller) {
+                Some(to) => InputIface::test_input(&to, device_id, input, *value, source).await,
+                None => Ok(()),
+            },
+            Notice::TestEnded {
+                caller,
+                device_id,
+                reason,
+            } => match only(emitter, caller) {
+                Some(to) => InputIface::test_ended(&to, device_id, reason).await,
+                None => Ok(()),
+            },
             Notice::ProfilesChanged { profile } => {
                 InputIface::profiles_changed(emitter, profile).await
             }
@@ -900,5 +916,94 @@ mod prepare_tests {
         let mut other = Box::pin(shared.prepare(STK, "p1", "auto"));
         assert_eq!(answer(&mut other), Some(Status::Invalid));
         assert!(shared.waiters().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod button_test_tests {
+    //! `TestInput` and `TestEnded` go to the test's caller alone (RUY-463), over a bus with two
+    //! clients.
+    use super::*;
+    use crate::accounts::FixedAccounts;
+    use crate::pad::{test_events, PadButton, PadInput};
+    use crate::routing::{NullBackend, PadInfo, Router};
+    use ruya_contract_test::bus::Bus;
+    use ruya_contract_test::pair::within_a_minute;
+    use zbus::connection::Builder;
+
+    /// The members a client hears, up to the broadcast `RouteChanged` that ends the test's story.
+    fn heard(messages: &mut MessageStream) -> Vec<String> {
+        let mut members = Vec::new();
+        within_a_minute(async {
+            while let Some(Ok(message)) = messages.next().await {
+                let header = message.header();
+                let Some(member) = header.member() else {
+                    continue;
+                };
+                if header.interface().map(|i| i.as_str()) != Some(BUS_NAME) {
+                    continue;
+                }
+                members.push(member.to_string());
+                if member.as_str() == "RouteChanged" {
+                    break;
+                }
+            }
+        });
+        members
+    }
+
+    #[test]
+    fn a_tests_stream_reaches_its_caller_and_no_other_client() {
+        let bus = Bus::start();
+        let address = bus.address();
+        let router = Router::new(
+            Box::new(NullBackend) as DynBackend,
+            Box::new(FixedAccounts(vec![("p1".into(), 1001)])),
+        );
+        let (shared, notices) = Shared::new(router);
+        let instance =
+            within_a_minute(Instance::open(Builder::address(address.as_str()), BUS_NAME))
+                .expect("the service's connection");
+        let served = shared.clone();
+        std::thread::spawn(move || {
+            futures_lite::future::block_on(serve(&instance, served, notices))
+        });
+        let client = || {
+            within_a_minute(async {
+                let builder = Builder::address(address.as_str());
+                builder.build().await.expect("a client")
+            })
+        };
+        let (caller, other) = (client(), client());
+        let mut to_caller = MessageStream::from(&caller);
+        let mut to_other = MessageStream::from(&other);
+        while bus.owner(BUS_NAME).is_none() {
+            std::thread::yield_now();
+        }
+
+        let name = caller.unique_name().expect("its name").to_string();
+        let now = Instant::now();
+        shared.with(|r| {
+            let info = PadInfo {
+                id: "a".into(),
+                ..PadInfo::default()
+            };
+            let pad = r.add_pad(info, now);
+            assert_eq!(r.start_test("a", false, &name, now), Status::Ok);
+            let press = PadInput::Button(PadButton::South, true);
+            r.test_input(pad, &test_events(1, 304, 1, &[press]), now);
+            assert_eq!(r.stop_test("a"), Status::Ok);
+            r.set_route("overlay", "", "", "p1", "", &name, now);
+        });
+
+        let mine = heard(&mut to_caller);
+        assert!(mine.contains(&"TestInput".to_owned()), "{mine:?}");
+        assert!(mine.contains(&"TestEnded".to_owned()), "{mine:?}");
+        let theirs = heard(&mut to_other);
+        assert!(theirs.contains(&"DeviceAdded".to_owned()), "{theirs:?}");
+        assert!(
+            !theirs.iter().any(|m| m.starts_with("Test")),
+            "the other client heard the test: {theirs:?}"
+        );
     }
 }

@@ -1,7 +1,8 @@
 //! A bus of a test's own (RUY-2270), on every host: programs connect to its address as to a message bus. It keeps who
-//! owns which name by the rules of the D-Bus specification (`RequestName`) and carries no message from one program to
-//! another, so a call to a service gets an error at once. One call it makes itself, [`Bus::hold_call`], and one
-//! message it writes by hand, [`Bus::ping_with_unknown_field`].
+//! owns which name by the rules of the D-Bus specification (`RequestName`) and carries the programs' signals: one with
+//! a destination to that connection alone, one without to every other (it knows no match rules). It carries no call
+//! from one program to another, so a call to a service gets an error at once. One call it makes itself,
+//! [`Bus::hold_call`], and one message it writes by hand, [`Bus::ping_with_unknown_field`].
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -11,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use futures_lite::{future::block_on, StreamExt};
 use zbus::connection::Builder;
+use zbus::message::Type;
 use zbus::{fdo, interface, Connection, Message, MessageStream};
 
 /// The flags of `RequestName`, as the specification numbers them.
@@ -32,7 +34,8 @@ struct State {
     asked: usize,
     /// How many programs' connections there were.
     connected: usize,
-    open: Vec<Connection>,
+    /// The connections, each with its number (`:1.<n>`).
+    open: Vec<(usize, Connection)>,
     /// The sockets of the programs, for what zbus would not send.
     sockets: Vec<TcpStream>,
     hides_owners: bool,
@@ -175,7 +178,7 @@ impl Bus {
             state.stopped = true;
             std::mem::take(&mut state.open)
         };
-        for connection in open {
+        for (_, connection) in open {
             let _ = block_on(connection.close());
         }
     }
@@ -204,12 +207,40 @@ fn accept(stream: TcpStream, state: &Shared) {
     let Ok(connection) = block_on(served.build()) else {
         return;
     };
-    lock(state).open.push(connection.clone());
+    lock(state).open.push((id, connection.clone()));
+    let messages = MessageStream::from(&connection);
+    let carried = state.clone();
+    std::thread::spawn(move || carry(messages, id, &carried));
     let state = state.clone();
     std::thread::spawn(move || {
         block_on(connection.closed());
         lock(&state).owners.retain(|_, o| o.connection != id);
     });
+}
+
+/// Carries the signals of the connection `from` on, as a message bus does.
+fn carry(mut messages: MessageStream, from: usize, state: &Shared) {
+    while let Some(Ok(message)) = block_on(messages.next()) {
+        if message.message_type() != Type::Signal {
+            continue;
+        }
+        let destination = message.header().destination().map(ToString::to_string);
+        let receivers: Vec<Connection> = lock(state)
+            .open
+            .iter()
+            .filter(|(id, _)| {
+                *id != from
+                    && destination
+                        .as_ref()
+                        .is_none_or(|name| *name == format!(":1.{id}"))
+            })
+            .map(|(_, connection)| connection.clone())
+            .collect();
+        for receiver in receivers {
+            // One that just went takes nothing.
+            let _ = block_on(receiver.send(&message));
+        }
+    }
 }
 
 /// The bytes of a method call without a body, little-endian, as the D-Bus specification lays a message out.

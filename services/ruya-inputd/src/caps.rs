@@ -17,6 +17,7 @@
 //!   one carries buttons, sticks, analog triggers, the D-pad and rumble; the DualSense motion and
 //!   touch too. No virtual pad counts as the Xbox one.
 
+use crate::battery::Reading;
 use crate::pad::PadKind;
 
 /// Every capability name, in descriptor order (api/dbus/org.ruyaos.Input1.xml).
@@ -79,7 +80,8 @@ pub struct Probe {
     pub rumble: bool,
     pub motion: Part,
     pub touchpad: Part,
-    pub battery: Part,
+    /// The power supply as read at connect (`battery::read`).
+    pub battery: Reading,
 }
 
 const DUALSENSE: &[&str] = &[
@@ -164,6 +166,17 @@ pub fn with_output(mut caps: Vec<Capability>, kind: PadKind) -> Vec<Capability> 
     caps
 }
 
+/// The battery's entry of `caps` follows what its power supply says now: one that starts to report
+/// after the pad connected is available from then on.
+pub fn with_battery(caps: &mut [Capability], found: Part) {
+    let (driver, usable) = part(found);
+    if let Some(c) = caps.iter_mut().find(|c| c.name == "battery") {
+        c.hardware |= driver;
+        c.driver = driver;
+        c.available = driver && usable;
+    }
+}
+
 /// The descriptor of one device without a virtual pad: every name of `NAMES`, in that order.
 pub fn describe(model: Option<&[&str]>, probe: &Probe) -> Vec<Capability> {
     NAMES
@@ -177,7 +190,7 @@ pub fn describe(model: Option<&[&str]>, probe: &Probe) -> Vec<Capability> {
                 "rumble" => (probe.rumble, true),
                 "gyro" | "accelerometer" => part(probe.motion),
                 "touchpad" => part(probe.touchpad),
-                "battery" => part(probe.battery),
+                "battery" => part(probe.battery.part),
                 _ => (false, false),
             };
             let hardware = driver || model.is_some_and(|m| m.contains(&name));
@@ -222,7 +235,14 @@ mod tests {
             rumble: true,
             motion: Part::Usable,
             touchpad: Part::Usable,
-            battery: Part::Usable,
+            battery: supply(Part::Usable),
+        }
+    }
+
+    fn supply(part: Part) -> Reading {
+        Reading {
+            part,
+            ..Reading::default()
         }
     }
 
@@ -259,7 +279,7 @@ mod tests {
         let probe = Probe {
             motion: Part::Missing,
             touchpad: Part::Missing,
-            battery: Part::Missing,
+            battery: supply(Part::Missing),
             ..full_pad()
         };
         let ds = describe(model(0x054c, 0x0ce6), &probe);
@@ -274,7 +294,7 @@ mod tests {
     fn a_node_that_does_not_open_is_there_but_not_available() {
         let probe = Probe {
             motion: Part::Present,
-            battery: Part::Present,
+            battery: supply(Part::Present),
             ..full_pad()
         };
         let ds = describe(model(0x054c, 0x0ce6), &probe);

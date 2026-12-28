@@ -8,6 +8,7 @@
 pub mod accounts;
 pub mod acl;
 pub mod activity;
+pub mod battery;
 pub mod book;
 pub mod caps;
 pub mod dbus;

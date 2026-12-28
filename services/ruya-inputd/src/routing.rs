@@ -68,6 +68,7 @@ use std::time::{Duration, Instant};
 use crate::accounts::Accounts;
 use crate::acl;
 use crate::activity::ActivityGate;
+use crate::battery::Reading;
 use crate::book::{Book, SaveAnswer, Summary};
 use crate::caps::{self, Capability};
 use crate::dualsense::{self, Address, Clock, Motors, NodePart};
@@ -196,6 +197,8 @@ pub struct PadInfo {
     pub rumble: bool,
     /// Its capability descriptor (`caps::describe`), as found when it connected.
     pub capabilities: Vec<Capability>,
+    /// Its battery, read when it connected and again since (`Router::set_battery`).
+    pub battery: Reading,
     /// The stable id names the USB port, not the pad: a USB pad without a serial
     /// (`identity::port_bound`). Such a pad may take a like pad's held seat (06 §4.1, RUY-627).
     pub port_bound: bool,
@@ -234,6 +237,8 @@ pub enum Notice {
     },
     /// One input of a running button test (`TestInput`).
     TestInput {
+        /// The bus name that started the test: the signal goes to it alone.
+        caller: String,
         device_id: String,
         input: String,
         value: i32,
@@ -241,6 +246,7 @@ pub enum Notice {
     },
     /// A button test ended (`TestEnded`): "stopped" | "idle" | "route" | "gone" | "caller".
     TestEnded {
+        caller: String,
         device_id: String,
         reason: String,
     },
@@ -922,8 +928,8 @@ impl<B: Backend> Router<B> {
             connection: pad.info.connection.clone(),
             model: pad.info.model.clone(),
             layout: pad.info.layout.clone(),
-            battery: -1,
-            charging: false,
+            battery: pad.info.battery.percent,
+            charging: pad.info.battery.charging,
             slot,
             profile,
             owner: self.owner_of(&pad.info.id),
@@ -3157,6 +3163,20 @@ impl<B: Backend> Router<B> {
         }
     }
 
+    /// The power supply of the pad `key` says `now`: its record and capability change, and
+    /// `DeviceChanged` follows, only when something differs.
+    pub fn set_battery(&mut self, key: PadKey, now: Reading) {
+        let Some(pad) = self.pads.get_mut(&key) else {
+            return;
+        };
+        if pad.info.battery == now {
+            return;
+        }
+        pad.info.battery = now;
+        caps::with_battery(&mut pad.info.capabilities, now.part);
+        self.changed(key);
+    }
+
     /// Whether a button test runs (the Linux loop then ticks often enough for the axis rate).
     pub fn testing(&self) -> bool {
         !self.tests.is_empty()
@@ -3229,6 +3249,7 @@ impl<B: Backend> Router<B> {
         }
         self.journal(format!("button test for {device_id} ended: {reason}"));
         self.notices.push(Notice::TestEnded {
+            caller: test.caller,
             device_id: device_id.to_owned(),
             reason: reason.to_owned(),
         });
@@ -3272,6 +3293,7 @@ impl<B: Backend> Router<B> {
                 }
             }
             out.push(Notice::TestInput {
+                caller: test.caller.clone(),
                 device_id: id.clone(),
                 input: name,
                 value,
@@ -3300,6 +3322,7 @@ impl<B: Backend> Router<B> {
                 if let Some((value, source)) = axis.pending.take() {
                     axis.sent = now;
                     out.push(Notice::TestInput {
+                        caller: test.caller.clone(),
                         device_id: id.clone(),
                         input: name.clone(),
                         value,
@@ -3642,6 +3665,7 @@ mod tests {
             rumble: true,
             capabilities: Vec::new(),
             port_bound: false,
+            battery: Reading::default(),
         }
     }
 
@@ -5460,9 +5484,9 @@ mod tests {
         notices
             .iter()
             .filter_map(|n| match n {
-                Notice::TestEnded { device_id, reason } => {
-                    Some((device_id.clone(), reason.clone()))
-                }
+                Notice::TestEnded {
+                    device_id, reason, ..
+                } => Some((device_id.clone(), reason.clone())),
                 _ => None,
             })
             .collect()
@@ -5503,6 +5527,67 @@ mod tests {
         );
         assert_eq!(r.capabilities("a"), (Status::Ok, caps));
         assert_eq!(r.capabilities("nope"), (Status::UnknownDevice, Vec::new()));
+    }
+
+    #[test]
+    fn a_second_caller_gets_busy_and_the_stream_stays_with_the_first() {
+        let mut r = router();
+        let now = t0();
+        let a = r.add_pad(pad("a"), now);
+        assert_eq!(r.start_test("a", false, SHELL, now), Status::Ok);
+        assert_eq!(r.start_test("a", false, ":1.77", now), Status::Busy);
+        r.take_notices();
+        r.test_input(a, &[ev(press(PadButton::South))], now);
+        r.caller_left(SHELL, now);
+        let told: Vec<String> = r
+            .take_notices()
+            .into_iter()
+            .filter_map(|n| match n {
+                Notice::TestInput { caller, .. } | Notice::TestEnded { caller, .. } => Some(caller),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, vec![SHELL.to_owned(), SHELL.to_owned()]);
+    }
+
+    #[test]
+    fn a_battery_that_changed_is_announced_once_and_an_unchanged_one_not_at_all() {
+        use crate::caps::{describe, Part, Probe};
+        let mut r = router();
+        let probe = Probe {
+            buttons: true,
+            ..Probe::default()
+        };
+        let key = r.add_pad(
+            PadInfo {
+                capabilities: describe(None, &probe),
+                ..pad("a")
+            },
+            t0(),
+        );
+        r.take_notices();
+        assert_eq!(r.devices()[0].battery, -1);
+        let half = Reading {
+            part: Part::Usable,
+            percent: 50,
+            charging: true,
+        };
+        r.set_battery(key, half);
+        let changed: Vec<(i32, bool)> = r
+            .take_notices()
+            .iter()
+            .filter_map(|n| match n {
+                Notice::DeviceChanged(d) => Some((d.battery, d.charging)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(changed, vec![(50, true)]);
+        // A supply that starts to report after the pad connected is available from then on.
+        let (_, capabilities) = r.capabilities("a");
+        let battery = capabilities.iter().find(|c| c.name == "battery").unwrap();
+        assert!(battery.hardware && battery.driver && battery.available);
+        r.set_battery(key, half);
+        assert!(r.take_notices().is_empty(), "nothing changed");
     }
 
     #[test]
@@ -5552,6 +5637,7 @@ mod tests {
         let notices = r.take_notices();
         assert_eq!(tested(&notices), vec![("south".to_owned(), 1)]);
         assert!(notices.contains(&Notice::TestInput {
+            caller: SHELL.into(),
             device_id: "a".into(),
             input: "south".into(),
             value: 1,

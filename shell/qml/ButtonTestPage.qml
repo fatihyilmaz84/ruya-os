@@ -3,13 +3,13 @@ import QtQuick
 import RuyaShell
 
 // Settings -> Controllers -> a controller -> Button test (RUY-39 / T-368): a drawn pad (PadDiagram)
-// whose buttons, sticks and triggers light up live from Input1's button test (StartTest when the
-// page opens, StopTest when it closes; TestInput for every input of that pad), the raw values beside
-// it, and a message line. Opened with params { id }.
+// whose buttons, sticks and triggers light up live from Input1's button test (PadTest: while the page is
+// open and nothing covers it; TestInput for every input of that pad), the raw values beside it, and a
+// message line. Opened with params { id }. Covered, it keeps what was tried and lights nothing.
 //
 // Leaving: Back pressed twice (the second press within 1000 ms of the first) or held 1000 ms. Nothing
-// else leaves: every other key is taken here; Guide never comes here and opens the Hub as usual (the
-// service ends the test on the route change; it starts again when the route is "shell" or "overlay" again). One
+// else leaves: every other key is taken here; Guide never comes here and opens the Hub as usual (the Hub
+// covers the page, so the test stops until it is closed). One
 // Back press only says "Press [back] again to leave." and shows on the drawing like any button. When
 // the service ends the test after 2 minutes without input the page closes with the toast "Button
 // test ended". The pad disconnecting closes it (the controller page below says so).
@@ -17,8 +17,6 @@ Page {
     id: page
 
     readonly property string padId: String((params ?? {}).id ?? "")
-    // The service runs a test in "shell" and in "overlay" (a game held behind Home, RUY-611).
-    readonly property bool testRoute: Input.route === "shell" || Input.route === "overlay"
     readonly property var current: ControllerPads.controllers().find(p => p.id === padId) ?? null
     property var pad: ({ id: padId, name: "", family: "", layout: "", connection: "", percent: -1, state: "", slot: 0 })
     // The hint bar draws this pad's buttons (RUY-41).
@@ -35,8 +33,6 @@ Page {
     property var axes: ({})
     property string lastInput: ""
     property string lastSource: ""
-    // The test runs (StartTest answered ok or busy, and no TestEnded since).
-    property bool running: false
     // One Back press waits for the second (1000 ms).
     readonly property bool awaitingSecondBack: againTimer.running
     property bool gone: false
@@ -46,16 +42,10 @@ Page {
         if (current)
             pad = current
         GameControls.show(padId)         // In games reads this pad's profile
-        Input.startTest(padId, false)
     }
-    Component.onDestruction: {
-        if (!gone)
-            Input.stopTest(padId)
-    }
-
-    function restart() {
-        if (!gone && !running)
-            Input.startTest(padId, false)
+    onCoveredChanged: if (covered) {
+        held = ({})             // a button held now is let go behind what covers the page
+        axes = ({})
     }
 
     function leave() {
@@ -64,7 +54,6 @@ Page {
         gone = true
         againTimer.stop()
         holdTimer.stop()
-        Input.stopTest(padId)
         page.backRequested()
     }
 
@@ -102,39 +91,21 @@ Page {
         }
     }
 
+    PadTest {
+        padId: page.gone ? "" : page.padId
+        covered: page.covered
+        onInput: (input, value, source) => page.apply(input, value, source)
+        onEnded: reason => {
+            if (reason !== "idle")
+                return
+            page.gone = true
+            Notifications.show(qsTr("Button test ended"), "info", "", "", qsTr("No input for 2 minutes."))
+            page.backRequested()
+        }
+    }
+
     Connections {
         target: Input
-        function onTestStartFinished(deviceId, status) {
-            if (deviceId === page.padId)
-                page.running = status === "ok" || status === "busy"
-        }
-        function onTestInput(deviceId, input, value, source) {
-            if (deviceId === page.padId && !page.gone)
-                page.apply(input, value, source)
-        }
-        function onTestEnded(deviceId, reason) {
-            if (deviceId !== page.padId || page.gone)
-                return
-            page.running = false
-            // Ended by a route change that is already over (back in the shell): start again.
-            if (reason === "route" && page.testRoute)
-                Qt.callLater(page.restart)
-            if (reason === "idle") {
-                page.gone = true
-                Notifications.show(qsTr("Button test ended"), "info", "", "", qsTr("No input for 2 minutes."))
-                page.backRequested()
-            }
-        }
-        function onRouteChanged() {
-            // Back from the Hub: the service ended the test on the route change; start it again.
-            // Later: the facade announces the route before it sends SetRoute.
-            if (page.testRoute && !page.running && !page.gone)
-                Qt.callLater(page.restart)
-        }
-        function onServiceOwnedChanged() {
-            if (Input.serviceOwned && !page.gone)
-                Input.startTest(page.padId, false)       // a restarted service has no test
-        }
         function onDevicesChanged() {
             if (!page.gone && Input.devicesState === "ok" && !Input.devices.some(d => d.id === page.padId)) {
                 page.gone = true

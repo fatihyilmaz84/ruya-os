@@ -11,6 +11,9 @@ import RuyaShell
 //  - controllers(): the pads of Input1.ListDevices (stable ids, no address on the bus, 06 §4.1),
 //    each matched to the one hub pad with the same kernel name and connection when exactly one of
 //    each exists, so it gets the alias and the battery; otherwise its own record's name and battery.
+// A battery: Devices1's number where it can tell which battery is the pad's (it is the one the status
+// cluster, the Hub and the toasts show, so a pad never shows two numbers), Input1's only where it cannot
+// (two pads alike, or a pad Devices1 does not match; RUY-463).
 QtObject {
     id: pads
 
@@ -82,7 +85,7 @@ QtObject {
             const twins = devices.filter(x => x.connection === d.connection && key(x.name) === key(d.name))
             const match = hub.filter(p => p.transport === d.connection && key(p.rawName) === key(d.name))
             const hubPad = twins.length === 1 && match.length === 1 ? match[0] : null
-            const own = d.battery >= 0
+            const own = !(hubPad && hubPad.percent >= 0) && d.battery >= 0
             const nameBase = hubPad ? hubPad.nameBase : DeviceIcons.plain(d.name)
             const nameTail = hubPad ? hubPad.nameTail : DeviceIcons.inputNumbers.tail(d.id)
             return { id: d.id,
@@ -94,6 +97,7 @@ QtObject {
                      connection: d.connection,
                      btId: hubPad ? hubPad.btId : "",
                      layout: d.layout ?? "",
+                     rawName: d.name,
                      percent: own ? d.battery : (hubPad ? hubPad.percent : -1),
                      state: own ? (d.charging ? "charging" : (d.battery >= 100 ? "full" : "discharging"))
                                 : (hubPad ? hubPad.state : ""),
@@ -127,20 +131,28 @@ QtObject {
     }
 
     // "Controller disconnected", naming the pad, once per departure: pages about the same pad that are
-    // stacked (the controller page, its Controls in games, its Remap buttons) all see it leave. The pad is
-    // told again after it came back.
-    property var toldGone: []
+    // stacked (the controller page, its Controls in games, its Remap buttons) all see it leave, and
+    // ControllerToasts hears of it from Devices1 a moment later (`wasToldGone`). The pad is told again
+    // after it came back.
+    property var toldGone: []           // the rows of `controllers()` as last seen
     function announceGone(pad) {
-        if (toldGone.includes(pad.id))
+        if (toldGone.some(p => p.id === pad.id))
             return
-        toldGone = toldGone.concat([pad.id])
+        toldGone = toldGone.concat([pad])
         Notifications.show(qsTr("Controller disconnected"), "info", "", DeviceIcons.iconFor("controller", pad.family, pad.model), pad.name)
+    }
+    // Whether a page has already said that Devices1's pad (id, kernel name, connection) is gone: by the
+    // Bluetooth address where the row was matched to one, else by name and connection.
+    function wasToldGone(id, name, transport) {
+        return toldGone.some(p => p.connection === transport
+                                  && (p.btId !== "" ? String(p.btId).toLowerCase() === String(id).toLowerCase()
+                                                    : DeviceIcons.plain(p.rawName) === DeviceIcons.plain(name)))
     }
     property Connections devicesBack: Connections {
         target: Input
         function onDevicesChanged() {
             if (Input.devicesState === "ok")
-                pads.toldGone = pads.toldGone.filter(id => !Input.devices.some(d => d.id === id))
+                pads.toldGone = pads.toldGone.filter(p => !Input.devices.some(d => d.id === p.id))
         }
     }
 }
