@@ -56,16 +56,14 @@ Item {
         border.width: chip.ring.a > 0 ? Theme.hairlineAt(chip.u) : 0
         border.color: chip.ring
         opacity: chip.held ? 0.5 : 1.0 // token-ok: component-local, 04 §5
-        Text {
-            anchors.centerIn: parent
+        AvatarInitial {
+            objectName: "playerInitial"
             // Clear of the number dot: up and left by its overhang while the dot shows.
             anchors.horizontalCenterOffset: chip.showNumber ? -6 * chip.u : 0 // token-ok: component-local, 04 §5
             anchors.verticalCenterOffset: chip.showNumber ? -6 * chip.u : 0 // token-ok: component-local, 04 §5
-            textFormat: Text.PlainText
-            text: CapsText.initial(chip.displayName || "?")
-            color: Theme.text
+            name: chip.displayName || "?"
+            onColor: chip.record !== null || chip.guest !== null
             font.pixelSize: Theme.typeCaption * chip.u
-            font.weight: Theme.weightLight
         }
     }
 

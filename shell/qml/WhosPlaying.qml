@@ -1137,13 +1137,11 @@ FocusScope {
             height: width
             radius: width / 2
             color: prompt.chosen ? prompt.chosen.tint : Theme.glass
-            Text {
-                anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: prompt.chosen ? CapsText.initial(prompt.chosen.name) : ""
-                color: Theme.text
+            AvatarInitial {
+                objectName: "whosPlayingConfirmInitial"
+                name: prompt.chosen?.name ?? ""
+                onColor: !!prompt.chosen
                 font.pixelSize: Theme.typeDisplay * prompt.u
-                font.weight: Theme.weightLight
             }
         }
         Text {

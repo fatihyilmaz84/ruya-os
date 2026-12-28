@@ -142,7 +142,8 @@ impl Choices {
 }
 
 /// A name as it is stored: trimmed, `min` to `max` characters, every one of them
-/// `ruya_ids::plain_char` and none that ends a line or only sets a direction.
+/// `ruya_ids::plain_char` and none that ends a line, only sets a direction or shows nothing. What an
+/// emoji is joined with is kept, but is no name alone.
 fn person_name(given: &str, min: usize, max: usize) -> Option<String> {
     let name = given.trim();
     let fits = (min..=max).contains(&name.chars().count());
@@ -152,14 +153,35 @@ fn person_name(given: &str, min: usize, max: usize) -> Option<String> {
                 c,
                 '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{061c}'
             )
+            && !shows_nothing(c)
     });
-    (fits && plain).then(|| name.to_owned())
+    let seen = name.is_empty() || !name.chars().all(joins_emoji);
+    (fits && plain && seen).then(|| name.to_owned())
 }
 
-/// What two names that differ in case only have in common. The console speaks Turkish too, where i
+/// The zero-width joiner and the two variation selectors that choose a text or an emoji picture.
+fn joins_emoji(c: char) -> bool {
+    matches!(c, '\u{200d}' | '\u{fe0e}' | '\u{fe0f}')
+}
+
+/// A character without a picture that is no space to Unicode either: two names that differ in it look
+/// the same, and one made of it looks empty. (Unicode's Default_Ignorable_Code_Point without
+/// `joins_emoji`, and the blank Braille pattern.)
+fn shows_nothing(c: char) -> bool {
+    matches!(c,
+        '\u{00ad}' | '\u{034f}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200c}' | '\u{2060}'..='\u{206f}'
+        | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0d}' | '\u{feff}' | '\u{ffa0}'
+        | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}'
+        | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// What two names that differ in case only (or in what joins an emoji, which nobody sees between
+/// letters) have in common. The console speaks Turkish too, where i
 /// has a dotted and a dotless capital: all four are one letter here.
 fn caseless(name: &str) -> String {
     name.chars()
+        .filter(|c| !joins_emoji(*c))
         .flat_map(char::to_uppercase)
         .map(|c| if c == 'İ' { 'I' } else { c })
         .flat_map(char::to_lowercase)
@@ -572,6 +594,9 @@ impl<A: Accounts> ProfileService<A> {
             pin_hash,
         });
         if self.store.save().is_err() {
+            // Nobody has it, so the same name can be tried again. Its Unix user stays: the id is used up,
+            // and a file that was written in spite of the error must not name a missing user.
+            self.store.remove(&id);
             return (Outcome::of(Status::Failed), None);
         }
         (Outcome::of(Status::Ok), Some(id))
@@ -1184,6 +1209,17 @@ mod tests {
             "a\u{061c}b",
             "a\u{2028}b",
             "a\u{2029}b",
+            "a\u{ad}b",
+            "a\u{200b}b",
+            "a\u{200c}b",
+            "a\u{2060}b",
+            "a\u{feff}b",
+            "a\u{ffa0}b",
+            "a\u{e0041}b",
+            "\u{3164}",
+            "\u{2800}",
+            "\u{200d}",
+            "\u{200d}\u{fe0f}",
         ];
         for (key, max) in [("name", 32), ("player_name", 16)] {
             for bad in bad {
@@ -1205,6 +1241,11 @@ mod tests {
             assert_eq!(svc.update("p2", &[("player_name", empty)]), Status::Ok);
         }
         assert_eq!(svc.profile("p2").player_name, "", "never the name instead");
+        // An emoji keeps what joins it: a farmer, a red heart.
+        for emoji in ["\u{1f469}\u{200d}\u{1f33e}", "Ada \u{2764}\u{fe0f}"] {
+            assert_eq!(svc.update("p2", &[("name", emoji)]), Status::Ok);
+            assert_eq!(svc.profile("p2").name, emoji);
+        }
     }
 
     #[test]
@@ -1212,7 +1253,13 @@ mod tests {
         let Fixture { mut svc, now, .. } = fixture();
         svc.switch_to("p1", "1234", now);
         svc.update("p1", &[("name", "Işık Ünal")]);
-        for same in ["Işık Ünal", "IŞIK ÜNAL", "ışık ünal", " İşik ünal "] {
+        for same in [
+            "Işık Ünal",
+            "IŞIK ÜNAL",
+            "ışık ünal",
+            " İşik ünal ",
+            "Işık\u{200d} Ünal",
+        ] {
             assert_eq!(
                 svc.update("p2", &[("name", same)]),
                 Status::NameTaken,
@@ -1280,6 +1327,21 @@ mod tests {
         let before = svc.profile("p2");
         assert_eq!(svc.update("p2", &[("name", "Bo")]), Status::Failed);
         assert_eq!(svc.profile("p2"), before);
+    }
+
+    #[test]
+    fn a_failed_save_leaves_no_new_profile() {
+        let Fixture { dir, mut svc, now } = fixture();
+        let before = svc.profiles().to_vec();
+        let in_the_way = dir.path().join("profiles.toml.tmp");
+        std::fs::create_dir(&in_the_way).unwrap();
+        let (o, id) = svc.create("p1", "1234", "Bo", "standard", "", now);
+        assert_eq!((o.status, id), (Status::Failed, None));
+        assert_eq!(svc.profiles(), before);
+        // Trying again works, with an id nobody had.
+        std::fs::remove_dir(&in_the_way).unwrap();
+        let (o, id) = svc.create("p1", "1234", "Bo", "standard", "", now);
+        assert_eq!((o.status, id.as_deref()), (Status::Ok, Some("p4")));
     }
 
     #[test]

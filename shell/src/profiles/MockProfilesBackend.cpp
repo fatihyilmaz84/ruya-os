@@ -31,16 +31,34 @@ bool isValidRole(const QString &role)
     return role == QLatin1String("admin") || role == QLatin1String("standard") || role == QLatin1String("guest");
 }
 
-// A trimmed name of min to max characters: no control character, none that sets a direction, no line or
-// paragraph separator (service.rs::person_name).
+// What an emoji is joined with (service.rs::joins_emoji).
+bool joinsEmoji(uint c)
+{
+    return c == 0x200d || c == 0xfe0e || c == 0xfe0f;
+}
+
+// A character without a picture (service.rs::shows_nothing).
+bool showsNothing(uint c)
+{
+    static constexpr uint ranges[][2] = {
+        {0x00ad, 0x00ad}, {0x034f, 0x034f}, {0x115f, 0x1160}, {0x17b4, 0x17b5}, {0x180b, 0x180f}, {0x200b, 0x200c},
+        {0x2060, 0x206f}, {0x2800, 0x2800}, {0x3164, 0x3164}, {0xfe00, 0xfe0d}, {0xfeff, 0xfeff}, {0xffa0, 0xffa0},
+        {0xfff0, 0xfffb}, {0x1bca0, 0x1bca3}, {0x1d173, 0x1d17a}, {0xe0000, 0xe0fff}};
+    return std::any_of(std::begin(ranges), std::end(ranges), [c](const uint (&r)[2]) { return c >= r[0] && c <= r[1]; });
+}
+
+// A trimmed name of min to max characters: no control character, none that sets a direction or shows
+// nothing, no line or paragraph separator (service.rs::person_name).
 bool isValidName(const QString &trimmed, int min, int max)
 {
     const QList<uint> chars = trimmed.toUcs4();
     if (chars.size() < min || chars.size() > max)
         return false;
+    if (!chars.isEmpty() && std::all_of(chars.cbegin(), chars.cend(), joinsEmoji))
+        return false;
     return std::none_of(chars.cbegin(), chars.cend(), [](uint c) {
         return QChar::category(c) == QChar::Other_Control || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)
-                || c == 0x2028 || c == 0x2029 || c == 0x200e || c == 0x200f || c == 0x061c;
+                || c == 0x2028 || c == 0x2029 || c == 0x200e || c == 0x200f || c == 0x061c || showsNothing(c);
     });
 }
 
@@ -48,7 +66,9 @@ bool isValidName(const QString &trimmed, int min, int max)
 // (service.rs::caseless).
 QString caseless(const QString &name)
 {
-    return name.toUpper().replace(QChar(0x0130), QLatin1Char('I')).toLower();
+    QString seen = name;
+    seen.removeIf([](QChar c) { return joinsEmoji(c.unicode()); });
+    return seen.toUpper().replace(QChar(0x0130), QLatin1Char('I')).toLower();
 }
 
 // The first of `all` nobody has, else the first: the service takes one at random, and a mock that did would

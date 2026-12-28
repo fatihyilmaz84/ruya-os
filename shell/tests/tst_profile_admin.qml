@@ -379,7 +379,8 @@ Item {
             refused("p2", { name: "Bo", player_name: "bo", role: "admin" }, "invalid")
             for (const key of ["name", "player_name"]) {
                 const max = key === "name" ? 32 : 16
-                for (const bad of ["a\tb", "a\u202eb", "a\u2066b", "a\u200fb", "a\u061cb", "a\u2028b", "a\u2029b", "x".repeat(max + 1)])
+                for (const bad of ["a\tb", "a\u202eb", "a\u2066b", "a\u200fb", "a\u061cb", "a\u2028b", "a\u2029b",
+                                   "a\u200bb", "a\u2060b", "a\ufeffb", "\u3164", "\u2800", "\u200d", "x".repeat(max + 1)])
                     refused("p2", { [key]: bad }, "invalid")
                 compare(update("p2", { [key]: " " + "x".repeat(max) + " " }), "ok")
             }
@@ -387,8 +388,9 @@ Item {
             compare(update("p2", { player_name: "  " }), "ok")
             tryVerify(() => person("p2").playerName === "", 1000, "none, and never the name instead")
 
+            compare(update("p2", { name: "\u{1f469}\u200d\u{1f33e}" }), "ok", "an emoji keeps its joiner")
             compare(update("p1", { name: "Işık" }), "ok")
-            for (const same of ["Işık", "IŞIK", "ışık", " İşik "]) {
+            for (const same of ["Işık", "IŞIK", "ışık", " İşik ", "Işık\u200d"]) {
                 refused("p2", { name: same }, "name-taken")
                 compare(create("p1", "1234", same, "standard", "")[0], "name-taken")
             }

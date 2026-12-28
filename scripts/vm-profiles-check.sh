@@ -175,7 +175,7 @@ lifecycle)
     # T-118, RUY-74: after `create`, change and delete the standard profile (p2) with the admin (p1, PIN 1234)
     # signed in, then show that the admin is refused for its own deletion and that the Unix user and home are gone.
     echo "--- the Profile record: its seven keys, a look for everybody"
-    shape='^p[0-9]+ avatar="[a-z0-9-]*" color="[a-z]+" has_pin=(true|false) id="p[0-9]+" name=".+" player_name=".*" role="[a-z]+"$'
+    shape='^p[0-9]+ avatar="[a-z0-9_]*" color="[a-z0-9_]+" has_pin=(true|false) id="p[0-9]+" name=".+" player_name=".*" role="[a-z]+"$'
     out="$(call ListProfiles | records)"
     echo "$out"
     if [ -n "$out" ] && ! echo "$out" | grep -qvE "$shape"; then pass "every profile has the record's keys"; else fail "a record is not id, name, player_name, avatar, color, role, has_pin: $out"; fi

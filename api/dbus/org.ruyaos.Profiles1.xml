@@ -40,8 +40,10 @@
     avatar       an avatar id of the image's catalogue (/usr/share/ruyaos/looks/looks.toml), or ""
                  for the first letter of the name
     color        a colour id of the same catalogue ("red", "orange", ...)
-  Both names are trimmed and take no control character, no bidirectional format character and no
-  line or paragraph separator. A stored avatar the catalogue does not have is answered as "", a
+  Both names are trimmed and take no control character, no bidirectional format character, no
+  line or paragraph separator and none that shows nothing (a zero-width space, a blank filler). What
+  joins an emoji (U+200D, U+FE0E, U+FE0F) is allowed, but not alone, and does not make a name another
+  one. A stored avatar the catalogue does not have is answered as "", a
   stored colour it does not have as the catalogue's first one.
 
   Profile record (a{sv}), keys (ListProfiles; all of them always):

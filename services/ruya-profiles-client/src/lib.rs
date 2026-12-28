@@ -158,7 +158,8 @@ fn look(id: String, role: String, record: &Record) -> Look {
     Look {
         id,
         role,
-        guest: flag(record, "guest").unwrap_or_default(),
+        // Without the key the closed side: a temporary guest keeps nothing.
+        guest: flag(record, "guest").unwrap_or(true),
         player_name: of("player_name"),
         avatar: of("avatar"),
         color: of("color"),
@@ -318,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn a_look_reads_its_keys_and_the_missing_ones_are_empty() {
+    fn a_look_reads_its_keys_and_without_guest_it_is_one() {
         let mut full = row("p1", "standard");
         full.extend(record(&[
             ("player_name", "Ace".into()),
@@ -327,10 +328,10 @@ mod tests {
             ("guest", false.into()),
         ]));
         let read = records("ListLooks", vec![full, row("p2", "guest")], look).unwrap();
-        let of = |id: &str, role: &str, [player_name, avatar, color]: [&str; 3]| Look {
+        let of = |id: &str, role: &str, guest, [player_name, avatar, color]: [&str; 3]| Look {
             id: id.into(),
             role: role.into(),
-            guest: false,
+            guest,
             player_name: player_name.into(),
             avatar: avatar.into(),
             color: color.into(),
@@ -338,8 +339,8 @@ mod tests {
         assert_eq!(
             read,
             [
-                of("p1", "standard", ["Ace", "robot", "blue"]),
-                of("p2", "guest", ["", "", ""])
+                of("p1", "standard", false, ["Ace", "robot", "blue"]),
+                of("p2", "guest", true, ["", "", ""])
             ]
         );
     }

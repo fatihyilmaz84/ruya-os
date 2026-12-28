@@ -203,6 +203,7 @@ qt_add_qml_module(ruyashell
         qml/SignerSheet.qml
         qml/PermissionList.qml
         qml/TrailerPlayer.qml
+        qml/AvatarInitial.qml
         qml/PlayerChip.qml
         qml/Backdrop.qml
         qml/WallpaperLayer.qml
