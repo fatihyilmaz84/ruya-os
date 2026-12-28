@@ -22,7 +22,7 @@ MAC = "02:52:59:23:32:01"
 OUR_PHYS = "ruya-input/pad1"
 # The runs of the check's one app: the instance, and the pads its caller asks for.
 MATCHED, XBOX, PREPARED = ("vm-check-motion", "match"), ("vm-check-motion-xbox", "xbox"), ("vm-check-motion-prepared", "xbox")
-# How long the shell waits for PreparePads (Input.h, prepareWaitMs).
+# How long the shell waits for PreparePads (LaunchPads.qml, limitMs).
 PREPARE_S = 1
 
 EV_SYN, EV_ABS, EV_MSC, MSC_TIMESTAMP, BTN_LEFT, ABS_MT_TRACKING_ID = 0, 3, 4, 5, 0x110, 0x39

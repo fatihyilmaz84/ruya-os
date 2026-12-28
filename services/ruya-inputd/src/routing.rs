@@ -94,7 +94,8 @@ pub type VirtualId = u64;
 pub const UDEV_FALLBACK: Duration = Duration::from_secs(2);
 
 /// A virtual DualSense that an app cannot open this long after it was made is replaced by an Xbox pad.
-/// It leaves time for that pad inside the second the shell waits for `PreparePads` (`prepareWaitMs`).
+/// It leaves time for that pad inside the shell's second for a start, of which Library1 may have taken its part first
+/// (`LaunchPads.qml` `limitMs`, `askMs`).
 /// On the Dell, with udev leaving our pads alone (`59-ruya-input-own.rules`), one pad was ready after
 /// 66 ms at worst while games started; for four at once udev alone took up to 85 ms (06 §5.5, RUY-2442).
 pub const MATCH_DEADLINE: Duration = Duration::from_millis(400);

@@ -21,8 +21,15 @@ QtObject {
         return (item.playRunner ?? "") !== "" || (item.playResolveError ?? "") !== "" || (item.playResolveCode ?? "") !== ""
     }
 
+    // Controller in this game (RUY-2303): Library1 keeps a choice for the app Play starts, and says so in the item. It
+    // does not for Steam and its games, a ROM (its emulator has the choice), the console's own apps and an app that is
+    // no game.
+    function controller(item) {
+        return item?.controllerChoice === true
+    }
+
     // The page has at least one row.
     function has(item) {
-        return playWith(item) || compatibility(item)
+        return playWith(item) || compatibility(item) || controller(item)
     }
 }

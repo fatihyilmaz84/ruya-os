@@ -2239,7 +2239,7 @@ function Test-Translations {
 function Test-TranslationSelfCheck {
     Step "translation lint self-check"
     & (Join-Path $PSScriptRoot "lint-translations.ps1") -SelfCheck
-    Record "translation lint self-check (a translated pad button name is rejected)" ($LASTEXITCODE -eq 0)
+    Record "translation lint self-check (a translated pad button name and a second Turkish word for a controller are rejected)" ($LASTEXITCODE -eq 0)
 }
 
 # The rules live in scripts\lint-text.ps1 (shared with CI).

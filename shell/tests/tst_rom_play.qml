@@ -46,6 +46,7 @@ Item {
     SignalSpy { id: itemSpy; target: Session; signalName: "launchItemFinished" }
     SignalSpy { id: preparedSpy; target: Input; signalName: "padsPrepared" }
     SignalSpy { id: answeredSpy; target: Library; signalName: "playWithAnswered" }
+    SignalSpy { id: padsAskedSpy; target: Library; signalName: "controllerChoiceAnswered" }
     SignalSpy { id: setSpy; target: Library; signalName: "playWithSet" }
     SignalSpy { id: listedSpy; target: Library; signalName: "playWithCandidatesListed" }
     SignalSpy { id: requestedSpy; target: Library; signalName: "launchRequested" }
@@ -87,7 +88,6 @@ Item {
             Session.mockReset()
             Input.mockFail(false)
             Input.mockPrepareDelayMs(0)
-            Input.mockResetPrepares()
             tc.preparesBefore = Input.mockPrepareCalls().length
             Platform.mockReset()
             launchedSpy.clear()
@@ -109,8 +109,6 @@ Item {
             host.width = 1280
             host.height = 720
             Input.mockPrepareDelayMs(0)
-            // A launch held in PreparePads by a test must not time out (1 s, real time) into the next.
-            Input.mockResetPrepares()
             Session.mockReset()
             Library.resetMockForTests("")
         }
@@ -238,8 +236,8 @@ Item {
             const answer = itemSpy.signalArguments[0]
             compare([answer[0], answer[1], answer[2]], [tc.rom, "p2", "ok"])
             compare(preparedSpy.count, 1)
-            compare(preparedSpy.signalArguments[0][0], tc.emu, "the pads of the app PlayWith named")
-            compare(preparedSpy.signalArguments[0][1], "p2")
+            compare(Input.mockPrepareCalls().slice(-1)[0].appId, tc.emu, "the pads of the app PlayWith named")
+            compare(Input.mockPrepareCalls().slice(-1)[0].profile, "p2")
             compare(host.preparedAtItem, 1, "the pads were prepared before LaunchItem answered")
             compare(Input.mockPrepareCalls().length - tc.preparesBefore, 1, "one PreparePads")
             verify(host.padsAtItem, "the pads were there")
@@ -346,6 +344,7 @@ Item {
             const app = playToWindow(tc.rom)
             const home = sendHome(app)
             const prepares = Input.mockPrepareCalls().length
+            const asked = padsAskedSpy.count
 
             Library.launch(tc.kart)
             tryVerify(() => answersFor(tc.kart) > 0 && !tc.shell.launching)
@@ -358,7 +357,7 @@ Item {
             tryVerify(() => app.activeFocus, 2000, "the window of this ROM comes back")
             wait(50)
             compare(itemSpy.count, 1, "no LaunchItem for a game whose app runs (RUY-2352)")
-            compare(Input.mockPrepareCalls().length, prepares, "and no pads")
+            compare([Input.mockPrepareCalls().length, padsAskedSpy.count], [prepares, asked], "no pads, and Library1 is not asked for them")
             verify(!tc.shell.launching)
             compare(toastTexts().filter(t => t.endsWith(" is running")), [])
         }
@@ -386,17 +385,18 @@ Item {
             const prepares = Input.mockPrepareCalls().length
             const items = itemSpy.count
             const launched = launchedSpy.count
+            const asked = padsAskedSpy.count
             Library.launch(tc.rom)
             if (data.runs === "") {
                 tryCompare(itemSpy, "count", items + 1)
-                compare(Input.mockPrepareCalls().length, prepares + 1)
+                compare([Input.mockPrepareCalls().length, padsAskedSpy.count], [prepares + 1, asked + 1])
                 return
             }
             tryVerify(() => toastTexts().includes(data.toast), 2000, toastTexts().join("|"))
             expectEndedAt(was, data.tag)
             wait(50)
-            compare([Input.mockPrepareCalls().length, itemSpy.count, launchedSpy.count], [prepares, items, launched],
-                    "no PreparePads, no LaunchItem, no Launch")
+            compare([padsAskedSpy.count, Input.mockPrepareCalls().length, itemSpy.count, launchedSpy.count], [asked, prepares, items, launched],
+                    "no GetControllerChoice, no PreparePads, no LaunchItem, no Launch")
         }
 
         // The same for an app's own start (launchApp): the app runs with no window yet.
@@ -407,12 +407,13 @@ Item {
             tryVerify(() => Session.running.some(r => r.appId === tc.emu && r.state === "running"))
             const was = host.Window.activeFocusItem
             const prepares = Input.mockPrepareCalls().length
+            const asked = padsAskedSpy.count
             verify(tc.shell.launchApp(tc.emu, "Mednafen", null), "taken: the player is told")
             verify(!tc.shell.launching)
             tryVerify(() => toastTexts().includes("Mednafen is running"), 2000, toastTexts().join("|"))
             tryVerify(() => host.Window.activeFocusItem === was)
             wait(50)
-            compare([Input.mockPrepareCalls().length, launchedSpy.count], [prepares, 1])
+            compare([padsAskedSpy.count, Input.mockPrepareCalls().length, launchedSpy.count], [asked, prepares, 1])
         }
 
         // The emulator is stopping by a Stop that was not Close's (the launch splash's): closing all the same (RUY-2352).
@@ -425,12 +426,13 @@ Item {
             Session.stop(Session.running[0].instance)
             tryVerify(() => Session.running[0].state === "stopping")
             const prepares = Input.mockPrepareCalls().length
+            const asked = padsAskedSpy.count
             const items = itemSpy.count
             Library.launch(tc.rom)
             tryVerify(() => toastTexts().includes("Mednafen is closing"), 2000, toastTexts().join("|"))
             verify(!tc.shell.launching)
             wait(50)
-            compare([Input.mockPrepareCalls().length, itemSpy.count], [prepares, items])
+            compare([padsAskedSpy.count, Input.mockPrepareCalls().length, itemSpy.count], [asked, prepares, items])
         }
 
         // The run has ended and the list still has it: it is no run, the start happens.
@@ -678,7 +680,7 @@ Item {
             compare(requestedSpy.signalArguments[0][0], tc.rom)
             // Only a stored choice gets this far: with nothing stored PlayWith says no_app and no LaunchItem is asked.
             compare(itemSpy.signalArguments[0][2], "ok", "Play was asked for after the choice was stored")
-            compare(preparedSpy.signalArguments[0][0], tc.emu, "the chosen app's pads")
+            compare(Input.mockPrepareCalls().slice(-1)[0].appId, tc.emu, "the chosen app's pads")
             verify(!picker.shown, "the picker has closed")
             tryVerify(() => find("launchSplash").activeFocus, 2000, "the splash holds the focus")
         }
@@ -769,7 +771,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(itemSpy, "count", 1)
             compare(setSpy.signalArguments[0][0], "item:" + europe, "stored for the game, never for the system")
-            compare(preparedSpy.signalArguments[0][0], port, "the port's pads")
+            compare(Input.mockPrepareCalls().slice(-1)[0].appId, port, "the port's pads")
             compare(itemSpy.signalArguments[0][2], "ok")
             const instance = itemSpy.signalArguments[0][3]
             tryVerify(() => Session.running.some(r => r.instance === instance && r.appId === port && r.item === europe))
@@ -929,7 +931,7 @@ Item {
             }
             tryCompare(itemSpy, "count", 1)
             compare([itemSpy.signalArguments[0][0], itemSpy.signalArguments[0][2]], [tc.rom, "ok"])
-            compare(preparedSpy.signalArguments[0][0], tc.emu, "the stored app")
+            compare(Input.mockPrepareCalls().slice(-1)[0].appId, tc.emu, "the stored app")
             compare(picker(), null, "no picker")
             compare(find("detailPlayWithPicker"), null, "nor the page's")
             if (request !== "")
@@ -981,7 +983,7 @@ Item {
             tryVerify(() => tc.shell.launching, 2000, "the splash is up")
             tryCompare(itemSpy, "count", 1)
             compare([itemSpy.signalArguments[0][0], itemSpy.signalArguments[0][1], itemSpy.signalArguments[0][2]], [tc.rom, "p2", "ok"])
-            compare(preparedSpy.signalArguments[0][0], tc.emu, "the chosen app's pads first")
+            compare(Input.mockPrepareCalls().slice(-1)[0].appId, tc.emu, "the chosen app's pads first")
             compare(requestedSpy.count, 1, "through Library.launch")
             compare(launchedSpy.count, 0, "LaunchItem, never Launch")
             tryVerify(() => Platform.mockManageAnswers().length === 1, 2000, "answered")
@@ -1015,7 +1017,7 @@ Item {
             tryCompare(itemSpy, "count", 1)
             compare(setSpy.signalArguments[0][1], tc.emu, "the choice is stored first")
             compare(itemSpy.signalArguments[0][2], "ok")
-            compare(preparedSpy.signalArguments[0][0], tc.emu)
+            compare(Input.mockPrepareCalls().slice(-1)[0].appId, tc.emu)
             verify(!picker.picker.shown)
             tryVerify(() => find("launchSplash").activeFocus, 2000, "the splash holds the focus")
         }
@@ -1100,11 +1102,12 @@ Item {
             Session.launchItem(tc.rom, "p2")
             tryVerify(() => Session.running.some(r => r.item === tc.rom && r.state === "running"))
             const prepares = Input.mockPrepareCalls().length
+            const asked = padsAskedSpy.count
             const request = Platform.mockManageRequest("p2", tc.manager, "play", { id: tc.rom.slice(4) })
             tryVerify(() => Platform.mockManageAnswers().length === 1, 2000, "answered")
             compare(answersTo(request), ["ok"])
             verify(!tc.shell.launching)
-            compare(Input.mockPrepareCalls().length, prepares)
+            compare([padsAskedSpy.count, Input.mockPrepareCalls().length], [asked, prepares])
         }
 
         // No such game in the Library: not-found, nothing starts.
@@ -1271,7 +1274,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(itemSpy, "count", 1)
             compare([itemSpy.signalArguments[0][0], itemSpy.signalArguments[0][2]], [tc.rom, "ok"])
-            compare(preparedSpy.signalArguments[0][0], tc.emu, "the chosen app")
+            compare(Input.mockPrepareCalls().slice(-1)[0].appId, tc.emu, "the chosen app")
             compare(tc.shell.playDecisions, decisions + 1, "the one Play decision")
             compare(requestedSpy.count, 1)
             verify(tc.shell.currentPage !== "appDetail", "no game page")
@@ -1300,7 +1303,7 @@ Item {
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             tryCompare(itemSpy, "count", 1)
-            compare([itemSpy.signalArguments[0][0], itemSpy.signalArguments[0][2], preparedSpy.signalArguments[0][0]],
+            compare([itemSpy.signalArguments[0][0], itemSpy.signalArguments[0][2], Input.mockPrepareCalls().slice(-1)[0].appId],
                     [tc.rom, "ok", tc.emu])
             tryCompare(find("managePlay"), "busy", false)
         }
@@ -1859,7 +1862,7 @@ Item {
             choose(tc.rom, tc.duck)
             shoot(tc.rom, "override", tr ? "DuckStation ile oynanır; bu oyun için seçildi." : "Plays with DuckStation, chosen for this game.")
             removeEmulators()
-            shoot(tc.rom, "none", tr ? "Bu konsolda henüz PlayStation oyunlarını oynatan bir uygulama yok." : tc.noneLine)
+            shoot(tc.rom, "none", tr ? "Bu konsolda henüz PlayStation oyunlarını oynatan bir uygulama yok. Mağaza’dan bir tane kurabilirsiniz." : tc.noneLine)
         }
 
         // ---- Screenshots (dev.ps1 shots): a manager's Play with nothing chosen, the picker over the shell (RUY-1416) ----
@@ -2462,8 +2465,7 @@ Item {
             choose(tc.kart, tc.emu)
             const app = playToWindow(tc.rom)
             sendHome(app)
-            Library.launch(tc.kart)
-            tryCompare(itemSpy, "count", 2)
+            Library.launch(tc.kart)             // its app runs the other game: Session1 is not asked (RUY-2352)
             tryVerify(() => !tc.shell.launching && Notifications.model.count > 0, 2000)
             wait(700)                           // the toast's entrance and the splash's fade, as the other shots settle
             grabImage(tc.shell).save(shotsDir + "/romplay-other-game-" + data.tag + ".png")

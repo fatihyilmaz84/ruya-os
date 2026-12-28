@@ -108,6 +108,12 @@ fn library1_item_records_have_the_documented_keys() {
     racer.id = "flatpak:org.example.Racer".into();
     racer.title = "Turbo Racer".into();
     items.push(racer);
+    // RUY-2303: an emulator, whose one controller choice counts for every game it runs.
+    let mut emulator = items[0].clone();
+    emulator.id = "flatpak:org.example.Emulator".into();
+    emulator.play = None;
+    emulator.systems = vec!["psx".into()];
+    items.push(emulator);
     // RUY-144: a ROM set with a region and one without, absent from the internal collection.
     for (n, region, available) in [(1u8, Some("Europe"), true), (2, None, false)] {
         let mut rom = items[0].clone();

@@ -332,7 +332,7 @@ Item {
         // Until RUY-2156 takes the trust row out of the header there is no room for the title over a button at 200 %: the one exception. It is
         // decided by the state, never by the row: once the row has gone the test fails, and this function goes too.
         function trustRowTakesTheRoom(state, ui) {
-            return ui === 200 && ["play", "needs a copy", "copy away"].includes(state.name)
+            return ui === 200 && ["play", "needs a copy", "copy away", "guest"].includes(state.name)
         }
         // The open page at that size, laid out: Display answers a new UI size later, and a check before that reads the old one.
         function layOut(ui, overscan) {

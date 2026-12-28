@@ -188,7 +188,7 @@ Item {
             Library.controllerChoice(id)
             tryCompare(padsAnswered, "count", 1)
             compare(padsAnswered.signalArguments[0][0], id)
-            return Array.from(padsAnswered.signalArguments[0]).slice(1).join(" ")
+            return Array.from(padsAnswered.signalArguments[0]).slice(1, 5).join(" ")
         }
 
         function storeController(profile, id, choice) {

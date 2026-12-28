@@ -168,7 +168,7 @@
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+204"/>
+        <location line="+203"/>
         <source>on</source>
         <translation>açık</translation>
     </message>
@@ -505,7 +505,7 @@
 <context>
     <name>SettingControl</name>
     <message>
-        <location filename="../qml/controls/SettingControl.qml" line="+121"/>
+        <location filename="../qml/controls/SettingControl.qml" line="+128"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
@@ -548,7 +548,7 @@
 <context>
     <name>SettingsPane</name>
     <message>
-        <location filename="../qml/SettingsPane.qml" line="+25"/>
+        <location filename="../qml/SettingsPane.qml" line="+24"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>

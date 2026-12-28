@@ -198,11 +198,11 @@ Item {
             verify(!note().visible)
         }
 
-        function test_a_guest_has_no_import_and_the_focus_starts_on_the_trust_row() {
+        function test_a_guest_has_no_import_and_the_focus_starts_on_the_gear() {
             start("p3")
-            openPage(tc.pong, "detailTrustRow")
+            openPage(tc.pong, "detail_options")
             compare(page().portCopy.copyState, "guest")
-            verify(!find("detailPrimary"), "no button")
+            verify(!find("detailPrimary"), "no Play and no Import: App options is the only button")
             verify(visibleBadge("detailNeedsCopy"))
             compare(line().text, "It plays your own copy of Pong (CHIP-8). Import it from a USB drive.")
             compare(note().text, "Guests can't import games. Switch to your profile to add some.")

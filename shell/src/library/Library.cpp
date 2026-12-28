@@ -72,9 +72,9 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
             });
     connect(m_backend.get(), &LibraryBackend::controllerChoiceAnswered, this,
             [this](const QString &profile, const QString &id, const QString &status, const QString &choice,
-                   const QString &pads, const QString &why) {
+                   const QString &pads, const QString &why, int ask) {
                 if (profile == m_profile)
-                    emit controllerChoiceAnswered(gameOf(id), status, choice, pads, why);
+                    emit controllerChoiceAnswered(gameOf(id), status, choice, pads, why, ask);
             });
     connect(m_backend.get(), &LibraryBackend::controllerChoiceSet, this,
             [this](const QString &profile, const QString &id, const QString &choice, const QString &status) {
@@ -512,9 +512,16 @@ void Library::setRunnerChoice(const QString &id, const QString &choice)
     m_backend->setRunnerChoice(m_profile, installationOf(id), choice);
 }
 
-void Library::controllerChoice(const QString &id)
+int Library::controllerChoice(const QString &id)
 {
-    m_backend->getControllerChoice(m_profile, installationOf(id));
+    m_backend->getControllerChoice(++m_lastControllerAsk, m_profile, installationOf(id));
+    return m_lastControllerAsk;
+}
+
+int Library::controllerChoiceOfApp(const QString &appId)
+{
+    m_backend->getControllerChoice(++m_lastControllerAsk, m_profile, QStringLiteral("flatpak:") + appId);
+    return m_lastControllerAsk;
 }
 
 void Library::setControllerChoice(const QString &id, const QString &choice)
@@ -583,6 +590,12 @@ void Library::mockSetControllerPads(const QString &id, const QString &pads)
 {
     if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
         mock->setControllerPads(id, pads);
+}
+
+void Library::mockControllerDelayMs(int ms)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->setControllerDelayMs(ms);
 }
 
 void Library::mockFailInstallationCalls(const QStringList &calls)

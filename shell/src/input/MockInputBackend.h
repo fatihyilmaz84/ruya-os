@@ -48,7 +48,7 @@ public:
     // and the next "app" or "overlay" with that app id and profile keeps them; other `pads` than the
     // prepared ones make them anew (RUY-2339); the answer comes
     // after setPrepareDelayMs (0, asynchronously; -1: never).
-    void preparePads(quint64 token, const QString &appId, const QString &profile, const QString &pads) override;
+    void preparePads(int call, const QString &appId, const QString &profile, const QString &pads) override;
     void setPrepareDelayMs(int ms) { m_prepareDelayMs = ms; }
     // Tests: every PreparePads as { appId, profile, pads, route } (the route when it arrived), oldest first.
     QVariantList prepareCalls() const { return m_prepareCalls; }

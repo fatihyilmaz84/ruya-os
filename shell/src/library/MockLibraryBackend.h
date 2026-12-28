@@ -47,7 +47,7 @@ public:
     // RUY-2340, by Library1's rule: the player, the package (setControllerPads), the kind of game. A .play item with a
     // runner, or a refusal of one, is a Windows game; an app addEmulator or "playwith" gave systems is an emulator. The mock
     // lists no Steam client and no launcher of Windows games.
-    void getControllerChoice(const QString &profile, const QString &id) override;
+    void getControllerChoice(int ask, const QString &profile, const QString &id) override;
     void setControllerChoice(const QString &profile, const QString &id, const QString &choice) override;
     void setPreferredInstallation(const QString &profile, const QString &game, const QString &installation) override;
     void linkInstallations(const QString &profile, const QString &a, const QString &b) override;
@@ -116,6 +116,8 @@ public:
     void setFailingRunnerCalls(const QStringList &calls) { m_failing = calls; }
     // Tests only, until reset(): play.json's controller_pads of the .play item `id` ("" none).
     void setControllerPads(const QString &id, const QString &pads) { m_controllerPads[id] = pads; }
+    // getControllerChoice answers after `ms` from now on, with what held when it was asked (negative: never).
+    void setControllerDelayMs(int ms) { m_controllerDelayMs = ms; }
     // Tests only (RUY-1684): these installation calls (Library1 names: "SetPreferredInstallation",
     // "LinkInstallations", "UnlinkInstallation") answer "failed" and change nothing until the list is changed or
     // the mock is reset; an empty list ends it.
@@ -205,6 +207,7 @@ private:
     QMap<QString, QMap<QString, QString>> m_choices; // profile -> item id -> choice
     QMap<QString, QMap<QString, QString>> m_controllers; // profile -> item id -> "match" or "xbox"
     QMap<QString, QString> m_controllerPads;             // item id -> its package's controller_pads
+    int m_controllerDelayMs = 0;                         // setControllerDelayMs
     QMap<QString, QMap<QString, LibraryResolution>> m_resolutions; // item id -> choice -> answer
     QStringList m_failing;                           // runner calls that answer "failed"
     QStringList m_failingInstallation;               // installation calls that answer "failed"

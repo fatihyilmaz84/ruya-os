@@ -603,15 +603,15 @@ Item {
             compare(rowsNow(), "continue,added")
             keyClick(Qt.Key_Down)
             const id = column().currentId
-            compare(menuNow(), ["play", "details", "activity", "pin", "hide", "uninstall"])
-            compare(menu().rows.slice(3, 5).map(r => r.label + " " + r.icon), ["Pin to Home push_pin", "Hide from Home visibility_off"])
+            compare(menuNow(), ["play", "details", "gameOptions", "activity", "pin", "hide", "uninstall"])
+            compare(menu().rows.slice(4, 6).map(r => r.label + " " + r.icon), ["Pin to Home push_pin", "Hide from Home visibility_off"])
             choose("pin")
             compare(calls(), ["PinItem " + id])
             compare(rowsNow(), "continue,pinned,added")
             compare(find("homeRow_pinned").ids, [id])
             verifyOnCard("continue:" + id, "the player stays")
-            compare(menuNow(), ["play", "details", "activity", "unpin", "hide", "uninstall"])
-            compare(menu().rows[3].label + " " + menu().rows[3].icon, "Unpin keep_off")
+            compare(menuNow(), ["play", "details", "gameOptions", "activity", "unpin", "hide", "uninstall"])
+            compare(menu().rows[4].label + " " + menu().rows[4].icon, "Unpin keep_off")
             choose("unpin")
             compare(calls(), ["UnpinItem " + id])
             compare(rowsNow(), "continue,added")
@@ -623,7 +623,7 @@ Item {
             keyClick(Qt.Key_Down)
             run(Library.sessionAppId(column().currentId))
             choose("pin")
-            compare(menuNow(), ["details", "close", "activity", "unpin", "hide"])
+            compare(menuNow(), ["details", "close", "gameOptions", "activity", "unpin", "hide"])
         }
 
         // Unpinned under the player: the next pin, and with the last one the row below.
@@ -831,9 +831,10 @@ Item {
             threeRows()
             keyClick(Qt.Key_Down)
             const id = column().currentId
-            compare(menuNow(), ["play", "details", "activity", "unpin", "hide", "uninstall"], "a pinned game, but not on the Pinned row")
+            compare(menuNow(), ["play", "details", "gameOptions", "activity", "unpin", "hide", "uninstall"], "a pinned game, but not on the Pinned row")
             keyClick(Qt.Key_Escape)
             keyClick(Qt.Key_Down)
+            verify(!GameOptions.has(Library.item(column().currentId)), "nothing to set: " + column().currentId)
             compare(menuNow(), ["play", "details", "activity", "unpin", "move", "hide", "uninstall"])
             compare(menu().rows[4].label + " " + menu().rows[4].icon, "Move open_with")
             keyClick(Qt.Key_Escape)
