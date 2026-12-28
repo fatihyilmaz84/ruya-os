@@ -4,10 +4,19 @@ The console keeps one ROM collection for every profile (ADR-048): the player imp
 
 ## Quick start
 
-`ruya-roms` (C, CC0, *experimental*) does everything on this page for you but box art. Copy `ruya-roms.c`, `ruya-roms.h`, `ruya-bus.c` and `ruya-bus.h` from [`sdk/`](../../sdk/README.md) into your program and compile them with it (`-pthread`; there is nothing to link, it loads libsystemd by itself), or link `libruya`. Your app carries the library; the console does not provide it (ADR-072). In your Flatpak manifest: `--system-talk-name=org.ruyaos.Platform1`.
+`ruya-roms` (C, CC0, *experimental*) does what an emulator or a port needs of this page: it asks for a ROM, lists them, opens one and gives it a path. Box art is not in it. Copy `ruya-roms.c`, `ruya-roms.h`, `ruya-bus.c` and `ruya-bus.h` from [`sdk/`](../../sdk/README.md) into your program and compile them with it (`-pthread`; there is nothing to link, it loads libsystemd by itself), or link `libruya` (a plugin that carries it stays in memory after it is unloaded, because of the library's thread). Your app carries the library; the console does not provide it (ADR-072). In your Flatpak manifest: `--system-talk-name=org.ruyaos.Platform1`. For an emulator also this entry inside `<custom>` of its metainfo, with the systems it plays, so that the console offers it in "Play with" and starts it with a ROM ([AppStream metadata](appstream-metadata.md)): `<value key="x-ruya-systems">snes</value>`.
+
+This is a whole program ([`sdk/examples/roms.c`](../../sdk/examples/roms.c)); compile it as C, also when the rest of your program is C++. For a program of your own keep `play()` and call it as `play(argc > 1 ? argv[1] : NULL)`. A program with a window does not wait in a loop: it calls `ruya_roms_poll(ask)` from its frame loop, and `ruya_roms_ask_free(ask)` when it quits.
 
 ```c
-/* sample: sdk/examples/roms.c */
+/* sample: sdk/examples/roms.c (whole) */
+#include <stdio.h>
+#include <string.h>
+
+#include "ruya-roms.h"
+
+static int play(const char *file)
+{
     ruya_roms_ask *ask = NULL;
     ruya_rom *rom = NULL;
     const char *path = NULL;
@@ -26,20 +35,27 @@ The console keeps one ROM collection for every profile (ADR-048): the player imp
     else
         printf("example: no ROM (%s)\n", strerror(-r)); /* your start page; ask again only when a button is pressed */
     ruya_roms_close(rom);
+    return r;
+}
+
+int main(int argc, char **argv)
+{
+    return play(argc > 1 ? argv[1] : NULL) < 0;
+}
 ```
 
-That is an emulator: the ROM the player started it with, or else the console's picker; and a file named on the command line for a PC or a `.play` port's `${rom}`. The [header](../../sdk/ruya-roms.h) describes every call.
+It is an emulator: the ROM the player started it with, or else the console's picker; and a file named on the command line for a PC or a `.play` port's `${rom}`. On a PC without a file it ends with `-ENOSYS`, as there is no console to ask: to see the picker's side there, run it with the [developer mock](testing-and-debugging.md#testing-the-platform-api-off-the-console). For C# there is no binding yet. The [header](../../sdk/ruya-roms.h) describes every call.
 
 | You are writing | Call |
 |---|---|
 | an emulator without a list of its own | `ruya_roms_started_or_pick("snes", &ask)` at the start, `ruya_roms_pick("snes", &ask)` for a button "Choose a game" |
 | an emulator with a start page | show the page at once and poll `ruya_roms_started(NULL, &ask)` beside it; it can take 8 seconds to know that there was none |
-| an emulator that shows the player's games | `ruya_roms_list("snes", 0, &ask)`; after `-EACCES` the same with `1`, only when the player presses a button; then `ruya_roms_open(&list[i], &ask)` |
-| a port or a recomp of one game | `ruya_roms_hash("n64", sha1s, count, &ask)` with every dump you can use |
+| an emulator that shows the player's games | `ruya_roms_list("snes", 0, &ask)`; after `-EACCES` the same with `1`, only when the player presses a button; then `ruya_roms_take_list(ask, &list, &count)`, `ruya_roms_open(&list[i], &ask2)` for the one the player chooses, and `ruya_roms_list_free(list, count)` |
+| a port or a recomp of one game | `ruya_roms_hash("n64", sha1s, count, &ask)` with every dump you can use, each hash without a copier header ([Which hash to list](play-packages.md#which-hash-to-list)) |
 
 - **Never stop your frame loop for the console.** An ask only starts here; poll it once per frame. A question to the player can take 10 minutes. Show "Loading", never "answer the question": there may be none on the screen. Freeing the ask closes the console's card.
 - **Close the ROM as soon as you are done.** An emulator that has read a cartridge into memory closes it at once: an open ROM blocks the player's Eject. After the close its path is gone.
-- **Give your core the path as it is**, never `realpath` it, and write no save beside it. Name a save by `info->sha1` (`ruya_saves_open_rom`), never by `info->id`.
+- **Give your core the path as it is**, never `realpath` it, and write no save beside it. Name a save by `info->sha1` (`ruya_saves_open_rom`), never by `info->id`. A ROM from a path has no `sha1`: a port of one game uses `ruya_saves_open(NULL, ...)`, an emulator an id of its own made from the content, as [`samples/chip8`](../../samples/chip8/README.md) does.
 - `RUYA_DEBUG=1` prints each call to the console and its answer to stderr.
 
 | Error | What it means for the player | The door's word |
@@ -47,7 +63,7 @@ That is an emulator: the ROM the player started it with, or else the console's p
 | `-ENOSYS` | not on RuyaOS, or the manifest lacks the permission: offer your own way to open a file | no service |
 | `-ECANCELED` | no ROM was given; not always the player's no, so never store it and never ask again by yourself | `cancelled` |
 | `-ENOENT` | the app was started without a ROM, or this ROM is gone | `not-found` |
-| `-ENODEV` | its drive is not connected, or no longer has it: offer "Try again" ([Games on a drive](#games-on-a-drive)) | `unavailable` |
+| `-ENODEV` | its drive is not connected, or no longer has it: offer "Try again", which is `ruya_roms_open(ruya_roms_ask_info(ask), &again)` before you free `ask`; its `title` is for your sentence ([Games on a drive](#games-on-a-drive)) | `unavailable` |
 | `-EACCES` | no permission for this now, or another player is signed in | `not-allowed` |
 | `-EPERM` | the console does not see a sandboxed app of a signed-in player | `not-an-app` |
 | `-EBUSY` | one of your questions is open already, or the console stayed busy (the library asks again for 15 seconds first) | `busy`, `rate-limited` |

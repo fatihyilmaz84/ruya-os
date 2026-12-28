@@ -3578,6 +3578,10 @@ Checked 2026-11-06.
            files = @{ "s/game.c" = "#include <stdio.h>`nint main(void) {`n    puts(`"hi`");`n    return 0;`n}`n" }; expect = 0; text = "" },
         @{ name = "a C block whose code differs from the sample file"; a = $chapter + "`n${fence}c`n/* sample: s/game.c */`nint main(void) {`n    return 1;`n}`n${fence}`n"; other = $other;
            files = @{ "s/game.c" = "#include <stdio.h>`nint main(void) {`n    puts(`"hi`");`n    return 0;`n}`n" }; expect = 1; text = "line is not in s/game.c" },
+        @{ name = "a C block that is the whole of a sample"; a = $chapter + "`n${fence}c`n/* sample: s/game.c (whole) */`n#include <stdio.h>`n`nint main(void) {`n    return 0;`n}`n${fence}`n"; other = $other;
+           files = @{ "s/game.c" = "/* About it. */`n#include <stdio.h>`nint main(void) {`n    return 0;`n}`n" }; expect = 0; text = "" },
+        @{ name = "a C block that lacks a line of the whole sample"; a = $chapter + "`n${fence}c`n/* sample: s/game.c (whole) */`n#include <stdio.h>`nint main(void) {`n    return 0;`n}`n${fence}`n"; other = $other;
+           files = @{ "s/game.c" = "/* About it. */`n#include <stdio.h>`nint main(void) {`n    puts(`"hi`");`n    return 0;`n}`n" }; expect = 1; text = "is not the whole of s/game.c" },
         @{ name = "a QML block whose code differs from the sample file"; a = $chapter + "`n${fence}qml`n// sample: s/Page.qml`nItem { width: 2 }`n${fence}`n"; other = $other;
            files = @{ "s/Page.qml" = "import QtQuick`nItem { width: 1 }`n" }; expect = 1; text = "line is not in s/Page.qml" },
         # T-297: an AppStream example is compared with the sample's real metainfo (names and attributes, not text).
