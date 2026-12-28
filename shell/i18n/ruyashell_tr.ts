@@ -1266,7 +1266,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ButtonTestPage</name>
     <message>
-        <location filename="../qml/ButtonTestPage.qml" line="+29"/>
+        <location filename="../qml/ButtonTestPage.qml" line="+27"/>
         <source>Button test</source>
         <translation>Düğme testi</translation>
     </message>
@@ -1276,7 +1276,7 @@ Bu geri alınamaz.</translation>
         <translation>Çıkmak için iki kez bas ya da basılı tut</translation>
     </message>
     <message>
-        <location line="+94"/>
+        <location line="+78"/>
         <source>Button test ended</source>
         <translation>Düğme testi sona erdi</translation>
     </message>
@@ -1286,7 +1286,7 @@ Bu geri alınamaz.</translation>
         <translation>2 dakikadır giriş yok.</translation>
     </message>
     <message>
-        <location line="+98"/>
+        <location line="+91"/>
         <location line="+108"/>
         <source>%1 · %2</source>
         <translation>%1 · %2</translation>
@@ -1599,7 +1599,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ControllerChoice</name>
     <message>
-        <location filename="../qml/ControllerChoice.qml" line="+35"/>
+        <location filename="../qml/ControllerChoice.qml" line="+36"/>
         <source>Not available</source>
         <translation>Kullanılamıyor</translation>
     </message>
@@ -1627,6 +1627,11 @@ Bu geri alınamaz.</translation>
         <location line="+1"/>
         <source>The game sees an Xbox controller.</source>
         <translation>Oyun bir Xbox kontrolcüsü görür.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Windows games may still show Xbox buttons.</source>
+        <translation>Windows oyunları yine de Xbox düğmelerini gösterebilir.</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -1797,7 +1802,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ControllerPads</name>
     <message>
-        <location filename="../qml/ControllerPads.qml" line="+21"/>
+        <location filename="../qml/ControllerPads.qml" line="+24"/>
         <source>Battery not reported</source>
         <translation>Pil düzeyi bildirilmiyor</translation>
     </message>
@@ -1832,7 +1837,7 @@ Bu geri alınamaz.</translation>
         <translation>Bluetooth</translation>
     </message>
     <message>
-        <location line="+79"/>
+        <location line="+80"/>
         <source>%1 · %2</source>
         <translation>%1 · %2</translation>
     </message>
@@ -1852,7 +1857,7 @@ Bu geri alınamaz.</translation>
         <translation>Misafir %1</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <source>Controller disconnected</source>
         <translation>Kontrolcü bağlantısı kesildi</translation>
     </message>
@@ -2125,7 +2130,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ControllerToasts</name>
     <message>
-        <location filename="../qml/ControllerToasts.qml" line="+124"/>
+        <location filename="../qml/ControllerToasts.qml" line="+123"/>
         <source>Battery %1%</source>
         <translation>Pil %1%</translation>
     </message>
@@ -7119,7 +7124,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PadTest</name>
     <message>
-        <location filename="../qml/PadTest.qml" line="+69"/>
+        <location filename="../qml/PadTest.qml" line="+76"/>
         <source>Controllers can&apos;t be read right now</source>
         <translation>Kontrolcüler şu an okunamıyor</translation>
     </message>
@@ -8608,7 +8613,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>RemapCapture</name>
     <message>
-        <location filename="../qml/RemapCapture.qml" line="+44"/>
+        <location filename="../qml/RemapCapture.qml" line="+46"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
@@ -8618,7 +8623,7 @@ Bu geri alınamaz.</translation>
         <translation>Her düğme sayılır. İptal için 5 saniye bekleyin.</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+146"/>
         <source>Press the new button for %1</source>
         <translation>%1 için yeni düğmeye bas</translation>
     </message>
@@ -9799,7 +9804,7 @@ Bu geri alınamaz.</translation>
         <translation>Sol çubuk</translation>
     </message>
     <message>
-        <location line="+72"/>
+        <location line="+38"/>
         <source>Right stick reset</source>
         <translation>Sağ çubuk sıfırlandı</translation>
     </message>
@@ -9947,12 +9952,12 @@ Bu geri alınamaz.</translation>
 <context>
     <name>StoragePane</name>
     <message>
-        <location filename="../qml/StoragePane.qml" line="+425"/>
+        <location filename="../qml/StoragePane.qml" line="+438"/>
         <source>Not supported</source>
         <translation>Desteklenmiyor</translation>
     </message>
     <message>
-        <location line="-291"/>
+        <location line="-304"/>
         <location line="+37"/>
         <source>Games</source>
         <translation>Oyunlar</translation>
@@ -10045,7 +10050,7 @@ Bu geri alınamaz.</translation>
         <translation>Eklenmedi</translation>
     </message>
     <message>
-        <location line="+69"/>
+        <location line="+77"/>
         <source>Plug it in to play them</source>
         <comment>Under a drive with games that is not connected</comment>
         <translation>Oynamak için takın</translation>
@@ -10056,7 +10061,7 @@ Bu geri alınamaz.</translation>
         <translation>Bağlı değil</translation>
     </message>
     <message>
-        <location line="+214"/>
+        <location line="+219"/>
         <source>Packages on this drive</source>
         <translation>Bu sürücüdeki paketler</translation>
     </message>
@@ -10071,12 +10076,12 @@ Bu geri alınamaz.</translation>
         <translation>Bu sürücü okunurken ölçüm yapılamaz.</translation>
     </message>
     <message>
-        <location line="+244"/>
+        <location line="+245"/>
         <source>Stop using…</source>
         <translation>Kullanmayı bırak…</translation>
     </message>
     <message>
-        <location line="-302"/>
+        <location line="-303"/>
         <source>Ejected</source>
         <comment>The state of a drive that is still in its reader</comment>
         <translation>Çıkarıldı</translation>
@@ -10114,12 +10119,12 @@ Bu geri alınamaz.</translation>
         <translation>Kullanmayı bırak…</translation>
     </message>
     <message>
-        <location line="+255"/>
+        <location line="+256"/>
         <source>Why</source>
         <translation>Neden</translation>
     </message>
     <message>
-        <location line="-291"/>
+        <location line="-292"/>
         <location line="+6"/>
         <source>Read-only</source>
         <translation>Salt okunur</translation>
@@ -10130,7 +10135,7 @@ Bu geri alınamaz.</translation>
         <translation>Çıkar</translation>
     </message>
     <message>
-        <location line="+166"/>
+        <location line="+167"/>
         <source>This console</source>
         <translation>Bu konsol</translation>
     </message>
@@ -10155,13 +10160,13 @@ Bu geri alınamaz.</translation>
         <translation>Sistem</translation>
     </message>
     <message>
-        <location line="-473"/>
-        <location line="+473"/>
+        <location line="-487"/>
+        <location line="+487"/>
         <source>Other</source>
         <translation>Diğer</translation>
     </message>
     <message>
-        <location line="-484"/>
+        <location line="-498"/>
         <source>Plug it in again</source>
         <translation>Yeniden takın</translation>
     </message>
@@ -10176,7 +10181,7 @@ Bu geri alınamaz.</translation>
         <translation>Burada bir şey bulunamadı</translation>
     </message>
     <message>
-        <location line="+477"/>
+        <location line="+491"/>
         <source>Drives</source>
         <translation>Sürücüler</translation>
     </message>

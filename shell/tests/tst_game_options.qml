@@ -594,7 +594,6 @@ Item {
 
         // ---- The card's Options menu ----
 
-
         // RUY-1711: the item goes while the options page is open (the Library no longer lists it): the page has no row
         // left, so it goes back by itself, once, to the page below.
         function test_the_page_goes_back_when_the_item_goes() {

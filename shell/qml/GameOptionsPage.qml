@@ -106,7 +106,7 @@ Page {
     }
 
     readonly property ControllerChoice controller: ControllerChoice {
-        itemId: GameOptions.controller(page.item) ? page.itemId : ""
+        item: GameOptions.controller(page.item) ? page.item : null
         runPads: appId !== "" && page.appRunPads !== null ? page.appRunPads(appId) : ""
     }
 

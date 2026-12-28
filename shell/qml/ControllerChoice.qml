@@ -10,10 +10,11 @@ import RuyaShell
 QtObject {
     id: controller
 
-    // The game (a Library item id) while its row shows, else "".
-    property string itemId: ""
-    // The app Play starts: another installation has its own choice.
-    readonly property string appId: itemId !== "" ? Library.sessionAppId(itemId) : ""
+    // The game (its Library record now) while its row shows, else null.
+    property var item: null
+    readonly property string itemId: item?.id ?? ""
+    // The app Play starts, read again with every record: another installation has its own choice.
+    readonly property string appId: item !== null ? Library.sessionAppId(item.id) : ""
     // What the app's run started with, "match" or "xbox"; "unknown" when it runs and the shell cannot tell; "" while it
     // does not run.
     property string runPads: ""
@@ -42,11 +43,14 @@ QtObject {
     readonly property string sees: pads === "match"
         ? qsTr("Matches your controller when it can: PlayStation controllers for now. Others are seen as Xbox.")
         : pads === "xbox" ? qsTr("The game sees an Xbox controller.") : ""
+    // It reads its pads through XInput all the same (06 §1b).
+    readonly property string buttons: pads === "match" && item?.windows === true
+        ? qsTr("Windows games may still show Xbox buttons.") : ""
     readonly property string decidedBy: choice !== "auto" || pads === "" ? ""
         : why === "package" ? qsTr("Chosen by the game's maker.") : qsTr("Chosen for this kind of game.")
     readonly property string later: runPads !== "" && pads !== "" && runPads !== pads
         ? qsTr("Takes effect the next time the game starts.") : ""
-    readonly property string note: loaded && saving === "" ? [sees, decidedBy, later].filter(t => t !== "").join(" ") : ""
+    readonly property string note: loaded && saving === "" ? [sees, buttons, decidedBy, later].filter(t => t !== "").join(" ") : ""
     readonly property string error: refused ? qsTr("The choice could not be saved. Try again.") : ""
 
     // One question per event-loop turn (callers use Qt.callLater): a new list can also change the app.

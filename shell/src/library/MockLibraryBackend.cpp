@@ -237,14 +237,19 @@ void MockLibraryBackend::setRunnerChoice(const QString &profile, const QString &
     });
 }
 
+// A .play with a runner, or one that is refused (the mock has no launcher of Windows games).
+static bool isWindows(const LibraryItem &item)
+{
+    return item.play && !(item.resolution.runner.isEmpty() && item.resolution.resolveError.isEmpty());
+}
+
 QString MockLibraryBackend::controllerPadsOfKind(const LibraryItem &item) const
 {
     static const QString flatpak = QStringLiteral("flatpak:");
     const QString app = item.id.mid(flatpak.size());
     if (!item.id.startsWith(flatpak) || app.startsWith(QLatin1String("org.ruyaos.")))
         return QString();
-    const bool windows = item.play && !(item.resolution.runner.isEmpty() && item.resolution.resolveError.isEmpty());
-    if (windows || (!item.play && !m_emulates.value(app).isEmpty()))
+    if (isWindows(item) || (!item.play && !m_emulates.value(app).isEmpty()))
         return QStringLiteral("xbox");
     return item.play || item.kind == QLatin1String("game") ? QStringLiteral("match") : QString();
 }
@@ -979,6 +984,7 @@ QList<LibraryItem> MockLibraryBackend::gamesOf(const QString &profile) const
         }
         LibraryItem game = members.at(preferred);
         game.controllerChoice = !controllerPadsOfKind(game).isEmpty();
+        game.windows = game.controllerChoice && isWindows(game);
         game.id = it.key();
         game.confidence = members.size() < 2 ? QStringLiteral("single")
             : m_sameKey.contains(it.key()) ? QStringLiteral("id") : QStringLiteral("confirmed");

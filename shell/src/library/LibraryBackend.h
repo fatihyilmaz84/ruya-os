@@ -107,6 +107,8 @@ struct LibraryItem
 
     // The console asks which controller the app Play starts sees (Library1 `controller_choice`, RUY-2303).
     bool controllerChoice = false;
+    // Then: it is a Windows game or a launcher of them (Library1 `windows`).
+    bool windows = false;
 
     // A .play app (RUY-852). The art map then also holds "logo", "card", "cover", "preview",
     // "trailer" and "poster" (the trailer's still) when the package has them.
@@ -192,6 +194,8 @@ struct LibraryItem
         out.insert(QStringLiteral("installations"), installs);
         if (controllerChoice)
             out.insert(QStringLiteral("controllerChoice"), true);
+        if (windows)
+            out.insert(QStringLiteral("windows"), true);
         if (play) { // the keys of a .play app exist only for one; every other record is unchanged
             out.insert(QStringLiteral("play"), true);
             out.insert(QStringLiteral("genres"), genres);

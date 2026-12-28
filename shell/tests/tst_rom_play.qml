@@ -46,6 +46,7 @@ Item {
     SignalSpy { id: itemSpy; target: Session; signalName: "launchItemFinished" }
     SignalSpy { id: preparedSpy; target: Input; signalName: "padsPrepared" }
     SignalSpy { id: answeredSpy; target: Library; signalName: "playWithAnswered" }
+    SignalSpy { id: padsAskedSpy; target: Library; signalName: "controllerChoiceAnswered" }
     SignalSpy { id: setSpy; target: Library; signalName: "playWithSet" }
     SignalSpy { id: listedSpy; target: Library; signalName: "playWithCandidatesListed" }
     SignalSpy { id: requestedSpy; target: Library; signalName: "launchRequested" }
@@ -108,7 +109,6 @@ Item {
             host.width = 1280
             host.height = 720
             Input.mockPrepareDelayMs(0)
-            // A launch held in PreparePads by a test must not time out (1 s, real time) into the next.
             Session.mockReset()
             Library.resetMockForTests("")
         }
@@ -344,6 +344,7 @@ Item {
             const app = playToWindow(tc.rom)
             const home = sendHome(app)
             const prepares = Input.mockPrepareCalls().length
+            const asked = padsAskedSpy.count
 
             Library.launch(tc.kart)
             tryVerify(() => answersFor(tc.kart) > 0 && !tc.shell.launching)
@@ -356,7 +357,7 @@ Item {
             tryVerify(() => app.activeFocus, 2000, "the window of this ROM comes back")
             wait(50)
             compare(itemSpy.count, 1, "no LaunchItem for a game whose app runs (RUY-2352)")
-            compare(Input.mockPrepareCalls().length, prepares, "and no pads")
+            compare([Input.mockPrepareCalls().length, padsAskedSpy.count], [prepares, asked], "no pads, and Library1 is not asked for them")
             verify(!tc.shell.launching)
             compare(toastTexts().filter(t => t.endsWith(" is running")), [])
         }
@@ -384,17 +385,18 @@ Item {
             const prepares = Input.mockPrepareCalls().length
             const items = itemSpy.count
             const launched = launchedSpy.count
+            const asked = padsAskedSpy.count
             Library.launch(tc.rom)
             if (data.runs === "") {
                 tryCompare(itemSpy, "count", items + 1)
-                compare(Input.mockPrepareCalls().length, prepares + 1)
+                compare([Input.mockPrepareCalls().length, padsAskedSpy.count], [prepares + 1, asked + 1])
                 return
             }
             tryVerify(() => toastTexts().includes(data.toast), 2000, toastTexts().join("|"))
             expectEndedAt(was, data.tag)
             wait(50)
-            compare([Input.mockPrepareCalls().length, itemSpy.count, launchedSpy.count], [prepares, items, launched],
-                    "no PreparePads, no LaunchItem, no Launch")
+            compare([padsAskedSpy.count, Input.mockPrepareCalls().length, itemSpy.count, launchedSpy.count], [asked, prepares, items, launched],
+                    "no GetControllerChoice, no PreparePads, no LaunchItem, no Launch")
         }
 
         // The same for an app's own start (launchApp): the app runs with no window yet.
@@ -405,12 +407,13 @@ Item {
             tryVerify(() => Session.running.some(r => r.appId === tc.emu && r.state === "running"))
             const was = host.Window.activeFocusItem
             const prepares = Input.mockPrepareCalls().length
+            const asked = padsAskedSpy.count
             verify(tc.shell.launchApp(tc.emu, "Mednafen", null), "taken: the player is told")
             verify(!tc.shell.launching)
             tryVerify(() => toastTexts().includes("Mednafen is running"), 2000, toastTexts().join("|"))
             tryVerify(() => host.Window.activeFocusItem === was)
             wait(50)
-            compare([Input.mockPrepareCalls().length, launchedSpy.count], [prepares, 1])
+            compare([padsAskedSpy.count, Input.mockPrepareCalls().length, launchedSpy.count], [asked, prepares, 1])
         }
 
         // The emulator is stopping by a Stop that was not Close's (the launch splash's): closing all the same (RUY-2352).
@@ -423,12 +426,13 @@ Item {
             Session.stop(Session.running[0].instance)
             tryVerify(() => Session.running[0].state === "stopping")
             const prepares = Input.mockPrepareCalls().length
+            const asked = padsAskedSpy.count
             const items = itemSpy.count
             Library.launch(tc.rom)
             tryVerify(() => toastTexts().includes("Mednafen is closing"), 2000, toastTexts().join("|"))
             verify(!tc.shell.launching)
             wait(50)
-            compare([Input.mockPrepareCalls().length, itemSpy.count], [prepares, items])
+            compare([padsAskedSpy.count, Input.mockPrepareCalls().length, itemSpy.count], [asked, prepares, items])
         }
 
         // The run has ended and the list still has it: it is no run, the start happens.
@@ -1098,11 +1102,12 @@ Item {
             Session.launchItem(tc.rom, "p2")
             tryVerify(() => Session.running.some(r => r.item === tc.rom && r.state === "running"))
             const prepares = Input.mockPrepareCalls().length
+            const asked = padsAskedSpy.count
             const request = Platform.mockManageRequest("p2", tc.manager, "play", { id: tc.rom.slice(4) })
             tryVerify(() => Platform.mockManageAnswers().length === 1, 2000, "answered")
             compare(answersTo(request), ["ok"])
             verify(!tc.shell.launching)
-            compare(Input.mockPrepareCalls().length, prepares)
+            compare([padsAskedSpy.count, Input.mockPrepareCalls().length], [asked, prepares])
         }
 
         // No such game in the Library: not-found, nothing starts.

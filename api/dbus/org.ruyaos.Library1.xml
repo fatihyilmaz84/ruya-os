@@ -156,6 +156,8 @@
     controller_choice b  true: GetControllerChoice and SetControllerChoice answer for the preferred
                       installation ("The controller a game sees", below); absent when they answer
                       "no_choice" (RUY-2303)
+    windows      b    true: with controller_choice, a Windows game or a launcher of them, which can show
+                      Xbox buttons whatever its pads are; absent for any other (RUY-2303)
 
   Installation record (a{sv}), keys:
     id           s    its item id ("steam:<appid>", "flatpak:<application id>", "rom:<entry-id>");

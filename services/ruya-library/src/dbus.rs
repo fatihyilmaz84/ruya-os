@@ -1072,8 +1072,11 @@ fn item_entries(
         ("last_played", Variant::from(last_played)),
         ("added", Variant::from(added)),
     ];
-    if controller::has_choice(item) {
+    if let Some(app) = controller::choice_app(item) {
         entries.push(("controller_choice", Variant::from(true)));
+        if app.kind.is_windows() {
+            entries.push(("windows", Variant::from(true)));
+        }
     }
     // A `.play` app adds its own keys; others have none of them (Library1 XML).
     if let Some(play) = &item.play {
@@ -1920,6 +1923,101 @@ mod tests {
             "play_fallback",
         ] {
             assert!(!bare.contains_key(key), "{key}");
+        }
+    }
+
+    /// RUY-2303: the shell shows "Controller in this game" by `controller_choice` alone, and says more by `windows`.
+    #[test]
+    fn a_record_says_whether_its_controller_is_asked_about_and_whether_it_is_for_windows() {
+        let named = |id: &str, source, kind, play| Item {
+            id: id.into(),
+            source,
+            kind,
+            ..item(play)
+        };
+        let linux = PlayInfo {
+            runner_kind: Some("native".into()),
+            ..PlayInfo::default()
+        };
+        let wine = PlayInfo {
+            runner_kind: Some("wine".into()),
+            ..PlayInfo::default()
+        };
+        let racer = named(
+            "flatpak:org.example.Racer",
+            Source::Flatpak,
+            Kind::Game,
+            None,
+        );
+        let hopper = named(
+            "flatpak:play.com.example.hopper",
+            Source::Flatpak,
+            Kind::Game,
+            Some(wine),
+        );
+        let port = named(
+            "flatpak:play.com.example.port",
+            Source::Flatpak,
+            Kind::Game,
+            Some(linux),
+        );
+        let heroic = named(
+            "flatpak:com.heroicgameslauncher.hgl",
+            Source::Flatpak,
+            Kind::Game,
+            None,
+        );
+        let steam = named("steam:730", Source::Steam, Kind::Game, None);
+        let rom = named(
+            "rom:0123456789abcdef0123456789abcdef",
+            Source::Rom,
+            Kind::Game,
+            None,
+        );
+        let browser = named(
+            "flatpak:org.example.Browser",
+            Source::Flatpak,
+            Kind::App,
+            None,
+        );
+        let said = |record: &Dict| {
+            ["controller_choice", "windows"].map(|key| {
+                record
+                    .get(key)
+                    .map(|v| bool::try_from(v.try_clone().unwrap()).unwrap())
+            })
+        };
+        let of = |items: &[Item], choices: &GameChoices| {
+            said(&record(&games::group(items, choices).remove(0)))
+        };
+        for (one, wanted) in [
+            (&racer, [Some(true), None]),
+            (&port, [Some(true), None]),
+            (&hopper, [Some(true), Some(true)]),
+            (&heroic, [Some(true), Some(true)]),
+            (&steam, [None, None]),
+            (&rom, [None, None]),
+            (&browser, [None, None]),
+        ] {
+            assert_eq!(
+                of(std::slice::from_ref(one), &GameChoices::default()),
+                wanted,
+                "{}",
+                one.id
+            );
+        }
+        // Two installations: the one Play uses.
+        for (preferred, wanted) in [(&racer, [Some(true), None]), (&steam, [None, None])] {
+            let choices = GameChoices {
+                links: [(racer.id.clone(), vec![steam.id.clone()])].into(),
+                preferred: [(racer.id.clone(), preferred.id.clone())].into(),
+            };
+            assert_eq!(
+                of(&[racer.clone(), steam.clone()], &choices),
+                wanted,
+                "{}",
+                preferred.id
+            );
         }
     }
 }

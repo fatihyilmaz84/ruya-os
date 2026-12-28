@@ -29,6 +29,7 @@ Item {
         readonly property string hopper: "flatpak:play.com.example.starhopper"
         readonly property string duck: "flatpak:org.example.DuckStation"
         readonly property string matches: "Matches your controller when it can: PlayStation controllers for now. Others are seen as Xbox."
+        readonly property string windows: "Windows games may still show Xbox buttons."
         readonly property string xbox: "The game sees an Xbox controller."
         readonly property string byKind: "Chosen for this kind of game."
         readonly property string nextStart: "Takes effect the next time the game starts."
@@ -126,11 +127,11 @@ Item {
             close()
             Library.mockSetControllerPads(tc.hopper, "match")
             open(tc.hopper)
-            compare(note(), tc.matches + " Chosen by the game's maker.")
+            compare(note(), tc.matches + " " + tc.windows + " Chosen by the game's maker.")
             close()
             choose(tc.hopper, "match")
             open(tc.hopper)
-            compare([row().currentLabel, note()], ["Match my controller", tc.matches], "the player's own: no why")
+            compare([row().currentLabel, note()], ["Match my controller", tc.matches + " " + tc.windows], "the player's own: no why")
             close()
             choose(tc.hopper, "xbox")
             open(tc.hopper)
@@ -240,6 +241,24 @@ Item {
             compare(row().currentLabel, "Automatic", "Racer's own")
             Library.setPreferredInstallation(tc.racer, tc.puzzle)
             tryVerify(() => row().currentLabel === "Xbox", 2000, "Puzzle's own")
+        }
+
+        // The running game is the other installation now: nothing waits for its next start.
+        function test_what_runs_follows_the_installation_play_uses() {
+            start()
+            choose(tc.puzzle, "xbox")
+            Library.linkInstallations(tc.racer, tc.puzzle)
+            tryVerify(() => Library.item(tc.racer).installations.length === 2)
+            Library.launch(tc.racer)
+            tryCompare(launchedSpy, "count", 1, 3000)
+            const instance = launchedSpy.signalArguments[0][3]
+            tryVerify(() => Session.running.some(r => r.instance === instance))
+            tc.shell.endLaunch(true)
+            open(tc.racer)
+            compare(note(), tc.matches + " " + tc.byKind)
+            Library.setPreferredInstallation(tc.racer, tc.puzzle)
+            tryVerify(() => row().currentLabel === "Xbox", 2000, "Puzzle's own")
+            tryVerify(() => note() === tc.xbox, 2000, "Puzzle does not run: " + note())
         }
 
         // ---- While the game runs ----

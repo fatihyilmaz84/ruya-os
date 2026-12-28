@@ -1277,7 +1277,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ButtonTestPage</name>
     <message>
-        <location filename="../qml/ButtonTestPage.qml" line="+29"/>
+        <location filename="../qml/ButtonTestPage.qml" line="+27"/>
         <source>Button test</source>
         <translation>Button test</translation>
     </message>
@@ -1287,7 +1287,7 @@ This can&apos;t be undone.</translation>
         <translation>Press twice or hold to leave</translation>
     </message>
     <message>
-        <location line="+94"/>
+        <location line="+78"/>
         <source>Button test ended</source>
         <translation>Button test ended</translation>
     </message>
@@ -1297,7 +1297,7 @@ This can&apos;t be undone.</translation>
         <translation>No input for 2 minutes.</translation>
     </message>
     <message>
-        <location line="+98"/>
+        <location line="+91"/>
         <location line="+108"/>
         <source>%1 · %2</source>
         <translation>%1 · %2</translation>
@@ -1610,7 +1610,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ControllerChoice</name>
     <message>
-        <location filename="../qml/ControllerChoice.qml" line="+35"/>
+        <location filename="../qml/ControllerChoice.qml" line="+36"/>
         <source>Not available</source>
         <translation>Not available</translation>
     </message>
@@ -1638,6 +1638,11 @@ This can&apos;t be undone.</translation>
         <location line="+1"/>
         <source>The game sees an Xbox controller.</source>
         <translation>The game sees an Xbox controller.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Windows games may still show Xbox buttons.</source>
+        <translation>Windows games may still show Xbox buttons.</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -1808,7 +1813,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ControllerPads</name>
     <message>
-        <location filename="../qml/ControllerPads.qml" line="+21"/>
+        <location filename="../qml/ControllerPads.qml" line="+24"/>
         <source>Battery not reported</source>
         <translation>Battery not reported</translation>
     </message>
@@ -1843,7 +1848,7 @@ This can&apos;t be undone.</translation>
         <translation>Bluetooth</translation>
     </message>
     <message>
-        <location line="+79"/>
+        <location line="+80"/>
         <source>%1 · %2</source>
         <translation>%1 · %2</translation>
     </message>
@@ -1863,7 +1868,7 @@ This can&apos;t be undone.</translation>
         <translation>Guest %1</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <source>Controller disconnected</source>
         <translation>Controller disconnected</translation>
     </message>
@@ -2136,7 +2141,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ControllerToasts</name>
     <message>
-        <location filename="../qml/ControllerToasts.qml" line="+124"/>
+        <location filename="../qml/ControllerToasts.qml" line="+123"/>
         <source>Battery %1%</source>
         <translation>Battery %1%</translation>
     </message>
@@ -7185,7 +7190,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PadTest</name>
     <message>
-        <location filename="../qml/PadTest.qml" line="+69"/>
+        <location filename="../qml/PadTest.qml" line="+76"/>
         <source>Controllers can&apos;t be read right now</source>
         <translation>Controllers can&apos;t be read right now</translation>
     </message>
@@ -8682,7 +8687,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>RemapCapture</name>
     <message>
-        <location filename="../qml/RemapCapture.qml" line="+44"/>
+        <location filename="../qml/RemapCapture.qml" line="+46"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -8692,7 +8697,7 @@ This can&apos;t be undone.</translation>
         <translation>Any button counts. Wait 5 seconds to cancel.</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+146"/>
         <source>Press the new button for %1</source>
         <translation>Press the new button for %1</translation>
     </message>
@@ -9878,7 +9883,7 @@ This can&apos;t be undone.</translation>
         <translation>Left stick</translation>
     </message>
     <message>
-        <location line="+72"/>
+        <location line="+38"/>
         <source>Right stick reset</source>
         <translation>Right stick reset</translation>
     </message>
@@ -10026,12 +10031,12 @@ This can&apos;t be undone.</translation>
 <context>
     <name>StoragePane</name>
     <message>
-        <location filename="../qml/StoragePane.qml" line="+425"/>
+        <location filename="../qml/StoragePane.qml" line="+438"/>
         <source>Not supported</source>
         <translation>Not supported</translation>
     </message>
     <message>
-        <location line="-291"/>
+        <location line="-304"/>
         <location line="+37"/>
         <source>Games</source>
         <translation>Games</translation>
@@ -10126,7 +10131,7 @@ This can&apos;t be undone.</translation>
         <translation>Not added</translation>
     </message>
     <message>
-        <location line="+69"/>
+        <location line="+77"/>
         <source>Plug it in to play them</source>
         <comment>Under a drive with games that is not connected</comment>
         <translation>Plug it in to play them</translation>
@@ -10137,7 +10142,7 @@ This can&apos;t be undone.</translation>
         <translation>Not connected</translation>
     </message>
     <message>
-        <location line="+214"/>
+        <location line="+219"/>
         <source>Packages on this drive</source>
         <translation>Packages on this drive</translation>
     </message>
@@ -10152,12 +10157,12 @@ This can&apos;t be undone.</translation>
         <translation>Measuring is not available while this drive is being read.</translation>
     </message>
     <message>
-        <location line="+244"/>
+        <location line="+245"/>
         <source>Stop using…</source>
         <translation>Stop using…</translation>
     </message>
     <message>
-        <location line="-302"/>
+        <location line="-303"/>
         <source>Ejected</source>
         <comment>The state of a drive that is still in its reader</comment>
         <translation>Ejected</translation>
@@ -10195,12 +10200,12 @@ This can&apos;t be undone.</translation>
         <translation>Stop using for games…</translation>
     </message>
     <message>
-        <location line="+255"/>
+        <location line="+256"/>
         <source>Why</source>
         <translation>Why</translation>
     </message>
     <message>
-        <location line="-291"/>
+        <location line="-292"/>
         <location line="+6"/>
         <source>Read-only</source>
         <translation>Read-only</translation>
@@ -10211,7 +10216,7 @@ This can&apos;t be undone.</translation>
         <translation>Eject</translation>
     </message>
     <message>
-        <location line="+166"/>
+        <location line="+167"/>
         <source>This console</source>
         <translation>This console</translation>
     </message>
@@ -10236,13 +10241,13 @@ This can&apos;t be undone.</translation>
         <translation>System</translation>
     </message>
     <message>
-        <location line="-473"/>
-        <location line="+473"/>
+        <location line="-487"/>
+        <location line="+487"/>
         <source>Other</source>
         <translation>Other</translation>
     </message>
     <message>
-        <location line="-484"/>
+        <location line="-498"/>
         <source>Plug it in again</source>
         <translation>Plug it in again</translation>
     </message>
@@ -10257,7 +10262,7 @@ This can&apos;t be undone.</translation>
         <translation>Nothing found here</translation>
     </message>
     <message>
-        <location line="+477"/>
+        <location line="+491"/>
         <source>Drives</source>
         <translation>Drives</translation>
     </message>

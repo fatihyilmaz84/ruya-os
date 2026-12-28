@@ -16,7 +16,7 @@
 # (04 section 6). The names below must keep their source as the translation in the contexts that
 # name a button; Nintendo's + and - are symbols read as words and stay translated.
 #
-# RUY-2303: Turkish has one word for a controller, the one of the Settings page (04 section 3.2); "kumanda" is rejected.
+# RUY-2303: Turkish has one word for a controller, the one of the Settings page (04 section 3.2); "kumanda" is rejected, but for a TV remote ("uzaktan kumanda").
 #
 # -SelfCheck plants a translated name and that word in a temporary file and expects the lint to reject both.
 #
@@ -44,7 +44,7 @@ function Get-WordFindings([string]$Dir) {
         foreach ($ctx in $doc.TS.context) {
             if ($doc.TS.language -like "tr*") {
                 foreach ($m in $ctx.message) {
-                    if ($m.SelectSingleNode("translation").InnerText -match "kumanda") {
+                    if ($m.SelectSingleNode("translation").InnerText -match "(?<!uzaktan )kumanda") {
                         "$($f.Name) $($ctx.name): '$($m.source)' says 'kumanda', not the shell's word for a controller"
                     }
                 }
@@ -71,9 +71,11 @@ if ($SelfCheck) {
     $clean = @(Get-WordFindings $tmp).Count
     Set-Content -Path (Join-Path $tmp "a.ts") -Value (($ts -f "Options") -replace "Ana ekran", "Kumandam") -Encoding UTF8
     $word = @(Get-WordFindings $tmp).Count
+    Set-Content -Path (Join-Path $tmp "a.ts") -Value (($ts -f "Options") -replace "Ana ekran", "Uzaktan kumanda") -Encoding UTF8
+    $remote = @(Get-WordFindings $tmp).Count
     Remove-Item -Recurse -Force $tmp
-    if ($planted -eq 1 -and $clean -eq 0 -and $word -eq 1) { exit 0 }
-    Write-Host "    word self-check failed (planted name $planted findings, clean $clean, the other word for a controller $word)" -ForegroundColor Red
+    if ($planted -eq 1 -and $clean -eq 0 -and $word -eq 1 -and $remote -eq 0) { exit 0 }
+    Write-Host "    word self-check failed (planted name $planted findings, clean $clean, the other word for a controller $word, a TV remote $remote)" -ForegroundColor Red
     exit 1
 }
 

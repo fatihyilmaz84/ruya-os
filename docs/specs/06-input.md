@@ -233,7 +233,7 @@ The rule in one line: **a game's own profile, then the app's that runs it, then 
 | platform | that of the app that runs it, `flatpak:<app id>` | `flatpak:<emulator>` | the same item: one level, not two |
 | all games | the global slots (above) | | |
 
-- **The platform level is no kind of its own.** It is the emulator's or the launcher's own item. What the player sets on that app's page counts for the app and for everything it runs (owner decision 6; "Controller in this game", RUY-2303, is to work the same way). So a ROM is a game of its own, with its emulator as platform.
+- **The platform level is no kind of its own.** It is the emulator's or the launcher's own item. What the player sets on that app's page counts for the app and for everything it runs (owner decision 6; "Controller in this game", RUY-2303, works the same way). So a ROM is a game of its own, with its emulator as platform.
 - **A ROM opened from the emulator's own menu** is not known to the console: Session1's `item` is then the emulator's, and so are the controls. The same holds the other way: a player who starts one ROM and opens another inside the emulator keeps the first one's.
 - **No own controls** (`invalid`): `steam:` items and the Steam client (Steam Input is the place for them), and every `org.ruyaos.*` app (its pads run `default`, RUY-1789). All games' profile reaches Steam as today.
 - **Linked games** (one game, several installations): when they come, the key is decided then, and stored items may move.

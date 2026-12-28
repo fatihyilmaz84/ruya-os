@@ -72,6 +72,11 @@ pub enum GameKind {
 }
 
 impl GameKind {
+    /// It is a Windows game, or starts them: XInput shows it an Xbox pad whatever its pads are.
+    pub fn is_windows(self) -> bool {
+        matches!(self, GameKind::Windows | GameKind::WindowsLauncher)
+    }
+
     /// What the console gives when nobody said anything (ADR-024 amendment, point 4).
     fn pads(self) -> Pads {
         match self {
@@ -140,9 +145,9 @@ pub fn app_of(items: &[Item], id: &str) -> Result<App, Status> {
     })
 }
 
-/// The console asks which controller `item` sees (the item record's `controller_choice`).
-pub fn has_choice(item: &Item) -> bool {
-    app_of(std::slice::from_ref(item), &item.id).is_ok()
+/// What `item` is when it has a choice (the item record's `controller_choice` and `windows`).
+pub fn choice_app(item: &Item) -> Option<App> {
+    app_of(std::slice::from_ref(item), &item.id).ok()
 }
 
 fn kind_of(app: &str, item: &Item) -> Option<GameKind> {
@@ -240,7 +245,7 @@ mod tests {
         ];
         for (item, pads) in rows {
             let id = item.id.clone();
-            assert_eq!(has_choice(&item), pads.is_some(), "{id}");
+            assert_eq!(choice_app(&item).is_some(), pads.is_some(), "{id}");
             let decided = app_of(&[item], &id).map(|app| decide(None, app.package, app.kind));
             let wanted = pads.map(|pads| Decision {
                 pads,
