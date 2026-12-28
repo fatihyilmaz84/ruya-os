@@ -16,6 +16,7 @@ Item {
     }
 
     SignalSpy { id: jobsSpy; target: Store; signalName: "jobsChanged" }
+    SignalSpy { id: answers; target: Profiles; signalName: "verifyAdminFinished" }
     SignalSpy { id: reconciledSpy; target: Store; signalName: "jobsReconciled" }
 
     TestCase {
@@ -458,9 +459,13 @@ Item {
             tryVerify(() => Store.app("org.example.Stream").installed === true, 5000)
         }
 
-        // The PIN is handed over before the service has said whether the admin is locked out, and another admin's answer
-        // comes in between: neither is the result of this PIN.
-        function test_only_the_answer_to_this_pin_counts() {
+        // The PIN is handed over before the service has said whether the admin is locked out, and the answer to another try
+        // of the same admin comes in between: it is not the result of this PIN, whether it says yes or no (RUY-2376).
+        function test_only_the_answer_to_this_pin_counts_data() {
+            return [{ tag: "a foreign no", pin: "5678", other: "0000", installs: true },
+                    { tag: "a foreign ok", pin: "0000", other: "5678", installs: false }]
+        }
+        function test_only_the_answer_to_this_pin_counts(data) {
             Store.mockPermissionsCallerAdmin(false)
             openStore()
             openApp("org.example.Stream")
@@ -469,14 +474,26 @@ Item {
             const pad = find("detailPinPad")
             tryVerify(() => pad.choosing)
             pad.chooseAdmin("p3")
-            pad.entered = "5678"
+            const page = find("page_appDetail")
+            Profiles.mockHoldTries(true)
+            pad.entered = data.pin
             pad.submit()
             verify(!pad.shown)
-            Profiles.verifyAdminFinished("p1", "ok", 0, 0)
-            verify(!find("page_appDetail").working, "not by another admin's answer")
-            tryVerify(() => find("page_appDetail").working, 2000, find("detailError").text)
-            verify(!find("detailError").visible)
-            tryVerify(() => Store.app("org.example.Stream").installed === true, 5000)
+            const other = Profiles.verifyAdmin("p3", data.other)
+            Profiles.mockHoldTries(false)
+            answers.clear()
+            Profiles.mockAnswerTry(other)
+            tryCompare(answers, "count", 1)
+            compare(page.pinStep, "working", "the other try's answer is not this PIN's")
+            verify(!page.working && !find("detailError").visible)
+            Profiles.mockAnswerTry(page.adminTry)
+            if (data.installs) {
+                tryVerify(() => Store.app("org.example.Stream").installed === true, 5000, find("detailError").text)
+            } else {
+                tryVerify(() => find("detailError").visible && find("detailError").text.indexOf("Wrong PIN") >= 0, 2000,
+                          find("detailError").text)
+                verify(!page.working)
+            }
         }
 
         // RUY-2315: nobody can say what the app asks for (no network): that is not "nothing".

@@ -46,13 +46,14 @@ public:
     virtual void renameProfile(const QString &actorId, const QString &actorPin, const QString &id,
                                const QString &name) = 0;
     virtual void deleteProfile(const QString &adminId, const QString &adminPin, const QString &id) = 0;
-    // Mirrors VerifyAdmin: checks the admin's PIN and changes nothing.
-    virtual void verifyAdmin(const QString &adminId, const QString &adminPin) = 0;
+    // Mirrors VerifyAdmin: checks the admin's PIN and changes nothing. The answer carries `tryId` and never comes
+    // inside this call (the caller does not have the id yet). The same for verifyPin.
+    virtual void verifyAdmin(int tryId, const QString &adminId, const QString &adminPin) = 0;
     // VerifyAdmin without a PIN: is this admin locked out? No try. The answer is adminLockout, never verifyAdminFinished,
     // so nobody can take it for the result of a PIN.
     virtual void askAdminLockout(const QString &adminId) = 0;
     // Mirror VerifyPin (a profile's PIN, no sign-in), CreateGuest and RemoveGuest (RUY-125).
-    virtual void verifyPin(const QString &id, const QString &pin) = 0;
+    virtual void verifyPin(int tryId, const QString &id, const QString &pin) = 0;
     virtual void createGuest() = 0;
     virtual void removeGuest(const QString &id) = 0;
 

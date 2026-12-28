@@ -209,50 +209,50 @@ void DBusProfilesBackend::deleteProfile(const QString &adminId, const QString &a
     });
 }
 
-void DBusProfilesBackend::verifyAdmin(const QString &adminId, const QString &adminPin)
+void DBusProfilesBackend::verifyAdmin(int tryId, const QString &adminId, const QString &adminPin)
 {
-    callVerifyAdmin(adminId, adminPin, false);
+    callVerifyAdmin(tryId, adminId, adminPin);
 }
 
 void DBusProfilesBackend::askAdminLockout(const QString &adminId)
 {
-    callVerifyAdmin(adminId, QString(), true);
+    callVerifyAdmin(0, adminId, QString());
 }
 
-void DBusProfilesBackend::callVerifyAdmin(const QString &adminId, const QString &adminPin, bool question)
+void DBusProfilesBackend::callVerifyAdmin(int tryId, const QString &adminId, const QString &adminPin)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("VerifyAdmin"));
     msg << adminId << adminPin;
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, adminId, question](QDBusPendingCallWatcher *w) {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, tryId, adminId](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         QDBusPendingReply<QString, uint, uint> reply = *w;   // status, attempts_left, retry_after_secs
-        if (question) {
+        if (tryId == 0) {
             if (reply.isValid())
                 emit adminLockout(adminId, reply.argumentAt<0>() == QLatin1String("locked-out") ? int(reply.argumentAt<2>()) : 0);
             return;
         }
         if (!reply.isValid()) {
-            emit verifyAdminFinished(adminId, QStringLiteral("failed"), 0, 0);
+            emit verifyAdminFinished(adminId, QStringLiteral("failed"), 0, 0, tryId);
             return;
         }
-        emit verifyAdminFinished(adminId, reply.argumentAt<0>(), int(reply.argumentAt<1>()), int(reply.argumentAt<2>()));
+        emit verifyAdminFinished(adminId, reply.argumentAt<0>(), int(reply.argumentAt<1>()), int(reply.argumentAt<2>()), tryId);
     });
 }
 
-void DBusProfilesBackend::verifyPin(const QString &id, const QString &pin)
+void DBusProfilesBackend::verifyPin(int tryId, const QString &id, const QString &pin)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("VerifyPin"));
     msg << id << pin;
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *w) {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, tryId, id](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         QDBusPendingReply<QString, uint, uint> reply = *w;   // status, attempts_left, retry_after_secs
         if (!reply.isValid()) {
-            emit pinVerified(id, QStringLiteral("failed"), 0, 0);
+            emit pinVerified(id, QStringLiteral("failed"), 0, 0, tryId);
             return;
         }
-        emit pinVerified(id, reply.argumentAt<0>(), int(reply.argumentAt<1>()), int(reply.argumentAt<2>()));
+        emit pinVerified(id, reply.argumentAt<0>(), int(reply.argumentAt<1>()), int(reply.argumentAt<2>()), tryId);
     });
 }
 

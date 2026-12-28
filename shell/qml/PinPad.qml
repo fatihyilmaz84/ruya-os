@@ -40,6 +40,9 @@ FocusScope {
     property string entered: ""
     property string message: ""
     property bool busy: false
+    // The id of the PIN try whose answer the pad waits for (admin and player modes, RUY-2376); 0: none. Closing the pad,
+    // a new prompt and the list of admins forget it, so an answer counts only for the PIN that is on the pad.
+    property int pinTry: 0
     property int lockSecs: 0
     property bool shown: false
     property string mode: "verify"     // "verify" | "collect" | "collect-confirm" | "admin" | "player"
@@ -127,6 +130,7 @@ FocusScope {
         entered = ""
         message = ""
         busy = false
+        pinTry = 0
         keys.currentIndex = 0
         shown = true
         keys.forceActiveFocus()
@@ -191,7 +195,8 @@ FocusScope {
         mode = adminFlow
         listed = true
         choosing = true
-        adminId = ""                    // an answer that is still on its way is nobody's
+        adminId = ""
+        pinTry = 0
         entered = ""
         message = ""
         lockSecs = 0
@@ -260,6 +265,7 @@ FocusScope {
         shown = false
         entered = ""                   // a half-typed PIN never outlives the pad (sign-out, the screen saver)
         firstEntry = ""
+        pinTry = 0
         if (had && owner)
             owner.forceActiveFocus()
         closed()
@@ -307,10 +313,10 @@ FocusScope {
             Profiles.switchTo(profile.id, entered)
         } else if (mode === "admin") {
             busy = true
-            Profiles.verifyAdmin(adminId, entered)
+            pinTry = Profiles.verifyAdmin(adminId, entered)
         } else if (mode === "player") {
             busy = true
-            Profiles.verifyPin(profile.id, entered)
+            pinTry = Profiles.verifyPin(profile.id, entered)
         } else if (mode === "collect") {
             Sfx.select()
             finishCollect()
@@ -365,10 +371,10 @@ FocusScope {
 
     Connections {
         target: Profiles
-        function onVerifyAdminFinished(id, status, attemptsLeft, retryAfterSecs) {
-            // Only the answer to this pad's own try: another caller's `ok` (a slow Install) approves nothing here.
-            if (!pad.shown || pad.mode !== "admin" || !pad.busy || id !== pad.adminId)
+        function onVerifyAdminFinished(id, status, attemptsLeft, retryAfterSecs, tryId) {
+            if (tryId !== pad.pinTry)       // another caller's answer, or one to a try the pad forgot
                 return
+            pad.pinTry = 0
             pad.busy = false
             pad.entered = ""
             if (status === "ok") {
@@ -400,9 +406,10 @@ FocusScope {
 
     Connections {
         target: Profiles
-        function onPinVerified(id, status, attemptsLeft, retryAfterSecs) {
-            if (!pad.shown || pad.mode !== "player" || id !== pad.profile.id)
+        function onPinVerified(id, status, attemptsLeft, retryAfterSecs, tryId) {
+            if (tryId !== pad.pinTry)
                 return
+            pad.pinTry = 0
             pad.busy = false
             const pin = pad.entered
             if (status === "ok") {

@@ -251,9 +251,11 @@ void Profiles::deleteProfile(const QString &adminId, const QString &adminPin, co
     m_backend->deleteProfile(adminId, adminPin, id);
 }
 
-void Profiles::verifyAdmin(const QString &adminId, const QString &adminPin)
+int Profiles::verifyAdmin(const QString &adminId, const QString &adminPin)
 {
-    m_backend->verifyAdmin(adminId, adminPin);
+    const int tryId = ++m_lastTry;
+    m_backend->verifyAdmin(tryId, adminId, adminPin);
+    return tryId;
 }
 
 void Profiles::askAdminLockout(const QString &adminId)
@@ -261,9 +263,11 @@ void Profiles::askAdminLockout(const QString &adminId)
     m_backend->askAdminLockout(adminId);
 }
 
-void Profiles::verifyPin(const QString &id, const QString &pin)
+int Profiles::verifyPin(const QString &id, const QString &pin)
 {
-    m_backend->verifyPin(id, pin);
+    const int tryId = ++m_lastTry;
+    m_backend->verifyPin(tryId, id, pin);
+    return tryId;
 }
 
 void Profiles::createGuest()
@@ -303,6 +307,18 @@ void Profiles::mockSetRole(const QString &id, const QString &role)
 {
     if (auto *mock = qobject_cast<MockProfilesBackend *>(m_backend.get()))
         mock->setRole(id, role);
+}
+
+void Profiles::mockHoldTries(bool hold)
+{
+    if (auto *mock = qobject_cast<MockProfilesBackend *>(m_backend.get()))
+        mock->setHoldTries(hold);
+}
+
+void Profiles::mockAnswerTry(int tryId)
+{
+    if (auto *mock = qobject_cast<MockProfilesBackend *>(m_backend.get()))
+        mock->answerHeldTry(tryId);
 }
 
 void Profiles::mockFailGuests(const QString &method, const QString &status, int times)

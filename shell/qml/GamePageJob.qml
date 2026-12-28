@@ -21,6 +21,7 @@ Item {
 
     property string pinStep: "idle"    // idle | pin | working
     property string adminId: ""
+    property int adminTry: 0           // working: the id of the PIN's try (Profiles.verifyAdmin)
     property string adminPin: ""       // only from the pad until the service has it
     property var seen: []              // what the page showed of what the app asks for, when the button was pressed
     // A request of this page is unanswered (it may be queued behind another job, with no progress
@@ -129,7 +130,7 @@ Item {
                 jobs.pinStep = "working"
                 jobs.adminId = admin
                 jobs.adminPin = pin
-                Profiles.verifyAdmin(jobs.adminId, pin)
+                jobs.adminTry = Profiles.verifyAdmin(jobs.adminId, pin)
             }
         }
         onCancelled: {
@@ -142,8 +143,8 @@ Item {
 
     Connections {
         target: Profiles
-        function onVerifyAdminFinished(id, status, attemptsLeft, retryAfterSecs) {
-            if (jobs.pinStep !== "working" || id !== jobs.adminId)
+        function onVerifyAdminFinished(id, status, attemptsLeft, retryAfterSecs, tryId) {
+            if (jobs.pinStep !== "working" || tryId !== jobs.adminTry)
                 return
             jobs.pinStep = "idle"
             jobs.owner.toContent()

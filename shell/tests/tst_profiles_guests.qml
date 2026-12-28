@@ -43,7 +43,8 @@ Item {
             return Array.prototype.slice.call(spy.signalArguments[before])   // an Arguments object, as an array
         }
 
-        function verifyPin(id, pin) { return reply(verifySpy, () => Profiles.verifyPin(id, pin)) }  // [id, status, attemptsLeft, retryAfterSecs]
+        // [id, status, attemptsLeft, retryAfterSecs]; the try's id behind them is asked in tst_pinpad_admins.
+        function verifyPin(id, pin) { return reply(verifySpy, () => Profiles.verifyPin(id, pin)).slice(0, 4) }
         function createGuest() { return reply(createSpy, () => Profiles.createGuest()) }            // [status, id, number]
         function removeGuest(id) { return reply(removeSpy, () => Profiles.removeGuest(id)) }        // [id, status]
         function switchTo(id, pin) { return reply(switchSpy, () => Profiles.switchTo(id, pin)) }    // [id, status, ...]

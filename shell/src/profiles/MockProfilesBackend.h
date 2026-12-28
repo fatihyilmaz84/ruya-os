@@ -5,6 +5,8 @@
 #include <QDeadlineTimer>
 #include <QHash>
 
+#include <functional>
+
 // In-memory stand-in for ruya-profiles. Mirrors the rules of services/ruya-profiles
 // (service.rs, lockout.rs): PIN format, name and role validation, the admin check for
 // CreateProfile, PIN rules for SetPin, and one lockout counter shared by every PIN check
@@ -33,9 +35,9 @@ public:
     void renameProfile(const QString &actorId, const QString &actorPin, const QString &id,
                        const QString &name) override;
     void deleteProfile(const QString &adminId, const QString &adminPin, const QString &id) override;
-    void verifyAdmin(const QString &adminId, const QString &adminPin) override;
+    void verifyAdmin(int tryId, const QString &adminId, const QString &adminPin) override;
     void askAdminLockout(const QString &adminId) override;
-    void verifyPin(const QString &id, const QString &pin) override;
+    void verifyPin(int tryId, const QString &id, const QString &pin) override;
     void createGuest() override;
     void removeGuest(const QString &id) override;
 
@@ -44,6 +46,9 @@ public:
     void resetForTests(bool empty);
     // Tests: the profile has another role, and the list is told again.
     void setRole(const QString &id, const QString &role);
+    // Tests: while held, the answers to PIN tries wait; answerHeldTry gives one of them, in any order.
+    void setHoldTries(bool hold) { m_holdTries = hold; }
+    void answerHeldTry(int tryId);
     // Tests: the next `times` calls of "createGuest", "removeGuest" or "createProfile" (RUY-1347)
     // answer `status` and change nothing;
     // "listGuests": the next `times` guest lists of a refresh fail (no guestsListed; RUY-468).
@@ -66,6 +71,8 @@ private:
     };
 
     void seed();
+    // The answer to a PIN try: in a later turn, or kept while the tries are held.
+    void answerTry(int tryId, std::function<void()> answer);
     void refreshAfter(int ms);
     Entry *find(const QString &id);
     // The single place PINs are checked; every failure counts towards lockout.
@@ -86,4 +93,6 @@ private:
     bool guestCallFails(const QString &method);
     int m_nextId = 1; // ids are never reused
     int m_pending = 0; // list replies not delivered yet
+    bool m_holdTries = false;
+    QHash<int, std::function<void()>> m_heldTries;
 };

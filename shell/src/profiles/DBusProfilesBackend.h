@@ -23,9 +23,9 @@ public:
     void renameProfile(const QString &actorId, const QString &actorPin, const QString &id,
                        const QString &name) override;
     void deleteProfile(const QString &adminId, const QString &adminPin, const QString &id) override;
-    void verifyAdmin(const QString &adminId, const QString &adminPin) override;
+    void verifyAdmin(int tryId, const QString &adminId, const QString &adminPin) override;
     void askAdminLockout(const QString &adminId) override;
-    void verifyPin(const QString &id, const QString &pin) override;
+    void verifyPin(int tryId, const QString &id, const QString &pin) override;
     void createGuest() override;
     void removeGuest(const QString &id) override;
 
@@ -34,7 +34,8 @@ private slots:
     void onPropertiesChanged(const QString &interface, const QVariantMap &changed, const QStringList &invalidated);
 
 private:
-    void callVerifyAdmin(const QString &adminId, const QString &adminPin, bool question);
+    // tryId 0: the question whether the admin is locked out (askAdminLockout), answered by adminLockout.
+    void callVerifyAdmin(int tryId, const QString &adminId, const QString &adminPin);
     void fetchActive();
     void fetchGuests();
 
