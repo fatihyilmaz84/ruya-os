@@ -77,6 +77,7 @@ Item {
         readonly property string port: "play.com.example.lanternfalldx"
         readonly property string portItem: "flatpak:" + port
         property Shell shell: null
+        property int preparesBefore: 0
 
         function find(name) { return findChild(tc.shell, name) }
 
@@ -87,6 +88,7 @@ Item {
             Input.mockFail(false)
             Input.mockPrepareDelayMs(0)
             Input.mockResetPrepares()
+            tc.preparesBefore = Input.mockPrepareCalls().length
             Platform.mockReset()
             launchedSpy.clear()
             itemSpy.clear()
@@ -239,6 +241,7 @@ Item {
             compare(preparedSpy.signalArguments[0][0], tc.emu, "the pads of the app PlayWith named")
             compare(preparedSpy.signalArguments[0][1], "p2")
             compare(host.preparedAtItem, 1, "the pads were prepared before LaunchItem answered")
+            compare(Input.mockPrepareCalls().length - tc.preparesBefore, 1, "one PreparePads")
             verify(host.padsAtItem, "the pads were there")
             compare(launchedSpy.count, 0, "LaunchItem, not Launch")
             const instance = itemSpy.signalArguments[0][3]
@@ -342,11 +345,10 @@ Item {
             choose(tc.kart, tc.emu)
             const app = playToWindow(tc.rom)
             const home = sendHome(app)
+            const prepares = Input.mockPrepareCalls().length
 
             Library.launch(tc.kart)
-            tryCompare(itemSpy, "count", 2)
-            compare(itemSpy.signalArguments[1][2], "already-running")
-            compare(itemSpy.signalArguments[1][3], "", "a ROM's already-running names no instance")
+            tryVerify(() => answersFor(tc.kart) > 0 && !tc.shell.launching)
             expectEndedAt(home, "another ROM")
             tryVerify(() => toastTexts().includes(tc.otherGameToast), 2000, toastTexts().join("|"))
             compare(Notifications.model.get(toastTexts().indexOf(tc.otherGameToast)).detail, "Close Ashen Odyssey first.")
@@ -355,9 +357,62 @@ Item {
             Library.launch(tc.rom)              // it runs: its instance is known, Session1 is not asked (RUY-1703)
             tryVerify(() => app.activeFocus, 2000, "the window of this ROM comes back")
             wait(50)
-            compare(itemSpy.count, 2)
+            compare(itemSpy.count, 1, "no LaunchItem for a game whose app runs (RUY-2352)")
+            compare(Input.mockPrepareCalls().length, prepares, "and no pads")
             verify(!tc.shell.launching)
             compare(toastTexts().filter(t => t.endsWith(" is running")), [])
+        }
+
+        // RUY-2352: what already runs for the profile, with no window yet, and what the player is told. `launch` starts a
+        // Play; nothing is prepared or asked of Session1 for it, and the launch ends with the focus where Play was.
+        function test_a_start_of_an_app_that_runs_prepares_no_pads_data() {
+            return [{ tag: "nothing runs", runs: "", toast: "" },
+                    { tag: "this ROM, no window yet", runs: "rom", toast: "Ashen Odyssey is running" },
+                    { tag: "another ROM of the emulator", runs: "kart", toast: "Mednafen is busy" },
+                    { tag: "the emulator by itself", runs: "emu", toast: "Mednafen is already open" }]
+        }
+        function test_a_start_of_an_app_that_runs_prepares_no_pads(data) {
+            start()
+            choose(tc.rom, tc.emu)
+            choose(tc.kart, tc.emu)
+            if (data.runs === "emu")
+                Session.launch(tc.emu, "p2")
+            else if (data.runs !== "")
+                Session.launchItem(data.runs === "rom" ? tc.rom : tc.kart, "p2")
+            if (data.runs !== "")
+                tryVerify(() => Session.running.some(r => r.appId === tc.emu && r.state === "running"))
+            wait(50)
+            const was = host.Window.activeFocusItem
+            const prepares = Input.mockPrepareCalls().length
+            const items = itemSpy.count
+            const launched = launchedSpy.count
+            Library.launch(tc.rom)
+            if (data.runs === "") {
+                tryCompare(itemSpy, "count", items + 1)
+                compare(Input.mockPrepareCalls().length, prepares + 1)
+                return
+            }
+            tryVerify(() => toastTexts().includes(data.toast), 2000, toastTexts().join("|"))
+            expectEndedAt(was, data.tag)
+            wait(50)
+            compare([Input.mockPrepareCalls().length, itemSpy.count, launchedSpy.count], [prepares, items, launched],
+                    "no PreparePads, no LaunchItem, no Launch")
+        }
+
+        // The same for an app's own start (launchApp): the app runs with no window yet.
+        function test_a_running_app_without_a_window_prepares_no_pads() {
+            start()
+            Session.launch(tc.emu, "p2")
+            tryCompare(launchedSpy, "count", 1)
+            tryVerify(() => Session.running.some(r => r.appId === tc.emu && r.state === "running"))
+            const was = host.Window.activeFocusItem
+            const prepares = Input.mockPrepareCalls().length
+            verify(tc.shell.launchApp(tc.emu, "Mednafen", null), "taken: the player is told")
+            verify(!tc.shell.launching)
+            tryVerify(() => toastTexts().includes("Mednafen is running"), 2000, toastTexts().join("|"))
+            tryVerify(() => host.Window.activeFocusItem === was)
+            wait(50)
+            compare([Input.mockPrepareCalls().length, launchedSpy.count], [prepares, 1])
         }
 
         // The app PlayWith names is still closing (T-458): nothing starts, the toast names the app.
@@ -373,11 +428,11 @@ Item {
             tryVerify(() => tc.shell.closingAppIds.includes(tc.emu), 2000, "the emulator is closing")
             tc.shell.endClose()                     // Wait at Home: the card says Closing
             tryVerify(() => !find("launchSplash").shown)
-            const prepared = preparedSpy.count
+            const prepared = Input.mockPrepareCalls().length
             Library.launch(tc.kart)
             tryVerify(() => toastTexts().includes("Mednafen is closing"), 2000, toastTexts().join("|"))
             verify(!tc.shell.launching)
-            compare(preparedSpy.count, prepared, "no pads for an app that is closing")
+            compare(Input.mockPrepareCalls().length, prepared, "no pads for an app that is closing")
             compare(itemSpy.count, 1, "no LaunchItem")
         }
 
@@ -1001,6 +1056,21 @@ Item {
             tryCompare(managePlay, "busy", false)
         }
 
+        // A game that runs with no window yet: the act is taken ("ok"), the player is told, no pads (RUY-2352).
+        function test_a_manager_play_of_a_game_that_runs_without_a_window_answers_ok() {
+            start()
+            choose(tc.rom, tc.emu)
+            openManager()
+            Session.launchItem(tc.rom, "p2")
+            tryVerify(() => Session.running.some(r => r.item === tc.rom && r.state === "running"))
+            const prepares = Input.mockPrepareCalls().length
+            const request = Platform.mockManageRequest("p2", tc.manager, "play", { id: tc.rom.slice(4) })
+            tryVerify(() => Platform.mockManageAnswers().length === 1, 2000, "answered")
+            compare(answersTo(request), ["ok"])
+            verify(!tc.shell.launching)
+            compare(Input.mockPrepareCalls().length, prepares)
+        }
+
         // No such game in the Library: not-found, nothing starts.
         function test_a_manager_play_of_an_unknown_game_answers_not_found() {
             start()
@@ -1339,8 +1409,9 @@ Item {
         }
         function test_no_app_leaves_the_game_in_front_and_the_hub_alone(data) {
             start()
-            choose(tc.rom, tc.emu)
-            const app = playToWindow(tc.rom)
+            // Another emulator than Cosmic Kart's: with its own running, the launch would end as busy (RUY-2352).
+            choose(tc.rom, tc.duck)
+            const app = playToWindow(tc.rom, tc.duck)
             Input.mockPrepareDelayMs(300)
             Library.launch(tc.kart)
             verify(tc.shell.launching)
