@@ -31,11 +31,18 @@
  *     absolute path cannot resolve here.
  *   - Opening a link opens the member's file again (a new open, not your fd): it works because the
  *     console's collection keeps its files readable (mode 0644).
+ *
+ * Experimental: names may change; your app carries it, RuyaOS does not provide it.
+ * SDK version: 0.1.0
  */
 #ifndef RUYA_ROM_SET_H
 #define RUYA_ROM_SET_H
 
 #include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* The most members an entry has (ADR-048 A10 point 3): a 99-track disc and its cue fit. */
 #define RUYA_ROM_MAX_MEMBERS 128
@@ -77,5 +84,9 @@ int ruya_rom_materialise_set(const char *entry_id, const struct ruya_rom_member 
  * -EACCES for a folder you may not write to).
  */
 int ruya_rom_release_set(const char *entry_id, struct ruya_rom_member *members, size_t n);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -13,12 +13,19 @@ A save game or a save state in ten lines of C, with two files to copy into your 
     int err = ruya_saves_open(NULL, NULL, &saves); /* one game, no options */
     if (err < 0)
         return err;
-    ruya_save_info info = {.kind = RUYA_SAVE, .slot = "slot1", .title = "Harbour gate",
-                           .progress = "Chapter 3", .play_seconds = 4210};
-    err = ruya_saves_write(saves, &info, bytes, size); /* whole or not at all; < 0: tell the player */
-
-    if (ruya_saves_read(saves, RUYA_SAVE, "slot1", &data, &len) >= 0)
+    int loaded = ruya_saves_read(saves, RUYA_SAVE, "slot1", &data, &len); /* read before you write */
+    if (loaded >= 0)
         free(data); /* after loading it */
+
+    /* Later, when the player saves. After any other error there may be a save you did not load:
+     * ask the player before you write over it. */
+    if (loaded >= 0 || loaded == -ENOENT) {
+        ruya_save_info info = {.kind = RUYA_SAVE, .slot = "slot1", .title = "Harbour gate",
+                               .progress = "Chapter 3", .play_seconds = 4210};
+        err = ruya_saves_write(saves, &info, bytes, size); /* whole or not at all; < 0: tell the player */
+    } else {
+        err = loaded;
+    }
     ruya_saves_close(saves);
 ```
 
@@ -112,7 +119,7 @@ A **slot** is a place that holds one save and is written over: "Slot 1", "Autosa
 
 **Threads.** A write waits for the disk, often tens of milliseconds, so make it from a worker thread. A `ruya_saves` never changes after it is opened: any thread may use it; call `ruya_saves_close` only after the last call in every thread has returned. On `SIGTERM` or `Stopping`, finish the write before you exit or answer `SaveDone`. A game that is frozen in the middle of a write is safe: nothing is visible before the last step.
 
-**Testing off the console.** Set `XDG_DATA_HOME` to an empty folder that exists, and look at what is in it: `mkdir -p /tmp/my-saves && XDG_DATA_HOME=/tmp/my-saves ./my-game`.
+**Testing off the console.** Set `XDG_DATA_HOME` to an empty folder that exists, and look at what is in it: `mkdir -p /tmp/my-saves && XDG_DATA_HOME=/tmp/my-saves ./my-game`. Outside Flatpak set `XDG_DATA_HOME` to your game's own folder, or two games share `saves/main`.
 
 ### Do not save over what you could not load
 

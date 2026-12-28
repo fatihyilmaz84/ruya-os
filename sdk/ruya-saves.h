@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: CC0-1.0 */
 /*
- * Save games and save states for a game on RuyaOS (experimental). Copy this file and ruya-saves.c
+ * Save games and save states for a game on RuyaOS. Copy this file and ruya-saves.c
  * into your game; they need a C11 compiler and Linux, nothing else, and work the same off the
  * console. The guide is docs/developers/saves-and-data.md.
  *
@@ -12,6 +12,9 @@
  * pointer it was to fill NULL. -ENOMEM also means that no file handle is left. A ruya_saves never
  * changes after ruya_saves_open, so any thread may use it; a write waits for the disk (tens of
  * milliseconds), so make it from a worker thread.
+ *
+ * Experimental: names may change; your app carries it, RuyaOS does not provide it.
+ * SDK version: 0.1.0
  */
 #ifndef RUYA_SAVES_H
 #define RUYA_SAVES_H

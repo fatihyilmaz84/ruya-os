@@ -320,11 +320,11 @@ static void drive_unloadable(int newer)
 {
     ruya_save_info info = {.kind = drive.sample->kind, .slot = drive.sample->slot, .compat = "another-build"};
     ruya_saves *s;
-    if (ruya_saves_open(drive.sample->game, NULL, &s) != 0)
+    if (ruya_saves_open(drive.sample->game, NULL, &s) < 0)
         drive_fail("cannot open the saves", NULL);
     ruya_saves_remove(s, info.kind, info.slot); /* none the first time */
-    if (ruya_saves_write(s, &info, "older", 5) != 0 ||
-        ruya_saves_write(s, &info, "precious", 8) != 0)
+    if (ruya_saves_write(s, &info, "older", 5) < 0 ||
+        ruya_saves_write(s, &info, "precious", 8) < 0)
         drive_fail("cannot make the save", NULL);
     ruya_saves_close(s);
     if (newer) {
@@ -347,7 +347,7 @@ static void drive_expect(const char *what, int replaced)
     void *data;
     size_t len;
     int r;
-    if (ruya_saves_open(drive.sample->game, &options, &s) != 0)
+    if (ruya_saves_open(drive.sample->game, &options, &s) < 0)
         drive_fail("cannot open the saves", NULL);
     r = ruya_saves_read(s, drive.sample->kind, drive.sample->slot, &data, &len);
     free(data);

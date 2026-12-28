@@ -181,7 +181,7 @@ static void save_state(ruya_saves *saves, const struct door_rom *rom, const Chip
                            .compat = COMPAT};
     ruya_saves *again = NULL;
     int err = saves ? 0 : open_states(rom, m, &again); /* it could not be opened at the start */
-    if (err == 0)
+    if (err >= 0)
         err = ruya_saves_write(saves ? saves : again, &info, buf, n);
     ruya_saves_close(again);
     if (err >= 0)
@@ -656,7 +656,7 @@ int main(int argc, char **argv)
     }
 
     from = open_states(rom, m, &saves);
-    if (from == 0)
+    if (from >= 0)
         from = load_state(saves, m);
     if (from == 0)
         printf("save: restored %s\n", STATE_SLOT);

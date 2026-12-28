@@ -98,3 +98,5 @@ tests/test_game.c                    unit tests for the save code (no SDL): make
 tests/test_question.c                the whole game without a screen, with a save it cannot load: make test-window
 art/                                 screenshot, hero, logo (store art)
 ```
+
+Outside this repository, copy those folders too and change the paths in the manifest and `SDK=`/`COMMON=`.

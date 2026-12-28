@@ -56,13 +56,17 @@ size_t len = 0;
 int err = ruya_saves_open(NULL, NULL, &s);       /* one game, no options */
 if (err < 0)
     return err;
-ruya_save_info i = { .kind = RUYA_SAVE, .slot = "slot1", .title = "Harbour gate",
-                     .progress = "Chapter 3", .play_seconds = 4210 };
-/* a state: .kind = RUYA_STATE, .compat = "examplecore-4.1", and open with that id in .accepts */
-err = ruya_saves_write(s, &i, bytes, size);      /* whole or not at all; < 0: tell the player */
-
-if (ruya_saves_read(s, RUYA_SAVE, "slot1", &data, &len) >= 0)
+int loaded = ruya_saves_read(s, RUYA_SAVE, "slot1", &data, &len); /* read before you write */
+if (loaded >= 0)
     free(data);                                  /* after loading it */
+
+/* later, when the player saves; after another error, ask the player before writing */
+if (loaded >= 0 || loaded == -ENOENT) {
+    ruya_save_info i = { .kind = RUYA_SAVE, .slot = "slot1", .title = "Harbour gate",
+                         .progress = "Chapter 3", .play_seconds = 4210 };
+    /* a state: .kind = RUYA_STATE, .compat = "examplecore-4.1", and open with that id in .accepts */
+    err = ruya_saves_write(s, &i, bytes, size);  /* whole or not at all; < 0: tell the player */
+}
 ruya_saves_close(s);
 ```
 

@@ -2,7 +2,7 @@
 # No tab characters in this repository (scripts/lint-text.ps1): recipes start with '>'.
 #
 # `make` writes build/libruya.so.<VERSION> (soname libruya.so.<major>) and build/libruya.a.
-# `make test` needs Linux, a C compiler, binutils and Python 3. A game may also copy a part's header
+# `make test` needs Linux, a C and a C++ compiler, binutils and Python 3. A game may also copy a part's header
 # and source into its own build instead.
 .RECIPEPREFIX = >
 # The parts: each is ruya-<part>.c and ruya-<part>.h.
@@ -60,7 +60,7 @@ $(B)/test-rom-set: tests/test-rom-set.c ruya-rom-set.c ruya-rom-set.h | $(B)
 
 # The built library against the headers and VERSION, then each part's own test.
 test: all $(B)/example $(B)/test-saves $(B)/case-tool $(B)/test-rom-set
->CC="$(CC)" sh tests/check-library.sh
+>CC="$(CC)" CXX="$(CXX)" sh tests/check-library.sh
 >sh tests/check-calls.sh $(B)/saves-under-test.o $(CALLS)
 >$(B)/test-saves
 >cd $(B) && python3 ../tests/run-cases.py ../../api/saves

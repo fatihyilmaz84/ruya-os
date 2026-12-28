@@ -1,6 +1,6 @@
 # The RuyaOS developer SDK
 
-One small C library that a game carries itself (ADR-072): the console never provides it, so a console update cannot change the copy your game was built with. What the console keeps stable are its D-Bus contracts and file formats, not this library's binary interface. **Experimental**: there is no promise before 1.0. The version is in [`VERSION`](VERSION), one for the whole SDK, and is not the console's API level (`RUYA_API_LEVEL`).
+One small C library that a game carries itself (ADR-072): the console never provides it, so a console update cannot change the copy your game was built with. What the console keeps stable are its D-Bus contracts and file formats, not this library's binary interface. **Experimental**: there is no promise before 1.0. The version is in [`VERSION`](VERSION) and in one line of each header, one for the whole SDK, and is not the console's API level (`RUYA_API_LEVEL`).
 
 ## The parts
 
@@ -17,20 +17,23 @@ Samples that use them: [hello-game](../samples/hello-game/README.md) (one save s
 
 - Names start with `ruya_<part>_` (`ruya-rom-set`'s calls are `ruya_rom_`). The library exports `ruya_*` and nothing else.
 - C11 and plain C types.
-- A call that can fail returns 0 or a negative errno. After an error every output pointer is NULL (a path buffer is the empty string).
+- A call that can fail returns 0 or more on success (the header says what 1 means), a negative errno on failure: test `< 0`. After an error every output pointer is NULL (a path buffer is the empty string).
 - No callbacks: a game reads a snapshot with a revision, or asks for a result.
 - A call that waits says so in its header.
 - The library holds no right and no secret: every rule stays in the console's service.
-- Off the console a part answers harmlessly, and never keeps a game from starting.
+- Off the console a part answers harmlessly, and never keeps a game from starting: saves work, a ROM can come from a path, there is one "Player 1", the seat is 0. libsystemd is loaded at run time by the parts that need it (none yet); without it they answer "not on RuyaOS". Outside Flatpak set `XDG_DATA_HOME` to your game's own folder, or two games share `saves/main`.
+- The door parts and `ruya-input` also compile on Windows and answer "not on RuyaOS"; `ruya-saves` is Linux only for now. Both parts build on Linux only today.
 
 ## Build and test
 
 ```sh
 make          # build/libruya.so.<version> (soname libruya.so.0) and build/libruya.a
-make test     # Linux, a C compiler, binutils and Python 3
+make test     # Linux, a C and a C++ compiler, binutils and Python 3
 ```
 
-`make test` compares the exported symbols with the headers, checks that the version is written only in `VERSION` and loads the library (`tests/check-library.sh`), then runs each part's test. A new part is its header, its source and its name in `PARTS` in the `Makefile`.
+Simplest: link `build/libruya.a` with `-Isdk`. If you link the `.so`, install it into `/app/lib` yourself, or your Flatpak will not start.
+
+`make test` compares the exported symbols with the headers, checks that every header's version line matches `VERSION`, loads the library and compiles and links each header in a C++ program (`tests/check-library.sh`), then runs each part's test. A new part is its header (with the experimental and version lines the others have), its source and its name in `PARTS` in the `Makefile`.
 
 | Test | What it shows |
 |---|---|

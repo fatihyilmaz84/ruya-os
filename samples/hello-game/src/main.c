@@ -185,7 +185,7 @@ int main(int argc, char **argv)
     memset(&g, 0, sizeof g);
     game_new(&g, next_random());
     int from = game_open(&saves);
-    if (from == 0)
+    if (from >= 0)
         from = game_load(&saves, &g);
     if (from >= 0)
         printf("hello-game: loaded %s (score=%d best=%d plays=%d)\n",
