@@ -192,6 +192,10 @@ impl Commit for LoggedCommit {
         eprintln!("ruya-play --session: would forget the kept build of play.{id}");
         Ok(())
     }
+
+    fn clean_repo(&self, _deployed: &dyn Fn(&str) -> bool) -> Result<Vec<String>, CommitError> {
+        Ok(Vec::new())
+    }
 }
 
 /// The image's blocklist; `--session` may point `RUYA_PLAY_BLOCKLIST` at a copy.
@@ -263,7 +267,7 @@ fn free_space() -> Box<dyn ruya_play::FreeSpace> {
 
 /// Start-up (05 §7.3, RUY-829): the journal's failed rollbacks go to the log, and the committed
 /// `play.*` apps are reconciled with the records before any install can run. Returns the ids the
-/// reconcile wants committed again ([`recommit`]).
+/// reconcile wants committed again ([`after_start`]).
 fn start_up(importer: &Importer, cfg: &Config, session: bool) -> Vec<String> {
     if let Ok(journal) = std::fs::read_to_string(cfg.journal_file()) {
         for line in reconcile::rollback_failures(&journal) {
@@ -298,14 +302,21 @@ fn start_up(importer: &Importer, cfg: &Config, session: bool) -> Vec<String> {
     }
 }
 
-/// The reconcile's re-commits (ADR-038), on a thread of their own once the bus name is taken: each
-/// can take as long as a commit, and they wait for a running job (and a job for one of them
-/// waits) like any job. A failure is logged and tried again at the next start.
-fn recommit(importer: Arc<Importer>, ids: Vec<String>) {
-    if ids.is_empty() {
-        return;
-    }
+/// What runs on a thread of its own once the bus name is taken, each step waiting for a running
+/// job (and a job waiting for it) like any job: the repo's clean-up (RUY-2423, first, so the space
+/// is free for what follows; nothing after a failed reconcile), then the reconcile's re-commits
+/// (ADR-038), which can each take as long as a commit. A failure is logged and tried again at the
+/// next start.
+fn after_start(importer: Arc<Importer>, ids: Vec<String>) {
     std::thread::spawn(move || {
+        match importer.clean_repo() {
+            Ok(gone) => {
+                for name in gone {
+                    eprintln!("ruya-play: dropped {name}: its app is not installed");
+                }
+            }
+            Err(p) => eprintln!("ruya-play: cleaning the repo failed: {}", p.message),
+        }
         let mut log = |id: &str, answer: Result<Recommitted, ruya_play_format::Problem>| {
             match answer {
                 Ok(Recommitted::Done) => eprintln!("ruya-play: recommitted play.{id}"),
@@ -418,7 +429,7 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
         instance.serve_at(OBJECT_PATH, iface).await?;
         instance.take_name().await?;
         eprintln!("ruya-play: serving {BUS_NAME}");
-        recommit(recommitter, recommits);
+        after_start(recommitter, recommits);
         let signals = forward(instance.connection().clone(), receiver);
         Err(instance.until_lost(signals).await.into())
     })
