@@ -94,8 +94,8 @@ pub const UDEV_FALLBACK: Duration = Duration::from_secs(2);
 
 /// A virtual DualSense that an app cannot open this long after it was made is replaced by an Xbox pad.
 /// It leaves time for that pad inside the second the shell waits for `PreparePads` (`prepareWaitMs`).
-/// The driver takes some 4 ms and udev, which leaves our pads alone (`59-ruya-input-own.rules`), some
-/// 10 more: on the Dell 66 ms was the worst of 48 while games started (06 §5.5, RUY-2442).
+/// On the Dell, with udev leaving our pads alone (`59-ruya-input-own.rules`), one pad was ready after
+/// 66 ms at worst while games started; for four at once udev alone took up to 85 ms (06 §5.5, RUY-2442).
 pub const MATCH_DEADLINE: Duration = Duration::from_millis(400);
 
 /// How long a seat waits for its pad when the pad disconnects (RUY-627, ADR-017 point 9).
