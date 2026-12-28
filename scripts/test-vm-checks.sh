@@ -5668,7 +5668,7 @@ for maker in "Dell Inc." QEMU; do
     if [ "$maker" = QEMU ]; then expect_contains "registry-cut: it runs in the QEMU VM" "$out" "rc=0"
     else expect_contains "registry-cut: another machine is not powered off" "$(echo "$out" | tr '\n' ' ')" "PLAY CHECK NOT RUN: 'registry-cut' powers the machine off, and this one is not the QEMU VM (its vendor is 'Dell Inc.') rc=1"; fi
 done
-[ "$(grep -n '|| registry_cut_allowed || exit 2$' "$here/vm-play-check.sh" | cut -d: -f1)" -lt "$(grep -n '^trap cleanup EXIT' "$here/vm-play-check.sh" | cut -d: -f1)" ] && pass "registry-cut asks for the VM before it changes anything" || fail "registry-cut does not ask for the VM first"
+[ "$(grep -n '^    registry_cut_allowed || exit 2$' "$here/vm-play-check.sh" | cut -d: -f1)" -lt "$(grep -n '^trap cleanup EXIT' "$here/vm-play-check.sh" | cut -d: -f1)" ] && pass "registry-cut asks for the VM before it changes anything" || fail "registry-cut does not ask for the VM first"
 echo "== vm-play-check.sh exit-codes and exit-codes-windows: the exit codes a package declares (RUY-2022) =="
 ec="$tmp/exitcodes"; mkdir -p "$ec"
 # The packages: the declaration, the program and check.ini, and play.files that names what is in them.

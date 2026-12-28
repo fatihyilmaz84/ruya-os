@@ -3080,7 +3080,9 @@ if [ "$mode" = registry-after ]; then
     registry_after_checks
     finish "vm-play-check registry-after"
 fi
-[ "$mode" != registry-cut ] || registry_cut_allowed || exit 2
+if [ "$mode" = registry-cut ]; then
+    registry_cut_allowed || exit 2
+fi
 
 chmod +x "$pack" 2>/dev/null  # scp from Windows drops the exec bit
 [ -x "$pack" ] || { echo "FAIL: no ruya-pack at $pack"; exit 1; }
