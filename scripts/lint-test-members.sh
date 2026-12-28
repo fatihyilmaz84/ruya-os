@@ -10,6 +10,7 @@
 # 2. A canary read of a missing member, planted in a copy of every test, must be reported for
 #    every file; if not, qmllint went blind on that file (a local declared inside a nested
 #    function) and its member reads are unchecked.
+# The helpers of the tests (<test dir>/support) are linted as they are, and stand beside the copies.
 # Run from the repository root.
 set -u
 rsp=${1:?usage: lint-test-members.sh <ruyashell.rsp> [qmllint] [test dir]}
@@ -25,7 +26,7 @@ fail=0
 grep -v '\.qml$' "$rsp" > "$work/opts.rsp"
 
 # 1. The tests as they are. --max-warnings 0: without it qmllint exits 0 on warnings.
-{ cat "$work/opts.rsp"; ls "$tests"/*.qml; } > "$work/tests.rsp"
+{ cat "$work/opts.rsp"; ls "$tests"/*.qml; ls "$tests"/support/*.qml 2>/dev/null; } > "$work/tests.rsp"
 if ! "$qmllint" --max-warnings 0 --unqualified disable "@$work/tests.rsp"; then
     echo "A test reads something QML cannot see: it is 'undefined' at run time and the assertion proves nothing."
     echo "Expose the member (Q_PROPERTY / Q_INVOKABLE) or fix its name; type 'property Shell shell'. See shell/CLAUDE.md, Tests."
@@ -34,6 +35,7 @@ fi
 
 # 2. The canary, after the first `name:` line (the TestCase's) of every test.
 mkdir "$work/canary"
+[ ! -d "$tests/support" ] || cp -r "$tests/support" "$work/canary/"
 for f in "$tests"/*.qml; do
     awk -v c="$canary" -v t="$canary_type" '{ print } !d && /^[ ]+name:[ ]*"/ { print "        function ruya_canary() { return " t "." c " }"; d = 1 }' "$f" > "$work/canary/$(basename "$f")"
 done

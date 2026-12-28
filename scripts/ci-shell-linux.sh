@@ -53,7 +53,7 @@ if { cmake -S apps/rom-manager -B apps/rom-manager/build -G Ninja -DCMAKE_BUILD_
      && apps/rom-manager/build/tst_rommanager && /usr/lib64/qt6/bin/qmllint --max-warnings 0 @apps/rom-manager/build/.rcc/qmllint/rommanager.rsp \
      && bash scripts/lint-test-members.sh apps/rom-manager/build/.rcc/qmllint/rommanager.rsp /usr/lib64/qt6/bin/qmllint apps/rom-manager/tests Theme; } >/logs/apps.log 2>&1; then echo "STEP rom manager: ok"
 else tail -30 /logs/apps.log; echo "STEP rom manager: FAIL"; exit 10; fi
-if bash scripts/run-qml-tests.sh shell/build/tst_ruyashell 3 shell/build/qmltest >/logs/tests.log 2>&1; then echo "STEP qml tests: ok"; tail -3 /logs/tests.log
+if bash scripts/run-qml-tests.sh shell/build/tst_ruyashell 3 shell/build/qmltest >/logs/tests.log 2>&1; then echo "STEP qml tests: ok"; tail -3 /logs/tests.log; sed -n 's/^WARNING: /STEP qml tests WARNING: /p' /logs/tests.log
 else tail -40 /logs/tests.log; echo "STEP qml tests: FAIL"; exit 10; fi
 EOS
 
