@@ -1009,6 +1009,7 @@ static void too_many_files_open(void)
     end_with(question, ID2, "the question");
     CHECK(door->on[REQUEST].calls == 2, "asked %d times", door->on[REQUEST].calls);
     /* Two at once: only the one that is too big ends so. A list beside them is asked for again. */
+    usleep(4500000); /* so that the pace lets them go together, also the second time */
     const int opened = door->on[OPEN_ROM].calls;
     door->on[OPEN_ROM].hang = door->on[LIST_ROMS].hang = 1;
     ask = open_id(ID1);
