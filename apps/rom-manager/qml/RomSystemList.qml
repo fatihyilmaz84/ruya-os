@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaKit
+import "modelSync.js" as ModelSync
 
 // The systems to choose from (04 §5.6 "Which system is it?", RUY-1872), the list of the one system picker of the app: on the
 // page of the files that need a system and in the Fix match sheet. Two groups, each under its `GroupLabel`, which scrolls with
@@ -11,6 +12,11 @@ import RuyaKit
 // next initial letter and LB to the previous one (the digits are one group), and LB from the first of them back to the first
 // row; at the ends nothing happens. The list scrolls by whole rows: a label, four rows and a 48 u peek of the next one at
 // `peekOpacity`, fewer rows where `room` is less. It keeps its height, so the sheet does.
+//
+// The selection is a system (`selectedId`, in the group `selectedGroup`), never a position: when `held` or `all` change (games
+// were filed, the language's order) the row, its delegate and the focus move with it in the same turn (RUY-2463). A system that
+// left the group is selected in the other one; one that left the list gives way to the first row, and the first A there only
+// says so (the error sound): the player had not chosen that row. Moving, or that A, makes it the player's.
 //
 //   held, all       the systems with games ({ id, name }, the tab's order) and every system by name
 //   own             the system the entry has now: its rows carry the mark
@@ -30,10 +36,19 @@ FocusScope {
 
     signal picked(string id, string name)
 
-    readonly property var rows: {
-        const group = (systems, head) => systems.map((s, i) => ({ id: s.id, name: s.name, head: i === 0 ? head : "" }))
-        return group(held, qsTr("On this console")).concat(group(all, qsTr("All systems")))
+    // What the list should say, and what it says: `apply` takes the one over into the other.
+    readonly property var wantedRows: {
+        const rowsOf = (systems, group, head) => systems.map((s, i) => ({ id: s.id, name: s.name, group: group, head: i === 0 ? head : "" }))
+        return rowsOf(held, "held", qsTr("On this console")).concat(rowsOf(all, "all", qsTr("All systems")))
     }
+    property var rows: []
+    onWantedRowsChanged: apply(wantedRows)
+
+    property string selectedId: ""
+    property string selectedGroup: ""
+    // The selected system left the list, and the player has not answered to the row that took its place.
+    property bool replaced: false
+
     readonly property int count: rows.length
     readonly property alias currentIndex: view.currentIndex
     readonly property alias jumpHint: jumps.hint
@@ -100,17 +115,65 @@ FocusScope {
 
     // ---- focus ----
 
-    function focusRow(i) {
+    function select(i) {
+        selectedId = rows[i].id
+        selectedGroup = rows[i].group
+        replaced = false
         view.currentIndex = i
         keepInView()
         view.forceLayout()
+    }
+
+    function focusRow(i) {
+        select(i)
         view.currentItem?.forceActiveFocus()
+    }
+
+    // The row of the selected system: in its group, else in the other one, -1 when it is in neither.
+    function selectedRow() {
+        const same = rows.findIndex(r => r.id === selectedId && r.group === selectedGroup)
+        return same >= 0 ? same : rows.findIndex(r => r.id === selectedId)
+    }
+
+    // The list says `next`. The selected row keeps its place on the screen as far as the list can scroll. An emptied list
+    // keeps the selection for when the systems are back.
+    function apply(next) {
+        const had = activeFocus             // read first: a row that goes takes the focus with it
+        const was = view.currentIndex
+        rows = next
+        ModelSync.patch(items, next.map(r => ({ systemId: r.id, name: r.name, group: r.group, head: r.head })),
+                        (have, want) => have.systemId === want.systemId && have.group === want.group)
+        view.forceLayout()
+        if (count === 0)
+            return
+        const at = selectedRow()
+        const gone = replaced || (at < 0 && selectedId !== "")
+        const to = Math.max(0, at)
+        scrollTo(was < 0 ? to - 1 : firstRow + to - was)
+        if (had)
+            focusRow(to)
+        else
+            select(to)
+        replaced = gone
+    }
+
+    // A on the row of a system.
+    function pick(id, name) {
+        if (replaced) {
+            replaced = false
+            Sfx.error()
+            return
+        }
+        picked(id, name)
     }
 
     function openAt(id) {
         moved = false
         const at = Math.max(0, rows.findIndex(r => r.id === id))
         if (count === 0) {
+            selectedId = id
+            selectedGroup = ""
+            replaced = false
             root.forceActiveFocus()
             return
         }
@@ -142,15 +205,7 @@ FocusScope {
         }
     }
 
-    // The systems changed under the open list (EntriesChanged): the focus stays on its system.
-    property string focusedId: ""
-    onRowsChanged: {
-        if (activeFocus)
-            Qt.callLater(() => {
-                if (root?.activeFocus && root.count > 0)       // null: the page went before the call came
-                    root.focusRow(Math.max(0, root.rows.findIndex(r => r.id === root.focusedId)))
-            })
-    }
+    ListModel { id: items }
 
     ListView {
         id: view
@@ -166,7 +221,7 @@ FocusScope {
         highlightFollowsCurrentItem: false
         focus: true
         spacing: Theme.spaceS * root.u
-        model: root.count
+        model: items
         // Room under the last row, so any row can stand on top.
         footer: Item { width: 1; height: root.height }
 
@@ -174,36 +229,34 @@ FocusScope {
             id: item
 
             required property int index
-            readonly property var row: root.rows[index] ?? ({ id: "", name: "", head: "" })
+            required property string systemId
+            required property string name
+            required property string head
 
             width: ListView.view.width
             height: pill.y + pill.height
 
             GroupLabel {
                 objectName: "systemGroup_" + item.index
-                visible: item.row.head !== ""
+                visible: item.head !== ""
                 u: root.u
                 headroom: 0
-                text: item.row.head
+                text: item.head
             }
 
             SettingRow {
                 id: pill
                 objectName: "systemRow_" + item.index
                 focus: true
-                y: item.row.head !== "" ? root.labelSpan : 0
+                y: item.head !== "" ? root.labelSpan : 0
                 width: parent.width
                 height: root.rowHeight
                 u: root.u
                 kind: "item"
-                current: root.own !== "" && item.row.id === root.own
-                label: item.row.name
+                current: root.own !== "" && item.systemId === root.own
+                label: item.name
                 opacity: item.index === root.peekIndex && !activeFocus ? Theme.peekOpacity : 1
-                onActivated: root.picked(item.row.id, item.row.name)
-                onActiveFocusChanged: {
-                    if (activeFocus)
-                        root.focusedId = item.row.id
-                }
+                onActivated: root.pick(item.systemId, item.name)
             }
         }
     }

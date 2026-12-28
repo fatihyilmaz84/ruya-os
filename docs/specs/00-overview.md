@@ -2135,7 +2135,7 @@ Amends ADR-028's Rejected list by the owner's answer of 2026-12-23: a player's i
 - One LVM or btrfs pool: one broken drive loses everything, and the owner wants to choose.
 - Asking at every install: a question that is nearly always answered the same way.
 
-### ADR-072 — The developer SDK is one small C library that a game carries itself — *Accepted (architect, 2026-12-28); to be built*
+### ADR-072 — The developer SDK is one small C library that a game carries itself — *Accepted (architect, 2026-12-28); to be built by RUY-2457, 2458, 2366 and 2299*
 **Context.** The owner wants an MVP of each SDK in the first build. The saves library lives under `samples/`, the ROM calls are written by hand in two samples, and the players library would have been a third client of the same door. ADR-048 A11 point 7 planned a C library in the runtime extension, which apps cannot use yet.
 **Decision.**
 1. The SDK lives in `sdk/` of this repository. Samples use it and hold no copy. A release is one archive made from the repository; there is no second source.
