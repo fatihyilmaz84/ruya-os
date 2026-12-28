@@ -457,6 +457,10 @@ Item {
                         for (let i = 0; i < (key === "home" ? 1 : 40); ++i)
                             keyClick(Qt.Key_Down)
                         shoot(key + "-" + tag)
+                        if (key === "display" && scale === 200) {      // the UI size row on two lines
+                            keyClick(Qt.Key_Up)
+                            shoot("uisize-" + tag)
+                        }
                         keyClick(Qt.Key_Escape)
                         keyClick(Qt.Key_Escape)
                         tryVerify(() => find("page_settings") === null, 3000)
