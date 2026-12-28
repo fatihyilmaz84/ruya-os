@@ -1443,7 +1443,7 @@ Item {
             for (let i = 0; i < at; ++i)
                 press(Qt.Key_Down)
             tryCompare(list, "currentIndex", at)
-            compare(list.currentItem.row.name, "Sega 32X")
+            compare(list.currentItem.name, "Sega 32X")
             press(Qt.Key_Return)
             tryCompare(setSystemSpy, "count", 1)
             compare(setSystemSpy.signalArguments[0][1], "ok")
