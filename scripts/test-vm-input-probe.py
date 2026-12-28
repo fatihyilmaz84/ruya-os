@@ -491,11 +491,11 @@ for case, broken, needle in (
 
 
 # The tags of a node: `seat` gives nobody access, any other tag counts, one a rule took away again included.
-def tags_of(text, **kw):
+def tags_of(text, part="tags"):
     saved = probe.subprocess
     probe.subprocess = types.SimpleNamespace(run=lambda cmd, **k: types.SimpleNamespace(stdout=text, returncode=0))
     try:
-        return probe.udev_tags("/dev/hidraw3", **kw), probe.match_state("/dev/hidraw3")["tags"]
+        return probe.udev_tags("/dev/hidraw3"), probe.match_state("/dev/hidraw3")[part]
     finally:
         probe.subprocess = saved
 
@@ -506,6 +506,8 @@ now, state = tags_of("TAGS=:seat:security-device:\nCURRENT_TAGS=:seat:security-d
 check("a tag the probe does not know counts as one that gives access", state == ["security-device"], (now, state))
 now, state = tags_of("TAGS=:seat:power-switch:\nCURRENT_TAGS=:seat:\n")
 check("a tag a rule set and took away is not a current one, and match still names it", now == {"seat"} and state == ["power-switch"], (now, state))
+_, state = tags_of("ID_INPUT=1\nID_INPUT_TOUCHPAD=1\nID_INPUT_KEY=\n", "kinds")
+check("match names the kinds udev found, not ID_INPUT and not an emptied one", state == ["ID_INPUT_TOUCHPAD"], state)
 
 
 # RUY-2313: check_power_keys on a fake console, like run_match. `takes`: the nodes logind opens; `tagged`: the (node, action)
