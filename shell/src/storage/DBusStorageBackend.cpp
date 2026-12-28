@@ -116,11 +116,13 @@ void DBusStorageBackend::call(const char *method, const QVariantList &arguments,
     ruya::callService(this, m_bus, msg, done, 1, timeoutMs);
 }
 
-void DBusStorageBackend::refresh()
+void DBusStorageBackend::readVolumes(const std::function<void()> &ended)
 {
-    call("ListVolumes", {}, [this, request = beginRequest()](const QDBusMessage &reply) {
+    call("ListVolumes", {}, [this, request = beginRequest(), ended](const QDBusMessage &reply) {
         if (!reply.arguments().isEmpty())
             deliver(request, parseVolumes(reply.arguments().constFirst().value<QDBusArgument>()));
+        if (ended)
+            ended();
     });
 }
 
@@ -173,7 +175,7 @@ void DBusStorageBackend::readScan(const QString &id)
 void DBusStorageBackend::eject(const QString &id)
 {
     const auto done = [this, id](const QDBusMessage &reply) {
-        emit finished(QStringLiteral("eject"), id, ruya::dbus::statusOf(reply, 1));
+        answerEject(id, ruya::dbus::statusOf(reply, 1));
     };
     call("Eject", {id}, done, ruya::dbus::DriveFlushMs); // unmounting flushes the drive
 }

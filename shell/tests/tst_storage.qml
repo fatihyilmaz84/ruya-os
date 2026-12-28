@@ -657,6 +657,45 @@ Item {
             tryVerify(() => find("storageVol_vol-stick") === null, 2000)
         }
 
+        // The service answers after its signal, but the read that the signal starts may still be on its way: the answer waits for
+        // a read of its own, also one that fails.
+        function test_the_eject_answers_when_the_list_is_current_data() {
+            return [{ tag: "a slow list", fails: false }, { tag: "a failed read", fails: true }]
+        }
+        function test_the_eject_answers_when_the_list_is_current(data) {
+            Storage.mockPlugStick()
+            tryVerify(() => volume("vol-stick") !== undefined)
+            const seen = []
+            const note = (op, id, status) => seen.push(status + (volume(id) === undefined ? ", gone" : ", listed"))
+            Storage.finished.connect(note)
+            Storage.mockSetReplyDelay(200)
+            Storage.mockFailListReads(data.fails)
+            Storage.eject("vol-stick")
+            tryVerify(() => seen.length > 0 && Storage.mockPendingReplies() === 0 && volume("vol-stick") === undefined, 3000)
+            wait(50)
+            Storage.finished.disconnect(note)
+            compare(seen.length, 1, "answered once")
+            if (!data.fails)
+                compare(seen[0], "ok, gone")
+        }
+
+        // Pulled while the power-off runs: it fails, as the service's does, and the drive is mounted when it is back.
+        function test_a_drive_pulled_during_its_power_off_answers_failed() {
+            Storage.mockPlugStick()
+            tryVerify(() => volume("vol-stick") !== undefined)
+            answers.clear()
+            Storage.mockHoldPowerOff(true)
+            Storage.eject("vol-stick")
+            tryVerify(() => volume("vol-stick").mounted === false, 2000)
+            Storage.mockUnplug("vol-stick")
+            tryVerify(() => volume("vol-stick") === undefined, 2000)
+            Storage.mockHoldPowerOff(false)
+            tryCompare(answers, "count", 1)
+            compare(answers.signalArguments[0][2], "failed")
+            Storage.mockPlugStick()
+            tryVerify(() => volume("vol-stick")?.mounted === true, 2000)
+        }
+
         // The next drive has the same id, mount point and sizes: what was found on the first is not on it.
         function test_a_scan_goes_with_its_drive() {
             Storage.mockPlugStick()
@@ -1343,7 +1382,6 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/27-settings-storage-stick.png")
         }
 
-        // RUY-1233: the console's own disk focused: a fact row, the hint bar offers Back only.
         function test_zz_screenshots_power_off() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
@@ -1359,6 +1397,7 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/27-settings-storage-powering-off.png")
         }
 
+        // RUY-1233: the console's own disk focused: a fact row, the hint bar offers Back only.
         function test_zz_screenshots_internal_disk() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")

@@ -776,7 +776,8 @@
         size_bytes   x   total size
         free_bytes   x   free space; 0 when not mounted
         removable    b   true for USB sticks and cards
-        mounted      b   false for an unsupported filesystem, and for an ejected card that is still in its reader
+        mounted      b   false for an unsupported filesystem, for an ejected card that is still in its reader,
+                         and for a drive that is being powered off or whose power-off failed
         mount_point  s   "" when not mounted
         read_only    b
     -->

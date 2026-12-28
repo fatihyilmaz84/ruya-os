@@ -30,7 +30,7 @@ public:
     explicit MockStorageBackend(QObject *parent = nullptr);
 
     bool isMock() const override { return true; }
-    void refresh() override;
+    void readVolumes(const std::function<void()> &ended) override;
     void eject(const QString &id) override;
     void saveReport(const QString &id, const QMap<QString, QString> &files) override;
     void refreshUsage() override;
@@ -100,7 +100,9 @@ public:
     int saveCalls() const { return m_saveCalls; }
     void setSaveStatus(const QString &status) { m_saveStatus = status; }
     void republish();   // publish the volume list again, unchanged
-    // Replies to refresh() arrive after `ms` (0: at once), with the list as it was when asked; the
+    // While true a read of the list reports nothing, as a failed call.
+    void failListReads(bool fail) { m_failListReads = fail; }
+    // Replies to refresh(), and the lists an eject publishes, arrive after `ms` (0: at once), with the list as it was when asked; the
     // number of replies still on their way. Lets a test play an old reply landing after a new one.
     void setReplyDelay(int ms) { m_delay = ms; }
     int pendingReplies() const { return m_pending; }
@@ -117,7 +119,7 @@ private:
     void initState();
     void doEject(const QString &id);
     QString powerOff(const QString &id); // the second step of doEject: its status
-    void publish(int delayMs = 0);
+    void publish(int delayMs = 0, const std::function<void()> &ended = {});
     void publishUsage(int delayMs = 0);
     void publishScan(const QString &id, int delayMs = 0);
     void finishScan(const QString &id);
@@ -162,6 +164,7 @@ private:
     int m_pinTries = 5;
     int m_formats = 0; // how many went well: each gives its drive a new filesystem id
     int m_delay = 0;
+    bool m_failListReads = false;
     int m_pending = 0;
     QHash<QString, VolumeScan> m_scans;
     QString m_scanning; // the volume being scanned, "" if none

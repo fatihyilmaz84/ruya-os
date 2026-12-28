@@ -483,6 +483,18 @@ void Storage::mockRefreshDelayed(int ms)
     }
 }
 
+void Storage::mockSetReplyDelay(int ms)
+{
+    if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
+        mock->setReplyDelay(ms);
+}
+
+void Storage::mockFailListReads(bool fail)
+{
+    if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
+        mock->failListReads(fail);
+}
+
 int Storage::mockPendingReplies() const
 {
     auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get());
