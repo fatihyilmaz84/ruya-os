@@ -165,6 +165,11 @@ pub trait Commit: Send + Sync {
 
     /// Forget the kept build (after a rollback).
     fn drop_previous(&self, id: &str) -> Result<(), CommitError>;
+
+    /// Drop from the repository the builds of every app `deployed` answers `false` for (RUY-2423:
+    /// what a Remove or a failed install that was cut off left behind), and finish a prune that
+    /// was cut. Returns the refs deleted. With nothing to do: one listing, no prune.
+    fn clean_repo(&self, deployed: &dyn Fn(&str) -> bool) -> Result<Vec<String>, CommitError>;
 }
 
 /// What a re-commit gets: a staged copy of an installed app's deployed `/app` folder (made
@@ -415,6 +420,9 @@ impl<T: Commit + ?Sized> Commit for std::sync::Arc<T> {
     }
     fn drop_previous(&self, id: &str) -> Result<(), CommitError> {
         (**self).drop_previous(id)
+    }
+    fn clean_repo(&self, deployed: &dyn Fn(&str) -> bool) -> Result<Vec<String>, CommitError> {
+        (**self).clean_repo(deployed)
     }
 }
 

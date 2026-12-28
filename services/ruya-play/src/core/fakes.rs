@@ -244,7 +244,7 @@ pub struct RecordingCommit {
     pub deploy_recommits: bool,
     /// The repo: `<repo>/<id>/` is the `/app` of the kept build of `id` (`None`: nothing is kept).
     pub repo: Option<PathBuf>,
-    /// Every repo call, `"<what> <id>"`: `keep`, `file`, `checkout`, `drop`.
+    /// Every repo call, `"<what> <id>"`: `keep`, `file`, `checkout`, `drop`; and `clean`.
     pub repo_calls: Mutex<Vec<String>>,
     /// The error the next [`Commit::keep_previous`] returns.
     pub fail_keep: Mutex<Option<CommitError>>,
@@ -472,6 +472,28 @@ impl Commit for RecordingCommit {
             let _ = std::fs::remove_dir_all(kept);
         }
         Ok(())
+    }
+
+    /// Records `clean`; with a repo, the kept builds of the ids that are not deployed go and are
+    /// returned by id.
+    fn clean_repo(&self, deployed: &dyn Fn(&str) -> bool) -> Result<Vec<String>, CommitError> {
+        self.repo_calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push("clean".to_string());
+        let Some(Ok(entries)) = self.repo.as_ref().map(std::fs::read_dir) else {
+            return Ok(Vec::new());
+        };
+        let mut gone = Vec::new();
+        for e in entries.flatten() {
+            let id = e.file_name().to_string_lossy().into_owned();
+            if !deployed(&id) {
+                std::fs::remove_dir_all(e.path())
+                    .map_err(|e| CommitError::Failed(e.to_string()))?;
+                gone.push(id);
+            }
+        }
+        Ok(gone)
     }
 
     /// Records the call; with an installation and a repo, the deployed `/app` is copied to

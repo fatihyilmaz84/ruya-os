@@ -418,6 +418,17 @@ pub fn plain_id(id: &str) -> bool {
     !id.is_empty() && !id.contains(['/', '\\']) && !id.chars().any(char::is_control)
 }
 
+/// Is anything deployed as `play.<id>` (`app/play.<id>/current`), of any origin and readable or
+/// not? Fails closed: only a `current` that is surely not there answers `false`. What the repo
+/// clean-up asks before it deletes a build (RUY-2423).
+pub fn has_deployment(installation: &Path, id: &str) -> bool {
+    let current = installation
+        .join("app")
+        .join(format!("play.{id}"))
+        .join("current");
+    !matches!(std::fs::symlink_metadata(current), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// The `play.*` apps of the Flatpak installation at `installation` (`/var/lib/flatpak`): every
 /// `app/play.<id>/current/active/files/` with what its `play.json` and `play.sig` say. An app
 /// folder that is not `play.` plus a plain id, or whose deployment is not [`ours`], is skipped
