@@ -415,6 +415,41 @@ Item {
             compare([Input.mockPrepareCalls().length, launchedSpy.count], [prepares, 1])
         }
 
+        // The emulator is stopping by a Stop that was not Close's (the launch splash's): closing all the same (RUY-2352).
+        function test_a_rom_of_an_emulator_that_is_stopping_says_it_is_closing() {
+            start()
+            choose(tc.rom, tc.emu)
+            Session.mockIgnoreStop(true)
+            Session.launch(tc.emu, "p2")
+            tryVerify(() => Session.running.some(r => r.appId === tc.emu && r.state === "running"))
+            Session.stop(Session.running[0].instance)
+            tryVerify(() => Session.running[0].state === "stopping")
+            const prepares = Input.mockPrepareCalls().length
+            const items = itemSpy.count
+            Library.launch(tc.rom)
+            tryVerify(() => toastTexts().includes("Mednafen is closing"), 2000, toastTexts().join("|"))
+            verify(!tc.shell.launching)
+            wait(50)
+            compare([Input.mockPrepareCalls().length, itemSpy.count], [prepares, items])
+        }
+
+        // The run has ended and the list still has it: it is no run, the start happens.
+        function test_a_start_right_after_the_game_ended_is_asked_of_session1() {
+            start()
+            choose(tc.rom, tc.emu)
+            Session.launch(tc.emu, "p2")
+            tryVerify(() => Session.running.some(r => r.appId === tc.emu && r.state === "running"))
+            Session.mockListRunningTimesOut(60000)      // the list stays as it is
+            Session.mockEndFromOutside(Session.running[0].instance)
+            compare(Session.running.length, 1, "still listed")
+            const prepares = Input.mockPrepareCalls().length
+            const items = itemSpy.count
+            Library.launch(tc.rom)
+            tryCompare(itemSpy, "count", items + 1)
+            compare(itemSpy.signalArguments[items][2], "ok")
+            compare(Input.mockPrepareCalls().length, prepares + 1)
+        }
+
         // The app PlayWith names is still closing (T-458): nothing starts, the toast names the app.
         function test_an_app_still_closing_starts_nothing() {
             start()

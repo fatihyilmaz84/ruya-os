@@ -1100,13 +1100,57 @@ Item {
             start()
             Session.launch("org.example.Racer", "p2")        // running, but no window has come
             tryCompare(launchedSpy, "count", 1)
+            tryVerify(() => Session.running.length === 1)
+            const prepares = Input.mockPrepareCalls().length
             keyClick(Qt.Key_Return)                          // Play on Turbo Racer
+            tryCompare(Notifications.model, "count", 1)
+            compare(Notifications.model.get(0).text, "Turbo Racer is running")
+            tryCompare(find("launchSplash"), "shown", false)
+            tryVerify(() => find("homePlay").activeFocus)
+            wait(50)
+            compare([launchedSpy.count, Input.mockPrepareCalls().length], [1, prepares],
+                    "the shell knows it runs: no pads, no second Launch (RUY-2352)")
+        }
+
+        // The shell's list does not have the run yet: Session1 is asked and says so itself.
+        function test_already_running_that_the_list_does_not_have_yet_is_session1s_answer() {
+            start()
+            Session.mockListRunningTimesOut(60000)           // the reads after the launch answer too late
+            Session.launch("org.example.Racer", "p2")
+            tryCompare(launchedSpy, "count", 1)
+            compare(Session.running.length, 0)
+            const prepares = Input.mockPrepareCalls().length
+            keyClick(Qt.Key_Return)
             tryCompare(launchedSpy, "count", 2)
             compare(launchedSpy.signalArguments[1][2], "already-running")
+            compare(Input.mockPrepareCalls().length, prepares + 1)
             tryCompare(find("launchSplash"), "shown", false)
             tryCompare(Notifications.model, "count", 1)
             compare(Notifications.model.get(0).text, "Turbo Racer is running")
             tryVerify(() => find("homePlay").activeFocus)
+        }
+
+        // A game that hangs before its window, closed on the splash, and Play again while it is still "stopping": nothing
+        // is asked of Session1 or Input1, and the player hears that it is closing, not that it runs (RUY-2352).
+        function test_play_after_the_splashs_close_of_a_hanging_game_says_it_is_closing() {
+            start()
+            Session.mockIgnoreStop(true)
+            tc.shell.launchStillMs = 100
+            keyClick(Qt.Key_Return)
+            tryCompare(launchedSpy, "count", 1)
+            tryVerify(() => find("launchClose").activeFocus, 2000, "Close has the focus")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "launching", false)
+            tryVerify(() => Session.running.length === 1 && Session.running[0].state === "stopping")
+            tryCompare(find("homePlay"), "activeFocus", true)
+            compare(tc.shell.itemRunState("flatpak:org.example.Racer"), "closing")
+            const prepares = Input.mockPrepareCalls().length
+            keyClick(Qt.Key_Return)
+            tryCompare(Notifications.model, "count", 1)
+            compare(Notifications.model.get(0).text, "Turbo Racer is closing")
+            wait(50)
+            compare([tc.shell.launching, launchedSpy.count, Input.mockPrepareCalls().length], [false, 1, prepares])
+            verify(find("homePlay").activeFocus)
         }
 
         function test_already_running_with_a_window_brings_it_to_the_front() {

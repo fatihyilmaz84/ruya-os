@@ -1237,10 +1237,11 @@ FocusScope {
     }
 
     // This launch's app is known (`st` is launchState, with its appId): the player's pads for it first (RUY-837), unless it
-    // runs already, closing or not. Session1 would answer already-running then, and the pads would be made for nothing
-    // (RUY-2352), so the launch ends as on that answer.
+    // runs already or is closing: the pads would be made for nothing (RUY-2352), so the launch ends as on Session1's
+    // already-running. A run that has ended and is still listed is no run: Session1 is asked.
     function prepareLaunch(st) {
-        if (runOfApp(st.appId))
+        const run = runOfApp(st.appId)
+        if (run && !endedInstances.includes(run.instance))
             launchAnswered(st, "already-running", "")
         else
             Input.preparePads(st.appId, st.profile)
@@ -1888,8 +1889,16 @@ FocusScope {
     property int killCheckMs: 1000
     readonly property bool closingScreen: closeState !== null
     readonly property bool closeOffersForceQuit: closeState !== null && closeState.stuck && !closeState.killing
+    // The one rule of what is closing (T-458, RUY-2352): Close marked it (askToClose, before the record says so), or
+    // Session1's record is "stopping" (the launch splash's Close, a game that ends). A record that is still listed as
+    // stopping after its AppExited is not: the game is gone.
+    function isClosing(run) {
+        return closingInstances.includes(run.instance) || (run.state === "stopping" && !endedInstances.includes(run.instance))
+    }
+    // The apps of the profile that are closing. A Steam game that ends by itself does not close Steam.
     readonly property var closingAppIds: Session.running
-        .filter(r => r.profile === Profiles.activeProfile && closingInstances.includes(r.instance)).map(r => r.appId)
+        .filter(r => r.profile === Profiles.activeProfile && isClosing(r)
+                     && ((r.parent ?? "") === "" || closingInstances.includes(r.instance))).map(r => r.appId)
 
     Timer {
         id: closeStuckTimer
@@ -2732,7 +2741,7 @@ FocusScope {
             if (run.profile !== Profiles.activeProfile || (run.parent ?? "") !== "")
                 continue
             for (const item of itemsOfRun(run)) {
-                const rank = r => closingInstances.includes(r.instance) ? 2 : r.appId === Library.sessionAppId(item.id) ? 1 : 0
+                const rank = r => isClosing(r) ? 2 : r.appId === Library.sessionAppId(item.id) ? 1 : 0
                 if (!out[item.id] || rank(run) > rank(out[item.id]))
                     out[item.id] = run
             }
@@ -2750,7 +2759,7 @@ FocusScope {
     // lists running ones first (`Page.itemRunState`). Reads the same lists as the bindings of Home's row.
     function itemRunState(id) {
         const run = runOf(id)
-        return !run ? "" : closingInstances.includes(run.instance) ? "closing" : "running"
+        return !run ? "" : isClosing(run) ? "closing" : "running"
     }
     // A surface whose items are the cards of an `ArtGrid` page (the Games and the Apps page).
     function isGridSurface(surface) {
