@@ -95,7 +95,6 @@ Item {
             }
             host.width = 1920
             host.height = 1080
-            const edge = DeviceSettings.overscan
             DeviceSettings.language = data.lang
             DeviceSettings.overscan = data.edge
             Display.setUiScale(data.scale === 100 ? 0 : data.scale)
@@ -128,7 +127,6 @@ Item {
                 grabImage(tc.shell).save(shotsDir + "/41-clear-of-shade-hero-" + data.lang + "-" + data.scale
                                          + (data.edge > 0.05 ? "-edge10" : "") + ".png")
             }
-            DeviceSettings.overscan = edge
             keep("the hero")
         }
     }

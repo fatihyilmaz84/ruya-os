@@ -114,6 +114,7 @@ TestCase {
         Storage.mockHoldEject(false)
         Storage.mockHoldPowerOff(false)
         DeviceSettings.language = "en"
+        DeviceSettings.overscan = 0.05
         Display.setUiScale(0)
         host.width = 1280
         host.height = 720

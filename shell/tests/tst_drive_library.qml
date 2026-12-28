@@ -112,9 +112,9 @@ Item {
         // 600 of 2,002 games go and come back at once, more than one EntriesChanged names (its "list again").
         function test_cards_change_in_place_data() {
             const out = []
-            for (const what of ["order", "scroll", "focus"])
+            for (const time of ["first", "second", "third"])
                 for (const way of ["pull", "return"])
-                    out.push({ tag: way + ", " + what, back: way === "return", what: what })
+                    out.push({ tag: way + ", " + time, back: way === "return" })
             return out
         }
         function driveGames() { return find("gamesGrid").ids.filter(id => id.startsWith("rom:")).slice(0, 600) }
@@ -159,15 +159,11 @@ Item {
             tryVerify(() => card.stateText === (data.back ? "" : "Unavailable") && card.detail === (data.back ? "" : "On SANDISK"), 3000)
             quiet()
             wait(Theme.glideMs + Theme.pageMs)
-            switch (data.what) {
-            case "order": compare(grid.ids, order); break
-            case "scroll": compare(grid.contentY, top); break
-            case "focus":
-                verify(card.activeFocus || grid.activeFocus)
-                compare([grid.ids[grid.currentIndex], card.focused], [id, true])
-                verify(gameCard(id) === card, "the same card: it was not made again")
-                break
-            }
+            compare(grid.ids, order)
+            compare(grid.contentY, top)
+            verify(card.activeFocus || grid.activeFocus)
+            compare([grid.ids[grid.currentIndex], card.focused], [id, true])
+            verify(gameCard(id) === card, "the same card: it was not made again")
             compare(listedSpy.count, 1, "the library is listed once, whatever the number of games")
             const calls = GameData.mockCalls().slice(before).map(c => c.op)
             verify(calls.every(op => ["locations", "locationDrives"].includes(op)) && calls.length <= 5, "no call for a game: " + calls.join())
