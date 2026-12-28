@@ -3,6 +3,8 @@
 # them at a time, biggest file first, each with its own log. CI's shell job runs this; dev.ps1 does the
 # same on Windows (Invoke-QmlShards). A file whose process exits non-zero, ends without a "Totals" line
 # (a crash) or runs longer than RUYA_QML_TIMEOUT seconds (default 600) fails the run and its log is named.
+# The slowest files are named with their seconds, and each over half the limit gets a WARNING line that fails
+# nothing (RUY-2466: a file grew past the limit unseen).
 # Usage: scripts/run-qml-tests.sh <tst_ruyashell> <shards> <logdir> [testdir]   (testdir: shell/tests)
 # Needs QT_QPA_PLATFORM=offscreen in the environment, as the gate sets it.
 set -u
@@ -17,15 +19,18 @@ if [ ! -f "$exe" ] || [ ! -x "$exe" ]; then
   exit 1
 fi
 mkdir -p "$logdir"
-rm -f "$logdir"/*.txt "$logdir"/*.out "$logdir"/*.err
+rm -f "$logdir"/*.txt "$logdir"/*.out "$logdir"/*.err "$logdir"/*.sec
+limit="${RUYA_QML_TIMEOUT:-600}"
 
 run_one() {
-  local f="$1" base log code
+  local f="$1" base log code began
   base=$(basename "$f" .qml)
   log="$LOGDIR/$base.txt"
+  began=$(date +%s)
   # -k: a hung program that ignores the first signal is killed 5 s later (RUY-2197).
-  timeout -k 5 "${RUYA_QML_TIMEOUT:-600}" "$EXE" -o "$log,txt" -input "$f" >"$log.out" 2>"$log.err"
+  timeout -k 5 "$LIMIT" "$EXE" -o "$log,txt" -input "$f" >"$log.out" 2>"$log.err"
   code=$?
+  echo "$base $(( $(date +%s) - began ))" > "$log.sec"
   if ! grep -aq '^Totals:' "$log" 2>/dev/null; then
     echo "SHARD FAILED: $base: crashed or hung (exit code $code, no Totals line) - log $log"
     return 1
@@ -38,7 +43,7 @@ run_one() {
   fi
 }
 export -f run_one
-export EXE="$exe" LOGDIR="$logdir"
+export EXE="$exe" LOGDIR="$logdir" LIMIT="$limit"
 
 files=$(ls -S "$testdir"/tst_*.qml)
 count=$(echo "$files" | wc -l)
@@ -52,6 +57,10 @@ done_files=$(ls "$logdir"/*.txt 2>/dev/null | wc -l)
 grep -ah '^Totals:' "$logdir"/*.txt | awk -v n="$done_files" -v s="$shards" -v t="$elapsed" '
   { p += $2; f += $4; k += $6 }
   END { printf "Totals: %d passed, %d failed, %d skipped in %d files, %d at a time, %d s\n", p, f, k, n, s, t }'
+cat "$logdir"/*.sec | sort -k2,2nr -k1,1 | awk -v limit="$limit" '
+  NR <= 5 { slowest = slowest (NR > 1 ? ", " : "") $1 " " $2 " s" }
+  $2 * 2 > limit { near = near "WARNING: " $1 " took " $2 " s, over half of its limit of " limit " s: split it by subject\n" }
+  END { print "Slowest: " slowest; printf "%s", near }'
 if [ "$bad" -ne 0 ] || [ "$done_files" -ne "$count" ]; then
   echo "run-qml-tests: FAILED ($bad bad file(s), $done_files of $count logs)"
   exit 1
