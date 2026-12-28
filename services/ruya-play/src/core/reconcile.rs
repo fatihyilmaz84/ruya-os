@@ -202,11 +202,7 @@ pub fn open_ours(installation: &Path, id: &str) -> Option<Dir> {
     if !plain_id(id) {
         return None;
     }
-    let link = installation
-        .join("app")
-        .join(format!("play.{id}"))
-        .join("current")
-        .join("active");
+    let link = current_link(installation, id).join("active");
     let active = Dir::open_root(&std::fs::canonicalize(link).ok()?).ok()?;
     (origin_in(&active).as_deref() == Some(ruya_flatpak::PLAY_REMOTE)).then_some(active)
 }
@@ -405,12 +401,15 @@ fn permissions_of(p: Option<&serde_json::Value>) -> Option<Permissions> {
 /// Where a committed app's `/app` folder is: `app/play.<id>/current/active/files` below the
 /// installation. Neither the id nor the origin is checked here; see [`open_ours`].
 pub fn deployment_files(installation: &Path, id: &str) -> std::path::PathBuf {
+    current_link(installation, id).join("active").join("files")
+}
+
+/// Flatpak's link to the deployed branch of `play.<id>`: `app/play.<id>/current`.
+fn current_link(installation: &Path, id: &str) -> std::path::PathBuf {
     installation
         .join("app")
         .join(format!("play.{id}"))
         .join("current")
-        .join("active")
-        .join("files")
 }
 
 /// Is `id` a name [`deployed_apps`] would list (not empty, no separator or control character)?
@@ -422,10 +421,7 @@ pub fn plain_id(id: &str) -> bool {
 /// not? Fails closed: only a `current` that is surely not there answers `false`. What the repo
 /// clean-up asks before it deletes a build (RUY-2423).
 pub fn has_deployment(installation: &Path, id: &str) -> bool {
-    let current = installation
-        .join("app")
-        .join(format!("play.{id}"))
-        .join("current");
+    let current = current_link(installation, id);
     !matches!(std::fs::symlink_metadata(current), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
@@ -509,6 +505,21 @@ mod tests {
             generation,
             previous: None,
         }
+    }
+
+    /// RUY-2423: only a `current` that is surely not there lets the clean-up delete a build.
+    #[cfg(unix)]
+    #[test]
+    fn a_current_that_cannot_be_followed_or_asked_counts_as_deployed() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        std::fs::create_dir_all(app.join("play.broken")).unwrap();
+        std::os::unix::fs::symlink("x86_64/stable", app.join("play.broken/current")).unwrap();
+        // A file where the app's folder should be: asking for `current` fails, not "not found".
+        std::fs::write(app.join("play.odd"), b"").unwrap();
+        assert!(has_deployment(root.path(), "broken"));
+        assert!(has_deployment(root.path(), "odd"));
+        assert!(!has_deployment(root.path(), "none"));
     }
 
     #[test]

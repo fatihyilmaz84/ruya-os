@@ -9,6 +9,7 @@ use ruya_play::core::fakes::FnHooks;
 use ruya_play::service::commit::{self, FlatpakCommit, Paths};
 use ruya_play::{Commit, Step};
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
@@ -22,11 +23,33 @@ struct Repo {
     refs: Mutex<BTreeSet<String>>,
     calls: Mutex<Vec<Vec<String>>>,
     fail: Mutex<Option<&'static str>>,
+    /// The commit's marker of an owed prune.
+    marker: PathBuf,
+    /// Each command that moves or drops refs or objects, with whether the marker stood then.
+    marked: Mutex<Vec<(&'static str, bool)>>,
 }
 
 impl commit::Runner for Repo {
     fn run(&self, argv: &[String]) -> Result<String, String> {
         self.calls.lock().unwrap().push(argv.to_vec());
+        for (word, is) in [
+            ("delete", "--delete"),
+            ("create", "--create="),
+            ("prune", "prune"),
+        ] {
+            if argv
+                .iter()
+                .any(|a| a == is || (is.ends_with('=') && a.starts_with(is)))
+            {
+                self.marked
+                    .lock()
+                    .unwrap()
+                    .push((word, self.marker.exists()));
+            }
+        }
+        if argv[0] == "flatpak" && argv[1] == "info" {
+            return Ok(format!("{}\n", "ab".repeat(32)));
+        }
         if let Some(word) = *self.fail.lock().unwrap() {
             if argv.iter().any(|a| a == word) {
                 return Err(format!("{word} failed"));
@@ -61,7 +84,10 @@ impl Console {
         let paths = Paths::under(state.path());
         std::fs::create_dir_all(&paths.repo).unwrap();
         std::fs::write(paths.repo.join("config"), b"").unwrap();
-        let repo = Arc::new(Repo::default());
+        let repo = Arc::new(Repo {
+            marker: paths.unpruned.clone(),
+            ..Repo::default()
+        });
         repo.refs.lock().unwrap().extend(refs.iter().cloned());
         let flatpak = FlatpakCommit::new(state.path(), Box::new(repo.clone()));
         Console {
@@ -185,6 +211,40 @@ fn every_prune_that_is_owed_is_marked_and_a_good_one_clears_it() {
     *c.repo.fail.lock().unwrap() = None;
     c.flatpak.uninstall(KEPT).unwrap();
     assert!(!c.owes_a_prune());
+}
+
+#[test]
+fn the_marker_stands_before_any_ref_goes_or_moves() {
+    type Change = fn(&FlatpakCommit);
+    let changes: [(&str, Change, &str); 4] = [
+        ("uninstall", |f| f.uninstall(GONE).unwrap(), "delete"),
+        (
+            "clean_repo",
+            |f| assert!(!f.clean_repo(&|_| false).unwrap().is_empty()),
+            "delete",
+        ),
+        (
+            "drop_previous",
+            |f| f.drop_previous(KEPT).unwrap(),
+            "delete",
+        ),
+        (
+            "keep_previous",
+            |f| assert!(f.keep_previous(KEPT).unwrap()),
+            "create",
+        ),
+    ];
+    for (what, change, first) in changes {
+        let mut refs = both(GONE).to_vec();
+        refs.extend(both(KEPT));
+        let c = Console::with(&refs);
+        change(&c.flatpak);
+        assert_eq!(
+            *c.repo.marked.lock().unwrap(),
+            [(first, true), ("prune", true)],
+            "{what}"
+        );
+    }
 }
 
 #[test]
