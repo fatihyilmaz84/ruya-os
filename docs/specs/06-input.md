@@ -258,7 +258,7 @@ A stored profile's `scope` and `match` always say the same as its assignment; `A
 
 *How the page knows:* from `ListProfiles` alone. The profile that applies is the one with this item as `scope_id`, `assigned`, in the first slot that fits the pad. No profile id means anything here: a new one is `game-` and 16 random hex digits (an item id is longer than the 64 characters of a profile id).
 
-*What is stored:* a value the player sets is compared with **what the levels below give the pad**, not with the default. Equal: it is left out. Different: it is stored, also when it is the default. So a game can have L1 as L1, or the 8 % dead zone, over changed controls for all games. A layout is stored as chosen; "Same as all games" is no `inherits`.
+*What is stored:* a value the player sets is compared with **what the pad would have without it**: the layout this profile names, over the levels below. Never with the default. Equal: it is left out. Different: it is stored, also when it is the default. So a game can have L1 as L1, or the 8 % dead zone, over changed controls for all games. A layout is stored as chosen; "Same as all games" is no `inherits`.
 
 **When the service learns the game.** Two calls carry the new argument `item`, beside `app_id`: `PreparePads` and `SetRoute`. No call is added and nothing waits for a profile.
 
