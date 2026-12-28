@@ -27,9 +27,8 @@ SettingsPane {
     }
     readonly property var rowsDrawn: order.arrange(home.allRows.map(r => r.id))
 
-    // At a UI size of 200 % a row has no room for its name beside the switch and the chip. The name has a line to itself then;
-    // the switch and the chip, as its glyph, stand under it, and the Moving badge in the place of both.
-    readonly property bool narrow: width < 480 * u      // token-ok: component-local, 04 §5.7
+    // In a `narrow` pane a row's name has a line to itself; the switch and the chip, as its glyph, stand under it, and the
+    // Moving badge in the place of both.
 
     // The rows follow the lists by id and stay, with the focus, when something else changes.
     IdModel { id: rowIds }
@@ -59,7 +58,7 @@ SettingsPane {
         label: entry.title ?? ""
         detail: itemId.startsWith("app:") ? qsTr("App row") : ""
         trailingLine: pane.narrow ? Theme.rowHeight * u : 0
-        height: pane.narrow ? trailingLine + (hasDetail ? 84 : 56) * u        // token-ok: the name's line, component-local, 04 §5.7
+        height: pane.narrow ? trailingLine + (hasDetail ? 84 * u : nameLine)        // token-ok: the name's line with a detail, component-local, 04 §5.7
               : (hasDetail ? 112 : Theme.rowHeight) * u       // token-ok: a row with a second line, 04 §5 "Setting rows"
         cornerRadius: Theme.rowHeight * u / 2
         onToggled: checked => Library.setHomeRowHidden(itemId, !checked)

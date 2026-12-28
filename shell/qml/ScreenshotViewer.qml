@@ -19,6 +19,7 @@ FocusScope {
     id: viewer
 
     property real u: 1
+    readonly property bool shadeOnBand: false   // a picture runs under the shade (04 §2 "Hint shade")
     property var shots: []
     property int index: 0
     property bool shown: false

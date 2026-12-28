@@ -17,7 +17,7 @@ ChoiceRow {
         anchors {
             right: row.arrowsShown ? row.leftArrow.left : row.valueText.left
             rightMargin: Theme.spaceM * row.u
-            verticalCenter: parent.verticalCenter
+            verticalCenter: row.valueText.verticalCenter
         }
         spacing: Theme.spaceXs * row.u
 

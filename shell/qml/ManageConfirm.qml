@@ -156,7 +156,6 @@ RomDoorDialog {
     panel.objectName: "manageConfirmPanel"
     column.objectName: "manageConfirmCard"
     column.width: card.contentWidth
-    fitAboveHints: true                     // centred above the hint bar, scaled down where it is taller
 
     // Only the game's name is cut, so the question always survives ("“%1” silinsin mi?").
     TextMetrics {

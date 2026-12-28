@@ -9,6 +9,8 @@ import RuyaShell
 Page {
     id: page
 
+    shadeOnBand: true
+
     signal actionRequested(var item, string action)
     signal appRequested(var item)       // Open, on an item whose app is all it has
 

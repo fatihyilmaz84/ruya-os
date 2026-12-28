@@ -23,6 +23,8 @@ import RuyaKit
 RomPage {
     id: page
 
+    shadeOnBand: true
+
     required property RomSettings settings
 
     title: qsTr("Import")

@@ -67,7 +67,6 @@ DialogCard {
     }
 
     fitToScreen: true
-    fitAboveHints: true
 
     Text {
         id: titleText
