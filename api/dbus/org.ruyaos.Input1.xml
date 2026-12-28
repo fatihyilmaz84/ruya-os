@@ -155,14 +155,15 @@
         (RUY-688).
     ListProfiles: scope is "builtin", "global" or "game", scope_id the item id; global_slot is
         called slot. For a profile of scope "game" assigned is that of its item and slot, layout is
-        "" when it names none, remapped counts its own mappings and changed says that it sets
-        anything.
+        "" when it names none, remapped counts its own mappings and changed says that it
+        holds a value (a layout, a mapping, a setting), also one equal to what lies below.
     SaveProfile: inherits names a built-in ("invalid" otherwise). It assigns nothing; a changed scope
         or match takes an assigned profile out of its old slot. At most 256 stored profiles: "full"
         for a new id beyond them (today: 64, "not-allowed").
     DeleteProfile: no profile has a stored parent, so none is given another.
     Every member that reads or changes profiles waits until the profiles of `profile` are read;
-    SetRoute and PreparePads never do (until then the pads run "default").
+    SetRoute and PreparePads never do (until then the pads run "default"). The end of the read sends
+    ProfilesChanged, and PropertiesChanged of ConfirmButton when it is not the family's.
 -->
 <node>
   <interface name="org.ruyaos.Input1">
