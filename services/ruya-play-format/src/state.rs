@@ -17,7 +17,9 @@
 //! each of `prefix/` and `proton/pfx`; what is known of one says nothing of the other
 //! ([`PrefixRecord`]). The record of the folder the last launch used stands at the top of the file and
 //! `folder` names it; the others are in `other_folders`. So the launcher of an older OS version, which
-//! the console may go back to, still finds the record of the prefix in use where it looks for it. A
+//! the console may go back to, still finds the record of the prefix in use where it looks for it. It
+//! does not find a backup that still counts (`backup_of`), which has the name of its folder now: gone
+//! back to exactly then, it makes a prefix without the saves, and they stay in the backup. A
 //! file without `folder` is one of such a launcher: [`State::adopt`].
 //!
 //! The file lives in the game's own data, so the game can write it: it is read as untrusted input
@@ -278,8 +280,8 @@ impl State {
     /// The old launcher kept one record for all folders. It is of the prefix that was being made;
     /// else of this launch's, unless only another one is there. **Every other prefix that is there
     /// counts as complete and is left alone**, as by the old launcher whose record had an epoch: it
-    /// was most likely played in, and to make it again would cost the saves that no `data.saves` names. Its epoch is
-    /// the shared one, or the package's when the record no longer has it (it was set to none for the
+    /// was most likely played in, and to make it again would cost the saves that no `data.saves`
+    /// names. Its epoch is the shared one, or the package's when the record no longer has it (it was set to none for the
     /// prefix being made). Which setup steps ran in it is not known, so they run again.
     pub fn adopt(&mut self, now: &str, there: &[&str], epoch: u64) {
         if self.folder.is_some() {
@@ -289,13 +291,14 @@ impl State {
         let making = PREFIX_RELS
             .into_iter()
             .find(|rel| old.making.as_deref() == Some(rel));
+        let made = old.epoch.or(making.map(|_| epoch));
         let pending = old.backup_of.is_some() && now != NO_PREFIX;
         let owner = match (making, there.first()) {
             (Some(making), _) => making,
-            (None, Some(other)) if !pending && !there.contains(&now) => other,
+            // A record that knows of no prefix is of none, whatever the game calls its folders.
+            (None, Some(other)) if made.is_some() && !pending && !there.contains(&now) => other,
             _ => now,
         };
-        let made = old.epoch.or(making.map(|_| epoch));
         self.others = there
             .iter()
             .filter(|rel| made.is_some() && **rel != owner)
@@ -547,10 +550,12 @@ mod tests {
             (&'a str, &'a [&'a str]),
             (&'a str, &'a [(&'a str, u64)]),
         );
-        let cases: [Case<'_>; 15] = [
+        let cases: [Case<'_>; 16] = [
             ((None, None, None), (WINE, &[]), (WINE, &[])),
             ((None, None, None), (WINE, &[WINE, PROTON]), (WINE, &[])),
             ((None, None, None), (NO_PREFIX, &[]), (NO_PREFIX, &[])),
+            // A native game that calls a folder of its own `prefix`.
+            ((None, None, None), (NO_PREFIX, &[WINE]), (NO_PREFIX, &[])),
             ((e, None, None), (WINE, &[WINE]), (WINE, &[])),
             ((e, None, None), (WINE, &[]), (WINE, &[])),
             // The runner was changed just now.

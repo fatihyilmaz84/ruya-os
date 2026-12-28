@@ -119,9 +119,9 @@ pub trait LaunchOs {
     /// how the last one run ended and how long they took. Each runs in its own process group; on
     /// the timeout every group started is killed.
     fn run(&mut self, cmds: &[Command], timeout: Duration) -> io::Result<(Exit, Duration)>;
-    /// [`Self::run`] for programs under Wine or Proton whose result has to be on disk: when the last
-    /// one ended with 0, `server`, which writes the registry as it ends, is waited for, within the
-    /// same `timeout` ([`Exit::TimedOut`] when it still runs then). When it all did not end well,
+    /// [`Self::run`] for the launcher's and the package's setup under Wine or Proton, whose result
+    /// has to be on disk: when the last one ended with 0, `server`, which writes the registry as it
+    /// ends, is waited for, within the same `timeout` ([`Exit::TimedOut`] when it still runs then). When it all did not end well,
     /// nothing that was started here is left running.
     fn run_to_server_end(
         &mut self,

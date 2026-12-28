@@ -752,7 +752,7 @@ try {
         if ($got) { $problems.Add("vm-queue rules: '$c' should run with both files, got: $got") }
     }
     if ((Get-PlayVmFiles $qt).files.Count -ne 2) { $problems.Add("vm-queue rules: Get-PlayVmFiles does not list both files") }
-    # launch-windows (RUY-902), bundled (RUY-1248) , exit-codes-windows (RUY-2022) and registry-cut (RUY-2375) also need the Windows sample, and only they: the other checks run without it
+    # launch-windows (RUY-902), bundled (RUY-1248), exit-codes-windows (RUY-2022) and registry-cut (RUY-2375) also need the Windows sample, and only they: the other checks run without it
     foreach ($m in @("launch-windows", "bundled", "exit-codes-windows", "registry-cut")) {
         $got = Get-CheckSkip "vm-play-check.sh $m" $qs $qt
         if (-not $got -or $got -notlike "*hello-play-wine.play.zip*") { $problems.Add("vm-queue rules: 'vm-play-check.sh $m' should be SKIPPED without the Windows sample, got: $got") }

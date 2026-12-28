@@ -267,7 +267,6 @@ fn proton_gets_no_dll_overrides_but_the_packages() {
     }
 }
 
-/// The wine game turned into a Proton one on the system's runner, with this prefix epoch.
 /// [`proton_game`] with the system GE-Proton, before the first launch.
 fn proton_os(cwd: Option<&str>) -> FakeOs {
     let mut g = proton_game(1);

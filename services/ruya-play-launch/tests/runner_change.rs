@@ -7,7 +7,7 @@ mod common;
 
 use common::*;
 use ruya_play_launch::fake::{FakeOs, Node, MADE};
-use ruya_play_launch::os::LaunchOs;
+use ruya_play_launch::os::{Exit, LaunchOs};
 use ruya_play_launch::windows::{flush_registry, Server, Wine};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -338,7 +338,108 @@ fn an_older_launcher_finds_the_record_of_the_prefix_in_use() {
     }
 }
 
-// ---- the end of a Windows game ----
+/// The game has something of its own where another runner's prefix would be: a file or a link on the
+/// way, or at the end. It is no prefix, and the launch goes on. An error of the disk is still one.
+#[test]
+fn what_a_game_calls_like_the_other_prefix_is_none() {
+    let own: [fn(&mut FakeOs, &str); 2] = [
+        |os, path| {
+            os.file(path, "the game's");
+        },
+        |os, path| {
+            os.link(path, "/home/p");
+        },
+    ];
+    for put in own {
+        for (path, kind) in [
+            ("proton", Some(PlainWine)),
+            ("proton/pfx", Some(PlainWine)),
+            ("prefix", Some(Proton)),
+            ("proton", None),
+            ("prefix", None),
+        ] {
+            let mut os = kind.map_or_else(|| Game::native().install(), played_on);
+            os.file(STATE, old_file("1", "null", "null"));
+            put(&mut os, &format!("{DATA}/{path}"));
+            launch(&mut os, &[]).unwrap_or_else(|e| panic!("{path}, {kind:?}: {e}"));
+            assert!(state(&os).others.is_empty(), "{path}, {kind:?}");
+        }
+    }
+    let mut os = played_on(PlainWine);
+    os.file(STATE, old_file("1", "null", "null"));
+    os.fail_kind(
+        &format!("{DATA}/proton"),
+        std::io::ErrorKind::PermissionDenied,
+    );
+    assert_eq!(launch(&mut os, &[]).unwrap_err().code, "launch.prefix");
+}
+
+/// A native game may call a folder of its own `prefix`: its setup steps stay done.
+#[test]
+fn a_native_game_with_a_folder_called_prefix_keeps_its_record() {
+    let mut g = Game::native();
+    g.manifest["run"]["setup"] =
+        json!([{"id": "vcredist", "command": ["${payload}/game"], "once": true}]);
+    let mut os = g.install();
+    os.dir(&format!("{DATA}/prefix"));
+    os.file(STATE, old_file("null", "null", "null"));
+    launch(&mut os, &[]).unwrap();
+    assert!(os.runs.is_empty(), "{:?}", os.runs);
+}
+
+// ---- the end of a setup step and of a Windows game ----
+
+/// A step writes the registry of a played prefix, at every launch or after an update. Its server is
+/// waited for, under Proton too, and what it wrote is on disk before the status file is written.
+#[test]
+fn the_registry_survives_a_power_cut_after_a_setup_step() {
+    for kind in [PlainWine, Proton] {
+        for once in [true, false] {
+            let mut os = played_on(kind);
+            let mut g = match kind {
+                PlainWine => Game::wine(),
+                Proton => proton_game(1),
+            };
+            let step = json!({"id": "new", "command": ["${payload}/redist/vc.exe"], "once": once});
+            g.set("/run/prefix/epoch", json!(1)).set("/build", json!(2));
+            g.manifest["run"]["setup"] = json!([step]);
+            g.install_into(&mut os);
+            let registry = kind.at("system.reg");
+            os.file(&registry, "before the step");
+            let why = format!("{kind:?}, once: {once}");
+
+            for (n, os) in every_cut(&os, FakeOs::power_cut) {
+                if state(&os).prefix.setup_done.contains(&"new".to_string()) {
+                    assert_eq!(os.read(&registry), Some(MADE), "{why}, cut after {n}");
+                }
+            }
+            let mut done = os.clone();
+            launch(&mut done, &[]).unwrap();
+            done.power_cut();
+            assert_eq!(done.read(&registry), Some(MADE), "{why}");
+
+            // A step that fails is written down too, and what the server wrote before is as safe.
+            let mut failed = os.clone();
+            failed.unflushed.insert(registry.clone());
+            failed.on_run("vc.exe", Exit::Code(3), std::time::Duration::from_secs(1));
+            assert_eq!(
+                launch(&mut failed, &[]).unwrap_err().code,
+                "launch.setup_failed"
+            );
+            failed.power_cut();
+            assert_eq!(
+                failed.read(&registry),
+                Some(&b"before the step"[..]),
+                "{why}, a failed step"
+            );
+
+            // A registry that is a link is the player's own arrangement: the game still starts.
+            os.link(&registry, "/home/p/system.reg");
+            os.server_files.clear();
+            launch(&mut os, &[]).unwrap_or_else(|e| panic!("{why}: {e}"));
+        }
+    }
+}
 
 /// The power goes right after the game has ended: the registry is whole, and nothing else was
 /// waited for. No registry, no word.

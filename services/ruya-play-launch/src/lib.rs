@@ -34,7 +34,7 @@ pub mod tail;
 pub mod windows;
 
 use door::DoorClient;
-use os::{join, AppSource, Command, Exit, LaunchOs, NotFollowed};
+use os::{join, AppSource, Command, Exit, Kind, LaunchOs, NotFollowed};
 use plan::{Action, Inputs, Plan, PrefixPlan, PrefixWork, Rebuild, SetupRun};
 use ruya_play_format::limits::{MAX_MANIFEST_BYTES, MAX_TABLE_BYTES};
 use ruya_play_format::manifest::{parse_manifest, Manifest};
@@ -43,11 +43,11 @@ use ruya_play_format::resolve::Override;
 use ruya_play_format::runner::{bundled_runners, prefix_rel, BundledRunner, PREFIX_RELS};
 use ruya_play_format::state::{launch_codes, EXIT_LAUNCHER_FAILED};
 use ruya_play_format::table::{parse_table, FileEntry, TableIndex};
-use state::{backups, Sets, SetupFailure, State, NO_PREFIX, UNNAMED_BACKUPS};
+use state::{backups, PrefixRecord, Sets, SetupFailure, State, NO_PREFIX, UNNAMED_BACKUPS};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
-use windows::{Server, Wine};
+use windows::{Server, Wine, REGISTRY};
 
 /// How long the setup steps of one launch may take, each, and the first program of a new prefix,
 /// while which the runner fills it (05 §6.3).
@@ -354,8 +354,7 @@ fn steps(
     // the start names this game's normal ends, `leave_code` this launch's failure.
     state.exit_ok.clear();
     state.launch_failed = None;
-    let prefix_exists = turn_to_runner(os, &data, &loaded.manifest, &mut state)
-        .map_err(|e| io_failure("launch.prefix", "The game's prefix cannot be checked", &e))?;
+    let prefix_exists = turn_to_runner(os, &data, &loaded.manifest, &mut state)?;
     let rom = match loaded.manifest.requires.rom.first() {
         Some(need) if plan::rom_needed(&loaded.manifest, &state, prefix_exists) => {
             Some(rom::fetch(os, door, need, base_env)?)
@@ -406,39 +405,81 @@ fn steps(
     })
 }
 
-/// Turn `state` to the record of the folder of `m`'s runner; whether that prefix is there. A file
-/// from before the records had names gets them first ([`State::adopt`]), and the backup a rebuild
-/// was cut with moves to the folder it is of. Cut in between, the next launch does it again: the
-/// file still says the same, and the move is done or not.
+/// Whether `rel` below `data` is a folder and every folder above it is one too. A file or a link on
+/// the way is something of the game's, and no prefix of the launcher's; any other error is one.
+fn real_folder(os: &dyn LaunchOs, data: &str, rel: &str) -> std::io::Result<bool> {
+    let above = rel.match_indices('/').map(|(at, _)| &rel[..at]);
+    for folder in above.chain([rel]) {
+        if os.kind(data, folder)? != Some(Kind::Dir) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Give the one record of a status file from before the records had names its folder
+/// ([`State::adopt`]), and move the backup a rebuild was cut with to that folder's name. Cut before
+/// it is saved, the next launch does it again: the file still says the same, and the move is done
+/// or not.
+fn adopt(
+    os: &mut dyn LaunchOs,
+    data: &str,
+    m: &Manifest,
+    now: Option<&str>,
+    state: &mut State,
+) -> Result<(), Failure> {
+    let fail = |e: std::io::Error| {
+        io_failure("launch.prefix", "The game's prefixes cannot be checked", &e)
+    };
+    let mut there = Vec::new();
+    for rel in PREFIX_RELS {
+        let is_there = if now == Some(rel) {
+            os.kind(data, rel).map_err(fail)?.is_some()
+        } else {
+            real_folder(os, data, rel).map_err(fail)?
+        };
+        if is_there {
+            there.push(rel);
+        }
+    }
+    let epoch = m.run.prefix.as_ref().map_or(0, |p| p.epoch);
+    state.adopt(now.unwrap_or(NO_PREFIX), &there, epoch);
+    if let (Some(owner), Some(n)) = (&state.folder, state.prefix.backup_of) {
+        let (from, to) = (UNNAMED_BACKUPS.path(n), backups(owner).path(n));
+        if os.kind(data, &from).map_err(fail)?.is_some() {
+            os.remove(data, &to).map_err(fail)?;
+            os.rename(data, &from, data, &to).map_err(fail)?;
+        }
+    }
+    Ok(())
+}
+
+/// Turn `state` to the record of the folder of `m`'s runner; whether that prefix is there. A turn is
+/// saved before anything of the package runs: the file names the prefix in use, whenever the launch
+/// is cut.
 fn turn_to_runner(
     os: &mut dyn LaunchOs,
     data: &str,
     m: &Manifest,
     state: &mut State,
-) -> std::io::Result<bool> {
+) -> Result<bool, Failure> {
     let now = prefix_rel(&m.run.runner);
-    let folder = now.unwrap_or(NO_PREFIX);
-    if state.folder.is_none() {
-        let mut there = Vec::new();
-        for rel in PREFIX_RELS {
-            if os.kind(data, rel)?.is_some() {
-                there.push(rel);
-            }
-        }
-        state.adopt(folder, &there, m.run.prefix.as_ref().map_or(0, |p| p.epoch));
-        if let (Some(owner), Some(n)) = (&state.folder, state.prefix.backup_of) {
-            let (from, to) = (UNNAMED_BACKUPS.path(n), backups(owner).path(n));
-            if os.kind(data, &from)?.is_some() {
-                os.remove(data, &to)?;
-                os.rename(data, &from, data, &to)?;
-            }
-        }
+    let before = state.folder.clone();
+    if before.is_none() {
+        adopt(os, data, m, now, state)?;
     }
-    state.turn_to(folder);
-    Ok(match now {
-        Some(rel) => os.kind(data, rel)?.is_some(),
-        None => false,
-    })
+    state.turn_to(now.unwrap_or(NO_PREFIX));
+    let nothing_known = state.prefix == PrefixRecord::default() && state.others.is_empty();
+    if before != state.folder && !nothing_known {
+        save(os, data, state)?;
+    }
+    match now {
+        Some(rel) => os
+            .kind(data, rel)
+            .map(|kind| kind.is_some())
+            .map_err(|e| io_failure("launch.prefix", "The game's prefix cannot be checked", &e)),
+        None => Ok(false),
+    }
 }
 
 pub(crate) fn save(os: &mut dyn LaunchOs, data: &str, state: &State) -> Result<(), Failure> {
@@ -477,7 +518,10 @@ fn apply(os: &mut dyn LaunchOs, plan: &Plan, state: &mut State) -> Result<(), Fa
                 };
                 make_prefix(os, data, p, work, (complete, server), state)?;
             }
-            Action::Setup(step) => setup(os, data, step, state)?,
+            Action::Setup(step) => {
+                let wine = plan.server.as_ref().zip(plan.prefix.as_ref());
+                setup(os, data, step, wine, state)?
+            }
         }
     }
     Ok(())
@@ -654,12 +698,33 @@ fn step_end(ended: std::io::Result<(Exit, Duration)>, limit: Duration) -> Result
     }
 }
 
-/// Run one setup step (the step and what runs after it together within [`SETUP_TIMEOUT`]). A
-/// failure is written to the status file and stops the launch.
+/// Flush the registry of the prefix `p` after a setup step, so that no write of the status file
+/// comes to the disk before it. A file of the registry that is a link is the player's or the game's
+/// own arrangement: Wine writes through it, and it is left to them.
+fn flush_step(os: &mut dyn LaunchOs, data: &str, p: &PrefixPlan) -> Result<(), Failure> {
+    match os.sync_files(data, &p.rel, &REGISTRY) {
+        Ok(_) => Ok(()),
+        Err(e) if NotFollowed::is(&e) => {
+            os.log(&format!("a file of the registry is not flushed: {e}"));
+            Ok(())
+        }
+        Err(e) => Err(io_failure(
+            "launch.prefix",
+            "What the game's setup wrote to the registry cannot be kept",
+            &e,
+        )),
+    }
+}
+
+/// Run one setup step (the step and what runs after it together within [`SETUP_TIMEOUT`]). In a
+/// prefix (`wine`) its server is waited for within the same time, and the registry it wrote is on
+/// disk before anything is written to the status file. A failure is written there and stops the
+/// launch.
 fn setup(
     os: &mut dyn LaunchOs,
     data: &str,
     step: &SetupRun,
+    wine: Option<(&Server, &PrefixPlan)>,
     state: &mut State,
 ) -> Result<(), Failure> {
     os.log(&format!("setup step {}", step.id));
@@ -667,8 +732,14 @@ fn setup(
         .chain(&step.then)
         .cloned()
         .collect();
-    match step_end(os.run(&cmds, SETUP_TIMEOUT), SETUP_TIMEOUT) {
+    let ended = match wine {
+        Some((server, _)) => os.run_to_server_end(&cmds, server, SETUP_TIMEOUT),
+        None => os.run(&cmds, SETUP_TIMEOUT),
+    };
+    let flushed = wine.map_or(Ok(()), |(_, p)| flush_step(os, data, p));
+    match step_end(ended, SETUP_TIMEOUT) {
         Ok(_) => {
+            flushed?;
             if step.once {
                 state.prefix.setup_done.push(step.id.clone());
             }
@@ -676,6 +747,9 @@ fn setup(
             save(os, data, state)
         }
         Err(why) => {
+            if let Err(e) = flushed {
+                os.log(&e.message);
+            }
             let failure = Failure::new(
                 launch_codes::SETUP_FAILED,
                 format!("The game's first-time setup step {} {why}.", step.id),
