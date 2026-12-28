@@ -37,6 +37,11 @@ Item {
             tryCompare(letter, "text", "İ")
         }
 
+        function test_an_initial_is_a_whole_character() {
+            compare(CapsText.initial("\u{1f33e} farm"), "\u{1f33e}")
+            compare(CapsText.initial(""), "")
+        }
+
         function test_a_profile_initial_follows_the_language() {
             const list = createTemporaryObject(cardList, this)
             const letter = findChild(list, "profileCardInitial")

@@ -20,8 +20,10 @@ QtObject {
         return properName ? text.toUpperCase() : text.toLocaleUpperCase(language)      // token-ok: the one owner of caps
     }
 
-    // The first letter in capitals, for an avatar monogram: "ilker" gives "İ" in Turkish.
+    // The first letter in capitals, for an avatar monogram: "ilker" gives "İ" in Turkish. A whole
+    // code point: half an emoji would draw as a box.
     function initial(name) {
-        return upper(String(name ?? "").charAt(0))
+        const text = String(name ?? "")
+        return text.length > 0 ? upper(String.fromCodePoint(text.codePointAt(0))) : ""
     }
 }
