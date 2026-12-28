@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: CC0-1.0
+# No tab characters in this repository (scripts/lint-text.ps1): recipes start with '>'.
+#
+# `make` writes build/libruya.so.<VERSION> (soname libruya.so.<major>) and build/libruya.a.
+# `make test` needs Linux, a C compiler, binutils and Python 3. A game may also copy a part's header
+# and source into its own build instead.
+.RECIPEPREFIX = >
+# The parts: each is ruya-<part>.c and ruya-<part>.h.
+PARTS = saves rom-set
+
+VERSION := $(shell cat VERSION)
+SONAME = libruya.so.$(firstword $(subst ., ,$(VERSION)))
+B = build
+SHARED = $(B)/libruya.so.$(VERSION)
+
+CFLAGS ?= -O2 -g
+CFLAGS += -std=c11 -Wall -Wextra
+# The tests replace the library's calls by name; a fortified build would call others.
+TEST_CFLAGS = $(CFLAGS) -I. -D_GNU_SOURCE -U_FORTIFY_SOURCE
+
+OBJECTS = $(PARTS:%=$(B)/ruya-%.o)
+HEADERS = $(PARTS:%=ruya-%.h)
+
+all: $(SHARED) $(B)/libruya.a
+
+$(B):
+>mkdir -p $(B)
+
+$(B)/ruya-%.o: ruya-%.c ruya-%.h | $(B)
+>$(CC) $(CFLAGS) -fPIC -c -o $@ $<
+
+comma = ,
+$(SHARED): $(OBJECTS) ruya.map VERSION
+>$(CC) -shared $(LDFLAGS) -Wl,-soname,$(SONAME) -Wl,--version-script,ruya.map -o $@ $(OBJECTS)
+>ln -sf libruya.so.$(VERSION) $(B)/$(SONAME)
+>ln -sf $(SONAME) $(B)/libruya.so
+
+$(B)/libruya.a: $(OBJECTS)
+>rm -f $@
+>$(AR) rcs $@ $(OBJECTS)
+
+# The system calls of ruya-saves.c, each with a wrapper in tests/test-saves.c.
+CALLS = open openat mkdirat unlinkat renameat read write fsync close flock fstat fstatat fdopendir readdir closedir
+
+$(B)/saves-under-test.o: ruya-saves.c ruya-saves.h | $(B)
+>$(CC) $(CFLAGS) -U_FORTIFY_SOURCE -c -o $@ ruya-saves.c
+
+# The guide's example, linked with the static library.
+$(B)/example: examples/saves.c $(B)/libruya.a $(HEADERS)
+>$(CC) $(CFLAGS) -I. -o $@ examples/saves.c $(B)/libruya.a
+
+$(B)/test-saves: tests/test-saves.c $(B)/saves-under-test.o ruya-saves.h tests/temp-folder.h
+>$(CC) $(TEST_CFLAGS) $(CALLS:%=-Wl$(comma)--wrap=%) -o $@ $(filter %.c %.o,$^)
+
+$(B)/case-tool: tests/case-tool.c $(B)/saves-under-test.o ruya-saves.h
+>$(CC) $(TEST_CFLAGS) -o $@ $(filter %.c %.o,$^)
+
+$(B)/test-rom-set: tests/test-rom-set.c ruya-rom-set.c ruya-rom-set.h | $(B)
+>$(CC) $(CFLAGS) -I. -o $@ $(filter %.c,$^)
+
+# The built library against the headers and VERSION, then each part's own test.
+test: all $(B)/example $(B)/test-saves $(B)/case-tool $(B)/test-rom-set
+>CC="$(CC)" sh tests/check-library.sh
+>sh tests/check-calls.sh $(B)/saves-under-test.o $(CALLS)
+>$(B)/test-saves
+>cd $(B) && python3 ../tests/run-cases.py ../../api/saves
+>$(B)/test-rom-set
+
+clean:
+>rm -rf $(B)
+
+.PHONY: all test clean

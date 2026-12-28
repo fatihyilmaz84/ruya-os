@@ -2,8 +2,7 @@
 /*
  * ruya-rom-set: turn the read-only fds that org.ruyaos.Platform1.Roms.OpenRom hands an app into a
  * folder an emulator core can open by path (ADR-048 A11 point 7). Copy these two files into your
- * app; they need only libc. Later the console's runtime extension carries the same function in a
- * versioned C library, with the same behaviour.
+ * app, or link libruya (README.md, beside this file); they need only libc.
  *
  * What it does, and nothing more: it makes $XDG_RUNTIME_DIR/ruya-roms/<entry-id>/ (0700) holding
  * one symbolic link per member, named exactly as the member, to /proc/self/fd/<fd>, and gives you

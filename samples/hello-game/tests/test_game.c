@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: CC0-1.0
  * Tests for the game's save, no SDL needed: `make test`. What a power cut or a damaged file does to a
- * save is the library's test (samples/ruya-saves). */
+ * save is the library's test (sdk/). */
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>

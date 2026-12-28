@@ -1,5 +1,5 @@
 //! The formats of a game's saves as the console reads them (docs/specs/08-saves.md), internal:
-//! - [`slot`]: one save slot (§2.2, ADR-066), the second reader beside `samples/ruya-saves`; both run
+//! - [`slot`]: one save slot (§2.2, ADR-066), the second reader beside `sdk/ruya-saves.c`; both run
 //!   the case files of `api/saves/cases`;
 //! - [`manifest`]: what a version in the profile's store says of itself (§3);
 //! - [`names`]: the grammar of a game's, a slot's and a file's name;

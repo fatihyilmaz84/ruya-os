@@ -4,7 +4,7 @@
   "active": "p1",
   "default_app": "demo",
   "apps": {
-    "demo": { "app_id": "org.ruyaos.samples.PlatformDemo", "instance": "1" },
+    "demo": { "app_id": "org.example.PlatformDemo", "instance": "1" },
     "other": { "app_id": "org.example.Other", "instance": "2" }
   }
 }

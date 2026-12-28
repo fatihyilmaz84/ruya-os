@@ -4,7 +4,7 @@
  * (org.ruyaos.Platform1.Roms, experimental). It asks the player for one ROM of a system (or takes
  * the one it was started with), lists its record, opens it as read-only fds, prints each member's
  * name, size and SHA-1 read from its fd and checks them against the record, then makes the folder
- * an emulator core would open with ruya_rom_materialise_set() (ruya-rom-set.c, copy it), and,
+ * an emulator core would open with ruya_rom_materialise_set() (the SDK's ruya-rom-set.c, copy it), and,
  * done with the set, closes its fds and removes that folder with ruya_rom_release_set(). Then it
  * opens the box art of every record that has some (its `art` token is not "") with OpenRomArt, up
  * to 32 covers a call, and prints each cover's size and SHA-1.

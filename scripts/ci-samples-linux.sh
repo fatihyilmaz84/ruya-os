@@ -4,9 +4,9 @@
 # CI "samples" job (RUY-822): compile the .play samples (RUY-1946: hello-recomp too), build each .play.zip with the real
 # ruya-pack and inspect it; then (RUY-158) the Platform conformance run against the developer mock
 # with its self-test, platform-demo's `make test` against the mock, and the same test with no mock
-# (it must fail and say why); (RUY-1308) rom-reader's `make test-libraries` (its folder helper's test, then
-# the reader and a client on libdbus and one on QtDBus against the mock) and the same with no mock; (RUY-1315) chip8's `make test` (the CHIP-8
-# core's test, then the player headless against the mock) and the same with no mock; (RUY-2205) `make test` of ruya-saves
+# (it must fail and say why); (RUY-1308) rom-reader's `make test-libraries` (the
+# reader and a client on libdbus and one on QtDBus against the mock) and the same with no mock; (RUY-1315) chip8's `make test` (the CHIP-8
+# core's test, then the player headless against the mock) and the same with no mock; (RUY-2205, RUY-2457) `make test` of the SDK
 # and hello-game. Run it in
 # Fedora 44 (the CI container, or WSL: FedoraLinux-44):
 #
@@ -100,18 +100,21 @@ else
 fi
 make -C "$root/samples/rom-reader" clean > /dev/null
 
-# RUY-2205: the saves library: its kill, fault and case-file tests, then the two samples built on it (hello-game's
-# save here, chip8 below).
-for s in ruya-saves hello-game; do
-    targets=test; [ "$s" != hello-game ] || targets="test test-window" # the second needs SDL 3
-    # shellcheck disable=SC2086
-    if make -C "$root/samples/$s" $targets; then
-        summary="${summary}$s: make $targets ok\n"
-    else
-        summary="${summary}$s: FAILED (make $targets)\n"; fail=1
-    fi
-    make -C "$root/samples/$s" clean > /dev/null
-done
+# RUY-2205, RUY-2457: the SDK (its symbols and version, the saves library's kill, fault and case-file tests, the ROM
+# helper's test), then the two samples built on the saves library (hello-game here, chip8 below).
+if make -C "$root/sdk" test; then
+    summary="${summary}sdk: make test ok\n"
+else
+    summary="${summary}sdk: FAILED (make test)\n"; fail=1
+fi
+make -C "$root/sdk" clean > /dev/null
+# test-window needs SDL 3.
+if make -C "$root/samples/hello-game" test test-window; then
+    summary="${summary}hello-game: make test test-window ok\n"
+else
+    summary="${summary}hello-game: FAILED (make test test-window)\n"; fail=1
+fi
+make -C "$root/samples/hello-game" clean > /dev/null
 
 # RUY-1315: the CHIP-8 emulator, which plays a ROM it gets through the same door.
 if make -C "$root/samples/chip8" test; then
