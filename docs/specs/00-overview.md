@@ -703,6 +703,11 @@ Consequences: RUY-408 builds the cache, the queue and the delivery at start. A n
 
 **Amendment 3: each accepted dump is one object — *Accepted (architect, 2026-12-22), built RUY-2023; idea approved by the owner 2026-12-21*.** *Context.* A port may accept several dumps, but `size` was one number for all of them and nothing said which dump a hash is. *Decision.* A `requires.rom` entry is the strict object `{ system, name, dumps }`. `dumps` holds 1 to 16 strict objects `{ sha1, label?, size? }`, the preferred dump first. It replaces the entry's `sha1` and `size`, which are now refused like any unknown key (`requires.unknown_key`). `sha1` is the primary hash as the collection records it (ADR-048 A10.6 with A23, A26 and A29), distinct within the list. `label` is 1 to 32 characters of plain text on one line in one spelling for every language, the dump's catalogue notation ("USA", "Europe, Rev 1"): a name, not a sentence. `size` is that dump's primary file in bytes, shown and never checked. A label is package text for display on the port's own page only: never in matching, in a consent key, on the console's access card or in the door's request, which still carries only the system and the sha1s. Library1 gives the shell `play_rom_match_labels a{ss}` (match id to label, only matches that have one). A list of more than one `rom` entry stays refused; opening it needs its own amendment. *Rejected:* keeping the bare-sha1 form beside the new one (two spellings of one thing, and there are no old packages to serve). *Consequences.* Stored consents (`rom.<sha1>`) and A15's launch records do not change.
 
+**Amendment 4 (2026-12-28): `permissions.platform` — *Accepted (architect, 2026-12-28), RUY-2365; to be built*.**
+*Context.* A `.play` reaches `org.ruyaos.Platform1` only through `requires.rom`, so a native game cannot register for lifecycle events or ask who plays.
+*Decision.* `permissions.platform` is a list from a closed set (`lifecycle`, later `players`). A list that is not empty gives the same constant grant as `requires.rom`; no bus name or policy is read from the package. ROMs keep `requires.rom`.
+*Consequences.* The grant opens the door as a whole, as for a Flatpak; the door's own checks and the player's answers decide each call. The importer shows each word in plain language.
+
 ### ADR-040 — `run.writable`: a per-profile game tree for games that write next to their exe — *Accepted (architect, 2026-11-21, RUY-1015); inside ADR-014 and ADR-037*
 **Context.** UT GOTY (RUY-1007, Dell) writes its ini, log and saves into `System/` and `Save/`, but `/app/payload` is read-only. An overlay is not possible: the sandbox gives no user namespace with mount rights and no `/dev/fuse`. Flatpak cannot bind anything over `/app`. Hard links do not work either (the files are root-owned, `protected_hardlinks`, and they sit on another mount).
 **Decision.**
@@ -2129,3 +2134,19 @@ Amends ADR-028's Rejected list by the owner's answer of 2026-12-23: a player's i
 - Each service with its own list: four truths about one drive.
 - One LVM or btrfs pool: one broken drive loses everything, and the owner wants to choose.
 - Asking at every install: a question that is nearly always answered the same way.
+
+### ADR-072 — The developer SDK is one small C library that a game carries itself — *Accepted (architect, 2026-12-28); to be built*
+**Context.** The owner wants an MVP of each SDK in the first build. The saves library lives under `samples/`, the ROM calls are written by hand in two samples, and the players library would have been a third client of the same door. ADR-048 A11 point 7 planned a C library in the runtime extension, which apps cannot use yet.
+**Decision.**
+1. The SDK lives in `sdk/` of this repository. Samples use it and hold no copy. A release is one archive made from the repository; there is no second source.
+2. Parts: `ruya-saves`, `ruya-roms`, `ruya-players`, `ruya-input`. Each is a header and a source file, and all together are `libruya.so.0`. The parts that use the door share one internal file with one connection and one thread.
+3. **The game ships the library; the console never provides it.** What the console keeps stable are the D-Bus contracts, the file formats and the identity of the virtual pads, not the library's binary interface.
+4. One style: C11; prefix `ruya_<part>_`; 0 or a negative errno; output pointers are NULL after an error; plain C types; no callbacks. A game reads a snapshot with a revision, or asks for a result. A call that waits says so in the header.
+5. Off the console a part answers harmlessly: saves work, a ROM can come from a path, there is one "Player 1", the seat is 0. libsystemd is loaded at run time; without it the answer is "not on RuyaOS".
+6. The door parts and `ruya-input` also compile on Windows and answer "not on RuyaOS". `ruya-saves` is Linux only for now.
+7. One version for the whole SDK (0.x until the first promise), apart from `RUYA_API_LEVEL`.
+8. The library holds no right and no secret. Every rule stays in the service, which treats the library as any other caller.
+9. Input: SDL or the engine reads the pads. `ruya-input` only adds what they cannot know.
+
+**Consequences.** Amends ADR-048 A11 point 7: the runtime extension carries RuyaKit and the QML bindings, not this library. A fault in the library is fixed by a new build of the game. The mock and `ruya-pack` are part of the archive and never of the image.
+**Rejected.** A library in the image or a runtime (a second binary promise); one repository per SDK; a separate bus client per part; a daemon beside the game.
