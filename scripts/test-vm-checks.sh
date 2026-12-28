@@ -12595,8 +12595,8 @@ expect_lacks "platform sandbox: varrun_starts: no FAIL" "$out" "FAIL"
 echo "== vm-play-check.sh: rollback reads, check/running cleanup and sign-in (RUY-1318) =="
 pcs="$here/vm-play-check.sh"
 # rollback_wait prints job_wait's "<method status> <job status> <job>": the job is the third word
-[ "$(grep -c 'read -r st jst job <<< "$(rollback_wait' "$pcs")" = 2 ] && ! grep -q 'read -r st job _ <<< "$(rollback_wait' "$pcs" \
-    && pass "play: both Rollback waits read 'ok <status> <job>' as st jst job" || fail "play: a Rollback wait reads the job's status as its name"
+[ "$(grep -c 'read -r st jst job <<< "$(rollback_wait' "$pcs")" = 3 ] && ! grep -q 'read -r st job _ <<< "$(rollback_wait' "$pcs" \
+    && pass "play: the three Rollback waits read 'ok <status> <job>' as st jst job" || fail "play: a Rollback wait reads the job's status as its name"
 # the job lookup of the rollback uses the third word (it searched a job named 'ok')
 sed -n '/^rollback_checks() {/,/^}/p' "$pcs" | grep -q 'python3 - "$state/state/jobs" "$job"' && pass "play: rollback_checks looks the job up by its name" || fail "play: rollback_checks does not look the job up by \$job"
 # has_sha: an empty sum (no such file) never matches, a missing file never equals a sum
