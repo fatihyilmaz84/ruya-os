@@ -1730,7 +1730,7 @@ start_app() {
 }
 
 # RUY-1342: prepare_pads <app id>: what the shell does before Session1.Launch (Shell.qml launchApp, RUY-837):
-# Input1.PreparePads(app id, lprof). check.exe has no window, so SetRoute "app" never comes, and without this
+# Input1.PreparePads(app id, lprof, xbox). check.exe has no window, so SetRoute "app" never comes, and without this
 # nothing asks ruya-inputd for the profile's virtual pad. It first waits for the held pad to be seated (the
 # probe's "joined ok 1" line: only a seated pad has a virtual pad). ruya-inputd destroys prepared pads that no
 # SetRoute binds within 60 s ("prepared pads for <app id> were not used in 60 s"), so call it right before
@@ -1745,7 +1745,7 @@ prepare_pads() {
         grep -qx 'joined ok 1' "$work/pad.log" 2>/dev/null \
             || { bad "the held pad was not seated within 15 s ($(tail -2 "$work/pad.log" 2>&1 | tr '\n' ' '))"; return 1; }
     fi
-    out="$(as_shell busctl --system call "$insvc" "$inpath" "$insvc" PreparePads ss "$1" "$lprof")"
+    out="$(as_shell busctl --system call "$insvc" "$inpath" "$insvc" PreparePads sss "$1" "$lprof" xbox)"
     [ "$out" = 's "ok"' ] && ok "Input1.PreparePads of $1 answered ok" || { bad "Input1.PreparePads of $1: $out"; return 1; }
 }
 # --- prepare_pads end

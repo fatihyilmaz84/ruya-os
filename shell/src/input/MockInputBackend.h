@@ -43,13 +43,14 @@ public:
 
     bool isMock() const override { return true; }
     void setRoute(const QString &route, const QString &instance, const QString &appId,
-                  const QString &profile) override;
+                  const QString &profile, const QString &pads) override;
     // PreparePads (RUY-837) by the service's rules: the pads exist from then on (route unchanged)
-    // and the next "app" or "overlay" with that app id and profile keeps them; the answer comes
+    // and the next "app" or "overlay" with that app id and profile keeps them; other `pads` than the
+    // prepared ones make them anew (RUY-2339); the answer comes
     // after setPrepareDelayMs (0, asynchronously; -1: never).
-    void preparePads(quint64 token, const QString &appId, const QString &profile) override;
+    void preparePads(quint64 token, const QString &appId, const QString &profile, const QString &pads) override;
     void setPrepareDelayMs(int ms) { m_prepareDelayMs = ms; }
-    // Tests: every PreparePads as { appId, profile, route } (the route when it arrived), oldest first.
+    // Tests: every PreparePads as { appId, profile, pads, route } (the route when it arrived), oldest first.
     QVariantList prepareCalls() const { return m_prepareCalls; }
     QString preparedAppId() const { return m_preparedAppId; }
     void refreshDevices() override;
@@ -174,7 +175,7 @@ public:
     // The three pads again, no test, ListDevices working.
     void resetDevices();
 
-    // Tests: every SetRoute as { route, instance, appId, profile }, oldest first.
+    // Tests: every SetRoute as { route, instance, appId, profile, pads }, oldest first.
     QVariantList calls() const { return m_calls; }
     void clearCalls()   // also the PreparePads calls
     {
@@ -227,6 +228,7 @@ private:
     int m_padGeneration = 0;
     // The pads were made by PreparePads for this app id (and m_profile) and no route has taken them.
     QString m_preparedAppId;
+    QString m_preparedPads;
     int m_prepareDelayMs = 0;
     QVariantList m_prepareCalls;
     bool m_fail = false;

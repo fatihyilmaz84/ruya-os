@@ -252,7 +252,7 @@ Item {
         function test_chip_one_follows_seat_ones_profile() {
             openShell()
             compare(find("playerChip_1").profileId, "p2")
-            Input.setRoute("shell", "", "", "p1")
+            Input.setRoute("shell", "", "", "p1", "")
             tryVerify(() => Input.players.length === 1 && Input.players[0].slot === 1 && Input.players[0].profile === "p1",
                       2000, "p1 sits in seat 1: " + JSON.stringify(Input.players))
             tryCompare(find("playerChip_1"), "profileId", "p1")

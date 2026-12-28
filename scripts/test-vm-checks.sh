@@ -3043,8 +3043,12 @@ done
 # test-vm-input-motion.py)
 echo "vm-input-check.sh match: the probe gets both profiles' users and vm_uhid_pad.py next to it"
 cp "$here/vm_uhid_pad.py" "$here/vm_input_motion.py" "$ui/with/"
-printf '#!/bin/sh\nexit 1\n' > "$ui/bin/pgrep"; chmod +x "$ui/bin/pgrep"   # stopped_shell_probe stopped the shell
-sed 's/vm_uinput_trust.py/vm_uhid_pad.py/' "$ui/nomod/vm-input-probe.py" > "$ui/with/vm-input-probe.py"
+printf '#!/bin/sh\nexit 1\n' > "$ui/bin/pgrep"   # stopped_shell_probe stopped the shell
+printf '#!/bin/sh\n[ -n "${FAKE_NO_SHELL:-}" ] || echo "ruya-shell: ready"\n' > "$ui/bin/journalctl"
+printf '#!/bin/sh\nexit 0\n' > "$ui/bin/sleep"
+chmod +x "$ui/bin/pgrep" "$ui/bin/journalctl" "$ui/bin/sleep"
+# "module": the module is there and the game's user, who reads a pad's uniq, can enter the directory (mktemp makes it 0700).
+sed 's/vm_uinput_trust.py/vm_uhid_pad.py/; s/if os.path.isfile(/if os.stat(here).st_mode \& 0o5 == 0o5 and os.path.isfile(/' "$ui/nomod/vm-input-probe.py" > "$ui/with/vm-input-probe.py"
 runmatch() { # <dir>
     : > "$tmp/match.log"
     FAKE_LOG="$tmp/match.log" CHECK_TMP="$ui/tmp" PATH="$ui/bin:$PATH" bash "$1/vm-input-check.sh" match 2>&1
@@ -3061,6 +3065,8 @@ expect_contains "match runs the probe as p1's user with p2's as the other, the m
     "probe match --user ruya-p1 --other ruya-p2 module"
 expect_contains "match then runs the step motion as p1, the module next to it" "$(tail -1 "$tmp/match.log")" "probe motion --profile p1 module"
 expect_contains "match stops the shell for it and starts it again" "$out" "the compositor is started again"
+expect_contains "match ends when the shell has sent its route" "$(echo "$out" | grep -A1 "started again")" "PASS: the shell is back and has sent its route"
+expect_contains "match with a shell that does not come back: FAIL" "$(FAKE_NO_SHELL=1 runmatch "$ui/with")" "FAIL: the shell did not say 'ruya-shell: ready' within 60 s"
 [ -z "$(ls "$ui/tmp")" ] && pass "match leaves no directory behind" || fail "match left $(ls "$ui/tmp")"
 out="$(FAKE_PROBE_FAIL=motion runmatch "$ui/with")"; rc=$?
 [ "$rc" = 1 ] && pass "match with a failing motion step: exit 1" || fail "match with a failing motion step: exit $rc"
@@ -5529,7 +5535,7 @@ got="$(lwe_run nohelper)"
 echo "$got" | grep -q '^NOTE: no winedevice.exe' && [ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && pass "launch-windows end step: a start without the pad helper is a NOTE, not a proof" || fail "launch-windows end step: no helper: '$got'"
 grep -q 'ruya-play-launch: {line}' "$here/../services/ruya-play-launch/src/linux.rs" && grep -qF 'os.log(&format!("| {line}"))' "$here/../services/ruya-play-launch/src/supervise.rs" && pass "launch-windows looks for the lines as the launcher writes them (ruya-play-launch: | ...)" || fail "the launcher's lines and told_lines disagree"
 # RUY-1342: check.exe has no window, so SetRoute "app" never makes the profile's virtual pad: launch-windows
-# asks for it with Input1.PreparePads(app, profile) as the shell does, once the held pad is seated, and
+# asks for it with Input1.PreparePads(app, profile, xbox) as the shell does, once the held pad is seated, and
 # asserts the answer. The fake as_shell prints the call and answers PP_REPLY.
 pp_run() { # <pad.log text, or - for no pad probe>: the function's output, then its exit code
     local w="$tmp/pp"; rm -rf "$w"; mkdir -p "$w"
@@ -5544,7 +5550,7 @@ pp_run() { # <pad.log text, or - for no pad probe>: the function's output, then 
     ) 2>&1
 }
 got="$(PP_REPLY='s "ok"' pp_run "$(printf 'pad ready /dev/input/event9\njoined ok 1')")"
-expect_contains "launch-windows: PreparePads goes to Input1 as ss with the app and the profile" "$got" "call busctl --system call org.ruyaos.Input1 /org/ruyaos/Input1 org.ruyaos.Input1 PreparePads ss play.x p7"
+expect_contains "launch-windows: PreparePads goes to Input1 as sss with the app, the profile and the pads" "$got" "call busctl --system call org.ruyaos.Input1 /org/ruyaos/Input1 org.ruyaos.Input1 PreparePads sss play.x p7 xbox"
 expect_contains "launch-windows: an ok answer passes" "$got" "PASS: Input1.PreparePads of play.x answered ok"
 expect_contains "launch-windows: an ok answer returns 0" "$got" "rc=0"
 got="$(PP_REPLY='s "not-allowed"' pp_run "$(printf 'pad ready /dev/input/event9\njoined ok 1')")"
@@ -5552,7 +5558,7 @@ expect_contains "launch-windows: a refused PreparePads FAILs with the reply" "$g
 expect_contains "launch-windows: a refused PreparePads returns 1" "$got" "rc=1"
 got="$(PP_REPLY='s "ok"' pp_run "pad ready /dev/input/event9")"
 expect_contains "launch-windows: a pad that was never seated FAILs, quoting the probe's log" "$got" "FAIL: the held pad was not seated within 15 s (pad ready /dev/input/event9 )"
-expect_lacks "launch-windows: nothing asks Input before the pad is seated" "$got" "PreparePads ss"
+expect_lacks "launch-windows: nothing asks Input before the pad is seated" "$got" "PreparePads sss"
 got="$(PP_REPLY='s "ok"' pp_run "$(printf 'pad id usb-1\njoined not-allowed 0')")"
 expect_contains "launch-windows: a refused join FAILs, quoting the answer" "$got" "FAIL: the held pad was not seated within 15 s (pad id usb-1 joined not-allowed 0 )"
 got="$(PP_REPLY='s "ok"' pp_run -)"
@@ -5603,8 +5609,8 @@ lwc="$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh")"
     && pass "vm-play-check.sh launch-windows: the pad comes before the sign-in and is seated after it" || fail "vm-play-check.sh launch-windows: hold_pad, sign_in, seat_pad, prepare_pads, prompt_absent, start_app are not in this order"
 [ "$(echo "$lwc" | grep -A1 '^    prompt_absent$' | tail -1 | sed 's/^ *//')" = 'start_app "$app" 1 || return' ] \
     && pass "vm-play-check.sh launch-windows prepares the pads right before its first launch (the 60 s of the prepared pads)" || fail "vm-play-check.sh launch-windows: PreparePads is not the call right before the first start_app"
-grep -A3 'name="PreparePads"' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep -q 'name="app_id" type="s"' && grep -A3 'name="PreparePads"' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep -q 'name="profile" type="s"' \
-    && pass "vm-play-check.sh calls Input1.PreparePads as (s, s), the signature of Input1.xml" || fail "vm-play-check.sh: PreparePads does not match Input1.xml"
+[ "$(sed -n '/<method name="PreparePads">/,/<\/method>/p' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep 'direction="in"' | grep -oE 'name="[a-z_]+" type="s"' | tr '\n' ' ')" = 'name="app_id" type="s" name="profile" type="s" name="pads" type="s" ' ] \
+    && pass "vm-play-check.sh calls Input1.PreparePads as (s, s, s), the signature of Input1.xml" || fail "vm-play-check.sh: PreparePads does not match Input1.xml"
 
 #@@ section play-exit-codes
 echo "== vm-play-check.sh exit-codes and exit-codes-windows: the exit codes a package declares (RUY-2022) =="

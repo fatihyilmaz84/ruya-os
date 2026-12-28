@@ -313,8 +313,14 @@ void MockInputBackend::endTest(const QString &id, const QString &reason)
         QTimer::singleShot(0, this, [this, id, reason] { emit testEnded(id, reason); });
 }
 
+// The words of Input1's `pads` (the service's PadChoice).
+static bool validPads(const QString &pads)
+{
+    return pads == QLatin1String("match") || pads == QLatin1String("xbox");
+}
+
 void MockInputBackend::setRoute(const QString &route, const QString &instance, const QString &appId,
-                                const QString &profile)
+                                const QString &profile, const QString &pads)
 {
     const quint64 request = beginRoute();
     m_calls.append(QVariantMap{
@@ -322,8 +328,10 @@ void MockInputBackend::setRoute(const QString &route, const QString &instance, c
         {QStringLiteral("instance"), instance},
         {QStringLiteral("appId"), appId},
         {QStringLiteral("profile"), profile},
+        {QStringLiteral("pads"), pads},
     });
     QString status = QStringLiteral("ok");
+    const bool padsOk = instance.isEmpty() ? pads.isEmpty() : validPads(pads);
     const bool appOk = appId.isEmpty() || validAppId(appId);
     bool shapeOk = false;
     if (route == QLatin1String("app"))
@@ -336,7 +344,7 @@ void MockInputBackend::setRoute(const QString &route, const QString &instance, c
         shapeOk = instance.isEmpty() && appId.isEmpty() && profile.isEmpty();
     if (m_fail)
         status = QStringLiteral("failed");
-    else if (!shapeOk || !appOk)
+    else if (!shapeOk || !appOk || !padsOk)
         status = QStringLiteral("invalid");
 
     if (status == QLatin1String("ok")) {
@@ -388,24 +396,26 @@ void MockInputBackend::setRoute(const QString &route, const QString &instance, c
     QTimer::singleShot(0, this, [this, request, status] { deliverRoute(request, status); });
 }
 
-void MockInputBackend::preparePads(quint64 token, const QString &appId, const QString &profile)
+void MockInputBackend::preparePads(quint64 token, const QString &appId, const QString &profile, const QString &pads)
 {
     m_prepareCalls.append(QVariantMap{
         {QStringLiteral("appId"), appId},
         {QStringLiteral("profile"), profile},
+        {QStringLiteral("pads"), pads},
         {QStringLiteral("route"), m_route},
     });
     QString status = QStringLiteral("ok");
     if (m_fail)
         status = QStringLiteral("failed");
-    else if (!validAppId(appId))
+    else if (!validAppId(appId) || !validPads(pads))
         status = QStringLiteral("invalid");
     else if (profile.isEmpty())
         status = QStringLiteral("unknown-profile");
     else if (m_route == QLatin1String("locked") || m_route == QLatin1String("app") || profile != m_profile)
         status = QStringLiteral("not-allowed");
-    if (status == QLatin1String("ok") && m_preparedAppId != appId) {
+    if (status == QLatin1String("ok") && (m_preparedAppId != appId || m_preparedPads != pads)) {
         m_preparedAppId = appId;
+        m_preparedPads = pads;
         m_pads = true;
         ++m_padGeneration;
     }

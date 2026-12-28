@@ -50,8 +50,9 @@
 //!   built-in default. The pad of seat n uses the seated player's own profiles (RUY-643; a guest
 //!   has none: the defaults). A change to a seated player's profiles applies at once, to that
 //!   player's pads only.
-//! - A virtual pad is an Xbox 360 one. With the switch `set_match_pads` (off; `RUYA_MATCH_PADS`) a
-//!   PlayStation pad's is a DualSense instead (RUY-2302, 06 §5.5). The kernel's driver makes its nodes
+//! - Which pads a game gets is said by the call that makes them (`pads_for`, RUY-2339) and kept with the
+//!   owner for its run, also while it is set aside: Xbox 360 ones, or matched ones, where a
+//!   PlayStation pad's is a DualSense (RUY-2302, 06 §5.5). The kernel's driver makes its nodes
 //!   later: they are found by the address the pad was made with, in udev's events, and it is ready
 //!   when an app can open all three and its first report arrived. One that is not ready within
 //!   `MATCH_DEADLINE` is replaced by the Xbox pad. A pad of another kind that takes a seat never gets
@@ -68,15 +69,15 @@ use crate::accounts::Accounts;
 use crate::acl;
 use crate::activity::ActivityGate;
 use crate::book::{Book, SaveAnswer, Summary};
-use crate::caps::Capability;
+use crate::caps::{self, Capability};
 use crate::dualsense::{self, Address, Clock, Motors, NodePart};
 use crate::engine::Engine;
 use crate::mapping::{Axis, Button, Confirm, KeyBoard, KeyEvent, Mapper, NavKey};
 use crate::origin::{self, Foreign, Origin, UINPUT_NODE};
 use crate::owners::Owners;
 use crate::pad::{
-    diff, OutEvent, PadAxis, PadButton, PadInput, PadKind, PadState, Rumble, TestEvent, ALL_AXES,
-    PAD_PHYS_PREFIX, STICK_MAX, STICK_MIN, TRIGGER_MAX,
+    diff, OutEvent, PadAxis, PadButton, PadChoice, PadInput, PadKind, PadState, Rumble, TestEvent,
+    ALL_AXES, PAD_PHYS_PREFIX, STICK_MAX, STICK_MIN, TRIGGER_MAX,
 };
 use crate::seats::{Joined, Player, Seats, SEATS};
 use crate::sensors::{Beat, Sensors};
@@ -95,11 +96,6 @@ pub const UDEV_FALLBACK: Duration = Duration::from_secs(2);
 /// It leaves time for that pad inside the second the shell waits for `PreparePads`
 /// (`prepareWaitMs`); the driver takes some milliseconds.
 pub const MATCH_DEADLINE: Duration = Duration::from_millis(400);
-
-/// `RUYA_MATCH_PADS` (tests on a console only): `1` switches matched pads on.
-pub fn match_pads_from_env(value: Option<&str>) -> bool {
-    value == Some("1")
-}
 
 /// How long a seat waits for its pad when the pad disconnects (RUY-627, ADR-017 point 9).
 pub const SEAT_HOLD: Duration = Duration::from_secs(60);
@@ -270,12 +266,13 @@ pub enum Notice {
         device_id: String,
         kind: &'static str,
     },
-    /// The preparation of `PreparePads` for `app_id` and `profile` is over (RUY-837): its pads
+    /// The preparation of `PreparePads` for `app_id`, `profile` and `pads` is over (RUY-837): its pads
     /// are ready (`Ok`), one could not get its ACL (`Failed`), or it ended before (`NotAllowed`).
     /// The bus answers the waiting `PreparePads` calls with it; it is no signal.
     PadsPrepared {
         app_id: String,
         profile: String,
+        pads: PadChoice,
         status: Status,
     },
     /// A journal line (without the "ruya-inputd: " prefix).
@@ -288,6 +285,15 @@ pub enum Made {
     Xbox360,
     /// With the address its nodes are found by.
     DualSense(Address),
+}
+
+impl Made {
+    fn kind(self) -> PadKind {
+        match self {
+            Made::Xbox360 => PadKind::Xbox360,
+            Made::DualSense(_) => PadKind::DualSense,
+        }
+    }
 }
 
 /// What a virtual pad is made as.
@@ -407,6 +413,8 @@ struct Owner {
     /// The app is a first-party UI app (`is_kit_app`, RUY-1789): its virtual pads run `default`,
     /// never a profile's remap. Made with the owner, so a set-aside owner (RUY-840) keeps its own.
     kit_ui: bool,
+    /// Which pads the app gets, for its whole run (`pads_for`).
+    pads: PadChoice,
 }
 
 /// An app of the image's own installation (every `org.ruyaos.*` id, ADR-048 A15.6): a kit UI app,
@@ -414,6 +422,16 @@ struct Owner {
 /// decides it is `ruya_flatpak::installation_for`; `org.ruyaos` and `org.ruyaosx.*` are not.
 fn is_kit_app(app_id: &str) -> bool {
     installation_for(app_id) == Installation::Image
+}
+
+/// The pads of the app `app_id` when its caller says `word`: `None` for a word the contract does not
+/// have. A kit UI app always gets Xbox pads (RUY-2339): the kit finds its pads by their phys, which
+/// the nodes of a DualSense do not have.
+pub fn pads_for(app_id: &str, word: &str) -> Option<PadChoice> {
+    PadChoice::parse(word).map(|pads| match is_kit_app(app_id) {
+        true => PadChoice::Xbox,
+        false => pads,
+    })
 }
 
 /// An event node of a virtual pad.
@@ -778,8 +796,6 @@ pub struct Router<B: Backend> {
     foreign: Foreign,
     /// How often the navigation keyboard was made again since start (`NAV_RENEWALS` at most).
     nav_renewals: u32,
-    /// A virtual pad matches its controller (`PadKind::choose`).
-    match_pads: bool,
     /// How many addresses were given out (`Address::made`).
     addresses: u32,
     /// How often sensors were started to be read: the number of the last run.
@@ -829,15 +845,9 @@ impl<B: Backend> Router<B> {
             owners: Owners::in_memory(),
             foreign: Foreign::default(),
             nav_renewals: 0,
-            match_pads: false,
             addresses: 0,
             sensor_runs: 0,
         }
-    }
-
-    /// Switches matched pads on (`RUYA_MATCH_PADS`), for the pads made from now on.
-    pub fn set_match_pads(&mut self, on: bool) {
-        self.match_pads = on;
     }
 
     /// Shortens `SEAT_HOLD` (`RUYA_SEAT_HOLD_SECS`: the VM checks).
@@ -1243,7 +1253,7 @@ impl<B: Backend> Router<B> {
         let Some(pad) = self.pads.get(&key) else {
             return;
         };
-        let wanted = PadKind::choose(&pad.info.family, self.match_pads);
+        let wanted = PadKind::choose(&pad.info.family, owner.pads);
         let pad_id = pad.info.id.clone();
         if wanted == PadKind::DualSense {
             self.addresses += 1;
@@ -1376,6 +1386,8 @@ impl<B: Backend> Router<B> {
             .iter_mut()
             .filter_map(|(&k, p)| p.virt.take().map(|v| (k, v)))
             .collect();
+        self.dirty
+            .extend(pads.iter().filter(|(_, v)| v.ready).map(|(&k, _)| k));
         let idle = std::mem::take(&mut self.idle);
         self.journal(format!(
             "pads of instance '{}' set aside for the next game",
@@ -1453,6 +1465,9 @@ impl<B: Backend> Router<B> {
             }
         }
         for (key, v) in back {
+            if v.ready {
+                self.changed(key);
+            }
             if let Some(p) = self.pads.get_mut(&key) {
                 p.virt = Some(v);
             }
@@ -1498,6 +1513,7 @@ impl<B: Backend> Router<B> {
                 self.notices.push(Notice::PadsPrepared {
                     app_id: p.app_id,
                     profile: o.profile.clone(),
+                    pads: o.pads,
                     status: Status::NotAllowed,
                 });
             }
@@ -1673,11 +1689,11 @@ impl<B: Backend> Router<B> {
     /// and the app's rumble effects are uploaded to it again. A pad of another kind than the one the
     /// device was made for does not get it: the device goes, and `make_missing` makes its own.
     fn bind(&mut self, key: PadKey, mut v: Virtual) {
-        let Some(pad) = self.pads.get(&key) else {
+        let (Some(pad), Some(owner)) = (self.pads.get(&key), self.owner.clone()) else {
             self.drop_virtual(key, v);
             return;
         };
-        if v.wanted != PadKind::choose(&pad.info.family, self.match_pads) {
+        if v.wanted != PadKind::choose(&pad.info.family, owner.pads) {
             let line = format!(
                 "virtual pad {}: {} is another kind of controller",
                 v.phys, pad.info.id
@@ -1690,12 +1706,10 @@ impl<B: Backend> Router<B> {
         let family = pad.info.family.clone();
         let held = pad.state.clone();
         v.mirror_dpad = lacks_stick(&pad.info);
-        if let Some(owner) = self.owner.clone() {
-            // The seat's player, else the route owner (RUY-643); the seat's player owns it now.
-            let who = self.seat_number(key).map_or(owner.profile, |(_, p)| p);
-            v.engine = self.engine_for_seat(&who, &family, &pad_id);
-            v.player = who;
-        }
+        // The seat's player, else the route owner (RUY-643); the seat's player owns it now.
+        let who = self.seat_number(key).map_or(owner.profile, |(_, p)| p);
+        v.engine = self.engine_for_seat(&who, &family, &pad_id);
+        v.player = who;
         v.mask_held(&held);
         v.ff.clear();
         v.playing.clear();
@@ -2238,14 +2252,23 @@ impl<B: Backend> Router<B> {
 
     // ---- pads before the game (RUY-837) -----------------------------------------------------
 
-    /// `Input1.PreparePads(app_id, profile)`: makes the virtual pads of every seated pad for
+    /// `Input1.PreparePads(app_id, profile, pads)`: makes the virtual pads of every seated pad for
     /// `profile` now, before the game starts, with no route change. `PadsPrepared` follows once
     /// they are ready (at once when there are none). The next `SetRoute` "app" or "overlay" with
     /// this app id and profile binds them (`apply`).
-    pub fn prepare_pads(&mut self, app_id: &str, profile: &str, now: Instant) -> Status {
+    pub fn prepare_pads(
+        &mut self,
+        app_id: &str,
+        profile: &str,
+        pads: &str,
+        now: Instant,
+    ) -> Status {
         if !valid_session_app_id(app_id) {
             return Status::Invalid;
         }
+        let Some(pads) = pads_for(app_id, pads) else {
+            return Status::Invalid;
+        };
         if !valid_profile_id(profile) {
             return Status::UnknownProfile;
         }
@@ -2256,7 +2279,10 @@ impl<B: Backend> Router<B> {
             return Status::NotAllowed;
         }
         let again = self.prepared.as_ref().is_some_and(|p| p.app_id == app_id)
-            && self.owner.as_ref().is_some_and(|o| o.profile == profile);
+            && self
+                .owner
+                .as_ref()
+                .is_some_and(|o| o.profile == profile && o.pads == pads);
         if again {
             if let Some(p) = self.prepared.as_mut() {
                 p.until = now + PREPARE_TTL;
@@ -2284,6 +2310,7 @@ impl<B: Backend> Router<B> {
                 profile: profile.to_owned(),
                 uid,
                 kit_ui: is_kit_app(app_id),
+                pads,
             });
             self.prepared = Some(Prepared {
                 app_id: app_id.to_owned(),
@@ -2311,7 +2338,7 @@ impl<B: Backend> Router<B> {
         } else {
             Status::Failed
         };
-        let Some(profile) = self.owner.as_ref().map(|o| o.profile.clone()) else {
+        let Some((profile, pads)) = self.owner.as_ref().map(|o| (o.profile.clone(), o.pads)) else {
             return;
         };
         let Some(p) = self.prepared.as_mut() else {
@@ -2322,6 +2349,7 @@ impl<B: Backend> Router<B> {
         self.notices.push(Notice::PadsPrepared {
             app_id,
             profile,
+            pads,
             status,
         });
     }
@@ -2347,12 +2375,14 @@ impl<B: Backend> Router<B> {
 
     /// `Input1.SetRoute`. `caller` is the bus name of the caller (the route falls back to
     /// `locked` when it leaves the bus).
+    #[allow(clippy::too_many_arguments)] // the contract's argument list
     pub fn set_route(
         &mut self,
         route: &str,
         instance: &str,
         app_id: &str,
         profile: &str,
+        pads: &str,
         caller: &str,
         now: Instant,
     ) -> Status {
@@ -2367,7 +2397,13 @@ impl<B: Backend> Router<B> {
             Route::Shell => instance.is_empty() && app_id.is_empty(),
             Route::Locked => instance.is_empty() && app_id.is_empty() && profile.is_empty(),
         };
-        if !instance_ok || !app_ok || !shape_ok {
+        let game_pads = pads_for(app_id, pads);
+        // "" exactly when no app is named.
+        let pads_ok = match instance {
+            "" => pads.is_empty(),
+            _ => game_pads.is_some(),
+        };
+        if !instance_ok || !app_ok || !shape_ok || !pads_ok {
             return Status::Invalid;
         }
         let uid = if profile.is_empty() {
@@ -2382,7 +2418,7 @@ impl<B: Backend> Router<B> {
             }
         };
         self.caller = Some(caller.to_owned());
-        self.apply(r, instance, app_id, profile, uid, now);
+        self.apply(r, instance, app_id, profile, uid, game_pads, now);
         Status::Ok
     }
 
@@ -2409,10 +2445,13 @@ impl<B: Backend> Router<B> {
             self.journal(format!(
                 "the route's caller {name} left the bus: route locked"
             ));
-            self.apply(Route::Locked, "", "", "", None, now);
+            self.apply(Route::Locked, "", "", "", None, None, now);
         }
     }
 
+    /// The checked route. `uid` is the profile's; `pads` the app's: only an app that owns no pads yet
+    /// is given them.
+    #[allow(clippy::too_many_arguments)] // the contract's argument list
     fn apply(
         &mut self,
         r: Route,
@@ -2420,6 +2459,7 @@ impl<B: Backend> Router<B> {
         app_id: &str,
         profile: &str,
         uid: Option<u32>,
+        pads: Option<PadChoice>,
         now: Instant,
     ) {
         let old = self.route;
@@ -2428,25 +2468,29 @@ impl<B: Backend> Router<B> {
             let keys = self.board.release_except(NavKey::Guide);
             self.backend.nav_keys(&keys);
         }
-        // The game's first route takes the pads prepared for it (RUY-837), whatever its instance:
-        // the shell did not know it at PreparePads.
+        // The game's first route takes the pads prepared for it (RUY-837): the shell did not know its
+        // instance at PreparePads. A run whose own pads are set aside is not that game, also when it
+        // is the same app (RUY-2339): it gets its own back, below.
         let adopt = matches!(r, Route::App | Route::Overlay)
             && !instance.is_empty()
+            && self
+                .stash
+                .as_ref()
+                .is_none_or(|s| s.owner.instance != instance)
             && self.prepared.as_ref().is_some_and(|p| p.app_id == app_id)
             && self.owner.as_ref().is_some_and(|o| o.profile == profile);
         if adopt {
             // The new game owns the pads: the held game's set-aside ones go (RUY-840).
             self.drop_stash();
-            if let Some(p) = self.prepared.take() {
+            if let (Some(p), Some(o)) = (self.prepared.take(), self.owner.as_mut()) {
                 if !p.answered {
                     self.notices.push(Notice::PadsPrepared {
                         app_id: p.app_id,
                         profile: profile.to_owned(),
+                        pads: o.pads,
                         status: Status::Ok,
                     });
                 }
-            }
-            if let Some(o) = self.owner.as_mut() {
                 o.instance = instance.to_owned();
             }
             self.journal(format!(
@@ -2501,11 +2545,12 @@ impl<B: Backend> Router<B> {
             Route::App => {
                 self.app_entered = Some(now);
                 self.destroy_all();
-                self.owner = uid.map(|uid| Owner {
+                self.owner = uid.zip(pads).map(|(uid, pads)| Owner {
                     instance: instance.to_owned(),
                     profile: profile.to_owned(),
                     uid,
                     kit_ui: is_kit_app(app_id),
+                    pads,
                 });
                 // Every seated pad's virtual pad is made at once, below (RUY-681), the profile's
                 // active controller (the pad that signed it in) first, so it is `pad1` and SDL
@@ -3098,10 +3143,16 @@ impl<B: Backend> Router<B> {
 
     // ---- capabilities and the button test ---------------------------------------------------
 
-    /// `Input1.GetCapabilities`.
+    /// `Input1.GetCapabilities`. What an app gets of them follows the virtual pad it can open now: one
+    /// that is not ready may still become another kind.
     pub fn capabilities(&self, device_id: &str) -> (Status, Vec<Capability>) {
         match self.pads.values().find(|p| p.info.id == device_id) {
-            Some(pad) => (Status::Ok, pad.info.capabilities.clone()),
+            Some(pad) => {
+                let ready = pad.virt.as_ref().filter(|v| v.ready);
+                let kind = ready.map_or(PadKind::Xbox360, |v| v.made.kind());
+                let found = pad.info.capabilities.clone();
+                (Status::Ok, caps::with_output(found, kind))
+            }
             None => (Status::UnknownDevice, Vec::new()),
         }
     }
@@ -3564,6 +3615,7 @@ mod tests {
     const P2_UID: u32 = 1002;
     const STK: &str = "net.supertuxkart.SuperTuxKart";
     const RACER: &str = "org.ruyaos.Racer";
+    const OTHER: &str = "org.example.Other";
     const SHELL: &str = ":1.5";
 
     fn router() -> Router<Fake> {
@@ -3610,11 +3662,16 @@ mod tests {
         PadInput::Button(b, false)
     }
 
-    fn app(r: &mut Router<Fake>, instance: &str, app_id: &str, profile: &str) {
+    /// An app comes to the front; it gets `pads`.
+    fn game(r: &mut Router<Fake>, instance: &str, app_id: &str, profile: &str, pads: &str) {
         assert_eq!(
-            r.set_route("app", instance, app_id, profile, SHELL, t0()),
+            r.set_route("app", instance, app_id, profile, pads, SHELL, t0()),
             Status::Ok
         );
+    }
+
+    fn app(r: &mut Router<Fake>, instance: &str, app_id: &str, profile: &str) {
+        game(r, instance, app_id, profile, "xbox");
     }
 
     /// Pad1's udev fallback runs: the pads that waited for it are made now (RUY-541).
@@ -3633,7 +3690,7 @@ mod tests {
     fn sign_in(r: &mut Router<Fake>, key: PadKey, profile: &str) {
         tap(r, key);
         assert_eq!(
-            r.set_route("shell", "", "", profile, SHELL, t0()),
+            r.set_route("shell", "", "", profile, "", SHELL, t0()),
             Status::Ok
         );
         assert_eq!(
@@ -3725,7 +3782,29 @@ mod tests {
     #[test]
     fn set_route_validates_its_arguments() {
         let mut r = router();
-        let mut s = |route, inst, app, prof| r.set_route(route, inst, app, prof, SHELL, t0());
+        let mut say = |route: &str, inst: &str, app: &str, prof: &str, pads: &str| {
+            r.set_route(route, inst, app, prof, pads, SHELL, t0())
+        };
+        // The word for the pads: one of two, and only with an app.
+        for word in ["", "auto", "Match", "xbox ", "playstation"] {
+            let said = say("app", "i1", STK, "p1", word);
+            assert_eq!(said, Status::Invalid, "{word:?}");
+            let said = say("overlay", "i1", "org.ruyaos.RomManager", "p1", word);
+            assert_eq!(said, Status::Invalid, "{word:?}");
+        }
+        assert_eq!(say("overlay", "", "", "p1", "xbox"), Status::Invalid);
+        assert_eq!(say("shell", "", "", "p1", "match"), Status::Invalid);
+        assert_eq!(say("locked", "", "", "", "xbox"), Status::Invalid);
+        assert_eq!(say("app", "i0", STK, "p1", "match"), Status::Ok);
+        let mut s = |route, inst: &str, app, prof| {
+            say(
+                route,
+                inst,
+                app,
+                prof,
+                if inst.is_empty() { "" } else { "xbox" },
+            )
+        };
         assert_eq!(s("game", "", "", ""), Status::Invalid);
         assert_eq!(s("app", "", STK, "p1"), Status::Invalid); // no instance
         assert_eq!(s("app", "i1", "", "p1"), Status::Invalid); // no app id
@@ -3750,7 +3829,7 @@ mod tests {
         r.add_pad(pad("a"), t0());
         r.take_notices();
         assert_eq!(
-            r.set_route("app", "i1", STK, "p9", SHELL, t0()),
+            r.set_route("app", "i1", STK, "p9", "xbox", SHELL, t0()),
             Status::UnknownProfile
         );
         assert_eq!(r.route(), Route::Shell);
@@ -4040,7 +4119,7 @@ mod tests {
         let _a = r.add_pad(pad("a"), t0());
         let b = r.add_pad(pad("b"), t0());
         for route in ["shell", "locked"] {
-            r.set_route(route, "", "", "", SHELL, t0());
+            r.set_route(route, "", "", "", "", SHELL, t0());
             r.backend_mut().take();
             r.input_at(b, &[press(PadButton::DpadDown)], t0());
             r.input_at(b, &[release(PadButton::DpadDown)], t0());
@@ -4158,7 +4237,7 @@ mod tests {
                 _ => {
                     // A Hub switch pressed on the navigator signs p2 in with it as player 1.
                     r.input_at(b, &[press(PadButton::South)], t0());
-                    r.set_route("shell", "", "", "p2", SHELL, t0());
+                    r.set_route("shell", "", "", "p2", "", SHELL, t0());
                     assert_eq!(r.players()[0].device_id, "b");
                     // a is unseated now and silent.
                     r.backend_mut().take();
@@ -4219,7 +4298,7 @@ mod tests {
         let t = t0();
         r.remove_pad_at(a, t);
         // The Hub opened over the game (the shell's lost-pad pause): the route is overlay.
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t);
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t);
         r.tick(t + SEAT_HOLD + Duration::from_secs(1));
         assert_eq!(r.players()[0].device_id, "", "the hold ran out");
         r.backend_mut().take();
@@ -4368,7 +4447,7 @@ mod tests {
         r.input(a, &[release(PadButton::DpadDown)]);
         assert!(nav(&r.backend_mut().take()).is_empty());
         // Back in the shell, a fresh press navigates once.
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         r.input(a, &[press(PadButton::DpadDown)]);
         assert_eq!(nav(&r.backend_mut().take()), vec![(NavKey::Down, true)]);
     }
@@ -4380,7 +4459,7 @@ mod tests {
         let a = r.add_pad(pad("a"), t0());
         app(&mut r, "i1", STK, "p1");
         r.input(a, &[press(PadButton::DpadDown)]);
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         r.backend_mut().take();
         r.input(a, &[release(PadButton::DpadDown)]);
         assert!(nav(&r.backend_mut().take()).is_empty());
@@ -4405,7 +4484,7 @@ mod tests {
         let c = r.add_pad(pad("c"), t0());
         // The second pad in key order signs the profile in.
         r.input(b, &[press(PadButton::South)]);
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         // A later press on another pad does not move the profile's active controller.
         r.input(c, &[press(PadButton::South)]);
         // The others join (RUY-121): their seats are their numbers.
@@ -4459,14 +4538,14 @@ mod tests {
         let a = r.add_pad(pad("a"), t0());
         let b = r.add_pad(pad("b"), t0());
         r.input(a, &[press(PadButton::South)]);
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         r.backend_mut().take();
         app(&mut r, "i1", STK, "p1");
         assert_eq!(pad_of(&r.backend_mut().take(), "ruya-input/pad1"), Some(a));
         // Switch: lock, then b signs p2 in.
-        r.set_route("locked", "", "", "", SHELL, t0());
+        r.set_route("locked", "", "", "", "", SHELL, t0());
         r.input(b, &[press(PadButton::South)]);
-        r.set_route("shell", "", "", "p2", SHELL, t0());
+        r.set_route("shell", "", "", "p2", "", SHELL, t0());
         r.input(a, &[press(PadButton::South)]);
         r.backend_mut().take();
         app(&mut r, "i2", STK, "p2");
@@ -4487,10 +4566,10 @@ mod tests {
         let b = r.add_pad(pad("b"), t0());
         // Pad b signs p1 in and is the last to press.
         r.input(b, &[press(PadButton::South)]);
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         // Lock; p2 signs in from the keyboard: no pad pressed since the change.
-        r.set_route("locked", "", "", "", SHELL, t0());
-        r.set_route("shell", "", "", "p2", SHELL, t0());
+        r.set_route("locked", "", "", "", "", SHELL, t0());
+        r.set_route("shell", "", "", "p2", "", SHELL, t0());
         r.backend_mut().take();
         app(&mut r, "i2", STK, "p2");
         // Seat 1 has no pad (RUY-121): neither b (p1's) nor a gets a virtual pad.
@@ -4504,9 +4583,9 @@ mod tests {
         let mut r = router();
         let _a = r.add_pad(pad("a"), t0());
         let b = r.add_pad(pad("b"), t0());
-        r.set_route("locked", "", "", "", SHELL, t0());
+        r.set_route("locked", "", "", "", "", SHELL, t0());
         r.input(b, &[press(PadButton::South)]);
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         r.backend_mut().take();
         app(&mut r, "i1", STK, "p1");
         assert_eq!(pad1_of(&r.backend_mut().take()), Some(b));
@@ -4519,12 +4598,12 @@ mod tests {
         let b = r.add_pad(pad("b"), t0());
         let c = r.add_pad(pad("c"), t0());
         r.input(b, &[press(PadButton::South)]);
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         // In the Hub, pad c presses Switch profile: p1 goes straight to p2. Since RUY-38 only a
         // pad that navigates can: c drives the prompt (SetNavigator).
         assert_eq!(r.set_navigator("c", SHELL), Status::Ok);
         r.input(c, &[press(PadButton::South)]);
-        r.set_route("shell", "", "", "p2", SHELL, t0());
+        r.set_route("shell", "", "", "p2", "", SHELL, t0());
         r.backend_mut().take();
         app(&mut r, "i2", STK, "p2");
         assert_eq!(pad1_of(&r.backend_mut().take()), Some(c));
@@ -4538,11 +4617,11 @@ mod tests {
         let b = r.add_pad(pad("b"), t0());
         let c = r.add_pad(pad("c"), t0());
         r.input(b, &[press(PadButton::South), release(PadButton::South)]);
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         // Player 1 (b) presses Switch; c presses after it, which changes nothing.
         r.input(b, &[press(PadButton::South), release(PadButton::South)]);
         r.input(c, &[press(PadButton::South), release(PadButton::South)]);
-        r.set_route("shell", "", "", "p2", SHELL, t0());
+        r.set_route("shell", "", "", "p2", "", SHELL, t0());
         assert_eq!(r.players()[0].device_id, "b");
     }
 
@@ -4554,7 +4633,7 @@ mod tests {
         assert!(created(&r.backend_mut().take()).is_empty());
         sign_in(&mut r, a, "p1");
         join(&mut r, b, "p2");
-        r.set_route("overlay", "", "", "p1", SHELL, t0());
+        r.set_route("overlay", "", "", "p1", "", SHELL, t0());
         assert!(created(&r.backend_mut().take()).is_empty());
         app(&mut r, "i1", STK, "p1");
         settle(&mut r);
@@ -4590,7 +4669,7 @@ mod tests {
             vec![(1, vec![(code::EV_KEY, code::BTN_SOUTH, 1)])]
         );
         r.input(a, &[release(PadButton::South)]);
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         r.backend_mut().take();
         r.input(
             a,
@@ -4616,7 +4695,7 @@ mod tests {
             ],
         );
         r.backend_mut().take();
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         let calls = r.backend_mut().take();
         assert_eq!(
             writes(&calls),
@@ -4630,7 +4709,7 @@ mod tests {
         );
         assert!(destroyed(&calls).is_empty(), "the overlay keeps the pads");
         // Again: nothing more to send.
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         assert!(writes(&r.backend_mut().take()).is_empty());
     }
 
@@ -4640,7 +4719,7 @@ mod tests {
         let a = r.add_pad(pad("a"), t0());
         sign_in(&mut r, a, "p1");
         app(&mut r, "i1", STK, "p1");
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         // A closes the overlay ("Resume") and is still down when the app is back in front.
         r.input(a, &[press(PadButton::South)]);
         r.input(a, &[PadInput::Axis(PadAxis::LeftTrigger, TRIGGER_MAX)]);
@@ -4670,7 +4749,7 @@ mod tests {
         sign_in(&mut r, a, "p1");
         app(&mut r, "i1", STK, "p1");
         r.backend_mut().take();
-        r.set_route("locked", "", "", "", SHELL, t0());
+        r.set_route("locked", "", "", "", "", SHELL, t0());
         assert_eq!(destroyed(&r.backend_mut().take()), vec![1]);
         // Profile switch: p1's pad goes, p2 gets a new one (a signs each in, RUY-121).
         tap(&mut r, a);
@@ -4685,13 +4764,13 @@ mod tests {
         app(&mut r, "i10", RACER, "p2");
         assert_eq!(destroyed(&r.backend_mut().take()), vec![3]);
         // Run end: the shell is in front.
-        r.set_route("shell", "", "", "p2", SHELL, t0());
+        r.set_route("shell", "", "", "p2", "", SHELL, t0());
         assert_eq!(destroyed(&r.backend_mut().take()), vec![4]);
         // An overlay that names no app (the shell sent it over a frozen game before RUY-541):
         // nobody owns the pads, so they go.
         app(&mut r, "i11", RACER, "p2");
         r.backend_mut().take();
-        r.set_route("overlay", "", "", "p2", SHELL, t0());
+        r.set_route("overlay", "", "", "p2", "", SHELL, t0());
         assert_eq!(destroyed(&r.backend_mut().take()), vec![5]);
         // Back in the app: fresh pads.
         app(&mut r, "i11", RACER, "p2");
@@ -4723,7 +4802,7 @@ mod tests {
         sign_in(&mut r, a, "p1");
         join(&mut r, b, "p2");
         let t = t0();
-        r.set_route("app", "i1", STK, "p1", SHELL, t);
+        r.set_route("app", "i1", STK, "p1", "xbox", SHELL, t);
         // Guide and a button held at the entry are not forwarded: no line for them.
         r.input_at(
             a,
@@ -4750,7 +4829,7 @@ mod tests {
         );
         // A new route entry starts over.
         let t2 = t + ms(1000);
-        r.set_route("app", "i2", STK, "p1", SHELL, t2);
+        r.set_route("app", "i2", STK, "p1", "xbox", SHELL, t2);
         r.input_at(a, &[press(PadButton::South)], t2 + ms(5));
         r.input_at(a, &[release(PadButton::South)], t2 + ms(6));
         assert_eq!(
@@ -4758,10 +4837,10 @@ mod tests {
             vec!["first input forwarded to pad1 (instance i2, 5 ms after the route)"]
         );
         // The Hub and back (a Thaw) starts over too; a button held at the Thaw does not count.
-        r.set_route("overlay", "i2", STK, "p1", SHELL, t2 + ms(100));
+        r.set_route("overlay", "i2", STK, "p1", "xbox", SHELL, t2 + ms(100));
         let t3 = t2 + ms(500);
         r.input_at(a, &[press(PadButton::North)], t3 - ms(100));
-        r.set_route("app", "i2", STK, "p1", SHELL, t3);
+        r.set_route("app", "i2", STK, "p1", "xbox", SHELL, t3);
         r.input_at(a, &[release(PadButton::North)], t3 + ms(1));
         assert!(first_input_lines(&mut r).is_empty());
         r.input_at(a, &[press(PadButton::West)], t3 + ms(7));
@@ -4777,7 +4856,7 @@ mod tests {
         let a = r.add_pad(pad("a"), t0());
         sign_in(&mut r, a, "p1");
         let t = t0();
-        r.set_route("app", "i1", STK, "p1", SHELL, t);
+        r.set_route("app", "i1", STK, "p1", "xbox", SHELL, t);
         r.input_at(
             a,
             &[
@@ -4813,7 +4892,7 @@ mod tests {
         r.input(a, &[press(PadButton::South)]);
         r.backend_mut().take();
         r.take_notices();
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         // Under the overlay (the game frozen): the one neutral frame, then nothing is written.
         assert_eq!(
             writes(&r.backend_mut().take()),
@@ -4870,7 +4949,7 @@ mod tests {
         app(&mut r, "i1", STK, "p1");
         r.take_notices();
         // app -> locked -> app: destroyed and made again.
-        r.set_route("locked", "", "", "", SHELL, t0());
+        r.set_route("locked", "", "", "", "", SHELL, t0());
         tap(&mut r, a);
         app(&mut r, "i1", STK, "p1");
         assert_eq!(
@@ -4883,7 +4962,7 @@ mod tests {
         assert_eq!(destroyed(&r.backend_mut().take()), vec![1]);
         // app -> another profile -> app: p1's pad goes and p2 gets a new one.
         tap(&mut r, a);
-        r.set_route("shell", "", "", "p2", SHELL, t0());
+        r.set_route("shell", "", "", "p2", "", SHELL, t0());
         app(&mut r, "i1", STK, "p2");
         assert_eq!(
             pad_lines(&mut r),
@@ -4894,7 +4973,7 @@ mod tests {
         );
         assert_eq!(destroyed(&r.backend_mut().take()), vec![2]);
         // An overlay of the same instance but under the old profile is not the owner: destroyed.
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         assert_eq!(destroyed(&r.backend_mut().take()), vec![3]);
     }
 
@@ -4950,7 +5029,7 @@ mod tests {
         let b = r.add_pad(pad("b"), t0());
         let c = r.add_pad(pad("c"), t0());
         r.input(b, &[press(PadButton::South)]);
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         join(&mut r, a, "p2");
         join(&mut r, c, "p3");
         r.backend_mut().take();
@@ -5015,7 +5094,7 @@ mod tests {
         sign_in(&mut r, a, "p1");
         join(&mut r, b, "p2");
         assert_eq!(
-            r.set_route("app", "i1", STK, "p1", SHELL, start),
+            r.set_route("app", "i1", STK, "p1", "xbox", SHELL, start),
             Status::Ok
         );
         assert_eq!(
@@ -5067,7 +5146,7 @@ mod tests {
         sign_in(&mut r, b, "p1");
         join(&mut r, a, "p2");
         assert_eq!(
-            r.set_route("app", "i1", STK, "p1", SHELL, start),
+            r.set_route("app", "i1", STK, "p1", "xbox", SHELL, start),
             Status::Ok
         );
         assert_eq!(
@@ -5096,7 +5175,7 @@ mod tests {
         let b = r.add_pad(pad("b"), t0());
         let c = r.add_pad(pad("c"), t0());
         r.input(b, &[press(PadButton::South)]);
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         join(&mut r, a, "p2");
         join(&mut r, c, "p3");
         app(&mut r, "i1", STK, "p1");
@@ -5111,12 +5190,12 @@ mod tests {
         );
         // Locked before pad1 is ready; c signs p2 in, and p2's app makes c pad1 first: what p1's
         // app left waiting (a's ACL) is gone with its pads.
-        r.set_route("locked", "", "", "", SHELL, t0());
+        r.set_route("locked", "", "", "", "", SHELL, t0());
         let mut gone = destroyed(&r.backend_mut().take());
         gone.sort_unstable();
         assert_eq!(gone, vec![1, 2, 3]);
         r.input(c, &[press(PadButton::South)]);
-        r.set_route("shell", "", "", "p2", SHELL, t0());
+        r.set_route("shell", "", "", "p2", "", SHELL, t0());
         // The lock emptied the seats: only b joins p2's session (RUY-121).
         assert_eq!(join(&mut r, b, "p1"), 2);
         r.backend_mut().take();
@@ -5152,7 +5231,7 @@ mod tests {
         assert_eq!(destroyed(&calls), vec![1]);
         assert_eq!(created(&calls).len(), 1);
         // Back to p1's overlay with p2's pads: the profile differs, so they go too.
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         assert_eq!(destroyed(&r.backend_mut().take()), vec![2]);
     }
 
@@ -5164,7 +5243,7 @@ mod tests {
         sign_in(&mut r, a, "p1");
         app(&mut r, "i1", STK, "p1");
         r.input(a, &[press(PadButton::South)]);
-        r.set_route("locked", "", "", "", SHELL, t0());
+        r.set_route("locked", "", "", "", "", SHELL, t0());
         r.input(a, &[release(PadButton::South), press(PadButton::North)]);
         let calls = r.backend_mut().take();
         assert!(writes(&calls)
@@ -5203,7 +5282,7 @@ mod tests {
         assert!(created(&r.backend_mut().take()).is_empty());
         assert_eq!(r.devices().len(), 2);
         // The game ends (Home, no game held): pad1 and pad2 go with it.
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         let mut gone = destroyed(&r.backend_mut().take());
         gone.sort_unstable();
         assert_eq!(gone, vec![1, 2]);
@@ -5321,7 +5400,7 @@ mod tests {
         let start = t0();
         let a = r.add_pad(pad("a"), start);
         sign_in(&mut r, a, "p1");
-        r.set_route("app", "i1", STK, "p1", SHELL, start);
+        r.set_route("app", "i1", STK, "p1", "xbox", SHELL, start);
         r.tick(start + Duration::from_millis(500));
         assert!(pad_acls(&mut r).is_empty());
         r.tick(start + UDEV_FALLBACK);
@@ -5437,7 +5516,10 @@ mod tests {
         );
         app(&mut r, "i1", STK, "p1");
         assert_eq!(r.start_test("a", false, SHELL, now), Status::NotAllowed);
-        assert_eq!(r.set_route("shell", "", "", "p1", SHELL, now), Status::Ok);
+        assert_eq!(
+            r.set_route("shell", "", "", "p1", "", SHELL, now),
+            Status::Ok
+        );
         assert_eq!(r.start_test("a", false, SHELL, now), Status::Ok);
         assert!(r.testing());
         assert_eq!(r.start_test("a", false, SHELL, now), Status::Busy);
@@ -5445,11 +5527,14 @@ mod tests {
         // test there. The picker (`locked`) and an app in front still refuse.
         r.stop_test("a");
         assert_eq!(
-            r.set_route("overlay", "i1", STK, "p1", SHELL, now),
+            r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, now),
             Status::Ok
         );
         assert_eq!(r.start_test("a", false, SHELL, now), Status::Ok);
-        assert_eq!(r.set_route("locked", "", "", "", SHELL, now), Status::Ok);
+        assert_eq!(
+            r.set_route("locked", "", "", "", "", SHELL, now),
+            Status::Ok
+        );
         assert!(!r.testing(), "locked ends the test");
         assert_eq!(r.start_test("a", false, SHELL, now), Status::NotAllowed);
     }
@@ -5562,13 +5647,16 @@ mod tests {
         );
         r.start_test("c", false, SHELL, now);
         // A sign-in keeps the route "shell": the test goes on.
-        assert_eq!(r.set_route("shell", "", "", "p1", SHELL, now), Status::Ok);
+        assert_eq!(
+            r.set_route("shell", "", "", "p1", "", SHELL, now),
+            Status::Ok
+        );
         assert!(ended(&r.take_notices()).is_empty());
         // RUY-611: an overlay (a game's pads held behind Home) keeps it too; the app route ends it.
-        r.set_route("overlay", "i1", STK, "p1", SHELL, now);
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, now);
         assert!(ended(&r.take_notices()).is_empty());
         assert!(r.testing());
-        r.set_route("app", "i1", STK, "p1", SHELL, now);
+        r.set_route("app", "i1", STK, "p1", "xbox", SHELL, now);
         assert_eq!(
             ended(&r.take_notices()),
             vec![("c".to_owned(), "route".to_owned())]
@@ -5653,10 +5741,10 @@ mod tests {
                 "idle" => r.tick(now + Duration::from_secs(121)),
                 "route" => {
                     // RUY-611: an overlay no longer ends a test; `locked` and `app` do.
-                    r.set_route("locked", "", "", "", SHELL, now);
+                    r.set_route("locked", "", "", "", "", SHELL, now);
                     // The pad signs p1 in, so it is player 1's and still navigates (RUY-38).
                     tap(&mut r, a);
-                    r.set_route("shell", "", "", "p1", SHELL, now);
+                    r.set_route("shell", "", "", "p1", "", SHELL, now);
                 }
                 "gone" => {
                     r.remove_pad(a);
@@ -5711,7 +5799,7 @@ mod tests {
         assert_eq!(r.devices()[0].instance, "a#1");
         // The pad signs p1 in: it is seated, so its record names p1 and seat 1 (RUY-121).
         tap(&mut r, a);
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         assert_eq!(r.devices()[0].profile, "p1");
         assert_eq!(r.devices()[0].slot, 1);
         assert!(r
@@ -5739,7 +5827,7 @@ mod tests {
     /// The shell route with `profile` signed in.
     fn signed_in(r: &mut Router<Fake>, profile: &str) {
         assert_eq!(
-            r.set_route("shell", "", "", profile, SHELL, t0()),
+            r.set_route("shell", "", "", profile, "", SHELL, t0()),
             Status::Ok
         );
     }
@@ -5916,7 +6004,7 @@ mod tests {
         r.backend_mut().take();
         // The overlay (the Hub) neutralises the virtual pad.
         assert_eq!(
-            r.set_route("overlay", "i1", STK, "p1", SHELL, t0()),
+            r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0()),
             Status::Ok
         );
         let got = flat(&r.backend_mut().take());
@@ -6380,11 +6468,11 @@ mod tests {
         r.ff_upload(1, 0, &RUMBLE).expect("uploaded");
         r.ff_play(1, 0, 1);
         r.backend_mut().take();
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         assert_eq!(r.backend_mut().take(), vec![Call::FfPlay(a, 1, 0)]);
         r.ff_play(1, 0, 1); // the app plays again under the overlay: not forwarded
         assert!(r.backend_mut().take().is_empty());
-        r.set_route("locked", "", "", "", SHELL, t0());
+        r.set_route("locked", "", "", "", "", SHELL, t0());
         let calls = pad_calls(r.backend_mut().take());
         assert_eq!(calls[0], Call::FfErase(a, 1));
         assert_eq!(destroyed(&calls), vec![1]);
@@ -6419,20 +6507,20 @@ mod tests {
         let mut r = router();
         r.assert_uinput("start");
         assert_eq!(uinput_acl(&r), Some(acl::closed()), "nobody at start");
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         assert!(acl::is_only_user(&uinput_acl(&r).expect("acl"), P1_UID));
         assert!(journal(&mut r)
             .iter()
             .any(|l| l == "/dev/uinput for ruya-p1 (the profile changed)"));
         // A switch moves it to p2: p1's user is not named any more.
-        r.set_route("shell", "", "", "p2", SHELL, t0());
+        r.set_route("shell", "", "", "p2", "", SHELL, t0());
         let acl = uinput_acl(&r).expect("acl");
         assert!(acl::is_only_user(&acl, P2_UID));
         assert_eq!(acl::named_users(&acl), Some(vec![(P2_UID, 6)]));
-        r.set_route("locked", "", "", "", SHELL, t0());
+        r.set_route("locked", "", "", "", "", SHELL, t0());
         assert_eq!(uinput_acl(&r), Some(acl::closed()));
         // The shell gone from the bus: locked, closed.
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         r.caller_left(SHELL, t0());
         assert_eq!(uinput_acl(&r), Some(acl::closed()));
         assert!(journal(&mut r)
@@ -6443,7 +6531,7 @@ mod tests {
     #[test]
     fn uinputs_acl_is_set_again_after_a_udev_event_on_it() {
         let mut r = router();
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         r.backend_mut().take();
         journal(&mut r);
         // udev's MODE on the event masked the entry: the service writes it again.
@@ -6472,7 +6560,7 @@ mod tests {
     fn a_foreign_pad_is_its_profiles_while_signed_in_and_never_read() {
         let mut r = router();
         let start = t0();
-        r.set_route("shell", "", "", "p1", SHELL, start);
+        r.set_route("shell", "", "", "p1", "", SHELL, start);
         r.backend_mut().take();
         journal(&mut r);
         let later = start + origin::HANDOVER;
@@ -6500,14 +6588,14 @@ mod tests {
             P1_UID
         ));
         // A switch to p2 closes it (node_of names the node then); back to p1 opens it again.
-        r.set_route("shell", "", "", "p2", SHELL, later);
+        r.set_route("shell", "", "", "p2", "", SHELL, later);
         assert_eq!(r.backend().acls["/dev/input/event-input40"], acl::closed());
-        r.set_route("shell", "", "", "p1", SHELL, later);
+        r.set_route("shell", "", "", "p1", "", SHELL, later);
         assert!(acl::is_only_user(
             &r.backend().acls["/dev/input/event-input40"],
             P1_UID
         ));
-        r.set_route("locked", "", "", "", SHELL, later);
+        r.set_route("locked", "", "", "", "", SHELL, later);
         assert_eq!(r.backend().acls["/dev/input/event-input40"], acl::closed());
         // Gone: forgotten, a later profile change writes nothing for it.
         r.udev_event_at(
@@ -6515,7 +6603,7 @@ mod tests {
             later,
         );
         r.backend_mut().take();
-        r.set_route("shell", "", "", "p1", SHELL, later);
+        r.set_route("shell", "", "", "p1", "", SHELL, later);
         assert!(!r
             .backend_mut()
             .take()
@@ -6526,9 +6614,9 @@ mod tests {
     fn a_foreign_pad_within_two_seconds_of_a_switch_stays_closed() {
         let mut r = router();
         let start = t0();
-        r.set_route("shell", "", "", "p1", SHELL, start);
+        r.set_route("shell", "", "", "p1", "", SHELL, start);
         let switch = start + origin::HANDOVER * 2;
-        r.set_route("shell", "", "", "p2", SHELL, switch);
+        r.set_route("shell", "", "", "p2", "", SHELL, switch);
         let soon = switch + Duration::from_millis(1500);
         r.udev_event_at(&foreign_udev("add", "input41", "/dev/input/event31"), soon);
         assert_eq!(r.backend().acls["/dev/input/event31"], acl::closed());
@@ -6536,7 +6624,15 @@ mod tests {
             .iter()
             .any(|l| l == "foreign device input41 (/dev/input/event31): nobody's: closed"));
         // Not p1's either, when p1 comes back.
-        r.set_route("shell", "", "", "p1", SHELL, switch + origin::HANDOVER * 3);
+        r.set_route(
+            "shell",
+            "",
+            "",
+            "p1",
+            "",
+            SHELL,
+            switch + origin::HANDOVER * 3,
+        );
         assert_eq!(r.backend().acls["/dev/input/event-input41"], acl::closed());
     }
 
@@ -6545,7 +6641,7 @@ mod tests {
         // Criterion 7: a keyboard p1 made reaches no reader (the udev rules), its node names p1.
         let mut r = router();
         let start = t0();
-        r.set_route("shell", "", "", "p1", SHELL, start);
+        r.set_route("shell", "", "", "p1", "", SHELL, start);
         r.udev_event_at(
             &foreign_udev("add", "input42", "/dev/input/event32"),
             start + origin::HANDOVER,
@@ -6559,7 +6655,7 @@ mod tests {
     fn our_own_devices_roots_and_hardware_are_not_foreign() {
         let mut r = router();
         let start = t0();
-        r.set_route("shell", "", "", "p1", SHELL, start);
+        r.set_route("shell", "", "", "p1", "", SHELL, start);
         r.backend_mut().take();
         let later = start + origin::HANDOVER;
         // The navigation keyboard (marked): ours, never foreign, even if udev called it so.
@@ -6589,7 +6685,7 @@ mod tests {
     fn a_device_marked_after_udev_called_it_foreign_is_ours_at_the_next_event() {
         let mut r = router();
         let start = t0();
-        r.set_route("shell", "", "", "p1", SHELL, start);
+        r.set_route("shell", "", "", "p1", "", SHELL, start);
         let later = start + origin::HANDOVER;
         r.udev_event_at(&foreign_udev("add", "input44", "/dev/input/event34"), later);
         assert!(r.backend().acls.contains_key("/dev/input/event34"));
@@ -6600,7 +6696,7 @@ mod tests {
             later,
         );
         r.backend_mut().take();
-        r.set_route("shell", "", "", "p2", SHELL, later);
+        r.set_route("shell", "", "", "p2", "", SHELL, later);
         assert!(!r
             .backend_mut()
             .take()
@@ -6668,7 +6764,7 @@ mod tests {
         );
         assert_eq!(pad_acls(&mut r), vec!["/dev/input/event30".to_owned()]);
         // p1 signs in: it is not p1's (nobody's for its life).
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         r.udev_event_at(
             &foreign_udev("change", "input40", "/dev/input/event30"),
             t0() + origin::HANDOVER * 2,
@@ -6885,7 +6981,7 @@ mod tests {
             let a = r.add_pad(pad("a"), t0());
             sign_in(&mut r, a, "p1");
             assign_all(&mut r, "", "nintendo");
-            assert_eq!(r.prepare_pads(app_id, "p1", t0()), Status::Ok);
+            assert_eq!(r.prepare_pads(app_id, "p1", "xbox", t0()), Status::Ok);
             r.udev_event(&udev_node("add", "input101", "/dev/input/event21"));
             assert_eq!(prepared(&mut r), done(app_id, Status::Ok));
             let made = created(&r.backend_mut().take());
@@ -6923,7 +7019,10 @@ mod tests {
     #[test]
     fn a_game_after_a_kit_app_through_the_shell_follows_the_profile() {
         let tap = game_south_tap_after_kit_app(|r| {
-            assert_eq!(r.set_route("shell", "", "", "p1", SHELL, t0()), Status::Ok);
+            assert_eq!(
+                r.set_route("shell", "", "", "p1", "", SHELL, t0()),
+                Status::Ok
+            );
             app(r, "i2", STK, "p1");
         });
         assert_eq!(tap, NINTENDO_SOUTH_TAP, "kit app, shell, game");
@@ -6932,8 +7031,11 @@ mod tests {
     #[test]
     fn a_game_after_a_kit_app_with_prepared_pads_follows_the_profile() {
         let tap = game_south_tap_after_kit_app(|r| {
-            assert_eq!(r.set_route("shell", "", "", "p1", SHELL, t0()), Status::Ok);
-            assert_eq!(r.prepare_pads(STK, "p1", t0()), Status::Ok);
+            assert_eq!(
+                r.set_route("shell", "", "", "p1", "", SHELL, t0()),
+                Status::Ok
+            );
+            assert_eq!(r.prepare_pads(STK, "p1", "xbox", t0()), Status::Ok);
             // The kit app's pad was the first virtual one (input101): this is the second.
             r.udev_event(&udev_node("add", "input102", "/dev/input/event22"));
             assert_eq!(prepared(r), done(STK, Status::Ok));
@@ -7150,7 +7252,7 @@ mod tests {
         let a = r.add_pad(pad("a"), t0());
         app(&mut r, "i1", STK, "p1");
         r.input(a, &[press(PadButton::South)]);
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         r.backend_mut().take();
         r.save_profile("p1", SWAP);
         r.assign_profile("p1", "global", "", "swap");
@@ -7348,16 +7450,16 @@ mod tests {
         let b = r.add_pad(pad("b"), t0());
         assert!(r.players().is_empty(), "no seats before a sign-in");
         tap(&mut r, a);
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         assert_eq!(seats_of(&r), vec![seat(1, "p1", "a")]);
         app(&mut r, "i1", STK, "p1");
         settle(&mut r);
         assert_eq!(phys_of(&r, a).as_deref(), Some("ruya-input/pad1"));
         assert_eq!(phys_of(&r, b), None);
         // Lock: no seats. p2 signs in from the keyboard: seat 1 has no pad, no pad reaches p2's app.
-        r.set_route("locked", "", "", "", SHELL, t0());
+        r.set_route("locked", "", "", "", "", SHELL, t0());
         assert!(r.players().is_empty());
-        r.set_route("shell", "", "", "p2", SHELL, t0());
+        r.set_route("shell", "", "", "p2", "", SHELL, t0());
         assert_eq!(seats_of(&r), vec![seat(1, "p2", "")]);
         r.backend_mut().take();
         app(&mut r, "i2", STK, "p2");
@@ -7511,7 +7613,7 @@ mod tests {
         let a = r.add_pad(pad("a"), t0());
         // Nobody signed in: the route is shell with "" now, then locked.
         assert_eq!(r.join_player("a", "p1", t0()), (Status::NotAllowed, 0));
-        r.set_route("locked", "", "", "", SHELL, t0());
+        r.set_route("locked", "", "", "", "", SHELL, t0());
         assert_eq!(r.join_player("a", "p1", t0()), (Status::NotAllowed, 0));
         assert_eq!(r.leave_player(2, t0()), Status::NotAllowed);
         // A malformed device id is invalid first, also while locked.
@@ -7542,7 +7644,7 @@ mod tests {
     #[test]
     fn lock_and_a_profile_switch_clear_every_seat_and_destroy_the_virtual_pads() {
         let (mut r, a, b, c) = three_players();
-        r.set_route("locked", "", "", "", SHELL, t0());
+        r.set_route("locked", "", "", "", "", SHELL, t0());
         assert!(r.players().is_empty());
         assert_eq!(destroyed(&r.backend_mut().take()).len(), 3);
         assert_eq!(players_signals(&r.take_notices()), vec![vec![]]);
@@ -7557,7 +7659,7 @@ mod tests {
         // c drives the prompt (RUY-38): only a pad that navigates can press Switch.
         assert_eq!(r.set_navigator("c", SHELL), Status::Ok);
         tap(&mut r, c);
-        r.set_route("shell", "", "", "p3", SHELL, t0());
+        r.set_route("shell", "", "", "p3", "", SHELL, t0());
         assert_eq!(seats_of(&r), vec![seat(1, "p3", "c")]);
         assert_eq!(destroyed(&r.backend_mut().take()).len(), 2);
         assert_eq!(phys_of(&r, a), None);
@@ -7607,7 +7709,7 @@ mod tests {
         sign_in(&mut r, a, "p1");
         app(&mut r, "i1", STK, "p1");
         settle(&mut r);
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         r.backend_mut().take();
         let b = r.add_pad(pad("b"), t0());
         assert_eq!(join(&mut r, b, "p2"), 2);
@@ -7660,7 +7762,7 @@ mod tests {
         let a = r.add_pad(pad("a"), t0());
         let b = r.add_pad(pad("b"), t0());
         tap(&mut r, a);
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         assert_eq!(
             players_signals(&r.take_notices()),
             vec![vec![seat(1, "p1", "a")]]
@@ -7762,6 +7864,7 @@ mod tests {
             "i1",
             STK,
             "p1",
+            "xbox",
             SHELL,
             t + Duration::from_secs(62),
         );
@@ -7783,8 +7886,24 @@ mod tests {
         let t = t0();
         r.remove_pad_at(a, t);
         r.tick(t + Duration::from_secs(61));
-        r.set_route("shell", "", "", "p2", SHELL, t + Duration::from_secs(62));
-        r.set_route("shell", "", "", "p1", SHELL, t + Duration::from_secs(62));
+        r.set_route(
+            "shell",
+            "",
+            "",
+            "p2",
+            "",
+            SHELL,
+            t + Duration::from_secs(62),
+        );
+        r.set_route(
+            "shell",
+            "",
+            "",
+            "p1",
+            "",
+            SHELL,
+            t + Duration::from_secs(62),
+        );
         r.add_pad(pad("a"), t + Duration::from_secs(63));
         assert_eq!(seats_of(&r), vec![seat(1, "p1", "")]);
         assert_eq!(
@@ -8170,7 +8289,7 @@ mod tests {
         r.remove_pad_at(b, t);
         r.remove_pad_at(a, t);
         r.backend_mut().take();
-        r.set_route("locked", "", "", "", SHELL, t);
+        r.set_route("locked", "", "", "", "", SHELL, t);
         assert!(r.players().is_empty());
         assert!(r.holds.is_empty(), "the holds end with the seats");
         let mut gone = destroyed(&r.backend_mut().take());
@@ -8334,7 +8453,7 @@ mod tests {
         let b = r.add_pad(pad("b"), t0());
         tap(&mut r, a);
         r.take_notices();
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         let player = |r: &mut Router<Fake>| -> Vec<String> {
             journal(r)
                 .into_iter()
@@ -8346,7 +8465,7 @@ mod tests {
         assert_eq!(player(&mut r), vec!["player 2 is ruya-p2 on b"]);
         r.leave_player(2, t0());
         assert_eq!(player(&mut r), vec!["player 2 left"]);
-        r.set_route("locked", "", "", "", SHELL, t0());
+        r.set_route("locked", "", "", "", "", SHELL, t0());
         assert_eq!(player(&mut r), vec!["player 1 left"]);
     }
 
@@ -8503,8 +8622,8 @@ mod tests {
         // The last one wins, and a keyboard sign-in (no pad) records nothing.
         assert_eq!(join(&mut r, b, "p3"), 2);
         assert_eq!(owner_of(&r, b), "p3");
-        r.set_route("locked", "", "", "", SHELL, t0());
-        r.set_route("shell", "", "", "p2", SHELL, t0());
+        r.set_route("locked", "", "", "", "", SHELL, t0());
+        r.set_route("shell", "", "", "p2", "", SHELL, t0());
         assert_eq!(owner_of(&r, a), "p1");
         assert_eq!(owner_of(&r, b), "p3");
     }
@@ -8521,7 +8640,7 @@ mod tests {
         // A guest signing in on a pad is not recorded either, and the earlier owner stays.
         let before = r.owners.get("a").map(str::to_owned);
         tap(&mut r, a);
-        r.set_route("shell", "", "", "g1", SHELL, t0());
+        r.set_route("shell", "", "", "g1", "", SHELL, t0());
         assert_eq!(r.owners.get("a").map(str::to_owned), before);
     }
 
@@ -8718,7 +8837,7 @@ mod tests {
         // and destroy nothing.
         settle(&mut r);
         r.backend_mut().take();
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         app(&mut r, "i1", STK, "p1");
         let calls = r.backend_mut().take();
         assert!(created(&calls).is_empty() && destroyed(&calls).is_empty());
@@ -8759,12 +8878,12 @@ mod tests {
         r.ff_play(v2, 0, 1);
         assert!(r.backend_mut().take().is_empty());
         // The Hub over the game and back: still there.
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         app(&mut r, "i1", STK, "p1");
         r.tick(t + SEAT_HOLD * 3);
         assert!(destroyed(&r.backend_mut().take()).is_empty());
         // The game ends: pad1 and pad2 go with it.
-        r.set_route("shell", "", "", "p1", SHELL, t0());
+        r.set_route("shell", "", "", "p1", "", SHELL, t0());
         let mut gone = destroyed(&r.backend_mut().take());
         gone.sort_unstable();
         assert_eq!(gone, vec![v1, v2]);
@@ -8830,6 +8949,7 @@ mod tests {
                     app_id,
                     profile,
                     status,
+                    ..
                 } => Some((app_id, profile, status)),
                 _ => None,
             })
@@ -8851,7 +8971,7 @@ mod tests {
         join(&mut r, b, "p2");
         r.backend_mut().take();
         r.take_notices();
-        assert_eq!(r.prepare_pads(STK, "p1", t0()), Status::Ok);
+        assert_eq!(r.prepare_pads(STK, "p1", "xbox", t0()), Status::Ok);
         assert_eq!(
             order(&r.backend_mut().take()),
             vec![
@@ -8891,13 +9011,16 @@ mod tests {
         );
         // The shell, an overlay over another game, then the game's own window: the same devices.
         let (va, vb) = (virtual_id(&r, a), virtual_id(&r, b));
-        assert_eq!(r.set_route("shell", "", "", "p1", SHELL, t0()), Status::Ok);
         assert_eq!(
-            r.set_route("overlay", "old", RACER, "p1", SHELL, t0()),
+            r.set_route("shell", "", "", "p1", "", SHELL, t0()),
             Status::Ok
         );
         assert_eq!(
-            r.set_route("overlay", "", "", "p1", SHELL, t0()),
+            r.set_route("overlay", "old", RACER, "p1", "xbox", SHELL, t0()),
+            Status::Ok
+        );
+        assert_eq!(
+            r.set_route("overlay", "", "", "p1", "", SHELL, t0()),
             Status::Ok
         );
         app(&mut r, "i1", STK, "p1");
@@ -8912,7 +9035,10 @@ mod tests {
             .any(|l| l == &format!("prepared pads for {STK} bound to instance 'i1'")));
         assert_eq!(south_code(&mut r, a).0, va.expect("pad1"));
         // Bound: they are the instance's pads now, gone with it as before.
-        assert_eq!(r.set_route("shell", "", "", "p1", SHELL, t0()), Status::Ok);
+        assert_eq!(
+            r.set_route("shell", "", "", "p1", "", SHELL, t0()),
+            Status::Ok
+        );
         assert_eq!(destroyed(&r.backend_mut().take()).len(), 2);
     }
 
@@ -8920,31 +9046,49 @@ mod tests {
     fn preparing_pads_is_refused_outside_the_shell_and_answers_at_once_with_no_pad() {
         let mut r = router();
         // Nobody signed in: the route's profile is "".
-        assert_eq!(r.prepare_pads(STK, "p1", t0()), Status::NotAllowed);
-        assert_eq!(r.prepare_pads("neverball", "p1", t0()), Status::Invalid);
-        assert_eq!(r.prepare_pads(STK, "root", t0()), Status::UnknownProfile);
-        assert_eq!(r.prepare_pads(STK, "Bad!", t0()), Status::UnknownProfile);
+        assert_eq!(r.prepare_pads(STK, "p1", "xbox", t0()), Status::NotAllowed);
+        assert_eq!(
+            r.prepare_pads("neverball", "p1", "xbox", t0()),
+            Status::Invalid
+        );
+        for word in ["", "auto", "XBOX"] {
+            assert_eq!(r.prepare_pads(STK, "p1", word, t0()), Status::Invalid);
+        }
+        assert_eq!(
+            r.prepare_pads(STK, "root", "xbox", t0()),
+            Status::UnknownProfile
+        );
+        assert_eq!(
+            r.prepare_pads(STK, "Bad!", "xbox", t0()),
+            Status::UnknownProfile
+        );
         // A keyboard sign-in: no seated pad, nothing to wait for.
-        assert_eq!(r.set_route("shell", "", "", "p1", SHELL, t0()), Status::Ok);
+        assert_eq!(
+            r.set_route("shell", "", "", "p1", "", SHELL, t0()),
+            Status::Ok
+        );
         r.take_notices();
         assert_eq!(
-            r.prepare_pads(STK, "p2", t0()),
+            r.prepare_pads(STK, "p2", "xbox", t0()),
             Status::NotAllowed,
             "not the route's"
         );
-        assert_eq!(r.prepare_pads(STK, "p1", t0()), Status::Ok);
+        assert_eq!(r.prepare_pads(STK, "p1", "xbox", t0()), Status::Ok);
         assert_eq!(prepared(&mut r), done(STK, Status::Ok));
         // Again: answered again, nothing made.
-        assert_eq!(r.prepare_pads(STK, "p1", t0()), Status::Ok);
+        assert_eq!(r.prepare_pads(STK, "p1", "xbox", t0()), Status::Ok);
         assert_eq!(prepared(&mut r), done(STK, Status::Ok));
         app(&mut r, "i1", STK, "p1");
         assert_eq!(
-            r.prepare_pads(RACER, "p1", t0()),
+            r.prepare_pads(RACER, "p1", "xbox", t0()),
             Status::NotAllowed,
             "a game is in front"
         );
-        assert_eq!(r.set_route("locked", "", "", "", SHELL, t0()), Status::Ok);
-        assert_eq!(r.prepare_pads(STK, "p1", t0()), Status::NotAllowed);
+        assert_eq!(
+            r.set_route("locked", "", "", "", "", SHELL, t0()),
+            Status::Ok
+        );
+        assert_eq!(r.prepare_pads(STK, "p1", "xbox", t0()), Status::NotAllowed);
     }
 
     #[test]
@@ -8954,14 +9098,17 @@ mod tests {
         let a = r.add_pad(pad("a"), start);
         sign_in(&mut r, a, "p1");
         // A lock before the ACL: the waiting call learns it, the pad goes.
-        assert_eq!(r.prepare_pads(STK, "p1", start), Status::Ok);
-        assert_eq!(r.set_route("locked", "", "", "", SHELL, start), Status::Ok);
+        assert_eq!(r.prepare_pads(STK, "p1", "xbox", start), Status::Ok);
+        assert_eq!(
+            r.set_route("locked", "", "", "", "", SHELL, start),
+            Status::Ok
+        );
         assert_eq!(prepared(&mut r), done(STK, Status::NotAllowed));
         assert_eq!(destroyed(&r.backend_mut().take()).len(), 1);
         // Another game prepared: the first one's answer, then new pads for the second.
         sign_in(&mut r, a, "p1");
-        assert_eq!(r.prepare_pads(STK, "p1", start), Status::Ok);
-        assert_eq!(r.prepare_pads(RACER, "p1", start), Status::Ok);
+        assert_eq!(r.prepare_pads(STK, "p1", "xbox", start), Status::Ok);
+        assert_eq!(r.prepare_pads(RACER, "p1", "xbox", start), Status::Ok);
         assert_eq!(prepared(&mut r), done(STK, Status::NotAllowed));
         let calls = r.backend_mut().take();
         assert_eq!((created(&calls).len(), destroyed(&calls).len()), (2, 1));
@@ -8971,9 +9118,12 @@ mod tests {
         let calls = r.backend_mut().take();
         assert_eq!((created(&calls).len(), destroyed(&calls).len()), (1, 1));
         // No route takes them: they go after PREPARE_TTL.
-        assert_eq!(r.set_route("shell", "", "", "p1", SHELL, start), Status::Ok);
+        assert_eq!(
+            r.set_route("shell", "", "", "p1", "", SHELL, start),
+            Status::Ok
+        );
         r.backend_mut().take();
-        assert_eq!(r.prepare_pads(STK, "p1", start), Status::Ok);
+        assert_eq!(r.prepare_pads(STK, "p1", "xbox", start), Status::Ok);
         r.udev_event(&udev_node("add", "input105", "/dev/input/event25"));
         assert_eq!(prepared(&mut r), done(STK, Status::Ok));
         r.tick(start + PREPARE_TTL - Duration::from_secs(1));
@@ -8990,10 +9140,13 @@ mod tests {
             "made again for the game"
         );
         // An ACL that cannot be set: answered "failed" once the udev fallback ran.
-        assert_eq!(r.set_route("shell", "", "", "p1", SHELL, start), Status::Ok);
+        assert_eq!(
+            r.set_route("shell", "", "", "p1", "", SHELL, start),
+            Status::Ok
+        );
         r.backend_mut().acl_fails = true;
         r.take_notices();
-        assert_eq!(r.prepare_pads(STK, "p1", start), Status::Ok);
+        assert_eq!(r.prepare_pads(STK, "p1", "xbox", start), Status::Ok);
         r.tick(start + UDEV_FALLBACK - Duration::from_millis(1));
         assert!(prepared(&mut r).is_empty());
         r.tick(start + UDEV_FALLBACK);
@@ -9011,12 +9164,12 @@ mod tests {
         settle(&mut r);
         let va = virtual_id(&r, a).expect("the held game's pad");
         assert_eq!(
-            r.set_route("overlay", "i1", STK, "p1", SHELL, start),
+            r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, start),
             Status::Ok
         );
         r.backend_mut().take();
         r.take_notices();
-        assert_eq!(r.prepare_pads(RACER, "p1", start), Status::Ok);
+        assert_eq!(r.prepare_pads(RACER, "p1", "xbox", start), Status::Ok);
         let calls = r.backend_mut().take();
         assert!(destroyed(&calls).is_empty(), "{calls:?}");
         assert_eq!(created(&calls).len(), 1);
@@ -9031,12 +9184,12 @@ mod tests {
         assert_eq!(prepared(&mut r).len(), 0);
         // The shell may say `overlay` for the held game meanwhile: the preparation waits on.
         assert_eq!(
-            r.set_route("overlay", "i1", STK, "p1", SHELL, start),
+            r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, start),
             Status::Ok
         );
         assert!(r.stash.is_some() && r.prepared.is_some());
         assert_eq!(
-            r.set_route("app", "i1", STK, "p1", SHELL, start),
+            r.set_route("app", "i1", STK, "p1", "xbox", SHELL, start),
             Status::Ok
         );
         assert_eq!(prepared(&mut r), done(RACER, Status::NotAllowed));
@@ -9066,7 +9219,10 @@ mod tests {
         assert!(r.stash.is_none());
         assert_eq!(south_code(&mut r, a).0, vb);
         // Gone with the new game, nothing else left.
-        assert_eq!(r.set_route("shell", "", "", "p1", SHELL, start), Status::Ok);
+        assert_eq!(
+            r.set_route("shell", "", "", "p1", "", SHELL, start),
+            Status::Ok
+        );
         assert_eq!(destroyed(&r.backend_mut().take()), vec![vb]);
     }
 
@@ -9094,14 +9250,17 @@ mod tests {
     fn a_third_game_prepared_gives_the_held_pads_back_and_sets_them_aside_again() {
         let start = t0();
         let (mut r, a, va) = held_then_prepared(start);
-        assert_eq!(r.prepare_pads("org.ruyaos.Third", "p1", start), Status::Ok);
+        assert_eq!(
+            r.prepare_pads("org.ruyaos.Third", "p1", "xbox", start),
+            Status::Ok
+        );
         let calls = r.backend_mut().take();
         assert_eq!(destroyed(&calls).len(), 1, "{calls:?}");
         assert_eq!(created(&calls).len(), 1);
         assert!(!destroyed(&calls).contains(&va));
         // The held game is still the one to get them back.
         assert_eq!(
-            r.set_route("app", "i1", STK, "p1", SHELL, start),
+            r.set_route("app", "i1", STK, "p1", "xbox", SHELL, start),
             Status::Ok
         );
         assert_eq!(virtual_id(&r, a), Some(va));
@@ -9110,21 +9269,18 @@ mod tests {
     #[test]
     fn a_lock_or_a_profile_switch_leaves_no_set_aside_pad() {
         let start = t0();
-        let (mut r, _a, va) = held_then_prepared(start);
-        assert_eq!(r.set_route("locked", "", "", "", SHELL, start), Status::Ok);
-        let calls = r.backend_mut().take();
-        assert_eq!(destroyed(&calls).len(), 2, "{calls:?}");
-        assert!(destroyed(&calls).contains(&va));
-        assert!(r.stash.is_none());
-        assert!(r.pads.values().all(|p| p.virt.is_none()) && r.idle.is_empty());
-
-        let (mut r, _a, va) = held_then_prepared(start);
-        assert_eq!(r.set_route("shell", "", "", "p2", SHELL, start), Status::Ok);
-        let calls = r.backend_mut().take();
-        assert_eq!(destroyed(&calls).len(), 2, "{calls:?}");
-        assert!(destroyed(&calls).contains(&va));
-        assert!(r.stash.is_none());
-        assert!(r.pads.values().all(|p| p.virt.is_none()) && r.idle.is_empty());
+        for (route, profile) in [("locked", ""), ("shell", "p2")] {
+            let (mut r, _a, va) = held_then_prepared(start);
+            assert_eq!(
+                r.set_route(route, "", "", profile, "", SHELL, start),
+                Status::Ok
+            );
+            let calls = r.backend_mut().take();
+            assert_eq!(destroyed(&calls).len(), 2, "{route}: {calls:?}");
+            assert!(destroyed(&calls).contains(&va), "{route}");
+            assert!(r.stash.is_none(), "{route}");
+            assert!(r.pads.values().all(|p| p.virt.is_none()) && r.idle.is_empty());
+        }
     }
 
     #[test]
@@ -9133,10 +9289,10 @@ mod tests {
         let mut r = router();
         let a = r.add_pad(pad("a"), start);
         sign_in(&mut r, a, "p1");
-        assert_eq!(r.prepare_pads(STK, "p1", start), Status::Ok);
+        assert_eq!(r.prepare_pads(STK, "p1", "xbox", start), Status::Ok);
         assert!(r.stash.is_none());
         // An owner with no instance (a preparation) is not a held game either.
-        assert_eq!(r.prepare_pads(RACER, "p1", start), Status::Ok);
+        assert_eq!(r.prepare_pads(RACER, "p1", "xbox", start), Status::Ok);
         assert!(r.stash.is_none());
     }
 
@@ -9150,7 +9306,7 @@ mod tests {
         // The held game's node was opened for the profile; set aside it is closed.
         assert_eq!(r.backend().acls[&node_a], acl::closed());
         assert!(!acl::is_only_user(&r.backend().acls[&node_a], P1_UID));
-        r.set_route("app", "i1", STK, "p1", SHELL, start);
+        r.set_route("app", "i1", STK, "p1", "xbox", SHELL, start);
         assert!(acl::is_only_user(&r.backend().acls[&node_a], P1_UID));
     }
 
@@ -9158,7 +9314,10 @@ mod tests {
     fn a_preparation_that_ends_after_the_held_game_exited_leaves_no_pad() {
         let start = t0();
         let (mut r, _a, _va) = held_then_prepared(start);
-        assert_eq!(r.set_route("shell", "", "", "p1", SHELL, start), Status::Ok);
+        assert_eq!(
+            r.set_route("shell", "", "", "p1", "", SHELL, start),
+            Status::Ok
+        );
         r.backend_mut().take();
         r.tick(start + PREPARE_TTL);
         assert!(r.stash.is_none() && r.prepared.is_none());
@@ -9182,11 +9341,9 @@ mod tests {
     /// Where the tests' uhid pads are: `<UHID><address with dashes>/<part>/inputN/eventN`.
     const UHID: &str = "/devices/virtual/misc/uhid/0003:";
 
-    /// A router with matched pads switched on.
-    fn matching() -> Router<Fake> {
-        let mut r = router();
-        r.set_match_pads(true);
-        r
+    /// STK comes to the front for p1 as a game that gets matched pads.
+    fn matched(r: &mut Router<Fake>, instance: &str) {
+        game(r, instance, STK, "p1", "match");
     }
 
     fn xbox_pad(id: &str) -> PadInfo {
@@ -9270,14 +9427,14 @@ mod tests {
     fn coming_up(mut r: Router<Fake>, start: Instant) -> (Router<Fake>, PadKey, String) {
         let a = r.add_pad(pad("a"), start);
         sign_in(&mut r, a, "p1");
-        app(&mut r, "i1", STK, "p1");
+        matched(&mut r, "i1");
         let address = address_of(&r, a);
         (r, a, address)
     }
 
     /// A PlayStation pad in a game with its DualSense ready; its journal and calls are dropped.
     fn in_game(start: Instant) -> (Router<Fake>, PadKey, VirtualId) {
-        let (mut r, a, address) = coming_up(matching(), start);
+        let (mut r, a, address) = coming_up(router(), start);
         nodes_appear(&mut r, &address, 20, start);
         let id = virtual_id(&r, a).expect("a virtual pad");
         assert!(r.pads[&a].virt.as_ref().is_some_and(|v| v.ready));
@@ -9287,38 +9444,396 @@ mod tests {
     }
 
     #[test]
-    fn only_the_switch_makes_a_dualsense_never_a_profiles_output() {
-        assert!(match_pads_from_env(Some("1")));
-        for off in [None, Some(""), Some("0"), Some("true"), Some("11")] {
-            assert!(!match_pads_from_env(off), "{off:?}");
-        }
-        let play = |on: Option<bool>, info: PadInfo| {
+    fn a_playstation_pad_is_a_dualsense_only_in_a_game_that_gets_matched_pads() {
+        let play = |app_id: &str, pads: &str, info: PadInfo| {
             let mut r = router();
-            if let Some(on) = on {
-                r.set_match_pads(on);
-            }
             let a = r.add_pad(info, t0());
             sign_in(&mut r, a, "p1");
+            // A profile's output is no choice of the game's pads.
             let profile = r#"{"schema_version":1,"id":"ps","name":"PS",
                 "scope":{"type":"global"},"output":{"type":"playstation"}}"#;
             assert_eq!(r.save_profile("p1", profile).0, Status::Ok);
             assert_eq!(r.assign_profile("p1", "global", "", "ps"), Status::Ok);
-            app(&mut r, "i1", STK, "p1");
-            makes(&r.backend_mut().take())
+            game(&mut r, "i1", app_id, "p1", pads);
+            let routed = makes(&r.backend_mut().take());
+            assert_eq!(
+                r.set_route("shell", "", "", "p1", "", SHELL, t0()),
+                Status::Ok
+            );
+            r.backend_mut().take();
+            assert_eq!(r.prepare_pads(app_id, "p1", pads, t0()), Status::Ok);
+            assert_eq!(makes(&r.backend_mut().take()), routed, "prepared");
+            routed
         };
-        assert_eq!(play(None, pad("a")), "+X", "off by default");
-        assert_eq!(play(Some(false), pad("a")), "+X");
-        assert_eq!(play(Some(true), pad("a")), "+D");
-        assert_eq!(play(Some(true), xbox_pad("a")), "+X");
+        assert_eq!(play(STK, "match", pad("a")), "+D");
+        assert_eq!(play(STK, "xbox", pad("a")), "+X");
+        assert_eq!(play(STK, "match", xbox_pad("a")), "+X");
+        // The kit finds its pads by a phys that a DualSense's nodes do not have.
+        assert_eq!(play("org.ruyaos.RomManager", "match", pad("a")), "+X");
+    }
+
+    #[test]
+    fn a_game_keeps_its_pads_whatever_a_later_call_says() {
+        let start = t0();
+        let (mut r, a, id) = in_game(start);
+        // The same run: back from the overlay, and under it.
+        for route in ["app", "overlay", "app"] {
+            assert_eq!(
+                r.set_route(route, "i1", STK, "p1", "xbox", SHELL, start),
+                Status::Ok
+            );
+        }
+        assert_eq!(makes(&r.backend_mut().take()), "");
+        assert_eq!(virtual_id(&r, a), Some(id));
+        // A pad that joins it now is matched too.
+        let b = r.add_pad(pad("b"), start);
+        assert_eq!(join(&mut r, b, "p2"), 2);
+        assert_eq!(makes(&r.backend_mut().take()), "+D");
+        // Set aside for a game with Xbox pads, and back.
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, start);
+        assert_eq!(r.prepare_pads(OTHER, "p1", "xbox", start), Status::Ok);
+        assert_eq!(makes(&r.backend_mut().take()), "+X+X");
+        app(&mut r, "i1", STK, "p1");
+        assert_eq!(virtual_id(&r, a), Some(id));
+        r.backend_mut().take();
+        r.remove_pad_at(b, start);
+        let c = r.add_pad(pad("c"), start);
+        assert_eq!(join(&mut r, c, "p2"), 2);
+        assert_eq!(makes(&r.backend_mut().take()), "", "the seat's DualSense");
+        // Prepared pads: the route that takes them does not change them.
+        r.set_route("shell", "", "", "p1", "", SHELL, start);
+        assert_eq!(r.prepare_pads(STK, "p1", "xbox", start), Status::Ok);
+        r.backend_mut().take();
+        matched(&mut r, "i2");
+        let d = r.add_pad(pad("d"), start);
+        assert_eq!(join(&mut r, d, "p3"), 3);
+        assert_eq!(makes(&r.backend_mut().take()), "+X", "only the new one");
+    }
+
+    #[test]
+    fn preparing_the_same_game_with_other_pads_makes_them_anew() {
+        let start = t0();
+        let mut r = router();
+        let a = r.add_pad(pad("a"), start);
+        sign_in(&mut r, a, "p1");
+        for (pads, made) in [
+            ("xbox", "+X"),
+            ("match", "-+D"),
+            ("match", ""),
+            ("xbox", "-+X"),
+        ] {
+            assert_eq!(r.prepare_pads(STK, "p1", pads, start), Status::Ok);
+            assert_eq!(makes(&r.backend_mut().take()), made, "{pads}");
+        }
+        assert_eq!(
+            r.prepare_pads("org.ruyaos.RomManager", "p1", "match", start),
+            Status::Ok
+        );
+        r.backend_mut().take();
+        // The same pads for an app that always gets Xbox ones.
+        assert_eq!(
+            r.prepare_pads("org.ruyaos.RomManager", "p1", "xbox", start),
+            Status::Ok
+        );
+        assert_eq!(makes(&r.backend_mut().take()), "");
+    }
+
+    #[test]
+    fn what_an_app_gets_of_a_pad_follows_the_virtual_pad_it_can_open() {
+        use crate::caps::{describe, model, Part, Probe};
+        let found = describe(
+            model(0x054c, 0x0ce6),
+            &Probe {
+                buttons: true,
+                motion: Part::Usable,
+                touchpad: Part::Usable,
+                ..Probe::default()
+            },
+        );
+        let start = t0();
+        let mut r = router();
+        let info = PadInfo {
+            capabilities: found,
+            ..pad("a")
+        };
+        let a = r.add_pad(info, start);
+        sign_in(&mut r, a, "p1");
+        let outputs = |r: &Router<Fake>| -> Vec<&str> {
+            let (status, caps) = r.capabilities("a");
+            assert_eq!(status, Status::Ok);
+            caps.iter().filter(|c| c.output).map(|c| c.name).collect()
+        };
+        // Each time it changes the device record is announced.
+        let announced = |r: &mut Router<Fake>| {
+            let said = r.take_notices();
+            said.iter().any(|n| matches!(n, Notice::DeviceChanged(_)))
+        };
+        let all = ["buttons", "gyro", "accelerometer", "touchpad"];
+        assert_eq!(outputs(&r), ["buttons"], "no virtual pad");
+        matched(&mut r, "i1");
+        r.take_notices();
+        assert_eq!(outputs(&r), ["buttons"], "it may still become an Xbox pad");
+        let address = address_of(&r, a);
+        nodes_appear(&mut r, &address, 20, start);
+        assert_eq!(outputs(&r), all);
+        assert!(announced(&mut r));
+        r.set_route("overlay", "i1", STK, "p1", "match", SHELL, start);
+        assert_eq!(outputs(&r), all, "held");
+        r.take_notices();
+        assert_eq!(r.prepare_pads(OTHER, "p1", "xbox", start), Status::Ok);
+        assert_eq!(outputs(&r), ["buttons"], "set aside");
+        assert!(announced(&mut r));
+        matched(&mut r, "i1");
+        assert_eq!(outputs(&r), all, "back");
+        assert!(announced(&mut r));
+        app(&mut r, "i2", OTHER, "p1");
+        assert_eq!(outputs(&r), ["buttons"], "a game with Xbox pads");
+        assert!(announced(&mut r));
+    }
+
+    /// The devices a game can open or find a player on: never two for one seat, and no other device
+    /// is there. Gives what each seat has, by number.
+    fn one_each(r: &Router<Fake>) -> String {
+        let of = |pads: &mut dyn Iterator<Item = &Virtual>| -> BTreeMap<u32, (VirtualId, &str)> {
+            let mut seats = BTreeMap::new();
+            for v in pads {
+                let kind = match v.made {
+                    Made::DualSense(_) => "D",
+                    Made::Xbox360 => "X",
+                };
+                let two = seats.insert(v.n, (v.id, kind));
+                assert_eq!(two, None, "seat {} has two devices", v.n);
+            }
+            seats
+        };
+        let held = r.holds.values().filter_map(|p| p.virt.as_ref());
+        let live = r.pads.values().filter_map(|p| p.virt.as_ref());
+        let now = of(&mut live.chain(r.idle.values()).chain(held));
+        let aside = r.stash.as_ref().map_or_else(BTreeMap::new, |s| {
+            of(&mut s.pads.values().chain(s.idle.values()))
+        });
+        // No device but these, and none of a set-aside game open to anyone.
+        let known: BTreeSet<VirtualId> = now.values().chain(aside.values()).map(|v| v.0).collect();
+        assert_eq!(known, r.backend().alive);
+        let shut = r.stash.iter().flat_map(|s| s.pads.values());
+        for node in shut.flat_map(|v| &v.nodes).filter_map(|n| n.node.as_ref()) {
+            // One that came while its game was aside has no entry of ours: closed as udev made it.
+            let entry = r.backend().acls.get(node);
+            assert!(entry.is_none_or(|e| *e == acl::closed()), "{node}");
+        }
+        now.iter()
+            .map(|(n, (_, kind))| format!("{n}{kind}"))
+            .collect()
+    }
+
+    #[test]
+    fn a_player_never_has_two_controllers_in_a_game() {
+        let start = t0();
+        let mut r = router();
+        let a = r.add_pad(pad("a"), start);
+        let b = r.add_pad(pad("b"), start);
+        sign_in(&mut r, a, "p1");
+        assert_eq!(join(&mut r, b, "p2"), 2);
+        assert_eq!(r.prepare_pads(STK, "p1", "match", start), Status::Ok);
+        assert_eq!(one_each(&r), "1D2D", "prepared");
+        // Player 1's comes up, player 2's does not.
+        let address = address_of(&r, a);
+        nodes_appear(&mut r, &address, 20, start);
+        r.tick(start + MATCH_DEADLINE);
+        assert_eq!(one_each(&r), "1D2X", "one fell back");
+        matched(&mut r, "i1");
+        assert_eq!(one_each(&r), "1D2X", "bound");
+        r.remove_pad_at(b, start);
+        assert_eq!(one_each(&r), "1D2X", "its seat is held");
+        let b = r.add_pad(pad("b"), start);
+        assert_eq!(one_each(&r), "1D2X", "it is back");
+        r.remove_pad_at(b, start);
+        r.tick(start + SEAT_HOLD);
+        assert_eq!(one_each(&r), "1D2X", "its seat is quiet");
+        let c = r.add_pad(xbox_pad("c"), start);
+        assert_eq!(join(&mut r, c, "p2"), 2);
+        assert_eq!(one_each(&r), "1D2X", "another family");
+        let d = r.add_pad(pad("d"), start);
+        assert_eq!(join(&mut r, d, "p2"), 2);
+        assert_eq!(one_each(&r), "1D2D", "and back");
+        r.set_route("overlay", "i1", STK, "p1", "match", SHELL, start);
+        assert_eq!(r.prepare_pads(OTHER, "p1", "xbox", start), Status::Ok);
+        assert_eq!(one_each(&r), "1X2X", "the held game's are set aside");
+        matched(&mut r, "i1");
+        assert_eq!(one_each(&r), "1D2D", "the held game is back");
+        r.set_route("overlay", "i1", STK, "p1", "match", SHELL, start);
+        assert_eq!(r.prepare_pads(OTHER, "p1", "xbox", start), Status::Ok);
+        app(&mut r, "i2", OTHER, "p1");
+        assert_eq!(one_each(&r), "1X2X", "the next game");
+        r.set_route("shell", "", "", "p1", "", SHELL, start);
+        assert_eq!(one_each(&r), "", "Home");
+    }
+
+    #[test]
+    fn a_held_game_never_takes_the_pads_of_a_second_start_of_its_app() {
+        let start = t0();
+        for overlay_between in [false, true] {
+            let (mut r, a, id) = in_game(start);
+            r.set_route("overlay", "i1", STK, "p1", "match", SHELL, start);
+            r.take_notices();
+            assert_eq!(r.prepare_pads(STK, "p1", "xbox", start), Status::Ok);
+            assert_eq!(makes(&r.backend_mut().take()), "+X");
+            if overlay_between {
+                r.set_route("overlay", "i1", STK, "p1", "match", SHELL, start);
+                assert_eq!(makes(&r.backend_mut().take()), "", "both wait");
+                assert_eq!(one_each(&r), "1X");
+            }
+            matched(&mut r, "i1");
+            // The prepared pad goes, and who waits for it hears so.
+            assert_eq!(makes(&r.backend_mut().take()), "-");
+            let said = prepared(&mut r);
+            assert_eq!(said, done(STK, Status::NotAllowed));
+            assert_eq!((virtual_id(&r, a), one_each(&r)), (Some(id), "1D".into()));
+            // The next start finds nothing of it: with nothing prepared it gets pads of its own.
+            assert!(r.prepared.is_none() && r.stash.is_none());
+            app(&mut r, "i2", STK, "p1");
+            assert_eq!(makes(&r.backend_mut().take()), "-+X");
+        }
+    }
+
+    #[test]
+    fn a_second_start_of_a_held_games_app_takes_the_pads_prepared_for_it() {
+        let start = t0();
+        let (mut r, a, id) = in_game(start);
+        r.set_route("overlay", "i1", STK, "p1", "match", SHELL, start);
+        assert_eq!(r.prepare_pads(STK, "p1", "xbox", start), Status::Ok);
+        let made = virtual_id(&r, a);
+        r.backend_mut().take();
+        app(&mut r, "i2", STK, "p1");
+        assert_eq!(destroyed(&r.backend_mut().take()), [id]);
+        assert_eq!(virtual_id(&r, a), made);
+        // One that never comes: its pads go in their time, and the held game has its own again.
+        let (mut r, a, id) = in_game(start);
+        r.set_route("overlay", "i1", STK, "p1", "match", SHELL, start);
+        assert_eq!(r.prepare_pads(STK, "p1", "xbox", start), Status::Ok);
+        r.backend_mut().take();
+        r.tick(start + PREPARE_TTL);
+        assert_eq!(makes(&r.backend_mut().take()), "-");
+        assert_eq!(virtual_id(&r, a), Some(id));
+        assert!(r.prepared.is_none() && r.stash.is_none());
+    }
+
+    /// The runs that have pads now, set aside or not, and which pads each gets.
+    fn runs(r: &Router<Fake>) -> BTreeMap<String, PadChoice> {
+        let aside = r.stash.as_ref().map(|s| &s.owner);
+        let owners = r.owner.iter().chain(aside);
+        let bound = owners.filter(|o| !o.instance.is_empty());
+        bound.map(|o| (o.instance.clone(), o.pads)).collect()
+    }
+
+    #[test]
+    fn whatever_happens_a_player_has_one_controller_and_a_run_keeps_its_pads() {
+        for seed in 0..1500_u32 {
+            // The generator of the C standard's example: the same walks at every run.
+            let mut state = seed;
+            let mut pick = |n: u32| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (state >> 16) % n
+            };
+            let mut now = t0();
+            let mut r = router();
+            let first = r.add_pad(pad("a"), now);
+            sign_in(&mut r, first, "p1");
+            let mut node = 100;
+            let mut walk = Vec::new();
+            for _ in 0..40 {
+                let before = runs(&r);
+                let id = ["a", "b", "c"][pick(3) as usize];
+                let key = r
+                    .pads
+                    .iter()
+                    .find(|(_, p)| p.info.id == id)
+                    .map(|(&k, _)| k);
+                let word = ["match", "xbox"][pick(2) as usize];
+                let app_id = [STK, OTHER][pick(2) as usize];
+                // Two runs of the one app, one of the other.
+                let run = [("i1", STK), ("i2", STK), ("i3", OTHER)][pick(3) as usize];
+                let step = pick(8);
+                walk.push((step, id, word, app_id, run.0));
+                match (step, key) {
+                    (0, Some(key)) => {
+                        r.remove_pad_at(key, now);
+                    }
+                    (0, None) => {
+                        let info = if pick(2) == 0 { pad(id) } else { xbox_pad(id) };
+                        r.add_pad(info, now);
+                    }
+                    (1, _) => {
+                        let who = ["p2", "p3"][pick(2) as usize];
+                        r.join_player(id, who, now);
+                    }
+                    (2, _) => {
+                        r.leave_player(2 + pick(2), now);
+                    }
+                    (3, _) => {
+                        r.prepare_pads(app_id, "p1", word, now);
+                    }
+                    (4 | 5, _) => {
+                        let route = if step == 4 { "app" } else { "overlay" };
+                        r.set_route(route, run.0, run.1, "p1", word, SHELL, now);
+                    }
+                    (6, _) => {
+                        if pick(4) == 0 {
+                            r.set_route("shell", "", "", "p1", "", SHELL, now);
+                        }
+                        let waits = [UDEV_FALLBACK, MATCH_DEADLINE, PREPARE_TTL, SEAT_HOLD];
+                        now += waits[pick(4) as usize];
+                        r.tick(now);
+                    }
+                    _ => {
+                        // The driver has made the nodes of every DualSense.
+                        let all: Vec<String> = r.backend().uhid.values().cloned().collect();
+                        for address in all {
+                            nodes_appear(&mut r, &address, node, now);
+                            node += 4;
+                        }
+                    }
+                }
+                let told = format!("seed {seed}: {walk:?}");
+                let has = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one_each(&r)));
+                let has = has.unwrap_or_else(|_| panic!("{told}"));
+                if r.route == Route::App {
+                    let here = |p: &Player| p.held_until.is_none() && !p.device_id.is_empty();
+                    for player in r.seats.players().into_iter().filter(here) {
+                        let seat = player.slot.to_string();
+                        assert!(has.contains(&seat), "player {seat} has no pad, {told}");
+                    }
+                }
+                for (run, pads) in runs(&r) {
+                    let had = before.get(&run).copied().unwrap_or(pads);
+                    assert_eq!(had, pads, "run {run}, {told}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn after_a_fallback_the_next_game_gets_a_dualsense_again() {
+        let start = t0();
+        let mut r = router();
+        r.backend_mut().no_uhid = true;
+        let a = r.add_pad(pad("a"), start);
+        sign_in(&mut r, a, "p1");
+        matched(&mut r, "i1");
+        r.backend_mut().no_uhid = false;
+        matched(&mut r, "i1");
+        assert_eq!(makes(&r.backend_mut().take()), "+X", "this run keeps it");
+        matched(&mut r, "i2");
+        assert_eq!(makes(&r.backend_mut().take()), "-+D");
     }
 
     #[test]
     fn a_dualsense_is_ready_when_all_three_nodes_are_open_to_the_profile() {
         let start = t0();
-        let mut r = matching();
+        let mut r = router();
         let a = r.add_pad(pad("a"), start);
         sign_in(&mut r, a, "p1");
-        assert_eq!(r.prepare_pads(STK, "p1", start), Status::Ok);
+        assert_eq!(r.prepare_pads(STK, "p1", "match", start), Status::Ok);
         let address = address_of(&r, a);
         assert!(r.settling());
         // The jack is no part of it, and two nodes are not enough.
@@ -9343,7 +9858,7 @@ mod tests {
         assert_eq!(prepared(&mut r), done(STK, Status::Ok));
         assert!(!r.settling());
         // The game takes the same device.
-        app(&mut r, "i1", STK, "p1");
+        matched(&mut r, "i1");
         r.tick(start + UDEV_FALLBACK);
         assert_eq!(makes(&r.backend_mut().take()), "");
     }
@@ -9376,12 +9891,12 @@ mod tests {
 
     /// Two players in a game, a PlayStation pad each; no node of their DualSenses is there yet.
     fn two_matched(start: Instant) -> (Router<Fake>, PadKey, PadKey) {
-        let mut r = matching();
+        let mut r = router();
         let a = r.add_pad(pad("a"), start);
         let b = r.add_pad(pad("b"), start);
         sign_in(&mut r, a, "p1");
         assert_eq!(join(&mut r, b, "p2"), 2);
-        app(&mut r, "i1", STK, "p1");
+        matched(&mut r, "i1");
         (r, a, b)
     }
 
@@ -9410,7 +9925,7 @@ mod tests {
     fn a_dualsense_whose_driver_takes_no_report_yet_is_not_ready() {
         // Until its first report the driver's node says that both sticks are pushed up and left.
         let start = t0();
-        let mut r = matching();
+        let mut r = router();
         r.backend_mut().deaf = true;
         let (mut r, _, address) = coming_up(r, start);
         nodes_appear(&mut r, &address, 20, start);
@@ -9422,7 +9937,7 @@ mod tests {
         assert_eq!(acl_writes(&r.backend_mut().take()).len(), 3);
         assert!(!r.settling());
         // Never: the Xbox pad.
-        let mut r = matching();
+        let mut r = router();
         r.backend_mut().deaf = true;
         let (mut r, _, address) = coming_up(r, start);
         nodes_appear(&mut r, &address, 20, start);
@@ -9442,10 +9957,10 @@ mod tests {
             (&["pad", "touchpad"], "2 of its 3 nodes"),
         ] {
             let start = t0();
-            let mut r = matching();
+            let mut r = router();
             let a = r.add_pad(pad("a"), start);
             sign_in(&mut r, a, "p1");
-            assert_eq!(r.prepare_pads(STK, "p1", start), Status::Ok);
+            assert_eq!(r.prepare_pads(STK, "p1", "match", start), Status::Ok);
             let address = address_of(&r, a);
             for (i, part) in parts.iter().enumerate() {
                 r.udev_event_at(&part_event("add", &address, part, 20 + i as u32), start);
@@ -9470,7 +9985,7 @@ mod tests {
             assert_eq!(phys_of(&r, a).as_deref(), Some("ruya-input/pad1"));
             // It stays so for this game: no second try, also when the pad comes back.
             r.tick(late + MATCH_DEADLINE);
-            app(&mut r, "i1", STK, "p1");
+            matched(&mut r, "i1");
             r.remove_pad_at(a, late);
             r.add_pad(pad("a"), late);
             assert_eq!(makes(&r.backend_mut().take()), "");
@@ -9479,11 +9994,11 @@ mod tests {
 
     #[test]
     fn a_uhid_that_does_not_open_gives_the_xbox_pad_at_once() {
-        let mut r = matching();
+        let mut r = router();
         r.backend_mut().no_uhid = true;
         let a = r.add_pad(pad("a"), t0());
         sign_in(&mut r, a, "p1");
-        app(&mut r, "i1", STK, "p1");
+        matched(&mut r, "i1");
         assert_eq!(makes(&r.backend_mut().take()), "+X");
         assert!(journal(&mut r)
             .iter()
@@ -9494,7 +10009,7 @@ mod tests {
     #[test]
     fn a_dualsense_whose_acl_cannot_be_set_is_replaced_at_the_next_tick() {
         let start = t0();
-        let (mut r, a, address) = coming_up(matching(), start);
+        let (mut r, a, address) = coming_up(router(), start);
         r.backend_mut().acl_fails = true;
         nodes_appear(&mut r, &address, 20, start);
         assert!(!r.pads[&a].virt.as_ref().unwrap().ready);
@@ -9534,12 +10049,12 @@ mod tests {
         let (mut r, a, id) = in_game(t0());
         r.input(a, &[press(PadButton::South)]);
         r.backend_mut().take();
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         let rest = dualsense::controls(&PadState::default());
         assert_eq!(reports(&r.backend_mut().take()), [(id, rest)]);
         r.input(a, &[PadInput::Axis(PadAxis::LeftX, STICK_MAX)]);
         r.tick(t0() + UDEV_FALLBACK);
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         let calls = r.backend_mut().take();
         assert!(reports(&calls).is_empty(), "{calls:?}");
         assert_eq!(makes(&calls), "");
@@ -9579,12 +10094,12 @@ mod tests {
         // Held: what plays stops, and what the game says is dropped.
         r.set_motors(id, level(10, 0));
         ff(&mut r);
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         assert_eq!(ff(&mut r), [Call::FfPlay(a, physical, 0)]);
         r.set_motors(id, level(200, 200));
         assert!(ff(&mut r).is_empty());
         // Back in the game the same level plays again.
-        app(&mut r, "i1", STK, "p1");
+        matched(&mut r, "i1");
         r.backend_mut().take();
         r.set_motors(id, level(10, 0));
         assert_eq!(ff(&mut r).last(), Some(&Call::FfPlay(a, physical, 1)));
@@ -9592,12 +10107,12 @@ mod tests {
 
     /// Seat 2 of a game, its pad `b` a PlayStation one with its DualSense ready.
     fn seat_2_matched(start: Instant) -> (Router<Fake>, PadKey, VirtualId) {
-        let mut r = matching();
+        let mut r = router();
         let a = r.add_pad(xbox_pad("a"), start);
         let b = r.add_pad(pad("b"), start);
         sign_in(&mut r, a, "p1");
         assert_eq!(join(&mut r, b, "p2"), 2);
-        app(&mut r, "i1", STK, "p1");
+        matched(&mut r, "i1");
         assert_eq!(makes(&r.backend_mut().take()), "+X+D");
         let sysname = sysname_of(r.pads[&a].virt.as_ref().unwrap());
         r.udev_event_at(&udev("add", &sysname), start);
@@ -9675,10 +10190,10 @@ mod tests {
     #[test]
     fn a_node_that_appears_while_the_seat_has_no_pad_is_not_lost() {
         let start = t0();
-        let mut r = matching();
+        let mut r = router();
         let a = r.add_pad(pad("a"), start);
         sign_in(&mut r, a, "p1");
-        app(&mut r, "i1", STK, "p1");
+        matched(&mut r, "i1");
         let (id, address) = (virtual_id(&r, a), address_of(&r, a));
         r.remove_pad_at(a, start);
         nodes_appear(&mut r, &address, 20, start);
@@ -9694,13 +10209,13 @@ mod tests {
         let start = t0();
         let (mut r, a, id) = in_game(start);
         let nodes = [20, 21, 22].map(|n| format!("/dev/input/event{n}"));
-        r.set_route("overlay", "i1", STK, "p1", SHELL, start);
-        assert_eq!(r.prepare_pads(RACER, "p1", start), Status::Ok);
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, start);
+        assert_eq!(r.prepare_pads(RACER, "p1", "xbox", start), Status::Ok);
         assert_ne!(virtual_id(&r, a), Some(id));
         for node in &nodes {
             assert_eq!(r.backend().acls[node], acl::closed(), "{node}");
         }
-        r.set_route("app", "i1", STK, "p1", SHELL, start);
+        r.set_route("app", "i1", STK, "p1", "xbox", SHELL, start);
         assert_eq!(virtual_id(&r, a), Some(id));
         for node in &nodes {
             assert!(acl::is_only_user(&r.backend().acls[node], P1_UID), "{node}");
@@ -9751,24 +10266,24 @@ mod tests {
     #[test]
     fn sensors_are_read_only_while_an_app_can_use_them() {
         let start = t0();
-        let (mut r, a, address) = coming_up(matching(), start);
+        let (mut r, a, address) = coming_up(router(), start);
         r.udev_event_at(&part_event("add", &address, "pad", 20), start);
         r.udev_event_at(&part_event("add", &address, "motion", 21), start);
         assert_eq!(sensing(&r.backend_mut().take()), "", "not ready");
         r.udev_event_at(&part_event("add", &address, "touchpad", 22), start);
         assert_eq!(sensing(&r.backend_mut().take()), "+1:1", "ready");
         r.udev_event_at(&part_event("change", &address, "touchpad", 22), start);
-        app(&mut r, "i1", STK, "p1");
+        matched(&mut r, "i1");
         r.tick(start + MATCH_DEADLINE);
         assert_eq!(sensing(&r.backend_mut().take()), "", "already read");
-        r.set_route("overlay", "i1", STK, "p1", SHELL, start);
-        r.set_route("overlay", "i1", STK, "p1", SHELL, start);
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, start);
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, start);
         assert_eq!(sensing(&r.backend_mut().take()), "-1", "held");
-        app(&mut r, "i1", STK, "p1");
+        matched(&mut r, "i1");
         assert_eq!(sensing(&r.backend_mut().take()), "+1:2", "back in the game");
-        r.set_route("shell", "", "", "p1", SHELL, start);
+        r.set_route("shell", "", "", "p1", "", SHELL, start);
         assert_eq!(sensing(&r.backend_mut().take()), "-1", "Home");
-        app(&mut r, "i1", STK, "p1");
+        matched(&mut r, "i1");
         assert_eq!(sensing(&r.backend_mut().take()), "", "its new pad comes up");
         let address = address_of(&r, a);
         nodes_appear(&mut r, &address, 30, start);
@@ -9779,31 +10294,31 @@ mod tests {
     #[test]
     fn no_sensors_are_read_for_an_xbox_pad_or_a_prepared_one() {
         let start = t0();
-        // Switched off, and another family: no thread, no node opened.
-        let xbox = |mut r: Router<Fake>, info: PadInfo| {
+        // A game with Xbox pads, and another family: no thread, no node opened.
+        let xbox = |mut r: Router<Fake>, info: PadInfo, pads: &str| {
             let a = r.add_pad(info, start);
             sign_in(&mut r, a, "p1");
-            app(&mut r, "i1", STK, "p1");
+            game(&mut r, "i1", STK, "p1", pads);
             let sysname = sysname_of(r.pads[&a].virt.as_ref().unwrap());
             r.udev_event_at(&udev("add", &sysname), start);
             assert!(r.pads[&a].virt.as_ref().is_some_and(|v| v.ready));
             sensing(&r.backend_mut().take())
         };
-        assert_eq!(xbox(router(), pad("a")), "");
-        assert_eq!(xbox(matching(), xbox_pad("a")), "");
+        assert_eq!(xbox(router(), pad("a"), "xbox"), "");
+        assert_eq!(xbox(router(), xbox_pad("a"), "match"), "");
         // The Xbox pad that takes the place of a DualSense.
-        let mut r = matching();
+        let mut r = router();
         r.backend_mut().no_uhid = true;
-        assert_eq!(xbox(r, pad("a")), "");
+        assert_eq!(xbox(r, pad("a"), "match"), "");
         // Prepared: ready, and no game yet.
-        let mut r = matching();
+        let mut r = router();
         let a = r.add_pad(pad("a"), start);
         sign_in(&mut r, a, "p1");
-        assert_eq!(r.prepare_pads(STK, "p1", start), Status::Ok);
+        assert_eq!(r.prepare_pads(STK, "p1", "match", start), Status::Ok);
         let address = address_of(&r, a);
         nodes_appear(&mut r, &address, 20, start);
         assert_eq!(sensing(&r.backend_mut().take()), "");
-        app(&mut r, "i1", STK, "p1");
+        matched(&mut r, "i1");
         assert_eq!(sensing(&r.backend_mut().take()), "+1:1");
         // A pad without a seat has no virtual pad.
         r.add_pad(pad("b"), start);
@@ -9855,7 +10370,7 @@ mod tests {
         turn(&mut r, a, TURNING, 1_000);
         let old = run_of(&r, a);
         r.backend_mut().take();
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         let said = whole_reports(&r.backend_mut().take());
         let rest = dualsense::controls(&PadState::default());
         assert!(
@@ -9864,11 +10379,11 @@ mod tests {
         );
         // Its thread was in the middle of a frame.
         r.sensors_at(a, old, TURNING, Beat::Stamp(5_000), t0());
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t0());
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, t0());
         r.tick(t0());
         assert!(whole_reports(&r.backend_mut().take()).is_empty());
         // Also when it comes after the game is back: nothing old reaches it.
-        app(&mut r, "i1", STK, "p1");
+        matched(&mut r, "i1");
         r.sensors_at(a, old, TURNING, Beat::Stamp(9_000), t0());
         r.input(a, &[press(PadButton::South)]);
         let said = whole_reports(&r.backend_mut().take());

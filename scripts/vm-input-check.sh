@@ -105,12 +105,14 @@
 # hid_nintendo are loaded; every node of a stand-in DualSense with HID_PHYS ruya-input/check (pad, motion, touchpad, headset
 # jack, mouse, hidraw) is ruya-input's, 0600, own, no tag that gives access, at add and after a change, nobody else opens it, ruya-inputd does
 # not read it and logind does not watch it; two more stand-ins (root's with another phys, one on the Bluetooth bus whose name
-# spells our phys) are hardware that ruya-inputd reads. Then, with the compositor stopped and ruya-inputd restarted with
-# RUYA_MATCH_PADS=1 from a drop-in in /run (RUY-2332, 06 section 5.5; vm_input_motion.py next to this script): a stand-in
-# DualSense's turn rate, acceleration, two fingers and click are read back from the virtual DualSense, one report for each
+# spells our phys) are hardware that ruya-inputd reads. Then, with the compositor stopped, in a game
+# that gets matched pads (RUY-2332, RUY-2339, 06 section 5.5; vm_input_motion.py next to this script): it has a DualSense and
+# no Xbox pad, whose three nodes say the player's seat in their uniq; a stand-in DualSense's turn rate, acceleration, two fingers and click are read back from the virtual DualSense, one report for each
 # of the pad's, its clock going on; `overlay` gives rest, then silence, with the pad's sensor nodes closed; back in `app`
 # the motion is there again and old touches are not; a motion node whose ACL comes late is read then; a pad
-# that goes in the game leaves no thread or descriptor of ruya-inputd behind; switched off, no sensor node is opened.
+# that goes in the game leaves no thread or descriptor of ruya-inputd behind; a game with Xbox pads has an Xbox pad only and
+# no sensor node is opened; pads prepared as matched are ready within 1 s and the game's route keeps them. At its end it
+# waits until the shell that it starts again has shown itself, and so has sent its route.
 # RUY-2305 extends it with the service's own pads. Run it alone.
 # `nodes` (RUY-446) checks the virtual pad node (phys ruya-input/pad<n>) the way 06 section 3 rule 3 says: ruya-input's,
 # user rw and nothing for group and other (getfacl; stat's group bits show the ACL mask), no uaccess tag, no ACL entry for
@@ -179,6 +181,7 @@ bad() { echo "FAIL: $*"; fail=1; }
 # (vm_dbus.py, RUY-157), the vouching its stand-in devices need (vm_uinput_trust.py, RUY-1063), the
 # uhid stand-ins (vm_uhid_pad.py, RUY-2301) and the step `motion` (vm_input_motion.py, RUY-2332).
 install_probe() {
+    chmod 0755 "$1"
     install -m 0644 "$probe" "$1/vm-input-probe.py"
     for m in vm_dbus.py vm_uinput_trust.py vm_uhid_pad.py vm_input_motion.py; do
         [ -f "$here/$m" ] && install -m 0644 "$here/$m" "$1/$m"
@@ -228,7 +231,7 @@ unit_check() {
     else
         ok "a call from nobody is refused"
     fi
-    if out="$(runuser -u "ruya-$me" -- busctl --system call "$svc" "$path" "$ifc" SetRoute ssss app x org.x.Y "$me" 2>&1)"; then
+    if out="$(runuser -u "ruya-$me" -- busctl --system call "$svc" "$path" "$ifc" SetRoute sssss app x org.x.Y "$me" xbox 2>&1)"; then
         bad "a profile user could call SetRoute: $out"
     else
         ok "a call from the profile user ruya-$me is refused"
@@ -269,7 +272,6 @@ routing_check() {
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     # The probe runs again as the profile users (the game, the refused opens): /root is 0700.
     dir="$(mktemp -d /var/tmp/ruya-input-check.XXXXXX)"
-    chmod 0755 "$dir"
     install_probe "$dir"
     while IFS= read -r line; do
         case "$line" in
@@ -993,7 +995,6 @@ stopped_shell_probe() {
 probe_run() {
     local dir out rc=0
     dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
-    chmod 0755 "$dir"
     install_probe "$dir"
     out="$(cd "$dir" && python3 "$dir/vm-input-probe.py" "$@" 2>&1)" || rc=$?
     [ -n "$out" ] && echo "$out"
@@ -1139,7 +1140,6 @@ startpad)
     [ -n "$me" ] && ok "profile $me" || { bad "need a profile"; exit 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; exit 1; }
     dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
-    chmod 0755 "$dir"
     install_probe "$dir"
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe startpad --user "ruya-$me"
@@ -1158,7 +1158,6 @@ twopads)
     [ -n "$me" ] && ok "profile $me" || { bad "need a profile"; exit 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; exit 1; }
     dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
-    chmod 0755 "$dir"
     install_probe "$dir"
     # With the compositor and the shell stopped (RUY-573): the shell's own SetRoute calls (its start,
     # a South press signing a no-PIN profile in) land between the probe's and fail it at random.
@@ -1188,7 +1187,6 @@ players)
     player2=""; case "$out" in 'ssuu "ok" '*) player2="$(echo "$out" | cut -d'"' -f4)" ;; esac
     [ -n "$player2" ] && ok "CreateProfile made $player2 (Check Player)" || { bad "CreateProfile Check Player: $out"; echo "SOME CHECKS FAILED"; exit 1; }
     dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
-    chmod 0755 "$dir"
     install_probe "$dir"
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe players --user "ruya-$me" --other "$player2"
     # RUY-124: the owners file the probe's restart read back is private to ruya-input.
@@ -1223,7 +1221,6 @@ seathold|coop)
         && ok "ruya-inputd journals the shortened hold (RUYA_SEAT_HOLD_SECS=5)" \
         || bad "no 'RUYA_SEAT_HOLD_SECS: a seat is held 5 s' line after the restart"
     dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
-    chmod 0755 "$dir"
     install_probe "$dir"
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe "$mode" --user "ruya-$me" --other "$player2"
     rm -rf "$dir"
@@ -1239,7 +1236,6 @@ useractive)
     [ -n "$me" ] && ok "profile $me" || { bad "need a profile"; exit 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; exit 1; }
     dir="$(mktemp -d /var/tmp/ruya-input-check.XXXXXX)"
-    chmod 0755 "$dir"
     install_probe "$dir"
     echo "--- pad input to a game is announced as activity, at most every 30 s (RUY-588)"
     fresh_activity_gate || exit 1
@@ -1251,7 +1247,6 @@ signals)
     [ -n "$me" ] && ok "profile $me" || { bad "need a profile"; exit 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; exit 1; }
     dir="$(mktemp -d /var/tmp/ruya-input-check.XXXXXX)"
-    chmod 0755 "$dir"
     install_probe "$dir"
     echo "--- Input1's signals reach only root and ruya-shell (RUY-594)"
     fresh_activity_gate || exit 1
@@ -1263,7 +1258,6 @@ guide)
     [ -n "$me" ] && ok "profile $me" || { bad "need a profile"; exit 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; exit 1; }
     dir="$(mktemp -d /var/tmp/ruya-input-check.XXXXXX)"
-    chmod 0755 "$dir"
     install_probe "$dir"
     echo "--- Guide never reaches a game (RUY-11); after a sign-in only player 1's reaches the shell (RUY-38)"
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe guide --user "ruya-$me" --other "$other"
@@ -1274,7 +1268,6 @@ owner)
     [ -n "$me" ] && ok "profile $me" || { bad "need a profile"; exit 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; exit 1; }
     dir="$(mktemp -d /var/tmp/ruya-input-check.XXXXXX)"
-    chmod 0755 "$dir"
     install_probe "$dir"
     echo "--- after a sign-in only player 1's pad navigates; another asks with ForeignInput; SetNavigator flips it (RUY-38)"
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe owner
@@ -1292,8 +1285,12 @@ match)
     dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
     install_probe "$dir"
     echo "--- the pad's motion and touch on the virtual DualSense, read only while a game can use them (RUY-2332)"
+    suid="$(id -u ruya-shell)"
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe motion
     rm -rf "$dir"
+    # The shell sends its route before its first frame: a check that comes next must not have its own route taken away.
+    wait_shell_log '^ruya-shell: ready$' 60 && ok "the shell is back and has sent its route" || bad "the shell did not say 'ruya-shell: ready' within 60 s"
     ;;
 uinput)
     two_profiles

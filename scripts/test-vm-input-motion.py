@@ -9,7 +9,6 @@ import os
 import signal
 import subprocess
 import sys
-import tempfile
 import types
 
 sys.dont_write_bytecode = True
@@ -51,19 +50,31 @@ class Fake:
     THEIRS, OURS = ["/dev/input/event1", "/dev/input/event2"], ["/dev/input/event11", "/dev/input/event12"]
 
     def __init__(self, broken):
-        self.broken, self.matched, self.at, self.now = broken, None, "shell", 0.0
+        self.broken, self.run, self.kind, self.at, self.now = broken, None, None, "shell", 0.0
         self.pad = vm_uhid_pad.DualSense("usb", bytes(6))
         self.entry = self.entry_at_start = True
         self.old, self.old_click, self.plugged, self.left = [], False, True, 0
 
-    def restart(self, matched):
-        self.matched, self.at = matched or self.broken == "stays on", "shell"
-        return self.broken != "no service"
+    def home(self):
+        self.run, self.kind, self.at = None, None, "shell"
+        return "ok"
 
     def seat(self):
-        return "full" if self.broken == "no seat" else "ok"
+        return "full" if self.broken == "no seat" else self.home()
 
-    def route(self, name):
+    def gets(self, pads):
+        self.kind = {"always matched": "match", "never matched": "xbox"}.get(self.broken, pads)
+
+    def prepare(self, pads):
+        self.gets("xbox" if self.broken == "prepares Xbox" else pads)
+        self.run = "prepared"
+        return "failed" if self.broken == "not prepared" else "ok", 1.2 if self.broken == "slow to prepare" else 0.1
+
+    def route(self, name, run=motion.MATCHED):
+        instance, pads = run
+        if self.run != "prepared" and self.run != instance or self.broken == "the last word counts":
+            self.gets(pads)
+        self.run = instance
         if name == "app" and self.at != "app":
             self.old = [] if self.broken == "old touches" else [t for t in self.pad.touches if t]
             self.old_click = self.pad.buttons[2] & 2 and self.broken != "old touches"
@@ -73,8 +84,20 @@ class Fake:
 
     def nodes(self, ours):
         if ours:
-            return self.OURS if self.matched and self.at != "shell" else None
+            return self.OURS if self.matched() else None
         return None if self.broken == "no sensors" else self.THEIRS
+
+    def matched(self):
+        return self.kind == "match"
+
+    def xbox_pad(self):
+        return self.kind == "xbox" or self.broken == "both"
+
+    def uniqs(self):
+        name = "02:52:01:00:00:07"
+        return {"no uniq": [""] * 3, "a node without uniq": [name, name, ""], "another player": [name.replace(":01:", ":02:")] * 3,
+                "two uniqs": [name, name, name[:-1] + "8"], "not our uniq": ["7a:52:01:00:00:07"] * 3,
+                "a node refused": [name, name, "refused EACCES"], "no answer": "runuser: no such user"}.get(self.broken, [name] * 3)
 
     def live(self):
         return self.at == "app" or self.broken == "held moves"
@@ -132,7 +155,7 @@ class Fake:
         found = self.entry or self.broken == "entry stays"
         if self.broken == "looks once":
             found = found and self.entry_at_start
-        return self.at == "app" and self.matched and (found or node != self.THEIRS[0])
+        return self.at == "app" and self.matched() and (found or node != self.THEIRS[0])
 
     def unplug(self):
         self.plugged = False
@@ -174,10 +197,18 @@ def run(broken=None):
 lines = run()
 check("motion passes where the service does as 06 section 5.5 says", len(lines) >= 18 and not [l for l in lines if l.startswith("FAIL")], lines)
 for broken, needle in (
-        ("no service", "does not answer after its restart"),
         ("no seat", "could not be seated: full"),
         ("no sensors", "the stand-in has no motion node"),
         ("not ready", "no virtual DualSense: the pad is not ready"),
+        ("never matched", "no virtual DualSense: ok"),
+        ("both", "a DualSense and an Xbox pad"),
+        ("no uniq", "has to name player 1: ['', '', '']"),
+        ("a node without uniq", "has to name player 1"),
+        ("another player", "has to name player 1"),
+        ("two uniqs", "has to name player 1"),
+        ("not our uniq", "has to name player 1"),
+        ("a node refused", "refused EACCES"),
+        ("no answer", "has to name player 1: runuser"),
         ("reads always", "reads the sensors outside a game"),
         ("scale", "our motion node says"),
         ("no touch", "our touchpad says"),
@@ -201,7 +232,12 @@ for broken, needle in (
         ("not read again", "went, read again, went: [True, False, True]"),
         ("leaves a thread", "(10, 30) threads and descriptors, (11, 30)"),
         ("leaves a descriptor", "(9, 31) threads and descriptors, (9, 32)"),
-        ("stays on", "switched off: ok")):
+        ("always matched", "a game that gets Xbox pads: ok, an Xbox pad: False"),
+        ("reads always", "with an Xbox pad ruya-inputd reads"),
+        ("not prepared", "prepared as matched: failed"),
+        ("slow to prepare", "prepared as matched: ok after 1.20 s"),
+        ("prepares Xbox", "prepared as matched: ok after 0.10 s"),
+        ("the last word counts", "the game's route changed its prepared pad")):
     lines = run(broken)
     check(f"motion FAILS with '{broken}'", any(l.startswith("FAIL") and needle in l for l in lines), [l for l in lines if l.startswith("FAIL")])
 
@@ -222,7 +258,7 @@ check("a frame that never comes is counted", dell.pair(there, ours[:60] + ours[6
 check("nothing read, nothing measured", dell.pair([], []) == ([], 0))
 check("p99 is the nearest rank", [dell.rank(list(range(1, 101)), p) for p in (0.5, 0.99, 1)] == [50, 99, 100])
 fine = [0.2] * 1900
-good = {"a": 1.5, "held": 0.3, "off": 0.2}
+good = {"a": 1.5, "held": 0.3, "xbox": 0.2}
 check("the limits hold", [l[:4] for l in dell.verdict({"a": (fine, 0)}, good)] == ["PASS"] * 4)
 for case, latency, cpu, needle in (
         ("slow", ([0.2] * 1800 + [1.2] * 100, 0), good, "FAIL: a: added latency p99 1.200"),
@@ -234,53 +270,45 @@ for case, latency, cpu, needle in (
     check(f"the measurement FAILS when {case}", len(said) == 1 and needle in said[0], said)
 
 
-# --- everything is put back, wherever it is interrupted: at each systemctl call before it does its work, after it, at
-# every one from there on (a second signal while things are put back), and when it fails ----------------------------
-class Systemd:
-    """systemctl on a console whose shell runs; `how` happens at call number `at`."""
+# --- everything is put back, wherever it is interrupted: at each call to the machine before it does its work, after
+# it, at every one from there on (a second signal while things are put back), and when it fails --------------------
+class Machine:
+    """A console whose shell runs, and vm-input-probe.py on it where every call goes well; `how` happens at call number
+    `at`: one of systemctl, of the bus, of the probe's join, or the end of the stand-in."""
+    SVC = PATH = IFC = VM_CHECK_APP = ""
 
     def __init__(self, at, how):
         self.at, self.how, self.calls = at, how, 0
-        self.shell, self.unit_matched, self.runs_matched = True, False, False
+        self.shell, self.stand_ins = True, 0
 
-    def run(self, argv, check=False, **_kw):
-        assert argv[0] == "systemctl" and check, argv
+    def called(self, act=lambda: None, said=None):
         self.calls += 1
         now = self.calls == self.at or self.how == "again and again" and self.calls > self.at > 0
         if now and self.how == "fails":
-            raise subprocess.CalledProcessError(1, argv)
+            raise OSError("the call failed")
         if now and self.how != "after":
             signal.raise_signal(signal.SIGTERM)
-        if argv[1:] == ["daemon-reload"]:
-            self.unit_matched = os.path.exists(motion.DROP_IN)
-        elif argv[1:] == ["restart", "ruya-inputd"]:
-            self.runs_matched = self.unit_matched
-        else:
-            assert argv[1] in ("stop", "start") and argv[2] == "ruya-compositor@tty1", argv
-            self.shell = argv[1] == "start"
+        act()
         if now and self.how == "after":
             signal.raise_signal(signal.SIGTERM)
+        return said
+
+    def systemctl(self, argv, check=False, **_kw):
+        assert argv[0] == "systemctl" and check and argv[1] in ("stop", "start") and argv[2] == "ruya-compositor@tty1", argv
+        self.called(lambda: setattr(self, "shell", argv[1] == "start"))
 
     def as_before(self):
-        return (self.shell, self.unit_matched, self.runs_matched, os.path.exists(motion.DROP_IN)) == (True, False, False, False)
+        return (self.shell, self.stand_ins) == (True, 0)
 
-
-class Probe:
-    """vm-input-probe.py where every call goes well."""
-    SVC = PATH = IFC = VM_CHECK_APP = ""
-
-    class Bus:
-        def call(self, *_a):
-            return "ok"
-
-        def close(self):
-            pass
+    def Bus(self):  # noqa: N802 - the probe's class
+        return types.SimpleNamespace(call=lambda *_a: self.called(said="ok"), close=lambda: None)
 
     def uhid_stand_in(self, *_a, **_kw):
-        return types.SimpleNamespace(pad=None, close=lambda: None)
+        self.stand_ins += 1
+        return types.SimpleNamespace(pad=None, close=lambda: self.called(lambda: setattr(self, "stand_ins", 0)))
 
     def join_by_name(self, *_a):
-        return "ok", 1
+        return self.called(said=("ok", 1))
 
     def devices(self):
         return [{"name": motion.NAME, "routed": True}]
@@ -289,47 +317,46 @@ class Probe:
         return fn()
 
 
-def twice(c, _expect):
-    c.restart(True)
-    c.restart(False)
+def played(c, _expect):
+    c.seat()
+    c.route("app")
+    c.route("app", motion.XBOX)
 
 
-def measured():
+def measured(machine):
     with motion.putting_back() as undo:
-        dell.measure(Probe(), "p5", undo)
+        dell.measure(machine, "p5", undo)
 
 
-real, tmp = subprocess.run, tempfile.TemporaryDirectory()
-motion.DROP_IN = os.path.join(tmp.name, "drop-in", "90.conf")
+real = subprocess.run
 motion.Console.nodes = lambda self, ours: ["ours" if ours else "theirs"] * 2
 motion.Console.frames = lambda self, nodes, seconds: ([], [])
-motion.check, dell.core_percent, dell.time = twice, lambda _s: 1.0, types.SimpleNamespace(sleep=lambda _s: None)
-for name, act in (("dell-motion-latency.py", measured),
-                  ("the step motion", lambda: motion.run(Probe(), types.SimpleNamespace(profile="p1")))):
+motion.check, dell.core_percent, dell.time = played, lambda _s: 1.0, types.SimpleNamespace(sleep=lambda _s: None)
+for name, act, undone in (("dell-motion-latency.py", measured, 2),
+                          ("the step motion", lambda machine: motion.run(machine, types.SimpleNamespace(profile="p1")), 1)):
     def play(at, how):
-        systemd = Systemd(at, how)
-        subprocess.run = systemd.run
+        machine = Machine(at, how)
+        subprocess.run = machine.systemctl
         try:
             with contextlib.redirect_stdout(io.StringIO()):
-                act()
-            return systemd, None
-        except (SystemExit, subprocess.CalledProcessError) as err:
-            return systemd, err
+                act(machine)
+            return machine, None
+        except (SystemExit, OSError) as err:
+            return machine, err
         finally:
             subprocess.run = real
     whole, err = play(0, "")
-    check(f"{name}: a whole run puts everything back", err is None and whole.as_before() and whole.calls >= 6, (err, whole.__dict__))
-    undoing = whole.calls - (3 if act is measured else 2)   # the last calls are the putting back itself
+    check(f"{name}: a whole run puts everything back", err is None and whole.as_before() and whole.calls >= 5, (err, whole.__dict__))
+    undoing = whole.calls - undone   # the last calls are the putting back itself
     for how in ("before", "after", "again and again", "fails"):
         bad = []
         for at in range(1, (undoing if how == "fails" else whole.calls) + 1):
-            systemd, err = play(at, how)
-            if not systemd.as_before() or (err is None) == (at <= undoing):
-                bad.append((at, repr(err), systemd.__dict__))
+            machine, err = play(at, how)
+            if not machine.as_before() or (err is None) == (at <= undoing):
+                bad.append((at, repr(err), machine.__dict__))
         check(f"{name}: put back when interrupted at any of its calls ({how})", not bad, bad)
     _, err = play(whole.calls, "fails")
     check(f"{name}: says so when something could not be put back", "not everything was put back" in str(err), err)
-tmp.cleanup()
 
 # A signal in the moment between the end of the block and the steps.
 done, set_handler = [], signal.signal

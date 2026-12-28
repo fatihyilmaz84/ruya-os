@@ -43,6 +43,9 @@ QtObject {
     property string appId: ""
     // The app in front is frozen (the Hub paused it; a Thaw may be on its way).
     property bool frozen: false
+    // Which pads an app gets, sent with every route that names one (Input1.SetRoute): "xbox" or "match".
+    // Input keeps the first answer for the app's run.
+    property string pads: "xbox"
     // Something of the shell covers the app and takes the keys (the Hub, a system dialog, the saver).
     property bool overlay: false
     // A game whose pads outlive the screen (RUY-611), used with no app in front: Session1's instance and
@@ -90,14 +93,16 @@ QtObject {
                                        : windowHold ? sentAppId : routeInstance !== "" ? appId : ""
     readonly property string routeProfile: route === "locked" ? "" : profile
 
-    readonly property string request: route + "|" + routeInstance + "|" + routeAppId + "|" + routeProfile
+    readonly property string routePads: routeInstance !== "" ? pads : ""
+
+    readonly property string request: route + "|" + routeInstance + "|" + routeAppId + "|" + routeProfile + "|" + routePads
 
     function send() {
         sentRoute = route
         sentInstance = routeInstance
         sentAppId = routeAppId
         sentProfile = routeProfile
-        Input.setRoute(route, routeInstance, routeAppId, routeProfile)
+        Input.setRoute(route, routeInstance, routeAppId, routeProfile, routePads)
     }
 
     onRequestChanged: Qt.callLater(router.send)

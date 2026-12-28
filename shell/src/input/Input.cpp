@@ -748,9 +748,11 @@ void Input::mockSetProfileStatus(const QString &method, const QString &status)
         mock->setProfileStatus(method, status);
 }
 
-void Input::setRoute(const QString &route, const QString &instance, const QString &appId, const QString &profile)
+void Input::setRoute(const QString &route, const QString &instance, const QString &appId, const QString &profile,
+                     const QString &pads)
 {
-    const bool same = route == m_route && instance == m_instance && appId == m_appId && profile == m_profile;
+    const bool same = route == m_route && instance == m_instance && appId == m_appId && profile == m_profile
+                      && pads == m_padChoice;
     // The same route again: nothing to do while its call is on its way or was answered "ok"; a
     // failed or refused one is sent again.
     if (same && (m_status.isEmpty() || m_status == QLatin1String("ok")))
@@ -761,6 +763,7 @@ void Input::setRoute(const QString &route, const QString &instance, const QStrin
         m_instance = instance;
         m_appId = appId;
         m_profile = profile;
+        m_padChoice = pads;
         emit routeChanged();
         if (profileChanged) {
             // The service drops its navigator with the profile (RUY-38).
@@ -776,7 +779,7 @@ void Input::setRoute(const QString &route, const QString &instance, const QStrin
     send();
 }
 
-void Input::preparePads(const QString &appId, const QString &profile)
+void Input::preparePads(const QString &appId, const QString &profile, const QString &pads)
 {
     const quint64 token = ++m_nextPrepare;
     auto *timer = new QTimer(this);
@@ -792,7 +795,7 @@ void Input::preparePads(const QString &appId, const QString &profile)
     });
     m_prepares.insert(token, Prepare{appId, profile, timer});
     timer->start();
-    m_backend->preparePads(token, appId, profile);
+    m_backend->preparePads(token, appId, profile, pads);
 }
 
 void Input::endPrepare(quint64 token, const QString &status)
@@ -844,7 +847,7 @@ void Input::send()
         m_status.clear();
         emit statusChanged();
     }
-    m_backend->setRoute(m_route, m_instance, m_appId, m_profile);
+    m_backend->setRoute(m_route, m_instance, m_appId, m_profile, m_padChoice);
 }
 
 QVariantList Input::mockCalls() const

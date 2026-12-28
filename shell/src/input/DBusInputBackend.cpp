@@ -139,11 +139,11 @@ DBusInputBackend::DBusInputBackend(QObject *parent)
 }
 
 void DBusInputBackend::setRoute(const QString &route, const QString &instance, const QString &appId,
-                                const QString &profile)
+                                const QString &profile, const QString &pads)
 {
     const quint64 request = beginRoute();
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("SetRoute"));
-    msg << route << instance << appId << profile;
+    msg << route << instance << appId << profile << pads;
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request, route](QDBusPendingCallWatcher *w) {
         w->deleteLater();
@@ -157,10 +157,10 @@ void DBusInputBackend::setRoute(const QString &route, const QString &instance, c
     });
 }
 
-void DBusInputBackend::preparePads(quint64 token, const QString &appId, const QString &profile)
+void DBusInputBackend::preparePads(quint64 token, const QString &appId, const QString &profile, const QString &pads)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("PreparePads"));
-    msg << appId << profile;
+    msg << appId << profile << pads;
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token, appId](QDBusPendingCallWatcher *w) {
         w->deleteLater();

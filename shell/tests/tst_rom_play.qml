@@ -486,6 +486,7 @@ Item {
             // A second PlayWith would have been asked at once and answered before the pads were prepared.
             compare(answeredSpy.count, 1, "one PlayWith")
             compare(preparedSpy.count, 1, "one PreparePads")
+            compare(Input.mockPrepareCalls().slice(-1)[0].pads, "xbox")
             compare(itemSpy.count, 1, "one LaunchItem")
         }
 

@@ -13,8 +13,11 @@
 //!   lightbar, player lights, speaker, microphone: hidraw, T-373) are never `driver`.
 //! - `available` needs the part to be usable now: a node that exists but does not open, or a
 //!   battery that does not report, is not available. A missing node is neither.
-//! - `output`: the Xbox 360-style virtual pad (RUY-3) carries buttons, sticks, analog triggers,
-//!   the D-pad and rumble; nothing else.
+//! - `output` follows the virtual pad the device has now (`with_output`, RUY-2339): the Xbox 360-style
+//!   one carries buttons, sticks, analog triggers, the D-pad and rumble; the DualSense motion and
+//!   touch too. No virtual pad counts as the Xbox one.
+
+use crate::pad::PadKind;
 
 /// Every capability name, in descriptor order (api/dbus/org.ruyaos.Input1.xml).
 pub const NAMES: [&str; 15] = [
@@ -35,8 +38,14 @@ pub const NAMES: [&str; 15] = [
     "battery",
 ];
 
-/// What the Xbox 360-style virtual pad can carry.
-const VIRTUAL_OUTPUT: [&str; 5] = ["buttons", "sticks", "analog_triggers", "dpad", "rumble"];
+/// Whether a virtual pad of `kind` can carry the capability `name`.
+fn carries(kind: PadKind, name: &str) -> bool {
+    match name {
+        "buttons" | "sticks" | "analog_triggers" | "dpad" | "rumble" => true,
+        "gyro" | "accelerometer" | "touchpad" => kind == PadKind::DualSense,
+        _ => false,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Capability {
@@ -147,7 +156,15 @@ pub fn model(vendor: u16, product: u16) -> Option<&'static [&'static str]> {
     })
 }
 
-/// The descriptor of one device: every name of `NAMES`, in that order.
+/// The descriptor `caps` of a device whose virtual pad is of `kind`.
+pub fn with_output(mut caps: Vec<Capability>, kind: PadKind) -> Vec<Capability> {
+    for c in &mut caps {
+        c.output = c.available && carries(kind, c.name);
+    }
+    caps
+}
+
+/// The descriptor of one device without a virtual pad: every name of `NAMES`, in that order.
 pub fn describe(model: Option<&[&str]>, probe: &Probe) -> Vec<Capability> {
     NAMES
         .iter()
@@ -170,7 +187,7 @@ pub fn describe(model: Option<&[&str]>, probe: &Probe) -> Vec<Capability> {
                 hardware,
                 driver,
                 available,
-                output: available && VIRTUAL_OUTPUT.contains(&name),
+                output: available && carries(PadKind::Xbox360, name),
             }
         })
         .collect()
@@ -278,6 +295,41 @@ mod tests {
             let c = cap(&ds, name);
             assert!(c.available && !c.output, "{name}: {c:?}");
         }
+    }
+
+    #[test]
+    fn a_dualsense_passes_motion_and_touch_on_where_the_pad_has_them() {
+        let outputs = |probe: &Probe, kind| -> Vec<&str> {
+            let caps = with_output(describe(model(0x054c, 0x0ce6), probe), kind);
+            caps.iter().filter(|c| c.output).map(|c| c.name).collect()
+        };
+        let plain = ["buttons", "sticks", "analog_triggers", "dpad", "rumble"];
+        assert_eq!(
+            outputs(&full_pad(), PadKind::DualSense),
+            [
+                "buttons",
+                "sticks",
+                "analog_triggers",
+                "dpad",
+                "gyro",
+                "accelerometer",
+                "touchpad",
+                "rumble"
+            ]
+        );
+        // A sensor node that does not open is passed on by no pad.
+        let shut = Probe {
+            motion: Part::Present,
+            touchpad: Part::Missing,
+            ..full_pad()
+        };
+        assert_eq!(outputs(&shut, PadKind::DualSense), plain);
+        // Back on an Xbox pad nothing of it stays.
+        let ds = with_output(describe(None, &full_pad()), PadKind::DualSense);
+        assert_eq!(
+            with_output(ds, PadKind::Xbox360),
+            describe(None, &full_pad())
+        );
     }
 
     #[test]

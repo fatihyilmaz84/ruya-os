@@ -1,14 +1,15 @@
 """Motion and touch of a physical pad on the virtual DualSense (RUY-2332, 06-input.md section 5.5): the step
 `motion` of vm-input-probe.py (vm-input-check.sh match runs it), and what dell-motion-latency.py shares with it.
 
-A stand-in DualSense that root vouches for (vm_uhid_pad.py) plays the physical pad; ruya-inputd runs with
-RUYA_MATCH_PADS=1 from a drop-in in /run meanwhile and is restarted without it at the end. `check` judges;
+A stand-in DualSense that root vouches for (vm_uhid_pad.py) plays the physical pad, in games that get matched pads
+and in one that gets Xbox pads (RUY-2339): the check says which with each route, as the shell does. `check` judges;
 everything it knows of the machine comes through a Console, which test-vm-input-motion.py replaces. The shell and
 the compositor must be stopped: the check sets the route itself. Copy this file next to vm-input-probe.py.
 """
 import contextlib
 import fcntl
 import os
+import re
 import select
 import signal
 import struct
@@ -19,8 +20,10 @@ NAME = "RuyaOS Check Motion Pad"
 PHYS = "vm-check/motion"
 MAC = "02:52:59:23:32:01"
 OUR_PHYS = "ruya-input/pad1"
-DROP_IN = "/run/systemd/system/ruya-inputd.service.d/90-check-match-pads.conf"
-INSTANCE = "vm-check-motion"
+# The runs of the check's one app: the instance, and the pads its caller asks for.
+MATCHED, XBOX, PREPARED = ("vm-check-motion", "match"), ("vm-check-motion-xbox", "xbox"), ("vm-check-motion-prepared", "xbox")
+# How long the shell waits for PreparePads (Input.h, prepareWaitMs).
+PREPARE_S = 1
 
 EV_SYN, EV_ABS, EV_MSC, MSC_TIMESTAMP, BTN_LEFT, ABS_MT_TRACKING_ID = 0, 3, 4, 5, 0x110, 0x39
 KEY_BYTES = 96
@@ -103,31 +106,29 @@ class Console:
         self.pull()
         self.bus.close()
 
-    def restart(self, matched):
-        """ruya-inputd again, with matched pads or as the image has it; whether it answers."""
-        if matched:
-            os.makedirs(os.path.dirname(DROP_IN), exist_ok=True)
-            with open(DROP_IN, "w") as f:
-                f.write("[Service]\nEnvironment=RUYA_MATCH_PADS=1\n")
-        else:
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(DROP_IN)
-        subprocess.run(["systemctl", "daemon-reload"], check=True)
-        subprocess.run(["systemctl", "restart", "ruya-inputd"], check=True)
-        return self.probe.wait_for(lambda: self.probe.devices() is not None, 10)
+    def home(self):
+        """No game: its pads go."""
+        return self.set_route("shell", "", "", "")
 
     def seat(self):
         """The profile signs in and the stand-in is its player 1."""
-        said = self.set_route("shell", "", "")
+        said = self.home()
         return self.probe.join_by_name(self.bus, NAME, self.profile, 10)[0] if said == "ok" else said
 
-    def set_route(self, route, instance, app):
+    def set_route(self, route, instance, app, pads):
         p = self.probe
-        return self.bus.call(p.SVC, p.PATH, p.IFC, "SetRoute", [route, instance, app, self.profile])
+        return self.bus.call(p.SVC, p.PATH, p.IFC, "SetRoute", [route, instance, app, self.profile, pads])
 
-    def route(self, route):
-        """`app` or `overlay` over the check's one app; for `app` also until its pad is ready."""
-        said = self.set_route(route, INSTANCE, self.probe.VM_CHECK_APP)
+    def prepare(self, pads):
+        """The answer to PreparePads for the check's app, and after how many seconds."""
+        p, start = self.probe, time.monotonic()
+        said = self.bus.call(p.SVC, p.PATH, p.IFC, "PreparePads", [p.VM_CHECK_APP, self.profile, pads])
+        return said, time.monotonic() - start
+
+    def route(self, route, run=MATCHED):
+        """`app` or `overlay` over a run of the check's app; for `app` also until its pad is ready."""
+        instance, pads = run
+        said = self.set_route(route, instance, self.probe.VM_CHECK_APP, pads)
         if said == "ok" and route == "app":
             ready = lambda: any(d.get("name") == NAME and d.get("routed") for d in (self.probe.devices() or []))
             return "ok" if self.probe.wait_for(ready, 5) else "the pad is not ready"
@@ -140,6 +141,17 @@ class Console:
         named = [next((node for node, name in found if name.endswith(end) and "/event" in node), None)
                  for end in ("Motion Sensors", "Touchpad")]
         return named if all(named) else None
+
+    def xbox_pad(self):
+        """Whether player 1 has an Xbox pad: a node whose phys is that player's."""
+        return self.probe.node_by("phys", OUR_PHYS)[0] is not None
+
+    def uniqs(self):
+        """What the game's user reads as the uniq of each node of our DualSense that a game gets."""
+        import vm_uhid_pad
+        found = [n for hid in vm_uhid_pad.hid_devices(OUR_PHYS) for n in vm_uhid_pad.nodes_of(hid)]
+        nodes = [node for node, name in found if "/event" in node and not name.endswith("Headset Jack")]
+        return self.probe.answer_as(f"ruya-{self.profile}", "uniq", *nodes) if nodes else []
 
     def motion(self, node):
         """Acceleration and turn rate, x y z each, as the node has them now."""
@@ -186,6 +198,23 @@ class Console:
         time.sleep(seconds)
 
 
+def uniq_of(probe, node):
+    """EVIOCGUNIQ; "" for a node without one."""
+    buf = bytearray(64)
+    with open(node, "rb", buffering=0) as f:
+        try:
+            fcntl.ioctl(f.fileno(), probe.ioc_read(0x08, len(buf)), buf)
+        except FileNotFoundError:   # ENOENT: the driver set none
+            return ""
+    return bytes(buf).split(b"\0")[0].decode("ascii", "replace")
+
+
+def player_of(uniq):
+    """The player a matched pad's uniq names (06 section 5.5); None when it names none."""
+    found = re.fullmatch(r"02:52:([0-9a-f]{2})(:[0-9a-f]{2}){3}", uniq)
+    return int(found[1], 16) if found else None
+
+
 def mt_slots(probe, fd, code):
     buf = bytearray(struct.pack("3i", code, 0, 0))
     fcntl.ioctl(fd, probe.ioc_read(0x0A, len(buf)), buf)
@@ -221,8 +250,6 @@ def steps(clocks):
 
 def check(c, expect):
     """Runs the step on the console `c`; `expect(cond, good, wrong)` prints one line."""
-    if not expect(c.restart(True), "ruya-inputd runs with matched pads", "ruya-inputd does not answer after its restart"):
-        return
     said = c.seat()
     if not expect(said == "ok", "the stand-in is player 1", f"the stand-in could not be seated: {said}"):
         return
@@ -235,6 +262,12 @@ def check(c, expect):
     ours = c.nodes(ours=True)
     if not expect(said == "ok" and ours, f"the game has a DualSense with both nodes: {ours}", f"no virtual DualSense: {said}, {ours}"):
         return
+
+    expect(not c.xbox_pad(), "and no Xbox pad beside it", "the player has a DualSense and an Xbox pad")
+    uniqs = c.uniqs()
+    named = isinstance(uniqs, list) and len(uniqs) == 3 and len(set(uniqs)) == 1 and player_of(uniqs[0]) == 1
+    expect(named, f"its three nodes tell the game's user that it is player 1's: uniq {uniqs[0] if named else None}",
+           f"the uniq that the game's user reads of its nodes, which has to name player 1: {uniqs}")
 
     def shows(want, seconds=3):
         return c.within(seconds, lambda: c.motion(ours[0]) == want)
@@ -301,11 +334,20 @@ def check(c, expect):
            f"a pad that goes in the game (went, read again, went: {seen}): {first} threads and descriptors, {c.load()} after the second time")
     c.plug()
 
-    c.restart(False)
-    said = c.seat()
-    said = c.route("app") if said == "ok" else said
-    expect(said == "ok" and not c.nodes(ours=True), "switched off the game has the Xbox pad", f"switched off: {said}, {c.nodes(ours=True)}")
-    expect(not any(map(c.reads, theirs)), "switched off ruya-inputd opens no sensor node", "switched off ruya-inputd reads the pad's sensors")
+    said = c.route("app", XBOX)
+    theirs = c.nodes(ours=False) or []
+    expect(said == "ok" and c.xbox_pad() and not c.nodes(ours=True), "a game that gets Xbox pads has one and no DualSense",
+           f"a game that gets Xbox pads: {said}, an Xbox pad: {c.xbox_pad()}, a DualSense: {c.nodes(ours=True)}")
+    expect(theirs and not any(map(c.reads, theirs)), "and ruya-inputd opens no sensor node", f"with an Xbox pad ruya-inputd reads the pad's sensors ({theirs})")
+
+    c.home()
+    said, took = c.prepare("match")
+    ours = c.nodes(ours=True)
+    expect(said == "ok" and ours and took < PREPARE_S, f"a DualSense is ready before the game, after {took:.2f} s",
+           f"prepared as matched: {said} after {took:.2f} s of the {PREPARE_S} s the shell waits, {ours}")
+    said = c.route("app", PREPARED)
+    expect(said == "ok" and ours and c.nodes(ours=True) == ours and not c.xbox_pad(), "the game keeps it, whatever its route says",
+           f"the game's route changed its prepared pad: {said}, {c.nodes(ours=True)} after {ours}, an Xbox pad: {c.xbox_pad()}")
 
 
 def run(probe, args):
@@ -320,6 +362,6 @@ def run(probe, args):
 
     with putting_back() as undo:
         c = Console(probe, args.profile)
-        undo += [c.close, lambda: c.restart(False)]
+        undo.append(c.close)
         check(c, expect)
     return fails
