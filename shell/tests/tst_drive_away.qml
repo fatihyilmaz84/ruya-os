@@ -102,6 +102,7 @@ Item {
             GameData.mockFault("")
             GameData.mockReplyDelay(0)
             Storage.mockHoldEject(false)
+            Storage.mockHoldPowerOff(false)
             DeviceSettings.language = "en"
             Display.setUiScale(0)
             host.width = 1280
@@ -489,13 +490,25 @@ Item {
         }
 
         // ---- an eject is no pull ----------------------------------------------------------------------------------------------
-        function test_an_eject_is_no_pull_data() { return [{ tag: "the answer first" }, { tag: "the drive first" }] }
+        function test_an_eject_is_no_pull_data() {
+            return [{ tag: "the answer first" }, { tag: "the drive first" }, { tag: "a power-off past the deadline" }]
+        }
         function test_an_eject_is_no_pull(data) {
             start()
             if (data.tag === "the drive first")
                 Storage.mockHoldEject(true)
+            const slow = data.tag === "a power-off past the deadline"
+            Storage.mockHoldPowerOff(slow)
             GameDriveAway.eject("vol-stick")
             tryVerify(() => ejects() === 1, 3000)
+            if (slow) {
+                tryVerify(() => Storage.volumes.some(v => v.id === "vol-stick" && !v.mounted))
+                Storage.mockExpireEjects()          // the shell gave up; the service did not
+                tryCompare(ejectedSpy, "count", 1, 3000)
+                quiet()
+                compare(said, ["Could not eject SANDISK.|"])
+                Storage.mockHoldPowerOff(false)
+            }
             if (data.tag === "the drive first") {
                 pull()
                 quiet()

@@ -90,6 +90,10 @@ public:
     // While held, eject() is counted but unanswered (an unmount takes seconds) until released.
     void holdEject(bool hold);
     int ejectCalls() const { return m_ejectCalls; }
+    // While held, eject() stops after the unmount: the drive is listed unmounted and unanswered until released. expireEjects()
+    // answers it "failed" meanwhile, as the caller's deadline does; the power-off then answers nothing.
+    void holdPowerOff(bool hold);
+    void expireEjects();
     // saveReport(): the files of the last call that was accepted (what the service would have
     // written), how many calls there were, and a status that the next calls answer instead of "ok".
     QMap<QString, QString> savedFiles() const { return m_saved; }
@@ -105,12 +109,14 @@ private:
     struct Entry
     {
         StorageVolume vol;
+        StorageVolume beforeEject; // as it was before the last eject's unmount
         bool present = false;
         bool busy = false;
     };
 
     void initState();
     void doEject(const QString &id);
+    QString powerOff(const QString &id); // the second step of doEject: its status
     void publish(int delayMs = 0);
     void publishUsage(int delayMs = 0);
     void publishScan(const QString &id, int delayMs = 0);
@@ -132,6 +138,9 @@ private:
     QTimer m_plugTimer;
     bool m_holdEject = false;
     bool m_failPowerOff = false;
+    bool m_holdPowerOff = false;
+    bool m_ejectExpired = false;
+    QStringList m_heldPowerOffs;
     QStringList m_heldEjects;
     int m_ejectCalls = 0;
     QMap<QString, QString> m_saved;

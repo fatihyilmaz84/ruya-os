@@ -821,7 +821,9 @@
 
     <!--
       Unmount and power off a removable volume. Answers when done or failed. See the status
-      strings in the header; a volume that is "busy" stays as it was.
+      strings in the header; a volume that is "busy" stays as it was. The power-off can take longer than
+      a caller waits: after the unmount and before it, the drive's volumes are listed unmounted
+      (VolumesChanged).
     -->
     <method name="Eject">
       <arg name="id" type="s" direction="in"/>

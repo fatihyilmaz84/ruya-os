@@ -400,25 +400,64 @@ void MockStorageBackend::doEject(const QString &id)
     } else if (m_entries.at(at).busy) {
         status = QStringLiteral("busy");
     } else {
-        // Ejecting powers the drive off: all its partitions go. A card's reader has no power to cut: it stays, unmounted.
+        // As the service: the drive is listed unmounted, then powered off.
         const QString drive = m_entries.at(at).vol.drive;
         for (Entry &e : m_entries) {
             if (e.vol.drive != drive)
                 continue;
-            if (drive == QLatin1String(CardDrive) || m_failPowerOff) {
-                e.vol.mounted = false;
-                e.vol.mountPoint.clear();
-                e.vol.freeBytes = 0;
-            } else {
-                e.present = false;
-            }
+            e.beforeEject = e.vol;
+            e.vol.mounted = false;
+            e.vol.mountPoint.clear();
+            e.vol.freeBytes = 0;
         }
         dropScans(drive);
         publish();
-        if (m_failPowerOff)
-            status = QStringLiteral("failed");
+        if (m_holdPowerOff) {
+            m_heldPowerOffs.append(id);
+            return;
+        }
+        status = powerOff(id);
     }
     answer(QStringLiteral("eject"), id, status);
+}
+
+// All the drive's partitions go. A card's reader has no power to cut: it stays, unmounted.
+QString MockStorageBackend::powerOff(const QString &id)
+{
+    if (m_failPowerOff)
+        return QStringLiteral("failed");
+    const QString drive = m_entries.at(indexOf(id)).vol.drive;
+    if (drive != QLatin1String(CardDrive)) {
+        for (Entry &e : m_entries) {
+            if (e.vol.drive != drive)
+                continue;
+            e.present = false;
+            e.vol = e.beforeEject; // plugged in again it is mounted again
+        }
+        publish();
+    }
+    return QStringLiteral("ok");
+}
+
+void MockStorageBackend::holdPowerOff(bool hold)
+{
+    m_holdPowerOff = hold;
+    if (hold)
+        return;
+    const QStringList held = std::exchange(m_heldPowerOffs, {});
+    for (const QString &id : held) {
+        const QString status = powerOff(id);
+        if (!m_ejectExpired)
+            answer(QStringLiteral("eject"), id, status);
+    }
+    m_ejectExpired = false;
+}
+
+void MockStorageBackend::expireEjects()
+{
+    m_ejectExpired = true;
+    for (const QString &id : std::as_const(m_heldPowerOffs))
+        answer(QStringLiteral("eject"), id, QStringLiteral("failed"));
 }
 
 void MockStorageBackend::plugStick()
@@ -513,6 +552,9 @@ void MockStorageBackend::initState()
     m_holdEject = false;
     m_failPowerOff = false;
     m_heldEjects.clear();
+    m_holdPowerOff = false;
+    m_ejectExpired = false;
+    m_heldPowerOffs.clear();
     m_ejectCalls = 0;
     m_saved.clear();
     m_saveCalls = 0;

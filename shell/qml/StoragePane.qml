@@ -228,13 +228,21 @@ SettingsPane {
         const out = []
         for (const d of shownDrives()) {
             const v = d.volume
+            // A drive that is being ejected is listed unmounted while it is powered off: its rows stay as they were until the
+            // eject is over. Rows that are built only then say no state.
+            const powerOff = v !== null && !v.mounted && GameDriveAway.leaving(v.id)
+            const kept = powerOff ? rowKeys().filter(k => k === "drive:" + d.key || k.startsWith("scan:" + d.key + ":")) : []
+            if (kept.length > 0) {
+                out.push(...kept.map(k => ({ rowKey: k, keep: true })))
+                continue
+            }
             const row = { rowKey: "drive:" + d.key, sub: "", volId: d.id, locId: d.location, briefName: "", briefDetail: "", fraction: -1 }
             // Under a drive with games that can't be played now: away, or ejected and still listed.
             const plugIn = GameDriveText.gamesOn(GameDrives.record(d.location)) > 0 ? qsTr("Plug it in to play them", "Under a drive with games that is not connected") : ""
             if (v)
                 out.push(Object.assign(row, { entryKind: "volume", name: v.label, removable: v.removable, mounted: v.mounted,
-                                              briefDetail: d.location !== "" && !v.mounted ? plugIn : volumeBrief(v.filesystem, v.mounted, v.readOnly, v.freeBytes),
-                                              valueText: volumeValue(v.filesystem, v.mounted, v.readOnly, v.freeBytes, v.sizeBytes) }))
+                                              briefDetail: powerOff ? "" : d.location !== "" && !v.mounted ? plugIn : volumeBrief(v.filesystem, v.mounted, v.readOnly, v.freeBytes),
+                                              valueText: powerOff ? "" : volumeValue(v.filesystem, v.mounted, v.readOnly, v.freeBytes, v.sizeBytes) }))
             else
                 out.push(Object.assign(row, { entryKind: "away", name: driveLabel(d.location), removable: true, mounted: false,
                                               briefDetail: plugIn, valueText: qsTr("Not connected") }))
@@ -249,6 +257,10 @@ SettingsPane {
     // The name of a drive with games: its label now, or the one it had when it was added.
     function driveLabel(location) {
         return GameDrives.nameOf(location)
+    }
+
+    function rowKeys() {
+        return Array.from({ length: rowModel.count }, (_, i) => rowModel.get(i).rowKey)
     }
 
     function syncRows() {
@@ -272,7 +284,8 @@ SettingsPane {
             if (at < 0) {
                 rowModel.insert(i, list[i])
             } else {
-                rowModel.set(at, list[i])
+                if (!list[i].keep)
+                    rowModel.set(at, list[i])
                 if (at !== i)
                     rowModel.move(at, i, 1)
             }
@@ -584,6 +597,7 @@ SettingsPane {
         function onEjectsChanged() {
             if (GameDriveAway.leaving(pane.scanPending))
                 pane.scanPending = ""
+            pane.syncRows()             // one that stayed, or a card in its reader, says its state now
             pane.pumpScan(false)        // one that stayed after all: its numbers are wanted again
         }
     }
@@ -699,11 +713,11 @@ SettingsPane {
             readonly property string rowMode: {
                 if (entryKind === "scan")
                     return sub === "result" ? "result" : "scan"
+                if (GameDriveAway.leaving(volId))
+                    return "ejecting"
                 if (!mounted)
                     return locId !== "" ? "away" : "unmounted"
-                if (!removable)
-                    return "fixed"
-                return GameDriveAway.leaving(volId) ? "ejecting" : "menu"
+                return removable ? "menu" : "fixed"
             }
             // A fact has no hint for A; every other mode is a row A acts on.
             kind: rowMode === "result" ? "page" : rowMode === "unmounted" || rowMode === "menu" || rowMode === "away" ? "item" : "info"

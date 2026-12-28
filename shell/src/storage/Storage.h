@@ -120,6 +120,10 @@ public:
     // eject() calls since the last reset; mockRepublish publishes the unchanged list again.
     Q_INVOKABLE void mockHoldEject(bool hold);
     Q_INVOKABLE int mockEjectCalls() const;
+    // While held, eject() stops between the unmount and the power-off; mockExpireEjects answers it "failed" meanwhile, as the
+    // shell's deadline does.
+    Q_INVOKABLE void mockHoldPowerOff(bool hold);
+    Q_INVOKABLE void mockExpireEjects();
     // saveReport() with the mock: the files of the last accepted call (name -> text), the number of
     // calls, and a status that later calls answer instead of "ok" ("" = "ok"). Reset by mockReset.
     Q_INVOKABLE QVariantMap mockSavedFiles() const;

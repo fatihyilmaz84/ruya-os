@@ -459,8 +459,10 @@ impl<U: Udisks> Storage<U> {
     }
 
     /// Unmounts the volume (and the other mounted partitions of its drive, which go away with
-    /// it) and powers the drive off.
-    pub fn eject(&self, id: &str) -> Status {
+    /// it) and powers the drive off. A power-off can take longer than a caller waits, so between the
+    /// two the drive is listed unmounted and `unmounted` is called, if that changed the list. `ops`
+    /// stays held: a refresh in between would mount the drive again.
+    pub fn eject(&self, id: &str, unmounted: impl FnOnce()) -> Status {
         if id.is_empty() {
             return Status::Invalid;
         }
@@ -500,6 +502,9 @@ impl<U: Udisks> Storage<U> {
             Err(UnmountError::Busy) => return Status::Busy,
             Err(UnmountError::Failed(_)) => return Status::Failed,
         }
+        if self.publish_unmounted(&drive) {
+            unmounted();
+        }
         match self.udisks.power_off(id) {
             Ok(()) => Status::Ok,
             Err(err) => {
@@ -507,6 +512,17 @@ impl<U: Udisks> Storage<U> {
                 Status::Failed
             }
         }
+    }
+
+    /// Lists the volumes of `drive` as unmounted; whether that changed the list.
+    fn publish_unmounted(&self, drive: &str) -> bool {
+        let mut state = self.state_lock();
+        let mut changed = false;
+        for volume in state.list.iter_mut().filter(|v| v.drive == drive) {
+            changed |= volume.mounted;
+            *volume = volume.unmounted();
+        }
+        changed
     }
 
     /// Unmounts all of them or none: when one cannot be, those before it are mounted again.
@@ -602,6 +618,7 @@ struct FakeInner {
     then: Vec<(String, Hook)>,
     erase_error: Option<EraseError>,
     make_error: bool,
+    power_off_error: bool,
     no_exfat: bool,
 }
 
@@ -675,6 +692,10 @@ impl FakeUdisks {
         self.inner().make_error = true;
     }
 
+    pub fn fail_power_off(&self) {
+        self.inner().power_off_error = true;
+    }
+
     pub fn without_exfat(&self) {
         self.inner().no_exfat = true;
     }
@@ -735,8 +756,13 @@ impl Udisks for FakeUdisks {
     }
 
     fn power_off(&self, id: &str) -> Result<(), String> {
+        let call = format!("power-off:{id}");
+        self.inner().calls.push(call.clone());
+        self.called(&call);
         let mut inner = self.inner();
-        inner.calls.push(format!("power-off:{id}"));
+        if inner.power_off_error {
+            return Err("cannot power off".to_owned());
+        }
         let drive = inner
             .volumes
             .iter()
@@ -946,7 +972,7 @@ mod tests {
         s.refresh().expect("refresh");
         assert!(s.list().is_empty(), "{:?}", s.list());
         for id in ["/b/sdb1", "/b/sdb2", "/b/sdb3"] {
-            assert_ne!(s.eject(id), Status::Ok, "{id}");
+            assert_ne!(s.eject(id, || ()), Status::Ok, "{id}");
         }
         assert_eq!(s.udisks.calls(), Vec::<String>::new());
     }
@@ -959,7 +985,7 @@ mod tests {
         }]);
         s.refresh().expect("refresh");
         assert!(s.list()[0].mounted);
-        assert_eq!(s.eject("/b/sdb1"), Status::Ok);
+        assert_eq!(s.eject("/b/sdb1", || ()), Status::Ok);
     }
 
     #[test]
@@ -1281,7 +1307,7 @@ mod tests {
     fn eject_unmounts_powers_off_and_the_volume_leaves() {
         let s = storage(vec![stick("/b/sdb1", "/d/sdb")]);
         s.refresh().expect("start");
-        assert_eq!(s.eject("/b/sdb1"), Status::Ok);
+        assert_eq!(s.eject("/b/sdb1", || ()), Status::Ok);
         assert_eq!(
             s.udisks.calls()[1..],
             ["unmount:/b/sdb1".to_owned(), "power-off:/b/sdb1".to_owned()]
@@ -1292,11 +1318,49 @@ mod tests {
     }
 
     #[test]
+    fn the_drive_is_listed_unmounted_before_it_is_powered_off() {
+        let s = storage(vec![
+            stick("/b/sdb1", "/d/sdb"),
+            stick("/b/sdb2", "/d/sdb"),
+            stick("/b/sdc1", "/d/sdc"),
+        ]);
+        s.refresh().expect("start");
+        let mut between = None;
+        let status = s.eject("/b/sdb1", || between = Some((s.list(), s.udisks.calls())));
+        assert_eq!(status, Status::Ok);
+        let (list, calls) = between.expect("told between unmount and power-off");
+        let mounted: Vec<bool> = list.iter().map(|v| v.mounted).collect();
+        assert_eq!(mounted, [false, false, true], "{list:?}");
+        assert_eq!((list[0].mount_point.as_str(), list[0].free_bytes), ("", 0));
+        assert!(
+            !calls.iter().any(|c| c.starts_with("power-off")),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn a_failed_power_off_leaves_the_drive_listed_unmounted() {
+        let s = storage(vec![stick("/b/sdb1", "/d/sdb")]);
+        s.refresh().expect("start");
+        s.udisks.fail_power_off();
+        let mut told = 0;
+        assert_eq!(s.eject("/b/sdb1", || told += 1), Status::Failed);
+        assert_eq!(told, 1);
+        assert!(!s.list()[0].mounted);
+        let after = s.refresh().expect("after");
+        assert!(!after.any(), "said already: {after:?}");
+        assert!(!s.list()[0].mounted, "not mounted again");
+    }
+
+    #[test]
     fn a_busy_volume_stays_mounted_and_listed() {
         let s = storage(vec![stick("/b/sdb1", "/d/sdb")]);
         s.refresh().expect("start");
         s.udisks.set_busy("/b/sdb1", true);
-        assert_eq!(s.eject("/b/sdb1"), Status::Busy);
+        assert_eq!(
+            s.eject("/b/sdb1", || panic!("nothing changed")),
+            Status::Busy
+        );
         assert!(!s.udisks.calls().iter().any(|c| c.starts_with("power-off")));
         s.refresh().expect("after");
         assert!(s.list()[0].mounted);
@@ -1307,7 +1371,7 @@ mod tests {
         let s = storage(vec![stick("/b/sdb1", "/d/sdb"), stick("/b/sdb2", "/d/sdb")]);
         s.refresh().expect("start");
         s.udisks.set_busy("/b/sdb2", true);
-        assert_eq!(s.eject("/b/sdb1"), Status::Busy);
+        assert_eq!(s.eject("/b/sdb1", || ()), Status::Busy);
         s.refresh().expect("after");
         assert!(s.list().iter().all(|v| v.mounted), "{:?}", s.list());
         let calls = s.udisks.calls();
@@ -1324,7 +1388,7 @@ mod tests {
     fn eject_takes_every_partition_of_the_drive_off_together() {
         let s = storage(vec![stick("/b/sdb1", "/d/sdb"), stick("/b/sdb2", "/d/sdb")]);
         s.refresh().expect("start");
-        assert_eq!(s.eject("/b/sdb2"), Status::Ok);
+        assert_eq!(s.eject("/b/sdb2", || ()), Status::Ok);
         let calls = s.udisks.calls();
         assert_eq!(calls.iter().filter(|c| c.starts_with("unmount")).count(), 2);
         assert_eq!(
@@ -1358,10 +1422,10 @@ mod tests {
             raw("/b/sdb1", "/d/sdb", "f2fs"),
         ]);
         s.refresh().expect("start");
-        assert_eq!(s.eject(""), Status::Invalid);
-        assert_eq!(s.eject("/b/nope"), Status::UnknownVolume);
-        assert_eq!(s.eject("/b/sda3"), Status::Failed);
-        assert_eq!(s.eject("/b/sdb1"), Status::Unsupported);
+        assert_eq!(s.eject("", || ()), Status::Invalid);
+        assert_eq!(s.eject("/b/nope", || ()), Status::UnknownVolume);
+        assert_eq!(s.eject("/b/sda3", || ()), Status::Failed);
+        assert_eq!(s.eject("/b/sdb1", || ()), Status::Unsupported);
         assert!(s.udisks.calls().is_empty());
     }
 
