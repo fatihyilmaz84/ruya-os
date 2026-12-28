@@ -6,7 +6,7 @@ import "SettingsNav.js" as SettingsNav
 // RUY-2318 (04 §2 "Hint shade"): whatever has the focus is never under the hint shade, at every UI size: what takes the
 // focus down to the hint band declares `shadeOnBand` and the shade ends on the band; where pictures run under it, it keeps
 // its ramp. One table over every Settings pane and one over every Dialog card (a new pane or card that is not in its
-// table fails), and every shell page says which of the two it is: a page of pictures is walked, not trusted. Home's hero with a drive away is in tst_drive_away, the
+// table fails), and every shell page says which of the two it is: a page of pictures is walked, not trusted. Home's hero with a drive away is in tst_drive_page, the
 // ROM Manager's tabs in tst_rommanager_storage, the drive rows' texts in tst_storage.
 Item {
     id: host
