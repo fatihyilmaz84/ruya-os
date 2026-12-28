@@ -2164,15 +2164,17 @@ MATCH_OWN, MATCH_ROOT = "RuyaOS Check Own Pad", "RuyaOS Check Root Pad"
 # What a Bluetooth LE pad may call itself: our HID_PHYS on a line of its own.
 MATCH_LE = "RuyaOS Check LE Pad\nHID_PHYS=ruya-input/le"
 MATCH_LOCKED = {"owner": "ruya-input", "acl": ["group::---", "other::---", "user::rw-"], "origin": "own",
-                "tags": [], "libinput": "1"}
+                "tags": [], "libinput": "1", "kinds": []}
 
 
 def match_state(node):
-    """What udev and the ACL say about one node: the parts the rules of RUY-2301 set."""
+    """What udev and the ACL say about one node: the parts the rules of RUY-2301 set, and what kinds of input device
+    udev found it to be: none of ours, whose nodes it leaves alone because that takes long (RUY-2442)."""
     acl = [l for l in subprocess.run(["getfacl", "-pcE", node], capture_output=True, text=True).stdout.splitlines() if l]
     pr = udev_props(node)
     return {"owner": acl_users(node)[0], "acl": sorted(acl), "origin": pr.get("RUYA_INPUT_ORIGIN", ""),
-            "tags": sorted(udev_tags(node, ever=True) - HARMLESS_TAGS), "libinput": pr.get("LIBINPUT_IGNORE_DEVICE", "")}
+            "tags": sorted(udev_tags(node, ever=True) - HARMLESS_TAGS), "libinput": pr.get("LIBINPUT_IGNORE_DEVICE", ""),
+            "kinds": sorted(k for k in pr if k.startswith("ID_INPUT_") and pr[k])}
 
 
 def uhid_node():
@@ -2196,7 +2198,7 @@ def cmd_match(args):
     """RUY-2301 (06 section 3), with the shell UP: /dev/uhid is root:ruya-input 0660 and opens for ruya-input
     only, the drivers of the matched pads are loaded, and every node (pad, motion, touchpad, headset jack,
     mouse, hidraw) of a USB DualSense made through it with HID_PHYS ruya-input/... is ruya-input's, 0600, own,
-    without a tag that gives access, at add and after a change; no profile and not the shell opens one, ruya-inputd does not read it
+    without a tag that gives access and not looked into by udev (no ID_INPUT_*, RUY-2442), at add and after a change; no profile and not the shell opens one, ruya-inputd does not read it
     and logind does not watch it. Two pads show that this can fail: root's USB one with another phys, and one
     as bluetoothd makes it whose name spells our phys, are hardware and ruya-inputd reads them."""
     fails = 0
@@ -2241,7 +2243,7 @@ def cmd_match(args):
                 subprocess.run(["udevadm", "settle", "--timeout=10"])
             for node, name in own:
                 state = match_state(node)
-                expect(state == MATCH_LOCKED, f"{action}: {node} ({name}) is ruya-input's, 0600, own, no tag that gives access", f"{action}: {node} ({name}): {state}")
+                expect(state == MATCH_LOCKED, f"{action}: {node} ({name}) is ruya-input's, 0600, own, no tag that gives access, not looked into", f"{action}: {node} ({name}): {state}")
         for user in (args.user, args.other, "ruya-shell"):
             opened = [node for node, _ in own if opens_as(user, node)[0]]
             expect(own and not opened, f"{user} opens no node of our pad", f"{user} opens {opened or 'nothing, but there was no node'}")

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Host fixtures for the input udev rules (06-input.md section 3, RUY-1063, RUY-2301, RUY-2313): 69-ruya-input-origin.rules,
-70-ruya-input.rules, 71-ruya-input-pad.rules and 74-ruya-input-acl.rules, run in file order with stand-ins for systemd's
-70-power-switch.rules and 70-uaccess.rules, by a small evaluator of the udev syntax these files use
+"""Host fixtures for the input udev rules (06-input.md section 3, RUY-1063, RUY-2301, RUY-2313, RUY-2442):
+59-ruya-input-own.rules, 69-ruya-input-origin.rules, 70-ruya-input.rules, 71-ruya-input-pad.rules and
+74-ruya-input-acl.rules, run in file order with stand-ins for systemd's 60-input-id.rules, 70-power-switch.rules and
+70-uaccess.rules, by a small evaluator of the udev syntax these files use
 (match, ATTR and parent-match keys, e"..." strings with their escapes, TEST with $id, ENV, TAG+= and TAG-=, OWNER, MODE, RUN, GOTO/LABEL).
 71-ruya-xbox-adapter.rules (RUY-2333) runs alone, on USB devices.
-Each fixture is one event on a device chain with the marker files that exist; the outcome (origin,
+Each fixture is one event on a device chain with the marker files that exist and what input_id would find; the outcome (origin,
 owner, mode, tags, tags ever set, ID_INPUT_KEY and _SWITCH, LIBINPUT_IGNORE_DEVICE, static nodes, the RUN programs) is compared with what the spec says.
 Prints PASS:/FAIL: lines and exits 1 on a failure. Run by test-vm-checks.sh.
 """
@@ -19,6 +20,8 @@ RULES = os.path.join(HERE, "..", "image", "rootfs", "usr", "lib", "udev", "rules
 POWER_SWITCH = ('SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_SWITCH}=="1", TAG+="power-switch"\n'
                 'SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEY}=="1", TAG+="power-switch"')
 UACCESS = 'SUBSYSTEM=="input", ENV{ID_INPUT_JOYSTICK}=="?*", TAG+="uaccess"'
+# Opens the event node to find out what it is (input_id), which costs time (RUY-2442).
+INPUT_ID = 'SUBSYSTEM=="input", ENV{ID_INPUT}=="", IMPORT{builtin}="input_id"'
 PARENT_KEYS = {"SUBSYSTEMS", "KERNELS", "DRIVERS"}
 
 fails = 0
@@ -62,8 +65,10 @@ def glob_match(value, pattern):
 
 
 class Event:
-    def __init__(self, action, chain, env, files=()):
+    def __init__(self, action, chain, env, files=(), found=()):
         self.action, self.chain, self.env, self.files = action, chain, dict(env), set(files)
+        # What input_id finds, and whether a rule asked it.
+        self.found, self.looked = dict(found), False
         # Every tag a rule set, one taken away again included: logind acts on the last tag of a device
         # also after TAG-= (udevd leaves it in the message's CURRENT_TAGS).
         self.ever = set()
@@ -137,6 +142,9 @@ class Event:
                 self.ever.add(val)
             elif key == "TAG" and op == "-=":
                 self.tags.discard(val)
+            elif (key, val) == ("IMPORT{builtin}", "input_id"):
+                self.looked = True
+                self.env.update(self.found)
             elif key == "OWNER":
                 self.owner = val
             elif key == "GROUP":
@@ -152,9 +160,9 @@ class Event:
         return goto
 
 
-def evaluate(action, chain, env, files=()):
-    order = ["69-ruya-input-origin.rules", POWER_SWITCH, "70-ruya-input.rules", UACCESS, "71-ruya-input-pad.rules", "74-ruya-input-acl.rules"]
-    ev = Event(action, chain, env, files)
+def evaluate(action, chain, found, files=()):
+    order = ["59-ruya-input-own.rules", INPUT_ID, "69-ruya-input-origin.rules", POWER_SWITCH, "70-ruya-input.rules", UACCESS, "71-ruya-input-pad.rules", "74-ruya-input-acl.rules"]
+    ev = Event(action, chain, {}, files, found)
     for f in order:
         text = f if f.endswith('"') else open(os.path.join(RULES, f), encoding="utf-8").read()
         ev.run_file(parse(text))
@@ -300,12 +308,17 @@ def uhid_checks():
             expect(f"{name}: own, ruya-input's, 0600, no setfacl", ev, "own", "ruya-input", "0600",
                    tags_out=("uaccess", "power-switch"), libinput_ignore=True, run=[])
             ok(f"{name}: no tag was ever set") if not ev.ever else bad(f"{name}: tagged {sorted(ev.ever)}")
+            # Nor does a helper for touchpads run: no property says that it is one (RUY-2442).
+            kinds = sorted(k for k in ev.env if k.startswith("ID_INPUT_") and ev.env[k])
+            ok(f"{name}: udev does not look into it") if not ev.looked and not kinds else bad(
+                f"{name}: input_id {'ran' if ev.looked else 'did not run'}, {kinds}")
 
     # Root's stand-in for a USB pad, also one whose name spells the phys: hardware.
     for name in ("DualSense Wireless Controller", "HID_PHYS=ruya-input/pad1"):
         ev = evaluate("add", chain_hid(UHID + "0003:054C:0CE6.0002", hid_uevent(DS, name, "vm-check/pad0", "x")), PAD)
         expect(f"root's uhid pad named {name!r} is trusted: hardware", ev, "trusted", "root", None,
                tags_in=("uaccess",), run=[SETFACL])
+        ok(f"udev looks into root's uhid pad named {name!r}") if ev.looked else bad(f"root's uhid pad named {name!r}: input_id did not run")
 
     # What a remote device chooses is its name (and, over USB, its serial), a line break included: hardware all the same.
     fake = "x\nHID_PHYS=ruya-input/pad1"
@@ -315,6 +328,7 @@ def uhid_checks():
             ("a USB DualSense", USB_DS, hid_uevent(DS, fake, "usb-0000:00:14.0-2/input3", fake))):
         ev = evaluate("add", chain_hid(hid, uevent), PAD)
         expect(f"{what} whose name spells our phys is hardware", ev, "", "root", None, tags_in=("uaccess",), run=[SETFACL])
+        ok(f"udev looks into {what}") if ev.looked else bad(f"{what}: input_id did not run")
         ev = evaluate("add", chain_hid(hid, uevent, "hidraw3", "hidraw"), {})
         expect(f"{what} whose name spells our phys: its hidraw node is untouched", ev, "", "root", None, run=[])
 

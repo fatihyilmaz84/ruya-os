@@ -94,8 +94,9 @@ pub type VirtualId = u64;
 pub const UDEV_FALLBACK: Duration = Duration::from_secs(2);
 
 /// A virtual DualSense that an app cannot open this long after it was made is replaced by an Xbox pad.
-/// It leaves time for that pad inside the second the shell waits for `PreparePads`
-/// (`prepareWaitMs`); the driver takes some milliseconds.
+/// It leaves time for that pad inside the second the shell waits for `PreparePads` (`prepareWaitMs`).
+/// On the Dell, with udev leaving our pads alone (`59-ruya-input-own.rules`), one pad was ready after
+/// 66 ms at worst while games started; for four at once udev alone took up to 85 ms (06 §5.5, RUY-2442).
 pub const MATCH_DEADLINE: Duration = Duration::from_millis(400);
 
 /// How long a seat waits for its pad when the pad disconnects (RUY-627, ADR-017 point 9).
@@ -1352,12 +1353,16 @@ impl<B: Backend> Router<B> {
             return;
         };
         let why = v.trouble.clone().unwrap_or_else(|| {
-            let ms = MATCH_DEADLINE.as_millis();
-            match v.nodes.len() {
-                n if n < dualsense::PARTS.len() => {
-                    format!("{n} of its {} nodes in {ms} ms", dualsense::PARTS.len())
-                }
-                _ => format!("its first report did not arrive in {ms} ms"),
+            let ms = now.saturating_duration_since(v.created).as_millis();
+            let missing: Vec<&str> = dualsense::PARTS
+                .iter()
+                .filter(|&&part| v.nodes.iter().all(|n| n.part != part))
+                .map(|part| part.name())
+                .collect();
+            if missing.is_empty() {
+                format!("its first report did not arrive in {ms} ms")
+            } else {
+                format!("no {} node from udev in {ms} ms", missing.join(", "))
             }
         });
         self.journal(format!(
@@ -10038,9 +10043,10 @@ mod tests {
     fn a_dualsense_that_never_comes_up_is_an_xbox_pad_inside_the_shells_second() {
         // No driver (no node at all), hid-generic (one node), a sensor missing.
         for (parts, said) in [
-            (&[][..], "0 of its 3 nodes"),
-            (&["pad"], "1 of its 3 nodes"),
-            (&["pad", "touchpad"], "2 of its 3 nodes"),
+            (&[][..], "no motion, touchpad, pad node"),
+            (&["pad"], "no motion, touchpad node"),
+            (&["pad", "touchpad"], "no motion node"),
+            (&["pad", "motion"], "no touchpad node"),
         ] {
             let start = t0();
             let mut r = router();
@@ -10054,23 +10060,23 @@ mod tests {
             r.tick(start + MATCH_DEADLINE - Duration::from_millis(1));
             assert_eq!(makes(&r.backend_mut().take()), "+D");
             r.take_notices();
-            let late = start + MATCH_DEADLINE;
+            // The loop comes by a little after the deadline: the journal says when.
+            let late = start + MATCH_DEADLINE + Duration::from_millis(12);
             r.tick(late);
             // Never two devices in one seat: the old one goes first.
             assert_eq!(makes(&r.backend_mut().take()), "-+X");
             let lines = journal(&mut r);
-            assert!(
-                lines
-                    .iter()
-                    .any(|l| l.contains(said) && l.contains("an Xbox pad instead")),
-                "{lines:?}"
+            let line = format!(
+                "virtual pad ruya-input/pad1: no DualSense ({said} from udev in 412 ms): an Xbox pad instead"
             );
+            assert_eq!(lines.iter().filter(|&l| *l == line).count(), 1, "{lines:?}");
             let sysname = sysname_of(r.pads[&a].virt.as_ref().unwrap());
             r.udev_event_at(&udev("add", &sysname), late);
             assert_eq!(prepared(&mut r), done(STK, Status::Ok));
             assert_eq!(phys_of(&r, a).as_deref(), Some("ruya-input/pad1"));
             // It stays so for this game: no second try, also when the pad comes back.
             r.tick(late + MATCH_DEADLINE);
+            assert!(!journal(&mut r).iter().any(|l| l.contains("no DualSense")));
             matched(&mut r, "i1");
             r.remove_pad_at(a, late);
             r.add_pad(pad("a"), late);

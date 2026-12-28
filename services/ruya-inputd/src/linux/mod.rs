@@ -366,12 +366,14 @@ impl Backend for LinuxBackend {
     fn shows(&mut self, id: VirtualId, node: &str, state: &PadState) -> bool {
         self.write_matched(id, state, &Sensors::REST, 0);
         // The kernel handed the report on before the write returned.
-        Device::open(node)
-            .and_then(|d| d.get_abs_state())
-            .is_ok_and(|abs| {
-                let shown = dualsense::STICK_AXES.map(|a| abs[usize::from(a)].value);
-                shown == dualsense::sticks(state)
-            })
+        let Ok(file) = sys::open_nonblocking(node) else {
+            return false;
+        };
+        let shown = dualsense::STICK_AXES.map(|a| sys::abs_info(&file, a).ok().map(|i| i.value));
+        // The kernel takes 8 to 16 ms to close a node nobody else has open (RUY-2442): not here, where
+        // the router waits.
+        thread::spawn(move || drop(file));
+        shown == dualsense::sticks(state).map(Some)
     }
 
     fn uhid_node(&mut self, devpath: &str) -> Option<UhidNode> {

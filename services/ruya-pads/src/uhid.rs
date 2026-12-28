@@ -7,7 +7,7 @@
 //! the HID device's `uevent`, starts with `ruya-input/`. The name stands in the same file and may be
 //! a remote device's own words, so a match anywhere in the file proves nothing. Only root and
 //! `ruya-inputd` can make a uhid device on the USB bus; root's (a check's stand-in) has another phys.
-//! The udev rules (`69-ruya-input-origin.rules`) ask the same.
+//! The udev rules (`59-ruya-input-own.rules`, `69-ruya-input-origin.rules`) ask the same.
 
 use std::fs;
 use std::path::Path;

@@ -42,7 +42,8 @@ ENV{RUYA_INPUT_ORIGIN}="trusted"
 # Ours: HID_PHYS starts with ruya-input/, as a line of its own (a name cannot stand in for it). No
 # marker is needed: only root and ruya-input open /dev/uhid. Every node of the device, hidraw,
 # touchpad, headset jack and mouse node included: ruya-input's, mode 0600, not for the shell's libinput,
-# neither tag.
+# neither tag. 59-ruya-input-own.rules has already kept udev from finding out what they are; the
+# ID_INPUT_* that ask for a tag are emptied here all the same.
 SUBSYSTEMS=="hid", ATTRS{uevent}==e"*\nHID_PHYS=ruya-input/*", ENV{RUYA_INPUT_ORIGIN}="own", OWNER="ruya-input", MODE="0600", ENV{LIBINPUT_IGNORE_DEVICE}="1", ENV{ID_INPUT_JOYSTICK}="", ENV{ID_INPUT_KEY}="", ENV{ID_INPUT_SWITCH}=""
 
 LABEL="ruya_input_origin_end"
