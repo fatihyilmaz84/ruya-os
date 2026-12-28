@@ -1011,6 +1011,12 @@ bool Input::mockTestRunning(const QString &id) const
     return mock ? mock->testRunning(id) : false;
 }
 
+int Input::mockTestStarts(const QString &id) const
+{
+    auto *mock = qobject_cast<MockInputBackend *>(m_backend.get());
+    return mock ? mock->testStarts(id) : 0;
+}
+
 bool Input::mockTestHoldsLeftStick(const QString &id) const
 {
     auto *mock = qobject_cast<MockInputBackend *>(m_backend.get());

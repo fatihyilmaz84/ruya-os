@@ -7183,6 +7183,14 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>PadTest</name>
+    <message>
+        <location filename="../qml/PadTest.qml" line="+69"/>
+        <source>Controllers can&apos;t be read right now</source>
+        <translation>Controllers can&apos;t be read right now</translation>
+    </message>
+</context>
+<context>
     <name>Page</name>
     <message>
         <location filename="../qml/Page.qml" line="+59"/>
@@ -8682,11 +8690,6 @@ This can&apos;t be undone.</translation>
         <location line="+1"/>
         <source>Any button counts. Wait 5 seconds to cancel.</source>
         <translation>Any button counts. Wait 5 seconds to cancel.</translation>
-    </message>
-    <message>
-        <location line="+121"/>
-        <source>Controllers can&apos;t be read right now</source>
-        <translation>Controllers can&apos;t be read right now</translation>
     </message>
     <message>
         <location line="+20"/>

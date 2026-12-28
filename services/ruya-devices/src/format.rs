@@ -1139,7 +1139,7 @@ pub(crate) mod tests {
         // Its own volumes.
         for id in ["/b/sdb1", "/b/sdb2"] {
             assert!(b.storage.is_formatting(id));
-            assert_eq!(b.storage.eject(id), crate::storage::Status::Busy);
+            assert_eq!(b.storage.eject(id, || ()), crate::storage::Status::Busy);
         }
         assert!(!b.storage.is_formatting("/b/sdc1"));
         // udisks announces the new filesystem while the format still runs: nobody mounts it early.

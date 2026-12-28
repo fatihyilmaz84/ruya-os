@@ -7,8 +7,8 @@ import RuyaShell
 // arrow and an 80 u empty slot ringed in `focusRing` with "?", a 480 u ProgressBar draining over
 // 5 s, and "Any button on the <pad>.".
 //
-// It reads the pad's live test stream (Input.startTest when it opens, stopTest when it closes), not
-// the navigation keys: the first press of a remappable input (a trigger past a quarter) is the new
+// It reads the pad's live test stream (PadTest, while it is open and `covered` is false; covered, the
+// 5 s wait and start again on return), not the navigation keys: the first press of a remappable input (a trigger past a quarter) is the new
 // target (captured(input)). Every key is taken while it is open. Esc or Backspace on a keyboard,
 // 5 s without a press, the test ending or refused cancel it silently (cancelled()); a refused start
 // also says "Controllers can't be read right now.". A pad's B sends Esc as well as its press on the
@@ -24,6 +24,8 @@ DialogCard {
     property string family: ""
     property string source: ""          // the input being remapped
     property Item returnTo: null
+    // Something else has the keys: the Hub or a system dialog lies over this one. (Page.covered is true under this dialog too.)
+    readonly property bool covered: !activeFocus
 
     readonly property int timeoutMs: 5000   // the capture's window (not a Theme duration: a time limit)
     readonly property int escGraceMs: 150
@@ -59,10 +61,25 @@ DialogCard {
         closing = false
         shown = true
         dialog.forceActiveFocus()
+        wait()
+    }
+
+    // The whole 5 s window, from now.
+    function wait() {
         remaining = 1
         drain.restart()
         timeout.restart()
-        Input.startTest(padId, false)
+    }
+    onCoveredChanged: {
+        if (!shown || closing)
+            return
+        if (covered) {
+            timeout.stop()
+            escTimer.stop()
+            drain.stop()
+        } else {
+            wait()
+        }
     }
 
     // The inputs that can be a target, and whether this event presses one.
@@ -99,16 +116,9 @@ DialogCard {
         dialog.cancelled()
     }
 
-    // A page torn down while the capture is open must not leave the pad's stream running.
-    Component.onDestruction: {
-        if (shown || closing)
-            Input.stopTest(padId)
-    }
-
     // The end of the dialog: the stream stops, the focus goes back.
     function finish() {
         guard.stop()
-        Input.stopTest(padId)
         closing = false
         const target = returnTo
         returnTo = null
@@ -146,11 +156,10 @@ DialogCard {
         duration: dialog.timeoutMs          // the time left, not a motion token
     }
 
-    Connections {
-        target: Input
-        function onTestInput(deviceId, input, value, source) {
-            if (deviceId !== dialog.padId)
-                return
+    PadTest {
+        padId: dialog.shown || dialog.closing ? dialog.padId : ""
+        covered: dialog.covered
+        onInput: (input, value, source) => {
             if (dialog.closing) {
                 if (dialog.captured === input && !dialog.pressOf(input, value))
                     dialog.capturedReleased = true
@@ -159,14 +168,12 @@ DialogCard {
             if (dialog.shown && dialog.pressOf(input, value))
                 dialog.capture(input)
         }
-        function onTestStartFinished(deviceId, status) {
-            if (deviceId !== dialog.padId || !dialog.shown || dialog.closing || status === "ok" || status === "busy")
-                return
-            dialog.cancel()
-            Notifications.show(qsTr("Controllers can't be read right now"), "error")
+        onRefused: {
+            if (dialog.shown && !dialog.closing)
+                dialog.cancel()
         }
-        function onTestEnded(deviceId, reason) {
-            if (deviceId === dialog.padId && dialog.shown && !dialog.closing && reason !== "stopped")
+        onEnded: {
+            if (dialog.shown && !dialog.closing)
                 dialog.cancel()
         }
     }

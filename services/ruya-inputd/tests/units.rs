@@ -49,23 +49,23 @@ fn nobody_else_is_in_the_group_that_opens_uhid() {
     assert!(members.is_empty(), "{members:?}");
 }
 
-/// The shell starts the game when `PreparePads` has not answered in `prepareWaitMs`. A DualSense that
-/// does not come up is given up in less than half of that, so the Xbox pad in its place is there too.
+/// The shell starts the game `limitMs` after Play, and Library1 may take `askMs` of that before `PreparePads` is called.
+/// A DualSense that does not come up is given up early enough that the Xbox pad in its place is there too: 200 ms are left
+/// for it, over twice what udev took at worst for four pads on the Dell (85 ms, 06 section 5.5).
 #[test]
 fn a_dualsense_is_given_up_well_inside_the_shells_wait() {
-    let shell = repo_file("shell/src/input/Input.h");
-    let wait: u64 = shell
-        .lines()
-        .find_map(|l| {
-            let value = l.split_once("int prepareWaitMs")?.1.trim_start();
-            value
-                .strip_prefix('=')?
-                .trim()
-                .strip_suffix(';')?
-                .parse()
-                .ok()
-        })
-        .expect("prepareWaitMs = <milliseconds>;");
+    let shell = repo_file("shell/qml/LaunchPads.qml");
+    let number = |name: &str| -> u64 {
+        let start = format!("readonly property int {name}: ");
+        shell
+            .lines()
+            .find_map(|l| l.trim().strip_prefix(&start)?.parse().ok())
+            .unwrap_or_else(|| panic!("{name}: <milliseconds>"))
+    };
+    let (limit, ask) = (number("limitMs"), number("askMs"));
     let deadline = ruya_inputd::routing::MATCH_DEADLINE.as_millis() as u64;
-    assert!(deadline * 2 < wait, "{deadline} ms of {wait} ms");
+    assert!(
+        ask + deadline + 200 <= limit,
+        "{ask} ms, then {deadline} ms, of {limit} ms"
+    );
 }

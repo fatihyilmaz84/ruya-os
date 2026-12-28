@@ -215,6 +215,13 @@ probe.monitor_bodies(monitored.splitlines(True), "ForeignInput", seen)
 check("monitor_bodies reads each ForeignInput's strings and skips other members",
       seen == [("usb-1234-5679-0123456789ab", "press"), ("usb-1234-5679-0123456789ab", "player-guide")], seen)
 
+# RUY-463: the signals that reach the probe's own connection, also those that waited while it called.
+bus = probe.Bus.__new__(probe.Bus)
+waiting = [(4, {3: "TestInput"}, b""), (2, {}, b""), (4, {3: "UserActive"}, b"")]
+bus.next_message = lambda timeout: waiting.pop(0) if waiting else None
+got = probe.members_heard(bus, 0.1)
+check("members_heard lists the signals and skips a reply", got == ["TestInput", "UserActive"], got)
+
 real_bus_class = probe.Bus
 bus = fake_bus([message(4, "TestInput"), message(4, "NameOwnerChanged"), message(2, reply_to=2), message(4, "UserActive")])
 probe.Bus = lambda: bus
@@ -435,7 +442,7 @@ def run_match(world):
     stubs = {
         "shell_running": lambda: world["shell"], "uhid_node": lambda: world["uhid"], "uhid_stand_in": Pad,
         "opens_as": lambda user, node: ((user, node) in world["opens"], "open refused EACCES"), "match_state": state,
-        "devices": lambda: [{"name": n} for n in world["listed"]],
+        "devices": lambda: [{"name": n, "battery": world.get("battery", 80)} for n in world["listed"]],
         "journal_since": lambda since, unit="ruya-inputd": world["logind log" if unit == "systemd-logind" else "inputd log"],
         "subprocess": types.SimpleNamespace(run=run),
         "time": types.SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda t: clock.__setitem__(0, clock[0] + t),
@@ -475,10 +482,12 @@ for case, broken, needle in (
         ("the jack is a power switch after a change", {"change": {"/dev/input/event23": {"tags": ["power-switch"]}}},
          "FAIL: change: /dev/input/event23 (headset jack)"),
         ("the touchpad is for libinput", {"add": {"/dev/input/event22": {"libinput": ""}}}, "FAIL: add: /dev/input/event22 (touchpad)"),
+        ("udev looks into the touchpad", {"add": {"/dev/input/event22": {"kinds": ["ID_INPUT_TOUCHPAD"]}}}, "FAIL: add: /dev/input/event22 (touchpad)"),
         ("a node is not judged ours", {"add": {"/dev/input/event21": {"origin": ""}}}, "FAIL: add: /dev/input/event21 (motion)"),
         ("a profile opens our hidraw node", {"opens": open_uhid | {("ruya-p2", "/dev/hidraw3")}}, "FAIL: ruya-p2 opens ['/dev/hidraw3']"),
         ("root's stand-in is not hardware", {"root pad": dict(probe.MATCH_LOCKED)}, "FAIL: 'RuyaOS Check Root Pad': "),
         ("a Bluetooth pad's name makes it ours", {"le pad": dict(probe.MATCH_LOCKED)}, "HID_PHYS=ruya-input/le': {"),
+        ("a stand-in without a battery", {"battery": -1}, "no battery in"),
         ("ruya-inputd does not read a stand-in", {"listed": [probe.MATCH_ROOT]}, "FAIL: ListDevices has no 'RuyaOS Check LE Pad"),
         ("ruya-inputd lists our pad", {"listed": [probe.MATCH_ROOT, probe.MATCH_LE, probe.MATCH_OWN]}, "FAIL: ruya-inputd reads our pad"),
         ("ruya-inputd's journal has our pad", {"inputd log": "ruya-inputd: using RuyaOS Check Own Pad (x)"}, "FAIL: ruya-inputd reads our pad"),
@@ -490,11 +499,11 @@ for case, broken, needle in (
 
 
 # The tags of a node: `seat` gives nobody access, any other tag counts, one a rule took away again included.
-def tags_of(text, **kw):
+def tags_of(text, part="tags"):
     saved = probe.subprocess
     probe.subprocess = types.SimpleNamespace(run=lambda cmd, **k: types.SimpleNamespace(stdout=text, returncode=0))
     try:
-        return probe.udev_tags("/dev/hidraw3", **kw), probe.match_state("/dev/hidraw3")["tags"]
+        return probe.udev_tags("/dev/hidraw3"), probe.match_state("/dev/hidraw3")[part]
     finally:
         probe.subprocess = saved
 
@@ -505,6 +514,8 @@ now, state = tags_of("TAGS=:seat:security-device:\nCURRENT_TAGS=:seat:security-d
 check("a tag the probe does not know counts as one that gives access", state == ["security-device"], (now, state))
 now, state = tags_of("TAGS=:seat:power-switch:\nCURRENT_TAGS=:seat:\n")
 check("a tag a rule set and took away is not a current one, and match still names it", now == {"seat"} and state == ["power-switch"], (now, state))
+_, state = tags_of("ID_INPUT=1\nID_INPUT_TOUCHPAD=1\nID_INPUT_KEY=\n", "kinds")
+check("match names the kinds udev found, not ID_INPUT and not an emptied one", state == ["ID_INPUT_TOUCHPAD"], state)
 
 
 # RUY-2313: check_power_keys on a fake console, like run_match. `takes`: the nodes logind opens; `tagged`: the (node, action)

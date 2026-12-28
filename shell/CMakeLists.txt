@@ -351,6 +351,7 @@ qt_add_qml_module(ruyashell
         qml/ControllersPane.qml
         qml/ControllerPage.qml
         qml/PadGone.qml
+        qml/PadTest.qml
         qml/StoragePane.qml
         qml/SystemPane.qml
         qml/ZoneChooser.qml

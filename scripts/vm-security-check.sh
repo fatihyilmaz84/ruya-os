@@ -22,7 +22,7 @@
 #             member), and a public door's listed interfaces go to every user
 # `signals` (RUY-594; not part of `check`: it stops the compositor for about 25 s and needs a pad-capable VM) runs
 # `vm-input-check.sh signals` from this directory (copy it and vm-input-probe.py next to this script): plain bus clients as root
-# and ruya-shell hear Input1's TestInput and UserActive while a pad is pressed; as nobody, a profile user, ruya-link and
+# and ruya-shell hear Input1's UserActive while a pad is pressed (TestInput goes to the test's caller alone, RUY-463); as nobody, a profile user, ruya-link and
 # ruya-library they hear none (and do hear the bus's own NameOwnerChanged, so the silence is the policy's).
 # `instance` (RUY-2270; not part of `check`: it starts ruya-saves, which the bus starts on a call) runs every service of the
 # bus policies a second time, as root: `--help` prints the usage (exit 0), an unknown argument prints it on stderr (exit 2), and

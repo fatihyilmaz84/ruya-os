@@ -7117,6 +7117,14 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>PadTest</name>
+    <message>
+        <location filename="../qml/PadTest.qml" line="+69"/>
+        <source>Controllers can&apos;t be read right now</source>
+        <translation>Kontrolcüler şu an okunamıyor</translation>
+    </message>
+</context>
+<context>
     <name>Page</name>
     <message>
         <location filename="../qml/Page.qml" line="+59"/>
@@ -8608,11 +8616,6 @@ Bu geri alınamaz.</translation>
         <location line="+1"/>
         <source>Any button counts. Wait 5 seconds to cancel.</source>
         <translation>Her düğme sayılır. İptal için 5 saniye bekleyin.</translation>
-    </message>
-    <message>
-        <location line="+121"/>
-        <source>Controllers can&apos;t be read right now</source>
-        <translation>Kontrolcüler şu an okunamıyor</translation>
     </message>
     <message>
         <location line="+20"/>

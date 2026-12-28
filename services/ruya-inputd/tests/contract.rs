@@ -15,10 +15,15 @@ use ruya_inputd::dbus::{player, record, DynBackend, InputIface, Shared};
 use ruya_inputd::routing::{DeviceRecord, NullBackend, Router};
 use ruya_inputd::seats::Player;
 
-/// Contract members of `Input1` with no implementation yet (the XML header: platform and game
-/// assignments T-370 / RUY-43, OwnershipMode T-371). The players (JoinPlayer, LeavePlayer,
-/// ListPlayers, PlayersChanged) are built since RUY-121, ForeignInput and SetNavigator since RUY-38.
-const NOT_BUILT: &[&str] = &["GetOwnershipMode", "SetOwnershipMode"];
+/// Contract members of `Input1` with no implementation yet (the XML header: OwnershipMode T-371;
+/// ForgetItemControls RUY-43a, StoredItems RUY-43d). The header's PLANNED block changes served
+/// members too. The players (JoinPlayer, LeavePlayer, ListPlayers, PlayersChanged) are built since RUY-121, ForeignInput and SetNavigator since RUY-38.
+const NOT_BUILT: &[&str] = &[
+    "ForgetItemControls",
+    "StoredItems",
+    "GetOwnershipMode",
+    "SetOwnershipMode",
+];
 
 #[test]
 fn input1_matches_the_contract() {

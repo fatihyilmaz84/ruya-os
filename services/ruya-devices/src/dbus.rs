@@ -1720,7 +1720,17 @@ impl StorageIface {
 
     async fn eject(&self, id: &str, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> String {
         let (storage, scans, id) = (self.storage.clone(), self.scans.clone(), id.to_owned());
-        let status = unblock(move || eject_drive(&storage, &scans, &id, SCAN_STOP_WAIT)).await;
+        // Sent from between the unmount and the power-off (`Storage::eject`).
+        let between = emitter.to_owned();
+        let status = unblock(move || {
+            let unmounted = || {
+                if let Err(err) = futures_lite::future::block_on(Self::volumes_changed(&between)) {
+                    log::warn(&format!("emitting VolumesChanged failed: {err}"));
+                }
+            };
+            eject_drive(&storage, &scans, &id, SCAN_STOP_WAIT, unmounted)
+        })
+        .await;
         // Do not wait for udisks' signals: the volume should leave the list as the call returns.
         let storage = self.storage.clone();
         match unblock(move || storage.refresh()).await {
@@ -1970,9 +1980,10 @@ fn eject_drive<U: storage::Udisks>(
     scans: &Scans<DynScanSource, MonotonicClock>,
     id: &str,
     wait: Duration,
+    unmounted: impl FnOnce(),
 ) -> storage::Status {
     stop_scans(scans, &storage.on_the_drive_of(id), wait);
-    storage.eject(id)
+    storage.eject(id, unmounted)
 }
 
 /// One format on the blocking pool, then the signals: the volumes first, so that the new one is in the
@@ -3245,13 +3256,17 @@ mod format_tests {
     use crate::storage::FakeUdisks;
     use crate::sysusage::FakeSource;
     use futures_lite::future::block_on;
+    use ruya_contract_test::pair::{served, within_a_minute};
     use ruya_contract_test::profiles1::Profiles1;
 
     const SHELL: (Option<u32>, Option<u32>) = (Some(972), Some(972));
     const VOLUME: &str = "/b/sdb1";
 
     fn iface() -> StorageIface {
-        let fake = FakeUdisks::new(vec![volume(VOLUME, "/d/sdb", "A")]);
+        iface_of(FakeUdisks::new(vec![volume(VOLUME, "/d/sdb", "A")]))
+    }
+
+    fn iface_of(fake: FakeUdisks) -> StorageIface {
         fake.set_drives(vec![stick(Vec::new())]);
         let storage: SharedStorage = Arc::new(Storage::new(Box::new(fake) as DynUdisks));
         storage.refresh().expect("refresh");
@@ -3343,11 +3358,53 @@ mod format_tests {
                 panic!("expected a job");
             };
             // The walk begins after the eject: there is no thread to wait for.
-            let ejected = eject_drive(&storage, &scans, VOLUME, Duration::ZERO);
+            let ejected = eject_drive(&storage, &scans, VOLUME, Duration::ZERO, || ());
             assert_eq!(ejected, storage::Status::Ok);
             scans.run(&job);
             assert_eq!(scans.get(&volumes, id).state.as_str(), state, "{id}");
         }
+    }
+
+    /// A power-off can outlast the caller's deadline: the client has the drive unmounted while it runs.
+    #[test]
+    fn a_slow_power_off_is_preceded_by_the_unmounted_list() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let fake = FakeUdisks::new(vec![volume(VOLUME, "/d/sdb", "A")]);
+        fake.after("power-off:", move |_| {
+            // Bounded: a failing test must not leave the pool thread waiting.
+            let _ = held.recv_timeout(Duration::from_secs(10));
+        });
+        within_a_minute(async {
+            let (_service, client) = served(OBJECT_PATH, iface_of(fake)).await;
+            let mut signals = MessageStream::from(&client);
+            let (to, interface) = (None::<&str>, Some("org.ruyaos.Devices1.Storage"));
+            let seen = async {
+                loop {
+                    let message = signals.next().await.expect("open").expect("a message");
+                    if message.header().member().map(|m| m.as_str()) == Some("VolumesChanged") {
+                        break;
+                    }
+                }
+                let reply = client
+                    .call_method(to, OBJECT_PATH, interface, "ListVolumes", &())
+                    .await
+                    .expect("ListVolumes");
+                let body = reply.body();
+                let volumes: Vec<HashMap<String, OwnedVariant>> =
+                    body.deserialize().expect("volumes");
+                let mounted = volumes
+                    .iter()
+                    .map(|v| bool::try_from(&v["mounted"]).expect("b"))
+                    .collect::<Vec<_>>();
+                assert_eq!(mounted, [false], "while the power-off runs");
+                release.send(()).expect("held");
+            };
+            let eject = client.call_method(to, OBJECT_PATH, interface, "Eject", &VOLUME);
+            let (reply, ()) = futures_lite::future::zip(eject, seen).await;
+            let reply = reply.expect("Eject");
+            let status: String = reply.body().deserialize().expect("status");
+            assert_eq!(status, "ok");
+        });
     }
 
     /// The drive comes before the PIN: a call that is refused anyway asks for none and costs no attempt.

@@ -24,6 +24,7 @@ use ruya_bus::notify::{watchdog_interval, Notifier};
 
 use crate::accounts::PasswdAccounts;
 use crate::acl;
+use crate::battery;
 use crate::book::{Book, DirStore};
 use crate::caps::{self, Part, Probe};
 use crate::dbus::{first_look, instance, serve, DynBackend, Look, Opened, Shared};
@@ -365,12 +366,14 @@ impl Backend for LinuxBackend {
     fn shows(&mut self, id: VirtualId, node: &str, state: &PadState) -> bool {
         self.write_matched(id, state, &Sensors::REST, 0);
         // The kernel handed the report on before the write returned.
-        Device::open(node)
-            .and_then(|d| d.get_abs_state())
-            .is_ok_and(|abs| {
-                let shown = dualsense::STICK_AXES.map(|a| abs[usize::from(a)].value);
-                shown == dualsense::sticks(state)
-            })
+        let Ok(file) = sys::open_nonblocking(node) else {
+            return false;
+        };
+        let shown = dualsense::STICK_AXES.map(|a| sys::abs_info(&file, a).ok().map(|i| i.value));
+        // The kernel takes 8 to 16 ms to close a node nobody else has open (RUY-2442): not here, where
+        // the router waits.
+        thread::spawn(move || drop(file));
+        shown == dualsense::sticks(state).map(Some)
     }
 
     fn uhid_node(&mut self, devpath: &str) -> Option<UhidNode> {
@@ -573,22 +576,6 @@ fn sibling_part(parent: Option<&Path>, prop: &str) -> Part {
     }
 }
 
-/// The pad's power-supply entry: usable when it reports a capacity.
-fn battery_part(parent: Option<&Path>) -> Part {
-    let Some(entries) = parent.and_then(|p| std::fs::read_dir(p.join("power_supply")).ok()) else {
-        return Part::Missing;
-    };
-    let mut found = Part::Missing;
-    for entry in entries.flatten() {
-        found = Part::Present;
-        let capacity = std::fs::read_to_string(entry.path().join("capacity"));
-        if capacity.is_ok_and(|c| c.trim().parse::<u8>().is_ok()) {
-            return Part::Usable;
-        }
-    }
-    found
-}
-
 /// What the kernel shows of a pad here (06 §4.3 `driver` and `available`).
 fn probe(device: &Device, path: &Path) -> Probe {
     let abs = device.supported_absolute_axes();
@@ -607,7 +594,7 @@ fn probe(device: &Device, path: &Path) -> Probe {
             .is_some_and(|ff| ff.contains(FFEffectType::FF_RUMBLE)),
         motion: sibling_part(parent.as_deref(), MOTION),
         touchpad: sibling_part(parent.as_deref(), TOUCHPAD),
-        battery: battery_part(parent.as_deref()),
+        battery: battery::read(parent.as_deref()),
     }
 }
 
@@ -732,6 +719,8 @@ struct Scanner {
     /// Nodes (path and inode) checked and found not to be physical gamepads: a new device on a
     /// reused path has a new inode and is looked at again (RUY-624).
     ignored: Ignored,
+    /// Wakes `watch_batteries`: a new pad may have one.
+    batteries: mpsc::Sender<()>,
 }
 
 impl Scanner {
@@ -784,6 +773,7 @@ impl Scanner {
                 .supported_ff()
                 .is_some_and(|ff| ff.contains(FFEffectType::FF_RUMBLE)),
             port_bound: identity::port_bound(&hw),
+            battery: probed.battery,
         };
         let normalizer = Normalizer::new(layout(&device, &hw, &name));
         // SAFETY: the descriptor belongs to `device`, which outlives this borrow.
@@ -812,6 +802,7 @@ impl Scanner {
             r.add_pad_as(key, info, Instant::now());
             key
         });
+        let _ = self.batteries.send(());
         let serving = Serving {
             shared: self.shared.clone(),
             physicals,
@@ -891,7 +882,12 @@ fn open_monitor() -> Option<sys::Monitor> {
         .ok()
 }
 
-fn watch_udev(monitor: sys::Monitor, shared: Arc<Shared>, wake: mpsc::Sender<Wake>) {
+fn watch_udev(
+    monitor: sys::Monitor,
+    shared: Arc<Shared>,
+    wake: mpsc::Sender<Wake>,
+    batteries: mpsc::Sender<()>,
+) {
     loop {
         let msg = match monitor.recv() {
             Ok(m) => m,
@@ -904,6 +900,10 @@ fn watch_udev(monitor: sys::Monitor, shared: Arc<Shared>, wake: mpsc::Sender<Wak
         let Some(ev) = parse_monitor_message(&msg) else {
             continue;
         };
+        if ev.subsystem == "power_supply" {
+            let _ = batteries.send(());
+            continue;
+        }
         if !ev.is_event_node() && !ev.is_uinput() {
             continue;
         }
@@ -911,6 +911,37 @@ fn watch_udev(monitor: sys::Monitor, shared: Arc<Shared>, wake: mpsc::Sender<Wak
         if ev.action == "add" {
             let _ = wake.send(Wake::Scan);
         }
+    }
+}
+
+/// Reads the pads' batteries again: when woken (a new pad, a `power_supply` uevent) and every
+/// `battery::READ_EVERY` while a connected pad has a power supply. With none it only sleeps. It
+/// reads outside the router's lock: a HID battery may be asked from the pad.
+fn watch_batteries(shared: Arc<Shared>, physicals: Physicals, wake: mpsc::Receiver<()>) {
+    loop {
+        let pads: Vec<(PadKey, PathBuf)> = lock(&physicals)
+            .iter()
+            .filter_map(|(&key, pad)| Some((key, pad.hid.clone()?)))
+            .collect();
+        let mut supplied = false;
+        for (key, hid) in pads {
+            let reading = battery::read(Some(&hid));
+            supplied |= reading.part != Part::Missing;
+            shared.with(|r| r.set_battery(key, reading));
+        }
+        let woken = if supplied {
+            !matches!(
+                wake.recv_timeout(battery::READ_EVERY),
+                Err(mpsc::RecvTimeoutError::Disconnected)
+            )
+        } else {
+            wake.recv().is_ok()
+        };
+        if !woken {
+            return;
+        }
+        // One read answers every wake that waits.
+        while wake.try_recv().is_ok() {}
     }
 }
 
@@ -1038,9 +1069,16 @@ pub fn run() -> io::Result<()> {
     // The navigation keyboard exists: the shell can navigate as soon as pads are found.
     notifier.send("READY=1");
 
+    let (battery_tx, battery_rx) = mpsc::channel();
     if let Some(monitor) = monitor {
         let shared = shared.clone();
-        thread::spawn(move || watch_udev(monitor, shared, wake_tx));
+        let batteries = battery_tx.clone();
+        thread::spawn(move || watch_udev(monitor, shared, wake_tx, batteries));
+    }
+    {
+        let shared = shared.clone();
+        let physicals = physicals.clone();
+        thread::spawn(move || watch_batteries(shared, physicals, battery_rx));
     }
     {
         let shared = shared.clone();
@@ -1057,6 +1095,7 @@ pub fn run() -> io::Result<()> {
         salt: salt(),
         active: Arc::default(),
         ignored: Ignored::default(),
+        batteries: battery_tx,
     };
     let ping = watchdog_interval(std::env::var("WATCHDOG_USEC").ok().as_deref());
     let mut last_scan: Option<Instant> = None;

@@ -120,6 +120,10 @@ public:
     // eject() calls since the last reset; mockRepublish publishes the unchanged list again.
     Q_INVOKABLE void mockHoldEject(bool hold);
     Q_INVOKABLE int mockEjectCalls() const;
+    // While held, eject() stops between the unmount and the power-off; mockExpireEjects answers it "failed" meanwhile, as the
+    // shell's deadline does.
+    Q_INVOKABLE void mockHoldPowerOff(bool hold);
+    Q_INVOKABLE void mockExpireEjects();
     // saveReport() with the mock: the files of the last accepted call (name -> text), the number of
     // calls, and a status that later calls answer instead of "ok" ("" = "ok"). Reset by mockReset.
     Q_INVOKABLE QVariantMap mockSavedFiles() const;
@@ -130,6 +134,9 @@ public:
     // mockPendingReplies: how many replies are still on their way.
     Q_INVOKABLE void mockRefreshDelayed(int ms);
     Q_INVOKABLE int mockPendingReplies() const;
+    // Until reset: the list's replies take `ms`, or (mockFailListReads) report nothing.
+    Q_INVOKABLE void mockSetReplyDelay(int ms);
+    Q_INVOKABLE void mockFailListReads(bool fail);
     // Replaces the internal storage numbers (bytes; system is worked out as the service does) and
     // publishes them. mockLowSpace(true): a 464 GB disk with 6 % free; false: 450 GB free.
     Q_INVOKABLE void mockSetInternal(double total, double free, double apps, double data);

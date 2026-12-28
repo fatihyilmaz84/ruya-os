@@ -57,6 +57,17 @@ pub enum NodePart {
     Pad,
 }
 
+impl NodePart {
+    /// Its name in the journal.
+    pub fn name(self) -> &'static str {
+        match self {
+            NodePart::Motion => "motion",
+            NodePart::Touchpad => "touchpad",
+            NodePart::Pad => "pad",
+        }
+    }
+}
+
 /// In the order they are opened to the game: the pad last, so a game that opens it at once finds the
 /// others open.
 pub const PARTS: [NodePart; 3] = [NodePart::Motion, NodePart::Touchpad, NodePart::Pad];

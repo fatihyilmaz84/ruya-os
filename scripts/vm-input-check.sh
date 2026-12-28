@@ -57,8 +57,8 @@
 # `useractive` (RUY-588) with the shell stopped like `twopads`: a uinput pad's press in route `app` makes ruya-inputd emit Input1.UserActive
 # once (seen with busctl monitor), not for stick noise or in route `shell`, not again within 30 s, and once more after them.
 # `signals` (RUY-594) with the shell stopped like `useractive`: Input1's broadcast signals reach only root and ruya-shell (the bus
-# policy's receive rules). Plain bus clients (vm-input-probe.py listen) run as root and ruya-shell and must hear TestInput and
-# UserActive while a pad is pressed; as nobody, the profile user, ruya-link and ruya-library they must hear none, and must hear the
+# policy's receive rules). Plain bus clients (vm-input-probe.py listen) run as root and ruya-shell and must hear
+# UserActive while a pad is pressed, and nothing of the probe's button test, whose TestInput reaches the probe alone (RUY-463); as nobody, the profile user, ruya-link and ruya-library they must hear none, and must hear the
 # bus's own NameOwnerChanged (so their silence is the policy's). `vm-security-check.sh signals` runs this step.
 # `confirm` (RUY-40) checks the family's confirm button with a uinput pad announcing Nintendo's vendor
 # id: BTN_EAST gives KEY_ENTER and BTN_SOUTH KEY_ESC on RuyaOS Navigation, `south` swaps them back, `east`
@@ -103,7 +103,7 @@
 # `match` (RUY-2301, 06 section 3) with the shell running: pads made through /dev/uhid (vm_uhid_pad.py next to this script).
 # /dev/uhid is root:ruya-input 0660 and opens for ruya-input, not for a profile user or ruya-shell; uhid, hid_playstation and
 # hid_nintendo are loaded; every node of a stand-in DualSense with HID_PHYS ruya-input/check (pad, motion, touchpad, headset
-# jack, mouse, hidraw) is ruya-input's, 0600, own, no tag that gives access, at add and after a change, nobody else opens it, ruya-inputd does
+# jack, mouse, hidraw) is ruya-input's, 0600, own, no tag that gives access, not looked into by udev (RUY-2442), at add and after a change, nobody else opens it, ruya-inputd does
 # not read it and logind does not watch it; two more stand-ins (root's with another phys, one on the Bluetooth bus whose name
 # spells our phys) are hardware that ruya-inputd reads. Then, with the compositor stopped, in a game
 # that gets matched pads (RUY-2332, RUY-2339, 06 section 5.5; vm_input_motion.py next to this script): it has a DualSense and
