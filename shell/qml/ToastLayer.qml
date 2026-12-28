@@ -10,11 +10,13 @@ Item {
     property real u: 1
     property real marginX: 0
     property real marginY: 0
+    // Where the stack ends at the latest: the top of the hint shade, or the bottom safe margin where there is none.
+    property real clearBottom: height - marginY
     // The status tray stands at the top right: the cards start under it.
     property bool underTray: !compact
 
     readonly property int visibleCount: list.count - waitingCount
-    // The cards that do not fit above the bottom safe margin wait behind the ones shown (`fit`).
+    // The cards that do not fit above `clearBottom` wait behind the ones shown (`fit`).
     property int waitingCount: 0
     property real shownHeight: 0
     readonly property real cardWidth: 600 * u      // the full card; over an app it is 480 u
@@ -38,12 +40,12 @@ Item {
         list.positionViewAtBeginning()
     }
 
-    // Which cards show: as many as fit above the bottom safe margin, with the chip under them and their footers,
+    // Which cards show: as many as fit above `clearBottom`, with the chip under them and their footers,
     // and always the first. A card's time starts when it is first shown. Called later (Qt.callLater), once the
     // list has placed what changed.
     function fit() {
         list.forceLayout()
-        const limit = height - marginY - list.y
+        const limit = clearBottom - list.y
         const chip = overflow.height + Theme.spaceS * u
         urgentFirst(limit, chip)
         let top = 0
@@ -71,7 +73,7 @@ Item {
         waitingCount = list.count - shown
     }
     onHeightChanged: Qt.callLater(fit)
-    onMarginYChanged: Qt.callLater(fit)
+    onClearBottomChanged: Qt.callLater(fit)
     Connections {
         target: Notifications
         function onPendingCountChanged() { Qt.callLater(layer.fit) }
@@ -333,8 +335,8 @@ Item {
                 }
             }
 
-            // A sticky instruction ("Press any button to wait"), or where the item's actions are ("Restart
-            // now is in Notifications", with the bell: RUY-413), under the text column.
+            // A sticky instruction ("Press any button to wait"), or where the item's actions are ("In Notifications:
+            // Restart now", with the bell: RUY-413), under the text column.
             Row {
                 id: footerRow
                 objectName: "toastFooter"

@@ -23,6 +23,8 @@ import RuyaShell
 Page {
     id: page
 
+    shadeOnBand: true
+
     readonly property string itemId: String((params ?? {}).id ?? "")
     readonly property var item: Library.items.find(i => i.id === page.itemId) ?? ({})
     // The name; an item the Library no longer lists keeps the last one seen.

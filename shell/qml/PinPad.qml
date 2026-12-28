@@ -36,6 +36,7 @@ FocusScope {
     id: pad
 
     property real u: 1
+    readonly property bool shadeOnBand: true    // its keys may reach the band (04 §2 "Hint shade")
     property var profile: ({})
     property string entered: ""
     property string message: ""

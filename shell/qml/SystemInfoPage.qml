@@ -20,6 +20,8 @@ import RuyaShell
 Page {
     id: page
 
+    shadeOnBand: true
+
     title: qsTr("System information")
 
     hints: body.hints

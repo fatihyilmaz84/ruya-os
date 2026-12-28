@@ -8,6 +8,9 @@ FocusScope {
     id: page
 
     property real u: 1
+    // The page's rows may take the focus down to the hint band: the hint shade then ends on the band instead of
+    // fading out above it (04 §2 "Hint shade"). false: pictures run under it.
+    property bool shadeOnBand: false
     property string title
     property string version      // image version, set by the shell
     property Item overlay        // full-screen layer above pages, for modals (PIN pad, keyboard)

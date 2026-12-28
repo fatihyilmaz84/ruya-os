@@ -909,6 +909,20 @@ impl Importer {
         Ok(actions)
     }
 
+    /// The start-up clean-up of the repo (RUY-2423, after a good reconcile): the builds of apps
+    /// that are not deployed go ([`Commit::clean_repo`]), one job at a time with the installs,
+    /// each app asked under that lock. Nothing while every id is held: the installed apps are not
+    /// known then. Returns the refs deleted.
+    pub fn clean_repo(&self) -> Result<Vec<String>, Problem> {
+        let _one = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        if self.held_all().is_some() {
+            return Ok(Vec::new());
+        }
+        self.commit
+            .clean_repo(&|id| reconcile::has_deployment(&self.cfg.flatpak, id))
+            .map_err(commit_problem)
+    }
+
     /// The staging filesystem has room for `bytes` of files: their size plus 10 % (the spike
     /// measured a 1.03x peak), asked before anything is written. `space.not_enough` when not, a
     /// staging problem when the question fails. Installs and re-commits ask the same.

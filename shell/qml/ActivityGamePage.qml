@@ -9,6 +9,8 @@ import RuyaShell
 Page {
     id: page
 
+    shadeOnBand: true
+
     readonly property string appId: params.appId ?? ""
     // Usage.game() is a function, not a property: the tick makes the binding read it again
     // whenever the ledger changes.

@@ -323,6 +323,7 @@ qt_add_qml_module(ruyashell
         qml/ThermalNotice.qml
         qml/ThermalPolicy.qml
         qml/ProfilePaneBase.qml
+        qml/PadControlsPage.qml
         qml/MyProfilePane.qml
         qml/ManageProfilesPane.qml
         qml/ManagedProfilePage.qml

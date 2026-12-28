@@ -32,8 +32,8 @@ GridView {
     readonly property real glowPad: Theme.glowPad * u
     readonly property real glowPadV: Math.min(Theme.glowPad, Theme.spaceM) * u
     readonly property int columns: Math.max(1, Math.floor((placeWidth + cellGap) / (itemWidth * u + cellGap)))
-    // The fade of the hint shade: `spaceXxl` above the content's bottom (HintShade; `Shell.qml` reads the same token).
-    readonly property real shadeReach: Theme.spaceXxl * u
+    // The fade of the hint shade above the content's bottom (Theme.shadeRise, as HintShade).
+    readonly property real shadeReach: Theme.shadeRise(u)
     // The clear zone ends where the shade starts: an item the shade reaches is dim and its caption (at its foot) would sit
     // in the fade, so the grid scrolls until the focused item's foot is above it.
     readonly property real clearBottom: height - glowPadV - shadeReach

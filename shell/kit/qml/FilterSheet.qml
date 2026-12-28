@@ -35,7 +35,7 @@ FocusScope {
     // ---- geometry (04 §5.8; design px times u) ----
     readonly property real panelWidth: 640 * u          // token-ok: component-local, the Quick menu's panel width (04 §5.8)
     // The hint shade's clear line (y 898 at 100 %).
-    readonly property real panelBottom: Theme.bandBottom(height, u) - Theme.spaceXxl * u
+    readonly property real panelBottom: Theme.shadeTop(height, u)
     // The Settings pane's top (y 170, at most 728 high). Where a large UI size leaves less above the shade, the panel starts
     // as much higher as it needs, at most at the safe edge.
     readonly property real panelTop: Math.max(Theme.bandTop(height), Math.min(170 * u, panelBottom - Math.min(naturalPanelHeight, 728 * u))) // token-ok: component-local, 04 §5.8
