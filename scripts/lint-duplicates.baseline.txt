@@ -26,7 +26,7 @@ services/ruya-play/src/dbus.rs | services/ruya-store/src/dbus.rs | 166  # debt
 services/ruya-session/src/dbus.rs | services/ruya-session/src/dbus.rs | 205  # debt
 services/ruya-session/src/usage_tracker.rs | services/ruya-session/src/usage_tracker.rs | 173  # debt
 services/ruya-store/src/dbus.rs | services/ruya-store/src/dbus.rs | 112  # debt
-services/ruya-store/src/dbus.rs | services/ruya-update/src/dbus.rs | 277  # debt
+services/ruya-store/src/dbus.rs | services/ruya-update/src/dbus.rs | 130  # debt
 services/ruya-store/src/service.rs | services/ruya-store/src/service.rs | 100  # debt
 services/ruya-update/src/service.rs | services/ruya-update/src/service.rs | 81  # debt
 shell/qml/AppDetailPage.qml | shell/qml/InstallPackagePage.qml | 96  # debt
