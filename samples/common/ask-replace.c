@@ -11,7 +11,7 @@ static bool newer_format(ruya_saves *saves, ruya_save_kind kind, const char *slo
     ruya_save_item *list;
     size_t count;
     bool newer = false;
-    if (ruya_saves_list(saves, kind, &list, &count) != 0)
+    if (ruya_saves_list(saves, kind, &list, &count) < 0)
         return false; /* unknown; a write would refuse it and leave it whole */
     for (size_t i = 0; i < count; i++)
         if (SDL_strcmp(list[i].info.slot, slot) == 0)

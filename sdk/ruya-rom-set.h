@@ -2,8 +2,7 @@
 /*
  * ruya-rom-set: turn the read-only fds that org.ruyaos.Platform1.Roms.OpenRom hands an app into a
  * folder an emulator core can open by path (ADR-048 A11 point 7). Copy these two files into your
- * app; they need only libc. Later the console's runtime extension carries the same function in a
- * versioned C library, with the same behaviour.
+ * app, or link libruya (README.md, beside this file); they need only libc.
  *
  * What it does, and nothing more: it makes $XDG_RUNTIME_DIR/ruya-roms/<entry-id>/ (0700) holding
  * one symbolic link per member, named exactly as the member, to /proc/self/fd/<fd>, and gives you
@@ -32,11 +31,18 @@
  *     absolute path cannot resolve here.
  *   - Opening a link opens the member's file again (a new open, not your fd): it works because the
  *     console's collection keeps its files readable (mode 0644).
+ *
+ * Experimental: names may change; your app carries it, RuyaOS does not provide it.
+ * SDK version: 0.1.0
  */
 #ifndef RUYA_ROM_SET_H
 #define RUYA_ROM_SET_H
 
 #include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* The most members an entry has (ADR-048 A10 point 3): a 99-track disc and its cue fit. */
 #define RUYA_ROM_MAX_MEMBERS 128
@@ -78,5 +84,9 @@ int ruya_rom_materialise_set(const char *entry_id, const struct ruya_rom_member 
  * -EACCES for a folder you may not write to).
  */
 int ruya_rom_release_set(const char *entry_id, struct ruya_rom_member *members, size_t n);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

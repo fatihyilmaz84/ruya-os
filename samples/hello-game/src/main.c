@@ -3,7 +3,7 @@
  * Hello Game: a tiny game that does what the RuyaOS developer guide asks of one.
  *  - full screen, drawn for 1920x1080 and scaled, everything readable inside the safe area;
  *  - a controller (any SDL gamepad, hot-plugged) or the keyboard;
- *  - saves through ruya-saves (samples/ruya-saves): $XDG_DATA_HOME/saves/main/slot1/;
+ *  - saves through ruya-saves (sdk/): $XDG_DATA_HOME/saves/main/slot1/;
  *  - SIGTERM (what the console sends to stop a game) saves and exits within 5 s: the service
  *    sends SIGKILL after up to 30 s, and the player can Force quit from 5 s on.
  */
@@ -185,7 +185,7 @@ int main(int argc, char **argv)
     memset(&g, 0, sizeof g);
     game_new(&g, next_random());
     int from = game_open(&saves);
-    if (from == 0)
+    if (from >= 0)
         from = game_load(&saves, &g);
     if (from >= 0)
         printf("hello-game: loaded %s (score=%d best=%d plays=%d)\n",

@@ -1,9 +1,9 @@
 # Saves and data
 
-A save game or a save state in ten lines of C, with two files to copy into your game, [`ruya-saves.c` and `ruya-saves.h`](../../samples/ruya-saves/README.md) (CC0, no dependency, no bus call; **experimental**):
+A save game or a save state in ten lines of C, with two files to copy into your game, [`ruya-saves.c` and `ruya-saves.h`](../../sdk/README.md) (CC0, no dependency, no bus call; **experimental**):
 
 ```c
-/* sample: samples/ruya-saves/example.c */
+/* sample: sdk/examples/saves.c */
 #include "ruya-saves.h"
 /* ... */
     ruya_saves *saves = NULL;
@@ -13,12 +13,19 @@ A save game or a save state in ten lines of C, with two files to copy into your 
     int err = ruya_saves_open(NULL, NULL, &saves); /* one game, no options */
     if (err < 0)
         return err;
-    ruya_save_info info = {.kind = RUYA_SAVE, .slot = "slot1", .title = "Harbour gate",
-                           .progress = "Chapter 3", .play_seconds = 4210};
-    err = ruya_saves_write(saves, &info, bytes, size); /* whole or not at all; < 0: tell the player */
-
-    if (ruya_saves_read(saves, RUYA_SAVE, "slot1", &data, &len) >= 0)
+    int loaded = ruya_saves_read(saves, RUYA_SAVE, "slot1", &data, &len); /* read before you write */
+    if (loaded >= 0)
         free(data); /* after loading it */
+
+    /* Later, when the player saves. After any other error there may be a save you did not load:
+     * ask the player before you write over it. */
+    if (loaded >= 0 || loaded == -ENOENT) {
+        ruya_save_info info = {.kind = RUYA_SAVE, .slot = "slot1", .title = "Harbour gate",
+                               .progress = "Chapter 3", .play_seconds = 4210};
+        err = ruya_saves_write(saves, &info, bytes, size); /* whole or not at all; < 0: tell the player */
+    } else {
+        err = loaded;
+    }
     ruya_saves_close(saves);
 ```
 
@@ -112,11 +119,11 @@ A **slot** is a place that holds one save and is written over: "Slot 1", "Autosa
 
 **Threads.** A write waits for the disk, often tens of milliseconds, so make it from a worker thread. A `ruya_saves` never changes after it is opened: any thread may use it; call `ruya_saves_close` only after the last call in every thread has returned. On `SIGTERM` or `Stopping`, finish the write before you exit or answer `SaveDone`. A game that is frozen in the middle of a write is safe: nothing is visible before the last step.
 
-**Testing off the console.** Set `XDG_DATA_HOME` to an empty folder that exists, and look at what is in it: `mkdir -p /tmp/my-saves && XDG_DATA_HOME=/tmp/my-saves ./my-game`.
+**Testing off the console.** Set `XDG_DATA_HOME` to an empty folder that exists, and look at what is in it: `mkdir -p /tmp/my-saves && XDG_DATA_HOME=/tmp/my-saves ./my-game`. Outside Flatpak set `XDG_DATA_HOME` to your game's own folder, or two games share `saves/main`.
 
 ### Do not save over what you could not load
 
-Start a new game by itself only after `-ENOENT`. After any other error from `ruya_saves_read`, or when your own game cannot parse the bytes it got, tell the player and write that slot only when they choose to: two writes replace both the save and the one before it. The same holds when `ruya_saves_open` fails with `-EIO` or `-ENOMEM`: the saves may be there, you did not see them. `game_load` and `game_save` in [`samples/hello-game/src/game.c`](../../samples/hello-game/src/game.c) do it, and [`ask-replace.c`](../../samples/ruya-saves/ask-replace.c) shows such a question; draw your own. Put the focus on keeping the save, so that a press by reflex loses nothing, and do not offer to replace a slot of a newer format: the write would refuse. The question must not take a press from before it for an answer: a controller that has just been opened may report a button that is still held as a press.
+Start a new game by itself only after `-ENOENT`. After any other error from `ruya_saves_read`, or when your own game cannot parse the bytes it got, tell the player and write that slot only when they choose to: two writes replace both the save and the one before it. The same holds when `ruya_saves_open` fails with `-EIO` or `-ENOMEM`: the saves may be there, you did not see them. `game_load` and `game_save` in [`samples/hello-game/src/game.c`](../../samples/hello-game/src/game.c) do it, and [`ask-replace.c`](../../samples/common/ask-replace.c) shows such a question; draw your own. Put the focus on keeping the save, so that a press by reflex loses nothing, and do not offer to replace a slot of a newer format: the write would refuse. The question must not take a press from before it for an answer: a controller that has just been opened may report a button that is still held as a press.
 
 ### Save states
 
@@ -261,4 +268,4 @@ find $XDG_DATA_HOME $XDG_CONFIG_HOME $XDG_CACHE_HOME -type f -mmin -5
 
 ## Sources
 
-Checked on 2026-12-23 against: `samples/ruya-saves/` (`make test`), `samples/hello-game/` and `samples/chip8/` (their tests), `api/saves/slot.schema.json`, [`08-saves.md`](../specs/08-saves.md) sections 1 and 2 and ADR-066. On 2026-11-06 against: `docs/specs/03-services-and-apps.md` sections 4.1, 4.4, 4.5a, 5 (Saves); `services/ruya-session/src/session.rs` (`STOP_GRACE`, `exit_reason`) and `systemd.rs` (stop and kill); `services/ruya-store` (`Uninstall` with `delete_data`); `shell/qml/AppDetailPage.qml` ("Also delete my data", off on open); `services/ruya-profiles` (homes in `/var/home`, mode 0700); SIGTERM and `flatpak kill` tried on the built sample Flatpak in WSL (Flatpak 1.18.4); `docs/tasks/T-215-save-backup-and-keep-data.md` (planned backup, restore, "Keep saves?").
+Checked on 2026-12-23 against: `sdk/` (`make test`), `samples/hello-game/` and `samples/chip8/` (their tests), `api/saves/slot.schema.json`, [`08-saves.md`](../specs/08-saves.md) sections 1 and 2 and ADR-066. On 2026-11-06 against: `docs/specs/03-services-and-apps.md` sections 4.1, 4.4, 4.5a, 5 (Saves); `services/ruya-session/src/session.rs` (`STOP_GRACE`, `exit_reason`) and `systemd.rs` (stop and kill); `services/ruya-store` (`Uninstall` with `delete_data`); `shell/qml/AppDetailPage.qml` ("Also delete my data", off on open); `services/ruya-profiles` (homes in `/var/home`, mode 0700); SIGTERM and `flatpak kill` tried on the built sample Flatpak in WSL (Flatpak 1.18.4); `docs/tasks/T-215-save-backup-and-keep-data.md` (planned backup, restore, "Keep saves?").

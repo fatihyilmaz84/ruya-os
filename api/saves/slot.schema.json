@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:ruyaos:schema:slot-json:1",
   "title": "RuyaOS slot.json, format 1",
-  "description": "What one slot of a game's saves or states holds (ADR-066, docs/specs/08-saves.md section 2.2). Experimental. $XDG_DATA_HOME/saves/<game>/<slot>/slot.json, or states/ for save states; the folder says the kind and the game. Written by the game, usually through samples/ruya-saves. One UTF-8 JSON object without a byte order mark, at most 64 KiB, at most 64 keys of at most 64 bytes in an object, no key twice, objects and arrays at most one level below the outer object, and every number an integer from 0 to 2^53 written in digits only: a schema cannot say the most of that, and anything else is a damaged slot. A reader ignores an unknown key and refuses an unknown format. The case files in cases/ are what every reader must pass.",
+  "description": "What one slot of a game's saves or states holds (ADR-066, docs/specs/08-saves.md section 2.2). Experimental. $XDG_DATA_HOME/saves/<game>/<slot>/slot.json, or states/ for save states; the folder says the kind and the game. Written by the game, usually through sdk/ruya-saves. One UTF-8 JSON object without a byte order mark, at most 64 KiB, at most 64 keys of at most 64 bytes in an object, no key twice, objects and arrays at most one level below the outer object, and every number an integer from 0 to 2^53 written in digits only: a schema cannot say the most of that, and anything else is a damaged slot. A reader ignores an unknown key and refuses an unknown format. The case files in cases/ are what every reader must pass.",
   "type": "object",
   "maxProperties": 64,
   "required": ["format", "current"],

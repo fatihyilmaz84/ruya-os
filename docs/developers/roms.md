@@ -190,7 +190,7 @@ How a game changes discs is your app's job (owner, 2026-11-29): the console hand
 
 An emulator core usually wants a path, and a cue or an m3u names its other files by name, next to itself. The members do not sit side by side anywhere your app can see, and their fds have no names you could pass along. `ruya_rom_materialise_set()` builds a folder where they do: one symbolic link per member, named as the member, to `/proc/self/fd/<fd>`, in `$XDG_RUNTIME_DIR/ruya-roms/<entry-id>/` (0700), and gives you the path of the first member's link. It never reads or parses a descriptor, so it works the same for every format.
 
-There is no console client library yet: the function is a CC0 C file in the sample, [`samples/rom-reader/src/ruya-rom-set.c`](../../samples/rom-reader/src/ruya-rom-set.c) with its header, which you copy into your app. A later version of the console carries the same function in a versioned library, with the same behaviour, and a `Roms` type for QML apps (*planned*, ADR-048 A11 point 7).
+The function is a CC0 C file of the [SDK](../../sdk/README.md), [`sdk/ruya-rom-set.c`](../../sdk/ruya-rom-set.c) with its header: copy the two into your app, or build `libruya` and ship it with your app. The console does not provide it (ADR-072). A `Roms` type for QML apps is *planned* (ADR-048 A11 point 7).
 
 ```c
 /* sample: samples/rom-reader/src/rom-reader.c */

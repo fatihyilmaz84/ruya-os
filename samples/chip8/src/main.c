@@ -8,7 +8,7 @@
  *    fallback; it never sees the Guide button (the console pauses the game itself);
  *  - the ROM from the door: the one it was started with, else a pick of the player (only when
  *    nothing is held: a held read that fails ends it with its sentence);
- *  - one save state per ROM, through ruya-saves (samples/ruya-saves), named by the record's SHA-1;
+ *  - one save state per ROM, through ruya-saves (sdk/), named by the record's SHA-1;
  *  - Platform1.Lifecycle: it registers, saves and answers SaveDone on Stopping; SIGTERM saves too.
  *
  *     chip8                  the ROM it was started with (--held), else ask the player (--pick)
@@ -181,7 +181,7 @@ static void save_state(ruya_saves *saves, const struct door_rom *rom, const Chip
                            .compat = COMPAT};
     ruya_saves *again = NULL;
     int err = saves ? 0 : open_states(rom, m, &again); /* it could not be opened at the start */
-    if (err == 0)
+    if (err >= 0)
         err = ruya_saves_write(saves ? saves : again, &info, buf, n);
     ruya_saves_close(again);
     if (err >= 0)
@@ -618,7 +618,7 @@ int main(int argc, char **argv)
 
     if (!app.headless) {
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1"); /* we handle SIGTERM ourselves */
-        SDL_SetAppMetadata("CHIP-8", "1.0.0", "org.ruyaos.samples.Chip8");
+        SDL_SetAppMetadata("CHIP-8", "1.0.0", "org.example.Chip8");
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
             fprintf(stderr, "chip8: SDL_Init failed: %s\n", SDL_GetError());
             return 1;
@@ -656,7 +656,7 @@ int main(int argc, char **argv)
     }
 
     from = open_states(rom, m, &saves);
-    if (from == 0)
+    if (from >= 0)
         from = load_state(saves, m);
     if (from == 0)
         printf("save: restored %s\n", STATE_SLOT);

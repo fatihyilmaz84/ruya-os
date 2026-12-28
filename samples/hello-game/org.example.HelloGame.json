@@ -15,13 +15,14 @@
       "name": "hello-game",
       "buildsystem": "simple",
       "build-commands": [
-        "make test SAVES=ruya-saves",
-        "make SAVES=ruya-saves",
-        "make install SAVES=ruya-saves PREFIX=/app"
+        "make test SDK=sdk COMMON=common",
+        "make SDK=sdk COMMON=common",
+        "make install SDK=sdk COMMON=common PREFIX=/app"
       ],
       "sources": [
         { "type": "dir", "path": ".", "skip": ["output", ".flatpak-builder", "build-dir", "repo"] },
-        { "type": "dir", "path": "../ruya-saves", "dest": "ruya-saves", "skip": ["ruya-saves.o", "example", "test-saves", "case-tool"] }
+        { "type": "dir", "path": "../../sdk", "dest": "sdk", "skip": ["build"] },
+        { "type": "dir", "path": "../common", "dest": "common" }
       ]
     }
   ]

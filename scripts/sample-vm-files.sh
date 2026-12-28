@@ -41,8 +41,9 @@ for s in $samples; do
     cp "$root/samples/$s/$s" "$out/$s"
     rm -f "$out/$s.build.log"
     make -C "$root/samples/$s" clean >/dev/null 2>&1
-    # chip8 is built with the saves library beside it.
-    library=; [ "$s" != chip8 ] || library="samples/ruya-saves/ask-replace.c samples/ruya-saves/ask-replace.h samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h"
+    # What each builds from outside its own folder: rom-reader the SDK's ROM helper; chip8 the saves library and the
+    # screen the samples share.
+    library="sdk/ruya-rom-set.c sdk/ruya-rom-set.h"; [ "$s" != chip8 ] || library="samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h"
     # shellcheck disable=SC2086
     samples_stamp "$root" "$out/$s" "samples/$s" $library scripts/lib-samples.sh scripts/sample-vm-files.sh || die "no list of the sources of $s"
     echo "sample-vm-files: $out/$s ($(wc -c < "$out/$s") bytes)"

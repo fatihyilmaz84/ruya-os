@@ -113,6 +113,8 @@ jobs:
         # platform-demo's, rom-reader's and chip8's tests need a bus that passes ProcessFD (the developer
         # mock, RUY-158, RUY-1308, RUY-1315); this runner's dbus has none, so the Fedora `samples` job runs them.
         run: pwsh -NoProfile -File scripts/lint-dev-docs.ps1 -Samples -SkipSample platform-demo,rom-reader,chip8
+      - name: SDK (symbols and version of libruya, the parts' own tests, RUY-2457)
+        run: make -C sdk test
       - name: VM check lint
         run: pwsh -NoProfile -File scripts/lint-vm-checks.ps1
       - name: Shared-homes lint (user names only from ruya-ids, RUY-1021; flatpak run only from ruya-flatpak, RUY-1453)
@@ -199,7 +201,7 @@ jobs:
 
   # RUY-822: compile both .play samples, build each zip with the real ruya-pack and inspect it.
   # RUY-158: the Platform conformance run against the developer mock, and platform-demo's test;
-  # RUY-1308: rom-reader's test (its folder helper's test, then the reader against the mock).
+  # RUY-1308: rom-reader's test (the reader against the mock); RUY-2457: the SDK's.
   # RUY-1315: chip8's test (the CHIP-8 core's test, then the player headless against the mock).
   samples:
     runs-on: ubuntu-24.04

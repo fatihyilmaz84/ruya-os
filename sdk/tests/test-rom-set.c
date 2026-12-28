@@ -9,7 +9,7 @@
  * primary's; a second call gives fresh links and keeps nothing of the first; what it refuses. Then
  * the end of a set (ruya_rom_release_set): no fd and no folder left, a file the helper did not make
  * stays, and no link is followed.
- * No bus and no service: `make test` runs it first.
+ * No bus and no service: `make test` runs it (sdk/Makefile).
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -24,8 +24,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "../src/ruya-rom-set.h"
-#include "../src/sha1.h"
+#include "ruya-rom-set.h"
 
 static int g_checks, g_failed;
 
@@ -83,26 +82,6 @@ static int file_fd(const char *dir, const char *name, const char *text, int unli
     return fd;
 }
 
-static void sha1_of_text(const char *text, char hex[41])
-{
-    struct sha1 s;
-    sha1_init(&s);
-    sha1_update(&s, text, strlen(text));
-    sha1_hex(&s, hex);
-}
-
-/* The SHA-1 of the file at `path`, opened by that path; 0, or the errno of the open or read. */
-static int sha1_path(const char *path, char hex[41])
-{
-    uint64_t size;
-    int fd = open(path, O_RDONLY | O_CLOEXEC), err;
-    if (fd < 0)
-        return errno;
-    err = sha1_fd(fd, 0, hex, &size);
-    close(fd);
-    return err;
-}
-
 /* The whole file at `path` read into `buf` (NUL-terminated); 0 or an errno. */
 static int read_path(const char *path, char *buf, size_t size)
 {
@@ -116,6 +95,14 @@ static int read_path(const char *path, char *buf, size_t size)
         return errno;
     buf[got] = '\0';
     return 0;
+}
+
+/* Whether the file opened by `path` holds `text`; errno is 0 when it was read. */
+static int reads(const char *path, const char *text)
+{
+    char got[4096];
+    errno = read_path(path, got, sizeof got);
+    return errno == 0 && strcmp(got, text) == 0;
 }
 
 /* The names a descriptor's text gives, by its format (the app's own job; the helper never reads a
@@ -189,14 +176,13 @@ static void check_set(const char *what, const char *id, const char *kind,
 {
     struct ruya_rom_member members[16];
     char path[PATH_MAX], want[PATH_MAX], text[4096], names[16][256], next_to[PATH_MAX * 2];
-    char got[41], member_sha1[16][41], canonical_dir[PATH_MAX];
+    char canonical_dir[PATH_MAX];
     char *canonical;
     int i, j, err, named, resolved_canonically = 0;
 
     for (i = 0; i < n; i++) {
         members[i].name = set[i].name;
         members[i].fd = file_fd(set[i].dir, set[i].name, set[i].text, set[i].unlink_after);
-        sha1_of_text(set[i].text, member_sha1[i]);
     }
     err = ruya_rom_materialise_set(id, members, (size_t)n, path, sizeof path);
     check(err == 0, "%s: materialise: %s", what, strerror(-err));
@@ -205,10 +191,8 @@ static void check_set(const char *what, const char *id, const char *kind,
           path, want);
 
     /* The path reads the descriptor's bytes, not the primary's. */
-    err = sha1_path(path, got);
-    check(err == 0 && strcmp(got, member_sha1[0]) == 0, "%s: the path does not read member 0",
-          what);
-    check(strcmp(got, member_sha1[primary]) != 0, "%s: the path reads the primary's bytes", what);
+    check(reads(path, set[0].text), "%s: the path does not read member 0", what);
+    check(!reads(path, set[primary].text), "%s: the path reads the primary's bytes", what);
 
     /* Every name the descriptor gives resolves next to the path, to that member's bytes. */
     err = read_path(path, text, sizeof text);
@@ -224,10 +208,9 @@ static void check_set(const char *what, const char *id, const char *kind,
                 member = i;
         check(member > 0, "%s: the descriptor names %s, which is no member", what, names[j]);
         snprintf(by_name, sizeof by_name, "%s/%s", next_to, names[j]);
-        err = sha1_path(by_name, got);
-        check(err == 0 && member > 0 && strcmp(got, member_sha1[member]) == 0,
+        check(member > 0 && reads(by_name, set[member].text),
               "%s: %s does not resolve next to the path (%s)", what, names[j],
-              err ? strerror(err) : "other bytes");
+              errno ? strerror(errno) : "other bytes");
     }
 
     /* The canonical path resolves none of them: the files are not side by side anywhere else
@@ -238,7 +221,7 @@ static void check_set(const char *what, const char *id, const char *kind,
         for (j = 0; j < named; j++) {
             char by_name[PATH_MAX * 3];
             snprintf(by_name, sizeof by_name, "%s/%s", canonical_dir, names[j]);
-            if (sha1_path(by_name, got) == 0)
+            if (access(by_name, R_OK) == 0)
                 resolved_canonically++;
         }
         free(canonical);

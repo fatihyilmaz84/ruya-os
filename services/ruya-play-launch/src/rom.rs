@@ -18,7 +18,7 @@
 //! 5. `OpenRom(id)`: a single file is `/proc/self/fd/<n>`; a set is a folder of links,
 //!    `$XDG_RUNTIME_DIR/ruya-roms/<entry-id>/` (0700), one per member named as the member, to
 //!    `/proc/self/fd/<n>`, and `${rom}` is the first member's (the set's descriptor; ADR-048 A11
-//!    point 7, the rules of `samples/rom-reader/src/ruya-rom-set.c`);
+//!    point 7, the rules of `sdk/ruya-rom-set.c`);
 //! 6. the member fds lose close-on-exec ([`LaunchOs::inherit`]), so the setup steps (the
 //!    launcher's children) and the game (its child or its `exec`) have them under the same numbers; nothing
 //!    else does, and the bus is closed before anything runs.
