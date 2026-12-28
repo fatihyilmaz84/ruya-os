@@ -1,10 +1,13 @@
 //! Profile service logic behind org.ruyaos.Profiles1 (api/dbus/org.ruyaos.Profiles1.xml).
 //! Time is passed in so lockout behaviour is testable.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::time::{Duration, Instant};
 
-use ruya_ids::user_of;
+use argon2::password_hash::rand_core::{OsRng, RngCore};
+use ruya_ids::{plain_char, user_of};
+use ruya_looks::Looks;
 
 use crate::accounts::{AccountKind, Accounts, GUEST_UIDS};
 use crate::lockout::{Gate, Lockout};
@@ -21,12 +24,28 @@ pub enum Status {
     UnknownProfile,
     NotAllowed,
     Invalid,
+    /// Another kept profile has the name, whatever the case.
+    NameTaken,
     Failed,
     /// CreateGuest: every guest uid has been handed out once.
     Full,
 }
 
 impl Status {
+    /// Every status, in the contract's order (its header lists the same, `tests/contract.rs`).
+    pub const ALL: [Status; 10] = [
+        Status::Ok,
+        Status::WrongPin,
+        Status::LockedOut,
+        Status::PinRequired,
+        Status::UnknownProfile,
+        Status::NotAllowed,
+        Status::Invalid,
+        Status::NameTaken,
+        Status::Failed,
+        Status::Full,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Status::Ok => "ok",
@@ -36,6 +55,7 @@ impl Status {
             Status::UnknownProfile => "unknown-profile",
             Status::NotAllowed => "not-allowed",
             Status::Invalid => "invalid",
+            Status::NameTaken => "name-taken",
             Status::Failed => "failed",
             Status::Full => "full",
         }
@@ -85,25 +105,101 @@ pub const MAX_GUESTS: u32 = 3;
 const MAX_SKIPPED_IDS: u32 = 1000;
 
 const MAX_NAME_CHARS: usize = 32;
-const AVATAR_COLOURS: [&str; 6] = [
-    "#3a5bd9", "#d9483a", "#2fa37a", "#7a5bd9", "#d99a3a", "#3aa7d9",
-];
+const MAX_PLAYER_NAME_CHARS: usize = 16;
+
+/// An `a{sv}` argument: each key with its text, `None` for a value that is no string.
+pub type Fields = BTreeMap<String, Option<String>>;
+
+/// What CreateProfile and UpdateProfile set of a profile: the keys the caller gave, checked.
+#[derive(Debug, Default)]
+struct Choices {
+    name: Option<String>,
+    player_name: Option<String>,
+    avatar: Option<String>,
+    color: Option<String>,
+}
+
+impl Choices {
+    /// `None` when a key is no choice ("role" too), a value is no string or a value breaks its rule.
+    fn read(fields: &Fields, looks: &Looks) -> Option<Choices> {
+        let mut choices = Choices::default();
+        for (key, value) in fields {
+            let value = value.as_deref()?;
+            match key.as_str() {
+                "name" => choices.name = Some(person_name(value, 1, MAX_NAME_CHARS)?),
+                "player_name" => {
+                    choices.player_name = Some(person_name(value, 0, MAX_PLAYER_NAME_CHARS)?);
+                }
+                "avatar" if value.is_empty() || looks.has_avatar(value) => {
+                    choices.avatar = Some(value.to_owned());
+                }
+                "color" if looks.has_color(value) => choices.color = Some(value.to_owned()),
+                _ => return None,
+            }
+        }
+        Some(choices)
+    }
+}
+
+/// A name as it is stored: trimmed, `min` to `max` characters, every one of them
+/// `ruya_ids::plain_char` and none that ends a line or only sets a direction.
+fn person_name(given: &str, min: usize, max: usize) -> Option<String> {
+    let name = given.trim();
+    let fits = (min..=max).contains(&name.chars().count());
+    let plain = name.chars().all(|c| {
+        plain_char(c)
+            && !matches!(
+                c,
+                '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{061c}'
+            )
+    });
+    (fits && plain).then(|| name.to_owned())
+}
+
+/// What two names that differ in case only have in common. The console speaks Turkish too, where i
+/// has a dotted and a dotless capital: all four are one letter here.
+fn caseless(name: &str) -> String {
+    name.chars()
+        .flat_map(char::to_uppercase)
+        .map(|c| if c == 'İ' { 'I' } else { c })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// One of `all` that is not in `used`, at random; any of them when all are used, "" when there is none.
+fn random_look<'a>(all: impl Iterator<Item = &'a str>, used: &[&str]) -> String {
+    let all: Vec<&str> = all.collect();
+    let free: Vec<&str> = all
+        .iter()
+        .copied()
+        .filter(|id| !used.contains(id))
+        .collect();
+    let from = if free.is_empty() { all } else { free };
+    let mut bytes = [0; 4];
+    // Without random bytes it is the first one: a look is no secret.
+    let _ = OsRng.try_fill_bytes(&mut bytes);
+    let at = u32::from_ne_bytes(bytes) as usize;
+    from.get(at % from.len().max(1))
+        .map_or_else(String::new, |id| (*id).to_owned())
+}
 
 pub struct ProfileService<A: Accounts> {
     store: Store,
     lockout: Lockout,
     accounts: A,
+    looks: Looks,
     active: Option<String>,
 }
 
 impl<A: Accounts> ProfileService<A> {
     /// Starts the service on a store. Temporary guests left by an earlier run (a crash, a power
     /// cut) belong to no session any more: they are wiped here.
-    pub fn new(store: Store, accounts: A) -> Self {
+    pub fn new(store: Store, accounts: A, looks: Looks) -> Self {
         let mut svc = ProfileService {
             store,
             lockout: Lockout::default(),
             accounts,
+            looks,
             active: None,
         };
         svc.wipe_guests();
@@ -113,6 +209,24 @@ impl<A: Accounts> ProfileService<A> {
     /// The kept profiles; temporary guests are never among them (`guests`).
     pub fn profiles(&self) -> &[Profile] {
         self.store.profiles()
+    }
+
+    /// A profile's avatar as every reader gets it: its id, "" for the letter.
+    pub fn avatar_of<'a>(&self, profile: &'a Profile) -> &'a str {
+        self.looks.avatar_or_letter(&profile.avatar)
+    }
+
+    /// A profile's colour as every reader gets it: its id, the first one for a stored one that the
+    /// catalogue does not have.
+    pub fn color_of<'a>(&'a self, profile: &'a Profile) -> &'a str {
+        self.looks.color_or_first(&profile.color)
+    }
+
+    /// Whether another kept profile than `id` has this name, whatever the case.
+    fn name_taken(&self, name: &str, id: &str) -> bool {
+        let wanted = caseless(name);
+        let mut others = self.store.profiles().iter().filter(|p| p.id != id);
+        others.any(|p| caseless(&p.name) == wanted)
     }
 
     /// The live temporary guests, by number.
@@ -243,10 +357,14 @@ impl<A: Accounts> ProfileService<A> {
             }
             let id = self.store.reserve_id();
             self.store.set_next_guest_uid(uid + 1);
-            let colour = (self.store.profiles().len() + number as usize - 1) % AVATAR_COLOURS.len();
+            let colors = self.looks.colors();
+            let nth = self.store.profiles().len() + number as usize - 1;
+            let color = colors
+                .get(nth % colors.len().max(1))
+                .map_or_else(String::new, |c| c.value.clone());
             self.store.insert_guest(Guest {
                 id: id.clone(),
-                avatar: AVATAR_COLOURS[colour].to_owned(),
+                avatar: color,
                 number,
                 uid,
             });
@@ -353,19 +471,20 @@ impl<A: Accounts> ProfileService<A> {
         }
     }
 
-    /// Returns the outcome (status plus attempts left / retry time after a failed admin PIN)
-    /// and the new id on success.
+    /// `profile` holds "name" and "role", and any other of the choices. Returns the outcome (status
+    /// plus attempts left / retry time after a failed admin PIN) and the new id on success.
     pub fn create_profile(
         &mut self,
         admin_id: &str,
         admin_pin: &str,
-        name: &str,
-        role: &str,
+        profile: &Fields,
         new_pin: &str,
         now: Instant,
     ) -> (Outcome, Option<String>) {
         let first_boot = self.store.profiles().is_empty();
-        let Some(role) = Role::parse(role) else {
+        let mut fields = profile.clone();
+        let role = fields.remove("role").flatten();
+        let Some(role) = role.as_deref().and_then(Role::parse) else {
             return (Outcome::of(Status::Invalid), None);
         };
         // RUY-716: no new kept guests; temporary guests come from "Who's playing?". Guest-role
@@ -373,13 +492,12 @@ impl<A: Accounts> ProfileService<A> {
         if role == Role::Guest {
             return (Outcome::of(Status::NotAllowed), None);
         }
-        let name = name.trim();
-        if name.is_empty()
-            || name.chars().count() > MAX_NAME_CHARS
-            || name.chars().any(char::is_control)
-        {
+        let Some(choices) = Choices::read(&fields, &self.looks) else {
             return (Outcome::of(Status::Invalid), None);
-        }
+        };
+        let Some(name) = choices.name else {
+            return (Outcome::of(Status::Invalid), None);
+        };
         // Admins must have a PIN; others may (a guest never gets here: the early return above).
         let pin_ok = if role == Role::Admin {
             pin::is_valid(new_pin)
@@ -402,6 +520,9 @@ impl<A: Accounts> ProfileService<A> {
             if auth.status != Status::Ok {
                 return (auth, None);
             }
+        }
+        if self.name_taken(&name, "") {
+            return (Outcome::of(Status::NameTaken), None);
         }
 
         let pin_hash = if new_pin.is_empty() {
@@ -433,11 +554,20 @@ impl<A: Accounts> ProfileService<A> {
                 }
             }
         };
-        let avatar = AVATAR_COLOURS[self.store.profiles().len() % AVATAR_COLOURS.len()].to_owned();
+        let avatar = choices.avatar.unwrap_or_else(|| {
+            let used: Vec<&str> = self.profiles().iter().map(|p| self.avatar_of(p)).collect();
+            random_look(self.looks.avatars().iter().map(|a| a.id.as_str()), &used)
+        });
+        let color = choices.color.unwrap_or_else(|| {
+            let used: Vec<&str> = self.profiles().iter().map(|p| self.color_of(p)).collect();
+            random_look(self.looks.colors().iter().map(|c| c.id.as_str()), &used)
+        });
         self.store.insert(Profile {
             id: String::new(),
-            name: name.to_owned(),
+            name,
+            player_name: choices.player_name.unwrap_or_default(),
             avatar,
+            color,
             role,
             pin_hash,
         });
@@ -482,49 +612,52 @@ impl<A: Accounts> ProfileService<A> {
         }
     }
 
-    /// The actor must be an admin or the profile itself, and is authenticated with its own PIN.
-    pub fn rename_profile(
-        &mut self,
-        actor_id: &str,
-        actor_pin: &str,
-        id: &str,
-        name: &str,
-        now: Instant,
-    ) -> Outcome {
-        if self.is_guest(id) || self.is_guest(actor_id) {
-            return Outcome::of(Status::NotAllowed);
+    /// Changes what a person chose, all of `changes` or nothing. No PIN (owner, 2026-12-27): who asks
+    /// is the active profile, which only this service sets. It may change itself unless it is a guest
+    /// role, and an admin may change every kept profile.
+    pub fn update_profile(&mut self, id: &str, changes: &Fields) -> Status {
+        let Some(actor) = self.active.as_deref().and_then(|id| self.store.get(id)) else {
+            return Status::NotAllowed;
+        };
+        let allowed = match actor.role {
+            Role::Admin => !self.is_guest(id),
+            Role::Standard => actor.id == id,
+            Role::Guest => false,
+        };
+        if !allowed {
+            return Status::NotAllowed;
         }
-        if self.store.get(id).is_none() {
-            return Outcome::of(Status::UnknownProfile);
+        let Some(old) = self.store.get(id).cloned() else {
+            return Status::UnknownProfile;
+        };
+        if changes.is_empty() {
+            return Status::Invalid;
         }
-        let name = name.trim();
-        if name.is_empty()
-            || name.chars().count() > MAX_NAME_CHARS
-            || name.chars().any(char::is_control)
+        let Some(choices) = Choices::read(changes, &self.looks) else {
+            return Status::Invalid;
+        };
+        if choices
+            .name
+            .as_deref()
+            .is_some_and(|name| self.name_taken(name, id))
         {
-            return Outcome::of(Status::Invalid);
+            return Status::NameTaken;
         }
-        let Some(actor_role) = self.store.get(actor_id).map(|p| p.role) else {
-            return Outcome::of(Status::NotAllowed);
+        let new = Profile {
+            name: choices.name.unwrap_or_else(|| old.name.clone()),
+            player_name: choices
+                .player_name
+                .unwrap_or_else(|| old.player_name.clone()),
+            avatar: choices.avatar.unwrap_or_else(|| old.avatar.clone()),
+            color: choices.color.unwrap_or_else(|| old.color.clone()),
+            ..old.clone()
         };
-        if actor_role != Role::Admin && actor_id != id {
-            return Outcome::of(Status::NotAllowed);
-        }
-        let auth = self.authenticate(actor_id, actor_pin, now);
-        if auth.status != Status::Ok {
-            return auth;
-        }
-        let Some(profile) = self.store.get_mut(id) else {
-            return Outcome::of(Status::UnknownProfile);
-        };
-        let old = std::mem::replace(&mut profile.name, name.to_owned());
+        self.store.replace(new);
         if self.store.save().is_err() {
-            if let Some(p) = self.store.get_mut(id) {
-                p.name = old;
-            }
-            return Outcome::of(Status::Failed);
+            self.store.replace(old);
+            return Status::Failed;
         }
-        Outcome::of(Status::Ok)
+        Status::Ok
     }
 
     /// Checks that `admin_id` is an admin and the PIN is right, and changes nothing. The shell
@@ -619,6 +752,11 @@ pub fn delete_line(id: &str, outcome: &Outcome) -> String {
     call_line("DeleteProfile", id, outcome)
 }
 
+/// The journal line of one `UpdateProfile` call (RUY-74): the changed profile's id, none of its names.
+pub fn update_line(id: &str, status: Status) -> String {
+    call_line("UpdateProfile", id, &Outcome::of(status))
+}
+
 /// The journal line of one `Lock` call.
 pub fn lock_line() -> &'static str {
     "ruya-profiles: Lock -> ok"
@@ -648,6 +786,10 @@ mod tests {
             delete_line("p2", &failed),
             "ruya-profiles: DeleteProfile p2 -> failed"
         );
+        assert_eq!(
+            update_line("p2", Status::NameTaken),
+            "ruya-profiles: UpdateProfile p2 -> name-taken"
+        );
         let forged = delete_line("p2\nruya-profiles: Lock -> ok", &ok);
         assert!(!forged.contains('\n'));
     }
@@ -669,6 +811,49 @@ mod tests {
         assert_eq!(lock_line(), "ruya-profiles: Lock -> ok");
     }
 
+    /// A catalogue of its own: two avatars and three colours.
+    fn looks() -> Looks {
+        let color = |id: &str, value: &str| format!("[[color]]\nid = {id:?}\nvalue = {value:?}\n");
+        let avatar = |id: &str| format!("[[avatar]]\nid = {id:?}\n");
+        let text = [
+            color("red", "#c8372b"),
+            color("green", "#2e7d3a"),
+            color("blue", "#3a5bd9"),
+            avatar("robot"),
+            avatar("rocket"),
+        ];
+        Looks::parse(&text.concat()).unwrap()
+    }
+
+    fn fields(entries: &[(&str, &str)]) -> Fields {
+        let own = |(k, v): &(&str, &str)| ((*k).to_owned(), Some((*v).to_owned()));
+        entries.iter().map(own).collect()
+    }
+
+    impl<A: Accounts> ProfileService<A> {
+        /// `create_profile` with a name and a role only.
+        fn create(
+            &mut self,
+            admin_id: &str,
+            admin_pin: &str,
+            name: &str,
+            role: &str,
+            new_pin: &str,
+            now: Instant,
+        ) -> (Outcome, Option<String>) {
+            let profile = fields(&[("name", name), ("role", role)]);
+            self.create_profile(admin_id, admin_pin, &profile, new_pin, now)
+        }
+
+        fn update(&mut self, id: &str, changes: &[(&str, &str)]) -> Status {
+            self.update_profile(id, &fields(changes))
+        }
+
+        fn profile(&self, id: &str) -> Profile {
+            self.store.get(id).unwrap().clone()
+        }
+    }
+
     struct Fixture {
         dir: tempfile::TempDir,
         svc: ProfileService<NoAccounts>,
@@ -679,11 +864,11 @@ mod tests {
     fn fixture() -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().join("profiles.toml")).unwrap();
-        let mut svc = ProfileService::new(store, NoAccounts);
+        let mut svc = ProfileService::new(store, NoAccounts, looks());
         let now = Instant::now();
-        let (o, id) = svc.create_profile("", "", "Admin", "admin", "1234", now);
+        let (o, id) = svc.create("", "", "Admin", "admin", "1234", now);
         assert_eq!((o.status, id), (Status::Ok, Some("p1".into())));
-        let (o, id) = svc.create_profile("p1", "1234", "Kid", "standard", "", now);
+        let (o, id) = svc.create("p1", "1234", "Kid", "standard", "", now);
         assert_eq!((o.status, id), (Status::Ok, Some("p2".into())));
         Fixture { dir, svc, now }
     }
@@ -691,25 +876,22 @@ mod tests {
     #[test]
     fn first_profile_must_be_admin_with_pin() {
         let dir = tempfile::tempdir().unwrap();
-        let mut svc =
-            ProfileService::new(Store::open(dir.path().join("p.toml")).unwrap(), NoAccounts);
+        let mut svc = ProfileService::new(
+            Store::open(dir.path().join("p.toml")).unwrap(),
+            NoAccounts,
+            looks(),
+        );
         let now = Instant::now();
         assert_eq!(
-            svc.create_profile("", "", "Kid", "standard", "", now)
-                .0
-                .status,
+            svc.create("", "", "Kid", "standard", "", now).0.status,
             Status::NotAllowed
         );
         assert_eq!(
-            svc.create_profile("", "", "Admin", "admin", "", now)
-                .0
-                .status,
+            svc.create("", "", "Admin", "admin", "", now).0.status,
             Status::Invalid
         );
         assert_eq!(
-            svc.create_profile("", "", "Admin", "admin", "1234", now)
-                .0
-                .status,
+            svc.create("", "", "Admin", "admin", "1234", now).0.status,
             Status::Ok
         );
     }
@@ -718,58 +900,48 @@ mod tests {
     fn creating_more_profiles_needs_admin_credentials() {
         let Fixture { mut svc, now, .. } = fixture();
         assert_eq!(
-            svc.create_profile("p1", "9999", "X", "standard", "", now)
-                .0
-                .status,
+            svc.create("p1", "9999", "X", "standard", "", now).0.status,
             Status::WrongPin
         );
         assert_eq!(
-            svc.create_profile("p2", "", "X", "standard", "", now)
-                .0
-                .status,
+            svc.create("p2", "", "X", "standard", "", now).0.status,
             Status::NotAllowed
         );
         assert_eq!(
-            svc.create_profile("p1", "1234", "Guest", "guest", "", now)
-                .0
-                .status,
+            svc.create("p1", "1234", "Guest", "guest", "", now).0.status,
             Status::NotAllowed
         );
         assert_eq!(
-            svc.create_profile("p1", "1234", "G2", "guest", "1111", now)
+            svc.create("p1", "1234", "G2", "guest", "1111", now)
                 .0
                 .status,
             Status::NotAllowed
         );
         // The role is checked before the name (RUY-728): the mock answers the same.
         assert_eq!(
-            svc.create_profile("p1", "1234", "", "guest", "", now)
-                .0
-                .status,
+            svc.create("p1", "1234", "", "guest", "", now).0.status,
             Status::NotAllowed
         );
         assert_eq!(
-            svc.create_profile("p1", "1234", "  ", "standard", "", now)
-                .0
-                .status,
+            svc.create("p1", "1234", "  ", "standard", "", now).0.status,
             Status::Invalid
         );
         assert_eq!(
-            svc.create_profile("p1", "1234", "X", "superuser", "", now)
-                .0
-                .status,
+            svc.create("p1", "1234", "X", "superuser", "", now).0.status,
             Status::Invalid
         );
     }
 
     #[test]
-    fn stored_guest_role_profile_still_loads_renames_and_deletes() {
+    fn stored_guest_role_profile_still_loads_changes_and_deletes() {
         // RUY-716: CreateProfile refuses guests, but one stored earlier keeps working.
         let Fixture { mut svc, now, .. } = fixture();
         svc.store.insert(Profile {
             id: String::new(),
             name: "Old guest".to_owned(),
+            player_name: String::new(),
             avatar: "#5a6478".to_owned(),
+            color: String::new(),
             role: Role::Guest,
             pin_hash: None,
         });
@@ -783,9 +955,12 @@ mod tests {
             .clone();
         assert_eq!(svc.switch_to(&id, "", now).status, Status::Ok);
         assert_eq!(
-            svc.rename_profile("p1", "1234", &id, "Visitor", now).status,
-            Status::Ok
+            svc.update(&id, &[("name", "Visitor")]),
+            Status::NotAllowed,
+            "a guest role does not change itself"
         );
+        assert_eq!(svc.switch_to("p1", "1234", now).status, Status::Ok);
+        assert_eq!(svc.update(&id, &[("name", "Visitor")]), Status::Ok);
         assert_eq!(
             svc.profiles().iter().find(|p| p.id == id).unwrap().name,
             "Visitor"
@@ -834,9 +1009,7 @@ mod tests {
         // Even the right PIN and admin actions are refused while locked out.
         assert_eq!(svc.switch_to("p1", "1234", now).status, Status::LockedOut);
         assert_eq!(
-            svc.create_profile("p1", "1234", "X", "standard", "", now)
-                .0
-                .status,
+            svc.create("p1", "1234", "X", "standard", "", now).0.status,
             Status::LockedOut
         );
         assert_eq!(
@@ -849,26 +1022,26 @@ mod tests {
     fn create_profile_reports_attempts_and_retry_time() {
         let Fixture { mut svc, now, .. } = fixture();
         for expected in (1..FREE_ATTEMPTS).rev() {
-            let (o, id) = svc.create_profile("p1", "0000", "X", "standard", "", now);
+            let (o, id) = svc.create("p1", "0000", "X", "standard", "", now);
             assert_eq!((o.status, o.attempts_left), (Status::WrongPin, expected));
             assert_eq!(o.retry_after, Duration::ZERO);
             assert_eq!(id, None);
         }
-        let (o, id) = svc.create_profile("p1", "0000", "X", "standard", "", now);
+        let (o, id) = svc.create("p1", "0000", "X", "standard", "", now);
         assert_eq!(
             (o.status, o.attempts_left, o.retry_after),
             (Status::LockedOut, 0, FIRST_LOCKOUT)
         );
         assert_eq!(id, None);
         // Still locked: the right PIN reports the remaining time, not success.
-        let (o, _) = svc.create_profile("p1", "1234", "X", "standard", "", now);
+        let (o, _) = svc.create("p1", "1234", "X", "standard", "", now);
         assert_eq!(
             (o.status, o.retry_after),
             (Status::LockedOut, FIRST_LOCKOUT)
         );
         // Success carries zeros.
         let later = now + FIRST_LOCKOUT;
-        let (o, id) = svc.create_profile("p1", "1234", "X", "standard", "", later);
+        let (o, id) = svc.create("p1", "1234", "X", "standard", "", later);
         assert_eq!(
             (o.status, o.attempts_left, o.retry_after),
             (Status::Ok, 0, Duration::ZERO)
@@ -921,66 +1094,272 @@ mod tests {
         assert_eq!(svc.switch_to("p2", "", now).status, Status::Ok);
     }
 
+    // ---- RUY-74: what a person chose ----
+
     #[test]
-    fn rename_rules() {
+    fn who_may_update() {
         let Fixture { mut svc, now, .. } = fixture();
-        for bad in ["", "   ", "a\tb", &"x".repeat(33)] {
-            assert_eq!(
-                svc.rename_profile("p1", "1234", "p2", bad, now).status,
-                Status::Invalid,
-                "{bad:?}"
-            );
+        svc.create("p1", "1234", "Bo", "standard", "", now);
+        let name = [("name", "New")];
+        for id in ["p1", "p2", "nope", ""] {
+            assert_eq!(svc.update(id, &name), Status::NotAllowed, "locked: {id}");
         }
-        assert_eq!(
-            svc.rename_profile("p1", "1234", "nope", "X", now).status,
-            Status::UnknownProfile
-        );
-        assert_eq!(
-            svc.rename_profile("p2", "", "p1", "Boss", now).status,
-            Status::NotAllowed,
-            "a non-admin renames only itself"
-        );
-        assert_eq!(
-            svc.rename_profile("nope", "", "p2", "X", now).status,
-            Status::NotAllowed
-        );
-        let o = svc.rename_profile("p1", "0000", "p2", "X", now);
-        assert_eq!(
-            (o.status, o.attempts_left),
-            (Status::WrongPin, FREE_ATTEMPTS - 1)
-        );
-        // Yourself, no PIN needed for a profile without one; the name is stored trimmed.
-        assert_eq!(
-            svc.rename_profile("p2", "", "p2", "  Ada  ", now).status,
-            Status::Ok
-        );
-        assert_eq!(svc.profiles()[1].name, "Ada");
-        // An admin renames anyone, and yourself needs your own PIN.
-        assert_eq!(
-            svc.rename_profile("p1", "1234", "p2", "Bo", now).status,
-            Status::Ok
-        );
-        assert_eq!(
-            svc.rename_profile("p1", "", "p1", "Root", now).status,
-            Status::PinRequired
-        );
-        assert_eq!(
-            svc.rename_profile("p1", "1234", "p1", "Root", now).status,
-            Status::Ok
-        );
+        // A standard profile: itself, and nobody else; it does not learn which ids exist.
+        assert_eq!(svc.switch_to("p2", "", now).status, Status::Ok);
+        for id in ["p1", "p3", "nope", ""] {
+            assert_eq!(svc.update(id, &name), Status::NotAllowed, "as p2: {id}");
+        }
+        assert_eq!(svc.update("p2", &[("name", "  Ada  ")]), Status::Ok);
+        assert_eq!(svc.profile("p2").name, "Ada");
+        // An admin: everybody, without a PIN.
+        assert_eq!(svc.switch_to("p1", "1234", now).status, Status::Ok);
+        assert_eq!(svc.update("p3", &[("name", "Cem")]), Status::Ok);
+        assert_eq!(svc.update("p1", &[("name", "Root")]), Status::Ok);
+        assert_eq!(svc.update("nope", &name), Status::UnknownProfile);
+        // The session ended: so did the right.
+        svc.lock();
+        assert_eq!(svc.update("p1", &name), Status::NotAllowed);
+        let names: Vec<&str> = svc.profiles().iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Root", "Ada", "Cem"]);
+    }
+
+    /// The caller cannot say who it is: a key that tries is an unknown key.
+    #[test]
+    fn a_caller_cannot_name_the_actor() {
+        let Fixture { mut svc, now, .. } = fixture();
+        svc.switch_to("p2", "", now);
+        for key in ["actor_id", "admin_id", "id", "actor_pin"] {
+            let claim = [("name", "Mine"), (key, "p1")];
+            assert_eq!(svc.update("p1", &claim), Status::NotAllowed, "{key}");
+            assert_eq!(svc.update("p2", &claim), Status::Invalid, "{key}");
+        }
+        assert_eq!(svc.profile("p1").name, "Admin");
+        assert_eq!(svc.profile("p2").name, "Kid");
     }
 
     #[test]
-    fn rename_counts_towards_lockout() {
+    fn an_unknown_key_or_a_bad_value_changes_nothing() {
         let Fixture { mut svc, now, .. } = fixture();
-        for _ in 0..FREE_ATTEMPTS {
-            svc.rename_profile("p1", "0000", "p2", "X", now);
+        svc.switch_to("p1", "1234", now);
+        let before = svc.profile("p2");
+        for (key, value) in [
+            ("role", "admin"),
+            ("pin", "1234"),
+            ("pin_hash", ""),
+            ("has_pin", "x"),
+            ("Name", "Bo"),
+            ("avatar", "nobody"),
+            ("avatar", "../robot"),
+            ("avatar", "red"),
+            ("color", ""),
+            ("color", "robot"),
+            ("color", "#c8372b"),
+        ] {
+            let changes = [("name", "Bo"), ("player_name", "bo"), (key, value)];
+            let changes = if key == "name" {
+                &changes[2..]
+            } else {
+                &changes[..]
+            };
+            assert_eq!(svc.update("p2", changes), Status::Invalid, "{key}={value}");
         }
-        let o = svc.rename_profile("p1", "1234", "p2", "X", now);
+        assert_eq!(svc.update("p2", &[]), Status::Invalid, "nothing to change");
+        let mut number = fields(&[("name", "Bo")]);
+        number.insert("color".into(), None);
+        assert_eq!(svc.update_profile("p2", &number), Status::Invalid);
+        assert_eq!(svc.profile("p2"), before);
+    }
+
+    #[test]
+    fn the_names_have_limits() {
+        let Fixture { mut svc, now, .. } = fixture();
+        svc.switch_to("p2", "", now);
+        let bad = [
+            "a\tb",
+            "a\nb",
+            "a\u{7f}",
+            "a\u{202e}b",
+            "a\u{2066}b",
+            "a\u{200f}b",
+            "a\u{061c}b",
+            "a\u{2028}b",
+            "a\u{2029}b",
+        ];
+        for (key, max) in [("name", 32), ("player_name", 16)] {
+            for bad in bad {
+                assert_eq!(svc.update("p2", &[(key, bad)]), Status::Invalid, "{bad:?}");
+            }
+            let fits = "ü".repeat(max);
+            let padded = format!("  {fits} ");
+            assert_eq!(svc.update("p2", &[(key, &padded)]), Status::Ok, "{key}");
+            let over = "ü".repeat(max + 1);
+            assert_eq!(svc.update("p2", &[(key, &over)]), Status::Invalid, "{key}");
+        }
+        let kid = svc.profile("p2");
+        assert_eq!(
+            (kid.name, kid.player_name),
+            ("ü".repeat(32), "ü".repeat(16))
+        );
+        for empty in ["", "   "] {
+            assert_eq!(svc.update("p2", &[("name", empty)]), Status::Invalid);
+            assert_eq!(svc.update("p2", &[("player_name", empty)]), Status::Ok);
+        }
+        assert_eq!(svc.profile("p2").player_name, "", "never the name instead");
+    }
+
+    #[test]
+    fn a_name_is_taken_whatever_its_case() {
+        let Fixture { mut svc, now, .. } = fixture();
+        svc.switch_to("p1", "1234", now);
+        svc.update("p1", &[("name", "Işık Ünal")]);
+        for same in ["Işık Ünal", "IŞIK ÜNAL", "ışık ünal", " İşik ünal "] {
+            assert_eq!(
+                svc.update("p2", &[("name", same)]),
+                Status::NameTaken,
+                "{same}"
+            );
+            let (o, id) = svc.create("p1", "1234", same, "standard", "", now);
+            assert_eq!((o.status, id), (Status::NameTaken, None), "{same}");
+        }
+        assert_eq!(svc.profile("p2").name, "Kid", "nothing changed");
+        assert_eq!(svc.profiles().len(), 2);
+        // Its own name in another case is no other's; a player name may be anybody's.
+        assert_eq!(svc.update("p2", &[("name", "KID")]), Status::Ok);
+        for id in ["p1", "p2"] {
+            assert_eq!(svc.update(id, &[("player_name", "Ace")]), Status::Ok);
+        }
+        // Without the PIN nobody learns that the name is taken.
+        let (o, _) = svc.create("p1", "0000", "kid", "standard", "", now);
+        assert_eq!(o.status, Status::WrongPin);
+    }
+
+    #[test]
+    fn an_update_keeps_what_it_does_not_name_and_the_pin() {
+        let Fixture { dir, mut svc, now } = fixture();
+        svc.switch_to("p1", "1234", now);
+        let look = [
+            ("avatar", "robot"),
+            ("color", "blue"),
+            ("player_name", "Ace"),
+        ];
+        assert_eq!(svc.update("p1", &look), Status::Ok);
+        assert_eq!(svc.update("p1", &[("avatar", "")]), Status::Ok);
+        let store = Store::open(dir.path().join("profiles.toml")).unwrap();
+        let mut again = ProfileService::new(store, NoAccounts, looks());
+        let p1 = again.profile("p1");
+        assert_eq!(
+            [&p1.name, &p1.player_name, &p1.avatar, &p1.color],
+            ["Admin", "Ace", "", "blue"]
+        );
+        assert_eq!(p1.role, Role::Admin);
+        assert_eq!(again.switch_to("p1", "1234", now).status, Status::Ok);
+    }
+
+    /// The lockout belongs to the PIN calls: an update neither needs it open nor clears it.
+    #[test]
+    fn an_update_leaves_the_lockout_alone() {
+        let Fixture { mut svc, now, .. } = fixture();
+        svc.switch_to("p1", "1234", now);
+        for _ in 0..FREE_ATTEMPTS {
+            svc.verify_admin("p1", "0000", now);
+        }
+        assert_eq!(svc.update("p1", &[("name", "Root")]), Status::Ok);
+        let o = svc.verify_admin("p1", "1234", now);
         assert_eq!(
             (o.status, o.retry_after),
             (Status::LockedOut, FIRST_LOCKOUT)
         );
+    }
+
+    #[test]
+    fn a_failed_save_takes_the_update_back() {
+        let Fixture { dir, mut svc, now } = fixture();
+        svc.switch_to("p1", "1234", now);
+        // A directory in the place of the temporary file: the write fails.
+        std::fs::create_dir(dir.path().join("profiles.toml.tmp")).unwrap();
+        let before = svc.profile("p2");
+        assert_eq!(svc.update("p2", &[("name", "Bo")]), Status::Failed);
+        assert_eq!(svc.profile("p2"), before);
+    }
+
+    #[test]
+    fn a_new_profile_gets_a_look_nobody_has() {
+        for _ in 0..5 {
+            let Fixture { mut svc, now, .. } = fixture();
+            svc.create("p1", "1234", "Third", "standard", "", now);
+            let mut colors: Vec<&str> = svc.profiles().iter().map(|p| svc.color_of(p)).collect();
+            colors.sort_unstable();
+            assert_eq!(colors, ["blue", "green", "red"]);
+            let mut avatars: Vec<&str> = svc.profiles().iter().map(|p| svc.avatar_of(p)).collect();
+            assert_ne!(avatars[0], avatars[1]);
+            avatars.retain(|a| !["robot", "rocket"].contains(a));
+            assert!(
+                avatars.is_empty(),
+                "all taken: any of the set, not the letter"
+            );
+            // All colours are taken: any of them.
+            let (o, id) = svc.create("p1", "1234", "Fourth", "standard", "", now);
+            assert_eq!(o.status, Status::Ok);
+            assert!(looks().has_color(&svc.profile(&id.unwrap()).color));
+        }
+    }
+
+    #[test]
+    fn a_new_profile_keeps_what_was_chosen() {
+        let Fixture { mut svc, now, .. } = fixture();
+        let mut make = |more: &[(&str, &str)]| {
+            let mut entries = vec![("name", "Ada"), ("role", "standard")];
+            entries.extend_from_slice(more);
+            svc.create_profile("p1", "1234", &fields(&entries), "", now)
+        };
+        for bad in [
+            ("color", "none"),
+            ("avatar", "none"),
+            ("pin", "1"),
+            ("id", "p9"),
+            ("player_name", "12345678901234567"),
+        ] {
+            assert_eq!(make(&[bad]).0.status, Status::Invalid, "{bad:?}");
+        }
+        let (_, id) = make(&[("avatar", ""), ("color", "red"), ("player_name", " Ace ")]);
+        let ada = svc.profile(&id.unwrap());
+        assert_eq!(
+            [&ada.avatar, &ada.color, &ada.player_name],
+            ["", "red", "Ace"]
+        );
+        for missing in ["name", "role"] {
+            let mut profile = fields(&[("name", "Bo"), ("role", "standard")]);
+            profile.remove(missing);
+            let (o, _) = svc.create_profile("p1", "1234", &profile, "", now);
+            assert_eq!(o.status, Status::Invalid, "no {missing}");
+        }
+    }
+
+    /// A store from before RUY-74 (the avatar held a colour), and one that names a look the image no
+    /// longer has. Showing it changes nothing in the store.
+    #[test]
+    fn an_unknown_stored_look_is_the_letter_and_the_first_colour() {
+        let Fixture { mut svc, .. } = fixture();
+        let p1 = svc.store.get_mut("p1").unwrap();
+        p1.avatar = "#3a5bd9".into();
+        p1.color = String::new();
+        let p1 = svc.profile("p1");
+        assert_eq!((svc.avatar_of(&p1), svc.color_of(&p1)), ("", "red"));
+        assert_eq!(p1.avatar, "#3a5bd9");
+    }
+
+    #[test]
+    fn without_a_catalogue_everybody_still_signs_in() {
+        let Fixture { dir, svc, now } = fixture();
+        drop(svc);
+        let store = Store::open(dir.path().join("profiles.toml")).unwrap();
+        let mut svc = ProfileService::new(store, NoAccounts, Looks::default());
+        assert_eq!(svc.switch_to("p1", "1234", now).status, Status::Ok);
+        assert_eq!(svc.update("p1", &[("color", "red")]), Status::Invalid);
+        assert_eq!(svc.update("p1", &[("name", "Root")]), Status::Ok);
+        assert_eq!(svc.create_guest().status, Status::Ok);
+        let (o, _) = svc.create("p1", "1234", "Bo", "standard", "", now);
+        assert_eq!(o.status, Status::Ok);
     }
 
     type Shared<T> = std::sync::Arc<std::sync::Mutex<T>>;
@@ -1094,14 +1473,14 @@ mod tests {
     fn empty_service(accounts: Recording) -> (tempfile::TempDir, ProfileService<Recording>) {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().join("profiles.toml")).unwrap();
-        (dir, ProfileService::new(store, accounts))
+        (dir, ProfileService::new(store, accounts, looks()))
     }
 
     // ---- RUY-1347: the id counter and the Unix users disagree ----
 
     /// The first-boot admin "Owner" (PIN 1234).
     fn first_admin(svc: &mut ProfileService<Recording>) -> (Outcome, Option<String>) {
-        svc.create_profile("", "", "Owner", "admin", "1234", Instant::now())
+        svc.create("", "", "Owner", "admin", "1234", Instant::now())
     }
 
     #[test]
@@ -1118,8 +1497,8 @@ mod tests {
         drop(svc);
         let store = Store::open(dir.path().join("profiles.toml")).unwrap();
         assert_eq!(store.peek_next_id(), "p3");
-        let mut svc = ProfileService::new(store, accounts.clone());
-        let (o, id) = svc.create_profile("p2", "1234", "Kid", "standard", "", now);
+        let mut svc = ProfileService::new(store, accounts.clone(), looks());
+        let (o, id) = svc.create("p2", "1234", "Kid", "standard", "", now);
         assert_eq!((o.status, id.as_deref()), (Status::Ok, Some("p3")));
     }
 
@@ -1231,10 +1610,10 @@ mod tests {
     ) -> (tempfile::TempDir, ProfileService<Recording>, Instant) {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().join("profiles.toml")).unwrap();
-        let mut svc = ProfileService::new(store, accounts);
+        let mut svc = ProfileService::new(store, accounts, looks());
         let now = Instant::now();
-        svc.create_profile("", "", "Admin", "admin", "1234", now);
-        svc.create_profile("p1", "1234", "Kid", "standard", "", now);
+        svc.create("", "", "Admin", "admin", "1234", now);
+        svc.create("p1", "1234", "Kid", "standard", "", now);
         (dir, svc, now)
     }
 
@@ -1274,7 +1653,7 @@ mod tests {
     #[test]
     fn verify_admin_locks_out_each_admin_alone() {
         let (_dir, mut svc, now) = recording_fixture(Recording::default());
-        let (made, id) = svc.create_profile("p1", "1234", "Second", "admin", "5678", now);
+        let (made, id) = svc.create("p1", "1234", "Second", "admin", "5678", now);
         assert_eq!((made.status, id.as_deref()), (Status::Ok, Some("p3")));
         for _ in 0..FREE_ATTEMPTS * 2 {
             let asked = svc.verify_admin("p3", "", now);
@@ -1336,7 +1715,7 @@ mod tests {
         assert_eq!(*accounts.removed.lock().unwrap(), vec!["p2".to_owned()]);
         assert_eq!(svc.profiles().len(), 1);
         // Ids are never reused.
-        let (o, id) = svc.create_profile("p1", "1234", "Again", "standard", "", now);
+        let (o, id) = svc.create("p1", "1234", "Again", "standard", "", now);
         assert_eq!((o.status, id.as_deref()), (Status::Ok, Some("p3")));
         // The change survives a restart.
         drop(svc);
@@ -1358,7 +1737,7 @@ mod tests {
     #[test]
     fn a_second_admin_can_be_deleted() {
         let (_dir, mut svc, now) = recording_fixture(Recording::default());
-        svc.create_profile("p1", "1234", "Admin2", "admin", "4321", now);
+        svc.create("p1", "1234", "Admin2", "admin", "4321", now);
         assert_eq!(
             svc.delete_profile("p1", "1234", "p3", now).status,
             Status::Ok
@@ -1402,7 +1781,7 @@ mod tests {
         let Fixture { dir, svc, now } = fixture();
         drop(svc);
         let store = Store::open(dir.path().join("profiles.toml")).unwrap();
-        let mut again = ProfileService::new(store, NoAccounts);
+        let mut again = ProfileService::new(store, NoAccounts, looks());
         assert_eq!(again.profiles().len(), 2);
         assert_eq!(again.switch_to("p1", "1234", now).status, Status::Ok);
     }
@@ -1477,11 +1856,11 @@ mod tests {
         let g = svc.create_guest();
         assert_eq!((g.status, g.id.as_str(), g.number), (Status::Ok, "p6", 1));
         assert_eq!(guest_numbers(&svc), [1, 2, 3]);
-        // Avatars come from the CreateProfile palette.
+        // Their colours come from the catalogue.
         assert!(svc
             .guests()
             .iter()
-            .all(|g| AVATAR_COLOURS.contains(&g.avatar.as_str())));
+            .all(|g| looks().colors().iter().any(|c| c.value == g.avatar)));
     }
 
     #[test]
@@ -1502,14 +1881,7 @@ mod tests {
         assert_eq!(svc.switch_to(id, "", now).status, Status::NotAllowed);
         assert_eq!(svc.verify_pin(id, "", now).status, Status::NotAllowed);
         assert_eq!(svc.set_pin(id, "", "4321", now).status, Status::NotAllowed);
-        assert_eq!(
-            svc.rename_profile("p1", "1234", id, "Bob", now).status,
-            Status::NotAllowed
-        );
-        assert_eq!(
-            svc.rename_profile(id, "", id, "Bob", now).status,
-            Status::NotAllowed
-        );
+        assert_eq!(svc.update(id, &[("name", "Bob")]), Status::NotAllowed);
         assert_eq!(
             svc.delete_profile("p1", "1234", id, now).status,
             Status::NotAllowed
@@ -1581,7 +1953,7 @@ mod tests {
         drop(svc); // a crash: no Lock
         let store = Store::open(dir.path().join("profiles.toml")).unwrap();
         assert_eq!(store.guests().len(), 2, "the guests were persisted");
-        let again = ProfileService::new(store, accounts.clone());
+        let again = ProfileService::new(store, accounts.clone(), looks());
         assert!(again.guests().is_empty());
         let removed: Vec<_> = accounts
             .removed_guests
@@ -1608,7 +1980,7 @@ mod tests {
         // A restart reads the counter back.
         drop(svc);
         let store = Store::open(dir.path().join("profiles.toml")).unwrap();
-        let mut svc = ProfileService::new(store, accounts.clone());
+        let mut svc = ProfileService::new(store, accounts.clone(), looks());
         assert_eq!(svc.switch_to("p1", "1234", now).status, Status::Ok);
         svc.create_guest();
         assert_eq!(accounts.guest_uids(), [50000, 50001, 50002, 50003]);
@@ -1662,7 +2034,7 @@ mod tests {
         assert_eq!(store.guests().len(), 1, "the record survived the failure");
         *accounts.fail_create.lock().unwrap() = false;
         *accounts.fail_remove_guest.lock().unwrap() = false;
-        let again = ProfileService::new(store, accounts.clone());
+        let again = ProfileService::new(store, accounts.clone(), looks());
         assert!(again.guests().is_empty());
         assert_eq!(
             *accounts.removed_guests.lock().unwrap(),
@@ -1696,7 +2068,7 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, format!("next_guest_uid = 59999\n{text}")).unwrap();
         let store = Store::open(&path).unwrap();
-        let mut svc = ProfileService::new(store, accounts.clone());
+        let mut svc = ProfileService::new(store, accounts.clone(), looks());
         svc.switch_to("p1", "1234", now);
         assert_eq!(svc.create_guest().status, Status::Ok);
         assert_eq!(svc.create_guest(), GuestOutcome::of(Status::Full));
@@ -1708,7 +2080,7 @@ mod tests {
         let accounts = Recording::default();
         let (_dir, mut svc, now) = signed_in(accounts.clone());
         svc.create_guest();
-        svc.create_profile("p1", "1234", "Bo", "standard", "", now);
+        svc.create("p1", "1234", "Bo", "standard", "", now);
         let created = accounts.created.lock().unwrap().clone();
         // p1 and p2 (the fixture), the guest p3, the profile p4.
         assert_eq!(created.len(), 4);

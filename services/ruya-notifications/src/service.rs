@@ -18,7 +18,7 @@ pub enum Profiles {
     Unknown,
     /// Development (`--session` without Profiles1): every well-formed id is a profile.
     Any,
-    /// ListProfiles together with ListGuests.
+    /// The kept profiles and the temporary guests.
     Known(BTreeSet<String>),
 }
 
@@ -307,7 +307,7 @@ mod tests {
 
     #[test]
     fn a_live_guest_is_a_profile_too() {
-        // valid ids = ListProfiles ∪ ListGuests (the adapter joins them).
+        // valid ids = the kept profiles and the temporary guests (ListLooks has both).
         let mut s = svc(&["p1", "p7"]);
         assert_eq!(
             s.post("p7", item("Controller connected"), T0).status,

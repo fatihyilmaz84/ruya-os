@@ -1,0 +1,51 @@
+# How a profile can look (docs/specs/04-design-system.md 5.19, RUY-74): the avatars and the ten
+# colours a person chooses from. Read by ruya-profiles through ruya-looks, the one parser. An id is
+# [a-z0-9_]{1,32} and is what a profile stores, so an id is never renamed or given to something else.
+#
+# `[[color]]`: `id` and `value` (#rrggbb, lowercase), in the order the sheet shows them. The light ink
+# #f2f4f8 on each is at least 4.5:1. They are the same on every theme. A stored colour that is not
+# here is the first one. The shell draws them from shell/src/profiles/ProfileColors.h; a test of
+# ruya-looks holds the two together.
+#
+# `[[avatar]]`: `id`. None yet: the pictures and their names and licence lines come with RUY-2359.
+# A profile without an avatar, or with one that is not here, shows the first letter of its name.
+
+[[color]]
+id = "red"
+value = "#c8372b"
+
+[[color]]
+id = "orange"
+value = "#b5500a"
+
+[[color]]
+id = "gold"
+value = "#8a6a00"
+
+[[color]]
+id = "green"
+value = "#2e7d3a"
+
+[[color]]
+id = "teal"
+value = "#0f7a76"
+
+[[color]]
+id = "sky"
+value = "#1974ad"
+
+[[color]]
+id = "blue"
+value = "#3a5bd9"
+
+[[color]]
+id = "violet"
+value = "#8a4ccf"
+
+[[color]]
+id = "pink"
+value = "#c2337f"
+
+[[color]]
+id = "brown"
+value = "#86583f"

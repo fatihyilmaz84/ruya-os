@@ -54,7 +54,7 @@
   ([Instance] instance-id); its /proc/<pid>/cgroup must end exactly in that instance's scope
   app-flatpak-<escaped id>-<instance-id>.scope under user@<UnixUserID>.service; the pidfd is
   checked again after the reads; UnixUserID must be a profile's user (ruya-<id>) whose profile is
-  in Profiles1 (ListProfiles or ListGuests). Anything else is "not-an-app". Trust boundary: this
+  in Profiles1 (ListLooks). Anything else is "not-an-app". Trust boundary: this
   holds for sandboxed callers only; code running unsandboxed as the profile's uid can forge a scope
   and a .flatpak-info, so nothing third-party runs unsandboxed as a profile. An identity is kept
   per unique bus name until the name leaves the bus.

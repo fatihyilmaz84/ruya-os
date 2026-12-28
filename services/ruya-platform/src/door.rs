@@ -501,7 +501,7 @@ impl Platform {
         self.systems.as_ref()
     }
 
-    /// Is `profile` a temporary guest (Profiles1's ListGuests)? A guest keeps nothing: the ROM
+    /// Is `profile` a temporary guest (`guest` of Profiles1's ListLooks)? A guest keeps nothing: the ROM
     /// door turns its Always into Only this time, and the saves door refuses it.
     pub fn is_guest(&self, profile: &str) -> bool {
         self.profiles
@@ -518,7 +518,7 @@ impl Platform {
             .is_some_and(|dir| dir.guests.contains(profile) || dir.guest_role.contains(profile))
     }
 
-    /// Is `profile` an admin (Profiles1's ListProfiles role)?
+    /// Is `profile` an admin (the role of Profiles1's ListLooks)?
     pub fn is_admin(&self, profile: &str) -> bool {
         self.profiles
             .as_ref()

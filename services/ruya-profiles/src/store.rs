@@ -47,9 +47,18 @@ impl Role {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
     pub id: String,
+    /// The name on this console.
     pub name: String,
-    /// Avatar colour as "#rrggbb" until real avatar images exist.
+    /// The name games may see, "" for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub player_name: String,
+    /// As stored: the avatar's id, "" for the letter. The catalogue may not have it
+    /// (`ProfileService::avatar_of` is what is shown). Before RUY-74 this held a colour.
+    #[serde(default)]
     pub avatar: String,
+    /// As stored: the colour's id (`ProfileService::color_of` is what is shown).
+    #[serde(default)]
+    pub color: String,
     pub role: Role,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin_hash: Option<String>,
@@ -67,6 +76,7 @@ impl Profile {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Guest {
     pub id: String,
+    /// The colour "#rrggbb" ListGuests answers.
     pub avatar: String,
     /// 1, 2 or 3: the shell names it "Guest", "Guest 2", "Guest 3".
     pub number: u32,
@@ -120,6 +130,13 @@ impl Store {
 
     pub fn get_mut(&mut self, id: &str) -> Option<&mut Profile> {
         self.data.profiles.iter_mut().find(|p| p.id == id)
+    }
+
+    /// Puts `profile` in the place of the one with its id.
+    pub fn replace(&mut self, profile: Profile) {
+        if let Some(kept) = self.get_mut(&profile.id) {
+            *kept = profile;
+        }
     }
 
     /// The id the next inserted profile will get.
@@ -306,7 +323,9 @@ mod tests {
         Profile {
             id: String::new(),
             name: name.into(),
-            avatar: "#3a5bd9".into(),
+            player_name: format!("{name} plays"),
+            avatar: "robot".into(),
+            color: "blue".into(),
             role,
             pin_hash: None,
         }
@@ -329,6 +348,21 @@ mod tests {
         assert_eq!(reopened.profiles(), store.profiles());
         assert_eq!(reopened.peek_next_id(), "p3");
         assert!(!dir.path().join("sub/profiles.toml.tmp").exists());
+    }
+
+    /// A store of an image before RUY-74: the avatar is a colour, there is no other look.
+    #[test]
+    fn a_store_from_before_the_looks_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profiles.toml");
+        let old = "next_id = 1\n\n[[profile]]\nid = \"p1\"\nname = \"Ada\"\n\
+                   avatar = \"#3a5bd9\"\nrole = \"admin\"\npin_hash = \"$argon2id$x\"\n";
+        fs::write(&path, old).unwrap();
+        let store = Store::open(&path).unwrap();
+        let ada = store.get("p1").unwrap();
+        assert_eq!((ada.name.as_str(), ada.role), ("Ada", Role::Admin));
+        assert!(ada.has_pin());
+        assert_eq!((ada.player_name.as_str(), ada.color.as_str()), ("", ""));
     }
 
     #[test]

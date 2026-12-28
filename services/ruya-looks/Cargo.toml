@@ -1,0 +1,16 @@
+[package]
+name = "ruya-looks"
+description = "RuyaOS looks: the one reader of /usr/share/ruyaos/looks/looks.toml, the avatars and colours of a profile (RUY-74)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ruya-fs = { path = "../ruya-fs" }  # the capped read of the file, never through a link
+serde = { version = "1", features = ["derive"] }  # the file's blocks, unknown fields refused (already in the tree)
+toml = "0.8"  # looks.toml (already in the tree through ruya-systems)
+
+[dev-dependencies]
+ruya-contract-test = { path = "../ruya-contract-test" }  # repo_file: the image's catalogue and the shell's colours
+tempfile = "3"

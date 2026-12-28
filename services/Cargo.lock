@@ -1570,6 +1570,17 @@ name = "ruya-lock-walk"
 version = "0.1.0"
 
 [[package]]
+name = "ruya-looks"
+version = "0.1.0"
+dependencies = [
+ "ruya-contract-test",
+ "ruya-fs",
+ "serde",
+ "tempfile",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "ruya-notifications"
 version = "0.1.0"
 dependencies = [
@@ -1748,6 +1759,7 @@ dependencies = [
  "ruya-bus",
  "ruya-contract-test",
  "ruya-ids",
+ "ruya-looks",
  "ruya-users",
  "serde",
  "tempfile",

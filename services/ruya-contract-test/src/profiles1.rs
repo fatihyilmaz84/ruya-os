@@ -3,6 +3,7 @@
 //! sends the signals; [`Profiles1::calls`] says what the service asked. [`Profiles1::shell_calls`]
 //! calls the service as the shell does.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -10,8 +11,8 @@ use futures_lite::{future, StreamExt};
 use zbus::connection::{socket::Channel, Builder};
 use zbus::message::Type;
 use zbus::object_server::SignalEmitter;
-use zbus::DynamicType;
 use zbus::{fdo, interface, Connection, Message, MessageStream};
+use zbus::{DynamicType, OwnedVariant, Variant};
 
 const NAME: &str = "org.ruyaos.Profiles1";
 const PATH: &str = "/org/ruyaos/Profiles1";
@@ -35,8 +36,23 @@ struct Answers {
     admin: Option<(String, String)>,
 }
 
-/// ListProfiles' record: id, name, avatar colour, role, has PIN.
-type Profile = (String, String, String, String, bool);
+/// A record of ListProfiles or ListLooks.
+type Record = BTreeMap<String, OwnedVariant>;
+
+fn record<const N: usize>(entries: [(&str, Variant<'_>); N]) -> Record {
+    entries
+        .map(|(k, v)| (k.to_owned(), v.try_into().unwrap()))
+        .into()
+}
+
+impl Answers {
+    fn role(&self, id: &str) -> &'static str {
+        match &self.admin {
+            Some((admin, _)) if admin == id => "admin",
+            _ => "standard",
+        }
+    }
+}
 
 struct Served(Arc<Mutex<Answers>>);
 
@@ -61,27 +77,46 @@ impl Bus {
 
 #[interface(name = "org.ruyaos.Profiles1")]
 impl Served {
-    fn list_profiles(&self) -> fdo::Result<Vec<Profile>> {
-        let (ids, admin) = {
-            let mut answers = self.0.lock().unwrap();
-            answers.guests_of_read = answers.guests.clone();
-            (answers.profiles.clone(), answers.admin.clone())
+    fn list_profiles(&self) -> fdo::Result<Vec<Record>> {
+        let mut answers = self.0.lock().unwrap();
+        answers.guests_of_read = answers.guests.clone();
+        let unreadable = || fdo::Error::Failed("the store is unreadable".into());
+        let ids = answers.profiles.as_ref().ok_or_else(unreadable)?;
+        let profile = |id: &String| {
+            let has_pin =
+                matches!(&answers.admin, Some((admin, pin)) if admin == id && !pin.is_empty());
+            record([
+                ("id", id.as_str().into()),
+                ("name", "Player".into()),
+                ("player_name", "".into()),
+                ("avatar", "".into()),
+                ("color", "blue".into()),
+                ("role", answers.role(id).into()),
+                ("has_pin", has_pin.into()),
+            ])
         };
-        let role = |id: &str| match &admin {
-            Some((admin, _)) if admin == id => "admin",
-            _ => "standard",
+        Ok(ids.iter().map(profile).collect())
+    }
+
+    /// Both lists in one answer; an error when either is one.
+    fn list_looks(&self) -> fdo::Result<Vec<Record>> {
+        let answers = self.0.lock().unwrap();
+        let (Some(profiles), Some(guests)) = (&answers.profiles, &answers.guests) else {
+            return Err(fdo::Error::Failed("the store is unreadable".into()));
         };
-        let ids = ids.ok_or_else(|| fdo::Error::Failed("the store is unreadable".into()))?;
-        let text = str::to_owned;
-        Ok(ids
-            .into_iter()
-            .map(|id| {
-                let has_pin =
-                    matches!(&admin, Some((admin, pin)) if *admin == id && !pin.is_empty());
-                let role = text(role(&id));
-                (id, text("Player"), text("#5b8def"), role, has_pin)
-            })
-            .collect())
+        let look = |id: &str, role: &str, guest: bool| {
+            record([
+                ("id", id.into()),
+                ("role", role.into()),
+                ("guest", guest.into()),
+                ("player_name", "".into()),
+                ("avatar", "".into()),
+                ("color", if guest { "" } else { "blue" }.into()),
+            ])
+        };
+        let kept = profiles.iter().map(|id| look(id, answers.role(id), false));
+        let guests = guests.iter().map(|id| look(id, "guest", true));
+        Ok(kept.chain(guests).collect())
     }
 
     async fn list_guests(&self) -> fdo::Result<Vec<(String, String, u32)>> {
@@ -163,7 +198,7 @@ impl Profiles1 {
         assert!(added.unwrap().is_none(), "served twice");
     }
 
-    /// What ListProfiles and ListGuests answer from now on; `None` is an error.
+    /// Who ListProfiles, ListGuests and ListLooks answer from now on; `None` is an error.
     pub fn answer(&self, profiles: Option<&[&str]>, guests: Option<&[&str]>) {
         let own = |ids: Option<&[&str]>| ids.map(|ids| ids.iter().map(|&i| i.into()).collect());
         let mut answers = self.answers.lock().unwrap();
@@ -321,7 +356,7 @@ mod tests {
             "RemoveGuest",
             "CreateProfile",
             "SetPin",
-            "RenameProfile",
+            "UpdateProfile",
             "DeleteProfile",
         ];
         let served = Served(Arc::default());

@@ -1,6 +1,6 @@
 [Unit]
 Description=RuyaOS notifications service (org.ruyaos.Notifications1)
-# The profile list (ListProfiles, ListGuests) and the active profile come from Profiles1, so the
+# The profile list (ListLooks) and the active profile come from Profiles1, so the
 # profile service comes first. If Profiles1 is briefly absent the service asks again every 2 s;
 # it never exits for it (RUY-730).
 Wants=ruya-profiles.service

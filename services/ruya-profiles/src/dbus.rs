@@ -1,13 +1,15 @@
 //! org.ruyaos.Profiles1 on D-Bus. Thin adapter: all rules live in `service.rs`.
 
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
-use zbus::interface;
 use zbus::object_server::SignalEmitter;
+use zbus::{interface, OwnedVariant, Variant};
 
 use crate::accounts::Accounts;
 use crate::service::{
-    create_guest_changed, delete_line, lock_line, switch_line, verify_line, ProfileService,
+    create_guest_changed, delete_line, lock_line, switch_line, update_line, verify_line, Fields,
+    ProfileService,
 };
 
 /// Chosen at runtime: real Unix users on the system bus, none in `--session` dev mode.
@@ -23,6 +25,22 @@ fn retry_secs(retry_after: Duration) -> u32 {
     secs.min(u64::from(u32::MAX)) as u32
 }
 
+/// An `a{sv}` record of a reply, its keys in alphabetical order.
+pub type Record = BTreeMap<String, OwnedVariant>;
+
+fn record<const N: usize>(entries: [(&str, Variant<'_>); N]) -> Record {
+    entries
+        .into_iter()
+        .filter_map(|(k, v)| Some((k.to_owned(), OwnedVariant::try_from(v).ok()?)))
+        .collect()
+}
+
+/// An `a{sv}` argument as the core reads it.
+fn fields(argument: &HashMap<String, OwnedVariant>) -> Fields {
+    let text = |v: &OwnedVariant| v.downcast_ref::<&str>().ok().map(str::to_owned);
+    argument.iter().map(|(k, v)| (k.clone(), text(v))).collect()
+}
+
 pub struct ProfilesIface {
     svc: ProfileService<DynAccounts>,
 }
@@ -32,6 +50,51 @@ impl ProfilesIface {
         ProfilesIface { svc }
     }
 
+    /// ListProfiles' records.
+    pub fn profile_records(&self) -> Vec<Record> {
+        let own = |p: &crate::Profile| {
+            record([
+                ("id", p.id.as_str().into()),
+                ("name", p.name.as_str().into()),
+                ("player_name", p.player_name.as_str().into()),
+                ("avatar", self.svc.avatar_of(p).into()),
+                ("color", self.svc.color_of(p).into()),
+                ("role", p.role.as_str().into()),
+                ("has_pin", p.has_pin().into()),
+            ])
+        };
+        self.svc.profiles().iter().map(own).collect()
+    }
+
+    /// ListLooks' records: what a service that must not know the console's names or who has a PIN
+    /// reads.
+    pub fn look_records(&self) -> Vec<Record> {
+        let look =
+            |id: &str, role: crate::Role, guest: bool, [player_name, avatar, color]: [&str; 3]| {
+                record([
+                    ("id", id.into()),
+                    ("role", role.as_str().into()),
+                    ("guest", guest.into()),
+                    ("player_name", player_name.into()),
+                    ("avatar", avatar.into()),
+                    ("color", color.into()),
+                ])
+            };
+        let kept = self.svc.profiles().iter().map(|p| {
+            let shown = [
+                p.player_name.as_str(),
+                self.svc.avatar_of(p),
+                self.svc.color_of(p),
+            ];
+            look(&p.id, p.role, false, shown)
+        });
+        let guests = self.svc.guests();
+        let guests = guests
+            .iter()
+            .map(|g| look(&g.id, crate::Role::Guest, true, [""; 3]));
+        kept.chain(guests).collect()
+    }
+
     fn guest_ids(&self) -> Vec<String> {
         self.svc.guests().iter().map(|g| g.id.clone()).collect()
     }
@@ -39,20 +102,12 @@ impl ProfilesIface {
 
 #[interface(name = "org.ruyaos.Profiles1")]
 impl ProfilesIface {
-    fn list_profiles(&self) -> Vec<(String, String, String, String, bool)> {
-        self.svc
-            .profiles()
-            .iter()
-            .map(|p| {
-                (
-                    p.id.clone(),
-                    p.name.clone(),
-                    p.avatar.clone(),
-                    p.role.as_str().to_owned(),
-                    p.has_pin(),
-                )
-            })
-            .collect()
+    fn list_profiles(&self) -> Vec<Record> {
+        self.profile_records()
+    }
+
+    fn list_looks(&self) -> Vec<Record> {
+        self.look_records()
     }
 
     async fn switch_to(
@@ -142,14 +197,13 @@ impl ProfilesIface {
         &mut self,
         admin_id: &str,
         admin_pin: &str,
-        name: &str,
-        role: &str,
+        profile: HashMap<String, OwnedVariant>,
         pin: &str,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> (String, String, u32, u32) {
         let (outcome, id) =
             self.svc
-                .create_profile(admin_id, admin_pin, name, role, pin, Instant::now());
+                .create_profile(admin_id, admin_pin, &fields(&profile), pin, Instant::now());
         if id.is_some() {
             let _ = Self::profiles_changed(&emitter).await;
         }
@@ -179,25 +233,18 @@ impl ProfilesIface {
         )
     }
 
-    async fn rename_profile(
+    async fn update_profile(
         &mut self,
-        actor_id: &str,
-        actor_pin: &str,
         id: &str,
-        name: &str,
+        changes: HashMap<String, OwnedVariant>,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> (String, u32, u32) {
-        let outcome = self
-            .svc
-            .rename_profile(actor_id, actor_pin, id, name, Instant::now());
-        if outcome.status == crate::Status::Ok {
+    ) -> String {
+        let status = self.svc.update_profile(id, &fields(&changes));
+        eprintln!("{}", update_line(id, status));
+        if status == crate::Status::Ok {
             let _ = Self::profiles_changed(&emitter).await;
         }
-        (
-            outcome.status.as_str().to_owned(),
-            outcome.attempts_left,
-            retry_secs(outcome.retry_after),
-        )
+        status.as_str().to_owned()
     }
 
     async fn delete_profile(
