@@ -40,14 +40,14 @@ use ruya_play_format::limits::{MAX_MANIFEST_BYTES, MAX_TABLE_BYTES};
 use ruya_play_format::manifest::{parse_manifest, Manifest};
 use ruya_play_format::problem::Problems;
 use ruya_play_format::resolve::Override;
-use ruya_play_format::runner::{bundled_runners, BundledRunner};
+use ruya_play_format::runner::{bundled_runners, prefix_rel, BundledRunner, PREFIX_RELS};
 use ruya_play_format::state::{launch_codes, EXIT_LAUNCHER_FAILED};
 use ruya_play_format::table::{parse_table, FileEntry, TableIndex};
-use state::{Sets, SetupFailure, State, BACKUPS};
+use state::{backups, Sets, SetupFailure, State, NO_PREFIX, UNNAMED_BACKUPS};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
-use windows::Server;
+use windows::{Server, Wine};
 
 /// How long the setup steps of one launch may take, each, and the first program of a new prefix,
 /// while which the runner fills it (05 §6.3).
@@ -69,8 +69,8 @@ pub fn launcher_status(work: impl FnOnce() -> Option<u8> + std::panic::UnwindSaf
 pub struct Game {
     /// What starts it.
     pub command: Command,
-    /// For one that runs under Wine or Proton ([`windows`]): how its Wine server is known.
-    pub windows: Option<windows::Server>,
+    /// For one that runs under Wine or Proton ([`windows`]): what is known of that Wine.
+    pub windows: Option<windows::Wine>,
     /// The statuses its package declares a normal end (`run.exit_codes`).
     pub exit_ok: BTreeSet<u8>,
 }
@@ -354,13 +354,8 @@ fn steps(
     // the start names this game's normal ends, `leave_code` this launch's failure.
     state.exit_ok.clear();
     state.launch_failed = None;
-    let prefix_exists = match ruya_play_format::runner::prefix_rel(&loaded.manifest.run.runner) {
-        Some(rel) => os
-            .kind(&data, rel)
-            .map_err(|e| io_failure("launch.prefix", "The game's prefix cannot be checked", &e))?
-            .is_some(),
-        None => false,
-    };
+    let prefix_exists = turn_to_runner(os, &data, &loaded.manifest, &mut state)
+        .map_err(|e| io_failure("launch.prefix", "The game's prefix cannot be checked", &e))?;
     let rom = match loaded.manifest.requires.rom.first() {
         Some(need) if plan::rom_needed(&loaded.manifest, &state, prefix_exists) => {
             Some(rom::fetch(os, door, need, base_env)?)
@@ -401,9 +396,48 @@ fn steps(
     state.exit_ok = loaded.manifest.run.exit_ok.clone();
     save(os, &plan.data, &state)?;
     Ok(Game {
+        windows: plan.server.zip(plan.prefix).map(|(server, p)| Wine {
+            server,
+            data: plan.data,
+            prefix: p.rel,
+        }),
         command: plan.command,
-        windows: plan.server,
         exit_ok: state.exit_ok,
+    })
+}
+
+/// Turn `state` to the record of the folder of `m`'s runner; whether that prefix is there. A file
+/// from before the records had names gets them first ([`State::adopt`]), and the backup a rebuild
+/// was cut with moves to the folder it is of. Cut in between, the next launch does it again: the
+/// file still says the same, and the move is done or not.
+fn turn_to_runner(
+    os: &mut dyn LaunchOs,
+    data: &str,
+    m: &Manifest,
+    state: &mut State,
+) -> std::io::Result<bool> {
+    let now = prefix_rel(&m.run.runner);
+    let folder = now.unwrap_or(NO_PREFIX);
+    if state.folder.is_none() {
+        let mut there = Vec::new();
+        for rel in PREFIX_RELS {
+            if os.kind(data, rel)?.is_some() {
+                there.push(rel);
+            }
+        }
+        state.adopt(folder, &there, m.run.prefix.as_ref().map_or(0, |p| p.epoch));
+        if let (Some(owner), Some(n)) = (&state.folder, state.prefix.backup_of) {
+            let (from, to) = (UNNAMED_BACKUPS.path(n), backups(owner).path(n));
+            if os.kind(data, &from)?.is_some() {
+                os.remove(data, &to)?;
+                os.rename(data, &from, data, &to)?;
+            }
+        }
+    }
+    state.turn_to(folder);
+    Ok(match now {
+        Some(rel) => os.kind(data, rel)?.is_some(),
+        None => false,
     })
 }
 
@@ -467,7 +501,7 @@ fn make_prefix(
         Some(r) => back_up(os, data, p, r, state)?,
         None => Vec::new(),
     };
-    state.prefix_begun(&p.rel);
+    state.prefix.begun(&p.rel);
     save(os, data, state)?;
     os.remove(data, &p.rel).map_err(|e| {
         io_failure(
@@ -496,10 +530,12 @@ fn make_prefix(
     ));
     os.sync(data)
         .map_err(|e| io_failure("launch.prefix", "The game's prefix cannot be kept", &e))?;
-    state.prefix_done(work.epoch);
+    state.prefix.done(work.epoch);
     save(os, data, state)?;
     if let Some(r) = &work.rebuild {
-        prune_sets(os, data, &BACKUPS, r.from);
+        prune_sets(os, data, &backups(&p.rel), Some(r.from));
+        // One that still counted got the name of its prefix (`turn_to_runner`).
+        prune_sets(os, data, &UNNAMED_BACKUPS, None);
     }
     Ok(())
 }
@@ -530,8 +566,8 @@ fn rebuild_failure(e: &std::io::Error) -> Failure {
     )
 }
 
-/// The saves of the prefix that is made again (ADR-037), in `epoch-<from>-backup/`: the paths that
-/// are there. The backup is the only one kept: older ones go once the new prefix is recorded
+/// The saves of the prefix that is made again (ADR-037), in its backup of epoch `from`: the paths
+/// that are there. It is the only one kept of this prefix: older ones go once the new one is recorded
 /// ([`prune_sets`]). `state` says "the backup counts" only once the copy is flushed to disk
 /// (05 §6.3); the caller writes that. One that counts already is not made again.
 ///
@@ -544,11 +580,11 @@ fn back_up(
     Rebuild { from, saves }: &Rebuild,
     state: &mut State,
 ) -> Result<Vec<String>, Failure> {
-    if state.backup_of == Some(*from) {
+    if state.prefix.backup_of == Some(*from) {
         return Ok(saves.clone());
     }
     let fail = |e: std::io::Error| rebuild_failure(&e);
-    let backup = BACKUPS.path(*from);
+    let backup = backups(&p.rel).path(*from);
     let mut kept = Vec::new();
     os.remove(data, &backup).map_err(fail)?;
     os.make_dirs(data, &backup).map_err(fail)?;
@@ -561,11 +597,11 @@ fn back_up(
         }
     }
     os.sync(data).map_err(fail)?;
-    state.backup_of = Some(*from);
+    state.prefix.backup_of = Some(*from);
     Ok(kept)
 }
 
-/// The `saves` of `epoch-<from>-backup/` back into the new prefix, over what the template has there.
+/// The `saves` of the backup of epoch `from` back into the new prefix, over what the template has there.
 fn restore(
     os: &mut dyn LaunchOs,
     data: &str,
@@ -573,7 +609,7 @@ fn restore(
     from: u64,
     saves: &[String],
 ) -> Result<(), Failure> {
-    let backup = BACKUPS.path(from);
+    let backup = backups(&p.rel).path(from);
     for s in saves {
         match os.copy(data, &join(&backup, s), data, &join(&p.rel, s)) {
             Ok(_) => {}
@@ -584,15 +620,15 @@ fn restore(
     Ok(())
 }
 
-/// Remove every set of `sets` but number `kept` (the newest, just made: an epoch backup, 05 §6.3,
+/// Remove every set of `sets` but number `kept`, if any (the newest, just made: an epoch backup, 05 §6.3,
 /// or what a game-tree update kept aside, ADR-040), each without following a link. Housekeeping: a
 /// failure is a log line and the launch goes on.
-pub(crate) fn prune_sets(os: &mut dyn LaunchOs, data: &str, sets: &Sets, kept: u64) {
+pub(crate) fn prune_sets(os: &mut dyn LaunchOs, data: &str, sets: &Sets, kept: Option<u64>) {
     let Ok(names) = os.list(data, sets.dir) else {
         return;
     };
     for (name, _) in names {
-        if sets.number(&name).is_some_and(|n| n != kept) {
+        if sets.number(&name).is_some_and(|n| Some(n) != kept) {
             if let Err(e) = os.remove(data, &join(sets.dir, &name)) {
                 os.log(&format!("old set {}/{name} not removed: {e}", sets.dir));
             }
@@ -634,7 +670,7 @@ fn setup(
     match step_end(os.run(&cmds, SETUP_TIMEOUT), SETUP_TIMEOUT) {
         Ok(_) => {
             if step.once {
-                state.setup_done.push(step.id.clone());
+                state.prefix.setup_done.push(step.id.clone());
             }
             state.setup_failed = None;
             save(os, data, state)

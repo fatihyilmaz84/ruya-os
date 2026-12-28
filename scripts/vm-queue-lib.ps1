@@ -369,7 +369,7 @@ function Get-VmModesProblems([string]$Path) {
 }
 
 # The modes of vm-play-check.sh that install the Windows sample (RUY-902, RUY-1248, RUY-2022).
-$WindowsSampleModes = @("launch-windows", "bundled", "exit-codes-windows")
+$WindowsSampleModes = @("launch-windows", "bundled", "exit-codes-windows", "registry-cut")
 
 # The packages and ruya-pack the .play checks copy:
 # @{ files = <paths that exist>; ready = <native sample and ruya-pack exist>; windows = <the Windows sample exists> }.
@@ -456,7 +456,7 @@ function Get-StaleVmFiles([string]$Repo) {
 # Is this check one of the .play checks that need the package and ruya-pack on the guest?
 # (vm-runner-check.sh needs only ruya-pack, RUY-34; the two are built together.)
 function Test-PlayCheck([string]$Script, [string]$Mode) {
-    if ($Script -eq "vm-play-check.sh") { return (-not $Mode) -or ($Mode -in @("check", "helper", "verify", "perms", "remove", "launch", "running", "rollback", "launch-windows", "bundled", "exit-codes", "exit-codes-windows", "rom-build", "rom-door", "rom-tile")) }
+    if ($Script -eq "vm-play-check.sh") { return (-not $Mode) -or ($Mode -in @("check", "helper", "verify", "perms", "remove", "launch", "running", "rollback", "launch-windows", "bundled", "exit-codes", "exit-codes-windows", "registry-cut", "rom-build", "rom-door", "rom-tile")) }
     if ($Script -eq "vm-library-check.sh") { return $Mode -in @("play", "romlink") }  # romlink builds a port with ruya-pack (RUY-1985)
     if ($Script -eq "vm-runner-check.sh") { return $true }
     return $false

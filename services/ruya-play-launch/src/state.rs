@@ -7,8 +7,9 @@
 //! epoch a prefix that exists is rebuilt with its saves kept, and setup steps run again.
 
 use crate::os::{AppSource, LaunchOs};
+use ruya_play_format::runner::PROTON_REL;
 pub use ruya_play_format::state::{
-    RunnerInUse, SetupFailure, State, DIR, FILE, FORMAT, MAX_STATE_BYTES,
+    PrefixRecord, RunnerInUse, SetupFailure, State, DIR, FILE, FORMAT, MAX_STATE_BYTES, NO_PREFIX,
 };
 use ruya_play_format::ReadError;
 
@@ -24,9 +25,22 @@ pub struct Sets {
     pub tail: &'static str,
 }
 
-/// The saves of the prefix of epoch `n`, `epoch-<n>-backup/`: made by a rebuild from that epoch
-/// and kept until a later rebuild makes a newer one.
-pub const BACKUPS: Sets = Sets {
+/// The saves of the prefix `rel` of epoch `n`, `prefix-epoch-<n>-backup/` or
+/// `proton-epoch-<n>-backup/`: made by a rebuild of that prefix from that epoch and kept until a later
+/// rebuild of the same prefix makes a newer one. Two prefixes never share a set (RUY-2375).
+pub fn backups(rel: &str) -> Sets {
+    Sets {
+        head: if rel == PROTON_REL.prefix {
+            "proton-epoch-"
+        } else {
+            "prefix-epoch-"
+        },
+        ..UNNAMED_BACKUPS
+    }
+}
+
+/// The sets of a launcher from before RUY-2375, `epoch-<n>-backup/`: of either prefix.
+pub const UNNAMED_BACKUPS: Sets = Sets {
     dir: DIR,
     head: "epoch-",
     tail: "-backup",
@@ -97,10 +111,17 @@ mod tests {
 
     #[test]
     fn a_backup_folder_name_gives_its_epoch_back() {
-        for n in [0, 1, 7, u64::MAX] {
-            let dir = BACKUPS.path(n);
+        let sets = [
+            UNNAMED_BACKUPS,
+            backups("prefix"),
+            backups(PROTON_REL.prefix),
+        ];
+        for (n, of) in [0, 1, 7, u64::MAX].into_iter().zip(sets.iter().cycle()) {
+            let dir = of.path(n);
             let name = dir.strip_prefix(&format!("{DIR}/")).expect("in DIR");
-            assert_eq!(BACKUPS.number(name), Some(n));
+            for s in &sets {
+                assert_eq!(s.number(name), (s == of).then_some(n), "{name}");
+            }
         }
         for other in [
             "state.json",
@@ -110,7 +131,7 @@ mod tests {
             "epoch-x-backup",
             "epoch-99999999999999999999-backup",
         ] {
-            assert_eq!(BACKUPS.number(other), None, "{other}");
+            assert_eq!(UNNAMED_BACKUPS.number(other), None, "{other}");
         }
     }
 

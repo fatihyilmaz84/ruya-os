@@ -5,11 +5,20 @@
 //! (RUY-2022) when the run ended non-zero. One reader, here: the launcher and app-run both use it.
 //!
 //! ```json
-//! {"format":1,"epoch":2,"backup_of":null,"setup_done":["vcredist"],
+//! {"format":1,"folder":"prefix","epoch":2,"backup_of":null,"making":null,
+//!  "setup_done":["vcredist"],
+//!  "other_folders":{"proton/pfx":{"epoch":1,"backup_of":null,"making":null,"setup_done":[]}},
 //!  "setup_failed":null,"launch_failed":null,"exit_ok":[3],"game_build":7,
 //!  "runner":{"component":"wine","family":"wine","version":"10.2","source":"system",
 //!            "hash":"<64 hex>"}}
 //! ```
+//!
+//! **One record per prefix folder (RUY-2375).** A package that changes its runner has a prefix in
+//! each of `prefix/` and `proton/pfx`; what is known of one says nothing of the other
+//! ([`PrefixRecord`]). The record of the folder the last launch used stands at the top of the file and
+//! `folder` names it; the others are in `other_folders`. So the launcher of an older OS version, which
+//! the console may go back to, still finds the record of the prefix in use where it looks for it. A
+//! file without `folder` is one of such a launcher: [`State::adopt`].
 //!
 //! The file lives in the game's own data, so the game can write it: it is read as untrusted input
 //! (at most [`MAX_STATE_BYTES`], every field type-checked). A file that cannot be read as format 1
@@ -19,8 +28,9 @@
 //! game tree": one is built, keeping what a tree there holds.
 
 use crate::limits::{MAX_EXIT_CODE, MAX_EXIT_CODES};
+use crate::runner::PREFIX_RELS;
 use serde_json::{json, Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Where the launcher keeps its files, below `${data}`.
 pub const DIR: &str = ".ruya-play";
@@ -119,15 +129,18 @@ pub struct SetupFailure {
     pub message: String,
 }
 
-/// The status file's content.
+/// The [`State::folder`] of a runner without a prefix: its record has only [`PrefixRecord::setup_done`].
+pub const NO_PREFIX: &str = "";
+
+/// What the launcher knows of one prefix folder, and of no other.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct State {
+pub struct PrefixRecord {
     /// The `run.prefix.epoch` of the prefix, recorded once the prefix is complete and on disk
     /// (RUY-2351). None: there is no complete prefix, whatever is at its path; no program of the
     /// package has run in it, and it is made again. Epoch 0 is a complete prefix like any other.
     pub epoch: Option<u64>,
     /// Which copy of the `prefix:` saves counts. None: the prefix's. `Some(n)`, while an epoch
-    /// rebuild is under way: the one in `epoch-<n>-backup/`, which is complete and on disk; no
+    /// rebuild is under way: the one in this folder's backup of epoch `n`, which is complete and on disk; no
     /// program of the package ran since, and the prefix, whether it is there or not, is made again
     /// from it. It decides before the presence of the prefix does (RUY-2350).
     pub backup_of: Option<u64>,
@@ -136,8 +149,20 @@ pub struct State {
     /// package ran in it since, so what is in it is the launcher's and the runner's, perhaps cut
     /// off, and no save (RUY-2351). None in a file that was lost or damaged: then saves may be there.
     pub making: Option<String>,
-    /// The `once` setup steps done for this prefix.
+    /// The `once` setup steps done for this prefix (for a runner without one: in this profile).
     pub setup_done: Vec<String>,
+}
+
+/// The status file's content.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct State {
+    /// The folder [`Self::prefix`] is the record of: one of [`PREFIX_RELS`] or [`NO_PREFIX`]. None:
+    /// there was no file, or it is from before the records had names ([`Self::adopt`]).
+    pub folder: Option<String>,
+    /// The record of [`Self::folder`], the one this launch works on ([`Self::turn_to`]).
+    pub prefix: PrefixRecord,
+    /// The records of the other folders.
+    pub others: BTreeMap<String, PrefixRecord>,
     /// The last setup step that failed, until a launch passes every step.
     pub setup_failed: Option<SetupFailure>,
     /// The code of the last launch that failed for a reason the player can act on
@@ -196,21 +221,108 @@ fn failure_of(v: &Value) -> Option<SetupFailure> {
     })
 }
 
-impl State {
-    /// The launcher starts to make the prefix at `rel`: until [`Self::prefix_done`] there is no
-    /// complete one, and nothing of the player's is in it.
-    pub fn prefix_begun(&mut self, rel: &str) {
+impl PrefixRecord {
+    /// The launcher starts to make the prefix at `rel`: until [`Self::done`] there is no complete
+    /// one, and nothing of the player's is in it.
+    pub fn begun(&mut self, rel: &str) {
         self.epoch = None;
         self.making = Some(rel.to_string());
     }
 
     /// The prefix was made (again) for `epoch`, is complete and is on disk: it is the copy of the
     /// saves that counts, and no setup step ran in it yet.
-    pub fn prefix_done(&mut self, epoch: u64) {
-        self.epoch = Some(epoch);
-        self.backup_of = None;
-        self.making = None;
-        self.setup_done.clear();
+    pub fn done(&mut self, epoch: u64) {
+        *self = PrefixRecord {
+            epoch: Some(epoch),
+            ..PrefixRecord::default()
+        };
+    }
+
+    /// The record in the object `o`; `None` when it is not one.
+    fn parse(o: &Map<String, Value>) -> Option<PrefixRecord> {
+        let setup_done = match o.get("setup_done") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(a)) => a
+                .iter()
+                .map(|s| s.as_str().map(str::to_string))
+                .collect::<Option<Vec<_>>>()?,
+            Some(_) => return None,
+        };
+        Some(PrefixRecord {
+            epoch: match o.get("epoch")? {
+                Value::Null => None,
+                epoch => Some(epoch.as_u64()?),
+            },
+            backup_of: o.get("backup_of").and_then(Value::as_u64),
+            making: text(o.get("making")),
+            setup_done,
+        })
+    }
+
+    fn to_json(&self) -> Value {
+        json!({"epoch": self.epoch, "backup_of": self.backup_of, "making": self.making,
+               "setup_done": self.setup_done})
+    }
+}
+
+/// Whether `name` is a folder a record can be of.
+fn is_folder(name: &str) -> bool {
+    name == NO_PREFIX || PREFIX_RELS.contains(&name)
+}
+
+impl State {
+    /// Give the one record of a file without [`Self::folder`] its folder; nothing for any other
+    /// file. `now` is the folder of this launch's runner, `there` the prefix folders that are on
+    /// the disk, `epoch` the package's. Afterwards [`Self::prefix`] is that record.
+    ///
+    /// The old launcher kept one record for all folders. It is of the prefix that was being made;
+    /// else of this launch's, unless only another one is there. **Every other prefix that is there
+    /// counts as complete and is left alone**, as by the old launcher whose record had an epoch: it
+    /// was most likely played in, and to make it again would cost the saves that no `data.saves` names. Its epoch is
+    /// the shared one, or the package's when the record no longer has it (it was set to none for the
+    /// prefix being made). Which setup steps ran in it is not known, so they run again.
+    pub fn adopt(&mut self, now: &str, there: &[&str], epoch: u64) {
+        if self.folder.is_some() {
+            return;
+        }
+        let old = &self.prefix;
+        let making = PREFIX_RELS
+            .into_iter()
+            .find(|rel| old.making.as_deref() == Some(rel));
+        let pending = old.backup_of.is_some() && now != NO_PREFIX;
+        let owner = match (making, there.first()) {
+            (Some(making), _) => making,
+            (None, Some(other)) if !pending && !there.contains(&now) => other,
+            _ => now,
+        };
+        let made = old.epoch.or(making.map(|_| epoch));
+        self.others = there
+            .iter()
+            .filter(|rel| made.is_some() && **rel != owner)
+            .map(|rel| {
+                let left_alone = PrefixRecord {
+                    epoch: made,
+                    ..PrefixRecord::default()
+                };
+                (rel.to_string(), left_alone)
+            })
+            .collect();
+        self.folder = Some(owner.to_string());
+    }
+
+    /// Make [`Self::prefix`] the record of `folder`: an empty one when there is none. The record it
+    /// was is kept with the others.
+    pub fn turn_to(&mut self, folder: &str) {
+        let record = match &self.folder {
+            Some(now) if now == folder => return,
+            _ => self.others.remove(folder).unwrap_or_default(),
+        };
+        let before = std::mem::replace(&mut self.prefix, record);
+        if let Some(name) = self.folder.replace(folder.to_string()) {
+            if before != PrefixRecord::default() {
+                self.others.insert(name, before);
+            }
+        }
     }
 
     /// Parse the file; `None` when it is not a format 1 status file.
@@ -220,22 +332,20 @@ impl State {
         if o.get("format").and_then(Value::as_u64) != Some(FORMAT) {
             return None;
         }
-        let setup_done = match o.get("setup_done") {
-            None | Some(Value::Null) => Vec::new(),
-            Some(Value::Array(a)) => a
-                .iter()
-                .map(|s| s.as_str().map(str::to_string))
-                .collect::<Option<Vec<_>>>()?,
-            Some(_) => return None,
-        };
+        let folder = text(o.get("folder")).filter(|name| is_folder(name));
+        // A record that cannot be read is none, and so are all without the name of the first.
+        let others = o.get("other_folders").and_then(Value::as_object);
+        let others = others
+            .filter(|_| folder.is_some())
+            .into_iter()
+            .flatten()
+            .filter(|(name, _)| is_folder(name) && folder.as_ref() != Some(*name))
+            .filter_map(|(name, r)| Some((name.clone(), PrefixRecord::parse(r.as_object()?)?)))
+            .collect();
         Some(State {
-            epoch: match o.get("epoch")? {
-                Value::Null => None,
-                epoch => Some(epoch.as_u64()?),
-            },
-            backup_of: o.get("backup_of").and_then(Value::as_u64),
-            making: text(o.get("making")),
-            setup_done,
+            prefix: PrefixRecord::parse(o)?,
+            folder,
+            others,
             setup_failed: o.get("setup_failed").and_then(failure_of),
             launch_failed: o.get("launch_failed").and_then(code_of),
             exit_ok: o.get("exit_ok").and_then(exit_ok_of).unwrap_or_default(),
@@ -254,12 +364,19 @@ impl State {
             .setup_failed
             .as_ref()
             .map(|f| json!({"step": f.step, "message": f.message}));
+        let others: Map<String, Value> = self
+            .others
+            .iter()
+            .map(|(name, r)| (name.clone(), r.to_json()))
+            .collect();
         let v = json!({
             "format": FORMAT,
-            "epoch": self.epoch,
-            "backup_of": self.backup_of,
-            "making": self.making,
-            "setup_done": self.setup_done,
+            "folder": self.folder,
+            "epoch": self.prefix.epoch,
+            "backup_of": self.prefix.backup_of,
+            "making": self.prefix.making,
+            "setup_done": self.prefix.setup_done,
+            "other_folders": others,
             "setup_failed": failed,
             "launch_failed": self.launch_failed.as_ref().map(|code| json!({"code": code})),
             "exit_ok": self.exit_ok,
@@ -297,10 +414,18 @@ mod tests {
     #[test]
     fn round_trip() {
         let s = State {
-            epoch: Some(3),
-            backup_of: Some(2),
-            making: Some("proton/pfx".into()),
-            setup_done: vec!["vcredist".into()],
+            folder: Some("proton/pfx".into()),
+            prefix: PrefixRecord {
+                epoch: Some(3),
+                backup_of: Some(2),
+                making: Some("proton/pfx".into()),
+                setup_done: vec!["vcredist".into()],
+            },
+            others: [
+                ("prefix".to_string(), complete(1)),
+                (NO_PREFIX.to_string(), PrefixRecord::default()),
+            ]
+            .into(),
             setup_failed: Some(SetupFailure {
                 step: "dx".into(),
                 message: "It failed.".into(),
@@ -328,7 +453,7 @@ mod tests {
     fn no_epoch_is_not_epoch_0() {
         let read = |epoch: &str| {
             let file = format!(r#"{{"format":1,"epoch":{epoch}}}"#);
-            State::parse(file.as_bytes()).map(|s| s.epoch)
+            State::parse(file.as_bytes()).map(|s| s.prefix.epoch)
         };
         assert_eq!(read("0"), Some(Some(0)));
         assert_eq!(read("null"), Some(None));
@@ -337,23 +462,153 @@ mod tests {
 
     #[test]
     fn a_new_prefix_has_nothing_done() {
-        let mut s = State {
+        let mut r = PrefixRecord {
             epoch: Some(1),
             backup_of: Some(1),
+            making: None,
             setup_done: vec!["vcredist".into()],
-            game_build: Some(4),
+        };
+        r.begun("prefix");
+        assert_eq!((r.epoch, r.backup_of), (None, Some(1)));
+        assert_eq!(r.making.as_deref(), Some("prefix"));
+        r.done(2);
+        assert_eq!(r, complete(2));
+    }
+
+    /// The record of a complete prefix that no setup step ran in.
+    fn complete(epoch: u64) -> PrefixRecord {
+        PrefixRecord {
+            epoch: Some(epoch),
+            ..PrefixRecord::default()
+        }
+    }
+
+    #[test]
+    fn each_folder_keeps_its_own_record() {
+        let played = PrefixRecord {
+            setup_done: vec!["vcredist".into()],
+            ..complete(1)
+        };
+        let mut s = State {
+            folder: Some("prefix".into()),
+            prefix: played.clone(),
             ..State::default()
         };
-        s.prefix_begun("prefix");
-        assert_eq!((s.epoch, s.backup_of), (None, Some(1)));
-        assert_eq!(s.making.as_deref(), Some("prefix"));
-        s.prefix_done(2);
-        let want = State {
-            epoch: Some(2),
-            game_build: Some(4),
-            ..State::default()
+        s.turn_to("prefix");
+        assert_eq!(s.prefix, played);
+        s.turn_to("proton/pfx");
+        assert_eq!(s.prefix, PrefixRecord::default(), "nothing is known of it");
+        s.prefix.begun("proton/pfx");
+        let mut s = State::parse(&s.to_bytes()).expect("a status file");
+        s.turn_to("prefix");
+        assert_eq!(s.prefix, played);
+        assert_eq!(s.others["proton/pfx"].making.as_deref(), Some("proton/pfx"));
+        s.turn_to(NO_PREFIX);
+        assert_eq!(s.prefix, PrefixRecord::default());
+        assert_eq!(s.others.len(), 2);
+    }
+
+    /// The game can write the file: a record of no folder, a second one of the same folder and one
+    /// that is no record are none, and the rest of the file stands. A name the launcher does not
+    /// know makes the file one without names.
+    #[test]
+    fn a_foreign_record_is_none() {
+        let read = |folder: &str, others: &str| {
+            let file =
+                format!(r#"{{"format":1,"epoch":2,"folder":{folder},"other_folders":{others}}}"#);
+            let s = State::parse(file.as_bytes()).expect("a status file");
+            assert_eq!(s.prefix.epoch, Some(2));
+            (s.folder, s.others.into_keys().collect::<Vec<_>>())
         };
-        assert_eq!(s, want);
+        let others = r#"{"prefix":{"epoch":1},"proton/pfx":{"epoch":1},"/etc":{"epoch":1}}"#;
+        let wine = Some("prefix".to_string());
+        assert_eq!(
+            read("\"prefix\"", others),
+            (wine.clone(), vec!["proton/pfx".to_string()])
+        );
+        for bad in ["null", "[]", r#"{"proton/pfx":3}"#, r#"{"proton/pfx":{}}"#] {
+            assert_eq!(read("\"prefix\"", bad), (wine.clone(), vec![]), "{bad}");
+        }
+        for bad in ["null", "7", "\"../x\""] {
+            assert_eq!(read(bad, others), (None, vec![]), "{bad}");
+        }
+    }
+
+    /// The file of a launcher that kept one record for all folders: whose it is, and that every other
+    /// prefix there is left alone.
+    #[test]
+    fn a_record_without_a_name_gets_its_folder() {
+        const WINE: &str = "prefix";
+        const PROTON: &str = "proton/pfx";
+        // epoch, backup_of, making; this launch's folder, the folders there; the owner, the others.
+        let e = Some(1);
+        type Case<'a> = (
+            (Option<u64>, Option<u64>, Option<&'a str>),
+            (&'a str, &'a [&'a str]),
+            (&'a str, &'a [(&'a str, u64)]),
+        );
+        let cases: [Case<'_>; 15] = [
+            ((None, None, None), (WINE, &[]), (WINE, &[])),
+            ((None, None, None), (WINE, &[WINE, PROTON]), (WINE, &[])),
+            ((None, None, None), (NO_PREFIX, &[]), (NO_PREFIX, &[])),
+            ((e, None, None), (WINE, &[WINE]), (WINE, &[])),
+            ((e, None, None), (WINE, &[]), (WINE, &[])),
+            // The runner was changed just now.
+            ((e, None, None), (WINE, &[PROTON]), (PROTON, &[])),
+            ((e, None, None), (NO_PREFIX, &[PROTON]), (PROTON, &[])),
+            // It was changed before.
+            (
+                (e, None, None),
+                (WINE, &[WINE, PROTON]),
+                (WINE, &[(PROTON, 1)]),
+            ),
+            (
+                (e, None, None),
+                (PROTON, &[WINE, PROTON]),
+                (PROTON, &[(WINE, 1)]),
+            ),
+            // One was being made: the other has the package's epoch.
+            ((None, None, Some(WINE)), (WINE, &[WINE]), (WINE, &[])),
+            ((None, None, Some(WINE)), (PROTON, &[WINE]), (WINE, &[])),
+            (
+                (None, None, Some(WINE)),
+                (PROTON, &[WINE, PROTON]),
+                (WINE, &[(PROTON, 5)]),
+            ),
+            (
+                (None, e, Some(PROTON)),
+                (WINE, &[WINE]),
+                (PROTON, &[(WINE, 5)]),
+            ),
+            // A rebuild of a launcher that did not say of what.
+            ((e, e, None), (PROTON, &[]), (PROTON, &[])),
+            ((e, e, None), (PROTON, &[WINE]), (PROTON, &[(WINE, 1)])),
+        ];
+        for case in cases {
+            let ((epoch, backup_of, making), (now, there), (owner, others)) = case;
+            let record = PrefixRecord {
+                epoch,
+                backup_of,
+                making: making.map(String::from),
+                setup_done: vec!["vcredist".into()],
+            };
+            let mut s = State {
+                prefix: record.clone(),
+                ..State::default()
+            };
+            s.adopt(now, there, 5);
+            assert_eq!(s.folder.as_deref(), Some(owner), "{case:?}");
+            assert_eq!(s.prefix, record, "{case:?}: it is not changed");
+            let want: BTreeMap<_, _> = others
+                .iter()
+                .map(|(name, epoch)| (name.to_string(), complete(*epoch)))
+                .collect();
+            assert_eq!(s.others, want, "{case:?}");
+            // Only once.
+            let named = s.clone();
+            s.adopt(WINE, &[WINE, PROTON], 9);
+            assert_eq!(s, named, "{case:?}");
+        }
     }
 
     /// The game can write the file: an `exit_ok` with anything a package cannot declare (0, the
@@ -363,7 +618,7 @@ mod tests {
         let read = |list: &str| {
             let file = format!(r#"{{"format":1,"epoch":2,"exit_ok":{list}}}"#);
             let state = State::parse(file.as_bytes()).expect("a status file");
-            assert_eq!(state.epoch, Some(2), "{list}");
+            assert_eq!(state.prefix.epoch, Some(2), "{list}");
             state.exit_ok.into_iter().collect::<Vec<_>>()
         };
         assert_eq!(read("[1,124]"), [1, MAX_EXIT_CODE]);

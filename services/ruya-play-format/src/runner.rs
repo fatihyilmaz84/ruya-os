@@ -650,11 +650,17 @@ pub fn bundled_families(runners: &BTreeMap<String, BundledRunner>) -> BTreeMap<S
 /// written ([`prefix_dir`] and [`proton_dirs`] build the absolute forms from it).
 pub fn prefix_rel(kind: &str) -> Option<&'static str> {
     match kind {
-        "wine" => Some("prefix"),
+        "wine" => Some(WINE_PREFIX),
         "proton" => Some(PROTON_REL.prefix),
         _ => None,
     }
 }
+
+/// The prefix of a `wine` runner, below the game's data folder.
+const WINE_PREFIX: &str = "prefix";
+
+/// Every folder [`prefix_rel`] can answer: a package that changed its runner has left more than one.
+pub const PREFIX_RELS: [&str; 2] = [WINE_PREFIX, PROTON_REL.prefix];
 
 /// `rel` below the data folder `data` (a trailing `/` of `data` is dropped).
 fn under(data: &str, rel: &str) -> String {
@@ -989,6 +995,7 @@ mod tests {
         assert_eq!(prefix_rel("wine"), Some("prefix"));
         assert_eq!(prefix_rel("proton"), Some("proton/pfx"));
         assert_eq!(prefix_rel("native"), None);
+        assert_eq!(["wine", "proton"].map(prefix_rel), PREFIX_RELS.map(Some));
     }
 
     #[test]

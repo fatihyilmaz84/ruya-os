@@ -5267,7 +5267,7 @@ rm -f "$lp/off"/routes-*
 # The modes in the script: own ids through pkg_id (they differ from every other mode's), the cleanup, the calls
 # against Session1.xml and the profile code the other checks use.
 ids="$(grep -o 'launch_run [a-z]* [a-z_]* [a-z_]*' "$here/vm-play-check.sh" | LC_ALL=C sort | tr '\n' ',')"
-[ "$ids" = "launch_run bundled bundled_newest_pkg bundled_checks,launch_run exitcodes exit_pkg exit_codes_checks,launch_run exitcodeswindows exit_windows_pkg exit_codes_windows_checks,launch_run launch with_id launch_checks,launch_run launchwindows windows_pkg launch_windows_checks," ] && pass "vm-play-check.sh: launch, launch-windows, bundled and the exit-codes modes install under their own ids" || fail "vm-play-check.sh launch ids: '$ids'"
+[ "$ids" = "launch_run bundled bundled_newest_pkg bundled_checks,launch_run exitcodes exit_pkg exit_codes_checks,launch_run exitcodeswindows exit_windows_pkg exit_codes_windows_checks,launch_run launch with_id launch_checks,launch_run launchwindows windows_pkg launch_windows_checks,launch_run registrycut windows_pkg registry_cut_checks," ] && pass "vm-play-check.sh: launch, launch-windows, bundled, registry-cut and the exit-codes modes install under their own ids" || fail "vm-play-check.sh launch ids: '$ids'"
 grep -q 'appid="\$(pkg_id "\$appid" "\$part")"' "$here/vm-play-check.sh" && pass "vm-play-check.sh: launch_run takes its id through pkg_id (RUY-887)" || fail "vm-play-check.sh: launch_run builds its id without pkg_id"
 [ "$(grep -c '^    launch_cleanup$' "$here/vm-play-check.sh")" = 1 ] && [ "$(sed -n '/^cleanup() {/{n;p}' "$here/vm-play-check.sh")" = "    launch_cleanup" ] && pass "vm-play-check.sh: the cleanup stops the launch and gives the routes back before it uninstalls" || fail "vm-play-check.sh: cleanup does not start with launch_cleanup"
 grep -A4 'name="Launch"' "$here/../api/dbus/org.ruyaos.Session1.xml" | grep -c 'type="s" direction="in"' | grep -qx 2 && grep -q 'Launch ss "\$1" "\$lprof"' "$here/vm-play-check.sh" && grep -q 'Stop s "\$linst"' "$here/vm-play-check.sh" && pass "vm-play-check.sh calls Session1.Launch as (ss) and Stop as (s), the signatures of Session1.xml" || fail "vm-play-check.sh: its Launch/Stop calls do not match Session1.xml"
@@ -5355,11 +5355,11 @@ lwc_run() { # <good|lost|pending|nobackup|nosave>: the step's output, then its e
             local folder="drive_c/users/steamuser/Documents" d="$w/data" n=1
             echo "start $2 prefix=$([ -e "$d/proton/pfx" ] && echo there || echo gone)" >> "$w/log"
             mkdir -p "$d/proton/pfx/$folder"
-            [ "$m" = lost ] || { cp -r "$d/.ruya-play/epoch-0-backup/$folder/Hello Play" "$d/proton/pfx/$folder/"; n=6; }
+            [ "$m" = lost ] || { cp -r "$d/.ruya-play/proton-epoch-0-backup/$folder/Hello Play" "$d/proton/pfx/$folder/"; n=6; }
             mkdir -p "$d/proton/pfx/$folder/Hello Play"
             echo "launches=$n" > "$d/proton/pfx/$folder/Hello Play/check.txt"
             [ "$m" = pending ] || cp "$w/done.json" "$d/.ruya-play/state.json"
-            [ "$m" != nobackup ] || rm -rf "$d/.ruya-play/epoch-0-backup"
+            [ "$m" != nobackup ] || rm -rf "$d/.ruya-play/proton-epoch-0-backup"
         }
         eval "$(sed -n '/^kv() {/p; /^launcher_state() {/,/^}/p; /^launch_windows_cut() {/,/^}/p' "$here/vm-play-check.sh")"
         launch_windows_cut play.x 6 "$w/data" "epoch=1 setup_done=first-run runner=system/f/1 game=5"
@@ -5481,7 +5481,7 @@ grep -q '"PROTON_DISABLE_HIDRAW", "1"' "$here/../services/ruya-play-launch/src/p
 got="$(rm -f "$tmp/wi"; pgrep() { echo "$*" ; }; sleep() { SECONDS=$((SECONDS + 30)); }; eval "$(sed -n '/^watch_installers() {/,/^}/p' "$here/vm-play-check.sh")"; watch_installers "$tmp/wi" 45; head -1 "$tmp/wi")"
 [ "$got" = '-af appwiz\.cpl install_' ] && pass "watch_installers writes the installer processes it sees, and ends" || fail "watch_installers: '$got'"
 # RUY-2338: the plain Wine step: what is installed, the launch, the registry value as Wine writes system.reg.
-lww_run() { # <good|other|zero|proton|crash|recorded|asked>: the step's output, then its exit code
+lww_run() { # <good|other|zero|proton|crash|recorded|asked|touched|norecord>: the step's output, then its exit code
     local w="$tmp/lww" m="$1" key='System\\ControlSet001\\Services\\winebus' value=00000001
     rm -rf "$w"; mkdir -p "$w/state/incoming" "$w/work" "$w/data/.ruya-play"
     [ "$m" = other ] && key='System\\ControlSet001\\Services\\winebusx'
@@ -5489,7 +5489,10 @@ lww_run() { # <good|other|zero|proton|crash|recorded|asked>: the step's output, 
     printf '%s\n' 'WINE REGISTRY Version 2' '' '[Software\\Wine] 1766000000' '"DisableHidraw"=dword:00000007' '' "[$key] 1766000000" '#time=1dc0000000000' \
         '"Description"="Wine HID bus driver"' "\"DisableHidraw\"=dword:$value" '' > "$w/system.reg"
     if [ "$m" = proton ]; then got=proton-ge; else got=wine; fi
-    echo "{\"epoch\": 1, \"setup_done\": [\"first-run\"], \"runner\": {\"source\": \"system\", \"family\": \"$got\", \"version\": \"11.0\"}}" > "$w/done.json"
+    echo "{\"epoch\": 1, \"setup_done\": [\"first-run\"], \"runner\": {\"source\": \"system\", \"family\": \"$got\", \"version\": \"11.0\"}, \"other_folders\": {\"proton/pfx\": {\"epoch\": 1, \"setup_done\": [\"first-run\"]}}}" > "$w/done.json"
+    [ "$m" != norecord ] || sed -i 's/"proton.pfx"/"prefix"/' "$w/done.json"
+    local psave="$w/data/proton/pfx/drive_c/users/steamuser/Documents/Hello Play"
+    mkdir -p "$psave"; echo launches=8 > "$psave/check.txt"
     (
         fail=0; state="$w/state"; work="$w/work"; lwatch=""
         ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
@@ -5503,11 +5506,12 @@ lww_run() { # <good|other|zero|proton|crash|recorded|asked>: the step's output, 
             mkdir -p "$w/data/prefix/drive_c"
             if [ "$2" = 9 ] && [ "$m" != recorded ]; then echo '{"epoch": null, "making": "prefix"}' > "$w/data/.ruya-play/state.json"; return; fi
             cp "$w/done.json" "$w/data/.ruya-play/state.json"; cp "$w/system.reg" "$w/data/prefix/"
+            [ "$m" != touched ] || echo launches=1 > "$psave/check.txt"
         }
         stop_wait() { echo "stop $2" >> "$w/log"; }
         # The watcher runs beside the launches; this one has written by the time the launch is over.
         expect_exit() { wait; echo "exit $2 $4" >> "$w/log"; [ "$m" != crash ]; }
-        eval "$(sed -n '/^patch_manifest() {/,/^}/p; /^launcher_state() {/,/^}/p; /^winebus_value() {/,/^}/p; /^up_within() {/,/^}/p; /^stop_half() {/,/^}/p; /^first_program() {/,/^}/p; /^launch_windows_wine() {/,/^}/p' "$here/vm-play-check.sh")"
+        eval "$(sed -n '/^patch_manifest() {/,/^}/p; /^launcher_state() {/,/^}/p; /^winebus_value() {/,/^}/p; /^up_within() {/,/^}/p; /^stop_half() {/,/^}/p; /^first_program() {/,/^}/p; /^folder_record() {/,/^}/p; /^launch_windows_wine() {/,/^}/p' "$here/vm-play-check.sh")"
         launch_windows_wine play.x "$lwe_pkg" 9 8 "$w/data"
         echo "rc=$? fail=$fail"
     ) 2>&1 | tr -d '\r'
@@ -5519,6 +5523,9 @@ expect_contains "launch-windows Wine step: a half made prefix that is recorded F
 expect_contains "launch-windows Wine step: the value under another key FAILs" "$(lww_run other)" "FAIL: WineBus DisableHidraw is 'not there' in $tmp/lww/data/prefix/system.reg"
 expect_contains "launch-windows Wine step: the value 0 FAILs" "$(lww_run zero)" "FAIL: WineBus DisableHidraw is 'dword:00000000'"
 expect_contains "launch-windows Wine step: a launch on Proton FAILs" "$(lww_run proton)" "want the runner system/wine"
+expect_contains "launch-windows Wine step: Proton's prefix keeps its record" "$(lww_run good)" "PASS: GE-Proton's prefix keeps its record: epoch=1 setup_done=first-run"
+expect_contains "launch-windows Wine step: a lost record of Proton's prefix FAILs" "$(lww_run norecord)" "FAIL: the record of GE-Proton's prefix is 'none'"
+expect_contains "launch-windows Wine step: a changed save in Proton's prefix FAILs" "$(lww_run touched)" "FAIL: the change to Wine changed the save in GE-Proton's prefix"
 expect_contains "launch-windows Wine step: a crash stops the step" "$(lww_run crash)" "rc=1"
 expect_contains "launch-windows Wine step: a good world saw no installer" "$(lww_run good)" "PASS: Wine asked for no Mono and no Gecko"
 expect_contains "launch-windows Wine step: a Wine that asks to install Mono FAILs" "$(lww_run asked)" "FAIL: Wine asked to install: 312 "
@@ -5607,6 +5614,61 @@ grep -A3 'name="PreparePads"' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep -
     && pass "vm-play-check.sh calls Input1.PreparePads as (s, s), the signature of Input1.xml" || fail "vm-play-check.sh: PreparePads does not match Input1.xml"
 
 #@@ section play-exit-codes
+echo "== vm-play-check.sh registry-cut and registry-after: the power goes after a Windows game (RUY-2375) =="
+grep -qF '"the registry is on disk; the flush took {:.3} s"' "$here/../services/ruya-play-launch/src/windows.rs" && pass "registry_flush looks for the launcher's own line" || fail "windows.rs and registry_flush disagree on the line of the flush"
+rc="$tmp/registry-cut"
+rc_run() { # <registry_cut_checks|registry_after_checks> <bug>: the half's output, then its verdict, in the world $rc
+    (
+        fail=0; appid=x; work="$rc/work"; before_dev=false; rc_bug="$2"; boot_id="$rc/boot_id"; rcnotes="$work/registry-cut"
+        lprof=p1; ladmin=""; lcreated=""
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
+        # The profile's home is below $rc here.
+        rm() { :; }
+        sync() { echo "sync $#" >> "$rc/log"; }
+        sign_in() { :; }; start_monitor() { :; }; expect_exit() { :; }
+        launcher_state() { echo "epoch=$(cat "$rc/epoch")"; }
+        journalctl() { [ "$rc_bug" = silent ] || echo "ruya-play-launch: the registry is on disk; the flush took 0.004 s"; }
+        start_app() {
+            local save="$data/proton/pfx/drive_c/users/steamuser/Documents/Hello Play/check.txt"
+            mkdir -p "${save%/*}"
+            [ "$rc_bug" != remade ] || { [ "$1" = play.x ] && [ -e "$rc/cut" ] && echo 2 > "$rc/epoch"; }
+            echo "launches=$(( $(kv "$save" launches) + 1 ))" > "$save"
+            [ "$rc_bug" = nowrite ] && [ "$2" = 2 ] && return
+            for f in system user; do echo "registry $f $2" > "$data/proton/pfx/$f.reg"; [ "$2" != 2 ] || touch -d '+1 minute' "$data/proton/pfx/$f.reg"; done
+        }
+        eval "$(sed -n '/^kv() {/p; /^registry_flush() {/,/^}/p; /^registry_cut_checks() {/,/^}/p; /^registry_after_checks() {/,/^}/p' "$here/vm-play-check.sh" | sed "s|/var/home/|$rc/home/|")"
+        "$1"
+        echo "fail=$fail"
+    ) 2>&1
+}
+rc_world() { rm -rf "$rc"; mkdir -p "$rc/work"; echo boot-1 > "$rc/boot_id"; echo 1 > "$rc/epoch"; : > "$rc/log"; }
+for case in "none:PASS: the save counts on (launches=3)" "empty:FAIL: user.reg is empty or gone" "old:FAIL: the registry is not the one before the cut" \
+    "sameboot:FAIL: it is still the same boot" "remade:FAIL: the status file says 'epoch=2', before the start 'epoch=1'"; do
+    bug="${case%%:*}"
+    rc_world
+    out="$(rc_run registry_cut_checks none)"
+    expect_contains "registry-cut ($bug): the first half passes" "$out" "fail=0"
+    expect_contains "registry-cut ($bug): the whole disk is flushed before the second run only, then the notes" "$(tr '\n' '|' < "$rc/log")" "sync 0|sync 4|"
+    touch "$rc/cut"
+    [ "$bug" = sameboot ] || echo boot-2 > "$rc/boot_id"
+    reg="$rc/home/ruya-p1/.var/app/play.x/data/proton/pfx/user.reg"
+    [ "$bug" != empty ] || : > "$reg"
+    [ "$bug" != old ] || echo older > "$reg"
+    out="$(rc_run registry_after_checks "$bug")"
+    expect_contains "registry-after ($bug): ${case#*:}" "$out" "${case#*:}"
+    if [ "$bug" = none ]; then expect_contains "registry-after: a good world passes" "$out" "fail=0"; else expect_contains "registry-after ($bug): it fails" "$out" "fail=1"; fi
+done
+rc_world
+expect_contains "registry-cut: a launcher that flushes nothing FAILs" "$(rc_run registry_cut_checks silent)" "FAIL: the journal does not say that the registry was flushed"
+rc_world
+expect_contains "registry-cut: a run that wrote no registry proves nothing" "$(rc_run registry_cut_checks nowrite)" "FAIL: the second run wrote no registry"
+for maker in "Dell Inc." QEMU; do
+    echo "$maker" > "$rc/vendor"
+    out="$(vendor="$rc/vendor"; eval "$(sed -n '/^registry_cut_allowed() {/,/^}/p' "$here/vm-play-check.sh")"; registry_cut_allowed; echo "rc=$?")"
+    if [ "$maker" = QEMU ]; then expect_contains "registry-cut: it runs in the QEMU VM" "$out" "rc=0"
+    else expect_contains "registry-cut: another machine is not powered off" "$(echo "$out" | tr '\n' ' ')" "PLAY CHECK NOT RUN: 'registry-cut' powers the machine off, and this one is not the QEMU VM (its vendor is 'Dell Inc.') rc=1"; fi
+done
+[ "$(grep -n '|| registry_cut_allowed || exit 2$' "$here/vm-play-check.sh" | cut -d: -f1)" -lt "$(grep -n '^trap cleanup EXIT' "$here/vm-play-check.sh" | cut -d: -f1)" ] && pass "registry-cut asks for the VM before it changes anything" || fail "registry-cut does not ask for the VM first"
 echo "== vm-play-check.sh exit-codes and exit-codes-windows: the exit codes a package declares (RUY-2022) =="
 ec="$tmp/exitcodes"; mkdir -p "$ec"
 # The packages: the declaration, the program and check.ini, and play.files that names what is in them.
@@ -12632,8 +12694,8 @@ got="$(fin busy pass)"
     && pass "play: a failed cleanup makes the verdict FAIL (no FAIL after a PASS line) and exit 1" || fail "play: a failed cleanup: $got"
 got="$(fin ok fail)"
 [ "$(echo "$got" | tail -2 | head -1)" = "vm-play-check perms: FAIL" ] && [ "$(echo "$got" | tail -1)" = "rc=1" ] && pass "play: a failed step ends with the FAIL verdict and exit 1" || fail "play: a failed step: $got"
-grep -c '^    finish "vm-play-check ' "$pcs" | grep -qx 13 && [ "$(grep -c '^finish "vm-play-check"$' "$pcs")" = 1 ] && ! grep -q 'echo "vm-play-check [a-z-]*: PASS" ||' "$pcs" \
-    && pass "play: every mode with the EXIT trap ends through finish" || fail "play: a mode prints its verdict before the cleanup"
+grep -c '^    finish "vm-play-check ' "$pcs" | grep -qx 14 && [ "$(grep -c '^finish "vm-play-check"$' "$pcs")" = 1 ] && ! grep -q 'echo "vm-play-check [a-z-]*: PASS" ||' "$pcs" \
+    && pass "play: every mode with the EXIT trap ends through finish (registry-cut takes the trap away: its cleanup is the second half's)" || fail "play: a mode prints its verdict before the cleanup"
 # the check mode stops the app it launched and waits for its end before the cleanup removes it
 stop_fn="$(sed -n '/^stop_wait() {/,/^}/p' "$pcs")"
 sw() { # <expect_exit result: 0|1>

@@ -563,6 +563,24 @@ impl LaunchOs for FakeOs {
         Ok(())
     }
 
+    fn sync_files(&mut self, base: &str, rel: &str, names: &[&str]) -> io::Result<usize> {
+        self.check(base, rel, true)?;
+        let (mut flushed, mut failed) = (0, None);
+        for name in names {
+            let path = join(&join(base, rel), name);
+            match self.nodes.get(&path) {
+                None => {}
+                Some(Node::File(_)) => {
+                    self.change()?;
+                    self.unflushed.remove(&path);
+                    flushed += 1;
+                }
+                Some(_) => failed = failed.or(Some(NotFollowed::error(&path))),
+            }
+        }
+        failed.map_or(Ok(flushed), Err)
+    }
+
     fn run(&mut self, cmds: &[Command], timeout: Duration) -> io::Result<(Exit, Duration)> {
         self.alive()?;
         let (mut exit, mut total) = (Exit::Code(0), Duration::ZERO);

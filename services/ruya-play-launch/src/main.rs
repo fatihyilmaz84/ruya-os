@@ -43,7 +43,7 @@ fn launch() -> Option<u8> {
     match ruya_play_launch::prepare(&mut os, &mut door, &args, &base_env) {
         Ok(game) => {
             let started = match &game.windows {
-                Some(server) => Supervisor::new().and_then(|s| s.run(&os, &game, server)),
+                Some(wine) => Supervisor::new().and_then(|s| s.run(&mut os, &game, wine)),
                 None => Err(exec(&game.command)),
             };
             started

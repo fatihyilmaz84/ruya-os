@@ -10,7 +10,7 @@
 use ruya_play_launch::linux::LinuxOs;
 use ruya_play_launch::os::{Command, Exit, LaunchOs};
 use ruya_play_launch::supervise::Supervisor;
-use ruya_play_launch::windows::Server;
+use ruya_play_launch::windows::{Server, Wine};
 use ruya_play_launch::Game;
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
@@ -41,17 +41,22 @@ fn the_launcher() {
     }
     let server = Server::new(std::env::var(SERVER_ENTRY).ok().as_deref());
     let env = [("PATH", "/usr/bin:/bin"), ("HOME", "/home/ruya-p1")];
+    let wine = Wine {
+        server,
+        data: dir.clone(),
+        prefix: "pfx".into(),
+    };
     let game = Game {
         command: Command {
             argv: vec![format!("{dir}/game")],
             env: env.map(|(k, v)| (k.to_string(), v.to_string())).into(),
             cwd: dir,
         },
-        windows: Some(server.clone()),
+        windows: Some(wine.clone()),
         exit_ok: [3].into(),
     };
     let status = supervisor
-        .run(&LinuxOs, &game, &server)
+        .run(&mut LinuxOs, &game, &wine)
         .expect("the game starts");
     std::process::exit(i32::from(status));
 }
@@ -425,6 +430,32 @@ fn a_stop_while_the_game_is_being_started_reaches_it() {
     let s = Scripts::new(&[("game", "exec sleep 60")]);
     let (status, _) = s.launch_with(&[(STOP_FIRST, "1")]).end();
     assert_eq!(status, Some(143));
+}
+
+/// The server writes the registry as it ends; the flush comes after that, once, and leaves the
+/// game's status alone. A registry that is no plain file is not followed.
+#[test]
+fn the_registry_is_flushed_once_the_server_has_ended() {
+    const FLUSHED: &str = "ruya-play-launch: the registry is on disk; the flush took ";
+    let writes =
+        "sleep 1; for f in system user; do echo r > pfx/$f.tmp; mv pfx/$f.tmp pfx/$f.reg; done";
+    let s = Scripts::new(&[
+        ("game", "mkdir pfx; ./wineserver & exit 3"),
+        ("wineserver", writes),
+    ]);
+    assert_eq!(s.launch().end().0, Some(3));
+    let said = s.journal();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with(FLUSHED), "{said:?}");
+
+    let s = Scripts::new(&[(
+        "game",
+        "mkdir pfx; echo r > pfx/user.reg; ln -s ../game pfx/system.reg; exit 3",
+    )]);
+    assert_eq!(s.launch().end().0, Some(3));
+    let said = s.journal();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("the registry could not be flushed"));
 }
 
 // ---- the reason of a game that died while it loaded (RUY-2272) ----

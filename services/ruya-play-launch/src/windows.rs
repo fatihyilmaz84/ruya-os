@@ -19,10 +19,16 @@
 //! paused meanwhile. A server whose last program ends by itself ends its helpers too, so only one that
 //! crashed leaves them; the game then counts as running until the player stops it.
 //!
+//! **Then the registry is flushed** ([`flush_registry`], RUY-2375). The server writes it as it ends, by
+//! a rename without a flush, so a power cut soon after could leave it empty, and settings and saves
+//! with it. The flush delays the end the shell sees, so it is of these files alone: a flush of the
+//! whole disk (`LaunchOs::sync`) would wait for every download that is being written.
+//!
 //! A native game, an emulator and an engine have no such sign: a process that is left there may be
 //! the game itself, started by a script, or be saving. They are `exec`ed as before and end when their
 //! last process does.
 
+use crate::os::LaunchOs;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -57,6 +63,34 @@ impl Server {
     /// becomes `wineserver64`, so both names count. One too many only makes the launcher wait.
     fn is(&self, name: &str) -> bool {
         name.starts_with(SERVER) || self.own.as_deref() == Some(name)
+    }
+}
+
+/// The Wine under a game.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wine {
+    /// How its server is known.
+    pub server: Server,
+    /// `${data}`.
+    pub data: String,
+    /// The prefix, below it.
+    pub prefix: String,
+}
+
+/// The files Wine's server keeps the registry in, in the prefix.
+pub const REGISTRY: [&str; 3] = ["system.reg", "user.reg", "userdef.reg"];
+
+/// Flush the registry of the game that has just ended with its server. The journal says how long it
+/// took; one that fails changes nothing for the player, and the game's own status stands.
+pub fn flush_registry(os: &mut dyn LaunchOs, wine: &Wine) {
+    let start = Instant::now();
+    match os.sync_files(&wine.data, &wine.prefix, &REGISTRY) {
+        Ok(0) => {}
+        Ok(_) => os.log(&format!(
+            "the registry is on disk; the flush took {:.3} s",
+            start.elapsed().as_secs_f64()
+        )),
+        Err(e) => os.log(&format!("the registry could not be flushed ({e})")),
     }
 }
 

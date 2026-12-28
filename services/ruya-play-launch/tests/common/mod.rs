@@ -145,6 +145,20 @@ impl Game {
     }
 }
 
+/// [`Game::wine`] on the OS's GE-Proton, at `epoch`.
+pub fn proton_game(epoch: u64) -> Game {
+    let mut g = Game::wine();
+    g.set(
+        "/components/0",
+        json!({"id": "proton", "type": "proton", "source": "system", "min": "9"}),
+    )
+    .set("/run/component", json!("proton"))
+    .set("/run/runner", json!("proton"))
+    .set("/run/prefix/epoch", json!(epoch));
+    g.files.retain(|(p, _)| !p.starts_with("components/"));
+    g
+}
+
 /// The SHA-256 of `bytes` as `play.files` writes it.
 pub fn sha256(bytes: &[u8]) -> String {
     ruya_play_format::sha256_of(&mut &bytes[..], u64::MAX)
@@ -209,10 +223,25 @@ pub fn state(os: &FakeOs) -> State {
 /// are in the backup.
 pub fn assert_nothing_started(os: &FakeOs, why: &str) {
     let recorded = os.read(STATE).and_then(State::parse).unwrap_or_default();
+    let recorded = recorded.prefix;
     if recorded.epoch.is_none() || recorded.backup_of.is_some() || recorded.making.is_some() {
         let of_package = |c: &Command| c.argv.join(" ").contains("/app/payload");
         assert!(!os.runs.iter().any(of_package), "{why}: {:?}", os.runs);
     }
+}
+
+/// The declared save of [`Game::wine`], in the prefix.
+pub const SAVE: &str = "drive_c/users/steamuser/Documents/Hop/slot1.sav";
+
+/// What the runner makes of the prefix while its `first` program runs, and what its server writes
+/// when it ends.
+pub fn fills(os: &mut FakeOs, first: &str, prefix: &str) {
+    let at = |f: &str| format!("{prefix}/{f}");
+    os.on_run_make(
+        first,
+        &["user.reg", "drive_c/windows/a.dll", "drive_c/b"].map(at),
+    );
+    os.server_files = vec![at("system.reg")];
 }
 
 /// The two ways a launch ends half way.

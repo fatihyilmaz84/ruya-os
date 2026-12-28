@@ -30,7 +30,7 @@
 use crate::game;
 use crate::os::{join, Command};
 use crate::runners::FoundRunner;
-use crate::state::{RunnerInUse, State};
+use crate::state::{PrefixRecord, RunnerInUse, State};
 use crate::windows::Server;
 use crate::Failure;
 use ruya_play_format::manifest::{placeholders, Component, Manifest, SetupStep};
@@ -107,7 +107,7 @@ pub struct Inputs<'a> {
     pub over: Override,
     /// The environment the launcher was started with.
     pub base_env: &'a BTreeMap<String, String>,
-    /// The status file.
+    /// The status file, turned to the folder of this package's runner ([`State::turn_to`]).
     pub state: &'a State,
     /// Whether something is at the prefix path now.
     pub prefix_exists: bool,
@@ -144,9 +144,9 @@ pub struct PrefixWork {
     pub rebuild: Option<Rebuild>,
 }
 
-/// A prefix made again: the `saves` copied to `epoch-<from>-backup/`, the prefix removed and
-/// created, the saves copied back. When the status file already has that backup
-/// (`State::backup_of`), the prefix, whole, half made or gone, is worth nothing and the work starts
+/// A prefix made again: the `saves` copied to its backup of epoch `from`
+/// ([`crate::state::backups`]), the prefix removed and created, the saves copied back. When the
+/// status file already has that backup (`PrefixRecord::backup_of`), the prefix, whole, half made or gone, is worth nothing and the work starts
 /// at its removal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rebuild {
@@ -307,12 +307,12 @@ fn names_rom(args: &[String]) -> bool {
 /// the launcher was making when it was cut or failed is made anew: nothing in it is a save, and one
 /// of its files may be cut off (RUY-2351). A folder without either record is one whose status file
 /// was lost, and saves may be in it.
-fn prefix_work(m: &Manifest, state: &State, prefix_exists: bool) -> Option<PrefixWork> {
+fn prefix_work(m: &Manifest, record: &PrefixRecord, prefix_exists: bool) -> Option<PrefixWork> {
     let rel = runner::prefix_rel(&m.run.runner)?;
     let epoch = m.run.prefix.as_ref().map_or(0, |p| p.epoch);
-    let from = match (state.backup_of, state.epoch) {
+    let from = match (record.backup_of, record.epoch) {
         (Some(from), _) => from,
-        (None, _) if !prefix_exists || state.making.as_deref() == Some(rel) => {
+        (None, _) if !prefix_exists || record.making.as_deref() == Some(rel) => {
             return Some(PrefixWork {
                 epoch,
                 rebuild: None,
@@ -342,7 +342,7 @@ fn steps_to_run<'a>(
     fresh: bool,
 ) -> impl Iterator<Item = &'a SetupStep> {
     m.run.setup.iter().filter(move |step| {
-        let done = !fresh && state.setup_done.iter().any(|d| d == &step.id);
+        let done = !fresh && state.prefix.setup_done.iter().any(|d| d == &step.id);
         !(step.once && done)
     })
 }
@@ -353,7 +353,7 @@ fn steps_to_run<'a>(
 /// `state` is the status file and `prefix_exists` whether something is at the prefix path now, as
 /// [`Inputs`] has them.
 pub fn rom_needed(m: &Manifest, state: &State, prefix_exists: bool) -> bool {
-    let fresh = prefix_work(m, state, prefix_exists).is_some();
+    let fresh = prefix_work(m, &state.prefix, prefix_exists).is_some();
     names_rom(&m.run.command) || steps_to_run(m, state, fresh).any(|step| names_rom(&step.command))
 }
 
@@ -531,7 +531,7 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
             [rel.compat_data, rel.client].map(str::to_string).to_vec(),
         ));
     }
-    let work = prefix_work(m, inp.state, inp.prefix_exists);
+    let work = prefix_work(m, &inp.state.prefix, inp.prefix_exists);
     let fresh = work.is_some();
 
     // The environment: base, then run.env, then the launcher's own.
