@@ -9,6 +9,7 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <limits.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -690,6 +691,11 @@ static void lists(void)
     CHECK(ruya_roms_list("snes", 0, &ask) == 0, "list");
     count = end_list(ask, 1, &list);
     CHECK(count == 0 && !list, "an empty list has %d", (int)count);
+    door->many = 501;
+    door->floods = 1; /* more than a page holds */
+    CHECK(ruya_roms_list("snes", 0, &ask) == 0, "list");
+    end_list(ask, -EIO, &list);
+    door->floods = 0;
     door->many = 500;
     CHECK(ruya_roms_list(NULL, 0, &ask) == 0, "list");
     count = end_list(ask, 1, &list);
@@ -904,10 +910,103 @@ static void frozen_time_does_not_count(void)
     door->stop_ms = 9000;
     door->on[OPEN_ROM].hang = 0;
     end_with(other, ID1, "after the freeze");
-    CHECK(ruya_roms_poll(ask) == 0, "8 s were over while we were frozen");
+    CHECK(ruya_roms_wait(ask, 500) == 0, "8 s were over while we were frozen");
     held_changed(1);
     end_with(ask, ID1, "the console's word after the freeze");
     CHECK(ms_now() - begin > 9000, "it was not frozen");
+}
+
+/* The longest limit, 11 minutes, in a few seconds: with `fast` each wait of the library's thread is a hundredth of
+ * what it asked for, and its clock goes on by the rest. */
+static atomic_int fast;
+static atomic_llong ahead_ms;
+
+int __real_poll(struct pollfd *fds, nfds_t n, int ms);
+int __real_clock_gettime(clockid_t clock, struct timespec *t);
+
+int __wrap_poll(struct pollfd *fds, nfds_t n, int ms)
+{
+    int r;
+    if (!fast || ms <= 0)
+        return __real_poll(fds, n, ms);
+    r = __real_poll(fds, n, ms / 100);
+    if (r == 0)
+        ahead_ms += ms;
+    return r;
+}
+
+int __wrap_clock_gettime(clockid_t clock, struct timespec *t)
+{
+    int r = __real_clock_gettime(clock, t);
+    t->tv_sec += ahead_ms / 1000;
+    t->tv_nsec += ahead_ms % 1000 * 1000000;
+    if (t->tv_nsec >= 1000000000) {
+        t->tv_nsec -= 1000000000;
+        t->tv_sec++;
+    }
+    return r;
+}
+
+static void the_player_never_answers(void)
+{
+    ruya_roms_ask *ask;
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    UNTIL(door->on[REQUEST].calls == 1);
+    fast = 1;
+    CHECK(ruya_roms_wait(ask, 60000) == -EIO, "no end");
+    fast = 0;
+    CHECK(ahead_ms > 640000 && ahead_ms < 680000, "it waited %lld ms", (long long)ahead_ms);
+    UNTIL(door->on[CANCEL].calls == 1);
+    ruya_roms_ask_free(ask);
+}
+
+/* A door that never comes to a last page. */
+static void a_list_without_an_end(void)
+{
+    ruya_roms_ask *ask;
+    ruya_rom_info *list = NULL;
+    door->allowed = 1;
+    door->many = INT_MAX;
+    fast = 1; /* the calls are 0.7 s apart */
+    CHECK(ruya_roms_list(NULL, 0, &ask) == 0, "list");
+    end_list(ask, -EIO, &list);
+    fast = 0;
+    CHECK(door->on[LIST_ROMS].calls == 200, "%d pages", door->on[LIST_ROMS].calls);
+}
+
+/* SIGTERM is for the game's threads: the library's would take it from a game that waits for it. */
+static void signals_stay_with_the_game(void)
+{
+    ruya_roms_ask *ask;
+    struct dirent *e;
+    int found = 0;
+    DIR *d;
+    CHECK(ruya_roms_started(NULL, &ask) == 0, "started");
+    ruya_roms_wait(ask, 200);
+    d = opendir("/proc/self/task");
+    while (d && (e = readdir(d))) {
+        char name[300], line[200];
+        unsigned long long blocked = 0;
+        int ours = 0;
+        FILE *f;
+        snprintf(name, sizeof name, "/proc/self/task/%s/status", e->d_name);
+        f = e->d_name[0] == '.' ? NULL : fopen(name, "r");
+        while (f && fgets(line, sizeof line, f)) {
+            ours |= strcmp(line, "Name:\truya\n") == 0;
+            sscanf(line, "SigBlk: %llx", &blocked);
+        }
+        if (f)
+            fclose(f);
+        if (ours)
+            CHECK((blocked >> (SIGTERM - 1)) & 1, "the library's thread takes signals: %llx", blocked);
+        else if (atoi(e->d_name) == getpid()) /* not a sanitizer's */
+            CHECK(!((blocked >> (SIGTERM - 1)) & 1), "the game's thread takes none any more: %llx", blocked);
+        found += ours;
+    }
+    if (d)
+        closedir(d);
+    CHECK(found == 1, "%d threads of the library", found);
+    ruya_roms_ask_free(ask);
 }
 
 static void poll_is_quick(void)
@@ -975,7 +1074,7 @@ static const struct test {
     TEST(started_in_the_gap), TEST(started_beside_the_question), TEST(picked_is_not_started), TEST(one_question),
     TEST(a_stranger_answers), TEST(hash_held), TEST(hash_asked), TEST(bad_arguments), TEST(lists), TEST(list_asks),
     TEST(records_that_cannot_be), TEST(a_set), TEST(files_that_cannot_be), TEST(too_many_files_open), TEST(no_fd_free),
-    TEST(poll_is_quick), TEST(in_a_child),
+    TEST(the_player_never_answers), TEST(a_list_without_an_end), TEST(signals_stay_with_the_game), TEST(poll_is_quick), TEST(in_a_child),
 };
 #define TESTS (sizeof tests / sizeof tests[0])
 #define BESIDE 8

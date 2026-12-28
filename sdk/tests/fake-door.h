@@ -76,6 +76,7 @@ struct door {
     atomic_int held;        /* so many of `roms` are held */
     atomic_int allowed;     /* ListRoms of a system and of all is allowed */
     atomic_int many;        /* and lists so many ROMs, made up */
+    atomic_int floods;      /* a page has every ROM, whatever was asked for */
     atomic_int grows;       /* the second page starts one earlier: a ROM was added */
     char name[300];         /* the name of every member but the first, when set */
     char first[300];        /* the first member's name, when set */
@@ -139,7 +140,7 @@ static void append_list(sd_bus_message *m, const char *scope, uint32_t offset, u
             append_record(m, &door->roms[i]);
     } else {
         uint32_t from = offset - (offset && door->grows ? 1 : 0);
-        for (uint32_t i = from; i < (uint32_t)door->many && i < from + limit; i++) {
+        for (uint32_t i = from; i < (uint32_t)door->many && (door->floods || i < from + limit); i++) {
             struct fake_rom rom = {.system = "snes", .sha1 = "1111111111111111111111111111111111111111", .members = 1};
             snprintf(rom.id, sizeof rom.id, "%032x", i + 1);
             snprintf(rom.title, sizeof rom.title, "Game %u", i);

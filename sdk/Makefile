@@ -72,7 +72,7 @@ $(B)/test-roms-path: tests/test-roms-path.c $(B)/libruya.a ruya-roms.h
 
 # The door's test, on a private bus (dbus-daemon). SANITIZE=thread or address builds it with that sanitizer.
 SANITIZE =
-ROMS_FLAGS = $(CFLAGS) -I. $(SANITIZE:%=-fsanitize=%) -Wl,--wrap=dlopen
+ROMS_FLAGS = $(CFLAGS) -I. $(SANITIZE:%=-fsanitize=%) -Wl,--wrap=dlopen -Wl,--wrap=poll -Wl,--wrap=clock_gettime
 $(B)/test-roms: tests/test-roms.c tests/fake-door.h tests/temp-folder.h ruya-roms.c ruya-roms.h ruya-bus.c ruya-bus.h | $(B)
 >$(CC) $(ROMS_FLAGS) -o $@ $(filter %.c,$^) -l:libsystemd.so.0
 
