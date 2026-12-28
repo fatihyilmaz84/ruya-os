@@ -13,6 +13,7 @@
 #include <QFile>
 #include <QMutex>
 #include <QProcess>
+#include <QSignalSpy>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
@@ -266,12 +267,17 @@ private slots:
     {
         FakeSoundWorld world;
         world.mode = FakeSoundWorld::Refuses;
-        CueOutput output(std::make_shared<SoundConnection>(world.opener(), PauseScale), 20);
+        const auto connection = std::make_shared<SoundConnection>(world.opener(), PauseScale);
+        CueOutput output(connection, 20);
         const int cue = output.addCue(write(QList<qint16>(960, 16384), 1, 48000));      // 20 ms at 0.5
+        QSignalSpy failures(world.server, &SoundServer::failed);
         output.play(cue, 1.0f);
         QTRY_VERIFY(world.attempts > 2);
-        int attempts = -1;                                          // the pauses are 200 ms at most
-        QTRY_VERIFY2((QTest::qWait(300), std::exchange(attempts, world.attempts) == world.attempts), "asked for good");
+        // Every attempt is answered and none waits: not a quiet time, which a loaded PC has with one still to come.
+        QTRY_VERIFY2(failures.size() == world.attempts && connection->pauseMs() == -1, "asked for good");
+        const int attempts = world.attempts;
+        QTest::qWait(300);                                          // the pauses are 200 ms at most
+        QCOMPARE(world.attempts, attempts);
         world.mode = FakeSoundWorld::Up;
         output.play(cue, 1.0f);
         QCOMPARE(world.attempts, attempts + 1);
@@ -468,25 +474,38 @@ private slots:
         SoundStream stream(connection, QStringLiteral("bed"), std::make_shared<CueMixer>());
         stream.play();
         QTRY_COMPARE(world.live.size(), 1);
+        // The pauses are 200 ms at most, less than a loaded PC may take between two lines here. So what has to come
+        // before the next attempt, or before the connection has lasted, is done as the signal comes.
+        SoundStream trailer(connection, QStringLiteral("trailer"), std::make_shared<CueMixer>());
         QList<int> pauses;                                          // after each failure: the connection hears of it first
-        connect(world.server, &SoundServer::failed, connection.get(), [&] { pauses.append(connection->pauseMs()); });
+        QList<int> attempts;                                        // before and after the trailer asks
+        connect(world.server, &SoundServer::failed, connection.get(), [&] {
+            pauses.append(connection->pauseMs());
+            if (pauses.size() == 8) {
+                attempts.append(world.attempts);
+                trailer.play();
+                attempts.append(world.attempts);
+                world.mode = FakeSoundWorld::Up;
+            }
+        });
+        int liveAsItDied = 0;
+        int openedAsItDied = 0;
+        connect(world.server, &SoundServer::ready, connection.get(), [&] {
+            liveAsItDied = world.live.size();
+            openedAsItDied = world.opened;
+            world.die();
+            world.mode = FakeSoundWorld::Up;
+        }, Qt::SingleShotConnection);
         world.die();
         QCOMPARE(world.live.size(), 0);
-        QTRY_COMPARE(pauses.size(), 8);
-        QCOMPARE(pauses, QList<int>({0, 10, 20, 40, 80, 160, 200, 200}));
-        QCOMPARE(world.attempts, 8);
+        // The ninth is the one that fails as soon as it is there: it is not asked without a pause.
+        QTRY_COMPARE(pauses.size(), 9);
+        QCOMPARE(pauses, QList<int>({0, 10, 20, 40, 80, 160, 200, 200, 200}));
+        QCOMPARE(attempts, QList<int>({8, 9}));                     // at once
+        QCOMPARE(liveAsItDied, 2);
+        QCOMPARE(openedAsItDied, 3);
 
-        SoundStream trailer(connection, QStringLiteral("trailer"), std::make_shared<CueMixer>());
-        trailer.play();
-        QCOMPARE(world.attempts, 9);                                // at once
-        world.mode = FakeSoundWorld::Up;
-        QTRY_COMPARE(world.live.size(), 2);
-        QCOMPARE(world.opened, 3);
-
-        // One that fails as soon as it is there is not asked without a pause; one that lasted is.
-        world.die();
-        QVERIFY(connection->pauseMs() > 0);
-        world.mode = FakeSoundWorld::Up;
+        // One that lasted is asked at once.
         QTRY_COMPARE(world.live.size(), 2);
         QTest::qWait(int(SoundConnection::LongestPauseMs * PauseScale) + 20);
         world.die();
@@ -494,9 +513,9 @@ private slots:
 
         stream.close();
         trailer.close();
-        const int attempts = world.attempts;
+        const int asked = world.attempts;
         QTest::qWait(50);
-        QCOMPARE(world.attempts, attempts);
+        QCOMPARE(world.attempts, asked);
     }
 
     // A stream that is only paused is there before its first sound, and again after its server restarted. While the
@@ -523,7 +542,9 @@ private slots:
 
         QTest::qWait(int(SoundConnection::LongestPauseMs * PauseScale) + 20);
         const int attempts = world.attempts;
+        QSignalSpy failures(world.server, &SoundServer::failed);
         world.die();                                                // and stays away
+        QTRY_COMPARE(failures.size(), 2);                           // it went, and the one attempt was refused
         QTest::qWait(50);
         QCOMPARE(world.attempts, attempts + 1);
         stream.play();
