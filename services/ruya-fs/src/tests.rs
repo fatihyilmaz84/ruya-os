@@ -1075,3 +1075,15 @@ fn a_dropped_file_reads_the_same() {
     crate::drop_cached(&file).expect("drop");
     assert_eq!(fs::read(&path).expect("read"), b"bytes");
 }
+
+#[test]
+fn a_text_is_read_whole_or_the_error_names_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("list.toml");
+    assert!(read_text(&path, 8).unwrap_err().contains("list.toml"));
+    std::fs::write(&path, "a = \"é\"").unwrap();
+    assert_eq!(read_text(&path, 8).unwrap(), "a = \"é\"");
+    assert!(read_text(&path, 7).unwrap_err().contains("list.toml"));
+    std::fs::write(&path, b"\xff").unwrap();
+    assert!(read_text(&path, 8).unwrap_err().ends_with("not UTF-8"));
+}

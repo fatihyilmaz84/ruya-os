@@ -529,15 +529,8 @@ impl Systems {
     /// The systems file at `path` (a regular file, never through a link, at most
     /// `MAX_SYSTEMS_FILE` bytes).
     pub fn read(path: &Path) -> Result<Systems, String> {
-        let shown = path.display();
-        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
-            return Err(format!("{shown}: not a file path"));
-        };
-        let bytes = ruya_fs::Dir::open(dir)
-            .and_then(|d| d.read(Path::new(name), MAX_SYSTEMS_FILE as u64))
-            .map_err(|e| format!("{shown}: {e}"))?;
-        let text = String::from_utf8(bytes).map_err(|_| format!("{shown}: not UTF-8"))?;
-        Systems::parse(&text).map_err(|e| format!("{shown}: {e}"))
+        let text = ruya_fs::read_text(path, MAX_SYSTEMS_FILE as u64)?;
+        Systems::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     pub fn list(&self) -> &[System] {
