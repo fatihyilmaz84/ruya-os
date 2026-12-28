@@ -58,6 +58,21 @@ pub trait Procfs: Send {
     /// pid the helper saw and the caller's `.flatpak-info` and cgroup, or why not. `Err` when the
     /// helper could not be asked or its reply is not on the wire's grammar.
     fn caller_files(&self, pidfd: i32, uid: u32) -> io::Result<Reply>;
+    /// The developer mock only: a pidfd it opens itself of the process `pid`, for a bus that gives
+    /// none (Ubuntu 24.04's). A pid can be another process's by then, so no service may do this:
+    /// the member does not exist without the `dev-mock` feature, and `main.rs` refuses a release
+    /// build of the service with it.
+    #[cfg(feature = "dev-mock")]
+    fn open_pidfd(&self, _pid: u32) -> Option<Box<dyn OpenedPidfd>> {
+        None
+    }
+}
+
+/// A pidfd the developer mock opened ([`Procfs::open_pidfd`]), closed when it is dropped.
+#[cfg(feature = "dev-mock")]
+pub trait OpenedPidfd {
+    /// Its descriptor number in this process.
+    fn number(&self) -> i32;
 }
 
 /// The system's user database.
@@ -216,6 +231,17 @@ pub fn identify(
     caller: &Caller<'_>,
     is_profile: impl Fn(&str) -> bool,
 ) -> Result<Identity, NotAnApp> {
+    // The developer mock on a bus without `ProcessFD`; the recipe below is the same for it.
+    #[cfg(feature = "dev-mock")]
+    let opened = match (caller.pidfd, caller.pid) {
+        (None, Some(pid)) => procfs.open_pidfd(pid),
+        _ => None,
+    };
+    #[cfg(feature = "dev-mock")]
+    let caller = &Caller {
+        pidfd: caller.pidfd.or(opened.as_ref().map(|fd| fd.number())),
+        ..*caller
+    };
     let (Some(uid), Some(pid), Some(pidfd)) = (caller.uid, caller.pid, caller.pidfd) else {
         return Err(NotAnApp::NoCredentials);
     };
@@ -442,6 +468,37 @@ mod tests {
                 },
             })
         );
+    }
+
+    /// A bus that passes no pidfd (an old dbus-daemon) identifies nobody, however right the pid is.
+    /// `dev.ps1 test` and CI run this in the build without `dev-mock` too, the one the image ships.
+    #[test]
+    fn without_a_pidfd_from_the_bus_nobody_is_an_app() {
+        let (procfs, users) = world();
+        let no_pidfd = Caller {
+            pidfd: None,
+            ..caller()
+        };
+        assert_eq!(
+            run(&procfs, &users, &no_pidfd),
+            Err(NotAnApp::NoCredentials)
+        );
+        assert_eq!(procfs.reads(), 0, "nothing is read of the pid");
+    }
+
+    /// The service cannot open a pidfd by pid: its `Procfs` has no such member. Were the developer
+    /// mock's (`Procfs::open_pidfd`) compiled in, the call below would be ambiguous and this test
+    /// would not compile.
+    #[cfg(not(feature = "dev-mock"))]
+    #[test]
+    fn the_service_has_no_way_to_open_a_pidfd_itself() {
+        trait NotThere {
+            fn open_pidfd(&self, _pid: u32) -> bool {
+                false
+            }
+        }
+        impl NotThere for FakeProcfs {}
+        assert!(!world().0.open_pidfd(PID));
     }
 
     /// `[Instance] app-path` is read as a string beside the ids: absent, or with a `..`

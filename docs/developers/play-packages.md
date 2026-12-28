@@ -25,7 +25,7 @@ A `.play` is **not** an installer: installing runs nothing from the package. No 
 
 ## From an empty folder to a signed package
 
-Every command below is real `ruya-pack` output as of the date above. Build the tool with `cargo build -p ruya-pack` in `services/` (it is one binary; there is no installer yet).
+Every command below is real `ruya-pack` output as of the date above. The tool is one program that needs nothing installed on an x86_64 Linux PC; a download is **planned**. Until then build it from the RuyaOS repository: `scripts/dev-tools.sh` makes that program ([how](testing-and-debugging.md#testing-the-platform-api-off-the-console)), `cargo build -p ruya-pack` in `services/` one for your own system (also Windows and macOS).
 
 ```sh
 ruya-pack init mygame --id com.example.mygame --name "My Game"

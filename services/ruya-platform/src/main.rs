@@ -17,6 +17,11 @@
 //! (`manager::check_instance`; the launch record is not asked) and exits 0 when they pass, 1 when not (vm-platform-check.sh imageinst, ADR-048 A15
 //! amendment l.5).
 
+// The feature lets a caller be found by its pid (`identity::Procfs::open_pidfd`), for the developer
+// mock alone. The image builds every program of the workspace in release, so it cannot turn it on.
+#[cfg(all(feature = "dev-mock", not(debug_assertions)))]
+compile_error!("ruya-platform is never released with the feature dev-mock (RUY-2460)");
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
