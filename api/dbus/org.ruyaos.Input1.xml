@@ -15,7 +15,8 @@
   profile) since RUY-121 (ADR-017 seats; the seat gate is on since RUY-122, see Players), the
   device record's owner since RUY-124, and who
   drives the UI (ForeignInput, SetNavigator; 06 §11.3) since RUY-38; every other member below is
-  still DRAFT and not served (platform and game assignments T-370 / RUY-43, OwnershipMode T-371).
+  still DRAFT and not served (OwnershipMode T-371). Controls for one game are planned: PLANNED, at
+  the end of this header (RUY-43).
   The design is docs/specs/06-input.md. Each task may change what it builds here (contracts are
   drafts until the first release, root CLAUDE.md); RUY-403's served-vs-XML test must check only
   the built members.
@@ -122,6 +123,35 @@
     right_stick_changed b   the same for the right stick
     changed             b   the resolved profile maps or sets anything differently from "default"
   ListProfiles lists the built-ins first, then the stored profiles by id.
+
+  PLANNED: controls for one game (RUY-490, 06 section 7.1; built by RUY-43a). The members below are
+  served as they are written here until then; RUY-43a changes the elements, the service, the client
+  and the mock in one commit. No member is new.
+    SetRoute(route, instance, app_id, item, profile, pads)
+    PreparePads(app_id, item, profile, pads)
+        item: the Library1 item id of what runs, as the running record of Session1 has it:
+        "flatpak:<app id>", "rom:<entry id>" or "steam:<appid>"; "" exactly when app_id is "".
+        "invalid" for another form, and for a "flatpak:" item of another app than app_id.
+        SetRoute's word counts at every call: another item for the same instance changes what the
+        pads do and not the pads, and what is held then gives nothing until it is let go.
+        PreparePads again with another item: the same pads.
+    AssignProfile(profile, scope, scope_id, profile_id)
+        scope: "global", or an item id: the profile is for that game, and an app's also for every
+        game it runs. scope_id: the slot, as today. "invalid" also for a "steam:" item, the Steam
+        client, an "org.ruyaos." app, and a profile whose own scope or match says something else.
+    GetEffectiveProfile(profile, device_id, app_id, item)
+        What applies to the pad: the item's profile, the app's, the one for all games, each by slot
+        (device, family, all controllers), merged from "default" up. app_id with item "": what a
+        game of that app stands on. Both "": all games. A guest's item and app profiles are those
+        of the route's profile. json works on any console: inherits is the layout, mappings are the
+        inputs that differ from it, both sticks are complete, there is no match.device. It is what an
+        export writes (RUY-688).
+    ListProfiles: scope is "builtin", "global" or "game", scope_id the item id; global_slot is
+        called slot. For a profile of scope "game" assigned is that of its item and slot, layout is
+        "" when it names none, remapped counts its own mappings and changed says that it sets
+        anything.
+    SaveProfile: inherits names a built-in ("invalid" otherwise); at most 256 stored profiles.
+    DeleteProfile: no profile has a stored parent, so none is given another.
 -->
 <node>
   <interface name="org.ruyaos.Input1">
@@ -203,8 +233,8 @@
                      behind Home or the Hub, and of a game being closed until it has exited (it saves
                      its controller choice on quit), so its pads outlive the Close. "overlay" with ""
                      (an overlay that names no app; the shell no longer sends it) destroys them
-           app_id    the Flatpak id of that app (the service picks the game or platform profile by
-                     it, RUY-43), "" exactly when instance is ""; only its form is checked (the
+           app_id    the Flatpak id of that app (planned: beside it the item that runs, see
+                     PLANNED, RUY-43), "" exactly when instance is ""; only its form is checked (the
                      rule of Session1: three dot-separated parts or more), it is not looked up.
                      An id of the image's own installation (every "org.ruyaos.*" id: a first-party
                      UI app such as the ROM Manager) also makes the virtual pads of every seat run
@@ -476,7 +506,7 @@
          shell's accept and back glyphs follow it (RUY-41). -->
     <property name="ConfirmButton" type="s" access="read"/>
 
-    <!-- Controller profiles (T-369 built; platform and game assignments T-370), stored per console
+    <!-- Controller profiles (T-369 built; for one game: PLANNED in the header, RUY-43), stored per console
          profile (`profile`, which must be a profile account, else "unknown-profile"). Every change
          (save, delete, assign) is one ProfilesChanged and reaches the virtual pads of that console
          profile at once: what each pad emits is the global profile that applies to it (RUY-545,
@@ -525,8 +555,8 @@
       <arg name="profile_id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
-    <!-- scope: "global" | "platform" | "game" (scope_id: the app id). Built today: "global" (RUY-545
-         slots): a console profile has up to one global profile per slot, scope_id "" (all
+    <!-- scope: "global", the only one today (an item id: PLANNED in the header, RUY-43). By slot
+         (RUY-545): a console profile has up to one global profile per slot, scope_id "" (all
          controllers), "family:<f>" (f one of xbox, playstation, nintendo, generic) or "device:<id>"
          (a stable device id); a pad takes its device's slot, else its family's, else "", else
          "default". The profile is a built-in or a global profile whose global_slot (its match) is
@@ -534,8 +564,8 @@
          platform or game; "unknown-profile" for an id that does not exist. profile_id "" empties
          that slot only ("ok" on a slot that is already empty: nothing changes, ProfilesChanged is
          still sent); assigning one slot never touches another. A SaveProfile that changes an
-         assigned profile's match takes it out of its old slot. "platform" and "game" answer
-         "invalid" until T-370 / RUY-43. ListProfiles' assigned and global_slot read the slots. -->
+         assigned profile's match takes it out of its old slot. Any other scope answers
+         "invalid". ListProfiles' assigned and global_slot read the slots. -->
     <method name="AssignProfile">
       <arg name="profile" type="s" direction="in"/>
       <arg name="scope" type="s" direction="in"/>
@@ -544,11 +574,11 @@
       <arg name="status" type="s" direction="out"/>
     </method>
     <!-- What would apply to this device in this app: the resolved profile and its chain,
-         most specific first (game, platform, global, builtin). json is one schema-v1 document: the
+         most specific first (global, builtin). json is one schema-v1 document: the
          most specific profile's id, name, scope and match, no inherits, every mapping of the
          chain, and both sticks' settings complete (the defaults filled in). device_id "" is a pad
          that no match names; a device_id that is not connected is "unknown-device". app_id is ""
-         or an app id ("invalid" otherwise); until T-370 / RUY-43 it changes the answer only for a
+         or an app id ("invalid" otherwise); until RUY-43 it changes the answer only for a
          first-party app ("org.ruyaos.*", RUY-1789), whose pads run the default mapping: the
          answer is then the built-in default and its chain, whatever is assigned. -->
     <method name="GetEffectiveProfile">
