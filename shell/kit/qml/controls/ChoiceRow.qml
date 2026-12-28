@@ -33,7 +33,7 @@ SettingControl {
 
     accessibleValue: currentLabel
     hintKind: "choice"      // a dimmed row shows Back only (ControlState.resolveHints, ADR-054)
-    trailingWidth: valueLabel.implicitWidth + (arrowsShown ? 2 * (circle + Theme.spaceXs * u) : 0)
+    trailingWidth: trailingLine > 0 ? 0 : valueLabel.implicitWidth + (arrowsShown ? 2 * (circle + Theme.spaceXs * u) : 0)
     Accessible.role: Accessible.ComboBox
 
     function step(delta) {
@@ -52,7 +52,8 @@ SettingControl {
         anchors {
             right: parent.right
             rightMargin: row.arrowsShown ? Theme.spaceS * row.u + row.circle + Theme.spaceXs * row.u : Theme.spaceL * row.u
-            verticalCenter: parent.verticalCenter
+            verticalCenter: parent.top
+            verticalCenterOffset: row.trailingCenter
         }
         textFormat: Text.PlainText
         text: row.currentLabel
@@ -64,7 +65,7 @@ SettingControl {
         id: arrowLeft
         objectName: "arrowLeft"
         visible: row.arrowsShown
-        anchors { right: valueLabel.left; rightMargin: Theme.spaceXs * row.u; verticalCenter: parent.verticalCenter }
+        anchors { right: valueLabel.left; rightMargin: Theme.spaceXs * row.u; verticalCenter: valueLabel.verticalCenter }
         width: row.circle
         height: width
         radius: width / 2
@@ -80,7 +81,7 @@ SettingControl {
         id: arrowRight
         objectName: "arrowRight"
         visible: row.arrowsShown
-        anchors { left: valueLabel.right; leftMargin: Theme.spaceXs * row.u; verticalCenter: parent.verticalCenter }
+        anchors { left: valueLabel.right; leftMargin: Theme.spaceXs * row.u; verticalCenter: valueLabel.verticalCenter }
         width: row.circle
         height: width
         radius: width / 2

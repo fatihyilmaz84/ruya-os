@@ -242,7 +242,7 @@ Item {
         }
 
         // At 200 % the Turkish card of four games (names, the sets line) is the tallest: it is scaled down into the
-        // band above the hint bar (DialogCard.fitAboveHints).
+        // band above the hint bar (every DialogCard is).
         function test_the_tallest_card_fits_above_the_hint_bar() {
             DeviceSettings.language = "tr"
             start()

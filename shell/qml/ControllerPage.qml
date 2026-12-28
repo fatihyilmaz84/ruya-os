@@ -19,6 +19,8 @@ import RuyaShell
 Page {
     id: page
 
+    shadeOnBand: true
+
     readonly property string padId: String((params ?? {}).id ?? "")
     // The pad as the shell shows it; the last one seen stays while the page closes.
     readonly property var current: ControllerPads.controllers().find(p => p.id === padId) ?? null

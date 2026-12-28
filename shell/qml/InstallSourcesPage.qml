@@ -12,6 +12,8 @@ import RuyaShell
 Page {
     id: page
 
+    shadeOnBand: true
+
     title: qsTr("Install from USB")
 
     // Only this drive's packages ("" = all drives).

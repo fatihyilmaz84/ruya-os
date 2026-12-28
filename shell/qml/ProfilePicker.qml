@@ -7,6 +7,7 @@ FocusScope {
     id: picker
 
     property real u: 1
+    readonly property bool shadeOnBand: true        // the focused profile reaches down to the hint band (04 §2 "Hint shade")
     readonly property PinPad pinPadItem: pinPad     // the shell reads where focus is (hint bar)
 
     function choose(profile) {

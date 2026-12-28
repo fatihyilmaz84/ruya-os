@@ -81,13 +81,15 @@ SettingControl {
     // How wide the value may be in a row this wide. It never takes more than half the row (04 §5), so the label always stays
     // readable; a longer one is elided. The label comes first (RUY-609): the value gets only what the label leaves (its whole
     // width, the gap and the mark), but at least a quarter of the row, and then the label elides instead.
-    function valueRoom(rowWidth) {
-        const labelLeaves = rowWidth - labelLeft - labelWanted - Theme.spaceS * u - (endInset + innerRoom + (hasEndMark ? markWidth : 0)) * u
+    function valueRoom(rowWidth, inner = innerRoom) {
+        const labelLeaves = rowWidth - labelLeft - labelWanted - Theme.spaceS * u - (endInset + inner + (hasEndMark ? markWidth : 0)) * u
         return Math.min(rowWidth * 0.5, Math.max(rowWidth * 0.25, labelLeaves))     // 0.5, 0.25: layout ratios, not design tokens
     }
     // The value would be whole in a row this wide: for a page that gives a row more room only then (internal).
-    function holdsValue(rowWidth) {
-        return valueText.implicitWidth <= valueRoom(rowWidth)
+    // `textWidth`: the value's, for a row that does not show it here now (it stands under the label).
+    // `inner`: the `innerRoom` to reckon with, where it follows from the answer.
+    function holdsValue(rowWidth, textWidth = valueText.implicitWidth, inner = innerRoom) {
+        return textWidth <= valueRoom(rowWidth, inner)
     }
 
     Text {

@@ -42,9 +42,20 @@ FocusScope {
     signal downRequested()
 
     // One height whatever it shows (04 §5.7): the title's line and the buttons keep their places when the title is
-    // missing or a logo takes its place. Only a `note` makes it higher, by its lines and `spaceXs`.
-    readonly property real titleHeight: 110 * u // token-ok: component-local, 04 §5.7
-    readonly property real buttonsTop: titleHeight + (noteBox.visible ? Theme.spaceXs * u + noteBox.height : 0) + Theme.spaceM * u
+    // missing or a logo takes its place. Only a `note` makes it higher, by its lines and `spaceXs`. Where the block with
+    // all `noteLines` would be higher than `maxHeight` it is `tight`: the host makes it wider (fewer lines), and then the
+    // title's line (with it the title or the logo) gives what is still missing, never under `typeTitle`'s size. The reason
+    // is never cut.
+    property real maxHeight: Infinity
+    readonly property real fullTitleHeight: 110 * u // token-ok: component-local, 04 §5.7
+    readonly property real noteLineHeight: 36 * u // token-ok: component-local, 04 §5.7 (line box, the game page's facts line's)
+    readonly property bool tight: noteBox.visible
+        && fullTitleHeight + noteLines * noteLineHeight + (Theme.spaceXs + Theme.spaceM + Theme.rowHeight) * u > maxHeight
+    readonly property real underTitle: (noteBox.visible ? Theme.spaceXs * u + noteBox.height : 0) + Theme.spaceM * u
+    readonly property real titleHeight: Math.max(fullTitleHeight * Theme.typeTitle / Theme.typeHero,
+                                                 Math.min(fullTitleHeight, maxHeight - underTitle - Theme.rowHeight * u))
+    readonly property real titleSize: Theme.typeHero * u * titleHeight / fullTitleHeight
+    readonly property real buttonsTop: titleHeight + underTitle
 
     implicitWidth: 960 * u
     implicitHeight: buttonsTop + Theme.rowHeight * u
@@ -70,9 +81,9 @@ FocusScope {
         textFormat: Text.PlainText
         text: hero.title
         color: Theme.text
-        font.pixelSize: Theme.typeHero * hero.u
+        font.pixelSize: hero.titleSize
         font.weight: Theme.weightBold
-        font.letterSpacing: -0.02 * Theme.typeHero * hero.u
+        font.letterSpacing: -0.02 * hero.titleSize
         maximumLineCount: 1
         elide: Text.ElideRight
     }
@@ -92,7 +103,7 @@ FocusScope {
             text: noteFade.drawn
             // The room over the rows is this line's to the pixel (HomeColumn.heroFits).
             lineHeightMode: Text.FixedHeight
-            lineHeight: 36 * hero.u // token-ok: component-local, 04 §5.7 (line box, the game page's facts line's)
+            lineHeight: hero.noteLineHeight
             color: Theme.text
             font.pixelSize: Theme.typeBody * hero.u
             wrapMode: Text.Wrap
