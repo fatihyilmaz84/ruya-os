@@ -169,10 +169,8 @@ DialogCard {
                 dialog.capture(input)
         }
         onRefused: {
-            if (!dialog.shown || dialog.closing)
-                return
-            dialog.cancel()
-            Notifications.show(qsTr("Controllers can't be read right now"), "error")
+            if (dialog.shown && !dialog.closing)
+                dialog.cancel()
         }
         onEnded: {
             if (dialog.shown && !dialog.closing)

@@ -132,9 +132,9 @@ QtObject {
 
     // "Controller disconnected", naming the pad, once per departure: pages about the same pad that are
     // stacked (the controller page, its Controls in games, its Remap buttons) all see it leave, and
-    // ControllerToasts hears of it from Devices1 a moment later (`wasToldGone`). The pad is told again
+    // ControllerToasts hears of it from Devices1 a moment later (`spendToldGone`). The pad is told again
     // after it came back.
-    property var toldGone: []           // the rows of `controllers()` as last seen
+    property var toldGone: []           // the rows of `controllers()` as last seen; `spent` once Devices1's departure used it
     function announceGone(pad) {
         if (toldGone.some(p => p.id === pad.id))
             return
@@ -142,11 +142,16 @@ QtObject {
         Notifications.show(qsTr("Controller disconnected"), "info", "", DeviceIcons.iconFor("controller", pad.family, pad.model), pad.name)
     }
     // Whether a page has already said that Devices1's pad (id, kernel name, connection) is gone: by the
-    // Bluetooth address where the row was matched to one, else by name and connection.
-    function wasToldGone(id, name, transport) {
-        return toldGone.some(p => p.connection === transport
-                                  && (p.btId !== "" ? String(p.btId).toLowerCase() === String(id).toLowerCase()
-                                                    : DeviceIcons.plain(p.rawName) === DeviceIcons.plain(name)))
+    // Bluetooth address where the row was matched to one, else by name and connection. One announcement
+    // answers one departure, so a pad alike that leaves later is told.
+    function spendToldGone(id, name, transport) {
+        const at = toldGone.findIndex(p => !p.spent && p.connection === transport
+                                      && (p.btId !== "" ? String(p.btId).toLowerCase() === String(id).toLowerCase()
+                                                        : DeviceIcons.plain(p.rawName) === DeviceIcons.plain(name)))
+        if (at < 0)
+            return false
+        toldGone = toldGone.map((p, i) => i === at ? Object.assign({}, p, { spent: true }) : p)
+        return true
     }
     property Connections devicesBack: Connections {
         target: Input

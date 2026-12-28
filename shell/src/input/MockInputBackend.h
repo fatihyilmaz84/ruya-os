@@ -161,6 +161,7 @@ public:
     // The service ends a test by itself ("idle", "route"...).
     void endTest(const QString &id, const QString &reason);
     bool testRunning(const QString &id) const { return m_tests.contains(id); }
+    int testStarts(const QString &id) const { return m_testStarts.value(id); }
     // Whether the running test of `id` was started holding the left stick's navigation (RUY-479).
     bool testHoldsLeftStick(const QString &id) const { return m_tests.contains(id) && m_holds.value(id); }
     // While true the mock plays the service's stick-to-arrow-keys path: a left-stick input past
@@ -243,6 +244,7 @@ private:
     bool m_listFail = false;
     QVariantList m_devices;
     QSet<QString> m_tests;
+    QHash<QString, int> m_testStarts;
     QHash<QString, bool> m_holds;      // device id -> its test holds the left stick (valid while it runs)
     bool m_stickNavigates = false;
     QHash<QString, int> m_stickDown;   // "id/axis" -> the direction held (-1, 1), none: absent

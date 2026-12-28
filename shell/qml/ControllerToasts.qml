@@ -24,7 +24,8 @@ QtObject {
 
     property int debounceMs: 800
 
-    // Waiting announcements: [{ kind: "connected" | "disconnected", id, name, family, transport, model }].
+    // Waiting announcements: [{ kind: "connected" | "disconnected" | "unseen", id, name, family, transport, model }]
+    // ("unseen": a pad that was never announced left; it says nothing, but a page may have told it).
     property var waiting: []
     // Pads the user was told are connected: id -> { used }.
     property var shown: ({})
@@ -48,14 +49,13 @@ QtObject {
 
     function onConnected(id, name, family, transport, deviceKind, model) {
         const at = indexWaiting(id)
-        if (at >= 0) {
-            if (waiting[at].kind === "disconnected") {
-                // Gone and back inside the debounce: the user never saw it leave.
-                waiting = waiting.filter((w, i) => i !== at)
-            }
-        } else if (!(id in shown)) {
-            waiting = waiting.concat([{ kind: "connected", id: id, name: name, family: family, transport: transport,
-                                                         model: model ?? "", deviceKind: deviceKind ?? "controller" }])
+        if (at >= 0 && waiting[at].kind === "disconnected") {
+            // Gone and back inside the debounce: the user never saw it leave.
+            waiting = waiting.filter((w, i) => i !== at)
+        } else if (!(id in shown) && (at < 0 || waiting[at].kind === "unseen")) {
+            waiting = waiting.filter((w, i) => i !== at).concat([{ kind: "connected", id: id, name: name, family: family,
+                                                        transport: transport, model: model ?? "",
+                                                        deviceKind: deviceKind ?? "controller" }])
         }
         settle.restart()
     }
@@ -83,14 +83,12 @@ QtObject {
 
     function onDisconnected(id, name, family, transport, model) {
         const at = indexWaiting(id)
-        if (at >= 0) {
-            if (waiting[at].kind === "connected") {
-                // Came and went inside the debounce: never announced, nothing to take back.
-                waiting = waiting.filter((w, i) => i !== at)
-            }
-        } else if (id in shown) {
-            waiting = waiting.concat([{ kind: "disconnected", id: id, name: name, family: family, transport: transport,
-                                         model: model ?? "" }])
+        // Came and went inside the debounce: never announced, nothing to take back.
+        const cameAndWent = at >= 0 && waiting[at].kind === "connected"
+        if (at < 0 || cameAndWent) {
+            waiting = waiting.filter((w, i) => i !== at)
+                .concat([{ kind: !cameAndWent && id in shown ? "disconnected" : "unseen", id: id, name: name,
+                           family: family, transport: transport, model: model ?? "" }])
         }
         settle.restart()
     }
@@ -131,9 +129,12 @@ QtObject {
             Notifications.showNamed(NamedToasts.connected, name, "success", "", DeviceIcons.iconFor(deviceKind, w.family, w.model),
                                     parts.join(" · "), { source: "devices" })
         } else {
+            const told = ControllerPads.spendToldGone(w.id, w.name, w.transport)
+            if (w.kind === "unseen")
+                return
             const used = shown[w.id] ? shown[w.id].used : false
             delete shown[w.id]
-            if ((used || !Bluetooth.inputPresent) && !ControllerPads.wasToldGone(w.id, w.name, w.transport)) {
+            if (!told && (used || !Bluetooth.inputPresent)) {
                 toasts.disconnectedShown += 1
                 Notifications.showNamed(NamedToasts.disconnected, displayName(w.id, w.name, w.family), "info", "",
                                         DeviceIcons.iconFor("controller", w.family, w.model), "", { source: "devices" })

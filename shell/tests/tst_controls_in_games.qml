@@ -61,6 +61,7 @@ Item {
         }
 
         function cleanup() {
+            IdleClock.reset()
             clearToasts()
             Input.mockHoldSaves(false)
             Input.mockHoldGets(false)
@@ -1279,6 +1280,27 @@ Item {
             tryVerify(() => Input.mockTestRunning(ds), 2000, "and starts again on return")
             verify(Input.mockTestHoldsLeftStick(ds))
             tryVerify(() => find("rowInner").activeFocus, 2000)
+        }
+
+        function test_opening_the_stick_page_starts_its_test_once() {
+            openStick("left")
+            tryVerify(() => Input.mockTestRunning(ds), 2000)
+            wait(Theme.pageMs + 100)
+            compare(Input.mockTestStarts(ds), 1)
+        }
+
+        // RUY-463: under the screen saver no test runs, so the service does not tick for one all night.
+        function test_the_screen_saver_stops_the_stick_page_s_test() {
+            openStick("left")
+            tryVerify(() => Input.mockTestRunning(ds), 2000)
+            IdleClock.enter("saver")
+            tryVerify(() => !Input.mockTestRunning(ds), 2000, "the stream stops")
+            const starts = Input.mockTestStarts(ds)
+            Input.mockEndTest(ds, "idle")
+            wait(100)
+            compare(Input.mockTestStarts(ds), starts, "nothing asks again")
+            IdleClock.wake("test")
+            tryVerify(() => Input.mockTestRunning(ds), 2000, "and reads again after it")
         }
 
         // RUY-463: Guide does not open the Hub over a dialog, but the power card (Guide held) comes over the capture.

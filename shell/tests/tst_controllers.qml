@@ -738,6 +738,32 @@ Item {
                     ["Controller disconnected / Wireless Controller"])
         }
 
+        // Two pads alike: the page's announcement answers one departure of Devices1, not every pad of the name.
+        function test_the_second_of_two_alike_pads_still_says_it_left() {
+            const toasts = find("controllerToasts")
+            toasts.debounceMs = 50
+            const first = "bluetooth-054c-0ce6-aaaaaaaaaaaa"
+            const second = "bluetooth-054c-0ce6-bbbbbbbbbbbb"
+            addPad({ id: first, name: "Twin Pad", family: "playstation", connection: "bluetooth" })
+            addPad({ id: second, name: "Twin Pad", family: "playstation", connection: "bluetooth" })
+            Bluetooth.mockGamepad(true, "AA:00:00:00:00:11", "Twin Pad", "playstation", "bluetooth")
+            Bluetooth.mockGamepad(true, "AA:00:00:00:00:12", "Twin Pad", "playstation", "bluetooth")
+            tryVerify(() => "AA:00:00:00:00:12" in toasts.shown, 2000)
+            openController(first)
+            clearToasts()
+            const gone = () => toastTexts().filter(t => t.indexOf("disconnected") >= 0)
+            Input.mockRemoveDevice(first)
+            Bluetooth.mockGamepad(false, "AA:00:00:00:00:11", "Twin Pad", "playstation", "bluetooth")
+            tryCompare(tc.shell, "currentPage", "settings")
+            tryVerify(() => toasts.waiting.length === 0, 2000)
+            compare(gone().length, 1, gone().join(";"))
+            clearToasts()
+            keyClick(Qt.Key_Down)                   // the pad in use: a key reached the shell
+            Input.mockRemoveDevice(second)
+            Bluetooth.mockGamepad(false, "AA:00:00:00:00:12", "Twin Pad", "playstation", "bluetooth")
+            tryVerify(() => gone().length === 1, 2000, "the second pad's own toast: " + toastTexts().join(";"))
+        }
+
         // RUY-463: Devices1's battery is the one the status cluster shows, so it is the one shown here too.
         function test_a_matched_pad_shows_devices1s_battery_and_an_unmatched_one_input1s() {
             addMatchedPad()
@@ -749,6 +775,57 @@ Item {
             tryVerify(() => Input.devices.some(d => d.id === tc.wc && d.battery === devices1 - 7), 2000)
             compare(shown(), devices1)
             compare(ControllerPads.controllers().find(p => p.id === ds).percent, 62, "Devices1 does not know it")
+        }
+
+        // Shell.openPage binds `covered` after it has made the page: the test still starts once.
+        function test_opening_the_button_test_starts_it_once() {
+            openTest(ds)
+            wait(Theme.pageMs + 100)
+            compare(Input.mockTestStarts(ds), 1)
+        }
+
+        function test_a_test_of_another_client_is_said_not_shown() {
+            Input.startTest(ds, false)
+            tryVerify(() => Input.mockTestRunning(ds), 2000)
+            openController(ds)
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "buttonTest")
+            tryVerify(() => toastTexts().some(t => t.startsWith("Controllers can't be read right now")), 2000,
+                      toastTexts().join(";"))
+        }
+
+        function test_a_pad_back_before_the_list_was_read_is_tested_again() {
+            openTest(ds)
+            Input.mockEndTest(ds, "gone")
+            tryVerify(() => !Input.mockTestRunning(ds), 2000)
+            // Back as a new connection, so the list differs (the record's `instance`).
+            Input.mockAddDevice(Object.assign({}, Input.devices.find(d => d.id === ds), { instance: ds + "#2" }))
+            tryVerify(() => Input.mockTestRunning(ds), 2000, "the page is not left dead")
+            compare(tc.shell.currentPage, "buttonTest")
+        }
+
+        function test_a_restarted_service_lights_nothing_from_before() {
+            openTest(ds)
+            Input.mockTestInput(ds, "south", 1, "raw:pad:1:304")
+            tryCompare(find("padCtl_south"), "look", "held")
+            Input.mockNameOwned(false)
+            tryCompare(find("padCtl_south"), "look", "tried")
+            Input.mockNameOwned(true)
+            tryVerify(() => Input.mockTestRunning(ds) || Input.mockTestStarts(ds) === 2, 2000, "asked again")
+        }
+
+        // RUY-463: Back held or pressed once does not count behind the Hub.
+        function test_back_held_as_the_hub_opens_does_not_leave_the_test() {
+            openTest(ds)
+            keyPress(Qt.Key_Escape)
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open, 2000)
+            wait(1200)                              // past the hold that leaves (1000 ms, no token)
+            keyRelease(Qt.Key_Escape)
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => !find("systemPanel").open, 2000)
+            compare(tc.shell.currentPage, "buttonTest")
+            tryVerify(() => find("buttonTestKeys").activeFocus, 2000)
         }
 
         function test_two_idle_minutes_end_the_test() {

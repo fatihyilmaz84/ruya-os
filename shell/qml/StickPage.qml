@@ -29,7 +29,6 @@ PadControlsPage {
     readonly property bool gone: padGone.gone
 
     Component.onCompleted: GameControls.show(padId)
-    onCoveredChanged: if (covered) centre()
 
     function centre() {
         stickX = 0
@@ -41,7 +40,7 @@ PadControlsPage {
         padId: page.gone || !page.pad ? "" : page.pad.id
         holdLeftStick: page.holdsStick
         covered: page.covered
-        onPadIdChanged: page.centre()
+        onInterrupted: page.centre()
         onInput: (input, value, source) => {
             const v = Math.max(-1, Math.min(1, value / 32767))
             if (input === page.side + "_x")

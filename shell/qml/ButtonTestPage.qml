@@ -44,8 +44,8 @@ Page {
         GameControls.show(padId)         // In games reads this pad's profile
     }
     onCoveredChanged: if (covered) {
-        held = ({})             // a button held now is let go behind what covers the page
-        axes = ({})
+        againTimer.stop()       // a Back held or pressed once does not count behind what covers the page
+        holdTimer.stop()
     }
 
     function leave() {
@@ -95,6 +95,10 @@ Page {
         padId: page.gone ? "" : page.padId
         covered: page.covered
         onInput: (input, value, source) => page.apply(input, value, source)
+        onInterrupted: {
+            page.held = ({})    // what is held now is let go unseen
+            page.axes = ({})
+        }
         onEnded: reason => {
             if (reason !== "idle")
                 return

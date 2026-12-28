@@ -131,6 +131,7 @@ void MockInputBackend::resetDevices()
 {
     m_listFail = false;
     m_tests.clear();
+    m_testStarts.clear();
     m_stickNavigates = false;
     m_stickDown.clear();
     m_navigator.clear();
@@ -201,6 +202,7 @@ void MockInputBackend::getCapabilities(const QString &deviceId)
 
 void MockInputBackend::startTest(const QString &deviceId, bool holdLeftStick)
 {
+    ++m_testStarts[deviceId];
     const bool known = std::any_of(m_devices.cbegin(), m_devices.cend(), [&deviceId](const QVariant &d) {
         return d.toMap().value(QStringLiteral("id")).toString() == deviceId;
     });
