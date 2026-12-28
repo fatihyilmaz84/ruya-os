@@ -1386,7 +1386,7 @@ at once; on return pill and line fade on the card, the page's header and Home's 
 **Jobs.** `usb` plate, title is the target's name, line "Moving games · 3.6 of 9.6 GB · 24 MB/s · 5 min left" or "Looking for games
 · …". Menu: Details, divider, Stop moving or Stop looking.
 
-### 5.19 Your profile: name, player name, avatar and colour (*approved by the owner, 2026-12-27; designed, not built*; RUY-2353, canvas "RuyaOS Your Profile", https://claude.ai/artifact/6MToS2wYA3ApYWKeL1xEyj, exported to `docs/design/profile-look/`; behaviour in `02-shell.md` 1.13; the service is RUY-74, the pictures RUY-2354 and RUY-2359, the shell RUY-2360)
+### 5.19 Your profile: name, player name, avatar and colour (*approved by the owner, 2026-12-27; the service and the ten colours are built (RUY-74), nothing of it is drawn yet*; RUY-2353, canvas "RuyaOS Your Profile", https://claude.ai/artifact/6MToS2wYA3ApYWKeL1xEyj, exported to `docs/design/profile-look/`; behaviour in `02-shell.md` 1.13; the service is RUY-74, the pictures RUY-2354 and RUY-2359, the shell RUY-2360)
 
 The avatars on the boards are placeholders. Sizes are in `u`.
 
