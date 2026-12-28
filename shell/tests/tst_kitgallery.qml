@@ -628,7 +628,8 @@ Item {
             fuzzyCompare(panel.width, column.width + 120 * data.u, 0.01)   // 60 u each side
             fuzzyCompare(panel.height, column.height + 96 * data.u, 0.01)  // spaceXl above and below
             fuzzyCompare(panel.x + panel.width / 2, data.w / 2, 0.5)
-            fuzzyCompare(panel.y + panel.height / 2, data.h / 2, 0.5)
+            // Centred in the band above the hint bar (Theme.bandTop .. bandBottom).
+            fuzzyCompare(panel.y + panel.height / 2, (Theme.bandTop(data.h) + Theme.bandBottom(data.h, data.u)) / 2, 0.5)
             fuzzyCompare(column.x + column.width / 2, data.w / 2, 0.5)
             compare(panel.radius, Theme.radiusL * data.u)
             compare(panel.color, Theme.panel)

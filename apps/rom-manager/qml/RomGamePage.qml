@@ -506,7 +506,7 @@ RomPage {
         bleedSide: page.bleedSide
         bleedTop: page.bleedTop
         bleedBottom: page.bleedBottom
-        shadeBottom: Theme.spaceXxl * page.u     // HintShade starts this far above the content's end
+        shadeBottom: Theme.shadeRise(page.u)     // HintShade starts this far above the content's end
         safeTop: page.safeTop
         scrollTo: page.scrollTarget
         focusStop: page.scrollStop === "files" ? filesBlock : page.scrollStop === "fact" ? factRepeater.itemAt(page.lastFact) : null

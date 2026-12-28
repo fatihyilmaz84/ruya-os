@@ -181,7 +181,7 @@
         </translation>
     </message>
     <message>
-        <location line="+215"/>
+        <location line="+214"/>
         <source>Couldn&apos;t send your answer. Try again.</source>
         <translation>Yanıtınız gönderilemedi. Yeniden deneyin.</translation>
     </message>
@@ -2960,13 +2960,13 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+254"/>
+        <location line="+253"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-254"/>
-        <location line="+254"/>
+        <location line="-253"/>
+        <location line="+253"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
@@ -3674,22 +3674,8 @@ Bu geri alınamaz.</translation>
         <source>The drive can&apos;t be written to.</source>
         <translation>Sürücüye yazılamıyor.</translation>
     </message>
-    <message numerus="yes">
-        <location line="+19"/>
-        <source>%n game(s) were moved.</source>
-        <translation>
-            <numerusform>%n oyun taşındı.</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+0"/>
-        <source>%n game(s) were added.</source>
-        <translation>
-            <numerusform>%n oyun eklendi.</numerusform>
-        </translation>
-    </message>
     <message>
-        <location line="+6"/>
+        <location line="+22"/>
         <source>The move did not finish</source>
         <translation>Taşıma tamamlanmadı</translation>
     </message>
@@ -5977,17 +5963,17 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ManageConfirm</name>
     <message>
-        <location filename="../qml/ManageConfirm.qml" line="+279"/>
+        <location filename="../qml/ManageConfirm.qml" line="+278"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-138"/>
+        <location line="-137"/>
         <source>Delete “%1”?</source>
         <translation>“%1” silinsin mi?</translation>
     </message>
     <message numerus="yes">
-        <location line="+40"/>
+        <location line="+39"/>
         <source>Delete %n game(s)?</source>
         <translation>
             <numerusform>%n oyun silinsin mi?</numerusform>
@@ -8126,12 +8112,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-18"/>
-        <location line="+131"/>
+        <location line="+130"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-131"/>
+        <location line="-130"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -9356,7 +9342,7 @@ Bu geri alınamaz.</translation>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
     <message>
-        <location line="+297"/>
+        <location line="+299"/>
         <source>Your library is empty</source>
         <translation>Kitaplığın boş</translation>
     </message>
@@ -9372,15 +9358,15 @@ Bu geri alınamaz.</translation>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-1211"/>
-        <location line="+955"/>
+        <location line="-1213"/>
+        <location line="+957"/>
         <location line="+261"/>
-        <location line="+1378"/>
+        <location line="+1383"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-3159"/>
+        <location line="-3166"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -9411,7 +9397,7 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+1221"/>
+        <location line="+1223"/>
         <source>App options</source>
         <translation>Uygulama seçenekleri</translation>
     </message>
@@ -9444,20 +9430,20 @@ Bu geri alınamaz.</translation>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-1209"/>
-        <location line="+962"/>
+        <location line="-1211"/>
+        <location line="+964"/>
         <location line="+250"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="-1762"/>
+        <location line="-1764"/>
         <source>Could not switch the audio output</source>
         <translation>Ses çıkışı değiştirilemedi</translation>
     </message>
     <message>
         <location line="+549"/>
-        <location line="+1217"/>
+        <location line="+1219"/>
         <source>Close app</source>
         <translation>Uygulamayı kapat</translation>
     </message>
@@ -9544,7 +9530,7 @@ Bu geri alınamaz.</translation>
         <translation>Ses düzeyi 0</translation>
     </message>
     <message>
-        <location line="+624"/>
+        <location line="+629"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -9571,12 +9557,12 @@ Bu geri alınamaz.</translation>
         <translation>Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
-        <location line="-351"/>
+        <location line="-353"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-3037"/>
+        <location line="-3042"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -9598,13 +9584,13 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1150"/>
+        <location line="+1152"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+1320"/>
+        <location line="+1325"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
@@ -10009,7 +9995,17 @@ Bu geri alınamaz.</translation>
         <translation>Bu sürücüdeki paketler</translation>
     </message>
     <message>
-        <location line="+259"/>
+        <location line="+1"/>
+        <source>Measure space again</source>
+        <translation>Alanı yeniden ölç</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Measuring is not available while this drive is being read.</source>
+        <translation>Bu sürücü okunurken ölçüm yapılamaz.</translation>
+    </message>
+    <message>
+        <location line="+244"/>
         <source>Stop using…</source>
         <translation>Kullanmayı bırak…</translation>
     </message>
@@ -10063,22 +10059,12 @@ Bu geri alınamaz.</translation>
         <translation>Salt okunur</translation>
     </message>
     <message>
-        <location line="+27"/>
-        <source>Rescan</source>
-        <translation>Yeniden tara</translation>
-    </message>
-    <message>
-        <location line="+4"/>
+        <location line="+31"/>
         <source>Eject</source>
         <translation>Çıkar</translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>Rescan is not available while this drive is being read.</source>
-        <translation>Bu sürücü okunurken yeniden tarama kullanılamaz.</translation>
-    </message>
-    <message>
-        <location line="+156"/>
+        <location line="+166"/>
         <source>This console</source>
         <translation>Bu konsol</translation>
     </message>
@@ -11064,7 +11050,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ToastLayer</name>
     <message>
-        <location filename="../qml/ToastLayer.qml" line="+108"/>
+        <location filename="../qml/ToastLayer.qml" line="+110"/>
         <source>Controller battery low</source>
         <translation>Kontrolcü pili zayıf</translation>
     </message>
@@ -11131,12 +11117,12 @@ Bu geri alınamaz.</translation>
     <name>UninstallConfirm</name>
     <message>
         <location filename="../qml/UninstallConfirm.qml" line="+55"/>
-        <location line="+239"/>
+        <location line="+237"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-239"/>
+        <location line="-237"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -11176,7 +11162,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 kaldırılsın mı?</translation>
     </message>
     <message>
-        <location line="+122"/>
+        <location line="+120"/>
         <source>Saved data stays on this console.</source>
         <translation>Kayıtlı veriler bu konsolda kalır.</translation>
     </message>

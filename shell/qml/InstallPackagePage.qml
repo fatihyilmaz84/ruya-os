@@ -19,6 +19,7 @@ import RuyaShell
 //    where Import is.
 Page {
     id: page
+    shadeOnBand: true
 
     // ---- What the page is about ----
     readonly property string path: params.path ?? ""

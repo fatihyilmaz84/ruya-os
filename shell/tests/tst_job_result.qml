@@ -783,9 +783,8 @@ Item {
             // Once its rows are laid out it reaches into the shade as a page has it.
             tryVerify(() => foot() > sheet().bandBottom - Theme.spaceXxl * sheet().u + 2, 1500, "low enough to be dimmed")
             tryVerify(() => foot() <= shade() + 0.5, 1500, "clear of the shade")
-            const edge = foot()             // the sheet is emptied as it closes
             close()
-            tryVerify(() => shade() < edge - 1, 1500, "the page has its shade again")
+            tryCompare(find("hintShade"), "rise", 0, 1500, "the page under it is one of rows: the shade stays on the band")
         }
         function look(shot) {
             host.width = 1920

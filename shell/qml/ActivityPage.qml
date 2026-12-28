@@ -18,6 +18,8 @@ import RuyaShell
 Page {
     id: page
 
+    shadeOnBand: true
+
     title: qsTr("Activity")
 
     hints: body.hints

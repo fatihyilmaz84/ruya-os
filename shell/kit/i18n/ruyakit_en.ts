@@ -169,7 +169,7 @@
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+203"/>
+        <location line="+204"/>
         <source>on</source>
         <translation>on</translation>
     </message>
@@ -395,12 +395,12 @@
         </translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+12"/>
         <source>The console was turned off before it was done.</source>
         <translation>The console was turned off before it was done.</translation>
     </message>
     <message numerus="yes">
-        <location line="+1"/>
+        <location line="-10"/>
         <source>The drive was unplugged. %Ln game(s) were moved.</source>
         <translation>
             <numerusform>The drive was unplugged. %Ln game was moved.</numerusform>
@@ -415,8 +415,24 @@
             <numerusform>The drive was unplugged. %Ln games were added.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>%Ln game(s) were moved.</source>
+        <translation>
+            <numerusform>%Ln game was moved.</numerusform>
+            <numerusform>%Ln games were moved.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+0"/>
+        <source>%Ln game(s) were added.</source>
+        <translation>
+            <numerusform>%Ln game was added.</numerusform>
+            <numerusform>%Ln games were added.</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="+1"/>
+        <location line="+6"/>
         <source>The drive can&apos;t be written to any more.</source>
         <translation>The drive can&apos;t be written to any more.</translation>
     </message>
@@ -542,7 +558,7 @@
 <context>
     <name>SettingsPane</name>
     <message>
-        <location filename="../qml/SettingsPane.qml" line="+20"/>
+        <location filename="../qml/SettingsPane.qml" line="+25"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>

@@ -6,6 +6,8 @@ import RuyaShell
 Page {
     id: page
 
+    shadeOnBand: true
+
     title: qsTr("Power")
     Component.onCompleted: RunningWork.refresh()
 

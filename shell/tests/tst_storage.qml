@@ -66,6 +66,7 @@ Item {
 
         function cleanup() {
             DeviceSettings.language = "en"
+            Display.setUiScale(0)
             clearToasts()
         }
 
@@ -132,6 +133,34 @@ Item {
 
         function answerFor(op, id) {
             return host.answers.find(a => a.op === op && a.id === id)
+        }
+
+        // RUY-2318: a drive's row says what is free beside its name while that fits, else on a second line: never cut.
+        function test_a_drives_free_space_is_never_cut_data() {
+            const out = []
+            for (const lang of ["en", "tr"])
+                for (const scale of [100, 150, 200])
+                    out.push({ tag: lang + " " + scale, lang: lang, scale: scale })
+            return out
+        }
+        function test_a_drives_free_space_is_never_cut(data) {
+            Storage.mockPlugStick()
+            tryVerify(() => volume("vol-stick") !== undefined)
+            openStoragePane()
+            DeviceSettings.language = data.lang
+            Display.setUiScale(data.scale === 100 ? 0 : data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            for (const v of Storage.volumes.filter(x => x.mounted)) {
+                const name = "storageVol_" + v.id
+                tryVerify(() => find(name) !== null && find(name).width > 0)
+                const row = find(name)
+                waitForRendering(tc.shell)
+                const shown = findChild(row, row.twoLines ? "detail" : "value")
+                tryVerify(() => shown.text !== "" && !shown.truncated, 2000, name + " is cut: " + shown.text)
+                verify(!findChild(row, "label").truncated, name + ": the name is whole")
+                if (data.scale === 100)
+                    verify(!row.twoLines, name + ": one line where the value fits")
+            }
         }
 
         function test_format_bytes() {
@@ -448,7 +477,7 @@ Item {
             openDriveMenu("vol-stick")                   // Accept opens the drive's menu: Packages, Rescan, Eject
             tryVerify(() => menuRowIds().join() === "packages,rescan,eject", 2000)
             compare(menu().title, "Ruya Stick")
-            compare(menu().rows.map(r => r.label).join("|"), "Packages on this drive|Rescan|Eject")
+            compare(menu().rows.map(r => r.label).join("|"), "Packages on this drive|Measure space again|Eject")
             compare(menu().rows.map(r => r.divider === true).join(), "false,false,true", "Eject comes last, after a divider")
             chooseOption("eject")
             tryVerify(() => volume("vol-stick") === undefined, 2000, "the volume is gone")
@@ -1048,7 +1077,7 @@ Item {
             const vol = find("storageVol_vol-stick")
             openDriveMenu("vol-stick")
             tryVerify(() => menuRowIds().includes("rescan"), 2000)
-            compare(menu().rows.find(r => r.id === "rescan").label, "Rescan")
+            compare(menu().rows.find(r => r.id === "rescan").label, "Measure space again")
             compare(menu().note, "", "a finished drive can be rescanned: nothing to say")
             const tracked = LiveRows.track(vol)
             Storage.mockHoldScan(true)
@@ -1060,7 +1089,7 @@ Item {
             verify(vol.activeFocus, "focus is back on the drive's row")
             // while it scans: Rescan stays in the menu, says why it does nothing, and asks nothing more
             openDriveMenu("vol-stick")
-            compare(menu().note, "Rescan is not available while this drive is being read.")
+            compare(menu().note, "Measuring is not available while this drive is being read.")
             chooseOption("rescan")
             wait(100)
             compare(Storage.mockScanCalls().length, 2)

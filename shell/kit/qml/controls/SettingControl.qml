@@ -42,8 +42,11 @@ FocusScope {
 
     // A tall row (a chart, T-247) rounds its corners with a token instead of height / 2, and may
     // draw its own text in place of the label.
-    property real cornerRadius: height / 2
+    property real cornerRadius: (trailingLine > 0 ? Theme.rowHeight * u : height) / 2
     property bool labelVisible: true
+    // An action's label that is wider than the row takes a second line and is not cut (RUY-2318); where two do not do it
+    // (200 % with a wide screen edge) a third, and the row is higher for it. Not with a status line under it.
+    readonly property bool labelWraps: centered && !hasDetail && labelTail === ""
 
     // Where the label ends, so a subtype can place text after it (SliderRow's caption, T-312).
     readonly property real labelRight: labelText.x + labelText.width
@@ -68,6 +71,9 @@ FocusScope {
     // The detail says why the row is dimmed (04 §8): it is not dimmed with it, and takes two lines where it must. Internal
     // (RUY-2290): the row's owner gives it the height.
     property bool detailExplains: false
+    // The second line takes two where one does not hold it, and the row is higher for it: a size is never cut.
+    // Internal (RUY-2318).
+    property bool detailWraps: detailExplains
     // Where a label that is too long is cut: at its end, or in its middle for a file's own name, whose end tells it apart
     // (04 §5.6). A label with a `labelTail` is always cut before the tail.
     property int labelElide: Text.ElideRight
@@ -101,8 +107,9 @@ FocusScope {
     property bool lifted: false
     // A row with two lines (HomePane at a large UI size): what the subtype draws at the right stands in the bottom
     // `trailingLine` px, and the label, with its detail, has the rest over the whole width. 0: one line. Internal (RUY-2077):
-    // the owner's `height` is for both, and only a ToggleRow knows how.
+    // the `height` is for both, and only a ToggleRow and a ChoiceRow know how.
     property real trailingLine: 0
+    readonly property real nameLine: 56 * u         // token-ok: the label's line above it, component-local, 04 §5.7
     readonly property real trailingCenter: trailingLine > 0 ? height - trailingLine / 2 : height / 2
     // The label's colour (onPrimary on a primary action).
     property color labelColor: Theme.text
@@ -144,7 +151,9 @@ FocusScope {
     readonly property bool focusable: true
 
     width: parent ? parent.width : 900 * u
-    height: Theme.rowHeight * u
+    height: trailingLine > 0 ? trailingLine + nameLine
+          : Math.max(Theme.rowHeight * u, labelWraps ? labelText.implicitHeight + 2 * Theme.spaceXs * u : 0,
+                     detailWraps && hasDetail ? labelText.height + detailText.height + (Theme.spaceXxs + 2 * Theme.spaceXs) * u : 0)
     // No activeFocusOnTab (T-190): the window's tab chain would move focus without the pane scrolling;
     // SettingsPane handles Tab / Shift+Tab itself, like Down / Up.
     Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }   // the pane's peek-row cue (T-185); instant under reduced motion
@@ -297,6 +306,9 @@ FocusScope {
         // A label that is wider than the row leaves elides (RUY-609); otherwise it stays whole.
         width: Math.min(implicitWidth, control.textWidth)
         elide: control.labelElide
+        wrapMode: control.labelWraps ? Text.Wrap : Text.NoWrap
+        maximumLineCount: control.labelWraps ? 3 : 1
+        horizontalAlignment: control.labelWraps ? Text.AlignHCenter : undefined
         textFormat: Text.PlainText      // a label can be a device's own name (Bluetooth, UPower): never markup
         text: control.labelTail === "" ? control.label : labelMetrics.elidedText + control.labelTail
         color: Qt.alpha(control.labelColor, control.dimmed ? Theme.disabledOpacity : 1)
@@ -317,8 +329,8 @@ FocusScope {
         width: Math.min(implicitWidth, control.textWidth)
         elide: Text.ElideRight
         textFormat: Text.PlainText      // a device's battery and connection: plain words
-        wrapMode: control.detailExplains ? Text.Wrap : Text.NoWrap
-        maximumLineCount: control.detailExplains ? 2 : 1
+        wrapMode: control.detailWraps ? Text.Wrap : Text.NoWrap
+        maximumLineCount: control.detailWraps ? 2 : 1
         text: control.detailShown
         color: Qt.alpha(control.detailColor, control.dimmed && !control.detailExplains ? Theme.disabledOpacity : 1)
         font.pixelSize: Theme.typeCaption * control.u

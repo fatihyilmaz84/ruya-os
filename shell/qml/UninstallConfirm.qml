@@ -188,8 +188,6 @@ DialogCard {
     column.objectName: "uninstallCard"
     column.width: dialog.contentWidth
     cardShown: dialog.step === "confirm"
-    // Centred above the hint bar, scaled down where stacked buttons and the warning make it taller (DialogCard).
-    fitAboveHints: true
 
     // Only the app's name is cut, so the question always survives ("%1 kaldırılsın mı?").
     TextMetrics {

@@ -306,7 +306,7 @@ Page {
         u: page.u
         bleedSide: page.marginX
         bleedBottom: page.marginY + Theme.hintBand(page.u)
-        shadeBottom: Theme.spaceXxl * page.u     // HintShade starts this far above the content's end
+        shadeBottom: Theme.shadeRise(page.u)     // HintShade starts this far above the content's end
         safeTop: page.topBarFoot
         restAt: safeTop + Theme.spaceM * page.u
         scrollTo: page.atRest ? null : page.block
