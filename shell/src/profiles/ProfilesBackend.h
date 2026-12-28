@@ -6,13 +6,16 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QVariantMap>
 
 struct ProfileInfo
 {
     QString id;
-    QString name;
-    QString avatar; // "#rrggbb"
-    QString role;   // "admin" | "standard" | "guest"
+    QString name;       // on this console
+    QString playerName; // what games may see, "" for none
+    QString avatar;     // an avatar's id, "" for the letter
+    QString color;      // a colour's id (ProfileColors.h)
+    QString role;       // "admin" | "standard" | "guest"
     bool hasPin = false;
 };
 
@@ -20,7 +23,7 @@ struct ProfileInfo
 struct GuestInfo
 {
     QString id;
-    QString avatar; // "#rrggbb"
+    QString avatar; // its colour, "#rrggbb"
     int number = 0; // 1, 2 or 3
 };
 
@@ -38,13 +41,14 @@ public:
     virtual void refresh() = 0;
     virtual void switchTo(const QString &id, const QString &pin) = 0;
     virtual void lock() = 0;
-    // Mirror CreateProfile / SetPin of the contract (status strings: see the XML).
-    virtual void createProfile(const QString &adminId, const QString &adminPin, const QString &name,
-                               const QString &role, const QString &pin) = 0;
+    // Mirror CreateProfile / SetPin of the contract (status strings: see the XML). `profile` has the
+    // contract's keys: name, role, player_name, avatar, color.
+    virtual void createProfile(const QString &adminId, const QString &adminPin, const QVariantMap &profile,
+                               const QString &pin) = 0;
     virtual void setPin(const QString &id, const QString &oldPin, const QString &newPin) = 0;
-    // Mirror RenameProfile / DeleteProfile of the contract.
-    virtual void renameProfile(const QString &actorId, const QString &actorPin, const QString &id,
-                               const QString &name) = 0;
+    // Mirror UpdateProfile / DeleteProfile of the contract. `changes` has the contract's keys: name,
+    // player_name, avatar, color.
+    virtual void updateProfile(const QString &id, const QVariantMap &changes) = 0;
     virtual void deleteProfile(const QString &adminId, const QString &adminPin, const QString &id) = 0;
     // Mirrors VerifyAdmin: checks the admin's PIN and changes nothing. The answer carries `tryId` and never comes
     // inside this call (the caller does not have the id yet). The same for verifyPin.

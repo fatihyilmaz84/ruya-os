@@ -1467,7 +1467,7 @@ Item {
             tryVerify(() => Input.devices.find(d => d.id === host.xbox).owner === "p1", 2000, "the sign-in taught the Xbox pad")
             // A third profile, so the owner is not also "the first profile without a pad" (Ada).
             const before = Profiles.profiles.length
-            Profiles.createProfile("p1", "1234", "Cem", "standard", "")
+            Profiles.createProfile("p1", "1234", { name: "Cem", role: "standard" }, "")
             tryVerify(() => Profiles.profiles.length === before + 1, 2000, "Cem was created")
             const cem = Profiles.profiles.find(p => p.name === "Cem").id
             rememberOnDualSense(cem)

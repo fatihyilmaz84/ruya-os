@@ -74,8 +74,8 @@ Item {
         }
 
         function cleanup() {
-            Profiles.renameProfile("p1", "1234", "p1", "Player One")
-            Profiles.renameProfile("p1", "1234", "p2", "Ada")
+            Profiles.mockSetName("p1", "Player One")
+            Profiles.mockSetName("p2", "Ada")
             tryVerify(() => Profiles.profiles.some(p => p.id === "p2" && p.name === "Ada")
                       && Profiles.profiles.some(p => p.id === "p1" && p.name === "Player One"))
             clearToasts()
@@ -155,8 +155,8 @@ Item {
         }
 
         function renameBoth() {
-            Profiles.renameProfile("p1", "1234", "p1", tc.hostileProfile)
-            Profiles.renameProfile("p1", "1234", "p2", tc.hostileProfile + "!")
+            Profiles.mockSetName("p1", tc.hostileProfile)
+            Profiles.mockSetName("p2", tc.hostileProfile + "!")
             tryVerify(() => Profiles.profiles.filter(p => p.name.indexOf(tc.hostileProfile) === 0).length === 2)
         }
 

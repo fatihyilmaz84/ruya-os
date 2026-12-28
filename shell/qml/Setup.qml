@@ -609,7 +609,7 @@ FocusScope {
             onClosed: createRow.forceActiveFocus()
             onCollected: pin => {
                 setup.busy = true
-                Profiles.createProfile("", "", setup.adminName.trim(), "admin", pin)
+                Profiles.createProfile("", "", { name: setup.adminName.trim(), role: "admin" }, pin)
             }
         }
     }

@@ -20,7 +20,8 @@ signals:
     // `id` is the new profile on "ok".
     void createFinished(const QString &status, const QString &id, int attemptsLeft, int retryAfterSecs);
     void setPinFinished(const QString &id, const QString &status, int attemptsLeft, int retryAfterSecs);
-    void renameFinished(const QString &id, const QString &status, int attemptsLeft, int retryAfterSecs);
+    // No PIN is asked, so nothing about tries.
+    void updateFinished(const QString &id, const QString &status);
     void deleteFinished(const QString &id, const QString &status, int attemptsLeft, int retryAfterSecs);
     void verifyAdminFinished(const QString &adminId, const QString &status, int attemptsLeft, int retryAfterSecs,
                              int tryId);

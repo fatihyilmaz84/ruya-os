@@ -17,7 +17,7 @@ Item {
         ListView {
             width: 300
             height: 300
-            model: [{ name: "ilker", kind: "profile", hasPin: false, avatar: "#336699" }]
+            model: [{ name: "ilker", kind: "profile", hasPin: false, tint: "#336699" }]
             delegate: ProfileCard { width: 200; height: 200 }
         }
     }

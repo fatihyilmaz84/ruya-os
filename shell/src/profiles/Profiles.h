@@ -20,8 +20,10 @@ class Profiles : public ProfilesAnswers
     QML_ELEMENT
     QML_SINGLETON
 
+    // The kept profiles: {id, name, playerName, avatar, color, tint, role, hasPin}. avatar and color are the
+    // ids of the image's catalogue (avatar "" is the letter), tint is the colour to draw, "#rrggbb".
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY profilesChanged)
-    // The live temporary guests (RUY-125), by number: {id, avatar, number}. Never in `profiles`.
+    // The live temporary guests (RUY-125), by number: {id, tint, number}. Never in `profiles`.
     Q_PROPERTY(QVariantList guests READ guests NOTIFY guestsChanged)
     Q_PROPERTY(QString activeProfile READ activeProfile NOTIFY activeProfileChanged)
     Q_PROPERTY(QVariantMap active READ active NOTIFY activeProfileChanged)
@@ -53,14 +55,15 @@ public:
     Q_INVOKABLE void switchTo(const QString &id, const QString &pin = {});
     Q_INVOKABLE void lock();
     // Admin-gated create (contract: CreateProfile) and PIN change/removal (SetPin; newPin ""
-    // removes). Results arrive as createFinished / setPinFinished.
-    Q_INVOKABLE void createProfile(const QString &adminId, const QString &adminPin, const QString &name,
-                                   const QString &role, const QString &pin);
+    // removes). `profile` has the contract's keys: name and role, and as wanted player_name, avatar and
+    // color (a colour and an avatar nobody has without them). Results arrive as createFinished / setPinFinished.
+    Q_INVOKABLE void createProfile(const QString &adminId, const QString &adminPin, const QVariantMap &profile,
+                                   const QString &pin);
     Q_INVOKABLE void setPin(const QString &id, const QString &oldPin, const QString &newPin);
-    // Contract: RenameProfile (admin or the profile itself) and DeleteProfile (admin only).
-    // Results arrive as renameFinished / deleteFinished.
-    Q_INVOKABLE void renameProfile(const QString &actorId, const QString &actorPin, const QString &id,
-                                   const QString &name);
+    // Contract: UpdateProfile (the active profile for itself, an active admin for every kept profile; no
+    // PIN; `changes` has the contract's keys: name, player_name, avatar, color) and DeleteProfile (admin
+    // only). Results arrive as updateFinished / deleteFinished.
+    Q_INVOKABLE void updateProfile(const QString &id, const QVariantMap &changes);
     Q_INVOKABLE void deleteProfile(const QString &adminId, const QString &adminPin, const QString &id);
     // Contract: VerifyAdmin. For actions of other services behind an admin PIN (a system
     // rollback). The result arrives as verifyAdminFinished, with the id returned here (RUY-2376).
@@ -86,6 +89,8 @@ public:
     Q_INVOKABLE void mockSetAvailable(bool available);
     // Tests only (mock): the profile has another role now, as an admin elsewhere could make it.
     Q_INVOKABLE void mockSetRole(const QString &id, const QString &role);
+    // Tests only (mock): the profile has another name now, whoever is signed in.
+    Q_INVOKABLE void mockSetName(const QString &id, const QString &name);
     // Tests only (mock): while held, the answers to verifyAdmin and verifyPin wait; mockAnswerTry(id) gives one.
     Q_INVOKABLE void mockHoldTries(bool hold);
     Q_INVOKABLE void mockAnswerTry(int tryId);

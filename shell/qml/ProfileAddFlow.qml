@@ -55,7 +55,7 @@ QtObject {
                 flow.askAdminPin()
             } else if (flow.step === "adminPin") {
                 flow.step = "creating"
-                Profiles.createProfile(flow.adminId, pin, flow.name, flow.role,
+                Profiles.createProfile(flow.adminId, pin, { name: flow.name, role: flow.role },
                                        flow.role === "standard" && flow.usePin ? flow.newPin : "")
             }
         }

@@ -17,7 +17,7 @@ Item {
     SignalSpy { id: removeSpy; target: Profiles; signalName: "guestRemoved" }
     SignalSpy { id: switchSpy; target: Profiles; signalName: "switchFinished" }
     SignalSpy { id: pinSpy; target: Profiles; signalName: "setPinFinished" }
-    SignalSpy { id: renameSpy; target: Profiles; signalName: "renameFinished" }
+    SignalSpy { id: updateSpy; target: Profiles; signalName: "updateFinished" }
     SignalSpy { id: deleteSpy; target: Profiles; signalName: "deleteFinished" }
 
     TestCase {
@@ -31,7 +31,7 @@ Item {
             tryVerify(() => Profiles.profiles.length === 3)
             tryCompare(Profiles, "activeProfile", "")
             tryVerify(() => Profiles.guests.length === 0)
-            for (const spy of [verifySpy, createSpy, removeSpy, switchSpy, pinSpy, renameSpy, deleteSpy])
+            for (const spy of [verifySpy, createSpy, removeSpy, switchSpy, pinSpy, updateSpy, deleteSpy])
                 spy.clear()
         }
 
@@ -95,7 +95,7 @@ Item {
             compare(guestNumbers(), [1, 2, 3])
             compare(Profiles.profiles.length, 3, "guests are never profiles")
             verify(Profiles.profiles.every(p => ids.indexOf(p.id) < 0))
-            verify(Profiles.guests.every(g => /^#[0-9a-f]{6}$/.test(g.avatar)), "a palette colour")
+            verify(Profiles.guests.every(g => /^#[0-9a-f]{6}$/.test(g.tint)), "a palette colour")
 
             compare(removeGuest("p4"), ["p4", "ok"])
             compare(guestNumbers(), [2, 3])
@@ -118,7 +118,7 @@ Item {
             compare(verifyPin(id, "")[1], "not-allowed")
             compare(switchTo(id, "")[1], "not-allowed")
             compare(reply(pinSpy, () => Profiles.setPin(id, "", "4321"))[1], "not-allowed")
-            compare(reply(renameSpy, () => Profiles.renameProfile("p1", "1234", id, "Bob"))[1], "not-allowed")
+            compare(reply(updateSpy, () => Profiles.updateProfile(id, { name: "Bob" }))[1], "not-allowed")
             compare(reply(deleteSpy, () => Profiles.deleteProfile("p1", "1234", id))[1], "not-allowed")
             compare(Profiles.activeProfile, "p1")
             compare(Profiles.guests.length, 1)

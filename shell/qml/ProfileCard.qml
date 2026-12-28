@@ -31,7 +31,7 @@ Item {
         width: Theme.avatarSize * card.u
         height: width
         radius: width / 2
-        color: card.isGuest ? Theme.glass : card.modelData.avatar
+        color: card.isGuest ? Theme.glass : card.modelData.tint
         border.width: card.focused ? 6 * card.u : card.isGuest ? 1 : 0 // token-ok: 1 px hairline, 04 §5
         border.color: card.focused ? Theme.focusRing : Theme.glassBorder
 

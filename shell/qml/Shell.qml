@@ -2338,7 +2338,7 @@ FocusScope {
             id: backdrop
             objectName: "backdrop"
             anchors.fill: parent
-            tint: Profiles.active.avatar ?? Theme.defaultTint
+            tint: Profiles.active.tint ?? Theme.defaultTint
             // A wallpaper covers it (T-208), a page's artwork (04 §5.16), the saver covers all (T-202).
             shown: !wallpaperLayer.covering && !root.pageArtCovers && !IdleClock.covered
             // An app in front (T-293) or the Home hero covers it: no frames for a drift nobody sees. And,

@@ -5,6 +5,7 @@
 #include "DeviceSettings.h"
 #include "Input.h"
 #include "MockProfilesBackend.h"
+#include "ProfileColors.h"
 
 #include <algorithm>
 
@@ -18,7 +19,10 @@ Profiles::Profiles(std::unique_ptr<ProfilesBackend> backend, QObject *parent)
             out.append(QVariantMap{
                 {QStringLiteral("id"), p.id},
                 {QStringLiteral("name"), p.name},
+                {QStringLiteral("playerName"), p.playerName},
                 {QStringLiteral("avatar"), p.avatar},
+                {QStringLiteral("color"), p.color},
+                {QStringLiteral("tint"), ruya::profileColorValue(p.color)},
                 {QStringLiteral("role"), p.role},
                 {QStringLiteral("hasPin"), p.hasPin},
             });
@@ -36,7 +40,7 @@ Profiles::Profiles(std::unique_ptr<ProfilesBackend> backend, QObject *parent)
         for (const GuestInfo &g : list) {
             out.append(QVariantMap{
                 {QStringLiteral("id"), g.id},
-                {QStringLiteral("avatar"), g.avatar},
+                {QStringLiteral("tint"), g.avatar},
                 {QStringLiteral("number"), g.number},
             });
         }
@@ -80,7 +84,7 @@ Profiles::Profiles(std::unique_ptr<ProfilesBackend> backend, QObject *parent)
     connect(m_backend.get(), &ProfilesBackend::switchFinished, this, &Profiles::switchFinished);
     connect(m_backend.get(), &ProfilesBackend::createFinished, this, &Profiles::createFinished);
     connect(m_backend.get(), &ProfilesBackend::setPinFinished, this, &Profiles::setPinFinished);
-    connect(m_backend.get(), &ProfilesBackend::renameFinished, this, &Profiles::renameFinished);
+    connect(m_backend.get(), &ProfilesBackend::updateFinished, this, &Profiles::updateFinished);
     connect(m_backend.get(), &ProfilesBackend::deleteFinished, this, [this](const QString &id, const QString &status) {
         if (status == QLatin1String("ok"))
             forget(id); // its controller profiles go with it (RUY-468)
@@ -229,10 +233,10 @@ void Profiles::lock()
     m_backend->lock();
 }
 
-void Profiles::createProfile(const QString &adminId, const QString &adminPin, const QString &name,
-                             const QString &role, const QString &pin)
+void Profiles::createProfile(const QString &adminId, const QString &adminPin, const QVariantMap &profile,
+                             const QString &pin)
 {
-    m_backend->createProfile(adminId, adminPin, name, role, pin);
+    m_backend->createProfile(adminId, adminPin, profile, pin);
 }
 
 void Profiles::setPin(const QString &id, const QString &oldPin, const QString &newPin)
@@ -240,10 +244,9 @@ void Profiles::setPin(const QString &id, const QString &oldPin, const QString &n
     m_backend->setPin(id, oldPin, newPin);
 }
 
-void Profiles::renameProfile(const QString &actorId, const QString &actorPin, const QString &id,
-                             const QString &name)
+void Profiles::updateProfile(const QString &id, const QVariantMap &changes)
 {
-    m_backend->renameProfile(actorId, actorPin, id, name);
+    m_backend->updateProfile(id, changes);
 }
 
 void Profiles::deleteProfile(const QString &adminId, const QString &adminPin, const QString &id)
@@ -307,6 +310,12 @@ void Profiles::mockSetRole(const QString &id, const QString &role)
 {
     if (auto *mock = qobject_cast<MockProfilesBackend *>(m_backend.get()))
         mock->setRole(id, role);
+}
+
+void Profiles::mockSetName(const QString &id, const QString &name)
+{
+    if (auto *mock = qobject_cast<MockProfilesBackend *>(m_backend.get()))
+        mock->setName(id, name);
 }
 
 void Profiles::mockHoldTries(bool hold)

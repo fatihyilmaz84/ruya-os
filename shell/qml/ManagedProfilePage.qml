@@ -19,7 +19,7 @@ Page {
     readonly property string profileId: String((params ?? {}).id ?? "")
     readonly property var profile: Profiles.profiles.find(p => p.id === profileId)
     // The last profile seen stays while the page closes.
-    property var last: ({ name: "", role: "standard", hasPin: false, avatar: "transparent" })
+    property var last: ({ name: "", role: "standard", hasPin: false, tint: "transparent" })
     onProfileChanged: {
         if (profile)
             last = profile
@@ -91,7 +91,7 @@ Page {
                     }
                 } else {
                     Sfx.back()
-                    body.report(body.describe(status, attemptsLeft, retryAfterSecs), true)
+                    body.report(body.describe(status, attemptsLeft, retryAfterSecs, body.manageFlow.newName), true)
                     body.restoreFocus()
                 }
             }
@@ -103,7 +103,7 @@ Page {
             objectName: "rowManagedWho"
             kind: "info"
             u: page.u
-            swatch: page.last.avatar ?? "transparent"
+            swatch: page.last.tint ?? "transparent"
             label: body.roleText(page.last.role)
             value: page.last.hasPin ? qsTr("PIN set") : qsTr("No PIN")
         }

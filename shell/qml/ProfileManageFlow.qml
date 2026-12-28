@@ -3,7 +3,7 @@ import RuyaShell
 
 // Steps behind "Rename" and "Delete" in Settings -> Profiles:
 //
-//   rename: name (TextEntry) -> pin (the actor's, only when the actor has one) -> working
+//   rename: name (TextEntry) -> working (no PIN: the signed-in profile changes it, RUY-74)
 //   delete: confirm (Cancel first) -> pin (the admin's) -> working
 //
 // Back or Cancel at any step aborts (aborted()). The outcome arrives as
@@ -28,12 +28,10 @@ QtObject {
     signal finished(string kind, string id, string status, int attemptsLeft, int retryAfterSecs)
     signal aborted()
 
-    function startRename(actor, hasPin, id, currentName) {
+    function startRename(id, currentName) {
         if (active)
             return
         kind = "rename"
-        actorId = actor
-        actorHasPin = hasPin
         targetId = id
         targetName = currentName
         step = "name"
@@ -66,10 +64,7 @@ QtObject {
 
     function apply(pin) {
         step = "working"
-        if (kind === "rename")
-            Profiles.renameProfile(actorId, pin, targetId, newName)
-        else
-            Profiles.deleteProfile(actorId, pin, targetId)
+        Profiles.deleteProfile(actorId, pin, targetId)
     }
 
     function abort() {
@@ -83,8 +78,9 @@ QtObject {
         function onAccepted(text) {
             if (flow.step !== "name")
                 return
-            flow.newName = text
-            flow.askPin()
+            flow.newName = text.trim()
+            flow.step = "working"
+            Profiles.updateProfile(flow.targetId, { name: flow.newName })
         }
         function onCancelled() {
             if (flow.step === "name")
@@ -125,8 +121,8 @@ QtObject {
     property Connections serviceEvents: Connections {
         target: Profiles
 
-        function onRenameFinished(id, status, attemptsLeft, retryAfterSecs) {
-            flow.done("rename", id, status, attemptsLeft, retryAfterSecs)
+        function onUpdateFinished(id, status) {
+            flow.done("rename", id, status, 0, 0)
         }
         function onDeleteFinished(id, status, attemptsLeft, retryAfterSecs) {
             flow.done("delete", id, status, attemptsLeft, retryAfterSecs)

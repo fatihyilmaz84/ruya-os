@@ -91,7 +91,7 @@ Item {
         // The next id is p4, p5, ...
         function addAdmin(name, pin) {
             createdSpy.clear()
-            Profiles.createProfile("p1", "1234", name, "admin", pin)
+            Profiles.createProfile("p1", "1234", { name: name, role: "admin" }, pin)
             tryCompare(createdSpy, "count", 1)
             compare(createdSpy.signalArguments[0][0], "ok")
         }
@@ -157,7 +157,7 @@ Item {
             tryVerify(() => find("pinAdmins").visible, 1000)
             compare(title(), "Whose PIN?")
             compare(rows(), "Player One,Grace", "in the profiles' order, without Sam, who has no PIN")
-            verify(Qt.colorEqual(row("p4").swatch, Profiles.profiles[3].avatar))
+            verify(Qt.colorEqual(row("p4").swatch, Profiles.profiles[3].tint))
             compare(tc.pad.modalHints.map(h => h.text).join(), "Select,Back")
             keyClick(Qt.Key_Up)
             onList("p1")                                // no wrap
@@ -289,7 +289,7 @@ Item {
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             type("56")
-            Profiles.renameProfile("p4", "5678", "p4", "Hopper")
+            Profiles.mockSetName("p4", "Hopper")
             tryCompare(find("pinTitle"), "text", "Enter Hopper's PIN")
             compare(tc.pad.entered, "56")
             answerSpy.clear()

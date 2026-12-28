@@ -54,7 +54,7 @@ Item {
             compare(storedSpy.count, 0)
             verify(!DeviceSettings.performanceOverlay("p77"))
             // While it waits, p4 is made (the mock's next id) and listed...
-            Profiles.createProfile("p1", "1234", "Late Player", "standard", "")
+            Profiles.createProfile("p1", "1234", { name: "Late Player", role: "standard" }, "")
             tryVerify(() => listedIds() === "p1,p2,p3,p4", 2000, listedIds())
             // ...and leaves the list again without this shell deleting it (no deleteFinished).
             Profiles.resetMockForTests("seeded")

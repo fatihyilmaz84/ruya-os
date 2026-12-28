@@ -147,7 +147,7 @@ Item {
             tryVerify(() => card.shown && card.activeFocus, 3000)
             keyRelease(Qt.Key_HomePage)
             setup().busy = true
-            Profiles.createProfile("", "", "Fay", "admin", data.ok ? "1234" : "1")
+            Profiles.createProfile("", "", { name: "Fay", role: "admin" }, data.ok ? "1234" : "1")
             tryCompare(createSpy, "count", 1)
             wait(50)
             verify(card.shown && card.activeFocus, "the card keeps the keys")

@@ -18,7 +18,7 @@ Item {
 
     SignalSpy { id: createSpy; target: Profiles; signalName: "createFinished" }
     SignalSpy { id: pinSpy; target: Profiles; signalName: "setPinFinished" }
-    SignalSpy { id: renameSpy; target: Profiles; signalName: "renameFinished" }
+    SignalSpy { id: updateSpy; target: Profiles; signalName: "updateFinished" }
     SignalSpy { id: deleteSpy; target: Profiles; signalName: "deleteFinished" }
 
     TestCase {
@@ -40,15 +40,34 @@ Item {
             tryCompare(Profiles, "activeProfile", "")
             createSpy.clear()
             pinSpy.clear()
-            renameSpy.clear()
+            updateSpy.clear()
             deleteSpy.clear()
         }
 
-        function rename(actorId, actorPin, id, name) {
-            const before = renameSpy.count
-            Profiles.renameProfile(actorId, actorPin, id, name)
-            tryCompare(renameSpy, "count", before + 1)
-            return renameSpy.signalArguments[before]      // [id, status, attemptsLeft, retryAfterSecs]
+        // The status UpdateProfile answers, as the active profile.
+        function update(id, changes) {
+            const before = updateSpy.count
+            Profiles.updateProfile(id, changes)
+            tryCompare(updateSpy, "count", before + 1)
+            compare(updateSpy.signalArguments[before][0], id)
+            return updateSpy.signalArguments[before][1]
+        }
+
+        function become(id, pin) {
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            Profiles.switchTo(id, pin)
+            tryCompare(Profiles, "activeProfile", id)
+        }
+
+        function person(id) { return Profiles.profiles.find(p => p.id === id) }
+
+        // What the service refuses changes nothing.
+        function refused(id, changes, status) {
+            const before = JSON.stringify(Profiles.profiles)
+            compare(update(id, changes), status, id + " " + JSON.stringify(changes))
+            wait(0)
+            compare(JSON.stringify(Profiles.profiles), before, "nothing changed")
         }
 
         function remove(adminId, adminPin, id) {
@@ -61,8 +80,12 @@ Item {
         // ---- service-level helpers (no UI) ----
 
         function create(adminId, adminPin, name, role, pin) {
+            return createWith(adminId, adminPin, { name: name, role: role }, pin)
+        }
+
+        function createWith(adminId, adminPin, profile, pin) {
             const before = createSpy.count
-            Profiles.createProfile(adminId, adminPin, name, role, pin)
+            Profiles.createProfile(adminId, adminPin, profile, pin)
             tryCompare(createSpy, "count", before + 1)
             return createSpy.signalArguments[before]      // [status, id, attemptsLeft, retryAfterSecs]
         }
@@ -295,24 +318,8 @@ Item {
             tryVerify(() => !Profiles.profiles[1].hasPin)
         }
 
-        // Mirrors rename_rules, delete_rules_and_effects and the lockout tests in service.rs.
+        // Mirrors delete_rules_and_effects and the lockout tests in service.rs.
         function test_mock_lifecycle_rules_match_service() {
-            // rename_rules
-            for (const bad of ["", "   ", "a\tb", "x".repeat(33)])
-                compare(rename("p1", "1234", "p2", bad)[1], "invalid", JSON.stringify(bad))
-            compare(rename("p1", "1234", "p9", "X")[1], "unknown-profile")
-            compare(rename("p2", "", "p1", "Boss")[1], "not-allowed", "a non-admin renames only itself")
-            compare(rename("p9", "", "p2", "X")[1], "not-allowed")
-            let r = rename("p1", "0000", "p2", "X")
-            compare(r[1], "wrong-pin")
-            compare(r[2], 4)
-            compare(rename("p2", "", "p2", "  Ada2  ")[1], "ok")
-            tryVerify(() => Profiles.profiles[1].name === "Ada2")
-            compare(rename("p1", "1234", "p2", "Bo")[1], "ok")
-            compare(rename("p1", "", "p1", "Root")[1], "pin-required")
-            compare(rename("p1", "1234", "p1", "Root")[1], "ok")
-            tryVerify(() => Profiles.profiles[0].name === "Root")
-
             // delete_rules_and_effects
             compare(remove("p1", "1234", "p9")[1], "unknown-profile")
             compare(remove("p2", "", "p3")[1], "not-allowed", "only admins delete")
@@ -322,7 +329,7 @@ Item {
             compare(remove("p1", "1234", "p2")[1], "not-allowed", "the active profile stays")
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
-            r = remove("p1", "0000", "p2")
+            let r = remove("p1", "0000", "p2")
             compare(r[1], "wrong-pin")
             compare(r[2], 4, "a successful check reset the counter")
             compare(remove("p1", "1234", "p2")[1], "ok")
@@ -340,7 +347,80 @@ Item {
             r = remove("p1", "1234", "p3")
             compare(r[1], "locked-out")
             compare(r[3], 30)
-            compare(rename("p1", "1234", "p3", "X")[1], "locked-out")
+        }
+
+        // Mirrors who_may_update and a_caller_cannot_name_the_actor in service.rs.
+        function test_mock_who_may_update_matches_service() {
+            for (const id of ["p1", "p2", "p9", ""])
+                refused(id, { name: "New" }, "not-allowed")                     // nobody is signed in
+            become("p2", "")
+            for (const id of ["p1", "p3", "p9", ""])
+                refused(id, { name: "New" }, "not-allowed")                     // a standard profile: itself only
+            refused("p1", { name: "New", actor_id: "p1" }, "not-allowed")
+            compare(update("p2", { name: "  Ada2  " }), "ok")
+            tryVerify(() => person("p2").name === "Ada2")
+            become("p3", "")
+            for (const id of ["p1", "p2", "p3"])
+                refused(id, { name: "New" }, "not-allowed")                     // a guest role: not even itself
+            become("p1", "1234")
+            compare(update("p3", { name: "Samuel" }), "ok", "an admin: everybody, without a PIN")
+            compare(update("p1", { name: "Root" }), "ok")
+            tryVerify(() => person("p1").name === "Root" && person("p3").name === "Samuel")
+            refused("p9", { name: "New" }, "unknown-profile")
+        }
+
+        // Mirrors an_unknown_key_or_a_bad_value_changes_nothing, the_names_have_limits and
+        // a_name_is_taken_whatever_its_case in service.rs.
+        function test_mock_update_rules_match_service() {
+            become("p1", "1234")
+            for (const bad of [{}, { role: "admin" }, { has_pin: "x" }, { Name: "Bo" }, { avatar: "nobody" }, { avatar: "red" },
+                               { color: "" }, { color: "robot" }, { color: "#c8372b" }, { color: 3 }, { name: "" }, { name: "   " }])
+                refused("p2", bad, "invalid")
+            refused("p2", { name: "Bo", player_name: "bo", role: "admin" }, "invalid")
+            for (const key of ["name", "player_name"]) {
+                const max = key === "name" ? 32 : 16
+                for (const bad of ["a\tb", "a\u202eb", "a\u2066b", "a\u200fb", "a\u061cb", "a\u2028b", "a\u2029b", "x".repeat(max + 1)])
+                    refused("p2", { [key]: bad }, "invalid")
+                compare(update("p2", { [key]: " " + "x".repeat(max) + " " }), "ok")
+            }
+            tryVerify(() => person("p2").name.length === 32 && person("p2").playerName.length === 16)
+            compare(update("p2", { player_name: "  " }), "ok")
+            tryVerify(() => person("p2").playerName === "", 1000, "none, and never the name instead")
+
+            compare(update("p1", { name: "Işık" }), "ok")
+            for (const same of ["Işık", "IŞIK", "ışık", " İşik "]) {
+                refused("p2", { name: same }, "name-taken")
+                compare(create("p1", "1234", same, "standard", "")[0], "name-taken")
+            }
+            compare(create("p1", "0000", "ışık", "standard", "")[0], "wrong-pin", "without the PIN nobody learns it")
+            compare(update("p1", { name: "IŞIK" }), "ok", "its own name in another case")
+            for (const id of ["p1", "p2"])
+                compare(update(id, { player_name: "Ace" }), "ok", "a player name may be anybody's")
+
+            compare(update("p2", { avatar: "robot", color: "pink" }), "ok")
+            tryVerify(() => person("p2").avatar === "robot" && person("p2").color === "pink")
+            compare(person("p2").tint, "#c2337f", "what the shell draws")
+            compare(person("p2").playerName, "Ace", "what is not named stays")
+            compare(person("p2").role, "standard")
+            compare(update("p2", { avatar: "" }), "ok", "back to the letter")
+        }
+
+        // Mirrors a_new_profile_gets_a_look_nobody_has and a_new_profile_keeps_what_was_chosen.
+        function test_mock_new_profile_look_matches_service() {
+            for (let i = 0; i < 7; ++i)
+                compare(create("p1", "1234", "New " + i, "standard", "")[0], "ok")
+            tryVerify(() => Profiles.profiles.length === 10)
+            compare(new Set(Profiles.profiles.map(p => p.color)).size, 10, "ten people, ten colours")
+            compare(create("p1", "1234", "Eleven", "standard", "")[0], "ok", "all taken: any")
+            for (const bad of [{ color: "none" }, { avatar: "none" }, { pin: "1" }, { player_name: "x".repeat(17) }])
+                compare(createWith("p1", "1234", Object.assign({ name: "Bo", role: "standard" }, bad), "")[0], "invalid")
+            for (const bad of [{ role: "standard" }, { name: "Bo" }])
+                compare(createWith("p1", "1234", bad, "")[0], "invalid", "name and role are needed")
+            const r = createWith("p1", "1234", { name: "Bo", role: "standard", player_name: " Ace ", avatar: "", color: "red" }, "")
+            compare(r[0], "ok")
+            tryVerify(() => person(r[1]) !== undefined)
+            const bo = person(r[1])
+            compare([bo.playerName, bo.avatar, bo.color, bo.tint].join(), "Ace,,red,#c8372b")
         }
 
         // ---- Settings -> Profiles ----
@@ -755,9 +835,8 @@ Item {
             tryVerify(() => find("managedProfileRenameEntry").shown)
             compare(find("managedProfileRenameEntry").text, "Ada", "pre-filled with the current name")
             typeName("m", "managedProfileRenameEntry")
-            tryVerify(() => find("managedProfilePinPad").shown, 2000, "the admin PIN is asked")
-            enterPin("1234")
             tryVerify(() => Profiles.profiles[1].name === "Adam", 3000)
+            verify(!find("managedProfilePinPad").shown, "no PIN (owner, 2026-12-27)")
             tryVerify(() => find("rowRename").activeFocus, 2000, "the page stays, focus back on Rename: " + focusName())
             compare(tc.shell.currentPage, "managedProfile")
             compare(findChild(find("rowManagedWho"), "label").text, "Standard")
@@ -766,6 +845,21 @@ Item {
             tryVerify(() => find("managedProfileMessage").text === "Profile renamed.")
             backToRow("p2")
             compare(findChild(find("profileRow_p2"), "label").text, "Adam")
+        }
+
+        // Someone else has the name: the old one stays, the row has the focus and a sentence says why.
+        function test_rename_to_a_taken_name() {
+            startShell()
+            signIn("p1", "1234")
+            Profiles.mockSetName("p3", "adam")
+            openProfilesPane()
+            openProfilePage("p2")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("managedProfileRenameEntry").shown)
+            typeName("m", "managedProfileRenameEntry")
+            tryVerify(() => find("managedProfileMessage").text === "Someone here is already called Adam.", 2000)
+            verify(find("rowRename").activeFocus, "the focus is on Rename: " + focusName())
+            compare(Profiles.profiles[1].name, "Ada")
         }
 
         function test_rename_self_standard() {
@@ -844,8 +938,6 @@ Item {
             tryVerify(() => find("managedProfileRenameEntry").shown)
             compare(find("managedProfileRenameEntry").text, "Sam", "pre-filled with the current name")
             typeName("x", "managedProfileRenameEntry")
-            tryVerify(() => find("managedProfilePinPad").shown, 2000, "the admin PIN is asked")
-            enterPin("1234")
             tryVerify(() => Profiles.profiles.find(p => p.id === "p3").name === "Samx", 3000)
             tryVerify(() => find("rowRename").activeFocus, 2000, "focus is back on Rename")
             keyClick(Qt.Key_Down)
@@ -1018,9 +1110,8 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => find("myProfileRenameEntry").shown)
             typeName("2", "myProfileRenameEntry")
-            tryVerify(() => find("myProfilePinPad").shown, 2000, "the admin's PIN is asked")
-            enterPin("1234")
             tryVerify(() => Profiles.profiles[0].name === "Player One2", 3000)
+            verify(!find("myProfilePinPad").shown, "an admin's own name neither")
             tryVerify(() => find("rowRenameMe").activeFocus, 2000, "focus is back on Rename")
             compare(findChild(find("rowWho"), "label").text, "Player One2")
             tryVerify(() => find("myProfileMessage").text === "Profile renamed.")

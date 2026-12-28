@@ -23,7 +23,6 @@ Item {
     SignalSpy { id: joinSpy; target: Input; signalName: "joinFinished" }
     SignalSpy { id: leaveSpy; target: Input; signalName: "leaveFinished" }
     SignalSpy { id: guestSpy; target: Profiles; signalName: "guestCreated" }
-    SignalSpy { id: renameSpy; target: Profiles; signalName: "renameFinished" }
 
     TestCase {
         id: tc
@@ -49,7 +48,6 @@ Item {
             joinSpy.clear()
             leaveSpy.clear()
             guestSpy.clear()
-            renameSpy.clear()
         }
 
         function cleanup() {
@@ -80,10 +78,8 @@ Item {
         }
 
         function rename(id, name) {
-            const before = renameSpy.count
-            Profiles.renameProfile("p1", "1234", id, name)
-            tryCompare(renameSpy, "count", before + 1)
-            compare(renameSpy.signalArguments[before][1], "ok")
+            Profiles.mockSetName(id, name)
+            tryVerify(() => Profiles.profiles.find(p => p.id === id).name === name)
         }
 
         // A guest of this session: its profile id.

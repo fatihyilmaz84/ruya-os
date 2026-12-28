@@ -38,7 +38,7 @@ Item {
         return null
     }
     readonly property string displayName: ControllerPads.playerName(chip.profileId)
-    readonly property color tint: record ? record.avatar : guest ? guest.avatar : Theme.glass
+    readonly property color tint: record ? record.tint : guest ? guest.tint : Theme.glass
 
     width: Theme.statusAvatarSize * u
     height: width

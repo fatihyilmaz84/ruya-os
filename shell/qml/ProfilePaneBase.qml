@@ -40,8 +40,9 @@ SettingsPane {
         return role === "admin" ? qsTr("Admin") : role === "guest" ? qsTr("Guest") : qsTr("Standard")
     }
 
-    function describe(status, attemptsLeft, retryAfterSecs) {
-        return ProfileStatus.describe(status, attemptsLeft, retryAfterSecs)
+    // `name`: the name that was asked for, for "name-taken".
+    function describe(status, attemptsLeft, retryAfterSecs, name) {
+        return ProfileStatus.describe(status, attemptsLeft, retryAfterSecs, name)
     }
 
     function report(text, isError) {
@@ -74,7 +75,7 @@ SettingsPane {
     function startRename(id, name) {
         report("", false)
         beginModal()
-        flow.startRename(Profiles.activeProfile, me.hasPin ?? false, id, name)
+        flow.startRename(id, name)
     }
 
     // The deletion of another profile (an admin's, from its page in ManagedProfilePage).
