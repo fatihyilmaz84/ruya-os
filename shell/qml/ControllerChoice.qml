@@ -1,0 +1,117 @@
+import QtQuick
+import RuyaShell
+
+// Which controller a game sees (RUY-2303; 04 §5.6, 06 §5.5), for the "Controller in this game" row of GameOptionsPage:
+// the signed-in profile's choice for the app Play starts, and the words under it. Library1 keeps the choice and decides
+// what it comes to (GetControllerChoice): one call when the row shows, another when the library or the choice changes.
+//
+// The words speak of the choice, never of the pad in use: "match" gives an Xbox pad to a controller the console has no
+// matching pad for, and when the matching one is not ready in time.
+QtObject {
+    id: controller
+
+    // The game (a Library item id) while its row shows, else "".
+    property string itemId: ""
+    // The app Play starts: another installation has its own choice.
+    readonly property string appId: itemId !== "" ? Library.sessionAppId(itemId) : ""
+    // What the app's run started with, "match" or "xbox"; "unknown" when it runs and the shell cannot tell; "" while it
+    // does not run.
+    property string runPads: ""
+
+    // Library1's last answer (all "" until it came) and the number of the call that is waited for.
+    property string status: ""
+    property string choice: ""
+    property string pads: ""
+    property string why: ""
+    property int asked: 0
+    // The choice on its way to Library1 ("" none), and whether the last one was refused.
+    property string saving: ""
+    property bool refused: false
+
+    readonly property bool failed: status !== "" && status !== "ok"
+    readonly property bool loaded: !failed && status === "ok"
+    readonly property string value: saving !== "" ? saving : choice
+
+    readonly property var options: failed ? [{ value: "", label: qsTr("Not available") }]
+        : !loaded ? []
+        : [{ value: "auto", label: qsTr("Automatic") },
+           { value: "match", label: qsTr("Match my controller") },
+           { value: "xbox", label: qsTr("Xbox") }]
+
+    // What the game sees at its next start, who decided when the player did not, and that a running game keeps its own.
+    readonly property string sees: pads === "match"
+        ? qsTr("Matches your controller when it can: PlayStation controllers for now. Others are seen as Xbox.")
+        : pads === "xbox" ? qsTr("The game sees an Xbox controller.") : ""
+    readonly property string decidedBy: choice !== "auto" || pads === "" ? ""
+        : why === "package" ? qsTr("Chosen by the game's maker.") : qsTr("Chosen for this kind of game.")
+    readonly property string later: runPads !== "" && pads !== "" && runPads !== pads
+        ? qsTr("Takes effect the next time the game starts.") : ""
+    readonly property string note: loaded && saving === "" ? [sees, decidedBy, later].filter(t => t !== "").join(" ") : ""
+    readonly property string error: refused ? qsTr("The choice could not be saved. Try again.") : ""
+
+    // One question per event-loop turn (callers use Qt.callLater): a new list can also change the app.
+    function ask() {
+        asked = itemId !== "" ? Library.controllerChoice(itemId) : 0
+    }
+    function forget() {
+        status = ""
+        choice = ""
+        pads = ""
+        why = ""
+        saving = ""
+        refused = false
+        asked = 0
+        Qt.callLater(ask)
+    }
+    onAppIdChanged: forget()
+    Component.onCompleted: Qt.callLater(ask)
+
+    // One store at a time; false when nothing is stored for it.
+    function store(next) {
+        if (!loaded || saving !== "" || next === choice)
+            return false
+        refused = false
+        saving = next
+        Library.setControllerChoice(itemId, next)
+        return true
+    }
+
+    readonly property Connections replies: Connections {
+        target: Library
+        enabled: controller.itemId !== ""
+        function onControllerChoiceAnswered(id, status, choice, pads, why, ask) {
+            if (ask !== controller.asked)
+                return                          // an older question's, or a launch's
+            controller.status = status
+            controller.choice = choice
+            controller.pads = pads
+            controller.why = why
+        }
+        function onControllerChoiceSet(id, choice, status) {
+            if (id !== controller.itemId || choice !== controller.saving)
+                return
+            if (status === "ok") {              // what it comes to is asked below; the row does not step back meanwhile
+                controller.choice = choice
+                controller.pads = choice === "auto" ? "" : choice
+                controller.why = ""
+            } else {
+                Sfx.back()
+                controller.refused = true
+            }
+            controller.saving = ""
+            controller.asked = 0                // an answer from before the store says the old choice
+            Qt.callLater(controller.ask)
+        }
+        // Stored by anyone for the signed-in profile. Our own store asks when it is answered.
+        function onControllerChoiceChanged(id, choice) {
+            if (id === controller.itemId && controller.saving === "")
+                Qt.callLater(controller.ask)
+        }
+        // What Automatic comes to follows the installed app (Library1).
+        function onItemsChanged() {
+            if (controller.saving === "")
+                Qt.callLater(controller.ask)
+        }
+        function onProfileChanged() { controller.forget() }
+    }
+}

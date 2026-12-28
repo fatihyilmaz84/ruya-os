@@ -129,7 +129,7 @@ Item {
             compare(game().suggestions, [play])
             compare(Library.item(play).suggestions, [racer])
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["play", "details", "activity", "link:" + play, "pin", "hide", "uninstall"])
+            compare(rowIds(), ["play", "details", "gameOptions", "activity", "link:" + play, "pin", "hide", "uninstall"])
             compare(rowLabel("link:" + play), "Same game as the .play version?")
             keyClick(Qt.Key_Escape)
             focusOnTheCard()
@@ -180,6 +180,7 @@ Item {
         function optionsPage() { return find("page_gameOptions") }
         function playWithRow() { return find("playWithRow") }
         function compatRow() { return find("gameCompatRow") }
+        function controllerRow() { return find("gameControllerRow") }
         function picker() { return find("playWithPicker") }
         function pickerRow(id) { return findChild(picker(), "playWithRow_" + id) }
 
@@ -253,7 +254,8 @@ Item {
             keyClick(Qt.Key_Down)
             verify(compatRow().activeFocus, "Down walks to Compatibility")
             keyClick(Qt.Key_Down)
-            verify(compatRow().activeFocus, "the last row stays")
+            verify(controllerRow().activeFocus, "then to Controller in this game, the last row")
+            keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)
             verify(playWithRow().activeFocus, "Up back to Play with")
             openThePicker()
@@ -547,7 +549,7 @@ Item {
                 keyClick(Qt.Key_Right)
             compare(tc.shell.heroItem.id, racer)
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["play", "details", "activity", "pin", "hide", "uninstall"], "no Same game while the other game runs")
+            compare(rowIds(), ["play", "details", "gameOptions", "activity", "pin", "hide", "uninstall"], "no Same game while the other game runs")
             keyClick(Qt.Key_Escape)
         }
 

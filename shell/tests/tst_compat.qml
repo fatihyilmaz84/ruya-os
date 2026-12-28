@@ -113,7 +113,7 @@ Item {
         }
 
         // The game page's gear sits after Play; Down from it goes on to the trust row. The options page of a .play game
-        // has Compatibility only (no Play with: one installation); Back from the Compatibility page returns to the row,
+        // has Compatibility and Controller in this game (no Play with: one installation); Back from the Compatibility page returns to the row,
         // Back from the options page to the gear (RUY-1684).
         function test_the_row_is_on_the_options_page_and_back_returns_to_it() {
             signIn()
@@ -137,7 +137,7 @@ Item {
             tryCompare(row, "value", "Package default", 2000, "the stored choice's word")
             verify(!find("playWithRow").visible, "one installation: no Play with")
             keyClick(Qt.Key_Down)
-            verify(row.activeFocus, "the only row")
+            verify(find("gameControllerRow").activeFocus, "Controller in this game is below it")
             keyClick(Qt.Key_Up)
             verify(row.activeFocus)
             keyClick(Qt.Key_Return)
@@ -157,7 +157,7 @@ Item {
         function noGear(id, why) {
             tc.shell.openPage("appDetail", { id: id })
             tryCompare(tc.shell, "currentPage", "appDetail")
-            tryVerify(() => find("detailPrimary") && find("detailPrimary").activeFocus, 2000)
+            tryVerify(() => find("page_appDetail") && find("page_appDetail").atRest, 2000)
             compare(find("detail_options"), null, why + ": no gear")
             verify(!GameOptions.has(Library.item(id)), why)
             verify(tc.shell.gameRows(id).every(r => r.id !== "gameOptions"), why + ": no App options in the card's menu")
@@ -165,37 +165,39 @@ Item {
             tryVerify(() => find("page_appDetail") === null, 3000, "the page has gone")
         }
 
-        // A plain Flatpak game (one installation) and a native .play game (no runner, no refusal) have nothing to set:
-        // no gear, and no App options in the card's menu.
+        // A plain app (one installation) and a Steam game have nothing to set: no gear, and no App options in the card's
+        // menu. A native .play game (no runner, no refusal) has the controller row only (RUY-2303).
         function test_a_game_with_nothing_to_set_has_no_gear() {
             signIn()
             const ids = tc.shell.gameRows(tc.hopper).map(r => r.id)
             compare(ids.indexOf("gameOptions"), ids.indexOf("details") + 1, "the .play game with a runner: App options after Details")
-            noGear("flatpak:org.example.Puzzle", "a plain Flatpak")
+            noGear("flatpak:org.example.Player", "a plain app")
+            noGear("steam:730", "a Steam game")
             Library.mockSetResolution(tc.hopper, "package", {})       // the launcher resolves no runner: a native game
             tryVerify(() => (Library.item(tc.hopper).playRunner ?? "") === "", 2000)
-            noGear(tc.hopper, "a native .play game")
+            const own = Library.item(tc.hopper)
+            compare([GameOptions.playWith(own), GameOptions.compatibility(own), GameOptions.controller(own)], [false, false, true], "a native .play game")
         }
 
-        // RUY-1711: the launcher resolves no runner any more while the options page is open (its only row, Compatibility,
-        // goes): the page goes back to the game page by itself, never a blank page with only Back.
-        function test_the_options_page_goes_back_when_the_runner_clears() {
+        // The launcher resolves no runner any more while the options page is open: Compatibility goes, the controller row
+        // stays and takes the focus (RUY-2303). A page left with no row goes back: tst_game_options and the next test.
+        function test_the_options_page_keeps_its_other_row_when_the_runner_clears() {
             signIn()
             openOptions()
             Library.mockSetResolution(tc.hopper, "package", {})
-            tryCompare(tc.shell, "currentPage", "appDetail")
-            tryVerify(() => find("page_gameOptions") === null, 3000, "the options page has gone")
-            compare(find("detail_options"), null, "the gear is gone there too")
+            tryVerify(() => !find("gameCompatRow").visible, 2000)
+            tryVerify(() => find("gameControllerRow").activeFocus, 2000, "the row that is left has the focus")
+            compare(tc.shell.currentPage, "gameOptions")
         }
 
-        // The same with the Compatibility page over it: that page stays (it is the one the player is on); the options
+        // RUY-1711: the item goes with the Compatibility page over the options page: that page stays (it is the one the player is on); the options
         // page, uncovered by Back, leaves at once instead of showing no row.
         function test_the_options_page_below_another_leaves_when_uncovered() {
             signIn()
             openCompat()
             tryVerify(() => find("compatRunner").activeFocus, 2000)
-            Library.mockSetResolution(tc.hopper, "package", {})
-            tryVerify(() => (Library.item(tc.hopper).playRunner ?? "") === "", 2000)
+            Library.mockRemoveItem(tc.hopper)
+            tryVerify(() => Library.item(tc.hopper).id === undefined, 2000)
             wait(100)
             compare(tc.shell.currentPage, "playCompatibility", "the page the player is on stays")
             keyClick(Qt.Key_Escape)

@@ -114,6 +114,10 @@ FocusScope {
     // "closing" | "". A grid of cards shows the state as the card's pill and the Apps page lists running ones first.
     property var itemRunState: null
 
+    // Which pads the run of an app started with, set by the Shell: function (appId) -> "match" | "xbox" | "unknown" |
+    // "" (it does not run). The game options page (RUY-2303).
+    property var appRunPads: null
+
     // The Shell's Uninstall dialog (02 §1.7, RUY-499): the Options menu and the app page share it.
     property UninstallConfirm uninstallConfirm: null
 

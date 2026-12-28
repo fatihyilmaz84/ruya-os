@@ -117,11 +117,9 @@ public:
     Q_INVOKABLE void setRoute(const QString &route, const QString &instance, const QString &appId,
                               const QString &profile, const QString &pads);
     // Input1.PreparePads (RUY-837): the profile's virtual pads before the game starts, so a game that
-    // opens its pad once at start-up finds it. padsPrepared(appId, profile, status) follows exactly
-    // once: the service's answer, or "timeout" after prepareWaitMs (1 s) without one (logged), so a
-    // launch never waits longer on Ruya Input. A late answer is dropped.
-    Q_INVOKABLE void preparePads(const QString &appId, const QString &profile, const QString &pads);
-    static constexpr int prepareWaitMs = 1000;
+    // opens its pad once at start-up finds it. Returns the call's number; padsPrepared brings the service's
+    // answer with it. How long a launch waits for that, and which answer is its own, is LaunchPads.qml's.
+    Q_INVOKABLE int preparePads(const QString &appId, const QString &profile, const QString &pads);
 
     QVariantList devices() const { return m_devices; }
     QString devicesState() const { return m_devicesState; }
@@ -242,9 +240,6 @@ public:
     // PreparePads (RUY-837): the mock answers after `ms` (0 by default; -1: never); every call as
     // { appId, profile, pads, route }; the app id whose prepared pads wait for a route ("" for none).
     Q_INVOKABLE void mockPrepareDelayMs(int ms);
-    // Drops every PreparePads still waiting, with its timeout timer, and emits nothing: a held
-    // prepare of one test must not time out into the next (a late answer is dropped by endPrepare).
-    Q_INVOKABLE void mockResetPrepares();
     Q_INVOKABLE QVariantList mockPrepareCalls() const;
     Q_INVOKABLE QString mockPreparedAppId() const;
     // What the mock service holds now, and whether it has virtual pads (and how often it made them).
@@ -298,8 +293,8 @@ public:
 signals:
     void routeChanged();
     void statusChanged();
-    // PreparePads ended: a status of the XML, "failed" (no service) or "timeout" (RUY-837).
-    void padsPrepared(const QString &appId, const QString &profile, const QString &status);
+    // The answer to the preparePads call that returned `call`: a status of the XML, or "failed" (no service).
+    void padsPrepared(int call, const QString &status);
     void serviceOwnedChanged();
     void devicesChanged();
     void devicesStateChanged();
@@ -387,16 +382,7 @@ private:
     };
 
     std::unique_ptr<InputBackend> m_backend;
-    // PreparePads calls not ended yet (RUY-837), by token: app id, profile, the bound's timer.
-    struct Prepare
-    {
-        QString appId;
-        QString profile;
-        QTimer *timer = nullptr;
-    };
-    QHash<quint64, Prepare> m_prepares;
-    quint64 m_nextPrepare = 0;
-    void endPrepare(quint64 token, const QString &status);
+    int m_lastPrepare = 0; // the number of the last preparePads call
     QString m_route;
     QString m_instance;
     QString m_appId;

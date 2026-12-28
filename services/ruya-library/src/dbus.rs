@@ -1072,6 +1072,9 @@ fn item_entries(
         ("last_played", Variant::from(last_played)),
         ("added", Variant::from(added)),
     ];
+    if controller::has_choice(item) {
+        entries.push(("controller_choice", Variant::from(true)));
+    }
     // A `.play` app adds its own keys; others have none of them (Library1 XML).
     if let Some(play) = &item.play {
         entries.push(("play", Variant::from(true)));

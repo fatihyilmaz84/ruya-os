@@ -323,7 +323,7 @@ Item {
             tryVerify(() => find("detailError").visible, 5000)
             compare(find("detailError").text, "RuyaOS can't install this app: it asks for folder access that isn't allowed. Only its maker can fix this.")
             compare(find("page_appDetail").primaryKind, "")
-            compare(find("page_appDetail").secondaryKeys, "", "no Try again")
+            compare(find("page_appDetail").secondaryKeys, "options", "no Try again (the mock library lists the game: its gear)")
             verify(!find("detailDownload").visible, "no size of a download that cannot be")
             tryVerify(() => find("page_appDetail").stopRows()[0][0].activeFocus, 2000, "the first stop left has the focus")
             keyClick(Qt.Key_Escape)

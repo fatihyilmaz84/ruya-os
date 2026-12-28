@@ -87,7 +87,6 @@ Item {
             Session.mockReset()
             Input.mockFail(false)
             Input.mockPrepareDelayMs(0)
-            Input.mockResetPrepares()
             tc.preparesBefore = Input.mockPrepareCalls().length
             Platform.mockReset()
             launchedSpy.clear()
@@ -110,7 +109,6 @@ Item {
             host.height = 720
             Input.mockPrepareDelayMs(0)
             // A launch held in PreparePads by a test must not time out (1 s, real time) into the next.
-            Input.mockResetPrepares()
             Session.mockReset()
             Library.resetMockForTests("")
         }
@@ -238,8 +236,8 @@ Item {
             const answer = itemSpy.signalArguments[0]
             compare([answer[0], answer[1], answer[2]], [tc.rom, "p2", "ok"])
             compare(preparedSpy.count, 1)
-            compare(preparedSpy.signalArguments[0][0], tc.emu, "the pads of the app PlayWith named")
-            compare(preparedSpy.signalArguments[0][1], "p2")
+            compare(Input.mockPrepareCalls().slice(-1)[0].appId, tc.emu, "the pads of the app PlayWith named")
+            compare(Input.mockPrepareCalls().slice(-1)[0].profile, "p2")
             compare(host.preparedAtItem, 1, "the pads were prepared before LaunchItem answered")
             compare(Input.mockPrepareCalls().length - tc.preparesBefore, 1, "one PreparePads")
             verify(host.padsAtItem, "the pads were there")
@@ -678,7 +676,7 @@ Item {
             compare(requestedSpy.signalArguments[0][0], tc.rom)
             // Only a stored choice gets this far: with nothing stored PlayWith says no_app and no LaunchItem is asked.
             compare(itemSpy.signalArguments[0][2], "ok", "Play was asked for after the choice was stored")
-            compare(preparedSpy.signalArguments[0][0], tc.emu, "the chosen app's pads")
+            compare(Input.mockPrepareCalls().slice(-1)[0].appId, tc.emu, "the chosen app's pads")
             verify(!picker.shown, "the picker has closed")
             tryVerify(() => find("launchSplash").activeFocus, 2000, "the splash holds the focus")
         }
@@ -769,7 +767,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(itemSpy, "count", 1)
             compare(setSpy.signalArguments[0][0], "item:" + europe, "stored for the game, never for the system")
-            compare(preparedSpy.signalArguments[0][0], port, "the port's pads")
+            compare(Input.mockPrepareCalls().slice(-1)[0].appId, port, "the port's pads")
             compare(itemSpy.signalArguments[0][2], "ok")
             const instance = itemSpy.signalArguments[0][3]
             tryVerify(() => Session.running.some(r => r.instance === instance && r.appId === port && r.item === europe))
@@ -929,7 +927,7 @@ Item {
             }
             tryCompare(itemSpy, "count", 1)
             compare([itemSpy.signalArguments[0][0], itemSpy.signalArguments[0][2]], [tc.rom, "ok"])
-            compare(preparedSpy.signalArguments[0][0], tc.emu, "the stored app")
+            compare(Input.mockPrepareCalls().slice(-1)[0].appId, tc.emu, "the stored app")
             compare(picker(), null, "no picker")
             compare(find("detailPlayWithPicker"), null, "nor the page's")
             if (request !== "")
@@ -981,7 +979,7 @@ Item {
             tryVerify(() => tc.shell.launching, 2000, "the splash is up")
             tryCompare(itemSpy, "count", 1)
             compare([itemSpy.signalArguments[0][0], itemSpy.signalArguments[0][1], itemSpy.signalArguments[0][2]], [tc.rom, "p2", "ok"])
-            compare(preparedSpy.signalArguments[0][0], tc.emu, "the chosen app's pads first")
+            compare(Input.mockPrepareCalls().slice(-1)[0].appId, tc.emu, "the chosen app's pads first")
             compare(requestedSpy.count, 1, "through Library.launch")
             compare(launchedSpy.count, 0, "LaunchItem, never Launch")
             tryVerify(() => Platform.mockManageAnswers().length === 1, 2000, "answered")
@@ -1015,7 +1013,7 @@ Item {
             tryCompare(itemSpy, "count", 1)
             compare(setSpy.signalArguments[0][1], tc.emu, "the choice is stored first")
             compare(itemSpy.signalArguments[0][2], "ok")
-            compare(preparedSpy.signalArguments[0][0], tc.emu)
+            compare(Input.mockPrepareCalls().slice(-1)[0].appId, tc.emu)
             verify(!picker.picker.shown)
             tryVerify(() => find("launchSplash").activeFocus, 2000, "the splash holds the focus")
         }
@@ -1271,7 +1269,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(itemSpy, "count", 1)
             compare([itemSpy.signalArguments[0][0], itemSpy.signalArguments[0][2]], [tc.rom, "ok"])
-            compare(preparedSpy.signalArguments[0][0], tc.emu, "the chosen app")
+            compare(Input.mockPrepareCalls().slice(-1)[0].appId, tc.emu, "the chosen app")
             compare(tc.shell.playDecisions, decisions + 1, "the one Play decision")
             compare(requestedSpy.count, 1)
             verify(tc.shell.currentPage !== "appDetail", "no game page")
@@ -1300,7 +1298,7 @@ Item {
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             tryCompare(itemSpy, "count", 1)
-            compare([itemSpy.signalArguments[0][0], itemSpy.signalArguments[0][2], preparedSpy.signalArguments[0][0]],
+            compare([itemSpy.signalArguments[0][0], itemSpy.signalArguments[0][2], Input.mockPrepareCalls().slice(-1)[0].appId],
                     [tc.rom, "ok", tc.emu])
             tryCompare(find("managePlay"), "busy", false)
         }

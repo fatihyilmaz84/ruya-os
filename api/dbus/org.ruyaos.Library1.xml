@@ -153,6 +153,9 @@
                       player linked them)
     suggestions  as   the ids of the other games with the same title, in this list's order; absent
                       when there are none
+    controller_choice b  true: GetControllerChoice and SetControllerChoice answer for the preferred
+                      installation ("The controller a game sees", below); absent when they answer
+                      "no_choice" (RUY-2303)
 
   Installation record (a{sv}), keys:
     id           s    its item id ("steam:<appid>", "flatpak:<application id>", "rom:<entry-id>");

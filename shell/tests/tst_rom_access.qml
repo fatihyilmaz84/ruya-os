@@ -85,7 +85,6 @@ Item {
             Platform.mockAccessFault("")
             Input.mockPrepareDelayMs(0)
             // A launch held in PreparePads by a test must not time out (1 s, real time) into the next.
-            Input.mockResetPrepares()
             shownSpy.target = null
             host.width = 1280
             host.height = 720

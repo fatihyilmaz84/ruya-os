@@ -87,7 +87,6 @@ Item {
             Session.mockReset()
             Input.mockFail(false)
             Input.mockPrepareDelayMs(0)
-            Input.mockResetPrepares()
             launchedSpy.clear()
             preparedSpy.clear()
             host.preparedAtLaunch = -1
@@ -117,15 +116,15 @@ Item {
             compare(served(), route + "|" + instance + "|" + profile, why + ": the service holds it")
         }
 
-        // No call ever carried a profile with the route "locked", nor an instance outside app/overlay; every app gets
-        // Xbox pads.
+        // No call ever carried a profile with the route "locked", nor an instance outside app/overlay; Racer, a Linux
+        // game, gets pads that match with every one (RUY-2303).
         function checkCalls() {
             for (const c of Input.mockCalls()) {
                 if (c.route === "locked")
                     compare(c.profile, "", "a locked route never carries a profile")
                 if (c.route === "shell" || c.route === "locked")
                     compare(c.instance, "", "no instance outside app and overlay")
-                compare(c.pads, c.instance !== "" ? "xbox" : "", "the pads of " + c.route)
+                compare(c.pads, c.instance !== "" ? "match" : "", "the pads of " + c.route)
             }
         }
 
@@ -299,7 +298,7 @@ Item {
             compare(calls.length, 1, "one PreparePads")
             compare(calls[0].appId, launchedSpy.signalArguments[0][0], "for the game launched")
             compare(calls[0].profile, "p2")
-            compare(calls[0].pads, "xbox")
+            compare(calls[0].pads, "match")
             compare(calls[0].route, "shell", "asked while the shell is in front")
             verify(host.padsAtLaunch, "the pads existed when the game was launched")
             return pressed
@@ -308,7 +307,7 @@ Item {
         function test_play_starts_the_game_once_its_pads_are_ready() {
             pressPlayWithInputAnsweringAfter(300)
             compare(host.preparedAtLaunch, 1, "Input had answered before the launch")
-            compare(preparedSpy.signalArguments[0][2], "ok")
+            compare(preparedSpy.signalArguments[0][1], "ok")
             const generation = Input.mockPadGeneration()
             compare(Input.mockServiceRoute(), "shell", "preparing changes no route")
             const instance = launchedSpy.signalArguments[0][3]
@@ -322,20 +321,19 @@ Item {
         }
 
         function test_play_starts_the_game_after_1_s_when_input_does_not_answer() {
-            ignoreWarning(/PreparePads org\.example\.Racer did not answer in 1000 ms; the app starts anyway/)
+            ignoreWarning(/PreparePads org\.example\.Racer did not answer in time; the app starts anyway/)
             const pressed = pressPlayWithInputAnsweringAfter(-1)
-            compare(host.preparedAtLaunch, 1, "the bound ended the wait")
-            compare(preparedSpy.signalArguments[0][2], "timeout")
+            compare(host.preparedAtLaunch, 0, "the bound ended the wait")
             verify(host.launchedAt - pressed >= 950, "waited about 1 s: " + (host.launchedAt - pressed))
         }
 
         function test_a_late_answer_starts_nothing_twice() {
-            ignoreWarning(/PreparePads org\.example\.Racer did not answer in 1000 ms/)
+            ignoreWarning(/PreparePads org\.example\.Racer did not answer in time/)
             pressPlayWithInputAnsweringAfter(1500)
-            compare(preparedSpy.signalArguments[0][2], "timeout", "launched at the bound")
-            wait(800)                                   // the answer at 1.5 s comes and goes
-            compare(preparedSpy.count, 1, "the late answer is dropped")
-            compare(launchedSpy.count, 1, "and launches nothing")
+            compare(host.preparedAtLaunch, 0, "launched at the bound")
+            tryCompare(preparedSpy, "count", 1, 2000, "the answer at 1.5 s")
+            wait(100)
+            compare(launchedSpy.count, 1, "launches nothing")
         }
 
         // With the Hub's pause off the game is not frozen: the overlay keeps its pads (held in neutral)
@@ -690,22 +688,13 @@ Item {
             verify(Input.mockPads())
         }
 
-        // The word for the game's pads goes with the preparation and with every route that names the game (RUY-2339).
-        function test_the_pads_of_a_game_are_said_before_it_and_with_its_routes() {
+        // SetRoute takes the two words only (RUY-2339); which one a game gets is tst_launch_pads'.
+        function test_another_word_for_the_pads_is_invalid() {
             start()
             signIn(1, "p2")
-            findChild(tc.shell, "inputRoute").pads = "match"
-            tryVerify(() => Library.items.length === 10)
-            keyClick(Qt.Key_Return)
-            tryCompare(launchedSpy, "count", 1, 3000, "the game is launched")
-            compare(Input.mockPrepareCalls().map(c => c.pads), ["match"])
-            compare(preparedSpy.signalArguments[0][2], "ok")
-            const instance = launchedSpy.signalArguments[0][3]
-            tryVerify(() => recordOf(instance) !== undefined && recordOf(instance).state === "running")
-            tc.shell.addApp(createTemporaryObject(appComponent, host), "p2")
-            tryVerify(() => Input.route === "app" && Input.status === "ok", 2000, "the game in front")
-            compare(Input.mockCalls().slice(-1)[0].pads, "match")
-            Input.setRoute("app", instance, "org.example.Racer", "p2", "auto")
+            const run = playRacer()
+            expectRoute("app", run.instance, "org.example.Racer", "p2", "the game in front")
+            Input.setRoute("app", run.instance, "org.example.Racer", "p2", "auto")
             tryCompare(Input, "status", "invalid", 2000, "no other word")
         }
 
@@ -816,18 +805,6 @@ Item {
             tc.shell.addApp(next, "p2")
             tryVerify(() => Input.route === "app" && Input.instance === run.instance, 2000, "a second window gives app again")
             Session.mockDelayPidAnswers(0)
-        }
-
-        // A prepare a test holds (delay -1) must die with its test: it carries a real-time 1 s timeout
-        // that otherwise emits padsPrepared into the next test (RUY-1705's held-prepare tests did, a
-        // load-dependent Linux CI failure in tst_rom_play).
-        function test_a_reset_drops_a_held_prepare_and_its_timeout() {
-            Input.mockPrepareDelayMs(-1)
-            Input.preparePads("org.example.Held", "p2", "xbox")
-            compare(preparedSpy.count, 0, "held: no answer yet")
-            Input.mockResetPrepares()
-            wait(1300) // Input::prepareWaitMs is 1000 real ms; the tests' motion scale does not touch it
-            compare(preparedSpy.count, 0, "a reset prepare never times out into the next test")
         }
     }
 }

@@ -41,7 +41,7 @@ Input::Input(std::unique_ptr<InputBackend> backend, QObject *parent)
         emit statusChanged();
     });
     connect(m_backend.get(), &InputBackend::serviceOwnedChanged, this, &Input::serviceOwnedChanged);
-    connect(m_backend.get(), &InputBackend::preparePadsFinished, this, &Input::endPrepare);
+    connect(m_backend.get(), &InputBackend::preparePadsFinished, this, &Input::padsPrepared);
     // A restarted service is in "shell" with no profile (06 §8): tell it again who is in front, and
     // ask for its devices.
     connect(m_backend.get(), &InputBackend::serviceAppeared, this, [this] {
@@ -779,53 +779,17 @@ void Input::setRoute(const QString &route, const QString &instance, const QStrin
     send();
 }
 
-void Input::preparePads(const QString &appId, const QString &profile, const QString &pads)
+int Input::preparePads(const QString &appId, const QString &profile, const QString &pads)
 {
-    const quint64 token = ++m_nextPrepare;
-    auto *timer = new QTimer(this);
-    timer->setSingleShot(true);
-    timer->setInterval(prepareWaitMs);
-    connect(timer, &QTimer::timeout, this, [this, token] {
-        const auto it = m_prepares.constFind(token);
-        if (it == m_prepares.constEnd())
-            return;
-        qWarning("ruya-shell: Input1 PreparePads %s did not answer in %d ms; the app starts anyway",
-                 qPrintable(it->appId), prepareWaitMs);
-        endPrepare(token, QStringLiteral("timeout"));
-    });
-    m_prepares.insert(token, Prepare{appId, profile, timer});
-    timer->start();
-    m_backend->preparePads(token, appId, profile, pads);
-}
-
-void Input::endPrepare(quint64 token, const QString &status)
-{
-    const auto it = m_prepares.find(token);
-    if (it == m_prepares.end())
-        return;                                 // already ended: a late answer is dropped
-    const Prepare p = it.value();
-    m_prepares.erase(it);
-    p.timer->stop();
-    p.timer->deleteLater();
-    if (status != QLatin1String("ok") && status != QLatin1String("timeout"))
-        qWarning("ruya-shell: Input1 PreparePads %s answered %s; the app starts anyway", qPrintable(p.appId),
-                 qPrintable(status));
-    emit padsPrepared(p.appId, p.profile, status);
+    const int call = ++m_lastPrepare;
+    m_backend->preparePads(call, appId, profile, pads);
+    return call;
 }
 
 void Input::mockPrepareDelayMs(int ms)
 {
     if (auto *mock = qobject_cast<MockInputBackend *>(m_backend.get()))
         mock->setPrepareDelayMs(ms);
-}
-
-void Input::mockResetPrepares()
-{
-    for (auto it = m_prepares.begin(); it != m_prepares.end(); ++it) {
-        it->timer->stop();
-        it->timer->deleteLater();
-    }
-    m_prepares.clear();
 }
 
 QVariantList Input::mockPrepareCalls() const

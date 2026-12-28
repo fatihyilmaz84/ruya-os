@@ -194,9 +194,10 @@ Item {
             compare(launchSpy.count, 0, "nothing started")
         }
 
-        function test_a_game_that_is_not_a_rom_has_no_gear() {
+        // Nothing to set (a plain app, a Steam game): no gear. A Flatpak game has one: tst_controller_choice.
+        function test_an_item_with_nothing_to_set_has_no_gear() {
             start()
-            openGamePage("flatpak:org.example.Racer")
+            openGamePage("flatpak:org.example.Player")
             compare(find("detail_options"), null)
         }
 
@@ -593,11 +594,6 @@ Item {
 
         // ---- The card's Options menu ----
 
-        // A Flatpak game with one installation that is not a .play: nothing to set.
-        function plainFlatpak(id) {
-            const it = Library.item(id)
-            return it.source === "flatpak" && (it.installations ?? []).length === 1 && !Play.isPlayApp(Library.sessionAppId(id))
-        }
 
         // RUY-1711: the item goes while the options page is open (the Library no longer lists it): the page has no row
         // left, so it goes back by itself, once, to the page below.
@@ -640,10 +636,11 @@ Item {
             keyClick(Qt.Key_Escape)
             tryCompare(tc.shell, "currentPage", "games")
             tryVerify(() => grid.activeFocus && grid.ids[grid.currentIndex] === tc.setId, 2000, "Back lands on the card")
-            // A plain Flatpak game (one installation, not a .play) has nothing to set: no App options row (RUY-1684).
-            for (let i = 0; i < 20 && !plainFlatpak(grid.ids[grid.currentIndex]); ++i)
+            // A Steam game has nothing to set: no App options row (RUY-1684).
+            const steam = () => grid.ids[grid.currentIndex].startsWith("steam:")
+            for (let i = 0; i < 20 && !steam(); ++i)
                 keyClick(Qt.Key_Right)
-            verify(plainFlatpak(grid.ids[grid.currentIndex]), grid.ids[grid.currentIndex])
+            verify(steam(), grid.ids[grid.currentIndex])
             keyClick(Qt.Key_Menu)
             tryVerify(() => menu.shown, 2000)
             verify(menu.rows.every(r => r.id !== "gameOptions"))

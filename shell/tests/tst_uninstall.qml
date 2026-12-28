@@ -172,19 +172,19 @@ Item {
             toRecentItem(tc.puzzle)
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
-            compare(rowIds(), ["play", "details", "activity", "pin", "hide", "uninstall"])
-            const last = menu().rows[5]
+            compare(rowIds(), ["play", "details", "gameOptions", "activity", "pin", "hide", "uninstall"])
+            const last = menu().rows[6]
             compare(last.label, "Uninstall…")
             compare(last.icon, "delete")
             compare(last.divider, true, "a divider before the destructive row")
-            verify(!menu().rows[4].divider)
+            verify(!menu().rows[5].divider)
         }
 
         function test_a_guest_gets_the_row_without_activity() {
             start("guest")
             toRecentItem(tc.puzzle)
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["play", "details", "uninstall"])
+            compare(rowIds(), ["play", "details", "gameOptions", "uninstall"])
         }
 
         function test_no_row_for_steam_a_running_app_or_a_store_job() {
@@ -206,7 +206,7 @@ Item {
             tryVerify(() => rowIds().indexOf("uninstall") < 0, 2000, "the row is hidden while a job runs")
             keyClick(Qt.Key_Escape)
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["play", "details", "activity", "pin", "hide"])
+            compare(rowIds(), ["play", "details", "gameOptions", "activity", "pin", "hide"])
             keyClick(Qt.Key_Escape)
             Store.mockPauseJobs(false)
             tryVerify(() => Store.jobs["org.example.Racer"] === undefined, 10000, "the job ends")
@@ -497,7 +497,7 @@ Item {
             verify(Store.app(tc.puzzleApp).installed, "the job has not run")
             keyClick(Qt.Key_Menu)                        // asked, with no progress yet: the row is already gone
             verify(menu().shown)
-            compare(rowIds(), ["play", "details", "activity", "pin", "hide"])
+            compare(rowIds(), ["play", "details", "gameOptions", "activity", "pin", "hide"])
             keyClick(Qt.Key_Escape)
             Library.mockRemoveItem(tc.puzzle)
             tryVerify(() => !continueIds().includes(tc.puzzle), 2000)

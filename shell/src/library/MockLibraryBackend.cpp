@@ -260,7 +260,7 @@ QString MockLibraryBackend::controllerStatus(const QString &profile, const QStri
     return QStringLiteral("unknown");
 }
 
-void MockLibraryBackend::getControllerChoice(const QString &profile, const QString &id)
+void MockLibraryBackend::getControllerChoice(int ask, const QString &profile, const QString &id)
 {
     const QString status = m_failing.contains(QLatin1String("getcontroller")) ? QStringLiteral("failed")
                                                                              : controllerStatus(profile, id);
@@ -283,8 +283,10 @@ void MockLibraryBackend::getControllerChoice(const QString &profile, const QStri
             why = QStringLiteral("kind");
         }
     }
-    QTimer::singleShot(0, this, [this, profile, id, status, choice, pads, why] {
-        emit controllerChoiceAnswered(profile, id, status, choice, pads, why);
+    if (m_controllerDelayMs < 0)
+        return;                                 // a service that never answers
+    QTimer::singleShot(m_controllerDelayMs, this, [this, ask, profile, id, status, choice, pads, why] {
+        emit controllerChoiceAnswered(profile, id, status, choice, pads, why, ask);
     });
 }
 
@@ -355,6 +357,7 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_controllerPads.clear();
     m_resolutions.clear();
     m_failing.clear();
+    m_controllerDelayMs = 0;
     m_failingInstallation.clear();
     m_playWithSetDelayMs = 0;
     m_playWithDelayMs = 0;
@@ -975,6 +978,7 @@ QList<LibraryItem> MockLibraryBackend::gamesOf(const QString &profile) const
                 preferred = n;
         }
         LibraryItem game = members.at(preferred);
+        game.controllerChoice = !controllerPadsOfKind(game).isEmpty();
         game.id = it.key();
         game.confidence = members.size() < 2 ? QStringLiteral("single")
             : m_sameKey.contains(it.key()) ? QStringLiteral("id") : QStringLiteral("confirmed");

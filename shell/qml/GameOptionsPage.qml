@@ -17,6 +17,9 @@ import RuyaShell
 //       no A (a dimmed row shows Back only, ControlState.resolveHints, ADR-054).
 //  - Compatibility (a .play game Play starts from its .play copy, with a runner or a refusal): the stored runner
 //    choice's word (one Library1 RunnerChoice call while the row shows); Accept opens the Compatibility page.
+//  - Controller in this game (GameOptions.controller, RUY-2303): Automatic, Match my controller or Xbox, for the
+//    signed-in profile (ControllerChoice: its note says what the game sees and why). Stored at once; a running game
+//    keeps the pads it started with. An emulator's or a launcher's row counts for everything it starts.
 // Back (or Left) returns to the page below, whose focus is back on the button that opened this one (from the Store or
 // the Compatibility page, on the row that opened it). The same when the item stops qualifying while the page is open
 // (`noRows`: it has no row left): the page goes back by itself (RUY-1711).
@@ -102,6 +105,11 @@ Page {
         }
     }
 
+    readonly property ControllerChoice controller: ControllerChoice {
+        itemId: GameOptions.controller(page.item) ? page.itemId : ""
+        runPads: appId !== "" && page.appRunPads !== null ? page.appRunPads(appId) : ""
+    }
+
     Component.onCompleted: {
         if (lastTitle === "")
             lastTitle = itemTitle
@@ -178,6 +186,45 @@ Page {
             label: qsTr("Compatibility")
             value: page.runnerChoice !== "" ? RunnerText.choiceWord(page.runnerChoice) : ""
             onActivated: page.openRequested("playCompatibility", ({ id: page.itemId }))
+        }
+
+        // Which controller the game sees (RUY-2303).
+        ChoiceRow {
+            id: controllerRow
+            objectName: "gameControllerRow"
+            u: page.u
+            visible: page.controller.itemId !== ""
+            dimmed: page.controller.failed
+            label: qsTr("Controller in this game")
+            options: page.controller.options
+            onEdited: value => {
+                if (!page.controller.store(value))
+                    controllerRow.value = page.controller.value     // one store at a time: the row shows what holds
+            }
+            onBlocked: {                                            // dimmed: A says why, and asks again
+                Sfx.back()
+                Notifications.show(qsTr("Controller: the library isn't responding"), "warning")
+                page.controller.ask()
+            }
+        }
+        // The row shows the choice again after its own step (a refused store goes back).
+        Binding {
+            target: controllerRow
+            property: "value"
+            value: page.controller.failed ? "" : page.controller.value
+        }
+        SettingNote {
+            objectName: "gameControllerNote"
+            u: page.u
+            visible: controllerRow.visible && text !== ""
+            text: page.controller.note
+        }
+        SettingNote {
+            objectName: "gameControllerError"
+            u: page.u
+            visible: controllerRow.visible && text !== ""
+            text: page.controller.error
+            color: Theme.errorText
         }
     }
 

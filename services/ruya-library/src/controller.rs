@@ -140,6 +140,11 @@ pub fn app_of(items: &[Item], id: &str) -> Result<App, Status> {
     })
 }
 
+/// The console asks which controller `item` sees (the item record's `controller_choice`).
+pub fn has_choice(item: &Item) -> bool {
+    app_of(std::slice::from_ref(item), &item.id).is_ok()
+}
+
 fn kind_of(app: &str, item: &Item) -> Option<GameKind> {
     if app == STEAM_APP_ID || installation_for(app) == Installation::Image {
         return None;
@@ -235,6 +240,7 @@ mod tests {
         ];
         for (item, pads) in rows {
             let id = item.id.clone();
+            assert_eq!(has_choice(&item), pads.is_some(), "{id}");
             let decided = app_of(&[item], &id).map(|app| decide(None, app.package, app.kind));
             let wanted = pads.map(|pads| Decision {
                 pads,

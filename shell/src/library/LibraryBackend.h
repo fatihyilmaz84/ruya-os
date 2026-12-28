@@ -105,6 +105,9 @@ struct LibraryItem
     qlonglong lastPlayed = 0;              // unix seconds, 0 if unknown
     qlonglong added = 0;                   // unix seconds the library first saw it, 0 if unknown (RUY-1880)
 
+    // The console asks which controller the app Play starts sees (Library1 `controller_choice`, RUY-2303).
+    bool controllerChoice = false;
+
     // A .play app (RUY-852). The art map then also holds "logo", "card", "cover", "preview",
     // "trailer" and "poster" (the trailer's still) when the package has them.
     bool play = false;
@@ -187,6 +190,8 @@ struct LibraryItem
         for (const LibraryInstallation &i : installations)
             installs.append(i.toVariant());
         out.insert(QStringLiteral("installations"), installs);
+        if (controllerChoice)
+            out.insert(QStringLiteral("controllerChoice"), true);
         if (play) { // the keys of a .play app exist only for one; every other record is unchanged
             out.insert(QStringLiteral("play"), true);
             out.insert(QStringLiteral("genres"), genres);
@@ -401,8 +406,9 @@ public:
     virtual void setRunnerChoice(const QString &profile, const QString &id, const QString &choice) = 0;
     virtual void resolveRunner(const QString &id, const QString &choice) = 0;
     // RUY-2340: which controller the app sees ("auto", "match" or "xbox" for the profile). getControllerChoice answers with
-    // controllerChoiceAnswered, setControllerChoice with controllerChoiceSet. status as above, and "no_choice".
-    virtual void getControllerChoice(const QString &profile, const QString &id) = 0;
+    // controllerChoiceAnswered and the same `ask`, setControllerChoice with controllerChoiceSet. status as above, and
+    // "no_choice".
+    virtual void getControllerChoice(int ask, const QString &profile, const QString &id) = 0;
     virtual void setControllerChoice(const QString &profile, const QString &id, const QString &choice) = 0;
     // RUY-137: the profile's say over its games. Each answers with installationCallFinished (call is the
     // Library1 method name, status a Library1 status string); ItemsChanged follows a change of the list.
@@ -457,7 +463,7 @@ signals:
     // choice, pads ("match" or "xbox", what the next launch gives) and why ("player", "package" or "kind") are "" unless
     // status is "ok".
     void controllerChoiceAnswered(const QString &profile, const QString &id, const QString &status, const QString &choice,
-                                  const QString &pads, const QString &why);
+                                  const QString &pads, const QString &why, int ask);
     void controllerChoiceSet(const QString &profile, const QString &id, const QString &choice, const QString &status);
     // Library1 ControllerChoiceChanged.
     void controllerChoiceChanged(const QString &profile, const QString &id, const QString &choice);
