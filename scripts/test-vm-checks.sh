@@ -2578,7 +2578,7 @@ done
 #@@ section profiles-follow
 # follow (RUY-1275, ADR-045 amendment 2026-11-28): a fake Profiles1 whose broadcasts reach a fake
 # Notifications1 and a fake Platform1 (each re-reads both values on any signal it gets, as
-# ruya_profiles_client::follow does), and a fake journal of ruya-platform. FAKE_BUG drops one signal at
+# ruya_profiles_follow::follow does), and a fake journal of ruya-platform. FAKE_BUG drops one signal at
 # one follower (n_props, n_profiles, p_props, p_profiles, l_profiles). ruya-library's folder is
 # $RUYA_LIBRARY_STATE; library_no_file makes it answer ok and keep nothing.
 echo "vm-profiles-check.sh follow: each follower's missed signal fails"

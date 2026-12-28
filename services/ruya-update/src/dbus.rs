@@ -70,7 +70,7 @@ impl UpdateIface {
         };
         match bus.get_connection_unix_user(sender.clone().into()).await {
             Ok(0) => true,
-            Ok(_) => active_profile_is_admin(connection).await,
+            Ok(_) => ruya_profiles_client::active_is_admin(connection).await,
             Err(_) => false,
         }
     }
@@ -86,29 +86,6 @@ impl UpdateIface {
             });
         });
     }
-}
-
-async fn active_profile_is_admin(connection: &Connection) -> bool {
-    let Ok(proxy) = zbus::Proxy::new(
-        connection,
-        "org.ruyaos.Profiles1",
-        "/org/ruyaos/Profiles1",
-        "org.ruyaos.Profiles1",
-    )
-    .await
-    else {
-        return false;
-    };
-    let Ok(active) = proxy.get_property::<String>("ActiveProfile").await else {
-        return false;
-    };
-    let Ok(profiles) = proxy
-        .call::<_, _, Vec<(String, String, String, String, bool)>>("ListProfiles", &())
-        .await
-    else {
-        return false;
-    };
-    profiles.iter().any(|p| p.0 == active && p.3 == "admin")
 }
 
 type Dict = HashMap<String, OwnedVariant>;

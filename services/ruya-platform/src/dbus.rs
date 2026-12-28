@@ -731,7 +731,7 @@ pub async fn watch_names(connection: Connection, core: Shared) {
     eprintln!("ruya-platform: the bus closed, names are not followed");
 }
 
-/// Follows Profiles1 for as long as the bus is up (`ruya_profiles_client::follow`): every answer
+/// Follows Profiles1 for as long as the bus is up (`ruya_profiles_follow::follow`): every answer
 /// goes to the core, which drops what a removed profile had. Until it first answered nobody is a
 /// profile (every caller is refused). A change of the active profile is logged, as
 /// ruya-notifications does (`vm-profiles-check.sh follow` reads it: nothing on the bus shows it).
@@ -744,7 +744,7 @@ pub async fn watch_profiles<G: BusGameData>(
     core: Shared,
     read: async_channel::Sender<()>,
 ) {
-    ruya_profiles_client::follow(
+    ruya_profiles_follow::follow(
         &connection,
         "ruya-platform",
         PROFILES_RETRY,

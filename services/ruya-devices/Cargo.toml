@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+ruya-profiles-client = { path = "../ruya-profiles-client" }  # the one decoder of Profiles1's answers (RUY-2358)
 ruya-ids = { path = "../ruya-ids" }  # the one profile-id rule and profile user name (RUY-1008)
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"  # pw-dump output (wpctl/pw-dump child processes, no PipeWire bindings)

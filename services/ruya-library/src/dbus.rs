@@ -980,7 +980,7 @@ pub async fn follow_profiles(connection: &Connection) {
         }
     };
     let who = "ruya-library";
-    ruya_profiles_client::follow_directory(connection, who, PROFILES_RETRY, true, held, drop_gone)
+    ruya_profiles_follow::follow_directory(connection, who, PROFILES_RETRY, true, held, drop_gone)
         .await;
 }
 

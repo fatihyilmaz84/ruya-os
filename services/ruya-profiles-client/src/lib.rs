@@ -1,18 +1,14 @@
-//! A service's view of Profiles1 (`org.ruyaos.Profiles1`): which profiles and guests exist and
-//! which one is active, read once ([`fetch`]) or followed for as long as the bus is up
-//! ([`follow`]); or only who exists, for a service that may not read the active profile
-//! ([`follow_directory`], [`temporary_guests`]: ADR-062). The one copy of this client (RUY-1098):
-//! `ruya-notifications` and `ruya-platform` use the first two, `ruya-library` the others; what a
-//! service does with the answer stays its own.
+//! A service's view of Profiles1 (`org.ruyaos.Profiles1`), read once: which profiles and guests
+//! exist and which one is active. The one decoder of its answers (RUY-1098, RUY-2358); what a
+//! service does with them stays its own. Nothing here listens to a signal: following is
+//! `ruya-profiles-follow`, so a service that only asks needs no signal right (RUY-1437).
 
 use std::collections::BTreeSet;
-use std::future::Future;
-use std::time::Duration;
 
-use futures_lite::{Stream, StreamExt};
+use ruya_ids::valid_profile_id;
 use zbus::export::serde::de::DeserializeOwned;
+use zbus::Connection;
 use zbus::Type;
-use zbus::{Connection, MatchRule, Message, MessageStream};
 
 pub const NAME: &str = "org.ruyaos.Profiles1";
 pub const PATH: &str = "/org/ruyaos/Profiles1";
@@ -70,6 +66,70 @@ async fn call<R: DeserializeOwned + Type>(
         .deserialize()
 }
 
+/// One kept profile of ListProfiles: what a service reads of it. The reply is decoded here and
+/// nowhere else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Profile {
+    pub id: String,
+    /// "admin", "standard" or "guest".
+    pub role: String,
+    pub has_pin: bool,
+}
+
+impl Profile {
+    pub fn is_admin(&self) -> bool {
+        self.role == ADMIN
+    }
+}
+
+/// ListProfiles' row: id, display name, avatar colour, role, has PIN.
+type Row = (String, String, String, String, bool);
+
+/// The records of a ListProfiles answer. One whose id is outside the grammar `ruya-profiles` makes
+/// is left out (it could name no file, unit or Unix user). An answer of which no record is usable
+/// is an error, never "there are no profiles".
+fn records(rows: Vec<Row>) -> zbus::Result<Vec<Profile>> {
+    let answered = !rows.is_empty();
+    let profiles: Vec<Profile> = rows
+        .into_iter()
+        .filter_map(|(id, _, _, role, has_pin)| {
+            if !valid_profile_id(&id) {
+                eprintln!("Profiles1 ListProfiles: a record with the bad id {id:?} is left out");
+                return None;
+            }
+            Some(Profile { id, role, has_pin })
+        })
+        .collect();
+    if answered && profiles.is_empty() {
+        return Err(zbus::Error::Failure(
+            "no usable record in ListProfiles".into(),
+        ));
+    }
+    Ok(profiles)
+}
+
+/// The kept profiles (ListProfiles). Temporary guests are not among them ([`temporary_guests`]).
+pub async fn profiles(connection: &Connection) -> zbus::Result<Vec<Profile>> {
+    records(call(connection, "ListProfiles").await?)
+}
+
+/// The active profile's id, "" for nobody.
+pub async fn active_profile(connection: &Connection) -> zbus::Result<String> {
+    let proxy = zbus::Proxy::new(connection, NAME, PATH, NAME).await?;
+    proxy.get_property("ActiveProfile").await
+}
+
+/// Whether the active profile is an admin. Without an answer it is not.
+pub async fn active_is_admin(connection: &Connection) -> bool {
+    let Ok(active) = active_profile(connection).await else {
+        return false;
+    };
+    let Ok(all) = profiles(connection).await else {
+        return false;
+    };
+    all.iter().any(|p| p.id == active && p.is_admin())
+}
+
 /// The ids of the live temporary guests (ListGuests).
 pub async fn temporary_guests(connection: &Connection) -> zbus::Result<Vec<String>> {
     let guests: Vec<(String, String, u32)> = call(connection, "ListGuests").await?;
@@ -78,171 +138,19 @@ pub async fn temporary_guests(connection: &Connection) -> zbus::Result<Vec<Strin
 
 /// Who exists: ListProfiles with ListGuests. An error when either does not answer: half a
 /// directory would name a live guest (or every profile) as gone.
-async fn directory(connection: &Connection) -> zbus::Result<Directory> {
-    let profiles: Vec<(String, String, String, String, bool)> =
-        call(connection, "ListProfiles").await?;
+pub async fn directory(connection: &Connection) -> zbus::Result<Directory> {
+    let all = profiles(connection).await?;
     let guests = temporary_guests(connection).await?;
     Ok(Directory::of(
-        profiles.iter().map(|p| (p.0.as_str(), p.3.as_str())),
+        all.iter().map(|p| (p.id.as_str(), p.role.as_str())),
         guests.iter().map(String::as_str),
     ))
 }
 
 /// Profiles1's active profile (`""` for nobody) and its directory (ListProfiles with ListGuests).
 pub async fn fetch(connection: &Connection) -> zbus::Result<(String, Directory)> {
-    let proxy = zbus::Proxy::new(connection, NAME, PATH, NAME).await?;
-    let active: String = proxy.get_property("ActiveProfile").await?;
+    let active = active_profile(connection).await?;
     Ok((active, directory(connection).await?))
-}
-
-/// Profiles1's signal `member` of `interface`.
-async fn signal(
-    connection: &Connection,
-    interface: &'static str,
-    member: &'static str,
-) -> zbus::Result<MessageStream> {
-    let rule = MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender(NAME)
-        .path(PATH)
-        .interface(interface)
-        .member(member)
-        .build()?;
-    MessageStream::for_match_rule(rule, connection, None).await
-}
-
-/// What says that the directory may have changed: ProfilesChanged (profiles and guests made or
-/// removed), and Profiles1's name changing its owner.
-async fn directory_changes(
-    connection: &Connection,
-) -> zbus::Result<impl Stream<Item = zbus::Result<Message>> + Unpin> {
-    let owner = MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender("org.freedesktop.DBus")
-        .member("NameOwnerChanged")
-        .arg(0, NAME)
-        .build()?;
-    let changed = signal(connection, NAME, "ProfilesChanged").await?;
-    let owner = MessageStream::for_match_rule(owner, connection, None).await?;
-    Ok(changed.or(owner))
-}
-
-/// Follows Profiles1 for as long as the bus is up: reads it now and again on its ActiveProfile
-/// change, ProfilesChanged (profiles and guests made or removed) and its name coming back, and
-/// hands each answer to `apply(active, directory)`. While Profiles1 does not answer it is asked every
-/// `retry`; the caller never exits for it. `answering` is whether it answered last (a change is
-/// logged as `who`, once each way). Returns when the bus closes.
-pub async fn follow<F, Fut>(
-    connection: &Connection,
-    who: &str,
-    retry: Duration,
-    answering: bool,
-    mut apply: F,
-) where
-    F: FnMut(String, Directory) -> Fut,
-    Fut: Future<Output = ()>,
-{
-    let changes = async {
-        let active = signal(
-            connection,
-            "org.freedesktop.DBus.Properties",
-            "PropertiesChanged",
-        )
-        .await?;
-        Ok(active.or(directory_changes(connection).await?))
-    }
-    .await;
-    let read = || fetch(connection);
-    let apply = |(active, dir)| apply(active, dir);
-    follow_answers(who, "Profiles1", retry, answering, changes, read, apply).await;
-}
-
-/// [`follow`] without the active profile, for a service that keeps something per profile and drops
-/// what belongs to nobody (ADR-062): ListProfiles and ListGuests now and again on ProfilesChanged
-/// and on the name coming back. It reads no property and follows no PropertiesChanged.
-///
-/// `held` says, before each read, whose state the service holds; `apply` gets that with the answer.
-/// Only what was held before the read may be dropped: a profile made between the two calls is in
-/// neither list, and what it stored meanwhile must stay. `apply` gets whole answers only: no
-/// answer, an error or one list of the two never reaches it.
-pub async fn follow_directory<H, HFut, T, F, Fut>(
-    connection: &Connection,
-    who: &str,
-    retry: Duration,
-    answering: bool,
-    held: H,
-    mut apply: F,
-) where
-    H: Fn() -> HFut,
-    HFut: Future<Output = T>,
-    F: FnMut(T, Directory) -> Fut,
-    Fut: Future<Output = ()>,
-{
-    let changes = directory_changes(connection).await;
-    let read = || async {
-        let before = held().await;
-        Ok((before, directory(connection).await?))
-    };
-    let apply = |(before, dir)| apply(before, dir);
-    follow_answers(who, "Profiles1", retry, answering, changes, read, apply).await;
-}
-
-/// The loop of [`follow`] and [`follow_directory`], also for what a service keeps in line with
-/// another service (`service`, its name in the log): `read` now and again on each of `changes`, each
-/// good answer to `apply`; every `retry` while there is none.
-pub async fn follow_answers<S, T, R, RFut, F, Fut>(
-    who: &str,
-    service: &str,
-    retry: Duration,
-    mut answering: bool,
-    changes: zbus::Result<S>,
-    read: R,
-    mut apply: F,
-) where
-    S: Stream<Item = zbus::Result<Message>> + Unpin,
-    R: Fn() -> RFut,
-    RFut: Future<Output = zbus::Result<T>>,
-    F: FnMut(T) -> Fut,
-    Fut: Future<Output = ()>,
-{
-    let mut changes = match changes {
-        Ok(changes) => changes,
-        Err(err) => return eprintln!("{who}: cannot follow {service}: {err}"),
-    };
-    loop {
-        // Read after the streams are set up, so no change is missed in between.
-        match read().await {
-            Ok(answer) => {
-                if !answering {
-                    eprintln!("{who}: {service} answers again");
-                }
-                answering = true;
-                apply(answer).await;
-            }
-            Err(err) => {
-                if answering {
-                    eprintln!(
-                        "{who}: {service} not readable, asking again every {} s: {err}",
-                        retry.as_secs()
-                    );
-                }
-                answering = false;
-            }
-        }
-        let next = async { changes.next().await.is_some() };
-        let up = if answering {
-            next.await
-        } else {
-            futures_lite::future::or(next, async {
-                async_io::Timer::after(retry).await;
-                true
-            })
-            .await
-        };
-        if !up {
-            return eprintln!("{who}: the bus closed, {service} is not followed");
-        }
-    }
 }
 
 #[cfg(test)]
@@ -266,5 +174,47 @@ mod tests {
         );
         assert_eq!(dir.guest_role, set(&["p3"]), "but it has the guest role");
         assert_eq!(Directory::of([], []), Directory::default());
+    }
+
+    fn row(id: &str, role: &str) -> Row {
+        (
+            id.to_owned(),
+            format!("Name of {id}"),
+            "#112233".to_owned(),
+            role.to_owned(),
+            true,
+        )
+    }
+
+    fn ids(rows: Vec<Row>) -> Vec<String> {
+        records(rows).unwrap().into_iter().map(|p| p.id).collect()
+    }
+
+    #[test]
+    fn list_profiles_rows_become_ids() {
+        let listed = ids(vec![
+            row("p1", "admin"),
+            row("p2", "standard"),
+            row("guest", "guest"),
+        ]);
+        assert_eq!(listed, ["p1", "p2", "guest"]);
+    }
+
+    #[test]
+    fn rows_with_a_bad_id_are_dropped() {
+        let listed = ids(vec![
+            row("p1", "admin"),
+            row("", "standard"),
+            row("p 2", "standard"),
+            row("../root", "standard"),
+            row("p;id", "standard"),
+        ]);
+        assert_eq!(listed, ["p1"]);
+        assert!(ids(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn an_answer_with_no_usable_record_is_no_empty_list() {
+        assert!(records(vec![row("", "admin"), row("p 2", "standard")]).is_err());
     }
 }

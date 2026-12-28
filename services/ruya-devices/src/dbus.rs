@@ -2286,26 +2286,17 @@ async fn callers(connection: &Connection, header: &Header<'_>) -> (Option<u32>, 
 /// The active profile's id ("" when nobody is signed in) and every profile, as Profiles1 has them
 /// (the same questions `ruya-update` asks); `None` without an answer.
 async fn profiles(connection: &Connection) -> Option<(String, Vec<Profile>)> {
-    let proxy = zbus::Proxy::new(
-        connection,
-        "org.ruyaos.Profiles1",
-        "/org/ruyaos/Profiles1",
-        "org.ruyaos.Profiles1",
-    )
-    .await
-    .ok()?;
-    let all = proxy
-        .call::<_, _, Vec<(String, String, String, String, bool)>>("ListProfiles", &())
-        .await
-        .ok()?;
+    let all = ruya_profiles_client::profiles(connection).await.ok()?;
     if all.is_empty() {
         return Some((String::new(), Vec::new()));
     }
-    let active = proxy.get_property::<String>("ActiveProfile").await.ok()?;
-    let own = |(id, _, _, role, has_pin): (String, String, String, String, bool)| Profile {
-        id,
-        admin: role == "admin",
-        has_pin,
+    let active = ruya_profiles_client::active_profile(connection)
+        .await
+        .ok()?;
+    let own = |p: ruya_profiles_client::Profile| Profile {
+        admin: p.is_admin(),
+        id: p.id,
+        has_pin: p.has_pin,
     };
     Some((active, all.into_iter().map(own).collect()))
 }
