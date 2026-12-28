@@ -335,7 +335,7 @@ Item {
             const value = findChild(row, "value")
             // TR at 200 % with a 10 % edge: the name is longer than the whole row; a higher row would end under the shade.
             const longer = data.lang === "tr" && data.scale === 200 && data.edge === 0.1
-            tryVerify(() => (longer || !label.truncated) && findChild(row, "arrowLeft").mapToItem(row, 0, 0).x >= 0, 2000, "the name is whole: " + label.width)
+            tryVerify(() => (longer || !label.truncated) && label.width > 0 && findChild(row, "arrowLeft").mapToItem(row, 0, 0).x >= 0, 2000, "the name is whole: " + label.width)
             const over = value.mapToItem(row, 0, 0).y
             verify(over >= 0 && over + value.height <= row.height + 0.5, "the stepper stands in the row")
             Storage.mockReset()
