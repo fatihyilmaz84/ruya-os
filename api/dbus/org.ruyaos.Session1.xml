@@ -110,8 +110,9 @@
   parent's app_id; the shell reads ListRunning again when AppStarted names an instance it does not
   know (a game started inside Steam's own UI becomes a child too). An app LaunchItem started to
   play a ROM (ADR-048 A13.3, RUY-1414) has `item` "rom:<entry-id>" and `parent` "": it is no child,
-  its play time and now-playing name the ROM; one taken over after a restart of the service is its
-  app's own item again (the ROM is not recorded outside the service's memory). Every other instance
+  its play time and now-playing name the ROM, also after a restart of the service: its unit's
+  Description keeps the item (RUY-1640) and the service that takes it over reads it back; only a
+  unit whose Description names no item is its app's own item again. Every other instance
   has `item` "flatpak:<app_id>" and `parent` "". Built: the keys, LaunchItem for Flatpak items, the ledger's
   `item`, Steam children (RUY-1052: a game's scope is told by the Steam app ids of its sandbox's
   top process, read as the profile user; a child is "running" from its first scope, adopted games
