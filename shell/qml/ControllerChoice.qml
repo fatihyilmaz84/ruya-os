@@ -42,7 +42,8 @@ QtObject {
            { value: "match", label: qsTr("Match my controller") },
            { value: "xbox", label: qsTr("Xbox") }]
 
-    // What the game sees at its next start, who decided when the player did not, and that a running game keeps its own.
+    // What the game sees at its next start and who decided when the player did not. While it runs with other pads, only
+    // what it sees and that the change counts from the next start: nothing else matters then.
     readonly property string sees: pads === "match"
         ? (runsGames ? qsTr("Its games see a PlayStation controller as PlayStation when they can. For now, other controllers are seen as Xbox.")
                      : qsTr("The game sees a PlayStation controller as PlayStation when it can. For now, other controllers are seen as Xbox."))
@@ -57,7 +58,8 @@ QtObject {
     readonly property string later: runPads !== "" && pads !== "" && runPads !== pads
         ? (runsGames ? qsTr("The change counts the next time it starts.") : qsTr("The change counts the next time the game starts."))
         : ""
-    readonly property string note: loaded && saving === "" ? [sees, buttons, decidedBy, later].filter(t => t !== "").join(" ") : ""
+    readonly property string note: !loaded || saving !== "" ? ""
+        : (later !== "" ? [sees, later] : [sees, buttons, decidedBy]).filter(t => t !== "").join(" ")
     readonly property string error: refused ? qsTr("The choice could not be saved. Try again.") : ""
 
     // One question per event-loop turn (callers use Qt.callLater): a new list can also change the app.

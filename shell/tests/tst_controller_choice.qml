@@ -333,7 +333,7 @@ Item {
             Library.mockSetControllerPads(tc.duck, "match")
             open(tc.duck)
             compare(note(), "Its games see a PlayStation controller as PlayStation when they can. For now, other "
-                    + "controllers are seen as Xbox. Chosen by its maker. The change counts the next time it starts.")
+                    + "controllers are seen as Xbox. The change counts the next time it starts.")
         }
 
         // Down from the row above: the pane scrolls on to the note, also where the screen has room for two rows only.
@@ -348,52 +348,95 @@ Item {
             const view = find("gameOptionsBody").viewport
             return foot <= find("hintShade").mapToItem(tc.shell, 0, 0).y + 0.5 && row().mapToItem(view, 0, 0).y >= -0.5
         }
-        // Matching pads and a Windows game, with who chose (the package asks, the game does not run) or with the next
-        // start (the player chooses while it runs with Xbox pads). Not held here, because it does not fit (RUY-2303, open):
-        // that second note in Turkish, and all four sentences in either language ("longest" in the screenshots).
-        function test_a_long_note_is_in_view_at_200_percent_data() {
-            const trMatch = "Oyun, mümkün olduğunda PlayStation kontrolcüsünü PlayStation olarak görür. Şimdilik diğer "
-                          + "kontrolcüler Xbox olarak görünür. Windows oyunları yine de Xbox düğmelerini gösterebilir."
-            return [
-                { tag: "en-maker", lang: "en", running: false, note: tc.matches + " " + tc.windows + " Chosen by the game's maker." },
-                { tag: "tr-maker", lang: "tr", running: false, note: trMatch + " Oyunun yapımcısı seçti." },
-                { tag: "en-running", lang: "en", running: true, note: tc.matches + " " + tc.windows + " " + tc.nextStart }
-            ]
+        // The whole note is in the pane's view, so above the hint shade, with its row in view too.
+        function noteWhole() {
+            const view = find("gameOptionsBody").viewport
+            const text = find("gameControllerNote")
+            return noteClear() && text.visible && text.mapToItem(view, 0, text.height).y <= view.height + 0.5
         }
-        function test_a_long_note_is_in_view_at_200_percent(data) {
+
+        // Every note the page can show, for a Windows game, a Linux game and an emulator: matching or Xbox pads, decided
+        // by the kind, the package or the player, the app not running or running with the other pads.
+        function test_every_note_is_whole_at_200_percent_data() {
+            const words = {
+                en: { match: tc.matches, xbox: tc.xbox, windows: tc.windows, maker: "Chosen by the game's maker.",
+                      kind: tc.byKind, next: tc.nextStart,
+                      itsMatch: "Its games see a PlayStation controller as PlayStation when they can. For now, other controllers are seen as Xbox.",
+                      itsXbox: "Its games see an Xbox controller.", itsMaker: "Chosen by its maker.",
+                      itsKind: "Chosen for this kind of app.", itsNext: "The change counts the next time it starts." },
+                tr: { match: "Oyun, mümkün olduğunda PlayStation kontrolcüsünü PlayStation olarak görür. Şimdilik diğer kontrolcüler Xbox olarak görünür.",
+                      xbox: "Oyun bir Xbox kontrolcüsü görür.",
+                      windows: "Windows oyunları yine de Xbox düğmelerini gösterebilir.",
+                      maker: "Oyunun yapımcısı seçti.", kind: "Bu tür oyunlar için seçildi.",
+                      next: "Değişiklik, oyunun bir sonraki açılışında geçerli olur.",
+                      itsMatch: "Oyunları, mümkün olduğunda PlayStation kontrolcüsünü PlayStation olarak görür. Şimdilik diğer kontrolcüler Xbox olarak görünür.",
+                      itsXbox: "Oyunları bir Xbox kontrolcüsü görür.", itsMaker: "Geliştiricisi tarafından seçildi.",
+                      itsKind: "Bu tür uygulamalar için seçildi.",
+                      itsNext: "Değişiklik, bir sonraki açılışında geçerli olur." }
+            }
+            const apps = [
+                { name: "windows", id: tc.hopper, scenario: "play", windows: true, emulator: false, byKind: "xbox" },
+                { name: "linux", id: tc.racer, scenario: "play", windows: false, emulator: false, byKind: "match" },
+                { name: "emulator", id: tc.duck, scenario: "playwith", windows: false, emulator: true, byKind: "xbox" }
+            ]
+            const rows = []
+            for (const lang of ["en", "tr"]) {
+                const w = words[lang]
+                for (const app of apps) {
+                    for (const by of ["kind", "package", "player"]) {
+                        for (const pads of by === "kind" ? [app.byKind] : ["match", "xbox"]) {
+                            for (const running of [false, true]) {
+                                const its = key => w[app.emulator ? "its" + key[0].toUpperCase() + key.slice(1) : key]
+                                const said = [its(pads)]
+                                if (running) {
+                                    said.push(its("next"))
+                                } else {
+                                    if (pads === "match" && app.windows)
+                                        said.push(w.windows)
+                                    if (by !== "player")
+                                        said.push(its(by === "kind" ? "kind" : "maker"))
+                                }
+                                rows.push({ tag: [lang, app.name, by, pads, running ? "running" : "idle"].join("-"), lang: lang,
+                                            id: app.id, scenario: app.scenario, by: by, pads: pads, running: running,
+                                            note: said.join(" ") })
+                            }
+                        }
+                    }
+                }
+            }
+            return rows
+        }
+        function test_every_note_is_whole_at_200_percent(data) {
             host.width = 1920
             host.height = 1080
             DeviceSettings.language = data.lang
             Display.setUiScale(200)
             tryCompare(Theme, "uiScale", 2)
-            start("play")
-            if (data.running) {
-                Library.launch(tc.hopper)
+            start(data.scenario)
+            if (data.running) {                             // it starts with the other pads
+                choose(data.id, data.pads === "match" ? "xbox" : "match")
+                Library.launch(data.id)
                 tryCompare(launchedSpy, "count", 1, 3000)
                 tryVerify(() => Session.running.length === 1)
                 tc.shell.endLaunch(true)
-                choose(tc.hopper, "match")
-            } else {
-                Library.mockSetControllerPads(tc.hopper, "match")
             }
-            open(tc.hopper)
-            reach()
+            if (data.by === "package")
+                Library.mockSetControllerPads(data.id, data.pads)
+            choose(data.id, data.by === "player" ? data.pads : "auto")
+            open(data.id)
+            if (find("gameCompatRow").visible)
+                reach()
+            tryVerify(() => row().activeFocus, 2000)
             tryVerify(() => note() === data.note, 2000, note())
-            tryVerify(() => noteClear(), 2000)
+            tryVerify(() => noteWhole(), 2000)
             tryCompare(row(), "opacity", 1)
         }
 
-        // The longest note a game has adds the next start: the game runs with the pads of its kind, then its package asks
-        // for matching ones.
+        // The longest note left: matching pads, a Windows game and who chose (the package asks for them).
         function openLongest() {
-            Library.launch(tc.hopper)
-            tryCompare(launchedSpy, "count", 1, 3000)
-            tryVerify(() => Session.running.length === 1)
-            tc.shell.endLaunch(true)
             Library.mockSetControllerPads(tc.hopper, "match")
             open(tc.hopper)
             reach()
-            tryVerify(() => find("page_gameOptions").controller.later !== "", 2000)
         }
 
         // ---- Screenshots (dev.ps1 shots) ----
@@ -451,6 +494,7 @@ Item {
         function test_zz_screenshots_longest(data) {
             startShots(data, "play")
             openLongest()
+            tryVerify(() => noteWhole(), 2000)
             shot("longest", data)
         }
 
