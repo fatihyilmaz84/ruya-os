@@ -25,10 +25,16 @@
 //! [`previous_ref`] and prunes the repo to its refs; a rollback checks that ref out and sends the
 //! copy through the re-commit, then deletes the ref. A removal deletes both refs of the app.
 //!
+//! **What a cut leaves** (RUY-2423): [`Commit::clean_repo`], run after the start-up reconcile,
+//! deletes the refs of apps that are not deployed. A prune that was cut leaves no ref to notice,
+//! so the marker [`Paths::unpruned`] is written before refs are deleted or moved and goes after a
+//! good prune.
+//!
 //! The command lines are pure functions with host tests; [`FlatpakCommit`] runs them through a
 //! [`Runner`] (the real one on Linux; a recording one in the tests).
 
 use crate::core::deps::{Commit, CommitError, CommitRequest, RecommitRequest};
+use crate::core::reconcile::plain_id;
 use crate::core::status::Phase;
 use ruya_play_format::limits::{windows_runner, I386_LIB_DIR, ROOT_FILES};
 use ruya_play_format::manifest::{english, Manifest};
@@ -268,6 +274,8 @@ pub struct Paths {
     pub key_id: PathBuf,
     /// The device key's public part, imported into the remote.
     pub public_key: PathBuf,
+    /// The marker: a prune of the repo is still owed.
+    pub unpruned: PathBuf,
 }
 
 impl Paths {
@@ -278,6 +286,7 @@ impl Paths {
             gnupg: root.join("gnupg"),
             key_id: root.join("device-key.id"),
             public_key: root.join("device-key.gpg"),
+            unpruned: root.join("state").join("repo-unpruned"),
         }
     }
 }
@@ -513,6 +522,21 @@ pub fn keep_ref(paths: &Paths, id: &str, checksum: &str) -> Vec<String> {
         &format!("--create={}", previous_ref(id)),
         checksum,
     ])
+}
+
+/// Every ref of the repo, one per line.
+pub fn list_refs(paths: &Paths) -> Vec<String> {
+    v(&["ostree", "refs", &format!("--repo={}", s(&paths.repo))])
+}
+
+/// The package id of a ref the commit or an update made ([`app_ref`], [`previous_ref`]); `None`
+/// for a ref of any other form.
+pub fn ref_id(name: &str) -> Option<&str> {
+    let app = match name.strip_prefix("app/") {
+        Some(rest) => rest.strip_suffix(&format!("/{ARCH}/{BRANCH}"))?,
+        None => name.strip_prefix(PREVIOUS_REFS)?.strip_prefix('/')?,
+    };
+    app.strip_prefix("play.").filter(|id| plain_id(id))
 }
 
 /// Delete `refs` from the repo.
@@ -974,8 +998,8 @@ impl Commit for FlatpakCommit {
         if let Err(e) = self.runner.run(&reset_override(id)) {
             eprintln!("ruya-play: resetting the override of play.{id} failed: {e}");
         }
-        // Its builds in the repo go too (RUY-1245); left behind they only cost space, and the next
-        // install of the id replaces both refs.
+        // Its builds in the repo go too (RUY-1245); what fails or is cut here is finished at the
+        // next start ([`Commit::clean_repo`]).
         self.forget_refs(id, &[app_ref(id), previous_ref(id)]);
         Ok(())
     }
@@ -999,6 +1023,7 @@ impl Commit for FlatpakCommit {
             self.forget_refs(id, &[previous_ref(id)]);
             return Ok(false);
         }
+        self.owe_prune();
         self.run(keep_ref(&self.paths, id, &checksum))?;
         self.prune_repo();
         Ok(true)
@@ -1015,30 +1040,75 @@ impl Commit for FlatpakCommit {
     }
 
     fn drop_previous(&self, id: &str) -> Result<(), CommitError> {
-        self.run(delete_refs(&self.paths, &[previous_ref(id)]))?;
-        self.prune_repo();
-        Ok(())
+        self.delete_and_prune(&[previous_ref(id)])
+    }
+
+    fn clean_repo(&self, deployed: &dyn Fn(&str) -> bool) -> Result<Vec<String>, CommitError> {
+        if !self.paths.repo.join("config").is_file() {
+            return Ok(Vec::new());
+        }
+        let gone: Vec<String> = self
+            .run(list_refs(&self.paths))?
+            .lines()
+            .map(str::trim)
+            .filter(|name| ref_id(name).is_some_and(|id| !deployed(id)))
+            .map(str::to_string)
+            .collect();
+        if !gone.is_empty() || self.paths.unpruned.exists() {
+            self.delete_and_prune(&gone)?;
+        }
+        Ok(gone)
     }
 }
 
 impl FlatpakCommit {
-    /// Prune the repo to its refs; a failure is logged (it only costs space until the next prune).
+    /// Write the marker [`Paths::unpruned`] before refs go or move. A failure is logged and stops
+    /// nothing: on a full disk the deletion is what frees the space.
+    fn owe_prune(&self) {
+        let written = self
+            .paths
+            .unpruned
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| ruya_fs::write_atomic(&self.paths.unpruned, b""));
+        if let Err(e) = written {
+            eprintln!("ruya-play: marking the repo for a prune failed: {e}");
+        }
+    }
+
+    /// Prune the repo to its refs, then drop the marker; a failure is logged and the marker
+    /// stays, so the next start prunes.
     fn prune_repo(&self) {
         if let Err(e) = self.runner.run(&prune(&self.paths)) {
             eprintln!(
                 "ruya-play: pruning {} failed: {e}",
                 self.paths.repo.display()
             );
+            return;
         }
+        match std::fs::remove_file(&self.paths.unpruned) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                eprintln!("ruya-play: removing the prune marker failed: {e}")
+            }
+            _ => {}
+        }
+    }
+
+    /// Delete `refs` (none: only the prune a cut left) and prune.
+    fn delete_and_prune(&self, refs: &[String]) -> Result<(), CommitError> {
+        self.owe_prune();
+        if !refs.is_empty() {
+            self.run(delete_refs(&self.paths, refs))?;
+        }
+        self.prune_repo();
+        Ok(())
     }
 
     /// Delete `refs` and prune, logging a failure.
     fn forget_refs(&self, id: &str, refs: &[String]) {
-        match self.runner.run(&delete_refs(&self.paths, refs)) {
-            Ok(_) => self.prune_repo(),
-            Err(e) => {
-                eprintln!("ruya-play: dropping the builds of play.{id} from the repo failed: {e}")
-            }
+        if let Err(e) = self.delete_and_prune(refs) {
+            let (CommitError::NoSpace(e) | CommitError::NoNetwork(e) | CommitError::Failed(e)) = e;
+            eprintln!("ruya-play: dropping the builds of play.{id} from the repo failed: {e}")
         }
     }
 }

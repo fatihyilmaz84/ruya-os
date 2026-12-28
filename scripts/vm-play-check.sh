@@ -44,7 +44,10 @@
 #          package installs again, and the shell-less cleanup leaves nothing behind. RUY-923: the
 #          sample asks for the network; an admin withdraws it (Store1 WithdrawPermission, an override
 #          in /var/lib/flatpak/overrides), and the removal drops that override too (`flatpak
-#          override --system --show` is empty) so the reinstall starts with nothing withdrawn
+#          override --system --show` is empty) so the reinstall starts with nothing withdrawn. RUY-2423:
+#          then the sample is updated, both refs of an id that is not installed are planted in the repo
+#          and ruya-play is restarted: the planted refs are gone, no prune is owed, the sample keeps
+#          both its refs and rolls back
 #   rollback RUY-1245: install the sample asking for the network (developer mode, from incoming/), then
 #          its next build (bumpbuild: payload/hello-game changed) over it. Before the update GetPrevious
 #          is no-previous; after it GetPrevious names the first build, the local repo
@@ -1518,6 +1521,32 @@ PY
     else
         ok "the reinstall starts with nothing withdrawn"
     fi
+    leftover_checks
+}
+
+# RUY-2423: what a cut Remove or a failed install leaves (refs in the service's repo whose app is not
+# deployed) goes at the next start of ruya-play; the installed sample keeps its builds and rolls back.
+leftover_checks() {
+    local gone="${appid}_leftover" app="/var/lib/flatpak/app/play.$appid/current/active/files" b1 commit got t st jst job
+    b1="$(build_in "$app/play.json")"
+    bump_build "$work/remove.play.zip" "$work/remove-next.play.zip" hello-game 'remove check: the next build' >/dev/null || { bad "bump_build: no next build of the sample"; return; }
+    install -m 0600 "$work/remove-next.play.zip" "$state/incoming/vm-play-check-next.play.zip"
+    got="$(install_wait "$state/incoming/vm-play-check-next.play.zip")"
+    [ "$got" = ok ] || { bad "the next build of the sample: $got"; return; }
+    commit="$(deployed_commit "$appid")"
+    ostree refs --repo="$repo" --create="app/play.$gone/x86_64/stable" "$commit" \
+        && ostree refs --repo="$repo" --create="ruyaos/previous/play.$gone" "$commit" \
+        || { bad "no refs could be planted in $repo"; return; }
+    [ -n "$(refs_of "$gone")" ] && ok "refs of an app that is not installed are planted" || bad "the planted refs are not listed"
+    t="$(date '+%Y-%m-%d %H:%M:%S')"
+    systemctl restart ruya-play.service || { bad "ruya-play.service did not restart"; return; }
+    # Logged once the clean-up is over, its prune included.
+    wait_play_log "$t" "^ruya-play: dropped ruyaos/previous/play\.$gone:" 180
+    [ -z "$(refs_of "$gone")" ] && ok "the start dropped the refs of the app that is not installed" || bad "refs after the restart: '$(refs_of "$gone")'"
+    [ ! -e "$state/state/repo-unpruned" ] && ok "no prune is owed" || bad "the prune marker is still there"
+    [ "$(refs_of "$appid")" = "app/play.$appid/x86_64/stable ruyaos/previous/play.$appid" ] && ok "the installed sample keeps both its refs" || bad "the sample's refs after the restart: '$(refs_of "$appid")'"
+    read -r st jst job <<< "$(rollback_wait "play.$appid")"
+    [ "$st $jst" = "ok ok" ] && [ "$(build_in "$app/play.json")" = "$b1" ] && ok "the installed sample still rolls back to build $b1" || bad "the rollback after the clean-up: $st $jst, build $(build_in "$app/play.json")"
 }
 
 # --- rollback (RUY-1245) ----------------------------------------------------------------------------------
