@@ -1590,6 +1590,50 @@ Consequences: exFAT, FAT and NTFS drives only. Whoever holds the drive can chang
       - *Nobody knows* what is open after ruya-platform restarted: HeldOpen is empty then, and GameData1 drops the marks that one made. So such a move is not refused. The game that runs loses nothing, as its files stay open; a mark nobody could end would keep a game where it is until the next start of the console.
       - `unavailable` also when none of the games can be moved now (CountMove's `entries` 0).
 
+**A43. Arcade sets: the zip stays whole** (answers RUY-1887; amends A10.6, A11.6, A11.7, A16.6, A20.1, A20.4, A28.3 and ADR-039 amendment 2; wins where they differ). *Accepted (architect, 2026-12-28)*
+
+*Context.* An arcade game is a zip of chip dumps that the emulator needs whole, under its set name (`outrun.zip`). The import unpacks every zip. A zip's own sha1 changes when it is zipped again.
+
+1. **The list.** `ruya-romfetch` fetches one more file from libretro-database (CC-BY-SA-4.0, fetched and never shipped, attributed as A14.2 says): `metadat/mame/MAME 2016 XML (Arcade Only).xml`.
+   - It becomes a bounded set table: set name, title, parent, BIOS, device sets, source file, each ROM's size and CRC32, each CHD's sha1.
+   - The parser streams and expands no entity except XML's five. Source at most 64 MiB, 65,536 sets, 262,144 ROM rows, table 16 MiB. The request has its own time limit.
+   - It is fetched once, when a scan first meets a zip that looks like a set (point 3), and only with the artwork setting on. Nothing about the files is sent.
+2. **A known set.** A zip is a set when both hold: its name without `.zip` is a set in the table, and at least half of its files match, by size and CRC32, ROMs of that set, its parent, its clones or the sets it needs. The helper reads this from the zip's directory, at scan and at import, before the unpack rule. The table reaches it as a read-only descriptor. The name alone never decides.
+3. **Not sure.** A zip looks like a set when its name is `[a-z0-9_]{1,16}`, it holds no set descriptor and no file that is a game by its extension, it does not hold exactly one Unchecked file, and its files are not all `.wav` (samples).
+   - If the table does not know it, or there is no table, the scan counts it in one row of its own: "N zip files may be arcade games". The row is off by default.
+   - The player answers once per import. Yes files them whole under `arcade`, titled by set name. No leaves them on the drive.
+   - When the table arrives later, the helper's `check` looks at them again and gives them their title and system.
+4. **Whole and refused.** A set is filed as the zip that arrived.
+   - The helper still reads every file in it (A11.5's limits, the CRC check). Damage refuses the set.
+   - A 7z set is refused as `set-7z` until the helper can write it as a zip. Samples stay on the drive.
+   - BIOS and device sets stay on the drive while owner decision (a) stands.
+5. **Identity.** A set's sha1 is the SHA-1 of this text: `ruya-set-1`, the set name, then the distinct lines `rom <sha1>` (one per non-empty file, of its unpacked bytes) and `chd <sha1>` (point 8), sorted, each line ending in LF.
+   - It is the record's `hashes.sha1`, so `rom.<sha1>`, the `hash` scope and `requires.rom` `dumps[].sha1` name a set with no new field. `members` keep the zip file's own sha1.
+   - Zipping again, or renaming files inside, changes nothing. One function computes it, for the helper and for `ruya-pack rom-hash <zip>`.
+   - The index also keeps the set name and a second hash over the CRC32 and size lines, so a scan can predict duplicates.
+   - *Residual:* the mover confirms the zip's bytes, but the set's identity is the helper's word, because gamedata opens no archive. A wrong one can only hand an app other bytes the player imported, read only.
+6. **Duplicates and versions.** Same identity: a duplicate. Same set name with other contents (split and non-merged, or another MAME version): both stay, and the import deletes nothing. A merged set is one entry, its parent's game; its clones are not listed. A clone in its own zip is its own game.
+7. **What a set needs.** The table names a set's parent, BIOS and devices. `OpenRom` of a set returns its own files first, then those of the needed sets the collection has, looked up at that moment, so import order does not matter.
+   - If two entries have a needed name, the newest is taken.
+   - The one consent for the game covers them, read only, because the game cannot run without them. They do not appear in the app's `ListRoms`. The held-open record names them, so Delete and Eject see them.
+   - A missing parent is shown in the ROM Manager ("Needs <title>") and does not block Play.
+8. **CHDs.** A `.chd` belongs to a set when its folder has the set's name and its header's sha1 is one the table lists for that set. It becomes a member after the zip. A CHD in an `OpenRom` answer belongs to the last zip before it. Until this is built, a set whose table row has a CHD is refused as `set-needs-disc`.
+9. **Names the emulator expects.** A set is always given to a program as links, never as `/proc/self/fd/N`: `<folder>/<set>.zip` and `<folder>/<set>/<disc>.chd`. This holds for `${rom}` and for `ruya_rom_materialise_set()`. `${rom}` is the first link.
+10. **Systems.** A system follows the emulator that plays it, so Play with never offers one that cannot, and `roms.<system>` gives an app only its own games. The new rows are `arcade` (everything else), `model3` and `atomiswave`.
+    - `naomi` and `naomi2` keep their ids, lose "(discs)" in their names, and hold sets and discs.
+    - `systems.toml` gains `sets = { bios = [...], sources = [...] }`. The BIOS decides first, then the source file, else `arcade`. A set can only be moved to a system with `sets`.
+11. **MAME or FBNeo.** The player is never asked. The contents decide, and the emulator finds its ROMs by CRC32. The console says "not sure", never a version number.
+12. **Titles and art.** The title is the list's. Art is asked by that title from libretro-thumbnails `MAME`. Many titles have no picture yet.
+13. **Later.** ScummVM and DOS games are folders. Points 5, 7 and 9 can carry them (one identity over the contents, handed over as links), but recognising a folder and its many files needs its own amendment. PICO-8 is not a set: it is one file, a `signed_extensions` case. None of them holds arcade up.
+
+*Reasons.* Measured on the lists of 2026-12-28: point 2's rule accepts 5,994 of the 6,073 FBNeo sets whose name the 2016 list has, and 5,992 of 6,071 as split sets. FBNeo's other 2,209 names (mostly newer sets and hacks, from a sample) land in "not sure".
+
+*Rejected.*
+- Shipping a list in the image: a licence question, and it goes stale.
+- Building one complete zip at import: it changes the player's file and needs the parent first.
+- One `arcade` system for every emulator: Supermodel would be offered for OutRun.
+- An identity from CRC32 alone: it is easy to forge, and `requires.rom` pins exact bytes today.
+
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
 **Context.** A root service with `dumpable=0` still has root children: after `execve` they are dumpable, live in its mount namespace and are readable through `/proc/<pid>/root` by any root peer whose capability set is a superset (ruya-play, ruya-store). `ruya-profiles` runs `useradd`, `userdel`, `loginctl` and `getent` as children (`accounts.rs`, `process.rs`), so hiding the store directory with `InaccessiblePaths` in other units is one layer, not the boundary (RUY-1130, security invariant: PIN hashes never leave `ruya-profiles`).
