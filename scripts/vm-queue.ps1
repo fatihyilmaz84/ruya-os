@@ -8,7 +8,7 @@
 # vm-library-check.sh play|romlink) need output\play-vm\hello-play-native.play.zip and ruya-pack, copied to /root
 # when both exist (build them with `Get-PlayCommand $Repo` of vm-queue-lib.ps1: the command names the checkout the queue runs
 # in, a worktree included, RUY-1667); otherwise they are SKIPPED with that command.
-# vm-play-check.sh launch-windows, bundled and exit-codes-windows also need output\play-vm\hello-play-wine.play.zip (same command).
+# vm-play-check.sh launch-windows, bundled, exit-codes-windows and registry-cut also need output\play-vm\hello-play-wine.play.zip (same command).
 # vm-platform-check.sh rom-reader (and chip8, RUY-1534) need the C samples' binaries output\sample-vm\rom-reader and chip8,
 # copied to /root/ when they exist (build them with `Get-SampleCommand $Repo` of vm-queue-lib.ps1, which the queue prints as a NOTE
 # when one is missing); without one the check says SKIPPED itself.

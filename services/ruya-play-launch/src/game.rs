@@ -423,7 +423,7 @@ pub fn ensure(
             "{} files the game wrote have no writable place in build {}; they are in {}/",
             keeper.kept, m.build, keeper.aside
         ));
-        crate::prune_sets(os, data, &KEPT, old);
+        crate::prune_sets(os, data, &KEPT, Some(old));
     }
     Ok(())
 }

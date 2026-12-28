@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 exit-codes exit-codes-windows exitpkg exitwinpkg generation helper lastjob launch launch-windows launchfailjudge libprobe lstate modpath offline parse perms pkgid remove removeapp rollback rom-build rom-door rom-tile romlogjudge rompkg romport romstatejudge romwaitjudge runid running signals sysrunner verify winpkg withid
+# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 exit-codes exit-codes-windows exitpkg exitwinpkg generation helper lastjob launch launch-windows launchfailjudge libprobe lstate modpath offline parse perms pkgid registry-after registry-cut remove removeapp rollback rom-build rom-door rom-tile romlogjudge rompkg romport romstatejudge romwaitjudge runid running signals sysrunner verify winpkg withid
 # Checks ruya-play (org.ruyaos.Play1, RUY-829, the lead's run under RUY-100) inside a running VM,
 # as root. [RUYA_PIN=<digits>] is the PIN of the profile the launch modes sign in (tried after no PIN,
 # before 1234), as for dell-hub-check.sh; it is never printed. The last line, `vm-play-check <mode>: PASS|FAIL`, is
@@ -163,7 +163,7 @@
 #          save keep counting (4) and game_build is the first build again; the next build installs again over
 #          it and a fifth launch is edition=2, counting on (5). (The native rollback mode has the rest.)
 #          RUY-2350: then the state a cut in the middle of a prefix rebuild leaves is planted (backup_of 0, the save
-#          only in epoch-0-backup/, no prefix) and a sixth launch has the save back (launches=6), nothing pending
+#          only in proton-epoch-0-backup/, no prefix) and a sixth launch has the save back (launches=6), nothing pending
 #          RUY-2351: then the prefix is deleted and a start is stopped while GE-Proton fills the new one: the status
 #          file has no epoch, and the next launch makes the prefix again and ends well; the same on plain Wine (last
 #          step). It prints how long the launcher's first program took: Proton's extra start
@@ -176,6 +176,8 @@
 #          RUY-2338: that hello.exe has PROTON_DISABLE_HIDRAW=1 and SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0 in its
 #          environment, though its package asks for the opposite (run.env); last, a build that runs on the OS's
 #          plain Wine: check.exe ends by itself and the new prefix has the registry value DisableHidraw=1
+#          RUY-2375: that change of the runner leaves GE-Proton's prefix, its save and its record as they were; and
+#          the journal says how long the flush of the registry took at the end of the first launch
 #          RUY-1039: in the app's sandbox, with the runner's files/lib/x86_64-linux-gnu first in
 #          LD_LIBRARY_PATH as the proton script has it, libSDL2, libSDL3, libudev, libvulkan, libfreetype,
 #          libgnutls and libpulse each load (a child process per library: an abort is a FAIL line); and
@@ -206,6 +208,13 @@
 #          sample (it declares {"42": "ok"}) with check.exe as its program, which ends with the exit= of check.ini (exitwinpkg):
 #          exit=42 ends AppExited 0 "quit" with the real code 42 in the journal; the next build has exit=4: 4 "crashed".
 #          Needs the zip and the scripts launch-windows needs, but no route is taken away
+#   registry-cut RUY-2375, first half: the Windows sample runs twice, and 3 s after its second end, which wrote the registry,
+#          THE MACHINE GOES OFF without a sync (sysrq o). QEMU ends; boot the same disk again, without a snapshot, and run
+#          the second half. On any other machine (its DMI vendor is not QEMU) it changes nothing and exits 2:
+#              .\scripts\vm-queue.ps1 -Checks "vm-play-check.sh registry-cut"
+#              .\scripts\vm-queue.ps1 -NoFresh -Checks "vm-play-check.sh registry-after"
+#   registry-after  the second half: system.reg and user.reg are what they were before the cut, and the game starts in
+#          the same prefix with its save (launches=3)
 #   exitpkg, exitwinpkg host fixtures only: `exitpkg <in.zip> <out.zip> <id>` and `exitwinpkg <in.zip> <out.zip> <id>` write
 #          the two modes' packages
 #   bundledver host fixtures only: `bundledver <runners dir>` prints the version of the bundled copy:
@@ -288,7 +297,7 @@ zip="${2:-/root/hello-play-native.play.zip}"
 pack="${3:-/root/ruya-pack}"
 # These run the Windows sample (RUY-902, RUY-1248, RUY-2022); every other mode the native one.
 case "$mode" in
-launch-windows | bundled | exit-codes-windows) [ -n "${2:-}" ] || zip=/root/hello-play-wine.play.zip ;;
+launch-windows | bundled | exit-codes-windows | registry-cut) [ -n "${2:-}" ] || zip=/root/hello-play-wine.play.zip ;;
 esac
 svc=org.ruyaos.Play1
 obj=/org/ruyaos/Play1
@@ -1914,10 +1923,10 @@ launch_windows_rollback() {
 
 # launch_windows_cut <app> <n> <data> <status> (RUY-2350): launch <n> of <app>, whose last launch left the save at <n>-1
 # and the status file at <status>, from the state a cut leaves after a rebuild from epoch 0 removed the old prefix: the
-# save is in epoch-0-backup/ only, the status file says backup_of 0, there is no prefix.
+# save is in proton-epoch-0-backup/ only, the status file says backup_of 0, there is no prefix.
 launch_windows_cut() {
     local app="$1" n="$2" data="$3" want="$4" save="drive_c/users/steamuser/Documents/Hello Play" got backup pfx last
-    backup="$data/.ruya-play/epoch-0-backup"; pfx="$data/proton/pfx"; last=$((n - 1))
+    backup="$data/.ruya-play/proton-epoch-0-backup"; pfx="$data/proton/pfx"; last=$((n - 1))
     echo "--- a prefix rebuild that was cut short: the save is in the backup, the prefix is gone"
     [ "$(kv "$pfx/$save/check.txt" launches)" = "$last" ] || { bad "the save before the cut says launches=$(kv "$pfx/$save/check.txt" launches), want $last"; return 1; }
     { mkdir -p "$backup/${save%/*}" && mv "$pfx/$save" "$backup/$save" && chown -R --reference="$data" "$backup" && rm -rf "$pfx" \
@@ -1962,6 +1971,25 @@ first_program() {
     local line
     line="$(journalctl --since "$1" -o cat 2>/dev/null | grep -aF 'ruya-play-launch: the prefix is complete; ' | tail -1)"
     [ -n "$line" ] && echo "${line##* took }"
+}
+
+# registry_flush <since>: how long the launcher's flush of the registry took at the end of a game since then (RUY-2375), as
+# its journal says; fails without it.
+registry_flush() {
+    local line
+    line="$(journalctl --since "$1" -o cat 2>/dev/null | grep -aF 'ruya-play-launch: the registry is on disk; ' | tail -1)"
+    [ -n "$line" ] && echo "${line##* took }"
+}
+
+# folder_record <state.json> <folder>: the launcher's record of a prefix folder that is not the last launch's (RUY-2375), as
+# "epoch=<n> setup_done=<ids>"; "none" without one.
+folder_record() {
+    python3 - "$1" "$2" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    r = json.load(f).get("other_folders", {}).get(sys.argv[2])
+print("none" if r is None else "epoch=%s setup_done=%s" % (r.get("epoch"), ",".join(r.get("setup_done", []))))
+PY
 }
 
 # launch_windows_half <app> <n> <data> <status> (RUY-2351): launches <n> and <n>+1 of <app> on GE-Proton, after its prefix
@@ -2037,7 +2065,10 @@ watch_installers() {
 # <build> on the OS's plain Wine; the first is stopped while Wine fills the prefix (RUY-2351). This Wine knows no variable
 # for hidraw: the launcher sets the registry value when it makes the prefix.
 launch_windows_wine() {
-    local app="$1" n="$3" build="$4" data="$5" got t
+    local app="$1" n="$3" build="$4" data="$5" got t proton save
+    # What the change of the runner must leave alone (RUY-2375).
+    save="$data/proton/pfx/drive_c/users/steamuser/Documents/Hello Play/check.txt"
+    proton="$(sha256sum < "$save")"
     echo "--- plain Wine: the new prefix is kept off hidraw"
     patch_manifest "$2" "$work/launchwindows-wine.play.zip" "{\"build\": $build, \"components\": [{\"id\": \"wine\", \"type\": \"wine\", \"source\": \"system\", \"min\": \"11.0\"}], \"run\": {\"runner\": \"wine\", \"component\": \"wine\"}}" \
         || { bad "no copy of the sample for Wine"; return 1; }
@@ -2063,6 +2094,9 @@ launch_windows_wine() {
     got="$(winebus_value "$data/prefix/system.reg" DisableHidraw)"
     [ "$got" = dword:00000001 ] && ok "the prefix has WineBus DisableHidraw=1" \
         || bad "WineBus DisableHidraw is '${got:-not there}' in $data/prefix/system.reg"
+    [ "$(sha256sum < "$save")" = "$proton" ] && ok "the save in GE-Proton's prefix is as it was" || bad "the change to Wine changed the save in GE-Proton's prefix"
+    got="$(folder_record "$data/.ruya-play/state.json" proton/pfx)"
+    [ "$got" = "epoch=1 setup_done=first-run" ] && ok "GE-Proton's prefix keeps its record: $got" || bad "the record of GE-Proton's prefix is '$got'"
 }
 
 # launch_windows_ends <app> <package> <n> <since>: how a Windows game ends, launches <n> to <n>+2 of <app>, made from
@@ -2146,6 +2180,7 @@ launch_windows_checks() {
     start_app "$app" 1 || return
     # The first launch makes the prefix (GE-Proton) and runs the setup step: minutes in a VM.
     expect_exit "$app" 1 600 '0 quit' "check.exe ends by itself" || return
+    got="$(registry_flush "$lsince")" && ok "the flush of the registry at its end took $got" || bad "the journal does not say that the registry was flushed at the end of the game"
     if [ -n "$lwatch" ]; then
         # The game ended by itself: the watcher either found the pad in a winebus process, or never will.
         kill "$lwatch" 2>/dev/null; lwatch=""
@@ -2208,6 +2243,64 @@ launch_windows_checks() {
     launch_windows_wine "$app" "$work/launchwindows-next.play.zip" 12 "$((next + 3))" "$data" || return
     avc_checks
     sigsys_checks
+}
+
+# --- registry-cut, registry-after (RUY-2375): the power goes soon after a Windows game has ended ---------------
+vendor="${PLAY_VENDOR:-/sys/class/dmi/id/sys_vendor}"
+sysrq="${PLAY_SYSRQ:-/proc/sysrq-trigger}"
+boot_id="${PLAY_BOOT_ID:-/proc/sys/kernel/random/boot_id}"
+# The notes of the first half: the boot, the app and the profile, what the cleanup undoes, the registry's hashes.
+rcnotes="$work/registry-cut"
+
+# registry_cut_allowed: only the QEMU VM is powered off.
+registry_cut_allowed() {
+    local maker
+    maker="$(cat "$vendor" 2>/dev/null)"
+    [ "$maker" = QEMU ] || { echo "PLAY CHECK NOT RUN: 'registry-cut' powers the machine off, and this one is not the QEMU VM (its vendor is '$maker')"; return 1; }
+}
+
+registry_cut_checks() {
+    local app="play.$appid" user="ruya-$lprof" data pfx t got
+    data="/var/home/$user/.var/app/$app/data"; pfx="$data/proton/pfx"
+    rm -rf "/var/home/$user/.var/app/$app" "$rcnotes"
+    mkdir -p "$rcnotes"
+    sign_in "$lprof" && ok "$lprof signed in" || { bad "cannot sign in $lprof"; return 1; }
+    start_monitor
+    echo "--- a Windows game ends twice; then the power goes"
+    start_app "$app" 1 || return 1
+    expect_exit "$app" 1 600 '0 quit' "check.exe ends by itself" || return 1
+    # Everything so far: from here on only the launcher's own flush may keep the registry.
+    sync
+    touch "$rcnotes/start"
+    t="$(date '+%Y-%m-%d %H:%M:%S')"
+    start_app "$app" 2 || return 1
+    expect_exit "$app" 2 300 '0 quit' "check.exe ends by itself again" || return 1
+    got="$(registry_flush "$t")" && ok "the flush took $got" || bad "the journal does not say that the registry was flushed"
+    [ "$pfx/system.reg" -nt "$rcnotes/start" ] || [ "$pfx/user.reg" -nt "$rcnotes/start" ] || { bad "the second run wrote no registry: a cut now proves nothing"; return 1; }
+    sha256sum "$pfx/system.reg" "$pfx/user.reg" > "$rcnotes/registry" || { bad "no registry in $pfx"; return 1; }
+    cat "$boot_id" > "$rcnotes/boot"
+    printf 'appid=%s\nlprof=%s\nladmin=%s\nlcreated=%s\nbefore_dev=%s\n' "$appid" "$lprof" "$ladmin" "$lcreated" "$before_dev" > "$rcnotes/run"
+    # The notes alone, never a plain sync.
+    sync "$rcnotes/registry" "$rcnotes/boot" "$rcnotes/run" "$rcnotes"
+}
+
+registry_after_checks() {
+    local app="play.$appid" user="ruya-$lprof" data pfx got before
+    data="/var/home/$user/.var/app/$app/data"; pfx="$data/proton/pfx"
+    [ "$(cat "$rcnotes/boot")" != "$(cat "$boot_id")" ] && ok "the machine was off" || { bad "it is still the same boot"; return 1; }
+    for got in system.reg user.reg; do
+        [ -s "$pfx/$got" ] && ok "$got is not empty" || bad "$got is empty or gone"
+    done
+    sha256sum --status -c "$rcnotes/registry" && ok "the registry is what the game's end left" || bad "the registry is not the one before the cut"
+    before="$(launcher_state "$data/.ruya-play/state.json")"
+    sign_in "$lprof" && ok "$lprof signed in" || { bad "cannot sign in $lprof"; return 1; }
+    start_monitor
+    start_app "$app" 1 || return 1
+    expect_exit "$app" 1 300 '0 quit' "check.exe ends by itself after the cut" || return 1
+    got="$(kv "$pfx/drive_c/users/steamuser/Documents/Hello Play/check.txt" launches)"
+    [ "$got" = 3 ] && ok "the save counts on (launches=3)" || bad "launches is '$got' after the cut, not 3"
+    got="$(launcher_state "$data/.ruya-play/state.json")"
+    [ "$got" = "$before" ] && ok "the prefix was not made again: $got" || bad "the status file says '$got', before the start '$before'"
 }
 
 # launch_run <id part> <package function> <checks function>: install the sample under its own id, with
@@ -2980,6 +3073,17 @@ if [ "$mode" = helper ]; then
     exit "$fail"
 fi
 
+if [ "$mode" = registry-after ]; then
+    [ -s "$rcnotes/run" ] || { echo "PLAY CHECK NOT RUN: run 'registry-cut' first, and boot the same disk again"; exit 2; }
+    for key in appid lprof ladmin lcreated before_dev; do printf -v "$key" '%s' "$(kv "$rcnotes/run" "$key")"; done
+    trap cleanup EXIT
+    registry_after_checks
+    finish "vm-play-check registry-after"
+fi
+if [ "$mode" = registry-cut ]; then
+    registry_cut_allowed || exit 2
+fi
+
 chmod +x "$pack" 2>/dev/null  # scp from Windows drops the exec bit
 [ -x "$pack" ] || { echo "FAIL: no ruya-pack at $pack"; exit 1; }
 trap cleanup EXIT
@@ -3159,6 +3263,18 @@ fi
 if [ "$mode" = launch-windows ]; then
     launch_run launchwindows windows_pkg launch_windows_checks
     finish "vm-play-check launch-windows"
+fi
+
+if [ "$mode" = registry-cut ]; then
+    launch_run registrycut windows_pkg registry_cut_checks || finish "vm-play-check registry-cut"
+    [ "$fail" = 0 ] || finish "vm-play-check registry-cut"
+    # The app and its data stay for the second half, whose cleanup removes them.
+    trap - EXIT
+    kill "$lmon" 2>/dev/null
+    verdict "vm-play-check registry-cut"
+    echo "    THE MACHINE GOES OFF in 3 s; boot the same disk again and run: $0 registry-after"
+    (sleep 3; echo o > "$sysrq") </dev/null >/dev/null 2>&1 &
+    exit 0
 fi
 
 if [ "$mode" = bundled ]; then

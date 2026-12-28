@@ -110,13 +110,18 @@ pub trait LaunchOs {
     /// before survives a power cut. It waits for other programs' writes there too, so it is for
     /// the moments a record is about to vouch for a copy ([`Self::copy`] flushes nothing).
     fn sync(&mut self, base: &str) -> io::Result<()>;
+    /// Flush those of the files `names` that are in the folder `base/rel`, then the folder itself, so
+    /// that a rename into it survives a power cut too; how many there were. Only they are waited
+    /// for, not what others write. A link is not followed; a file that cannot be flushed does not
+    /// keep the others from it, and the first error is returned.
+    fn sync_files(&mut self, base: &str, rel: &str, names: &[&str]) -> io::Result<usize>;
     /// Run `cmds` one after the other while each exits 0, all of them within `timeout`; returns
     /// how the last one run ended and how long they took. Each runs in its own process group; on
     /// the timeout every group started is killed.
     fn run(&mut self, cmds: &[Command], timeout: Duration) -> io::Result<(Exit, Duration)>;
-    /// [`Self::run`] for programs under Wine or Proton whose result has to be on disk: when the last
-    /// one ended with 0, `server`, which writes the registry as it ends, is waited for, within the
-    /// same `timeout` ([`Exit::TimedOut`] when it still runs then). When it all did not end well,
+    /// [`Self::run`] for the launcher's and the package's setup under Wine or Proton, whose result
+    /// has to be on disk: when the last one ended with 0, `server`, which writes the registry as it
+    /// ends, is waited for, within the same `timeout` ([`Exit::TimedOut`] when it still runs then). When it all did not end well,
     /// nothing that was started here is left running.
     fn run_to_server_end(
         &mut self,

@@ -22,7 +22,7 @@
 
 use crate::os::LaunchOs;
 use crate::tail::{worth_telling, Tail, WINDOW};
-use crate::windows::{exit_status, server_runs, Proc, Rest, Server};
+use crate::windows::{exit_status, flush_registry, server_runs, Proc, Rest, Server, Wine};
 use crate::Game;
 use std::io::{self, PipeReader, Read};
 use std::os::unix::process::ExitStatusExt;
@@ -85,9 +85,10 @@ impl Supervisor {
         Ok(Supervisor(()))
     }
 
-    /// Run `game`, whose Wine server is `server`, to its end, and what it leaves behind to its end;
-    /// the exit status is the game's ([`exit_status`]). An error is a game that could not be started.
-    pub fn run(self, os: &dyn LaunchOs, game: &Game, server: &Server) -> io::Result<u8> {
+    /// Run `game` under `wine` to its end, and what it leaves behind to its end, then flush its
+    /// registry; the exit status is the game's ([`exit_status`]). An error is a game that could not be
+    /// started.
+    pub fn run(self, os: &mut dyn LaunchOs, game: &Game, wine: &Wine) -> io::Result<u8> {
         let start = Instant::now();
         let (errors, stderr) = io::pipe()?;
         let errors = Errors::read(errors, start)?;
@@ -110,11 +111,12 @@ impl Supervisor {
                 Reaped::Running | Reaped::NoneLeft => break,
             }
         }
-        end_the_rest(os, server);
+        end_the_rest(os, &wine.server);
         let status = end.map_or(exit_status(None, None), |s| {
             exit_status(s.code(), s.signal())
         });
         let took = start.elapsed();
+        flush_registry(os, wine);
         if worth_telling(status, &game.exit_ok, STOPPED.load(Ordering::Relaxed), took) {
             let home = game.command.env.get("HOME").map(String::as_str);
             let lines = errors.told(home);

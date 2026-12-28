@@ -7,10 +7,10 @@ mod common;
 use common::*;
 use ruya_play_format::state::launch_codes;
 use ruya_play_launch::fake::{FakeDoor, FakeOs, Node, MADE};
-use ruya_play_launch::os::{Exit, LaunchOs, MAX_COPY_DEPTH};
+use ruya_play_launch::os::{join, Exit, LaunchOs, MAX_COPY_DEPTH};
 use ruya_play_launch::plan::{plan, substitute, Action, Inputs, Places, PrefixWork, Rebuild};
 use ruya_play_launch::runners::{scan, MAX_RUNNER_DIRS};
-use ruya_play_launch::state::{RunnerInUse, State};
+use ruya_play_launch::state::{PrefixRecord, RunnerInUse, State, NO_PREFIX};
 use ruya_play_launch::windows::Server;
 use ruya_play_launch::Failure;
 use serde_json::json;
@@ -265,20 +265,6 @@ fn proton_gets_no_dll_overrides_but_the_packages() {
             assert_eq!(c.env.get("WINEDLLOVERRIDES").map(String::as_str), want);
         }
     }
-}
-
-/// The wine game turned into a Proton one on the system's runner, with this prefix epoch.
-fn proton_game(epoch: u64) -> Game {
-    let mut g = Game::wine();
-    g.set(
-        "/components/0",
-        json!({"id": "proton", "type": "proton", "source": "system", "min": "9"}),
-    )
-    .set("/run/component", json!("proton"))
-    .set("/run/runner", json!("proton"))
-    .set("/run/prefix/epoch", json!(epoch));
-    g.files.retain(|(p, _)| !p.starts_with("components/"));
-    g
 }
 
 /// [`proton_game`] with the system GE-Proton, before the first launch.
@@ -616,7 +602,7 @@ fn a_failed_setup_step_does_not_make_the_prefix_again() {
     let mut os = Game::wine().install();
     os.on_run("vc.exe", Exit::Code(3), Duration::from_secs(5));
     launch(&mut os, &[]).unwrap_err();
-    assert_eq!(state(&os).epoch, Some(1));
+    assert_eq!(state(&os).prefix.epoch, Some(1));
     os.runs.clear();
     launch(&mut os, &[]).unwrap_err();
     assert_eq!(registry_runs(&os), 0);
@@ -638,7 +624,7 @@ fn a_new_prefix_is_the_template_copied_with_dosdevices() {
         os.nodes.get(&format!("{PREFIX}/dosdevices/z:")),
         Some(&Node::Link("/".into()))
     );
-    assert_eq!(state(&os).epoch, Some(1));
+    assert_eq!(state(&os).prefix.epoch, Some(1));
 }
 
 #[test]
@@ -691,7 +677,7 @@ fn setup_runs_once() {
         os.runs[0].env["WINEPREFIX"], PREFIX,
         "setup runs in the game's environment"
     );
-    assert_eq!(state(&os).setup_done, vec!["vcredist".to_string()]);
+    assert_eq!(state(&os).prefix.setup_done, vec!["vcredist".to_string()]);
 
     os.runs.clear();
     launch(&mut os, &[]).unwrap();
@@ -721,7 +707,7 @@ fn a_failed_setup_is_reported_and_the_game_does_not_start() {
         Some("vcredist")
     );
     assert_eq!(s.setup_failed.unwrap().message, err.message);
-    assert!(s.setup_done.is_empty());
+    assert!(s.prefix.setup_done.is_empty());
     assert_eq!(
         after_registry(&os).len(),
         1,
@@ -735,7 +721,7 @@ fn a_failed_setup_is_reported_and_the_game_does_not_start() {
     assert_eq!(os.runs.len(), 2);
     let s = state(&os);
     assert_eq!(s.setup_failed, None);
-    assert_eq!(s.setup_done, vec!["vcredist".to_string()]);
+    assert_eq!(s.prefix.setup_done, vec!["vcredist".to_string()]);
 }
 
 #[test]
@@ -759,7 +745,7 @@ fn a_wait_that_runs_too_long_fails_the_step() {
     os.on_run("wineserver", Exit::Code(0), Duration::from_secs(11 * 60));
     let err = launch(&mut os, &[]).unwrap_err();
     assert_eq!(err.code, "launch.setup_failed");
-    assert_eq!(state(&os).setup_done, Vec::<String>::new());
+    assert_eq!(state(&os).prefix.setup_done, Vec::<String>::new());
 }
 
 // ---- the epoch rebuild ----
@@ -807,13 +793,13 @@ fn an_epoch_rebuild_keeps_the_saves() {
         .is_some());
     assert_eq!(
         os.read(&format!(
-            "{DATA}/.ruya-play/epoch-1-backup/drive_c/users/steamuser/Documents/Hop/slot1.sav"
+            "{DATA}/.ruya-play/prefix-epoch-1-backup/drive_c/users/steamuser/Documents/Hop/slot1.sav"
         )),
         Some(&b"level 7"[..]),
         "the backup stays"
     );
     let s = state(&os);
-    assert_eq!((s.epoch, s.backup_of), (Some(2), None));
+    assert_eq!((s.prefix.epoch, s.prefix.backup_of), (Some(2), None));
     assert_eq!(
         after_registry(&os).len(),
         2,
@@ -821,18 +807,24 @@ fn an_epoch_rebuild_keeps_the_saves() {
     );
 }
 
-/// Only the newest backup is kept (05 §6.3): the rebuild from epoch 2 removes `epoch-1-backup`
-/// and an older one, a link with a backup's name goes as a link, other names stay.
+/// Only the newest backup of a prefix is kept (05 §6.3): the rebuild from epoch 2 removes the one
+/// from epoch 1 and an older one, and what a launcher from before RUY-2375 left; a link with a
+/// backup's name goes as a link, the other prefix's backup and other names stay.
 #[test]
 fn only_the_newest_epoch_backup_is_kept() {
     let mut os = played_once();
     update_to_epoch(&mut os, 2);
     launch(&mut os, &[]).unwrap();
     let dir = format!("{DATA}/.ruya-play");
-    os.file(&format!("{dir}/epoch-0-backup/old.sav"), "older");
+    os.file(&format!("{dir}/prefix-epoch-0-backup/old.sav"), "older");
+    os.file(&format!("{dir}/epoch-1-backup/old.sav"), "0.0.137's");
+    os.file(&format!("{dir}/proton-epoch-0-backup/o.sav"), "the other's");
     os.file("/home/p/keep/f", "not the launcher's");
-    os.link(&format!("{dir}/epoch-7-backup"), "/home/p/keep");
-    os.file(&format!("{dir}/epoch-x-backup/f"), "not a backup name");
+    os.link(&format!("{dir}/prefix-epoch-7-backup"), "/home/p/keep");
+    os.file(
+        &format!("{dir}/prefix-epoch-x-backup/f"),
+        "not a backup name",
+    );
     update_to_epoch(&mut os, 3);
     launch(&mut os, &[]).unwrap();
     let names: Vec<String> = os
@@ -841,21 +833,28 @@ fn only_the_newest_epoch_backup_is_kept() {
         .into_iter()
         .map(|(n, _)| n)
         .collect();
-    assert_eq!(names, ["epoch-2-backup", "epoch-x-backup", "state.json"]);
+    assert_eq!(
+        names,
+        [
+            "prefix-epoch-2-backup",
+            "prefix-epoch-x-backup",
+            "proton-epoch-0-backup",
+            "state.json"
+        ]
+    );
     assert_eq!(
         os.read(&format!(
-            "{dir}/epoch-2-backup/drive_c/users/steamuser/Documents/Hop/slot1.sav"
+            "{dir}/prefix-epoch-2-backup/drive_c/users/steamuser/Documents/Hop/slot1.sav"
         )),
         Some(&b"level 7"[..]),
         "the newest backup stays"
     );
     assert_eq!(os.read("/home/p/keep/f"), Some(&b"not the launcher's"[..]));
-    assert_eq!(state(&os).epoch, Some(3));
+    assert_eq!(state(&os).prefix.epoch, Some(3));
 }
 
 // ---- a rebuild cut short (RUY-2350) ----
 
-const SAVE: &str = "drive_c/users/steamuser/Documents/Hop/slot1.sav";
 /// A file at the root of the prefix that was there: the last one a removal reaches, so it tells an
 /// old prefix from a new one.
 const OLD: &str = ".update-timestamp";
@@ -877,8 +876,8 @@ enum Left {
 
 fn left(os: &FakeOs, prefix: &str) -> Left {
     let there = |p: &str| os.nodes.contains_key(p);
-    match state(os).backup_of {
-        None if state(os).epoch == Some(1) => Left::BackingUp,
+    match state(os).prefix.backup_of {
+        None if state(os).prefix.epoch == Some(1) => Left::BackingUp,
         None => Left::Done,
         Some(_) if !there(prefix) => Left::Gone,
         Some(_) if there(&format!("{prefix}/{OLD}")) => Left::Removing,
@@ -888,7 +887,7 @@ fn left(os: &FakeOs, prefix: &str) -> Left {
 
 /// The backup an earlier rebuild left: it goes only once this one is done.
 fn older_backup() -> String {
-    format!("{DATA}/.ruya-play/epoch-0-backup/old.sav")
+    format!("{DATA}/.ruya-play/prefix-epoch-0-backup/old.sav")
 }
 
 /// A game played at epoch 1 whose package was updated to epoch 2.
@@ -900,17 +899,6 @@ fn to_rebuild() -> FakeOs {
     fills(&mut os, "DisableHidraw", PREFIX);
     os.runs.clear();
     os
-}
-
-/// What the runner makes of the prefix while its `first` program runs, and what its server writes
-/// when it ends.
-fn fills(os: &mut FakeOs, first: &str, prefix: &str) {
-    let at = |f: &str| format!("{prefix}/{f}");
-    os.on_run_make(
-        first,
-        &["user.reg", "drive_c/windows/a.dll", "drive_c/b"].map(at),
-    );
-    os.server_files = vec![at("system.reg")];
 }
 
 /// The first cut that leaves the rebuild at `at`.
@@ -941,8 +929,12 @@ fn assert_recovers(mut os: FakeOs, prefix: &str, epoch: u64, why: &str) {
         assert!(whole.contains(&os.read(f)), "{why}: {f}: {:?}", os.read(f));
     }
     let s = state(&os);
-    assert_eq!((s.epoch, s.backup_of), (Some(epoch), None), "{why}");
-    assert_eq!(s.setup_done, ["vcredist"], "{why}");
+    assert_eq!(
+        (s.prefix.epoch, s.prefix.backup_of),
+        (Some(epoch), None),
+        "{why}"
+    );
+    assert_eq!(s.prefix.setup_done, ["vcredist"], "{why}");
     let setup = |os: &FakeOs| os.runs.iter().any(|c| c.argv.join(" ").contains("vc.exe"));
     assert!(setup(&os), "{why}: setup runs in the new prefix");
 
@@ -1009,9 +1001,12 @@ fn the_status_file_decides_the_prefix_work_before_the_folder_does() {
         g.set("/run/prefix/epoch", json!(to));
         let loaded = ruya_play_launch::load(&g.install()).unwrap();
         let state = State {
-            epoch,
-            backup_of,
-            making: making.map(String::from),
+            prefix: PrefixRecord {
+                epoch,
+                backup_of,
+                making: making.map(String::from),
+                ..PrefixRecord::default()
+            },
             ..State::default()
         };
         let plan = plan(&Inputs {
@@ -1098,7 +1093,7 @@ fn a_rebuild_cut_short_ends_with_the_package_that_is_there() {
         update_to_epoch(&mut os, epoch);
         assert_recovers(os.clone(), PREFIX, epoch, &format!("epoch {epoch}"));
         launch(&mut os, &[]).unwrap();
-        let backup = format!("{DATA}/.ruya-play/epoch-1-backup/{SAVE}");
+        let backup = format!("{DATA}/.ruya-play/prefix-epoch-1-backup/{SAVE}");
         assert_eq!(os.read(&backup), Some(&b"level 7"[..]), "epoch {epoch}");
     }
 }
@@ -1292,6 +1287,7 @@ fn a_new_prefix_cut_after_any_change_is_made_again_at_the_next_launch() {
                     .read(STATE)
                     .and_then(State::parse)
                     .unwrap_or_default()
+                    .prefix
                     .epoch;
                 met.insert((os.nodes.contains_key(&start.prefix), recorded.is_some()));
                 assert_whole(
@@ -1315,7 +1311,7 @@ fn a_new_prefix_cut_twice_is_made_again_all_the_same() {
             // The runner has made a part of the prefix, the last file cut off.
             let (n, first) = every_cut(&start.os, cut)
                 .filter(|(_, os)| os.nodes.contains_key(&format!("{}/user.reg", start.prefix)))
-                .find(|(_, os)| state(os).making.is_some())
+                .find(|(_, os)| state(os).prefix.making.is_some())
                 .expect("a cut there");
             for (m, os) in every_cut(&first, cut) {
                 let why = format!("{}, {how} after change {n}, then {m}", start.what);
@@ -1366,7 +1362,7 @@ fn a_new_prefix_that_cannot_be_flushed_is_not_recorded() {
         (e.code.as_str(), e.player_code),
         ("launch.prefix", Some(launch_codes::NO_SPACE))
     );
-    assert_eq!(state(&os).epoch, None);
+    assert_eq!(state(&os).prefix.epoch, None);
     assert_nothing_started(&os, "no flush");
     assert_whole(os, start, "after a flush that failed");
 }
@@ -1421,7 +1417,7 @@ fn an_epoch_rebuild_never_follows_a_planted_link() {
         "{:?}",
         os.lines.borrow()
     );
-    assert_eq!(state(&os).epoch, Some(2));
+    assert_eq!(state(&os).prefix.epoch, Some(2));
 }
 
 #[test]
@@ -1429,7 +1425,7 @@ fn the_status_file_is_not_followed_when_it_is_a_link() {
     let mut os = Game::native().install();
     os.file("/srv/p/notes.txt", "mine");
     let planted = State {
-        epoch: Some(9),
+        game_build: Some(9),
         ..State::default()
     };
     os.file("/srv/p/state.json", planted.to_bytes());
@@ -1484,7 +1480,7 @@ fn a_prefix_that_cannot_be_checked_fails_the_launch() {
 fn a_missing_status_file_and_prefix_are_absent_not_errors() {
     let mut os = Game::wine().install();
     launch(&mut os, &[]).unwrap();
-    assert_eq!(state(&os).epoch, Some(1));
+    assert_eq!(state(&os).prefix.epoch, Some(1));
 }
 
 #[test]
@@ -1506,7 +1502,7 @@ fn a_status_file_the_game_scribbled_counts_as_absent() {
     os.dir(PREFIX);
     launch(&mut os, &[]).unwrap();
     // A prefix without a record: rebuilt with saves kept, setup again.
-    assert_eq!(state(&os).epoch, Some(1));
+    assert_eq!(state(&os).prefix.epoch, Some(1));
     assert!(os.lines.borrow().iter().any(|l| l.contains("status file")));
 }
 
@@ -1701,6 +1697,7 @@ fn the_status_file_keeps_the_last_runner() {
     assert_eq!(
         state(&os),
         State {
+            folder: Some(NO_PREFIX.into()),
             runner: None,
             ..State::default()
         }
@@ -1811,7 +1808,10 @@ fn a_failure_without_a_code_leaves_none_of_a_past_run() {
     let err = launch(&mut os, &[]).unwrap_err();
     assert_eq!(err.player_code, None, "{}", err.code);
     let after = state(&os);
-    assert!(after.backup_of.is_some(), "the file is this launch's");
+    assert!(
+        after.prefix.backup_of.is_some(),
+        "the file is this launch's"
+    );
     assert_eq!(after.launch_failed, None);
 }
 
@@ -1869,22 +1869,27 @@ fn the_program_ends_its_own_failures_with_125() {
 }
 
 /// Which games the launcher stays the parent of (RUY-2273): every kind with a prefix, no other; and
-/// the name it knows their Wine server by.
+/// the name it knows their Wine server by, and their prefix, whose registry it flushes (RUY-2375).
 #[test]
 fn only_a_game_under_wine_or_proton_is_run_by_the_launcher() {
     let mut own_name = Game::wine();
     own_name
         .put("components/wine/runner.json", br#"{"format":1,"family":"wine-ge","kind":"wine","version":"9.20","arch":"x86_64","entry":{"wine":"bin/wine","wineserver":"bin/server"}}"#)
         .put("components/wine/bin/server", b"elf");
-    let wine = |path| Some(Server::new(Some(path)));
+    let wine = |path| (Some(Server::new(Some(path))), Some(PREFIX.to_string()));
     for (mut os, windows) in [
-        (Game::native().install(), None),
+        (Game::native().install(), (None, None)),
         (Game::wine().install(), wine("bin/wineserver")),
         (own_name.install(), wine("bin/server")),
-        (proton_os(None), Some(Server::new(None))),
+        (
+            proton_os(None),
+            (Some(Server::new(None)), Some(format!("{DATA}/proton/pfx"))),
+        ),
     ] {
         let game = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &base_env());
-        assert_eq!(game.unwrap().windows, windows);
+        let wine = game.unwrap().windows;
+        assert_eq!(wine.as_ref().map(|w| w.server.clone()), windows.0);
+        assert_eq!(wine.map(|w| join(&w.data, &w.prefix)), windows.1);
     }
 }
 

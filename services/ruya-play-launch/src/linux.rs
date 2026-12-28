@@ -147,6 +147,25 @@ impl LaunchOs for LinuxOs {
         base_dir(base)?.sync_file_system()
     }
 
+    fn sync_files(&mut self, base: &str, rel: &str, names: &[&str]) -> io::Result<usize> {
+        let dir = match base_dir(base).and_then(|d| d.walk(&rel_path(rel)?)) {
+            Err(e) if missing(&e) => return Ok(0),
+            r => r?,
+        };
+        let (mut flushed, mut failed) = (0, None);
+        for name in names {
+            match dir.open_file(Path::new(name)).and_then(|f| f.sync_all()) {
+                Ok(()) => flushed += 1,
+                Err(e) if missing(&e) => {}
+                Err(e) => failed = failed.or(Some(e)),
+            }
+        }
+        if flushed > 0 {
+            dir.sync()?;
+        }
+        failed.map_or(Ok(flushed), Err)
+    }
+
     fn run(&mut self, cmds: &[Command], timeout: Duration) -> io::Result<(Exit, Duration)> {
         let start = Instant::now();
         let mut groups: Vec<libc::pid_t> = Vec::new();
