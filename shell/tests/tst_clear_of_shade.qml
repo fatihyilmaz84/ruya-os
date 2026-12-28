@@ -134,7 +134,8 @@ Item {
         }
 
         // The room is the pages' own, down to the hint band: whole categories, and whole rows in view with the focus on the
-        // last one, are at least these (the numbers of the branch's base, at a 1920 x 1080 screen).
+        // last one, are at least these (at a 1920 x 1080 screen; Display has one at 200 %, where the
+        // UI size row is two lines high).
         function inView(pane) {
             const top = pane.scrollY, bottom = top + pane.viewport.height
             return pane.laidOutRows().filter(r => !pane.isLabel(r) && r.y >= top - 0.5 && r.y + r.height <= bottom + 0.5).length
@@ -334,7 +335,7 @@ Item {
             const value = findChild(row, "value")
             // TR at 200 % with a 10 % edge: the name is longer than the whole row; a higher row would end under the shade.
             const longer = data.lang === "tr" && data.scale === 200 && data.edge === 0.1
-            tryVerify(() => (longer || !label.truncated) && !value.truncated, 2000, "the name is whole: " + label.width)
+            tryVerify(() => (longer || !label.truncated) && findChild(row, "arrowLeft").mapToItem(row, 0, 0).x >= 0, 2000, "the name is whole: " + label.width)
             const over = value.mapToItem(row, 0, 0).y
             verify(over >= 0 && over + value.height <= row.height + 0.5, "the stepper stands in the row")
             Storage.mockReset()

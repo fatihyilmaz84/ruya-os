@@ -13,7 +13,7 @@ FocusScope {
     property real u: 1
 
     // No room for a long name beside what a row draws at its right (a pane at a UI size of 200 %): such a row gives the name a
-    // line of its own (`SettingControl.trailingLine`).
+    // line of its own (`SettingControl.trailingLine`). Internal (RUY-2318).
     readonly property bool narrow: width < 480 * u      // token-ok: component-local, 04 §5.7
 
     // What the buttons do while this pane has focus (the hint bar, T-158): a list of

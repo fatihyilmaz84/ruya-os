@@ -58,7 +58,7 @@ SettingsPane {
         label: entry.title ?? ""
         detail: itemId.startsWith("app:") ? qsTr("App row") : ""
         trailingLine: pane.narrow ? Theme.rowHeight * u : 0
-        height: pane.narrow ? trailingLine + (hasDetail ? 84 : 56) * u        // token-ok: the name's line, component-local, 04 §5.7
+        height: pane.narrow ? trailingLine + (hasDetail ? 84 * u : nameLine)        // token-ok: the name's line with a detail, component-local, 04 §5.7
               : (hasDetail ? 112 : Theme.rowHeight) * u       // token-ok: a row with a second line, 04 §5 "Setting rows"
         cornerRadius: Theme.rowHeight * u / 2
         onToggled: checked => Library.setHomeRowHidden(itemId, !checked)
