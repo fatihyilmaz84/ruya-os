@@ -79,8 +79,9 @@
 # sample runs as a Flatpak whose only permission is --system-talk-name=org.ruyaos.Platform1 and whose test runtime is
 # the binary and its libraries (lib/vm-flatpak-rt.sh, no host-os); started through Session1, it asks for a pick of nes,
 # the shell's answer (ListAccessRequests, then AnswerAccess once with the seeded two-disc set, as ruya-shell) grants
-# it, and it prints each of the five members' name, size and sha1 read from its fd, as the record says and equal to
-# the planted bytes; the path it would open is the m3u's link in /run/user/<uid>/ruya-roms/<id>/, and every member
+# it, and it prints each of the five members' name, size and sha1 read from its fd, equal to the
+# planted bytes, and which of them has the record's sha1; the path it would open is the m3u's link in
+# /run/user/<uid>/ruya-roms/<id>.<pid>.<n>/, and every member
 # opens by its name next to it. The app and the seeded entries are removed at the end.
 # Mode `chip8` (RUY-1534, ADR-048 A11): the sample samples/chip8, an emulator, built as rom-reader is (the binary next to
 # this script as chip8, env PLAT_CHIP8; without it the mode exits 2, SKIPPED) and its test ROM from the sample's own

@@ -73,8 +73,12 @@ $(B)/test-roms-path: tests/test-roms-path.c $(B)/libruya.a ruya-roms.h
 # The door's test, on a private bus (dbus-daemon). SANITIZE=thread or address builds it with that sanitizer.
 SANITIZE =
 ROMS_FLAGS = $(CFLAGS) -I. $(SANITIZE:%=-fsanitize=%) -Wl,--wrap=dlopen -Wl,--wrap=poll -Wl,--wrap=clock_gettime
-$(B)/test-roms: tests/test-roms.c tests/fake-door.h tests/temp-folder.h ruya-roms.c ruya-roms.h ruya-bus.c ruya-bus.h | $(B)
+$(B)/test-roms: tests/test-roms.c tests/fake-door.h tests/temp-folder.h ruya-roms.c ruya-roms.h ruya-bus.c ruya-bus.h | $(B) $(B)/roms-plugin.so
 >$(CC) $(ROMS_FLAGS) -o $@ $(filter %.c,$^) -l:libsystemd.so.0
+
+# A game's plugin with its own copy, linked as a game would: without nodelete.
+$(B)/roms-plugin.so: ruya-roms.c ruya-roms.h ruya-bus.c ruya-bus.h | $(B)
+>$(CC) $(CFLAGS) $(SANITIZE:%=-fsanitize=%) -fPIC -shared -o $@ $(filter %.c,$^)
 
 # The built library against the headers and VERSION, then each part's own test.
 test: all $(B)/example $(B)/example-roms $(B)/test-saves $(B)/case-tool $(B)/test-rom-set $(B)/test-roms-path $(B)/test-roms

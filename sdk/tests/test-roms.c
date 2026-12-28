@@ -8,6 +8,7 @@
  */
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <dlfcn.h>
 #include <limits.h>
 #include <poll.h>
 #include <pthread.h>
@@ -294,6 +295,71 @@ static void without_libsystemd(void)
     nothing_there("no libsystemd");
 }
 
+/* A bus that takes the connection and ends it: no answer about the service, and no reason to go on for ever. */
+static int slamming; /* the socket that listens */
+static atomic_int slammed;
+
+static void *slam(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        char words[500];
+        int fd = accept(slamming, NULL, NULL);
+        if (fd < 0)
+            return NULL;
+        slammed++;
+        if (read(fd, words, sizeof words) >= 0) /* the client's first words: it takes itself for connected */
+            usleep(20000);
+        close(fd);
+    }
+}
+
+static void a_bus_that_hangs_up(void)
+{
+    struct sockaddr_un at = {.sun_family = AF_UNIX};
+    char address[200];
+    pthread_t thread;
+    int64_t begin = ms_now();
+    snprintf(at.sun_path, sizeof at.sun_path, "%.90s/slam", folder);
+    snprintf(address, sizeof address, "unix:path=%s", at.sun_path);
+    slamming = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    CHECK(bind(slamming, (struct sockaddr *)&at, sizeof at) == 0 && listen(slamming, 8) == 0, "%s", at.sun_path);
+    pthread_create(&thread, NULL, slam, NULL);
+    setenv("DBUS_SYSTEM_BUS_ADDRESS", address, 1);
+    end(open_id(ID1), -ENOSYS, "a bus that hangs up");
+    CHECK(ms_now() - begin > 400 && ms_now() - begin < 3000, "after %d ms", (int)(ms_now() - begin));
+    CHECK(slammed == 3, "%d connections", slammed);
+    usleep(1000000);
+    CHECK(slammed == 3, "%d connections, and nobody asked", slammed);
+    shutdown(slamming, SHUT_RDWR);
+    pthread_join(thread, NULL);
+    close(slamming);
+}
+
+/* A plugin with a copy of the library is unloaded with an ask on its way: the thread's code stays. */
+static void in_a_plugin(void)
+{
+    char path[PATH_MAX];
+    ssize_t len = readlink("/proc/self/exe", path, sizeof path - 20);
+    int (*started)(const char *system, ruya_roms_ask **out);
+    ruya_roms_ask *ask;
+    void *plugin, *function;
+    path[len > 0 ? len : 0] = '\0';
+    snprintf(strrchr(path, '/'), 20, "/roms-plugin.so");
+    plugin = __real_dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    CHECK(plugin, "%s: %s", path, plugin ? "" : dlerror());
+    if (!plugin)
+        return;
+    function = dlsym(plugin, "ruya_roms_started");
+    memcpy(&started, &function, sizeof started);
+    CHECK(started(NULL, &ask) == 0, "started");
+    UNTIL(door->on[LIST_ROMS].calls == 1);
+    dlclose(plugin);
+    plugin = __real_dlopen(path, RTLD_NOW | RTLD_NOLOAD);
+    CHECK(plugin, "it was unloaded under its thread");
+    usleep(plugin ? 1500000 : 0);
+}
+
 static void without_a_bus(void)
 {
     setenv("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent", 1);
@@ -366,6 +432,7 @@ static void restart_in_the_question(void)
     door->held = 1;
     give("ok", ID1, NULL);
     end_with(ask, ID1, "a restart in the question");
+    CHECK(door->on[CANCEL].calls == 0, "a question that the service forgot was withdrawn");
     CHECK(pread(ruya_roms_fd(open, 0), (char[1]){0}, 1, 0) == 1, "an open ROM does not read after a restart");
     ruya_roms_close(open);
 }
@@ -512,6 +579,75 @@ static void picked_is_not_started(void)
     end(ask, -ECANCELED, "the player closed the card");
 }
 
+/* The console starts the program with a ROM a moment after the program asked for a pick: that ROM is the pick's
+ * answer, and still the one it was started with. */
+static void started_as_the_answer(void)
+{
+    ruya_roms_ask *ask;
+    rom(0, ID1, "snes", SHA_A, 1);
+    rom(1, ID2, "snes", SHA_B, 1);
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    UNTIL(door->on[REQUEST].calls == 1);
+    usleep(100000);
+    held_changed(1);
+    give("ok", ID1, NULL);
+    end_with(ask, ID1, "the pick");
+    CHECK(ruya_roms_started("snes", &ask) == 0, "started");
+    end_with(ask, ID1, "started, after the pick");
+    /* A ROM came, but the player picked another one: that was picked. */
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    UNTIL(door->on[REQUEST].calls == 2);
+    usleep(100000);
+    held_changed(2);
+    give("ok", ID2, NULL);
+    end_with(ask, ID2, "the second pick");
+    CHECK(ruya_roms_started("snes", &ask) == 0, "started");
+    end_with(ask, ID1, "started, after both");
+}
+
+/* A pick on a drive that is away: the program can name it and try again. */
+static void a_pick_that_is_away(void)
+{
+    ruya_roms_ask *ask, *again;
+    ruya_rom *got = (void *)1;
+    const ruya_rom_info *info;
+    rom(0, ID1, "snes", SHA_A, 1);
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    CHECK(!ruya_roms_ask_info(ask) && !ruya_roms_ask_info(NULL), "a ROM before there is one");
+    UNTIL(door->on[REQUEST].calls == 1);
+    usleep(100000);
+    door->held = 1;
+    says(OPEN_ROM, "unavailable", 1);
+    give("ok", ID1, NULL);
+    CHECK(ruya_roms_wait(ask, 20000) == -ENODEV, "it ended with %d", ruya_roms_poll(ask));
+    CHECK(ruya_roms_take(ask, &got) == -ENODEV && !got, "a ROM beside an error");
+    info = ruya_roms_ask_info(ask);
+    CHECK(info && strcmp(info->id, ID1) == 0 && strcmp(info->title, "Title 1") == 0, "which one?");
+    CHECK(ruya_roms_open(info, &again) == 0, "try again");
+    ruya_roms_ask_free(ask);
+    end_with(again, ID1, "tried again");
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    UNTIL(door->on[REQUEST].calls == 2);
+    usleep(100000);
+    give("cancelled", NULL, NULL);
+    CHECK(ruya_roms_wait(ask, 20000) == -ECANCELED && !ruya_roms_ask_info(ask), "a ROM without a pick");
+    ruya_roms_ask_free(ask);
+    /* Picked, but the service restarts before it is open; the second time the player says no. */
+    door->on[OPEN_ROM].hang = 1;
+    const int opened = door->on[OPEN_ROM].calls;
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    UNTIL(door->on[REQUEST].calls == 3);
+    usleep(100000);
+    give("ok", ID1, NULL);
+    UNTIL(door->on[OPEN_ROM].calls == opened + 1);
+    restart(0);
+    UNTIL(door->on[REQUEST].calls == 4);
+    usleep(100000);
+    give("cancelled", NULL, NULL);
+    CHECK(ruya_roms_wait(ask, 20000) == -ECANCELED && !ruya_roms_ask_info(ask), "the ROM of the pick before");
+    ruya_roms_ask_free(ask);
+}
+
 /* ---- Questions. */
 
 static void one_question(void)
@@ -558,6 +694,16 @@ static void freed(void)
     usleep(100000);
     ruya_roms_ask_free(ask);
     UNTIL(door->on[CANCEL].calls == before + 2);
+
+    door->on[REQUEST].hang = 1; /* before the console says that it is busy: no card may come of it later */
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    UNTIL(door->on[REQUEST].calls == before + 3);
+    ruya_roms_ask_free(ask);
+    usleep(100000);
+    says(REQUEST, "busy", 1);
+    door->on[REQUEST].hang = 0;
+    usleep(1500000);
+    CHECK(door->on[REQUEST].calls == before + 3, "a freed question was asked again");
 
     door->on[OPEN_ROM].hang = 1; /* while the files come */
     ask = open_id(ID1);
@@ -841,7 +987,7 @@ static void files_that_cannot_be(void)
 static void too_many_files_open(void)
 {
     struct rlimit before, low;
-    ruya_roms_ask *question;
+    ruya_roms_ask *question, *ask, *list;
     rom(0, ID1, "psx", SHA_A, 128);
     rom(1, ID2, "psx", SHA_B, 1);
     end_with(open_id(ID2), ID2, "before");
@@ -854,12 +1000,27 @@ static void too_many_files_open(void)
     usleep(100000);
     end(open_id(ID1), -EMFILE, "128 files with room for 40");
     end_with(open_id(ID2), ID2, "the next one");
-    /* The question of the lost connection was asked anew on the next one. */
+    /* The console still has the question of the lost connection: it is withdrawn, then asked anew. */
     UNTIL(door->on[REQUEST].calls == 2);
+    CHECK(door->withdrawn == 1, "%d questions withdrawn", door->withdrawn);
     usleep(100000);
     door->held = 2;
     give("ok", ID2, NULL);
     end_with(question, ID2, "the question");
+    CHECK(door->on[REQUEST].calls == 2, "asked %d times", door->on[REQUEST].calls);
+    /* Two at once: only the one that is too big ends so. A list beside them is asked for again. */
+    const int opened = door->on[OPEN_ROM].calls;
+    door->on[OPEN_ROM].hang = door->on[LIST_ROMS].hang = 1;
+    ask = open_id(ID1);
+    question = open_id(ID2);
+    CHECK(ruya_roms_list(NULL, 0, &list) == 0, "list");
+    UNTIL(door->on[OPEN_ROM].calls == opened + 2);
+    door->on[OPEN_ROM].hang = 0;
+    end(ask, -EMFILE, "128 files, beside another");
+    end_with(question, ID2, "the other");
+    door->on[LIST_ROMS].hang = 0;
+    CHECK(ruya_roms_wait(list, 20000) == -EACCES, "the list beside them ended with %d", ruya_roms_poll(list));
+    ruya_roms_ask_free(list);
     setrlimit(RLIMIT_NOFILE, &before);
     end_with(open_id(ID1), ID1, "with room again");
 }
@@ -1068,10 +1229,10 @@ static const struct test {
     {"frozen", frozen, 1}, /* the longest first */
     TEST(no_answer), TEST(busy_for_ever), TEST(frozen_time_does_not_count), TEST(the_service_stays_away), TEST(started_never),
     TEST(freed), TEST(words_of_list), TEST(words_of_request), TEST(words_of_open), TEST(words_of_the_answer),
-    TEST(busy_then_ok), TEST(pace), TEST(without_libsystemd), TEST(without_a_bus), {"without_the_service", without_the_service, 0},
+    TEST(busy_then_ok), TEST(pace), TEST(without_libsystemd), TEST(without_a_bus), TEST(a_bus_that_hangs_up), TEST(in_a_plugin), {"without_the_service", without_the_service, 0},
     {"the_service_comes", the_service_comes, 0}, TEST(restart_in_the_list), TEST(restart_in_the_question),
     TEST(restart_in_the_opening), TEST(restart_for_ever), TEST(started_before), TEST(started_meanwhile),
-    TEST(started_in_the_gap), TEST(started_beside_the_question), TEST(picked_is_not_started), TEST(one_question),
+    TEST(started_in_the_gap), TEST(started_beside_the_question), TEST(picked_is_not_started), TEST(started_as_the_answer), TEST(a_pick_that_is_away), TEST(one_question),
     TEST(a_stranger_answers), TEST(hash_held), TEST(hash_asked), TEST(bad_arguments), TEST(lists), TEST(list_asks),
     TEST(records_that_cannot_be), TEST(a_set), TEST(files_that_cannot_be), TEST(too_many_files_open), TEST(no_fd_free),
     TEST(the_player_never_answers), TEST(a_list_without_an_end), TEST(signals_stay_with_the_game), TEST(poll_is_quick), TEST(in_a_child),

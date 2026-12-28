@@ -262,6 +262,7 @@ static int wait_events(struct app *a, const char *line)
             handle_pad_event(a, &e);
         }
         draw_message(a, line);
+        SDL_Delay(10); /* also without vsync the wait takes no whole core */
     }
     return !g_terminate && !g_stopping;
 }
@@ -378,6 +379,7 @@ static const char *no_rom(int err)
     case -ENODEV: return "That game is on a drive that is not connected, or the drive no longer has it.";
     case -EBUSY: return "The console is busy; try again shortly.";
     case -EACCES: return "The console did not give this app that game.";
+    case -EPERM: return "The console does not know this app as one that a player started, so it gives it no game.";
     default: return "The console did not answer, so there is no game to play.";
     }
 }

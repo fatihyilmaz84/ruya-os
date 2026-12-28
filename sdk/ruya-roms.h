@@ -3,14 +3,14 @@
  * The player's ROMs, for an emulator or a port on RuyaOS. Copy ruya-roms.{c,h} and ruya-bus.{c,h} into
  * your program, or link libruya. The guide is docs/developers/roms.md.
  *
- *     ruya_roms_ask *ask; ruya_rom *rom; const char *path;
+ *     ruya_roms_ask *ask = NULL; ruya_rom *rom = NULL; const char *path = NULL;
  *     int r = argc > 1 ? ruya_roms_from_path(argv[1], &ask) : ruya_roms_started_or_pick("snes", &ask);
  *     while (r == 0) { draw_loading_screen(); r = ruya_roms_poll(ask); }           (once per frame)
  *     if (r > 0) r = ruya_roms_take(ask, &rom);
  *     ruya_roms_ask_free(ask);
  *     if (r == 0 && (r = ruya_roms_path(rom, &path)) == 0) { core_load(path); ... core_unload(); }
  *     if (r < 0) show_start_page(r);      (never ask again by yourself: wait for a button)
- *     ruya_roms_close(rom);
+ *     ruya_roms_close(rom);               (NULL after an error, which is fine)
  *
  * examples/roms.c is this as a whole program.
  *
@@ -18,7 +18,8 @@
  * _close touch files and may wait for a disk. No other call waits.
  * Threads: any thread may call; use one ask, or one ROM, in one thread at a time. The library has one
  * thread of its own, from the first ask until your program ends; it takes no signals and never calls you.
- * After fork() without exec the child gets -ECHILD.
+ * After fork() without exec the child gets -ECHILD. A plugin that carries this library stays in memory after
+ * its dlclose, because of that thread.
  * Returns: 0 or more, or a negative errno; then every output pointer is NULL. Free functions take NULL.
  *   -ENOSYS     not on RuyaOS (a PC, Windows), or your manifest lacks
  *               --system-talk-name=org.ruyaos.Platform1: offer your own way to open a file
@@ -27,7 +28,8 @@
  *               same): never store it, never ask again in a loop
  *   -EACCES     you hold no permission for this now, or another player is signed in
  *   -ENOENT     there is no such ROM (any more)
- *   -ENODEV     its drive is not connected, or no longer has it: offer "Try again"
+ *   -ENODEV     its drive is not connected, or no longer has it: offer "Try again", which is
+ *               ruya_roms_open with the info of ruya_roms_ask_info
  *   -EBUSY      a question is open already, or the console stayed busy
  *   -EMFILE     your program has too many files open
  *   -EIO        the console or the disk failed
@@ -81,7 +83,8 @@ int ruya_roms_started_or_pick(const char *system, ruya_roms_ask **out);
  * seconds the answer can be the ROM it was started with, without a picker. */
 int ruya_roms_pick(const char *system, ruya_roms_ask **out);
 /* For a port: the player's copy of ONE game. `sha1s` are all its dumps you can use (1 to 16, the one you
- * like best first; capitals are fine). Takes one you hold already, else asks. Two games are two asks. */
+ * like best first; capitals are fine), each without a copier header: the guide says which hash to list. Takes one
+ * you hold already, else asks. Two games are two asks. */
 int ruya_roms_hash(const char *system, const char *const *sha1s, size_t count, ruya_roms_ask **out);
 /* The list of a system, or of everything (NULL). may_ask 0: -EACCES when the player never allowed it;
  * 1: asks them. Use 1 only after a press. Read it again whenever you show your list. */
@@ -105,6 +108,9 @@ int ruya_roms_take(ruya_roms_ask *ask, ruya_rom **out);
 /* 0 and the list, by system and title (yours: ruya_roms_list_free). Empty: NULL and 0. Errors as above. */
 int ruya_roms_take_list(ruya_roms_ask *ask, ruya_rom_info **list, size_t *count);
 void ruya_roms_list_free(ruya_rom_info *list, size_t count);
+/* Which ROM it was about, after an error in opening it: for -ENODEV, to say its title and to offer "Try again" with
+ * ruya_roms_open. Valid until the ask is freed. NULL when the ask ended before a ROM was chosen, or not with an error. */
+const ruya_rom_info *ruya_roms_ask_info(ruya_roms_ask *ask);
 /* Ends the ask, also in the middle: the console's card closes, and what was not taken is closed. */
 void ruya_roms_ask_free(ruya_roms_ask *ask);
 

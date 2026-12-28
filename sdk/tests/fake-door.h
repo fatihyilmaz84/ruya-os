@@ -88,6 +88,7 @@ struct door {
     char answer_ids[4][40];
     atomic_int stranger;    /* the next answer comes from somebody else on the bus */
     atomic_int stop_ms;     /* the answer that hangs: stop the test for so long, and answer meanwhile */
+    atomic_int withdrawn;   /* questions that a CancelRomAccess ended */
     atomic_int do_answer, do_held, do_leave, do_come;
 };
 
@@ -102,8 +103,9 @@ static struct {
     struct door *door;
     sd_bus *bus;
     char client[64];
-    sd_bus_message *waiting[METHODS];
+    sd_bus_message *waiting[METHODS][4]; /* the calls that hang, in their order */
     int questions;
+    char open[40]; /* the question that is open, as the console keeps it: until its answer, its withdrawal or a restart */
 } fake;
 
 static void fake_check(int r, const char *what)
@@ -208,6 +210,15 @@ static void answer_call(sd_bus_message *call, enum method method)
         if (strcmp(text, "held") != 0 && !door->allowed)
             word = "not-allowed";
     }
+    if (method == REQUEST && strcmp(word, "ok") == 0 && fake.open[0])
+        word = "busy";
+    if (method == CANCEL && strcmp(word, "ok") == 0) {
+        if (strcmp(text, fake.open) == 0)
+            fake.open[0] = '\0';
+        else
+            word = "not-allowed";
+        door->withdrawn += word[0] == 'o';
+    }
     ok = strcmp(word, "ok") == 0;
     CHECKED(sd_bus_message_new_method_return(call, &m));
     CHECKED(sd_bus_message_append(m, "s", word));
@@ -225,6 +236,8 @@ static void answer_call(sd_bus_message *call, enum method method)
         char id[40] = "";
         if (ok)
             snprintf(id, sizeof id, REQUEST_ID "%x", ++fake.questions & 15);
+        if (ok)
+            snprintf(fake.open, sizeof fake.open, "%s", id);
         CHECKED(sd_bus_message_append(m, "s", id));
     }
     CHECKED(sd_bus_send(NULL, m, NULL));
@@ -257,6 +270,14 @@ static void read_request(sd_bus_message *m)
     CHECKED(sd_bus_message_exit_container(m));
 }
 
+static void hold_call(sd_bus_message *call, enum method method)
+{
+    int n = 0;
+    while (n < 3 && fake.waiting[method][n])
+        n++;
+    fake.waiting[method][n] = sd_bus_message_ref(call);
+}
+
 static int on_call(sd_bus_message *call, void *arg, void *error)
 {
     struct door *door = fake.door;
@@ -273,7 +294,7 @@ static int on_call(sd_bus_message *call, void *arg, void *error)
         door->on[i].at[door->on[i].calls & 255] = ms_now();
         door->on[i].calls++;
         if (door->on[i].hang)
-            fake.waiting[i] = sd_bus_message_ref(call);
+            hold_call(call, i);
         else
             answer_call(call, i);
         return 1;
@@ -298,6 +319,8 @@ static void send_signal(const char *member)
         for (int i = 0; i < 4 && door->answer_ids[i][0]; i++)
             CHECKED(sd_bus_message_append(m, "s", door->answer_ids[i]));
         CHECKED(sd_bus_message_close_container(m));
+        if (!door->stranger)
+            fake.open[0] = '\0';
     }
     CHECKED(sd_bus_send(from, m, NULL));
     CHECKED(sd_bus_flush(from));
@@ -323,14 +346,16 @@ static void run_door(struct door *door, int come)
         }
         if (door->do_leave) { /* what waits is never answered */
             memset(fake.waiting, 0, sizeof fake.waiting);
+            fake.open[0] = '\0';
             CHECKED(sd_bus_release_name(fake.bus, "org.ruyaos.Platform1"));
             door->do_leave = 0;
         }
         for (int i = 0; i < METHODS; i++)
-            if (fake.waiting[i] && !door->on[i].hang) {
-                sd_bus_message *call = fake.waiting[i];
+            while (fake.waiting[i][0] && !door->on[i].hang) {
+                sd_bus_message *call = fake.waiting[i][0];
                 const int stop = atomic_exchange(&door->stop_ms, 0);
-                fake.waiting[i] = NULL;
+                memmove(fake.waiting[i], fake.waiting[i] + 1, 3 * sizeof(sd_bus_message *));
+                fake.waiting[i][3] = NULL;
                 if (stop)
                     kill(getppid(), SIGSTOP);
                 answer_call(call, i);

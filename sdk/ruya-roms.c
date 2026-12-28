@@ -74,8 +74,10 @@ struct ruya_roms_ask {
     int begun;         /* the console answered something since ask_begin */
     int last_look;     /* the 8 seconds are over */
     int held_changed;  /* HeldChanged came while the list was on its way */
+    int launched;      /* HeldChanged came while the question was open */
     int player_asked;  /* a list: the player allowed it, so another no is the end */
     char request[ENTRY_ID_LEN + 1];
+    char withdrawn[ENTRY_ID_LEN + 1]; /* the question that `cancel` names */
     const char *scope; /* of the list on its way */
     uint32_t offset;
     char (*given)[ENTRY_ID_LEN + 1]; /* the ids the player's answer brought */
@@ -528,7 +530,7 @@ static int info_copy(ruya_rom_info *to, const ruya_rom_info *from)
 
 static int fill_cancel(sd_bus_message *m, void *arg)
 {
-    return ruya_sd.message_append(m, "s", ((ruya_roms_ask *)arg)->request);
+    return ruya_sd.message_append(m, "s", ((ruya_roms_ask *)arg)->withdrawn);
 }
 
 static void on_cancelled(void *arg, int err, sd_bus_message *m)
@@ -539,6 +541,8 @@ static void on_cancelled(void *arg, int err, sd_bus_message *m)
 
 static void withdraw(ruya_roms_ask *ask)
 {
+    ruya_bus_drop(&ask->cancel); /* of a question before this one, which is over since this one was opened */
+    memcpy(ask->withdrawn, ask->request, sizeof ask->withdrawn);
     ask->cancel = (ruya_bus_call){.interface = "org.ruyaos.Platform1.Roms", .member = "CancelRomAccess",
                                   .fill = fill_cancel, .answered = on_cancelled, .arg = ask};
     ruya_bus_ask(&ask->cancel);
@@ -740,6 +744,18 @@ static void remember_picked(const char *id)
     memcpy(picked[picked_count++], id, sizeof *picked);
 }
 
+/* The answer's ROMs were picked; but for the one the console started this program with, when it came while the
+ * question was open. The console says HeldChanged before that answer, and then nothing else is held that this process
+ * did not pick (another ROM it was started with would be in ask->page too). */
+static void remember_given(const ruya_roms_ask *ask, int listed)
+{
+    int others = !listed || !ask->launched || ask->given_count != 1;
+    for (size_t i = 0; !others && i < ask->page_count; i++)
+        others = strcmp(ask->page[i].id, ask->given[0]) != 0 && !was_picked(ask->page[i].id);
+    for (size_t i = 0; others && i < ask->given_count; i++)
+        remember_picked(ask->given[i]);
+}
+
 /* The place of the ROM in the caller's wish: 0 is best, -1 is none of them. */
 static int rank(const ruya_roms_ask *ask, const ruya_rom_info *info, int answered)
 {
@@ -890,10 +906,8 @@ static void on_response(sd_bus_message *m)
     }
     r = ruya_sd.message_enter_container(m, 'a', "s");
     while (r >= 0 && ask->given_count < MAX_GIVEN && (r = ruya_sd.message_read(m, "s", &id)) > 0)
-        if (is_hex(id, ENTRY_ID_LEN)) {
+        if (is_hex(id, ENTRY_ID_LEN))
             memcpy(ask->given[ask->given_count++], id, sizeof *ask->given);
-            remember_picked(id);
-        }
     if (r < 0 || ask->given_count == 0)
         finish(ask, -EIO, NULL); /* "ok" without a ROM */
     else
@@ -944,6 +958,8 @@ static void on_list(void *arg, int err, sd_bus_message *m)
     ruya_roms_ask *ask = arg;
     int came = err ? err : read_page(ask, m);
     ask->begun = 1;
+    if (ask->given_count > 0)
+        remember_given(ask, came >= 0);
     if (ask->kind == LIST) {
         if (came == -EACCES && ask->may_ask && !ask->player_asked) {
             ask_player(ask);
@@ -1031,6 +1047,7 @@ static void look_beside(ruya_roms_ask *ask)
 static void on_held_changed(void)
 {
     for (ruya_roms_ask *ask = asks; ask; ask = ask->next) {
+        ask->launched = 1;
         if (ask->step == OVER || ask->ending || (ask->kind != STARTED && ask->kind != STARTED_OR_PICK))
             continue;
         if (ask->step == WAITING_HELD) {
@@ -1151,14 +1168,44 @@ static void on_left(void)
     }
 }
 
-static ruya_bus_part part = {.interface = "org.ruyaos.Platform1.Roms", .signal = on_signal, .left = on_left};
+/* The service still has our question, but its answer may have been lost: the old one is withdrawn and asked anew. What
+ * came between a request and its answer has no name: when the service took that request, the next one is "busy". */
+static void on_lost(void)
+{
+    ruya_roms_ask *next;
+    for (ruya_roms_ask *ask = asks; ask; ask = next) {
+        next = ask->next;
+        if (ask->step == REQUESTING && ask->ending) {
+            ask->step = OVER;
+            ruya_bus_drop(&ask->call);
+            reap(ask);
+        } else if (ask->step == WAITING_HELD) {
+            set_limit(ask);
+            ask_list(ask, "held", 0);
+        } else if (ask->step == ASKED) {
+            ruya_bus_drop(&ask->side);
+            if (++ask->restarts > MAX_RESTARTS) {
+                finish(ask, -EIO, NULL);
+                continue;
+            }
+            ruya_bus_never(&ask->timer);
+            withdraw(ask);
+            ask_begin(ask);
+        }
+    }
+}
+
+static ruya_bus_part part = {
+    .interface = "org.ruyaos.Platform1.Roms", .signal = on_signal, .left = on_left, .lost = on_lost};
 
 static void ask_begin(ruya_roms_ask *ask)
 {
     ask->step = WORKING;
     ask->given_count = 0;
-    ask->begun = ask->held_changed = ask->last_look = ask->player_asked = 0;
+    ask->begun = ask->held_changed = ask->launched = ask->last_look = ask->player_asked = 0;
     clear_page(ask);
+    if (ask->kind != OPEN)
+        info_clear(&ask->found);
     if (!ask->limit.on)
         set_limit(ask);
     switch (ask->kind) {
@@ -1202,6 +1249,7 @@ static void step_end(void *arg)
         ask->step = OVER;
         ruya_bus_drop(&ask->call);
     }
+    ask->call.once = 1; /* and when that answer is "busy", no question was opened: none shall be */
     ruya_bus_drop(&ask->side);
     ruya_bus_never(&ask->timer);
     ruya_bus_never(&ask->limit);
@@ -1491,6 +1539,17 @@ int ruya_roms_take_list(ruya_roms_ask *ask, ruya_rom_info **list, size_t *count)
     }
     unlock_ask(ask);
     return r;
+}
+
+const ruya_rom_info *ruya_roms_ask_info(ruya_roms_ask *ask)
+{
+#ifdef __linux__
+    /* The thread is done with `found` once there is a result. */
+    if (ask && ruya_roms_poll(ask) < 0 && !ask_forked(ask) && ask->found.id)
+        return &ask->found;
+#endif
+    (void)ask;
+    return NULL;
 }
 
 void ruya_roms_list_free(ruya_rom_info *list, size_t count)

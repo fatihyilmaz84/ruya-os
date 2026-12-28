@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: CC0-1.0 */
-/* The example the guide opens with (docs/developers/roms.md shows these lines): the ROM the player started the
- * program with, or a file named on the command line. `make test` builds it and runs it with a file. */
+/* The example the guide opens with: docs/developers/roms.md shows this file from the first #include on, and the docs
+ * lint keeps the two equal. The ROM the player started the program with, or a file named on the command line.
+ * `make test` builds it and runs it with a file. */
 #include <stdio.h>
 #include <string.h>
 

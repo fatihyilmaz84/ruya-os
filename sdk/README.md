@@ -15,7 +15,7 @@ Samples that use them: [hello-game](../samples/hello-game/README.md) (one save s
 
 ## The rules of every part
 
-- Names start with `ruya_<part>_`. The library exports `ruya_*` and nothing else.
+- Names start with `ruya_<part>_`; the exception is what `ruya-roms` calls a ROM: the types `ruya_rom` and `ruya_rom_info`. The library exports `ruya_*` and nothing else.
 - C11 and plain C types.
 - A call that can fail returns 0 or more on success (the header says what 1 means), a negative errno on failure: test `< 0`. After an error every output pointer is NULL (a path buffer is the empty string).
 - No callbacks: a game reads a snapshot with a revision, or asks for a result (start, poll once per frame, take).
@@ -40,7 +40,7 @@ Simplest: link `build/libruya.a` with `-Isdk`. If you link the `.so`, install it
 |---|---|
 | `tests/test-saves.c` | Stands between `ruya-saves` and every system call, and ends the process, or lets the call fail, at each of them in turn; `tests/check-calls.sh` fails on a call it does not see |
 | `tests/run-cases.py`, `tests/case-tool.c` | The case files of the save format, [`api/saves/cases/`](../api/saves/cases/README.md), and the example of the guide, [`examples/saves.c`](examples/saves.c) |
-| `tests/test-roms.c`, `tests/fake-door.h` | Every call of `ruya-roms` against a door of the test's own on a private bus, which answers late, wrongly, too much or not at all, restarts and leaves. `make test SANITIZE=thread` and `SANITIZE=address` run it with that sanitizer (after `make clean`) |
+| `tests/test-roms.c`, `tests/fake-door.h` | Every call of `ruya-roms` against a door of the test's own on a private bus, which answers late, wrongly, too much or not at all, keeps a question open as the console does, restarts and leaves; and against a bus that hangs up. `make test SANITIZE=thread` and `SANITIZE=address` run it with that sanitizer (after `make clean`) |
 | `tests/test-roms-path.c` | A ROM from a path, on Linux and Windows; the guide's example, [`examples/roms.c`](examples/roms.c), is built and run with it |
 | `tests/test-rom-set.c` | The folder of links: a cue, an m3u and a gdi set whose members sit in different folders or were deleted after they were opened; the release leaves no fd and no folder, and follows no link |
 

@@ -30,6 +30,10 @@
 #define LOOK_MS 2000         /* how long to look for a service that was never there */
 #define RETURN_MS 10000      /* and for one that was: it restarts */
 #define LEAVING_MS 1000      /* a call lost its answer: the word that the service left comes just after */
+/* A connection that ends before the bus answered anything, or that was lost: so many in a row, with a pause. */
+#define MAX_CONNECTS 3
+#define CONNECT_PAUSE_MS 250
+#define MAX_LOSSES 2 /* a call whose answer was lost with the connection is sent again so often */
 /* The console takes 10 calls at once from a game, then 2 a second, and SaveDone is one of them. So this
  * library takes less: 6 at once, then one every 700 ms. */
 #define CALL_COSTS_MS 700
@@ -85,8 +89,12 @@ static atomic_int debug;
 enum { IDLE, QUEUED, SENT, PAUSED };
 static sd_bus *bus;
 static int connected_once, attempts;
+static int64_t connect_at; /* not before */
+static int unusable;       /* the bus does not say who owns the service's name */
+static int lost;           /* a connection that was ready ended, and no new one is */
 static int ready;       /* who owns the service's name is known */
 static char owner[256]; /* its unique name; "" when the service is not there */
+static char owner_before[256]; /* the same, on the connection that was lost */
 static int seen;        /* it was there */
 static int64_t gone_at; /* since when it is not */
 static ruya_bus_call *calls;
@@ -159,6 +167,17 @@ void ruya_bus_say(const char *format, ...)
 
 static void *run(void *unused);
 
+/* The thread runs until the process ends, so its code must stay: a plugin with a copy of this file may be unloaded. */
+static void stay_loaded(void)
+{
+    Dl_info self;
+    void *address;
+    void *(*function)(void *) = run;
+    memcpy(&address, &function, sizeof address);
+    if (dladdr(address, &self) && self.dli_fname)
+        dlopen(self.dli_fname, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE); /* nothing for a program */
+}
+
 /* With the lock held. */
 static int start_thread(void)
 {
@@ -170,6 +189,7 @@ static int start_thread(void)
     if (wake < 0 && (wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) < 0)
         return -errno;
     debug = text && strcmp(text, "1") == 0;
+    stay_loaded();
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     /* The game's signals stay with the game's threads. */
@@ -251,7 +271,7 @@ void ruya_bus_ask(ruya_bus_call *call)
     ruya_bus_call **end = &calls;
     ruya_bus_drop(call);
     call->state = QUEUED;
-    call->tries = 0;
+    call->tries = call->losses = call->alone = call->once = 0;
     call->next = NULL;
     while (*end)
         end = &(*end)->next;
@@ -299,13 +319,13 @@ static void end_waiting(int err)
         answer(call, err, NULL);
 }
 
-/* The call again after a pause: 0.5, 1, 2, 2... seconds; or its end, when that would pass BUSY_MS. */
+/* The call again after a pause: 0.5, 1, 2, 2... seconds; or its end, when that would pass BUSY_MS or nobody waits. */
 static void again(ruya_bus_call *call, int err)
 {
     const int64_t pause = call->tries == 0 ? 500 : call->tries == 1 ? 1000 : 2000;
     if (call->tries == 0)
         call->busy_since = now();
-    if (now() + pause > call->busy_since + BUSY_MS) {
+    if (call->once || now() + pause > call->busy_since + BUSY_MS) {
         answer(call, err, NULL);
         return;
     }
@@ -384,7 +404,9 @@ static void set_owner(const char *name)
 {
     if (ready && strcmp(name, owner) == 0)
         return;
-    int left = ready && owner[0];
+    const int left = ready ? owner[0] != 0 : lost && owner_before[0] && strcmp(name, owner_before) != 0;
+    const int back = !ready && lost && owner_before[0] && !left;
+    lost = 0;
     ready = connected_once = 1;
     attempts = 0;
     snprintf(owner, sizeof owner, "%s", name);
@@ -394,6 +416,8 @@ static void set_owner(const char *name)
     ruya_bus_say(owner[0] ? "the console's service is there (%s)" : "the console's service is not there%s", owner);
     if (left)
         service_left();
+    for (ruya_bus_part *part = parts; back && part; part = part->next)
+        part->lost();
 }
 
 static int on_owner_changed(sd_bus_message *m, void *arg, void *unused)
@@ -410,9 +434,12 @@ static int on_owner(sd_bus_message *m, void *arg, void *unused)
 {
     const char *name = "";
     (void)arg, (void)unused;
-    if (sd.message_get_error(m) || ruya_sd.message_read(m, "s", &name) <= 0)
-        name = "";
-    set_owner(name);
+    /* sd-bus makes an error of its own when the connection ends: that says nothing about the service. */
+    if (sd.message_get_error(m) ? strcmp(sd.message_get_error(m)->name, DBUS ".Error.NameHasNoOwner") != 0
+                                : ruya_sd.message_read(m, "s", &name) <= 0)
+        unusable = 1;
+    else
+        set_owner(name);
     return 0;
 }
 
@@ -506,8 +533,8 @@ static int connect_bus(void)
     int r = load();
     if (r < 0)
         return r;
-    ready = 0;
     owner[0] = '\0';
+    unusable = 0;
     r = sd.open_system(&bus);
     if (r < 0) {
         bus = NULL;
@@ -528,40 +555,72 @@ static int connect_bus(void)
     sd.message_unref(m);
     if (r < 0) {
         bus = sd.close_unref(bus);
-        return -EIO;
+        return connected_once ? -EIO : -ENOSYS;
     }
     return 0;
 }
 
-static ruya_bus_call *first_sent_with_fds(void)
+/* How many answers with fds are awaited; with `alone` only those that must come alone. */
+static int awaited_with_fds(int alone)
 {
-    ruya_bus_call *call = calls;
-    while (call && !(call->state == SENT && call->fds))
-        call = call->next;
-    return call;
+    int n = 0;
+    for (ruya_bus_call *call = calls; call; call = call->next)
+        n += call->state == SENT && call->fds && (call->alone || !alone);
+    return n;
+}
+
+static int may_be_sent(const ruya_bus_call *call)
+{
+    return call->state == QUEUED && !(call->fds && awaited_with_fds(!call->alone));
+}
+
+/* No connection, and no more tries for now: whoever waits for one hears it. */
+static void give_up(int err)
+{
+    attempts = 0;
+    if (lost) { /* so what it had begun is as good as forgotten */
+        lost = 0;
+        service_left();
+    }
+    end_waiting(err);
 }
 
 /* The connection ended with `err`. sd-bus gives one of a few errors when an answer has more fds than this process may
  * open; the connection reads nothing sensible after it, so it is made anew. */
 static void connection_lost(int err)
 {
-    const int no_room = err == -ECHRNG || err == -EXFULL || err == -EMFILE || err == -ENFILE || err == -EBADMSG || err == -EIO;
-    const int was_ready = ready;
+    const int no_room = err == -ECHRNG || err == -EXFULL || err == -EMFILE || err == -ENFILE;
+    const int with_fds = awaited_with_fds(0);
     ruya_bus_call *call;
     ruya_bus_say("the connection to the bus ended: %s", strerror(-err));
     for (call = calls; call; call = call->next)
         if (call->slot)
             call->slot = sd.slot_unref(call->slot);
     bus = sd.close_unref(bus);
-    ready = 0;
-    if (was_ready) {
-        while (no_room && (call = first_sent_with_fds()))
-            answer(call, -EMFILE, NULL);
-        service_left();
-    } else if (++attempts > 1) {
-        attempts = 0;
-        end_waiting(connected_once ? -EIO : -ENOSYS);
+    if (ready) {
+        lost = 1;
+        memcpy(owner_before, owner, sizeof owner);
     }
+    ready = 0;
+    while ((call = first_call(SENT))) {
+        if (no_room && call->fds && with_fds == 1) {
+            answer(call, -EMFILE, NULL);
+        } else if (++call->losses > MAX_LOSSES) {
+            answer(call, -EIO, NULL);
+        } else {
+            call->alone |= no_room && call->fds; /* one of several had too many: which one? */
+            call->state = QUEUED;
+        }
+    }
+    connect_at = now() + CONNECT_PAUSE_MS;
+    if (++attempts >= MAX_CONNECTS)
+        give_up(connected_once ? -EIO : -ENOSYS);
+}
+
+/* A connection is needed: something waits to be sent, or something waits for the console's word. */
+static int needs_bus(void)
+{
+    return first_call(QUEUED) || (lost && (calls || timers));
 }
 
 /* ---- The loop. */
@@ -635,13 +694,17 @@ static void send_waiting(void)
 {
     ruya_bus_call *call;
     int r;
-    if (!first_call(QUEUED))
-        return;
-    if (!bus && (r = connect_bus()) < 0) {
-        end_waiting(r);
+    if (!bus) {
+        if (!needs_bus() || now() < connect_at)
+            return;
+        r = connect_bus();
+        if (r < 0 && lost && r != -EMFILE && ++attempts < MAX_CONNECTS)
+            connect_at = now() + CONNECT_PAUSE_MS;
+        else if (r < 0)
+            give_up(r);
         return;
     }
-    if (!ready)
+    if (!ready || !first_call(QUEUED))
         return;
     if (!owner[0]) {
         if (now() >= gone_at + (seen ? RETURN_MS : LOOK_MS))
@@ -652,16 +715,19 @@ static void send_waiting(void)
     credit_at = now();
     if (credit > CREDIT_MS)
         credit = CREDIT_MS;
-    while (credit >= CALL_COSTS_MS && (call = first_call(QUEUED))) {
-        credit -= CALL_COSTS_MS;
-        send(call);
-    }
+again:
+    for (call = calls; call && credit >= CALL_COSTS_MS; call = call->next)
+        if (may_be_sent(call)) {
+            credit -= CALL_COSTS_MS;
+            send(call); /* which may change the list */
+            goto again;
+        }
 }
 
 /* Until something is due, in ms: -1 when nothing is. */
 static int64_t next_due(void)
 {
-    int64_t due = INT64_MAX;
+    int64_t due = !bus && needs_bus() ? connect_at : INT64_MAX;
     for (ruya_bus_timer *timer = timers; timer; timer = timer->next)
         if (timer->at < due)
             due = timer->at;
@@ -670,6 +736,8 @@ static int64_t next_due(void)
         if (call->state == QUEUED) {
             if (!ready)
                 continue; /* the bus answers, or the connection ends */
+            if (owner[0] && !may_be_sent(call))
+                continue; /* the answer it waits for comes first */
             at = owner[0] ? credit_at + CALL_COSTS_MS - credit : gone_at + (seen ? RETURN_MS : LOOK_MS);
         }
         if (at < due)
@@ -717,10 +785,10 @@ static void *run(void *unused)
             frozen += after - before - wait;
         /* Every message that is there, before any time is looked at. */
         r = 1;
-        while (bus && r > 0)
+        while (bus && r > 0 && !unusable)
             r = sd.process(bus, NULL);
-        if (r < 0)
-            connection_lost(r);
+        if (bus && (r < 0 || unusable))
+            connection_lost(r < 0 ? r : -ECONNRESET);
     }
     return NULL;
 }

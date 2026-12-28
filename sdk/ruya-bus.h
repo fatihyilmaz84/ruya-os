@@ -73,9 +73,12 @@ typedef struct ruya_bus_call {
     int (*fill)(sd_bus_message *m, void *arg); /* appends the arguments; NULL for none. Negative: an errno */
     void (*answered)(void *arg, int err, sd_bus_message *m);
     void *arg;
-    int fds; /* the answer brings fds: with too many of them the answer is -EMFILE */
+    int fds;  /* the answer brings fds: with too many of them the answer is -EMFILE */
+    int once; /* "busy" is the answer from now on: nobody waits for this call any more */
     /* The bus's own. */
     int state, tries;
+    int losses; /* connections that ended before its answer */
+    int alone;  /* no other answer with fds beside it, so that it is known which one had too many */
     int64_t at, busy_since;
     sd_bus_slot *slot;
     struct ruya_bus_call *next;
@@ -98,13 +101,17 @@ typedef struct ruya_bus_timer {
 void ruya_bus_later(ruya_bus_timer *timer, int64_t ms, void (*fn)(void *arg), void *arg);
 void ruya_bus_never(ruya_bus_timer *timer);
 
-/* The signals of one interface, from the console's service and nobody else; and the word that the service went
- * away or restarted (it has forgotten everything): drop or ask again what is on its way. A call still sent
- * after `left` is answered with -EIO. Joining twice is fine. */
+/* The signals of one interface, from the console's service and nobody else. Joining twice is fine.
+ * left: the service went away or restarted, and has forgotten everything: drop or ask again what is on its way. A
+ *   call still sent after it is answered with -EIO.
+ * lost: only our connection was lost, and there is a new one. The service still knows what this app began, and what
+ *   it said meanwhile did not reach us. Calls whose answers were lost are on their way again already; drop those
+ *   that must not be made twice. */
 typedef struct ruya_bus_part {
     const char *interface;
     void (*signal)(const char *member, sd_bus_message *m);
     void (*left)(void);
+    void (*lost)(void);
     int joined;
     struct ruya_bus_part *next;
 } ruya_bus_part;
