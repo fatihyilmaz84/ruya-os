@@ -111,6 +111,7 @@ jobs:
         run: pwsh -NoProfile -File scripts/lint-tests.ps1
       - name: Developer tools for any Linux PC (ruya-pack and the Platform mock, static; started in clean containers, RUY-2460)
         run: |
+          rustup toolchain install
           rustup target add x86_64-unknown-linux-musl
           bash scripts/dev-tools.sh build output/dev-tools
           bash scripts/dev-tools.sh check output/dev-tools

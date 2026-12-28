@@ -100,7 +100,7 @@ Engines have headless modes too (`--headless` in Godot). The sample game has `ma
 
 *Experimental, like the API ([Lifecycle events](fullscreen-and-lifecycle.md#lifecycle-events-experimental)). Tried on Ubuntu 24.04 and Fedora 44.*
 
-You can call the [Platform API](api-surface.md) on any Linux PC, without a console: the **developer mock**, `ruya-platform-mock`, serves `org.ruyaos.Platform1` on your session bus. It is one program that needs nothing installed (x86_64). Two scenarios are ready to run:
+You can call the [Platform API](api-surface.md) on any Linux PC, without a console: the **developer mock**, `ruya-platform-mock`, serves `org.ruyaos.Platform1` on your session bus. It is one program that needs nothing installed (x86_64). Two scenarios are ready to run, from the folder the program is in:
 
 | You are writing | Start this and leave it running |
 |---|---|
@@ -113,7 +113,7 @@ Then start your game in a second terminal. It talks to the system bus, as on a c
 DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS ./my-game
 ```
 
-Each scenario file says at its top what you can do next from a third terminal (`ruya-platform-mock fire stopping 5000`, `ruya-platform-mock answer once <id>`). For the ROMs the mock prints a line per entry when it starts: its id, which `answer` and `launch` take, and its primary SHA-1, which a `hash` request sends:
+Each scenario file says at its top what you can do next from a third terminal (`./ruya-platform-mock fire stopping 5000`, `./ruya-platform-mock answer once <id>`). For the ROMs the mock prints a line per entry when it starts: its id, which `answer` and `launch` take, and its primary SHA-1, which a `hash` request sends:
 
 ```text
 ruya-platform-mock: the ROM entries (id, primary SHA-1, system, title):
@@ -148,7 +148,7 @@ In a test, use a private bus, so nothing else on your desktop sees it:
 
 ```sh
 dbus-run-session -- sh
-mock=output/dev-tools/ruya-platform-mock
+mock=./ruya-platform-mock
 $mock --scenario my-scenario.json &
 $mock wait
 # Your game talks to the system bus, as on a console; point it at this bus:

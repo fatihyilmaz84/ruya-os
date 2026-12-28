@@ -2704,11 +2704,19 @@ mod tests {
         ];
         for (name, text) in ready {
             let scenario = Scenario::parse(text).unwrap_or_else(|err| panic!("{name}: {err}"));
-            let command = format!("ruya-platform-mock --scenario {name}");
+            let command = format!(" ./ruya-platform-mock --scenario scenarios/{name}");
             assert!(
                 scenario.comment.iter().any(|l| l.ends_with(&command)),
                 "{name}"
             );
+            // One way to name the program, the one the shell finds in its folder.
+            for line in &scenario.comment {
+                assert_eq!(
+                    line.matches("ruya-platform-mock").count(),
+                    line.matches("./ruya-platform-mock").count(),
+                    "{name}: {line}"
+                );
+            }
             let dir = tempfile::tempdir().expect("temp dir");
             let gd = MockGameData::new(&dir.path().join("roms"), &scenario.entries, dir.path())
                 .unwrap_or_else(|err| panic!("{name}: {err}"));

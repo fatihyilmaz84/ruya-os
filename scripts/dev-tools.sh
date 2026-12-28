@@ -8,6 +8,7 @@
 #
 #     bash scripts/dev-tools.sh build <folder>    needs rustup's cargo, a C compiler to link with, and the target:
 #                                                 rustup target add x86_64-unknown-linux-musl
+#                                                 It replaces its own files there by name; all others stay.
 #     bash scripts/dev-tools.sh check <folder>    starts both in clean Ubuntu 24.04 and Fedora 44 containers with no
 #                                                 network (docker or podman; RUYA_CONTAINERS=<name> to choose)
 #
@@ -19,11 +20,14 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 images=(docker.io/library/ubuntu:24.04 registry.fedoraproject.org/fedora:44)
 target=x86_64-unknown-linux-musl
 
-usage() { sed -n '9,13p' "$0" >&2; exit 2; }
+usage() { sed -n '9,14p' "$0" >&2; exit 2; }
 die() { echo "dev-tools: $*" >&2; exit 1; }
 
 build() {
-    local out=$1 built bin
+    local out built bin program dynamic file
+    # An absolute path: cargo runs in another folder. The new files are made beside it and moved in when all are good.
+    mkdir -p "$1"
+    out=$(cd "$1" && pwd)
     built=${CARGO_TARGET_DIR:-$root/services/target}
     # The service with the mock's feature must not compile in release: the image builds the whole workspace in
     # release, so it can never have the mock's way to find a caller by its pid (services/ruya-platform/src/main.rs).
@@ -35,15 +39,23 @@ build() {
 
     (cd "$root/services" && CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --release --locked --target "$target" \
         -p ruya-pack -p ruya-platform --features ruya-platform/dev-mock --bin ruya-pack --bin ruya-platform-mock)
-    rm -rf "$out"
-    mkdir -p "$out/scenarios"
+    new=$(mktemp -d "$(dirname "$out")/.dev-tools.XXXXXX")
+    trap 'rm -rf "$new"' EXIT
+    mkdir "$new/scenarios"
     for bin in ruya-pack ruya-platform-mock; do
-        install -m755 "$built/$target/release/$bin" "$out/$bin"
-        if readelf -lW "$out/$bin" | grep -q 'program interpreter' || readelf -dW "$out/$bin" | grep -q '(NEEDED)'; then
+        install -m755 "$built/$target/release/$bin" "$new/$bin"
+        program=$(readelf -lW "$new/$bin")
+        dynamic=$(readelf -dW "$new/$bin")
+        if grep -q 'program interpreter' <<<"$program" || grep -q '(NEEDED)' <<<"$dynamic"; then
             die "$bin is not statically linked"
         fi
     done
-    install -m644 "$root"/services/ruya-platform/scenarios/*.json "$out/scenarios/"
+    install -m644 "$root"/services/ruya-platform/scenarios/*.json "$new/scenarios/"
+    # The caller's folder may hold files of their own: nothing in it is deleted, each of ours is replaced by its name.
+    mkdir -p "$out/scenarios"
+    for file in "$new"/ruya-* "$new"/scenarios/*.json; do
+        mv -fT "$file" "$out/${file#"$new"/}"
+    done
     ls -l "$out"
 }
 
@@ -51,7 +63,7 @@ build() {
 # a clean container has not: the samples' tests run it, scripts/lint-dev-docs.ps1 -Samples.)
 inside='set -eu
 cd "$(mktemp -d)"
-! command -v cargo >/dev/null
+if command -v cargo; then echo "not a clean container: it has cargo" >&2; exit 1; fi
 /tools/ruya-pack init game --id com.example.game --name "My Game" >/dev/null
 test -s game/play.json
 /tools/ruya-pack keygen mine >/dev/null

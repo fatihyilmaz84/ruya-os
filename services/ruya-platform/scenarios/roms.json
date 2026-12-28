@@ -1,13 +1,13 @@
 {
   "comment": [
     "ROMS: a player's collection of three games, on your PC.",
-    "Start it and leave it running:        ruya-platform-mock --scenario roms.json",
+    "Start it and leave it running:        ./ruya-platform-mock --scenario scenarios/roms.json",
     "Start your app in a second terminal:  DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS ./my-emulator",
     "",
-    "The mock prints each game's id and primary SHA-1 when it starts. You play the player, from a third terminal:",
-    "  ruya-platform-mock launch \"\" \"\"         the console started your app without a game: a request is shown at once",
-    "  ruya-platform-mock answer once 11111111111111111111111111111111    the player picks the first game",
-    "  ruya-platform-mock answer deny           the player says no",
+    "The mock prints each game's id and primary SHA-1 when it starts. You play the player, from a third terminal in the same folder:",
+    "  ./ruya-platform-mock launch \"\" \"\"         the console started your app without a game: a request is shown at once",
+    "  ./ruya-platform-mock answer once 11111111111111111111111111111111    the player picks the first game",
+    "  ./ruya-platform-mock answer deny           the player says no",
     "",
     "The games are a few words of text each. For a real one replace \"text\" with \"file\": a path from this file's folder.",
     "Change app_id to your own. All keys: docs/developers/testing-and-debugging.md."
