@@ -9,7 +9,8 @@ rust-version.workspace = true
 [dependencies]
 ruya-ids = { path = "../ruya-ids" }  # the one profile-id rule and profile user name (RUY-1008)
 ruya-users = { path = "../ruya-users" }  # the ruya-shell uid from the one user-database lookup (RUY-1098)
-ruya-profiles-client = { path = "../ruya-profiles-client" }  # reading and following Profiles1, shared with ruya-platform (RUY-1098)
+ruya-profiles-client = { path = "../ruya-profiles-client" }  # reading Profiles1, the one decoder of its answers (RUY-2358)
+ruya-profiles-follow = { path = "../ruya-profiles-follow" }  # following Profiles1, shared with ruya-platform (RUY-1098)
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"  # the per-profile store files (already in the tree)
 zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }

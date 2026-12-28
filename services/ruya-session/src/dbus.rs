@@ -10,7 +10,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::{interface, Connection, MatchRule, MessageStream};
 use zbus::{OwnedVariant, Variant};
 
-use crate::directory::{profile_ids, ProfileDirectory, ProfileRow, ProfileSnapshot};
+use crate::directory::{ProfileDirectory, ProfileSnapshot};
 use crate::profile_scan::Trigger;
 use crate::rom_play::{ask_play_with, RomLauncher};
 use crate::runner_choice::{runner_args_from_library, ASK_LIMIT};
@@ -388,17 +388,8 @@ pub fn running_dict(app: RunningApp) -> Dict {
 /// The profile ids `Profiles1` knows. The profile store itself is root-only and holds PIN
 /// hashes, so this service asks the owner of that data instead of reading it.
 pub async fn fetch_profile_ids(connection: &Connection) -> zbus::Result<Vec<String>> {
-    let reply = connection
-        .call_method(
-            Some("org.ruyaos.Profiles1"),
-            "/org/ruyaos/Profiles1",
-            Some("org.ruyaos.Profiles1"),
-            "ListProfiles",
-            &(),
-        )
-        .await?;
-    let rows: Vec<ProfileRow> = reply.body().deserialize()?;
-    Ok(profile_ids(rows))
+    let all = ruya_profiles_client::profiles(connection).await?;
+    Ok(all.into_iter().map(|p| p.id).collect())
 }
 
 /// How often a start-up adoption that did not see everything is tried again, and how many times
@@ -553,18 +544,6 @@ fn usage_lock(shared: &SharedUsage) -> MutexGuard<'_, Tracker<FileStore, SystemZ
     shared.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The active profile id (`""` when locked), asked of `Profiles1`.
-async fn fetch_active_profile(connection: &Connection) -> zbus::Result<String> {
-    let proxy = zbus::Proxy::new(
-        connection,
-        "org.ruyaos.Profiles1",
-        "/org/ruyaos/Profiles1",
-        "org.ruyaos.Profiles1",
-    )
-    .await?;
-    proxy.get_property::<String>("ActiveProfile").await
-}
-
 /// How long the signed-in profile is waited for: a hung ruya-profiles must not hold up a call's
 /// answer, the freezer's turn or the event pump.
 const PROFILE_LIMIT: Duration = Duration::from_secs(2);
@@ -578,12 +557,15 @@ const PROFILE_RETRIES: [Duration; 5] = [
     Duration::from_secs(16),
 ];
 
-/// `fetch_active_profile` within `PROFILE_LIMIT`; `None` when it cannot be read (logged).
+/// The active profile id (`""` when locked) within `PROFILE_LIMIT`; `None` when it cannot be read (logged).
 async fn read_active_profile(connection: &Connection) -> Option<String> {
-    ask_within(PROFILE_LIMIT, fetch_active_profile(connection))
-        .await
-        .map_err(|err| eprintln!("ruya-session: Profiles1 ActiveProfile not readable: {err}"))
-        .ok()
+    ask_within(
+        PROFILE_LIMIT,
+        ruya_profiles_client::active_profile(connection),
+    )
+    .await
+    .map_err(|err| eprintln!("ruya-session: Profiles1 ActiveProfile not readable: {err}"))
+    .ok()
 }
 
 fn dict_of<const N: usize>(pairs: [(&str, Variant<'_>); N]) -> Dict {

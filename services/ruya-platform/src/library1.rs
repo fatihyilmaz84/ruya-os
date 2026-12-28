@@ -215,7 +215,7 @@ pub async fn follow_library(connection: Connection, core: Shared, apps: Arc<AppL
             .then_some(())
             .ok_or_else(|| zbus::Error::Failure("no complete list of the installed apps".into()))
     };
-    ruya_profiles_client::follow_answers(
+    ruya_profiles_follow::follow_answers(
         "ruya-platform",
         "Library1",
         RETRY,

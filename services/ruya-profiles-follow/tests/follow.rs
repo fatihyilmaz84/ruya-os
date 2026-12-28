@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ruya_contract_test::profiles1::Profiles1;
-use ruya_profiles_client::{follow, follow_directory, Directory};
+use ruya_profiles_client::Directory;
+use ruya_profiles_follow::{follow, follow_directory};
 use zbus::Connection;
 
 /// Long enough that no test sees a retry it did not ask for.

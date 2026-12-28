@@ -403,12 +403,12 @@ pub async fn follow_profiles_once(connection: &Connection) -> bool {
     }
 }
 
-/// Follows Profiles1 for as long as the bus is up (`ruya_profiles_client::follow`): on its
+/// Follows Profiles1 for as long as the bus is up (`ruya_profiles_follow::follow`): on its
 /// ActiveProfile change, ProfilesChanged (profiles and guests made or removed) and on its name
 /// coming back, the active profile and the profile list are read again. While Profiles1 does not
 /// answer it is asked every `PROFILES_RETRY`; the service never exits for it.
 pub async fn watch_profiles(connection: Connection, answering: bool) {
-    ruya_profiles_client::follow(
+    ruya_profiles_follow::follow(
         &connection,
         "ruya-notifications",
         PROFILES_RETRY,

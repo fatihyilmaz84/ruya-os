@@ -34,15 +34,15 @@ const UNITS: &[(&str, State)] = &[
     ),
     (
         "ruya-library.service",
-        Reconciled("services/ruya-library/src/dbus.rs", "ruya_profiles_client::follow_directory("),
+        Reconciled("services/ruya-library/src/dbus.rs", "ruya_profiles_follow::follow_directory("),
     ),
     (
         "ruya-notifications.service",
-        Reconciled("services/ruya-notifications/src/dbus.rs", "ruya_profiles_client::follow("),
+        Reconciled("services/ruya-notifications/src/dbus.rs", "ruya_profiles_follow::follow("),
     ),
     (
         "ruya-platform.service",
-        Reconciled("services/ruya-platform/src/dbus.rs", "ruya_profiles_client::follow("),
+        Reconciled("services/ruya-platform/src/dbus.rs", "ruya_profiles_follow::follow("),
     ),
     (
         "ruya-play.service",

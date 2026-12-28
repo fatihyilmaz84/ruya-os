@@ -1,5 +1,5 @@
 //! A stand-in for Profiles1 on a connected pair, no bus: what a service that follows it
-//! (`ruya-profiles-client`) reads, does and leaves alone (ADR-062). The test sets the answers and
+//! (`ruya-profiles-follow`) reads, does and leaves alone (ADR-062). The test sets the answers and
 //! sends the signals; [`Profiles1::calls`] says what the service asked. [`Profiles1::shell_calls`]
 //! calls the service as the shell does.
 

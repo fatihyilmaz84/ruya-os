@@ -265,18 +265,24 @@ fn the_library_may_call_list_entries_and_the_two_profile_lists_only() {
                 path.display()
             );
         }
-        // Profiles1 only through its client, and there only what reads no property
-        // (`ruya-profiles-client/tests/follow.rs` holds those two to the two lists).
+        // Profiles1 only through its two client crates, and there only what reads no property
+        // (`ruya-profiles-follow/tests/follow.rs` holds the follow to the two lists).
         assert!(!text.contains(PROFILES1), "{}", path.display());
-        for used in text.split("ruya_profiles_client::").skip(1) {
-            assert!(
-                ["temporary_guests(", "follow_directory(", "Directory;"]
-                    .iter()
-                    .any(|may| used.starts_with(may)),
-                "{} uses {} of the Profiles1 client",
-                path.display(),
-                used.lines().next().unwrap_or_default()
-            );
+        for (krate, allowed) in [
+            (
+                "ruya_profiles_client::",
+                &["temporary_guests(", "Directory;"][..],
+            ),
+            ("ruya_profiles_follow::", &["follow_directory("][..]),
+        ] {
+            for used in text.split(krate).skip(1) {
+                assert!(
+                    allowed.iter().any(|may| used.starts_with(may)),
+                    "{} uses {krate}{}",
+                    path.display(),
+                    used.lines().next().unwrap_or_default()
+                );
+            }
         }
     }
 }

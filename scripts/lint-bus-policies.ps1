@@ -51,7 +51,8 @@
 #      in api/dbus/<sender's bus name>.xml, RUY-1384),
 #      and the follower's user owns its name and may receive the signal from the sender's name. A scan of
 #      services/*/src (every zbus `MatchRule::builder()` chain, its `.sender(...)` a literal or a const, carried
-#      to every crate that has the follower as a path dependency, as ruya-profiles-client is) fails when a service
+#      to every crate that has the follower as a path dependency, as ruya-profiles-follow is; ruya-profiles-client
+#      only reads and has no MatchRule, so depending on it makes no follower, RUY-1437) fails when a service
 #      crate follows an org.ruyaos.* name the table does not list for it, when an entry has no such MatchRule
 #      (stale), when the follower's source never names the member, or when a sender cannot be read. The
 #      "not_followers" paths (each with a reason) are skipped and must still skip something.
@@ -1086,16 +1087,22 @@ if ($SelfTest) {
     }
     Remove-Item -Recurse -Force $dir
     # Rule 6 (RUY-1275): a small tree. svc-s (a service user, like ruya-profiles) sends org.ruyaos.S1.Changed, which
-    # fol-a (root) follows through its path dependency lib-c (like ruya-profiles-client); root's snd2 sends
+    # fol-a (root) follows through its path dependency lib-c (like ruya-profiles-follow); root's snd2 sends
     # org.ruyaos.S2.Done, which fol-b (a user unit of ruya-shell, like ruya-devices) follows itself; snd3 (a user unit
     # of ruya-shell, like ruya-devices) sends org.ruyaos.S3.Sub.Moved, an interface of org.ruyaos.S3.xml (like
     # Devices1.Storage), under ruya-shell's whole-service allow, which fol-a follows (like ruya-gamedata, RUY-1384);
-    # tool's probe (like the conformance runner) follows S1 too and is a not_followers path.
+    # tool's probe (like the conformance runner) follows S1 too and is a not_followers path; reader has a unit and
+    # depends on lib-r, which only reads (like ruya-profiles-client, RUY-1437), so it needs no entry.
     $tree = @{
         "services/lib-c/Cargo.toml" = "[package]`nname = `"lib-c`"`n"
         "services/lib-c/src/lib.rs" = "pub const NAME: &str = `"org.ruyaos.S1`";`nfn rule() { MatchRule::builder().member(`"Changed`").sender(NAME).build(); }`n"
         "services/fol-a/Cargo.toml" = "[package]`nname = `"fol-a`"`n`n[dependencies]`nlib-c = { path = `"../lib-c`" }`n"
         "services/fol-a/src/main.rs" = "fn main() { MatchRule::builder().sender(`"org.ruyaos.S3`").member(`"Moved`").build(); }`n"
+        "services/lib-r/Cargo.toml" = "[package]`nname = `"lib-r`"`n"
+        "services/lib-r/src/lib.rs" = "pub const NAME: &str = `"org.ruyaos.S1`";`nfn fetch() {}`n"
+        "services/reader/Cargo.toml" = "[package]`nname = `"reader`"`n`n[dependencies]`nlib-r = { path = `"../lib-r`" }`n"
+        "services/reader/src/main.rs" = "fn main() {}`n"
+        "image/rootfs/usr/lib/systemd/system/reader.service" = "[Service]`nExecStart=/x`n"
         "services/fol-b/Cargo.toml" = "[package]`nname = `"fol-b`"`n"
         "services/fol-b/src/main.rs" = "const STORE: &str = `"org.ruyaos.S2`";`nfn main() { MatchRule::builder().member(`"Done`").sender(STORE).build(); }`n"
         "services/fol-b/src/other.rs" = "fn other() {}`n"
@@ -1138,6 +1145,7 @@ if ($SelfTest) {
         @{ Name = "followers: a user-unit follower without ConditionUser"; File = "image/rootfs/usr/lib/systemd/user/fol-b.service"; From = "ConditionUser=ruya-shell"; To = ""; Expect = 1 },
         @{ Name = "followers: a crate that follows through a path dependency, missing from the table"; Drop = 0; Expect = 1 },
         @{ Name = "followers: a crate that follows by its own MatchRule, missing from the table"; Drop = 1; Expect = 1 },
+        @{ Name = "followers: a reading library that gains a MatchRule makes its user a follower (RUY-1437)"; File = "services/lib-r/src/lib.rs"; From = "fn fetch() {}"; To = "fn fetch() { MatchRule::builder().sender(NAME).build(); }"; Expect = 1 },
         @{ Name = "followers: a crate that no longer depends on the follower library (its entry stale, the library unused)"; File = "services/fol-a/Cargo.toml"; From = "lib-c = { path = `"../lib-c`" }"; To = ""; Expect = 1 },
         @{ Name = "followers: a stale entry (the crate no longer has the MatchRule, the member still named)"; File = "services/fol-b/src/main.rs"; From = "MatchRule::builder()"; To = "Other::builder()"; Expect = 1 },
         @{ Name = "followers: a MatchRule sender that is a call, not a const"; File = "services/fol-b/src/main.rs"; From = ".sender(STORE)"; To = ".sender(store())"; Expect = 1 },
