@@ -1862,7 +1862,7 @@ Item {
             choose(tc.rom, tc.duck)
             shoot(tc.rom, "override", tr ? "DuckStation ile oynanır; bu oyun için seçildi." : "Plays with DuckStation, chosen for this game.")
             removeEmulators()
-            shoot(tc.rom, "none", tr ? "Bu konsolda henüz PlayStation oyunlarını oynatan bir uygulama yok." : tc.noneLine)
+            shoot(tc.rom, "none", tr ? "Bu konsolda henüz PlayStation oyunlarını oynatan bir uygulama yok. Mağaza’dan bir tane kurabilirsiniz." : tc.noneLine)
         }
 
         // ---- Screenshots (dev.ps1 shots): a manager's Play with nothing chosen, the picker over the shell (RUY-1416) ----
@@ -2465,8 +2465,7 @@ Item {
             choose(tc.kart, tc.emu)
             const app = playToWindow(tc.rom)
             sendHome(app)
-            Library.launch(tc.kart)
-            tryCompare(itemSpy, "count", 2)
+            Library.launch(tc.kart)             // its app runs the other game: Session1 is not asked (RUY-2352)
             tryVerify(() => !tc.shell.launching && Notifications.model.count > 0, 2000)
             wait(700)                           // the toast's entrance and the splash's fade, as the other shots settle
             grabImage(tc.shell).save(shotsDir + "/romplay-other-game-" + data.tag + ".png")

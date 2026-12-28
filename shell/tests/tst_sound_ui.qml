@@ -582,9 +582,7 @@ Item {
             openAudioPane()
             Storage.mockPlugStick()
             tryVerify(() => find("driveTheme_drive:Ruya Stick/Glassy") !== null, 5000)
-            for (let i = 0; i < 11; ++i)
-                keyClick(Qt.Key_Down)                    // down to the first drive theme
-            tryVerify(() => find("driveTheme_drive:Ruya Stick/Glassy").activeFocus, 2000)
+            goTo("driveTheme_drive:Ruya Stick/Glassy")
             tryCompare(find("volumeOsd"), "shown", false, 5000)
             wait(800)
             grabImage(tc.shell).save(shotsDir + "/sound-settings-en.png")
