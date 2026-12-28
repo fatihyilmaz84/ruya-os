@@ -56,6 +56,7 @@ Item {
         }
 
         function cleanup() {
+            Input.mockNameOwned(true)
             Bluetooth.mockReset()
             clearToasts()
             DeviceSettings.language = "en"

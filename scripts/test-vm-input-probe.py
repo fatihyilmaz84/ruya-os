@@ -442,7 +442,7 @@ def run_match(world):
     stubs = {
         "shell_running": lambda: world["shell"], "uhid_node": lambda: world["uhid"], "uhid_stand_in": Pad,
         "opens_as": lambda user, node: ((user, node) in world["opens"], "open refused EACCES"), "match_state": state,
-        "devices": lambda: [{"name": n} for n in world["listed"]],
+        "devices": lambda: [{"name": n, "battery": world.get("battery", 80)} for n in world["listed"]],
         "journal_since": lambda since, unit="ruya-inputd": world["logind log" if unit == "systemd-logind" else "inputd log"],
         "subprocess": types.SimpleNamespace(run=run),
         "time": types.SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda t: clock.__setitem__(0, clock[0] + t),
@@ -486,6 +486,7 @@ for case, broken, needle in (
         ("a profile opens our hidraw node", {"opens": open_uhid | {("ruya-p2", "/dev/hidraw3")}}, "FAIL: ruya-p2 opens ['/dev/hidraw3']"),
         ("root's stand-in is not hardware", {"root pad": dict(probe.MATCH_LOCKED)}, "FAIL: 'RuyaOS Check Root Pad': "),
         ("a Bluetooth pad's name makes it ours", {"le pad": dict(probe.MATCH_LOCKED)}, "HID_PHYS=ruya-input/le': {"),
+        ("a stand-in without a battery", {"battery": -1}, "no battery in"),
         ("ruya-inputd does not read a stand-in", {"listed": [probe.MATCH_ROOT]}, "FAIL: ListDevices has no 'RuyaOS Check LE Pad"),
         ("ruya-inputd lists our pad", {"listed": [probe.MATCH_ROOT, probe.MATCH_LE, probe.MATCH_OWN]}, "FAIL: ruya-inputd reads our pad"),
         ("ruya-inputd's journal has our pad", {"inputd log": "ruya-inputd: using RuyaOS Check Own Pad (x)"}, "FAIL: ruya-inputd reads our pad"),
