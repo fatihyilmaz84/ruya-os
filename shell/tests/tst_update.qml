@@ -21,6 +21,7 @@ Item {
     }
 
     SignalSpy { id: requestSpy; target: Update; signalName: "requestFinished" }
+    SignalSpy { id: answerSpy; target: Profiles; signalName: "verifyAdminFinished" }
 
     TestCase {
         id: tc
@@ -384,10 +385,18 @@ Item {
             keyClick(Qt.Key_Return)
             const pad = find("updatePinPad")
             tryVerify(() => pad.shown, 2000, "Accept asks for the PIN")
+            const pane = find("paneSystem")
+            Profiles.mockHoldTries(true)
             pad.entered = "0000"
             pad.submit()
             verify(!pad.shown)
-            Profiles.verifyAdminFinished("p4", "ok", 0, 0)      // another admin's answer is not this PIN's (RUY-2310)
+            const other = Profiles.verifyAdmin("p1", "1234")     // the same admin's right PIN, typed for something else
+            Profiles.mockHoldTries(false)
+            answerSpy.clear()
+            Profiles.mockAnswerTry(other)
+            tryCompare(answerSpy, "count", 1)
+            compare(pane.rollbackStep, "working", "it approves no rollback (RUY-2376)")
+            Profiles.mockAnswerTry(pane.rollbackTry)
             tryVerify(() => find("updateMessage").visible && find("updateMessage").text.indexOf("Wrong PIN") === 0)
             tryVerify(() => find("rowRollback").activeFocus, 2000, "focus returns to the row")
             compare(Update.mockRollbackCount(), 0)

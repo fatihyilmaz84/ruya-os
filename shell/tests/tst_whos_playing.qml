@@ -646,9 +646,12 @@ Item {
             rows[rows.length - 1][0].forceActiveFocus()
             page.adminId = "p1"
             page.pinStep = "working"
+            Profiles.mockHoldTries(true)
+            page.adminTry = Profiles.verifyAdmin("p1", "0000")
+            Profiles.mockHoldTries(false)
             askWith(host.pro)
-            Profiles.verifyAdminFinished("p1", "wrong-pin", 2, 0)
-            compare(page.pinStep, "idle")
+            Profiles.mockAnswerTry(page.adminTry)
+            tryCompare(page, "pinStep", "idle")
             verifyKept("the PIN was checked")
             notNow()
             tryVerify(() => find("detailPrimary").activeFocus, 2000, "the first button, as without the prompt, not " + focusItem())
@@ -719,10 +722,13 @@ Item {
             const pane = find("paneSystem")
             pane.focusableRows()[0].forceActiveFocus()
             pane.beginModal()
-            pane.rollbackAdmin = "p1"
             pane.rollbackStep = "working"
+            Profiles.mockHoldTries(true)
+            pane.rollbackTry = Profiles.verifyAdmin("p1", "1234")
+            Profiles.mockHoldTries(false)
             askWith(host.pro)
-            Profiles.verifyAdminFinished("p1", "ok", 0, 0)
+            Profiles.mockAnswerTry(pane.rollbackTry)
+            tryCompare(pane, "rollbackStep", "ask")
             wait(50)
             verifyKept("the PIN is right")
             verify(find("updateRollbackConfirm") === null, "no question under it")

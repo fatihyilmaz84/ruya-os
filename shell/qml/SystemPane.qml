@@ -30,7 +30,7 @@ SettingsPane {
     property bool messageIsError: false
     property bool zoneAsked: false         // a zone chosen in this pane's picker is on its way
     property string rollbackStep: "idle"     // idle | pin | working | ask (the PIN is right) | confirm
-    property string rollbackAdmin: ""        // working: whose PIN is being checked
+    property int rollbackTry: 0              // working: the id of the PIN's try (Profiles.verifyAdmin)
     property Item returnTo: null
 
     // A sensor row: label, a mark and its word when the level is not normal, and the value. A drive's
@@ -275,8 +275,7 @@ SettingsPane {
                 onCollected: pin => {
                     if (pane.rollbackStep === "pin") {
                         pane.rollbackStep = "working"
-                        pane.rollbackAdmin = Profiles.activeProfile
-                        Profiles.verifyAdmin(pane.rollbackAdmin, pin)
+                        pane.rollbackTry = Profiles.verifyAdmin(Profiles.activeProfile, pin)
                     }
                 }
                 onCancelled: if (pane.rollbackStep === "pin") pane.abortRollback()
@@ -335,8 +334,8 @@ SettingsPane {
     Connections {
         target: Profiles
 
-        function onVerifyAdminFinished(adminId, status, attemptsLeft, retryAfterSecs) {
-            if (pane.rollbackStep !== "working" || adminId !== pane.rollbackAdmin)
+        function onVerifyAdminFinished(adminId, status, attemptsLeft, retryAfterSecs, tryId) {
+            if (pane.rollbackStep !== "working" || tryId !== pane.rollbackTry)
                 return
             if (status === "ok") {
                 pane.rollbackStep = "ask"

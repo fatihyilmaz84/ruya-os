@@ -63,13 +63,13 @@ public:
                                    const QString &name);
     Q_INVOKABLE void deleteProfile(const QString &adminId, const QString &adminPin, const QString &id);
     // Contract: VerifyAdmin. For actions of other services behind an admin PIN (a system
-    // rollback). The result arrives as verifyAdminFinished.
-    Q_INVOKABLE void verifyAdmin(const QString &adminId, const QString &adminPin);
+    // rollback). The result arrives as verifyAdminFinished, with the id returned here (RUY-2376).
+    Q_INVOKABLE int verifyAdmin(const QString &adminId, const QString &adminPin);
     // VerifyAdmin without a PIN: is this admin locked out? No try; the answer is adminLockout, never verifyAdminFinished.
     Q_INVOKABLE void askAdminLockout(const QString &adminId);
     // Contract: VerifyPin. Checks a profile's PIN for a player who joins; the active profile
-    // stays. The result arrives as pinVerified.
-    Q_INVOKABLE void verifyPin(const QString &id, const QString &pin = {});
+    // stays. The result arrives as pinVerified, with the id returned here (RUY-2376).
+    Q_INVOKABLE int verifyPin(const QString &id, const QString &pin = {});
     // Contract: CreateGuest / RemoveGuest. A temporary guest for the signed-in session; the
     // results arrive as guestCreated / guestRemoved, the list as `guests`.
     Q_INVOKABLE void createGuest();
@@ -86,6 +86,9 @@ public:
     Q_INVOKABLE void mockSetAvailable(bool available);
     // Tests only (mock): the profile has another role now, as an admin elsewhere could make it.
     Q_INVOKABLE void mockSetRole(const QString &id, const QString &role);
+    // Tests only (mock): while held, the answers to verifyAdmin and verifyPin wait; mockAnswerTry(id) gives one.
+    Q_INVOKABLE void mockHoldTries(bool hold);
+    Q_INVOKABLE void mockAnswerTry(int tryId);
     // Tests only (mock): the next `times` CreateGuest, RemoveGuest or CreateProfile calls (`method`
     // "createGuest" / "removeGuest" / "createProfile", RUY-1347) answer `status` and change nothing; "listGuests": the next `times` ListGuests
     // fail (no guestsListed, as over D-Bus).
@@ -117,6 +120,7 @@ private:
     QVariantList m_guests;
     QString m_active;
     bool m_available = false;
+    int m_lastTry = 0;               // the id of the latest PIN try (verifyAdmin, verifyPin)
     QPointer<QQmlEngine> m_engine;   // where Input and DeviceSettings are found (set by create())
     bool m_profilesListed = false;   // ListProfiles answered "ok" once
     bool m_guestsListed = false;     // ListGuests answered "ok" once

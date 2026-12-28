@@ -3,6 +3,7 @@
 #include "LibraryBackend.h"
 #include "SessionBackend.h"
 
+#include <QDeadlineTimer>
 #include <QHash>
 #include <QStringList>
 
@@ -131,6 +132,8 @@ public:
     static constexpr int BackstopMs = 30000;
     // ruya-session's CHILD_LAUNCH_WAIT: a Steam game without its scope this long is "launch-failed" (RUY-1067).
     static constexpr int ChildLaunchWaitMs = 120000;
+    // ruya-session's LAUNCH_WAIT: a launch of an app whose stop has not ended waits this long for the end.
+    static constexpr int LaunchWaitMs = 8000;
     // The wait of the Steam games LaunchItem starts from now on (ChildLaunchWaitMs again after reset).
     void setChildLaunchWait(int ms) { m_childWaitMs = ms; }
     QStringList calls() const { return m_calls; }
@@ -154,6 +157,11 @@ private:
     // record's GrantLaunch once the record exists.
     QString start(const QString &appId, const QString &profile, QString *instance, const QString &item = {},
                   const QString &granted = {});
+    // Gives `answer` what `attempt` (a launch's checks and start) says, in a later turn; an attempt that found the
+    // app's run stopping is made again until that run has ended or LaunchWaitMs have passed.
+    using Attempt = std::function<QString(QString *instance)>;
+    using Answer = std::function<void(const QString &status, const QString &instance)>;
+    void launchWhenStopped(const Attempt &attempt, const Answer &answer, const QDeadlineTimer &until, int resets);
     // LaunchItem of a ROM (RUY-1414): the status, and the new instance on "ok".
     QString launchRom(const QString &item, const QString &profile, QString *instance);
     // LaunchItem of a Steam game: the status, and the child's instance on "ok" or "already-running".
@@ -196,6 +204,9 @@ private:
     QList<RunningApp> m_running;
     int m_next = 1;
     int m_startMs = 300;
+    // Set by start() when the run that makes it "already-running" is stopping; reset() ends the waits.
+    bool m_foundStopping = false;
+    int m_resets = 0;
     int m_pidDelayMs = 0;
     struct PidAnswer { int pid; QString status; QString instance; };
     QList<PidAnswer> m_heldPidAnswers;

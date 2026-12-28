@@ -52,6 +52,7 @@ Page {
     readonly property alias actionPending: work.actionPending
     property alias pinStep: work.pinStep
     property alias adminId: work.adminId
+    property alias adminTry: work.adminTry
     property alias errorText: work.errorText
     readonly property alias primaryKind: header.primaryKind
     readonly property alias secondaryKeys: header.secondaryKeys

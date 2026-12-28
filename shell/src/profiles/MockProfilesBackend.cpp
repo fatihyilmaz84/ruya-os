@@ -140,6 +140,8 @@ void MockProfilesBackend::publishList()
 void MockProfilesBackend::resetForTests(bool empty)
 {
     m_guestFailTimes = 0;
+    m_holdTries = false;
+    m_heldTries.clear();
     if (empty) {
         m_entries.clear();
         m_nextId = 1;
@@ -365,11 +367,11 @@ void MockProfilesBackend::deleteProfile(const QString &adminId, const QString &a
     reply(QStringLiteral("ok"));
 }
 
-void MockProfilesBackend::verifyAdmin(const QString &adminId, const QString &adminPin)
+void MockProfilesBackend::verifyAdmin(int tryId, const QString &adminId, const QString &adminPin)
 {
-    auto reply = [this, adminId](const QString &status, int attemptsLeft = 0, int retryAfterSecs = 0) {
-        QTimer::singleShot(0, this, [this, adminId, status, attemptsLeft, retryAfterSecs] {
-            emit verifyAdminFinished(adminId, status, attemptsLeft, retryAfterSecs);
+    auto reply = [this, tryId, adminId](const QString &status, int attemptsLeft = 0, int retryAfterSecs = 0) {
+        answerTry(tryId, [this, tryId, adminId, status, attemptsLeft, retryAfterSecs] {
+            emit verifyAdminFinished(adminId, status, attemptsLeft, retryAfterSecs, tryId);
         });
     };
     // An admin without a PIN approves nothing for another profile (service.rs::verify_admin).
@@ -389,11 +391,11 @@ void MockProfilesBackend::askAdminLockout(const QString &adminId)
     QTimer::singleShot(0, this, [this, adminId, secs] { emit adminLockout(adminId, secs); });
 }
 
-void MockProfilesBackend::verifyPin(const QString &id, const QString &pin)
+void MockProfilesBackend::verifyPin(int tryId, const QString &id, const QString &pin)
 {
-    auto reply = [this, id](const QString &status, int attemptsLeft = 0, int retryAfterSecs = 0) {
-        QTimer::singleShot(0, this, [this, id, status, attemptsLeft, retryAfterSecs] {
-            emit pinVerified(id, status, attemptsLeft, retryAfterSecs);
+    auto reply = [this, tryId, id](const QString &status, int attemptsLeft = 0, int retryAfterSecs = 0) {
+        answerTry(tryId, [this, tryId, id, status, attemptsLeft, retryAfterSecs] {
+            emit pinVerified(id, status, attemptsLeft, retryAfterSecs, tryId);
         });
     };
     if (isGuest(id))
@@ -401,6 +403,20 @@ void MockProfilesBackend::verifyPin(const QString &id, const QString &pin)
     // The same check and lockout as switchTo; the active profile stays.
     const Outcome auth = authenticate(id, pin);
     reply(auth.status, auth.attemptsLeft, auth.retryAfterSecs);
+}
+
+void MockProfilesBackend::answerTry(int tryId, std::function<void()> answer)
+{
+    if (m_holdTries)
+        m_heldTries.insert(tryId, std::move(answer));
+    else
+        QTimer::singleShot(0, this, std::move(answer));
+}
+
+void MockProfilesBackend::answerHeldTry(int tryId)
+{
+    if (auto answer = m_heldTries.take(tryId))
+        QTimer::singleShot(0, this, std::move(answer));
 }
 
 void MockProfilesBackend::failGuestCalls(const QString &method, const QString &status, int times)

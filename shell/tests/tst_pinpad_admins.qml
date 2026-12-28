@@ -49,6 +49,7 @@ Item {
         SignalSpy { id: cancelledSpy; signalName: "cancelled" }
         SignalSpy { id: createdSpy; target: Profiles; signalName: "createFinished" }
         SignalSpy { id: answerSpy; target: Profiles; signalName: "verifyAdminFinished" }
+        SignalSpy { id: playerSpy; target: Profiles; signalName: "pinVerified" }
         SignalSpy { id: lockoutSpy; target: Profiles; signalName: "adminLockout" }
 
         function init() {
@@ -313,10 +314,10 @@ Item {
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             type("56")
-            Profiles.verifyAdminFinished("p1", "ok", 0, 0)
+            Profiles.verifyAdminFinished("p1", "ok", 0, 0, 999)
             onKeys()
             compare(verifiedSpy.count, 0, "nobody approved")
-            Profiles.verifyAdminFinished("p1", "wrong-pin", 4, 0)
+            Profiles.verifyAdminFinished("p1", "wrong-pin", 4, 0, 999)
             compare(message(), "")
             Profiles.adminLockout("p1", 30)
             verify(!tc.pad.locked)
@@ -336,6 +337,90 @@ Item {
             compare([tc.pad.shown, tc.pad.entered], [true, "12"])
             enter("34")                                 // and the pad's own try still counts
             tryCompare(verifiedSpy, "count", 1)
+        }
+
+        // RUY-2376: two PINs of the same profile are on their way, one right and one wrong, answered in either order. The
+        // pad takes the answer to its own try and no other.
+        function test_two_tries_of_one_profile_data() {
+            const rows = []
+            for (const mode of ["admin", "player"])
+                for (const right of [true, false])
+                    for (const padFirst of [true, false])
+                        rows.push({ tag: mode + (right ? ", the pad is right" : ", the pad is wrong")
+                                         + (padFirst ? ", answered first" : ", answered last"),
+                                    mode: mode, right: right, padFirst: padFirst })
+            return rows
+        }
+        function ask(mode) {
+            if (mode === "admin")
+                tc.pad.approve()
+            else
+                tc.pad.verifyPlayer(Profiles.profiles[0], "")
+        }
+        function test_two_tries_of_one_profile(data) {
+            const spy = data.mode === "admin" ? answerSpy : playerSpy
+            spy.clear()
+            Profiles.mockHoldTries(true)
+            ask(data.mode)
+            enter(data.right ? "1234" : "0000")
+            const mine = tc.pad.pinTry
+            const pin = data.right ? "0000" : "1234"
+            const other = data.mode === "admin" ? Profiles.verifyAdmin("p1", pin) : Profiles.verifyPin("p1", pin)
+            verify(mine > 0 && other > 0 && mine !== other, "every try has an id of its own: " + mine + ", " + other)
+            for (const id of data.padFirst ? [mine, other] : [other, mine]) {
+                const before = spy.count
+                Profiles.mockAnswerTry(id)
+                tryCompare(spy, "count", before + 1)
+                compare(spy.signalArguments[before][4], id, "the answer says which try it is")
+                if (id === other && !data.padFirst)
+                    compare([tc.pad.shown, tc.pad.busy, tc.pad.entered.length, message(), verifiedSpy.count],
+                            [true, true, 4, "", 0], "the other try's answer says nothing here")
+            }
+            compare(verifiedSpy.count, data.right ? 1 : 0)
+            compare(tc.pad.shown, !data.right)
+            if (!data.right)
+                verify(message().startsWith("Wrong PIN."), message())
+        }
+
+        // The pad closed with its try on the way: the `ok` that comes late opens nothing, not even on the same prompt again.
+        function test_an_answer_after_the_pad_closed_data() {
+            return [{ tag: "admin", mode: "admin" }, { tag: "player", mode: "player" }]
+        }
+        function test_an_answer_after_the_pad_closed(data) {
+            const spy = data.mode === "admin" ? answerSpy : playerSpy
+            spy.clear()
+            Profiles.mockHoldTries(true)
+            ask(data.mode)
+            enter("1234")
+            const mine = tc.pad.pinTry
+            verify(mine > 0)
+            tc.pad.cancel()
+            compare(tc.pad.pinTry, 0, "closing forgets the try")
+            ask(data.mode)
+            type("12")
+            Profiles.mockAnswerTry(mine)
+            tryCompare(spy, "count", 1)
+            compare(spy.signalArguments[0][1], "ok")
+            compare([verifiedSpy.count, tc.pad.shown, tc.pad.entered], [0, true, "12"])
+        }
+
+        // A new prompt, or the list of admins again, forgets the try as well.
+        function test_a_new_prompt_forgets_the_try() {
+            addAdmin("Grace", "5678")
+            Profiles.mockHoldTries(true)
+            tc.pad.approve()
+            keyClick(Qt.Key_Return)
+            enter("1234")
+            verify(tc.pad.pinTry > 0)
+            tc.pad.collect("Choose a PIN", false)
+            compare(tc.pad.pinTry, 0, "a new prompt")
+            tc.pad.approve()
+            keyClick(Qt.Key_Return)
+            enter("1234")
+            verify(tc.pad.pinTry > 0)
+            Profiles.mockSetRole("p1", "standard")
+            tryVerify(() => tc.pad.choosing)
+            compare(tc.pad.pinTry, 0, "who is asked changed")
         }
 
         // Something above the pad has the focus while the profiles change (the Hub, an admin elsewhere).

@@ -112,6 +112,7 @@ void MockSessionBackend::reset()
     m_killAnswer.clear();
     m_stopAnswer.clear();
     m_childWaitMs = ChildLaunchWaitMs;
+    ++m_resets;
     m_endingAs.clear();
     m_sleeping = false;
     m_lastActive = m_activeProfile ? m_activeProfile().value_or(QString()) : QString();
@@ -137,28 +138,48 @@ void MockSessionBackend::refresh()
 
 void MockSessionBackend::launch(const QString &appId, const QString &profile)
 {
-    QString instance;
-    const QString status = start(appId, profile, &instance);
-    QTimer::singleShot(0, this, [this, appId, profile, status, instance] {
-        emit launchFinished(appId, profile, status, instance);
-    });
+    launchWhenStopped([this, appId, profile](QString *instance) { return start(appId, profile, instance); },
+                      [this, appId, profile](const QString &status, const QString &instance) {
+                          emit launchFinished(appId, profile, status, instance);
+                      },
+                      QDeadlineTimer(LaunchWaitMs), m_resets);
 }
 
 void MockSessionBackend::launchItem(const QString &item, const QString &profile)
 {
-    QString status = QStringLiteral("invalid");
+    const Attempt attempt = [this, item, profile](QString *instance) {
+        if (m_sleeping)
+            return QString(Sleeping);           // ADR-051: nothing starts while the system sleeps
+        if (item.startsWith(FlatpakItem) && item.size() > FlatpakItem.size())
+            return start(item.mid(FlatpakItem.size()), profile, instance);
+        if (isSteamItem(item))
+            return launchSteamGame(item, profile, instance);
+        if (isRomItem(item))
+            return launchRom(item, profile, instance);
+        return QStringLiteral("invalid");
+    };
+    launchWhenStopped(attempt,
+                      [this, item, profile](const QString &status, const QString &instance) {
+                          emit launchItemFinished(item, profile, status, instance);
+                      },
+                      QDeadlineTimer(LaunchWaitMs), m_resets);
+}
+
+void MockSessionBackend::launchWhenStopped(const Attempt &attempt, const Answer &answer, const QDeadlineTimer &until,
+                                           int resets)
+{
+    if (resets != m_resets)
+        return;                                 // the launch of a test that is over
+    m_foundStopping = false;
     QString instance;
-    if (m_sleeping)
-        status = Sleeping;                      // ADR-051: nothing starts while the system sleeps
-    else if (item.startsWith(FlatpakItem) && item.size() > FlatpakItem.size())
-        status = start(item.mid(FlatpakItem.size()), profile, &instance);
-    else if (isSteamItem(item))
-        status = launchSteamGame(item, profile, &instance);
-    else if (isRomItem(item))
-        status = launchRom(item, profile, &instance);
-    QTimer::singleShot(0, this, [this, item, profile, status, instance] {
-        emit launchItemFinished(item, profile, status, instance);
-    });
+    const QString status = attempt(&instance);
+    if (m_foundStopping && !until.hasExpired()) {
+        QTimer::singleShot(10, this, [this, attempt, answer, until, resets] {
+            launchWhenStopped(attempt, answer, until, resets);
+        });
+        return;
+    }
+    QTimer::singleShot(0, this, [answer, status, instance] { answer(status, instance); });
 }
 
 QString MockSessionBackend::launchRom(const QString &item, const QString &profile, QString *instance)
@@ -198,8 +219,10 @@ QString MockSessionBackend::start(const QString &appId, const QString &profile, 
         status = QStringLiteral("unknown-profile");
     else {
         for (const RunningApp &r : std::as_const(m_running)) {
-            if (r.appId == appId && r.profile == profile && r.parent.isEmpty())   // a Steam child is not Steam
+            if (r.appId == appId && r.profile == profile && r.parent.isEmpty()) {   // a Steam child is not Steam
                 status = QStringLiteral("already-running");
+                m_foundStopping = r.state == QLatin1String("stopping");
+            }
         }
     }
     if (status != QLatin1String("ok"))
