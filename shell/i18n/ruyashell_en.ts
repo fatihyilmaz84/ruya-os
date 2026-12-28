@@ -1610,7 +1610,17 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ControllerChoice</name>
     <message>
-        <location filename="../qml/ControllerChoice.qml" line="+36"/>
+        <location filename="../qml/ControllerChoice.qml" line="+20"/>
+        <source>Controller in its games</source>
+        <translation>Controller in its games</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Controller in this game</source>
+        <translation>Controller in this game</translation>
+    </message>
+    <message>
+        <location line="+19"/>
         <source>Not available</source>
         <translation>Not available</translation>
     </message>
@@ -1631,16 +1641,41 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+4"/>
-        <source>Matches your controller when it can: PlayStation controllers for now. Others are seen as Xbox.</source>
-        <translation>Matches your controller when it can: PlayStation controllers for now. Others are seen as Xbox.</translation>
+        <source>Its games see a PlayStation controller as PlayStation when they can. For now, other controllers are seen as Xbox.</source>
+        <translation>Its games see a PlayStation controller as PlayStation when they can. For now, other controllers are seen as Xbox.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <source>The game sees a PlayStation controller as PlayStation when it can. For now, other controllers are seen as Xbox.</source>
+        <translation>The game sees a PlayStation controller as PlayStation when it can. For now, other controllers are seen as Xbox.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Chosen for this kind of app.</source>
+        <translation>Chosen for this kind of app.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The change counts the next time it starts.</source>
+        <translation>The change counts the next time it starts.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The change counts the next time the game starts.</source>
+        <translation>The change counts the next time the game starts.</translation>
+    </message>
+    <message>
+        <location line="-9"/>
         <source>The game sees an Xbox controller.</source>
         <translation>The game sees an Xbox controller.</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+0"/>
+        <source>Its games see an Xbox controller.</source>
+        <translation>Its games see an Xbox controller.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Windows games may still show Xbox buttons.</source>
         <translation>Windows games may still show Xbox buttons.</translation>
     </message>
@@ -1651,16 +1686,16 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+0"/>
+        <source>Chosen by its maker.</source>
+        <translation>Chosen by its maker.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Chosen for this kind of game.</source>
         <translation>Chosen for this kind of game.</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>Takes effect the next time the game starts.</source>
-        <translation>Takes effect the next time the game starts.</translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location line="+5"/>
         <source>The choice could not be saved. Try again.</source>
         <translation>The choice could not be saved. Try again.</translation>
     </message>
@@ -4000,7 +4035,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameOptionsPage</name>
     <message>
-        <location filename="../qml/GameOptionsPage.qml" line="+140"/>
+        <location filename="../qml/GameOptionsPage.qml" line="+141"/>
         <source>Play with</source>
         <translation>Play with</translation>
     </message>
@@ -4055,12 +4090,7 @@ This can&apos;t be undone.</translation>
         <translation>Compatibility</translation>
     </message>
     <message>
-        <location line="+12"/>
-        <source>Controller in this game</source>
-        <translation>Controller in this game</translation>
-    </message>
-    <message>
-        <location line="+8"/>
+        <location line="+20"/>
         <source>Controller: the library isn&apos;t responding</source>
         <translation>Controller: the library isn&apos;t responding</translation>
     </message>

@@ -125,7 +125,7 @@ Apps that are not games, games started through Steam and the console's own apps 
 - **`match` is a wish.** A controller the console has no matching pad for is an Xbox 360 pad to your game too, and so is a PlayStation controller when the console cannot make the DualSense in time for your start. Support the Xbox 360 pad always.
 - The key grants nothing: no device, no permission.
 
-The player finds the choice on your game's options page, "Controller in this game". A change counts from the next start of your game. Built and tested on the development machine (RUY-2303, RUY-2339, RUY-2340); the checks in the VM and on hardware are pending.
+The player finds the choice on your game's options page, "Controller in this game" (an emulator's or a launcher's page says "Controller in its games": its one choice counts for everything it runs). A change counts from the next start of your game. Built and tested on the development machine (RUY-2303, RUY-2339, RUY-2340); the checks in the VM and on hardware are pending.
 
 ## The player's controls: what your game sees is already remapped
 

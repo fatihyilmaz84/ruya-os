@@ -19,7 +19,8 @@ import RuyaShell
 //    choice's word (one Library1 RunnerChoice call while the row shows); Accept opens the Compatibility page.
 //  - Controller in this game (GameOptions.controller, RUY-2303): Automatic, Match my controller or Xbox, for the
 //    signed-in profile (ControllerChoice: its note says what the game sees and why). Stored at once; a running game
-//    keeps the pads it started with. An emulator's or a launcher's row counts for everything it starts.
+//    keeps the pads it started with. An emulator's or a launcher's row counts for everything it starts and is
+//    called "Controller in its games".
 // Back (or Left) returns to the page below, whose focus is back on the button that opened this one (from the Store or
 // the Compatibility page, on the row that opened it). The same when the item stops qualifying while the page is open
 // (`noRows`: it has no row left): the page goes back by itself (RUY-1711).
@@ -195,7 +196,7 @@ Page {
             u: page.u
             visible: page.controller.itemId !== ""
             dimmed: page.controller.failed
-            label: qsTr("Controller in this game")
+            label: page.controller.label
             options: page.controller.options
             onEdited: value => {
                 if (!page.controller.store(value))

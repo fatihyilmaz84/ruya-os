@@ -1,8 +1,8 @@
 import QtQuick
 import RuyaShell
 
-// Which controller a game sees (RUY-2303; 04 §5.6, 06 §5.5), for the "Controller in this game" row of GameOptionsPage:
-// the signed-in profile's choice for the app Play starts, and the words under it. Library1 keeps the choice and decides
+// Which controller a game sees (RUY-2303; 04 §5.6, 06 §5.5), for the controller row of GameOptionsPage: the
+// signed-in profile's choice for the app Play starts, the row's label and the words under it. Library1 keeps the choice and decides
 // what it comes to (GetControllerChoice): one call when the row shows, another when the library or the choice changes.
 //
 // The words speak of the choice, never of the pad in use: "match" gives an Xbox pad to a controller the console has no
@@ -15,6 +15,9 @@ QtObject {
     readonly property string itemId: item?.id ?? ""
     // The app Play starts, read again with every record: another installation has its own choice.
     readonly property string appId: item !== null ? Library.sessionAppId(item.id) : ""
+    // An emulator or a launcher (Library1 `runs_games`): the choice counts for every game it runs, and the words say so.
+    readonly property bool runsGames: item?.runsGames === true
+    readonly property string label: runsGames ? qsTr("Controller in its games") : qsTr("Controller in this game")
     // What the app's run started with, "match" or "xbox"; "unknown" when it runs and the shell cannot tell; "" while it
     // does not run.
     property string runPads: ""
@@ -41,15 +44,19 @@ QtObject {
 
     // What the game sees at its next start, who decided when the player did not, and that a running game keeps its own.
     readonly property string sees: pads === "match"
-        ? qsTr("Matches your controller when it can: PlayStation controllers for now. Others are seen as Xbox.")
-        : pads === "xbox" ? qsTr("The game sees an Xbox controller.") : ""
+        ? (runsGames ? qsTr("Its games see a PlayStation controller as PlayStation when they can. For now, other controllers are seen as Xbox.")
+                     : qsTr("The game sees a PlayStation controller as PlayStation when it can. For now, other controllers are seen as Xbox."))
+        : pads === "xbox" ? (runsGames ? qsTr("Its games see an Xbox controller.") : qsTr("The game sees an Xbox controller."))
+        : ""
     // It reads its pads through XInput all the same (06 §1b).
     readonly property string buttons: pads === "match" && item?.windows === true
         ? qsTr("Windows games may still show Xbox buttons.") : ""
     readonly property string decidedBy: choice !== "auto" || pads === "" ? ""
-        : why === "package" ? qsTr("Chosen by the game's maker.") : qsTr("Chosen for this kind of game.")
+        : why === "package" ? (runsGames ? qsTr("Chosen by its maker.") : qsTr("Chosen by the game's maker."))
+        : runsGames ? qsTr("Chosen for this kind of app.") : qsTr("Chosen for this kind of game.")
     readonly property string later: runPads !== "" && pads !== "" && runPads !== pads
-        ? qsTr("Takes effect the next time the game starts.") : ""
+        ? (runsGames ? qsTr("The change counts the next time it starts.") : qsTr("The change counts the next time the game starts."))
+        : ""
     readonly property string note: loaded && saving === "" ? [sees, buttons, decidedBy, later].filter(t => t !== "").join(" ") : ""
     readonly property string error: refused ? qsTr("The choice could not be saved. Try again.") : ""
 

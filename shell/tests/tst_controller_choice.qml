@@ -28,11 +28,11 @@ Item {
         readonly property string puzzle: "flatpak:org.example.Puzzle"
         readonly property string hopper: "flatpak:play.com.example.starhopper"
         readonly property string duck: "flatpak:org.example.DuckStation"
-        readonly property string matches: "Matches your controller when it can: PlayStation controllers for now. Others are seen as Xbox."
+        readonly property string matches: "The game sees a PlayStation controller as PlayStation when it can. For now, other controllers are seen as Xbox."
         readonly property string windows: "Windows games may still show Xbox buttons."
         readonly property string xbox: "The game sees an Xbox controller."
         readonly property string byKind: "Chosen for this kind of game."
-        readonly property string nextStart: "Takes effect the next time the game starts."
+        readonly property string nextStart: "The change counts the next time the game starts."
         property Shell shell: null
 
         function find(name) { return findChild(tc.shell, name) }
@@ -315,7 +315,25 @@ Item {
             compare([row().visible, find("gameControllerNote").visible, answeredSpy.count], [false, false, 0], "and asks nothing")
             close()
             open(tc.duck)
-            compare(note(), tc.xbox + " " + tc.byKind)
+            compare(row().label, "Controller in its games")
+        }
+
+        // An emulator's choice counts for every game it runs, and every sentence says so.
+        function test_an_emulators_page_speaks_of_its_games() {
+            start("playwith")
+            open(tc.duck)
+            tryVerify(() => row().activeFocus, 2000)
+            compare([row().label, note()], ["Controller in its games",
+                    "Its games see an Xbox controller. Chosen for this kind of app."])
+            close()
+            Library.launch(tc.duck)
+            tryCompare(launchedSpy, "count", 1, 3000)
+            tryVerify(() => Session.running.length === 1)
+            tc.shell.endLaunch(true)
+            Library.mockSetControllerPads(tc.duck, "match")
+            open(tc.duck)
+            compare(note(), "Its games see a PlayStation controller as PlayStation when they can. For now, other "
+                    + "controllers are seen as Xbox. Chosen by its maker. The change counts the next time it starts.")
         }
 
         // Down from the row above: the pane scrolls on to the note, also where the screen has room for two rows only.
@@ -324,17 +342,41 @@ Item {
             keyClick(Qt.Key_Down)
             verify(row().activeFocus)
         }
-        function test_the_note_is_in_view_at_200_percent() {
+        // The row is in view and its note ends above the hint shade (04 §5, "Note under a row").
+        function noteClear() {
+            const foot = find("gameControllerNote").mapToItem(tc.shell, 0, find("gameControllerNote").height).y
+            const view = find("gameOptionsBody").viewport
+            return foot <= find("hintShade").mapToItem(tc.shell, 0, 0).y + 0.5 && row().mapToItem(view, 0, 0).y >= -0.5
+        }
+        // The longest note a game has: matching pads, a Windows game, who chose and the next start. The game runs with
+        // the pads of its kind; then its package asks for matching ones.
+        function openLongest() {
+            Library.launch(tc.hopper)
+            tryCompare(launchedSpy, "count", 1, 3000)
+            tryVerify(() => Session.running.length === 1)
+            tc.shell.endLaunch(true)
+            Library.mockSetControllerPads(tc.hopper, "match")
+            open(tc.hopper)
+            reach()
+        }
+        function test_the_longest_note_is_in_view_at_200_percent_data() {
+            return [
+                { tag: "en", note: tc.matches + " " + tc.windows + " Chosen by the game's maker. " + tc.nextStart },
+                { tag: "tr", note: "Oyun, mümkün olduğunda PlayStation kontrolcüsünü PlayStation olarak görür. "
+                      + "Şimdilik diğer kontrolcüler Xbox olarak görünür. Windows oyunları yine de Xbox düğmelerini "
+                      + "gösterebilir. Oyunun yapımcısı seçti. Değişiklik, oyunun bir sonraki açılışında geçerli olur." }
+            ]
+        }
+        function test_the_longest_note_is_in_view_at_200_percent(data) {
             host.width = 1920
             host.height = 1080
+            DeviceSettings.language = data.tag
             Display.setUiScale(200)
             tryCompare(Theme, "uiScale", 2)
             start("play")
-            open(tc.hopper)
-            reach()
-            const view = find("gameOptionsBody").viewport
-            const foot = item => item.mapToItem(view, 0, item.height).y
-            tryVerify(() => foot(find("gameControllerNote")) <= view.height + 0.5 && row().mapToItem(view, 0, 0).y >= -0.5, 2000)
+            openLongest()
+            compare(note(), data.note)
+            tryVerify(() => noteClear(), 2000)
             tryCompare(row(), "opacity", 1)
         }
 
@@ -347,18 +389,24 @@ Item {
                     { tag: "en-720", lang: "en", w: 1280, h: 720, text: 100 }, { tag: "tr-720", lang: "tr", w: 1280, h: 720, text: 100 },
                     { tag: "en-200", lang: "en", w: 1920, h: 1080, text: 200 }, { tag: "tr-200", lang: "tr", w: 1920, h: 1080, text: 200 }]
         }
-        function test_zz_screenshots(data) {
+        function shot(name, data) {
+            settle()
+            grabImage(tc.shell).save(shotsDir + "/controllerchoice-" + name + "-" + data.tag + ".png")
+        }
+        function startShots(data, scenario) {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            const shot = name => { settle(); grabImage(tc.shell).save(shotsDir + "/controllerchoice-" + name + "-" + data.tag + ".png") }
             host.width = data.w
             host.height = data.h
             DeviceSettings.language = data.lang
             Display.setUiScale(data.text)
             tryCompare(Theme, "uiScale", data.text / 100)
-            start("play")
+            start(scenario)
+        }
+        function test_zz_screenshots(data) {
+            startShots(data, "play")
             open(tc.racer)
-            shot("automatic")
+            shot("automatic", data)
             close()
             Library.launch(tc.racer)
             tryCompare(launchedSpy, "count", 1, 3000)
@@ -368,19 +416,33 @@ Item {
             tryVerify(() => row().activeFocus, 2000)
             keyClick(Qt.Key_Left)
             tryVerify(() => find("page_gameOptions").controller.later !== "", 2000)
-            shot("next-start")
+            shot("next-start", data)
             close()
             open(tc.hopper)
             reach()
-            shot("windows")
+            shot("windows", data)
             keyClick(Qt.Key_Right)
             tryVerify(() => find("page_gameOptions").controller.choice === "match", 2000)
-            shot("match")
+            shot("match", data)
+            close()
+            choose(tc.hopper, "auto")
+            Session.mockReset()                             // Racer still runs from "next-start"
+            openLongest()
+            tryVerify(() => noteClear(), 2000)
+            shot("longest", data)
             close()
             Library.mockFailRunnerCalls(["getcontroller"])
             open(tc.hopper)
             reach()
-            shot("not-available")
+            shot("not-available", data)
+        }
+
+        function test_zz_screenshots_emulator_data() { return test_zz_screenshots_data() }
+        function test_zz_screenshots_emulator(data) {
+            startShots(data, "playwith")
+            open(tc.duck)
+            tryVerify(() => row().activeFocus && noteClear(), 2000)
+            shot("emulator", data)
         }
     }
 }

@@ -566,7 +566,7 @@ Item {
             keyClick(Qt.Key_Left)                        // Bundled: not the choice the page opened with
             tryCompare(find("page_playCompatibility"), "saving", "")
             tryCompare(find("compatRunnerNote"), "text", lang === "en" ? "Takes effect the next time the game starts."
-                                                                       : "Oyun bir sonraki açılışında geçerli olur.")
+                                                                       : "Değişiklik, oyunun bir sonraki açılışında geçerli olur.")
             settle()
             grabImage(tc.shell).save(dir + "compat-nextstart-" + lang + ".png")
             keyClick(Qt.Key_Escape)

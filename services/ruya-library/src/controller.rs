@@ -131,6 +131,9 @@ pub struct App {
     pub kind: GameKind,
     /// The hint of its package.
     pub package: Option<Pads>,
+    /// It is not one game but an emulator or a launcher: its choice counts for every game it runs.
+    /// A `.play` is one game, whatever its runner.
+    pub runs_games: bool,
 }
 
 /// The item `id` among the Flatpak items `items`. `NoChoice` for what the console does not ask about:
@@ -138,14 +141,18 @@ pub struct App {
 /// console's own apps (the kit reads the console's Xbox pad) and an app that is no game.
 pub fn app_of(items: &[Item], id: &str) -> Result<App, Status> {
     let (app, item) = flatpak_app(items, id, Status::NoChoice)?;
+    let kind = kind_of(app, item).ok_or(Status::NoChoice)?;
     Ok(App {
         id: app.to_owned(),
-        kind: kind_of(app, item).ok_or(Status::NoChoice)?,
+        kind,
         package: item.play.as_ref().and_then(|play| play.controller_pads),
+        runs_games: item.play.is_none()
+            && matches!(kind, GameKind::Emulator | GameKind::WindowsLauncher),
     })
 }
 
-/// What `item` is when it has a choice (the item record's `controller_choice` and `windows`).
+/// What `item` is when it has a choice (the item record's `controller_choice`, `windows` and
+/// `runs_games`).
 pub fn choice_app(item: &Item) -> Option<App> {
     app_of(std::slice::from_ref(item), &item.id).ok()
 }

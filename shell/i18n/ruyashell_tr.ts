@@ -1512,7 +1512,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location filename="../qml/CompatibilityPage.qml" line="+84"/>
         <source>Takes effect the next time the game starts.</source>
-        <translation>Oyun bir sonraki açılışında geçerli olur.</translation>
+        <translation>Değişiklik, oyunun bir sonraki açılışında geçerli olur.</translation>
     </message>
     <message>
         <location line="+35"/>
@@ -1599,7 +1599,17 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ControllerChoice</name>
     <message>
-        <location filename="../qml/ControllerChoice.qml" line="+36"/>
+        <location filename="../qml/ControllerChoice.qml" line="+20"/>
+        <source>Controller in its games</source>
+        <translation>Oyunlarındaki kontrolcü</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Controller in this game</source>
+        <translation>Bu oyundaki kontrolcü</translation>
+    </message>
+    <message>
+        <location line="+19"/>
         <source>Not available</source>
         <translation>Kullanılamıyor</translation>
     </message>
@@ -1620,16 +1630,41 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+4"/>
-        <source>Matches your controller when it can: PlayStation controllers for now. Others are seen as Xbox.</source>
-        <translation>Mümkün olduğunda kontrolcünüze uyar: şimdilik PlayStation kontrolcüleri. Diğerleri Xbox olarak görünür.</translation>
+        <source>Its games see a PlayStation controller as PlayStation when they can. For now, other controllers are seen as Xbox.</source>
+        <translation>Oyunları, mümkün olduğunda PlayStation kontrolcüsünü PlayStation olarak görür. Şimdilik diğer kontrolcüler Xbox olarak görünür.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <source>The game sees a PlayStation controller as PlayStation when it can. For now, other controllers are seen as Xbox.</source>
+        <translation>Oyun, mümkün olduğunda PlayStation kontrolcüsünü PlayStation olarak görür. Şimdilik diğer kontrolcüler Xbox olarak görünür.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Chosen for this kind of app.</source>
+        <translation>Bu tür uygulamalar için seçildi.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The change counts the next time it starts.</source>
+        <translation>Değişiklik, bir sonraki açılışında geçerli olur.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The change counts the next time the game starts.</source>
+        <translation>Değişiklik, oyunun bir sonraki açılışında geçerli olur.</translation>
+    </message>
+    <message>
+        <location line="-9"/>
         <source>The game sees an Xbox controller.</source>
         <translation>Oyun bir Xbox kontrolcüsü görür.</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+0"/>
+        <source>Its games see an Xbox controller.</source>
+        <translation>Oyunları bir Xbox kontrolcüsü görür.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Windows games may still show Xbox buttons.</source>
         <translation>Windows oyunları yine de Xbox düğmelerini gösterebilir.</translation>
     </message>
@@ -1640,16 +1675,16 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+0"/>
+        <source>Chosen by its maker.</source>
+        <translation>Geliştiricisi tarafından seçildi.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Chosen for this kind of game.</source>
         <translation>Bu tür oyunlar için seçildi.</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>Takes effect the next time the game starts.</source>
-        <translation>Oyun bir sonraki açılışında geçerli olur.</translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location line="+5"/>
         <source>The choice could not be saved. Try again.</source>
         <translation>Seçim kaydedilemedi. Yeniden deneyin.</translation>
     </message>
@@ -3968,7 +4003,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameOptionsPage</name>
     <message>
-        <location filename="../qml/GameOptionsPage.qml" line="+140"/>
+        <location filename="../qml/GameOptionsPage.qml" line="+141"/>
         <source>Play with</source>
         <translation>Oynatan uygulama</translation>
     </message>
@@ -4022,12 +4057,7 @@ Bu geri alınamaz.</translation>
         <translation>Uyumluluk</translation>
     </message>
     <message>
-        <location line="+12"/>
-        <source>Controller in this game</source>
-        <translation>Bu oyundaki kontrolcü</translation>
-    </message>
-    <message>
-        <location line="+8"/>
+        <location line="+20"/>
         <source>Controller: the library isn&apos;t responding</source>
         <translation>Kontrolcü: kitaplık yanıt vermiyor</translation>
     </message>

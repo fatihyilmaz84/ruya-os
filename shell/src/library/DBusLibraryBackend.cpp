@@ -159,6 +159,7 @@ LibraryItem toItem(const QVariantMap &d)
     i.added = d.value(QStringLiteral("added")).toLongLong();
     i.controllerChoice = d.value(QStringLiteral("controller_choice")).toBool();
     i.windows = d.value(QStringLiteral("windows")).toBool();
+    i.runsGames = d.value(QStringLiteral("runs_games")).toBool();
     i.play = d.value(QStringLiteral("play")).toBool();
     if (i.play) {
         i.genres = d.value(QStringLiteral("genres")).toStringList();

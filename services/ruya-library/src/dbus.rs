@@ -1077,6 +1077,9 @@ fn item_entries(
         if app.kind.is_windows() {
             entries.push(("windows", Variant::from(true)));
         }
+        if app.runs_games {
+            entries.push(("runs_games", Variant::from(true)));
+        }
     }
     // A `.play` app adds its own keys; others have none of them (Library1 XML).
     if let Some(play) = &item.play {
@@ -1926,9 +1929,10 @@ mod tests {
         }
     }
 
-    /// RUY-2303: the shell shows "Controller in this game" by `controller_choice` alone, and says more by `windows`.
+    /// RUY-2303: the shell shows the controller row by `controller_choice` alone, and words it by `windows` and
+    /// `runs_games`.
     #[test]
-    fn a_record_says_whether_its_controller_is_asked_about_and_whether_it_is_for_windows() {
+    fn a_record_says_whether_its_controller_is_asked_about_for_windows_and_for_every_game_it_runs() {
         let named = |id: &str, source, kind, play| Item {
             id: id.into(),
             source,
@@ -1967,6 +1971,28 @@ mod tests {
             Kind::Game,
             None,
         );
+        let lutris = named(
+            "flatpak:net.lutris.Lutris",
+            Source::Flatpak,
+            Kind::Game,
+            None,
+        );
+        let mut duck = named(
+            "flatpak:org.example.DuckStation",
+            Source::Flatpak,
+            Kind::App,
+            None,
+        );
+        duck.systems = vec!["psx".into()];
+        let cartridge = named(
+            "flatpak:play.com.example.cartridge",
+            Source::Flatpak,
+            Kind::Game,
+            Some(PlayInfo {
+                runner_kind: Some("emulator".into()),
+                ..PlayInfo::default()
+            }),
+        );
         let steam = named("steam:730", Source::Steam, Kind::Game, None);
         let rom = named(
             "rom:0123456789abcdef0123456789abcdef",
@@ -1981,7 +2007,7 @@ mod tests {
             None,
         );
         let said = |record: &Dict| {
-            ["controller_choice", "windows"].map(|key| {
+            ["controller_choice", "windows", "runs_games"].map(|key| {
                 record
                     .get(key)
                     .map(|v| bool::try_from(v.try_clone().unwrap()).unwrap())
@@ -1991,13 +2017,17 @@ mod tests {
             said(&record(&games::group(items, choices).remove(0)))
         };
         for (one, wanted) in [
-            (&racer, [Some(true), None]),
-            (&port, [Some(true), None]),
-            (&hopper, [Some(true), Some(true)]),
-            (&heroic, [Some(true), Some(true)]),
-            (&steam, [None, None]),
-            (&rom, [None, None]),
-            (&browser, [None, None]),
+            (&racer, [Some(true), None, None]),
+            (&port, [Some(true), None, None]),
+            (&hopper, [Some(true), Some(true), None]),
+            // One game, packaged with its emulator.
+            (&cartridge, [Some(true), None, None]),
+            (&duck, [Some(true), None, Some(true)]),
+            (&heroic, [Some(true), Some(true), Some(true)]),
+            (&lutris, [Some(true), Some(true), Some(true)]),
+            (&steam, [None, None, None]),
+            (&rom, [None, None, None]),
+            (&browser, [None, None, None]),
         ] {
             assert_eq!(
                 of(std::slice::from_ref(one), &GameChoices::default()),
@@ -2007,7 +2037,10 @@ mod tests {
             );
         }
         // Two installations: the one Play uses.
-        for (preferred, wanted) in [(&racer, [Some(true), None]), (&steam, [None, None])] {
+        for (preferred, wanted) in [
+            (&racer, [Some(true), None, None]),
+            (&steam, [None, None, None]),
+        ] {
             let choices = GameChoices {
                 links: [(racer.id.clone(), vec![steam.id.clone()])].into(),
                 preferred: [(racer.id.clone(), preferred.id.clone())].into(),

@@ -985,6 +985,7 @@ QList<LibraryItem> MockLibraryBackend::gamesOf(const QString &profile) const
         LibraryItem game = members.at(preferred);
         game.controllerChoice = !controllerPadsOfKind(game).isEmpty();
         game.windows = game.controllerChoice && isWindows(game);
+        game.runsGames = game.controllerChoice && !game.play && !m_emulates.value(game.id.mid(game.id.indexOf(u':') + 1)).isEmpty();
         game.id = it.key();
         game.confidence = members.size() < 2 ? QStringLiteral("single")
             : m_sameKey.contains(it.key()) ? QStringLiteral("id") : QStringLiteral("confirmed");
