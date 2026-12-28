@@ -1425,7 +1425,7 @@ display)
     other="$(echo "$ids" | grep -v "^$me\$" | head -1)"
     created_other=0
     if [ -z "$other" ]; then
-        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$me" 1234 "Check Other" standard "" >/dev/null
+        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$me" 1234 2 name s "Check Other" role s standard "" >/dev/null
         other="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | grep -o '"p[0-9]*"' | tr -d '"' | grep -v "^$me\$" | head -1)"
         created_other=1
     fi
@@ -1951,9 +1951,9 @@ check)
     if [ -z "$pid" ]; then
         # An empty store: the first admin needs no credentials; the apps run as a standard
         # profile next to it, which the check deletes again (the last admin cannot be).
-        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "" "" "Check Admin" admin 1234
+        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "" "" 2 name s "Check Admin" role s admin 1234
         admin="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | grep -o '"p[0-9]*"' | head -1 | tr -d '"')"
-        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$admin" 1234 "Check Kid" standard ""
+        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$admin" 1234 2 name s "Check Kid" role s standard ""
         pid="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | grep -o '"p[0-9]*"' | grep -v "\"$admin\"" | head -1 | tr -d '"')"
         created=1
     fi

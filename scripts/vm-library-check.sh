@@ -705,7 +705,7 @@ profile_make() {
     local out
     made_admin="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | grep -o '"p[0-9]*"' | tr -d '"' | head -1)"
     [ -n "$made_admin" ] || { bad "a profile is needed (vm-goto.ps1 home)"; return 1; }
-    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$made_admin" 1234 "$1" standard "" 2>&1)"
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$made_admin" 1234 2 name s "$1" role s standard "" 2>&1)"
     case "$out" in 'ssuu "ok" '*) made_profile="$(echo "$out" | cut -d'"' -f4)";; esac
     [ -n "$made_profile" ] && ok "CreateProfile made $made_profile ($1)" || { bad "CreateProfile $1: $out"; return 1; }
 }
@@ -1610,7 +1610,7 @@ playwith_check() {
     out="$(setpriv --reuid=ruya-library --regid=ruya-library --clear-groups -- busctl --system call "$psvc" "$ppath" "$psvc" ListGuests 2>&1)"
     echo "$out" | grep -q '^a(ssu) ' && ok "ruya-library may call Profiles1 ListGuests" || bad "ListGuests as ruya-library: $out"
     out="$(setpriv --reuid=ruya-library --regid=ruya-library --clear-groups -- busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>&1)"
-    echo "$out" | grep -q '^a(ssssb) ' && ok "ruya-library may call Profiles1 ListProfiles (ADR-062)" || bad "ListProfiles as ruya-library: $out"
+    echo "$out" | grep -q '^aa{sv} ' && ok "ruya-library may call Profiles1 ListProfiles (ADR-062)" || bad "ListProfiles as ruya-library: $out"
     out="$(setpriv --reuid=ruya-library --regid=ruya-library --clear-groups -- busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile 2>&1)"
     echo "$out" | grep -qE 'Access denied|AccessDenied' && ok "ruya-library may not read Profiles1 ActiveProfile" || bad "ActiveProfile as ruya-library: $out"
 

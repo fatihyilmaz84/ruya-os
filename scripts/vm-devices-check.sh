@@ -1308,11 +1308,11 @@ time_check() {
     # (first-boot setup) ok; nobody signed in forbidden; a signed-in standard profile forbidden; a
     # signed-in admin ok. The signed-in cases only run when the VM happens to be in that state (this
     # check never signs anyone in); the rule itself is time::tests::* on the host.
-    plist="$(busctl --system call org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ListProfiles)"
-    profiles="$(echo "$plist" | cut -d' ' -f2)"
     active="$(busctl --system get-property org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ActiveProfile | cut -d'"' -f2)"
-    role=""
-    [ -n "$active" ] && role="$(echo "$plist" | grep -o "\"$active\" \"[^\"]*\" \"[^\"]*\" \"[a-z]*\"" | grep -o '"[a-z]*"$' | tr -d '"')"
+    read -r profiles role <<< "$(busctl --system --json=short call org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ListProfiles |
+        python3 -c 'import json, sys
+rows = json.load(sys.stdin)["data"][0]
+print(len(rows), "".join(r["role"]["data"] for r in rows if r["id"]["data"] == sys.argv[1]))' "$active" 2>/dev/null | tr -d '\r')"
     out="$(as_shell busctl --system call "$svc" "$path" "$tm" SetTimezone s Pacific/Auckland 2>&1)"
     echo "profiles: $profiles, active: '$active', role: '$role', the shell's SetTimezone: $out"
     if [ "$profiles" = "0" ]; then want='s "ok"'

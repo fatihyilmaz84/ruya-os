@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # modes: create guests introspect lifecycle security state private helper follow
-# signs-out: guests follow
+# signs-out: guests follow lifecycle
 # Looks at the Profiles service inside a running VM (T-120). Copy it over and run it as root:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-profiles-check.sh image/security-baseline.json root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-profiles-check.sh [introspect|state|security|create|lifecycle|guests|private|helper|follow]
@@ -26,6 +26,11 @@
 # older install left ruya-p1 on the Dell) and asks for a standard profile: FAIL unless the answer is
 # ok with the id after it, the leftover user is untouched and the new user exists; the profile and
 # the leftover are removed again.
+# lifecycle (T-118, RUY-74; after create: p1 is the admin with PIN 1234, p2 the kid): PASS/FAIL, exit 1 on a failure:
+# the Profile record's seven keys; UpdateProfile is not-allowed with nobody signed in and for a standard profile that
+# names another, ok for itself and for an admin, invalid for a role, name-taken in any case; ListLooks has the player
+# name and never a console name or has_pin; the store stays 600. Then it deletes p2 and is refused for the last admin.
+# Signs p2 and p1 in, and ends locked.
 # guests (RUY-125, after create): temporary guests with PASS/FAIL lines and exit 1 on a failure:
 # three CreateGuest are ok and a fourth not-allowed, each user has a uid in 50000-59999 and the
 # comment "RuyaOS profile (guest)" and gid == uid, ListProfiles never lists one, VerifyPin with a wrong PIN leaves
@@ -81,6 +86,21 @@ try:
     for row in json.load(sys.stdin)["data"][0]: print(row[0])
 except Exception: pass' | tr -d '\r'
 }
+# records < reply: every a{sv} record in data[0] as "<id> <key>=<value> ...", the keys in alphabetical order
+records() {
+    python3 -c 'import json, sys
+try:
+    for row in json.load(sys.stdin)["data"][0]:
+        print(row["id"]["data"], *("%s=%s" % (k, json.dumps(v["data"], ensure_ascii=False)) for k, v in sorted(row.items())))
+except Exception: pass' | tr -d '\r'
+}
+ids() { records | cut -d' ' -f1; }
+# update <want> <what> <id> <count> <key s value...>: UpdateProfile answers want
+update() {
+    local want="$1" what="$2" out; shift 2
+    out="$(call UpdateProfile 'sa{sv}' "$@")"
+    if [ "$(echo "$out" | field 0)" = "$want" ]; then pass "UpdateProfile, $what: $want"; else fail "UpdateProfile, $what: want $want: $out"; fi
+}
 # profile_users: the Unix users of every profile and guest (ruya-p*), sorted, one per line
 profile_users() { getent passwd | tr -d '\r' | awk -F: '$1 ~ /^ruya-p/ { print $1 }' | sort; }
 # modes_of <path>: "<octal mode> <user>:<group>" ("" when it is not there)
@@ -109,13 +129,13 @@ security)
     ;;
 create)
     echo "--- CreateProfile: first admin (empty store, no admin credentials needed)"
-    busctl --system call "$svc" "$path" "$svc" CreateProfile sssss "" "" "Check Admin" admin 1234
+    busctl --system call "$svc" "$path" "$svc" CreateProfile 'ssa{sv}s' "" "" 2 name s "Check Admin" role s admin 1234
     admin="$(busctl --system call "$svc" "$path" "$svc" ListProfiles | grep -o '"p[0-9]*"' | head -1 | tr -d '"')"
     echo "--- CreateProfile: standard profile, with the admin ($admin) PIN"
-    busctl --system call "$svc" "$path" "$svc" CreateProfile sssss "$admin" 1234 "Check Kid" standard ""
+    busctl --system call "$svc" "$path" "$svc" CreateProfile 'ssa{sv}s' "$admin" 1234 2 name s "Check Kid" role s standard ""
     echo "--- CreateProfile: role guest (RUY-716, no new kept guests): expect not-allowed, no user made"
     before="$(profile_users)"
-    out="$(call CreateProfile sssss "$admin" 1234 "Check Guest" guest "")"
+    out="$(call CreateProfile 'ssa{sv}s' "$admin" 1234 2 name s "Check Guest" role s guest "")"
     echo "$out"
     st="$(echo "$out" | field 0)"
     if [ "$st" = not-allowed ]; then pass "CreateProfile role guest: not-allowed"; else fail "CreateProfile role guest answered '$st', want not-allowed: $out"; fi
@@ -123,7 +143,7 @@ create)
     if [ -z "${made// /}" ]; then pass "CreateProfile role guest made no user"; else fail "CreateProfile role guest made the user(s) $made"; fi
     # RUY-1347: the next id's user exists already (left by an older install, as on the Dell after
     # RUY-1130): the service skips that id instead of answering failed, and the leftover stays.
-    last="$(call ListProfiles | first_fields | sed -n 's/^p\([0-9][0-9]*\)$/\1/p' | sort -n | tail -1)"
+    last="$(call ListProfiles | ids | sed -n 's/^p\([0-9][0-9]*\)$/\1/p' | sort -n | tail -1)"
     taken="p$(( ${last:-0} + 1 ))"
     want="p$(( ${last:-0} + 2 ))"
     echo "--- CreateProfile over a leftover user ruya-$taken (RUY-1347): expect ok as $want"
@@ -131,7 +151,7 @@ create)
         --comment "RuyaOS profile" -K UID_MAX=49999 -K GID_MAX=49999 "ruya-$taken"
     leftover="$(getent passwd "ruya-$taken" | tr -d '\r')"
     if [ -n "$leftover" ]; then
-        out="$(call CreateProfile sssss "$admin" 1234 "Check Taken" standard "")"
+        out="$(call CreateProfile 'ssa{sv}s' "$admin" 1234 2 name s "Check Taken" role s standard "")"
         echo "$out"
         st="$(echo "$out" | field 0)"
         id="$(echo "$out" | field 1)"
@@ -152,11 +172,34 @@ create)
     if [ "$fails" != 0 ]; then echo "$fails CHECK(S) FAILED"; exit 1; fi
     ;;
 lifecycle)
-    # T-118: after `create`, rename and delete the standard profile (p2) as the admin (p1, PIN 1234),
-    # then show that the admin is refused for its own deletion and that the Unix user and home are gone.
-    echo "--- RenameProfile p2 -> 'Renamed Kid'"
-    busctl --system call "$svc" "$path" "$svc" RenameProfile ssss p1 1234 p2 "Renamed Kid"
-    busctl --system call "$svc" "$path" "$svc" ListProfiles
+    # T-118, RUY-74: after `create`, change and delete the standard profile (p2) with the admin (p1, PIN 1234)
+    # signed in, then show that the admin is refused for its own deletion and that the Unix user and home are gone.
+    echo "--- the Profile record: its seven keys, a look for everybody"
+    shape='^p[0-9]+ avatar="[a-z0-9-]*" color="[a-z]+" has_pin=(true|false) id="p[0-9]+" name=".+" player_name=".*" role="[a-z]+"$'
+    out="$(call ListProfiles | records)"
+    echo "$out"
+    if [ -n "$out" ] && ! echo "$out" | grep -qvE "$shape"; then pass "every profile has the record's keys"; else fail "a record is not id, name, player_name, avatar, color, role, has_pin: $out"; fi
+    echo "--- UpdateProfile: the active profile decides"
+    call Lock >/dev/null
+    update not-allowed "nobody signed in" p2 1 name s "Renamed Kid"
+    call SwitchTo ss p2 "" >/dev/null
+    update not-allowed "a standard profile for the admin" p1 1 name s "Renamed Admin"
+    update ok "a standard profile for itself" p2 2 player_name s Ace color s pink
+    call SwitchTo ss p1 1234 >/dev/null
+    update invalid "a role is no change" p2 1 role s admin
+    update name-taken "the admin's name in capitals" p2 1 name s "CHECK ADMIN"
+    update ok "the admin for the kid" p2 1 name s "Renamed Kid"
+    out="$(call ListProfiles | records | grep '^p2 ')"
+    case "$out" in
+    *' color="pink" has_pin=false id="p2" name="Renamed Kid" player_name="Ace" role="standard"') pass "the changes are listed, and only they" ;;
+    *) fail "p2 after the changes: '$out'" ;;
+    esac
+    echo "--- ListLooks: what a game may be told, never the name on this console"
+    out="$(call ListLooks)"
+    case "$out" in *'"Ace"'*) pass "ListLooks has the player name" ;; *) fail "ListLooks without the player name: $out" ;; esac
+    case "$out" in *'Renamed Kid'* | *'Check Admin'* | *has_pin* | *'"name"'*) fail "ListLooks tells a console name or a PIN: $out" ;; *) pass "ListLooks has no console name and no PIN" ;; esac
+    expect_modes "$store" "600 ruya-profiles:ruya-profiles"
+    call Lock >/dev/null
     echo "--- DeleteProfile p1 (last admin): expect not-allowed"
     busctl --system call "$svc" "$path" "$svc" DeleteProfile sss p1 1234 p1
     echo "--- DeleteProfile p2"
@@ -164,6 +207,7 @@ lifecycle)
     bash "$0" state
     echo "--- account files (expect 644 passwd/group, 0 shadow/gshadow)"
     stat -c '%a %U:%G %n' /etc/passwd /etc/group /etc/shadow /etc/gshadow
+    if [ "$fails" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "$fails CHECK(S) FAILED"; exit 1; fi
     ;;
 guests)
     # RUY-125: temporary guests over the bus as root, with assertions. Needs an admin to sign in:
@@ -229,7 +273,7 @@ except Exception: print("?")' | tr -d '\r'
         fi
     done
 
-    listed=" $(call ListProfiles | first_fields | tr '\n' ' ') "
+    listed=" $(call ListProfiles | ids | tr '\n' ' ') "
     leaked=""
     for id in $ids; do case "$listed" in *" $id "*) leaked="$leaked $id" ;; esac; done
     if [ -z "$leaked" ]; then pass "ListProfiles lists no guest"; else fail "ListProfiles lists the guest(s)$leaked"; fi
@@ -522,8 +566,8 @@ except Exception: print("?")' | tr -d '\r')"
     kid="${KID_ID:-$(call ListProfiles | python3 -c 'import json, sys
 try:
     for row in json.load(sys.stdin)["data"][0]:
-        if row[0] != sys.argv[1] and not row[4]:
-            print(row[0]); break
+        if row["id"]["data"] != sys.argv[1] and not row["has_pin"]["data"]:
+            print(row["id"]["data"]); break
 except Exception: pass' "$admin" | tr -d '\r')}"
     if [ -z "$kid" ]; then fail "no second profile without a PIN (run create first)"; echo "$fails CHECK(S) FAILED"; exit 1; fi
 
@@ -570,7 +614,7 @@ except Exception: pass' "$admin" | tr -d '\r')}"
 
     # The permission file sweep is for a KEPT profile (a guest has no file): made, given a permission, deleted.
     echo "--- a kept profile made and deleted while $admin is signed in: its permission file is swept"
-    out="$(call CreateProfile sssss "$admin" "$admin_pin" "Follow Sweep" standard "")"
+    out="$(call CreateProfile 'ssa{sv}s' "$admin" "$admin_pin" 2 name s "Follow Sweep" role s standard "")"
     kept="$(echo "$out" | field 1)"
     if [ "$(echo "$out" | field 0)" = ok ] && [ -n "$kept" ]; then pass "CreateProfile: $kept"; else fail "CreateProfile: $out"; fi
     until_ok "ruya-platform saw the new profile $kept (ListPermissions ok)" perms_say "$kept" ok

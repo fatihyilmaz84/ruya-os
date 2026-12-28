@@ -1662,9 +1662,9 @@ list_profiles() { busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | g
 launch_profile() {
     lprof="$(list_profiles | head -1)"
     if [ -z "$lprof" ]; then
-        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "" "" "Check Admin" admin 1234 >/dev/null
+        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "" "" 2 name s "Check Admin" role s admin 1234 >/dev/null
         ladmin="$(list_profiles | head -1)"
-        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$ladmin" 1234 "Check Kid" standard "" >/dev/null
+        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$ladmin" 1234 2 name s "Check Kid" role s standard "" >/dev/null
         lprof="$(list_profiles | grep -vx "$ladmin" | head -1)"
         lcreated="$lprof"
     fi

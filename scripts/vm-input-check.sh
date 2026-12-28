@@ -196,11 +196,11 @@ two_profiles() {
     local ids
     ids="$(profiles)"
     if [ -z "$ids" ]; then
-        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "" "" "Check Admin" admin 1234 >/dev/null
+        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "" "" 2 name s "Check Admin" role s admin 1234 >/dev/null
         ids="$(profiles)"
     fi
     if [ "$(echo "$ids" | wc -l)" -lt 2 ]; then
-        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$(echo "$ids" | head -1)" 1234 "Check Kid" standard "" >/dev/null
+        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$(echo "$ids" | head -1)" 1234 2 name s "Check Kid" role s standard "" >/dev/null
         ids="$(profiles)"
     fi
     me="$(echo "$ids" | head -1)"
@@ -402,7 +402,7 @@ forget_check() {
     local state root out gone dir before after
     state="${INPUT_STATE_DIR:-/var/lib/ruya-input}"
     root="$state/profiles"
-    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$me" 1234 "Check Forget" standard "" 2>&1)"
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$me" 1234 2 name s "Check Forget" role s standard "" 2>&1)"
     gone=""; case "$out" in 'ssuu "ok" '*) gone="$(echo "$out" | cut -d'"' -f4)" ;; esac
     [ -n "$gone" ] && ok "CreateProfile made $gone (Check Forget)" || { bad "CreateProfile Check Forget: $out"; return; }
     dir="$root/$gone"
@@ -789,13 +789,12 @@ shutdown_verify() {
 
 # The first profile without a PIN, as "<index> <id>" in picker order (ListProfiles), or "".
 profile_without_pin() {
-    busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | python3 -c '
-import re, sys
-text = sys.stdin.read().split(" ", 2)[2]
-rows = re.findall(r"\"([^\"]*)\" \"[^\"]*\" \"[^\"]*\" \"[^\"]*\" (true|false)", text)
-for i, (pid, has_pin) in enumerate(rows):
-    if has_pin == "false":
-        print(i, pid, len(rows))
+    busctl --system --json=short call "$psvc" "$ppath" "$psvc" ListProfiles | python3 -c '
+import json, sys
+rows = json.load(sys.stdin)["data"][0]
+for i, row in enumerate(rows):
+    if not row["has_pin"]["data"]:
+        print(i, row["id"]["data"], len(rows))
         break
 '
 }
@@ -829,7 +828,7 @@ fallback_check() {
     row="$(profile_without_pin)"
     if [ -z "$row" ]; then
         ids="$(profiles)"
-        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$(echo "$ids" | head -1)" 1234 "Check Pad" standard "" >/dev/null
+        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$(echo "$ids" | head -1)" 1234 2 name s "Check Pad" role s standard "" >/dev/null
         row="$(profile_without_pin)"
     fi
     [ -n "$row" ] || { bad "no profile without a PIN to sign in with"; return; }
@@ -1076,7 +1075,7 @@ join_check() {
     . "$here/lib/vm-wait.sh" || { bad "lib/vm-wait.sh must be next to this script"; return; }
     [ "$(active_profile)" = "$me" ] || { sign_in_me && ok "$me signed in"; } || return
     wait_route shell 10 || { bad "signed in: the route reads '$(route_now)', not shell"; return; }
-    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$me" 1234 "Check Joiner" standard 1234)"
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$me" 1234 2 name s "Check Joiner" role s standard 1234)"
     case "$out" in 'ssuu "ok" '*) joiner="$(echo "$out" | cut -d'"' -f4)" ;; esac
     [ -n "$joiner" ] && ok "CreateProfile made $joiner (Check Joiner, PIN 1234)" || { bad "CreateProfile Check Joiner: $out"; return; }
     padlog="${CHECK_TMP:-/var/tmp}/ruya-input-join-pad.log"
@@ -1183,7 +1182,7 @@ players)
     two_profiles
     [ -n "$me" ] && ok "profile $me signs in" || { bad "need a profile"; exit 1; }
     echo "--- the players' seats (RUY-121): a second profile for player 2"
-    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$me" 1234 "Check Player" standard "")"
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$me" 1234 2 name s "Check Player" role s standard "")"
     player2=""; case "$out" in 'ssuu "ok" '*) player2="$(echo "$out" | cut -d'"' -f4)" ;; esac
     [ -n "$player2" ] && ok "CreateProfile made $player2 (Check Player)" || { bad "CreateProfile Check Player: $out"; echo "SOME CHECKS FAILED"; exit 1; }
     dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
@@ -1207,7 +1206,7 @@ seathold|coop)
     else
         echo "--- a seat is held while its pad is gone (RUY-627): RUYA_SEAT_HOLD_SECS=5, a second profile for player 2"
     fi
-    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$me" 1234 "Check Player" standard "")"
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$me" 1234 2 name s "Check Player" role s standard "")"
     player2=""; case "$out" in 'ssuu "ok" '*) player2="$(echo "$out" | cut -d'"' -f4)" ;; esac
     [ -n "$player2" ] && ok "CreateProfile made $player2 (Check Player)" || { bad "CreateProfile Check Player: $out"; echo "SOME CHECKS FAILED"; exit 1; }
     dropin="${SEATHOLD_DROPIN_DIR:-/run/systemd/system/ruya-inputd.service.d}"

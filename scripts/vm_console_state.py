@@ -148,7 +148,7 @@ def put_back(key, was, now):
         if not was:
             call(PROFILES, "Lock")
             return
-        has_pin = {p[0]: p[4] for p in call(PROFILES, "ListProfiles")[0]}.get(was, False)
+        has_pin = {p["id"]["data"]: p["has_pin"]["data"] for p in call(PROFILES, "ListProfiles")[0]}.get(was, False)
         pin = os.environ.get("RUYA_PIN", "") if has_pin else ""
         if has_pin and not pin:                              # an empty PIN would only count as a wrong one
             print("the profile %s has a PIN and RUYA_PIN is not set" % was)

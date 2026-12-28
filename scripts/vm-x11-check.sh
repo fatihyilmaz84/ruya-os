@@ -260,7 +260,7 @@ check)
     other="$(echo "$ids" | grep -v "^$me\$" | head -1)"
     created_other=0
     if [ -z "$other" ]; then
-        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$me" 1234 "Check Other" standard "" >/dev/null
+        busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$me" 1234 2 name s "Check Other" role s standard "" >/dev/null
         other="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | grep -o '"p[0-9]*"' | tr -d '"' | grep -v "^$me\$" | head -1)"
         created_other=1
     fi

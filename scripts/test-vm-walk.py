@@ -193,7 +193,7 @@ class Console:
         elif name == "Lock":
             n["profile"] = ""
         elif name == "ListProfiles":
-            return [[["p1", "Player One", "admin", "", bool(self.pin)]]]
+            return [[{"has_pin": {"type": "b", "data": bool(self.pin)}, "id": {"type": "s", "data": "p1"}}]]
         elif name == "SwitchTo" and rest[1] == self.pin:
             n["profile"] = rest[0]
         elif name == "Stop":
@@ -255,7 +255,7 @@ if "vm_console_state.py restore" in cmd:
 if "vm_console_state.py save" in cmd:
     sys.exit(int(os.environ.get("FAKE_SAVE", "0")))
 if "ActiveProfile" in cmd: print('s "p1"')
-elif "ListProfiles" in cmd: print('{"type":"a(ssssb)","data":[[["p1","One","admin","x",%s]]]}' % os.environ.get("FAKE_PIN", "false"))
+elif "ListProfiles" in cmd: print('{"type":"aa{sv}","data":[[{"has_pin":{"type":"b","data":%s},"id":{"type":"s","data":"p1"},"name":{"type":"s","data":"One"}}]]}' % os.environ.get("FAKE_PIN", "false"))
 elif "VerifyPin" in cmd: print('suu "%s" 0 0' % ("ok" if "1234" in cmd else "wrong-pin"))
 elif "Launch ss" in cmd: print('ss "ok" "ruya-app-x.service"')
 elif "step.py /var" in cmd: print(1)
