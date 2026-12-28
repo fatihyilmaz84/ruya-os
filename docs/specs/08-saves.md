@@ -66,6 +66,8 @@ if (loaded >= 0 || loaded == -ENOENT) {
                          .progress = "Chapter 3", .play_seconds = 4210 };
     /* a state: .kind = RUYA_STATE, .compat = "examplecore-4.1", and open with that id in .accepts */
     err = ruya_saves_write(s, &i, bytes, size);  /* whole or not at all; < 0: tell the player */
+} else {
+    err = loaded;                                /* the save is there but could not be read */
 }
 ruya_saves_close(s);
 ```
