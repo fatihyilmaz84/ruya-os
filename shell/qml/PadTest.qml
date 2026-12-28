@@ -17,6 +17,8 @@ QtObject {
 
     // The pad a test was asked for and not ended since ("" none).
     property string testedId: ""
+    // A refusal is said once until a start succeeds: a changed pad list asks again.
+    property bool toldRefused: false
 
     signal input(string input, int value, string source)
     // StartTest did not answer "ok". "busy" is another client's test: nothing of it comes here.
@@ -35,7 +37,7 @@ QtObject {
         interrupted()
     }
     function sync() {
-        if (testedId === "" && wanted !== "" && testRoute) {
+        if (testedId === "" && wanted !== "" && testRoute && Input.serviceOwned) {
             testedId = wanted
             Input.startTest(wanted, holdLeftStick)
         }
@@ -61,12 +63,18 @@ QtObject {
                 stream.input(input, value, source)
         }
         function onTestStartFinished(deviceId, status) {
-            if (deviceId !== stream.testedId || status === "ok")
+            if (deviceId !== stream.testedId)
                 return
+            if (status === "ok") {
+                stream.toldRefused = false
+                return
+            }
             stream.forget()
             // A pad that went has its own toast, and a route that changed starts the test again when it is back.
-            if (status !== "unknown-device" && status !== "not-allowed")
+            if (status !== "unknown-device" && status !== "not-allowed" && !stream.toldRefused) {
+                stream.toldRefused = true
                 Notifications.show(qsTr("Controllers can't be read right now"), "error")
+            }
             stream.refused()
         }
         function onTestEnded(deviceId, reason) {

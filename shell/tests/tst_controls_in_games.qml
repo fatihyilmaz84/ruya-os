@@ -1296,7 +1296,9 @@ Item {
             IdleClock.enter("saver")
             tryVerify(() => !Input.mockTestRunning(ds), 2000, "the stream stops")
             const starts = Input.mockTestStarts(ds)
-            Input.mockEndTest(ds, "idle")
+            // A changed pad list makes the page look again: still nothing under the saver.
+            Input.mockAddDevice(Object.assign({}, Input.devices.find(d => d.id === ds), { battery: 42 }))
+            tryVerify(() => Input.devices.find(d => d.id === ds).battery === 42, 2000)
             wait(100)
             compare(Input.mockTestStarts(ds), starts, "nothing asks again")
             IdleClock.wake("test")

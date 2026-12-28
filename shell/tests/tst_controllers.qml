@@ -792,6 +792,11 @@ Item {
             tryCompare(tc.shell, "currentPage", "buttonTest")
             tryVerify(() => toastTexts().some(t => t.startsWith("Controllers can't be read right now")), 2000,
                       toastTexts().join(";"))
+            clearToasts()
+            Input.mockAddDevice(Object.assign({}, Input.devices.find(d => d.id === ds), { battery: 42 }))
+            tryVerify(() => Input.mockTestStarts(ds) === 3, 2000, "a changed pad list asks again")
+            wait(100)
+            verify(!toastTexts().some(t => t.startsWith("Controllers can't be read")), "said once: " + toastTexts().join(";"))
         }
 
         function test_a_pad_back_before_the_list_was_read_is_tested_again() {
@@ -810,8 +815,12 @@ Item {
             tryCompare(find("padCtl_south"), "look", "held")
             Input.mockNameOwned(false)
             tryCompare(find("padCtl_south"), "look", "tried")
+            wait(100)
+            compare(Input.mockTestStarts(ds), 1, "nothing is asked of a service that is not there")
+            verify(!toastTexts().some(t => t.startsWith("Controllers can't be read")), toastTexts().join(";"))
             Input.mockNameOwned(true)
-            tryVerify(() => Input.mockTestRunning(ds) || Input.mockTestStarts(ds) === 2, 2000, "asked again")
+            tryVerify(() => Input.mockTestRunning(ds), 2000, "and reads again when it is back")
+            compare(Input.mockTestStarts(ds), 2)
         }
 
         // RUY-463: Back held or pressed once does not count behind the Hub.

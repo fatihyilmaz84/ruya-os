@@ -207,7 +207,7 @@ void MockInputBackend::startTest(const QString &deviceId, bool holdLeftStick)
         return d.toMap().value(QStringLiteral("id")).toString() == deviceId;
     });
     QString status = QStringLiteral("ok");
-    if (m_fail)
+    if (m_fail || !serviceOwned())   // a call to a name nobody owns fails at once
         status = QStringLiteral("failed");
     else if (!known)
         status = QStringLiteral("unknown-device");
@@ -494,6 +494,8 @@ void MockInputBackend::restart()
 void MockInputBackend::setNameOwned(bool owned)
 {
     const bool appeared = owned && !serviceOwned();
+    if (!owned)
+        m_tests.clear();   // a service that left the bus has no test
     setServiceOwned(owned);
     if (appeared)
         QTimer::singleShot(0, this, [this] { emit serviceAppeared(); });
