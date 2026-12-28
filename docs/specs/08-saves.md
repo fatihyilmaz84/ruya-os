@@ -136,7 +136,7 @@ A slot holds **one file**. A game whose save is many files packs them, or stays 
 
 ### 2.3 The library (SV-1)
 
-| Call | Does | Fails with (negative errno, as `ruya_rom_*`) |
+| Call | Does | Fails with (negative errno, as `ruya_roms_*`) |
 |---|---|---|
 | `ruya_saves_open(game, options, &s)` | Uses `$XDG_DATA_HOME`. `options` may be NULL; `.accepts` is the list of `compat` ids this build can load, `.game_title` the name of a game in an app that holds several | `-EINVAL`, `-ENOENT` (there is no data directory, and only then), `-EIO` (it cannot be opened: the saves may be there) |
 | `ruya_saves_open_rom(sha1, system, title, options, &s)` | The same for `rom-<sha1>`. A title the rules refuse is left out, not an error: the player named the file | the same |
