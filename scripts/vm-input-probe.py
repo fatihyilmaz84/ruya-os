@@ -66,9 +66,10 @@ Root's stand-in devices are vouched for with vm_uinput_trust.py, which must be n
       that needs one seats its pads with JoinPlayer (join_player) or a press before the sign-in.
   python3 vm-input-probe.py signals --user ruya-p1 --profile p1
       (root; RUY-594) Input1's broadcast signals reach only root and ruya-shell: listeners run as root and ruya-shell
-      (they must hear TestInput and UserActive while a pad is pressed) and as nobody, the profile user, ruya-link and
+      (they must hear UserActive while a pad is pressed) and as nobody, the profile user, ruya-link and
       ruya-library when they exist (they must hear none); `listen` is the listener (vm-security-check.sh signals runs it
-      through vm-input-check.sh signals)
+      through vm-input-check.sh signals). TestInput reaches the test's caller alone (RUY-463): the probe's own
+      connection must hear it, no listener may
 """
 import argparse
 import errno
@@ -839,6 +840,19 @@ BUS_LIVENESS = "NameOwnerChanged"           # the one bus signal that is a broad
 BUS_UNICAST = ("NameAcquired", "NameLost")  # sent to the client itself whatever the policy says: proof of nothing (RUY-616)
 
 
+def members_heard(bus, seconds):
+    """The members of the signals that reach this connection within `seconds` (those that waited count)."""
+    members = []
+    end = time.monotonic() + seconds
+    while True:
+        message = bus.next_message(max(0.0, end - time.monotonic()))
+        if message is None:
+            return members
+        kind, fields, _body = message
+        if kind == 4:
+            members.append(fields.get(3, ""))
+
+
 def cmd_listen(args):
     """RUY-594: a plain bus client (what any app's user could run) that matches Input1's signals and the bus's
     NameOwnerChanged. Prints `ready`, then `heard <member>` for each Input1 signal it receives and `bus <member>`
@@ -871,8 +885,8 @@ def listen_as(user, seconds):
 
 
 def cmd_signals(args):
-    """RUY-594: Input1's broadcasts (TestInput, UserActive, ...) reach root and ruya-shell and nobody else.
-    Listeners as the receivers must hear TestInput and UserActive; listeners as the others must hear no Input1 signal
+    """RUY-594: Input1's broadcasts (UserActive, ...) reach root and ruya-shell and nobody else.
+    Listeners as the receivers must hear UserActive; listeners as the others must hear no Input1 signal
     but must hear the bus's own NameOwnerChanged (so the silence is the policy's, not a dead listener). Run with the
     shell stopped, as useractive."""
     fails = 0
@@ -924,7 +938,9 @@ def cmd_signals(args):
             return fails
         pad.emit(EV_KEY, BTN_EAST, 1)
         pad.emit(EV_KEY, BTN_EAST, 0)
-        time.sleep(0.5)
+        mine = members_heard(bus, 0.5)
+        ok("the test's caller hears its TestInput") if "TestInput" in mine else bad(
+            f"the caller of StartTest heard no TestInput ({', '.join(mine) or 'nothing'})")
         bus.call(SVC, PATH, IFC, "StopTest", [row["id"]])
         if bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-5", VM_CHECK_APP, args.profile, "xbox"]) != "ok":
             bad("SetRoute app was refused")
@@ -947,9 +963,10 @@ def cmd_signals(args):
             heard[u] = [l.strip() for l in out.splitlines()]
     for u in receivers:
         members = sorted({l[6:] for l in heard[u] if l.startswith("heard ")})
-        missing = [m for m in ("TestInput", "UserActive") if m not in members]
-        ok(f"{u} receives Input1's signals ({', '.join(members)})") if not missing else bad(
-            f"{u} did not receive {', '.join(missing)} (heard: {', '.join(members) or 'nothing'})")
+        ok(f"{u} receives Input1's broadcasts ({', '.join(members)})") if "UserActive" in members else bad(
+            f"{u} did not receive UserActive (heard: {', '.join(members) or 'nothing'})")
+        ok(f"{u} hears nothing of another client's test") if not [m for m in members if m.startswith("Test")] else bad(
+            f"{u} received another client's {', '.join(members)}")
     for u in outsiders:
         members = sorted({l[6:] for l in heard[u] if l.startswith("heard ")})
         control = sum(1 for l in heard[u] if l == "bus " + BUS_LIVENESS)
@@ -2244,6 +2261,10 @@ def cmd_match(args):
                    f"{name!r} is hardware (origin {origin!r}, uaccess, ruya-input's entry)", f"{name!r}: {state}")
             word = name.split("\n")[0]
             expect(wait_for(lambda: any(word in n for n in listed()), 6), f"ruya-inputd reads {name!r}", f"ListDevices has no {name!r}: {listed()}")
+            # RUY-463: the kernel's driver made this pad a power supply, and ruya-inputd reads it in its sandbox.
+            row = next((d for d in (devices() or []) if word in d.get("name", "")), {})
+            expect(0 <= row.get("battery", -1) <= 100, f"{name!r}: ListDevices has its battery ({row.get('battery')} %)",
+                   f"{name!r}: no battery in {row}")
         # Both stand-ins were read, so the scanner has been by: ours must not be among them.
         expect(MATCH_OWN not in " ".join(listed()) and f"using {MATCH_OWN}" not in journal_since(since),
                "ruya-inputd did not read our pad", f"ruya-inputd reads our pad: {listed()}")

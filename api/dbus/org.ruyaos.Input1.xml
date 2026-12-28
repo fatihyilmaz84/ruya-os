@@ -65,8 +65,10 @@
                     is "")
     layout      s   how the Button test draws the pad: "nintendo-wiiu" (Wii U Pro, 057e:0330), or ""
                     for the family's default drawing (RUY-486; a missing key is "")
-    battery     i   0..100, or -1 when unknown or not on battery
-    charging    b
+    battery     i   0..100 as the pad's kernel power supply says it, or -1 when it has none or reports no
+                    capacity (RUY-463). Read when the pad connects, at every power_supply uevent and every
+                    minute while connected; DeviceChanged when it (or charging) changes
+    charging    b   the power supply's status is "Charging"
     slot        u   the seat the pad holds (ADR-017, 1..4; the player record's slot), 0 when it is
                     not seated (RUY-121). DeviceChanged is sent when it changes.
     profile     s   the profile seated on the pad, "" when it is not seated (RUY-121; also every
@@ -190,7 +192,9 @@
       <arg name="instance" type="s"/>
     </signal>
 
-    <!-- Live button test (T-368, built). StartTest: "ok", "unknown-device", "not-allowed" (the
+    <!-- Live button test (T-368, built). TestInput and TestEnded are unicast to the connection that called
+         StartTest (RUY-463): no other client receives them, and a second caller's StartTest is "busy"
+         (the stream stays with the first). StartTest: "ok", "unknown-device", "not-allowed" (the
          route is "app" or "locked"), "busy" (a test already runs for that device). StopTest: "ok"
          (also when no test runs), "unknown-device". A test ends by StopTest, by the route "app" or
          "locked", when its pad disconnects, when its caller leaves the bus, or 120 s after the

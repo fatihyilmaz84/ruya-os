@@ -57,8 +57,8 @@
 # `useractive` (RUY-588) with the shell stopped like `twopads`: a uinput pad's press in route `app` makes ruya-inputd emit Input1.UserActive
 # once (seen with busctl monitor), not for stick noise or in route `shell`, not again within 30 s, and once more after them.
 # `signals` (RUY-594) with the shell stopped like `useractive`: Input1's broadcast signals reach only root and ruya-shell (the bus
-# policy's receive rules). Plain bus clients (vm-input-probe.py listen) run as root and ruya-shell and must hear TestInput and
-# UserActive while a pad is pressed; as nobody, the profile user, ruya-link and ruya-library they must hear none, and must hear the
+# policy's receive rules). Plain bus clients (vm-input-probe.py listen) run as root and ruya-shell and must hear
+# UserActive while a pad is pressed, and nothing of the probe's button test, whose TestInput reaches the probe alone (RUY-463); as nobody, the profile user, ruya-link and ruya-library they must hear none, and must hear the
 # bus's own NameOwnerChanged (so their silence is the policy's). `vm-security-check.sh signals` runs this step.
 # `confirm` (RUY-40) checks the family's confirm button with a uinput pad announcing Nintendo's vendor
 # id: BTN_EAST gives KEY_ENTER and BTN_SOUTH KEY_ESC on RuyaOS Navigation, `south` swaps them back, `east`

@@ -268,6 +268,8 @@ public:
     Q_INVOKABLE void mockTestInput(const QString &id, const QString &input, int value, const QString &source);
     Q_INVOKABLE void mockEndTest(const QString &id, const QString &reason);
     Q_INVOKABLE bool mockTestRunning(const QString &id) const;
+    // How many StartTest calls for the pad reached the mock since mockResetDevices.
+    Q_INVOKABLE int mockTestStarts(const QString &id) const;
     // Whether the running test of the pad holds the left stick's navigation (RUY-479), and whether the
     // mock plays the service's stick-to-arrow-keys path (default off).
     Q_INVOKABLE bool mockTestHoldsLeftStick(const QString &id) const;
