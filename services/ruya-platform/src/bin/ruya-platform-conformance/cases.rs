@@ -214,6 +214,7 @@ fn rom_entry(
     members: Vec<ScenarioMember>,
 ) -> ScenarioEntry {
     ScenarioEntry {
+        comment: Vec::new(),
         id: id.to_owned(),
         system: system.to_owned(),
         title: None,
@@ -343,6 +344,7 @@ fn primary_sha1(id: &str) -> Result<String, String> {
 /// The scenario `run` needs the mock to load (`ruya-platform-conformance scenario`).
 pub fn scenario() -> Scenario {
     Scenario {
+        comment: Vec::new(),
         profile: PROFILE.into(),
         profiles: [PROFILE, OTHER_PROFILE].map(str::to_owned).into(),
         active: None,

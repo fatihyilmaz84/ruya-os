@@ -43,9 +43,10 @@ QtObject {
     property string appId: ""
     // The app in front is frozen (the Hub paused it; a Thaw may be on its way).
     property bool frozen: false
-    // Which pads an app gets, sent with every route that names one (Input1.SetRoute): "xbox" or "match".
-    // Input keeps the first answer for the app's run.
-    property string pads: "xbox"
+    // Which pads the run a route names started with, function (instance, appId) -> "match" or "xbox" (LaunchPads.padsOf;
+    // "xbox" for a run it does not know). Sent with every route that names one (Input1.SetRoute): Input fixes them for
+    // the run, and one that restarted has only this to make them again.
+    property var padsOf: (instance, appId) => "xbox"
     // Something of the shell covers the app and takes the keys (the Hub, a system dialog, the saver).
     property bool overlay: false
     // A game whose pads outlive the screen (RUY-611), used with no app in front: Session1's instance and
@@ -93,7 +94,7 @@ QtObject {
                                        : windowHold ? sentAppId : routeInstance !== "" ? appId : ""
     readonly property string routeProfile: route === "locked" ? "" : profile
 
-    readonly property string routePads: routeInstance !== "" ? pads : ""
+    readonly property string routePads: routeInstance !== "" ? padsOf(routeInstance, routeAppId) : ""
 
     readonly property string request: route + "|" + routeInstance + "|" + routeAppId + "|" + routeProfile + "|" + routePads
 

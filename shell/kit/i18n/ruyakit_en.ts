@@ -169,7 +169,7 @@
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+204"/>
+        <location line="+203"/>
         <source>on</source>
         <translation>on</translation>
     </message>
@@ -515,7 +515,7 @@
 <context>
     <name>SettingControl</name>
     <message>
-        <location filename="../qml/controls/SettingControl.qml" line="+121"/>
+        <location filename="../qml/controls/SettingControl.qml" line="+128"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
@@ -558,7 +558,7 @@
 <context>
     <name>SettingsPane</name>
     <message>
-        <location filename="../qml/SettingsPane.qml" line="+25"/>
+        <location filename="../qml/SettingsPane.qml" line="+24"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>

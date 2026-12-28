@@ -16,8 +16,8 @@ use zbus::message::Header;
 const PROFILES1: &str = "org.ruyaos.Profiles1";
 
 /// Profiles1.VerifyAdmin: whether `admin_id` is an admin and `admin_pin` its PIN, as (status, attempts left, retry
-/// after seconds); "ok" is the only yes. For a service that does what needs an admin. Not in `ruya-profiles-client`:
-/// that one follows Profiles1's signals, and who only asks this must not be a follower (`signal_followers`).
+/// after seconds); "ok" is the only yes. For a service that does what needs an admin. It was kept out of
+/// `ruya-profiles-client` while that crate followed signals; it no longer does (RUY-2358).
 pub async fn verify_admin(
     connection: &zbus::Connection,
     admin_id: &str,

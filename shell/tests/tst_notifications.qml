@@ -1175,7 +1175,7 @@ Item {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             DeviceSettings.language = "tr"
-            shots(shotsDir + "/", "-tr", { wallpaper: "Duvar kağıdı eklendi", battery: "Kumanda pili zayıf", restart: "2 dakikada yeniden başlıyor",
+            shots(shotsDir + "/", "-tr", { wallpaper: "Duvar kağıdı eklendi", battery: "Kontrolcü pili zayıf", restart: "2 dakikada yeniden başlıyor",
                            restartDetail: "Güncellemeyi bitirmek için", restartNow: "Şimdi yeniden başlat", drive: "Sürücü takıldı",
                            openSettings: "Ayarları aç", match: "Maç bulundu", matchDetail: "30 sn içinde hazır", join: "Katıl",
                            later: "Sonra" })

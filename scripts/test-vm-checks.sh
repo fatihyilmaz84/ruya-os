@@ -2578,7 +2578,7 @@ done
 #@@ section profiles-follow
 # follow (RUY-1275, ADR-045 amendment 2026-11-28): a fake Profiles1 whose broadcasts reach a fake
 # Notifications1 and a fake Platform1 (each re-reads both values on any signal it gets, as
-# ruya_profiles_client::follow does), and a fake journal of ruya-platform. FAKE_BUG drops one signal at
+# ruya_profiles_follow::follow does), and a fake journal of ruya-platform. FAKE_BUG drops one signal at
 # one follower (n_props, n_profiles, p_props, p_profiles, l_profiles). ruya-library's folder is
 # $RUYA_LIBRARY_STATE; library_no_file makes it answer ok and keep nothing.
 echo "vm-profiles-check.sh follow: each follower's missed signal fails"
@@ -6536,6 +6536,67 @@ out="$(FAKE_PLATFORM='ruya-play-launch\nProtonGE11\nWine99\n' PATH="$msh:$PATH" 
 [ "$rc" = 1 ] && expect_contains "manifest: a runner without a row FAILs" "$out" "not in docs/image-packages.md: Wine99" || fail "manifest: an undocumented runner: exit $rc, $out"
 out="$(FAKE_PLATFORM='ProtonGE11\n' PATH="$msh:$PATH" bash "$here/check-image-manifest.sh" 2>&1)"; rc=$?
 [ "$rc" = 1 ] && expect_contains "manifest: an image without the launcher FAILs" "$out" "has no /usr/lib/ruyaos/play/launcher/bin/ruya-play-launch" || fail "manifest: no launcher: exit $rc, $out"
+
+echo "== 98-guard.sh: a hit fails the build, and so does a list that could not be made (RUY-2460) =="
+gsh="$tmp/guard-shims"; mkdir -p "$gsh"
+# Each prints $FAKE_<list> and ends with $FAKE_<list>_RC. find is told apart by what it looks for.
+cat > "$gsh/rpm" <<'SHIMEOF'
+#!/bin/bash
+printf '%b' "${FAKE_PACKAGES-bash\n}"; exit "${FAKE_PACKAGES_RC:-0}"
+SHIMEOF
+cat > "$gsh/systemctl" <<'SHIMEOF'
+#!/bin/bash
+printf '%b' "${FAKE_UNITS-}"; exit "${FAKE_UNITS_RC:-0}"
+SHIMEOF
+cat > "$gsh/find" <<'SHIMEOF'
+#!/bin/bash
+case "$*" in
+*ruya-platform-mock*ruya-platform-conformance*ruya-pack*) printf '%b' "${FAKE_TOOLS-}"; exit "${FAKE_TOOLS_RC:-0}" ;;
+*-xtype*) printf '%b' "${FAKE_DANGLING-}"; exit "${FAKE_DANGLING_RC:-0}" ;;
+esac
+SHIMEOF
+printf '#!/bin/bash\necho "1 /usr"\n' > "$gsh/du"
+chmod +x "$gsh"/*
+guard() { env "$@" PATH="$gsh:$PATH" bash "$here/../image/build/98-guard.sh" 2>&1; }
+out="$(guard)"; rc=$?
+[ "$rc" = 0 ] && expect_contains "98-guard: a clean image" "$out" "98-guard: ok" || fail "98-guard: a clean image: exit $rc, $out"
+for c in "PACKAGES=sddm\n|banned package installed: sddm" "UNITS=foo.service enabled\n|enabled unit without a reason: foo.service" \
+    "TOOLS=/usr/libexec/ruya-platform-mock\n|developer tools in the image: /usr/libexec/ruya-platform-mock" \
+    "DANGLING=/etc/systemd/system/x.service\n|dangling links in /etc/systemd/system:"; do
+    set="${c%%|*}"; list="${set%%=*}"
+    out="$(guard "FAKE_$set")"; rc=$?
+    [ "$rc" = 1 ] && expect_contains "98-guard: $list with a hit FAILs" "$out" "${c#*|}" || fail "98-guard: $list with a hit: exit $rc, $out"
+    # The command prints the hit and ends with an error: never ok.
+    out="$(guard "FAKE_$set" "FAKE_${list}_RC=1")"; rc=$?
+    [ "$rc" != 0 ] && ! grep -q '98-guard: ok' <<<"$out" && pass "98-guard: $list whose command fails stops the build" || fail "98-guard: $list whose command fails: exit $rc, $out"
+    out="$(guard "FAKE_$list=" "FAKE_${list}_RC=1")"; rc=$?
+    [ "$rc" != 0 ] && pass "98-guard: $list whose command fails and prints nothing stops the build" || fail "98-guard: $list whose command fails with no output: exit $rc, $out"
+done
+
+echo "== dev-tools.sh build: a file of the caller's in the folder stays (RUY-2460) =="
+dt="$tmp/dev-tools"; mkdir -p "$dt/bin" "$dt/out/scenarios" "$dt/out/sub"
+# cargo check: the refusal it wants; cargo build: the two programs. readelf: a static program, or $FAKE_ELF.
+cat > "$dt/bin/cargo" <<'SHIMEOF'
+#!/bin/bash
+[ "$1" = build ] || { echo "error: ruya-platform is never released with the feature dev-mock (RUY-2460)" >&2; exit 101; }
+r="$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release"; mkdir -p "$r"
+echo new > "$r/ruya-pack"; echo new > "$r/ruya-platform-mock"
+SHIMEOF
+printf '#!/bin/bash\necho "${FAKE_ELF-}"\n' > "$dt/bin/readelf"
+chmod +x "$dt/bin"/*
+tools_build() { env "$@" CARGO_TARGET_DIR="$dt/target" PATH="$dt/bin:$PATH" bash "$here/dev-tools.sh" build "$dt/out" 2>&1; }
+echo mine | tee "$dt/out/my-notes.txt" "$dt/out/sub/a" "$dt/out/scenarios/my-game.json" > /dev/null
+echo old | tee "$dt/out/ruya-pack" "$dt/out/scenarios/roms.json" > /dev/null
+out="$(tools_build FAKE_ELF="[Requesting program interpreter: /lib64/ld.so]")"; rc=$?
+[ "$rc" = 1 ] && [ "$(cat "$dt/out/ruya-pack")" = old ] && expect_contains "dev-tools: a program that is not static changes nothing" "$out" "not statically linked" \
+    || fail "dev-tools: a program that is not static: exit $rc, $out"
+out="$(tools_build)"; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$dt/out/my-notes.txt" "$dt/out/sub/a" "$dt/out/scenarios/my-game.json" | sort -u)" = mine ] \
+    && pass "dev-tools: the caller's own files stay" || fail "dev-tools: the caller's own files: exit $rc, $out"
+[ "$(cat "$dt/out/ruya-pack" "$dt/out/ruya-platform-mock" | sort -u)" = new ] && [ -x "$dt/out/ruya-pack" ] \
+    && cmp -s "$dt/out/scenarios/roms.json" "$here/../services/ruya-platform/scenarios/roms.json" && [ -s "$dt/out/scenarios/saves.json" ] \
+    && pass "dev-tools: its own files are replaced" || fail "dev-tools: its own files: $out"
+[ -z "$(find "$dt" -maxdepth 1 -name '.dev-tools.*')" ] && pass "dev-tools: nothing is left beside the folder" || fail "dev-tools: a temporary folder is left"
 
 echo "== build stage names (RUY-771) =="
 source "$here/lib-stages.sh"

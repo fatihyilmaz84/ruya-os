@@ -197,7 +197,7 @@ Item {
             openHub()
             HubKeys.openOptions(tc, host.puzzle)
             compare(menu().title, "Block Puzzle")
-            compare(menu().rows.map(r => r.label + " " + r.icon), ["Switch to play_arrow", "Close app close", "Details info"])
+            compare(menu().rows.map(r => r.label + " " + r.icon), ["Switch to play_arrow", "Close app close", "Details info", "App options settings"])
             compare(hints(), ["accept Select", "back Close"])
             const row = HubKeys.rowOf(tc, host.puzzle)
             verify(row.anchored && !row.ringed, "the row stays marked, the ring is the menu's")

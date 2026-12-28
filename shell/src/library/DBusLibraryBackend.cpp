@@ -157,6 +157,9 @@ LibraryItem toItem(const QVariantMap &d)
         i.art = parseArt(art.value<QDBusArgument>());
     i.lastPlayed = d.value(QStringLiteral("last_played")).toLongLong();
     i.added = d.value(QStringLiteral("added")).toLongLong();
+    i.controllerChoice = d.value(QStringLiteral("controller_choice")).toBool();
+    i.windows = d.value(QStringLiteral("windows")).toBool();
+    i.runsGames = d.value(QStringLiteral("runs_games")).toBool();
     i.play = d.value(QStringLiteral("play")).toBool();
     if (i.play) {
         i.genres = d.value(QStringLiteral("genres")).toStringList();
@@ -331,14 +334,14 @@ void DBusLibraryBackend::setRunnerChoice(const QString &profile, const QString &
          });
 }
 
-void DBusLibraryBackend::getControllerChoice(const QString &profile, const QString &id)
+void DBusLibraryBackend::getControllerChoice(int ask, const QString &profile, const QString &id)
 {
-    call(QStringLiteral("GetControllerChoice"), {profile, id}, 4, [this, profile, id](bool ok, const QVariantList &out) {
+    call(QStringLiteral("GetControllerChoice"), {profile, id}, 4, [this, ask, profile, id](bool ok, const QVariantList &out) {
         if (ok)
             emit controllerChoiceAnswered(profile, id, out.at(0).toString(), out.at(1).toString(), out.at(2).toString(),
-                                          out.at(3).toString());
+                                          out.at(3).toString(), ask);
         else
-            emit controllerChoiceAnswered(profile, id, QStringLiteral("failed"), QString(), QString(), QString());
+            emit controllerChoiceAnswered(profile, id, QStringLiteral("failed"), QString(), QString(), QString(), ask);
     });
 }
 

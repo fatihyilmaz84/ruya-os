@@ -86,6 +86,17 @@ Item {
             return { instance: instance, pid: Session.mockPidOf(instance), appId: appId }
         }
 
+        // The same by the player's Play: the run has the pads of its launch ("match" for this Linux game). A run of `launch`
+        // the shell did not start has "xbox".
+        function play(appId) {
+            const n = launchedSpy.count
+            Library.launch("flatpak:" + appId)
+            tryCompare(launchedSpy, "count", n + 1)
+            const instance = launchedSpy.signalArguments[n][3]
+            tryVerify(() => recordOf(instance) !== undefined && recordOf(instance).state === "running")
+            return { instance: instance, pid: Session.mockPidOf(instance), appId: appId }
+        }
+
         function mapWindow(pid) {
             const app = createTemporaryObject(appComponent, host, { pid: pid })
             verify(app)
@@ -135,8 +146,8 @@ Item {
 
         function test_a_pending_lookup_holds_the_route_and_ends_on_the_other_instance() {
             start()
-            const racer = launch("org.example.Racer")
             const puzzle = launch("org.example.Puzzle")
+            const racer = play("org.example.Racer")
             const first = firstWindow(racer)
             Session.mockDelayPidAnswers(300)
             Input.mockClearCalls()
@@ -146,9 +157,10 @@ Item {
             tryVerify(() => tc.shell.frontLookupPending, 2000, "the lookup is pending")
             const gen = Input.mockPadGeneration()
             compare(find("inputRoute").route, "app", "the route is held while the lookup is pending")
-            compare(find("inputRoute").routeInstance, racer.instance)
+            compare([find("inputRoute").routeInstance, find("inputRoute").routePads], [racer.instance, "match"], "with its own pads")
             tryCompare(tc.shell, "frontLookupPending", false)
             expectApp(puzzle, "the reply names the other instance")
+            compare(find("inputRoute").routePads, "xbox")
             verify(!routesSent().includes("shell"), "no shell route while the lookup was pending: " + routesSent())
             verify(Input.mockPadGeneration() > gen, "another instance gets its own pads")
             verify(first && second)

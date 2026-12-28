@@ -530,6 +530,11 @@ function Do-Rust {
     $test = Invoke-NativeCaptured (Get-Command cargo).Source @("test", "--features", "ruya-platform/dev-mock", "--locked", "-q") "cargo-test"
     if ($test.Text) { Write-Host $test.Text }
     Record "cargo test" ($test.ExitCode -eq 0)
+    # RUY-2460: what refuses a caller without a pidfd is tested in the build the image ships too, where the developer
+    # mock's way around it is not compiled in (the run above has the feature).
+    $test = Invoke-NativeCaptured (Get-Command cargo).Source @("test", "-p", "ruya-platform", "--locked", "-q", "--lib", "pidfd") "cargo-test-no-mock"
+    if ($test.Text) { Write-Host $test.Text }
+    Record "cargo test (ruya-platform without dev-mock refuses a caller without a pidfd)" ($test.ExitCode -eq 0)
     Pop-Location
 }
 
@@ -2239,7 +2244,7 @@ function Test-Translations {
 function Test-TranslationSelfCheck {
     Step "translation lint self-check"
     & (Join-Path $PSScriptRoot "lint-translations.ps1") -SelfCheck
-    Record "translation lint self-check (a translated pad button name is rejected)" ($LASTEXITCODE -eq 0)
+    Record "translation lint self-check (a translated pad button name and a second Turkish word for a controller are rejected)" ($LASTEXITCODE -eq 0)
 }
 
 # The rules live in scripts\lint-text.ps1 (shared with CI).

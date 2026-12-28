@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+ruya-profiles-client = { path = "../ruya-profiles-client" }  # the one decoder of Profiles1's answers (RUY-2358)
 quick-xml = "0.37"  # AppStream metadata (pure Rust, no libappstream to link)
 flate2 = "1"  # appstream.xml.gz written by flatpak (pure Rust backend)
 ruya-keyfile = { path = "../ruya-keyfile" }  # the one keyfile reader: app metadata and overrides (RUY-2223)

@@ -550,6 +550,15 @@ static QString checkLibraryItemRecord()
     if (unsized.playRomMatchesKnown || unsized.toVariant().contains(QStringLiteral("playRomMatches"))
         || !item.playRomMatchesKnown || item.toVariant().value(QStringLiteral("playRomMatches")).toStringList() != matches)
         problem += QStringLiteral(" a missing play_rom_matches reads as a list");
+    // controller_choice, windows and runs_games (RUY-2303) reach QML, for a .play and for any other item; without the key there is no choice.
+    const QVariantMap racer{{QStringLiteral("id"), QStringLiteral("flatpak:org.example.Racer")}, {QStringLiteral("controller_choice"), true},
+                            {QStringLiteral("windows"), true},
+                            {QStringLiteral("runs_games"), true}};
+    const QString choiceKey = QStringLiteral("controllerChoice");
+    for (const QString &key : {choiceKey, QStringLiteral("windows"), QStringLiteral("runsGames")}) {
+        if (!libraryItemFromRecord(racer).toVariant().value(key).toBool() || item.toVariant().contains(key))
+            problem += QStringLiteral(" %1 is not read as it is said").arg(key);
+    }
     // No play_rom_system: an ordinary .play game.
     QVariantMap plain = port;
     plain.remove(QStringLiteral("play_rom_system"));

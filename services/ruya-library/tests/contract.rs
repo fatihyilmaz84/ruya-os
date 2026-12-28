@@ -108,6 +108,12 @@ fn library1_item_records_have_the_documented_keys() {
     racer.id = "flatpak:org.example.Racer".into();
     racer.title = "Turbo Racer".into();
     items.push(racer);
+    // RUY-2303: an emulator, whose one controller choice counts for every game it runs.
+    let mut emulator = items[0].clone();
+    emulator.id = "flatpak:org.example.Emulator".into();
+    emulator.play = None;
+    emulator.systems = vec!["psx".into()];
+    items.push(emulator);
     // RUY-144: a ROM set with a region and one without, absent from the internal collection.
     for (n, region, available) in [(1u8, Some("Europe"), true), (2, None, false)] {
         let mut rom = items[0].clone();
@@ -259,18 +265,24 @@ fn the_library_may_call_list_entries_and_the_two_profile_lists_only() {
                 path.display()
             );
         }
-        // Profiles1 only through its client, and there only what reads no property
-        // (`ruya-profiles-client/tests/follow.rs` holds those two to the two lists).
+        // Profiles1 only through its two client crates, and there only what reads no property
+        // (`ruya-profiles-follow/tests/follow.rs` holds the follow to the two lists).
         assert!(!text.contains(PROFILES1), "{}", path.display());
-        for used in text.split("ruya_profiles_client::").skip(1) {
-            assert!(
-                ["temporary_guests(", "follow_directory(", "Directory;"]
-                    .iter()
-                    .any(|may| used.starts_with(may)),
-                "{} uses {} of the Profiles1 client",
-                path.display(),
-                used.lines().next().unwrap_or_default()
-            );
+        for (krate, allowed) in [
+            (
+                "ruya_profiles_client::",
+                &["temporary_guests(", "Directory;"][..],
+            ),
+            ("ruya_profiles_follow::", &["follow_directory("][..]),
+        ] {
+            for used in text.split(krate).skip(1) {
+                assert!(
+                    allowed.iter().any(|may| used.starts_with(may)),
+                    "{} uses {krate}{}",
+                    path.display(),
+                    used.lines().next().unwrap_or_default()
+                );
+            }
         }
     }
 }

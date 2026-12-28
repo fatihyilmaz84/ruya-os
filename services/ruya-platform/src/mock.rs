@@ -7,7 +7,9 @@
 //! unchanged; the scenario's `entries` are the ROM collection ([`MockGameData`]) and the systems
 //! are the image's `systems.toml` ([`image_systems`]). A process says which scenario app it is
 //! with `RUYA_MOCK_APP=<name>` in its environment (none: the scenario's `default_app`); a name the
-//! scenario lacks is an unsandboxed caller (`not-an-app`). Every caller is the scenario's `profile` (the session bus has one user).
+//! scenario lacks is an unsandboxed caller (`not-an-app`). On a bus that passes no pidfd of the caller
+//! (Ubuntu 24.04's dbus-daemon) the mock opens one itself from the caller's pid
+//! ([`Processes::open_pidfd`]), which the service never does. Every caller is the scenario's `profile` (the session bus has one user).
 //! An app is one instance until it ends (`Fire` "ended"); its next run is a new instance
 //! ([`Instances`]).
 //! [`MockIface`] is the control interface, `api/dbus/org.ruyaos.Platform1Mock.xml`.
@@ -44,7 +46,7 @@ use crate::gamedata::{
     Actor, Cover, Entry, Filter, Fix, GameData, GameDataManage, GameDataStatus, ManageFilter,
     Setting, SystemCount,
 };
-use crate::identity::{FileError, Procfs, Reply, Users};
+use crate::identity::{FileError, OpenedPidfd, Procfs, Reply, Users};
 use crate::library1::{DefaultApp, LibraryRefusal, PlayApps, PlayWith};
 use crate::lifecycle::Event;
 use crate::limits::{MAX_APP_ID, MAX_PROFILE_ID};
@@ -106,6 +108,9 @@ pub struct ScenarioApp {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario {
+    /// Lines for the reader of the file (JSON has no comments); the mock ignores them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comment: Vec<String>,
     /// The profile of every caller (all of them are the developer's user).
     pub profile: String,
     /// Every profile that exists (`profile` among them).
@@ -129,6 +134,9 @@ pub struct Scenario {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScenarioEntry {
+    /// Lines for the reader, as the scenario's own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comment: Vec<String>,
     /// Its entry id: 32 lowercase hex characters.
     pub id: String,
     /// A system of the image's systems.toml, or "": the entry needs a system (GameData1's
@@ -486,6 +494,8 @@ pub trait Processes: Send {
     fn environ(&self, pid: u32) -> io::Result<Vec<u8>>;
     /// The uid that owns the process.
     fn uid(&self, pid: u32) -> io::Result<u32>;
+    /// A pidfd of `pid`, opened by the mock ([`Procfs::open_pidfd`]).
+    fn open_pidfd(&self, pid: u32) -> Option<Box<dyn OpenedPidfd>>;
 }
 
 /// The value of `key` in an environ block (`KEY=value` entries, each ended by a NUL).
@@ -538,6 +548,10 @@ impl Procfs for ScenarioProcfs {
     /// The identity helper's own rules (`serve::files_of`) on the scenario's kernel.
     fn caller_files(&self, pidfd: i32, uid: u32) -> io::Result<Reply> {
         Ok(files_of(self, pidfd, uid))
+    }
+
+    fn open_pidfd(&self, pid: u32) -> Option<Box<dyn OpenedPidfd>> {
+        self.processes.open_pidfd(pid)
     }
 }
 
@@ -599,6 +613,25 @@ impl Processes for LinuxProcesses {
     fn uid(&self, pid: u32) -> io::Result<u32> {
         use std::os::unix::fs::MetadataExt;
         Ok(std::fs::metadata(format!("/proc/{pid}"))?.uid())
+    }
+
+    fn open_pidfd(&self, pid: u32) -> Option<Box<dyn OpenedPidfd>> {
+        use rustix::process::{pidfd_open, Pid, PidfdFlags};
+        let pid = Pid::from_raw(i32::try_from(pid).ok()?)?;
+        match pidfd_open(pid, PidfdFlags::empty()) {
+            Ok(fd) => Some(Box::new(fd)),
+            Err(err) => {
+                eprintln!("ruya-platform-mock: no pidfd of pid {pid:?}: {err}");
+                None
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl OpenedPidfd for std::os::fd::OwnedFd {
+    fn number(&self) -> i32 {
+        std::os::fd::AsRawFd::as_raw_fd(self)
     }
 }
 
@@ -1033,6 +1066,25 @@ fn at(path: &Path, err: io::Error) -> io::Error {
 }
 
 impl MockGameData {
+    /// Each entry in a line for the developer: its id (what `answer` and `launch` take), its primary
+    /// SHA-1 (what a hash request sends), its system and its title.
+    pub fn listing(&self) -> Vec<String> {
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        entries
+            .iter()
+            .map(|e| {
+                let system = match e.system.as_str() {
+                    "" => "(needs a system)",
+                    system => system,
+                };
+                format!("{} sha1 {} {system} {:?}", e.id, e.sha1(), e.title)
+            })
+            .collect()
+    }
+
     /// The collection of `entries` (a parsed scenario's), its files written into `dir`, which is
     /// the mock's own: whatever it held is removed first. A member's `file` is read relative to
     /// `base`, the scenario file's folder.
@@ -2487,6 +2539,14 @@ mod tests {
     #[derive(Default)]
     struct FakeProcesses(HashMap<u32, (Vec<u8>, u32)>);
 
+    struct FakePidfd(i32);
+
+    impl OpenedPidfd for FakePidfd {
+        fn number(&self) -> i32 {
+            self.0
+        }
+    }
+
     impl Processes for FakeProcesses {
         fn pidfd_pid(&self, pidfd: i32) -> Option<i32> {
             Some(pidfd - 100)
@@ -2502,6 +2562,10 @@ mod tests {
                 .get(&pid)
                 .map(|p| p.1)
                 .ok_or_else(|| io::ErrorKind::NotFound.into())
+        }
+        fn open_pidfd(&self, pid: u32) -> Option<Box<dyn OpenedPidfd>> {
+            self.0.get(&pid)?;
+            Some(Box::new(FakePidfd(100 + pid as i32)))
         }
     }
 
@@ -2519,14 +2583,37 @@ mod tests {
     }
 
     fn who(pid: u32) -> Result<Identity, NotAnApp> {
+        who_by(1000, pid, Some(100 + pid as i32))
+    }
+
+    /// Who the caller of these credentials is.
+    fn who_by(uid: u32, pid: u32, pidfd: Option<i32>) -> Result<Identity, NotAnApp> {
         let (procfs, users) = world();
         let caller = Caller {
             name: ":1.7",
-            uid: Some(1000),
+            uid: Some(uid),
             pid: Some(pid),
-            pidfd: Some(100 + pid as i32),
+            pidfd,
         };
         identify(&procfs, &users, &caller, |p| p == "p1" || p == "p2")
+    }
+
+    #[test]
+    fn on_a_bus_without_pidfds_the_mock_opens_the_callers_own() {
+        for pid in [10, 11, 13] {
+            assert_eq!(who_by(1000, pid, None), who(pid), "pid {pid}");
+            assert!(who(pid).is_ok(), "pid {pid}");
+        }
+        // The rest of the recipe holds: a name the scenario lacks, a process of another user (a
+        // reused pid), a process that has gone.
+        assert_eq!(who_by(1000, 12, None), Err(NotAnApp::NoFlatpakInfo));
+        assert_eq!(
+            who_by(1001, 10, None),
+            Err(NotAnApp::FlatpakInfoUnreadable(FileError::NotOwned))
+        );
+        assert_eq!(who_by(1000, 99, None), Err(NotAnApp::NoCredentials));
+        // The bus's own pidfd is never replaced.
+        assert_eq!(who_by(1000, 10, Some(111)), Err(NotAnApp::ProcessGone));
     }
 
     #[test]
@@ -2604,6 +2691,59 @@ mod tests {
         assert_eq!(
             identify(&procfs, &users, &caller, |_| true),
             Err(NotAnApp::ProcessGone)
+        );
+    }
+
+    /// The two files a developer starts with (`scenarios/`): each loads as it is, says how it is
+    /// started, and needs no file beside it.
+    #[test]
+    fn the_ready_scenarios_load_and_say_how_they_are_started() {
+        let ready = [
+            ("saves.json", include_str!("../scenarios/saves.json")),
+            ("roms.json", include_str!("../scenarios/roms.json")),
+        ];
+        for (name, text) in ready {
+            let scenario = Scenario::parse(text).unwrap_or_else(|err| panic!("{name}: {err}"));
+            let command = format!(" ./ruya-platform-mock --scenario scenarios/{name}");
+            assert!(
+                scenario.comment.iter().any(|l| l.ends_with(&command)),
+                "{name}"
+            );
+            // One way to name the program, the one the shell finds in its folder.
+            for line in &scenario.comment {
+                assert_eq!(
+                    line.matches("ruya-platform-mock").count(),
+                    line.matches("./ruya-platform-mock").count(),
+                    "{name}: {line}"
+                );
+            }
+            let dir = tempfile::tempdir().expect("temp dir");
+            let gd = MockGameData::new(&dir.path().join("roms"), &scenario.entries, dir.path())
+                .unwrap_or_else(|err| panic!("{name}: {err}"));
+            let ids: Vec<&str> = scenario.entries.iter().map(|e| e.id.as_str()).collect();
+            let listed = gd.listing();
+            assert_eq!(listed.len(), ids.len(), "{name}");
+            for (line, id) in listed.iter().zip(ids) {
+                assert!(line.starts_with(id), "{name}: {line}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_listing_has_each_entrys_id_and_primary_sha1() {
+        let scenario = Scenario::parse(include_str!("../scenarios/roms.json")).expect("valid");
+        let dir = tempfile::tempdir().expect("temp dir");
+        let gd = MockGameData::new(&dir.path().join("roms"), &scenario.entries, dir.path())
+            .expect("served");
+        // The SHA-1s are sha1sum's of "the bytes of One File", "the data track" and "disc one": a
+        // set's is its primary's, never its descriptor's.
+        assert_eq!(
+            gd.listing(),
+            [
+                "11111111111111111111111111111111 sha1 d08e0df549ca7cf74f095aeeb6cd1b852d5fc829 nes \"One File\"",
+                "22222222222222222222222222222222 sha1 11225c775054fac7b1fc291c865bd1013c9b7e2b psx \"Two Tracks\"",
+                "33333333333333333333333333333333 sha1 716099804962b470a349f1b3af804b9bd20cacb4 psx \"Two Discs\"",
+            ]
         );
     }
 

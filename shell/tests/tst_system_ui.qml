@@ -411,7 +411,7 @@ Item {
             signInAsAda()
             DeviceSettings.language = "tr"
             const texts = ["DualSense bağlandı", "Pil 62% · Bluetooth", "Güncelleme hazır", "Bitirmek için yeniden başlat",
-                           "Kumanda pili zayıf", "Xbox kumandası · 12%", "Dördüncü bildirim", "Crashy başlatılamadı", "Tekrar dene."]
+                           "Kontrolcü pili zayıf", "Xbox kontrolcüsü · 12%", "Dördüncü bildirim", "Crashy başlatılamadı", "Tekrar dene."]
             toastStack(texts)
             grabImage(tc.shell).save(shotsDir + "/14-toast-and-osd-tr.png")
             toastRest("-tr", texts)
