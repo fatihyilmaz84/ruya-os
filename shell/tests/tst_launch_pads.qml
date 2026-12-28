@@ -253,13 +253,18 @@ Item {
             compare(launchedSpy.count, 0)
         }
 
-        // The first launch ended in its pads step: their answer does not start the second one, which is still asking.
-        function test_the_pads_of_an_ended_launch_do_not_start_the_next_one() {
+        // The first launch ended in its pads step: their answer does not start the second one, which is still asking, or
+        // waits for its own pads.
+        function test_the_pads_of_an_ended_launch_do_not_start_the_next_one_data() {
+            return [{ tag: "asking", ask: 350, prepare: 200 }, { tag: "waiting for its pads", ask: 0, prepare: 600 }]
+        }
+        function test_the_pads_of_an_ended_launch_do_not_start_the_next_one(data) {
             Input.mockPrepareDelayMs(200)
             Library.launch("flatpak:" + tc.racer)
             tryVerify(() => prepares().length === 1)
             tc.shell.endLaunch(true)
-            Library.mockControllerDelayMs(350)
+            Library.mockControllerDelayMs(data.ask)
+            Input.mockPrepareDelayMs(data.prepare)
             Library.launch("flatpak:" + tc.racer)
             tryCompare(launchedSpy, "count", 1, 3000)
             compare(words().length, 2, "the second launch prepared its own")
@@ -311,15 +316,20 @@ Item {
             compare(pads.padsOf(game.instance, tc.racer, "p2"), "match")
         }
 
-        // The game has exited and its window is still there: no route gives it another word. The next start forgets it.
+        // The game has exited; Session1's list and its window still have it for a moment: no route gives it another word. The
+        // next start forgets it.
         function test_a_game_that_has_exited_keeps_its_word_until_the_next_start() {
             const game = run(tc.racer)
+            Session.mockListRunningTimesOut(60000)      // the list stays as it is
             Session.mockEndFromOutside(game.instance)
-            tryVerify(() => recordOf(game.instance) === undefined, 2000)
             wait(50)
+            verify(recordOf(game.instance), "still listed")
             verify(Input.mockCalls().filter(c => c.instance === game.instance).every(c => c.pads === "match"), JSON.stringify(Input.mockCalls()))
             tc.shell.removeApp(game.app)
             tryVerify(() => !tc.shell.appOpen)
+            Session.mockListRunningTimesOut(-1)
+            Session.refresh()
+            tryVerify(() => recordOf(game.instance) === undefined, 4000)
             const next = run(tc.duck)
             compare(Object.keys(find("launchPads").runs), [next.instance])
         }
