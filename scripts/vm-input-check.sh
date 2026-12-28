@@ -103,7 +103,7 @@
 # `match` (RUY-2301, 06 section 3) with the shell running: pads made through /dev/uhid (vm_uhid_pad.py next to this script).
 # /dev/uhid is root:ruya-input 0660 and opens for ruya-input, not for a profile user or ruya-shell; uhid, hid_playstation and
 # hid_nintendo are loaded; every node of a stand-in DualSense with HID_PHYS ruya-input/check (pad, motion, touchpad, headset
-# jack, mouse, hidraw) is ruya-input's, 0600, own, no tag that gives access, at add and after a change, nobody else opens it, ruya-inputd does
+# jack, mouse, hidraw) is ruya-input's, 0600, own, no tag that gives access, not looked into by udev (RUY-2442), at add and after a change, nobody else opens it, ruya-inputd does
 # not read it and logind does not watch it; two more stand-ins (root's with another phys, one on the Bluetooth bus whose name
 # spells our phys) are hardware that ruya-inputd reads. Then, with the compositor stopped, in a game
 # that gets matched pads (RUY-2332, RUY-2339, 06 section 5.5; vm_input_motion.py next to this script): it has a DualSense and

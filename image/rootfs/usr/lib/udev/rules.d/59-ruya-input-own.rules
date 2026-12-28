@@ -1,0 +1,8 @@
+# Our pads made through /dev/uhid: udev does not look into their nodes (06-input.md section 3, RUY-2442). Before
+# systemd's 60-input-id.rules, which opens every event node to find out what it is, unless ID_INPUT is there
+# already. Closing a node nobody else has open takes the kernel 8 to 16 ms, a touchpad node goes through
+# two helpers of libinput after that (90-libinput-fuzz-override.rules), each with a close of its own, and a game's
+# start waits for all of it. Nobody needs the answer: ruya-inputd knows its nodes from sysfs, a sandbox has no
+# /run/udev, and libinput and logind leave the pad alone (69-ruya-input-origin.rules, which says why this
+# match is safe: the place, the USB bus, and HID_PHYS as a line of its own).
+SUBSYSTEM=="input", DEVPATH=="/devices/virtual/misc/uhid/0003:*", SUBSYSTEMS=="hid", ATTRS{uevent}==e"*\nHID_PHYS=ruya-input/*", ENV{ID_INPUT}="1"

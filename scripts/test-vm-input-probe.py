@@ -475,6 +475,7 @@ for case, broken, needle in (
         ("the jack is a power switch after a change", {"change": {"/dev/input/event23": {"tags": ["power-switch"]}}},
          "FAIL: change: /dev/input/event23 (headset jack)"),
         ("the touchpad is for libinput", {"add": {"/dev/input/event22": {"libinput": ""}}}, "FAIL: add: /dev/input/event22 (touchpad)"),
+        ("udev looks into the touchpad", {"add": {"/dev/input/event22": {"kinds": ["ID_INPUT_TOUCHPAD"]}}}, "FAIL: add: /dev/input/event22 (touchpad)"),
         ("a node is not judged ours", {"add": {"/dev/input/event21": {"origin": ""}}}, "FAIL: add: /dev/input/event21 (motion)"),
         ("a profile opens our hidraw node", {"opens": open_uhid | {("ruya-p2", "/dev/hidraw3")}}, "FAIL: ruya-p2 opens ['/dev/hidraw3']"),
         ("root's stand-in is not hardware", {"root pad": dict(probe.MATCH_LOCKED)}, "FAIL: 'RuyaOS Check Root Pad': "),
