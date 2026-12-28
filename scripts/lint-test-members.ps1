@@ -20,6 +20,9 @@
 # `property Shell shell` so reads on it are checked; a `var` is not checked. For a blind
 # file, lift the nested function with the local to a top-level function of the TestCase.
 #
+# The helpers of the tests (<TestDir>/support) are linted as they are, and stand beside the copies: a test on a TestCase
+# from there could not be checked without it.
+#
 # Used by dev.ps1 (shell, test); CI runs the same two qmllint calls (ci.yml). Exit code 0 = clean, 1 = findings.
 #
 #   .\scripts\lint-test-members.ps1 -RspFile <ruyashell.rsp> [-TestDir <dir>] [-Qmllint <exe>] [-CanaryType <singleton>]
@@ -45,6 +48,7 @@ try {
     # its list of shell sources; then the files to check.
     $opts = @(Get-Content -LiteralPath $RspFile -Encoding UTF8 | Where-Object { $_ -notmatch '\.qml$' })
     $tests = @(Get-ChildItem -Path $TestDir -Filter *.qml)
+    $support = @(Get-ChildItem -Path (Join-Path $TestDir "support") -Filter *.qml -ErrorAction SilentlyContinue)
     if ($tests.Count -eq 0) { Write-Host "    no test files in $TestDir"; $failed = $true }
 
     function Invoke-Lint([string[]]$Files, [string]$Name) {
@@ -57,7 +61,7 @@ try {
 
     if (-not $failed) {
         # 1. The tests as they are.
-        $real = Invoke-Lint @($tests | ForEach-Object { $_.FullName -replace '\\', '/' }) "tests"
+        $real = Invoke-Lint @($tests + $support | ForEach-Object { $_.FullName -replace '\\', '/' }) "tests"
         if ($real.Code -ne 0) {
             $real.Lines | Where-Object { $_.Trim() } | ForEach-Object { Write-Host "    $_" }
             Write-Host "    A test reads something QML cannot see: it is 'undefined' at run time and the assertion proves nothing."
@@ -69,6 +73,7 @@ try {
         # TestCase's) of a copy of every test, must be reported in every one.
         $copyDir = Join-Path $tmp "canary"
         New-Item -ItemType Directory -Path $copyDir | Out-Null
+        if ($support.Count -gt 0) { Copy-Item -Recurse -Path (Join-Path $TestDir "support") -Destination $copyDir }
         $copies = @()
         foreach ($t in $tests) {
             $lines = New-Object System.Collections.Generic.List[string]

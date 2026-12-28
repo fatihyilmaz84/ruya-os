@@ -746,7 +746,8 @@ TestCase {
 # T-463: the offscreen Qt Quick tests, one process per test file (the runner takes one -input), $Shards of
 # them at a time, biggest file first (a size heuristic: the long ones start early, so the last one does not
 # run alone), each with its own log in <LogDir>. A file whose process exits non-zero, crashes (no "Totals"
-# line) or runs longer than $TimeoutSec fails the run and its log is named. Returns the sums and the failures.
+# line) or runs longer than $TimeoutSec fails the run and its log is named. Returns the sums and the failures, and for
+# the reader (RUY-2466: one file grew past the limit unseen) the slowest files and a warning for each over half the limit.
 # -MakeCommand { param($file, $log) } returns @{ Exe; Args }, and -Clock { param($running) } seconds that go on when the
 # check says so, not when the PC is slow (RUY-2048): both exist for the self-check below.
 function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]$TimeoutSec = 600, [scriptblock]$MakeCommand, [scriptblock]$Clock) {
@@ -760,7 +761,8 @@ function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]
     foreach ($f in ($Files | Sort-Object { (Get-Item -LiteralPath $_).Length } -Descending)) { $queue.Enqueue($f) }
     $running = @()
     $missing = @()
-    $res = [pscustomobject]@{ Passed = 0; Failed = 0; Skipped = 0; Files = 0; Bad = @(); Lines = @() }
+    $res = [pscustomobject]@{ Passed = 0; Failed = 0; Skipped = 0; Files = 0; Bad = @(); Lines = @(); Slowest = ""; Near = @() }
+    $times = @()
     $watch = [Diagnostics.Stopwatch]::StartNew()
     if (-not $Clock) { $Clock = { $watch.Elapsed.TotalSeconds } }
     while ($queue.Count -gt 0 -or $running.Count -gt 0) {
@@ -789,6 +791,7 @@ function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]
             if (-not $r.Proc.HasExited -and -not $timedOut) { $still += $r; continue }
             if ($timedOut) { try { $r.Proc.Kill() } catch { } ; $r.Proc.WaitForExit(5000) | Out-Null }
             $res.Files++
+            $times += [pscustomobject]@{ Base = $r.Base; Sec = $now - $r.Start }
             $totals = $null
             if (Test-Path -LiteralPath $r.Log) {
                 $totals = Select-String -LiteralPath $r.Log -Pattern '^Totals: (\d+) passed, (\d+) failed, (\d+) skipped' | Select-Object -Last 1
@@ -813,6 +816,9 @@ function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]
         }
         $running = $still
     }
+    $times = @($times | Sort-Object @{ Expression = "Sec"; Descending = $true }, Base)
+    $res.Slowest = @($times | Select-Object -First 5 | ForEach-Object { "{0} {1:F0} s" -f $_.Base, $_.Sec }) -join ", "
+    $res.Near = @($times | Where-Object { $_.Sec * 2 -gt $TimeoutSec } | ForEach-Object { "{0} took {1:F0} s, over half of its limit of {2} s: split it by subject" -f $_.Base, $_.Sec, $TimeoutSec })
     $res | Add-Member -NotePropertyName Seconds -NotePropertyValue $watch.Elapsed.TotalSeconds
     return $res
 }
@@ -828,6 +834,8 @@ function Run-QmlShards {
     $res.Lines | ForEach-Object { Write-Host "    $_" }
     foreach ($b in $res.Bad) { Write-Host "    SHARD FAILED: $b" -ForegroundColor Red }
     Write-Host ("    Totals: {0} passed, {1} failed, {2} skipped in {3} files, {4} at a time, {5:N0} s (logs: {6})" -f $res.Passed, $res.Failed, $res.Skipped, $res.Files, $Shards, $res.Seconds, $logDir)
+    Write-Host "    Slowest: $($res.Slowest)"
+    foreach ($n in $res.Near) { Write-Host "    WARNING: $n" -ForegroundColor Yellow }
     Record "Qt Quick tests" ($res.Bad.Count -eq 0 -and $res.Failed -eq 0 -and $res.Files -eq $files.Count)
 }
 
@@ -865,6 +873,15 @@ function Test-QmlShardRunner {
     if (-not $ok) { Write-Host "    got: files $($r.Files), passed $($r.Passed), failed $($r.Failed), skipped $($r.Skipped), bad:`n$bad" -ForegroundColor Yellow }
     Record "shard runner self-check (a failed, a crashed and a hung file are named by log; the totals add up)" $ok
 
+    # RUY-2466: a file over half the limit is named, and the run stays green. One file at a time, so the clock can say 3 s of
+    # 4 for the one and none for the other.
+    $slowClock = { param($running) if (@($running).Count -eq 1 -and @($running)[0].Base -eq "tst_ok1") { 3 } else { 0 } }
+    $n = Invoke-QmlShards $all[0..1] (Join-Path $fx "logs-near") 1 4 $make $slowClock
+    $nearOk = ($n.Bad.Count -eq 0) -and ($n.Files -eq 2) -and ($n.Slowest -eq "tst_ok1 3 s, tst_ok2 0 s") -and
+        ($n.Near.Count -eq 1) -and ($n.Near[0] -eq "tst_ok1 took 3 s, over half of its limit of 4 s: split it by subject")
+    if (-not $nearOk) { Write-Host "    got: bad $($n.Bad.Count), slowest '$($n.Slowest)', near '$($n.Near -join ' | ')'" -ForegroundColor Yellow }
+    Record "shard runner self-check (the slowest files have their seconds; one over half the limit is a warning, not a failure)" $nearOk
+
     # RUY-994: a program that is not there (the build failed) is a named failure at once, not a wait for the limit.
     $gone = Join-Path $fx "build\tst_gone.exe"
     $makeGone = { param($file, $log) @{ Exe = $gone; Args = @("-input", "`"$file`"") } }.GetNewClosure()
@@ -884,7 +901,7 @@ function Test-QmlShardRunner {
     } else {
         $fake = "#!/bin/bash`nlog=`"`${2%,txt}`"; base=`$(basename `"`$4`" .qml)`ncase `$base in`n" +
             "  tst_fail) echo 'FAIL!  : x::test_y() boom' > `"`$log`"; echo 'Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 5ms' >> `"`$log`"; exit 1;;`n" +
-            "  tst_crash) echo Start > `"`$log`"; exit 3;;`n  tst_hang) trap '' TERM; exec sleep 600;;`n" +
+            "  tst_crash) echo Start > `"`$log`"; exit 3;;`n  tst_hang) trap '' TERM; exec sleep 600;;`n  tst_slow) echo 'Totals: 1 passed, 0 failed, 0 skipped, 0 blacklisted, 5ms' > `"`$log`"; sleep 3;;`n" +
             "  *) echo 'Totals: 3 passed, 0 failed, 1 skipped, 0 blacklisted, 5ms' > `"`$log`";;`nesac`n"
         $fakePath = Join-Path $fx "fake-tst.sh"
         [IO.File]::WriteAllText($fakePath, $fake, (New-Object System.Text.UTF8Encoding($false)))
@@ -898,6 +915,13 @@ function Test-QmlShardRunner {
         # hang of Git Bash itself: its timeout and sleep once stood still for an hour, and docs with them (RUY-2197).
         $shArgs = @($limitHang, (Join-Path $PSScriptRoot "run-qml-tests.sh"), $fakePath, "2", $logsSh, $fx | ForEach-Object { "`"$($_ -replace '\\', '/')`"" })
         $sh = Invoke-NativeCaptured $bash $shArgs "shard-runner-sh" -LimitMin 3
+        # RUY-2466: a file that passes after more than half the limit is a warning. It has no limit here, so a slow PC only
+        # makes its seconds more.
+        $slowDir = Join-Path $fx "slow"
+        New-Item -ItemType Directory -Path $slowDir | Out-Null
+        Set-Content -LiteralPath (Join-Path $slowDir "tst_slow.qml") -Value "x"
+        $slowArgs = @($limitHang, (Join-Path $PSScriptRoot "run-qml-tests.sh"), $fakePath, "2", (Join-Path $fx "logs-sh-slow"), $slowDir | ForEach-Object { "`"$($_ -replace '\\', '/')`"" })
+        $slow = Invoke-NativeCaptured $bash $slowArgs "shard-runner-sh-slow" -LimitMin 3
         $out = $sh.Text
         $shExit = if ($sh.LimitHit) { "none: ended after 3 minutes" } else { $sh.ExitCode }
         Remove-Item Env:\RUYA_QML_TIMEOUT -ErrorAction SilentlyContinue
@@ -906,6 +930,11 @@ function Test-QmlShardRunner {
             -and ($out -match 'Totals: 8 passed, 1 failed, 2 skipped in 4 files')
         if (-not $shOk) { Write-Host "    exit $shExit, output:`n$out" -ForegroundColor Yellow }
         Record "shard runner (sh) self-check (CI's script names a failed, a crashed and a hung file by log; the totals add up)" $shOk
+
+        $slowOk = (-not $slow.LimitHit) -and ($slow.ExitCode -eq 0) -and ($slow.Text -match '(?m)^Slowest: tst_slow \d+ s\r?$') `
+            -and ($slow.Text -match '(?m)^WARNING: tst_slow took \d+ s, over half of its limit of 2 s: split it by subject\r?$')
+        if (-not $slowOk) { Write-Host "    exit $($slow.ExitCode), output:`n$($slow.Text)" -ForegroundColor Yellow }
+        Record "shard runner (sh) self-check (CI's script names the slowest files; one over half the limit is a warning, not a failure)" $slowOk
 
         # RUY-1202: the same script with a program that is not there: one named line, exit 1, at once, no per-file lines.
         $goneSh = ((Join-Path $fx "build\tst_gone") -replace '\\', '/')
