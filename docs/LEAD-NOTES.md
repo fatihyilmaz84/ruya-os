@@ -1,56 +1,50 @@
 # Lead notes (handoff between lead sessions)
 
-The procedure is in [`LEAD.md`](LEAD.md) (budgets, keep-alive, `lead-clock.ps1 -Seen` when the owner writes, `stale-procs.ps1 -Stop` at the start and the handoff). **Rewrite this file at the end of every lead session**; keep it under about 6 KB. Paper Plane is the source of truth (http://192.168.178.164:8687, project `RUY`). The Dell: `ssh -i ~/.ssh/ruyaos_dev root@192.168.178.109` (Git Bash), image **0.0.135** plus the sound trial of RUY-2325 under /etc; restarted 2026-12-26 11:32 after a crash; nothing holds it awake now (`systemd-run --unit=lead-keep-awake-6 systemd-inhibit --what=sleep:idle ... sleep 4h`).
+The procedure is in [`LEAD.md`](LEAD.md) (budgets, keep-alive, `lead-clock.ps1 -Seen` when the owner writes, `stale-procs.ps1 -Stop` at the start and the handoff). **Rewrite this file at the end of every lead session**; keep it under about 6 KB. Paper Plane is the source of truth (http://192.168.178.164:8687, project `RUY`). The Dell: `ssh -i ~/.ssh/ruyaos_dev root@192.168.178.109` (Git Bash), image **0.0.137** (rollback 0.0.136).
 
-**Owner's rules in force:** ROM work first whenever something can be built, then the redesign (Hub tabs, game library, game page, Home, overlay, Store), saves; controllers in the order of RUY-449's outcome. Small follow-ups are fixed in the branch, not filed. Opus for complex builds and reviews. **The owner uses the Dell again:** tell them before an update, a restart, sound or keys; test as `p5` ("Testuser", no PIN), leave `p1` alone. A script that presses keys runs there only when the owner was told and the lead watches (the first run of `dell-glass-check.sh` and `dell-hub-check.sh` with 0.0.135 is still to do). RUY-2217 (Gears) is parked.
+**Owner's rules in force:** ROM work first whenever something can be built, then the redesign (Hub tabs, game library, game page, Home, overlay, Store), saves; controllers beside it. Small follow-ups are fixed in the branch, not filed. Opus for complex builds and reviews. Tell the owner before an update, a restart, a sleep test, sound or keys on the Dell; test as `p5` ("Testuser", no PIN), leave `p1` alone. **No new image until the owner asks for one.** Never the Linux jobs beside the full Windows test. The repository is public: private matters are in `output/LEAD-NOTES-117-state.md` only.
 
-## State after lead-115 (Opus 5.6, 2026-12-26)
+## State after lead-117 (Opus 5.6, 2026-12-28)
 
-- **Train 28 is pushed (cc2a73eb), CI green.** Merged after it, in local main: RUY-2321 (Ctrl+Alt+Del and SysRq do nothing), RUY-2290 (Move, AddLocation, RemoveLocation with the console's cards; Windows gate green on the merged tree). `push-main.ps1` was started at the handoff: look whether origin/main has them (train 29) and at CI.
-- **The Dell crashed at a wake (2026-12-26 11:30, 0.0.135).** An Xbox Wireless Adapter (045e:02e6) is taken by the Wi-Fi driver `mt76x2u`, which failed at the wake and held it up for 14.7 s; the journal ends 0.15 s later. Very likely, not proven (no panic text was kept). The owner was asked to unplug it. Fix: RUY-2333, urgent.
-- **The owner said: no image unless it is needed, keep building.** It is needed before RUY-2302 merges, to close the tickets in review, and to bring RUY-2333 to the Dell. The chain is ready: `bash output/image-136.sh <commit>` (build, Dell archive, VM round of `output/vm136.ps1`; about 2 h, no full test beside it); then `vm-store-check.sh offline` alone (it cuts the VM's network).
-- The owner wants slow commands to end sooner: independent checks side by side, no check left out, nothing that overloads the PC (WSL has 8 GB: the two Linux CI jobs one after the other).
+- **Train 32 is pushed** (eedca26b, 28 December, lead-118); CI is green and the tickets of trains 31 and 32 are Done. 2417 still needs `launch-windows` on the next image. 2290 waits for one move with the shell's card by an admin.
 
-| Lane (builder started 11:30 to 11:50) | Where | What it needs |
+| Branch, not in main | Where | What it needs |
 |---|---|---|
-| **RUY-2333** adapter crash, watchdog, panic record | worktree RUY-2076, t/RUY-2333-adapter-wake | Opus review, merge first; Dell: five sleeps with the adapter in, the owner told before |
-| **RUY-2329** drive keys on the contract (7b-A) | worktree RUY-2205, t/RUY-2329-drive-keys (on 5ef9ba42) | Opus, security and API review; then RUY-2297 (eject, pull), 2330 (library card), 2331 (result view) |
-| **RUY-2302** virtual DualSense, off by default (2a) | worktree RUY-135, t/RUY-2302-virtual-dualsense | Opus review; merges only after `vm-input-check.sh match` is green on an image; then 2332 (motion, touch), 2303 |
+| **RUY-2339** pads in Input1 (3b) | worktree RUY-2153, t/RUY-2339-pads-in-input1 (350a3f4e) | Reviewed. **Do not push before `vm-input-check.sh match` passes in the VM on an image with its code**; 0.0.137 does not have it. If the uniq is empty, `controller-input.md` and 06 section 5.5 change first |
 
-If the lanes' lead session is gone, the branch, the ticket's Outcome and `output/last-green-test.txt` of the worktree say how far each is.
+- **Image 0.0.137** (built from 02dbc6fd). VM: 50 of 53. The three: ROM Manager's icon (known, 1863); `rom-manager-check check` pressed no key (the check's own fault, 2418); plain Wine hung on its Mono window (2417, fixed in train 32).
+- **Installer (2404), the owner's word:** always ask for the drive, never look inside it, not even when it is empty. ISO tests with one and three drives passed. Images up to 0.0.137 still erase every drive without asking: the owner knows.
+- **Extra internal drives as storage:** the owner wants them; ADR-071 and tickets 2384 to 2391 and 2402. The board (2388) is ready for the owner to look at. First the spike 2384.
 
-**In review, merged, waiting for image 0.0.136 only:** 2312 and 2315 (`vm-store-check.sh`, Dell boot without network), 2313 and 2321 (`vm-input-check.sh uinput`, `match`), 2325 (`vm-audio-check.sh`, `vm-session-check.sh check`; on the Dell remove `/etc/udev/rules.d/71-ruya-sound.rules` first, check `getent group ruya-sound` and `stat -c '%G %n' /dev/snd/*`, then ten starts each on Speakers and HDMI with `output/dell-sound-hdmi.sh`), 2290 (`drive-door`, `manage`, one real Move with the card on the Dell; its builder may still have to move it to In Review). RUY-1626 is Done.
-
-- **Read `output/LEAD-NOTES-114-local.md` and `-115-local.md` first** (not in git, this repository is public).
+## Dell, 0.0.137, 28 December
+Glass and GPU check PASS; a ROM to the SD card and back, same SHA-1; a removal by switching the USB port off and on, right toasts, game back after 2 s; logo from the first frame; no crash records left in the firmware; pads in both runners 6 of 6 (2338).
+Xbox adapter (2333): **solved, ticket Done.** Plugged in while running, five sleeps (0.15 s to wake) and a restart: it stays switched off, no crash. The adapter is still in the Dell.
+Open: a loose plug by hand and a pull while a game from the drive runs (2330); radio keys (2328); pad latency with a real pad (2332). The owner's SD card is a ROM location; leave its files alone.
 
 ## Next, in order
-1. Train 29 and its CI; review and merge the three lanes (2333 first); **image 0.0.136**, its VM round, then the Dell checks (tell the owner first).
-2. **ROM:** 2329, 2297, 2330, 2331, 2298, 56, 57; 2310; 2318; 2324.
-3. **Controllers:** 2328 (high; Opus check before the build), 2302, 2332, 2303, 2304, 2305, 2314 (list of tested games), 418, 419, 2299 (`ruya-input`); 2306 needs the architect.
-4. **Hub** 2036, 2037, 2038, 2278, 2287, 2288, 2291, 2295, 2323, 2327 (a game without a window says so); game page 2157, 2156 (with 2102), 2326; Home 2068, 2103, 2077, 2091, 2131, 2132, 2126; overlay 2043 to 2045 with 1055; Store 2178, 2184, 2316; sound 2320.
-5. **Saves:** 2245 with 2214 (drops the "not built" exception in three places), 2209 to 2212, 147. Also 2264, 2317, 2221, 2193, 2319, 2322. `dev.ps1 shots` on main is due.
-6. **Owner's packages:** Zelda 3 starts `start.sh` now, but its old `ruya-rom-exec` calls OpenRom without `max_fds`. A new build, not tried on the console, is `D:\dev\recomp-spike\ruya-port\ruya-rom-exec`; on the Dell p1 got the prepared data, whether it starts is not confirmed. Tomb Raider 1 (GOG) needs DOSBox in its folder (recipe given, not tried). Other old packages with that helper (Sonic 3 spike) may have the same fault. Play Maker (not in this repo): the controller-type field of `play.json` comes first in the RuyaOS format.
-7. **With the owner on the Dell:** the evening with real pads (449, 1184), headphones (2325), a controller after waking in a Steam game (786), a profile change with a paused Steam game (2264), the hold on Home.
+1. In work (lead-118): 2423, 2349, 2352, 2375, 2376.
+2. **Owner, 28 December: then the input tickets (3), then arcade (1887), then PS3 (2424, 2425).** ROM tickets that wait: 57 (a design session), 2341 (reading the focus inside an app), 2372, 2374.
+3. **Controllers:** 2339, 2303 (3d, after 2352), 2335, 2304, 2305, 2314, 418, 419, 2299 last. 2306, 371 and 44 look at the three hidraw settings again.
+4. **Storage drives:** 2384 (needs the VM), then 2385 to 2391, 2402; 2413 for the installer.
+5. **Profile:** 2358 (small), 74, then 2360 with 2128; 2370. Design sessions with the owner: 2354, 2369, 2355, 2356.
+6. Small and ready: 2412, 2414 to 2416, 2418, 2421, 2422. Then Hub, game page, Home, overlay, Store and saves as in the list of lead-116 (`git log -p docs/LEAD-NOTES.md`).
+
+**Not filed yet:** `tst_artglow test_store_cards_are_small_covers` flakes under load (wait with `tryVerify` for shadow and colour); `GameHeader.actions` needs a "place" entry (2396); 2391's two-places form drops Cancel; `shell_clients.rs` should tie `QDBusPendingReply<...>` types and `arguments().size()` to the XML; one shared not-dumpable function for five crates (56); the controller installer should reuse the pure part of `installer-disks.py`.
 
 ## Questions for the owner (asked; do not repeat as a closing question)
-Maker as "Made by" / "Yapımcı" in Information (blocks 2156); controller support in Information only; 2194 hint shade; 1867 archive formats; 2167 LT/RT paging; 1942 shipping ports; 1953 art source; 2142 same id from another maker (advice: refuse); 2215; 1863 ROM Manager art (rejected twice, do not ship); search words of last week on a shared TV; Xbox as default for unknown Windows games.
+New: sticks are formatted as exFAT only; are other formats wanted (387)? From before: may a child's profile say yes to a game itself; who sees a wallpaper from a USB drive (2356); maker as "Made by" (blocks 2156); controller support in Information only; 2194; 1867; 2167; 1942; 1953; 2142; 2215; 1863 (rejected twice, do not ship); search words on a shared TV; Xbox as default for unknown Windows games.
 
 ## Lessons
-- **Look before naming a cause**, and read the time of a log before quoting it.
-- A reviewer started before the builder's last commit read files that still changed: `git status` of the worktree first.
-- An Opus check before the build split two tickets and found wrong criteria in both; ask for it before dispatch, it took 3 minutes.
-- `pkill -f <name>` over ssh kills its own shell when the name is on the same command line.
-- A script that presses keys names the item it presses (`vm_walk.py`) and puts everything back (`vm_console_state.py`).
-- Every Opus review found something real (a check that stayed green when nothing started). Do not skip them.
-- Agents wait only with `scripts/wait-for.sh`; still 63 expired caches (14 M tokens) in lead-114: waits of 175 s often took 350 s on the busy PC, and 38 gaps lay between two calls. Ask for 120 s when builds run. A fresh agent for a small round 2 is cheaper than resuming one over about 200k tokens.
-- A test that must do things *before* a late answer holds the answer (`mockDelayPidAnswers(-1)`). A wrapper passes the real exit code on.
-- At most five builders: at 100 % CPU `dev.ps1 docs` took 14 minutes instead of 3.
+- Read a log's end line (`FAILED:`), not "PARTIAL PASS" anywhere in it: a red docs check got through that way.
+- `lint-duplicates.ps1` also goes red when code gets smaller: `-WriteBaseline`, then commit.
+- A Linux-only layout fault of 1 px cost a whole job: a layout test wants some room to spare, not an exact fit.
+- An approved branch can still join a gate that waits in the lock: stop the gate, merge, start it again.
+- A Dell or VM that somebody used may hold open games: look and ask before a restart.
 
 ## Quality signals (earlier rows are in `git log -p docs/LEAD-NOTES.md`)
 
 | Date | Range reviewed | Tasks | Findings (fixed / filed) | `dev.ps1 test` | VM |
 |---|---|---|---|---|---|
-| 2026-12-23 to 26 (lead-113, 114) | 523124e7..train 28 | trains 14 to 28, images up to 0.0.135 | lost D-Bus calls at a service's start (2309), a kill that hung a frozen run (2300, 2311), stops of 30 s (now 1.9 s), a sound card lost at a session change (2325) | Windows green on e002c533; Linux run still to do | 0.0.135: 31 of 39, the rest judged above |
-| 2026-12-26 (lead-115) | train 28..local main | 2290, 2321, 1626 closed | card numbers that could differ from the move (2290); an import message that could be false; the adapter crash (2333) | Windows and both Linux jobs green on cc2a73eb; Windows green on the merged main | none (no image) |
+| 2026-12-27 to 28 (lead-117) | ac6b2187..eedca26b | trains 30 (pushed, Done), 31 (pushed), 32 (ready) | a fixture race that made CI red (56); an import button off the screen at 200 % (2408); an installer that erased every drive (2404); a Windows game that never starts on plain Wine (2417); Settings with one category at 200 % (2318) | green on eedca26b, both Linux jobs and CI green | 0.0.137: 50 of 53, both ISO modes passed; the Dell as above |
 
-Paper Plane cursor: read `changes` from 23214 (lead-115 is in it).
+Paper Plane cursor: read `changes` from 24317.

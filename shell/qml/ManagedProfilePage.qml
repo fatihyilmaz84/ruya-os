@@ -14,6 +14,8 @@ import RuyaShell
 Page {
     id: page
 
+    shadeOnBand: true
+
     readonly property string profileId: String((params ?? {}).id ?? "")
     readonly property var profile: Profiles.profiles.find(p => p.id === profileId)
     // The last profile seen stays while the page closes.

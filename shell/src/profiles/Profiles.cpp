@@ -9,7 +9,7 @@
 #include <algorithm>
 
 Profiles::Profiles(std::unique_ptr<ProfilesBackend> backend, QObject *parent)
-    : QObject(parent)
+    : ProfilesAnswers(parent)
     , m_backend(std::move(backend))
 {
     connect(m_backend.get(), &ProfilesBackend::listed, this, [this](const QList<ProfileInfo> &list) {
@@ -87,6 +87,7 @@ Profiles::Profiles(std::unique_ptr<ProfilesBackend> backend, QObject *parent)
     });
     connect(m_backend.get(), &ProfilesBackend::deleteFinished, this, &Profiles::deleteFinished);
     connect(m_backend.get(), &ProfilesBackend::verifyAdminFinished, this, &Profiles::verifyAdminFinished);
+    connect(m_backend.get(), &ProfilesBackend::adminLockout, this, &Profiles::adminLockout);
     connect(m_backend.get(), &ProfilesBackend::pinVerified, this, &Profiles::pinVerified);
     connect(m_backend.get(), &ProfilesBackend::guestCreated, this, &Profiles::guestCreated);
     connect(m_backend.get(), &ProfilesBackend::guestRemoved, this, &Profiles::guestRemoved);
@@ -253,6 +254,11 @@ void Profiles::deleteProfile(const QString &adminId, const QString &adminPin, co
 void Profiles::verifyAdmin(const QString &adminId, const QString &adminPin)
 {
     m_backend->verifyAdmin(adminId, adminPin);
+}
+
+void Profiles::askAdminLockout(const QString &adminId)
+{
+    m_backend->askAdminLockout(adminId);
 }
 
 void Profiles::verifyPin(const QString &id, const QString &pin)

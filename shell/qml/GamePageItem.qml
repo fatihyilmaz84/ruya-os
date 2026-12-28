@@ -53,8 +53,9 @@ Item {
     }
     // Why Play of a ROM cannot start now ("" when it can): the drive first, then no app at all.
     readonly property string romBlockedReason: isRom ? romPlay.blockedReason(item) : ""
-    // The header's status line of a ROM: the reason Play is dimmed, else the Play with line ("" for neither).
-    readonly property string romStatusLine: romBlockedReason !== "" ? romBlockedReason : romPlay.statusLine
+    // The header's status line of a ROM: the reason Play is dimmed, else the Play with line ("" for neither). Not that reason
+    // while the game runs on after its drive was pulled: it is being played.
+    readonly property string romStatusLine: romBlockedReason !== "" && !running && !closing ? romBlockedReason : romPlay.statusLine
     // A .play port that plays the player's own copy of a game (play.json requires.rom, RUY-1986, 04 §5.10): PortCopyState
     // decides every state of its header and Your copy section ("" for any other item); a ROM entry lists its ports.
     readonly property PortCopyState portCopy: PortCopyState {

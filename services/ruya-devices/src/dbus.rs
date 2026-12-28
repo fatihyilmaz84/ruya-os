@@ -9,10 +9,11 @@ use blocking::unblock;
 #[cfg(target_os = "linux")]
 use futures_lite::future;
 use futures_lite::StreamExt;
+use ruya_bus::call::{ask_within, within};
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{Array, Dict, OwnedValue, Signature, Value};
 use zbus::{fdo, interface, Connection, MatchRule, MessageStream};
+use zbus::{Array, Dict, OwnedVariant, Signature, Variant};
 
 use crate::audio::{Audio, Changes, OutputRow};
 use crate::backlight::{Backlight, Change};
@@ -21,6 +22,7 @@ use crate::bluetooth::{self, Bluetooth, Bluez, BtError};
 use crate::debounce;
 use crate::display::{Display, DynDrm, Mode, OutputView};
 use crate::drive_scan::{self, Begin, Job, ScanSource, Scans};
+use crate::format::{self, Admin, EraseError, Formats, Profile, RawDrive, Table};
 use crate::idle_pads::IdleReport;
 #[cfg(target_os = "linux")]
 use crate::input::GamepadEvent;
@@ -203,17 +205,17 @@ impl AudioIface {
 
 #[interface(name = "org.ruyaos.Devices1.Audio")]
 impl AudioIface {
-    fn list_sinks(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn list_sinks(&self) -> Vec<HashMap<String, OwnedVariant>> {
         self.view()
             .sinks
             .into_iter()
             .map(|(s, is_default)| {
-                let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+                let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
                 [
-                    ("id", own(Value::from(s.id.clone()))),
-                    ("name", own(Value::from(s.name.clone()))),
-                    ("kind", own(Value::from(s.kind.as_str()))),
-                    ("is_default", own(Value::from(is_default))),
+                    ("id", own(Variant::from(s.id.clone()))),
+                    ("name", own(Variant::from(s.name.clone()))),
+                    ("kind", own(Variant::from(s.kind.as_str()))),
+                    ("is_default", own(Variant::from(is_default))),
                 ]
                 .into_iter()
                 .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -222,22 +224,22 @@ impl AudioIface {
             .collect()
     }
 
-    fn list_outputs(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn list_outputs(&self) -> Vec<HashMap<String, OwnedVariant>> {
         self.view().outputs.iter().map(output_record).collect()
     }
 
-    fn list_inputs(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn list_inputs(&self) -> Vec<HashMap<String, OwnedVariant>> {
         self.view()
             .sources
             .into_iter()
             .map(|(s, is_default)| {
-                let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+                let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
                 [
-                    ("id", own(Value::from(s.id.clone()))),
-                    ("name", own(Value::from(s.name.clone()))),
-                    ("kind", own(Value::from(s.kind.as_str()))),
-                    ("available", own(Value::from(s.available.as_str()))),
-                    ("is_default", own(Value::from(is_default))),
+                    ("id", own(Variant::from(s.id.clone()))),
+                    ("name", own(Variant::from(s.name.clone()))),
+                    ("kind", own(Variant::from(s.kind.as_str()))),
+                    ("available", own(Variant::from(s.available.as_str()))),
+                    ("is_default", own(Variant::from(is_default))),
                 ]
                 .into_iter()
                 .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -353,7 +355,7 @@ impl AudioIface {
     }
 
     #[zbus(property)]
-    fn pending_output(&self) -> HashMap<String, OwnedValue> {
+    fn pending_output(&self) -> HashMap<String, OwnedVariant> {
         self.view()
             .pending
             .map(|p| pending_record(&p, Instant::now()))
@@ -405,56 +407,51 @@ impl AudioIface {
 }
 
 /// One output as `ListOutputs` returns it.
-pub fn output_record(row: &OutputRow) -> HashMap<String, OwnedValue> {
+pub fn output_record(row: &OutputRow) -> HashMap<String, OwnedVariant> {
     let o = &row.output;
     [
-        ("id", Value::from(o.id.clone())),
-        ("name", Value::from(o.name.clone())),
-        ("kind", Value::from(o.kind.as_str())),
-        ("card", Value::from(o.card.clone())),
-        ("port", Value::from(o.port.clone())),
-        ("available", Value::from(o.available.as_str())),
-        ("active", Value::from(o.node.is_some())),
-        ("is_default", Value::from(row.is_default)),
-        ("is_saved", Value::from(row.is_saved)),
-        ("no_sound", Value::from(row.no_sound)),
+        ("id", Variant::from(o.id.clone())),
+        ("name", Variant::from(o.name.clone())),
+        ("kind", Variant::from(o.kind.as_str())),
+        ("card", Variant::from(o.card.clone())),
+        ("port", Variant::from(o.port.clone())),
+        ("available", Variant::from(o.available.as_str())),
+        ("active", Variant::from(o.node.is_some())),
+        ("is_default", Variant::from(row.is_default)),
+        ("is_saved", Variant::from(row.is_saved)),
+        ("no_sound", Variant::from(row.no_sound)),
     ]
     .into_iter()
-    .filter_map(|(k, v)| Some((k.to_owned(), OwnedValue::try_from(v).ok()?)))
+    .filter_map(|(k, v)| Some((k.to_owned(), OwnedVariant::try_from(v).ok()?)))
     .collect()
 }
 
 /// `PendingOutput` of a change that is waiting.
-pub fn pending_record(p: &crate::audio::Pending, now: Instant) -> HashMap<String, OwnedValue> {
+pub fn pending_record(p: &crate::audio::Pending, now: Instant) -> HashMap<String, OwnedVariant> {
     [
-        ("output", Value::from(p.output.clone())),
-        ("name", Value::from(p.name.clone())),
-        ("before_name", Value::from(p.before_name.clone())),
-        ("seconds_left", Value::from(p.seconds_left(now))),
+        ("output", Variant::from(p.output.clone())),
+        ("name", Variant::from(p.name.clone())),
+        ("before_name", Variant::from(p.before_name.clone())),
+        ("seconds_left", Variant::from(p.seconds_left(now))),
     ]
     .into_iter()
-    .filter_map(|(k, v)| Some((k.to_owned(), OwnedValue::try_from(v).ok()?)))
+    .filter_map(|(k, v)| Some((k.to_owned(), OwnedVariant::try_from(v).ok()?)))
     .collect()
 }
 
 /// Calls `Audio::tick` at `due`: a change nobody answered, a read or a switch to try again.
 fn tick_at(connection: &Connection, due: Instant) {
     let owned = connection.clone();
-    connection
-        .executor()
-        .spawn(
-            async move {
-                async_io::Timer::at(due).await;
-                let server = owned.object_server();
-                let Ok(iface) = server.interface::<_, AudioIface>(OBJECT_PATH).await else {
-                    return;
-                };
-                let emitter = iface.signal_emitter();
-                iface.get().await.act(emitter, Audio::tick).await;
-            },
-            "audio-tick",
-        )
-        .detach();
+    zruntime::spawn(async move {
+        async_io::Timer::at(due).await;
+        let server = owned.object_server();
+        let Ok(iface) = server.interface::<_, AudioIface>(OBJECT_PATH).await else {
+            return;
+        };
+        let emitter = iface.signal_emitter();
+        iface.get().await.act(emitter, Audio::tick).await;
+    })
+    .detach();
 }
 
 /// Follows PipeWire by events (`pw-dump --monitor`, restarted with a back-off when it dies) and
@@ -578,16 +575,16 @@ impl NetworkIface {
     }
 
     #[zbus(property)]
-    fn primary(&self) -> HashMap<String, OwnedValue> {
+    fn primary(&self) -> HashMap<String, OwnedVariant> {
         let Some(p) = self.net.primary() else {
             return HashMap::new();
         };
-        let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+        let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
         [
-            ("kind", own(Value::from(p.kind.as_str()))),
-            ("name", own(Value::from(p.name.clone()))),
-            ("ip", own(Value::from(p.ip.clone()))),
-            ("signal", p.signal.and_then(|s| own(Value::from(s)))),
+            ("kind", own(Variant::from(p.kind.as_str()))),
+            ("name", own(Variant::from(p.name.clone()))),
+            ("ip", own(Variant::from(p.ip.clone()))),
+            ("signal", p.signal.and_then(|s| own(Variant::from(s)))),
         ]
         .into_iter()
         .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -627,19 +624,19 @@ impl NetworkIface {
         }
     }
 
-    fn list_wifi(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn list_wifi(&self) -> Vec<HashMap<String, OwnedVariant>> {
         self.net
             .list_wifi()
             .into_iter()
             .map(|w| {
-                let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+                let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
                 [
-                    ("id", own(Value::from(w.id().to_owned()))),
-                    ("ssid", own(Value::from(w.ssid.clone()))),
-                    ("signal", own(Value::from(w.signal))),
-                    ("security", own(Value::from(w.security.as_str()))),
-                    ("known", own(Value::from(w.known))),
-                    ("active", own(Value::from(w.active))),
+                    ("id", own(Variant::from(w.id().to_owned()))),
+                    ("ssid", own(Variant::from(w.ssid.clone()))),
+                    ("signal", own(Variant::from(w.signal))),
+                    ("security", own(Variant::from(w.security.as_str()))),
+                    ("known", own(Variant::from(w.known))),
+                    ("active", own(Variant::from(w.active))),
                 ]
                 .into_iter()
                 .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -687,7 +684,7 @@ pub async fn watch_network(connection: Connection, net: SharedNet) {
     let rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(NM_BUS_NAME)
-        .map(|b| b.build());
+        .build();
     let mut stream = match rule {
         Ok(rule) => match MessageStream::for_match_rule(rule, &connection, None).await {
             Ok(stream) => stream,
@@ -756,21 +753,21 @@ impl BatteriesIface {
 
 #[interface(name = "org.ruyaos.Devices1.Batteries")]
 impl BatteriesIface {
-    fn list_batteries(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn list_batteries(&self) -> Vec<HashMap<String, OwnedVariant>> {
         self.batteries
             .list_with(&self.bluetooth.list())
             .into_iter()
             .map(|b| {
-                let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+                let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
                 [
-                    ("id", own(Value::from(b.id.clone()))),
-                    ("name", own(Value::from(b.name.clone()))),
-                    ("kind", own(Value::from(b.kind))),
-                    ("percent", own(Value::from(b.percent))),
-                    ("state", own(Value::from(b.state.as_str()))),
-                    ("family", own(Value::from(b.family))),
-                    ("model", own(Value::from(b.pad_model))),
-                    ("address", own(Value::from(b.address.clone()))),
+                    ("id", own(Variant::from(b.id.clone()))),
+                    ("name", own(Variant::from(b.name.clone()))),
+                    ("kind", own(Variant::from(b.kind))),
+                    ("percent", own(Variant::from(b.percent))),
+                    ("state", own(Variant::from(b.state.as_str()))),
+                    ("family", own(Variant::from(b.family))),
+                    ("model", own(Variant::from(b.pad_model))),
+                    ("address", own(Variant::from(b.address.clone()))),
                 ]
                 .into_iter()
                 .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -797,13 +794,13 @@ pub async fn watch_batteries(
     let signals = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(UPOWER)
-        .map(|b| b.build());
+        .build();
     let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, UPOWER))
-        .map(|b| b.build());
+        .member("NameOwnerChanged")
+        .arg(0, UPOWER)
+        .build();
     let (Ok(signals), Ok(owner)) = (signals, owner) else {
         return log::warn("cannot follow UPower");
     };
@@ -908,16 +905,16 @@ pub type SharedInput = Arc<InputPresence<crate::input::DynInputSource>>;
 const INPUT_POLL: Duration = Duration::from_secs(2);
 
 /// `ListGamepads`: one dictionary per pad, `{ id, name, family, model, transport }`.
-fn gamepad_dicts(pads: &[crate::input::Gamepad]) -> Vec<HashMap<String, OwnedValue>> {
+fn gamepad_dicts(pads: &[crate::input::Gamepad]) -> Vec<HashMap<String, OwnedVariant>> {
     pads.iter()
         .map(|p| {
-            let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+            let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
             [
-                ("id", own(Value::from(p.id.clone()))),
-                ("name", own(Value::from(p.name.clone()))),
-                ("family", own(Value::from(p.family))),
-                ("model", own(Value::from(p.model))),
-                ("transport", own(Value::from(p.transport))),
+                ("id", own(Variant::from(p.id.clone()))),
+                ("name", own(Variant::from(p.name.clone()))),
+                ("family", own(Variant::from(p.family))),
+                ("model", own(Variant::from(p.model))),
+                ("transport", own(Variant::from(p.transport))),
             ]
             .into_iter()
             .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -1069,26 +1066,26 @@ impl BluetoothIface {
         self.bt.discovering()
     }
 
-    fn list_devices(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn list_devices(&self) -> Vec<HashMap<String, OwnedVariant>> {
         self.bt
             .list()
             .into_iter()
             .map(|d| {
-                let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+                let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
                 [
-                    ("id", own(Value::from(d.id.clone()))),
-                    ("name", own(Value::from(d.name.clone()))),
-                    ("device_name", own(Value::from(d.device_name.clone()))),
-                    ("kind", own(Value::from(d.kind))),
-                    ("keyboard", own(Value::from(d.keyboard))),
-                    ("family", own(Value::from(d.family))),
-                    ("model", own(Value::from(d.model))),
-                    ("paired", own(Value::from(d.paired))),
-                    ("bonded", own(Value::from(d.bonded))),
-                    ("connected", own(Value::from(d.connected))),
-                    ("trusted", own(Value::from(d.trusted))),
-                    ("battery", own(Value::from(d.battery))),
-                    ("adapter", own(Value::from(d.adapter.clone()))),
+                    ("id", own(Variant::from(d.id.clone()))),
+                    ("name", own(Variant::from(d.name.clone()))),
+                    ("device_name", own(Variant::from(d.device_name.clone()))),
+                    ("kind", own(Variant::from(d.kind))),
+                    ("keyboard", own(Variant::from(d.keyboard))),
+                    ("family", own(Variant::from(d.family))),
+                    ("model", own(Variant::from(d.model))),
+                    ("paired", own(Variant::from(d.paired))),
+                    ("bonded", own(Variant::from(d.bonded))),
+                    ("connected", own(Variant::from(d.connected))),
+                    ("trusted", own(Variant::from(d.trusted))),
+                    ("battery", own(Variant::from(d.battery))),
+                    ("adapter", own(Variant::from(d.adapter.clone()))),
                 ]
                 .into_iter()
                 .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -1186,7 +1183,7 @@ impl BluetoothIface {
 
     /// The game controllers present now (T-453), over USB or Bluetooth, from the same read as
     /// `InputPresent` and `GamepadConnected`. See `Devices1.xml`.
-    fn list_gamepads(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn list_gamepads(&self) -> Vec<HashMap<String, OwnedVariant>> {
         gamepad_dicts(&self.input.pads())
     }
 
@@ -1285,13 +1282,13 @@ pub async fn watch_bluetooth(connection: Connection, bt: SharedBluetooth) {
     let signals = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(BLUEZ)
-        .map(|b| b.build());
+        .build();
     let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, BLUEZ))
-        .map(|b| b.build());
+        .member("NameOwnerChanged")
+        .arg(0, BLUEZ)
+        .build();
     let (Ok(signals), Ok(owner)) = (signals, owner) else {
         return log::warn("cannot follow BlueZ");
     };
@@ -1496,9 +1493,29 @@ impl Udisks for DynUdisks {
     fn power_off(&self, id: &str) -> Result<(), String> {
         (**self).power_off(id)
     }
+    fn drives(&self) -> Result<Vec<RawDrive>, String> {
+        (**self).drives()
+    }
+    fn can_format(&self, filesystem: &str) -> Result<bool, String> {
+        (**self).can_format(filesystem)
+    }
+    fn erase(&self, disk: &str, table: Table) -> Result<(), EraseError> {
+        (**self).erase(disk, table)
+    }
+    fn make_filesystem(
+        &self,
+        disk: &str,
+        table: Table,
+        filesystem: &str,
+        label: &str,
+    ) -> Result<String, String> {
+        (**self).make_filesystem(disk, table, filesystem, label)
+    }
 }
 
 pub type SharedStorage = Arc<Storage<DynUdisks>>;
+
+pub type SharedFormats = Arc<Formats<DynUdisks>>;
 
 /// Chosen at runtime: statvfs and directory walks on Linux, a scripted fake in `--session`.
 pub type DynSource = Box<dyn SystemSource>;
@@ -1514,15 +1531,84 @@ pub struct StorageIface {
     storage: SharedStorage,
     usage: SharedUsage,
     scans: SharedScans,
+    formats: SharedFormats,
+}
+
+/// How long Profiles1 may take to say who is signed in, and to check a PIN.
+const PROFILES_ANSWER: Duration = Duration::from_secs(5);
+const PIN_ANSWER: Duration = Duration::from_secs(10);
+
+/// Format's arguments, but for `args`.
+struct FormatRequest<'a> {
+    token: &'a str,
+    label: &'a str,
+    admin_id: &'a str,
+    admin_pin: &'a str,
 }
 
 impl StorageIface {
-    pub fn new(storage: SharedStorage, usage: SharedUsage, scans: SharedScans) -> Self {
+    pub fn new(
+        storage: SharedStorage,
+        usage: SharedUsage,
+        scans: SharedScans,
+        formats: SharedFormats,
+    ) -> Self {
         StorageIface {
             storage,
             usage,
             scans,
+            formats,
         }
+    }
+
+    /// What ScanVolume has to do.
+    fn scan_job(&self, id: &str, force: bool) -> Result<Begin, drive_scan::Status> {
+        if self.storage.is_formatting(id) {
+            return Err(drive_scan::Status::Busy);
+        }
+        self.scans.request(&self.storage.list(), id, force)
+    }
+
+    /// Everything between a Format call with good arguments and its start, in the contract's order: who
+    /// asks, the drive, the PIN. The answer of a no has the attempts left and the wait.
+    async fn start_format(
+        &self,
+        connection: &Connection,
+        (caller, own): (Option<u32>, Option<u32>),
+        asked: FormatRequest<'_>,
+    ) -> Result<format::Job, (format::Status, u32, u32)> {
+        let no = |status| (status, 0, 0);
+        // Root is nobody's profile: Profiles1 is not asked.
+        let state = match caller {
+            Some(0) => None,
+            _ => within(PROFILES_ANSWER, profiles(connection))
+                .await
+                .flatten(),
+        };
+        let admin = format::admin_rule(caller, own, state.as_ref(), asked.admin_id).map_err(no)?;
+        let (formats, token) = (self.formats.clone(), asked.token.to_owned());
+        unblock(move || formats.check(&token)).await.map_err(no)?;
+        if admin == Admin::CheckPin {
+            if asked.admin_pin.is_empty() {
+                return Err(no(format::Status::PinRequired));
+            }
+            let answer = ruya_bus::verify_admin(connection, asked.admin_id, asked.admin_pin);
+            match ask_within(PIN_ANSWER, answer).await {
+                Ok((status, left, wait)) => match format::pin_status(&status) {
+                    format::Status::Ok => {}
+                    status => return Err((status, left, wait)),
+                },
+                Err(err) => {
+                    log::warn(&format!("Profiles1 VerifyAdmin: {err}"));
+                    return Err(no(format::Status::Forbidden));
+                }
+            }
+        }
+        let formats = self.formats.clone();
+        let (token, label) = (asked.token.to_owned(), asked.label.to_owned());
+        unblock(move || formats.start(&token, &label))
+            .await
+            .map_err(no)
     }
 
     /// `VolumeAdded` first, then `VolumesChanged` (the contract's order).
@@ -1541,20 +1627,20 @@ impl StorageIface {
 }
 
 /// ListVolumes' record of a volume.
-pub fn volume_record(v: &storage::Volume) -> BTreeMap<String, OwnedValue> {
-    let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+pub fn volume_record(v: &storage::Volume) -> BTreeMap<String, OwnedVariant> {
+    let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
     [
-        ("id", own(Value::from(v.id.clone()))),
-        ("drive", own(Value::from(v.drive.clone()))),
-        ("label", own(Value::from(v.label.clone()))),
-        ("filesystem", own(Value::from(v.filesystem))),
-        ("fs_uuid", own(Value::from(v.fs_uuid.clone()))),
-        ("size_bytes", own(Value::from(v.size_bytes))),
-        ("free_bytes", own(Value::from(v.free_bytes))),
-        ("removable", own(Value::from(v.removable))),
-        ("mounted", own(Value::from(v.mounted))),
-        ("mount_point", own(Value::from(v.mount_point.clone()))),
-        ("read_only", own(Value::from(v.read_only))),
+        ("id", own(Variant::from(v.id.clone()))),
+        ("drive", own(Variant::from(v.drive.clone()))),
+        ("label", own(Variant::from(v.label.clone()))),
+        ("filesystem", own(Variant::from(v.filesystem))),
+        ("fs_uuid", own(Variant::from(v.fs_uuid.clone()))),
+        ("size_bytes", own(Variant::from(v.size_bytes))),
+        ("free_bytes", own(Variant::from(v.free_bytes))),
+        ("removable", own(Variant::from(v.removable))),
+        ("mounted", own(Variant::from(v.mounted))),
+        ("mount_point", own(Variant::from(v.mount_point.clone()))),
+        ("read_only", own(Variant::from(v.read_only))),
     ]
     .into_iter()
     .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -1563,7 +1649,7 @@ pub fn volume_record(v: &storage::Volume) -> BTreeMap<String, OwnedValue> {
 
 #[interface(name = "org.ruyaos.Devices1.Storage")]
 impl StorageIface {
-    fn list_volumes(&self) -> Vec<BTreeMap<String, OwnedValue>> {
+    fn list_volumes(&self) -> Vec<BTreeMap<String, OwnedVariant>> {
         self.storage.list().iter().map(volume_record).collect()
     }
 
@@ -1574,20 +1660,13 @@ impl StorageIface {
     async fn get_system_usage(
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> BTreeMap<String, OwnedValue> {
+    ) -> BTreeMap<String, OwnedVariant> {
         let usage = self.usage.clone();
         let now = unblock(move || usage.current()).await;
         if self.usage.needs_refresh() {
             let connection = emitter.connection().clone();
             let usage = self.usage.clone();
-            emitter
-                .connection()
-                .executor()
-                .spawn(
-                    refresh_usage(connection, usage),
-                    "ruya-devices system usage",
-                )
-                .detach();
+            zruntime::spawn(refresh_usage(connection, usage)).detach();
         }
         [
             ("total_bytes", now.total_bytes),
@@ -1598,7 +1677,7 @@ impl StorageIface {
         ]
         .into_iter()
         .filter_map(|(k, v)| {
-            OwnedValue::try_from(Value::from(v))
+            OwnedVariant::try_from(Variant::from(v))
                 .ok()
                 .map(|v| (k.to_owned(), v))
         })
@@ -1613,17 +1692,15 @@ impl StorageIface {
         force: bool,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> String {
-        match self.scans.request(&self.storage.list(), id, force) {
+        match self.scan_job(id, force) {
             Ok(Begin::Nothing) => drive_scan::Status::Ok,
             Ok(Begin::Run(job)) => {
-                emitter
-                    .connection()
-                    .executor()
-                    .spawn(
-                        run_scan(emitter.connection().clone(), self.scans.clone(), job),
-                        "ruya-devices drive scan",
-                    )
-                    .detach();
+                zruntime::spawn(run_scan(
+                    emitter.connection().clone(),
+                    self.scans.clone(),
+                    job,
+                ))
+                .detach();
                 drive_scan::Status::Ok
             }
             Err(status) => status,
@@ -1633,7 +1710,7 @@ impl StorageIface {
     }
 
     /// From the scans' state: a short lock, no walking.
-    fn get_volume_scan(&self, id: &str) -> BTreeMap<String, OwnedValue> {
+    fn get_volume_scan(&self, id: &str) -> BTreeMap<String, OwnedVariant> {
         scan_dict(&self.scans.get(&self.storage.list(), id))
     }
 
@@ -1642,14 +1719,8 @@ impl StorageIface {
     }
 
     async fn eject(&self, id: &str, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> String {
-        // A scan of the volume must not keep it busy: stop it first, and wait until its walk has
-        // let go of the directory it is reading (an open directory makes the unmount "busy").
         let (storage, scans, id) = (self.storage.clone(), self.scans.clone(), id.to_owned());
-        let status = unblock(move || {
-            scans.cancel_and_wait(&id, SCAN_STOP_WAIT);
-            storage.eject(&id)
-        })
-        .await;
+        let status = unblock(move || eject_drive(&storage, &scans, &id, SCAN_STOP_WAIT)).await;
         // Do not wait for udisks' signals: the volume should leave the list as the call returns.
         let storage = self.storage.clone();
         match unblock(move || storage.refresh()).await {
@@ -1675,19 +1746,19 @@ impl StorageIface {
         &self,
         id: &str,
         suffix: &str,
-    ) -> (String, Vec<BTreeMap<String, OwnedValue>>) {
+    ) -> (String, Vec<BTreeMap<String, OwnedVariant>>) {
         let (storage, id, suffix) = (self.storage.clone(), id.to_owned(), suffix.to_owned());
         let (status, files) = unblock(move || volume_files::list(&storage, &id, &suffix)).await;
         let rows = files
             .into_iter()
             .map(|f| {
                 dict(vec![
-                    ("name", Value::from(f.name)),
+                    ("name", Variant::from(f.name)),
                     (
                         "size_bytes",
-                        Value::from(i64::try_from(f.size_bytes).unwrap_or(i64::MAX)),
+                        Variant::from(i64::try_from(f.size_bytes).unwrap_or(i64::MAX)),
                     ),
-                    ("modified", Value::from(f.modified)),
+                    ("modified", Variant::from(f.modified)),
                 ])
             })
             .collect();
@@ -1704,6 +1775,64 @@ impl StorageIface {
         (status.as_str().to_owned(), text)
     }
 
+    /// The removable drives as wholes, each with the token that names it for `Format`.
+    async fn list_format_drives(&self) -> Vec<BTreeMap<String, OwnedVariant>> {
+        let formats = self.formats.clone();
+        let drives = unblock(move || formats.list()).await;
+        drives.iter().map(format_drive_record).collect()
+    }
+
+    /// Checks everything (`format.rs`), then erases in the background: the answer "ok" says it started.
+    #[zbus(out_args("status", "attempts_left", "retry_after_secs"))]
+    #[allow(clippy::too_many_arguments)] // the contract's
+    async fn format(
+        &self,
+        token: &str,
+        filesystem: &str,
+        label: &str,
+        admin_id: &str,
+        admin_pin: &str,
+        args: HashMap<String, OwnedVariant>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> (String, u32, u32) {
+        let answer = |status: format::Status, left, wait| (status.as_str().to_owned(), left, wait);
+        if let Err(status) = format::check_request(token, filesystem, label, args.len()) {
+            return answer(status, 0, 0);
+        }
+        let asked = FormatRequest {
+            token,
+            label,
+            admin_id,
+            admin_pin,
+        };
+        let callers = callers(connection, &header).await;
+        match self.start_format(connection, callers, asked).await {
+            Ok(job) => {
+                let work = run_format(
+                    connection.clone(),
+                    self.scans.clone(),
+                    self.formats.clone(),
+                    job,
+                );
+                zruntime::spawn(work).detach();
+                if let Err(err) = Self::format_changed(&emitter).await {
+                    log::warn(&format!("emitting FormatChanged failed: {err}"));
+                }
+                answer(format::Status::Ok, 0, 0)
+            }
+            Err((status, left, wait)) => answer(status, left, wait),
+        }
+    }
+
+    fn get_format(&self) -> BTreeMap<String, OwnedVariant> {
+        format_record(&self.formats.report())
+    }
+
+    #[zbus(signal)]
+    async fn format_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
     #[zbus(signal)]
     async fn volumes_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 
@@ -1717,21 +1846,65 @@ impl StorageIface {
     async fn volume_scan_changed(emitter: &SignalEmitter<'_>, id: String) -> zbus::Result<()>;
 }
 
+/// ListFormatDrives' record of a drive.
+pub fn format_drive_record(d: &format::FormatDrive) -> BTreeMap<String, OwnedVariant> {
+    let filesystems: Vec<String> = d
+        .exfat
+        .then(|| format::EXFAT.to_owned())
+        .into_iter()
+        .collect();
+    dict(vec![
+        ("drive", Variant::from(d.drive.clone())),
+        ("token", Variant::from(d.token.clone())),
+        ("name", Variant::from(d.name.clone())),
+        (
+            "size_bytes",
+            Variant::from(i64::try_from(d.size_bytes).unwrap_or(i64::MAX)),
+        ),
+        ("volumes", Variant::from(d.volumes.clone())),
+        (
+            "other_partitions",
+            Variant::from(u32::try_from(d.other_partitions).unwrap_or(u32::MAX)),
+        ),
+        ("filesystems", Variant::from(filesystems)),
+        ("recommended", Variant::from(format::EXFAT)),
+        ("max_label", Variant::from(format::MAX_LABEL as u32)),
+        (
+            "refused",
+            Variant::from(d.refused.map_or("", format::Status::as_str)),
+        ),
+    ])
+}
+
+/// GetFormat's record.
+pub fn format_record(r: &format::Report) -> BTreeMap<String, OwnedVariant> {
+    dict(vec![
+        ("state", Variant::from(r.state.as_str())),
+        ("drive", Variant::from(r.drive.clone())),
+        (
+            "reason",
+            Variant::from(r.reason.map_or("", format::Status::as_str)),
+        ),
+        ("erased", Variant::from(r.erased)),
+        ("volume", Variant::from(r.volume.clone())),
+    ])
+}
+
 /// How long `Eject` waits for a walk of the volume to stop before it unmounts.
 const SCAN_STOP_WAIT: Duration = Duration::from_secs(2);
 
 /// The dictionary of `GetVolumeScan`: `state` s, `partial` b, `used_bytes` x, `categories`
 /// aa{sv} (always present, empty when nothing was recognised), `other_bytes` x.
-pub fn scan_dict(got: &drive_scan::VolumeScan) -> BTreeMap<String, OwnedValue> {
-    let number = |v: u64| Value::from(i64::try_from(v).unwrap_or(i64::MAX));
+pub fn scan_dict(got: &drive_scan::VolumeScan) -> BTreeMap<String, OwnedVariant> {
+    let number = |v: u64| Variant::from(i64::try_from(v).unwrap_or(i64::MAX));
     dict(vec![
-        ("state", Value::from(got.state.as_str())),
-        ("partial", Value::from(got.scan.partial)),
+        ("state", Variant::from(got.state.as_str())),
+        ("partial", Variant::from(got.scan.partial)),
         ("used_bytes", number(got.scan.used_bytes)),
         (
             "categories",
             scan_rows(&got.scan.categories).unwrap_or_else(|| {
-                Value::Array(Array::new(&Signature::dict(
+                Variant::Array(Array::new(&Signature::dict(
                     Signature::Str,
                     Signature::Variant,
                 )))
@@ -1742,23 +1915,24 @@ pub fn scan_dict(got: &drive_scan::VolumeScan) -> BTreeMap<String, OwnedValue> {
 }
 
 /// `categories` of `GetVolumeScan` as `aa{sv}`.
-fn scan_rows(totals: &[drive_scan::Total]) -> Option<Value<'static>> {
-    let number = |v: u64| Value::from(i64::try_from(v).unwrap_or(i64::MAX));
+fn scan_rows(totals: &[drive_scan::Total]) -> Option<Variant<'static>> {
+    let number = |v: u64| Variant::from(i64::try_from(v).unwrap_or(i64::MAX));
     let row_type = Signature::dict(Signature::Str, Signature::Variant);
     let mut array = Array::new(&row_type);
     for t in totals {
         let mut row = Dict::new(&Signature::Str, &Signature::Variant);
-        let fields: [(&str, Value<'static>); 3] = [
-            ("key", Value::from(t.key)),
+        let fields: [(&str, Variant<'static>); 3] = [
+            ("key", Variant::from(t.key)),
             ("bytes", number(t.bytes)),
             ("files", number(t.files)),
         ];
         for (k, v) in fields {
-            row.append(Value::from(k), Value::Value(Box::new(v))).ok()?;
+            row.append(Variant::from(k), Variant::Variant(Box::new(v)))
+                .ok()?;
         }
-        array.append(Value::Dict(row)).ok()?;
+        array.append(Variant::Dict(row)).ok()?;
     }
-    Some(Value::Array(array))
+    Some(Variant::Array(array))
 }
 
 /// One drive scan on the blocking pool, then `VolumeScanChanged` if its result changed.
@@ -1779,6 +1953,52 @@ async fn run_scan(connection: Connection, scans: SharedScans, job: Job) {
             }
         }
         Err(err) => log::warn(&format!("emitting VolumeScanChanged failed: {err}")),
+    }
+}
+
+/// Stops the scan that walks one of these volumes, and waits (at most `wait`) until its walk has let go of the
+/// directory it is reading: an open directory makes the unmount "busy". Blocks.
+fn stop_scans(scans: &Scans<DynScanSource, MonotonicClock>, volumes: &[String], wait: Duration) {
+    for id in volumes {
+        scans.cancel_and_wait(id, wait);
+    }
+}
+
+/// `Eject`, which takes the whole drive: a scan of any of its volumes ends first. Blocks.
+fn eject_drive<U: storage::Udisks>(
+    storage: &Storage<U>,
+    scans: &Scans<DynScanSource, MonotonicClock>,
+    id: &str,
+    wait: Duration,
+) -> storage::Status {
+    stop_scans(scans, &storage.on_the_drive_of(id), wait);
+    storage.eject(id)
+}
+
+/// One format on the blocking pool, then the signals: the volumes first, so that the new one is in the
+/// list when FormatChanged says it is there.
+async fn run_format(
+    connection: Connection,
+    scans: SharedScans,
+    formats: SharedFormats,
+    job: format::Job,
+) {
+    let changes = unblock(move || {
+        // A walk of one of its volumes would keep the drive busy, as for `Eject`.
+        stop_scans(&scans, &job.volumes, SCAN_STOP_WAIT);
+        formats.run(&job)
+    })
+    .await;
+    let served = connection.object_server();
+    match served.interface::<_, StorageIface>(OBJECT_PATH).await {
+        Ok(iface) => {
+            let emitter = iface.signal_emitter();
+            StorageIface::emit(emitter, &changes).await;
+            if let Err(err) = StorageIface::format_changed(emitter).await {
+                log::warn(&format!("emitting FormatChanged failed: {err}"));
+            }
+        }
+        Err(err) => log::warn(&format!("emitting FormatChanged failed: {err}")),
     }
 }
 
@@ -1820,8 +2040,8 @@ pub async fn watch_installed(connection: Connection, usage: SharedUsage) {
     let rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.ruyaos.Store1")
-        .and_then(|b| b.member("InstalledChanged"))
-        .map(|b| b.build());
+        .member("InstalledChanged")
+        .build();
     let Ok(rule) = rule else {
         return log::warn("cannot follow the Store");
     };
@@ -1846,13 +2066,13 @@ pub async fn watch_storage(connection: Connection, storage: SharedStorage) {
     let signals = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(UDISKS)
-        .map(|b| b.build());
+        .build();
     let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, UDISKS))
-        .map(|b| b.build());
+        .member("NameOwnerChanged")
+        .arg(0, UDISKS)
+        .build();
     let (Ok(signals), Ok(owner)) = (signals, owner) else {
         return log::warn("cannot follow udisks2");
     };
@@ -1909,19 +2129,19 @@ impl ThermalIface {
 #[interface(name = "org.ruyaos.Devices1.Thermal")]
 impl ThermalIface {
     /// From the last reading: a short lock, no sysfs access, so it never holds up the executor.
-    fn list_sensors(&self) -> Vec<BTreeMap<String, OwnedValue>> {
+    fn list_sensors(&self) -> Vec<BTreeMap<String, OwnedVariant>> {
         self.monitor
             .list()
             .into_iter()
             .map(|s| {
-                let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+                let own = |v: Variant<'_>| OwnedVariant::try_from(v).ok();
                 [
-                    ("id", own(Value::from(s.id.clone()))),
-                    ("label", own(Value::from(s.label))),
-                    ("class", own(Value::from(s.class.as_str()))),
-                    ("value", own(Value::from(s.value))),
-                    ("level", own(Value::from(s.level.as_str()))),
-                    ("max_seen", own(Value::from(s.max_seen))),
+                    ("id", own(Variant::from(s.id.clone()))),
+                    ("label", own(Variant::from(s.label))),
+                    ("class", own(Variant::from(s.class.as_str()))),
+                    ("value", own(Variant::from(s.value))),
+                    ("level", own(Variant::from(s.level.as_str()))),
+                    ("max_seen", own(Variant::from(s.max_seen))),
                 ]
                 .into_iter()
                 .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -2014,23 +2234,7 @@ impl TimeIface {
         if self.everyone_admin {
             return true;
         }
-        let Some(sender) = header.sender() else {
-            return false;
-        };
-        let Ok(bus) = fdo::DBusProxy::new(connection).await else {
-            return false;
-        };
-        let caller = bus
-            .get_connection_unix_user(sender.clone().into())
-            .await
-            .ok();
-        let own = match connection.unique_name() {
-            Some(name) => bus
-                .get_connection_unix_user(name.inner().clone().into())
-                .await
-                .ok(),
-            None => None,
-        };
+        let (caller, own) = callers(connection, header).await;
         // Profiles1 is only asked for a caller that needs it.
         let profiles = if caller.is_some() && caller == own {
             profile_state(connection).await
@@ -2057,35 +2261,52 @@ impl TimeIface {
     }
 }
 
-/// What Profiles1 says about who is signed in (the same questions `ruya-update` asks).
-async fn profile_state(connection: &Connection) -> ProfileState {
-    let Ok(proxy) = zbus::Proxy::new(
+/// The uid of who called and the one this service runs as, as the bus knows them.
+async fn callers(connection: &Connection, header: &Header<'_>) -> (Option<u32>, Option<u32>) {
+    let caller = ruya_bus::sender_uid(connection, header).await;
+    let own = async {
+        let bus = fdo::DBusProxy::new(connection).await.ok()?;
+        let name = connection.unique_name()?.inner().clone();
+        bus.get_connection_unix_user(name.into()).await.ok()
+    };
+    (caller, own.await)
+}
+
+/// The active profile's id ("" when nobody is signed in) and every profile, as Profiles1 has them
+/// (the same questions `ruya-update` asks); `None` without an answer.
+async fn profiles(connection: &Connection) -> Option<(String, Vec<Profile>)> {
+    let proxy = zbus::Proxy::new(
         connection,
         "org.ruyaos.Profiles1",
         "/org/ruyaos/Profiles1",
         "org.ruyaos.Profiles1",
     )
     .await
-    else {
-        return ProfileState::Unknown;
-    };
-    let Ok(profiles) = proxy
+    .ok()?;
+    let all = proxy
         .call::<_, _, Vec<(String, String, String, String, bool)>>("ListProfiles", &())
         .await
-    else {
-        return ProfileState::Unknown;
-    };
-    if profiles.is_empty() {
-        return ProfileState::NoProfiles;
+        .ok()?;
+    if all.is_empty() {
+        return Some((String::new(), Vec::new()));
     }
-    let Ok(active) = proxy.get_property::<String>("ActiveProfile").await else {
-        return ProfileState::Unknown;
+    let active = proxy.get_property::<String>("ActiveProfile").await.ok()?;
+    let own = |(id, _, _, role, has_pin): (String, String, String, String, bool)| Profile {
+        id,
+        admin: role == "admin",
+        has_pin,
     };
-    if active.is_empty() {
-        return ProfileState::NobodyActive;
-    }
-    ProfileState::Active {
-        admin: profiles.iter().any(|p| p.0 == active && p.3 == "admin"),
+    Some((active, all.into_iter().map(own).collect()))
+}
+
+async fn profile_state(connection: &Connection) -> ProfileState {
+    match profiles(connection).await {
+        None => ProfileState::Unknown,
+        Some((_, all)) if all.is_empty() => ProfileState::NoProfiles,
+        Some((active, _)) if active.is_empty() => ProfileState::NobodyActive,
+        Some((active, all)) => ProfileState::Active {
+            admin: all.iter().any(|p| p.id == active && p.admin),
+        },
     }
 }
 
@@ -2140,13 +2361,13 @@ pub async fn watch_time(connection: Connection, time: SharedTime) {
     let signals = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(TIMEDATE)
-        .map(|b| b.build());
+        .build();
     let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, TIMEDATE))
-        .map(|b| b.build());
+        .member("NameOwnerChanged")
+        .arg(0, TIMEDATE)
+        .build();
     let (Ok(signals), Ok(owner)) = (signals, owner) else {
         return log::warn("cannot follow timedated");
     };
@@ -2217,41 +2438,42 @@ async fn logind_set_brightness(
         .map(|_| ())
 }
 
-fn dict(pairs: Vec<(&str, Value<'static>)>) -> BTreeMap<String, OwnedValue> {
+fn dict(pairs: Vec<(&str, Variant<'static>)>) -> BTreeMap<String, OwnedVariant> {
     pairs
         .into_iter()
-        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
         .collect()
 }
 
 /// `modes` of one output as `aa{sv}`.
-fn mode_rows(modes: &[Mode], current: Option<usize>) -> Option<Value<'static>> {
+fn mode_rows(modes: &[Mode], current: Option<usize>) -> Option<Variant<'static>> {
     let row_type = Signature::dict(Signature::Str, Signature::Variant);
     let mut array = Array::new(&row_type);
     for (i, m) in modes.iter().enumerate() {
         let mut row = Dict::new(&Signature::Str, &Signature::Variant);
-        let fields: [(&str, Value<'static>); 5] = [
-            ("width", Value::from(m.width)),
-            ("height", Value::from(m.height)),
-            ("refresh_mhz", Value::from(m.refresh_mhz)),
-            ("preferred", Value::from(m.preferred)),
-            ("current", Value::from(current == Some(i))),
+        let fields: [(&str, Variant<'static>); 5] = [
+            ("width", Variant::from(m.width)),
+            ("height", Variant::from(m.height)),
+            ("refresh_mhz", Variant::from(m.refresh_mhz)),
+            ("preferred", Variant::from(m.preferred)),
+            ("current", Variant::from(current == Some(i))),
         ];
         for (k, v) in fields {
-            row.append(Value::from(k), Value::Value(Box::new(v))).ok()?;
+            row.append(Variant::from(k), Variant::Variant(Box::new(v)))
+                .ok()?;
         }
-        array.append(Value::Dict(row)).ok()?;
+        array.append(Variant::Dict(row)).ok()?;
     }
-    Some(Value::Array(array))
+    Some(Variant::Array(array))
 }
 
-fn output_row(view: &OutputView) -> BTreeMap<String, OwnedValue> {
+fn output_row(view: &OutputView) -> BTreeMap<String, OwnedVariant> {
     let o = &view.output;
     let mut pairs = vec![
-        ("id", Value::from(o.id.clone())),
-        ("name", Value::from(o.name.clone())),
-        ("width_mm", Value::from(o.width_mm)),
-        ("height_mm", Value::from(o.height_mm)),
+        ("id", Variant::from(o.id.clone())),
+        ("name", Variant::from(o.name.clone())),
+        ("width_mm", Variant::from(o.width_mm)),
+        ("height_mm", Variant::from(o.height_mm)),
     ];
     if let Some(modes) = mode_rows(&o.modes, view.current) {
         pairs.push(("modes", modes));
@@ -2262,7 +2484,7 @@ fn output_row(view: &OutputView) -> BTreeMap<String, OwnedValue> {
 #[interface(name = "org.ruyaos.Devices1.Display")]
 impl DisplayIface {
     /// Reads the kernel's files now, off the executor.
-    async fn list_outputs(&self) -> Vec<BTreeMap<String, OwnedValue>> {
+    async fn list_outputs(&self) -> Vec<BTreeMap<String, OwnedVariant>> {
         let display = self.display.clone();
         match unblock(move || display.list()).await {
             Ok(views) => views.iter().map(output_row).collect(),
@@ -2281,15 +2503,15 @@ impl DisplayIface {
             .to_owned()
     }
 
-    async fn get_pending(&self) -> BTreeMap<String, OwnedValue> {
+    async fn get_pending(&self) -> BTreeMap<String, OwnedVariant> {
         let display = self.display.clone();
         match unblock(move || display.pending()).await {
             Some(p) => dict(vec![
-                ("output", Value::from(p.choice.output)),
-                ("width", Value::from(p.choice.width)),
-                ("height", Value::from(p.choice.height)),
-                ("refresh_mhz", Value::from(p.choice.refresh_mhz)),
-                ("starts", Value::from(p.starts)),
+                ("output", Variant::from(p.choice.output)),
+                ("width", Variant::from(p.choice.width)),
+                ("height", Variant::from(p.choice.height)),
+                ("refresh_mhz", Variant::from(p.choice.refresh_mhz)),
+                ("starts", Variant::from(p.starts)),
             ]),
             None => BTreeMap::new(),
         }
@@ -2410,15 +2632,15 @@ pub fn performance_dict(report: &crate::performance::Report) -> BTreeMap<String,
 }
 
 /// One value of the collector as D-Bus knows it: text `s`, numbers `t`, flags `b`, a table `aa{sv}`.
-fn system_value(value: &ruya_sysinfo::Value) -> Option<Value<'static>> {
+fn system_value(value: &ruya_sysinfo::Value) -> Option<Variant<'static>> {
     match value {
-        ruya_sysinfo::Value::Text(t) => Some(Value::from(t.clone())),
-        ruya_sysinfo::Value::Unsigned(n) => Some(Value::from(*n)),
-        ruya_sysinfo::Value::Bool(b) => Some(Value::from(*b)),
-        ruya_sysinfo::Value::Int(n) => Some(Value::from(
+        ruya_sysinfo::Value::Text(t) => Some(Variant::from(t.clone())),
+        ruya_sysinfo::Value::Unsigned(n) => Some(Variant::from(*n)),
+        ruya_sysinfo::Value::Bool(b) => Some(Variant::from(*b)),
+        ruya_sysinfo::Value::Int(n) => Some(Variant::from(
             (*n).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
         )),
-        ruya_sysinfo::Value::Words(w) => Some(Value::from(w.clone())),
+        ruya_sysinfo::Value::Words(w) => Some(Variant::from(w.clone())),
         ruya_sysinfo::Value::Table(rows) => {
             let row_type = Signature::dict(Signature::Str, Signature::Variant);
             let mut array = Array::new(&row_type);
@@ -2426,22 +2648,22 @@ fn system_value(value: &ruya_sysinfo::Value) -> Option<Value<'static>> {
                 let mut dict = Dict::new(&Signature::Str, &Signature::Variant);
                 for (k, v) in row.iter() {
                     let inner = system_value(v)?;
-                    dict.append(Value::from(k.clone()), Value::Value(Box::new(inner)))
+                    dict.append(Variant::from(k.clone()), Variant::Variant(Box::new(inner)))
                         .ok()?;
                 }
-                array.append(Value::Dict(dict)).ok()?;
+                array.append(Variant::Dict(dict)).ok()?;
             }
-            Some(Value::Array(array))
+            Some(Variant::Array(array))
         }
     }
 }
 
 /// A value that cannot be converted is left out, like one that cannot be read.
-pub fn system_dict(info: &ruya_sysinfo::Info) -> BTreeMap<String, OwnedValue> {
+pub fn system_dict(info: &ruya_sysinfo::Info) -> BTreeMap<String, OwnedVariant> {
     info.iter()
         .filter_map(|(k, v)| {
             let value = system_value(v)?;
-            OwnedValue::try_from(value).ok().map(|v| (k.clone(), v))
+            OwnedVariant::try_from(value).ok().map(|v| (k.clone(), v))
         })
         .collect()
 }
@@ -2454,18 +2676,15 @@ impl SystemIface {
     async fn get_info(
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> BTreeMap<String, OwnedValue> {
+    ) -> BTreeMap<String, OwnedVariant> {
         let system = self.system.clone();
         let info = unblock(move || system.current(Instant::now())).await;
         if self.system.is_stale(Instant::now()) {
-            emitter
-                .connection()
-                .executor()
-                .spawn(
-                    refresh_system(emitter.connection().clone(), self.system.clone()),
-                    "ruya-devices system info",
-                )
-                .detach();
+            zruntime::spawn(refresh_system(
+                emitter.connection().clone(),
+                self.system.clone(),
+            ))
+            .detach();
         }
         system_dict(&info)
     }
@@ -2507,17 +2726,17 @@ pub async fn watch_smart(
         MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .sender(UDISKS)
-            .and_then(|b| b.interface("org.freedesktop.DBus.Properties"))
-            .and_then(|b| b.member("PropertiesChanged"))
-            .and_then(|b| b.arg(0, interface))
-            .map(|b| b.build())
+            .interface("org.freedesktop.DBus.Properties")
+            .member("PropertiesChanged")
+            .arg(0, interface)
+            .build()
     };
     let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, UDISKS))
-        .map(|b| b.build());
+        .member("NameOwnerChanged")
+        .arg(0, UDISKS)
+        .build();
     let (Ok(ata), Ok(nvme), Ok(owner)) = (
         changed("org.freedesktop.UDisks2.Drive.Ata"),
         changed("org.freedesktop.UDisks2.NVMe.Controller"),
@@ -2646,7 +2865,7 @@ mod tests {
         let addresses: Vec<String> = listed
             .iter()
             .filter_map(|b| match b.get("address").map(|v| &**v) {
-                Some(Value::Str(s)) => Some(s.as_str().to_owned()),
+                Some(Variant::Str(s)) => Some(s.as_str().to_owned()),
                 _ => None,
             })
             .collect();
@@ -2668,7 +2887,7 @@ mod tests {
         let models: Vec<String> = listed
             .iter()
             .map(|b| match b.get("model").map(|v| &**v) {
-                Some(Value::Str(s)) => s.as_str().to_owned(),
+                Some(Variant::Str(s)) => s.as_str().to_owned(),
                 other => panic!("model: {other:?}"),
             })
             .collect();
@@ -2703,7 +2922,7 @@ mod tests {
         let listed = iface.list_gamepads();
         assert_eq!(listed.len(), 1, "the keyboard is no pad: {listed:?}");
         let text = |key: &str| match listed[0].get(key).map(|v| &**v) {
-            Some(Value::Str(s)) => s.as_str().to_owned(),
+            Some(Variant::Str(s)) => s.as_str().to_owned(),
             other => panic!("{key}: {other:?}"),
         };
         assert_eq!(text("id"), "usb-0000:00:14.0-2/input0");
@@ -2737,7 +2956,7 @@ mod tests {
         assert_eq!(dict["power_w"], ("unsupported".to_owned(), 0.0));
         // The signature the XML names.
         assert_eq!(
-            <BTreeMap<String, (String, f64)> as zbus::zvariant::Type>::SIGNATURE.to_string(),
+            <BTreeMap<String, (String, f64)> as zbus::Type>::SIGNATURE.to_string(),
             "a{s(sd)}"
         );
     }
@@ -2773,15 +2992,15 @@ mod tests {
             );
         let info = collect(&src);
         let rows = info.get_table("storage.drives").expect("drives");
-        let Some(Value::Array(array)) = system_value(&ruya_sysinfo::Value::Table(rows.to_vec()))
+        let Some(Variant::Array(array)) = system_value(&ruya_sysinfo::Value::Table(rows.to_vec()))
         else {
             panic!("a table is an array");
         };
-        let Some(Value::Dict(row)) = array.iter().next() else {
+        let Some(Variant::Dict(row)) = array.iter().next() else {
             panic!("one record");
         };
         let signature = |key: &str| {
-            let Ok(Some(inner)) = row.get::<_, Value<'_>>(&key) else {
+            let Ok(Some(inner)) = row.get::<_, Variant<'_>>(&key) else {
                 return "absent".to_owned();
             };
             inner.value_signature().to_string()
@@ -2989,11 +3208,11 @@ mod tests {
         assert_eq!(sig("used_bytes"), "x");
         assert_eq!(sig("other_bytes"), "x");
         assert_eq!(sig("categories"), "aa{sv}");
-        let Value::Array(rows) = &*d["categories"] else {
+        let Variant::Array(rows) = &*d["categories"] else {
             panic!("categories is not an array");
         };
         assert_eq!(rows.len(), 2);
-        let Value::Dict(first) = &rows[0] else {
+        let Variant::Dict(first) = &rows[0] else {
             panic!("a category is not a dictionary");
         };
         let key: &str = first.get(&"key").unwrap().unwrap();
@@ -3006,11 +3225,175 @@ mod tests {
             scan: Scan::default(),
         });
         assert_eq!(idle["categories"].value_signature().to_string(), "aa{sv}");
-        let Value::Array(rows) = &*idle["categories"] else {
+        let Variant::Array(rows) = &*idle["categories"] else {
             panic!("categories is not an array");
         };
         assert!(rows.is_empty());
         assert_eq!(idle["state"].downcast_ref::<&str>().unwrap(), "idle");
         assert_eq!(idle["used_bytes"].downcast_ref::<i64>().unwrap(), 0);
+    }
+}
+
+/// Format from the call to its start, with a stand-in for Profiles1 (RUY-56). The rules themselves are
+/// tested in `format.rs`.
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+    use crate::drive_scan::FakeTree;
+    use crate::format::tests::{stick, volume};
+    use crate::format::Status;
+    use crate::storage::FakeUdisks;
+    use crate::sysusage::FakeSource;
+    use futures_lite::future::block_on;
+    use ruya_contract_test::profiles1::Profiles1;
+
+    const SHELL: (Option<u32>, Option<u32>) = (Some(972), Some(972));
+    const VOLUME: &str = "/b/sdb1";
+
+    fn iface() -> StorageIface {
+        let fake = FakeUdisks::new(vec![volume(VOLUME, "/d/sdb", "A")]);
+        fake.set_drives(vec![stick(Vec::new())]);
+        let storage: SharedStorage = Arc::new(Storage::new(Box::new(fake) as DynUdisks));
+        storage.refresh().expect("refresh");
+        let usage = Box::new(FakeSource::new(1, 1, 1, 1)) as DynSource;
+        let tree = Box::new(FakeTree::dev_stick("/run/media/ruya-shell/STICK")) as DynScanSource;
+        let formats = Formats::new(
+            storage.clone(),
+            Box::new(|| Some([7; 16])),
+            format::Eraser::Udisks,
+        );
+        StorageIface::new(
+            storage,
+            Arc::new(SystemUsage::new(usage, MonotonicClock::new())),
+            Arc::new(Scans::new(tree, MonotonicClock::new())),
+            Arc::new(formats),
+        )
+    }
+
+    type Answer = Result<format::Job, (Status, u32, u32)>;
+
+    fn ask(iface: &StorageIface, bus: &Connection, who: (&str, &str), token: &str) -> Answer {
+        let asked = FormatRequest {
+            token,
+            label: "GAMES",
+            admin_id: who.0,
+            admin_pin: who.1,
+        };
+        block_on(iface.start_format(bus, SHELL, asked))
+    }
+
+    fn signed_in(profile: &str, pin: &str) -> (Profiles1, Connection) {
+        let (profiles1, bus) = Profiles1::new(&["p1", "p2"], &[]);
+        profiles1.admin("p1", pin);
+        profiles1.activate(profile);
+        (profiles1, bus)
+    }
+
+    /// Nobody but the active admin with its PIN gets a format started, and the PIN is in no log line.
+    #[test]
+    fn a_format_starts_for_the_active_admin_with_its_pin_only() {
+        let iface = iface();
+        let token = iface.formats.list().remove(0).token;
+        let idle = || iface.formats.report() == format::Report::default();
+        log::take();
+        let (_p, bus) = signed_in("p1", "4711");
+        for (who, status, left) in [
+            (("p1", "9999"), Status::WrongPin, 4),
+            (("p1", ""), Status::PinRequired, 0),
+            (("p2", "4711"), Status::Forbidden, 0),
+            (("", "4711"), Status::Forbidden, 0),
+        ] {
+            let answer = ask(&iface, &bus, who, &token);
+            assert_eq!(answer.err(), Some((status, left, 0)), "{who:?}");
+            assert!(idle());
+        }
+        let (_standard, other) = signed_in("p2", "4711");
+        for id in ["p1", "p2"] {
+            let answer = ask(&iface, &other, (id, "4711"), &token);
+            assert_eq!(answer.err(), Some((Status::Forbidden, 0, 0)), "{id}");
+        }
+        let (_absent, silent) = Profiles1::absent();
+        let answer = ask(&iface, &silent, ("p1", "4711"), &token);
+        assert_eq!(answer.err(), Some((Status::Forbidden, 0, 0)));
+        assert!(idle());
+
+        assert!(ask(&iface, &bus, ("p1", "4711"), &token).is_ok());
+        assert_eq!(iface.formats.report().state, format::State::Working);
+        let lines = log::take().join("\n");
+        assert!(
+            !lines.contains("4711") && !lines.contains("9999"),
+            "{lines}"
+        );
+    }
+
+    /// A scan of another partition of the drive is stopped too, and one of another drive is not.
+    #[test]
+    fn an_eject_stops_the_scan_of_any_volume_of_its_drive() {
+        for (id, state) in [("/b/sdb2", "cancelled"), ("/b/sdc1", "done")] {
+            let storage = Storage::new(FakeUdisks::new(vec![
+                volume(VOLUME, "/d/sdb", "A"),
+                volume("/b/sdb2", "/d/sdb", "B"),
+                volume("/b/sdc1", "/d/sdc", "C"),
+            ]));
+            storage.refresh().expect("refresh");
+            let volumes = storage.list();
+            let tree = FakeTree::dev_stick("/run/media/ruya-shell/STICK");
+            let scans = Scans::new(Box::new(tree) as DynScanSource, MonotonicClock::new());
+            let Ok(Begin::Run(job)) = scans.request(&volumes, id, false) else {
+                panic!("expected a job");
+            };
+            // The walk begins after the eject: there is no thread to wait for.
+            let ejected = eject_drive(&storage, &scans, VOLUME, Duration::ZERO);
+            assert_eq!(ejected, storage::Status::Ok);
+            scans.run(&job);
+            assert_eq!(scans.get(&volumes, id).state.as_str(), state, "{id}");
+        }
+    }
+
+    /// The drive comes before the PIN: a call that is refused anyway asks for none and costs no attempt.
+    #[test]
+    fn a_hopeless_format_never_gets_to_the_pin() {
+        let iface = iface();
+        let (_p, bus) = signed_in("p1", "4711");
+        for pin in ["", "9999"] {
+            let answer = ask(&iface, &bus, ("p1", pin), "0f0f");
+            assert_eq!(answer.err(), Some((Status::Changed, 0, 0)), "{pin:?}");
+        }
+    }
+
+    #[test]
+    fn an_admin_without_a_pin_and_root_are_asked_for_none() {
+        let token = |iface: &StorageIface| iface.formats.list().remove(0).token;
+        let admin = iface();
+        let (_p, bus) = signed_in("p1", "");
+        assert!(ask(&admin, &bus, ("p1", ""), &token(&admin)).is_ok());
+        let root = iface();
+        let named = token(&root);
+        let asked = FormatRequest {
+            token: &named,
+            label: "GAMES",
+            admin_id: "",
+            admin_pin: "",
+        };
+        let (_absent, silent) = Profiles1::absent();
+        let answer = block_on(root.start_format(&silent, (Some(0), Some(972)), asked));
+        assert!(answer.is_ok());
+    }
+
+    #[test]
+    fn every_call_for_a_volume_of_the_drive_is_busy_while_it_is_formatted() {
+        let iface = iface();
+        let token = iface.formats.list().remove(0).token;
+        let job = iface.formats.start(&token, "GAMES").expect("started");
+        let files = BTreeMap::from([("RuyaOS-report.txt".to_owned(), "x".to_owned())]);
+        assert_eq!(block_on(iface.save_report(VOLUME, files)).0, "busy");
+        assert_eq!(block_on(iface.list_files(VOLUME, ".json")).0, "busy");
+        assert_eq!(block_on(iface.read_file(VOLUME, "a.json", 9)).0, "busy");
+        assert!(iface
+            .scan_job(VOLUME, true)
+            .is_err_and(|s| s.as_str() == "busy"));
+        iface.formats.run(&job);
+        assert_eq!(iface.formats.report().volume, "/b/sdb1");
+        assert!(iface.scan_job("/b/sdb1", true).is_ok());
     }
 }

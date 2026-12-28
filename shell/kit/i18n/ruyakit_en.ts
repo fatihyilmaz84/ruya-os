@@ -4,7 +4,7 @@
 <context>
     <name>CardBase</name>
     <message>
-        <location filename="../qml/CardBase.qml" line="+82"/>
+        <location filename="../qml/CardBase.qml" line="+91"/>
         <source>Closing</source>
         <translation>Closing</translation>
     </message>
@@ -20,13 +20,13 @@
         <translation>Install %1 %</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-43"/>
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
         <translation>Unavailable</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+45"/>
         <source>Copy needed</source>
         <comment>A card&apos;s state pill: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
         <translation>Copy needed</translation>
@@ -169,7 +169,7 @@
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+203"/>
+        <location line="+204"/>
         <source>on</source>
         <translation>on</translation>
     </message>
@@ -335,7 +335,7 @@
 <context>
     <name>ImportWords</name>
     <message>
-        <location filename="../qml/ImportWords.qml" line="+22"/>
+        <location filename="../qml/ImportWords.qml" line="+24"/>
         <source>Moving games</source>
         <translation>Moving games</translation>
     </message>
@@ -395,12 +395,12 @@
         </translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+12"/>
         <source>The console was turned off before it was done.</source>
         <translation>The console was turned off before it was done.</translation>
     </message>
     <message numerus="yes">
-        <location line="+1"/>
+        <location line="-10"/>
         <source>The drive was unplugged. %Ln game(s) were moved.</source>
         <translation>
             <numerusform>The drive was unplugged. %Ln game was moved.</numerusform>
@@ -415,8 +415,24 @@
             <numerusform>The drive was unplugged. %Ln games were added.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>%Ln game(s) were moved.</source>
+        <translation>
+            <numerusform>%Ln game was moved.</numerusform>
+            <numerusform>%Ln games were moved.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+0"/>
+        <source>%Ln game(s) were added.</source>
+        <translation>
+            <numerusform>%Ln game was added.</numerusform>
+            <numerusform>%Ln games were added.</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="+1"/>
+        <location line="+6"/>
         <source>The drive can&apos;t be written to any more.</source>
         <translation>The drive can&apos;t be written to any more.</translation>
     </message>
@@ -434,6 +450,24 @@
         <location line="+0"/>
         <source>The search stopped unexpectedly. Try again.</source>
         <translation>The search stopped unexpectedly. Try again.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>To this console</source>
+        <comment>Where games are moved to</comment>
+        <translation>To this console</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>To the USB drive</source>
+        <comment>Where games are moved to</comment>
+        <translation>To the USB drive</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>To %1</source>
+        <comment>The drive games are moved to</comment>
+        <translation>To %1</translation>
     </message>
     <message numerus="yes">
         <location line="+6"/>
@@ -524,7 +558,7 @@
 <context>
     <name>SettingsPane</name>
     <message>
-        <location filename="../qml/SettingsPane.qml" line="+20"/>
+        <location filename="../qml/SettingsPane.qml" line="+25"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>

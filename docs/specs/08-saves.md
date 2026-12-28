@@ -522,7 +522,7 @@ A copy through the same spool that becomes a version in the receiver's store. Th
 
 ## 8. Windows games, Steam and other launchers
 
-- **`.play` with Wine or Proton (RUY-138, later):** the block is `data.saves`; when the package declares none, `drive_c/users/<user>` of its prefix minus `Temp`, caches and shader folders. A link is never followed; one that stays inside the block is stored as a link, any other (`dosdevices`, folders pointing out) is left out. A rebuilt prefix (`05` §6.3 step 5) gets the last version back.
+- **`.play` with Wine or Proton (RUY-138, later):** the block is `data.saves`; when the package declares none, `drive_c/users/<user>` of its prefix minus `Temp`, caches and shader folders. A link is never followed; one that stays inside the block is stored as a link, any other (`dosdevices`, folders pointing out) is left out. A rebuilt prefix (`05` §6.3 step 5) gets the last version back, but never while the launcher's status file has a pending `backup_of` or `making`: until that prefix is recorded as complete the prefix is no version of anything, neither to keep nor to restore into, because the next launch removes it, makes it again and copies the pending backup back when there is one.
 - **Registry-only saves:** not covered; the block misses them, and the chapter says so.
 - **Steam:** after the goal RUY-956; read-only copies out of `compatdata` for games without Steam Cloud, never a write into Steam's folders.
 - **Heroic, Lutris:** one block each, usually too large for versions; the app says so.

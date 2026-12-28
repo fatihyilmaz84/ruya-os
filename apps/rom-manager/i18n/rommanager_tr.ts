@@ -82,7 +82,7 @@
 <context>
     <name>RomChoice</name>
     <message>
-        <location filename="../qml/RomChoice.qml" line="+68"/>
+        <location filename="../qml/RomChoice.qml" line="+82"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -105,7 +105,7 @@
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+219"/>
+        <location line="+271"/>
         <source>%1 · %2</source>
         <comment>How many are chosen, then how large they are</comment>
         <translation>%1 · %2</translation>
@@ -156,13 +156,7 @@
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Jump</source>
-        <comment>The hint for LB and RB in the list of systems: to the next group or letter</comment>
-        <translation>Atla</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
@@ -479,25 +473,7 @@
 <context>
     <name>RomJobRow</name>
     <message>
-        <location filename="../qml/RomJobRow.qml" line="+41"/>
-        <source>To this console</source>
-        <comment>A row&apos;s title: where games are moved to</comment>
-        <translation>Bu konsola</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>To the USB drive</source>
-        <comment>A row&apos;s title: where games are moved to</comment>
-        <translation>USB sürücüye</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>To %1</source>
-        <comment>A row&apos;s title: the drive games are moved to</comment>
-        <translation>%1 sürücüsüne</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location filename="../qml/RomJobRow.qml" line="+42"/>
         <location line="+72"/>
         <source>%1 %</source>
         <comment>A job&apos;s progress in percent</comment>
@@ -635,9 +611,37 @@
     </message>
 </context>
 <context>
+    <name>RomJumps</name>
+    <message>
+        <location filename="../qml/RomJumps.qml" line="+12"/>
+        <source>Jump</source>
+        <comment>The hint for LB and RB in a long list: to the next group or letter</comment>
+        <translation>Atla</translation>
+    </message>
+</context>
+<context>
+    <name>RomLeaveCard</name>
+    <message>
+        <location filename="../qml/RomLeaveCard.qml" line="+21"/>
+        <source>Leave this list?</source>
+        <translation>Bu listeden çıkılsın mı?</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Keep choosing</source>
+        <translation>Seçmeye devam et</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Leave</source>
+        <comment>Leaves the list; what was chosen there is let go</comment>
+        <translation>Çık</translation>
+    </message>
+</context>
+<context>
     <name>RomManagerApp</name>
     <message>
-        <location filename="../qml/RomManagerApp.qml" line="+37"/>
+        <location filename="../qml/RomManagerApp.qml" line="+38"/>
         <source>ROM Manager</source>
         <translation>ROM Yöneticisi</translation>
     </message>
@@ -662,7 +666,7 @@
         <translation>Depolama</translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="+20"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
@@ -672,7 +676,7 @@
         <translation>Sekmeler</translation>
     </message>
     <message>
-        <location line="+217"/>
+        <location line="+222"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -689,7 +693,7 @@
 <context>
     <name>RomMovePage</name>
     <message>
-        <location filename="../qml/RomMovePage.qml" line="+37"/>
+        <location filename="../qml/RomMovePage.qml" line="+38"/>
         <source>Move %1 games</source>
         <comment>%1 is a system</comment>
         <translation>%1 oyunlarını taşı</translation>
@@ -716,7 +720,7 @@
         <translation>ROM Yöneticisi bu oyunları yükleyemiyor.</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+44"/>
         <source>Some of its files are missing.</source>
         <translation>Bazı dosyaları eksik.</translation>
     </message>
@@ -731,12 +735,12 @@
         <translation>Sürücüsü salt okunur.</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+24"/>
         <source>Needs a system</source>
         <translation>Sistem gerekiyor</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+16"/>
         <source>All games</source>
         <translation>Tüm oyunlar</translation>
     </message>
@@ -749,7 +753,7 @@
         </translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+31"/>
         <source>You can choose up to 500 games, or all of them.</source>
         <translation>En çok 500 oyun ya da hepsini seçebilirsiniz.</translation>
     </message>
@@ -759,15 +763,22 @@
         <translation>Bir seferde en çok 500; “Tüm oyunlar” hepsini taşır.</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+52"/>
         <source>Choose where</source>
         <translation>Yer seç</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+35"/>
+        <source>%Ln game(s) chosen. If you leave, this choice is lost.</source>
+        <translation>
+            <numerusform>%Ln oyun seçili. Çıkarsanız seçim kaybolur.</numerusform>
+        </translation>
     </message>
 </context>
 <context>
     <name>RomMoveSheet</name>
     <message>
-        <location filename="../qml/RomMoveSheet.qml" line="+47"/>
+        <location filename="../qml/RomMoveSheet.qml" line="+48"/>
         <source>The game is being moved. The Storage tab shows how far it is.</source>
         <translation>Oyun taşınıyor. İlerlemeyi Depolama sekmesinde görebilirsiniz.</translation>
     </message>
@@ -777,12 +788,12 @@
         <translation>Oyunlar taşınıyor. İlerlemeyi Depolama sekmesinde görebilirsiniz.</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+12"/>
         <source>Nothing had to be moved.</source>
         <translation>Taşınacak bir şey yoktu.</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+6"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -870,18 +881,12 @@
         <translation>Sistem gerekiyor</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+17"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Jump</source>
-        <comment>The hint for LB and RB in the list of systems: to the next group or letter</comment>
-        <translation>Atla</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
@@ -920,7 +925,7 @@
         <translation>%1 · %2</translation>
     </message>
     <message>
-        <location line="+142"/>
+        <location line="+143"/>
         <source>Working…</source>
         <translation>Çalışıyor…</translation>
     </message>
@@ -1000,8 +1005,15 @@
         <source>Pick the one these files all belong to.</source>
         <translation>Bu dosyaların hepsinin ait olduğu sistemi seçin.</translation>
     </message>
+    <message numerus="yes">
+        <location line="+56"/>
+        <source>%Ln file(s) chosen. If you leave, this choice is lost.</source>
+        <translation>
+            <numerusform>%Ln dosya seçili. Çıkarsanız seçim kaybolur.</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="-168"/>
+        <location line="-224"/>
         <source>It can&apos;t be moved back to this list.</source>
         <translation>Bu listeye geri taşınamaz.</translation>
     </message>
@@ -1031,7 +1043,7 @@
         <translation>Ekle</translation>
     </message>
     <message>
-        <location line="-247"/>
+        <location line="-248"/>
         <source>Not on a connected drive.</source>
         <translation>Bağlı bir sürücüde değil.</translation>
     </message>
@@ -1039,7 +1051,7 @@
 <context>
     <name>RomPage</name>
     <message>
-        <location filename="../qml/RomPage.qml" line="+105"/>
+        <location filename="../qml/RomPage.qml" line="+110"/>
         <source>Import</source>
         <translation>İçe aktar</translation>
     </message>
@@ -1105,17 +1117,17 @@
         <translation>Bu profil oyun içe aktaramaz.</translation>
     </message>
     <message>
-        <location line="-31"/>
+        <location line="+7"/>
+        <source>The game library is busy with another job. Try again when it is done.</source>
+        <translation>Oyun kitaplığı başka bir işle meşgul. Bitince yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="-38"/>
         <source>Still no answer. Try again in a moment.</source>
         <translation>Hâlâ yanıt yok. Biraz sonra yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+38"/>
-        <source>The game library is busy. Try again when that is done.</source>
-        <translation>Oyun kitaplığı meşgul. Bitince yeniden deneyin.</translation>
-    </message>
-    <message>
-        <location line="+4"/>
+        <location line="+42"/>
         <source>This profile can&apos;t move games.</source>
         <translation>Bu profil oyun taşıyamaz.</translation>
     </message>
@@ -1192,7 +1204,7 @@
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="+86"/>
+        <location line="+87"/>
         <source>Move games…</source>
         <translation>Oyunları taşı…</translation>
     </message>
@@ -1448,7 +1460,7 @@
         <translation>Tüm sistemler</translation>
     </message>
     <message>
-        <location line="+150"/>
+        <location line="+124"/>
         <source>Which system is it?</source>
         <translation>Hangi sistem?</translation>
     </message>
@@ -1492,7 +1504,7 @@
         <translation>Ayrıntılar: %1</translation>
     </message>
     <message>
-        <location line="+115"/>
+        <location line="+116"/>
         <source>Default app</source>
         <translation>Varsayılan uygulama</translation>
     </message>

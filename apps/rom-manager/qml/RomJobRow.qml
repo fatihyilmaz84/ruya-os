@@ -38,9 +38,7 @@ SettingControl {
     readonly property bool failed: !running && model.status !== "ok" && model.status !== "cancelled"
     // The drive, or where a move goes, running or ended.
     readonly property string title: model.kind !== "rom-move" ? settings.nameOf(isImport ? "" : model.location, model.title)
-        : model.location === "internal" ? qsTr("To this console", "A row's title: where games are moved to")
-        : model.title === "" ? qsTr("To the USB drive", "A row's title: where games are moved to")
-        : qsTr("To %1", "A row's title: the drive games are moved to").arg(model.title)
+        : ImportWords.goesTo(model.location, model.title)
     readonly property string percentText: running && !scanning && model.bytesTotal > 0 ? qsTr("%1 %", "A job's progress in percent").arg(model.percent) : ""
     readonly property string line: running ? runningLine() : endedLine()
     readonly property string glyph: running ? "usb" : failed ? "warning" : model.status === "ok" ? "check_circle" : "info"
@@ -92,7 +90,7 @@ SettingControl {
         return parts.join(" · ")
     }
 
-    height: 140 * u // token-ok: component-local, 04 §5.6 "Import"
+    height: Math.max(140 * u, texts.height + 2 * Theme.spaceS * u) // token-ok: component-local, 04 §5.6 "Import"
     cornerRadius: Theme.radiusL * u
     labelVisible: false
     label: title
@@ -140,6 +138,8 @@ SettingControl {
         Text {
             objectName: "jobLine"
             width: parent.width
+            wrapMode: Text.Wrap             // why a job ended early and how far it came: never cut at a big UI size
+            maximumLineCount: 3
             elide: Text.ElideRight
             textFormat: Text.PlainText
             text: row.line

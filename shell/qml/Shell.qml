@@ -2184,7 +2184,8 @@ FocusScope {
     // id says: an app never runs a console action. The player goes to the app with it (RUY-2035).
     // The console's own actions run here: "restart" asks first (the power confirmation with Cancel focused, like every other
     // restart path; the Hub or the page stays) and is recorded only when confirmed; "settings:<category>" opens that Settings
-    // pane. Running an action clears the item (Invoke), a pinned one stays.
+    // pane; "result:<job>" opens what a move or a check did over the notifications page, from the Hub after leaving it. Running an
+    // action clears the item (Invoke), a pinned one stays; a result is read and not invoked: Back returns to its item.
     property int pendingRestartItem: 0      // the item whose "Restart now" waits for the confirmation
     function runNotificationAction(item, action) {
         if (item.source === "app") {
@@ -2202,6 +2203,12 @@ FocusScope {
                 closePage()
             Sfx.page()
             openPage("settings", { category: action.slice(9) })
+        } else if (action.startsWith("result:")) {
+            if (systemPanel.open)
+                leaveHubTo("notifications", { item: String(item.id) })
+            const page = topPage as NotificationsPage
+            if (page)
+                page.showResult(action.slice(7))
         } else {
             NotificationCentre.invoke(item.id, action)
         }
@@ -2601,7 +2608,8 @@ FocusScope {
             storedPins: Library.pinnedIds
             heroRoom: heroBlock.height + Theme.spaceM * root.u
             topLimit: root.homeTop
-            clearBottom: hintShade.y
+            // The shade's resting place, not `hintShade.y`: the rows do not move when it steps back.
+            clearBottom: Theme.shadeTop(root.height, root.u)
             optionsOpenFor: root.optionsOn && root.optionsSurface === "home" ? root.optionsItemId : ""
             optionsOffered: root.homeOptionsAvailable
             titleStops: root.notGuest
@@ -2619,13 +2627,19 @@ FocusScope {
             objectName: "heroBlock"
             focus: true
             u: root.u
-            width: Math.min(960 * root.u, root.width * 0.55)
+            readonly property real restWidth: Math.min(960 * root.u, root.width * 0.55)
+            width: tight ? root.width - 2 * root.marginX : restWidth
+            // Between the top bar and the hint band, at a big UI size with a long reason too.
+            maxHeight: Theme.bandBottom(root.height, root.u) - root.homeTop
+            // Its buttons reach the shade's ramp where the hero rests (04 §2 "Hint shade").
+            readonly property bool shadeOnBand: homeColumn.restTop - Theme.spaceM * root.u > Theme.shadeTop(root.height, root.u)
             anchors { left: parent.left; leftMargin: root.marginX }
             y: homeColumn.slot - homeColumn.heroRoom        // it hangs from the first row's title and moves with it (04 §5.7)
             // Where it would rise into the top bar with the rows up, it fades out on the way.
             opacity: homeColumn.heroOpacityAt(homeColumn.lift)
             onActiveFocusChanged: if (activeFocus) homeColumn.toTop()
 
+            itemId: root.homeEmpty ? "" : root.heroItem.id ?? ""
             title: root.libraryEmpty ? qsTr("Your library is empty") : root.homeEmpty ? qsTr("Nothing to show", "Home has no card because of what the player hid: every row, or the games and apps that a row would show") : (root.heroItem.title ?? "")
             // A .play app's logo replaces the title text (RUY-856); only for an item Library1 says is a .play app.
             logo: !root.homeEmpty && root.heroItem.play === true && root.heroItem.art ? (root.heroItem.art.logo ?? "") : ""
@@ -3892,6 +3906,7 @@ FocusScope {
     ModalLayer {
         id: modalLayer
         objectName: "modalLayer"
+        readonly property bool shadeOnBand: true    // sheets, menus and pickers may reach the band (04 §2 "Hint shade")
         anchors.fill: parent
         // Raised above the Hub (z 20) and its tray while "Who's playing?" or the Options menu of one of its apps shows over it.
         z: systemPanel.open && (whosPlaying.visible || (optionsMenu.visible && root.optionsSurface === "hub")) ? 21 : 15
@@ -4176,6 +4191,9 @@ FocusScope {
         marginX: root.marginX
         marginY: root.marginY
         underTray: !compact || systemPanel.visible
+        // Above the hint shade where there is one. Its resting place, not `hintShade.y`: a card's open and close must not
+        // move cards in and out of the stack.
+        clearBottom: hintShade.visible ? Theme.shadeTop(height, root.u) : height - root.marginY
     }
 
     // The hint bar (04 §5): one instance above everything, saying what the buttons do on the
@@ -4198,13 +4216,16 @@ FocusScope {
         }
         return [{ action: "back", text: qsTr("Cancel") }]
     }
-    // The focus is in a dialog card that may reach down to the hint band.
-    readonly property bool cardOnBand: {
+    // Whether what has the focus may take it down to the hint band (04 §2 "Hint shade"): the nearest item around it that
+    // declares `shadeOnBand` (a page, a modal, a card, Home's hero) says so; with the focus outside them all, the page does.
+    readonly property bool shadeEndsOnBand: {
+        if (systemPanel.open)
+            return true
         for (let p = activeItem; p; p = p.parent) {
-            if (p.fitAboveHints !== undefined)
-                return p.fitAboveHints
+            if (p.shadeOnBand !== undefined)
+                return p.shadeOnBand
         }
-        return false
+        return pageOpen && slots.length > 0 && (slots[slots.length - 1].page?.shadeOnBand ?? false)
     }
 
     // The hint bar shows what the screen on top declares through the one resolver (ADR-054, ControlState.resolveHints):
@@ -4286,8 +4307,7 @@ FocusScope {
         z: 29.5
         u: root.u
         marginY: root.marginY
-        // The Hub's panel and a dialog card stand on the hint band: the shade ends there, and their foot is as bright as the rest.
-        rise: systemPanel.open || root.cardOnBand ? 0 : Theme.spaceXxl * root.u
+        rise: root.shadeEndsOnBand ? 0 : Theme.shadeRise(root.u)
         Behavior on rise { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         hintBar: hintBar
     }
@@ -4300,7 +4320,10 @@ FocusScope {
         marginX: root.marginX
         hintBar: hintBar
         // Not while a cover flies back: the page that leaves still shows there. It is back at the landing, like the card's ring.
-        fullName: root.slots.length > 0 && !coverMove.flying ? root.slots[root.slots.length - 1].page?.focusedName ?? "" : ""
+        readonly property Page page: root.slots.length > 0 && !coverMove.flying ? root.slots[root.slots.length - 1].page : null
+        fullName: page?.focusedName ?? ""
+        lead: page?.focusedLead ?? ""
+        leadTail: page?.focusedLeadTail ?? ""
     }
 
     HintBar {

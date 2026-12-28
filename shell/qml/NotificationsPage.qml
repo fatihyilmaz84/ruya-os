@@ -4,12 +4,19 @@ import RuyaShell
 // The bell's section (RUY-1136, RUY-2138, 04 §5.5 "Notifications page"): the last key of the section nav opens the notification
 // centre as a page (NotificationCentreView, the items and the rows of the Hub's tab) with the focused item's cover beside it. Up
 // from the top goes to the nav, LB/RB step the section, Back goes Home as from any section. A picked action or an app to open
-// goes to the Shell (`actionRequested`, `appRequested`), and so does an item's Options menu (`surfaceOptions`).
+// goes to the Shell (`actionRequested`, `appRequested`), and so does an item's Options menu (`surfaceOptions`). The Shell opens the
+// result of a move or a check over the page (`showResult`); opened with `params.item` the focus is on that item.
 Page {
     id: page
 
+    shadeOnBand: true
+
     signal actionRequested(var item, string action)
     signal appRequested(var item)       // Open, on an item whose app is all it has
+
+    function showResult(job) {
+        resultSheet.open(job)
+    }
 
     title: qsTr("Notifications")
     // Like every section page: the section switch after the centre's own (RUY-1159).
@@ -59,5 +66,12 @@ Page {
         }
     }
 
-    Component.onCompleted: centre.begin()
+    JobResultSheet {
+        id: resultSheet
+        parent: page.overlay
+        u: page.u
+        owner: centre
+    }
+
+    Component.onCompleted: centre.begin(page.params.item ?? "")
 }

@@ -29,12 +29,14 @@ $Scripts = Join-Path $Repo "scripts"
 if ($SelfTest) {
     # The one finding is a script the index does not track as executable; the index is a copy, for this run only.
     $index = Join-Path $Repo "output\noanswer-index"
+    # Git for Windows: another git in the PATH (MSYS) answers with /d/... paths.
+    $git = Join-Path $env:ProgramFiles "Git\cmd\git.exe"
     New-Item -ItemType Directory -Force (Split-Path -Parent $index) | Out-Null
-    Copy-Item -LiteralPath "$(& git -C $Repo rev-parse --path-format=absolute --git-path index)".Trim() -Destination $index -Force
+    Copy-Item -LiteralPath "$(& $git -C $Repo rev-parse --path-format=absolute --git-path index)".Trim() -Destination $index -Force
     $oldIndex = $env:GIT_INDEX_FILE
     try {
         $env:GIT_INDEX_FILE = $index
-        & git -C $Repo update-index --chmod=-x scripts/linux-bash.sh
+        & $git -C $Repo update-index --chmod=-x scripts/linux-bash.sh
         $global:LinuxNoAnswer = "WSAETIMEDOUT"
         $said = (& $PSCommandPath -Quick *>&1 | Out-String -Width 4096); $code = $LASTEXITCODE
     } finally {

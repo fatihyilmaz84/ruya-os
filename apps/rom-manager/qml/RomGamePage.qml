@@ -203,7 +203,7 @@ RomPage {
         "failed": qsTr("The console can't start this game now. Try again.")
     })
     readonly property string refusalText: starting.problem !== "" ? (starting.problem === "no-app" && noApp ? "" : refusalCaption(starting.problem, playWords))
-        : refusal !== "" ? refusalCaption(refusal, refusalWords)
+        : refusal !== "" ? requestCaption(removal, refusalWords)
         : !reader.stale ? ""
         : reader.status === "not-allowed" ? refusalCaption(reader.status, {})
         : qsTr("This page may be out of date. Open the game again to update it.")
@@ -506,7 +506,7 @@ RomPage {
         bleedSide: page.bleedSide
         bleedTop: page.bleedTop
         bleedBottom: page.bleedBottom
-        shadeBottom: Theme.spaceXxl * page.u     // HintShade starts this far above the content's end
+        shadeBottom: Theme.shadeRise(page.u)     // HintShade starts this far above the content's end
         safeTop: page.safeTop
         scrollTo: page.scrollTarget
         focusStop: page.scrollStop === "files" ? filesBlock : page.scrollStop === "fact" ? factRepeater.itemAt(page.lastFact) : null

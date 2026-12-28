@@ -13,7 +13,7 @@ const NAME: &str = "org.ruyaos.Test1";
 const PATH: &str = "/org/ruyaos/Test1";
 
 fn open(bus: &Bus) -> Result<Instance, Error> {
-    let to = Builder::address(bus.address().as_str()).expect("an address");
+    let to = Builder::address(bus.address().as_str());
     within_a_minute(Instance::open(to, NAME))
 }
 
@@ -93,4 +93,21 @@ fn the_call_a_service_is_started_for_is_answered() {
     );
     block_on(service.serve_at(PATH, Echo)).expect("served");
     assert_eq!(start(PATH, NAME), Ok("held".to_owned()));
+}
+
+/// RUY-2409 (RUSTSEC-2026-0724): one message with a header field the specification does not define must not end the
+/// service's reading; a normal call after it is answered.
+#[test]
+fn a_message_with_an_unknown_header_field_does_not_cut_the_service_off() {
+    let bus = Bus::start();
+    let service = open(&bus).expect("free");
+    block_on(service.serve_at(PATH, Echo)).expect("served");
+    bus.ping_with_unknown_field();
+    let held = bus.hold_call(PATH, NAME, "Echo");
+    within_a_minute(service.take_name()).expect("the name is free");
+    let answer = held.recv_timeout(Duration::from_secs(10));
+    assert_eq!(
+        answer.expect("the service is cut off: no answer"),
+        Ok("held".to_owned())
+    );
 }

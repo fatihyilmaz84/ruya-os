@@ -13,17 +13,25 @@ import RuyaKit
 //            either back to the row
 //   line     one line under it: `lineParts`; with too little room for all of them the first ones give way
 //
-//   setRows(rows)     the rows ({ id, name, detail, reason }, the one for all first with the id ""): what is gone, or can't be
+// LB and RB, from a row or a button, jump through the list (RomJumps; the row for all is its own group, then each run of rows
+// with the same `group`, or else the same first letter) and never leave the page: what is chosen stays. The frame's tabs
+// have the two keys only while the focus is on the tab bar (RUY-2344). The ends are the real ones: in the last group read, with
+// more rows to come (`moreRows`), RB asks for them and goes on when they are here, unless the player has moved or left.
+//
+//   setRows(rows)     the rows ({ id, name, detail, reason, group }, the one for all first with the id ""): what is gone, or can't be
 //                     chosen any more, is no longer chosen, and the focus stays on its row (the row that now stands in its place,
 //                     when it went). The first time it goes to `openOn`, else to the first entry
 //   chosen, all       the chosen ids; "all" is every id, or with `allIsOne` one choice of its own (`all`): the caller then acts
 //                     on the whole set and names no id, and A on one row ends it and chooses that row alone
 //   limit             the most ids that can be chosen one by one, 0 for any number; one more is `limitReached()`
+//   byHand            what is chosen was put together row by row: not by the one press on the row for all of them
 //   total             how many there are in all: the rows that have been read, or what the page knows of a longer list
 //   noteOf(id)        { text, color } in place of a row's detail, or null
 //   clear()           nothing is chosen any more
 //   settled           the page shows facts: A does nothing (a profile that is no admin). `busy`: A does nothing now
+//   moreRows          the page holds rows it has not read; `reading`: a read of them is on its way
 //   endNear()         the focus is near the last row: the page reads more
+//   stopJump()        RB waits for no rows any more (the page: the read failed)
 //
 // Little room (a large UI size, where not even one whole row and its peek fit under the title): `titleGoes`, and the list takes
 // the title's place.
@@ -42,6 +50,8 @@ Item {
     property bool allIsOne: false
     property int limit: 0
     property int total: files
+    property bool moreRows: false
+    property bool reading: false
     property string openOn: ""
     property var noteOf: id => null
     // How large the chosen ones are, said after the count; -1: it says no size.
@@ -54,6 +64,7 @@ Item {
     property var rows: []
     property var chosen: ({})
     property bool all: false
+    property bool byHand: false
     readonly property int files: Math.max(0, rows.length - 1)
     readonly property int chosenCount: all ? total : Object.keys(chosen).length
     readonly property bool canAct: chosenCount > 0 && !settled
@@ -64,13 +75,58 @@ Item {
 
     // What the hint bar says for the row or the button with the focus.
     readonly property var hints: {
-        if (buttonFocused)
-            return [{ action: "accept", text: qsTr("Select") }]
-        if (!view.activeFocus || rows.length === 0 || settled || busy || (rows[view.currentIndex]?.reason ?? "") !== "")
+        if (!view.activeFocus && !buttonFocused)
             return []
+        const jump = [jumps.hint]
+        if (buttonFocused)
+            return [{ action: "accept", text: qsTr("Select") }].concat(jump)
+        if (rows.length === 0 || settled || busy || (rows[view.currentIndex]?.reason ?? "") !== "")
+            return jump
         return [{ action: "accept", text: all && view.currentIndex > 0 ? qsTr("Only this one", "A hint: all are chosen, and A keeps this one alone")
             : isChosen(view.currentIndex) ? qsTr("Leave out", "A hint: it is no longer chosen")
-            : qsTr("Choose", "A hint: choose it") }]
+            : qsTr("Choose", "A hint: choose it") }].concat(jump)
+    }
+
+    RomJumps { id: jumps }
+
+    // The id of the row RB was pressed on, while it waits for the next rows; null: it waits for none. Whatever moves the player
+    // (a key on a row or a button, A, the focus gone to a sheet, the tabs or another page) ends the wait.
+    property var waiting: null
+    readonly property bool holdsFocus: view.activeFocus || buttonFocused
+    onHoldsFocusChanged: {
+        if (!holdsFocus)
+            stopJump()
+    }
+
+    function stopJump() {
+        waiting = null
+    }
+
+    // LB (-1) and RB (1).
+    function jump(dir) {
+        stopJump()
+        if (rows.length === 0)
+            return
+        const to = jumps.target(view.currentIndex, dir, rows.length, 1, i => rows[i].group ?? jumps.initial(rows[i].name))
+        if (to === view.currentIndex) {
+            if (dir > 0 && moreRows) {      // the last group read is not the last one
+                waiting = rows[to].id
+                endNear()
+                if (!reading)
+                    stopJump()
+            }
+            return
+        }
+        Sfx.navigate()
+        focusRow(to)
+        checkEnd()
+    }
+
+    Keys.onPressed: event => {
+        if (event.key === Qt.Key_PageDown || event.key === Qt.Key_PageUp) {
+            event.accepted = true
+            jump(event.key === Qt.Key_PageDown ? 1 : -1)
+        }
     }
 
     signal secondAccepted()
@@ -88,6 +144,8 @@ Item {
         const id = rows[at]?.id ?? ""
         const top = view.firstRow
         const first = rows.length === 0
+        const on = waiting                  // read first: the focus may leave the list while its rows are rebuilt
+        stopJump()
         rows = next
         const left = {}
         for (const row of next) {
@@ -107,6 +165,8 @@ Item {
         if (onList || (onButton && !canAct))
             focusRow(view.currentIndex)
         checkEnd()
+        if (on !== null && rows[view.currentIndex]?.id === on)
+            jump(1)
     }
 
     function isChosen(index) {
@@ -117,6 +177,7 @@ Item {
     }
 
     function toggle(index) {
+        stopJump()
         if (settled || busy)
             return
         if ((rows[index].reason ?? "") !== "") {
@@ -137,12 +198,14 @@ Item {
             return
         }
         all = index === 0 && allIsOne && on
+        byHand = index > 0
         chosen = next
         toggled()
     }
 
     // Nothing is chosen any more.
     function clear() {
+        byHand = false
         all = false
         chosen = {}
         if (buttonFocused)
@@ -158,11 +221,13 @@ Item {
     }
 
     function focusButton(button) {
+        stopJump()
         Sfx.navigate()
         button.forceActiveFocus()
     }
 
     function backToRow() {
+        stopJump()
         Sfx.navigate()
         focusRow(view.currentIndex)
     }
@@ -248,6 +313,7 @@ Item {
             }
 
             Keys.onPressed: event => {
+                choice.stopJump()
                 if (event.key === Qt.Key_Down) {
                     event.accepted = true
                     if (currentIndex < count - 1) {

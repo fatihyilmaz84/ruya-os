@@ -32,7 +32,7 @@ fn main() {
 }
 
 fn run(session: bool) -> Result<(), Box<dyn Error>> {
-    let bus = ruya_bus::bus(session)?.method_timeout(Duration::from_secs(10));
+    let bus = ruya_bus::bus(session).method_timeout(Duration::from_secs(10));
     let instance = block_on(Instance::open(bus, BUS_NAME))?;
     let dir = std::env::var_os("RUYA_NOTIFICATIONS_DIR").map_or_else(
         || {

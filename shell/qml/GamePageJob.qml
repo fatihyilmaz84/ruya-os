@@ -65,15 +65,11 @@ Item {
     }
 
     function startAdminPin() {
-        const admin = Profiles.profiles.find(p => p.role === "admin")
-        if (!admin) {
-            jobs.fail(ProfileStatus.describe("not-allowed", 0, 0))
-            return
-        }
         jobs.errorText = ""
-        jobs.pinStep = "pin"
-        jobs.adminId = admin.id
-        pad.collect(qsTr("Enter an admin's PIN"), false)
+        if (pad.collectAdmin(jobs.adminId))     // on the admin whose PIN was wrong
+            jobs.pinStep = "pin"
+        else
+            jobs.fail(ProfileStatus.describe("not-allowed", 0, 0))
     }
 
     function primaryAction() {
@@ -128,9 +124,10 @@ Item {
         height: parent ? parent.height : 0
         u: jobs.owner.u
         owner: jobs.owner
-        onCollected: pin => {
+        onCollected: (pin, admin) => {
             if (jobs.pinStep === "pin") {
                 jobs.pinStep = "working"
+                jobs.adminId = admin
                 jobs.adminPin = pin
                 Profiles.verifyAdmin(jobs.adminId, pin)
             }
@@ -145,16 +142,20 @@ Item {
 
     Connections {
         target: Profiles
-        function onVerifyAdminFinished(adminId, status, attemptsLeft, retryAfterSecs) {
-            if (jobs.pinStep !== "working")
+        function onVerifyAdminFinished(id, status, attemptsLeft, retryAfterSecs) {
+            if (jobs.pinStep !== "working" || id !== jobs.adminId)
                 return
             jobs.pinStep = "idle"
             jobs.owner.toContent()
             if (status === "ok") {
                 jobs.start(jobs.about.installed ? "update" : "install")
+                jobs.adminId = ""
             } else {
                 Sfx.back()
-                jobs.fail(ProfileStatus.describe(status, attemptsLeft, retryAfterSecs))
+                const why = ProfileStatus.describe(status, attemptsLeft, retryAfterSecs)
+                // With several admins it says whose tries or wait these are.
+                const theirs = pad.listed && (status === "wrong-pin" || status === "locked-out")
+                jobs.fail(theirs ? Profiles.nameOf(id) + ": " + why : why)
             }
             jobs.adminPin = ""
         }

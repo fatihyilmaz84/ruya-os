@@ -149,6 +149,7 @@ public:
     void removeItem(const QString &id);
     void setRomMatches(const QString &port, const QStringList &matches, const QVariantMap &labels);
     void setRomName(const QString &port, const QString &name);
+    void setRomPlace(const QStringList &roms, const QString &location, bool available);
     void addRom(const QString &id, const QString &title, const QString &system, const QString &sha1, bool available);
     void setCollectionRead(bool read);
     // The mock Store removed this Flatpak app: the mock Library drops its item, as the real one does once it rescans (RUY-524).
@@ -219,6 +220,7 @@ private:
     QMap<QString, QMap<QString, QString>> m_preferred;  // profile -> game id -> installation
     QMap<QString, QString> m_versions;                  // installation id -> its display version
     QSet<QString> m_unavailable;                        // installations whose files are absent (a ROM on MockDrive)
+    QHash<QString, QString> m_places;                   // a ROM's installation id -> its location (setRomPlace)
     QMap<QString, QString> m_romSha1;                   // ROM item id -> its primary SHA-1 (addRom)
     bool m_collectionRead = true;                       // Library1 has read the collection since it started
     QMap<QString, QStringList> m_emulates;              // emulator app id -> the systems it declares

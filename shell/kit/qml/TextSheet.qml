@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Effects
 import RuyaKit
 
-// A long text to read (04 §5 "Text sheet", 02 §1.8, RUY-534): a `GlassSheet` 1296 wide, centred, from y 54,
+// A long text to read (04 §5 "Text sheet", 02 §1.8, RUY-534): a `GlassSheet` 1296 wide at most, centred, from y 54,
 // at most 908 high (never into the hint bar's band), padding `spaceXl`. The title is the item's name
 // (`typeTitle` DemiBold, one line, elided), `spaceM`, then the text in `typeBody` with a line of 40: the
 // description, and (when there are notes) a blank line, their heading and the notes. A text taller than the
@@ -83,7 +83,7 @@ FocusScope {
         objectName: "textSheetPanel"
         x: (sheet.width - width) / 2
         y: 54 * sheet.u
-        width: 1296 * sheet.u
+        width: Math.min(1296 * sheet.u, sheet.width * (1 - 2 * Theme.safeArea))      // never past the safe area (a large UI size)
         height: Math.min(sheet.maxSheetHeight, 2 * sheet.pad + titleText.height + Theme.spaceM * sheet.u + bodyColumn.height)
         u: sheet.u
         shown: sheet.shown

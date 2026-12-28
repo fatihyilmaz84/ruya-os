@@ -159,6 +159,11 @@
 #          it back; a fourth launch reads the first build's check.ini (edition=1), beside.txt and the prefix
 #          save keep counting (4) and game_build is the first build again; the next build installs again over
 #          it and a fifth launch is edition=2, counting on (5). (The native rollback mode has the rest.)
+#          RUY-2350: then the state a cut in the middle of a prefix rebuild leaves is planted (backup_of 0, the save
+#          only in epoch-0-backup/, no prefix) and a sixth launch has the save back (launches=6), nothing pending
+#          RUY-2351: then the prefix is deleted and a start is stopped while GE-Proton fills the new one: the status
+#          file has no epoch, and the next launch makes the prefix again and ends well; the same on plain Wine (last
+#          step). It prints how long the launcher's first program took: Proton's extra start
 #          RUY-2272: none of these launches left a line of the game in the journal; then a build whose check.exe
 #          needs a DLL nobody has (NOSUCH.dll) crashes, and the journal has the launcher's lines that name it, no
 #          path of the player's home in them
@@ -219,8 +224,9 @@
 #   modpath host fixtures only: `modpath <check.txt>` prints the module= path of check.exe's report as the
 #          Unix path Wine maps it to (Z:\a\b is /a/b); nothing and status 1 for another drive or no line
 #   lstate host fixtures only: `lstate <state.json>` prints the launcher's status file as
-#          "epoch=<n> setup_done=<ids> runner=<source>/<family>/<version>" ("none" for a native game),
-#          then " game=<n>" when it records the build of a game tree (game_build, RUY-1019)
+#          "epoch=<n> setup_done=<ids> runner=<source>/<family>/<version>" (runner "none" for a native game, epoch
+#          "none" without a complete prefix), then " game=<n>" when it records the build of a game tree (game_build, RUY-1019) and " backup_of=<n>"
+#          while a prefix rebuild is pending (RUY-2350)
 #   sysrunner host fixtures only: `sysrunner <runners dir>` prints "<family>/<version>" of the newest
 #          proton-ge runner.json below it (the OS's GE-Proton launch-windows expects in the status file);
 #          which folder is the newest is `vm-runner-check.sh newest`, so that script must be next to this one
@@ -969,7 +975,8 @@ PY
 }
 
 # launcher_state <state.json>: the launcher's status file (05 section 6.3, step 7) as
-# "epoch=<n> setup_done=<ids> runner=<source>/<family>/<version>" ("runner=none" for a native game),
+# "epoch=<n> setup_done=<ids> runner=<source>/<family>/<version>" ("runner=none" for a native game, "epoch=none"
+# without a complete prefix, RUY-2351),
 # then " game=<n>" when it records the build of a game tree (game_build, RUY-1019).
 launcher_state() {
     python3 - "$1" <<'PY'
@@ -983,7 +990,10 @@ except (OSError, ValueError) as e:
 r = state.get("runner")
 runner = "none" if r is None else "%s/%s/%s" % (r.get("source"), r.get("family"), r.get("version"))
 game = "" if state.get("game_build") is None else " game=%s" % state.get("game_build")
-print("epoch=%s setup_done=%s runner=%s%s" % (state.get("epoch"), ",".join(state.get("setup_done", [])), runner, game))
+epoch = "none" if state.get("epoch") is None else state.get("epoch")
+pending = "" if state.get("backup_of") is None else " backup_of=%s" % state.get("backup_of")
+pending += "" if state.get("making") is None else " making=%s" % state.get("making")
+print("epoch=%s setup_done=%s runner=%s%s%s" % (epoch, ",".join(state.get("setup_done", [])), runner, game, pending))
 PY
 }
 
@@ -1873,6 +1883,73 @@ launch_windows_rollback() {
     [ "$got" = "$want" ] && ok "the status file records build $next's tree again: $got" || bad "the launcher's status file after the second update says '$got', want '$want'"
 }
 
+# launch_windows_cut <app> <n> <data> <status> (RUY-2350): launch <n> of <app>, whose last launch left the save at <n>-1
+# and the status file at <status>, from the state a cut leaves after a rebuild from epoch 0 removed the old prefix: the
+# save is in epoch-0-backup/ only, the status file says backup_of 0, there is no prefix.
+launch_windows_cut() {
+    local app="$1" n="$2" data="$3" want="$4" save="drive_c/users/steamuser/Documents/Hello Play" got backup pfx last
+    backup="$data/.ruya-play/epoch-0-backup"; pfx="$data/proton/pfx"; last=$((n - 1))
+    echo "--- a prefix rebuild that was cut short: the save is in the backup, the prefix is gone"
+    [ "$(kv "$pfx/$save/check.txt" launches)" = "$last" ] || { bad "the save before the cut says launches=$(kv "$pfx/$save/check.txt" launches), want $last"; return 1; }
+    { mkdir -p "$backup/${save%/*}" && mv "$pfx/$save" "$backup/$save" && chown -R --reference="$data" "$backup" && rm -rf "$pfx" \
+        && python3 - "$data/.ruya-play/state.json" <<'PY'
+import json, sys
+with open(sys.argv[1], "r+", encoding="utf-8") as f:
+    state = json.load(f)
+    state.update(epoch=0, backup_of=0)
+    f.seek(0)
+    json.dump(state, f)
+    f.truncate()
+PY
+    } || { bad "the state of a cut rebuild could not be made in $data"; return 1; }
+    got="$(launcher_state "$data/.ruya-play/state.json")"
+    [ "$got" = "epoch=0 ${want#* } backup_of=0" ] && [ ! -e "$pfx" ] && ok "the rebuild is pending: $got, no prefix" || { bad "the planted status file says '$got'"; return 1; }
+    start_app "$app" "$n" || return 1
+    # The prefix is made again: as long as the first launch may take.
+    expect_exit "$app" "$n" 600 '0 quit' "check.exe ends by itself after the cut" || return 1
+    [ "$(kv "$pfx/$save/check.txt" launches)" = "$n" ] && ok "the save is back in the new prefix (launches=$n)" || bad "launches is $(kv "$pfx/$save/check.txt" launches) after the cut rebuild, not $n: the save is lost"
+    got="$(launcher_state "$data/.ruya-play/state.json")"
+    [ "$got" = "$want" ] && ok "the rebuild is done: $got" || bad "the status file after the cut rebuild says '$got', want '$want'"
+    [ "$(kv "$backup/$save/check.txt" launches)" = "$last" ] && ok "the backup stays (launches=$last)" || bad "the backup is gone or changed: launches=$(kv "$backup/$save/check.txt" launches)"
+}
+
+# stop_half <app> <n> <data> <prefix> (RUY-2351): start <n> of <app>, whose prefix is not there, stopped as soon as the
+# runner makes it: the prefix is there, and the status file says that it is being made and has no epoch.
+stop_half() {
+    local app="$1" n="$2" data="$3" pfx="$4" got
+    [ ! -e "$pfx" ] || { bad "$pfx is there before the start"; return 1; }
+    start_app "$app" "$n" || return 1
+    up_within 300 test -d "$pfx/drive_c" || { bad "no $pfx/drive_c within 300 s"; return 1; }
+    stop_wait "$app" "$n" "a Stop while the prefix is filled" || return 1
+    got="$(launcher_state "$data/.ruya-play/state.json")"
+    case "$got" in
+        "epoch=none "*" making=${pfx#"$data/"}") ok "the half made prefix is not recorded: $got" ;;
+        *) bad "after the Stop the status file says '$got', want no epoch and the prefix in the making (or the Stop came after the prefix was complete)"; return 1 ;;
+    esac
+}
+
+# first_program <since>: how long the launcher's first program in a new prefix took, as its journal says; fails without it.
+first_program() {
+    local line
+    line="$(journalctl --since "$1" -o cat 2>/dev/null | grep -aF 'ruya-play-launch: the prefix is complete; ' | tail -1)"
+    [ -n "$line" ] && echo "${line##* took }"
+}
+
+# launch_windows_half <app> <n> <data> <status> (RUY-2351): launches <n> and <n>+1 of <app> on GE-Proton, after its prefix
+# was deleted: the first is stopped while Proton fills the new one, the second makes it again and leaves <status>.
+launch_windows_half() {
+    local app="$1" n="$2" data="$3" want="$4" got t
+    echo "--- a Stop while GE-Proton fills a new prefix"
+    rm -rf "$data/proton"
+    stop_half "$app" "$n" "$data" "$data/proton/pfx" || return 1
+    t="$(date '+%Y-%m-%d %H:%M:%S')"
+    start_app "$app" "$((n + 1))" || return 1
+    expect_exit "$app" "$((n + 1))" 600 '0 quit' "check.exe ends by itself in the prefix that was made again" || return 1
+    got="$(launcher_state "$data/.ruya-play/state.json")"
+    [ "$got" = "$want" ] && ok "the prefix is recorded: $got" || bad "the status file after the second start says '$got', want '$want'"
+    got="$(first_program "$t")" && ok "Proton's extra start took $got" || bad "the journal does not say how long the first program took"
+}
+
 # pad_helper: is there a winedevice.exe that catches SIGTERM (signal 15, bit 14 of SigCgt), the process that outlives
 # a stopped game (RUY-2273)?
 pad_helper() {
@@ -1917,8 +1994,19 @@ winebus_value() {
         inside && index(tolower($0), tolower(name)) == 1 { print substr($0, length(name) + 1); exit }' "$1" 2>/dev/null
 }
 
-# launch_windows_wine <app> <package> <n> <build> <data> (RUY-2338): launch <n> of <app>, <package> as build <build> on
-# the OS's plain Wine, which knows no variable for hidraw: the launcher sets the registry value when it makes the prefix.
+# watch_installers <file> <seconds>: the Wine processes that ask to install Mono or Gecko (RUY-2417: their window waits
+# for a click nobody gives), as seen once a second; the plain Wine step wants none.
+watch_installers() {
+    local end=$((SECONDS + $2))
+    while [ "$SECONDS" -lt "$end" ]; do
+        pgrep -af 'appwiz\.cpl install_' >> "$1"
+        sleep 1
+    done
+}
+
+# launch_windows_wine <app> <package> <n> <build> <data> (RUY-2338): launches <n> and <n>+1 of <app>, <package> as build
+# <build> on the OS's plain Wine; the first is stopped while Wine fills the prefix (RUY-2351). This Wine knows no variable
+# for hidraw: the launcher sets the registry value when it makes the prefix.
 launch_windows_wine() {
     local app="$1" n="$3" build="$4" data="$5" got t
     echo "--- plain Wine: the new prefix is kept off hidraw"
@@ -1927,14 +2015,25 @@ launch_windows_wine() {
     install -m 0600 "$work/launchwindows-wine.play.zip" "$state/incoming/vm-play-check.play.zip"
     got="$(install_wait "$state/incoming/vm-play-check.play.zip")"
     [ "$got" = ok ] && ok "build $build, which runs on Wine, installs" || { bad "build $build: $got"; return 1; }
+    : > "$work/wine-asked"
+    watch_installers "$work/wine-asked" 900 &
+    lwatch=$!
+    stop_half "$app" "$n" "$data" "$data/prefix" || return 1
+    n=$((n + 1))
     t="$(date '+%Y-%m-%d %H:%M:%S')"
     start_app "$app" "$n" || return 1
-    expect_exit "$app" "$n" 600 '0 quit' "check.exe ends by itself on Wine" || return 1
+    local ended=0
+    expect_exit "$app" "$n" 600 '0 quit' "check.exe ends by itself on Wine" || ended=1
+    kill "$lwatch" 2>/dev/null; lwatch=""
+    [ ! -s "$work/wine-asked" ] && ok "Wine asked for no Mono and no Gecko" \
+        || bad "Wine asked to install: $(head -1 "$work/wine-asked")"
+    [ "$ended" = 0 ] || return 1
+    got="$(first_program "$t")" && ok "Wine filled the prefix within $got" || bad "the journal does not say how long the first program took"
     got="$(launcher_state "$data/.ruya-play/state.json")"
     case "$got" in *" runner=system/wine/"*) ok "the launcher's status file: $got" ;; *) bad "the launcher's status file says '$got', want the runner system/wine" ;; esac
     got="$(winebus_value "$data/prefix/system.reg" DisableHidraw)"
     [ "$got" = dword:00000001 ] && ok "the prefix has WineBus DisableHidraw=1" \
-        || bad "WineBus DisableHidraw is '${got:-not there}' in $data/prefix/system.reg: $(journalctl --since "$t" -o cat 2>/dev/null | grep -aF 'not kept off hidraw' | head -1)"
+        || bad "WineBus DisableHidraw is '${got:-not there}' in $data/prefix/system.reg"
 }
 
 # launch_windows_ends <app> <package> <n> <since>: how a Windows game ends, launches <n> to <n>+2 of <app>, made from
@@ -2073,9 +2172,11 @@ launch_windows_checks() {
     [ ! -e "$data/.ruya-play/game.new" ] && ok "no rebuild is left half-done (no game.new)" || bad "$data/.ruya-play/game.new is still there after the update"
     launch_windows_rollback "$app" "$report" "$game" "$data" "$next" "$runner" || return
     offline off "$work" && lrouted=0 || bad "the default routes could not be restored"
-    launch_windows_ends "$app" "$work/launchwindows-next.play.zip" 6 "$lsince" || return
-    # launch_windows_ends made launches 6 to 8 and the two builds after <next>.
-    launch_windows_wine "$app" "$work/launchwindows-next.play.zip" 9 "$((next + 3))" "$data" || return
+    launch_windows_cut "$app" 6 "$data" "$want" || return
+    launch_windows_half "$app" 7 "$data" "$want" || return
+    launch_windows_ends "$app" "$work/launchwindows-next.play.zip" 9 "$lsince" || return
+    # launch_windows_ends made launches 9 to 11 and the two builds after <next>.
+    launch_windows_wine "$app" "$work/launchwindows-next.play.zip" 12 "$((next + 3))" "$data" || return
     avc_checks
     sigsys_checks
 }

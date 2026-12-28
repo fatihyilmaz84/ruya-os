@@ -2,11 +2,12 @@
 //! absent UPower (not installed, not startable) reads as "no devices", never as an error: a
 //! console without it simply shows no controller battery.
 
+use ruya_bus::call::error_name;
 use std::collections::HashMap;
 
 use futures_lite::future;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::Connection;
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 use ruya_pads::uhid::UhidDevice;
 
@@ -17,7 +18,7 @@ const PATH: &str = "/org/freedesktop/UPower";
 const DEVICE: &str = "org.freedesktop.UPower.Device";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
-type Dict = HashMap<String, OwnedValue>;
+type Dict = HashMap<String, OwnedVariant>;
 
 pub struct UPowerClient {
     conn: Connection,
@@ -25,21 +26,21 @@ pub struct UPowerClient {
 
 fn num(d: &Dict, key: &str) -> u32 {
     match d.get(key).map(|v| &**v) {
-        Some(Value::U32(n)) => *n,
+        Some(Variant::U32(n)) => *n,
         _ => 0,
     }
 }
 
 fn text(d: &Dict, key: &str) -> String {
     match d.get(key).map(|v| &**v) {
-        Some(Value::Str(s)) => s.as_str().to_owned(),
+        Some(Variant::Str(s)) => s.as_str().to_owned(),
         _ => String::new(),
     }
 }
 
 fn float(d: &Dict, key: &str) -> f64 {
     match d.get(key).map(|v| &**v) {
-        Some(Value::F64(n)) => *n,
+        Some(Variant::F64(n)) => *n,
         _ => 0.0,
     }
 }
@@ -47,8 +48,8 @@ fn float(d: &Dict, key: &str) -> f64 {
 /// Whether a bus error only says "UPower is not there" (not installed, cannot be started, gone
 /// while we asked).
 fn is_absent(err: &zbus::Error) -> bool {
-    match err {
-        zbus::Error::MethodError(name, _, _) => matches!(
+    error_name(err).is_some_and(|name| {
+        matches!(
             name.as_str(),
             "org.freedesktop.DBus.Error.ServiceUnknown"
                 | "org.freedesktop.DBus.Error.NameHasNoOwner"
@@ -57,9 +58,8 @@ fn is_absent(err: &zbus::Error) -> bool {
                 | "org.freedesktop.DBus.Error.Spawn.Failed"
                 | "org.freedesktop.DBus.Error.Spawn.ExecFailed"
                 | "org.freedesktop.DBus.Error.UnknownObject"
-        ),
-        _ => false,
-    }
+        )
+    })
 }
 
 impl UPowerClient {

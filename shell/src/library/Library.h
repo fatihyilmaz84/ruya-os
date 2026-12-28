@@ -199,6 +199,9 @@ public:
     Q_INVOKABLE void mockSetRomMatches(const QString &port, const QStringList &matches, const QVariantMap &labels = {});
     // Tests only, mock only (RUY-2075): the name of the game whose copy the port `port` plays (play_rom_name).
     Q_INVOKABLE void mockSetRomName(const QString &port, const QString &name);
+    // Tests only, mock only (RUY-2330): the ROM items `roms` ("rom:<entry-id>") are at `location` ("internal" or a GameData1
+    // location's id) from now on, and their files are there (`available`) or not; one itemsChanged follows.
+    Q_INVOKABLE void mockSetRomPlace(const QStringList &roms, const QString &location, bool available);
     // Tests only, mock only (RUY-2009): the collection gets the ROM entry `id` ("rom:<entry-id>") of `system` whose file has
     // `sha1`, as after an import (`available` false: on an absent drive); and whether the service has read the collection
     // since it started (false: a port has no playRomMatches and matchRom answers "failed"). itemsChanged follows both.

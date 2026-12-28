@@ -371,7 +371,7 @@ fn systems() -> Option<Systems> {
 }
 
 fn run(session: bool) -> Result<(), Box<dyn Error>> {
-    let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
+    let instance = block_on(Instance::open(ruya_bus::bus(session), BUS_NAME))?;
     let root = root_dir(session);
     std::fs::create_dir_all(&root)?;
     let env: Arc<dyn Environment> = Arc::new(SystemEnvironment);

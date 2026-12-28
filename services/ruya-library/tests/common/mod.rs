@@ -61,14 +61,9 @@ pub fn listed(lib: &LibraryIface, profile: &str) -> Vec<Dict> {
 pub async fn served(lib: LibraryIface) -> (Connection, Connection) {
     let (served, called) = Channel::pair();
     let guid = zbus::Guid::generate();
-    let end = |socket| {
-        Builder::authenticated_socket(socket, guid.clone())
-            .unwrap()
-            .p2p()
-    };
+    let end = |socket| Builder::authenticated_socket(socket, guid.clone()).p2p();
     let server = end(served)
         .serve_at(OBJECT_PATH, lib)
-        .unwrap()
         .build()
         .await
         .unwrap();

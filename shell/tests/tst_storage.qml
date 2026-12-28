@@ -25,6 +25,9 @@ Item {
     SignalSpy { id: addedSpy; target: Storage; signalName: "driveAdded" }
     SignalSpy { id: goneSpy; target: Storage; signalName: "volumeGone" }
     SignalSpy { id: listedSpy; target: Storage; signalName: "volumesChanged" }
+    SignalSpy { id: drivesSpy; target: Storage; signalName: "formatDrivesChanged" }
+    SignalSpy { id: answeredSpy; target: Storage; signalName: "formatAnswered" }
+    SignalSpy { id: answers; target: Storage; signalName: "finished" }
 
     Component {
         id: shellComponent
@@ -63,6 +66,7 @@ Item {
 
         function cleanup() {
             DeviceSettings.language = "en"
+            Display.setUiScale(0)
             clearToasts()
         }
 
@@ -129,6 +133,34 @@ Item {
 
         function answerFor(op, id) {
             return host.answers.find(a => a.op === op && a.id === id)
+        }
+
+        // RUY-2318: a drive's row says what is free beside its name while that fits, else on a second line: never cut.
+        function test_a_drives_free_space_is_never_cut_data() {
+            const out = []
+            for (const lang of ["en", "tr"])
+                for (const scale of [100, 150, 200])
+                    out.push({ tag: lang + " " + scale, lang: lang, scale: scale })
+            return out
+        }
+        function test_a_drives_free_space_is_never_cut(data) {
+            Storage.mockPlugStick()
+            tryVerify(() => volume("vol-stick") !== undefined)
+            openStoragePane()
+            DeviceSettings.language = data.lang
+            Display.setUiScale(data.scale === 100 ? 0 : data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            for (const v of Storage.volumes.filter(x => x.mounted)) {
+                const name = "storageVol_" + v.id
+                tryVerify(() => find(name) !== null && find(name).width > 0)
+                const row = find(name)
+                waitForRendering(tc.shell)
+                const shown = findChild(row, row.twoLines ? "detail" : "value")
+                tryVerify(() => shown.text !== "" && !shown.truncated, 2000, name + " is cut: " + shown.text)
+                verify(!findChild(row, "label").truncated, name + ": the name is whole")
+                if (data.scale === 100)
+                    verify(!row.twoLines, name + ": one line where the value fits")
+            }
         }
 
         function test_format_bytes() {
@@ -200,6 +232,92 @@ Item {
             tryVerify(() => Storage.volumes.some(v => v.id === "vol-stick"))
             compare(goneSpy.count, 2)
         }
+        // ---- formatting (RUY-56): the backend's side; the screens are RUY-57
+
+        function formatDrive(drive) { return Storage.formatDrives.find(d => d.drive === drive) }
+        function askFormatDrives(count) {
+            drivesSpy.clear()
+            Storage.refreshFormatDrives()
+            tryCompare(drivesSpy, "count", 1)
+            compare(Storage.formatDrives.length, count)
+        }
+        function askFormat(token, label, admin, pin) {
+            answeredSpy.clear()
+            Storage.format(token, "exfat", label, admin, pin)
+            tryCompare(answeredSpy, "count", 1)
+            compare(answeredSpy.signalArguments[0][0], token)
+            return answeredSpy.signalArguments[0][1]
+        }
+
+        function test_a_format_makes_one_new_volume_of_the_whole_drive() {
+            Storage.mockPlug(["vol-stick", "vol-stick-2"])
+            tryVerify(() => Storage.volumes.length === 4)
+            askFormatDrives(2)
+            const drive = formatDrive("drive-stick")
+            const token = drive.token     // `drive` reads the live list
+            compare(drive.volumes.length, 2)
+            compare(drive.recommended, "exfat")
+            compare(drive.maxLabel, 11)
+            Storage.mockHoldFormat(true)
+            compare(askFormat(token, "GAMES", "p1", "1234"), "ok", "it has started")
+            tryVerify(() => Storage.formatState.state === "working")
+            compare(Storage.formatState.drive, "drive-stick")
+            answers.clear()
+            Storage.eject("vol-stick-2")
+            tryCompare(answers, "count", 1)
+            compare(answers.signalArguments[0][2], "busy")
+            askFormatDrives(2)
+            verify(Storage.formatDrives.every(d => d.refused === "busy" && d.token === ""))
+            compare(askFormat(token, "GAMES", "p1", "1234"), "busy")
+            Storage.mockHoldFormat(false)
+            tryVerify(() => Storage.formatState.state === "ok")
+            tryVerify(() => Storage.volumes.length === 3)
+            const made = Storage.volumes.find(v => v.id === Storage.formatState.volume)
+            compare(made.label, "GAMES")
+            compare(made.drive, "drive-stick")
+            verify(made.mounted && Storage.formatState.erased)
+            compare(askFormat(token, "GAMES", "p1", "1234"), "changed", "a token is used once")
+        }
+
+        function test_a_format_is_refused_by_the_services_rules() {
+            askFormatDrives(1)
+            const token = Storage.formatDrives[0].token
+            compare(askFormat(token, "TWELVE UNITS", "p1", "1234"), "invalid")
+            compare(askFormat(token, "a/b", "p1", "1234"), "invalid")
+            compare(askFormat("", "GAMES", "p1", "1234"), "invalid")
+            compare(askFormat(token, "GAMES", "p2", "1234"), "forbidden")
+            compare(askFormat("another", "GAMES", "p1", ""), "changed", "the drive before the PIN")
+            compare(askFormat(token, "GAMES", "p1", ""), "pin-required")
+            compare(askFormat(token, "GAMES", "p1", "9999"), "wrong-pin")
+            compare(answeredSpy.signalArguments[0][2], 4)
+            compare(Storage.formatState.state, "idle")
+            compare(Storage.volumes.length, 2)
+        }
+
+        function test_a_failed_format_says_whether_the_drive_is_empty() {
+            for (const erased of [false, true]) {
+                Storage.mockReset()
+                Storage.mockPlugBlank(true)
+                tryVerify(() => Storage.formatState.state === "idle")
+                askFormatDrives(2)
+                compare(formatDrive("drive-blank").volumes.length, 0)
+                Storage.mockFailFormat(erased ? "failed" : "busy", erased)
+                compare(askFormat(formatDrive("drive-old").token, "GAMES", "p1", "1234"), "ok")
+                tryVerify(() => Storage.formatState.state === "failed")
+                compare(Storage.formatState.reason, erased ? "failed" : "busy")
+                compare(Storage.formatState.erased, erased)
+                tryVerify(() => Storage.volumes.length === (erased ? 1 : 2))
+            }
+        }
+
+        function test_a_late_answer_does_not_bring_an_old_token_back() {
+            Storage.mockRefreshFormatDrivesDelayed(60)
+            Storage.mockPlugStick()
+            askFormatDrives(2)
+            tryVerify(() => Storage.mockPendingReplies() === 0)
+            compare(Storage.formatDrives.length, 2)
+        }
+
         function test_two_partitions_of_one_drive_give_one_toast() {
             verify(Storage.groupWindowMs > 0, "the window is visible to QML (the waits below depend on it)")
             Storage.mockPlug(["vol-stick", "vol-stick-2"])
@@ -359,7 +477,7 @@ Item {
             openDriveMenu("vol-stick")                   // Accept opens the drive's menu: Packages, Rescan, Eject
             tryVerify(() => menuRowIds().join() === "packages,rescan,eject", 2000)
             compare(menu().title, "Ruya Stick")
-            compare(menu().rows.map(r => r.label).join("|"), "Packages on this drive|Rescan|Eject")
+            compare(menu().rows.map(r => r.label).join("|"), "Packages on this drive|Measure space again|Eject")
             compare(menu().rows.map(r => r.divider === true).join(), "false,false,true", "Eject comes last, after a divider")
             chooseOption("eject")
             tryVerify(() => volume("vol-stick") === undefined, 2000, "the volume is gone")
@@ -913,7 +1031,7 @@ Item {
             const vol = find("storageVol_vol-stick")
             openDriveMenu("vol-stick")
             tryVerify(() => menuRowIds().includes("rescan"), 2000)
-            compare(menu().rows.find(r => r.id === "rescan").label, "Rescan")
+            compare(menu().rows.find(r => r.id === "rescan").label, "Measure space again")
             compare(menu().note, "", "a finished drive can be rescanned: nothing to say")
             const tracked = LiveRows.track(vol)
             Storage.mockHoldScan(true)
@@ -925,7 +1043,7 @@ Item {
             verify(vol.activeFocus, "focus is back on the drive's row")
             // while it scans: Rescan stays in the menu, says why it does nothing, and asks nothing more
             openDriveMenu("vol-stick")
-            compare(menu().note, "Rescan is not available while this drive is being read.")
+            compare(menu().note, "Measuring is not available while this drive is being read.")
             chooseOption("rescan")
             wait(100)
             compare(Storage.mockScanCalls().length, 2)

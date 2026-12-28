@@ -10,8 +10,8 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use futures_lite::future::{or, zip};
 use futures_lite::StreamExt as _;
-use zbus::zvariant::{OwnedValue, Value};
 use zbus::{Connection, MatchRule, MessageStream};
+use zbus::{OwnedVariant, Variant};
 
 use crate::reread::Rereads;
 
@@ -46,18 +46,18 @@ pub async fn follow(connection: &Connection, wakes: Sender<Wake>) {
         MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .sender(SESSION_NAME)
-            .and_then(|b| b.path(SESSION_PATH))
-            .and_then(|b| b.interface(SESSION_NAME))
-            .and_then(|b| b.member(member))
-            .map(|b| b.build())
+            .path(SESSION_PATH)
+            .interface(SESSION_NAME)
+            .member(member)
+            .build()
     };
     let connected = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(DEVICES_NAME)
-        .and_then(|b| b.path(DEVICES_PATH))
-        .and_then(|b| b.interface(NETWORK_INTERFACE))
-        .and_then(|b| b.member(CONNECTED))
-        .map(|b| b.build());
+        .path(DEVICES_PATH)
+        .interface(NETWORK_INTERFACE)
+        .member(CONNECTED)
+        .build();
     let each = |rule: zbus::Result<MatchRule<'static>>, wake: Wake| {
         let wakes = wakes.clone();
         async move {
@@ -102,8 +102,8 @@ pub async fn playing(connection: &Connection) -> bool {
 
 /// Whether one of Session1's running records is an app that is not frozen. The Steam client is none:
 /// it is never frozen (ADR-042), and its games have records of their own.
-fn plays(running: &[HashMap<String, OwnedValue>]) -> bool {
-    let is = |record: &HashMap<String, OwnedValue>, key: &str, value: Value<'_>| {
+fn plays(running: &[HashMap<String, OwnedVariant>]) -> bool {
+    let is = |record: &HashMap<String, OwnedVariant>, key: &str, value: Variant<'_>| {
         record.get(key).is_some_and(|v| **v == value)
     };
     running.iter().any(|record| {
@@ -165,8 +165,8 @@ mod tests {
     use futures_lite::future::{block_on, poll_once};
     use std::cell::{Cell, RefCell};
 
-    fn record(app: &str, parent: &str, frozen: bool) -> HashMap<String, OwnedValue> {
-        let own = |v: Value<'_>| OwnedValue::try_from(v).unwrap();
+    fn record(app: &str, parent: &str, frozen: bool) -> HashMap<String, OwnedVariant> {
+        let own = |v: Variant<'_>| OwnedVariant::try_from(v).unwrap();
         HashMap::from([
             ("app_id".to_owned(), own(app.into())),
             ("parent".to_owned(), own(parent.into())),

@@ -16,7 +16,7 @@ use ruya_saves::service::{AppView, Saves, Summary};
 use ruya_saves_format::answer::{SaveLine, Slot, Status as Word, Version};
 use ruya_saves_format::manifest::{Reason, SlotRecord};
 use ruya_saves_format::slot::SlotKind;
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 const FILE: &str = "org.ruyaos.Saves1.xml";
 
@@ -282,7 +282,7 @@ fn a_record_says_no_folder_and_no_name_in_the_store() {
     let served = records::game(&game(true), false, true);
     let texts = served
         .values()
-        .filter_map(|v: &OwnedValue| <&str>::try_from(&**v).ok());
+        .filter_map(|v: &OwnedVariant| <&str>::try_from(&**v).ok());
     assert!(texts.into_iter().all(|t| t != "main"), "the folder's name");
     let version = Version {
         version: "7-0123456789abcdef0123456789abcdef".into(),

@@ -23,6 +23,8 @@ import RuyaKit
 RomPage {
     id: page
 
+    shadeOnBand: true
+
     required property RomSettings settings
 
     title: qsTr("Import")
@@ -86,7 +88,7 @@ RomPage {
             objectName: "driveCaption"
             u: page.u
             visible: driveRow.visible && page.library.importProblem !== ""
-            text: page.importCaption(page.library.importProblem)
+            text: page.importCaption(page.library.importing)
         }
 
         GroupLabel {

@@ -10,8 +10,8 @@ use ruya_library::dbus::{Dict, LibraryIface, Sources, OBJECT_PATH};
 use ruya_library::views::{MAX_SYSTEMS, PAGES, SIZES, SORTS};
 use serde_json::{json, Value as Json};
 use zbus::export::serde::Serialize;
-use zbus::zvariant::{DynamicType, OwnedValue, Value};
 use zbus::{Connection, MessageStream};
+use zbus::{DynamicType, OwnedVariant, Variant};
 
 mod common;
 use common::{choice_files, served, signalled, Lister};
@@ -28,8 +28,8 @@ fn library(state: &Path) -> LibraryIface {
     })
 }
 
-fn owned(value: impl Into<Value<'static>>) -> OwnedValue {
-    OwnedValue::try_from(value.into()).unwrap()
+fn owned(value: impl Into<Variant<'static>>) -> OwnedVariant {
+    OwnedVariant::try_from(value.into()).unwrap()
 }
 
 /// The View record that `view` is in a case.
@@ -56,7 +56,7 @@ async fn call(
 async fn views(client: &Connection, profile: &str) -> (String, Json) {
     let reply = call(client, "GetViews", &(profile,)).await;
     let (status, views): (String, HashMap<String, Dict>) = reply.body().deserialize().unwrap();
-    let json = |(key, value): (String, OwnedValue)| match String::try_from(value.clone()) {
+    let json = |(key, value): (String, OwnedVariant)| match String::try_from(value.clone()) {
         Ok(text) => (key, json!(text)),
         Err(_) => (key, json!(Vec::<String>::try_from(value).unwrap())),
     };

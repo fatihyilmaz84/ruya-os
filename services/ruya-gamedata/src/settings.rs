@@ -29,7 +29,7 @@ use std::path::Path;
 use std::sync::{Mutex, RwLock};
 
 use ruya_jobs::table::{check_format, StateFile, StateRead, Unreadable};
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use crate::fsio::poisoned;
 use crate::status::Status;
@@ -64,9 +64,9 @@ pub enum Setting {
 impl Setting {
     /// `SetSetting(key, value)`: `InvalidArgument` for a key the record does not have and for a
     /// value of another type.
-    pub fn parse(key: &str, value: &Value<'_>) -> Result<Setting, Status> {
+    pub fn parse(key: &str, value: &Variant<'_>) -> Result<Setting, Status> {
         match (key, value) {
-            ("artwork", Value::Bool(b)) => Ok(Setting::Artwork(*b)),
+            ("artwork", Variant::Bool(b)) => Ok(Setting::Artwork(*b)),
             _ => Err(Status::InvalidArgument),
         }
     }
@@ -284,15 +284,15 @@ mod tests {
     #[test]
     fn set_setting_takes_a_known_key_with_a_value_of_its_type() {
         assert_eq!(
-            Setting::parse("artwork", &Value::Bool(false)),
+            Setting::parse("artwork", &Variant::Bool(false)),
             Ok(Setting::Artwork(false))
         );
         for (key, value) in [
-            ("artwork", Value::from("true")),
-            ("artwork", Value::U32(1)),
-            ("Artwork", Value::Bool(true)),
-            ("region", Value::Bool(true)),
-            ("", Value::Bool(true)),
+            ("artwork", Variant::from("true")),
+            ("artwork", Variant::U32(1)),
+            ("Artwork", Variant::Bool(true)),
+            ("region", Variant::Bool(true)),
+            ("", Variant::Bool(true)),
         ] {
             assert_eq!(
                 Setting::parse(key, &value),

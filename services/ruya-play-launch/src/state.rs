@@ -3,8 +3,8 @@
 //! (ADR-060: app-run reads the same file through it); here are the reads and writes through
 //! [`LaunchOs`] and the numbered sets the launcher keeps beside it.
 //!
-//! A file that cannot be read as format 1 counts as absent, which is the safe direction: an absent
-//! epoch is 0, so a prefix that exists is rebuilt with its saves kept, and setup steps run again.
+//! A file that cannot be read as format 1 counts as absent, which is the safe direction: without an
+//! epoch a prefix that exists is rebuilt with its saves kept, and setup steps run again.
 
 use crate::os::{AppSource, LaunchOs};
 pub use ruya_play_format::state::{

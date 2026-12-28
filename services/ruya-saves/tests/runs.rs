@@ -13,10 +13,10 @@ use ruya_saves::dbus::{SavesIface, Shared, OBJECT_PATH};
 use ruya_saves::service::Saves;
 use zbus::connection::{socket::Channel, Builder};
 use zbus::message::Type;
-use zbus::zvariant::{DynamicType, OwnedValue};
 use zbus::{Connection, MessageStream};
+use zbus::{DynamicType, OwnedVariant};
 
-type Dict = HashMap<String, OwnedValue>;
+type Dict = HashMap<String, OwnedVariant>;
 type Games = (String, u32, Vec<Dict>, Vec<Dict>, Dict);
 
 const APP: &str = "org.example.Game";
@@ -70,17 +70,11 @@ async fn pair_at(everyone: bool, clock: Clock) -> Pair {
     let guid = zbus::Guid::generate();
     let iface = SavesIface::new(Saves::new("0123456789abcdef".repeat(2)), everyone);
     let shared = iface.shared();
-    let end = |socket| {
-        Builder::authenticated_socket(socket, guid.clone())
-            .unwrap()
-            .p2p()
-    };
-    let service = end(here).serve_at(OBJECT_PATH, iface).unwrap().build();
+    let end = |socket| Builder::authenticated_socket(socket, guid.clone()).p2p();
+    let service = end(here).serve_at(OBJECT_PATH, iface).build();
     // The peer is the rest of the system too: what the service asks others is answered here.
-    let system = end(there)
-        .serve_at("/org/freedesktop/timedate1", clock)
-        .unwrap();
-    let system = system.serve_at("/org/ruyaos/Library1", Library).unwrap();
+    let system = end(there).serve_at("/org/freedesktop/timedate1", clock);
+    let system = system.serve_at("/org/ruyaos/Library1", Library);
     let (service, client) = zip(service, system.build()).await;
     let client = client.unwrap();
     Pair {
@@ -94,7 +88,7 @@ async fn pair_at(everyone: bool, clock: Clock) -> Pair {
 impl Pair {
     async fn call<T>(&self, member: &str, body: &(impl serde::Serialize + DynamicType)) -> T
     where
-        T: serde::de::DeserializeOwned + zbus::zvariant::Type,
+        T: serde::de::DeserializeOwned + zbus::Type,
     {
         let iface = Some("org.ruyaos.Saves1");
         let call = self

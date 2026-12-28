@@ -34,7 +34,7 @@ use ruya_jobs::pace::Pacer;
 use ruya_jobs::record::State;
 use ruya_saves_format::limits::{MAX_APPS, PROGRESS_CHARS, TITLE_CHARS};
 use ruya_saves_format::slot::valid_text;
-use zbus::zvariant::{OwnedValue, Str, Value};
+use zbus::{OwnedVariant, Str, Variant};
 
 use crate::builds::within_limit;
 use crate::capabilities::SAVES_MANAGE;
@@ -193,7 +193,7 @@ fn may_say(key: &str, text: &str) -> bool {
 
 /// `record` as the door serves it: rebuilt from `table` ([`served_record`]), without a string that breaks
 /// its rule ([`may_say`]).
-fn served(table: Table, record: impl IntoIterator<Item = (String, OwnedValue)>) -> SavesRecord {
+fn served(table: Table, record: impl IntoIterator<Item = (String, OwnedVariant)>) -> SavesRecord {
     let mut record: SavesRecord = served_record(table, record);
     record.retain(|key, value| value.text().is_none_or(|text| may_say(key, text)));
     record
@@ -207,13 +207,13 @@ fn served_all(table: Table, records: Vec<SavesRecord>) -> Vec<SavesRecord> {
 fn served_version(version: SavesRecord) -> SavesRecord {
     let mut version = served(VERSION_KEYS, version);
     if let Some(slots) = version.remove(SLOTS) {
-        // zvariant reads and makes a value of a hash map only.
-        let rebuilt = Vec::<HashMap<String, OwnedValue>>::try_from(slots)
+        // zbus reads and makes a value of a hash map only.
+        let rebuilt = Vec::<HashMap<String, OwnedVariant>>::try_from(slots)
             .ok()
             .and_then(|slots| {
                 let slots = slots.into_iter().map(|s| served(VERSION_SLOT_KEYS, s));
                 let slots: Vec<HashMap<_, _>> = slots.map(|s| s.into_iter().collect()).collect();
-                OwnedValue::try_from(Value::from(slots)).ok()
+                OwnedVariant::try_from(Variant::from(slots)).ok()
             });
         version.extend(rebuilt.map(|slots| (SLOTS.to_owned(), slots)));
     }
@@ -307,7 +307,7 @@ pub async fn list_games<S: Saves, N: AppNames>(
         app.remove(APP_NAME);
         let name = app.get("app").and_then(|v| known.get(v.text()?));
         if let Some(name) = name.filter(|name| may_say(APP_NAME, name)) {
-            let name = OwnedValue::from(Str::from(name.clone()));
+            let name = OwnedVariant::from(Str::from(name.clone()));
             app.insert(APP_NAME.to_owned(), name);
         }
     }
@@ -499,7 +499,7 @@ mod tests {
     use futures_lite::future::block_on;
     use ruya_jobs::pace::JOB_INTERVAL;
     use std::sync::Arc;
-    use zbus::zvariant::Signature;
+    use zbus::Signature;
 
     const SAVES: &str = "org.ruyaos.Saves";
 
@@ -507,8 +507,8 @@ mod tests {
         format!("{n:032x}")
     }
 
-    fn rec(entries: &[(&str, Value<'_>)]) -> SavesRecord {
-        let owned = |v: &Value<'_>| v.try_to_owned().expect("no fd");
+    fn rec(entries: &[(&str, Variant<'_>)]) -> SavesRecord {
+        let owned = |v: &Variant<'_>| v.try_to_owned().expect("no fd");
         let entries = entries.iter().map(|(k, v)| ((*k).to_owned(), owned(v)));
         entries.collect()
     }
@@ -859,14 +859,14 @@ mod tests {
     // ---- the records ----
 
     /// A value of the signature `sig`, whose text passes the rule of every string key.
-    fn sample(sig: &str) -> Value<'static> {
+    fn sample(sig: &str) -> Variant<'static> {
         match sig {
             "s" => "word".into(),
             "b" => true.into(),
             "u" => 7u32.into(),
             "t" => 7u64.into(),
             "x" => 7i64.into(),
-            "aa{sv}" => Value::from(vec![HashMap::from([("kind", Value::from("save"))])]),
+            "aa{sv}" => Variant::from(vec![HashMap::from([("kind", Variant::from("save"))])]),
             other => panic!("no sample of {other}"),
         }
     }
@@ -899,7 +899,7 @@ mod tests {
             assert_eq!(served(table, more), whole, "{name}: a key it lacks");
             for (key, sig) in table {
                 let other = if *sig == "s" {
-                    Value::from(1u32)
+                    Variant::from(1u32)
                 } else {
                     "/x".into()
                 };
@@ -950,12 +950,12 @@ mod tests {
     fn a_versions_slots_are_rebuilt_too() {
         let (t, apps) = setup(&[(1, SAVES, "1")]);
         let slot = HashMap::from([
-            ("kind", Value::from("save")),
-            ("title", Value::from("Two\nlines")),
-            ("size", Value::from(7u64)),
-            ("file", Value::from("/var/home/ruya-p1/x")),
+            ("kind", Variant::from("save")),
+            ("title", Variant::from("Two\nlines")),
+            ("size", Variant::from(7u64)),
+            ("file", Variant::from("/var/home/ruya-p1/x")),
         ]);
-        let version = rec(&[("id", id(5).into()), ("slots", Value::from(vec![slot]))]);
+        let version = rec(&[("id", id(5).into()), ("slots", Variant::from(vec![slot]))]);
         let damaged = rec(&[("id", id(6).into()), ("damaged", true.into())]);
         let saves = Fake::of(vec![version, damaged]);
         let (caller, game) = (apps[0].caller(), id(1));
@@ -968,11 +968,14 @@ mod tests {
             t.now,
         );
         let page = block_on(page).expect("listed");
-        let kept = HashMap::from([("kind", Value::from("save")), ("size", Value::from(7u64))]);
+        let kept = HashMap::from([
+            ("kind", Variant::from("save")),
+            ("size", Variant::from(7u64)),
+        ]);
         assert_eq!(
             page.records,
             [
-                rec(&[("id", id(5).into()), ("slots", Value::from(vec![kept]))]),
+                rec(&[("id", id(5).into()), ("slots", Variant::from(vec![kept]))]),
                 rec(&[("id", id(6).into()), ("damaged", true.into())])
             ]
         );

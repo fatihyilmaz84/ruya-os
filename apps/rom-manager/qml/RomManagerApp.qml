@@ -19,7 +19,8 @@ import RuyaPlatform
 //               place, a game). Every page is a RomPage: it has a `title`, its `hints` and `focusFirst()`
 //   hint bar    the kit's HintBar and HintShade: the page's hints, Back on a pushed page, Tabs always
 //
-// Keys. LB/RB (PageUp/PageDown) switch the tab and stop at the ends (no wrap), from the bar and from a page. Up
+// Keys. LB/RB (PageUp/PageDown) switch the tab and stop at the ends (no wrap), from the bar and from a page that does
+// not take them for itself (the lists that choose games jump with them, RomChoice). Up
 // that no item of a page took (its first row) goes to the tab pill, and Down from the pill returns to the item
 // the focus left (remembered here); a page with no focus stop rests the focus on the pill. Back pops a pushed page;
 // at a tab root it is accepted and does nothing (never a quit: the Guide is the way out, and it is the shell's:
@@ -55,10 +56,16 @@ FocusScope {
     property Item returnItem: null
 
     // What the buttons declare: the page's, Back when a page is pushed (never at a tab root), the tabs. A page with a
-    // dialog open (`modal`) says what the dialog's buttons do and nothing else: the dialog takes every key.
-    readonly property var declaredHints: page && page.modal ? page.hints : (page ? page.hints : []).concat(
-        pushed ? [{ action: "back", text: qsTr("Back") }] : [],
-        [{ actions: ["tabPrev", "tabNext"], text: qsTr("Tabs") }])
+    // dialog open (`modal`) says what the dialog's buttons do and nothing else: the dialog takes every key. A page that
+    // names LB and RB itself (a long list that they jump through, RomChoice) has them: the bar says no "Tabs" then.
+    readonly property var declaredHints: {
+        const own = page ? page.hints : []
+        if (page && page.modal)
+            return own
+        const taken = own.some(h => h.actions?.includes("tabNext"))
+        return own.concat(pushed ? [{ action: "back", text: qsTr("Back") }] : [],
+                          taken ? [] : [{ actions: ["tabPrev", "tabNext"], text: qsTr("Tabs") }])
+    }
     // What the hint bar shows: the declared list through the one resolver (ADR-054), as the shell's bar does. A dimmed
     // control under the focus (a header button, a settings row) drops A; a page never filters for it itself.
     readonly property var hints: ControlState.resolveHints(root.Window.activeFocusItem, declaredHints)
@@ -99,9 +106,13 @@ FocusScope {
         })
     }
 
+    // The tab whose pages are shown.
+    property int shownTab: 0
+
     // Shows the root page of a tab, dropping what was shown. `landing`: the focus goes to the page, else it stays
     // on the tab pill when it was there (LB/RB and Left/Right on the bar keep the player on the bar).
     function showTab(index, landing) {
+        shownTab = index
         const onPill = tabBar.activeFocus
         const old = stack
         returnItem = null
@@ -131,7 +142,7 @@ FocusScope {
 
     // Back: pops a pushed page and gives the focus to the page below; at a tab root nothing (accepted, no sound).
     function back() {
-        if (!pushed)
+        if (!pushed || page.guard?.ask(root.back))
             return
         Sfx.back()
         popTo(stack[stack.length - 1])
@@ -283,10 +294,16 @@ FocusScope {
     HintShade {
         id: hintShade
         objectName: "hintShade"
-        opacity: root.page && !root.page.shadeShown ? 0 : 1
+        // Under an open dialog too, whatever its page says: the hints it shows are the dialog's.
+        opacity: root.page && !root.page.shadeShown && !root.page.modal ? 0 : 1
         z: 29.5
         u: root.u
         marginY: root.marginY
+        // A dialog stands on the hint band, and the shade starts under it, so its foot is as bright as the rest (as the
+        // shell's): a sheet may reach to `spaceXs` over the bar (RomSheet), lower than the band's `spaceM`.
+        rise: root.page && root.page.modal ? (Theme.spaceXs - Theme.spaceM) * root.u
+              : root.page && root.page.shadeOnBand ? 0 : Theme.shadeRise(root.u)
+        Behavior on rise { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         hintBar: hintBar
     }
 
@@ -325,8 +342,14 @@ FocusScope {
         blurX: x
         blurY: y
         onCurrentIndexChanged: {
-            if (romLibrary.phase !== "loading")
-                root.showTab(currentIndex, false)
+            // Back to the tab that is shown: the pill, put back while its page asks.
+            if (romLibrary.phase === "loading" || (root.page && currentIndex === root.shownTab))
+                return
+            const wanted = currentIndex
+            if (root.page?.guard?.ask(() => tabBar.currentIndex = wanted))
+                currentIndex = root.shownTab
+            else
+                root.showTab(wanted, false)
         }
         onActiveFocusChanged: {
             if (!activeFocus)
@@ -337,11 +360,12 @@ FocusScope {
         onDownRequested: root.returnToPage()
     }
 
-    // Over everything, the tab bar and the hint bar too: where a page puts its dialog (RomPage.overlay).
+    // Where a page puts its dialog (RomPage.overlay): over the page and the tab bar, under the hint shade and the hint
+    // bar, which names the dialog's buttons (04 §3, the draw order: modals L3 at z 20, the hint bar at z 30).
     Item {
         id: dialogLayer
         objectName: "dialogLayer"
-        z: 40
+        z: 20
         anchors.fill: parent
     }
 
@@ -353,8 +377,7 @@ FocusScope {
             root.leaveToTab()
             event.accepted = true
         } else if (BackKey.isBackOrBackspace(event.key)) {
-            root.back()
-            event.accepted = true
+            ControlState.once(event, root.back)      // one press, one level
         }
     }
 

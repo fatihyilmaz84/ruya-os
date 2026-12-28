@@ -51,6 +51,7 @@ Item {
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             hooks.setLanguage("en")
+            hooks.setUiScale(1)
             Lifecycle.mockReset()
             RomsManage.mockReset()
             registerSpy.clear()
@@ -79,6 +80,203 @@ Item {
 
         function press(key) {
             keyClick(key)
+        }
+
+        // ---- the sheets and the hint bar (RUY-2343) ------------------------------------------------
+
+        readonly property string alpha: "a1000000000000000000000000000001"
+
+        // A running job of this profile: what Cancel import and Stop ask about.
+        function runningJob(kind) {
+            verify(RomsManage.mockFire("job-changed", { id: "j1", kind: kind, title: "SANDISK", location: "a".repeat(32), state: "running",
+                status: "", reason: "", phase: "copy", percent: 38, bytes_done: 1, bytes_total: 2, rate_bps: 0, eta_s: 300,
+                started: 1000, finished: 0, mine: true }))
+        }
+
+        function pushGame(app) {
+            app.page.pushRequested("game", { entryId: alpha, title: "Alpha Quest" })
+            tryVerify(() => app.stack.length === 2 && app.page.ready)
+            tryCompare(app.page.settings, "locationsLoaded", true)
+            return app.page
+        }
+
+        function pressOn(app, name) {
+            tryVerify(() => findChild(app, name) !== null && findChild(app, name).visible, 2000, name)
+            child(app, name).forceActiveFocus()
+            press(Qt.Key_Return)
+        }
+
+        function jobDialog(app, tab, kind, name) {
+            child(app, "tabBar").currentIndex = tab
+            runningJob(kind)
+            tryVerify(() => findChild(app.page, "jobRow") !== null && findChild(app.page, "jobRow").visible, 2000, "the job has its row")
+            findChild(app.page, "jobRow").forceActiveFocus()
+            press(Qt.Key_Return)
+            return child(app, name)
+        }
+
+        // The first file chosen, then the picker of its system.
+        function openNeedsPicker(app) {
+            pressOn(app, "needsRow")
+            tryVerify(() => app.pushed && app.page.rows !== undefined && app.page.rows.length > 0, 5000, "the files are read")
+            tryVerify(() => String(app.Window.activeFocusItem?.objectName).startsWith("needsRow_"))
+            press(Qt.Key_Return)
+            press(Qt.Key_Right)
+            press(Qt.Key_Return)
+            return child(app, "needsSheet")
+        }
+        function openNeedsQuestion(app) {
+            openNeedsPicker(app)
+            const question = child(app, "needsQuestion")
+            app.page.target = { id: "nes", name: "Nintendo Entertainment System" }     // asked for one file, so the card has its words
+            question.open(null)
+            return question
+        }
+
+        function openFiles(app) {
+            pushGame(app).openFiles()
+            return child(app, "gameFilesSheet")
+        }
+        function openFix(app) {
+            pushGame(app).openFix()
+            return child(app, "gameFixSheet")
+        }
+        function openKeyboard(app) {
+            const sheet = openFix(app)
+            sheet.openEntry("search")
+            return sheet
+        }
+        function openMoveOne(app) {
+            const page = pushGame(app)
+            page.openMove(child(app, "gameFact_stored"))
+            return child(app, "moveSheet")
+        }
+        // A place's "Move games…".
+        function openMovePage(app) {
+            child(app, "tabBar").currentIndex = 1
+            tryCompare(app.page.settings, "locationsLoaded", true)
+            pressOn(app, "place_internal")
+            tryVerify(() => app.stack.length === 2 && app.page.games !== undefined && app.page.games.loaded)
+            pressOn(app, "moveGames")
+            tryVerify(() => app.stack.length === 3 && app.page.choice !== undefined && app.page.games.loaded)
+            tryVerify(() => app.page.choice.list.activeFocus)
+            return app.page
+        }
+        // "Choose where" with five games chosen by hand.
+        function openMoveMany(app) {
+            const page = openMovePage(app)
+            for (let i = 1; i <= 5; ++i) {
+                page.choice.focusRow(i)
+                press(Qt.Key_Return)
+            }
+            compare(page.choice.chosenCount, 5)
+            press(Qt.Key_Right)
+            press(Qt.Key_Return)
+            return page.target
+        }
+        // Back with a game chosen by hand.
+        function openLeave(app) {
+            const page = openMovePage(app)
+            page.choice.focusRow(1)
+            press(Qt.Key_Return)
+            press(Qt.Key_Escape)
+            return child(app, "moveLeave")
+        }
+        function openCancelImport(app) {
+            return jobDialog(app, 2, "rom-import", "cancelDialog")
+        }
+        function openStopMove(app) {
+            return jobDialog(app, 1, "rom-move", "stopDialog")
+        }
+        function openArtworkCard(app) {
+            child(app, "tabBar").currentIndex = 3
+            pressOn(app, "deleteArtworkRow")
+            return child(app, "artworkDialog")
+        }
+
+        // Every sheet of the app: how it is opened, giving the item that says `modalHints`, and the glass it draws (none
+        // named: the card's own `panel`).
+        readonly property var sheets: [
+            { name: "files", panel: "textSheetPanel", open: openFiles },
+            { name: "fix", panel: "fixSheetPanel", open: openFix },
+            { name: "fix-keyboard", panel: "entryKeys", open: openKeyboard },
+            { name: "move-one", panel: "moveSheetPanel", open: openMoveOne },
+            { name: "move-many", panel: "moveSheetPanel", open: openMoveMany },
+            { name: "leave-list", panel: "", open: openLeave },
+            { name: "needs-picker", panel: "needsSheetPanel", open: openNeedsPicker, says: ["Select", "Jump", "Close"] },   // the page says them
+            { name: "needs-question", panel: "", open: openNeedsQuestion },
+            { name: "cancel-import", panel: "", open: openCancelImport },
+            { name: "stop-move", panel: "", open: openStopMove },
+            { name: "delete-artwork", panel: "", open: openArtworkCard }
+        ]
+
+        function test_every_sheet_is_under_the_hint_bar_data() {
+            const out = []
+            for (const sheet of sheets) {
+                out.push({ tag: sheet.name + "-1080", sheet: sheet, w: 1920, h: 1080, scale: 1 })
+                out.push({ tag: sheet.name + "-200", sheet: sheet, w: 1280, h: 720, scale: 2 })
+            }
+            return out
+        }
+
+        function test_every_sheet_is_under_the_hint_bar(data) {
+            hooks.setUiScale(data.scale)
+            const app = makeApp(data.w, data.h)
+            const sheet = data.sheet.open(app)
+            const said = () => data.sheet.says ?? (sheet.entryHints ?? sheet.modalHints).map(h => h.text)
+            // From the first moment, before it has faded in: the hints are the sheet's, none of the page's.
+            tryVerify(() => app.page.modal)
+            compare(hintTexts(app), said())
+            verify(hintTexts(app).indexOf("Tabs") < 0, "no hint of the frame")
+            const layer = child(app, "dialogLayer"), shade = child(app, "hintShade"), bar = child(app, "hintBar")
+            let top = sheet
+            while (top.parent && top.parent !== app)
+                top = top.parent
+            compare(top, layer, "the sheet is in the dialog layer")
+            verify(layer.z > child(app, "tabBar").z, "its scrim covers the tabs")
+            verify(layer.z < shade.z && shade.z < bar.z, "and not the hint bar")
+            tryCompare(sheet, "opacity", 1)
+            tryCompare(shade, "opacity", 1)
+            tryCompare(shade, "rise", (Theme.spaceXs - Theme.spaceM) * app.u)
+            compare(hintTexts(app), said())
+            const panel = data.sheet.panel === "" ? sheet.panel : child(sheet, data.sheet.panel)
+            const left = panel.mapToItem(app, 0, 0).x, right = panel.mapToItem(app, panel.width, 0).x
+            verify(left >= 0 && right <= app.width, "the sheet is on the screen: " + left + " to " + right)
+            tryVerify(() => panel.mapToItem(app, 0, panel.height).y <= shade.y + 0.5, 2000,
+                      "the sheet ends above the hint band: " + panel.mapToItem(app, 0, panel.height).y + " over " + shade.y)
+        }
+
+        // A card too tall for the band over the hint bar is scaled into it, its buttons clear of the hints.
+        function test_a_tall_card_keeps_above_the_bar() {
+            hooks.setUiScale(2)
+            const app = makeApp(1280, 720)
+            const card = openArtworkCard(app)
+            card.detail = "A long question. ".repeat(30)
+            const bar = child(app, "hintBar")
+            tryCompare(card, "opacity", 1)
+            tryVerify(() => card.confirmButton.mapToItem(app, 0, card.confirmButton.height).y < bar.y, 2000, "the buttons are over the bar")
+            tryVerify(() => card.panel.mapToItem(app, 0, card.panel.height).y <= bar.y, 2000, "and the card")
+        }
+
+        // A page that changes its state under an open dialog keeps the dialog's hints.
+        function test_a_dialog_keeps_its_hints_over_a_failed_page() {
+            const app = makeApp()
+            child(app, "tabBar").currentIndex = 3
+            pressOn(app, "deleteArtworkRow")
+            const said = hintTexts(app)
+            app.page.condition = "failed"
+            compare(hintTexts(app), said)
+        }
+
+        // A held Back pops one page (the repeats of the press do nothing).
+        function test_a_held_back_pops_one_page() {
+            const app = makeApp()
+            app.push("system", { systemId: "nes", title: "NES" })
+            app.push("game", { entryId: alpha, title: "Alpha Quest" })
+            tryVerify(() => app.stack.length === 3 && app.page.ready)
+            keySender.hold(host.Window.window, Qt.Key_Escape, 6)
+            compare(app.stack.length, 2, "one level for one press")
+            tryVerify(() => app.page.activeFocus, 2000, "the focus is on the page below")
         }
 
         // ---- the first run ------------------------------------------------------------------------
@@ -667,6 +865,29 @@ Item {
                     }
                     app.destroy()
                     wait(50)
+                }
+            }
+        }
+
+        // Every sheet under its own hints (RUY-2343): rommanager-sheet-<name>-<language>-<size>.png.
+        function test_zz_screenshots_of_the_sheets() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            for (const size of [{ w: 1920, h: 1080, tag: "1080", ui: 1 }, { w: 1280, h: 720, tag: "720", ui: 1 }, { w: 1920, h: 1080, tag: "1080-200", ui: 2 }]) {
+                for (const sheet of sheets) {
+                    for (const lang of ["en", "tr"]) {
+                        init()
+                        hooks.setLanguage(lang)
+                        hooks.setUiScale(size.ui)
+                        const app = makeApp(size.w, size.h)
+                        const item = sheet.open(app)
+                        tryCompare(item, "opacity", 1)
+                        tryCompare(child(app, "hintShade"), "rise", (Theme.spaceXs - Theme.spaceM) * app.u)
+                        wait(400)               // the focus glide, the sheet and the fills settle
+                        grabImage(app).save(shotsDir + "/rommanager-sheet-" + sheet.name + "-" + lang + "-" + size.tag + ".png")
+                        app.destroy()
+                        wait(50)
+                    }
                 }
             }
         }

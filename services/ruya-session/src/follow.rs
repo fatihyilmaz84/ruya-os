@@ -394,11 +394,15 @@ pub fn deliver(sink: &dyn Sink, event: UnitEvent, now: Instant) -> Delivered {
 /// `future`, but an error once `limit` has passed without its answer: every call on a user
 /// manager's connection is bounded so, and a manager (or a bridge) that does not answer drops the
 /// connection, and the watch falls back (RUY-1250 review).
+///
+/// `zbus::block_on`, never a plain one: what is built or awaited here runs on the calling thread's own runtime, not on
+/// the thread all the service's handlers share, which a `Freeze` or a launch holds for seconds (RUY-2409). It panics
+/// inside a handler, so only the watch's thread calls this.
 pub fn bounded<T>(
     limit: Duration,
     future: impl std::future::Future<Output = zbus::Result<T>>,
 ) -> zbus::Result<T> {
-    future::block_on(future::or(future, async {
+    zbus::block_on(future::or(future, async {
         async_io::Timer::after(limit).await;
         Err(zbus::Error::Failure(format!(
             "no answer in {} ms",
@@ -415,7 +419,7 @@ where
     S: Stream<Item = zbus::Result<Message>> + Unpin,
 {
     loop {
-        match future::block_on(future::poll_once(stream.next())) {
+        match zbus::block_on(future::poll_once(stream.next())) {
             None => return true,
             Some(Some(Ok(message))) => pending.extend(signal_of(&message)),
             Some(_) => return false,
@@ -627,7 +631,7 @@ impl UserWatch {
 /// inside that user's manager and its stdin/stdout are the bus connection. Built from a
 /// validated `ruya-<profile id>` user only. These are the arguments of `systemd-run` (the
 /// program, `BRIDGE_PROGRAM`); the caller builds zbus's typed `Unixexec` address from them. Not
-/// an address string: zbus 5.19 does not percent-decode `unixexec` arguments, so an escaped
+/// an address string: zbus 5.19 did not percent-decode `unixexec` arguments, so an escaped
 /// `--machine%3d...` reached `systemd-run` literally and the bridge ended at once ("Unexpected
 /// EOF during handshake", VM 0.0.59, lead-7).
 pub fn bridge_args(user: &str) -> Result<Vec<String>, String> {
@@ -725,7 +729,7 @@ pub fn parse_signal(message: &Message) -> Option<ManagerEvent> {
     let member = header.member()?.as_str();
     match member {
         "UnitNew" | "UnitRemoved" => {
-            let (unit, _path): (String, zbus::zvariant::OwnedObjectPath) =
+            let (unit, _path): (String, zbus::OwnedObjectPath) =
                 message.body().deserialize().ok()?;
             Some(if member == "UnitNew" {
                 ManagerEvent::New { unit }
@@ -737,7 +741,7 @@ pub fn parse_signal(message: &Message) -> Option<ManagerEvent> {
             let unit = unit_of_path(header.path()?.as_str())?;
             let (interface, changed, _invalidated): (
                 String,
-                std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+                std::collections::HashMap<String, zbus::OwnedVariant>,
                 Vec<String>,
             ) = message.body().deserialize().ok()?;
             if interface != "org.freedesktop.systemd1.Unit"
@@ -1334,26 +1338,26 @@ mod tests {
     fn props_signal(
         unit: &str,
         interface: &str,
-        props: HashMap<&str, zbus::zvariant::Value<'_>>,
+        props: HashMap<&str, zbus::Variant<'_>>,
     ) -> Message {
         Message::signal(
             unit_path(unit),
             "org.freedesktop.DBus.Properties",
             "PropertiesChanged",
         )
-        .and_then(|b| b.build(&(interface, props, Vec::<&str>::new())))
+        .build(&(interface, props, Vec::<&str>::new()))
         .unwrap_or_else(|e| panic!("{e}"))
     }
 
     #[test]
     fn the_signals_of_the_manager_are_read() {
-        use zbus::zvariant::Value;
+        use zbus::Variant;
         let m = props_signal(
             A,
             "org.freedesktop.systemd1.Service",
             HashMap::from([
-                ("ExecMainStatus", Value::from(3_i32)),
-                ("ExecMainCode", Value::from(1_i32)),
+                ("ExecMainStatus", Variant::from(3_i32)),
+                ("ExecMainCode", Variant::from(1_i32)),
             ]),
         );
         assert_eq!(
@@ -1371,7 +1375,7 @@ mod tests {
         let m = props_signal(
             A,
             "org.freedesktop.systemd1.Unit",
-            HashMap::from([("ActiveState", Value::from("inactive"))]),
+            HashMap::from([("ActiveState", Variant::from("inactive"))]),
         );
         assert_eq!(
             parse_signal(&m),
@@ -1387,7 +1391,7 @@ mod tests {
         let m = props_signal(
             A,
             "org.freedesktop.systemd1.Service",
-            HashMap::from([("StatusText", Value::from("instance=4242"))]),
+            HashMap::from([("StatusText", Variant::from("instance=4242"))]),
         );
         assert_eq!(
             parse_signal(&m),
@@ -1407,36 +1411,31 @@ mod tests {
             "org.freedesktop.systemd1.Manager",
             "UnitRemoved",
         )
-        .and_then(|b| {
-            b.build(&(
-                A,
-                zbus::zvariant::ObjectPath::try_from(unit_path(A).as_str())
-                    .unwrap_or_else(|e| panic!("{e}")),
-            ))
-        })
+        .build(&(
+            A,
+            zbus::ObjectPath::try_from(unit_path(A).as_str()).unwrap_or_else(|e| panic!("{e}")),
+        ))
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             parse_signal(&m),
             Some(ManagerEvent::Removed { unit: A.to_owned() })
         );
         let m = Message::signal("/org/freedesktop/systemd1", "x.Y", "UnitNew")
-            .and_then(|b| b.build(&()))
+            .build(&())
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(parse_signal(&m), None);
     }
 
     #[test]
     fn a_new_unit_and_its_timestamps_are_read_from_the_signals() {
-        use zbus::zvariant::{ObjectPath, Value};
+        use zbus::{ObjectPath, Variant};
         // UnitNew names the new unit (RUY-1250: a Flatpak scope is attached from it).
         let path = unit_path(SCOPE_A);
         let m = Message::signal("/org/freedesktop/systemd1", MANAGER, "UnitNew")
-            .and_then(|b| {
-                b.build(&(
-                    SCOPE_A,
-                    ObjectPath::try_from(path.as_str()).unwrap_or_else(|e| panic!("{e}")),
-                ))
-            })
+            .build(&(
+                SCOPE_A,
+                ObjectPath::try_from(path.as_str()).unwrap_or_else(|e| panic!("{e}")),
+            ))
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             parse_signal(&m),
@@ -1450,17 +1449,17 @@ mod tests {
             SCOPE_A,
             "org.freedesktop.systemd1.Unit",
             HashMap::from([
-                ("ActiveState", Value::from("active")),
+                ("ActiveState", Variant::from("active")),
                 // The start, not the activation (RUY-1481: a notify unit is active at READY).
                 (
                     "InactiveExitTimestamp",
-                    Value::from(1_700_000_001_250_000_u64),
+                    Variant::from(1_700_000_001_250_000_u64),
                 ),
                 (
                     "ActiveEnterTimestamp",
-                    Value::from(1_700_000_009_000_000_u64),
+                    Variant::from(1_700_000_009_000_000_u64),
                 ),
-                ("FreezerState", Value::from("frozen")),
+                ("FreezerState", Variant::from("frozen")),
             ]),
         );
         assert_eq!(
@@ -2390,6 +2389,62 @@ READY=1"
         );
     }
 
+    /// A handler that holds the service's shared thread until the test opens the gate, as `Freeze` does on
+    /// `systemctl`.
+    struct Held {
+        entered: std::sync::mpsc::Sender<()>,
+        gate: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    #[zbus::interface(name = "org.example.Held1")]
+    impl Held {
+        fn hold(&self) {
+            let _ = self.entered.send(());
+            let gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = gate.recv_timeout(Duration::from_secs(30));
+        }
+    }
+
+    /// The far end of the watch's connection: `Peer.Ping` is all it is asked.
+    struct Manager;
+
+    #[zbus::interface(name = "org.example.Manager1")]
+    impl Manager {}
+
+    #[test]
+    fn a_handler_that_blocks_does_not_stop_the_watch_s_connection() {
+        // RUY-2409: zbus 6 runs every connection built outside `zbus::block_on` on one thread.
+        use ruya_contract_test::pair::served;
+        const PATH: &str = "/org/example/Held1";
+        const NAME: &str = "org.example.Held1";
+        let limit = Duration::from_secs(5);
+        let (entered, is_held) = std::sync::mpsc::channel();
+        let (open, gate) = std::sync::mpsc::channel();
+        let gate = std::sync::Mutex::new(gate);
+        // The service's own connection, built as `main` builds it.
+        let (_service, shell) = future::block_on(served(PATH, Held { entered, gate }));
+        // The manager's, built as `UserLink::connect` builds it (its far end too: another process).
+        let (_manager, link) =
+            bounded(limit, async { Ok(served("/manager", Manager).await) }).unwrap();
+        let holding = std::thread::spawn(move || {
+            future::block_on(shell.call_method(None::<&str>, PATH, Some(NAME), "Hold", &()))
+        });
+        is_held.recv_timeout(limit).expect("the handler runs");
+        let answer = bounded(
+            limit,
+            link.call_method(
+                None::<&str>,
+                "/manager",
+                Some("org.freedesktop.DBus.Peer"),
+                "Ping",
+                &(),
+            ),
+        );
+        open.send(()).expect("the handler waits");
+        holding.join().expect("no panic").expect("answered");
+        answer.expect("answered while the handler was held");
+    }
+
     #[test]
     fn a_call_that_never_answers_drops_the_link_and_the_fallback_still_releases_the_held_end() {
         let (mut w, mut link, sink) =
@@ -2411,7 +2466,7 @@ READY=1"
     #[test]
     fn drain_takes_every_queued_signal_in_order_without_waiting() {
         use futures_lite::stream;
-        use zbus::zvariant::Value;
+        use zbus::Variant;
         // More than zbus's 64 a stream holds by default, and signals the watch does not read
         // (a job's) between them.
         let mut queued = Vec::new();
@@ -2420,10 +2475,10 @@ READY=1"
             queued.push(Ok(props_signal(
                 &unit,
                 "org.freedesktop.systemd1.Unit",
-                HashMap::from([("ActiveState", Value::from("active"))]),
+                HashMap::from([("ActiveState", Variant::from("active"))]),
             )));
             let job = Message::signal("/org/freedesktop/systemd1", MANAGER, "JobNew")
-                .and_then(|b| b.build(&()))
+                .build(&())
                 .unwrap_or_else(|e| panic!("{e}"));
             queued.push(Ok(job));
         }

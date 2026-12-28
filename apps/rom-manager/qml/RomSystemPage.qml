@@ -127,6 +127,7 @@ RomPage {
     RomEntries {
         id: entries
         systemId: page.systemId
+        shown: page.visible
         onListChanged: page.sync()
     }
 

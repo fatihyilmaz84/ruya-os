@@ -12,8 +12,8 @@ use zbus::interface;
 use zbus::message::Header;
 use zbus::names::BusName;
 use zbus::object_server::{InterfaceRef, SignalEmitter};
-use zbus::zvariant::{OwnedValue, Value};
 use zbus::Connection;
+use zbus::{OwnedVariant, Variant};
 
 use ruya_flatpak::Installation;
 use ruya_play_format::resolve::Override;
@@ -41,7 +41,7 @@ use crate::views::{LibraryView, Views};
 pub const BUS_NAME: &str = "org.ruyaos.Library1";
 pub const OBJECT_PATH: &str = "/org/ruyaos/Library1";
 
-pub type Dict = HashMap<String, OwnedValue>;
+pub type Dict = HashMap<String, OwnedVariant>;
 
 /// What a scan needs; shared with the thread that runs it.
 pub struct Sources {
@@ -992,7 +992,7 @@ pub async fn gamedata_page(
     offset: u32,
     limit: u32,
 ) -> Result<Vec<Dict>, String> {
-    let filter: HashMap<&str, Value<'_>> = HashMap::new();
+    let filter: HashMap<&str, Variant<'_>> = HashMap::new();
     let reply = connection
         .call_method(
             Some(GAMEDATA_NAME),
@@ -1022,10 +1022,10 @@ pub fn record(game: &Game) -> Dict {
         .map(|(n, i)| installation_record(i, n == game.preferred))
         .collect();
     let mut entries = item_entries(game.preferred(), &game.id, game.last_played(), game.added());
-    entries.push(("installations", Value::from(installations)));
-    entries.push(("confidence", Value::from(game.confidence.as_str())));
+    entries.push(("installations", Variant::from(installations)));
+    entries.push(("confidence", Variant::from(game.confidence.as_str())));
     if !game.suggestions.is_empty() {
-        entries.push(("suggestions", Value::from(game.suggestions.clone())));
+        entries.push(("suggestions", Variant::from(game.suggestions.clone())));
     }
     dict(entries)
 }
@@ -1033,23 +1033,23 @@ pub fn record(game: &Game) -> Dict {
 /// The `a{sv}` record of one installation of a game (public for the contract test).
 pub fn installation_record(item: &Item, preferred: bool) -> Dict {
     let mut entries = vec![
-        ("id", Value::from(item.id.clone())),
-        ("source", Value::from(item.source.as_str())),
-        ("launch", Value::from(item.launch.clone())),
-        ("available", Value::from(games::available(item))),
-        ("preferred", Value::from(preferred)),
+        ("id", Variant::from(item.id.clone())),
+        ("source", Variant::from(item.source.as_str())),
+        ("launch", Variant::from(item.launch.clone())),
+        ("available", Variant::from(games::available(item))),
+        ("preferred", Variant::from(preferred)),
     ];
     if let Some(play) = &item.play {
-        entries.push(("play", Value::from(true)));
+        entries.push(("play", Variant::from(true)));
         if let Some(runner) = &play.resolution.runner {
-            entries.push(("runner", Value::from(runner.clone())));
+            entries.push(("runner", Variant::from(runner.clone())));
         }
         if let Some(version) = &play.version {
-            entries.push(("version", Value::from(version.clone())));
+            entries.push(("version", Variant::from(version.clone())));
         }
     }
     if let Some(location) = item.rom.as_ref().and_then(|rom| rom.location.as_ref()) {
-        entries.push(("location", Value::from(location.clone())));
+        entries.push(("location", Variant::from(location.clone())));
     }
     dict(entries)
 }
@@ -1060,87 +1060,90 @@ fn item_entries(
     id: &str,
     last_played: i64,
     added: i64,
-) -> Vec<(&'static str, Value<'static>)> {
+) -> Vec<(&'static str, Variant<'static>)> {
     let art: HashMap<String, String> = item.art.iter().cloned().collect();
     let mut entries = vec![
-        ("id", Value::from(id.to_owned())),
-        ("kind", Value::from(item.kind.as_str())),
-        ("title", Value::from(item.title.clone())),
-        ("source", Value::from(item.source.as_str())),
-        ("launch", Value::from(item.launch.clone())),
-        ("art", Value::from(art)),
-        ("last_played", Value::from(last_played)),
-        ("added", Value::from(added)),
+        ("id", Variant::from(id.to_owned())),
+        ("kind", Variant::from(item.kind.as_str())),
+        ("title", Variant::from(item.title.clone())),
+        ("source", Variant::from(item.source.as_str())),
+        ("launch", Variant::from(item.launch.clone())),
+        ("art", Variant::from(art)),
+        ("last_played", Variant::from(last_played)),
+        ("added", Variant::from(added)),
     ];
     // A `.play` app adds its own keys; others have none of them (Library1 XML).
     if let Some(play) = &item.play {
-        entries.push(("play", Value::from(true)));
-        entries.push(("genres", Value::from(play.genres.clone())));
+        entries.push(("play", Variant::from(true)));
+        entries.push(("genres", Variant::from(play.genres.clone())));
         if let Some((min, max)) = play.players {
-            entries.push(("players", Value::from((min, max))));
+            entries.push(("players", Variant::from((min, max))));
         }
         if let Some(controller) = &play.controller {
-            entries.push(("controller", Value::from(controller.clone())));
+            entries.push(("controller", Variant::from(controller.clone())));
         }
         if !play.age_rating.is_empty() {
             let rating: HashMap<String, String> = play.age_rating.iter().cloned().collect();
-            entries.push(("age_rating", Value::from(rating)));
+            entries.push(("age_rating", Variant::from(rating)));
         }
         if let Some(tier) = &play.tier {
-            entries.push(("play_tier", Value::from(tier.clone())));
+            entries.push(("play_tier", Variant::from(tier.clone())));
         }
         if let Some(signer) = &play.signer {
-            entries.push(("play_signer", Value::from(signer.clone())));
+            entries.push(("play_signer", Variant::from(signer.clone())));
         }
         if let Some(key_id) = &play.signer_key_id {
-            entries.push(("play_signer_key_id", Value::from(key_id.clone())));
+            entries.push(("play_signer_key_id", Variant::from(key_id.clone())));
         }
         if !play.screenshots.is_empty() {
-            entries.push(("play_screenshots", Value::from(play.screenshots.clone())));
+            entries.push(("play_screenshots", Variant::from(play.screenshots.clone())));
         }
         entries.extend(resolution_entries(&play.resolution));
         // A port that needs the player's ROM (RUY-1985); none of these keys without requires.rom.
         if let Some(rom) = &play.requires_rom {
-            entries.push(("play_rom_system", Value::from(rom.need.system.clone())));
-            entries.push(("play_rom_system_name", Value::from(rom.system_name.clone())));
-            entries.push(("play_rom_name", Value::from(rom.name.clone())));
+            entries.push(("play_rom_system", Variant::from(rom.need.system.clone())));
+            entries.push((
+                "play_rom_system_name",
+                Variant::from(rom.system_name.clone()),
+            ));
+            entries.push(("play_rom_name", Variant::from(rom.name.clone())));
             if let Some(size) = rom.need.size() {
-                entries.push(("play_rom_size", Value::from(size)));
+                entries.push(("play_rom_size", Variant::from(size)));
             }
             if let Some(matches) = &rom.matches {
-                entries.push(("play_rom_matches", Value::from(matches.clone())));
+                entries.push(("play_rom_matches", Variant::from(matches.clone())));
                 let labels: HashMap<String, String> =
                     rom.match_labels.clone().into_iter().collect();
-                entries.push(("play_rom_match_labels", Value::from(labels)));
+                entries.push(("play_rom_match_labels", Variant::from(labels)));
             }
         }
     }
     // A ROM adds its own keys (RUY-144); others have none of them.
     if let Some(rom) = &item.rom {
-        entries.push(("rom_system", Value::from(rom.system.clone())));
-        entries.push(("rom_system_name", Value::from(rom.system_name.clone())));
+        entries.push(("rom_system", Variant::from(rom.system.clone())));
+        entries.push(("rom_system_name", Variant::from(rom.system_name.clone())));
         if let Some(region) = &rom.region {
-            entries.push(("rom_region", Value::from(region.clone())));
+            entries.push(("rom_region", Variant::from(region.clone())));
         }
-        entries.push(("rom_members", Value::from(rom.members)));
-        entries.push(("rom_discs", Value::from(rom.discs)));
-        entries.push(("rom_size", Value::from(rom.size)));
-        entries.push(("rom_ports", Value::from(rom.ports.clone())));
+        entries.push(("rom_members", Variant::from(rom.members)));
+        entries.push(("rom_discs", Variant::from(rom.discs)));
+        entries.push(("rom_size", Variant::from(rom.size)));
+        entries.push(("rom_ports", Variant::from(rom.ports.clone())));
     }
     entries
 }
 
-fn dict(entries: Vec<(&str, Value<'static>)>) -> Dict {
+fn dict(entries: Vec<(&str, Variant<'static>)>) -> Dict {
     entries
         .into_iter()
-        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .filter_map(|(k, v)| OwnedVariant::try_from(v).ok().map(|v| (k.to_owned(), v)))
         .collect()
 }
 
 /// The runner keys of a resolution: the item record's and `ResolveRunner`'s, one code path.
 /// `play_fallback` is there only when true, and only with a runner (Library1 XML).
-fn resolution_entries(r: &Resolution) -> Vec<(&'static str, Value<'static>)> {
-    let mut entries: Vec<(&'static str, Value<'static>)> = [
+fn resolution_entries(r: &Resolution) -> Vec<(&'static str, Variant<'static>)> {
+    let mut entries: Vec<(&'static str, Variant<'static>)> = [
         ("play_runner", &r.runner),
         ("play_runner_source", &r.runner_source),
         ("play_runner_tested", &r.runner_tested),
@@ -1148,10 +1151,10 @@ fn resolution_entries(r: &Resolution) -> Vec<(&'static str, Value<'static>)> {
         ("play_resolve_code", &r.resolve_code),
     ]
     .into_iter()
-    .filter_map(|(key, value)| value.as_ref().map(|v| (key, Value::from(v.clone()))))
+    .filter_map(|(key, value)| value.as_ref().map(|v| (key, Variant::from(v.clone()))))
     .collect();
     if r.fallback && r.runner.is_some() {
-        entries.push(("play_fallback", Value::from(true)));
+        entries.push(("play_fallback", Variant::from(true)));
     }
     entries
 }
@@ -1164,15 +1167,15 @@ pub fn resolution_record(r: &Resolution) -> Dict {
 /// The `a{sv}` record `PlayWithCandidates` serves for one candidate (public for the contract test).
 pub fn candidate_record(c: &CandidateChoice) -> Dict {
     let mut entries = vec![
-        ("app", Value::from(c.candidate.app.clone())),
-        ("name", Value::from(c.candidate.name.clone())),
-        ("kind", Value::from(c.candidate.kind.as_str())),
-        ("chosen", Value::from(c.chosen)),
-        ("default", Value::from(c.default.is_some())),
+        ("app", Variant::from(c.candidate.app.clone())),
+        ("name", Variant::from(c.candidate.name.clone())),
+        ("kind", Variant::from(c.candidate.kind.as_str())),
+        ("chosen", Variant::from(c.chosen)),
+        ("default", Variant::from(c.default.is_some())),
     ];
     // Only the default's record says where the default comes from (ADR-048 A17.2).
     if let Some(origin) = c.default {
-        entries.push(("origin", Value::from(origin.as_str())));
+        entries.push(("origin", Variant::from(origin.as_str())));
     }
     dict(entries)
 }
@@ -1181,26 +1184,26 @@ pub fn candidate_record(c: &CandidateChoice) -> Dict {
 pub fn home_record(home: &Home) -> Dict {
     let rows: Vec<(String, bool)> = home.rows.iter().map(|r| (r.id.clone(), r.hidden)).collect();
     dict(vec![
-        ("rows", Value::from(rows)),
-        ("pinned", Value::from(home.pinned.clone())),
-        ("hidden", Value::from(home.hidden.clone())),
+        ("rows", Variant::from(rows)),
+        ("pinned", Variant::from(home.pinned.clone())),
+        ("hidden", Variant::from(home.hidden.clone())),
     ])
 }
 
 /// The `a{sv}` record `GetViews` serves for one page (public for the contract test).
 pub fn view_record(view: &LibraryView) -> Dict {
     dict(vec![
-        ("source", Value::from(view.source.clone())),
-        ("system", Value::from(view.system.clone())),
-        ("query", Value::from(view.query.clone())),
-        ("sort", Value::from(view.sort.clone())),
-        ("size", Value::from(view.size.clone())),
+        ("source", Variant::from(view.source.clone())),
+        ("system", Variant::from(view.system.clone())),
+        ("query", Variant::from(view.query.clone())),
+        ("sort", Variant::from(view.sort.clone())),
+        ("size", Variant::from(view.size.clone())),
     ])
 }
 
 /// The view that the View record `record` of a caller says; a key it has not has its default.
 fn view_from(record: &Dict) -> Result<LibraryView, Status> {
-    fn read<T: TryFrom<OwnedValue>>(value: &OwnedValue) -> Result<T, Status> {
+    fn read<T: TryFrom<OwnedVariant>>(value: &OwnedVariant) -> Result<T, Status> {
         let value = value.try_clone().map_err(|_| Status::Failed)?;
         T::try_from(value).map_err(|_| Status::Invalid)
     }
@@ -1221,15 +1224,15 @@ fn view_from(record: &Dict) -> Result<LibraryView, Status> {
 /// The `a{sv}` record `ListRunners` serves for one runner (public for the contract test).
 pub fn runner_record(r: &Runner) -> Dict {
     let mut entries = vec![
-        ("family", Value::from(r.family.clone())),
-        ("kind", Value::from(r.kind.clone())),
-        ("version", Value::from(r.version.clone())),
+        ("family", Variant::from(r.family.clone())),
+        ("kind", Variant::from(r.kind.clone())),
+        ("version", Variant::from(r.version.clone())),
     ];
     if let Some(licence) = &r.licence {
-        entries.push(("licence", Value::from(licence.clone())));
+        entries.push(("licence", Variant::from(licence.clone())));
     }
     if let Some(url) = &r.source_url {
-        entries.push(("source_url", Value::from(url.clone())));
+        entries.push(("source_url", Variant::from(url.clone())));
     }
     dict(entries)
 }

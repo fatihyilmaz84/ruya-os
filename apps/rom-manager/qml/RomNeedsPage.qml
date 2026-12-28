@@ -37,13 +37,16 @@ RomPage {
     onRetried: entries.reload()
     headOpacity: choice.titleGoes ? 0 : 1
     hintShade: false                // the line under the footer stands just over the hint bar
-    modal: sheet.shown
+    guard: leaveCard
+    modal: sheet.shown || leaveCard.shown
     readyHints: {
+        if (leaveCard.shown)
+            return leaveCard.modalHints
         if (question.shown)
             return question.modalHints
         if (sheet.shown)
             return [{ action: "accept", text: qsTr("Select") },
-                    { actions: ["tabPrev", "tabNext"], text: qsTr("Jump", "The hint for LB and RB in the list of systems: to the next group or letter") },
+                    systems.jumpHint,
                     { action: "back", text: qsTr("Close") }]
         return choice.hints
     }
@@ -150,7 +153,8 @@ RomPage {
     // The system the player picked, and the one files went to last.
     property var target: ({ id: "", name: "" })
     property string filedUnder: ""
-    // What the last answer said: { filed, failed, away, copies, name, refusal, deleted }; null when there is nothing to say.
+    // What the last answer said: { filed, failed, away, copies, name, refusal, taken, deleted }; null when there is nothing to
+    // say (`taken`: the refusal is what became of a Delete the door had taken).
     property var result: null
 
     readonly property string oneStays: qsTr("It can't be moved back to this list.")
@@ -235,7 +239,7 @@ RomPage {
         if (result === null)
             return [resting]
         if (result.refusal !== "")
-            return [refusalCaption(result.refusal)]
+            return [requestCaption({ problem: result.refusal, taken: result.taken })]
         if (result.deleted > 0)
             return [qsTr("%Ln file(s) deleted.", "", result.deleted)]
         const parts = []
@@ -282,7 +286,7 @@ RomPage {
                 page.settings.notAdmin = true
             const refusal = status === "ok" || status === "cancelled" ? "" : status
             if (refusal !== "" || page.deleted > 0)
-                page.result = { filed: 0, failed: 0, away: 0, copies: 0, name: "", deleted: page.deleted, refusal: refusal }
+                page.result = { filed: 0, failed: 0, away: 0, copies: 0, name: "", deleted: page.deleted, refusal: refusal, taken: removal.request.taken }
             page.land(status === "ok" ? null : choice.secondButton)
         }
     }
@@ -368,5 +372,15 @@ RomPage {
             systems.openAt(page.target.id)
             page.file()
         }
+    }
+
+    RomLeaveCard {
+        id: leaveCard
+        objectName: "needsLeave"
+        parent: page.overlay ?? page
+        anchors.fill: parent
+        u: page.u
+        list: choice
+        detail: qsTr("%Ln file(s) chosen. If you leave, this choice is lost.", "", said)
     }
 }

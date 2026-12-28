@@ -38,17 +38,26 @@ source scripts/lib-diskguard.sh
 ruya_disk_guard
 
 type="${1:-qcow2}"
+# Only these three: bootc-image-builder also takes other names for an installer (`iso`), and an
+# installer built without image/bib/iso-kickstart.toml erases every drive of the computer (RUY-2404).
+case "${type}" in
+    qcow2 | raw | anaconda-iso) ;;
+    *)
+        echo "make-disk.sh: unknown type '${type}' (qcow2, raw or anaconda-iso)" >&2
+        exit 1
+        ;;
+esac
 image="${IMAGE:-localhost/ruyaos:dev}"
 bib="${BIB_IMAGE:-quay.io/centos-bootc/bootc-image-builder:latest}"
 
 choose_config   # before anything slow or visible: fail fast
 mkdir -p output
-# The installer ISO also gets its own kickstart (image/bib/iso-kickstart.toml: use the whole disk
-# for /, which Anaconda's autopart does not), appended to the chosen config in a scratch copy.
+# The installer ISO also gets its own kickstart (image/bib/iso-kickstart.toml: one chosen drive, all
+# of it for /), appended to the chosen config in a scratch copy.
 if [[ "${type}" == "anaconda-iso" ]]; then
     python3 scripts/bib-iso-config.py "$config_file" image/bib/iso-kickstart.toml output/bib-iso-config.toml
     config_file=output/bib-iso-config.toml
-    echo "config: + image/bib/iso-kickstart.toml (whole-disk root)"
+    echo "config: + image/bib/iso-kickstart.toml (one chosen drive, whole-drive root)"
 fi
 config_args=(-v "$PWD/$config_file:/config.toml:ro")
 

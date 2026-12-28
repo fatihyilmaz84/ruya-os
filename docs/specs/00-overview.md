@@ -27,7 +27,7 @@ RuyaOS is an immutable, image-based Linux OS for living-room PCs. It boots strai
 - Gaming: Steam (Proton) and RetroArch are **separate apps** too (owner, 2026-11-06), not part of the first MVP. The MVP proves the gaming building blocks with a sample Flatpak game: launch, controller input, the Guide overlay over the running game, audio routing, and save locations that survive an OS update.
 
 ### Later / stretch
-SDK and public developer programme, optical media, HDMI-CEC, HDR/VRR, cloud saves, parental controls UI, web-app runtime, custom "console bundle" format (the `.play` package: ADR-014 *Accepted, spike first; parked*, [`05-play-packages.md`](05-play-packages.md), epic T-228).
+SDK and public developer programme, optical media, HDMI-CEC, HDR/VRR, cloud saves, parental controls UI, web-app runtime. (The custom "console bundle" format once listed here is the `.play` package, and it is built: ADR-014, [`05-play-packages.md`](05-play-packages.md), whose head says what is not.)
 
 ### Explicit non-goals
 - Our own sandbox, package manager or display protocol.
@@ -129,7 +129,7 @@ Wayland has no gamepad protocol, so games read evdev/hidraw directly. **Recommen
 - The PIN is a profile lock, checked by `ruya-profiles` (argon2id hash, 5 attempts then exponential back-off). It is a security boundary only together with full-disk encryption (01 §3.4).
 
 ### ADR-005 — Application format — *Accepted (2026-10-22)*
-**Flatpak is the only third-party format.** Console-specific metadata uses **AppStream** (localized name/description, screenshots, categories, OARS content rating, `<supports><control>gamepad</control>`), plus a small set of `x-ruya-*` custom keys (hero art, logo, background art, launch hints). Sources are Flatpak remotes: Official (ours, signed), Community (Flathub, filtered to gamepad-capable apps by default), Developer. A custom `.cbundle` archive is deferred until a concrete need appears. If one does, it will be a Flatpak bundle plus artwork, not a new runtime. *See ADR-014 (Accepted, parked): the `.play` container.*
+**Flatpak is the only third-party format.** Console-specific metadata uses **AppStream** (localized name/description, screenshots, categories, OARS content rating, `<supports><control>gamepad</control>`), plus a small set of `x-ruya-*` custom keys (hero art, logo, background art, launch hints). Sources are Flatpak remotes: Official (ours, signed), Community (Flathub, filtered to gamepad-capable apps by default), Developer. The one bundle of our own is the `.play` package: a container the console installs as a Flatpak app with its art and policy, not a new runtime. *See ADR-014 and [`05-play-packages.md`](05-play-packages.md): built, [experimental until the first release](05-play-packages.md).*
 
 ### ADR-006 — OS updates — *Accepted*
 bootc images signed with cosign, served from an OCI registry, verified via `containers-policy.json`. greenboot health checks give automatic rollback. Channels are tags (`stable`, `beta`, `dev`). Details are in 01 §4.
@@ -399,6 +399,24 @@ Consequences: lint-kit-boundary rules (g) and (i) change; the 6.12.2 NOTE in `vm
 
 **Consequences.** New service and bus policy (T-352); mock and sample harness for developers (T-353); API level (T-351); lint (T-350); the app-facing parts of T-245, T-246, T-279, T-304, T-306 and T-266 are re-seated behind `Platform1`, and `GameData1` becomes an internal service reached through it; ADR-015 (Accepted with this ADR, owner, 2026-11-08) puts the client bindings in the `org.ruyaos.Platform` runtime extension. Detail and the task audit: [`docs/developers/api-surface.md`](../developers/api-surface.md).
 
+**Amendment: who is playing (`Platform1.Players`) - *Accepted (owner, 2026-12-26: what a game may see and that it asks; details architect, 2026-12-27; planned: RUY-2362, RUY-2363)*.**
+
+*Context.* A game wants to greet its players. Profiles stay tier A. The tier-B rule "an app sees only its own data and the active profile's" has no room for players 2 to 4, who are other profiles (ADR-017).
+
+*Decision.*
+1. **New tier-B capability "Players", read-only.** For each seated player a game gets the seat number, whether the seat's controller is away, "Player <n>" and the profile's colour, without asking. After that person's yes it also gets their player name, avatar picture and an ID made for this game.
+2. **The one exception to "the active profile's only"**: people seated in this session, only while seated, each by their own answer. Nobody else's existence is told.
+3. **Never public, unchanged:** the console name, role, whether a PIN exists, the profile id, unseated profiles, the controller's id, and every write. Without a player name the game sees "Player <n>", never the console name.
+4. **Consent** is the key `player.profile`, ask while unset, stored per (person's profile, app) and bound to the app's build and maker (ADR-064). The person answers on their own controller. The signed-in player never answers for another. A guest is never asked and stays "Player <n>".
+5. **One question per person per run of the app.** A stored no is never asked again; Settings > Privacy changes it.
+6. **The ID** is the first 16 bytes, as 32 lowercase hex digits, of SHA-256 over a random 32-byte key of the profile, a fixed label and the app id. The keys live in ruya-platform's 0700 state folder, are never sent or logged, are not in a save backup, and end with the profile (ADR-062).
+7. **Sources.** ruya-platform reads `Profiles1.ListLooks` (id, role, guest, player name, avatar, colour) and `Input1.ListPlayers`, and follows `Input1.PlayersChanged`. It loses `ListProfiles` and `ListGuests`. The picture goes out as PNG bytes, never a path.
+8. **An own photo later** is not covered by a yes given for a built-in avatar: it needs its own yes.
+
+*Why this holds with a malicious app.* It cannot name a profile, only a seat. It cannot answer the card: the card is the shell's, and the app's virtual pads are neutral under an overlay. Refused, unset and guest look the same in the record. It can ask once per person per run. It cannot compute another app's ID. What remains: two games a person said yes to can match name and picture, and what a game has learned cannot be taken back.
+
+*Rejected.* The shell pushing the players into the door; a file per profile; launch variables; the signed-in player answering for all; a random ID stored per app (a reinstall would lose the person).
+
 ### ADR-023 — Per-profile Wayland sockets: made by the compositor, one per profile user, closed by mode and ACL; each client mapped to a profile by its peer uid — *Accepted (lead, 2026-11-09, T-164)*
 **Question.** An app runs as its profile's Unix user (ADR-004), but the compositor (`ruya-shell`) listened only on `ruya-0` in its own 0700 runtime directory, so a profile's app found no display (Dell, 2026-11-08: SuperTuxKart ended with "No available video device"). Where does a profile's socket live, who makes it, how does the sandbox see it, and how does the compositor know whose window a client is?
 
@@ -452,7 +470,7 @@ A per-game switch forces Xbox 360 for a game that handles the other families bad
 
 **Owner answers (2026-11-10).** Codecs: ship them as other gaming distributions do (Bazzite, a Fedora Atomic image like ours, ships the RPM Fusion codecs; CachyOS and SteamOS ship full FFmpeg); if T-381 finds a reason we cannot, make them one easy download. Source: mirror the exact sources of every shipped GE-Proton release and link them in About. A legal look before any public release stays on the release checklist. **Original questions (kept):** (1) Licences: GE-Proton bundles Wine and vkd3d-proton (LGPL: a source offer for what we ship), DXVK (zlib) and more; the full list and the notice in About. (2) **Codecs:** GE-Proton ships media playback pieces (GStreamer with FFmpeg/libav for H.264, AAC and others) that Fedora leaves out for patent reasons; ship as is, strip them, or ship them as an optional extension. (3) The Steam default: Steam is a separate Store app (§2); setting its default tool edits Steam's own config once at install.
 
-**Consequences.** Tasks T-381 (spike, lead), T-382 (preinstall and update), T-383 (Steam default), T-384 (developer chapter and sample), T-385 (the runner catalogue and per-game choice). The `.play` epic (T-228) stays parked; T-244 (the Wine runner pack) becomes part of T-385's catalogue.
+**Consequences.** Tasks T-381 (spike, lead), T-382 (preinstall and update), T-383 (Steam default), T-384 (developer chapter and sample), T-385 (the runner catalogue and per-game choice). The `.play` epic (T-228) stays parked *(superseded: started 2026-11-17 and built, ADR-014)*; T-244 (the Wine runner pack) becomes part of T-385's catalogue.
 
 ### ADR-026 — Downloads: one job record in Store1 and Update1, one manager in the shell, no new service — *Accepted (lead, 2026-11-09; owner request: "a download manager: current downloads, speeds, actions, stats")*
 **Question.** The console downloads through two root services: `ruya-store` (Flatpak installs and updates, later runner extensions and `.play` imports) and `ruya-update` (the OS image through bootc). Both report only a percent; nothing can be cancelled, paused or reordered, and nothing is counted. The owner wants one place to see and act on all of it.
@@ -787,7 +805,7 @@ Rejected: SIGSTOP of a subtree, and child cgroups inside a Flatpak scope (we do 
 - **A8 (point 2, layout and ids).** System ids match `[a-z0-9_]{1,32}` and come from one data file, `/usr/share/ruyaos/systems.toml` (id, display name, libretro database name, BIOS needs). They are used in folders, keys, `x-ruya-systems` and `requires.rom.system`. Internal storage is `/var/lib/ruyaos/roms/<system>/<entry-id>/<member files, original names>`. A drive's copy goes to `RuyaOS/ROMs/` with the same layout; this replaces 03:75 and 03:235. In-place locations index plain files only; an archive is imported, unpacked. The Library item id is `rom:<entry-id>`. The entry id is opaque and stable across moves (from `ruya-ids`). `x-ruya-systems` stays in AppStream: it is catalogue data the Store filters on before install and it grants nothing, so ADR-046's split holds.
 - **A9 (consequences).** 03:241's Phase 5 RetroArch criterion becomes "a sample emulator app plays a public-domain ROM through the ROM door". The build order is gamedata + door + sample, then the picker, then the ROM Manager. **Owner decision (2026-11-28, RUY-1314): the sample is a tiny first-party CHIP-8 emulator (CC0, about 400 lines) with a CC0 test ROM written in `samples/` and a `chip8` system (`.ch8`) in `systems.toml`; it plays the ROM through the door, with a controller and a save. "Ships no ROMs" (ADR-020 (6), ADR-039 (4)) keeps meaning no third-party ROMs, BIOS or game data: the samples' own CC0 test ROM is the one exception, and it never reaches the image.**
 
-**Owner decisions (2026-11-24, RUY-1151).** (a) **No BIOS in the OS:** "the apps should provide them for themself; we should only focus on roms". The collection holds no BIOS, there is no `bios.<system>` scope or key, `systems.toml` has no BIOS needs, and the ROM Manager and the shell show no BIOS rows, badges or warnings; import leaves BIOS files on the drive with the other files that are not games; an emulator gets its BIOS through the file chooser portal like any file. (b) Identification: **libretro-database**, fetched as data, licence checked before a public release. (c) Artwork and metadata: **libretro-thumbnails** first (no account or key); a richer source is a later owner decision. (d) **Anyone but a guest imports; only an admin deletes, moves or changes locations and the artwork setting** (`ruya-gamedata` checks the active profile's role on those calls). (e) Child profiles see the whole collection until parental controls exist (T-212 adds the rating hook). (f) Confirmed: **one shared collection, no per-profile ROMs**; preferences per profile.
+**Owner decisions (2026-11-24, RUY-1151).** (a) **No BIOS in the OS** (replaced by the owner on 2026-12-28: the player's own BIOS files may be in the collection, for arcade sets first, A43.4, and later for all systems, RUY-2438, which decides how; until those are built the text below is what the code does. RuyaOS still ships and downloads none)**:** "the apps should provide them for themself; we should only focus on roms". The collection holds no BIOS, there is no `bios.<system>` scope or key, `systems.toml` has no BIOS needs, and the ROM Manager and the shell show no BIOS rows, badges or warnings; import leaves BIOS files on the drive with the other files that are not games; an emulator gets its BIOS through the file chooser portal like any file. (b) Identification: **libretro-database**, fetched as data, licence checked before a public release. (c) Artwork and metadata: **libretro-thumbnails** first (no account or key); a richer source is a later owner decision. (d) **Anyone but a guest imports; only an admin deletes, moves or changes locations and the artwork setting** (`ruya-gamedata` checks the active profile's role on those calls). (e) Child profiles see the whole collection until parental controls exist (T-212 adds the rating hook). (f) Confirmed: **one shared collection, no per-profile ROMs**; preferences per profile.
 
 **A10 — the fd door as built (*Accepted (architect, 2026-11-28, audit lead-55; confirms the RUY-1152 spike with changes; wins over A3, A4, A6 and A8 where they differ*).**
 1. **Read-only view** (*amended: Accepted (architect, 2026-11-29), lead-57 measurement on image 0.0.111: under `RestrictSUIDSGID=yes` systemd's seccomp filter answers openat2 with ENOSYS by design, because it cannot read openat2's mode*). ruya-gamedata's unit binds the collection read-only into its own namespace (`BindReadOnlyPaths=/var/lib/ruyaos/roms:/run/ruya-gamedata/ro`) and keeps all of its hardening, `RestrictSUIDSGID` included. Every fd it hands out is opened below that view's root with ruya-fs's one confined walk, never with openat2. A member's path is a list of plain names (`..`, `.`, empty and absolute names are refused before any open). Each folder is opened from the one above with `openat(O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)`, and the member with `openat(O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_NOCTTY|O_CLOEXEC)`. Every fd so opened, the member's included, must report the view root's mount id (`statx` `STATX_MNT_ID_UNIQUE`; missing means refused), so no other mount is crossed, a bind of the same filesystem included. Then point 2's rule runs on the member's fd. No service uses openat2; a lint enforces it. In-place locations, when they exist, use the same walk with the location's view as the root. Only the mover writes, through the StateDirectory path.
@@ -1572,6 +1590,50 @@ Consequences: exFAT, FAT and NTFS drives only. Whoever holds the drive can chang
       - *Nobody knows* what is open after ruya-platform restarted: HeldOpen is empty then, and GameData1 drops the marks that one made. So such a move is not refused. The game that runs loses nothing, as its files stay open; a mark nobody could end would keep a game where it is until the next start of the console.
       - `unavailable` also when none of the games can be moved now (CountMove's `entries` 0).
 
+**A43. Arcade sets: the zip stays whole** (answers RUY-1887; amends A10.6, A11.6, A11.7, A16.6, A20.1, A20.4, A28.3 and ADR-039 amendment 2; wins where they differ). *Accepted (architect, 2026-12-28)*
+
+*Context.* An arcade game is a zip of chip dumps that the emulator needs whole, under its set name (`outrun.zip`). The import unpacks every zip. A zip's own sha1 changes when it is zipped again.
+
+1. **The list.** `ruya-romfetch` fetches one more file from libretro-database (CC-BY-SA-4.0, fetched and never shipped, attributed as A14.2 says): `metadat/mame/MAME 2016 XML (Arcade Only).xml`.
+   - It becomes a bounded set table: set name, title, parent, BIOS, device sets, source file, each ROM's size and CRC32, each CHD's sha1.
+   - The parser streams and expands no entity except XML's five. Source at most 64 MiB, 65,536 sets, 262,144 ROM rows, table 16 MiB. The request has its own time limit.
+   - It is fetched once, when a scan first meets a zip that looks like a set (point 3), and only with the artwork setting on. Nothing about the files is sent.
+2. **A known set.** A zip is a set when both hold: its name without `.zip` is a set in the table, and at least half of its files match, by size and CRC32, ROMs of that set, its parent, its clones or the sets it needs. The helper reads this from the zip's directory, at scan and at import, before the unpack rule. The table reaches it as a read-only descriptor. The name alone never decides.
+3. **Not sure.** A zip looks like a set when its name is `[a-z0-9_]{1,16}`, it holds no set descriptor and no file that is a game by its extension, it does not hold exactly one Unchecked file, and its files are not all `.wav` (samples).
+   - If the table does not know it, or there is no table, the scan counts it in one row of its own: "N zip files may be arcade games". The row is off by default.
+   - The player answers once per import. Yes files them whole under `arcade`, titled by set name. No leaves them on the drive.
+   - When the table arrives later, the helper's `check` looks at them again and gives them their title and system.
+4. **Whole and refused.** A set is filed as the zip that arrived.
+   - The helper still reads every file in it (A11.5's limits, the CRC check). Damage refuses the set.
+   - A 7z set is refused as `set-7z` until the helper can write it as a zip. Samples stay on the drive.
+   - BIOS and device sets that arcade games need are imported with the games (owner, 2026-12-28, RUY-2437). They are never listed as games, and an app gets one only together with a game that needs it (point 7). Until RUY-2433 is built they stay on the drive.
+5. **Identity.** A set's sha1 is the SHA-1 of this text: `ruya-set-1`, the set name, then the distinct lines `rom <sha1>` (one per non-empty file, of its unpacked bytes) and `chd <sha1>` (point 8), sorted, each line ending in LF.
+   - It is the record's `hashes.sha1`, so `rom.<sha1>`, the `hash` scope and `requires.rom` `dumps[].sha1` name a set with no new field. `members` keep the zip file's own sha1.
+   - Zipping again, or renaming files inside, changes nothing. One function computes it, for the helper and for `ruya-pack rom-hash <zip>`.
+   - The index also keeps the set name and a second hash over the CRC32 and size lines, so a scan can predict duplicates.
+   - *Residual:* the mover confirms the zip's bytes, but the set's identity is the helper's word, because gamedata opens no archive. A wrong one can only hand an app other bytes the player imported, read only.
+6. **Duplicates and versions.** Same identity: a duplicate. Same set name with other contents (split and non-merged, or another MAME version): both stay, and the import deletes nothing. A merged set is one entry, its parent's game; its clones are not listed. A clone in its own zip is its own game.
+7. **What a set needs.** The table names a set's parent, BIOS and devices. `OpenRom` of a set returns its own files first, then those of the needed sets the collection has, looked up at that moment, so import order does not matter.
+   - If two entries have a needed name, the newest is taken.
+   - The one consent for the game covers them, read only, because the game cannot run without them. They do not appear in the app's `ListRoms`. The held-open record names them, so Delete and Eject see them.
+   - A missing parent is shown in the ROM Manager ("Needs <title>") and does not block Play.
+8. **CHDs.** A `.chd` belongs to a set when its folder has the set's name and its header's sha1 is one the table lists for that set. It becomes a member after the zip. A CHD in an `OpenRom` answer belongs to the last zip before it. Until this is built, a set whose table row has a CHD is refused as `set-needs-disc`.
+9. **Names the emulator expects.** A set is always given to a program as links, never as `/proc/self/fd/N`: `<folder>/<set>.zip` and `<folder>/<set>/<disc>.chd`. This holds for `${rom}` and for `ruya_rom_materialise_set()`. `${rom}` is the first link.
+10. **Systems.** A system follows the emulator that plays it, so Play with never offers one that cannot, and `roms.<system>` gives an app only its own games. The new rows are `arcade` (everything else), `model3` and `atomiswave`.
+    - `naomi` and `naomi2` keep their ids, lose "(discs)" in their names, and hold sets and discs.
+    - `systems.toml` gains `sets = { bios = [...], sources = [...] }`. The BIOS decides first, then the source file, else `arcade`. A set can only be moved to a system with `sets`.
+11. **MAME or FBNeo.** The player is never asked. The contents decide, and the emulator finds its ROMs by CRC32. The console says "not sure", never a version number.
+12. **Titles and art.** The title is the list's. Art is asked by that title from libretro-thumbnails `MAME`. Many titles have no picture yet.
+13. **Later.** ScummVM and DOS games are folders. Points 5, 7 and 9 can carry them (one identity over the contents, handed over as links), but recognising a folder and its many files needs its own amendment. PICO-8 is not a set: it is one file, a `signed_extensions` case. None of them holds arcade up.
+
+*Reasons.* Measured on the lists of 2026-12-28: point 2's rule accepts 5,994 of the 6,073 FBNeo sets whose name the 2016 list has, and 5,992 of 6,071 as split sets. FBNeo's other 2,209 names (mostly newer sets and hacks, from a sample) land in "not sure".
+
+*Rejected.*
+- Shipping a list in the image: a licence question, and it goes stale.
+- Building one complete zip at import: it changes the player's file and needs the parent first.
+- One `arcade` system for every emulator: Supermodel would be offered for OutRun.
+- An identity from CRC32 alone: it is easy to forge, and `requires.rom` pins exact bytes today.
+
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
 **Context.** A root service with `dumpable=0` still has root children: after `execve` they are dumpable, live in its mount namespace and are readable through `/proc/<pid>/root` by any root peer whose capability set is a superset (ruya-play, ruya-store). `ruya-profiles` runs `useradd`, `userdel`, `loginctl` and `getent` as children (`accounts.rs`, `process.rs`), so hiding the store directory with `InaccessiblePaths` in other units is one layer, not the boundary (RUY-1130, security invariant: PIN hashes never leave `ruya-profiles`).
@@ -1955,3 +2017,113 @@ Amends ADR-028's Rejected list by the owner's answer of 2026-12-23: a player's i
 **Rejected.** One shared folder: two writers, and one emulator's bug damages the other's save. Automatic sync at each save: it needs both apps' state while one runs.
 
 **Consequences.** Only emulators that use the slot format and a listed raw format take part; the first is `sram`.
+
+### ADR-069 — A profile's look has two homes — *Accepted (architect, 2026-12-27; planned: RUY-74, RUY-931)*
+
+*Context.* Name, avatar and colour are needed by services; wallpaper and theme only by the shell. DeviceSettings is per device, with one per-profile map (the performance overlay).
+
+*Decision.* (1) Player name, avatar and colour are in ruya-profiles' record. (2) Wallpaper, dim, theme and the performance overlay are in one shell-owned store, `ProfileSettings`, keyed by profile id, the only place for per-profile shell settings. (3) DeviceSettings keeps the console's wallpaper and theme for the picker, the lock screen, boot, guests and new profiles (the owner confirms the picker's look in RUY-2356). (4) A temporary guest's choices live in memory. (5) The store drops ids that are gone, by ADR-062's rule. (6) `ui.json` carries each profile's own theme; its sound theme stays the console's (amends ADR-015 A4.5's context and the schema's "every value is the console's").
+
+*Rejected.* Profiles1 for wallpaper and theme: a slider would rewrite the PIN file, and no service needs them. One map per setting in DeviceSettings.
+
+### ADR-070 — Only `ruya-drive-format` erases a drive, and it checks the PIN itself — *Accepted (architect, 2026-12-27; RUY-56 review); to be built*
+
+*Context.* Formatting needs an admin and the PIN. `ruya-devices` runs as `ruya-shell`, the same user as the shell. If polkit allowed that user udisks2's `modify-device`, any code of that user could erase a drive without the PIN. On a console started from USB it could also change the system disk's partitions. Over D-Bus there is also a gap between the last look at the drive and udisks opening it.
+
+*Decision.*
+1. `ruya-shell` gets no udisks2 `modify-device*` action. Mount, eject and power-off stay as they are. udisks2 and `ruya-devices` keep listing, mounting and unmounting.
+2. `ruya-drive-format@.service` is socket-activated (ADR-022 decision 4's socket pattern, `ruya-seqpacket`).
+   - The socket is `0660 root:ruya-shell`. The peer must be the `ruya-shell` uid. One format runs at a time.
+   - It runs as the system user `ruya-drives` with an empty capability set and no network.
+   - `DevicePolicy=closed` with only the `sd` and `mmc` block classes.
+   - A udev rule gives group `ruya-drives` to USB disks and SD cards only. The user is not in group `disk`, so internal disks stay closed to it.
+3. It is not bus-less: it must ask Profiles1 itself. `method_callers` gets exactly `ListProfiles`, `Properties.Get` and `VerifyAdmin` for `ruya-drives`. It owns no name and follows no signal.
+4. The request holds the device number, `diskseq`, size, filesystem, label, admin id and PIN. It never holds a path. Everything `ruya-devices` says is a claim that the helper checks again.
+5. One connection is one approval for one drive:
+   - The helper opens the disk, compares `diskseq` and size on that descriptor, applies the admin rule, and asks for the PIN last. It answers `accepted` or the refusal with attempts and wait.
+   - `ruya-devices` unmounts through udisks2 and sends `go`. A closed connection or no `go` in time means nothing was written.
+   - The helper then opens the disk exclusively (`O_EXCL`). The kernel refuses while any partition is mounted, used as swap or held, in any mount namespace. That refusal, not a list of mounts, protects the running system.
+6. The first descriptor stays open to the end, and every later open goes through it. It holds the block-device lock (`flock`) while writing, so udev and udisks2 do not probe a half-made drive.
+7. The helper clears the old signatures first, so no tool reads the old contents. `sfdisk` writes the table and `mkfs.exfat` makes the filesystem, both as children in the same sandbox. Neither path nor option comes from the caller.
+8. It reports `erased` false before its first write and true from then on, and at the end the new UUID. `ruya-devices` waits, with a limit, until udisks2 shows that UUID, then mounts it.
+
+*Consequences.*
+- `Devices1.Storage` does not change for the shell.
+- A compromised shell can still use a PIN it saw typed, format for an active admin who has no PIN, and delete files on FAT, exFAT and NTFS sticks it has mounted. It can no longer erase a drive without the approval.
+- On a console started from USB the udev group includes the system disk. Point 5 protects it from a request, not from a taken-over helper. That start is a test configuration today; the installer work (Phase 6) must settle it.
+- Cost: one small crate, one user, one udev rule, one baseline row, three bus lines.
+
+*Rejected.*
+- `UDISKS_SYSTEM=1` alone: it leaves the PIN bypass and the race.
+- Root: it could call every admin method on the bus.
+- Group `disk`: it opens the system disk.
+- The rule with a written limit: there is an affordable boundary.
+
+### ADR-071 — Storage drives: the console owns whole internal drives, one service keeps the list — *Accepted (architect, 2026-12-27; owner decision of the same day); to be built in RUY-2385 to RUY-2403*
+
+*Context.* The owner wants an admin to use a second or third internal drive for ROMs, `.play` packages and Store games, chosen at install. Today internal disks are never mounted, ADR-070 keeps the eraser out of them, and every service assumes one Flatpak installation. `ruya-devices` runs as `ruya-shell`, so it may not decide what is mounted executable.
+
+*Decision.*
+1. **What it is.** A storage drive is a whole internal disk that RuyaOS erased and set up: GPT, one partition with RuyaOS's own type GUID (`75494720-88c0-4794-821b-fe31c915e6c1`), XFS with reflinks.
+   - The file system is made 64 MiB smaller than its partition. XFS cannot shrink, and LUKS needs that room to be added in place later.
+   - A drive with data is never used without erasing it. The one exception is a drive RuyaOS set up itself (point 9).
+   - "Internal" means: not removable, not USB or SD, and no parent device the kernel calls removable (Thunderbolt). Everything else is refused in this version.
+2. **Identity.** Each drive has a 32-hex id, in the console's list and in `ruyaos-storage.json` on the drive.
+   - The list also holds the partition UUID, the file system UUID, the disk's serial or WWN, and `encrypted` (false today).
+   - A drive is mounted only when all of them match and the disk is internal. The marker is compared after the mount and before anything is announced. Any difference gives state `different`, and nothing on the drive is used.
+   - A drive on the list has the same trust as the console's own unencrypted disk. Whoever opens the case can change both.
+3. **Encryption** follows the system disk: when Phase 6 encrypts that one, storage drives get LUKS2 sealed to the same TPM. Until then none is offered. A key file beside an unencrypted system would protect nothing.
+4. **Who erases.** `ruya-drive-format` (ADR-070) stays the only eraser, with the same protocol, `diskseq` check, `O_EXCL` and own PIN check. Its request gains `use`: `stick` (removable, exFAT) or `storage` (internal, XFS). The helper decides the disk's class itself.
+   - ADR-070 point 2 is amended. The udev rule gives group `ruya-drives` to a disk only when a small root program, run by udev, has shown that nothing of `/`, `/sysroot`, `/var`, `/boot`, the ESP, the disk the firmware started from, or a swap is on it, also through dm, LUKS and RAID. Not knowing means no group.
+   - So the system's disk is closed by the kernel, also to a taken-over helper and also when the console starts from USB.
+   - The helper repeats that check, and `O_EXCL` refuses a disk any part of which is in use.
+5. **One owner of the list: `ruya-storage`, `org.ruyaos.Storage1`,** a system service.
+   - It runs as root with `CAP_CHOWN` only and no network. It has PID 1 make the mounts (transient mount units). Whoever may ask PID 1 for that is as good as root, so the service stays small, parses nothing from a drive but the bounded marker, and takes no path or option from a caller.
+   - It drives the set-up. The shell calls `Prepare` with the admin and the PIN, the helper checks them, and only the UUID the helper reports is entered in the list. A compromised shell cannot enter a drive.
+   - `Use` and `Release` need an admin and the PIN too, checked with `VerifyAdmin`. `SetDefault` and `Rename` need an admin and no PIN: they lose nothing, and a second PIN right after a set-up teaches people to type it without reading.
+6. **The contract.** `ListDrives` gives `id`, `name`, `disk`, `state` (`ready`, `read-only`, `missing`, `different`, `damaged`), `size`, `free`, `default`.
+   - "Full" is no state: `free` leaves out a 2 GiB reserve.
+   - Health stays Devices1's (SMART), joined by `disk`.
+   - The console itself is `internal`, GameData1's word, in every contract.
+   - Other calls: `ListCandidates` (with what is on each disk), `Prepare`, `Use`, `Rename`, `SetDefault`, `Release`, a job record and `DrivesChanged`. No path is on the bus.
+7. **Mounting.** `/var/lib/ruyaos/drives/<id>`, options `nosuid,nodev`, plus `noexec` until apps can be installed there (D9).
+   - No fstab line and no unit that boot depends on. `ruya-storage` starts early, mounts what is there and says ready after at most 5 s; a later drive is announced when it comes.
+   - store, play, gamedata and library are ordered after it and never require it. A missing, slow or broken drive delays or fails no boot and no greenboot check.
+   - Nothing is repaired without asking.
+   - The root folder gets its SELinux label at set-up and new files inherit it. A `context=` mount is not used.
+8. **What is on it.** `flatpak/` (root), `roms/` (0700, `ruya-gamedata`), `play-work/` (root), later `steam/<profile>/`. Saves, profiles, settings, runtimes, the ROM index and the device key stay on the console (ADR-020).
+9. **A drive from before a reinstall or from another console** is recognised by its partition type and offered as "Set up again (erase)" or "Keep the ROMs".
+   - Keeping needs an admin. Its ROMs are checked and filed by the existing check job.
+   - Its apps are removed and never run. The deployed metadata of a Flatpak decides its sandbox, so files another system could write are not trusted.
+10. **Flatpak.** One installation per drive, `ruya-<id>`. Its file in `/etc/flatpak/installations.d` exists only while the drive is mounted, and leftovers go at start. So nothing writes into an empty mount folder, and an update never sees a missing drive.
+    - `ruya_flatpak` reads the installations from there; no caller builds a path.
+    - An app id is in one installation only. An install that finds it elsewhere, also on a missing drive, is refused with `elsewhere`.
+    - Runtimes are installed on the console first, so an app on a drive never brings its own copy.
+    - An update goes where the app is. A missing drive's apps are skipped and said so.
+11. **A missing drive's titles** stay in the Library as unavailable, and in `InstalledApps` with `present` false. Records, choices, permissions and saves of such an app are never cleaned up. "Forget its games" is an explicit act.
+12. **Choosing the drive.** With one place nothing is shown. With two or more, each install surface has one row, "Install to: <drive>, <free>", with the console's default chosen, so A still installs at once. A choice holds for that install only.
+    - The default is set in Settings > Storage and starts as the console. It is never changed silently: without room, or with the drive missing, the row says so and offers the places that have room.
+    - The place is fixed when the job is queued. Whoever may install may choose; only an admin sets the default.
+    - The Store page, the package page and the shell's import sheet (also for the ROM Manager) use one component.
+13. **Moving.** Copy whole, verify, switch the record, then remove the source: ADR-048 A42.8's rule.
+    - ROMs keep their mover. Apps are pulled as the same OSTree commit, so ADR-064's choices stay valid.
+    - Refused while the title runs, updates or is held. While it moves it cannot start.
+    - A journal names the one valid copy at every step. After a power cut the start removes the other one.
+    - Only the current build moves; the kept older one is dropped, and the card says so.
+14. **Taking a drive out of use.** "Move everything back" (refused before it starts when there is no room), or "Leave it". Then unmount and forget. Nothing is erased.
+    - A drive whose SMART fails, or that turned read-only, takes no installs. When it is the default it stays the setting, and the row says "Takes no new games" (point 12: never changed silently). Its games still start, and the shell offers to move them off: what fits, last played first, with the number that stays behind said before it starts. A move off a drive that cannot be written ends when the record points to the new copy; the old one is left where it is and never counts again.
+    - An OS update does not touch the list. A factory reset (RUY-15) must name the drives and ask.
+15. **USB drives** keep A42 for ROMs: a folder on the player's own drive, owned by gamedata. They share only the id form and the shell's presentation. A USB games drive (RUY-139) will be a second class of storage drive in `Storage1`, with the owner's verification before the first start.
+
+*Consequences.* One service, one contract, one more use of the helper. A42.2 is amended: a storage drive is a location by itself, without AddLocation. ADR-056 stands: the collection keeps one owner.
+
+*Rejected.*
+- exFAT: no owners, modes or links, so no Flatpak.
+- ext4 or btrfs: no gain over the console's own XFS; ext4 has no reflinks, which `.play`'s commit needs.
+- A partition beside Windows: a partition editor and a boot risk for little.
+- `ruya-devices` as the owner: a compromised shell would decide what is mounted executable.
+- fstab or enabled mount units: boot would depend on a drive.
+- Group `disk` or a root eraser: both open the system disk.
+- Each service with its own list: four truths about one drive.
+- One LVM or btrfs pool: one broken drive loses everything, and the owner wants to choose.
+- Asking at every install: a question that is nearly always answered the same way.

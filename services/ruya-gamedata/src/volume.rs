@@ -28,7 +28,7 @@ use std::path::{Component, Path};
 
 use crate::index::Place;
 use ruya_fs::mountinfo::parse_mountinfo;
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 /// The folder Devices1 (udisks, as ruya-shell) mounts the removable volumes in.
 pub const MEDIA_DIR: &str = "/run/media/ruya-shell";
@@ -96,19 +96,19 @@ pub struct Volume {
     pub mount_point: String,
 }
 
-fn text(record: &HashMap<String, OwnedValue>, key: &str) -> Option<String> {
+fn text(record: &HashMap<String, OwnedVariant>, key: &str) -> Option<String> {
     record
         .get(key)
         .and_then(|v| <&str>::try_from(&**v).ok())
         .map(str::to_owned)
 }
 
-fn flag(record: &HashMap<String, OwnedValue>, key: &str) -> Option<bool> {
+fn flag(record: &HashMap<String, OwnedVariant>, key: &str) -> Option<bool> {
     record.get(key).and_then(|v| bool::try_from(&**v).ok())
 }
 
 /// The number of a key Devices1 gives as `x`; `None` for a negative one too.
-fn count(record: &HashMap<String, OwnedValue>, key: &str) -> Option<u64> {
+fn count(record: &HashMap<String, OwnedVariant>, key: &str) -> Option<u64> {
     let number = record.get(key).and_then(|v| i64::try_from(&**v).ok())?;
     u64::try_from(number).ok()
 }
@@ -116,7 +116,7 @@ fn count(record: &HashMap<String, OwnedValue>, key: &str) -> Option<u64> {
 impl Volume {
     /// The volume of one record; `None` when a key the service reads is missing or of another
     /// type (such a volume is never importable).
-    pub fn of(record: &HashMap<String, OwnedValue>) -> Option<Volume> {
+    pub fn of(record: &HashMap<String, OwnedVariant>) -> Option<Volume> {
         Some(Volume {
             id: text(record, "id")?,
             fs_uuid: text(record, "fs_uuid").unwrap_or_default(),
@@ -167,7 +167,7 @@ impl Volume {
 }
 
 /// The volumes of a `ListVolumes` answer the service can read (a record it cannot is left out).
-pub fn volumes_of(records: &[HashMap<String, OwnedValue>]) -> Vec<Volume> {
+pub fn volumes_of(records: &[HashMap<String, OwnedVariant>]) -> Vec<Volume> {
     records.iter().filter_map(Volume::of).collect()
 }
 
@@ -311,25 +311,25 @@ pub fn device_of(path: &Path) -> io::Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
     fn record(
         id: &str,
         removable: bool,
         mounted: bool,
         point: &str,
-    ) -> HashMap<String, OwnedValue> {
-        let pairs: [(&str, Value<'static>); 6] = [
-            ("id", Value::from(id.to_owned())),
-            ("label", Value::from("STICK")),
-            ("removable", Value::from(removable)),
-            ("mounted", Value::from(mounted)),
-            ("mount_point", Value::from(point.to_owned())),
-            ("filesystem", Value::from("vfat")),
+    ) -> HashMap<String, OwnedVariant> {
+        let pairs: [(&str, Variant<'static>); 6] = [
+            ("id", Variant::from(id.to_owned())),
+            ("label", Variant::from("STICK")),
+            ("removable", Variant::from(removable)),
+            ("mounted", Variant::from(mounted)),
+            ("mount_point", Variant::from(point.to_owned())),
+            ("filesystem", Variant::from("vfat")),
         ];
         pairs
             .into_iter()
-            .map(|(k, v)| (k.to_owned(), OwnedValue::try_from(v).unwrap()))
+            .map(|(k, v)| (k.to_owned(), OwnedVariant::try_from(v).unwrap()))
             .collect()
     }
 
@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn a_volume_is_found_by_id_and_availability_follows_the_records() {
         let mut broken = record("v3", true, true, "/run/media/ruya-shell/C");
-        broken.insert("mounted".into(), OwnedValue::from(1u32));
+        broken.insert("mounted".into(), OwnedVariant::from(1u32));
         let records = vec![
             record("v1", false, true, "/var/home"),
             record("v2", true, true, "/run/media/ruya-shell/B"),
@@ -414,13 +414,13 @@ mod tests {
     /// A size that is missing, negative or of another type is not known; the volume is used all the same.
     #[test]
     fn a_volumes_size_is_devices1s() {
-        let size = |value: Option<Value<'static>>| {
+        let size = |value: Option<Variant<'static>>| {
             let mut r = record("v1", true, true, "/run/media/ruya-shell/STICK");
-            r.extend(value.map(|v| ("size_bytes".to_owned(), OwnedValue::try_from(v).unwrap())));
+            r.extend(value.map(|v| ("size_bytes".to_owned(), OwnedVariant::try_from(v).unwrap())));
             Volume::of(&r).unwrap().size
         };
-        assert_eq!(size(Some(Value::from(64_000_000_000i64))), 64_000_000_000);
-        for unknown in [None, Some(Value::from(-1i64)), Some(Value::from("64"))] {
+        assert_eq!(size(Some(Variant::from(64_000_000_000i64))), 64_000_000_000);
+        for unknown in [None, Some(Variant::from(-1i64)), Some(Variant::from("64"))] {
             assert_eq!(size(unknown), 0);
         }
     }

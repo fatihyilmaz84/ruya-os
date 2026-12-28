@@ -2,7 +2,7 @@
 
 How to run your game on a RuyaOS machine, watch what it does, break it on purpose, and fix the usual problems. Most of this is plain Flatpak and systemd; the RuyaOS parts are where things live and how the console starts and stops your game.
 
-*Checked against the code as of 2026-11-06; "Testing the Platform API off the console" as of 2026-11-23 (RUY-158). Items marked **planned** are not built yet.*
+*Checked against the code as of 2026-11-06; "Testing the Platform API off the console" as of 2026-11-23 (RUY-158); the controller and sound rows of "Common problems" as of 2026-12-27. Items marked **planned** are not built yet.*
 
 ## Get a dev machine
 
@@ -178,8 +178,8 @@ You answer a request as the player would, without a shell: `$mock answer once 00
 | `Launch` answers `invalid` | The app id is not a valid Flatpak id |
 | `AppExited` with `launch-failed` or `crashed` right after start | Read the journal. If the unit's journal says `no instance id`, `malformed instance id` or `instance scope not active`, the console stopped the run because it could not identify it (`launch-failed`, not the app's fault). A frequent cause is no display: the app lacks `--socket=wayland` (an X11-only app gets a private X server: the journal of its unit says `ruya-session x11: <id> runs on display :N`, or why it did not start), or the journal says `ruya-session x11: the X11 bridge stopped: ...` (the X11 bridge, the satellite or its Xwayland, died under the running app; the app ends `crashed` even when it exited 0), or its window came while its profile was not the signed-in one (the shell's journal says `ruya-compositor: refused ... of uid N`). A `.play` whose launcher stopped before the game for a reason the player can act on (a failed setup step, a `${rom}` that got no ROM; [the list](play-packages.md#when-your-game-does-not-start)) ends `launch-failed` with a `LaunchFailed` signal naming its code just before, and the unit's journal says `<id> could not start: <code>` (ADR-060) |
 | No window, no picture | The same causes: the app lacks `--socket=wayland`, or its profile is not the signed-in one (look for `ruya-compositor: refused` in the shell's journal) |
-| The game does not see the controller | Not built for profile games yet (B-006): [Controller input](controller-input.md) |
-| No sound | Not built for profile games yet (B-007): [Audio and video](audio-and-video.md) |
+| The game does not see the controller | The controller has not joined as a player, or your game does not open pads that arrive later (hot-plug): [Controller input](controller-input.md) |
+| No sound | The app lacks `--socket=pulseaudio`, or it asks for PipeWire's own API, which profile apps are not offered: [Audio and video](audio-and-video.md) |
 | Install fails with `missing-runtime` | The machine is offline or cannot reach Flathub; the runtime is fetched on install |
 | Install or update ends `refused` | Your app asks for a folder and one below it, or for more than an app's override may hold; the journal of `ruya-store` names it. See [Permissions and sandbox](permissions-and-sandbox.md) |
 | Install fails with `signature` | The remote is unsigned or its key is wrong; see [Publishing](publishing.md) |

@@ -7,11 +7,14 @@
 # checks; then (T-184) a second 96 MiB stick with three partitions, two exFAT and one ext2: every
 # partition is listed with the same "drive", the ext2 one stays unmounted, one VolumeAdded per
 # partition, and Eject of one partition takes the whole drive off. Finally systemd-analyze security.
+# -Format (RUY-56): before that, the service formats that stick, refuses what it must, and formats a blank one. Not in the
+# VM queue: the console cannot erase a drive before it has ruya-drive-format (ADR-070), so these steps fail until then.
 # Exits 0 when every step passed.
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [int]$Port = 4444,
     [int]$SshPort = 2222,
+    [switch]$Format,
     [string]$Key = (Join-Path $env:USERPROFILE ".ssh\ruyaos_dev")
 )
 $ErrorActionPreference = "Continue"
@@ -36,6 +39,8 @@ $image = Join-Path $outDir "stick.img"
 New-StickImage $image 64MB
 $image2 = Join-Path $outDir "stick2.img"
 
+& ssh @ssh -p $SshPort root@127.0.0.1 "mkdir -p /root/lib" | Out-Null
+& scp @ssh -P $SshPort (Join-Path $PSScriptRoot "lib\vm-wait.sh") "root@127.0.0.1:/root/lib/" | Out-Null
 & scp @ssh -P $SshPort (Join-Path $PSScriptRoot "vm-storage-check.sh") "root@127.0.0.1:/root/" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "scp failed: is the VM running (smoke-test.ps1 -Keep)?" }
 
@@ -78,6 +83,22 @@ Write-Host "== host: hot-plug the partitioned stick"
 Send-Monitor (Get-StickAttachCommands $image2 "stick2" "stick1")
 Step "mplugged"
 Step "meject"
+
+# RUY-56: the service formats the stick with three partitions, refuses what it must, and formats a blank one.
+if ($Format) {
+    Write-Host "== host: detach the partitioned stick and hot-plug it again"
+    Send-Monitor (Get-StickDetachCommands "stick2")
+    Step "gone"
+    Send-Monitor (Get-StickAttachCommands $image2 "stick2" "stick1")
+    Step "fmtservice"
+    Step "fmtrefuse"
+    Write-Host "== host: detach it, attach a blank one"
+    Send-Monitor (Get-StickDetachCommands "stick2")
+    Step "gone"
+    New-StickImage $image 64MB
+    Send-Monitor (Get-StickAttachCommands $image "stick" "stick0")
+    Step "fmtservice"
+}
 
 Step "security"
 

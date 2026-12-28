@@ -1,0 +1,1568 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-27T12:00:00Z"
+ },
+ "title": "RuyaOS Storage Drives",
+ "launch": {
+  "view": "canvas",
+  "page": "storage"
+ },
+ "pages": [
+  {
+   "id": "storage",
+   "name": "1 Settings > Storage"
+  },
+  {
+   "id": "setup",
+   "name": "2 Set up a drive"
+  },
+  {
+   "id": "install",
+   "name": "3 Install to"
+  },
+  {
+   "id": "menu",
+   "name": "4 A drive’s menu"
+  },
+  {
+   "id": "away",
+   "name": "5 A game on a missing or full drive"
+  },
+  {
+   "id": "stop",
+   "name": "6 Stop using, move"
+  },
+  {
+   "id": "failing",
+   "name": "7 What an admin is told; a drive that fails"
+  },
+  {
+   "id": "before",
+   "name": "8 A drive from before"
+  }
+ ],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": -1700,
+   "w": 1920,
+   "h": 1270,
+   "title": "Main: every board is this component (state, lang, size, theme)",
+   "page": "storage"
+  },
+  "Storage.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage",
+   "page": "storage"
+  },
+  "Storage-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage-tr",
+   "page": "storage"
+  },
+  "Storage-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 847,
+   "title": "Storage-720",
+   "page": "storage"
+  },
+  "Storage-200.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage-200",
+   "page": "storage"
+  },
+  "Storage-tr-200.dc.html": {
+   "x": 7360,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage-tr-200",
+   "page": "storage"
+  },
+  "Storage-top.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage-top",
+   "page": "storage"
+  },
+  "Storage-top-tr.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Storage-top-tr",
+   "page": "storage"
+  },
+  "Disk.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Disk",
+   "page": "storage"
+  },
+  "Disk-tr.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Disk-tr",
+   "page": "storage"
+  },
+  "Disk-200.dc.html": {
+   "x": 4000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Disk-200",
+   "page": "storage"
+  },
+  "Disk-cant.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Disk-cant",
+   "page": "storage"
+  },
+  "Disk-cant-tr.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Disk-cant-tr",
+   "page": "storage"
+  },
+  "Disk-cant-200.dc.html": {
+   "x": 4000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Disk-cant-200",
+   "page": "storage"
+  },
+  "States.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "States",
+   "page": "storage"
+  },
+  "States-tr.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "States-tr",
+   "page": "storage"
+  },
+  "States-200.dc.html": {
+   "x": 4000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "States-200",
+   "page": "storage"
+  },
+  "Disk-cut.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Disk-cut",
+   "page": "storage"
+  },
+  "Disk-cut-tr.dc.html": {
+   "x": 2000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Disk-cut-tr",
+   "page": "storage"
+  },
+  "Disk-cut-200.dc.html": {
+   "x": 4000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Disk-cut-200",
+   "page": "storage"
+  },
+  "Erase.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Erase",
+   "page": "setup"
+  },
+  "Erase-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Erase-tr",
+   "page": "setup"
+  },
+  "Erase-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 847,
+   "title": "Erase-720",
+   "page": "setup"
+  },
+  "Erase-200.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Erase-200",
+   "page": "setup"
+  },
+  "Erase-tr-200.dc.html": {
+   "x": 7360,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Erase-tr-200",
+   "page": "setup"
+  },
+  "Erase-plain.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Erase-plain",
+   "page": "setup"
+  },
+  "Erase-plain-tr.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Erase-plain-tr",
+   "page": "setup"
+  },
+  "Erase-plain-200.dc.html": {
+   "x": 4000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Erase-plain-200",
+   "page": "setup"
+  },
+  "Erase-stick.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Erase-stick",
+   "page": "setup"
+  },
+  "Erase-stick-tr.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Erase-stick-tr",
+   "page": "setup"
+  },
+  "Erase-stick-tr-200.dc.html": {
+   "x": 4000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Erase-stick-tr-200",
+   "page": "setup"
+  },
+  "Pin.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Pin",
+   "page": "setup"
+  },
+  "Pin-tr.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Pin-tr",
+   "page": "setup"
+  },
+  "Pin-200.dc.html": {
+   "x": 4000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Pin-200",
+   "page": "setup"
+  },
+  "Pin-who.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Pin-who",
+   "page": "setup"
+  },
+  "Pin-who-tr.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Pin-who-tr",
+   "page": "setup"
+  },
+  "Pin-who-200.dc.html": {
+   "x": 4000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Pin-who-200",
+   "page": "setup"
+  },
+  "Busy.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Busy",
+   "page": "setup"
+  },
+  "Busy-tr.dc.html": {
+   "x": 2000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Busy-tr",
+   "page": "setup"
+  },
+  "Busy-200.dc.html": {
+   "x": 4000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Busy-200",
+   "page": "setup"
+  },
+  "Ready.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Ready",
+   "page": "setup"
+  },
+  "Ready-tr.dc.html": {
+   "x": 2000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Ready-tr",
+   "page": "setup"
+  },
+  "Ready-200.dc.html": {
+   "x": 4000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Ready-200",
+   "page": "setup"
+  },
+  "Ready-tr-200.dc.html": {
+   "x": 6000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Ready-tr-200",
+   "page": "setup"
+  },
+  "Refused.dc.html": {
+   "x": 0,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Refused",
+   "page": "setup"
+  },
+  "Refused-tr.dc.html": {
+   "x": 2000,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Refused-tr",
+   "page": "setup"
+  },
+  "Refused-tr-200.dc.html": {
+   "x": 4000,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Refused-tr-200",
+   "page": "setup"
+  },
+  "Refused-erased.dc.html": {
+   "x": 0,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Refused-erased",
+   "page": "setup"
+  },
+  "Refused-erased-tr.dc.html": {
+   "x": 2000,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Refused-erased-tr",
+   "page": "setup"
+  },
+  "Refused-erased-200.dc.html": {
+   "x": 4000,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Refused-erased-200",
+   "page": "setup"
+  },
+  "Install.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Install",
+   "page": "install"
+  },
+  "Install-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Install-tr",
+   "page": "install"
+  },
+  "Install-200.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Install-200",
+   "page": "install"
+  },
+  "Install-tr-200.dc.html": {
+   "x": 6000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Install-tr-200",
+   "page": "install"
+  },
+  "Install-one.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Install-one",
+   "page": "install"
+  },
+  "Install-package.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Install-package",
+   "page": "install"
+  },
+  "Install-package-tr.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Install-package-tr",
+   "page": "install"
+  },
+  "Install-package-200.dc.html": {
+   "x": 4000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Install-package-200",
+   "page": "install"
+  },
+  "Install-import.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Install-import",
+   "page": "install"
+  },
+  "Install-import-tr.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Install-import-tr",
+   "page": "install"
+  },
+  "Install-import-200.dc.html": {
+   "x": 4000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Install-import-200",
+   "page": "install"
+  },
+  "Install-import-tr-200.dc.html": {
+   "x": 6000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Install-import-tr-200",
+   "page": "install"
+  },
+  "Import-one-200.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-one-200",
+   "page": "install"
+  },
+  "Import-one-tr-200.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-one-tr-200",
+   "page": "install"
+  },
+  "Import-full-200.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-full-200",
+   "page": "install"
+  },
+  "Import-full-tr-200.dc.html": {
+   "x": 2000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-full-tr-200",
+   "page": "install"
+  },
+  "Import-known-200.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-known-200",
+   "page": "install"
+  },
+  "Import-known-tr-200.dc.html": {
+   "x": 2000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-known-tr-200",
+   "page": "install"
+  },
+  "Import-room-200.dc.html": {
+   "x": 0,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-room-200",
+   "page": "install"
+  },
+  "Import-room-tr-200.dc.html": {
+   "x": 2000,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-room-tr-200",
+   "page": "install"
+  },
+  "Import-skipped-200.dc.html": {
+   "x": 0,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-skipped-200",
+   "page": "install"
+  },
+  "Import-skipped-tr-200.dc.html": {
+   "x": 2000,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-skipped-tr-200",
+   "page": "install"
+  },
+  "Import-why-200.dc.html": {
+   "x": 0,
+   "y": 12600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-why-200",
+   "page": "install"
+  },
+  "Import-why-tr-200.dc.html": {
+   "x": 2000,
+   "y": 12600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Import-why-tr-200",
+   "page": "install"
+  },
+  "Choose.dc.html": {
+   "x": 0,
+   "y": 14000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Choose",
+   "page": "install"
+  },
+  "Choose-tr.dc.html": {
+   "x": 2000,
+   "y": 14000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Choose-tr",
+   "page": "install"
+  },
+  "Choose-200.dc.html": {
+   "x": 4000,
+   "y": 14000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Choose-200",
+   "page": "install"
+  },
+  "Choose-four.dc.html": {
+   "x": 0,
+   "y": 15400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Choose-four",
+   "page": "install"
+  },
+  "Choose-four-tr.dc.html": {
+   "x": 2000,
+   "y": 15400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Choose-four-tr",
+   "page": "install"
+  },
+  "Choose-four-200.dc.html": {
+   "x": 4000,
+   "y": 15400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Choose-four-200",
+   "page": "install"
+  },
+  "Room.dc.html": {
+   "x": 0,
+   "y": 16800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Room",
+   "page": "install"
+  },
+  "Room-tr.dc.html": {
+   "x": 2000,
+   "y": 16800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Room-tr",
+   "page": "install"
+  },
+  "Room-200.dc.html": {
+   "x": 4000,
+   "y": 16800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Room-200",
+   "page": "install"
+  },
+  "Room-tr-200.dc.html": {
+   "x": 6000,
+   "y": 16800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Room-tr-200",
+   "page": "install"
+  },
+  "Room-disk.dc.html": {
+   "x": 0,
+   "y": 18200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Room-disk",
+   "page": "install"
+  },
+  "Room-disk-tr.dc.html": {
+   "x": 2000,
+   "y": 18200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Room-disk-tr",
+   "page": "install"
+  },
+  "Room-disk-200.dc.html": {
+   "x": 4000,
+   "y": 18200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Room-disk-200",
+   "page": "install"
+  },
+  "Room-disk-tr-200.dc.html": {
+   "x": 6000,
+   "y": 18200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Room-disk-tr-200",
+   "page": "install"
+  },
+  "Choose-room.dc.html": {
+   "x": 0,
+   "y": 19600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Choose-room",
+   "page": "install"
+  },
+  "Choose-room-tr.dc.html": {
+   "x": 2000,
+   "y": 19600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Choose-room-tr",
+   "page": "install"
+  },
+  "Choose-room-200.dc.html": {
+   "x": 4000,
+   "y": 19600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Choose-room-200",
+   "page": "install"
+  },
+  "Choose-room-tr-200.dc.html": {
+   "x": 6000,
+   "y": 19600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Choose-room-tr-200",
+   "page": "install"
+  },
+  "Default-away.dc.html": {
+   "x": 0,
+   "y": 21000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Default-away",
+   "page": "install"
+  },
+  "Default-away-tr.dc.html": {
+   "x": 2000,
+   "y": 21000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Default-away-tr",
+   "page": "install"
+  },
+  "Default-away-200.dc.html": {
+   "x": 4000,
+   "y": 21000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Default-away-200",
+   "page": "install"
+  },
+  "Nowhere.dc.html": {
+   "x": 0,
+   "y": 22400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Nowhere",
+   "page": "install"
+  },
+  "Nowhere-tr.dc.html": {
+   "x": 2000,
+   "y": 22400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Nowhere-tr",
+   "page": "install"
+  },
+  "Nowhere-200.dc.html": {
+   "x": 4000,
+   "y": 22400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Nowhere-200",
+   "page": "install"
+  },
+  "Choose-none.dc.html": {
+   "x": 0,
+   "y": 23800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Choose-none",
+   "page": "install"
+  },
+  "Choose-none-tr.dc.html": {
+   "x": 2000,
+   "y": 23800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Choose-none-tr",
+   "page": "install"
+  },
+  "Choose-none-200.dc.html": {
+   "x": 4000,
+   "y": 23800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Choose-none-200",
+   "page": "install"
+  },
+  "Choose-none-tr-200.dc.html": {
+   "x": 6000,
+   "y": 23800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Choose-none-tr-200",
+   "page": "install"
+  },
+  "Default.dc.html": {
+   "x": 0,
+   "y": 25200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Default",
+   "page": "install"
+  },
+  "Default-tr.dc.html": {
+   "x": 2000,
+   "y": 25200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Default-tr",
+   "page": "install"
+  },
+  "Default-200.dc.html": {
+   "x": 4000,
+   "y": 25200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Default-200",
+   "page": "install"
+  },
+  "Menu.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Menu",
+   "page": "menu"
+  },
+  "Menu-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Menu-tr",
+   "page": "menu"
+  },
+  "Menu-200.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Menu-200",
+   "page": "menu"
+  },
+  "Missing.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Missing",
+   "page": "menu"
+  },
+  "Missing-tr.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Missing-tr",
+   "page": "menu"
+  },
+  "Missing-200.dc.html": {
+   "x": 4000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Missing-200",
+   "page": "menu"
+  },
+  "Missing-tr-200.dc.html": {
+   "x": 6000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Missing-tr-200",
+   "page": "menu"
+  },
+  "Missing-empty.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Missing-empty",
+   "page": "menu"
+  },
+  "Missing-empty-tr.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Missing-empty-tr",
+   "page": "menu"
+  },
+  "Missing-empty-200.dc.html": {
+   "x": 4000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Missing-empty-200",
+   "page": "menu"
+  },
+  "Different.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Different",
+   "page": "menu"
+  },
+  "Different-tr.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Different-tr",
+   "page": "menu"
+  },
+  "Different-200.dc.html": {
+   "x": 4000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Different-200",
+   "page": "menu"
+  },
+  "Different-tr-200.dc.html": {
+   "x": 6000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Different-tr-200",
+   "page": "menu"
+  },
+  "Damaged.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Damaged",
+   "page": "menu"
+  },
+  "Damaged-tr.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Damaged-tr",
+   "page": "menu"
+  },
+  "Damaged-200.dc.html": {
+   "x": 4000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Damaged-200",
+   "page": "menu"
+  },
+  "Damaged-tr-200.dc.html": {
+   "x": 6000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Damaged-tr-200",
+   "page": "menu"
+  },
+  "Grid-away.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Grid-away",
+   "page": "away"
+  },
+  "Grid-away-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Grid-away-tr",
+   "page": "away"
+  },
+  "Grid-away-200.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Grid-away-200",
+   "page": "away"
+  },
+  "Page-away.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Page-away",
+   "page": "away"
+  },
+  "Page-away-tr.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Page-away-tr",
+   "page": "away"
+  },
+  "Page-away-200.dc.html": {
+   "x": 4000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Page-away-200",
+   "page": "away"
+  },
+  "Page-away-tr-200.dc.html": {
+   "x": 6000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Page-away-tr-200",
+   "page": "away"
+  },
+  "Update-full.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Update-full",
+   "page": "away"
+  },
+  "Update-full-tr.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Update-full-tr",
+   "page": "away"
+  },
+  "Update-full-200.dc.html": {
+   "x": 4000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Update-full-200",
+   "page": "away"
+  },
+  "Update-full-tr-200.dc.html": {
+   "x": 6000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Update-full-tr-200",
+   "page": "away"
+  },
+  "Stop.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop",
+   "page": "stop"
+  },
+  "Stop-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-tr",
+   "page": "stop"
+  },
+  "Stop-200.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-200",
+   "page": "stop"
+  },
+  "Stop-tr-200.dc.html": {
+   "x": 6000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-tr-200",
+   "page": "stop"
+  },
+  "Stop-drives.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-drives",
+   "page": "stop"
+  },
+  "Stop-drives-tr.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-drives-tr",
+   "page": "stop"
+  },
+  "Stop-drives-200.dc.html": {
+   "x": 4000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-drives-200",
+   "page": "stop"
+  },
+  "Stop-drives-tr-200.dc.html": {
+   "x": 6000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-drives-tr-200",
+   "page": "stop"
+  },
+  "Stop-empty.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-empty",
+   "page": "stop"
+  },
+  "Stop-empty-tr.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-empty-tr",
+   "page": "stop"
+  },
+  "Stop-empty-200.dc.html": {
+   "x": 4000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-empty-200",
+   "page": "stop"
+  },
+  "Left.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Left",
+   "page": "stop"
+  },
+  "Left-tr.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Left-tr",
+   "page": "stop"
+  },
+  "Left-200.dc.html": {
+   "x": 4000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Left-200",
+   "page": "stop"
+  },
+  "Stop-room.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-room",
+   "page": "stop"
+  },
+  "Stop-room-tr.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-room-tr",
+   "page": "stop"
+  },
+  "Stop-room-200.dc.html": {
+   "x": 4000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-room-200",
+   "page": "stop"
+  },
+  "Stop-room-tr-200.dc.html": {
+   "x": 6000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-room-tr-200",
+   "page": "stop"
+  },
+  "Leave.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Leave",
+   "page": "stop"
+  },
+  "Leave-tr.dc.html": {
+   "x": 2000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Leave-tr",
+   "page": "stop"
+  },
+  "Leave-200.dc.html": {
+   "x": 4000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Leave-200",
+   "page": "stop"
+  },
+  "Leave-tr-200.dc.html": {
+   "x": 6000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Leave-tr-200",
+   "page": "stop"
+  },
+  "Stop-moving.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-moving",
+   "page": "stop"
+  },
+  "Stop-moving-tr.dc.html": {
+   "x": 2000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-moving-tr",
+   "page": "stop"
+  },
+  "Stop-moving-200.dc.html": {
+   "x": 4000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Stop-moving-200",
+   "page": "stop"
+  },
+  "Move-game.dc.html": {
+   "x": 0,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Move-game",
+   "page": "stop"
+  },
+  "Move-game-tr.dc.html": {
+   "x": 2000,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Move-game-tr",
+   "page": "stop"
+  },
+  "Move-game-200.dc.html": {
+   "x": 4000,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Move-game-200",
+   "page": "stop"
+  },
+  "Move-game-tr-200.dc.html": {
+   "x": 6000,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Move-game-tr-200",
+   "page": "stop"
+  },
+  "New-toast.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "New-toast",
+   "page": "failing"
+  },
+  "New-toast-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "New-toast-tr",
+   "page": "failing"
+  },
+  "New-toast-200.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "New-toast-200",
+   "page": "failing"
+  },
+  "Away-toast.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Away-toast",
+   "page": "failing"
+  },
+  "Away-toast-tr.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Away-toast-tr",
+   "page": "failing"
+  },
+  "Away-toast-200.dc.html": {
+   "x": 4000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Away-toast-200",
+   "page": "failing"
+  },
+  "Failing-toast.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Failing-toast",
+   "page": "failing"
+  },
+  "Failing-toast-tr.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Failing-toast-tr",
+   "page": "failing"
+  },
+  "Failing-toast-200.dc.html": {
+   "x": 4000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Failing-toast-200",
+   "page": "failing"
+  },
+  "Failing.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Failing",
+   "page": "failing"
+  },
+  "Failing-tr.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Failing-tr",
+   "page": "failing"
+  },
+  "Failing-200.dc.html": {
+   "x": 4000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Failing-200",
+   "page": "failing"
+  },
+  "Failing-move.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Failing-move",
+   "page": "failing"
+  },
+  "Failing-move-tr.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Failing-move-tr",
+   "page": "failing"
+  },
+  "Failing-move-200.dc.html": {
+   "x": 4000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Failing-move-200",
+   "page": "failing"
+  },
+  "Failing-move-tr-200.dc.html": {
+   "x": 6000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Failing-move-tr-200",
+   "page": "failing"
+  },
+  "Before.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Before",
+   "page": "before"
+  },
+  "Before-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Before-tr",
+   "page": "before"
+  },
+  "Before-200.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Before-200",
+   "page": "before"
+  },
+  "Before-choose.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Before-choose",
+   "page": "before"
+  },
+  "Before-choose-tr.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Before-choose-tr",
+   "page": "before"
+  },
+  "Before-choose-200.dc.html": {
+   "x": 4000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Before-choose-200",
+   "page": "before"
+  },
+  "Before-choose-tr-200.dc.html": {
+   "x": 6000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Before-choose-tr-200",
+   "page": "before"
+  },
+  "Keep-confirm.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Keep-confirm",
+   "page": "before"
+  },
+  "Keep-confirm-tr.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Keep-confirm-tr",
+   "page": "before"
+  },
+  "Keep-confirm-200.dc.html": {
+   "x": 4000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Keep-confirm-200",
+   "page": "before"
+  },
+  "Keep-confirm-tr-200.dc.html": {
+   "x": 6000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Keep-confirm-tr-200",
+   "page": "before"
+  }
+ }
+}

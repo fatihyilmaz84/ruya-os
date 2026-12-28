@@ -180,7 +180,7 @@ Item {
     // Every match held by `game` has its files on an absent drive.
     function copyUnavailable(game) {
         const ids = matchesOf(game)
-        return ids.length > 0 && ids.every(id => PortCopy.installationOf(id)?.available === false)
+        return ids.length > 0 && ids.every(id => PortCopy.copyAway(id))
     }
     readonly property string romDetail: [item?.playRomSystemName ?? "", sizeText(item?.playRomSize)].filter(t => t !== "").join(" · ")
     readonly property string needsText: language === undefined ? ""

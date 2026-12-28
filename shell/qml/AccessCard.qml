@@ -260,7 +260,6 @@ RomDoorDialog {
     panel.objectName: "accessCardPanel"
     column.objectName: "accessCardColumn"
     column.width: card.contentWidth
-    fitAboveHints: true                     // centred above the hint bar, scaled down where it is taller
 
     // The candidates of the systems line, measured (not shown): one per number of names, `all` only.
     Repeater {

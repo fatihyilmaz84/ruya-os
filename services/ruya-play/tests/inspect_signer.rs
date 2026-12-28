@@ -11,9 +11,9 @@ use ruya_play::MethodStatus;
 use ruya_play_trust::TrustRecord;
 use serde_json::json;
 use std::collections::BTreeMap;
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
-fn record_of(pkg: Pkg) -> BTreeMap<String, OwnedValue> {
+fn record_of(pkg: Pkg) -> BTreeMap<String, OwnedVariant> {
     // Developer mode, so an unsigned package is inspected too.
     let h = Setup {
         developer_mode: true,
@@ -34,9 +34,9 @@ fn with_developer(name: &str) -> Fx {
 #[test]
 fn a_signed_package_with_a_developer_serves_its_name_beside_the_key() {
     let r = record_of(Pkg::signed(&with_developer("Example Games")));
-    assert_eq!(&*r["signer_name"], &Value::from("Example Games"));
+    assert_eq!(&*r["signer_name"], &Variant::from("Example Games"));
     assert!(r.contains_key("signer_key_id"), "the name comes with a key");
-    assert_eq!(&*r["developer"], &Value::from("Example Games"));
+    assert_eq!(&*r["developer"], &Variant::from("Example Games"));
 }
 
 #[test]
@@ -50,11 +50,11 @@ fn a_signed_package_without_a_developer_serves_no_name() {
 #[test]
 fn an_unsigned_package_serves_no_name_even_with_a_developer() {
     let r = record_of(Pkg::Mem(with_developer("Example Games").mem()));
-    assert_eq!(&*r["tier"], &Value::from("unverified"));
+    assert_eq!(&*r["tier"], &Variant::from("unverified"));
     assert!(!r.contains_key("signer_key_id"));
     assert!(!r.contains_key("signer_name"), "{:?}", r.keys());
     // The developer line is still the manifest's own claim, unrelated to a signature.
-    assert_eq!(&*r["developer"], &Value::from("Example Games"));
+    assert_eq!(&*r["developer"], &Variant::from("Example Games"));
 }
 
 /// The name Inspect shows is the one the commit writes into `trust.json` (one rule).
@@ -77,7 +77,7 @@ fn the_name_is_the_one_the_trust_record_will_carry() {
     );
     assert_eq!(
         &*inspect_record(&report)["signer_name"],
-        &Value::from("Example Games")
+        &Variant::from("Example Games")
     );
 }
 
@@ -103,7 +103,7 @@ fn the_age_label_is_the_label_of_the_oars_answers() {
         ),
     ] {
         let r = record_of(Pkg::signed(&rated(content.clone())));
-        assert_eq!(&*r["age_label"], &Value::from(label), "{content}");
+        assert_eq!(&*r["age_label"], &Variant::from(label), "{content}");
     }
 }
 
@@ -136,11 +136,11 @@ fn a_port_that_needs_a_rom_names_it() {
     let sha1s: Vec<String> = (0..2)
         .map(|n| dumps[n]["sha1"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(&*r["play_rom_system"], &Value::from("chip8"));
-    assert_eq!(&*r["play_rom_system_name"], &Value::from("CHIP-8"));
-    assert_eq!(&*r["play_rom_name"], &Value::from("Test Game"));
-    assert_eq!(&*r["play_rom_size"], &Value::from(418u64));
-    assert_eq!(&*r["play_rom_sha1s"], &Value::from(sha1s));
+    assert_eq!(&*r["play_rom_system"], &Variant::from("chip8"));
+    assert_eq!(&*r["play_rom_system_name"], &Variant::from("CHIP-8"));
+    assert_eq!(&*r["play_rom_name"], &Variant::from("Test Game"));
+    assert_eq!(&*r["play_rom_size"], &Variant::from(418u64));
+    assert_eq!(&*r["play_rom_sha1s"], &Variant::from(sha1s));
 
     // The preferred dump names no size: no other dump's stands in for it.
     let dumps = fx.manifest["requires"]["rom"][0]["dumps"].as_array_mut();

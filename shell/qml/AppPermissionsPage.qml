@@ -20,6 +20,8 @@ import RuyaShell
 Page {
     id: page
 
+    shadeOnBand: true
+
     readonly property string appId: String((params ?? {}).appId ?? "")
     // The name is AppName's; an app it no longer knows keeps the last name seen.
     property string lastName: ""

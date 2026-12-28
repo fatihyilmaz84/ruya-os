@@ -14,6 +14,7 @@ FocusScope {
     id: card
 
     property real u: 1
+    readonly property bool shadeOnBand: true    // its rows may reach the band (04 §2 "Hint shade")
     property real marginX: 0
     property bool canSwitch: false      // a profile is signed in: Switch profile is offered
     property bool covered: false

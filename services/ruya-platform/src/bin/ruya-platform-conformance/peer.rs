@@ -82,6 +82,7 @@
 //!
 //! A list of ids or names is joined with `|`, `-` when empty. [`Peer`] is the runner's side.
 
+use ruya_bus::call::error_name;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, ExitCode, Stdio};
@@ -99,8 +100,8 @@ use ruya_platform::mock::APP_ENV;
 use ruya_platform::roms::INTERFACE as ROMS;
 use ruya_platform::roms_manage::INTERFACE as ROMS_MANAGE;
 use ruya_platform::saves_manage::INTERFACE as SAVES_MANAGE;
-use zbus::zvariant::{OwnedValue, Value};
 use zbus::{Connection, MatchRule, MessageStream};
+use zbus::{OwnedVariant, Variant};
 
 /// The peer's commands that call Roms.
 const ROMS_COMMANDS: &[&str] = &[
@@ -238,7 +239,7 @@ fn signal_line(n: usize, msg: &zbus::Message, me: &str) -> Option<String> {
             )
         }
         "JobChanged" if interface.as_deref() == Some(SAVES_MANAGE) => {
-            let job = msg.body().deserialize::<Map<String, OwnedValue>>().ok()?;
+            let job = msg.body().deserialize::<Map<String, OwnedVariant>>().ok()?;
             format!(" {}", saves_job_words(&job))
         }
         "GamesChanged" => format!(
@@ -246,7 +247,7 @@ fn signal_line(n: usize, msg: &zbus::Message, me: &str) -> Option<String> {
             joined(&msg.body().deserialize::<Vec<String>>().ok()?)
         ),
         "JobChanged" => {
-            let job = msg.body().deserialize::<Map<String, OwnedValue>>().ok()?;
+            let job = msg.body().deserialize::<Map<String, OwnedVariant>>().ok()?;
             format!(" {}", job_words(&job))
         }
         "ImportAvailableChanged" => format!(" {}", msg.body().deserialize::<bool>().ok()?),
@@ -269,9 +270,9 @@ async fn open(n: usize, out: Out) -> zbus::Result<Connection> {
     // Every signal of the door's object: `signal_line` keeps Lifecycle's and Roms'.
     let rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
-        .sender(BUS_NAME)?
-        .path(OBJECT_PATH)?
-        .build();
+        .sender(BUS_NAME)
+        .path(OBJECT_PATH)
+        .build()?;
     let mut stream = MessageStream::for_match_rule(rule, &conn, None).await?;
     std::thread::spawn(move || {
         futures_lite::future::block_on(async {
@@ -285,6 +286,14 @@ async fn open(n: usize, out: Out) -> zbus::Result<Connection> {
     Ok(conn)
 }
 
+/// `error <name>` of a call that was refused, `error <why>` of one that failed otherwise.
+fn failed(err: &zbus::Error) -> String {
+    match error_name(err) {
+        Some(name) => format!("error {}", name.as_str()),
+        None => format!("error {err}"),
+    }
+}
+
 async fn call(conn: &Connection, member: &str) -> String {
     let reply = conn
         .call_method(Some(BUS_NAME), OBJECT_PATH, Some(INTERFACE), member, &())
@@ -294,8 +303,7 @@ async fn call(conn: &Connection, member: &str) -> String {
             Ok(status) => format!("reply {status}"),
             Err(err) => format!("error not-a-status:{err}"),
         },
-        Err(zbus::Error::MethodError(name, _, _)) => format!("error {}", name.as_str()),
-        Err(err) => format!("error {err}"),
+        Err(err) => failed(&err),
     }
 }
 
@@ -309,7 +317,7 @@ async fn door_call<B>(
     read: impl FnOnce(&zbus::Message) -> Result<String, String>,
 ) -> String
 where
-    B: serde::Serialize + zbus::zvariant::DynamicType,
+    B: serde::Serialize + zbus::DynamicType,
 {
     match conn
         .call_method(Some(BUS_NAME), OBJECT_PATH, Some(interface), member, body)
@@ -319,22 +327,21 @@ where
             Ok(words) => format!("reply {words}"),
             Err(err) => format!("error {err}"),
         },
-        Err(zbus::Error::MethodError(name, _, _)) => format!("error {}", name.as_str()),
-        Err(err) => format!("error {err}"),
+        Err(err) => failed(&err),
     }
 }
 
 /// RequestRomAccess' args from a JSON object: strings, booleans and string arrays.
-pub fn args_of(json: &str) -> Result<Map<String, Value<'static>>, String> {
+pub fn args_of(json: &str) -> Result<Map<String, Variant<'static>>, String> {
     let object: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(json).map_err(|e| format!("bad-args:{e}"))?;
     object
         .into_iter()
         .map(|(key, value)| {
             let value = match value {
-                serde_json::Value::String(s) => Value::from(s),
-                serde_json::Value::Bool(b) => Value::from(b),
-                serde_json::Value::Array(items) => Value::from(
+                serde_json::Value::String(s) => Variant::from(s),
+                serde_json::Value::Bool(b) => Variant::from(b),
+                serde_json::Value::Array(items) => Variant::from(
                     items
                         .into_iter()
                         .map(|i| i.as_str().map(str::to_owned).ok_or("bad-args:not-strings"))
@@ -347,9 +354,7 @@ pub fn args_of(json: &str) -> Result<Map<String, Value<'static>>, String> {
         .collect()
 }
 
-fn body<T: serde::de::DeserializeOwned + zbus::zvariant::Type>(
-    msg: &zbus::Message,
-) -> Result<T, String> {
+fn body<T: serde::de::DeserializeOwned + zbus::Type>(msg: &zbus::Message) -> Result<T, String> {
     msg.body()
         .deserialize::<T>()
         .map_err(|e| format!("not-its-shape:{e}"))
@@ -359,7 +364,7 @@ fn body<T: serde::de::DeserializeOwned + zbus::zvariant::Type>(
 /// opened read-only that does not reopen for writing through `/proc/self/fd` (ADR-048 A4,
 /// RUY-1307).
 #[cfg(target_os = "linux")]
-fn checked_file(name: &str, fd: &zbus::zvariant::OwnedFd) -> Result<std::fs::File, String> {
+fn checked_file(name: &str, fd: &zbus::OwnedFd) -> Result<std::fs::File, String> {
     use std::os::fd::{AsFd, AsRawFd};
     let owned = fd
         .as_fd()
@@ -389,7 +394,7 @@ fn checked_file(name: &str, fd: &zbus::zvariant::OwnedFd) -> Result<std::fs::Fil
 /// OpenRom's status and members, each fd a [`checked_file`].
 #[cfg(target_os = "linux")]
 fn members_of(msg: &zbus::Message) -> Result<(String, Vec<(String, std::fs::File)>), String> {
-    let (status, members): (String, Vec<(String, zbus::zvariant::OwnedFd)>) = body(msg)?;
+    let (status, members): (String, Vec<(String, zbus::OwnedFd)>) = body(msg)?;
     let mut files = Vec::with_capacity(members.len());
     for (name, fd) in &members {
         files.push((name.clone(), checked_file(name, fd)?));
@@ -407,7 +412,7 @@ type Art = (String, Vec<(String, String, std::fs::File)>);
 
 #[cfg(target_os = "linux")]
 fn art_of(msg: &zbus::Message) -> Result<Art, String> {
-    let (status, art): (String, Vec<(String, String, zbus::zvariant::OwnedFd)>) = body(msg)?;
+    let (status, art): (String, Vec<(String, String, zbus::OwnedFd)>) = body(msg)?;
     let mut records = Vec::with_capacity(art.len());
     for (id, token, fd) in &art {
         records.push((id.clone(), token.clone(), checked_file("art", fd)?));
@@ -489,8 +494,7 @@ async fn open_rom(conn: &Connection, id: &str, max_fds: u32, keep: Option<&mut K
         .await;
     let msg = match reply {
         Ok(msg) => msg,
-        Err(zbus::Error::MethodError(name, _, _)) => return format!("error {}", name.as_str()),
-        Err(err) => return format!("error {err}"),
+        Err(err) => return failed(&err),
     };
     match members_of(&msg) {
         Ok((status, files)) => {
@@ -554,8 +558,7 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
         {
             let command = *command;
             door_call(conn, ROMS, "ListRoms", &(*scope, 0u32, 500u32), |m| {
-                let (status, roms): (String, Vec<Map<String, zbus::zvariant::OwnedValue>>) =
-                    body(m)?;
+                let (status, roms): (String, Vec<Map<String, zbus::OwnedVariant>>) = body(m)?;
                 let words: Vec<String> = roms
                     .iter()
                     .filter_map(|r| {
@@ -586,7 +589,7 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
 }
 
 /// A record's `art` as a word: `-` for "", `None` when it has no `art` of signature s (RUY-1796).
-fn art_word(r: &Map<String, OwnedValue>) -> Option<String> {
+fn art_word(r: &Map<String, OwnedVariant>) -> Option<String> {
     r.get("art")
         .and_then(|v| <&str>::try_from(&**v).ok())
         .map(|art| dash(art).to_owned())
@@ -602,7 +605,7 @@ fn dash(word: &str) -> &str {
 }
 
 /// The string value of `key` in a record, "" when absent or of another type.
-fn text_of<'a>(record: &'a Map<String, OwnedValue>, key: &str) -> &'a str {
+fn text_of<'a>(record: &'a Map<String, OwnedVariant>, key: &str) -> &'a str {
     record
         .get(key)
         .and_then(|v| <&str>::try_from(&**v).ok())
@@ -612,7 +615,7 @@ fn text_of<'a>(record: &'a Map<String, OwnedValue>, key: &str) -> &'a str {
 /// A ManageJob record as `<id>:<state>:<mine>:<added>,<duplicates>,<not_games>,<problems>,<bytes_added>`
 /// (`?` for a `mine` that is no boolean, a count that is no `u` and bytes that are no `t`); a move's as
 /// `<id>:<state>:<mine>:<location>:<moved>,<problems>,<bytes_moved>`.
-fn job_words(job: &Map<String, OwnedValue>) -> String {
+fn job_words(job: &Map<String, OwnedVariant>) -> String {
     let mine = job
         .get("mine")
         .and_then(|v| bool::try_from(&**v).ok())
@@ -649,7 +652,7 @@ fn job_words(job: &Map<String, OwnedValue>) -> String {
 }
 
 /// One JSON value as a D-Bus variant's value: a string, a boolean or a string array.
-fn value_of(json: &str) -> Result<Value<'static>, String> {
+fn value_of(json: &str) -> Result<Variant<'static>, String> {
     let wrapped = format!(r#"{{"v":{json}}}"#);
     args_of(&wrapped)?
         .remove("v")
@@ -661,12 +664,12 @@ fn ids_arg(json: &str) -> Result<Vec<String>, String> {
     Vec::<String>::try_from(value_of(json)?).map_err(|e| format!("bad-args:{e}"))
 }
 
-type Records = Vec<Map<String, OwnedValue>>;
+type Records = Vec<Map<String, OwnedVariant>>;
 
 /// `(status, records)` as `<status> <the records' words joined>`.
 fn listed(
     m: &zbus::Message,
-    word: impl Fn(&Map<String, OwnedValue>) -> String,
+    word: impl Fn(&Map<String, OwnedVariant>) -> String,
 ) -> Result<String, String> {
     let (status, records): (String, Records) = body(m)?;
     let words: Vec<String> = records.iter().map(word).collect();
@@ -681,7 +684,7 @@ fn requested(m: &zbus::Message) -> Result<String, String> {
 
 /// The RomsManage commands (module doc): the reply line's words after `reply`/`error`.
 async fn manage_command(conn: &Connection, words: &[&str]) -> String {
-    let id_of = |r: &Map<String, OwnedValue>| text_of(r, "id").to_owned();
+    let id_of = |r: &Map<String, OwnedVariant>| text_of(r, "id").to_owned();
     match words {
         ["entries", _, json] => match args_of(json) {
             Ok(filter) => {
@@ -698,7 +701,7 @@ async fn manage_command(conn: &Connection, words: &[&str]) -> String {
         },
         ["entries-art", _, json] => match args_of(json) {
             Ok(filter) => {
-                let word = |r: &Map<String, OwnedValue>| {
+                let word = |r: &Map<String, OwnedVariant>| {
                     let art = art_word(r).unwrap_or_else(|| "?".to_owned());
                     format!("{}:{art}", text_of(r, "id"))
                 };
@@ -738,7 +741,7 @@ async fn manage_command(conn: &Connection, words: &[&str]) -> String {
         },
         ["set-system", _, system, json] => match ids_arg(json) {
             Ok(ids) => {
-                let word = |r: &Map<String, OwnedValue>| {
+                let word = |r: &Map<String, OwnedVariant>| {
                     let [id, reason, twin] = ["id", "reason", "twin"].map(|key| text_of(r, key));
                     format!("{id}:{reason}:{}", dash(twin))
                 };
@@ -790,7 +793,7 @@ async fn manage_command(conn: &Connection, words: &[&str]) -> String {
         }
         ["settings", _] => {
             door_call(conn, ROMS_MANAGE, "GetSettings", &(), |m| {
-                let (status, settings): (String, Map<String, OwnedValue>) = body(m)?;
+                let (status, settings): (String, Map<String, OwnedVariant>) = body(m)?;
                 let artwork = settings
                     .get("artwork")
                     .and_then(|v| bool::try_from(&**v).ok())
@@ -849,19 +852,19 @@ async fn manage_command(conn: &Connection, words: &[&str]) -> String {
 }
 
 /// An `args` dict without a key.
-fn no_args() -> Map<String, Value<'static>> {
+fn no_args() -> Map<String, Variant<'static>> {
     Map::new()
 }
 
 /// A SavesJob record as `<id>:<kind>:<state>:<status>:<reason>`.
-fn saves_job_words(job: &Map<String, OwnedValue>) -> String {
+fn saves_job_words(job: &Map<String, OwnedVariant>) -> String {
     let word = |key| dash(text_of(job, key));
     let words = ["id", "kind", "state", "status", "reason"].map(word);
     words.join(":")
 }
 
 /// `true` or `false`; `?` for a key that is no boolean.
-fn flag(record: &Map<String, OwnedValue>, key: &str) -> String {
+fn flag(record: &Map<String, OwnedVariant>, key: &str) -> String {
     let value = record.get(key).and_then(|v| bool::try_from(&**v).ok());
     value.map_or_else(|| "?".to_owned(), |b| b.to_string())
 }
@@ -869,7 +872,7 @@ fn flag(record: &Map<String, OwnedValue>, key: &str) -> String {
 /// `records` each as `word`, joined; an error when one carries a path (the mock's texts have no `/`).
 fn saves_words(
     records: &Records,
-    word: impl Fn(&Map<String, OwnedValue>) -> String,
+    word: impl Fn(&Map<String, OwnedVariant>) -> String,
 ) -> Result<String, String> {
     if let Some(bad) = records.iter().find(|r| format!("{r:?}").contains('/')) {
         return Err(format!("a-path-in:{bad:?}"));
@@ -884,18 +887,18 @@ async fn saves_command(conn: &Connection, words: &[&str]) -> String {
         (number(offset), number(limit))
     };
     // A page `(status, total, records)`.
-    let paged = |m: &zbus::Message, word: fn(&Map<String, OwnedValue>) -> String| {
+    let paged = |m: &zbus::Message, word: fn(&Map<String, OwnedVariant>) -> String| {
         let (status, total, records): (String, u32, Records) = body(m)?;
         Ok(format!("{status} {total} {}", saves_words(&records, word)?))
     };
-    let slot = |r: &Map<String, OwnedValue>| {
+    let slot = |r: &Map<String, OwnedVariant>| {
         let damaged = flag(r, "damaged") == "true";
         let damaged = if damaged { ":damaged" } else { "" };
         format!("{}.{}{damaged}", text_of(r, "kind"), text_of(r, "slot"))
     };
-    let version = |r: &Map<String, OwnedValue>| {
+    let version = |r: &Map<String, OwnedVariant>| {
         let slots = r.get("slots").and_then(|v| v.try_clone().ok());
-        let slots = slots.and_then(|v| Vec::<Map<String, OwnedValue>>::try_from(v).ok());
+        let slots = slots.and_then(|v| Vec::<Map<String, OwnedVariant>>::try_from(v).ok());
         let slots = slots.filter(|_| flag(r, "slots_not_listed") == "false");
         let slots = slots.map_or_else(|| "-".to_owned(), |s| s.len().to_string());
         let reason = dash(text_of(r, "reason"));
@@ -904,10 +907,10 @@ async fn saves_command(conn: &Connection, words: &[&str]) -> String {
     match words {
         ["saves", _, offset, limit] => {
             door_call(conn, SAVES_MANAGE, "ListGames", &page(offset, limit), |m| {
-                type Answer = (String, u32, Records, Records, Map<String, OwnedValue>);
+                type Answer = (String, u32, Records, Records, Map<String, OwnedVariant>);
                 let (status, total, games, apps, summary): Answer = body(m)?;
-                let id = |r: &Map<String, OwnedValue>| text_of(r, "id").to_owned();
-                let app = |r: &Map<String, OwnedValue>| {
+                let id = |r: &Map<String, OwnedVariant>| text_of(r, "id").to_owned();
+                let app = |r: &Map<String, OwnedVariant>| {
                     let name = text_of(r, "app_name").replace(' ', "_");
                     format!("{}:{}:{}", text_of(r, "app"), dash(&name), flag(r, "full"))
                 };

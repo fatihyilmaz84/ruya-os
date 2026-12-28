@@ -8,6 +8,9 @@ FocusScope {
     id: page
 
     property real u: 1
+    // The page's rows may take the focus down to the hint band: the hint shade then ends on the band instead of
+    // fading out above it (04 §2 "Hint shade"). false: pictures run under it.
+    property bool shadeOnBand: false
     property string title
     property string version      // image version, set by the shell
     property Item overlay        // full-screen layer above pages, for modals (PIN pad, keyboard)
@@ -24,6 +27,8 @@ FocusScope {
     property real headOpacity: 1
     // The full name of the focused cover card, for the line over the hint bar (04 §5.13): CoverGrid's `focusedName`.
     property string focusedName: ""
+    property string focusedLead: ""         // what stands before it, and the end of that which is never cut (FocusedName)
+    property string focusedLeadTail: ""
     // The whole top bar lies over the page (04 §5.16): the section nav and the bell too, which a page that is not a section has
     // not. The section it was opened from stays marked; Up from the page's first row (`upFromTop`) and LB/RB lead there.
     property bool wholeBar: false
@@ -166,9 +171,8 @@ FocusScope {
     // LB/RB themselves accept the key first.
     Keys.onPressed: event => {
         if (BackKey.isBackOrBackspace(event.key)) {
-            Sfx.back()
-            page.backRequested()
-            event.accepted = true
+            // A held Back leaves one level: its repeats, also of the press that closed a dialog over this page, do nothing.
+            ControlState.once(event, () => { Sfx.back(); page.backRequested() })
         } else if (event.key === Qt.Key_Up) {
             page.upFromTop()
             event.accepted = true

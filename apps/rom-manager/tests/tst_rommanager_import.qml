@@ -248,6 +248,15 @@ Item {
             compare(caption.text, "The drive was unplugged.")
             hooks.setLanguage("tr")
             tryCompare(caption, "text", "Sürücü çıkarıldı.")
+            hooks.setLanguage("en")
+            // "busy" says which: another request of this app before the door took the call, a job that runs after it.
+            keyClick(Qt.Key_Return)
+            tryCompare(startSpy, "count", 3)
+            verify(RomsManage.mockAnswer("busy"))
+            tryCompare(caption, "text", "The game library is busy with another job. Try again when it is done.")
+            RomsManage.mockFail("StartImport", "busy")
+            keyClick(Qt.Key_Return)
+            tryCompare(caption, "text", "The game library is busy. Try again in a moment.")
         }
 
         // A red caption means this drive just refused: it goes with the drive (and a new one starts clean), and the

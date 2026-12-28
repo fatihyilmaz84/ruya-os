@@ -301,7 +301,6 @@ RomDoorDialog {
     column.width: card.contentWidth
     cardShown: card.step !== "pin"
     compact: Theme.uiScale >= 2
-    fitAboveHints: true
 
     component Line: Text {
         width: parent ? parent.width : 0

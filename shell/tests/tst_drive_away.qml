@@ -16,6 +16,8 @@ Item {
         id: shellComponent
         Shell { anchors.fill: parent; version: "test"; focus: true }
     }
+    Component { id: cardStateComponent; LibraryCardState {} }
+    Component { id: pageItemComponent; GamePageItem {} }
     Component {
         id: appComponent
         Rectangle {
@@ -31,6 +33,8 @@ Item {
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
     SignalSpy { id: exitedSpy; target: Session; signalName: "appExited" }
     SignalSpy { id: ejectedSpy; target: Storage; signalName: "finished" }
+    SignalSpy { id: addedSpy; target: Storage; signalName: "driveAdded" }
+    SignalSpy { id: listedSpy; target: Library; signalName: "itemsChanged" }        // one for each ListItems
 
     TestCase {
         id: tc
@@ -771,6 +775,377 @@ Item {
             compare(GameDriveText.nameAmong({ id: "a", name: "X", size: 0 }, [{ id: "b", name: "X", size: 64e9 }]), "X", "a size that is not known")
         }
 
+        // ---- the library's cards and the game's page (RUY-2330) ------------------------------------------------------------------
+        readonly property string quest: "rom:" + e1
+        // The two games of the drive in the library too, and one of the console.
+        function shelve() {
+            for (const [id, title] of [[e1, "Mock Quest"], [e2, "Mock Racer"], [e3, "Mock Kart 64"]])
+                Library.mockAddRom("rom:" + id, title, "vectrex", "")
+            place_(true)
+        }
+        // The library has read the collection again: the games of the drive are there, or not.
+        function place_(there) {
+            Library.mockSetRomPlace([quest, "rom:" + e2], place, there)
+            tryVerify(() => Library.mockPendingReplies() === 0 && Library.item(quest).installations[0].available === there)
+        }
+        // Home with `id` as the only card: its hero, focused.
+        function showOnHome(id) {
+            keyClick(Qt.Key_PageUp)
+            tryCompare(tc.shell, "currentPage", "")      // Home has no page name
+            Library.pinItem(id)
+            tryVerify(() => find("homeColumn").select(id), 2000)
+            for (const row of find("homeColumn").rows.filter(r => !r.ids.includes(id)))
+                Library.setHomeRowHidden(row.id, true)
+            tryVerify(() => find("homeColumn").rows[0].ids.includes(id) && find("homeColumn").select(id), 2000)
+            find("heroBlock").focusFirst()
+        }
+        function openGames() {
+            keyClick(Qt.Key_PageDown)
+            tryCompare(tc.shell, "currentPage", "games")
+            tryVerify(() => find("gamesGrid").activeFocus && find("gamesGrid").count > 0, 3000)
+            return find("gamesGrid")
+        }
+        // The Games page with the focus on a game.
+        function focusGame(id) {
+            const grid = tc.shell.currentPage === "games" ? find("gamesGrid") : openGames()
+            const at = grid.ids.indexOf(id)
+            for (let i = 0; i < grid.count && grid.currentIndex !== at; ++i)
+                keyClick(at - grid.currentIndex >= grid.columns ? Qt.Key_Down : at > grid.currentIndex ? Qt.Key_Right : Qt.Key_Left)
+            compare(grid.ids[grid.currentIndex], id)
+        }
+        function openGame(id) {
+            tc.shell.openPage("appDetail", { id: id })
+            tryVerify(() => find("detailPrimary") !== null && find("detailPrimary").activeFocus, 3000)
+            tryVerify(() => find("detailPrimary").dimmed === (line() === noApp || InstallationText.unavailable(Library.item(id))), 2000)
+        }
+        readonly property string noApp: "No app on this console plays vectrex games yet."
+        function line() { return find("detailPlayWith")?.text ?? "" }
+        function gameCard(id) { return find("gameCard_" + (id ?? quest)) }
+        // The drive is back for Devices1 and GameData1; the library follows with place_(true).
+        function comeBack() {
+            GameData.mockSetDrives({ "vol-stick": "free" })
+            plugIn()
+            tryVerify(() => GameDrives.holder("vol-stick") === place && GameDrives.record(place).present && !GameDrives.reading, 3000)
+        }
+
+        function test_the_card_names_the_drive() {
+            start()
+            shelve()
+            openGames()
+            tryVerify(() => gameCard() !== null)
+            const card = gameCard(), other = gameCard("rom:" + e3)
+            compare([card.stateText, card.detail], ["", ""], "a drive that is there is not on the card")
+            pull()
+            tryVerify(() => said.length === 1, 3000)
+            compare([card.stateText, card.detail], ["Unavailable", "On SANDISK"], "before the library has read it again")
+            verify(findChild(card, "artCardDetail").visible)
+            compare(card.Accessible.name, "Mock Quest, On SANDISK, Unavailable")
+            compare([other.stateText, other.detail], ["", ""], "a game of the console")
+            place_(false)
+            compare(card.detail, "On SANDISK")
+            DeviceSettings.language = "tr"
+            compare(card.detail, "Sürücü: SANDISK")
+        }
+        // The line over the hint bar has what the card cuts or has no room for, and keeps the end of a long name.
+        function test_the_focused_game_names_the_drive_at_every_size_data() { return test_the_cards_fit_data() }
+        function test_the_focused_game_names_the_drive_at_every_size(data) {
+            start()
+            shelve()
+            GameData.mockSetDriveFacts("vol-stick", { name: "SANDISK", size: 64e9 })
+            GameData.mockSetDriveFacts("vol-card", { name: "SANDISK", size: 128e9 })
+            GameData.mockSetDrives({ "vol-stick": "free", "vol-card": "free" })
+            GameData.addLocation("vol-card")
+            tryVerify(() => GameDrives.locations.length === 2 && GameDrives.record(place).size === 64e9, 3000)
+            const northern = "rom:" + "f".repeat(32)
+            Library.mockAddRom(northern, "Harbour Lights Chronicles - The Long Winter and the Lighthouse Keeper of the North (Europe) (Rev 1)", "vectrex", "")
+            Library.mockSetRomPlace([northern], place, true)
+            tryVerify(() => Library.item(northern).installations?.[0].location === place)
+            look(["", data.lang, data.scale, 720])
+            focusGame(quest)
+            const place2 = find("focusedName"), lead = findChild(place2, "focusedNameLead"), words = findChild(place2, "focusedNameLine")
+            tryVerify(() => words.text === "Mock Quest" && !lead.visible && words.x === 0, 2000, words.text)
+            pull()
+            const drive = data.lang === "tr" ? "Sürücü: " : "On "
+            const size = GameDriveText.sizeTail(GameDrives.record(place), GameDrives.locations)
+            verify(size.startsWith(" (64"), size)
+            tryVerify(() => lead.visible && lead.text === drive + "SANDISK" + size && words.text === "Mock Quest", 2000, lead.text)
+            focusGame(northern)
+            tryVerify(() => lead.text === drive + "SANDISK" + size && words.text.endsWith("(Europe) (Rev 1)"), 2000, words.text)
+            // The longest name of a drive: it is cut, not its size, and leaves the game half of the line.
+            GameDrives.locations = GameDrives.locations.map(l => Object.assign({}, l, { name: "WWWWWWWW BACKUP WWWWWWWWWWWWWWW" }))
+            tryVerify(() => lead.text.startsWith(drive + "WWW") && lead.text.endsWith("…" + size), 2000, lead.text)
+            verify(words.text.endsWith("(Europe) (Rev 1)"), words.text)
+            verify(words.x <= place2.width / 2 + 0.5, words.x + " of " + place2.width)
+            verify(words.x > lead.width && words.x + words.implicitWidth <= place2.width + 0.5, "they stand beside each other")
+        }
+        // At the pull the page follows in place: the focus stays on Play, and what it says of the drive goes with the drive.
+        function test_the_page_names_the_drive() {
+            start()
+            shelve()
+            openGame(quest)
+            compare([line(), find("fact_stored").label, find("fact_stored").value], [noApp, "Stored on", "SANDISK"])
+            verify(!find("detailUnavailable")?.visible)
+            pull()
+            tryVerify(() => line() === "Connect SANDISK to play this game.", 2000)
+            verify(find("detailUnavailable").visible && find("detailPrimary").dimmed && find("detailPrimary").activeFocus)
+            compare(find("fact_stored").value, "SANDISK")
+            tryVerify(() => said.length === 1, 3000)
+            place_(false)
+            clearToasts()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => said.length === 1, 1000)
+            compare(said, ["Mock Quest could not start|Connect SANDISK to play this game."])
+            DeviceSettings.language = "tr"
+            tryVerify(() => line() === "Bu oyunu oynamak için SANDISK sürücüsünü takın.", 1000, line())
+            compare([find("fact_stored").label, find("fact_stored").value], ["Bulunduğu yer", "SANDISK"])
+            DeviceSettings.language = "en"
+            comeBack()
+            const speed = Theme.motionFactor
+            Theme.motionFactor = 5                      // the fade is the subject: long enough to be seen
+            place_(true)
+            verify(!InstallationText.unavailable(Library.item(quest)))
+            const pill = find("detailUnavailable"), reason = find("detailPlayWith")
+            tryVerify(() => pill.opacity < 1 && reason.opacity < 1, 1000)
+            compare([pill.visible, reason.text], [true, "Connect SANDISK to play this game."])
+            Theme.motionFactor = speed
+            tryVerify(() => line() === noApp, 2000, line())
+            compare(reason.opacity, 1)
+            verify(!find("detailUnavailable")?.visible && find("detailPrimary").activeFocus)
+        }
+        function test_a_game_of_the_console_names_no_drive() {
+            start()
+            shelve()
+            openGame("rom:" + e3)
+            compare([find("fact_stored"), line()], [null, noApp])
+        }
+        // Two drives of one name, one of them away: both have their size, from what the service kept of them.
+        function test_two_drives_of_one_name_on_card_and_page() {
+            start()
+            GameData.mockSetDriveFacts("vol-stick", { name: "SANDISK", size: 64e9 })
+            GameData.mockSetDriveFacts("vol-card", { name: "SANDISK", size: 128e9 })
+            GameData.mockSetDrives({ "vol-stick": "free", "vol-card": "free" })
+            GameData.addLocation("vol-card")
+            tryVerify(() => GameDrives.locations.length === 2 && GameDrives.record(place).size === 64e9, 3000)
+            shelve()
+            openGames()
+            pull()
+            tryVerify(() => said.length === 1, 3000)
+            place_(false)
+            compare(gameCard().detail, "On SANDISK (64 GB)")
+            // Where the line has no room the drive's name is cut, not the size.
+            DeviceSettings.language = "tr"
+            const second = findChild(gameCard(), "artCardDetail")
+            tryVerify(() => /^Sürücü: SAN.*… \(64.GB\)$/.test(second.text), 1000, second.text)
+            verify(second.implicitWidth <= gameCard().width, second.implicitWidth + " of " + gameCard().width)
+            DeviceSettings.language = "en"
+            openGame(quest)
+            compare([line(), find("fact_stored").value], ["Connect SANDISK (64 GB) to play this game.", "SANDISK (64 GB)"])
+        }
+        function test_the_folder_is_gone_from_a_drive_that_is_there() {
+            start()
+            shelve()
+            openGames()
+            Library.mockSetRomPlace([quest], place, false)      // e2 is still there
+            tryVerify(() => gameCard().stateText === "Unavailable")
+            compare(gameCard().detail, "", "it is not on SANDISK")
+            openGame(quest)
+            compare([line(), find("fact_stored")], ["This game is no longer on SANDISK.", null])
+        }
+        // A drive that is not known (the list can't be read): the words of before.
+        function test_a_drive_without_a_record_is_not_named() {
+            start()
+            shelve()
+            Library.mockSetRomPlace([quest], "d".repeat(32), false)
+            tryVerify(() => InstallationText.unavailable(Library.item(quest)))
+            compare(InstallationText.romPlayReason(Library.item(quest)), "Connect this game's drive.")
+            compare([InstallationText.driveOf(Library.item(quest)), InstallationText.awayLine(Library.item(quest))], ["", ""])
+        }
+        // Every step between the plug and the library's answer: no word of a game that is gone, and no toast before its card.
+        function test_a_return_says_nothing_wrong_on_the_way() {
+            start()
+            shelve()
+            openGames()
+            pull()
+            place_(false)
+            tryVerify(() => said.length === 1, 3000)
+            quiet()
+            clearToasts()
+            comeBack()
+            tryVerify(() => GameDriveAway.arrivals.length === 1, 3000, "the drive is announced, and its toast waits")
+            compare([gameCard().stateText, gameCard().detail, said.length], ["Unavailable", "On SANDISK", 0], "the library does not have them yet")
+            compare(InstallationText.romPlayReason(Library.item(quest)), "Connect SANDISK to play this game.")
+            place_(true)
+            compare([gameCard().stateText, gameCard().detail], ["", ""])
+            tryVerify(() => said.length === 1, 1000)
+            compare(said, ["Drive inserted|SANDISK · 2 games are back"])
+        }
+        // The drive goes again while its toast waits, and is back before the service has answered: one drive, one toast.
+        function test_a_drive_pulled_again_in_the_wait() {
+            start()
+            shelve()
+            pull()
+            place_(false)
+            tryVerify(() => said.length === 1, 3000)
+            quiet()
+            comeBack()
+            tryVerify(() => GameDriveAway.arrivals.length === 1, 3000)
+            verify(GameDrives.returning(place))
+            clearToasts()
+            addedSpy.clear()
+            GameData.mockReplyDelay(600)
+            Storage.mockUnplug("vol-stick")
+            tryVerify(() => !Storage.volumes.some(v => v.id === "vol-stick"))
+            verify(!GameDrives.returning(place), "what was waited for went with the drive")
+            plugIn()
+            tryCompare(addedSpy, "count", 1, 3000)
+            compare(GameDriveAway.arrivals.length, 1, "it is announced once")
+            GameData.mockReplyDelay(0)
+            tryVerify(() => GameDrives.holder("vol-stick") === place && !GameDrives.reading, 3000)
+            place_(true)
+            tryVerify(() => said.some(t => t.startsWith("Drive inserted")), 3000)
+            quiet()
+            compare(said.filter(t => t.startsWith("Drive inserted")), ["Drive inserted|SANDISK · 2 games are back"])
+        }
+        // The drive is back before the library has said a word of the pull: its list of then comes late, and calls nothing gone.
+        function test_a_list_from_before_the_return() {
+            start()
+            shelve()
+            pull()
+            tryVerify(() => said.length === 1, 3000)
+            quiet()
+            comeBack()
+            compare(InstallationText.romPlayReason(Library.item(quest)), "")
+            place_(false)
+            compare(InstallationText.romPlayReason(Library.item(quest)), "Connect SANDISK to play this game.")
+            place_(true)
+            compare(InstallationText.romPlayReason(Library.item(quest)), "")
+            tryVerify(() => !GameDrives.settling(place), 1000)
+            place_(false)                               // a list of now
+            compare(InstallationText.romPlayReason(Library.item(quest)), "This game is no longer on SANDISK.")
+        }
+        // A loose plug that the library never heard of: its list counts again after the wait, also for one game of several. A
+        // drive the library lists no games for has nothing to wait for.
+        function test_a_drive_that_was_gone_for_a_moment_settles() {
+            start()
+            pull()
+            quiet()
+            comeBack()
+            verify(!GameDrives.settling(place), "no games of it are listed")
+            shelve()
+            pull()
+            quiet()
+            comeBack()
+            verify(GameDrives.settling(place) && !GameDrives.returning(place))
+            openGames()
+            const drawn = findChild(gameCard(), "artCardDetail")
+            Library.mockSetRomPlace([quest], place, false)      // e2 is still there
+            tryVerify(() => InstallationText.unavailable(Library.item(quest)))
+            compare(InstallationText.romPlayReason(Library.item(quest)), "Connect SANDISK to play this game.")
+            compare([drawn.visible, drawn.text], [true, "On SANDISK"])
+            tryVerify(() => !GameDrives.settling(place), GameDrives.settleWait.interval + 2000)
+            compare([drawn.visible, gameCard().stateText], [false, "Unavailable"], "the card names no drive that is there")
+            compare(InstallationText.romPlayReason(Library.item(quest)), "This game is no longer on SANDISK.")
+        }
+        // The library never has them back: it is waited for once, and then said as it is.
+        function test_a_return_without_the_library_ends() {
+            start()
+            shelve()
+            pull()
+            place_(false)
+            tryVerify(() => said.length === 1, 3000)
+            const before = GameDrives.backWait.interval
+            GameDrives.backWait.interval = 300
+            comeBack()
+            verify(GameDrives.returning(place))
+            tryVerify(() => !GameDrives.returning(place), 2000)
+            GameDrives.backWait.interval = before
+            compare(InstallationText.romPlayReason(Library.item(quest)), "This game is no longer on SANDISK.")
+        }
+        // LocationDrives fails after the drive is back: the service's word counts, and the game can be played.
+        function test_a_return_that_location_drives_does_not_tell() {
+            start()
+            shelve()
+            pull()
+            tryVerify(() => InstallationText.unavailable(Library.item(quest)))
+            quiet()
+            GameDrives.statesFailed = true
+            verify(InstallationText.unavailable(Library.item(quest)), "it is away for the service too")
+            GameDrives.locations = GameDrives.locations.map(l => Object.assign({}, l, { present: true }))
+            verify(!InstallationText.unavailable(Library.item(quest)))
+            GameDrives.statesFailed = false
+        }
+        // The player keeps playing after a pull: nothing on the card and the page asks for the drive to play it.
+        function test_a_game_that_runs_on_after_the_pull() {
+            start()
+            shelve()
+            const facts = createTemporaryObject(cardStateComponent, host, { itemId: quest })
+            pull()
+            place_(false)
+            compare([facts.unavailable, facts.driveLine], [true, "On SANDISK"])
+            facts.runState = () => "running"
+            compare([facts.running, facts.driveLine], [true, ""])
+            const about = createTemporaryObject(pageItemComponent, host, { params: { id: quest }, optionRows: () => [{ id: "play" }] })
+            compare(about.romStatusLine, "Connect SANDISK to play this game.")
+            about.optionRows = () => [{ id: "resume" }, { id: "close" }]
+            verify(about.running && !about.romStatusLine.startsWith("Connect"), about.romStatusLine)
+        }
+
+        // 600 of 2,002 games go and come back at once, more than one EntriesChanged names (its "list again").
+        function test_cards_change_in_place_data() {
+            const out = []
+            for (const way of ["pull", "return"])
+                for (const what of ["order", "scroll", "focus"])
+                    out.push({ tag: way + ", " + what, back: way === "return", what: what })
+            return out
+        }
+        function test_cards_change_in_place(data) {
+            start()
+            Library.resetMockForTests("collection")
+            tryVerify(() => Library.games.length > 1900, 5000)
+            const grid = openGames()
+            const theirs = grid.ids.filter(id => id.startsWith("rom:")).slice(0, 600)
+            Library.mockSetRomPlace(theirs, place, true)
+            tryVerify(() => Library.item(theirs[599]).installations[0].location === place, 3000)
+            for (let i = 0; i < 6; ++i)
+                keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Right)
+            const id = grid.ids[grid.currentIndex]
+            verify(theirs.includes(id), "the focus is on a game of the drive")
+            const card = gameCard(id)
+            tryVerify(() => card.focused && grid.contentY > 0 && !grid.moving, 2000)
+            wait(Theme.glideMs + Theme.pageMs)
+            if (data.back) {
+                pull()
+                Library.mockSetRomPlace(theirs, place, false)
+                tryVerify(() => said.length === 1 && Library.mockPendingReplies() === 0, 3000)
+                quiet()
+            }
+            const order = Array.from(grid.ids), top = grid.contentY
+            listedSpy.clear()
+            const before = GameData.mockCalls().length
+            if (data.back)
+                comeBack()
+            else
+                pull()
+            compare(listedSpy.count, 0, "the drive itself reads no library")
+            Library.mockSetRomPlace(theirs, place, data.back)
+            tryVerify(() => card.stateText === (data.back ? "" : "Unavailable") && card.detail === (data.back ? "" : "On SANDISK"), 3000)
+            quiet()
+            wait(Theme.glideMs + Theme.pageMs)
+            switch (data.what) {
+            case "order": compare(grid.ids, order); break
+            case "scroll": compare(grid.contentY, top); break
+            case "focus":
+                verify(card.activeFocus || grid.activeFocus)
+                compare([grid.ids[grid.currentIndex], card.focused], [id, true])
+                verify(gameCard(id) === card, "the same card: it was not made again")
+                break
+            }
+            compare(listedSpy.count, 1, "the library is listed once, whatever the number of games")
+            const calls = GameData.mockCalls().slice(before).map(c => c.op)
+            verify(calls.every(op => ["locations", "locationDrives"].includes(op)) && calls.length <= 5, "no call for a game: " + calls.join())
+        }
+
         // ---- look ----------------------------------------------------------------------------------------------------------------
         readonly property string longName: "The Big Black Backup Drive Of The House"
         readonly property string longTitle: "The Long Winter of the Northern Marches"
@@ -821,6 +1196,62 @@ Item {
             }
         }
 
+        // RUY-2318: Home's hero with a game whose drive is away. At 200 % its reason takes two lines; Play and Details are
+        // never under the hint shade, the reason is whole, and only where the block does not fit it is wider and then the
+        // title's line gives room, never under typeTitle's.
+        function test_the_heros_buttons_are_clear_of_the_shade_data() {
+            const out = []
+            for (const lang of ["en", "tr"])
+                for (const scale of [100, 150, 200])
+                    for (const edge of [0, 0.05, 0.1])
+                        out.push({ tag: lang + " " + scale + ", edge " + edge * 100, lang: lang, scale: scale, edge: edge })
+            return out
+        }
+        function test_the_heros_buttons_are_clear_of_the_shade(data) {
+            start()
+            shelve()
+            focusGame(quest)
+            pull()
+            place_(false)
+            showOnHome(quest)
+            host.width = 1920
+            host.height = 1080
+            const edge = DeviceSettings.overscan
+            DeviceSettings.language = data.lang
+            DeviceSettings.overscan = data.edge
+            Display.setUiScale(data.scale === 100 ? 0 : data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            keyClick(Qt.Key_Down)                   // the block comes back when it is entered
+            for (let i = 0; i < 2 && !find("heroBlock").activeFocus; ++i)
+                keyClick(Qt.Key_Up)
+            const hero = find("heroBlock")
+            const foot = item => item.mapToItem(tc.shell, 0, item.height).y
+            const shade = () => find("hintShade").mapToItem(tc.shell, 0, 0).y
+            tryVerify(() => hero.activeFocus && hero.opacity === 1)
+            for (const button of [hero.playButton, hero.detailsButton])
+                tryVerify(() => foot(button) <= shade() + 0.5, 2000,
+                          button.objectName + " ends at " + Math.round(foot(button)) + ", the shade starts at " + Math.round(shade()))
+            const note = find("heroNote")
+            verify(note.text !== "" && !note.truncated, "the reason is whole: " + note.text)
+            verify(hero.mapToItem(tc.shell, 0, 0).y >= find("sectionNav").mapToItem(tc.shell, 0, find("sectionNav").height).y, "under the top bar")
+            verify(hero.titleHeight >= hero.fullTitleHeight * Theme.typeTitle / Theme.typeHero - 0.5, "the title's line is at least typeTitle's")
+            if (data.edge < 0.1)
+                compare(hero.titleHeight, hero.fullTitleHeight, "the title keeps its line where there is room")
+            if (hero.tight)             // wider before the title gives anything
+                compare(hero.width, tc.shell.width * (1 - 2 * data.edge))
+            if (data.scale === 200 && data.edge === 0.1)
+                verify(hero.tight, "200 % with a 10 % edge is the case that does not fit")
+            if (shotsDir && data.edge !== 0) {
+                while (Notifications.model.count > 0)       // no toast over the hero, nor one in the other language
+                    Notifications.dismiss(Notifications.model.get(0).toastId)
+                Notifications.pending = []
+                wait(700)
+                grabImage(tc.shell).save(shotsDir + "/41-clear-of-shade-hero-" + data.lang + "-" + data.scale
+                                         + (data.edge > 0.05 ? "-edge10" : "") + ".png")
+            }
+            DeviceSettings.overscan = edge
+        }
+
         readonly property var looks: [["", "en", 100, 1080], ["-tr", "tr", 100, 1080], ["-720", "en", 100, 720], ["-200", "en", 200, 1080], ["-200-tr", "tr", 200, 1080]]
         function look(shot) {
             host.width = shot[3] * 16 / 9
@@ -843,6 +1274,84 @@ Item {
                     wait(500)                           // fades and glides
                     grabImage(tc.shell).save(shotsDir + "/29-drive-away-" + name + shot[0] + ".png")
                 }
+            }
+        }
+        // The library and a game's page while the drive is away and when it is back (RUY-2330).
+        function test_zz_screenshots_library() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            start()
+            shelve()
+            focusGame(quest)
+            const shoot = name => {
+                wait(600)                           // the glide, the fades and the art
+                grabImage(tc.shell).save(shotsDir + "/30-drive-library-" + name + ".png")
+            }
+            for (const shot of tc.looks) {
+                look(shot)
+                clearToasts()
+                pull()
+                place_(false)
+                tryVerify(() => said.length === 1, 3000)
+                tryVerify(() => gameCard().stateText !== "")
+                shoot("away" + shot[0])
+                clearToasts()
+                comeBack()
+                place_(true)
+                tryVerify(() => said.length === 1, 3000)
+                shoot("back" + shot[0])
+            }
+            clearToasts()
+            pull()
+            place_(false)
+            tryVerify(() => said.length === 1, 3000)
+            for (const name of ["SANDISK", longName]) {
+                GameDrives.locations = GameDrives.locations.map(l => Object.assign({}, l, { name: name }))
+                for (const shot of tc.looks) {
+                    look(shot)
+                    openGame(quest)
+                    clearToasts()
+                    shoot((name === longName ? "page-long" : "page") + shot[0])
+                    keyClick(Qt.Key_Return)
+                    tryVerify(() => said.length === 1, 1000)
+                    shoot((name === longName ? "refused-long" : "refused") + shot[0])
+                    clearToasts()
+                    keyClick(Qt.Key_Escape)
+                    tryVerify(() => find("page_appDetail") === null, 3000)
+                }
+                if (name === longName) {
+                    Library.mockRemoveItem(quest)          // the mock adds, it does not rename
+                    Library.mockAddRom(quest, longTitle + " (Europe)", "vectrex", "")
+                    Library.mockSetRomPlace([quest], place, false)
+                    tryVerify(() => Library.item(quest).title.startsWith(longTitle))
+                    focusGame(quest)                    // the name has moved it: at 200 % its card may be out of view
+                    tryVerify(() => gameCard()?.title.startsWith(longTitle) && gameCard().detail !== "")
+                    for (const shot of tc.looks) {
+                        look(shot)
+                        focusGame(quest)
+                        shoot("away-long" + shot[0])
+                    }
+                    Library.mockRemoveItem(quest)
+                    Library.mockAddRom(quest, "Mock Quest", "vectrex", "")
+                    Library.mockSetRomPlace([quest], place, false)
+                }
+            }
+            // A second drive of that name: the size is on both.
+            const one = Object.assign({}, GameDrives.record(place), { name: "SANDISK", size: 64e9 })
+            GameDrives.locations = [one, Object.assign({}, one, { id: "e".repeat(32), size: 128e9 })]
+            for (const shot of tc.looks) {
+                look(shot)
+                shoot("away-twin" + shot[0])
+            }
+            // Home's hero.
+            showOnHome(quest)
+            for (const shot of tc.looks) {
+                look(shot)
+                keyClick(Qt.Key_Down)               // the block comes back when it is entered
+                for (let i = 0; i < 2 && !find("heroBlock").activeFocus; ++i)
+                    keyClick(Qt.Key_Up)
+                tryVerify(() => find("heroBlock").activeFocus && find("heroBlock").opacity === 1)
+                shoot("hero" + shot[0])
             }
         }
         function test_zz_screenshots_toasts() {

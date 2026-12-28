@@ -1,0 +1,584 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-27T12:00:00Z"
+ },
+ "title": "RuyaOS Your Profile",
+ "launch": {
+  "view": "canvas",
+  "page": "edit"
+ },
+ "pages": [
+  {
+   "id": "edit",
+   "name": "1 Edit profile"
+  },
+  {
+   "id": "look",
+   "name": "2 Avatar and colour"
+  },
+  {
+   "id": "new",
+   "name": "3 A new profile"
+  },
+  {
+   "id": "shows",
+   "name": "4 Where it shows"
+  },
+  {
+   "id": "words",
+   "name": "5 Words"
+  }
+ ],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": -1600,
+   "w": 1920,
+   "h": 1080,
+   "title": "Main: every board is this component",
+   "page": "words"
+  },
+  "Edit.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Edit my own profile",
+   "page": "edit"
+  },
+  "Edit-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Edit my own profile (Turkish)",
+   "page": "edit"
+  },
+  "Edit-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 720,
+   "title": "Edit my own profile (720p)",
+   "page": "edit"
+  },
+  "Edit-daylight.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Edit my own profile (Daylight)",
+   "page": "edit"
+  },
+  "Edit-other.dc.html": {
+   "x": 0,
+   "y": 1240,
+   "w": 1920,
+   "h": 1080,
+   "title": "An admin edits somebody else",
+   "page": "edit"
+  },
+  "Edit-other-tr.dc.html": {
+   "x": 2000,
+   "y": 1240,
+   "w": 1920,
+   "h": 1080,
+   "title": "An admin edits somebody else (Turkish)",
+   "page": "edit"
+  },
+  "Mine.dc.html": {
+   "x": 0,
+   "y": 2480,
+   "w": 1920,
+   "h": 1080,
+   "title": "The way in: Settings, My profile",
+   "page": "edit"
+  },
+  "Mine-tr.dc.html": {
+   "x": 2000,
+   "y": 2480,
+   "w": 1920,
+   "h": 1080,
+   "title": "The way in: Settings, My profile (Turkish)",
+   "page": "edit"
+  },
+  "Managed.dc.html": {
+   "x": 0,
+   "y": 3720,
+   "w": 1920,
+   "h": 1080,
+   "title": "The way in for an admin: Manage profiles, Ada",
+   "page": "edit"
+  },
+  "Player-name.dc.html": {
+   "x": 0,
+   "y": 4960,
+   "w": 1920,
+   "h": 1080,
+   "title": "Typing the player name",
+   "page": "edit"
+  },
+  "Player-name-tr.dc.html": {
+   "x": 2000,
+   "y": 4960,
+   "w": 1920,
+   "h": 1080,
+   "title": "Typing the player name (Turkish)",
+   "page": "edit"
+  },
+  "Name-taken.dc.html": {
+   "x": 0,
+   "y": 6200,
+   "w": 1920,
+   "h": 1080,
+   "title": "The name is in use",
+   "page": "edit"
+  },
+  "Edit-big-150.dc.html": {
+   "x": 0,
+   "y": 7440,
+   "w": 1920,
+   "h": 1080,
+   "title": "Big text (150 %)",
+   "page": "edit"
+  },
+  "Edit-big-200.dc.html": {
+   "x": 2000,
+   "y": 7440,
+   "w": 1920,
+   "h": 1080,
+   "title": "Big text (200 %)",
+   "page": "edit"
+  },
+  "Edit-big-tr-200.dc.html": {
+   "x": 4000,
+   "y": 7440,
+   "w": 1920,
+   "h": 1080,
+   "title": "Big text (Turkish, 200 %)",
+   "page": "edit"
+  },
+  "Look.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Looking at the robot, the rocket is still chosen",
+   "page": "look"
+  },
+  "Look-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Looking at the robot, the rocket is still chosen (Turkish)",
+   "page": "look"
+  },
+  "Look-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 720,
+   "title": "Looking at the robot, the rocket is still chosen (720p)",
+   "page": "look"
+  },
+  "Look-daylight.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Looking at the robot, the rocket is still chosen (Daylight)",
+   "page": "look"
+  },
+  "Look-colour.dc.html": {
+   "x": 0,
+   "y": 1240,
+   "w": 1920,
+   "h": 1080,
+   "title": "Looking at pink, blue is still chosen",
+   "page": "look"
+  },
+  "Look-colour-tr.dc.html": {
+   "x": 2000,
+   "y": 1240,
+   "w": 1920,
+   "h": 1080,
+   "title": "Looking at pink, blue is still chosen (Turkish)",
+   "page": "look"
+  },
+  "Look-other.dc.html": {
+   "x": 0,
+   "y": 2480,
+   "w": 1920,
+   "h": 1080,
+   "title": "An admin chooses for Ada",
+   "page": "look"
+  },
+  "Look-big-150.dc.html": {
+   "x": 0,
+   "y": 3720,
+   "w": 1920,
+   "h": 1080,
+   "title": "Big text (150 %)",
+   "page": "look"
+  },
+  "Look-big-200.dc.html": {
+   "x": 2000,
+   "y": 3720,
+   "w": 1920,
+   "h": 1080,
+   "title": "Big text (200 %)",
+   "page": "look"
+  },
+  "Look-big-tr-200.dc.html": {
+   "x": 4000,
+   "y": 3720,
+   "w": 1920,
+   "h": 1080,
+   "title": "Big text (Turkish, 200 %)",
+   "page": "look"
+  },
+  "Look-photo.dc.html": {
+   "x": 0,
+   "y": 4960,
+   "w": 1920,
+   "h": 1080,
+   "title": "LATER, not now: the place kept for an own photo",
+   "page": "look"
+  },
+  "Add.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Add profile: avatar and colour are already filled in",
+   "page": "new"
+  },
+  "Add-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Add profile: avatar and colour are already filled in (Turkish)",
+   "page": "new"
+  },
+  "Add-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 720,
+   "title": "Add profile: avatar and colour are already filled in (720p)",
+   "page": "new"
+  },
+  "Add-daylight.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Add profile: avatar and colour are already filled in (Daylight)",
+   "page": "new"
+  },
+  "Add-empty.dc.html": {
+   "x": 0,
+   "y": 1240,
+   "w": 1920,
+   "h": 1080,
+   "title": "Add profile, just opened",
+   "page": "new"
+  },
+  "Add-look.dc.html": {
+   "x": 0,
+   "y": 2480,
+   "w": 1920,
+   "h": 1080,
+   "title": "Choosing another avatar",
+   "page": "new"
+  },
+  "Add-big-150.dc.html": {
+   "x": 0,
+   "y": 3720,
+   "w": 1920,
+   "h": 1080,
+   "title": "Big text (150 %)",
+   "page": "new"
+  },
+  "Add-big-200.dc.html": {
+   "x": 2000,
+   "y": 3720,
+   "w": 1920,
+   "h": 1080,
+   "title": "Big text (200 %)",
+   "page": "new"
+  },
+  "Add-big-tr-200.dc.html": {
+   "x": 4000,
+   "y": 3720,
+   "w": 1920,
+   "h": 1080,
+   "title": "Big text (Turkish, 200 %)",
+   "page": "new"
+  },
+  "Setup.dc.html": {
+   "x": 0,
+   "y": 4960,
+   "w": 1920,
+   "h": 1080,
+   "title": "First setup, step 5",
+   "page": "new"
+  },
+  "Setup-tr.dc.html": {
+   "x": 2000,
+   "y": 4960,
+   "w": 1920,
+   "h": 1080,
+   "title": "First setup, step 5 (Turkish)",
+   "page": "new"
+  },
+  "Setup-720.dc.html": {
+   "x": 4000,
+   "y": 4960,
+   "w": 1280,
+   "h": 720,
+   "title": "First setup, step 5 (720p)",
+   "page": "new"
+  },
+  "Setup-200.dc.html": {
+   "x": 5360,
+   "y": 4960,
+   "w": 1920,
+   "h": 1080,
+   "title": "First setup, step 5 (200 %)",
+   "page": "new"
+  },
+  "Setup-empty.dc.html": {
+   "x": 0,
+   "y": 6200,
+   "w": 1920,
+   "h": 1080,
+   "title": "First setup, no name yet",
+   "page": "new"
+  },
+  "Picker.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "The profile picker",
+   "page": "shows"
+  },
+  "Picker-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "The profile picker (Turkish)",
+   "page": "shows"
+  },
+  "Picker-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 720,
+   "title": "The profile picker (720p)",
+   "page": "shows"
+  },
+  "Picker-daylight.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "The profile picker (Daylight)",
+   "page": "shows"
+  },
+  "Picker-200.dc.html": {
+   "x": 7360,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "The profile picker (200 %)",
+   "page": "shows"
+  },
+  "Whos.dc.html": {
+   "x": 0,
+   "y": 1240,
+   "w": 1920,
+   "h": 1080,
+   "title": "Who’s playing, with the guest",
+   "page": "shows"
+  },
+  "Whos-tr.dc.html": {
+   "x": 2000,
+   "y": 1240,
+   "w": 1920,
+   "h": 1080,
+   "title": "Who’s playing, with the guest (Turkish)",
+   "page": "shows"
+  },
+  "Home.dc.html": {
+   "x": 0,
+   "y": 2480,
+   "w": 1920,
+   "h": 1080,
+   "title": "Top bar with three players, and a toast",
+   "page": "shows"
+  },
+  "Home-tr.dc.html": {
+   "x": 2000,
+   "y": 2480,
+   "w": 1920,
+   "h": 1080,
+   "title": "Top bar with three players, and a toast (Turkish)",
+   "page": "shows"
+  },
+  "Toasts.dc.html": {
+   "x": 0,
+   "y": 3720,
+   "w": 1920,
+   "h": 1080,
+   "title": "Toasts about a person",
+   "page": "shows"
+  },
+  "Sizes.dc.html": {
+   "x": 0,
+   "y": 4960,
+   "w": 1920,
+   "h": 1080,
+   "title": "Every size, and the guest",
+   "page": "shows"
+  },
+  "Sizes-daylight.dc.html": {
+   "x": 2000,
+   "y": 4960,
+   "w": 1920,
+   "h": 1080,
+   "title": "Every size, and the guest (Daylight)",
+   "page": "shows"
+  },
+  "Words.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Words: Edit profile",
+   "page": "words"
+  },
+  "Words-rest.dc.html": {
+   "x": 0,
+   "y": 1240,
+   "w": 1920,
+   "h": 1080,
+   "title": "Words: the rest",
+   "page": "words"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Edit.dc.html",
+  "Edit-tr.dc.html",
+  "Edit-720.dc.html",
+  "Edit-daylight.dc.html",
+  "Edit-other.dc.html",
+  "Edit-other-tr.dc.html",
+  "Mine.dc.html",
+  "Mine-tr.dc.html",
+  "Managed.dc.html",
+  "Player-name.dc.html",
+  "Player-name-tr.dc.html",
+  "Name-taken.dc.html",
+  "Edit-big-150.dc.html",
+  "Edit-big-200.dc.html",
+  "Edit-big-tr-200.dc.html",
+  "Look.dc.html",
+  "Look-tr.dc.html",
+  "Look-720.dc.html",
+  "Look-daylight.dc.html",
+  "Look-colour.dc.html",
+  "Look-colour-tr.dc.html",
+  "Look-other.dc.html",
+  "Look-big-150.dc.html",
+  "Look-big-200.dc.html",
+  "Look-big-tr-200.dc.html",
+  "Look-photo.dc.html",
+  "Add.dc.html",
+  "Add-tr.dc.html",
+  "Add-720.dc.html",
+  "Add-daylight.dc.html",
+  "Add-empty.dc.html",
+  "Add-look.dc.html",
+  "Add-big-150.dc.html",
+  "Add-big-200.dc.html",
+  "Add-big-tr-200.dc.html",
+  "Setup.dc.html",
+  "Setup-tr.dc.html",
+  "Setup-720.dc.html",
+  "Setup-200.dc.html",
+  "Setup-empty.dc.html",
+  "Picker.dc.html",
+  "Picker-tr.dc.html",
+  "Picker-720.dc.html",
+  "Picker-daylight.dc.html",
+  "Picker-200.dc.html",
+  "Whos.dc.html",
+  "Whos-tr.dc.html",
+  "Home.dc.html",
+  "Home-tr.dc.html",
+  "Toasts.dc.html",
+  "Sizes.dc.html",
+  "Sizes-daylight.dc.html",
+  "Words.dc.html",
+  "Words-rest.dc.html"
+ ],
+ "notes": {
+  "n-edit": {
+   "x": 0,
+   "y": -260,
+   "text": "Edit profile: one page for yourself and for an admin",
+   "kind": "title1",
+   "maxW": 7900,
+   "page": "edit"
+  },
+  "n-look": {
+   "x": 0,
+   "y": -260,
+   "text": "Avatar and colour. The avatars are placeholders: the real ones come in the next session",
+   "kind": "title1",
+   "maxW": 7900,
+   "page": "look"
+  },
+  "n-new": {
+   "x": 0,
+   "y": -260,
+   "text": "A new profile starts with a random avatar and colour",
+   "kind": "title1",
+   "maxW": 7900,
+   "page": "new"
+  },
+  "n-shows": {
+   "x": 0,
+   "y": -260,
+   "text": "Where your look shows",
+   "kind": "title1",
+   "maxW": 7900,
+   "page": "shows"
+  },
+  "n-words": {
+   "x": 0,
+   "y": -260,
+   "text": "The words, English and Turkish",
+   "kind": "title1",
+   "maxW": 7900,
+   "page": "words"
+  }
+ },
+ "designSystems": [
+  {
+   "title": "RuyaOS Dreamglass",
+   "namespace": "ruya",
+   "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+   "version": null,
+   "copiedAt": "2026-12-27T12:00:00Z"
+  }
+ ]
+}

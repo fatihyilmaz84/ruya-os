@@ -13,9 +13,11 @@ import QtQuick
 //   figures(done, total, rate, eta)          the part after "Copying": the sizes, the rate and the time left, each only
 //                                            when the service knows it (0: not known)
 //   ended(kind, status, reason, count)       why a move ("rom-move") or a check ("rom-check") ended before it was done, and
-//                                            where the reason leaves it open how many games it did (`count`: moved or added):
-//                                            "Stopped. 3 games were added."; "" for one that ended "ok". A reason not known
+//                                            how many games it did by then (`count`: moved or added; none is said for 0 but
+//                                            of a stop or a pull): "Stopped. 3 games were added."; "" for one that ended "ok". A reason not known
 //                                            here is "... stopped unexpectedly"
+//   goesTo(location, name)                   where a move's games go: "To SANDISK"; `location` as in the job, `name` the drive's, ""
+//                                            for one without a label: "To the USB drive"; "internal" is "To this console"
 QtObject {
     function line(phase, done, total, rate, eta, kind) {
         if (kind === "rom-move")
@@ -50,14 +52,28 @@ QtObject {
             return ""
         if (status === "cancelled")
             return move ? qsTr("Stopped. %Ln game(s) were moved.", "", count) : qsTr("Stopped. %Ln game(s) were added.", "", count)
+        if (reason === "drive-gone")
+            return move ? qsTr("The drive was unplugged. %Ln game(s) were moved.", "", count)
+                        : qsTr("The drive was unplugged. %Ln game(s) were added.", "", count)
+        const why = whyEnded(move, reason)
+        if (count === 0)
+            return why
+        return why + " " + (move ? qsTr("%Ln game(s) were moved.", "", count) : qsTr("%Ln game(s) were added.", "", count))
+    }
+    // The reasons whose sentence has no number.
+    function whyEnded(move, reason) {
         switch (reason) {
         case "interrupted": return qsTr("The console was turned off before it was done.")
-        case "drive-gone": return move ? qsTr("The drive was unplugged. %Ln game(s) were moved.", "", count)
-                                       : qsTr("The drive was unplugged. %Ln game(s) were added.", "", count)
         case "drive-read-only": return qsTr("The drive can't be written to any more.")
         case "collection-failed": return qsTr("The game library couldn't be saved. Restart the console, then try again.")
         }
         return move ? qsTr("The move stopped unexpectedly. Try again.") : qsTr("The search stopped unexpectedly. Try again.")
+    }
+
+    function goesTo(location, name) {
+        return location === "internal" ? qsTr("To this console", "Where games are moved to")
+            : name === "" ? qsTr("To the USB drive", "Where games are moved to")
+            : qsTr("To %1", "The drive games are moved to").arg(name)
     }
 
     // How long a job has left, in the largest unit that keeps it a small number.

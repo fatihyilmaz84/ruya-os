@@ -1718,8 +1718,15 @@ ram_format() {
 }
 # ram_closed: no process has the disk open (ntfs-3g writes the last of a volume after umount returned).
 ram_closed() { [ -z "$(find "$proc"/[0-9]*/fd -lname "$(ram_disk)" 2>/dev/null | head -1)" ]; }
+# ram_umount: the disk is mounted nowhere, when it was; ram_unmounted: and what was on it is all on it.
+ram_umount() {
+    local disk
+    disk="$(ram_disk)"
+    [ -z "$disk" ] || ! findmnt -n "$disk" >/dev/null 2>&1 || wait_for "$roms_wait" umount "$disk"
+}
+ram_unmounted() { ram_umount && wait_for "$roms_wait" ram_closed; }
 # ram_save: the volume, unmounted, is kept for a later ram_plug saved: the same drive plugged in again.
-ram_save() { wait_for "$roms_wait" umount "$(ram_disk)" && wait_for "$roms_wait" ram_closed && dd if="$(ram_disk)" of="$ram_saved" bs=1M 2>/dev/null; }
+ram_save() { ram_unmounted && dd if="$(ram_disk)" of="$ram_saved" bs=1M 2>/dev/null; }
 # ram_plug <clean|dirty|exfat|vfat|saved> [<MiB>, default 64]: a blank removable disk appears, then a volume on it (NTFS, clean or
 # with its dirty flag set, the file system named, or the one ram_save kept), written whole so that Devices1 sees it for the first time in the
 # state it is to have.
@@ -1758,7 +1765,7 @@ ram_unplug() {
     [ "$ram_loaded" = 1 ] || return 0
     rm -f "$work/ram-disk.img"
     disk="$(ram_disk)"
-    [ -z "$disk" ] || ! findmnt -n "$disk" >/dev/null 2>&1 || wait_for "$roms_wait" umount "$disk"
+    ram_umount
     udevadm settle 2>/dev/null   # udev may still read the disk, which keeps the module in use
     # umount returns before ntfs-3g has closed the disk, and the module is in use until then.
     wait_for "$roms_wait" ram_module_off
@@ -2700,6 +2707,31 @@ mv_mib="${ROMS_MOVE_MIB:-64}"
 ram_slot_find() { ram_slot="$(lsblk -dnro HCTL "$(ram_disk)" 2>/dev/null | tr -d '\r ')"; [ -n "$ram_slot" ] && ram_out="$sys_dir/class/scsi_device/$ram_slot/device/delete"; }
 ram_pull() { ram_slot_find && echo 1 > "$ram_out" && wait_for "$roms_wait" ram_unlisted; }
 ram_back() { echo '- - -' > "$sys_dir/class/scsi_host/host${ram_slot%%:*}/scan" && ram_mounted "$1"; }
+# ram_read_only <kind>: the drive is a read-only one; ram_writable <kind>: it is as it was. exFAT and FAT are remounted.
+# ntfs-3g (fuseblk) refuses a remount ("No changes allowed in reconfigure"): an NTFS drive is unmounted and mounted again at
+# the same place with ro, and to be writable it is plugged in anew, so that Devices1 mounts it with the options it had (those
+# of ntfs-3g's owner and masks are in no mount table). The service is waited for both times: it must have seen the drive go
+# before what it says of the read-only one means anything.
+ram_read_only() {
+    case "$1" in
+    exfat|vfat) mount -i -o remount,ro "$ram_mp" ;;
+    *)
+        ram_unmounted || return 1
+        wait_for "$roms_wait" drive_location_present False
+        # udisks removes the folder of a mount it made once nothing is mounted there.
+        mkdir -p "$ram_mp" && mount -t ntfs-3g -o ro,nosuid,nodev,noexec "$(ram_disk)" "$ram_mp" || return 1
+        wait_for "$roms_wait" drive_location_present True ;;
+    esac
+}
+ram_writable() {
+    case "$1" in
+    exfat|vfat) mount -i -o remount,rw "$ram_mp" ;;
+    *)
+        ram_unmounted || return 1
+        rmdir "$ram_mp" 2>/dev/null
+        ram_pull && ram_back "$1" ;;
+    esac
+}
 # disk_read_kib: what was read from the disk itself since it was plugged in.
 disk_read_kib() { awk '{ print int($3 / 2) }' "$sys_dir/block/$(basename "$(ram_disk)")/stat" 2>/dev/null; }
 # $move_job_of <job>, ListJobs' JSON on stdin: "<kind> <state> <status> <reason> <phase> moved=.. bytes_moved=.. problems=.. location=.. added=.. from=.. <bytes_done>".
@@ -3003,15 +3035,15 @@ move_steps() {
     expect "$1, nothing of it was copied" "$(change_folders "$dr_other")" '^$'
     expect "$1, it is where it was" "$(move_places "$dr_other")" '^internal$'
 
-    if mount -i -o remount,ro "$ram_mp"; then
+    if ram_read_only "$mv_kind"; then
         # Told in the answer when the service has looked at the drive since, else by the job.
         code="$(shell_call Move 'a{sv}ssa{sv}' 1 ids as 1 "$dr_one" "$dr_place" check 0)"
         mv_job="$(echo "$code" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
         [ -z "$mv_job" ] || { wait_for "$imp_wait" move_ended; code="$mv_said"; }
         expect "$1, read-only, the move is refused" "$code" '^(ss "read-only" ""$|rom-move finished failed drive-read-only copy moved=0 bytes_moved=0 )'
-        mount -i -o remount,rw "$ram_mp" || bad "$1, the drive stays read-only"
-        move_one "$1, read-only" internal "$dr_one"
     else bad "$1, the drive cannot be made read-only"; fi
+    ram_writable "$mv_kind" || { bad "$1, the drive stays read-only"; return; }
+    move_one "$1, read-only" internal "$dr_one"
     move_many "$1" || return
     case "$mv_kind" in exfat|vfat) ;; *) move_measures "$1" ;; esac
 }

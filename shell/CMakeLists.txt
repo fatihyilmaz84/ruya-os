@@ -44,7 +44,7 @@ qt_add_qml_module(ruyashell
     OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/RuyaShell   # lets qmllint resolve the module
     IMPORTS RuyaKit   # every `import RuyaShell` sees RuyaKit's types too
     SOURCES
-        src/profiles/ProfilesBackend.h
+        src/profiles/ProfilesAnswers.h src/profiles/ProfilesBackend.h
         src/profiles/MockProfilesBackend.h src/profiles/MockProfilesBackend.cpp
         src/profiles/DBusProfilesBackend.h src/profiles/DBusProfilesBackend.cpp
         src/profiles/Profiles.h src/profiles/Profiles.cpp
@@ -280,6 +280,7 @@ qt_add_qml_module(ruyashell
         qml/DriveLeaveCard.qml
         qml/ManageDrive.qml
         qml/JobResult.qml
+        qml/JobResultSheet.qml
         qml/ProblemList.qml
         qml/AccessCard.qml
         qml/AccessPicker.qml
@@ -322,6 +323,7 @@ qt_add_qml_module(ruyashell
         qml/ThermalNotice.qml
         qml/ThermalPolicy.qml
         qml/ProfilePaneBase.qml
+        qml/PadControlsPage.qml
         qml/MyProfilePane.qml
         qml/ManageProfilesPane.qml
         qml/ManagedProfilePage.qml
