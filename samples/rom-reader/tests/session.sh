@@ -25,7 +25,6 @@ export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
 export XDG_RUNTIME_DIR="$work/run"
 mkdir -m 0700 "$XDG_RUNTIME_DIR"
 cue=0123456789abcdef0123456789abcdef
-cart=fedcba9876543210fedcba9876543210
 tracks=2020202020202020202020202020202a
 smc=5bc05bc05bc05bc05bc05bc05bc05bc0
 
@@ -81,7 +80,7 @@ has usage.log "usage: rom-reader [--held] | --pick <system>"
 
 # 1. No service on the bus: the reader says so and exits 0.
 "$reader" --pick psx > "$work/alone.log" 2>&1 || fail "the reader failed with no service"
-has alone.log "no Platform service: no ROM to read"
+has alone.log "no ROM: no Platform service, or no permission to talk to it"
 
 # 2. The mock on the bus. The reader asks for a pick; the player picks the cue set, only this time.
 "$mock" --scenario "$here/tests/scenario.json" --state "$work/state" 2> "$work/mock.log" &
@@ -90,33 +89,31 @@ mock_pid=$!
 launch ""
 "$reader" --pick psx > "$work/pick.log" 2>&1 &
 reader_pid=$!
-wait_for pick.log "RequestRomAccess: ok"
+wait_for pick.log "asking for a ROM of psx"
 answer=$("$mock" answer once "$cue" 2>> "$work/mock.log") || fail "the mock could not answer"
 [ "$answer" = ok ] || fail "AnswerAccess answered '$answer', not 'ok'"
 finish pick.log
-has pick.log "RomAccessResponse: ok"
-has pick.log "ListRoms(held): ok, 1 entries"
 has pick.log "entry $cue: Mock Disc (psx), 3 members"
-has pick.log "OpenRom $cue: ok"
 has pick.log "member Mock Disc.cue: "
-has pick.log "member Mock Disc (Track 1).bin: 10 bytes, sha1 $(sha1_of "data track"), as the record says"
-has pick.log "member Mock Disc (Track 2).bin: 11 bytes, sha1 $(sha1_of "audio track"), as the record says"
-if grep -qF "NOT as the record says" "$work/pick.log"; then fail "a member is not as its record says"; fi
+has pick.log "member Mock Disc (Track 1).bin: 10 bytes, sha1 $(sha1_of "data track")"
+has pick.log "member Mock Disc (Track 2).bin: 11 bytes, sha1 $(sha1_of "audio track")"
+# The record's hash is the primary's: the data track, not the cue.
+has pick.log "the record's sha1 is Mock Disc (Track 1).bin's"
 # The path to open is the cue's link (the first member), never the primary data track's.
-has pick.log "open this: $XDG_RUNTIME_DIR/ruya-roms/$cue/Mock Disc.cue"
+grep -qE "^open this: $XDG_RUNTIME_DIR/ruya-roms/$cue\.[0-9]+\.1/Mock Disc\.cue\$" "$work/pick.log" || fail "the path to open is not the cue's link"
 has pick.log "through the folder: Mock Disc (Track 2).bin reads as its fd"
-# Its record has a cover (the scenario's "art"): OpenRomArt gives those bytes.
+# It has a cover (the scenario's "art"): OpenRomArt gives those bytes.
 has pick.log "OpenRomArt: ok, 1 of 1 covers"
 has pick.log "box art $cue: 15 bytes, sha1 $(sha1_of "Mock Disc cover")"
 has pick.log "done"
 # Done with the set, it took the folder away again.
-has pick.log "released: the fds are closed, the folder is removed"
-[ ! -e "$XDG_RUNTIME_DIR/ruya-roms/$cue" ] || fail "the set's folder is left after the reader"
+has pick.log "closed: the folder is removed"
+[ -z "$(ls "$XDG_RUNTIME_DIR/ruya-roms")" ] || fail "a folder is left after the reader"
 
-# 3. The same instance holds the set this time: --held reads it without asking.
+# 3. The same instance holds the set this time (a new process of it did not pick it): --held reads it without asking.
 "$reader" --held > "$work/held.log" 2>&1 || fail "the reader failed reading what it holds"
-has held.log "ListRoms(held): ok, 1 entries"
-has held.log "member Mock Disc (Track 1).bin: 10 bytes, sha1 $(sha1_of "data track"), as the record says"
+has held.log "entry $cue: Mock Disc (psx), 3 members"
+has held.log "member Mock Disc (Track 1).bin: 10 bytes, sha1 $(sha1_of "data track")"
 has held.log "done"
 
 # 3b. The cover's token stays until a new cover comes (the mock's deliver-cover, as the console's
@@ -127,7 +124,7 @@ cover=$("$mock" deliver-cover "$cue" 2>> "$work/mock.log") || fail "the mock cou
 [ "$cover" = ok ] || fail "DeliverCover answered '$cover', not 'ok'"
 # No argument is --held: what the console and the Flatpak manifest run.
 "$reader" > "$work/cover.log" 2>&1 || fail "the reader failed after a new cover"
-has cover.log "ListRoms(held): ok, 1 entries"
+has cover.log "entry $cue: Mock Disc (psx), 3 members"
 has cover.log "box art $cue: 15 bytes, sha1 $(sha1_of "Mock Disc cover")"
 if grep -qF "$token" "$work/cover.log"; then fail "the new cover kept the old token"; fi
 
@@ -135,25 +132,27 @@ if grep -qF "$token" "$work/cover.log"; then fail "the new cover kept the old to
 launch snes
 RUYA_MOCK_APP=snes "$reader" --pick snes > "$work/smc.log" 2>&1 &
 reader_pid=$!
-wait_for smc.log "RequestRomAccess: ok"
+wait_for smc.log "asking for a ROM of snes"
 answer=$("$mock" answer once "$smc" --app org.example.Snes 2>> "$work/mock.log") || fail "the mock could not answer"
 [ "$answer" = ok ] || fail "AnswerAccess of the .smc answered '$answer', not 'ok'"
 finish smc.log
 has smc.log "the dump starts after a header of 512 bytes"
 dump=$(head -c 1024 /dev/zero | tr '\0' d)
-has smc.log "member Mock Headered.smc: 1536 bytes, sha1 $(sha1_of "$dump"), as the record says"
+has smc.log "member Mock Headered.smc: 1536 bytes, sha1 $(sha1_of "$dump")"
+has smc.log "the record's sha1 is Mock Headered.smc's"
 if grep -qF "header of" "$work/pick.log"; then fail "a set has a header"; fi
 
 # 3d. A cue with 20 tracks is one entry and comes whole in one reply.
 launch tracks
 RUYA_MOCK_APP=tracks "$reader" --pick psx > "$work/tracks.log" 2>&1 &
 reader_pid=$!
-wait_for tracks.log "RequestRomAccess: ok"
+wait_for tracks.log "asking for a ROM of psx"
 answer=$("$mock" answer once "$tracks" --app org.example.Tracks 2>> "$work/mock.log") || fail "the mock could not answer"
 [ "$answer" = ok ] || fail "AnswerAccess of the 20 tracks answered '$answer', not 'ok'"
 finish tracks.log
 has tracks.log "entry $tracks: Mock Tracks (psx), 21 members"
-has tracks.log "member Mock Tracks (Track 20).bin: 8 bytes, sha1 $(sha1_of "track 20"), as the record says"
+has tracks.log "member Mock Tracks (Track 20).bin: 8 bytes, sha1 $(sha1_of "track 20")"
+has tracks.log "through the folder: Mock Tracks (Track 20).bin reads as its fd"
 
 # 3e. The same set for an app on libdbus or QtDBus (make test-libraries): asked for 16 fds, the
 # status, and the app is still on the bus for its next call; with its limit raised, the whole set.
@@ -175,18 +174,15 @@ fi
 launch other
 RUYA_MOCK_APP=other "$reader" --pick nes > "$work/deny.log" 2>&1 &
 reader_pid=$!
-wait_for deny.log "RequestRomAccess: ok"
+wait_for deny.log "asking for a ROM of nes"
 answer=$("$mock" answer deny --app org.example.Other 2>> "$work/mock.log") || fail "the mock could not answer"
 [ "$answer" = ok ] || fail "AnswerAccess deny answered '$answer', not 'ok'"
 finish deny.log
-has deny.log "RomAccessResponse: cancelled"
-has deny.log "no ROM: the player gave none"
-if grep -qF "OpenRom" "$work/deny.log"; then fail "the reader opened a ROM it was not given"; fi
+has deny.log "no ROM: none was given"
+if grep -qF "entry " "$work/deny.log"; then fail "the reader opened a ROM it was not given"; fi
 
-# 5. That app holds nothing: --held has nothing to read, and the cartridge is not its to open.
+# 5. That app holds nothing: --held ends once the console's 8 s to name the ROM are over.
 RUYA_MOCK_APP=other "$reader" --held > "$work/none.log" 2>&1 || fail "the reader failed holding nothing"
-has none.log "ListRoms(held): ok, 0 entries"
-has none.log "no ROM held: nothing to read"
-if grep -qF "$cart" "$work/none.log"; then fail "the other app saw the cartridge"; fi
+has none.log "no ROM: none was given to this program"
 
 echo "rom-reader test: ok"

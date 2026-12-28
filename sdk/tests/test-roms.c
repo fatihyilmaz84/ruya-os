@@ -1,0 +1,1055 @@
+/* SPDX-License-Identifier: CC0-1.0 */
+/*
+ * ruya-roms against a door that says what the test tells it to (fake-door.h). Each case runs in a process of its
+ * own, on a bus of its own, because the library has one connection and one thread for the life of a process; and at
+ * its end no fd and no folder may be left. Many cases wait for real time-outs, so they run beside each other.
+ *
+ *     test-roms [<case>...]     all of them, or those named
+ */
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <limits.h>
+#include <pthread.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+
+#include "fake-door.h"
+#include "ruya-roms.h"
+#include "temp-folder.h"
+
+static char folder[PATH_MAX - 256]; /* this case's own; its run/ is XDG_RUNTIME_DIR */
+static struct door *door;
+static int failed;
+static int no_library; /* dlopen finds nothing */
+
+void *__real_dlopen(const char *name, int flags);
+void *__wrap_dlopen(const char *name, int flags);
+void *__wrap_dlopen(const char *name, int flags)
+{
+    return no_library ? NULL : __real_dlopen(name, flags);
+}
+
+#define CHECK(condition, ...)                                                                                          \
+    do {                                                                                                               \
+        if (!(condition)) {                                                                                            \
+            failed++;                                                                                                  \
+            fprintf(stderr, "test-roms: line %d: %s: ", __LINE__, #condition);                                         \
+            fprintf(stderr, __VA_ARGS__);                                                                              \
+            fputc('\n', stderr);                                                                                       \
+        }                                                                                                              \
+    } while (0)
+
+/* ---- Helpers. */
+
+#define ID1 "10000000000000000000000000000001"
+#define ID2 "20000000000000000000000000000002"
+#define ID3 "30000000000000000000000000000003"
+#define SHA_A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+#define SHA_B "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+#define SHA_C "cccccccccccccccccccccccccccccccccccccccc"
+
+static void rom(int n, const char *id, const char *system, const char *sha1, uint32_t members)
+{
+    struct fake_rom *r = &door->roms[n];
+    snprintf(r->id, sizeof r->id, "%s", id);
+    snprintf(r->system, sizeof r->system, "%s", system);
+    snprintf(r->sha1, sizeof r->sha1, "%s", sha1);
+    snprintf(r->title, sizeof r->title, "Title %.1s", id);
+    r->members = members;
+}
+
+static void says(enum method method, const char *word, int times)
+{
+    snprintf(door->on[method].word, sizeof door->on[method].word, "%s", word);
+    door->on[method].times = times;
+}
+
+#define UNTIL(condition)                                                                                               \
+    do {                                                                                                               \
+        int64_t begin_ = ms_now();                                                                                     \
+        while (!(condition) && ms_now() - begin_ < 20000)                                                              \
+            usleep(2000);                                                                                              \
+        CHECK(condition, "not within 20 s");                                                                           \
+    } while (0)
+
+/* The console's answer to the open question. */
+static void give(const char *status, const char *id1, const char *id2)
+{
+    snprintf(door->answer, sizeof door->answer, "%s", status);
+    snprintf(door->answer_ids[0], sizeof door->answer_ids[0], "%s", id1 ? id1 : "");
+    snprintf(door->answer_ids[1], sizeof door->answer_ids[1], "%s", id2 ? id2 : "");
+    door->do_answer = 1;
+    UNTIL(!door->do_answer);
+}
+
+static void held_changed(int held)
+{
+    door->held = held;
+    door->do_held = 1;
+    UNTIL(!door->do_held);
+}
+
+/* The end of an ask: its rom, or its error. */
+static ruya_rom *end(ruya_roms_ask *ask, int want, const char *what)
+{
+    ruya_rom *got = NULL;
+    int r = ruya_roms_wait(ask, 60000), took;
+    CHECK(r == want, "%s: it ended with %d (%s), not %d", what, r, r < 0 ? strerror(-r) : "", want);
+    took = ruya_roms_take(ask, &got);
+    CHECK(took == (want == 1 ? 0 : want == 0 ? -EAGAIN : want), "%s: take says %d", what, took);
+    CHECK((got != NULL) == (took == 0), "%s: a ROM beside an error", what);
+    ruya_roms_ask_free(ask);
+    return got;
+}
+
+/* The same for a ROM that must be this one; it is closed. */
+static void end_with(ruya_roms_ask *ask, const char *id, const char *what)
+{
+    ruya_rom *got = end(ask, 1, what);
+    CHECK(got && strcmp(ruya_roms_info(got)->id, id) == 0, "%s: another ROM: %s", what, got ? ruya_roms_info(got)->id : "none");
+    ruya_roms_close(got);
+}
+
+static ruya_rom_info info_of(const char *id)
+{
+    ruya_rom_info info = {.id = id};
+    return info;
+}
+
+static ruya_roms_ask *open_id(const char *id)
+{
+    const ruya_rom_info info = info_of(id);
+    ruya_roms_ask *ask;
+    int r = ruya_roms_open(&info, &ask);
+    CHECK(r == 0, "open: %d", r);
+    return ask;
+}
+
+static int reads(const char *path, const char *want)
+{
+    char got[400];
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    ssize_t n = fd < 0 ? -1 : read(fd, got, sizeof got - 1);
+    if (fd >= 0)
+        close(fd);
+    if (n < 0)
+        return 0;
+    got[n] = '\0';
+    return strcmp(got, want) == 0;
+}
+
+/* The fds of this process that are a file of the door (it deletes them) or a pipe. */
+static int rom_fds(void)
+{
+    char name[300], target[300];
+    int n = 0;
+    struct dirent *e;
+    DIR *d = opendir("/proc/self/fd");
+    while (d && (e = readdir(d))) {
+        ssize_t len;
+        snprintf(name, sizeof name, "/proc/self/fd/%s", e->d_name);
+        len = readlink(name, target, sizeof target - 1);
+        target[len < 0 ? 0 : len] = '\0';
+        n += strstr(target, "ruya-fake") != NULL;
+    }
+    if (d)
+        closedir(d);
+    return n;
+}
+
+static int folders(void)
+{
+    char at[PATH_MAX];
+    int n = 0;
+    struct dirent *e;
+    DIR *d;
+    snprintf(at, sizeof at, "%s/run/ruya-roms", folder);
+    d = opendir(at);
+    while (d && (e = readdir(d)))
+        n += strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0;
+    if (d)
+        closedir(d);
+    return n;
+}
+
+/* ---- The table: each word of the door, on each call. */
+
+static const struct {
+    const char *word;
+    int err;
+} words[] = {
+    {"not-an-app", -EPERM},      {"not-allowed", -EACCES},   {"cancelled", -ECANCELED}, {"not-found", -ENOENT},
+    {"unavailable", -ENODEV},    {"invalid-argument", -EINVAL}, {"too-many-fds", -EIO}, {"failed", -EIO},
+    {"a-new-word", -EIO},        {"!AccessDenied", -EPERM},  {"!UnknownMethod", -EIO},
+};
+#define WORDS (sizeof words / sizeof words[0])
+
+static void words_of_list(void)
+{
+    for (size_t i = 0; i < WORDS; i++) {
+        ruya_roms_ask *ask = NULL;
+        says(LIST_ROMS, words[i].word, 1);
+        CHECK(ruya_roms_started(NULL, &ask) == 0, "started");
+        end(ask, words[i].err, words[i].word);
+        CHECK(door->on[LIST_ROMS].calls == (int)i + 1, "%s was asked again", words[i].word);
+    }
+}
+
+static void words_of_request(void)
+{
+    for (size_t i = 0; i < WORDS; i++) {
+        ruya_roms_ask *ask = NULL;
+        says(REQUEST, words[i].word, 1);
+        CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+        end(ask, words[i].err, words[i].word);
+        CHECK(door->on[REQUEST].calls == (int)i + 1, "%s was asked again", words[i].word);
+    }
+}
+
+static void words_of_open(void)
+{
+    rom(0, ID1, "snes", SHA_A, 1);
+    for (size_t i = 0; i < WORDS; i++) {
+        says(OPEN_ROM, words[i].word, 1);
+        end(open_id(ID1), words[i].err, words[i].word);
+        CHECK(door->on[OPEN_ROM].calls == (int)i + 1, "%s was asked again", words[i].word);
+    }
+    end_with(open_id(ID1), ID1, "ok");
+}
+
+static void words_of_the_answer(void)
+{
+    static const struct {
+        const char *word;
+        int err;
+    } answers[] = {{"cancelled", -ECANCELED}, {"failed", -EIO}, {"a-new-word", -EIO}, {"ok", -EIO}};
+    for (size_t i = 0; i < sizeof answers / sizeof answers[0]; i++) {
+        ruya_roms_ask *ask = NULL;
+        CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+        UNTIL(door->on[REQUEST].calls == (int)i + 1);
+        give(answers[i].word, NULL, NULL); /* the last one: "ok" without a ROM */
+        end(ask, answers[i].err, answers[i].word);
+    }
+    CHECK(door->on[CANCEL].calls == 0, "a question that ended was withdrawn");
+}
+
+/* ---- Busy, and the library's own pace. */
+
+static void busy_then_ok(void)
+{
+    ruya_roms_ask *ask;
+    int64_t begin = ms_now();
+    rom(0, ID1, "snes", SHA_A, 1);
+    says(OPEN_ROM, "busy", 2);
+    ask = open_id(ID1);
+    CHECK(ruya_roms_wait(ask, 300) == 0, "it did not wait");
+    end_with(ask, ID1, "busy twice");
+    CHECK(ms_now() - begin >= 1500 && ms_now() - begin < 4000, "after %d ms", (int)(ms_now() - begin));
+    says(LIST_ROMS, "rate-limited", 1);
+    door->held = 1;
+    CHECK(ruya_roms_started("snes", &ask) == 0, "started");
+    end_with(ask, ID1, "rate-limited once");
+}
+
+static void busy_for_ever(void)
+{
+    int64_t begin = ms_now();
+    says(OPEN_ROM, "busy", -1);
+    end(open_id(ID1), -EBUSY, "busy for ever");
+    CHECK(ms_now() - begin > 11000 && ms_now() - begin < 17000, "after %d ms", (int)(ms_now() - begin));
+    CHECK(door->on[OPEN_ROM].calls >= 7 && door->on[OPEN_ROM].calls <= 10, "%d calls", door->on[OPEN_ROM].calls);
+}
+
+static void pace(void)
+{
+    ruya_roms_ask *asks[10];
+    const int64_t *at = door->on[OPEN_ROM].at;
+    rom(0, ID1, "snes", SHA_A, 1);
+    for (int i = 0; i < 10; i++)
+        asks[i] = open_id(ID1);
+    for (int i = 0; i < 10; i++)
+        end_with(asks[i], ID1, "one of ten");
+    CHECK(at[5] - at[0] < 500, "the first six took %d ms", (int)(at[5] - at[0]));
+    for (int i = 6; i < 10; i++)
+        CHECK(at[i] - at[0] > (i - 5) * 700 - 300, "call %d came after %d ms", i + 1, (int)(at[i] - at[0]));
+}
+
+/* ---- Nobody there. */
+
+static void nothing_there(const char *what)
+{
+    int64_t begin = ms_now();
+    ruya_roms_ask *ask = NULL;
+    CHECK(ruya_roms_started_or_pick("snes", &ask) == 0, "%s", what);
+    end(ask, -ENOSYS, what);
+    CHECK(ruya_roms_list(NULL, 1, &ask) == 0, "%s", what);
+    end(ask, -ENOSYS, what);
+    CHECK(ms_now() - begin < 1000, "%s: only after %d ms", what, (int)(ms_now() - begin));
+}
+
+static void without_libsystemd(void)
+{
+    no_library = 1;
+    nothing_there("no libsystemd");
+}
+
+static void without_a_bus(void)
+{
+    setenv("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent", 1);
+    nothing_there("no bus");
+}
+
+/* Also: the service that comes late is used, and once it is known to be missing nothing waits again. */
+static void without_the_service(void)
+{
+    int64_t begin = ms_now();
+    ruya_roms_ask *ask;
+    rom(0, ID1, "snes", SHA_A, 1);
+    end(open_id(ID1), -ENOSYS, "no service");
+    CHECK(ms_now() - begin >= 1900 && ms_now() - begin < 3500, "after %d ms", (int)(ms_now() - begin));
+    begin = ms_now();
+    end(open_id(ID1), -ENOSYS, "no service, again");
+    CHECK(ms_now() - begin < 500, "again after %d ms", (int)(ms_now() - begin));
+    door->do_come = 1;
+    UNTIL(!door->do_come);
+    usleep(100000);
+    ask = open_id(ID1);
+    end_with(ask, ID1, "the service came");
+}
+
+static void the_service_comes(void)
+{
+    ruya_roms_ask *ask;
+    rom(0, ID1, "snes", SHA_A, 1);
+    ask = open_id(ID1);
+    CHECK(ruya_roms_wait(ask, 1000) == 0, "it ended before the service came");
+    door->do_come = 1;
+    end_with(ask, ID1, "the service came after 1 s");
+}
+
+static void restart(int hidden_ms)
+{
+    door->do_leave = 1;
+    UNTIL(!door->do_leave);
+    usleep((useconds_t)hidden_ms * 1000);
+    for (int i = 0; i < METHODS; i++)
+        door->on[i].hang = 0;
+    door->do_come = 1;
+    UNTIL(!door->do_come);
+}
+
+static void restart_in_the_list(void)
+{
+    ruya_roms_ask *ask;
+    rom(0, ID1, "snes", SHA_A, 1);
+    door->held = 1;
+    door->on[LIST_ROMS].hang = 1;
+    CHECK(ruya_roms_started("snes", &ask) == 0, "started");
+    UNTIL(door->on[LIST_ROMS].calls == 1);
+    restart(3000); /* longer than the wait for a service that was never there */
+    end_with(ask, ID1, "a restart in the list");
+}
+
+static void restart_in_the_question(void)
+{
+    ruya_roms_ask *ask;
+    ruya_rom *open;
+    rom(0, ID1, "snes", SHA_A, 1);
+    open = end(open_id(ID1), 1, "before");
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    UNTIL(door->on[REQUEST].calls == 1);
+    usleep(100000);
+    restart(0);
+    UNTIL(door->on[REQUEST].calls == 2); /* the question is asked anew */
+    usleep(100000);
+    door->held = 1;
+    give("ok", ID1, NULL);
+    end_with(ask, ID1, "a restart in the question");
+    CHECK(pread(ruya_roms_fd(open, 0), (char[1]){0}, 1, 0) == 1, "an open ROM does not read after a restart");
+    ruya_roms_close(open);
+}
+
+static void restart_in_the_opening(void)
+{
+    ruya_roms_ask *ask;
+    rom(0, ID1, "snes", SHA_A, 1);
+    door->on[OPEN_ROM].hang = 1;
+    ask = open_id(ID1);
+    UNTIL(door->on[OPEN_ROM].calls == 1);
+    restart(0);
+    end_with(ask, ID1, "a restart in the opening");
+}
+
+static void restart_for_ever(void)
+{
+    ruya_roms_ask *ask;
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    for (int i = 0; i < 3; i++) {
+        UNTIL(door->on[REQUEST].calls == i + 1);
+        usleep(100000);
+        restart(0);
+    }
+    end(ask, -EIO, "three restarts");
+    CHECK(door->on[REQUEST].calls == 3, "asked %d times", door->on[REQUEST].calls);
+}
+
+static void the_service_stays_away(void)
+{
+    ruya_roms_ask *ask;
+    int64_t begin;
+    door->on[OPEN_ROM].hang = 1;
+    ask = open_id(ID1);
+    UNTIL(door->on[OPEN_ROM].calls == 1);
+    door->do_leave = 1;
+    begin = ms_now();
+    end(ask, -EIO, "it does not come back");
+    CHECK(ms_now() - begin > 9000 && ms_now() - begin < 12500, "after %d ms", (int)(ms_now() - begin));
+}
+
+static void no_answer(void)
+{
+    int64_t begin = ms_now();
+    door->on[OPEN_ROM].hang = 1;
+    end(open_id(ID1), -EIO, "no answer");
+    CHECK(ms_now() - begin > 29000 && ms_now() - begin < 33000, "after %d ms", (int)(ms_now() - begin));
+}
+
+/* ---- The ROM it was started with. */
+
+static void started_before(void)
+{
+    ruya_roms_ask *ask;
+    rom(0, ID2, "psx", SHA_B, 1);
+    rom(1, ID1, "snes", SHA_A, 1);
+    door->held = 2;
+    CHECK(ruya_roms_started("snes", &ask) == 0, "started");
+    end_with(ask, ID1, "of the system");
+    CHECK(ruya_roms_started(NULL, &ask) == 0, "started");
+    end_with(ask, ID1, "of any system: the lowest id");
+    CHECK(ruya_roms_started_or_pick("snes", &ask) == 0, "started or pick");
+    end_with(ask, ID1, "started or pick");
+    CHECK(door->on[REQUEST].calls == 0, "the player was asked");
+}
+
+static void started_meanwhile(void)
+{
+    ruya_roms_ask *ask;
+    int64_t begin = ms_now();
+    rom(0, ID1, "snes", SHA_A, 1);
+    CHECK(ruya_roms_started("snes", &ask) == 0, "started");
+    CHECK(ruya_roms_wait(ask, 1000) == 0, "it ended before the console's word");
+    CHECK(door->on[LIST_ROMS].calls == 1, "it asked %d times without a word of the console", door->on[LIST_ROMS].calls);
+    held_changed(1);
+    end_with(ask, ID1, "started meanwhile");
+    CHECK(ms_now() - begin < 4000, "after %d ms", (int)(ms_now() - begin));
+}
+
+/* The word comes while the first list is on its way: it is looked at again. */
+static void started_in_the_gap(void)
+{
+    ruya_roms_ask *ask;
+    rom(0, ID1, "snes", SHA_A, 1);
+    CHECK(ruya_roms_started("snes", &ask) == 0, "started");
+    UNTIL(door->on[LIST_ROMS].calls == 1);
+    CHECK(ruya_roms_wait(ask, 200) == 0, "it ended");
+    door->on[LIST_ROMS].hang = 1;
+    held_changed(0);
+    UNTIL(door->on[LIST_ROMS].calls == 2);
+    held_changed(0);
+    usleep(100000);
+    door->on[LIST_ROMS].hang = 0;
+    UNTIL(door->on[LIST_ROMS].calls == 3);
+    held_changed(1);
+    end_with(ask, ID1, "started in the gap");
+}
+
+static void started_never(void)
+{
+    ruya_roms_ask *ask;
+    int64_t begin = ms_now();
+    rom(0, ID2, "psx", SHA_B, 1);
+    door->held = 1;
+    CHECK(ruya_roms_started("snes", &ask) == 0, "started");
+    end(ask, -ENOENT, "never started with one");
+    CHECK(ms_now() - begin > 7900 && ms_now() - begin < 10000, "after %d ms", (int)(ms_now() - begin));
+    CHECK(door->on[LIST_ROMS].calls == 2, "%d lists", door->on[LIST_ROMS].calls);
+    CHECK(door->on[REQUEST].calls == 0, "the player was asked");
+}
+
+/* The question is open when the console hands over the ROM it started us with: that one is used, the card goes. */
+static void started_beside_the_question(void)
+{
+    ruya_roms_ask *ask;
+    rom(0, ID1, "snes", SHA_A, 1);
+    door->on[REQUEST].hang = 1;
+    CHECK(ruya_roms_started_or_pick("snes", &ask) == 0, "started or pick");
+    UNTIL(door->on[REQUEST].calls == 1);
+    CHECK(strcmp(door->scope, "pick") == 0, "it asked for %s", door->scope);
+    held_changed(1); /* before the question has a name */
+    usleep(100000);
+    CHECK(door->on[LIST_ROMS].calls == 1, "it looked before it could withdraw the question");
+    door->on[REQUEST].hang = 0;
+    end_with(ask, ID1, "beside the question");
+    UNTIL(door->on[CANCEL].calls == 1);
+}
+
+static void picked_is_not_started(void)
+{
+    ruya_roms_ask *ask;
+    rom(0, ID1, "snes", SHA_A, 1);
+    CHECK(ruya_roms_started_or_pick("snes", &ask) == 0, "started or pick");
+    UNTIL(door->on[REQUEST].calls == 1);
+    usleep(100000);
+    CHECK(ruya_roms_poll(ask) == 0, "it ended without the player");
+    door->held = 1;
+    give("ok", ID1, NULL);
+    end_with(ask, ID1, "picked");
+    CHECK(ruya_roms_started_or_pick("snes", &ask) == 0, "started or pick");
+    UNTIL(door->on[REQUEST].calls == 2); /* what was picked before is not what it was started with */
+    usleep(100000);
+    give("cancelled", NULL, NULL);
+    end(ask, -ECANCELED, "the player closed the card");
+}
+
+/* ---- Questions. */
+
+static void one_question(void)
+{
+    ruya_roms_ask *ask, *other = (void *)1, *more[16];
+    const char *sha1s[] = {SHA_A};
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    CHECK(ruya_roms_pick("snes", &other) == -EBUSY && !other, "a second question");
+    CHECK(ruya_roms_started_or_pick("snes", &other) == -EBUSY, "a second question");
+    CHECK(ruya_roms_hash("snes", sha1s, 1, &other) == -EBUSY, "a second question");
+    CHECK(ruya_roms_list("snes", 1, &other) == -EBUSY, "a second question");
+    for (int i = 0; i < 15; i++)
+        CHECK(ruya_roms_list("snes", 0, &more[i]) == 0, "list %d", i);
+    CHECK(ruya_roms_list("snes", 0, &other) == -EBUSY && !other, "a 17th ask");
+    for (int i = 0; i < 15; i++)
+        ruya_roms_ask_free(more[i]);
+    ruya_roms_ask_free(ask);
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "the next question");
+    UNTIL(door->on[REQUEST].calls >= 1);
+    ruya_roms_ask_free(ask);
+}
+
+/* Freed at each point of a question: no card stays open, and nothing of it is left. */
+static void freed(void)
+{
+    ruya_roms_ask *ask;
+    ruya_rom *got;
+    rom(0, ID1, "snes", SHA_A, 3);
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    ruya_roms_ask_free(ask); /* at once */
+    usleep(200000);
+    const int before = door->on[REQUEST].calls;
+    CHECK(door->on[CANCEL].calls == before, "%d questions, %d withdrawn", before, door->on[CANCEL].calls);
+
+    door->on[REQUEST].hang = 1; /* before the question has a name */
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    UNTIL(door->on[REQUEST].calls == before + 1);
+    ruya_roms_ask_free(ask);
+    door->on[REQUEST].hang = 0;
+    UNTIL(door->on[CANCEL].calls == before + 1);
+
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick"); /* while the card is up */
+    UNTIL(door->on[REQUEST].calls == before + 2);
+    usleep(100000);
+    ruya_roms_ask_free(ask);
+    UNTIL(door->on[CANCEL].calls == before + 2);
+
+    door->on[OPEN_ROM].hang = 1; /* while the files come */
+    ask = open_id(ID1);
+    UNTIL(door->on[OPEN_ROM].calls == 1);
+    ruya_roms_ask_free(ask);
+    door->on[OPEN_ROM].hang = 0;
+
+    ask = open_id(ID1); /* with the ROM in it */
+    CHECK(ruya_roms_wait(ask, -1) == 1, "open");
+    CHECK(rom_fds() == 3, "%d fds", rom_fds());
+    ruya_roms_ask_free(ask);
+    CHECK(rom_fds() == 0, "%d fds are left", rom_fds());
+
+    for (int i = 0; i < 12; i++) { /* at the moment the files come */
+        const int calls = door->on[OPEN_ROM].calls;
+        ask = open_id(ID1);
+        UNTIL(door->on[OPEN_ROM].calls > calls);
+        usleep((useconds_t)i * 60);
+        ruya_roms_ask_free(ask);
+    }
+    got = end(open_id(ID1), 1, "after all that");
+    CHECK(rom_fds() == 3, "%d fds, not 3", rom_fds());
+    ruya_roms_close(got);
+}
+
+/* An answer to another question, or from somebody else on the bus, is none. */
+static void a_stranger_answers(void)
+{
+    ruya_roms_ask *ask;
+    rom(0, ID1, "snes", SHA_A, 1);
+    door->held = 1;
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    UNTIL(door->on[REQUEST].calls == 1);
+    usleep(100000);
+    door->stranger = 1;
+    give("ok", ID1, NULL);
+    CHECK(ruya_roms_wait(ask, 700) == 0, "a stranger's answer was taken");
+    give("ok", ID1, NULL);
+    end_with(ask, ID1, "the console's answer");
+}
+
+static void hash_held(void)
+{
+    ruya_roms_ask *ask;
+    const char *sha1s[] = {"BBBBBBBBBBBBBBBBBBBBbbbbbbbbbbbbbbbbbbbb", SHA_A, SHA_B};
+    rom(0, ID1, "snes", SHA_A, 1);
+    rom(1, ID3, "snes", SHA_B, 1);
+    rom(2, ID2, "snes", SHA_B, 1);
+    rom(3, "00000000000000000000000000000000", "psx", SHA_B, 1);
+    door->held = 4;
+    CHECK(ruya_roms_hash("snes", sha1s, 3, &ask) == 0, "hash");
+    end_with(ask, ID2, "the first dump, the lowest id");
+    CHECK(door->on[REQUEST].calls == 0, "the player was asked");
+}
+
+static void hash_asked(void)
+{
+    ruya_roms_ask *ask;
+    const char *sha1s[] = {SHA_C, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", SHA_B, SHA_A};
+    rom(0, ID1, "snes", SHA_B, 1);
+    rom(1, ID2, "snes", SHA_A, 1);
+    CHECK(ruya_roms_hash("snes", sha1s, 4, &ask) == 0, "hash");
+    UNTIL(door->on[REQUEST].calls == 1);
+    CHECK(strcmp(door->scope, "hash") == 0, "it asked for %s", door->scope);
+    CHECK(door->sha1_count == 3 && strcmp(door->asked_sha1s[1], SHA_A) == 0, "%d hashes, the second %s", door->sha1_count,
+          door->asked_sha1s[1]);
+    usleep(100000);
+    door->held = 2;
+    give("ok", ID1, ID2);
+    end_with(ask, ID2, "the caller's order, not the answer's");
+}
+
+static void bad_arguments(void)
+{
+    ruya_roms_ask *ask = (void *)1;
+    ruya_rom_info info = info_of("../../../../etc/passwd0000000000");
+    const char *many[17], *shorter[] = {SHA_A, SHA_A, "bbb"}, *longer[] = {SHA_A "a"}, *other[] = {"gaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+               *none[] = {NULL};
+    for (int i = 0; i < 17; i++)
+        many[i] = SHA_A;
+    CHECK(ruya_roms_hash("snes", many, 17, &ask) == -EINVAL && !ask, "17 hashes");
+    CHECK(ruya_roms_hash("snes", many, 0, &ask) == -EINVAL, "no hash");
+    CHECK(ruya_roms_hash("snes", shorter, 3, &ask) == -EINVAL, "a short hash");
+    CHECK(ruya_roms_hash("snes", longer, 1, &ask) == -EINVAL, "a long hash");
+    CHECK(ruya_roms_hash("snes", other, 1, &ask) == -EINVAL, "a hash with a g");
+    CHECK(ruya_roms_hash("snes", none, 1, &ask) == -EINVAL, "a NULL hash");
+    CHECK(ruya_roms_pick(NULL, &ask) == -EINVAL, "no system");
+    CHECK(ruya_roms_pick("", &ask) == -EINVAL, "an empty system");
+    CHECK(ruya_roms_pick("SNES", &ask) == -EINVAL, "a system in capitals");
+    CHECK(ruya_roms_list("held", 0, &ask) == -EINVAL, "a word of the door");
+    CHECK(ruya_roms_pick("a23456789012345678901234567890123", &ask) == -EINVAL, "33 characters");
+    CHECK(ruya_roms_open(&info, &ask) == -EINVAL, "no id");
+    CHECK(ruya_roms_open(NULL, &ask) == -EINVAL, "no info");
+    CHECK(ruya_roms_pick("snes", NULL) == -EINVAL, "no out");
+    CHECK(ruya_roms_poll(NULL) == -EINVAL, "poll NULL");
+    ruya_roms_ask_free(NULL);
+    ruya_roms_close(NULL);
+    ruya_roms_list_free(NULL, 3);
+}
+
+/* ---- Lists. */
+
+static size_t end_list(ruya_roms_ask *ask, int want, ruya_rom_info **list)
+{
+    size_t count = 9;
+    int r = ruya_roms_wait(ask, 60000), took;
+    CHECK(r == want, "the list ended with %d, not %d", r, want);
+    took = ruya_roms_take_list(ask, list, &count);
+    CHECK(took == (want == 1 ? 0 : want), "take_list says %d", took);
+    CHECK(took == 0 || (!*list && count == 0), "a list beside an error");
+    if (took == 0) {
+        ruya_rom *none = (void *)1;
+        ruya_rom_info *again = (void *)1;
+        size_t n;
+        CHECK(ruya_roms_take_list(ask, &again, &n) == -EINVAL && !again && n == 0, "taken twice");
+        CHECK(ruya_roms_take(ask, &none) == -EINVAL && !none, "a list taken as a ROM");
+    }
+    ruya_roms_ask_free(ask);
+    return count;
+}
+
+static void lists(void)
+{
+    ruya_roms_ask *ask;
+    ruya_rom_info *list = NULL;
+    size_t count;
+    CHECK(ruya_roms_list("snes", 0, &ask) == 0, "list");
+    end_list(ask, -EACCES, &list);
+    CHECK(door->on[REQUEST].calls == 0, "the player was asked");
+    door->allowed = 1;
+    CHECK(ruya_roms_list("snes", 0, &ask) == 0, "list");
+    count = end_list(ask, 1, &list);
+    CHECK(count == 0 && !list, "an empty list has %d", (int)count);
+    door->many = 500;
+    CHECK(ruya_roms_list(NULL, 0, &ask) == 0, "list");
+    count = end_list(ask, 1, &list);
+    CHECK(count == 500, "%d of 500", (int)count);
+    ruya_roms_list_free(list, count);
+    door->many = 1100;
+    door->grows = 1;
+    CHECK(ruya_roms_list("snes", 0, &ask) == 0, "list");
+    count = end_list(ask, 1, &list);
+    CHECK(count == 1100 - 0, "%d of 1100", (int)count);
+    for (size_t i = 0; i < count; i++) {
+        char id[40];
+        snprintf(id, sizeof id, "%032x", (unsigned)i + 1);
+        if (strcmp(list[i].id, id) != 0) {
+            CHECK(0, "place %d has %s", (int)i, list[i].id);
+            break;
+        }
+    }
+    CHECK(count && strcmp(list[7].title, "Game 7") == 0 && !list[7].region && list[7].members == 1 && list[7].discs == 1 &&
+              list[7].available == 1 && list[7].identified == 0, "a record");
+    ruya_roms_list_free(list, count);
+}
+
+static void list_asks(void)
+{
+    ruya_roms_ask *ask;
+    ruya_rom_info *list = NULL;
+    size_t count;
+    CHECK(ruya_roms_list("snes", 1, &ask) == 0, "list");
+    UNTIL(door->on[REQUEST].calls == 1);
+    CHECK(strcmp(door->scope, "system") == 0, "it asked for %s", door->scope);
+    usleep(100000);
+    door->allowed = 1;
+    door->many = 2;
+    give("ok", NULL, NULL);
+    count = end_list(ask, 1, &list);
+    CHECK(count == 2, "%d of 2", (int)count);
+    ruya_roms_list_free(list, count);
+    door->allowed = 0;
+    CHECK(ruya_roms_list(NULL, 1, &ask) == 0, "list");
+    UNTIL(door->on[REQUEST].calls == 2);
+    CHECK(strcmp(door->scope, "all") == 0, "it asked for %s", door->scope);
+    usleep(100000);
+    give("ok", NULL, NULL); /* and still not allowed: no second question */
+    end_list(ask, -EACCES, &list);
+    CHECK(door->on[REQUEST].calls == 2, "it asked again");
+    CHECK(ruya_roms_list("snes", 1, &ask) == 0, "list");
+    UNTIL(door->on[REQUEST].calls == 3);
+    usleep(100000);
+    give("cancelled", NULL, NULL);
+    end_list(ask, -ECANCELED, &list);
+}
+
+static void records_that_cannot_be(void)
+{
+    ruya_roms_ask *ask;
+    ruya_rom *got;
+    rom(0, "../../00000000000000000000000000", "snes", SHA_A, 1); /* no id */
+    rom(1, ID1, "snes", SHA_A, 0);                              /* no file */
+    rom(2, ID2, "snes", SHA_A, 129);                            /* too many */
+    rom(3, ID3, "snes", "not a hash", 2);
+    door->roms[3].header = 512; /* a set has none */
+    door->held = 4;
+    CHECK(ruya_roms_started("snes", &ask) == 0, "started");
+    got = end(ask, 1, "the one that can be");
+    CHECK(got && strcmp(ruya_roms_info(got)->id, ID3) == 0, "another");
+    CHECK(got && !ruya_roms_info(got)->sha1 && ruya_roms_info(got)->header == 0, "a hash that is none, or a header");
+    ruya_roms_close(got);
+}
+
+/* ---- Files. */
+
+static void a_set(void)
+{
+    ruya_rom *one, *two;
+    const char *path = NULL, *other = NULL, *again = NULL;
+    char at[PATH_MAX], want[300];
+    void *data;
+    size_t len;
+    rom(0, ID1, "psx", SHA_A, 128);
+    snprintf(door->first, sizeof door->first, "Game (1).cue");
+    one = end(open_id(ID1), 1, "128 files");
+    two = end(open_id(ID1), 1, "and again");
+    CHECK(rom_fds() == 256, "%d fds", rom_fds());
+    CHECK(ruya_roms_path(one, &path) == 0 && ruya_roms_path(two, &other) == 0, "path");
+    CHECK(ruya_roms_path(one, &again) == 0 && again == path, "the path changed");
+    CHECK(strcmp(path, other) != 0 && folders() == 2, "both in one folder: %s", path);
+    CHECK(ruya_roms_info(one)->members == 128, "members");
+    CHECK(strcmp(strrchr(path, '/'), "/Game (1).cue") == 0, "the path is %s", path);
+    CHECK(reads(path, "0 of " ID1), "the first file");
+    for (int i = 1; i < 128; i++) {
+        snprintf(at, sizeof at, "%.*s/track %d.bin", (int)(strrchr(path, '/') - path), path, i);
+        snprintf(want, sizeof want, "%d of " ID1, i);
+        CHECK(reads(at, want), "file %d", i);
+    }
+    snprintf(at, sizeof at, "%s", path);
+    ruya_roms_close(one);
+    CHECK(access(at, F_OK) != 0 && folders() == 1, "its folder stays");
+    CHECK(reads(other, "0 of " ID1), "closing one closed the other");
+    CHECK(ruya_roms_read(two, 127, 100, &data, &len) == 0 && len == 39 && memcmp(data, "127 of ", 7) == 0, "read");
+    free(data);
+    CHECK(ruya_roms_read(two, 127, 38, &data, &len) == -EFBIG && !data && len == 0, "larger than max");
+    CHECK(strcmp(ruya_roms_member_name(two, 127), "track 127.bin") == 0 && !ruya_roms_member_name(two, 128), "names");
+    CHECK(ruya_roms_fd(two, 128) == -EINVAL && fcntl(ruya_roms_fd(two, 0), F_GETFD) == FD_CLOEXEC, "fd");
+    ruya_roms_close(two);
+    /* A single file has its real name too. */
+    rom(1, ID2, "snes", SHA_B, 1);
+    snprintf(door->first, sizeof door->first, "Game.sfc");
+    one = end(open_id(ID2), 1, "one file");
+    CHECK(ruya_roms_path(one, &path) == 0 && strcmp(strrchr(path, '/'), "/Game.sfc") == 0, "path");
+    ruya_roms_close(one);
+}
+
+static void files_that_cannot_be(void)
+{
+    static const char *const names[] = {"", ".", "..", "../up", "/etc/passwd", "a/b", "Game.cue"};
+    char longest[300];
+    rom(0, ID1, "psx", SHA_A, 2);
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+        snprintf(door->name, sizeof door->name, "%s", names[i]);
+        if (i == 0) /* the first file's own name */
+            rom(0, ID1, "psx", SHA_A, 1), snprintf(door->first, sizeof door->first, "../x");
+        end(open_id(ID1), -EIO, names[i]);
+        door->first[0] = '\0';
+        rom(0, ID1, "psx", SHA_A, 2);
+    }
+    memset(longest, 'x', sizeof longest);
+    longest[256] = '\0';
+    snprintf(door->name, sizeof door->name, "%s", longest);
+    end(open_id(ID1), -EIO, "256 characters");
+    door->name[0] = '\0';
+    rom(0, ID1, "psx", SHA_A, 129);
+    end(open_id(ID1), -EIO, "129 files");
+    rom(0, ID1, "psx", SHA_A, 0);
+    end(open_id(ID1), -EIO, "no file");
+    rom(0, ID1, "psx", SHA_A, 1);
+    door->pipe = 1;
+    end(open_id(ID1), -EIO, "a pipe");
+    door->pipe = 0;
+    end_with(open_id(ID1), ID1, "a file");
+}
+
+static void too_many_files_open(void)
+{
+    struct rlimit before, low;
+    ruya_roms_ask *question;
+    rom(0, ID1, "psx", SHA_A, 128);
+    rom(1, ID2, "psx", SHA_B, 1);
+    end_with(open_id(ID2), ID2, "before");
+    getrlimit(RLIMIT_NOFILE, &before);
+    low = before;
+    low.rlim_cur = 40;
+    setrlimit(RLIMIT_NOFILE, &low);
+    CHECK(ruya_roms_pick("psx", &question) == 0, "pick");
+    UNTIL(door->on[REQUEST].calls == 1);
+    usleep(100000);
+    end(open_id(ID1), -EMFILE, "128 files with room for 40");
+    end_with(open_id(ID2), ID2, "the next one");
+    /* The question of the lost connection was asked anew on the next one. */
+    UNTIL(door->on[REQUEST].calls == 2);
+    usleep(100000);
+    door->held = 2;
+    give("ok", ID2, NULL);
+    end_with(question, ID2, "the question");
+    setrlimit(RLIMIT_NOFILE, &before);
+    end_with(open_id(ID1), ID1, "with room again");
+}
+
+static void no_fd_free(void)
+{
+    struct rlimit before, low;
+    rom(0, ID1, "snes", SHA_A, 1);
+    getrlimit(RLIMIT_NOFILE, &before);
+    low = before;
+    low.rlim_cur = 3;
+    setrlimit(RLIMIT_NOFILE, &low);
+    end(open_id(ID1), -EMFILE, "no fd for the thread");
+    low.rlim_cur = 5;
+    setrlimit(RLIMIT_NOFILE, &low);
+    end(open_id(ID1), -EMFILE, "no fd for the bus");
+    setrlimit(RLIMIT_NOFILE, &before);
+    end_with(open_id(ID1), ID1, "with room again");
+}
+
+/* ---- Time. */
+
+/* Frozen for longer than the longest deadline, with the answer waiting: the answer wins. */
+static void frozen(void)
+{
+    ruya_roms_ask *ask;
+    rom(0, ID1, "snes", SHA_A, 1);
+    door->on[OPEN_ROM].hang = 1;
+    ask = open_id(ID1);
+    UNTIL(door->on[OPEN_ROM].calls == 1);
+    door->stop_ms = 31000;
+    door->on[OPEN_ROM].hang = 0;
+    end_with(ask, ID1, "the answer that came while we were frozen");
+}
+
+/* Frozen without an answer: the time we did not run does not count. */
+static void frozen_time_does_not_count(void)
+{
+    ruya_roms_ask *ask;
+    int64_t begin = ms_now();
+    rom(0, ID1, "snes", SHA_A, 1);
+    CHECK(ruya_roms_started("snes", &ask) == 0, "started");
+    UNTIL(door->on[LIST_ROMS].calls == 1);
+    usleep(500000);
+    door->on[OPEN_ROM].hang = 1;
+    ruya_roms_ask *other = open_id(ID1);
+    UNTIL(door->on[OPEN_ROM].calls == 1);
+    door->stop_ms = 9000;
+    door->on[OPEN_ROM].hang = 0;
+    end_with(other, ID1, "after the freeze");
+    CHECK(ruya_roms_poll(ask) == 0, "8 s were over while we were frozen");
+    held_changed(1);
+    end_with(ask, ID1, "the console's word after the freeze");
+    CHECK(ms_now() - begin > 9000, "it was not frozen");
+}
+
+static void poll_is_quick(void)
+{
+    ruya_roms_ask *ask;
+    int slow = 0;
+    door->on[OPEN_ROM].hang = 1;
+    ask = open_id(ID1);
+    for (int i = 0; i < 2000; i++) {
+        struct timespec a, b;
+        clock_gettime(CLOCK_MONOTONIC, &a);
+        int r = ruya_roms_poll(ask);
+        clock_gettime(CLOCK_MONOTONIC, &b);
+        CHECK(r == 0, "poll says %d", r);
+        slow += (b.tv_sec - a.tv_sec) * 1000000000 + b.tv_nsec - a.tv_nsec > 1000000;
+        usleep(1000);
+    }
+    CHECK(slow <= 20, "%d of 2000 polls took longer than 1 ms", slow); /* the PC is busy: some are its fault */
+    int64_t begin = ms_now();
+    CHECK(ruya_roms_wait(ask, 200) == 0, "wait");
+    CHECK(ms_now() - begin >= 199 && ms_now() - begin < 1000, "200 ms took %d", (int)(ms_now() - begin));
+    ruya_roms_ask_free(ask);
+}
+
+static void in_a_child(void)
+{
+    ruya_roms_ask *ask, *other = (void *)1;
+    ruya_rom *open;
+    const char *path;
+    int status = 0;
+    rom(0, ID1, "snes", SHA_A, 1);
+    open = end(open_id(ID1), 1, "open");
+    CHECK(ruya_roms_path(open, &path) == 0, "path");
+    ask = open_id(ID1);
+    CHECK(ruya_roms_wait(ask, -1) == 1, "open");
+    if (fork() == 0) {
+        failed = 0;
+        CHECK(ruya_roms_pick("snes", &other) == -ECHILD && !other, "pick in a child");
+        CHECK(ruya_roms_poll(ask) == -ECHILD, "poll in a child");
+        ruya_roms_ask_free(ask);
+        ruya_roms_close(open);
+        _exit(failed != 0);
+    }
+    wait(&status);
+    CHECK(status == 0, "in the child");
+    CHECK(reads(path, "0 of " ID1), "the child took the folder away");
+    ruya_roms_ask_free(ask);
+    ruya_roms_close(open);
+}
+
+/* ---- The runner. */
+
+static const struct test {
+    const char *name;
+    void (*run)(void);
+    int come; /* the service is there from the start */
+} tests[] = {
+#define TEST(name) {#name, name, 1}
+    {"frozen", frozen, 1}, /* the longest first */
+    TEST(no_answer), TEST(busy_for_ever), TEST(frozen_time_does_not_count), TEST(the_service_stays_away), TEST(started_never),
+    TEST(freed), TEST(words_of_list), TEST(words_of_request), TEST(words_of_open), TEST(words_of_the_answer),
+    TEST(busy_then_ok), TEST(pace), TEST(without_libsystemd), TEST(without_a_bus), {"without_the_service", without_the_service, 0},
+    {"the_service_comes", the_service_comes, 0}, TEST(restart_in_the_list), TEST(restart_in_the_question),
+    TEST(restart_in_the_opening), TEST(restart_for_ever), TEST(started_before), TEST(started_meanwhile),
+    TEST(started_in_the_gap), TEST(started_beside_the_question), TEST(picked_is_not_started), TEST(one_question),
+    TEST(a_stranger_answers), TEST(hash_held), TEST(hash_asked), TEST(bad_arguments), TEST(lists), TEST(list_asks),
+    TEST(records_that_cannot_be), TEST(a_set), TEST(files_that_cannot_be), TEST(too_many_files_open), TEST(no_fd_free),
+    TEST(poll_is_quick), TEST(in_a_child),
+};
+#define TESTS (sizeof tests / sizeof tests[0])
+#define BESIDE 8
+#define LONGEST_S 100
+
+static void run_test(const struct test *test, const char *in)
+{
+    char run[PATH_MAX];
+    snprintf(folder, sizeof folder, "%s/%.60s", in, test->name);
+    snprintf(run, sizeof run, "%s/run", folder);
+    if (mkdir(folder, 0700) < 0 || mkdir(run, 0700) < 0) {
+        perror(folder);
+        exit(1);
+    }
+    setenv("XDG_RUNTIME_DIR", run, 1);
+    alarm(LONGEST_S);
+    door = start_door(folder, test->come);
+    test->run();
+    CHECK(rom_fds() == 0, "%d fds of ROMs are left", rom_fds());
+    CHECK(folders() == 0, "%d folders are left", folders());
+    exit(failed != 0);
+}
+
+static int asked_for(const char *name, char **names)
+{
+    if (!*names)
+        return 1;
+    for (; *names; names++)
+        if (strcmp(*names, name) == 0)
+            return 1;
+    return 0;
+}
+
+static char **only;
+
+static void run_all(const char *in)
+{
+    pid_t pids[TESTS] = {0};
+    size_t next = 0;
+    int now = 0, ran = 0, bad = 0;
+    while (next < TESTS || now > 0) {
+        int status;
+        pid_t pid;
+        if (next < TESTS && now < BESIDE) {
+            if (asked_for(tests[next].name, only)) {
+                if ((pids[next] = fork()) == 0)
+                    run_test(&tests[next], in);
+                now++;
+                ran++;
+            }
+            next++;
+            continue;
+        }
+        pid = wait(&status);
+        for (size_t i = 0; i < TESTS; i++)
+            if (pids[i] == pid && pid > 0) {
+                now--;
+                if (status != 0) {
+                    bad++;
+                    fprintf(stderr, "test-roms: FAILED: %s (%s %d)\n", tests[i].name, WIFSIGNALED(status) ? "signal" : "exit",
+                            WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
+                }
+            }
+    }
+    if (bad || !ran) {
+        fprintf(stderr, "test-roms: %d of %d cases FAILED\n", bad, ran);
+        exit(1);
+    }
+    printf("test-roms: ok (%d cases)\n", ran);
+}
+
+int main(int argc, char **argv)
+{
+    (void)argc;
+    only = argv + 1;
+    return in_temp_folder("roms", run_all);
+}

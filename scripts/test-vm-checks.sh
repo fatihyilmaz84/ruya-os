@@ -5935,7 +5935,7 @@ sv="$tmp/sv-root"; svb="$tmp/sv-bin"
 mkdir -p "$sv/scripts" "$sv/samples/rom-reader" "$sv/samples/chip8" "$sv/samples/common" "$sv/sdk" "$svb"
 cp "$here/sample-vm-files.sh" "$here/lib-samples.sh" "$sv/scripts/"
 echo source > "$sv/samples/rom-reader/Makefile"; echo source > "$sv/samples/chip8/Makefile"
-for f in samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-rom-set.c sdk/ruya-rom-set.h; do echo source > "$sv/$f"; done
+for f in samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-roms.c sdk/ruya-roms.h sdk/ruya-bus.c sdk/ruya-bus.h; do echo source > "$sv/$f"; done
 cat > "$svb/make" <<'EOF'
 #!/bin/bash
 [ "$1" = -C ] || exit 2
@@ -5957,7 +5957,7 @@ svleft() { (cd "$sv" && find samples -type f ! -name Makefile ! -name 'ask-repla
 out="$(svrun env)"; rc=$?
 [ "$rc" = 0 ] && [ -s "$sv/output/sample-vm/rom-reader" ] && [ -s "$sv/output/sample-vm/chip8" ] && pass "sample-vm-files: writes output/sample-vm/rom-reader and chip8" || fail "sample-vm-files: exit $rc, files: $(ls "$sv/output/sample-vm" 2>&1), out: $out"
 for s in rom-reader chip8; do
-    lib="sdk/ruya-rom-set.c sdk/ruya-rom-set.h"; [ "$s" != chip8 ] || lib="samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h"
+    lib="sdk/ruya-roms.c sdk/ruya-roms.h sdk/ruya-bus.c sdk/ruya-bus.h"; [ "$s" != chip8 ] || lib="$lib samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h"
     # shellcheck disable=SC2086
     want="$(printf '%s\n' "samples/$s/Makefile" $lib scripts/lib-samples.sh scripts/sample-vm-files.sh | LC_ALL=C sort | tr '\n' ' ')"
     [ "$(cut -c67- "$sv/output/sample-vm/$s.sources" | LC_ALL=C sort | tr '\n' ' ')" = "$want" ] && (cd "$sv" && sha256sum -c --quiet "output/sample-vm/$s.sources") \
@@ -11297,22 +11297,19 @@ has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
 set="$FAKE_SET"; dir="$FAKE_DIR/coll/nes/$set"
 case "$1" in
 launch)
-    if has no_request; then echo "RequestRomAccess: not-allowed" >> "$log"; else echo "RequestRomAccess: ok" >> "$log"; fi ;;
+    if has no_request; then echo "no ROM: not allowed now" >> "$log"; else echo "asking for a ROM of nes" >> "$log"; fi ;;
 answer)
-    if has cancelled; then printf 'RomAccessResponse: cancelled\nno ROM: the player gave none\n' >> "$log"; exit 0; fi
-    printf 'RomAccessResponse: ok\nListRoms(held): ok, 1 entries\nOpenRom %s: ok\n' "$set" >> "$log"
+    if has cancelled; then echo 'no ROM: none was given' >> "$log"; exit 0; fi
+    echo "entry $set: set (nes), 5 members" >> "$log"
     for m in set.m3u d1.cue d1.bin d2.cue d2.bin; do
         has short_set && [ "$m" = d2.bin ] && continue
         sha="$(sha1sum "$dir/$m" | cut -d' ' -f1)"
         has wrong_sha && [ "$m" = d1.bin ] && sha=0000000000000000000000000000000000000000
-        if has not_record && [ "$m" = d2.cue ]; then
-            echo "member $m: $(wc -c < "$dir/$m" | tr -d ' ') bytes, sha1 $sha, NOT as the record says" >> "$log"
-        else
-            echo "member $m: $(wc -c < "$dir/$m" | tr -d ' ') bytes, sha1 $sha, as the record says" >> "$log"
-        fi
+        echo "member $m: $(wc -c < "$dir/$m" | tr -d ' ') bytes, sha1 $sha" >> "$log"
     done
+    if has not_record; then echo "no file has the record's sha1" >> "$log"; else echo "the record's sha1 is d1.bin's" >> "$log"; fi
     first=set.m3u; has primary_path && first=d1.bin
-    echo "open this: /run/user/1001/ruya-roms/$set/$first" >> "$log"
+    echo "open this: /run/user/1001/ruya-roms/$set.2.1/$first" >> "$log"
     for m in set.m3u d1.cue d1.bin d2.cue d2.bin; do
         has short_set && [ "$m" = d2.bin ] && continue
         if has folder_bad && [ "$m" = d1.bin ]; then echo "through the folder: $m does not read as its fd" >> "$log"
@@ -11336,9 +11333,9 @@ platrr() { # FAKE_BUG in the environment; $1: the sample's binary (default the f
 out="$(platrr)"
 d1sha="$(sha1sum "$rr/coll/nes/$rr_set/d1.bin" | cut -d' ' -f1)"
 for want in "GameData1 holds the seeded nes entries" "the rom-reader fixture is built" "Launch rom-reader: ok" \
-    "RequestRomAccess(\"pick\") from the sandbox: ok" "ListAccessRequests as the shell names the request (rom-reader)" \
-    "AnswerAccess once $rr_set (rom-reader): ok" "RomAccessResponse: ok" \
-    "member d1.bin: 16 bytes, sha1 $d1sha, as the record says" "d2.bin opens by its name next to the path" \
+    "ListAccessRequests as the shell names the request (rom-reader)" \
+    "AnswerAccess once $rr_set (rom-reader): ok" "the sample got $rr_set" \
+    "member d1.bin: 16 bytes, sha1 $d1sha" "the record's sha1 is d1.bin's" "d2.bin opens by its name next to the path" \
     "the seeded set has its five members" "the path to open is the m3u's link in the app's runtime folder" \
     "rom-reader is done" "ALL CHECKS PASSED"; do
     expect_contains "platform rom-reader: $want" "$out" "$want"
@@ -11346,15 +11343,15 @@ done
 expect_lacks "platform rom-reader: no FAIL when all is well" "$out" "FAIL"
 expect_contains "platform rom-reader: the answer is once, with the set alone" "$(cat "$rr/answers")" "ssas 0123456789abcdef0123456789abcdef once 1 $rr_set"
 [ ! -e "$rr/running" ] && pass "platform rom-reader: the app is stopped at the end" || fail "platform rom-reader: the app is left running"
-for case in "no_request:FAIL: RequestRomAccess from the sandbox: 'RequestRomAccess: not-allowed'" \
+for case in "no_request:FAIL: rom-reader did not ask: no ROM: not allowed now" \
     "no_listed:FAIL: the app (rom-reader) asked for nothing" \
     "answer_refused:FAIL: AnswerAccess once $rr_set (rom-reader): s \"invalid-argument\"" \
-    "cancelled:FAIL: RomAccessResponse: 'RomAccessResponse: cancelled'" \
+    "cancelled:FAIL: the sample did not get $rr_set: 'no ROM: none was given'" \
     "wrong_sha:FAIL: rom-reader on d1.bin: 'member d1.bin: 16 bytes, sha1 0000" \
-    "not_record:FAIL: a member is not as its record says" \
+    "not_record:FAIL: no member is as the record says" \
     "folder_bad:FAIL: through the folder, d1.bin: 'through the folder: d1.bin does not read as its fd'" \
     "short_set:FAIL: rom-reader on d2.bin: '', want" \
-    "primary_path:FAIL: the path to open: 'open this: /run/user/1001/ruya-roms/$rr_set/d1.bin'" \
+    "primary_path:FAIL: the path to open: 'open this: /run/user/1001/ruya-roms/$rr_set.2.1/d1.bin'" \
     "no_done:FAIL: rom-reader did not finish"; do
     out="$(FAKE_BUG="${case%%:*}" platrr)"
     expect_contains "platform rom-reader: ${case%%:*} FAILs" "$out" "${case#*:}"

@@ -2,11 +2,13 @@
 # No tab characters in this repository (scripts/lint-text.ps1): recipes start with '>'.
 #
 # `make` writes build/libruya.so.<VERSION> (soname libruya.so.<major>) and build/libruya.a.
-# `make test` needs Linux, a C and a C++ compiler, binutils and Python 3. A game may also copy a part's header
+# `make test` needs Linux, a C and a C++ compiler, binutils, Python 3, dbus-daemon and libsystemd.so.0. A game may also copy a part's header
 # and source into its own build instead.
 .RECIPEPREFIX = >
 # The parts: each is ruya-<part>.c and ruya-<part>.h.
-PARTS = saves rom-set
+PARTS = saves roms
+# The door that the parts above share. A game that copies ruya-roms copies it too; it is not exported.
+INTERNAL = bus
 
 VERSION := $(shell cat VERSION)
 SONAME = libruya.so.$(firstword $(subst ., ,$(VERSION)))
@@ -18,7 +20,7 @@ CFLAGS += -std=c11 -Wall -Wextra
 # The tests replace the library's calls by name; a fortified build would call others.
 TEST_CFLAGS = $(CFLAGS) -I. -D_GNU_SOURCE -U_FORTIFY_SOURCE
 
-OBJECTS = $(PARTS:%=$(B)/ruya-%.o)
+OBJECTS = $(PARTS:%=$(B)/ruya-%.o) $(INTERNAL:%=$(B)/ruya-%.o)
 HEADERS = $(PARTS:%=ruya-%.h)
 
 all: $(SHARED) $(B)/libruya.a
@@ -29,9 +31,12 @@ $(B):
 $(B)/ruya-%.o: ruya-%.c ruya-%.h | $(B)
 >$(CC) $(CFLAGS) -fPIC -c -o $@ $<
 
+$(B)/ruya-roms.o: ruya-bus.h
+
 comma = ,
 $(SHARED): $(OBJECTS) ruya.map VERSION
->$(CC) -shared $(LDFLAGS) -Wl,-soname,$(SONAME) -Wl,--version-script,ruya.map -o $@ $(OBJECTS)
+# nodelete: its thread runs until the program ends, so a dlclose must not take the code away.
+>$(CC) -shared $(LDFLAGS) -Wl,-z,nodelete -Wl,-soname,$(SONAME) -Wl,--version-script,ruya.map -o $@ $(OBJECTS)
 >ln -sf libruya.so.$(VERSION) $(B)/$(SONAME)
 >ln -sf $(SONAME) $(B)/libruya.so
 
@@ -45,9 +50,12 @@ CALLS = open openat mkdirat unlinkat renameat read write fsync close flock fstat
 $(B)/saves-under-test.o: ruya-saves.c ruya-saves.h | $(B)
 >$(CC) $(CFLAGS) -U_FORTIFY_SOURCE -c -o $@ ruya-saves.c
 
-# The guide's example, linked with the static library.
-$(B)/example: examples/saves.c $(B)/libruya.a $(HEADERS)
->$(CC) $(CFLAGS) -I. -o $@ examples/saves.c $(B)/libruya.a
+# The guides' examples, linked with the static library.
+$(B)/example $(B)/example-roms: $(B)/libruya.a $(HEADERS)
+$(B)/example: examples/saves.c
+>$(CC) $(CFLAGS) -I. -o $@ $< $(B)/libruya.a
+$(B)/example-roms: examples/roms.c
+>$(CC) $(CFLAGS) -I. -o $@ $< $(B)/libruya.a
 
 $(B)/test-saves: tests/test-saves.c $(B)/saves-under-test.o ruya-saves.h tests/temp-folder.h
 >$(CC) $(TEST_CFLAGS) $(CALLS:%=-Wl$(comma)--wrap=%) -o $@ $(filter %.c %.o,$^)
@@ -55,18 +63,36 @@ $(B)/test-saves: tests/test-saves.c $(B)/saves-under-test.o ruya-saves.h tests/t
 $(B)/case-tool: tests/case-tool.c $(B)/saves-under-test.o ruya-saves.h
 >$(CC) $(TEST_CFLAGS) -o $@ $(filter %.c %.o,$^)
 
-$(B)/test-rom-set: tests/test-rom-set.c ruya-rom-set.c ruya-rom-set.h | $(B)
->$(CC) $(CFLAGS) -I. -o $@ $(filter %.c,$^)
+# It includes ruya-roms.c: the folder is internal.
+$(B)/test-rom-set: tests/test-rom-set.c ruya-roms.c ruya-roms.h $(B)/ruya-bus.o
+>$(CC) $(CFLAGS) -I. -o $@ $< $(B)/ruya-bus.o
+
+$(B)/test-roms-path: tests/test-roms-path.c $(B)/libruya.a ruya-roms.h
+>$(CC) $(CFLAGS) -I. -o $@ $< $(B)/libruya.a
+
+# The door's test, on a private bus (dbus-daemon). SANITIZE=thread or address builds it with that sanitizer.
+SANITIZE =
+ROMS_FLAGS = $(CFLAGS) -I. $(SANITIZE:%=-fsanitize=%) -Wl,--wrap=dlopen
+$(B)/test-roms: tests/test-roms.c tests/fake-door.h tests/temp-folder.h ruya-roms.c ruya-roms.h ruya-bus.c ruya-bus.h | $(B)
+>$(CC) $(ROMS_FLAGS) -o $@ $(filter %.c,$^) -l:libsystemd.so.0
 
 # The built library against the headers and VERSION, then each part's own test.
-test: all $(B)/example $(B)/test-saves $(B)/case-tool $(B)/test-rom-set
+test: all $(B)/example $(B)/example-roms $(B)/test-saves $(B)/case-tool $(B)/test-rom-set $(B)/test-roms-path $(B)/test-roms
 >CC="$(CC)" CXX="$(CXX)" sh tests/check-library.sh
 >sh tests/check-calls.sh $(B)/saves-under-test.o $(CALLS)
 >$(B)/test-saves
 >cd $(B) && python3 ../tests/run-cases.py ../../api/saves
 >$(B)/test-rom-set
+>$(B)/test-roms-path
+>$(B)/example-roms VERSION
+>$(B)/test-roms
+
+# The parts that compile on Windows, and their test: build/test-roms-path.exe, to be run there.
+MINGW_CC ?= x86_64-w64-mingw32-gcc
+windows: | $(B)
+>$(MINGW_CC) $(CFLAGS) -I. -static -o $(B)/test-roms-path.exe tests/test-roms-path.c ruya-roms.c ruya-bus.c
 
 clean:
 >rm -rf $(B)
 
-.PHONY: all test clean
+.PHONY: all test windows clean

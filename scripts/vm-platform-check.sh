@@ -1807,7 +1807,7 @@ sample_clean() {
 # --system-talk-name=org.ruyaos.Platform1, its runtime the sample's binary and the libraries it loads (the
 # runtime lib; no host-os). It asks for a pick of nes; the shell's answer (AnswerAccess once, as ruya-shell)
 # gives it the seeded two-disc set (vm-roms-check.sh seed, as roms plants it), and it prints each member's
-# name, size and sha1 read from its fd, as the record says, and the path an emulator opens: the m3u's link
+# name, size and sha1 read from its fd, which of them has the record's, and the path an emulator opens: the m3u's link
 # in its own runtime folder, every member reading through that folder as through its fd.
 rr_build() {
     sample_build "$rr_app" "$rr_bin" <<'EOF'
@@ -1829,24 +1829,21 @@ check_rom_reader() {
     log="$(log_of "$rr_app")"; rm -f "$log"
     out="$(launch "$rr_app")"; rr_inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$rr_inst" ] && ok "Launch rom-reader: ok ($rr_inst)" || { bad "Launch rom-reader: $out"; return; }
-    wait_line "$rr_app" '^RequestRomAccess: ' "$rr_wait" || { bad "rom-reader did not ask: $(tr '\n' ' ' < "$log" 2>&1)"; return; }
-    line="$(grep '^RequestRomAccess: ' "$log")"
-    [ "$line" = "RequestRomAccess: ok" ] && ok "RequestRomAccess(\"pick\") from the sandbox: ok" || { bad "RequestRomAccess from the sandbox: '$line'"; return; }
+    wait_line "$rr_app" '^asking for a ROM of nes$' "$rr_wait" || { bad "rom-reader did not ask: $(tr '\n' ' ' < "$log" 2>&1)"; return; }
 
     echo "--- the player picks the seeded set, only this time (AnswerAccess as the shell)"
     # The request reaches the shell once the app's launch record came (ADR-048 A24): answer_once waits for it.
     answer_once "$set" rom-reader "$log" || return
-    wait_line "$rr_app" '^(done|no ROM|.*NOT as the record says|cannot make the folder)' "$rr_wait" \
+    wait_line "$rr_app" "^(done|no ROM|no file has the record's sha1|cannot make the folder)" "$rr_wait" \
         || { bad "rom-reader did not finish: $(tail -n 5 "$log" 2>&1 | tr '\n' ' ')"; return; }
-    line="$(grep '^RomAccessResponse: ' "$log")"
-    [ "$line" = "RomAccessResponse: ok" ] && ok "RomAccessResponse: ok" || bad "RomAccessResponse: '$line'"
+    grep -q "^entry $set: " "$log" && ok "the sample got $set" || bad "the sample did not get $set: '$(grep '^no ROM' "$log")'"
 
-    echo "--- each member read from its fd: the planted bytes, as the record says"
+    echo "--- each member read from its fd: the planted bytes, one of them the record's"
     n=0
     for m in $(planted_of "$set" | tr ',' ' '); do
         # sha1sum marks a name it read in binary mode with '*' (Git Bash does, the host tests run there).
         sha="${m#*=}"; m="${m%%=*}"; m="${m#\*}"; n=$((n + 1))
-        want="member $m: $(stat -c %s "$roms_coll/nes/$set/$m") bytes, sha1 $sha, as the record says"
+        want="member $m: $(stat -c %s "$roms_coll/nes/$set/$m") bytes, sha1 $sha"
         grep -qxF "$want" "$log" && ok "$want" || bad "rom-reader on $m: '$(grep "^member $m: " "$log")', want '$want'"
         grep -qxF "through the folder: $m reads as its fd" "$log" && ok "$m opens by its name next to the path" \
             || bad "through the folder, $m: '$(grep "^through the folder: $m " "$log")'"
@@ -1854,10 +1851,11 @@ check_rom_reader() {
     [ "$n" = 5 ] && ok "the seeded set has its five members" || bad "the seeded set has $n members, want 5"
     line="$(grep '^open this: ' "$log")"
     case "$line" in
-    "open this: /run/user/"*"/ruya-roms/$set/set.m3u") ok "the path to open is the m3u's link in the app's runtime folder ($line)" ;;
-    *) bad "the path to open: '$line', want 'open this: /run/user/<uid>/ruya-roms/$set/set.m3u'" ;;
+    "open this: /run/user/"*"/ruya-roms/$set."*"/set.m3u") ok "the path to open is the m3u's link in the app's runtime folder ($line)" ;;
+    *) bad "the path to open: '$line', want 'open this: /run/user/<uid>/ruya-roms/$set.<pid>.<n>/set.m3u'" ;;
     esac
-    grep -q 'NOT as the record says' "$log" && bad "a member is not as its record says: $(grep 'NOT as' "$log" | head -1)"
+    line="$(grep "^the record's sha1 is " "$log")"
+    [ -n "$line" ] && ok "$line" || bad "no member is as the record says"
     grep -qx done "$log" && ok "rom-reader is done" || bad "rom-reader did not end with done: $(tail -n 2 "$log" | tr '\n' ' ')"
 }
 
