@@ -1250,6 +1250,101 @@ Item {
             compare([child(list, "systemGroup_0").text, child(list, "systemGroup_2").text], ["Bu konsolda", "Tüm sistemler"])
         }
 
+        // The list on `held` and `all`, open on `id` in the group `group`, with a spy on what A picks.
+        function openList(held, all, id, group) {
+            const list = createTemporaryObject(listComponent, host, { held: held, all: all })
+            list.openAt(id)
+            list.focusRow(list.rows.findIndex((r, i) => r.id === id && (group === "held" ? i < held.length : i >= held.length)))
+            return { list: list, picked: createTemporaryObject(spyComponent, host, { target: list, signalName: "picked" }) }
+        }
+
+        // What the list says is selected, what has the focus, and what A picks, all in this turn.
+        function selection(open) {
+            const list = open.list
+            const at = list.currentIndex
+            verify(child(list, "systemRow_" + at).activeFocus, "the row at " + at + " has the focus")
+            const before = open.picked.count
+            press(Qt.Key_Return)
+            return [list.rows[at].id, child(list, "systemRow_" + at).label, open.picked.count > before ? open.picked.signalArguments[before][0] : ""]
+        }
+
+        function test_the_selection_stays_on_its_system_data() {
+            return [
+                { tag: "another order", group: "held", id: "playstation", held: ["PlayStation", "NES", "Mega Drive"], at: 0 },
+                { tag: "a new row before it", group: "held", id: "playstation", held: ["Amiga", "NES", "Mega Drive", "PlayStation"], at: 3 },
+                { tag: "a new row before the second group", group: "all", id: "msx", held: ["MSX", "NES", "Mega Drive", "PlayStation"], at: 7 },
+                { tag: "it left the first group", group: "held", id: "playstation", held: ["NES", "Mega Drive"], at: 7 },
+                { tag: "the first group is gone", group: "held", id: "megadrive", held: [], at: 2 },
+            ]
+        }
+
+        // RUY-2463: the systems change under the open list (files were filed). The selection, the focus and what A picks are the
+        // same system before anything else can happen, and stay it.
+        function test_the_selection_stays_on_its_system(data) {
+            const all = systemsOf(["3DO", "Amiga", "Mega Drive", "MSX", "NES", "PlayStation"])
+            const open = openList(systemsOf(["NES", "Mega Drive", "PlayStation"]), all, data.id, data.group)
+            const name = all.find(s => s.id === data.id).name
+            open.list.held = systemsOf(data.held)
+            compare(open.list.currentIndex, data.at)
+            compare(selection(open), [data.id, name, data.id], "at once")
+            wait(50)
+            compare(open.list.currentIndex, data.at)
+            compare(selection(open), [data.id, name, data.id], "and later")
+        }
+
+        // A list without the focus (its question is over it) keeps its system too.
+        function test_the_selection_stays_without_the_focus() {
+            const open = openList(systemsOf(["NES", "PlayStation"]), systemsOf(["NES", "PlayStation"]), "playstation", "held")
+            host.forceActiveFocus()
+            verify(!open.list.activeFocus)
+            open.list.held = systemsOf(["PlayStation", "NES"])
+            compare(open.list.currentIndex, 0)
+            verify(!open.list.activeFocus, "it takes no focus")
+        }
+
+        // A system that left the list: the first row, and an A meant for the old one picks nothing.
+        function test_a_system_that_left_is_not_picked_for() {
+            const open = openList([], systemsOf(["Amiga", "MSX", "NES"]), "msx", "all")
+            open.list.all = systemsOf(["Amiga", "NES"])
+            compare(open.list.currentIndex, 0)
+            open.list.all = systemsOf(["Amiga", "NES", "PlayStation"])
+            compare(selection(open), ["amiga", "Amiga", ""], "not chosen by the player")
+            compare(selection(open), ["amiga", "Amiga", "amiga"], "the next A is for this row")
+            open.list.all = systemsOf(["NES", "PlayStation"])
+            press(Qt.Key_Down)
+            compare(selection(open), ["playstation", "PlayStation", "playstation"], "the player moved")
+        }
+
+        // Emptied (the library could not be read) and filled again; and opened before the systems are known.
+        function test_the_selection_outlives_an_empty_list() {
+            const all = systemsOf(["Amiga", "MSX", "NES"])
+            const open = openList([], all, "msx", "all")
+            open.list.all = []
+            press(Qt.Key_Return)
+            compare(open.picked.count, 0)
+            open.list.all = all
+            compare(selection(open), ["msx", "MSX", "msx"])
+            open.list.all = []
+            open.list.openAt("nes")
+            open.list.all = all
+            compare(selection(open), ["nes", "NES", "nes"])
+        }
+
+        // A row that comes or goes above does not scroll the selected one away: it stays where it is on the screen.
+        function test_a_new_row_above_moves_nothing() {
+            const all = Array.from({ length: 40 }, (_, i) => ({ id: "s" + i, name: "S " + i }))
+            const open = openList([all[3]], all, "s20", "all")
+            press(Qt.Key_Down)
+            const y = () => child(open.list, "systemList").currentItem.mapToItem(open.list, 0, 0).y
+            const before = y()
+            open.list.held = [all[3], all[21]]
+            compare(selection(open), ["s21", "S 21", "s21"])
+            compare(y(), before)
+            open.list.held = [all[21]]
+            compare(selection(open), ["s21", "S 21", "s21"])
+            compare(y(), before)
+        }
+
         // The first row of the next group peeks with its label: the label alone would look like an empty group.
         function test_the_peek_shows_a_row_under_its_label() {
             const all = systemsOf(["3DO", "Amiga", "Mega Drive", "NES", "PlayStation"])
