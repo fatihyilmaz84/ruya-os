@@ -16,7 +16,9 @@
 # (04 section 6). The names below must keep their source as the translation in the contexts that
 # name a button; Nintendo's + and - are symbols read as words and stay translated.
 #
-# -SelfCheck plants a translated name in a temporary file and expects the lint to reject it.
+# RUY-2303: Turkish has one word for a controller, the one of the Settings page (04 section 3.2); "kumanda" is rejected.
+#
+# -SelfCheck plants a translated name and that word in a temporary file and expects the lint to reject both.
 #
 #   .\scripts\lint-translations.ps1 [-I18nDir <dir>[,<dir>]] [-LUpdateProject <lupdate_project.json>[,<json>]] [-SelfCheck]
 param(
@@ -32,14 +34,21 @@ $ErrorActionPreference = "Stop"
 $PrintedPadNames = @("Create", "Menu", "View", "Options")
 $PadNameContexts = @("Glyphs", "ButtonTestPage", "GameControls", "PadDiagram")
 
-# Findings (strings) for every translated printed pad name under $Dir.
-function Get-PadNameFindings([string]$Dir) {
+# Findings (strings) for every translated printed pad name and every other Turkish word for a controller under $Dir.
+function Get-WordFindings([string]$Dir) {
     $files = @(Get-ChildItem $Dir -Filter *.ts)
     Assert-Read $files.Count "translation files in $Dir"
     foreach ($f in $files) {
         $doc = New-Object System.Xml.XmlDocument
         $doc.Load($f.FullName)
         foreach ($ctx in $doc.TS.context) {
+            if ($doc.TS.language -like "tr*") {
+                foreach ($m in $ctx.message) {
+                    if ($m.SelectSingleNode("translation").InnerText -match "kumanda") {
+                        "$($f.Name) $($ctx.name): '$($m.source)' says 'kumanda', not the shell's word for a controller"
+                    }
+                }
+            }
             if ($PadNameContexts -notcontains $ctx.name) { continue }
             foreach ($m in $ctx.message) {
                 if ($PrintedPadNames -notcontains $m.source) { continue }
@@ -57,12 +66,14 @@ if ($SelfCheck) {
     New-Item -ItemType Directory -Path $tmp | Out-Null
     $ts = '<?xml version="1.0" encoding="utf-8"?><TS version="2.1" language="tr_TR"><context><name>PadDiagram</name><message><source>Options</source><translation>{0}</translation></message><message><source>Home</source><translation>Ana ekran</translation></message></context></TS>'
     Set-Content -Path (Join-Path $tmp "a.ts") -Value ($ts -f "Se&#231;enekler") -Encoding UTF8
-    $planted = @(Get-PadNameFindings $tmp).Count
+    $planted = @(Get-WordFindings $tmp).Count
     Set-Content -Path (Join-Path $tmp "a.ts") -Value ($ts -f "Options") -Encoding UTF8
-    $clean = @(Get-PadNameFindings $tmp).Count
+    $clean = @(Get-WordFindings $tmp).Count
+    Set-Content -Path (Join-Path $tmp "a.ts") -Value (($ts -f "Options") -replace "Ana ekran", "Kumandam") -Encoding UTF8
+    $word = @(Get-WordFindings $tmp).Count
     Remove-Item -Recurse -Force $tmp
-    if ($planted -eq 1 -and $clean -eq 0) { exit 0 }
-    Write-Host "    pad-name self-check failed (planted $planted findings, clean $clean)" -ForegroundColor Red
+    if ($planted -eq 1 -and $clean -eq 0 -and $word -eq 1) { exit 0 }
+    Write-Host "    word self-check failed (planted name $planted findings, clean $clean, the other word for a controller $word)" -ForegroundColor Red
     exit 1
 }
 
@@ -77,7 +88,7 @@ if ($LUpdateProject -and $LUpdateProject.Count -ne $I18nDir.Count) {
 }
 $Pattern = if ($LUpdateProject) { 'type="(unfinished|vanished|obsolete)"' } else { 'type="unfinished"' }
 $hits = @()
-$padFindings = @()
+$wordFindings = @()
 for ($k = 0; $k -lt $I18nDir.Count; $k++) {
     $dir = (Resolve-Path $I18nDir[$k]).Path
     $CheckDir = $dir
@@ -111,13 +122,13 @@ for ($k = 0; $k -lt $I18nDir.Count; $k++) {
         Write-Host "    $($h.Filename)$source : $what" -ForegroundColor Yellow
     }
     $hits += $dirHits
-    $dirPad = @(Get-PadNameFindings $CheckDir)
-    foreach ($p in $dirPad) { Write-Host "    $p" -ForegroundColor Yellow }
-    $padFindings += $dirPad
+    $dirWords = @(Get-WordFindings $CheckDir)
+    foreach ($p in $dirWords) { Write-Host "    $p" -ForegroundColor Yellow }
+    $wordFindings += $dirWords
     if ($CheckDir -ne $dir) { Remove-Item -Recurse -Force $CheckDir }
 }
-if ($padFindings.Count -gt 0) {
-    Write-Host "    Set the translation of a printed pad button name equal to its source (04 section 6)."
+if ($wordFindings.Count -gt 0) {
+    Write-Host "    A printed pad button name keeps its source as the translation (04 section 6); a controller has one Turkish word."
     exit 1
 }
 if ($hits.Count -gt 0) {

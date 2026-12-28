@@ -299,6 +299,26 @@ Item {
             compare(note(), tc.xbox + " " + tc.byKind)
         }
 
+        // Down from the row above: the pane scrolls on to the note, also where the screen has room for two rows only.
+        function reach() {
+            tryVerify(() => find("gameCompatRow").activeFocus, 2000)
+            keyClick(Qt.Key_Down)
+            verify(row().activeFocus)
+        }
+        function test_the_note_is_in_view_at_200_percent() {
+            host.width = 1920
+            host.height = 1080
+            Display.setUiScale(200)
+            tryCompare(Theme, "uiScale", 2)
+            start("play")
+            open(tc.hopper)
+            reach()
+            const view = find("gameOptionsBody").viewport
+            const foot = item => item.mapToItem(view, 0, item.height).y
+            tryVerify(() => foot(find("gameControllerNote")) <= view.height + 0.5 && row().mapToItem(view, 0, 0).y >= -0.5, 2000)
+            tryCompare(row(), "opacity", 1)
+        }
+
         // ---- Screenshots (dev.ps1 shots) ----
 
         function settle() { wait(700) }
@@ -332,7 +352,7 @@ Item {
             shot("next-start")
             close()
             open(tc.hopper)
-            row().forceActiveFocus()
+            reach()
             shot("windows")
             keyClick(Qt.Key_Right)
             tryVerify(() => find("page_gameOptions").controller.choice === "match", 2000)
@@ -340,7 +360,7 @@ Item {
             close()
             Library.mockFailRunnerCalls(["getcontroller"])
             open(tc.hopper)
-            row().forceActiveFocus()
+            reach()
             shot("not-available")
         }
     }

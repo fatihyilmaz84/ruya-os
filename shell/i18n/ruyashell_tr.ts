@@ -1611,7 +1611,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+1"/>
         <source>Match my controller</source>
-        <translation>Kumandamla aynı</translation>
+        <translation>Kontrolcümle aynı</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -1621,12 +1621,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+4"/>
         <source>Matches your controller when it can: PlayStation controllers for now. Others are seen as Xbox.</source>
-        <translation>Mümkün olduğunda kumandanıza uyar: şimdilik PlayStation kumandaları. Diğerleri Xbox olarak görünür.</translation>
+        <translation>Mümkün olduğunda kontrolcünüze uyar: şimdilik PlayStation kontrolcüleri. Diğerleri Xbox olarak görünür.</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>The game sees an Xbox controller.</source>
-        <translation>Oyun bir Xbox kumandası görür.</translation>
+        <translation>Oyun bir Xbox kontrolcüsü görür.</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -4019,12 +4019,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+12"/>
         <source>Controller in this game</source>
-        <translation>Bu oyundaki kumanda</translation>
+        <translation>Bu oyundaki kontrolcü</translation>
     </message>
     <message>
         <location line="+8"/>
         <source>Controller: the library isn&apos;t responding</source>
-        <translation>Kumanda: kitaplık yanıt vermiyor</translation>
+        <translation>Kontrolcü: kitaplık yanıt vermiyor</translation>
     </message>
 </context>
 <context>

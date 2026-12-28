@@ -100,6 +100,8 @@ Turkish runs about 30 % longer than English: rows elide on the right (`Text.Elid
 
 **Turkish "Ana ekran" (RUY-1882):** Home is **Ana ekran** in Turkish everywhere: the section bar, menus, buttons, toasts and Settings. Never "Ana sayfa" (some older boards still draw it).
 
+**Turkish "kontrolcü" (RUY-2303):** a controller is **kontrolcü** in every Turkish text, never "kumanda" (`lint-translations.ps1` rejects it).
+
 **Turkish "Kapat" (RUY-1596):** `Kapat` is the one short word for closing (dialog and sheet buttons, the hint bar's "Close"), and the app page's Close app uses it where the row budget needs it. Two places keep their own words on purpose: the Options menu says `Uygulamayı kapat` (its own hint bar says `Kapat` for closing the menu, so a row with the same word would name two actions, one of them destructive), and the power menu's Turn off is `Konsolu kapat`. A page that needs a close word for something running does not invent `<noun>ı kapat` when a row is full: it uses the one above and the button-row budget (`tst_kitgallery`) says whether it fits.
 
 ### 3.3 Spacing, shape, size (built, T-143)
