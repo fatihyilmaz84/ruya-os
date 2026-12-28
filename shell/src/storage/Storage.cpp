@@ -98,8 +98,7 @@ Storage::Storage(std::unique_ptr<StorageBackend> backend, QObject *parent)
         }
         m_volumes = out;
         // Before the list's own signal: nobody takes the next drive for this one. The mark alone does not tell an eject: Eject
-        // can fail after the unmount (no power-off), and a restarted shell has no marks. An eject that takes longer than its
-        // answer's deadline still counts as a pull: the service lists no unmounted drive in between.
+        // can fail after the unmount (no power-off) or outlast its answer's deadline, and a restarted shell has no marks.
         for (const StorageVolume &v : std::as_const(gone)) {
             const bool marked = m_ejected.remove(v.id);
             emit volumeGone(v.id, marked || !v.mounted);
@@ -450,6 +449,18 @@ void Storage::mockHoldEject(bool hold)
         mock->holdEject(hold);
 }
 
+void Storage::mockHoldPowerOff(bool hold)
+{
+    if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
+        mock->holdPowerOff(hold);
+}
+
+void Storage::mockExpireEjects()
+{
+    if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
+        mock->expireEjects();
+}
+
 int Storage::mockEjectCalls() const
 {
     if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
@@ -470,6 +481,18 @@ void Storage::mockRefreshDelayed(int ms)
         mock->refresh();
         mock->setReplyDelay(0);
     }
+}
+
+void Storage::mockSetReplyDelay(int ms)
+{
+    if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
+        mock->setReplyDelay(ms);
+}
+
+void Storage::mockFailListReads(bool fail)
+{
+    if (auto *mock = qobject_cast<MockStorageBackend *>(m_backend.get()))
+        mock->failListReads(fail);
 }
 
 int Storage::mockPendingReplies() const

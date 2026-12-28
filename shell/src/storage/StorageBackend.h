@@ -10,6 +10,8 @@
 #include <QStringList>
 #include <QVariantList>
 
+#include <functional>
+
 struct StorageVolume
 {
     QString id;
@@ -91,7 +93,10 @@ public:
     using QObject::QObject;
 
     virtual bool isMock() const = 0;
-    virtual void refresh() = 0; // reports the volumes
+    void refresh() { readVolumes({}); } // reports the volumes
+    // The same; `ended` runs once when this read is over: reported, failed, or overtaken by a newer one.
+    virtual void readVolumes(const std::function<void()> &ended) = 0;
+    // Reports finished() with op "eject" through answerEject().
     virtual void eject(const QString &id) = 0;
     // Plain report files (name -> text) onto a mounted removable volume; reports finished() with op
     // "saveReport". See Storage.SaveReport in the XML for the names and limits.
@@ -137,6 +142,13 @@ signals:
     void formatAnswered(const QString &token, const QString &status, int attemptsLeft, int retryAfterSecs);
 
 protected:
+    // The service's answer to an eject. Its signal about the list precedes the answer but the read it starts may not have
+    // ended: the list is read first, so it is current when finished() arrives (unless that read failed).
+    void answerEject(const QString &id, const QString &status)
+    {
+        readVolumes([this, id, status] { emit finished(QStringLiteral("eject"), id, status); });
+    }
+
     // Replies can arrive out of order: number each request when it is sent and report a reply only
     // if no newer one has been reported already. RequestSequence.h.
     quint64 beginRequest() { return m_listSeq.begin(); }

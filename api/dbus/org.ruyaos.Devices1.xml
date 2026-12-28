@@ -776,7 +776,8 @@
         size_bytes   x   total size
         free_bytes   x   free space; 0 when not mounted
         removable    b   true for USB sticks and cards
-        mounted      b   false for an unsupported filesystem, and for an ejected card that is still in its reader
+        mounted      b   false for an unsupported filesystem, for an ejected card that is still in its reader,
+                         and for a drive that is being powered off or whose power-off failed
         mount_point  s   "" when not mounted
         read_only    b
     -->
@@ -821,7 +822,9 @@
 
     <!--
       Unmount and power off a removable volume. Answers when done or failed. See the status
-      strings in the header; a volume that is "busy" stays as it was.
+      strings in the header; a volume that is "busy" stays as it was. The power-off can take longer than
+      a caller waits: after the unmount and before it, the drive's volumes are listed unmounted
+      (VolumesChanged).
     -->
     <method name="Eject">
       <arg name="id" type="s" direction="in"/>

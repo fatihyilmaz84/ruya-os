@@ -39,9 +39,12 @@ MockStorageBackend::MockStorageBackend(QObject *parent)
         m_plugTimer.start();
 }
 
-void MockStorageBackend::refresh()
+void MockStorageBackend::readVolumes(const std::function<void()> &ended)
 {
-    publish(m_delay);
+    if (!m_failListReads)
+        publish(m_delay, ended);
+    else if (ended)
+        QTimer::singleShot(m_delay, this, ended);
 }
 
 void MockStorageBackend::refreshUsage()
@@ -400,25 +403,67 @@ void MockStorageBackend::doEject(const QString &id)
     } else if (m_entries.at(at).busy) {
         status = QStringLiteral("busy");
     } else {
-        // Ejecting powers the drive off: all its partitions go. A card's reader has no power to cut: it stays, unmounted.
+        // As the service: the drive is listed unmounted, then powered off.
         const QString drive = m_entries.at(at).vol.drive;
         for (Entry &e : m_entries) {
             if (e.vol.drive != drive)
                 continue;
-            if (drive == QLatin1String(CardDrive) || m_failPowerOff) {
-                e.vol.mounted = false;
-                e.vol.mountPoint.clear();
-                e.vol.freeBytes = 0;
-            } else {
-                e.present = false;
-            }
+            e.beforeEject = e.vol;
+            e.vol.mounted = false;
+            e.vol.mountPoint.clear();
+            e.vol.freeBytes = 0;
         }
         dropScans(drive);
-        publish();
-        if (m_failPowerOff)
-            status = QStringLiteral("failed");
+        publish(m_delay);
+        if (m_holdPowerOff) {
+            m_heldPowerOffs.append(id);
+            return;
+        }
+        status = powerOff(id);
     }
     answer(QStringLiteral("eject"), id, status);
+}
+
+// All the drive's partitions go. A card's reader has no power to cut: it stays, unmounted.
+QString MockStorageBackend::powerOff(const QString &id)
+{
+    const Entry &target = m_entries.at(indexOf(id));
+    const bool pulled = !target.present; // while the power-off was held: the service's fails then
+    if (!pulled && m_failPowerOff)
+        return QStringLiteral("failed");
+    const QString drive = target.vol.drive;
+    if (pulled || drive != QLatin1String(CardDrive)) {
+        for (Entry &e : m_entries) {
+            if (e.vol.drive != drive)
+                continue;
+            e.present = false;
+            e.vol = e.beforeEject; // plugged in again it is mounted again
+        }
+        if (!pulled)
+            publish(m_delay);
+    }
+    return pulled ? QStringLiteral("failed") : QStringLiteral("ok");
+}
+
+void MockStorageBackend::holdPowerOff(bool hold)
+{
+    m_holdPowerOff = hold;
+    if (hold)
+        return;
+    const QStringList held = std::exchange(m_heldPowerOffs, {});
+    for (const QString &id : held) {
+        const QString status = powerOff(id);
+        if (!m_ejectExpired)
+            answer(QStringLiteral("eject"), id, status);
+    }
+    m_ejectExpired = false;
+}
+
+void MockStorageBackend::expireEjects()
+{
+    m_ejectExpired = true;
+    for (const QString &id : std::as_const(m_heldPowerOffs))
+        answer(QStringLiteral("eject"), id, QStringLiteral("failed"));
 }
 
 void MockStorageBackend::plugStick()
@@ -513,6 +558,11 @@ void MockStorageBackend::initState()
     m_holdEject = false;
     m_failPowerOff = false;
     m_heldEjects.clear();
+    m_holdPowerOff = false;
+    m_ejectExpired = false;
+    m_heldPowerOffs.clear();
+    m_delay = 0;
+    m_failListReads = false;
     m_ejectCalls = 0;
     m_saved.clear();
     m_saveCalls = 0;
@@ -572,7 +622,7 @@ int MockStorageBackend::indexOf(const QString &id) const
 }
 
 // Asynchronous like the real service; the internal disk comes first, the rest in a stable order.
-void MockStorageBackend::publish(int delayMs)
+void MockStorageBackend::publish(int delayMs, const std::function<void()> &ended)
 {
     QList<StorageVolume> list;
     for (const Entry &e : std::as_const(m_entries)) {
@@ -582,10 +632,12 @@ void MockStorageBackend::publish(int delayMs)
     const quint64 request = beginRequest();
     if (delayMs > 0)
         ++m_pending;
-    QTimer::singleShot(delayMs, this, [this, request, list, delayMs] {
+    QTimer::singleShot(delayMs, this, [this, request, list, delayMs, ended] {
         if (delayMs > 0)
             --m_pending;
         deliver(request, list);
+        if (ended)
+            ended();
     });
 }
 
@@ -726,5 +778,10 @@ void MockStorageBackend::publishUsage(int delayMs)
 
 void MockStorageBackend::answer(const QString &op, const QString &id, const QString &status)
 {
-    QTimer::singleShot(0, this, [this, op, id, status] { emit finished(op, id, status); });
+    QTimer::singleShot(0, this, [this, op, id, status] {
+        if (op == QLatin1String("eject"))
+            answerEject(id, status);
+        else
+            emit finished(op, id, status);
+    });
 }
