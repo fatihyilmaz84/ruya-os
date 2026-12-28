@@ -2,9 +2,10 @@
 //! It serves the service's own `org.ruyaos.Platform1` objects (Lifecycle, and Manage unchecked as
 //! in `--session`) over the service's core, with who a caller is taken from a scenario file
 //! (`ruya_platform::mock`), plus the control interface `org.ruyaos.Platform1Mock`. Linux only: it
-//! reads the caller's pidfd and environment from `/proc`, and the bus must pass the caller's
-//! pidfd (`ProcessFD` in `GetConnectionCredentials`: the dbus-daemon and dbus-broker of Fedora 44
-//! do).
+//! reads the caller's environment from `/proc`. A bus that passes no pidfd of the caller
+//! (`ProcessFD` in `GetConnectionCredentials`; Ubuntu 24.04's dbus-daemon) will do: the mock opens
+//! one itself from the caller's pid, which the console's service never does (RUY-2460).
+//! At start it lists the scenario's ROM entries, each with its id and its primary SHA-1.
 //!
 //!     ruya-platform-mock --scenario <file> [--state <dir>]    serve (until killed)
 //!     ruya-platform-mock wait [<seconds>]                      wait until a mock serves (default 10)
@@ -270,7 +271,8 @@ mod serve {
     use async_executor::Executor;
     use ruya_platform::dbus::{watch_names, BUS_NAME, OBJECT_PATH};
     use ruya_platform::mock::{
-        self, Instances, LinuxProcesses, MockGameData, Scenario, APP_ENV, MOCK_BUS_NAME, MOCK_PATH,
+        self, Instances, LinuxProcesses, MockGameData, Processes, Scenario, APP_ENV, MOCK_BUS_NAME,
+        MOCK_PATH,
     };
     use ruya_platform::roms_dbus::watch_requests;
     use ruya_platform::roms_manage_dbus::follow_gamedata;
@@ -351,20 +353,33 @@ mod serve {
                 .serve_at(MOCK_PATH, objects.control)
                 .build()
                 .await?;
-            // The recipe needs the caller's pidfd: a bus that gives none makes every caller
-            // not-an-app, so say so now instead.
+            // The recipe needs the caller's pidfd: the bus's, or one the mock opens. With neither
+            // every caller would be not-an-app, so say so now instead.
             let bus = DBusProxy::new(&connection).await?;
             let me = connection.unique_name().ok_or("no unique name")?.clone();
             let creds = bus
                 .get_connection_credentials(BusName::try_from(me.as_str())?)
                 .await?;
             if creds.process_fd().is_none() {
-                return Err(
-                    "this bus gives no ProcessFD in GetConnectionCredentials, so no caller \
-                            could be identified: use a newer dbus-daemon or dbus-broker (Fedora \
-                            44's have it)"
-                        .into(),
+                let own = creds.process_id().filter(|pid| *pid == std::process::id());
+                if own.and_then(|pid| LinuxProcesses.open_pidfd(pid)).is_none() {
+                    return Err(
+                        "this bus passes no ProcessFD and the mock cannot open a pidfd by the pid \
+                         the bus gives, so no caller could be identified: run the bus and the mock \
+                         in the same container, on Linux 5.3 or newer"
+                            .into(),
+                    );
+                }
+                eprintln!(
+                    "ruya-platform-mock: this bus passes no ProcessFD: callers are found by their pid"
                 );
+            }
+            let listing = gd.listing();
+            if !listing.is_empty() {
+                eprintln!("ruya-platform-mock: the ROM entries (id, primary SHA-1, system, title):");
+                for line in listing {
+                    eprintln!("  {line}");
+                }
             }
             ruya_bus::take_name(&connection, BUS_NAME).await?;
             ruya_bus::take_name(&connection, MOCK_BUS_NAME).await?;
@@ -421,8 +436,8 @@ mod serve {
 mod serve {
     pub fn run(_args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         Err(
-            "the mock serves on Linux only (it reads the caller's pidfd and environment from \
-             /proc); its control commands work anywhere"
+            "the mock serves on Linux only (it reads the caller's environment from /proc); its \
+             control commands work anywhere"
                 .into(),
         )
     }

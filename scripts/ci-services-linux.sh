@@ -30,6 +30,7 @@ ci_not_here=(
     'sudo apt-get update && sudo apt-get install -y --no-install-recommends libflatpak-dev'  # the image has flatpak-devel
     'cargo fmt --check'  # no rustfmt in the image; dev.ps1 test runs it
     'cargo clippy --all-targets --features ruya-platform/dev-mock --locked -- -D warnings'  # no clippy in the image; dev.ps1 test runs it (for Linux without ruya-romfetch)
+    'cargo test -p ruya-platform --locked --lib pidfd'  # the same on any host; dev.ps1 test runs it
     'pwsh -NoProfile -File ../scripts/lint-dev-docs.ps1 -ApisJson ../output/apis.json'  # no pwsh in the image; dev.ps1 test runs the coverage
     'cargo run --locked -q -p ruya-platform --features dev-mock --bin ruya-platform-conformance -- coverage --apis ../output/apis.json'  # needs the line above
 )

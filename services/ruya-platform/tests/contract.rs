@@ -1061,6 +1061,9 @@ fn the_mock_serves_the_contract_and_its_control_interface() {
         fn uid(&self, _pid: u32) -> std::io::Result<u32> {
             Err(std::io::ErrorKind::Unsupported.into())
         }
+        fn open_pidfd(&self, _pid: u32) -> Option<Box<dyn ruya_platform::identity::OpenedPidfd>> {
+            None
+        }
     }
     let dir = tempfile::tempdir().expect("temp dir");
     let scenario = Arc::new(Instances::new(

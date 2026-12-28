@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regrowth guard (T-195): the build fails when a package the image must not carry is installed,
-# or a unit nobody has a reason for is enabled. Prints the package count and /usr size at the end.
+# a unit nobody has a reason for is enabled, or a developer tool of ours is in it. Prints the package count and /usr size at the end.
 # Why each pattern is banned: docs/image-packages.md.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -58,6 +58,13 @@ for f in /usr/bin/sudo /usr/bin/pkexec /usr/bin/pam_timestamp_check /usr/sbin/pa
         found=1
     fi
 done
+
+# Our developer tools (ADR-072: never part of the image). The mock takes a caller's word for who it is.
+if tools="$(find / -xdev \( -name 'ruya-platform-mock*' -o -name 'ruya-platform-conformance*' -o -name 'ruya-pack' \) -print)" \
+    && [ -n "$tools" ]; then
+    echo "98-guard: developer tools in the image: $tools"
+    found=1
+fi
 
 # Dangling enablement links (a removed package's unit).
 if [ -n "$(find /etc/systemd/system -xtype l -print 2>/dev/null)" ]; then
