@@ -4,8 +4,10 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::io;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use futures_lite::StreamExt;
@@ -15,7 +17,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::{interface, Connection, MatchRule, MessageStream};
 use zbus::{OwnedVariant, Variant};
 
-use crate::book::Summary;
+use crate::book::{self, ProfileStore, Summary};
 use crate::pad::PadChoice;
 use crate::routing::{pads_for, Backend, DeviceRecord, Notice, Router, Status};
 use crate::seats::Player;
@@ -115,6 +117,11 @@ pub struct Shared {
     notices: async_channel::Sender<Notice>,
     /// The `PreparePads` calls waiting for their answer (RUY-837).
     prepares: Mutex<Vec<Waiter>>,
+    /// The calls waiting for a console profile's controller profiles (RUY-2480): the profile, and
+    /// where to say whether the read worked.
+    readers: Mutex<Vec<(String, async_channel::Sender<bool>)>>,
+    /// Itself, for the threads that read.
+    me: Weak<Shared>,
 }
 
 /// A waiting `PreparePads` call: the preparation it asked for, and where to send its answer.
@@ -130,19 +137,23 @@ impl Shared {
     pub fn new(router: SharedRouter) -> (Arc<Shared>, async_channel::Receiver<Notice>) {
         let (tx, rx) = async_channel::unbounded();
         (
-            Arc::new(Shared {
+            Arc::new_cyclic(|me| Shared {
                 router: Mutex::new(router),
                 notices: tx,
                 prepares: Mutex::new(Vec::new()),
+                readers: Mutex::new(Vec::new()),
+                me: me.clone(),
             }),
             rx,
         )
     }
 
     fn waiters(&self) -> MutexGuard<'_, Vec<Waiter>> {
-        self.prepares
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        locked(&self.prepares)
+    }
+
+    fn readers(&self) -> MutexGuard<'_, Vec<(String, async_channel::Sender<bool>)>> {
+        locked(&self.readers)
     }
 
     /// `PreparePads`: the status, once the router announced the end of the preparation (at once
@@ -165,16 +176,58 @@ impl Shared {
         rx.recv().await.unwrap_or(Status::Failed)
     }
 
-    /// A poisoned lock (a thread panicked) must not stop the others from releasing keys.
+    /// `call` once the controller profiles of `profile` are read; when they cannot be, it answers so
+    /// itself. The router is free meanwhile.
+    async fn with_profiles<R>(
+        &self,
+        profile: &str,
+        call: impl FnOnce(&mut SharedRouter) -> R,
+    ) -> R {
+        loop {
+            let (tx, rx) = async_channel::bounded(1);
+            // Registered under the router's lock: the read cannot end in between.
+            let waits = self.with(|r| {
+                let waits = r.awaits_profiles(profile);
+                if waits {
+                    self.readers().push((profile.to_owned(), tx));
+                }
+                waits
+            });
+            // Read, or gone again (forgotten): looked at anew.
+            if !waits || rx.recv().await != Ok(true) {
+                return self.with(call);
+            }
+        }
+    }
+
+    /// Reads the controller profiles of `profile` on a thread of its own: storage may take its time,
+    /// and nothing but the calls about these profiles waits for it.
+    fn read_profiles(&self, store: Arc<dyn ProfileStore>, profile: String) {
+        let me = self.me.clone();
+        let who = profile.clone();
+        let spawned = std::thread::Builder::new()
+            .name("profiles".to_owned())
+            .spawn(move || {
+                // Whatever happens, the read ends: calls wait for it.
+                let read = catch_unwind(AssertUnwindSafe(|| book::read(&*store, &who)))
+                    .unwrap_or_else(|_| Err(io::Error::other("the read panicked")));
+                if let Some(shared) = me.upgrade() {
+                    shared.with(|r| r.profiles_loaded(&who, read));
+                }
+            });
+        if let Err(err) = spawned {
+            self.with(|r| r.profiles_loaded(&profile, Err(err)));
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, SharedRouter> {
-        self.router
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        locked(&self.router)
     }
 
     pub fn with<R>(&self, f: impl FnOnce(&mut SharedRouter) -> R) -> R {
         let mut router = self.lock();
         let out = f(&mut router);
+        let mut reads = Vec::new();
         for notice in router.take_notices() {
             match notice {
                 Notice::Journal(line) => eprintln!("ruya-inputd: {line}"),
@@ -190,13 +243,34 @@ impl Shared {
                     }
                     !this
                 }),
+                Notice::ReadProfiles { profile } => {
+                    reads.push((router.profile_store(), profile));
+                }
+                Notice::ProfilesRead { profile, ok } => self.readers().retain(|(waits, answer)| {
+                    let this = *waits == profile;
+                    if this {
+                        let _ = answer.try_send(ok);
+                    }
+                    !this
+                }),
                 other => {
                     let _ = self.notices.try_send(other);
                 }
             }
         }
+        drop(router);
+        for (store, profile) in reads {
+            self.read_profiles(store, profile);
+        }
         out
     }
+}
+
+/// A poisoned lock (a thread panicked) must not stop the others from releasing keys.
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// A device record of `ListDevices` and the device signals (the keys of the XML header).
@@ -386,8 +460,11 @@ impl InputIface {
     }
 
     #[zbus(out_args("status", "profiles"))]
-    fn list_profiles(&self, profile: &str) -> (String, Vec<Dict>) {
-        let (status, list) = self.shared.with(|r| r.list_profiles(profile));
+    async fn list_profiles(&self, profile: &str) -> (String, Vec<Dict>) {
+        let (status, list) = self
+            .shared
+            .with_profiles(profile, |r| r.list_profiles(profile))
+            .await;
         (
             status.as_str().to_owned(),
             list.iter().map(summary).collect(),
@@ -395,14 +472,20 @@ impl InputIface {
     }
 
     #[zbus(out_args("status", "json"))]
-    fn get_profile(&self, profile: &str, profile_id: &str) -> (String, String) {
-        let (status, json) = self.shared.with(|r| r.get_profile(profile, profile_id));
+    async fn get_profile(&self, profile: &str, profile_id: &str) -> (String, String) {
+        let (status, json) = self
+            .shared
+            .with_profiles(profile, |r| r.get_profile(profile, profile_id))
+            .await;
         (status.as_str().to_owned(), json)
     }
 
     #[zbus(out_args("status", "profile_id", "errors"))]
-    fn save_profile(&self, profile: &str, json: &str) -> (String, String, Vec<String>) {
-        let (status, id, errors) = self.shared.with(|r| r.save_profile(profile, json));
+    async fn save_profile(&self, profile: &str, json: &str) -> (String, String, Vec<String>) {
+        let (status, id, errors) = self
+            .shared
+            .with_profiles(profile, |r| r.save_profile(profile, json))
+            .await;
         (status.as_str().to_owned(), id, errors)
     }
 
@@ -412,9 +495,10 @@ impl InputIface {
         (status.as_str().to_owned(), errors)
     }
 
-    fn delete_profile(&self, profile: &str, profile_id: &str) -> String {
+    async fn delete_profile(&self, profile: &str, profile_id: &str) -> String {
         self.shared
-            .with(|r| r.delete_profile(profile, profile_id))
+            .with_profiles(profile, |r| r.delete_profile(profile, profile_id))
+            .await
             .as_str()
             .to_owned()
     }
@@ -433,7 +517,7 @@ impl InputIface {
         (status.as_str().to_owned(), list)
     }
 
-    fn assign_profile(
+    async fn assign_profile(
         &self,
         profile: &str,
         scope: &str,
@@ -441,13 +525,16 @@ impl InputIface {
         profile_id: &str,
     ) -> String {
         self.shared
-            .with(|r| r.assign_profile(profile, scope, scope_id, profile_id))
+            .with_profiles(profile, |r| {
+                r.assign_profile(profile, scope, scope_id, profile_id)
+            })
+            .await
             .as_str()
             .to_owned()
     }
 
     #[zbus(out_args("status", "json", "chain"))]
-    fn get_effective_profile(
+    async fn get_effective_profile(
         &self,
         profile: &str,
         device_id: &str,
@@ -455,7 +542,8 @@ impl InputIface {
     ) -> (String, String, Vec<String>) {
         let (status, json, chain) = self
             .shared
-            .with(|r| r.effective_profile(profile, device_id, app_id));
+            .with_profiles(profile, |r| r.effective_profile(profile, device_id, app_id))
+            .await;
         (status.as_str().to_owned(), json, chain)
     }
 
@@ -520,17 +608,21 @@ impl InputIface {
         self.shared.with(|r| r.route().as_str().to_owned())
     }
 
-    fn set_confirm_button(&self, profile: &str, device: &str, mode: &str) -> String {
+    async fn set_confirm_button(&self, profile: &str, device: &str, mode: &str) -> String {
         self.shared
-            .with(|r| r.set_confirm_button(profile, device, mode))
+            .with_profiles(profile, |r| r.set_confirm_button(profile, device, mode))
+            .await
             .as_str()
             .to_owned()
     }
 
     /// The console profile's Confirm button per controller (RUY-603): device id -> mode.
     #[zbus(out_args("status", "buttons"))]
-    fn get_confirm_buttons(&self, profile: &str) -> (String, HashMap<String, String>) {
-        let (status, map) = self.shared.with(|r| r.confirm_buttons(profile));
+    async fn get_confirm_buttons(&self, profile: &str) -> (String, HashMap<String, String>) {
+        let (status, map) = self
+            .shared
+            .with_profiles(profile, |r| r.confirm_buttons(profile))
+            .await;
         (status.as_str().to_owned(), map.into_iter().collect())
     }
 
@@ -637,7 +729,10 @@ pub async fn announce(connection: Connection, notices: async_channel::Receiver<N
             Notice::ForeignInput { device_id, kind } => {
                 InputIface::foreign_input(emitter, device_id, kind).await
             }
-            Notice::Journal(_) | Notice::PadsPrepared { .. } => Ok(()),
+            Notice::Journal(_)
+            | Notice::PadsPrepared { .. }
+            | Notice::ReadProfiles { .. }
+            | Notice::ProfilesRead { .. } => Ok(()),
         };
         if let Err(err) = result {
             eprintln!("ruya-inputd: emitting {notice:?} failed: {err}");
@@ -916,6 +1011,241 @@ mod prepare_tests {
         let mut other = Box::pin(shared.prepare(STK, "p1", "auto"));
         assert_eq!(answer(&mut other), Some(Status::Invalid));
         assert!(shared.waiters().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod reading_tests {
+    //! The controller profiles are read on a thread of their own (RUY-2480), over storage that
+    //! answers when the test says so.
+    use super::*;
+    use crate::accounts::FixedAccounts;
+    use crate::book::{Book, Files, MemStore, ASSIGNMENTS, SETTINGS};
+    use crate::pad::{PadButton, PadInput};
+    use crate::routing::{NullBackend, PadInfo, PadKey};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::thread;
+
+    const STK: &str = "net.supertuxkart.SuperTuxKart";
+    const MINE: &str =
+        r#"{"schema_version":1,"id":"mine","name":"Mine","scope":{"type":"global"}}"#;
+
+    /// Storage that has looked at the files and then waits for a word with each read.
+    struct Slow {
+        files: MemStore,
+        go: Mutex<mpsc::Receiver<io::Result<()>>>,
+        reads: AtomicUsize,
+        writes: AtomicUsize,
+    }
+
+    impl ProfileStore for Slow {
+        fn read_all(&self, console: &str) -> io::Result<Files> {
+            let files = self.files.read_all(console);
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            match locked(&self.go).recv() {
+                Ok(word) => word.and(files),
+                Err(_) => panic!("no word: the test is over"),
+            }
+        }
+        fn write(&self, console: &str, name: &str, text: &str) -> io::Result<()> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            self.files.write(console, name, text)
+        }
+        fn remove(&self, console: &str, name: &str) -> io::Result<()> {
+            self.files.remove(console, name)
+        }
+        fn remove_all(&self, console: &str) -> io::Result<()> {
+            self.files.remove_all(console)
+        }
+        fn list_consoles(&self) -> io::Result<Vec<String>> {
+            self.files.list_consoles()
+        }
+    }
+
+    /// The service on slow storage where p1 has the profile "mine" for every pad and Confirm on East
+    /// for the pad a, which is connected.
+    struct Rig {
+        shared: Arc<Shared>,
+        notices: async_channel::Receiver<Notice>,
+        store: Arc<Slow>,
+        go: mpsc::Sender<io::Result<()>>,
+        pad: PadKey,
+    }
+
+    /// What `f` answers, on a thread of its own: a test that would wait for ever fails.
+    fn in_time<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R {
+        answer(&started(f))
+    }
+
+    fn started<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> mpsc::Receiver<R> {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || tx.send(f()));
+        rx
+    }
+
+    fn answer<R>(rx: &mpsc::Receiver<R>) -> R {
+        rx.recv_timeout(Duration::from_secs(30)).expect("in time")
+    }
+
+    impl Rig {
+        fn new() -> Rig {
+            let (go, wait) = mpsc::channel();
+            let store = Arc::new(Slow {
+                files: MemStore::default()
+                    .with("p1", "mine.json", MINE)
+                    .with("p1", ASSIGNMENTS, r#"{"global":{"all":"mine"}}"#)
+                    .with("p1", SETTINGS, r#"{"confirm_buttons":{"a":"east"}}"#),
+                go: Mutex::new(wait),
+                reads: AtomicUsize::new(0),
+                writes: AtomicUsize::new(0),
+            });
+            let mut router = Router::new(
+                Box::new(NullBackend) as DynBackend,
+                Box::new(FixedAccounts(vec![("p1".into(), 1001)])),
+            );
+            router.set_book(Book::new(store.clone()));
+            let (shared, notices) = Shared::new(router);
+            let info = PadInfo {
+                id: "a".into(),
+                ..PadInfo::default()
+            };
+            let pad = shared.with(|r| r.add_pad(info, Instant::now()));
+            Rig {
+                shared,
+                notices,
+                store,
+                go,
+                pad,
+            }
+        }
+
+        fn tap(&self) {
+            let (shared, pad) = (self.shared.clone(), self.pad);
+            in_time(move || {
+                shared.with(|r| r.input(pad, &[PadInput::Button(PadButton::South, true)]));
+                shared.with(|r| r.input(pad, &[PadInput::Button(PadButton::South, false)]));
+            });
+        }
+
+        fn sign_in(&self) -> Status {
+            let shared = self.shared.clone();
+            in_time(move || {
+                shared.with(|r| r.set_route("shell", "", "", "p1", "", ":1.5", Instant::now()))
+            })
+        }
+
+        /// `ListProfiles` as the bus has it: the status and the ids, once it answers.
+        fn list(&self) -> mpsc::Receiver<(String, usize)> {
+            let iface = InputIface::new(self.shared.clone());
+            started(move || {
+                let (status, list) = futures_lite::future::block_on(iface.list_profiles("p1"));
+                (status, list.len())
+            })
+        }
+
+        fn wait_for(&self, what: impl Fn(&Rig) -> bool) {
+            let end = Instant::now() + Duration::from_secs(30);
+            while !what(self) {
+                assert!(Instant::now() < end, "in time");
+                thread::yield_now();
+            }
+        }
+
+        fn reads(&self) -> usize {
+            self.store.reads.load(Ordering::SeqCst)
+        }
+
+        /// What was announced since the last look: `ProfilesChanged`, the Confirm button.
+        fn announced(&self) -> (usize, usize) {
+            let mut said = (0, 0);
+            while let Ok(notice) = self.notices.try_recv() {
+                match notice {
+                    Notice::ProfilesChanged { .. } => said.0 += 1,
+                    Notice::ConfirmButtonChanged => said.1 += 1,
+                    _ => {}
+                }
+            }
+            said
+        }
+    }
+
+    #[test]
+    fn slow_storage_holds_up_no_pad_no_route_and_no_preparation() {
+        let rig = Rig::new();
+        rig.tap();
+        assert_eq!(rig.sign_in(), Status::Ok);
+        rig.wait_for(|rig| rig.reads() == 1);
+        let calls = [rig.list(), rig.list()];
+        rig.wait_for(|rig| rig.shared.readers().len() == 2);
+        assert_eq!(rig.announced(), (0, 1), "the sign-in's");
+        let shared = rig.shared.clone();
+        let prepare = move || futures_lite::future::block_on(shared.prepare(STK, "p1", "xbox"));
+        // The null backend makes no pad, so there is none to wait for.
+        assert_eq!(in_time(prepare), Status::Ok);
+        rig.tap();
+        let shared = rig.shared.clone();
+        let game = move || {
+            shared.with(|r| r.set_route("app", "i1", STK, "p1", "xbox", ":1.5", Instant::now()))
+        };
+        assert_eq!(in_time(game), Status::Ok);
+        rig.tap();
+        assert_eq!(rig.shared.with(|r| r.confirm_button()), "family");
+        for call in &calls {
+            assert_eq!(call.try_recv(), Err(mpsc::TryRecvError::Empty), "waits");
+        }
+        assert_eq!(rig.reads(), 1, "one read for all of them");
+        rig.go.send(Ok(())).expect("the read waits");
+        for call in &calls {
+            assert_eq!(answer(call), ("ok".to_owned(), 3), "both built-ins, mine");
+        }
+        assert_eq!(rig.announced(), (1, 1));
+        assert_eq!(rig.shared.with(|r| r.confirm_button()), "east");
+        assert_eq!(answer(&rig.list()).0, "ok", "read once");
+        assert_eq!((rig.reads(), rig.announced()), (1, (0, 0)));
+        assert!(rig.shared.readers().is_empty());
+    }
+
+    #[test]
+    fn a_failed_read_answers_failed_writes_nothing_and_is_tried_again_by_the_next_call() {
+        let rig = Rig::new();
+        let iface = InputIface::new(rig.shared.clone());
+        let assign = started(move || {
+            futures_lite::future::block_on(iface.assign_profile("p1", "global", "", "nintendo"))
+        });
+        rig.go.send(Err(io::Error::other("no"))).expect("sent");
+        assert_eq!(answer(&assign), "failed");
+        assert_eq!(rig.store.writes.load(Ordering::SeqCst), 0);
+        assert_eq!((rig.reads(), rig.announced()), (1, (0, 0)), "no signal");
+        let list = rig.list();
+        rig.go.send(Ok(())).expect("sent");
+        assert_eq!(answer(&list), ("ok".to_owned(), 3));
+        assert_eq!((rig.reads(), rig.announced()), (2, (1, 0)));
+    }
+
+    #[test]
+    fn a_forget_during_a_read_answers_at_once_and_the_waiting_call_finds_nothing() {
+        let rig = Rig::new();
+        assert_eq!(rig.sign_in(), Status::Ok);
+        rig.wait_for(|rig| rig.reads() == 1);
+        let list = rig.list();
+        rig.wait_for(|rig| rig.shared.readers().len() == 1);
+        let shared = rig.shared.clone();
+        let forget = move || shared.with(|r| r.forget_console_profile("p1"));
+        assert_eq!(in_time(forget), Status::Ok);
+        rig.go.send(Ok(())).expect("the late read");
+        rig.go.send(Ok(())).expect("the call's own");
+        assert_eq!(answer(&list), ("ok".to_owned(), 2), "the built-ins alone");
+        assert_eq!(rig.reads(), 2);
+    }
+
+    #[test]
+    fn a_read_that_panics_ends_too() {
+        let mut rig = Rig::new();
+        let list = rig.list();
+        rig.wait_for(|rig| rig.reads() == 1);
+        rig.go = mpsc::channel().0; // hangs up: the storage panics
+        assert_eq!(answer(&list), ("failed".to_owned(), 0));
     }
 }
 

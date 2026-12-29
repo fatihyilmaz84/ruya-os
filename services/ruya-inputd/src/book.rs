@@ -808,6 +808,7 @@ impl Book {
     }
 
     /// The whole of a read at once.
+    #[cfg(test)]
     pub fn read_now(&mut self, console: &str) {
         if self.begin_read(console) {
             let read = read(&*self.store, console);

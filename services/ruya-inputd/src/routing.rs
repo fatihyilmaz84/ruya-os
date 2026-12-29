@@ -50,6 +50,10 @@
 //!   built-in default. The pad of seat n uses the seated player's own profiles (RUY-643; a guest
 //!   has none: the defaults). A change to a seated player's profiles applies at once, to that
 //!   player's pads only.
+//! - No call reads controller profiles from storage (RUY-2480). The route that signs a profile in, a
+//!   join and a call about a profile that is not read ask for it with a `ReadProfiles` notice; until
+//!   `profiles_loaded` has the result that player's pads have the defaults and the family's Confirm
+//!   button. The end of the read is an edit like any other.
 //! - Which pads a game gets is said by the call that makes them (`pads_for`, RUY-2339) and kept with the
 //!   owner for its run, also while it is set aside: Xbox 360 ones, or matched ones, where a
 //!   PlayStation pad's is a DualSense (RUY-2302, 06 §5.5). The kernel's driver makes its nodes
@@ -63,13 +67,15 @@
 //!   announced for them, and no profile changes them yet (RUY-46).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::accounts::Accounts;
 use crate::acl;
 use crate::activity::ActivityGate;
 use crate::battery::Reading;
-use crate::book::{Book, SaveAnswer, Summary};
+use crate::book::{Book, Ended, Loaded, ProfileStore, SaveAnswer, Summary};
 use crate::caps::{self, Capability};
 use crate::dualsense::{self, Address, Clock, Motors, NodePart};
 use crate::engine::Engine;
@@ -282,6 +288,17 @@ pub enum Notice {
         profile: String,
         pads: PadChoice,
         status: Status,
+    },
+    /// The controller profiles of a console profile must be read: `book::read` with
+    /// `profile_store`, not under the router's lock, and its result to `profiles_loaded`. No signal.
+    ReadProfiles {
+        profile: String,
+    },
+    /// That read is over: `false` when the files could not be read. What waits for the profiles asks
+    /// again otherwise (they may have been forgotten meanwhile). No signal.
+    ProfilesRead {
+        profile: String,
+        ok: bool,
     },
     /// A journal line (without the "ruya-inputd: " prefix).
     Journal(String),
@@ -1129,7 +1146,6 @@ impl<B: Backend> Router<B> {
         let signed_in = self.seats.active();
         let seat = self.seats.seat_of(&pad_id).map(|(n, _)| n);
         // The Confirm button of the pad the event came from (RUY-603).
-        self.read_book(&self.profile.clone());
         let mode = self.book.confirm_button(&self.profile, &pad_id);
         let Some(pad) = self.pads.get_mut(&key) else {
             return;
@@ -1490,6 +1506,27 @@ impl<B: Backend> Router<B> {
             st.owner.instance
         ));
         self.owner = Some(st.owner);
+        // The players' profiles may have been read, or changed, while the pads were aside.
+        for key in self.pads.keys().copied().collect::<Vec<_>>() {
+            self.renew_engine(key);
+        }
+    }
+
+    /// The engine of the pad's virtual pad, made again from the profiles of the player it is for;
+    /// what the pad shows stays until its next `show`. False without a virtual pad.
+    fn renew_engine(&mut self, key: PadKey) -> bool {
+        let Some((pad, v)) = self
+            .pads
+            .get(&key)
+            .and_then(|p| p.virt.as_ref().map(|v| (p, v)))
+        else {
+            return false;
+        };
+        let engine = self.engine_for_seat(&v.player, &pad.info.family, &pad.info.id);
+        if let Some(v) = self.pads.get_mut(&key).and_then(|p| p.virt.as_mut()) {
+            v.engine = engine;
+        }
+        true
     }
 
     fn destroy_all(&mut self) {
@@ -2595,6 +2632,9 @@ impl<B: Backend> Router<B> {
         if profile_changed {
             // The device records that changed (slot, profile) were marked by `seats_changed`.
             self.notices.push(Notice::ConfirmButtonChanged);
+            if !profile.is_empty() {
+                self.ask_read(profile);
+            }
         }
         if changed {
             self.journal(format!(
@@ -2646,6 +2686,7 @@ impl<B: Backend> Router<B> {
             Joined::Full => (Status::Full, 0),
             Joined::Seated { slot, changed } => {
                 self.remember_owner(device_id, profile);
+                self.ask_read(profile);
                 if changed {
                     self.seats_changed(&before);
                     self.sync_virtuals(now);
@@ -2804,27 +2845,25 @@ impl<B: Backend> Router<B> {
 
     /// The mode of the active controller (the pad of the last press) for the signed-in profile;
     /// `Family` with no profile or no active pad (RUY-603).
-    fn active_mode(&mut self) -> Confirm {
-        let Some(device) = self.active_input.clone() else {
-            return Confirm::Family;
-        };
-        let profile = self.profile.clone();
-        self.read_book(&profile);
-        self.book.confirm_button(&profile, &device)
+    fn active_mode(&self) -> Confirm {
+        self.active_input
+            .as_ref()
+            .map_or(Confirm::Family, |device| {
+                self.book.confirm_button(&self.profile, device)
+            })
     }
 
     /// The `ConfirmButton` property: the active controller's mode for the signed-in profile
     /// ("family" with no profile, no active pad or no choice for it).
-    pub fn confirm_button(&mut self) -> &'static str {
+    pub fn confirm_button(&self) -> &'static str {
         self.active_mode().as_str()
     }
 
     /// `GetConfirmButtons`: the console profile's choices, device id -> "south" | "east".
-    pub fn confirm_buttons(&mut self, profile: &str) -> (Status, BTreeMap<String, String>) {
+    pub fn confirm_buttons(&self, profile: &str) -> (Status, BTreeMap<String, String>) {
         if !self.console_ok(profile) {
             return (Status::UnknownProfile, BTreeMap::new());
         }
-        self.read_book(profile);
         let answer = self.book.confirm_buttons(profile);
         match answer {
             Ok(map) => (
@@ -2851,7 +2890,6 @@ impl<B: Backend> Router<B> {
             return Status::Invalid;
         }
         let before = self.active_mode();
-        self.read_book(profile);
         let status = self.book.set_confirm_button(profile, device, mode);
         self.drain_book();
         if status == Status::Ok {
@@ -2868,12 +2906,52 @@ impl<B: Backend> Router<B> {
 
     // ---- controller profiles (06 §7) --------------------------------------------------------
 
-    /// Reads the controller profiles of `profile` if they are not.
-    fn read_book(&mut self, profile: &str) {
-        if valid_profile_id(profile) {
-            self.book.read_now(profile);
+    /// Asks for the controller profiles of `profile`, unless they are read or a read is under way.
+    fn ask_read(&mut self, profile: &str) {
+        if self.book.begin_read(profile) {
+            self.notices.push(Notice::ReadProfiles {
+                profile: profile.to_owned(),
+            });
         }
+    }
+
+    /// Whether a call about the controller profiles of `profile` must wait: they are not read, and
+    /// `ProfilesRead` follows. False for what is no profile account: the call refuses it.
+    pub fn awaits_profiles(&mut self, profile: &str) -> bool {
+        if !self.console_ok(profile) || self.book.is_read(profile) {
+            return false;
+        }
+        self.ask_read(profile);
+        true
+    }
+
+    /// Where `ReadProfiles` reads.
+    pub fn profile_store(&self) -> Arc<dyn ProfileStore> {
+        self.book.store()
+    }
+
+    /// The end of the read that `ReadProfiles` asked for: an edit of that console profile's controls
+    /// (`profiles_changed`), and the Confirm button's change when the active pad has another one than
+    /// the family's. A read that failed changes nothing and is no signal, so no client asks again
+    /// because of it; one whose console profile was forgotten meanwhile brings nothing either.
+    pub fn profiles_loaded(&mut self, profile: &str, read: io::Result<Loaded>) {
+        let before = self.active_mode();
+        let ended = self.book.end_read(profile, read);
         self.drain_book();
+        match ended {
+            Ended::Read => {
+                self.profiles_changed(profile);
+                if self.active_mode() != before {
+                    self.notices.push(Notice::ConfirmButtonChanged);
+                }
+            }
+            Ended::Dropped { again: true } => self.ask_read(profile),
+            Ended::Dropped { again: false } | Ended::Failed => {}
+        }
+        self.notices.push(Notice::ProfilesRead {
+            profile: profile.to_owned(),
+            ok: ended != Ended::Failed,
+        });
     }
 
     fn drain_book(&mut self) {
@@ -2886,11 +2964,10 @@ impl<B: Backend> Router<B> {
     /// (RUY-643; a guest has none, so the defaults), except in a first-party UI app, whose pads run
     /// `default` for every seat (RUY-1789): its navigation is never remapped, as the shell's is not
     /// (06 §5). The one place a virtual pad's engine is chosen.
-    fn engine_for_seat(&mut self, player: &str, family: &str, pad_id: &str) -> Engine {
+    fn engine_for_seat(&self, player: &str, family: &str, pad_id: &str) -> Engine {
         if self.owner.as_ref().is_some_and(|o| o.kit_ui) {
             return Engine::default();
         }
-        self.read_book(player);
         self.book.engine_for(player, family, pad_id)
     }
 
@@ -2958,33 +3035,22 @@ impl<B: Backend> Router<B> {
         let keys: Vec<PadKey> = self.pads.keys().copied().collect();
         let mut updated = 0;
         for key in keys {
-            let Some(pad) = self.pads.get(&key) else {
-                continue;
-            };
-            if pad.virt.is_none() {
-                continue;
-            }
             // Only the seats of this profile are rebuilt (RUY-643).
             if self.seat_number(key).map(|(_, p)| p).as_deref() != Some(profile) {
                 continue;
             }
-            let (family, id) = (pad.info.family.clone(), pad.info.id.clone());
-            let engine = self.engine_for_seat(profile, &family, &id);
-            let Some(pad) = self.pads.get_mut(&key) else {
+            if !self.renew_engine(key) {
                 continue;
-            };
-            let state = pad.state.clone();
-            let Some(v) = pad.virt.as_mut() else {
-                continue;
-            };
-            v.engine = engine;
+            }
             updated += 1;
-            if app {
-                let target = v.target(&state);
+            let Some(pad) = self.pads.get_mut(&key).filter(|_| app) else {
+                continue;
+            };
+            if let Some(v) = pad.virt.as_mut() {
+                let target = v.target(&pad.state);
                 v.show(&mut self.backend, target);
             }
         }
-        self.drain_book();
         if updated > 0 {
             self.journal(format!(
                 "controller profiles of ruya-{profile} changed: {updated} virtual pad(s) updated"
@@ -2993,11 +3059,10 @@ impl<B: Backend> Router<B> {
     }
 
     /// `Input1.ListProfiles`.
-    pub fn list_profiles(&mut self, profile: &str) -> (Status, Vec<Summary>) {
+    pub fn list_profiles(&self, profile: &str) -> (Status, Vec<Summary>) {
         if !self.console_ok(profile) {
             return (Status::UnknownProfile, Vec::new());
         }
-        self.read_book(profile);
         let out = self.book.list(profile);
         match out {
             Ok(list) => (Status::Ok, list),
@@ -3006,11 +3071,10 @@ impl<B: Backend> Router<B> {
     }
 
     /// `Input1.GetProfile`.
-    pub fn get_profile(&mut self, profile: &str, profile_id: &str) -> (Status, String) {
+    pub fn get_profile(&self, profile: &str, profile_id: &str) -> (Status, String) {
         if !self.console_ok(profile) {
             return (Status::UnknownProfile, String::new());
         }
-        self.read_book(profile);
         let out = self.book.get(profile, profile_id);
         match out {
             Ok(json) => (Status::Ok, json),
@@ -3028,7 +3092,6 @@ impl<B: Backend> Router<B> {
         if !self.console_ok(profile) {
             return (Status::UnknownProfile, String::new(), Vec::new());
         }
-        self.read_book(profile);
         let answer = self.book.save(profile, json);
         self.drain_book();
         if answer.0 == Status::Ok {
@@ -3046,7 +3109,6 @@ impl<B: Backend> Router<B> {
         if !self.console_ok(profile) {
             return Status::UnknownProfile;
         }
-        self.read_book(profile);
         let status = self.book.delete(profile, profile_id);
         self.drain_book();
         if status == Status::Ok {
@@ -3061,8 +3123,8 @@ impl<B: Backend> Router<B> {
     /// `Input1.ForgetConsoleProfile` (RUY-468): the console profile (deleted, or a guest that went)
     /// loses its controller profiles. Not a profile account check: the account is gone by now; the
     /// id rule alone keeps the removal inside the state directory. A pad still seated with it takes
-    /// `default`, as a profile without files does; one `ProfilesChanged` (also after a failure:
-    /// what was read of it is dropped either way).
+    /// `default`, as a profile without files does, and a read under way brings nothing back; one
+    /// `ProfilesChanged` (also after a failure: what was read of it is dropped either way).
     pub fn forget_console_profile(&mut self, profile: &str) -> Status {
         if !valid_profile_id(profile) {
             return Status::Invalid;
@@ -3108,7 +3170,6 @@ impl<B: Backend> Router<B> {
         if !self.console_ok(profile) {
             return Status::UnknownProfile;
         }
-        self.read_book(profile);
         let status = self.book.assign(profile, scope, scope_id, profile_id);
         self.drain_book();
         if status == Status::Ok {
@@ -3130,7 +3191,7 @@ impl<B: Backend> Router<B> {
     /// pad that no `match` names) in `app_id` ("" or an app id; game and platform profiles are
     /// RUY-43, so today it changes the answer only for a first-party app: `default`, RUY-1789).
     pub fn effective_profile(
-        &mut self,
+        &self,
         profile: &str,
         device_id: &str,
         app_id: &str,
@@ -3151,13 +3212,11 @@ impl<B: Backend> Router<B> {
         };
         // A first-party app's pads run `default` whatever is assigned (RUY-1789): the Controllers
         // pages answer what the engine does, as `engine_for_seat` decides.
-        self.read_book(profile);
         let out = if is_kit_app(app_id) {
             self.book.effective_default(profile)
         } else {
             self.book.effective(profile, &family, device_id)
         };
-        self.drain_book();
         match out {
             Ok((json, chain)) => (Status::Ok, json, chain),
             Err(status) => (status, String::new(), Vec::new()),
@@ -3476,11 +3535,10 @@ impl<B: Backend> Router<B> {
 mod tests {
     use super::*;
     use crate::accounts::FixedAccounts;
-    use crate::book::{MemStore, SETTINGS};
+    use crate::book::{MemStore, ASSIGNMENTS, SETTINGS};
     use crate::pad::code;
     use crate::sensors::{Contact, Touch};
     use std::collections::HashMap;
-    use std::sync::Arc;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum Call {
@@ -3660,8 +3718,23 @@ mod tests {
     const OTHER: &str = "org.example.Other";
     const SHELL: &str = ":1.5";
 
+    /// A router that has read everybody's controller profiles.
     fn router() -> Router<Fake> {
-        Router::new(
+        with_book(Book::default())
+    }
+
+    /// A router on `book`, with everybody's profiles read.
+    fn with_book(book: Book) -> Router<Fake> {
+        let mut r = unread(book);
+        for profile in ["p1", "p2", "p3", "p4", "p5"] {
+            r.book.read_now(profile);
+        }
+        r
+    }
+
+    /// A router on `book` that has read nothing yet.
+    fn unread(book: Book) -> Router<Fake> {
+        let mut r = Router::new(
             Fake::default(),
             Box::new(FixedAccounts(vec![
                 ("p1".into(), P1_UID),
@@ -3670,7 +3743,9 @@ mod tests {
                 ("p4".into(), 1004),
                 ("p5".into(), 1005),
             ])),
-        )
+        );
+        r.set_book(book);
+        r
     }
 
     fn pad(id: &str) -> PadInfo {
@@ -3686,6 +3761,25 @@ mod tests {
             port_bound: false,
             battery: Reading::default(),
         }
+    }
+
+    /// The read the router asked for ends: what the store has.
+    fn finish_read(r: &mut Router<Fake>, profile: &str) {
+        let read = crate::book::read(&*r.profile_store(), profile);
+        r.profiles_loaded(profile, read);
+    }
+
+    /// The profiles the router asks to be read, in order, and what it said else.
+    fn asked(r: &mut Router<Fake>) -> (Vec<String>, Vec<Notice>) {
+        let mut reads = Vec::new();
+        let mut rest = Vec::new();
+        for n in r.take_notices() {
+            match n {
+                Notice::ReadProfiles { profile } => reads.push(profile),
+                other => rest.push(other),
+            }
+        }
+        (reads, rest)
     }
 
     /// The input device of an Xbox pad.
@@ -6396,7 +6490,7 @@ mod tests {
         assert_eq!(r.set_confirm_button("p1", "x", "east"), Status::Ok);
         let store = MemStore::default();
         store.refuse_writes();
-        r.set_book(Book::new(Arc::new(store)));
+        let mut r = with_book(Book::new(Arc::new(store)));
         let a = r.add_pad(family_pad("x", "xbox"), t0());
         signed_in(&mut r, "p1");
         r.input(a, &[press(PadButton::DpadUp), release(PadButton::DpadUp)]);
@@ -6406,7 +6500,7 @@ mod tests {
             "family",
             "a refused write changes nothing"
         );
-        assert!(r.confirm_buttons("p1").1.is_empty());
+        assert_eq!(r.confirm_buttons("p1"), (Status::Ok, BTreeMap::new()));
     }
 
     #[test]
@@ -6418,10 +6512,10 @@ mod tests {
                 r#"{"confirm_buttons":{"x":"east","y":"family","z":"sideways","Bad Id":"east"}}"#,
             )
             .with("p2", SETTINGS, r#"{"confirm_buttons":"east"}"#);
-        let mut r = router();
-        r.set_book(Book::new(Arc::new(store)));
+        let mut r = unread(Book::new(Arc::new(store)));
         let x = r.add_pad(family_pad("x", "xbox"), t0());
         signed_in(&mut r, "p1");
+        finish_read(&mut r, "p1");
         assert_eq!(
             r.confirm_buttons("p1"),
             (
@@ -6437,6 +6531,7 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains("sideways")), "{lines:?}");
         assert!(lines.iter().any(|l| l.contains("Bad Id")), "{lines:?}");
         signed_in(&mut r, "p2");
+        finish_read(&mut r, "p2");
         assert_eq!(r.confirm_button(), "family", "not a map: not used");
         assert!(journal(&mut r).iter().any(|l| l.contains("not a map")));
         // The settings file is no profile.
@@ -6448,10 +6543,10 @@ mod tests {
     #[test]
     fn the_old_profile_wide_setting_is_dropped() {
         let store = MemStore::default().with("p1", SETTINGS, r#"{"confirm_button":"east"}"#);
-        let mut r = router();
-        r.set_book(Book::new(Arc::new(store)));
+        let mut r = unread(Book::new(Arc::new(store)));
         let x = r.add_pad(family_pad("x", "xbox"), t0());
         signed_in(&mut r, "p1");
+        finish_read(&mut r, "p1");
         join(&mut r, x, "p1");
         r.backend_mut().take();
         r.input(x, &[press(PadButton::South), release(PadButton::South)]);
@@ -6904,6 +6999,240 @@ mod tests {
             .collect()
     }
 
+    // ---- the profiles are read elsewhere (RUY-2480) ---------------------------------------------
+
+    /// p1 has South as East on every pad, and Confirm on East for the pad a; nobody read it yet.
+    fn stored() -> Router<Fake> {
+        unread(Book::new(Arc::new(
+            MemStore::default()
+                .with("p1", "swap.json", SWAP)
+                .with("p1", ASSIGNMENTS, r#"{"global":{"all":"swap"}}"#)
+                .with("p1", SETTINGS, r#"{"confirm_buttons":{"a":"east"}}"#),
+        )))
+    }
+
+    const fn key(code: u16, value: i32) -> OutEvent {
+        (code::EV_KEY, code, value)
+    }
+
+    #[test]
+    fn the_end_of_the_read_is_an_edit_of_the_controls() {
+        let mut r = stored();
+        let a = r.add_pad(pad("a"), t0());
+        tap(&mut r, a);
+        signed_in(&mut r, "p1");
+        assert_eq!(asked(&mut r).0, ["p1"], "the sign-in asks");
+        r.input(a, &[press(PadButton::West)]);
+        app(&mut r, "i1", STK, "p1");
+        r.backend_mut().take();
+        r.input(a, &[press(PadButton::South)]);
+        assert_eq!(
+            writes(&r.backend_mut().take()),
+            [(1, vec![key(code::BTN_SOUTH, 1)])],
+            "the defaults until then"
+        );
+        let (reads, _) = asked(&mut r);
+        assert!(reads.is_empty(), "neither route nor input asks: {reads:?}");
+        finish_read(&mut r, "p1");
+        let calls = r.backend_mut().take();
+        // South goes up, its new target down; West was held at the entry and stays silent.
+        assert_eq!(
+            writes(&calls),
+            [(1, vec![key(code::BTN_SOUTH, 0), key(code::BTN_EAST, 1)])]
+        );
+        assert_eq!(
+            writes(&calls).len(),
+            calls.len(),
+            "the pad stays: {calls:?}"
+        );
+        let (reads, said) = asked(&mut r);
+        assert!(reads.is_empty());
+        let changed = Notice::ProfilesChanged {
+            profile: "p1".into(),
+        };
+        assert_eq!(said.iter().filter(|n| **n == changed).count(), 1);
+        r.input(a, &[release(PadButton::West), release(PadButton::South)]);
+        assert_eq!(
+            writes(&r.backend_mut().take()),
+            [(1, vec![key(code::BTN_EAST, 0)])]
+        );
+    }
+
+    #[test]
+    fn a_stored_confirm_button_is_announced_at_the_end_of_the_read() {
+        let confirms = |said: &[Notice]| {
+            let is = |n: &&Notice| **n == Notice::ConfirmButtonChanged;
+            said.iter().filter(is).count()
+        };
+        let mut r = stored();
+        let a = r.add_pad(pad("a"), t0());
+        tap(&mut r, a);
+        signed_in(&mut r, "p1");
+        assert_eq!(r.confirm_button(), "family");
+        asked(&mut r);
+        finish_read(&mut r, "p1");
+        assert_eq!(confirms(&asked(&mut r).1), 1, "with no press");
+        assert_eq!(r.confirm_button(), "east");
+        // A profile whose pad keeps the family's button announces none.
+        signed_in(&mut r, "p2");
+        asked(&mut r);
+        finish_read(&mut r, "p2");
+        assert_eq!(confirms(&asked(&mut r).1), 0);
+        // p1 again: read once, nothing is asked.
+        signed_in(&mut r, "p1");
+        assert!(asked(&mut r).0.is_empty());
+        assert_eq!(r.confirm_button(), "east");
+    }
+
+    #[test]
+    fn a_sign_in_without_a_pad_and_a_join_ask_once() {
+        let mut r = stored();
+        let b = r.add_pad(pad("b"), t0());
+        signed_in(&mut r, "p2");
+        assert_eq!(asked(&mut r).0, ["p2"], "a keyboard sign-in");
+        assert_eq!(join(&mut r, b, "p1"), 2);
+        assert_eq!(asked(&mut r).0, ["p1"]);
+        // Under way: neither a call nor another join asks for a second one.
+        assert!(r.awaits_profiles("p1") && r.awaits_profiles("p2"));
+        join(&mut r, b, "p1");
+        assert!(asked(&mut r).0.is_empty());
+        app(&mut r, "i1", STK, "p2");
+        settle(&mut r);
+        finish_read(&mut r, "p1");
+        assert!(!r.awaits_profiles("p1") && r.awaits_profiles("p2"));
+        assert_eq!(south_tap_events(&mut r, b)[0], (code::BTN_EAST, 1));
+        assert!(!r.awaits_profiles("nobody"), "the call itself refuses it");
+    }
+
+    #[test]
+    fn the_end_of_a_read_leaves_the_devices_and_their_deadlines_alone() {
+        let start = t0();
+        let mut r = stored();
+        let a = r.add_pad(pad("a"), start);
+        tap(&mut r, a);
+        signed_in(&mut r, "p1");
+        let b = r.add_pad(pad("b"), start);
+        join(&mut r, b, "p2");
+        assert_eq!(r.prepare_pads(STK, "p1", "match", start), Status::Ok);
+        // pad1 has all its nodes but no report yet; pad2 waits for pad1.
+        let state = |r: &Router<Fake>| {
+            [a, b].map(|k| {
+                let v = r.pads[&k].virt.as_ref().expect("a virtual pad");
+                let due = v.acl_due.clone();
+                (v.id, v.made, v.created, v.ready, v.fallback_tried, due)
+            })
+        };
+        let before = state(&r);
+        assert!(before.iter().all(|v| matches!(v.1, Made::DualSense(_))));
+        r.backend_mut().take();
+        r.tick(start + MATCH_DEADLINE - Duration::from_millis(100));
+        finish_read(&mut r, "p1");
+        finish_read(&mut r, "p2");
+        assert_eq!(state(&r), before);
+        assert!(r.backend_mut().take().is_empty(), "nothing is sent or made");
+        assert!(prepared(&mut r).is_empty(), "nor answered");
+        r.tick(start + MATCH_DEADLINE);
+        assert!(state(&r).iter().all(|v| v.1 == Made::Xbox360), "still 400");
+    }
+
+    #[test]
+    fn a_waiting_acl_stays_due_at_the_end_of_a_read() {
+        let mut r = stored();
+        let a = r.add_pad(pad("a"), t0());
+        tap(&mut r, a);
+        signed_in(&mut r, "p1");
+        let b = r.add_pad(pad("b"), t0());
+        join(&mut r, b, "p2");
+        app(&mut r, "i1", STK, "p1");
+        let second = sysname_of(r.pads[&b].virt.as_ref().unwrap());
+        r.udev_event(&udev("add", &second));
+        let due = |r: &Router<Fake>| r.pads[&b].virt.as_ref().unwrap().acl_due.clone();
+        assert!(due(&r).is_some(), "pad2 waits for pad1");
+        let before = due(&r);
+        finish_read(&mut r, "p1");
+        finish_read(&mut r, "p2");
+        assert_eq!(due(&r), before);
+        assert!(!r.pads[&b].virt.as_ref().unwrap().ready);
+    }
+
+    #[test]
+    fn a_failed_read_says_nothing_and_only_a_call_asks_again() {
+        let mut r = stored();
+        let a = r.add_pad(pad("a"), t0());
+        tap(&mut r, a);
+        signed_in(&mut r, "p1");
+        asked(&mut r);
+        r.profiles_loaded("p1", Err(io::Error::other("the disk is gone")));
+        let (reads, said) = asked(&mut r);
+        assert!(reads.is_empty(), "no loop");
+        assert_eq!(
+            said,
+            [
+                Notice::Journal("reading the profiles of p1 failed: the disk is gone".into()),
+                Notice::ProfilesRead {
+                    profile: "p1".into(),
+                    ok: false
+                }
+            ]
+        );
+        app(&mut r, "i1", STK, "p1");
+        assert_eq!(south_tap_events(&mut r, a)[0], (code::BTN_SOUTH, 1));
+        assert!(asked(&mut r).0.is_empty(), "nor a route or an input");
+        assert_eq!(
+            r.assign_profile("p1", "global", "", "nintendo"),
+            Status::Failed
+        );
+        assert!(r.awaits_profiles("p1"));
+        assert_eq!(asked(&mut r).0, ["p1"]);
+        finish_read(&mut r, "p1");
+        assert_eq!(south_tap_events(&mut r, a)[0], (code::BTN_EAST, 1));
+    }
+
+    #[test]
+    fn a_forgotten_profiles_late_read_brings_nothing_back() {
+        for asked_again in [false, true] {
+            let mut r = stored();
+            let a = r.add_pad(pad("a"), t0());
+            tap(&mut r, a);
+            signed_in(&mut r, "p1");
+            app(&mut r, "i1", STK, "p1");
+            let late = crate::book::read(&*r.profile_store(), "p1");
+            assert_eq!(r.forget_console_profile("p1"), Status::Ok);
+            assert_eq!(profiles_changed(&mut r), ["p1"], "the forget's own");
+            if asked_again {
+                assert!(r.awaits_profiles("p1"));
+                assert!(asked(&mut r).0.is_empty(), "one read at a time");
+            }
+            r.profiles_loaded("p1", late);
+            let (reads, said) = asked(&mut r);
+            assert!(!said
+                .iter()
+                .any(|n| matches!(n, Notice::ProfilesChanged { .. })));
+            assert_eq!(reads.len(), usize::from(asked_again), "{reads:?}");
+            assert_eq!(south_tap_events(&mut r, a)[0], (code::BTN_SOUTH, 1));
+            assert_eq!(r.confirm_button(), "family");
+        }
+    }
+
+    #[test]
+    fn a_game_set_aside_during_the_read_has_the_controls_when_it_is_back() {
+        let start = t0();
+        let mut r = stored();
+        let a = r.add_pad(pad("a"), start);
+        tap(&mut r, a);
+        signed_in(&mut r, "p1");
+        app(&mut r, "i1", STK, "p1");
+        settle(&mut r);
+        let held = virtual_id(&r, a);
+        r.set_route("overlay", "i1", STK, "p1", "xbox", SHELL, start);
+        assert_eq!(r.prepare_pads(OTHER, "p1", "xbox", start), Status::Ok);
+        assert_ne!(virtual_id(&r, a), held);
+        finish_read(&mut r, "p1");
+        app(&mut r, "i1", STK, "p1");
+        assert_eq!(virtual_id(&r, a), held, "the same device");
+        assert_eq!(south_tap_events(&mut r, a)[0], (code::BTN_EAST, 1));
+    }
+
     #[test]
     fn a_remap_changes_what_the_virtual_pad_emits_at_once() {
         let mut r = router();
@@ -7229,7 +7558,9 @@ mod tests {
         );
         assert_eq!(profiles_changed(&mut r), ["p1"], "one ProfilesChanged");
         assert_eq!(r.stored_console_profiles(), (Status::Ok, vec![]));
-        let (_, list) = r.list_profiles("p1");
+        r.book.read_now("p1");
+        let (status, list) = r.list_profiles("p1");
+        assert_eq!(status, Status::Ok);
         assert!(
             list.iter().all(|s| s.id != "swap" && !s.assigned),
             "{list:?}"
