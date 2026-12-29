@@ -1,8 +1,8 @@
 //! org.ruyaos.Platform1 on D-Bus. Thin adapter: it asks the bus who the caller is
 //! (`GetConnectionCredentials`, `GetConnectionUnixUser`), calls the core and sends the signals;
 //! every rule is in `door.rs`, `lifecycle.rs` and `roms.rs`. It also follows the bus (a unique
-//! name that leaves) and Profiles1 (which profiles exist, which is active). The Roms interface and
-//! the GameData1 client are `roms_dbus.rs`, the manager door `roms_manage_dbus.rs`; Manage's
+//! name that leaves) and Profiles1 (which profiles exist, which is active). The Players interface is
+//! `players_dbus.rs`; the Roms interface and the GameData1 client are `roms_dbus.rs`, the manager door `roms_manage_dbus.rs`; Manage's
 //! members of both ROM doors are here.
 
 use std::future::Future;
@@ -20,6 +20,7 @@ use crate::builds::AppList;
 use crate::door::{may_manage, may_notify, with, Manager};
 use crate::identity::Caller;
 use crate::lifecycle::{self, Event};
+use crate::players_dbus::send_players_changed;
 use crate::roms::Lookup;
 use crate::roms_dbus::{request_record, run_lookup, send_notices, send_pending, BusGameData, Dict};
 use crate::roms_manage_dbus::{manage_request_record, send_manage_notices, send_manage_pending};
@@ -736,7 +737,8 @@ pub async fn watch_names(connection: Connection, core: Shared) {
 /// profile (every caller is refused). A change of the active profile is logged, as
 /// ruya-notifications does (`vm-profiles-check.sh follow` reads it: nothing on the bus shows it).
 /// The ROM doors' requests of a profile that was removed or is no longer the active one (a switch,
-/// a lock) end: their notices are sent (the app hears cancelled, the shell the closing). `read` gets a message
+/// a lock) end: their notices are sent (the app hears cancelled, the shell the closing), and whoever
+/// follows the players and sees others now hears it (`players.rs`). `read` gets a message
 /// after each answer (the start-up waits for the first one before it takes the name:
 /// [`PROFILES_FIRST_WAIT`]).
 pub async fn watch_profiles<G: BusGameData>(
@@ -768,10 +770,11 @@ pub async fn watch_profiles<G: BusGameData>(
             for profile in removed {
                 eprintln!("ruya-platform: permissions of {profile} removed with the profile");
             }
-            let connection = connection.clone();
+            let (connection, core) = (connection.clone(), core.clone());
             async move {
                 send_notices::<G>(&connection, ended).await;
                 send_manage_notices(&connection, managed).await;
+                send_players_changed(&core, &connection).await;
             }
         },
     )

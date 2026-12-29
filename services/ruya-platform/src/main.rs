@@ -4,8 +4,9 @@
 //! `--session` (development) it serves on the session bus, keeps its files in the temporary
 //! directory and does not check who calls Manage. `RUYA_PLATFORM_DIR` overrides the directory and
 //! `RUYA_PLATFORM_SYSTEMS` the systems file (`/usr/share/ruyaos/systems.toml`) that decides which
-//! `roms.<system>` keys exist, and `RUYA_PLATFORM_MANAGER_APPS` the admission list of the manager
-//! doors (`/usr/share/ruyaos/platform/manager-apps`). The image's installation
+//! `roms.<system>` keys exist, `RUYA_PLATFORM_MANAGER_APPS` the admission list of the manager
+//! doors (`/usr/share/ruyaos/platform/manager-apps`) and `RUYA_LOOKS_FILE` the catalogue with the
+//! players' colours (`/usr/share/ruyaos/looks/looks.toml`). The image's installation
 //! (`/usr/lib/ruyaos/flatpak`) and its reserved refs (`/usr/share/ruyaos/flatpak/reserved-refs`),
 //! which a manager app's extensions are compared with, are read once at start; unreadable, the
 //! manager door admits nobody.
@@ -33,14 +34,18 @@ use ruya_bus::args::{Mode, Start, Usage};
 use ruya_bus::Instance;
 use ruya_flatpak::reserved::{ImageExtensions, RESERVED_REFS};
 use ruya_flatpak::IMAGE_ROOT;
+use ruya_looks::{Looks, LOOKS_FILE};
 use ruya_platform::dbus::{
     watch_names, watch_profiles, Checks, LifecycleIface, ManageIface, Shared, BUS_NAME,
     OBJECT_PATH, PROFILES_FIRST_WAIT,
 };
 use ruya_platform::held;
 use ruya_platform::identity::{Procfs, Users};
+use ruya_platform::input1::follow_input;
 use ruya_platform::library1::{app_list, follow_library, LibraryClient};
 use ruya_platform::manager::{check_instance, ManagerApps, MANAGER_APPS_FILE};
+use ruya_platform::players;
+use ruya_platform::players_dbus::PlayersIface;
 use ruya_platform::procfs::SystemUsers;
 use ruya_platform::registry::Registry;
 use ruya_platform::roms_dbus::{watch_requests, GameDataClient, RomsIface};
@@ -150,6 +155,13 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
     if let Some(image) = read_image_extensions() {
         platform = platform.with_image_extensions(image);
     }
+    // The players' colours. Unreadable: log it once, every player is grey.
+    let looks = std::env::var_os("RUYA_LOOKS_FILE")
+        .map_or_else(|| PathBuf::from(LOOKS_FILE), PathBuf::from);
+    match Looks::read(&looks) {
+        Ok(looks) => players::set_looks(&mut platform, looks),
+        Err(err) => eprintln!("ruya-platform: every player is shown in grey: {err}"),
+    }
     let core: Shared = Arc::new(Mutex::new(platform));
     let checks = Checks {
         enforce: !session,
@@ -160,7 +172,7 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
     }
     eprintln!("ruya-platform: permissions in {}", dir.display());
 
-    // The ROM door's work after a reply was sent runs here, beside the watchers.
+    // What a door sends after a reply runs here, beside the watchers.
     let after = Arc::new(Executor::new());
     block_on(after.run(async {
         // GameData1 is called on this same connection, so the objects are served once it exists.
@@ -172,6 +184,9 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
         let (opened, wake) = async_channel::bounded(1);
         instance
             .serve_at(OBJECT_PATH, LifecycleIface::new(core.clone()))
+            .await?;
+        instance
+            .serve_at(OBJECT_PATH, PlayersIface::new(core.clone(), after.clone()))
             .await?;
         instance
             .serve_at(
@@ -246,6 +261,10 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
             .detach();
         after
             .spawn(follow_library(connection.clone(), core.clone(), apps))
+            .detach();
+        // Who is seated (RUY-2362). Not waited for: until Input1 answers there is seat 1 alone.
+        after
+            .spawn(follow_input(connection.clone(), core.clone()))
             .detach();
         // The name is taken once the profiles are known (or PROFILES_FIRST_WAIT passed): its new
         // owner gets ruya-session's launch records at once, and each names a profile (RUY-1640).

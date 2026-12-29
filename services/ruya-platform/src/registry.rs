@@ -10,6 +10,8 @@
 
 use std::any::Any;
 
+use ruya_profiles_client::Directory;
+
 use crate::capabilities::family;
 
 /// A capability's state. The default hooks keep nothing.
@@ -27,9 +29,9 @@ pub trait Handler: Any + Send {
     /// The player denied or cleared `key` for `app_id` in `profile` and it is not allowed any
     /// more; told to every handler, each keeps what is not of that key.
     fn withdrawn(&mut self, _profile: &str, _app_id: &str, _key: &str) {}
-    /// Profiles1 was read again: `is_admin` tells who is an admin now. Told after
-    /// [`Handler::profile_gone`] and [`Handler::profile_left`].
-    fn admins_read(&mut self, _is_admin: &dyn Fn(&str) -> bool) {}
+    /// Profiles1 was read again: `active` is signed in ("" for nobody) and `known` says who exists.
+    /// Told after [`Handler::profile_gone`] and [`Handler::profile_left`].
+    fn profiles_read(&mut self, _active: &str, _known: &Directory) {}
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
@@ -76,6 +78,10 @@ impl Registry {
             crate::lifecycle::INTERFACE,
             crate::lifecycle::KEY,
             Box::<crate::lifecycle::Lifecycle>::default(),
+        )?;
+        registry.register_hooks(
+            crate::players::INTERFACE,
+            Box::<crate::players::Players>::default(),
         )?;
         registry.register_hooks(crate::roms::INTERFACE, Box::<crate::roms::Roms>::default())?;
         registry.register_hooks(
@@ -169,9 +175,9 @@ impl Registry {
         }
     }
 
-    pub(crate) fn admins_read(&mut self, is_admin: &dyn Fn(&str) -> bool) {
+    pub(crate) fn profiles_read(&mut self, active: &str, known: &Directory) {
         for e in &mut self.entries {
-            e.handler.admins_read(is_admin);
+            e.handler.profiles_read(active, known);
         }
     }
 

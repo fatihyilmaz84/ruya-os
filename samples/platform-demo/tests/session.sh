@@ -65,7 +65,21 @@ wait_for demo.log "we were frozen"
 [ "$("$mock" fire resume 1500)" = ok ] || fail "Fire resume was not ok"
 wait_for demo.log "Resume: in front again, frozen for 1500 ms"
 
-# 5. Stopping: the demo saves, then SaveDone ends the wait with "saved", and it exits 0.
+# 5. The players: who sits there at first, somebody joins, a controller goes, somebody leaves.
+wait_for demo.log "players: 1 #3a5bd9"
+[ "$("$mock" join 2 p2)" = ok ] || fail "join was not ok"
+wait_for demo.log "players: 1 #3a5bd9 2 #2e7d3a"
+[ "$("$mock" away 2 on)" = ok ] || fail "away was not ok"
+wait_for demo.log "players: 1 #3a5bd9 2 #2e7d3a (away)"
+[ "$("$mock" leave 2)" = ok ] || fail "leave was not ok"
+i=0
+until [ "$(grep '^players:' "$work/demo.log" | tail -n 1)" = "players: 1 #3a5bd9" ]; do
+    i=$((i + 1))
+    [ "$i" -le 100 ] || fail "the seat 2 was not empty again within 10 s"
+    sleep 0.1
+done
+
+# 6. Stopping: the demo saves, then SaveDone ends the wait with "saved", and it exits 0.
 answer=$("$mock" fire stopping 5000)
 [ "$answer" = saved ] || fail "Fire stopping answered '$answer', not 'saved'"
 code=0

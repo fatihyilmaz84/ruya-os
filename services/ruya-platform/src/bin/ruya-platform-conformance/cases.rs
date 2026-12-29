@@ -26,6 +26,7 @@ use zbus::OwnedVariant;
 use crate::docs::Docs;
 use crate::peer::{Peer, PATIENCE};
 
+mod players;
 mod saves;
 
 const MANAGE: &str = "org.ruyaos.Platform1.Manage";
@@ -84,9 +85,10 @@ const IMPORT_AVAILABLE_CHANGED: &str = "org.ruyaos.Platform1.RomsManage.ImportAv
 const ANSWER_MANAGE: &str = "org.ruyaos.Platform1.Manage.AnswerManage";
 /// The scenario's profiles: every app is the first one's, an admin at start (`SetAdmin` makes it
 /// standard for a case); the second is a standard profile, for "not active" and another
-/// profile's job.
+/// profile's job. The third only sits down to play, in a guest's grey (RUY-2362).
 const PROFILE: &str = "p1";
 const OTHER_PROFILE: &str = "p2";
+const THIRD_PROFILE: &str = "p3";
 /// How many apps the scenario has (more than all cases take together).
 const APPS: usize = 300;
 /// How many instances of the image's manager app the scenario has (`Ctx::manager`; no case takes
@@ -346,7 +348,17 @@ pub fn scenario() -> Scenario {
     Scenario {
         comment: Vec::new(),
         profile: PROFILE.into(),
-        profiles: [PROFILE, OTHER_PROFILE].map(str::to_owned).into(),
+        profiles: [PROFILE, OTHER_PROFILE, THIRD_PROFILE]
+            .map(str::to_owned)
+            .into(),
+        colors: [
+            (PROFILE, "blue"),
+            (OTHER_PROFILE, "green"),
+            (THIRD_PROFILE, ""),
+        ]
+        .map(|(profile, color)| (profile.to_owned(), color.to_owned()))
+        .into(),
+        players: Vec::new(),
         active: None,
         default_app: None,
         // The first profile is an admin (the manager door's admin-only members, "roms.manage"
@@ -370,7 +382,7 @@ pub struct Case {
 
 /// Every case, in the order they run.
 pub fn all() -> impl Iterator<Item = &'static Case> {
-    CASES.iter().chain(saves::CASES)
+    CASES.iter().chain(saves::CASES).chain(players::CASES)
 }
 
 /// The public elements of `org.ruyaos.Platform1.xml` in an apis.json (lint-dev-docs.ps1) that no
@@ -798,7 +810,7 @@ impl Ctx {
         self.signal(app, 0, &want)
     }
 
-    /// A Roms, RomsManage or SavesManage command of the app on its connection 0, whose reply starts with a
+    /// A Players, Roms, RomsManage or SavesManage command of the app on its connection 0, whose reply starts with a
     /// status: that status checked against `element`'s, the rest returned.
     fn roms(
         &self,
@@ -3698,6 +3710,8 @@ mod tests {
         saves::SET_KEPT,
         saves::GAMES_CHANGED,
         saves::SAVES_JOB_CHANGED,
+        players::GET_PLAYERS,
+        players::PLAYERS_CHANGED,
         OPEN_ART,
     ];
 
@@ -3985,6 +3999,9 @@ mod tests {
         let xml = include_str!("../../../../../api/dbus/org.ruyaos.Platform1.xml");
         assert!(xml.contains(&format!("a burst of {} calls", CALLER_RATE.capacity)));
         assert!(xml.contains(&format!("already has {MAX_NAMES} registered connections")));
+        assert!(xml.contains(&format!(
+            "or {MAX_NAMES} other connections of this instance"
+        )));
     }
 
     #[test]

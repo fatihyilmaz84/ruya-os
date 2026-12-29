@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: CC0-1.0 */
 /*
- * platform-demo: the smallest app that uses the console's lifecycle events
- * (org.ruyaos.Platform1.Lifecycle, experimental). It registers once, saves and answers SaveDone
- * on Stopping, reports Resume(frozen_ms), and detects a freeze from its own clock first, because
- * an app that did not register, a console without the service and a failed call give no event.
+ * platform-demo: the smallest app that uses the console's lifecycle events and its players
+ * (org.ruyaos.Platform1.Lifecycle and .Players, experimental). It registers once, saves and answers
+ * SaveDone on Stopping, reports Resume(frozen_ms), and detects a freeze from its own clock first,
+ * because an app that did not register, a console without the service and a failed call give no
+ * event. It prints who is playing, and again when that changes.
  * It runs the same without the service at all.
  *
  * It talks to the system bus, as an app does on a console (through its one permission,
@@ -28,6 +29,7 @@
 #define PLATFORM "org.ruyaos.Platform1"
 #define PLATFORM_PATH "/org/ruyaos/Platform1"
 #define LIFECYCLE "org.ruyaos.Platform1.Lifecycle"
+#define PLAYERS "org.ruyaos.Platform1.Players"
 
 #define MAX_STEP 0.1   /* the longest time step the simulation takes, in seconds */
 #define PAUSED_GAP 1.0 /* a gap this long between two frames means we were frozen */
@@ -35,6 +37,7 @@
 
 static volatile sig_atomic_t g_terminate;
 static int g_stopping; /* a Stopping came: save, then SaveDone */
+static double g_ask_players; /* when to call GetPlayers, on now_s's clock; 0: no need */
 
 static void on_term(int sig)
 {
@@ -112,6 +115,88 @@ static sd_bus *lifecycle_register(void)
     return bus;
 }
 
+/* One Player record as "2 #2e7d3a", " (away)" behind it without a controller. */
+static int print_player(sd_bus_message *m)
+{
+    const char *key = NULL;
+    uint32_t slot = 0, color = 0;
+    int away = 0, r;
+    while ((r = sd_bus_message_enter_container(m, 'e', "sv")) > 0) {
+        r = sd_bus_message_read(m, "s", &key);
+        if (r >= 0 && strcmp(key, "slot") == 0)
+            r = sd_bus_message_read(m, "v", "u", &slot);
+        else if (r >= 0 && strcmp(key, "color") == 0)
+            r = sd_bus_message_read(m, "v", "u", &color);
+        else if (r >= 0 && strcmp(key, "away") == 0)
+            r = sd_bus_message_read(m, "v", "b", &away);
+        else if (r >= 0)
+            r = sd_bus_message_skip(m, "v"); /* a key we do not need, or do not know yet */
+        if (r < 0 || (r = sd_bus_message_exit_container(m)) < 0)
+            return r;
+    }
+    printf(" %u #%06x%s", (unsigned)slot, (unsigned)color, away ? " (away)" : "");
+    return r;
+}
+
+/* The answer of GetPlayers: the whole table, not what changed. */
+static int on_players(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
+{
+    const char *status = NULL;
+    (void)userdata;
+    (void)ret_error;
+    if (sd_bus_message_is_method_error(m, NULL) || sd_bus_message_read(m, "s", &status) < 0) {
+        printf("GetPlayers failed: one player\n");
+        return 0;
+    }
+    if (strcmp(status, "ok") != 0) {
+        printf("GetPlayers: %s\n", status);
+        if (strcmp(status, "rate-limited") == 0)
+            g_ask_players = now_s() + 1.0;
+        return 0;
+    }
+    printf("players:");
+    if (sd_bus_message_enter_container(m, 'a', "a{sv}") >= 0)
+        while (sd_bus_message_enter_container(m, 'a', "{sv}") > 0)
+            if (print_player(m) < 0 || sd_bus_message_exit_container(m) < 0)
+                break;
+    printf("\n");
+    return 0;
+}
+
+/* The signal has no arguments: ask again. */
+static int on_players_changed(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
+{
+    (void)m;
+    (void)userdata;
+    (void)ret_error;
+    g_ask_players = now_s();
+    return 0;
+}
+
+/* The console restarted its service: nobody follows the players any more, so ask again. */
+static int on_owner(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
+{
+    const char *name = NULL, *before = NULL, *after = NULL;
+    (void)userdata;
+    (void)ret_error;
+    if (sd_bus_message_read(m, "sss", &name, &before, &after) >= 0 && strcmp(name, PLATFORM) == 0 && *after)
+        g_ask_players = now_s();
+    return 0;
+}
+
+/* The matches first, then the first GetPlayers: its "ok" makes this connection hear the changes. */
+static void follow_players(sd_bus *bus)
+{
+    int r = sd_bus_match_signal(bus, NULL, PLATFORM, PLATFORM_PATH, PLAYERS, "PlayersChanged",
+                                on_players_changed, NULL);
+    if (r >= 0)
+        r = sd_bus_match_signal(bus, NULL, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                "org.freedesktop.DBus", "NameOwnerChanged", on_owner, NULL);
+    if (r < 0)
+        printf("no player changes (%s)\n", strerror(-r));
+    g_ask_players = now_s();
+}
+
 /* After the data is on disk: the console's wait ends. */
 static void lifecycle_save_done(sd_bus *bus)
 {
@@ -174,6 +259,8 @@ int main(int argc, char **argv)
     sigaction(SIGTERM, &sa, NULL);
 
     bus = lifecycle_register();
+    if (bus)
+        follow_players(bus);
     last = now_s(); /* set just before the loop, so loading is not taken for a pause */
     while (!g_terminate && !g_stopping && (frames_max < 0 || (long)frame < frames_max)) {
         double now = now_s();
@@ -184,6 +271,11 @@ int main(int argc, char **argv)
             printf("a gap of %.0f ms: we were frozen, pausing the game\n", gap * 1000.0);
         (void)dt;
         frame++;
+        if (bus && g_ask_players > 0 && now >= g_ask_players) {
+            g_ask_players = 0; /* the answer comes later: a call never holds up a frame */
+            sd_bus_call_method_async(bus, NULL, PLATFORM, PLATFORM_PATH, PLAYERS, "GetPlayers",
+                                     on_players, NULL, "");
+        }
         if (bus) {
             int r;
             while ((r = sd_bus_process(bus, NULL)) > 0)

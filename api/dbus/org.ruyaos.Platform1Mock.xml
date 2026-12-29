@@ -6,8 +6,10 @@
   DRAFT, developer tooling only: never on a console, never in the image. `ruya-platform-mock`
   (services/ruya-platform/src/bin/ruya-platform-mock.rs) serves it on the SESSION bus at
   /org/ruyaos/Platform1Mock under its own bus name org.ruyaos.Platform1Mock, next to the real
-  org.ruyaos.Platform1 objects (Lifecycle, Manage, Roms, RomsManage and SavesManage, the same code as the
-  service; SavesManage over the saves of services/ruya-platform/src/mock/saves.rs, which the scenario file's
+  org.ruyaos.Platform1 objects (Lifecycle, Players, Manage, Roms, RomsManage and SavesManage, the same code
+  as the service; Players over seats of its own: the scenario file's optional "players", an array of
+  {"slot": 2 to 4, "profile"}, sit there at start, seat 1 is the active profile's, and the optional "colors" gives a
+  profile a colour id of the image's looks.toml, "" for a guest's grey, without one the first colour (RUY-2362); SavesManage over the saves of services/ruya-platform/src/mock/saves.rs, which the scenario file's
   "profile" has and no other; Roms and RomsManage over
   the mock collection of the scenario file's "entries", RUY-1357 and RUY-1307: each entry's members
   written into the mock's state folder 0444, their SHA-1s computed from those bytes, its systems
@@ -24,7 +26,7 @@
   Untagged: no element here is public API (docs/developers/api-surface.md).
 
   Statuses: "ok"; "invalid-argument" (an app the scenario does not have, a profile it does not
-  list, a member that cannot be faulted, a string too long or with a control character, a string
+  list, a seat that cannot be, a member that cannot be faulted, a string too long or with a control character, a string
   that is no entry id, a manage request the door does not hold); "not-found" (RemoveEntry,
   DeliverCover: an entry the collection does not hold; FinishJob: no running job of that id);
   "failed" (StartJob, StartMove: the mock's job state could not be taken; DeliverCover: the cover could not
@@ -258,6 +260,37 @@
          DefaultApp and ChooseDefaultApp are "failed" meanwhile, and SavesManage.ListGames gives no
          `app_name`. "ok". -->
     <method name="StopLibrary">
+      <arg name="stopped" type="b" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- `profile_id`, a profile of the scenario, sits down in seat `slot` (2 to 4) with a controller. Whoever sat
+         there is out in the same step, as on a console: Players.GetPlayers shows that seat empty first. Its
+         controller is there again when it was away. "ok"; "invalid-argument": another slot, no such profile, or it
+         sits in another seat. A SwitchProfile to another profile empties seats 2 to 4, as on a console. -->
+    <method name="JoinPlayer">
+      <arg name="slot" type="u" direction="in"/>
+      <arg name="profile_id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Seat `slot` (2 to 4) is empty from now on, "ok" also when it was; "invalid-argument" for another. -->
+    <method name="LeavePlayer">
+      <arg name="slot" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- The controller of the taken seat `slot` (1 to 4) is away, or it is back: `away` of the Player record.
+         "ok"; "invalid-argument": nobody sits there. -->
+    <method name="SetAway">
+      <arg name="slot" type="u" direction="in"/>
+      <arg name="away" type="b" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Input1 does not answer (true) or answers again (false): Players.GetPlayers shows seat 1 alone meanwhile.
+         "ok". -->
+    <method name="StopInput">
       <arg name="stopped" type="b" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>

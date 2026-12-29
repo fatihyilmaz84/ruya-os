@@ -399,7 +399,7 @@ Consequences: lint-kit-boundary rules (g) and (i) change; the 6.12.2 NOTE in `vm
 
 **Consequences.** New service and bus policy (T-352); mock and sample harness for developers (T-353); API level (T-351); lint (T-350); the app-facing parts of T-245, T-246, T-279, T-304, T-306 and T-266 are re-seated behind `Platform1`, and `GameData1` becomes an internal service reached through it; ADR-015 (Accepted with this ADR, owner, 2026-11-08) puts the client bindings in the `org.ruyaos.Platform` runtime extension. Detail and the task audit: [`docs/developers/api-surface.md`](../developers/api-surface.md).
 
-**Amendment: who is playing (`Platform1.Players`) - *Accepted (owner, 2026-12-26: what a game may see and that it asks; details architect, 2026-12-27; planned: RUY-2362, RUY-2363)*.**
+**Amendment: who is playing (`Platform1.Players`) - *Accepted (owner, 2026-12-26: what a game may see and that it asks; details architect, 2026-12-27; part 1, seat, away and colour, built RUY-2362, its VM check pending; names, avatars, IDs and consent planned: RUY-2363)*.**
 
 *Context.* A game wants to greet its players. Profiles stay tier A. The tier-B rule "an app sees only its own data and the active profile's" has no room for players 2 to 4, who are other profiles (ADR-017).
 

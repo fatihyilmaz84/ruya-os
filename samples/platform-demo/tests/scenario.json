@@ -2,6 +2,7 @@
   "profile": "p1",
   "profiles": ["p1", "p2"],
   "active": "p1",
+  "colors": { "p1": "blue", "p2": "green" },
   "default_app": "demo",
   "apps": {
     "demo": { "app_id": "org.example.PlatformDemo", "instance": "1" },
