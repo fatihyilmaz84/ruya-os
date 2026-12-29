@@ -54,8 +54,9 @@
 # Fedora 44 container (podman, in Linux through Invoke-LinuxBash as root; the image is made once) that works on a copy. It
 # builds what the named tests need, runs them unchanged (they must be green), then puts the mutation into the copy, builds and
 # runs them again. -Test names the programs of sdk/Makefile's `test:` rule (test-saves, run-cases, test-roms, ...; none
-# named: all). Exit 2, no verdict: an unknown name, unchanged code that is not green, a mutation that does not compile, a
-# test that did not run, or no container.
+# named: all). Exit 2, no verdict: an unknown name, unchanged code that is not green, a mutation that does not compile, one
+# that reaches no named test (the built programs stay the same and the test reads the file not, so also a comment), a test
+# that did not run to its end, or no container. A file of api\saves\ is refused in the default and kit modes too.
 #   .\scripts\revert-check.ps1 -Mode sdk -File sdk\ruya-saves.c -Old '<a rule>' -New '<nothing>' -Test test-saves
 # A -File under services\<crate>\ is Rust: step 2 is `cargo test -p <crate> --all-features -- <-Test name filters>`
 # (every feature, so code behind one, like ruya-platform's dev-mock, is tested too), e.g.
@@ -149,6 +150,12 @@ if (-not $Old -or -not $New) {
 if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { Write-Host "no such file: $Path"; exit 2 }
 if (-not $owner -and -not $Runner) { Write-Host "$Path is in no checkout"; exit 2 }
 $rel = [IO.Path]::GetFullPath($Path).Substring([IO.Path]::GetFullPath($Repo).TrimEnd('\').Length).TrimStart('\')
+# RUY-2476: Windows finds a file whatever case was typed; the sdk mode's copy is on Linux, where another case is another
+# file, so the name is the disk's.
+if ($owner -and ($PSVersionTable.PSEdition -eq "Desktop" -or $IsWindows)) {
+    $at_ = [IO.Path]::GetFullPath($Repo).TrimEnd('\')
+    $rel = @($rel -split '\\' | ForEach-Object { $at_ = @([IO.Directory]::GetFileSystemEntries($at_, $_))[0]; Split-Path -Leaf $at_ }) -join '\'
+}
 # RUY-1217: -Mode vmlint runs the lint in its quick mode, which does not run test-vm-checks.sh, so a mutation that only
 # that script (or a vm-*.sh helper it exercises) sees would read NOT CAUGHT whatever the test is worth. The mode takes
 # only the files the quick run reads or runs: the lint, vm-queue-lib.ps1 and vm-queue.ps1 (section 1d), lib-bash.ps1
@@ -170,13 +177,15 @@ if ($Mode -eq "image-data") {
     Write-Host "use -Mode image-data -Crate <cargo package>: ${rel} is image data a crate's tests read, which the $Mode mode does not run"; exit 2
 }
 
-if ($rel -match '^sdk\\' -and ($Mode -eq "default" -or $Mode -eq "kit")) {
-    Write-Host "use -Mode sdk: ${rel} is the C library's, which the $Mode mode does not build"; exit 2
+if ($rel -match '^(sdk|api\\saves)\\' -and ($Mode -eq "default" -or $Mode -eq "kit")) {
+    Write-Host "use -Mode sdk: ${rel} is the C library's or its save format's, which the $Mode mode does not run"; exit 2
 }
 if ($Mode -eq "sdk") {
     if ($rel -notmatch '^(sdk|api\\saves)\\') { Write-Host "-Mode sdk takes a file under sdk\ or api\saves\, not ${rel}"; exit 2 }
     # A later samples\<name> adds its folders here and its own way to read its tests.
-    $sdk = @{ Dir = "sdk"; Copy = @("sdk", "api/saves") }
+    # Reads: what a test reads when it runs, so a change of it leaves the programs as they are and is judged all the same.
+    $sdk = @{ Dir = "sdk"; Copy = @("sdk", "api/saves")
+        Reads = @{ "run-cases" = '^(sdk\\tests\\run-cases\.py|api\\saves\\(slot\.schema|cases\\[^\\]+)\.json)$' } }
     $sdkTests = Get-SdkTests (Join-Path $Repo $sdk.Dir)
     $names = @($Test | ForEach-Object { $_ -replace '\.(c|py|exe)$', '' })
     $unknown = @($names | Where-Object { -not $sdkTests.Contains($_) })
@@ -242,6 +251,7 @@ if ($Mode -eq "sdk") {
     try {
         [IO.File]::WriteAllBytes((Join-Path $plan "mutated"), $mutated)
         $orders = @("dir $($sdk.Dir)") + @($sdk.Copy | ForEach-Object { "copy $_" }) + @("file $($rel -replace '\\', '/')")
+        if (@($names | Where-Object { $sdk.Reads[$_] -and $rel -match $sdk.Reads[$_] }).Count -gt 0) { $orders += "reads" }
         $orders += "build " + (@($names | ForEach-Object { $sdkTests[$_].Targets } | Sort-Object -Unique) -join " ")
         $orders += @($names | ForEach-Object { "run $_ $($sdkTests[$_].Run)" })
         [IO.File]::WriteAllText((Join-Path $plan "plan"), (($orders -join "`n") + "`n"), (New-Object Text.UTF8Encoding($false)))
@@ -262,7 +272,8 @@ if ($Mode -eq "sdk") {
         10 { Write-Host "CAUGHT: $($failed.Count) failing test(s):"; $failed | ForEach-Object { Write-Host "    $_" }; exit 0 }
         11 { Write-Host "the unchanged code did not build or pass (the lines above say why): nothing was proven"; exit 2 }
         12 { Write-Host "the mutated source did not build: that proves nothing about the tests. Choose a mutation that compiles."; exit 2 }
-        13 { Write-Host "a test did not run (the lines above say why): nothing was proven"; exit 2 }
+        13 { Write-Host "a test did not run to its end (the lines above say why): nothing was proven"; exit 2 }
+        15 { Write-Host "the change reaches none of $($names -join ', '): the built programs are the same and no named test reads ${rel}. Nothing was proven: name a test that does, or change code (not a comment)."; exit 2 }
         -1 { Write-Host "revert-check-sdk.sh could not run in Linux (the FAIL or NOT RUN line above says why): nothing was tested"; exit 2 }
         default { Write-Host "the container run ended with exit $code (the lines above say why): nothing was proven"; exit 2 }
     }

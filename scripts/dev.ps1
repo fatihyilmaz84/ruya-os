@@ -1455,6 +1455,11 @@ function Test-RevertCheckSdkMode {
     Copy-Item -LiteralPath (Join-Path $Repo "sdk\Makefile") -Destination $sdk
     Copy-Item -LiteralPath (Join-Path $Repo "sdk\tests\run-cases.py") -Destination (Join-Path $sdk "tests")
     $target = Join-Path $sdk "value.c"
+    $api = Join-Path $fx "api\saves"
+    New-Item -ItemType Directory -Path (Join-Path $api "cases") | Out-Null
+    $caseFile = Join-Path $api "cases\x.json"; $schema = Join-Path $api "slot.schema.json"; $readme = Join-Path $api "cases\README.md"
+    $runner = Join-Path $sdk "tests\run-cases.py"
+    $runnerText = [IO.File]::ReadAllText($runner)
     $outside = Join-Path $scripts "target.txt"
     [IO.File]::WriteAllText((Join-Path $scripts "lib-bash.ps1"), @'
 $LinuxBashDistro = "fixture"; $LinuxBashUser = "fixture"
@@ -1483,22 +1488,34 @@ function Invoke-LinuxBash([string]$Script, [hashtable]$Environment, [string]$Use
         @{ Name = "not run"; Change = "code=13"; Test = @("test-saves"); Code = 2; Want = @('a test did not run'); Lack = $none },
         @{ Name = "no Linux"; Change = "code=-1"; Test = @("test-saves"); Code = 2; Want = @('could not run in Linux'); Lack = $none },
         @{ Name = "podman's own code"; Change = "code=125"; Test = @("test-saves"); Code = 2; Want = @('ended with exit 125'); Lack = $none },
+        @{ Name = "reaches no test"; Change = "code=15"; Test = @("test-saves"); Code = 2; Want = @('reaches none of test-saves'); Lack = $none + 'plan\| reads' },
+        # What Windows finds in any case is named to Linux as the disk has it.
+        @{ Name = "another case"; Change = "code=0"; File = (Join-Path $fx "SDK\VALUE.C"); Test = @("test-saves"); Code = 1; Want = @('(?-i)plan\| file sdk/value\.c'); Lack = @() },
+        @{ Name = "a case file run-cases reads"; Change = "code=0"; File = $caseFile; Test = @("run-cases"); Code = 1; Want = @('(?m)plan\| reads\s*$', 'plan\| file api/saves/cases/x\.json'); Lack = @() },
+        @{ Name = "the schema run-cases reads"; Change = "code=0"; File = $schema; Test = @(); Code = 1; Want = @('(?m)plan\| reads\s*$'); Lack = @() },
+        @{ Name = "run-cases.py itself"; Change = "code=0"; File = $runner; Old = "def main():"; Test = @("run-cases"); Code = 2; Want = @('(?m)plan\| reads\s*$'); Lack = @() },
+        @{ Name = "a case file test-saves does not read"; Change = "code=15"; File = $caseFile; Test = @("test-saves"); Code = 2; Want = @('reaches none of'); Lack = @('plan\| reads') },
+        @{ Name = "a file of the cases no test reads"; Change = "code=15"; File = $readme; Test = @("run-cases"); Code = 2; Want = @('reaches none of'); Lack = @('plan\| reads') },
+        @{ Name = "a case file in the default mode"; Change = "code=10"; File = $caseFile; Mode = "default"; Test = @(); Code = 2; Want = @('use -Mode sdk'); Lack = $none + '== mutated' },
+        @{ Name = "a case file in the kit mode"; Change = "code=10"; File = $caseFile; Mode = "kit"; Test = @(); Code = 2; Want = @('use -Mode sdk'); Lack = $none + '== mutated' },
         @{ Name = "a typo"; Change = "code=10"; Test = @("test-save"); Code = 2; Want = @('no such test program: test-save\. .*test-saves, run-cases'); Lack = $none + 'mutated a copy' },
         @{ Name = "a file outside sdk"; Change = "code=10"; File = $outside; Test = @(); Code = 2; Want = @('takes a file under sdk'); Lack = $none + 'mutated a copy' },
         @{ Name = "an sdk file in the default mode"; Change = "code=10"; Mode = "default"; Test = @(); Code = 2; Want = @('use -Mode sdk'); Lack = $none + '== mutated' }
     )
     foreach ($case in $cases) {
-        [IO.File]::WriteAllText($target, "code=1`n")
-        [IO.File]::WriteAllText($outside, "code=1`n")
+        foreach ($f in $target, $outside, $caseFile, $schema, $readme) { [IO.File]::WriteAllText($f, "code=1`n") }
+        $old = if ($case.Old) { $case.Old } else { "code=1" }
         $file = if ($case.File) { $case.File } else { $target }
         $mode = if ($case.Mode) { $case.Mode } else { "sdk" }
-        $text = (& $script -File $file -Old "code=1" -New $case.Change -Mode $mode -Test $case.Test *>&1 | Out-String -Width 4096)
+        # A case with its own -Old keeps that text and names the stand-in's exit code after it.
+        $new = if ($case.Old) { "$($case.Old)  # code=14" } else { $case.Change }
+        $text = (& $script -File $file -Old $old -New $new -Mode $mode -Test $case.Test *>&1 | Out-String -Width 4096)
         $code = $LASTEXITCODE
         $problems = @()
         if ($code -ne $case.Code) { $problems += "exit $code, want $($case.Code)" }
         foreach ($w in $case.Want) { if ($text -notmatch $w) { $problems += "missing /$w/" } }
         foreach ($l in $case.Lack) { if ($text -match $l) { $problems += "must not print /$l/" } }
-        if ([IO.File]::ReadAllText($target) -ne "code=1`n" -or [IO.File]::ReadAllText($outside) -ne "code=1`n") { $problems += "a file of the checkout was written" }
+        if (@($target, $outside, $caseFile, $schema, $readme | Where-Object { [IO.File]::ReadAllText($_) -ne "code=1`n" }).Count -gt 0 -or [IO.File]::ReadAllText($runner) -ne $runnerText) { $problems += "a file of the checkout was written" }
         if (Test-Path -LiteralPath (Join-Path $fx "output\revert-check-pending.json")) { $problems += "a record was left" }
         if ($text -match '(?m)planfolder=(.+?)\s*$' -and (Test-Path -LiteralPath $Matches[1])) { $problems += "the plan folder was left" }
         if ($problems) { $ok = $false; Write-Host "    sdk mode ($($case.Name)): $($problems -join '; '), output:`n$text" -ForegroundColor Yellow }
@@ -1512,21 +1529,37 @@ function Invoke-LinuxBash([string]$Script, [hashtable]$Environment, [string]$Use
     $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-revert-sdksh-" + [guid]::NewGuid().ToString("N"))
     $src = Join-Path $fx "src"; $plan = Join-Path $fx "plan"; $shim = Join-Path $fx "shim"; $empty = Join-Path $fx "empty"
     New-Item -ItemType Directory -Path (Join-Path $src "sdk"), $plan, $shim, $empty -Force | Out-Null
-    # `make -C <dir> <target>...`: "nobuild" in value.txt does not compile; a built program fails on "bad" and cannot be
-    # started on "gone".
-    [IO.File]::WriteAllText((Join-Path $shim "make"), "#!/bin/sh`ncd `"`$2`" || exit 2`nshift 2`ngrep -q nobuild value.txt && { echo 'value.txt: error: nobuild'; exit 2; }`nmkdir -p build`nfor t; do`n    printf '#!/bin/sh\ngrep -q gone value.txt && exit 127\n! grep -q bad value.txt\n' > `"`$t`"`n    chmod +x `"`$t`"`ndone`n", $utf8)
-    [IO.File]::WriteAllText((Join-Path $plan "plan"), "dir sdk`ncopy sdk`nfile sdk/value.txt`nbuild build/test-x`nrun test-x build/test-x`n", $utf8)
+    # `make -C <dir> <target>...` keeps a target that is there, as make does. value.txt is "<word> [<comment>]": "nobuild"
+    # does not compile; the built program fails on "bad", cannot be started on "gone" and is killed on "killed". The
+    # comment is in the program only as a "#debug" line, which the stand-in objcopy takes out.
+    [IO.File]::WriteAllText((Join-Path $shim "make"), "#!/bin/sh`ncd `"`$2`" || exit 2`nshift 2`nread -r v note < value.txt`n[ `"`$v`" = nobuild ] && { echo 'value.txt: error: nobuild'; exit 2; }`nmkdir -p build`nfor t; do`n    [ -e `"`$t`" ] && continue`n    printf '#!/bin/sh\n#debug %s\ncase %s in bad) exit 1 ;; gone) exit 127 ;; killed) exit 137 ;; esac\n' `"`$note`" `"`$v`" > `"`$t`"`n    chmod +x `"`$t`"`ndone`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $shim "objcopy"), "#!/bin/sh`ngrep -v '^#debug' `"`$3`" > `"`$4`"`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $shim "python3"), "#!/bin/sh`n! grep -q syntaxerror `"`$3`"`n", $utf8)
+    # A build folder of the checkout's own, older than every change.
+    New-Item -ItemType Directory -Path (Join-Path $src "sdk\build") | Out-Null
+    $stale = Join-Path $src "sdk\build\test-x"
+    [IO.File]::WriteAllText($stale, "#!/bin/sh`nexit 0`n", $utf8)
     $shell = @((Join-Path $PSScriptRoot "revert-check-sdk.sh"), "inner", $src, $plan | ForEach-Object { if ($_ -eq "inner") { $_ } else { "`"$($_ -replace '\\', '/')`"" } })
     $ok = $true
     $oldPath = $env:PATH
     foreach ($case in @(
             @{ Was = "good"; Change = "bad"; Code = 10; Want = 'RUYA-SDK failed: test-x \(exit 1\)' },
             @{ Was = "good"; Change = "other"; Code = 0; Want = 'unchanged: built and green' },
+            @{ Was = "good"; Change = "good a comment"; Code = 15; Want = 'unchanged: built and green' },
+            @{ Was = "good"; Change = "good a comment"; Code = 0; Reads = $true; Want = 'changed: built and run' },
             @{ Was = "good"; Change = "nobuild"; Code = 12; Want = 'error: nobuild' },
             @{ Was = "good"; Change = "gone"; Code = 13; Want = 'test-x \(exit 127: not started\)' },
+            @{ Was = "good"; Change = "killed"; Code = 13; Want = 'test-x \(exit 137: killed\)' },
             @{ Was = "bad"; Change = "good"; Code = 11; Want = 'unchanged: test-x \(exit 1\)' },
-            @{ Was = "nobuild"; Change = "good"; Code = 11; Want = 'error: nobuild' })) {
+            @{ Was = "nobuild"; Change = "good"; Code = 11; Want = 'error: nobuild' },
+            @{ Was = "good"; Change = "syntaxerror"; File = "x.py"; Code = 12; Want = 'sdk/x\.py does not parse' },
+            @{ Was = "good"; Change = "syntaxerror"; File = "x.json"; Code = 12; Want = 'sdk/x\.json does not parse' },
+            @{ Was = "good"; Change = "fine"; File = "x.py"; Code = 15; Want = 'unchanged: built and green' },
+            @{ Was = "good"; Change = "bad"; File = "absent.txt"; Code = 14; Want = 'there is no sdk/absent\.txt in the copy' })) {
+        $name = if ($case.File) { $case.File } else { "value.txt" }
         [IO.File]::WriteAllText((Join-Path $src "sdk\value.txt"), "$($case.Was)`n")
+        foreach ($f in "x.py", "x.json") { [IO.File]::WriteAllText((Join-Path $src "sdk\$f"), "fine`n") }
+        [IO.File]::WriteAllText((Join-Path $plan "plan"), "dir sdk`ncopy sdk`nfile sdk/$name`n$(if ($case.Reads) { "reads`n" })build build/test-x`nrun test-x build/test-x`n", $utf8)
         [IO.File]::WriteAllText((Join-Path $plan "mutated"), "$($case.Change)`n")
         $env:PATH = "$shim;$oldPath"
         try { $run = Invoke-NativeCaptured $bash $shell "revert-sdk-sh" -LimitMin 3 }
@@ -1535,10 +1568,11 @@ function Invoke-LinuxBash([string]$Script, [hashtable]$Environment, [string]$Use
         if ($run.LimitHit -or $run.ExitCode -ne $case.Code) { $problems += "exit $($run.ExitCode), want $($case.Code)" }
         if ($run.Text -notmatch $case.Want) { $problems += "missing /$($case.Want)/" }
         if ($case.Code -ne 10 -and $run.Text -match 'RUYA-SDK failed') { $problems += "names a failed test" }
-        if ([IO.File]::ReadAllText((Join-Path $src "sdk\value.txt")) -ne "$($case.Was)`n" -or (Test-Path -LiteralPath (Join-Path $src "sdk\build"))) { $problems += "the source folder was written" }
-        if ($problems) { $ok = $false; Write-Host "    revert-check-sdk.sh ($($case.Was) -> $($case.Change)): $($problems -join '; '), output:`n$($run.Text)" -ForegroundColor Yellow }
+        if ([IO.File]::ReadAllText((Join-Path $src "sdk\value.txt")) -ne "$($case.Was)`n" -or @(Get-ChildItem -LiteralPath (Join-Path $src "sdk\build")).Count -ne 1 -or
+            [IO.File]::ReadAllText($stale) -ne "#!/bin/sh`nexit 0`n") { $problems += "the source folder was written" }
+        if ($problems) { $ok = $false; Write-Host "    revert-check-sdk.sh ($name, $($case.Was) -> $($case.Change)): $($problems -join '; '), output:`n$($run.Text)" -ForegroundColor Yellow }
     }
-    Record "revert-check sdk container script self-check (works on a copy; the unchanged code green first; a red test 10, green 0, a change that does not compile 12, a test that is not started 13, unchanged red or unbuildable 11, RUY-2476)" $ok
+    Record "revert-check sdk container script self-check (works on a copy and builds anew; the unchanged code green first; a red test 10, green 0, no compile or no parse 12, a test not started or killed 13, unchanged red or unbuildable 11, no such file 14, a change in no program and read by no test 15, RUY-2476)" $ok
 
     # A podman that logs its calls: `image exists` answers as the file says.
     $log = Join-Path $fx "podman.log"; $there = Join-Path $fx "there"
