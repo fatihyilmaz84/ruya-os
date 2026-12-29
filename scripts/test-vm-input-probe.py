@@ -840,4 +840,37 @@ rows = run_pad_rows(lambda n: [{"name": "Pad", "id": "a"}, {"name": "Pad", "id":
 check("pad_rows does not take a duplicate-named pad for the missing second pad",
       "Pad B" in [d["name"] for d in rows], rows)
 
+# RUY-2362: the pads of `table` come, go and join by the lines of a file, one answer each; `quit` lets every pad go.
+class TablePad:
+    held = []
+
+    def __init__(self, vendor, product, phys, name):
+        self.phys = phys
+        TablePad.held.append(phys)
+
+    def close(self):
+        TablePad.held.remove(self.phys)
+
+
+saved = probe.FakePad, probe.device_id_by_name, probe.print_join
+probe.FakePad = TablePad
+probe.device_id_by_name = lambda name, timeout=5: "id of " + name
+probe.print_join = lambda profile, name=probe.NAME: print("joined", name, "as", profile)
+with tempfile.TemporaryDirectory() as folder:
+    file = os.path.join(folder, "do")
+    with open(file, "w") as f:
+        f.write("plug 1\nplug 2\nplug 2\njoin 2 p7\nunplug 1\nunplug 1\nquit\nplug 3\n")
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        argv, sys.argv = sys.argv, ["vm-input-probe.py", "table", "30", "--commands", file]
+        probe.main()
+        sys.argv = argv
+probe.FakePad, probe.device_id_by_name, probe.print_join = saved
+name = probe.NAME
+check("table answers each line once, names a line it cannot do and ends at quit",
+      said.getvalue().splitlines() == [f"plugged 1 id of {name} 1", f"plugged 2 id of {name} 2", "unknown command 'plug 2'",
+                                       f"joined {name} 2 as p7", "unplugged 1", "unknown command 'unplug 1'", "quit"],
+      said.getvalue())
+check("table lets every pad go at the end", TablePad.held == [], TablePad.held)
+
 sys.exit(1 if fails else 0)
