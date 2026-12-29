@@ -2,7 +2,7 @@
 
 A Godot project that counts presses of Confirm and keeps the count in a save slot with [`Ruya.cs`](../../sdk/csharp/Ruya.cs), shows its slots and the seats of the controllers, saves the last presses when the console closes it (`Lifecycle`), and what makes a [`.play`](../../docs/developers/engines.md#from-a-linux-export-to-a-play) of its Linux export. CC0.
 
-Run on 2026-12-29 with Godot 4.8 (.NET) and .NET SDK 10.0.405, on RuyaOS 0.0.137 in a virtual machine ([what was proven](../../docs/developers/engines.md#what-was-proven)). That version took the SIGTERM itself; with `Lifecycle` in its place the sample has not been built or run yet. If your editor is another version, change `Godot.NET.Sdk/4.8.0` in `GodotSaves.csproj` to its version.
+Run on 2026-12-29 with Godot 4.8 (.NET) and .NET SDK 10.0.405, on RuyaOS 0.0.137 in a virtual machine ([what was proven](../../docs/developers/engines.md#what-was-proven)). That version took the SIGTERM itself; with `Lifecycle` in its place `Main.cs` compiles against Godot 4.8, but the sample has not been exported or run yet. If your editor is another version, change `Godot.NET.Sdk/4.8.0` in `GodotSaves.csproj` to its version.
 
 ## The steps (on Linux, in this folder)
 

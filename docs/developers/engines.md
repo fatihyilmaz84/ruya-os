@@ -248,7 +248,7 @@ Godot 4.8 does not tell a game which device file a pad is: `Input.GetJoyInfo` ha
 
 ## What was proven
 
-On 2026-12-29, with `samples/godot-saves`, Godot 4.8 (.NET) and .NET SDK 10.0.405. The sample took the `SIGTERM` by itself then; it uses `Lifecycle` now, and has not been built or run with Godot since:
+On 2026-12-29, with `samples/godot-saves`, Godot 4.8 (.NET) and .NET SDK 10.0.405. The sample took the `SIGTERM` by itself then; it uses `Lifecycle` now, which compiles against Godot 4.8, but has not been exported or run since:
 
 - **The export** compiles in a container without network, after `dotnet restore`.
 - **Without `libruya.so`** the exported game reports `NotOnRuyaOS` and runs on. .NET looked only in the `data_...` folder and then where the system looks; a copy beside the program was not found.
