@@ -4926,6 +4926,43 @@ printf '#!/bin/sh\nprintf "%%s\\n" "ruya-play: serving org.ruyaos.Play1" "ruya-p
 wpl() { PATH="$wp:$PATH" bash -c "$(sed -n '/^wait_play_log() {/,/^}/p' "$here/vm-play-check.sh"); wait_play_log \"\$@\"; echo rc=\$?" _ "$@"; }
 [ "$(wpl t '^ruya-play: play.com.x not recommitted: it is running' 3)" = "rc=0" ] && pass "play: wait_play_log finds a line of the journal" || fail "play: wait_play_log did not find the line"
 [ "$(wpl t '^ruya-play: recommitted play.com.x$' 1)" = "rc=1" ] && pass "play: wait_play_log gives up when the line never comes" || fail "play: wait_play_log did not give up"
+# RUY-2502: clock_ahead_check, with gpg, ostree and flatpak faked. The key's date and whether the service's commit
+# keeps the date of the one before it are what it judges.
+ca="$tmp/clock-ahead"; mkdir -p "$ca/shims" "$ca/state/gnupg" "$ca/work"
+printf '#!/bin/sh\nprintf "sec:u:255:22:X:%%s:::u:\\nfpr:::::::::0123456789012345678901234567890123456789:\\n" "$KEY_DATE"\n' >"$ca/shims/gpg"
+printf '#!/bin/sh\nexit 0\n' >"$ca/shims/gpgconf"
+cat >"$ca/shims/flatpak" <<'SHIM'
+#!/bin/sh
+for a in "$@"; do case "$a" in --timestamp=*) echo "${a#*=}" >"$CA/stamp"; echo "$1 $a" >>"$CA/calls" ;; esac; done
+[ "$1" = update ] && echo "update" >>"$CA/calls"
+exit 0
+SHIM
+cat >"$ca/shims/ostree" <<'SHIM'
+#!/bin/sh
+case "$1" in
+checkout) for a in "$@"; do d="$a"; done; mkdir -p "$d" ;;
+show) printf 'commit 0\nDate:  %s\n' "$(date -u -d "$(cat "$CA/stamp")" '+%Y-%m-%d %H:%M:%S +0000')" ;;
+esac
+SHIM
+chmod +x "$ca/shims/"*
+carun() { # <key date> <1: the service's commit takes the clock's date>: the check's lines, then the calls it made
+    rm -f "$ca/calls" "$ca/stamp"
+    CA="$ca" KEY_DATE="$1" LOSE="$2" PATH="$ca/shims:$PATH" bash -c '
+        state="$CA/state" work="$CA/work"
+        ok() { echo "ok $*"; }; bad() { echo "FAIL $*"; }
+        recommit_check() { echo "recommit $1" >>"$CA/calls"; if [ "$LOSE" = 1 ]; then date -u +%Y-%m-%dT%H:%M:%SZ >"$CA/stamp"; fi; }
+        '"$(sed -n '/^clock_ahead_check() {/,/^}/p' "$here/vm-play-check.sh")"'
+        clock_ahead_check com.x'
+    cat "$ca/calls"
+}
+got="$(carun 1577836800 0)"
+[ "$(grep -c '^ok ' <<<"$got")" = 3 ] && ! grep -q FAIL <<<"$got" && [ "$(grep -c '^recommit com.x$' <<<"$got")" = 2 ] && [ "$(grep -c '^build-export --timestamp=' <<<"$got")" = 2 ] && [ "$(grep -c '^update$' <<<"$got")" = 2 ] \
+    && pass "play: the clock-ahead check commits an hour and a year ahead, updates to each and recommits after it (RUY-2502)" || fail "play: clock_ahead_check: $got"
+first="$(sed -n 's/^build-export --timestamp=//p' <<<"$got" | head -1)"; last="$(sed -n 's/^build-export --timestamp=//p' <<<"$got" | tail -1)"
+[ $(($(date -d "$first" +%s) - $(date +%s))) -gt 3500 ] && [ $(($(date -d "$last" +%s) - $(date +%s))) -gt 31535000 ] \
+    && pass "play: the clock-ahead check's commits are dated an hour and then a year ahead" || fail "play: clock_ahead_check dates: $first, $last"
+grep -q '^FAIL the device key is dated 1800000000' <<<"$(carun 1800000000 0)" && pass "play: the clock-ahead check fails a key dated by the clock" || fail "play: clock_ahead_check passes a key dated 1800000000"
+[ "$(grep -c '^FAIL the commit after one' <<<"$(carun 1577836800 1)")" = 2 ] && pass "play: the clock-ahead check fails a commit that takes the clock's date" || fail "play: clock_ahead_check passes a commit dated by the clock"
 # RUY-1373: the check drives' mount points. A root `mkdir -p` that makes /run/media/ruya-shell leaves it 0755 and udisks keeps
 # it, so the storage check's scan fails: the run removes the parent when it made it, and only then.
 md="$tmp/media-dirs"; mkdir -p "$md/shims"
