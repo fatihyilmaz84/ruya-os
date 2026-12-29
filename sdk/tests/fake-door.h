@@ -63,6 +63,7 @@ static const char *const method_names[METHODS] = {"ListRoms", "RequestRomAccess"
 struct fake_rom {
     char id[40], system[40], sha1[48], title[40];
     uint32_t members, header;
+    int away; /* its drive is not connected */
 };
 
 struct door {
@@ -126,7 +127,7 @@ static void append_record(sd_bus_message *m, const struct fake_rom *rom)
     CHECKED(sd_bus_message_open_container(m, 'a', "{sv}"));
     CHECKED(sd_bus_message_append(m, "{sv}{sv}{sv}{sv}{sv}{sv}{sv}", "id", "s", rom->id, "system", "s", rom->system, "title", "s",
                                   rom->title, "hashes", "a{ss}", 2, "crc32", "00000000", "sha1", rom->sha1, "header", "u",
-                                  rom->header, "available", "b", 1, "a-new-key", "(ss)", "x", "y"));
+                                  rom->header, "available", "b", !rom->away, "a-new-key", "(ss)", "x", "y"));
     CHECKED(sd_bus_message_open_container(m, 'e', "sv"));
     CHECKED(sd_bus_message_append(m, "s", "members"));
     CHECKED(sd_bus_message_open_container(m, 'v', "a(sta{ss})"));

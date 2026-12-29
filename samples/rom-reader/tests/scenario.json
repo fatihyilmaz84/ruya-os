@@ -6,7 +6,9 @@
     "reader": { "app_id": "org.example.RomReader", "instance": "1" },
     "other": { "app_id": "org.example.Other", "instance": "2" },
     "snes": { "app_id": "org.example.Snes", "instance": "3" },
-    "tracks": { "app_id": "org.example.Tracks", "instance": "4" }
+    "tracks": { "app_id": "org.example.Tracks", "instance": "4" },
+    "port": { "app_id": "org.example.Port", "instance": "5" },
+    "shelf": { "app_id": "org.example.Shelf", "instance": "6" }
   },
   "entries": [
     { "id": "0123456789abcdef0123456789abcdef", "system": "psx", "title": "Mock Disc", "primary": 1,

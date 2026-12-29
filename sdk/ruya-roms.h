@@ -7,7 +7,7 @@
  *     int r = argc > 1 ? ruya_roms_from_path(argv[1], &ask) : ruya_roms_started_or_pick("snes", &ask);
  *     while (r == 0) { draw_loading_screen(); r = ruya_roms_poll(ask); }           (once per frame)
  *     if (r > 0) r = ruya_roms_take(ask, &rom);
- *     ruya_roms_ask_free(ask);
+ *     ruya_roms_ask_free(ask);            (after -ENODEV keep it for "Try again", below)
  *     if (r == 0 && (r = ruya_roms_path(rom, &path)) == 0) { core_load(path); ... core_unload(); }
  *     if (r < 0) show_start_page(r);      (never ask again by yourself: wait for a button)
  *     ruya_roms_close(rom);               (NULL after an error, which is fine)
@@ -28,8 +28,9 @@
  *               same): never store it, never ask again in a loop
  *   -EACCES     you hold no permission for this now, or another player is signed in
  *   -ENOENT     there is no such ROM (any more)
- *   -ENODEV     its drive is not connected, or no longer has it: offer "Try again", which is
- *               ruya_roms_open with the info of ruya_roms_ask_info
+ *   -ENODEV     its drive is not connected, or no longer has it: offer a button "Try again". Keep the ask;
+ *               when the player presses it: ruya_roms_open(ruya_roms_ask_info(ask), &again), and then
+ *               ruya_roms_ask_free(ask)
  *   -EBUSY      a question is open already, or the console stayed busy
  *   -EMFILE     your program has too many files open
  *   -EIO        the console or the disk failed
@@ -84,7 +85,7 @@ int ruya_roms_started_or_pick(const char *system, ruya_roms_ask **out);
 int ruya_roms_pick(const char *system, ruya_roms_ask **out);
 /* For a port: the player's copy of ONE game. `sha1s` are all its dumps you can use (1 to 16, the one you
  * like best first; capitals are fine), each without a copier header: the guide says which hash to list. Takes one
- * you hold already, else asks. Two games are two asks. */
+ * you hold already, else asks; of several copies one whose drive is connected goes first. Two games are two asks. */
 int ruya_roms_hash(const char *system, const char *const *sha1s, size_t count, ruya_roms_ask **out);
 /* The list of a system, or of everything (NULL). may_ask 0: -EACCES when the player never allowed it;
  * 1: asks them. Use 1 only after a press. Read it again whenever you show your list. */
@@ -105,11 +106,12 @@ int ruya_roms_poll(ruya_roms_ask *ask);
 int ruya_roms_wait(ruya_roms_ask *ask, int ms);
 /* 0 and the ROM (yours: ruya_roms_close). -EAGAIN: not yet. -EINVAL: taken already, or it was a list. */
 int ruya_roms_take(ruya_roms_ask *ask, ruya_rom **out);
-/* 0 and the list, by system and title (yours: ruya_roms_list_free). Empty: NULL and 0. Errors as above. */
+/* 0 and the list, by system and title (yours: ruya_roms_list_free; it outlives the ask, which you free as ever).
+ * Empty: NULL and 0. Errors as above. */
 int ruya_roms_take_list(ruya_roms_ask *ask, ruya_rom_info **list, size_t *count);
 void ruya_roms_list_free(ruya_rom_info *list, size_t count);
-/* Which ROM it was about, after an error in opening it: for -ENODEV, to say its title and to offer "Try again" with
- * ruya_roms_open. Valid until the ask is freed. NULL when the ask ended before a ROM was chosen, or not with an error. */
+/* Which ROM it was about, after an error in opening it: for -ENODEV, to say its title (which can be NULL) and to offer
+ * "Try again" with ruya_roms_open, only when the player presses it. Valid until the ask is freed. NULL when the ask ended before a ROM was chosen, or not with an error. */
 const ruya_rom_info *ruya_roms_ask_info(ruya_roms_ask *ask);
 /* Ends the ask, also in the middle: the console's card closes, and what was not taken is closed. */
 void ruya_roms_ask_free(ruya_roms_ask *ask);

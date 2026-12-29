@@ -50,8 +50,8 @@ It is an emulator: the ROM the player started it with, or else the console's pic
 |---|---|
 | an emulator without a list of its own | `ruya_roms_started_or_pick("snes", &ask)` at the start, `ruya_roms_pick("snes", &ask)` for a button "Choose a game" |
 | an emulator with a start page | show the page at once and poll `ruya_roms_started(NULL, &ask)` beside it; it can take 8 seconds to know that there was none |
-| an emulator that shows the player's games | `ruya_roms_list("snes", 0, &ask)`; after `-EACCES` the same with `1`, only when the player presses a button; then `ruya_roms_take_list(ask, &list, &count)`, `ruya_roms_open(&list[i], &ask2)` for the one the player chooses, and `ruya_roms_list_free(list, count)` |
-| a port or a recomp of one game | `ruya_roms_hash("n64", sha1s, count, &ask)` with every dump you can use, each hash without a copier header ([Which hash to list](play-packages.md#which-hash-to-list)) |
+| an emulator that shows the player's games | `ruya_roms_list("snes", 0, &ask)`; after `-EACCES` the same with `1`, only when the player presses a button; then `ruya_roms_take_list(ask, &list, &count)`, `ruya_roms_open(&list[i], &ask2)` for the one the player chooses, and `ruya_roms_list_free(list, count)`. Free every ask too: `ask` after `ruya_roms_take_list`, `ask2` after `ruya_roms_take` |
+| a port or a recomp of one game | `ruya_roms_hash("n64", sha1s, count, &ask)` with every dump you can use, each hash without a copier header ([Which hash to list](play-packages.md#which-hash-to-list)); of several copies, one whose drive is connected goes first |
 
 - **Never stop your frame loop for the console.** An ask only starts here; poll it once per frame. A question to the player can take 10 minutes. Show "Loading", never "answer the question": there may be none on the screen. Freeing the ask closes the console's card.
 - **Close the ROM as soon as you are done.** An emulator that has read a cartridge into memory closes it at once: an open ROM blocks the player's Eject. After the close its path is gone.
@@ -63,7 +63,7 @@ It is an emulator: the ROM the player started it with, or else the console's pic
 | `-ENOSYS` | not on RuyaOS, or the manifest lacks the permission: offer your own way to open a file | no service |
 | `-ECANCELED` | no ROM was given; not always the player's no, so never store it and never ask again by yourself | `cancelled` |
 | `-ENOENT` | the app was started without a ROM, or this ROM is gone | `not-found` |
-| `-ENODEV` | its drive is not connected, or no longer has it: offer "Try again", which is `ruya_roms_open(ruya_roms_ask_info(ask), &again)` before you free `ask`; its `title` is for your sentence ([Games on a drive](#games-on-a-drive)) | `unavailable` |
+| `-ENODEV` | its drive is not connected, or no longer has it: offer a button "Try again". Keep the ask until then: when the player presses it, call `ruya_roms_open(ruya_roms_ask_info(ask), &again)`, then `ruya_roms_ask_free(ask)`; never retry by yourself. The info's `title` is for your sentence and can be NULL ("this game") ([Games on a drive](#games-on-a-drive)) | `unavailable` |
 | `-EACCES` | no permission for this now, or another player is signed in | `not-allowed` |
 | `-EPERM` | the console does not see a sandboxed app of a signed-in player | `not-an-app` |
 | `-EBUSY` | one of your questions is open already, or the console stayed busy (the library asks again for 15 seconds first) | `busy`, `rate-limited` |

@@ -779,18 +779,29 @@ static int rank(const ruya_roms_ask *ask, const ruya_rom_info *info, int answere
     return -1;
 }
 
-/* Takes the ROM that is meant out of ask->page into ask->found: 1, or 0 when none is. */
+/* Takes the ROM that is meant out of ask->page into ask->found: 1, or 0 when none is. What the player picked is meant
+ * also when its drive is away. Where nobody picked, or for a hash, one that can be opened goes first. */
 static int choose(ruya_roms_ask *ask, int answered)
 {
     ruya_rom_info *best = NULL;
     int best_rank = -1;
+    const int picked_one = answered && ask->kind != HASH;
     for (size_t i = 0; i < ask->page_count; i++) {
         ruya_rom_info *info = &ask->page[i];
         int place = rank(ask, info, answered);
-        if (place >= 0 && (!best || place < best_rank || (place == best_rank && strcmp(info->id, best->id) < 0))) {
-            best = info;
-            best_rank = place;
+        if (place < 0)
+            continue;
+        if (best) {
+            int order = picked_one ? 0 : best->available - info->available;
+            if (order == 0)
+                order = place - best_rank;
+            if (order == 0)
+                order = strcmp(info->id, best->id);
+            if (order > 0)
+                continue;
         }
+        best = info;
+        best_rank = place;
     }
     if (best) {
         info_clear(&ask->found);
