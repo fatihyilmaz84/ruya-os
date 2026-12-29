@@ -35,7 +35,7 @@ function Get-PlayCommand([string]$Repo) {
 }
 
 # The C samples' binaries (RUY-1531): the image has no compiler, so scripts/sample-vm-files.sh builds samples/rom-reader
-# (vm-platform-check.sh rom-reader) and samples/chip8 (RUY-1534) into output\sample-vm of the checkout $Repo (RUY-1667:
+# (vm-platform-check.sh rom-reader), samples/chip8 (RUY-1534) and the SDK's libruya.so (RUY-2299) into output\sample-vm of the checkout $Repo (RUY-1667:
 # the queue copies from the checkout it runs in). The queue copies each that exists to /root/; the check itself says
 # SKIPPED (exit 2) without its binary, so the queue never skips on their account.
 # docs/dev-setup.md quotes the command of the main checkout, and lint-vm-checks.ps1 checks that it does.
@@ -384,10 +384,11 @@ function Get-PlayVmFiles([string]$Repo) {
 }
 
 # The sample binaries the platform checks copy (RUY-1531): @{ files = <paths that exist, in /root/ under their own name>; data = <the files they read> }.
-# Each is independent: sample-vm-files.sh writes rom-reader first, so a failed chip8 build leaves rom-reader usable.
+# Each is independent: sample-vm-files.sh writes them in this order, so a failed chip8 build leaves rom-reader usable.
+$SampleVmNames = @("rom-reader", "chip8", "libruya.so")
 function Get-SampleVmFiles([string]$Repo) {
     $dir = Join-Path $Repo "output\sample-vm"
-    $have = @(@("rom-reader", "chip8") | ForEach-Object { Join-Path $dir $_ } | Where-Object { Test-Path $_ })
+    $have = @($SampleVmNames | ForEach-Object { Join-Path $dir $_ } | Where-Object { Test-Path $_ })
     # data: a file the checks read that is no program (no chmod +x) and needs no build. chip8's test ROM is text in the
     # repository (RUY-1534): the guest has no compiler, so vm-platform-check.sh chip8 makes the 418 bytes from it with
     # python3, from /root/test.ch8.hex.

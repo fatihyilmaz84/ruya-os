@@ -11,7 +11,8 @@
 # vm-play-check.sh launch-windows, bundled, exit-codes-windows and registry-cut also need output\play-vm\hello-play-wine.play.zip (same command).
 # vm-platform-check.sh rom-reader (and chip8, RUY-1534) need the C samples' binaries output\sample-vm\rom-reader and chip8,
 # copied to /root/ when they exist (build them with `Get-SampleCommand $Repo` of vm-queue-lib.ps1, which the queue prints as a NOTE
-# when one is missing); without one the check says SKIPPED itself.
+# when one is missing); without one the check says SKIPPED itself. So does vm-input-check.sh seat without output\sample-vm\libruya.so
+# (RUY-2299, the same command).
 # Any of those files that was built from other sources than this checkout has now (its .sources list) stops the queue before
 # the boot, whatever is queued, with the command that builds it again (RUY-2168).
 # Output: output\vm-queue\<script>-<mode>.log (full), output\vm-queue\summary.txt (at most 16 lines: every FAIL or SKIPPED line, passes counted when there are many).
@@ -124,6 +125,7 @@ $vmLibs = @(Get-ChildItem (Join-Path $PSScriptRoot "lib") -Filter "vm-*.sh" | Fo
 $files = Get-ChildItem $PSScriptRoot -Include "vm-*.sh", "vm-*.qml", "vm-*.py", "vm_*.py" -Recurse | Where-Object { $vmLibs -notcontains $_.FullName } | ForEach-Object { $_.FullName }
 $files += (Join-Path $Repo "image\security-baseline.json")   # vm-security-check.sh and vm-platform-check.sh sandbox read it next to themselves
 $files += (Join-Path $Repo "samples\hello-runner\run-windows.py")   # vm-runner-check.sh sample runs it (RUY-36)
+$files += (Join-Path $PSScriptRoot "pad-sdl-probe.py")   # vm-input-check.sh seat runs it in a sandbox (RUY-2299)
 # The .play checks find the sample package and ruya-pack in /root (scripts/play-vm-files.sh builds them);
 # without both, those checks are SKIPPED below.
 $files += @(Get-VmBuiltFiles $Repo | ForEach-Object { $_.File })
@@ -144,8 +146,8 @@ elseif ($sampleBins) {
 if ($LASTEXITCODE -ne 0) { $lines.Add("FAIL copy lib/vm-*.sh to the guest (scp exit $LASTEXITCODE)"); $failed++ }
 
 # ---- the C samples are built into the checkout the queue runs in: say which command builds them there (RUY-1667)
-$sampleMissing = @("rom-reader", "chip8") | Where-Object { $_ -notin @($sampleBins | ForEach-Object { Split-Path $_ -Leaf }) }
-if ($sampleMissing) { Write-Host "NOTE no output\sample-vm\$($sampleMissing -join ', ') in this checkout (its platform checks SKIP): $(Get-SampleCommand $Repo)" -ForegroundColor Yellow }
+$sampleMissing = $SampleVmNames | Where-Object { $_ -notin @($sampleBins | ForEach-Object { Split-Path $_ -Leaf }) }
+if ($sampleMissing) { Write-Host "NOTE no output\sample-vm\$($sampleMissing -join ', ') in this checkout (its checks SKIP): $(Get-SampleCommand $Repo)" -ForegroundColor Yellow }
 
 # ---- order: a check that needs a profile after one that signs out (see the header)
 foreach ($w in @(Get-QueueOrderWarnings $Checks $PSScriptRoot)) {

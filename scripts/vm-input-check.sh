@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: caps check close confirm coop fallback forget guide hold join match nodes owner players profiles restart seathold security shell shutdown shutdown-verify signals start startpad twopads uinput useractive
+# modes: caps check close confirm coop fallback forget guide hold join match nodes owner players profiles restart seat seathold security shell shutdown shutdown-verify signals start startpad twopads uinput useractive
 # signs-out: fallback shell
 # Checks Ruya Input (ruya-inputd, org.ruyaos.Input1, RUY-3 / T-367) inside a running VM, as root:
 # the service runs as ruya-input, a uinput "physical" pad gets a virtual Xbox 360-style pad for
@@ -11,7 +11,7 @@
 # gave 190-426 ms), and the 1000 ms ceiling still catches a real regression. Copy and run (boot with plain smoke-test.ps1 -Keep):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-input-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py scripts/vm_uhid_pad.py scripts/vm_input_motion.py root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/   (join)
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-input-check.sh [check|restart|security|caps|profiles|forget|shell|close|shutdown|shutdown-verify|fallback|confirm|hold|twopads|startpad|guide|owner|nodes|uinput|match|start|useractive|signals|players|seathold|coop|join]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-input-check.sh [check|restart|security|caps|profiles|forget|shell|close|shutdown|shutdown-verify|fallback|confirm|hold|twopads|startpad|guide|owner|nodes|uinput|match|start|useractive|signals|players|seathold|coop|join|seat]
 # The probe's stand-in pads are root's uinput devices, which root vouches for (vm_uinput_trust.py next to the probe,
 # RUY-1063): a uinput device nobody vouched for is foreign and ruya-inputd never reads it.
 # `startpad` (RUY-837) with the shell stopped like `twopads`: a uinput pad signs the profile in; the profile user opens no
@@ -114,6 +114,12 @@
 # no sensor node is opened; pads prepared as matched are ready within 1 s and the game's route keeps them. At its end it
 # waits until the shell that it starts again has shown itself, and so has sent its route.
 # RUY-2305 extends it with the service's own pads. Run it alone.
+# `seat` (RUY-2299) with the shell stopped like `players`: a game's program reads which player holds each pad with the
+# SDK's ruya_input_seat. Two stand-in pads are player 1 and 2, first in a game that gets Xbox pads, then two DualSense in
+# one that gets matched pads; pad-sdl-probe.py runs in a Flatpak sandbox as the profile's user, on SDL 3 and SDL 2, and the
+# pad on which player 1's button is heard has to say seat 1, player 2's seat 2; so does every node the game can open
+# (vm_input_seat.py). It needs, next to this script, vm_input_seat.py, pad-sdl-probe.py and libruya.so, which
+# scripts/sample-vm-files.sh builds; without libruya.so the mode exits 2, SKIPPED.
 # `nodes` (RUY-446) checks the virtual pad node (phys ruya-input/pad<n>) the way 06 section 3 rule 3 says: ruya-input's,
 # user rw and nothing for group and other (getfacl; stat's group bits show the ACL mask), no uaccess tag, no ACL entry for
 # ruya-shell, the profile user's entry; the navigation keyboard keeps uaccess, a ruya-input/kbm* node that ruya-inputd did
@@ -179,11 +185,12 @@ ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 # The probe in a directory the profile users can read, with the modules it imports: its D-Bus client
 # (vm_dbus.py, RUY-157), the vouching its stand-in devices need (vm_uinput_trust.py, RUY-1063), the
-# uhid stand-ins (vm_uhid_pad.py, RUY-2301) and the step `motion` (vm_input_motion.py, RUY-2332).
+# uhid stand-ins (vm_uhid_pad.py, RUY-2301) and the steps `motion` (vm_input_motion.py, RUY-2332) and `seat`
+# (vm_input_seat.py and what it runs in the sandbox, RUY-2299).
 install_probe() {
     chmod 0755 "$1"
     install -m 0644 "$probe" "$1/vm-input-probe.py"
-    for m in vm_dbus.py vm_uinput_trust.py vm_uhid_pad.py vm_input_motion.py; do
+    for m in vm_dbus.py vm_uinput_trust.py vm_uhid_pad.py vm_input_motion.py vm_input_seat.py pad-sdl-probe.py libruya.so; do
         [ -f "$here/$m" ] && install -m 0644 "$here/$m" "$1/$m"
     done
     return 0
@@ -1290,6 +1297,19 @@ match)
     rm -rf "$dir"
     # The shell sends its route before its first frame: a check that comes next must not have its own route taken away.
     wait_shell_log '^ruya-shell: ready$' 60 && ok "the shell is back and has sent its route" || bad "the shell did not say 'ruya-shell: ready' within 60 s"
+    ;;
+seat)
+    [ -f "$here/libruya.so" ] || { echo "SKIPPED: no libruya.so next to this script: build it in FedoraLinux-44 with 'bash scripts/sample-vm-files.sh' and copy output/sample-vm/libruya.so"; exit 2; }
+    two_profiles
+    [ -n "$me" ] && [ -n "$other" ] && ok "profiles: $me and $other" || { bad "need two profiles"; exit 1; }
+    for f in vm-input-probe.py vm_uhid_pad.py vm_input_seat.py pad-sdl-probe.py; do
+        [ -f "$here/$f" ] || { bad "$f is missing: copy it next to this script"; exit 1; }
+    done
+    dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
+    install_probe "$dir"
+    echo "--- a game's program reads which player holds each pad (RUY-2299)"
+    probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe seat --other "$other"
+    rm -rf "$dir"
     ;;
 uinput)
     two_profiles

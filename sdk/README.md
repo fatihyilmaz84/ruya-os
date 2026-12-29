@@ -10,6 +10,7 @@ Each part is one header and one source file, named `ruya-<part>`. Copy those two
 |---|---|---|
 | [`ruya-saves`](ruya-saves.h) | Save games and save states, whole or not at all, also when the power goes; no bus call, works the same off the console. Linux, C11, no dependency | [Saves and data](../docs/developers/saves-and-data.md) |
 | [`ruya-roms`](ruya-roms.h), with `ruya-bus` | The player's ROMs: the one your app was started with, a pick, one game by its SHA-1s, a list, or a file by its path; each as fds and as a path an emulator core opens (cue, m3u, gdi). Linux with threads, libsystemd loaded at run time; on Windows only a file by its path | [ROMs](../docs/developers/roms.md#quick-start) |
+| [`ruya-input`](ruya-input.h) | Which player holds a controller: one call, 1 to 4, or 0 for not known. SDL or your engine reads the controllers. Linux, no dependency; 0 on a PC and on Windows | [Controller input](../docs/developers/controller-input.md) |
 
 Samples that use them: [hello-game](../samples/hello-game/README.md) (one save slot), [chip8](../samples/chip8/README.md) (a save state per ROM), [rom-reader](../samples/rom-reader/README.md) (ROMs).
 
@@ -17,7 +18,7 @@ Samples that use them: [hello-game](../samples/hello-game/README.md) (one save s
 
 - Names start with `ruya_<part>_`; the exception is what `ruya-roms` calls a ROM: the types `ruya_rom` and `ruya_rom_info`. The library exports `ruya_*` and nothing else.
 - C11 and plain C types.
-- A call that can fail returns 0 or more on success (the header says what 1 means), a negative errno on failure: test `< 0`. After an error every output pointer is NULL (a path buffer is the empty string).
+- A call that can fail returns 0 or more on success (the header says what 1 means), a negative errno on failure: test `< 0`. After an error every output pointer is NULL (a path buffer is the empty string). One exception: `ruya_input_seat` is never negative, because "not known" is all a game can use of an error.
 - No callbacks: a game reads a snapshot with a revision, or asks for a result (start, poll once per frame, take).
 - A call that waits says so in its header.
 - The library holds no right and no secret: every rule stays in the console's service.
@@ -29,7 +30,7 @@ Samples that use them: [hello-game](../samples/hello-game/README.md) (one save s
 ```sh
 make          # build/libruya.so.<version> (soname libruya.so.0) and build/libruya.a
 make test     # Linux, a C and a C++ compiler, binutils, Python 3, dbus-daemon and libsystemd.so.0
-make windows  # build/test-roms-path.exe with mingw-w64: the parts that compile on Windows, and their test
+make windows  # build/test-roms-path.exe and build/test-input.exe with mingw-w64: the parts that compile on Windows, and their tests
 ```
 
 Simplest: link `build/libruya.a` with `-Isdk`. If you link the `.so`, install it into `/app/lib` yourself, or your Flatpak will not start.
@@ -38,11 +39,12 @@ Simplest: link `build/libruya.a` with `-Isdk`. If you link the `.so`, install it
 
 | Test | What it shows |
 |---|---|
-| `tests/test-saves.c` | Stands between `ruya-saves` and every system call, and ends the process, or lets the call fail, at each of them in turn; `tests/check-calls.sh` fails on a call it does not see |
+| `tests/test-saves.c` | Stands between `ruya-saves` and every system call, and ends the process, or lets the call fail, at each of them in turn; `tests/check-calls.sh` fails on a call that it, or `test-input.c`, does not see |
 | `tests/run-cases.py`, `tests/case-tool.c` | The case files of the save format, [`api/saves/cases/`](../api/saves/cases/README.md), and the example of the guide, [`examples/saves.c`](examples/saves.c) |
 | `tests/test-roms.c`, `tests/fake-door.h` | Every call of `ruya-roms` against a door of the test's own on a private bus, which answers late, wrongly, too much or not at all, keeps a question open as the console does, restarts and leaves; and against a bus that hangs up. `make test SANITIZE=thread` and `SANITIZE=address` run it with that sanitizer (after `make clean`) |
 | `tests/test-roms-path.c` | A ROM from a path, on Linux and Windows; the guide's example, [`examples/roms.c`](examples/roms.c), is built and run with it |
 | `tests/test-rom-set.c` | The folder of links: a cue, an m3u and a gdi set whose members sit in different folders or were deleted after they were opened; the release leaves no fd and no folder, and follows no link |
+| `tests/test-input.c`, `tests/seats.txt` | `ruya_input_seat` on devices of the test's own, behind each of its system calls: the words that the console writes (`seats.txt`, which a test of the console's input service writes too), and every other phys, address, path and error gives 0. On Windows: 0 |
 
 `tests/temp-folder.h` gives a test a temporary folder and removes it, also when the test fails; the samples' tests use it too.
 

@@ -34,7 +34,7 @@ Anything not on this list needs a new line in ADR-022 first (the owner's approva
 | Achievements | unlock, set progress, list its own | T-246 | mock for off-device tests, conformance; re-seat on `Platform1` (T-246 designs its own portal) |
 | Play statistics, presence, now-playing | report what is played (game, system, state), read its own history | T-247 (the ledger, built, private), T-306 | the app-facing call is only in T-306; a presence/report sample and chapter are missing |
 | Notifications | post, update, withdraw; actions; kept in the notification centre | T-245 | chapter, sample, mock, conformance |
-| Controller input extras | player slot of a pad, rumble, battery | T-217, T-264, T-266 | no D-Bus half is planned (slots reach apps only as ordered virtual pads); rumble/battery API, chapter update (`controller-input.md`), sample |
+| Controller input extras | player slot of a pad, rumble, battery | T-217, T-264, T-266 | no D-Bus half is planned (slots reach apps only as numbered virtual pads; `sdk/ruya-input.c` reads the number, experimental, RUY-2299: the library is what is public, not the words it reads); rumble/battery API, chapter update (`controller-input.md`), sample |
 | Text input | ask for the on-screen keyboard and get the text | none | whole capability (an `org.freedesktop.portal`-style call or a text-input protocol): unplanned |
 | Display information | read the resolution, refresh rate, safe area, HDR state | none | whole capability, read-only: unplanned |
 | Theme accent | read the accent and the light/dark/glass state to match the shell | none | whole capability, read-only: unplanned |
