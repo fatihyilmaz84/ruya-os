@@ -47,7 +47,8 @@ Item {
                                     { avatar: "", color: "#8a4ccf" }, { avatar: "", color: "", guest: true }]
                             PersonDisc {
                                 required property var modelData
-                                width: line.modelData * gallery.u; name: "Sam"   // shots reads a `name:` at a line's start as the TestCase's
+                                width: line.modelData * gallery.u
+                                name: "Sam"
                                 guest: modelData.guest ?? false
                                 fill: modelData.color || "transparent"
                                 picture: Profiles.avatars.find(a => a.id === modelData.avatar)?.picture ?? ""
@@ -101,6 +102,49 @@ Item {
             tryCompare(part(first, "personPicture"), "status", Image.Ready)
             const second = createTemporaryObject(discComponent, host, { picture: pictureOf("dog"), width: 130 })
             compare(part(second, "personPicture").status, Image.Ready)
+        }
+
+        // A grid of 9 x 9 pixels over the disc.
+        function pixelsOf(disc) {
+            const image = grabImage(disc)
+            const found = []
+            for (let x = 1; x < 10; ++x)
+                for (let y = 1; y < 10; ++y)
+                    found.push(image.pixel(Math.round(image.width * x / 10), Math.round(image.height * y / 10)).toString())
+            return found
+        }
+
+        // Sizes no other test uses, so the second picture is not in the cache yet.
+        function test_another_persons_picture_is_never_shown() {
+            const disc = createTemporaryObject(discComponent, host, { picture: pictureOf("fox"), width: 212 })
+            const picture = part(disc, "personPicture")
+            tryCompare(picture, "status", Image.Ready)
+            disc.fill = "#3a5bd9"
+            disc.name = "Sam"
+            disc.picture = pictureOf("whale")
+            compare(picture.status, Image.Loading)
+            // The middle square of the grid is inside the circle: the colour alone, no letter, no old picture.
+            const image = grabImage(disc)
+            for (let x = 3; x <= 7; ++x)
+                for (let y = 3; y <= 7; ++y)
+                    verify(Qt.colorEqual(image.pixel(Math.round(image.width * x / 10), Math.round(image.height * y / 10)), disc.fill),
+                           "the colour alone at " + x + "," + y)
+            tryCompare(picture, "status", Image.Ready)
+        }
+
+        function test_the_same_picture_stays_while_it_is_decoded_at_another_size() {
+            const disc = createTemporaryObject(discComponent, host, { picture: pictureOf("fox"), width: 214 })
+            const picture = part(disc, "personPicture")
+            tryCompare(picture, "status", Image.Ready)
+            const bare = createTemporaryObject(discComponent, host, { width: 302, name: "" })
+            const colourAlone = pixelsOf(bare)
+            bare.destroy()
+            disc.width = 302
+            compare(picture.status, Image.Loading)
+            verify(picture.visible)
+            const loading = pixelsOf(disc)
+            verify(loading.join() !== colourAlone.join(), "the old picture is still there")
+            tryCompare(picture, "status", Image.Ready)
         }
 
         function test_no_picture_and_a_broken_one_draw_the_letter() {
@@ -208,6 +252,37 @@ Item {
             tryCompare(list, "currentIndex", 1)
             compare(list.currentItem.person.id, "p3")
             verify(list.activeFocus)
+        }
+
+        // Accept in the frame the list changed, before the view has laid itself out again: the card with the
+        // focus is chosen, never whoever its old index names now, and nothing when that person is the one gone.
+        function test_accept_right_after_the_list_changed_data() {
+            return [{ tag: "another person goes", gone: "p2", signedIn: "p3" },
+                    { tag: "the focused person goes", gone: "p3", signedIn: "" }]
+        }
+        function test_accept_right_after_the_list_changed(data) {
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            const picker = createTemporaryObject(pickerComponent, host)
+            picker.reset()
+            const list = findChild(picker, "profileList")
+            tryCompare(list, "count", 3)
+            tryVerify(() => list.activeFocus)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)
+            compare(list.currentItem.person.id, "p3")
+            let accepted = 0
+            const accept = () => { ++accepted; picker.accept({}) }
+            failOnWarning(/TypeError/)
+            Profiles.profilesChanged.connect(accept)
+            try {
+                Profiles.deleteProfile("p1", "1234", data.gone)
+                tryVerify(() => accepted > 0)
+            } finally {
+                Profiles.profilesChanged.disconnect(accept)
+            }
+            tryCompare(list, "count", 2)
+            tryCompare(Profiles, "activeProfile", data.signedIn)
         }
 
         function test_zz_screenshots() {

@@ -97,7 +97,7 @@ Page {
             }
         }
 
-        // Who it is: the swatch, the role and whether a PIN is set (the title is the name). Read-only.
+        // Who it is: the person's disc, the role and whether a PIN is set (the title is the name). Read-only.
         SettingRow {
             id: whoRow
             objectName: "rowManagedWho"

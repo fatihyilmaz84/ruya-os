@@ -24,7 +24,10 @@ FocusScope {
             Sfx.select()
             controllerHint.newSeries()
         } else {
-            choose(Profiles.profiles[list.currentIndex])
+            // By the focused card's own id: `currentIndex` is stale for a frame after the list changed.
+            const profile = Profiles.profiles.find(p => p.id === list.currentItem?.itemId)
+            if (profile)
+                choose(profile)
         }
     }
 

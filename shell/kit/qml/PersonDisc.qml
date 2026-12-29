@@ -20,15 +20,28 @@ Rectangle {
     radius: width / 2
     color: guest ? Theme.guestGrey : fill
 
+    readonly property url wanted: guest || width <= 0 ? "" : picture
+    onWantedChanged: showWanted()
+    Component.onCompleted: showWanted()
+
+    // Never another person's picture, not for one frame: a new source first clears the image (which
+    // `retainWhileLoading` would keep), so while it loads the disc is the colour alone. Only the same source,
+    // decoded again at another size, keeps its old picture meanwhile.
+    function showWanted() {
+        if (image.source.toString() === wanted.toString())
+            return
+        image.source = ""
+        image.source = wanted
+    }
+
     // Asynchronous, so the UI thread decodes nothing; decoded at the drawn size and kept in Qt's pixmap cache,
-    // so the same picture shows at once the next time. While it loads there is the colour alone.
+    // so the same picture shows at once while the cache still holds it.
     Image {
         id: image
         objectName: "personPicture"
         readonly property int decode: Math.ceil(disc.width * Theme.focusScale * Screen.devicePixelRatio)
         anchors.fill: parent
         visible: !disc.guest && status !== Image.Error
-        source: disc.guest || disc.width <= 0 ? "" : disc.picture
         sourceSize: Qt.size(decode, decode)
         fillMode: Image.PreserveAspectFit
         asynchronous: true

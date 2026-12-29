@@ -60,6 +60,8 @@ FocusScope {
     // Not now (pad id -> { instance } over a game, { profile } over Home).
     property var quiet: ({})
     property var chosen: null            // the profile record of steps "confirm", "move" and "pin"
+    // The same record as it is now: `chosen` is the card as it was picked, and a save changes the name and look.
+    readonly property var chosenNow: Profiles.profiles.find(p => p.id === chosen?.id) ?? chosen
     // What the PIN step leads to and where its Back returns: "join" | "switch" (step "confirm"), "move",
     // "pick" (a profile that plays with no pad).
     property string pinFor: ""
@@ -1138,14 +1140,12 @@ FocusScope {
             label: prompt.padLineText
         }
         PersonDisc {
-            // The record as it is now: `chosen` is the card as it was picked, and a save changes the look.
-            readonly property var now: Profiles.profiles.find(p => p.id === prompt.chosen?.id) ?? prompt.chosen
             objectName: "whosPlayingConfirmAvatar"
             anchors.horizontalCenter: parent.horizontalCenter
             width: 120 * prompt.u // token-ok: 04 §5.19, the confirm step
-            name: now?.name ?? ""
-            fill: now?.tint ?? "transparent"
-            picture: now?.picture ?? ""
+            name: prompt.chosenNow?.name ?? ""
+            fill: prompt.chosenNow?.tint ?? "transparent"
+            picture: prompt.chosenNow?.picture ?? ""
         }
         Text {
             objectName: "whosPlayingConfirmTitle"
@@ -1154,7 +1154,7 @@ FocusScope {
             elide: Text.ElideRight
             textFormat: Text.PlainText
             text: (prompt.step === "move" ? qsTr("Move %1 to this controller?") : qsTr("Join in or switch to %1?"))
-                .arg(prompt.chosen ? Notifications.named(prompt.chosen.name) : "")
+                .arg(prompt.chosenNow ? Notifications.named(prompt.chosenNow.name) : "")
             color: Theme.text
             font.pixelSize: Theme.typeTitle * prompt.u
             font.weight: Theme.weightDemiBold
@@ -1168,10 +1168,10 @@ FocusScope {
             textFormat: Text.PlainText
             text: prompt.step === "move"
                   ? TextTemplate.fill(qsTr("%2 stops playing as %1."),
-                                prompt.chosen ? Notifications.named(prompt.chosen.name) : "",
+                                prompt.chosenNow ? Notifications.named(prompt.chosenNow.name) : "",
                                 prompt.chosen ? prompt.seatPadName(prompt.chosen.id) : "")
                   : TextTemplate.fill(qsTr("Join: %1 plays alongside %2. Switch: %1 becomes player 1, and %2's games are paused and kept."),
-                                prompt.chosen ? Notifications.named(prompt.chosen.name) : "",
+                                prompt.chosenNow ? Notifications.named(prompt.chosenNow.name) : "",
                                 Notifications.named(prompt.player1Name))
             color: Theme.textDim
             font.pixelSize: Theme.typeBody * prompt.u
@@ -1245,7 +1245,8 @@ FocusScope {
     // Accept on what has the focus (on the key's release, below).
     function activate() {
         if (cardList.activeFocus) {
-            acceptCard(cardList.currentIndex)
+            // By the focused card's own id: `currentIndex` is stale for a frame after the list changed.
+            acceptCard(entries.findIndex(e => e.id === cardList.currentItem?.itemId))
         } else if (notNowButton.activeFocus) {
             Sfx.select()
             close(true)

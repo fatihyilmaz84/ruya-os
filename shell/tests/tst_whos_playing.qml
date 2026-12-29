@@ -1215,6 +1215,40 @@ Item {
             verify(find("whosPlayingJoin").activeFocus)
         }
 
+        // Accept in the frame the list changed: the card with the focus is picked, not what its old index names
+        // now (the Guest card, here).
+        function test_accept_right_after_the_list_changed_picks_the_focused_card() {
+            signIn()
+            askWith(host.dualSense)
+            keyClick(Qt.Key_Right)                                  // p3
+            const cards = find("whosPlayingCards")
+            compare(cards.currentItem.person.id, "p3")
+            let accepted = 0
+            const accept = () => { ++accepted; prompt().activate() }
+            failOnWarning(/TypeError/)
+            Profiles.profilesChanged.connect(accept)
+            try {
+                Profiles.deleteProfile("p1", "1234", "p2")
+                tryVerify(() => accepted > 0)
+            } finally {
+                Profiles.profilesChanged.disconnect(accept)
+            }
+            compare(prompt().step, "confirm")
+            compare(prompt().chosen.id, "p3")
+        }
+
+        function test_a_rename_during_the_confirm_step_changes_the_disc_and_the_words() {
+            signIn()
+            askWith(host.dualSense)
+            keyClick(Qt.Key_Return)                                 // Ada
+            tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
+            Profiles.mockSetName("p2", "Zed")
+            tryCompare(find("whosPlayingConfirmAvatar"), "name", "Zed")
+            compare(find("whosPlayingConfirmTitle").text, "Join in or switch to Zed?")
+            verify(find("whosPlayingConfirmDetail").text.indexOf("Zed") >= 0, find("whosPlayingConfirmDetail").text)
+            verify(find("whosPlayingJoin").activeFocus)
+        }
+
         // 04 5.19: the letter on Ada's colour is the light ink, on Daylight too.
         function test_the_letter_of_the_confirm_step_in_daylight() {
             DeviceSettings.theme = "daylight"
