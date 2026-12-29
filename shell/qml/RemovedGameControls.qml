@@ -11,8 +11,8 @@ Item {
     id: sweep
     visible: false
 
-    // What the next pass judges: the installed apps as InstalledApps last answered them (null: no app is judged; a
-    // list serves one pass that judged it), and whether the ROMs are looked up.
+    // What the next pass judges: the installed apps as InstalledApps last answered them (null: no app is judged, the
+    // list of an earlier pass is never used again), and whether the ROMs are looked up.
     property var apps: null
     property bool roms: true
     // Something arrived since the last pass began.
@@ -58,9 +58,7 @@ Item {
         if (!pass || pass.items !== null)
             return
         if (status !== "ok") {
-            // Nothing was judged: the list waits for the next pass, unless a newer one arrived.
-            if (apps === null)
-                apps = pass.apps
+            // The ROMs are asked anew by the next pass; the apps come from a list, which may be out of date by then.
             end(pass.roms)
             return
         }
