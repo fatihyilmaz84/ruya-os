@@ -26,6 +26,8 @@
         "shell/art/pads/**",
         "shell/src/library/MockLibraryBackend.cpp",
         "shell/src/profiles/Profiles.cpp",
+        "shell/src/profiles/ProfileColors.h",
+        "shell/src/input/Input.h",
         "shell/qml/LaunchPads.qml",
         "shell/src/**/DBus*.cpp",
         "shell/src/dbus/DBusValues.h",

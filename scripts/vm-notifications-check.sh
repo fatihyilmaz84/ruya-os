@@ -181,13 +181,13 @@ if [ -z "$profile" ]; then
     admin="${ADMIN_ID:-}"
     if [ -z "$admin" ]; then
         admin="$(pcall ListProfiles | py 'import json, sys
-try: print(json.load(sys.stdin)["data"][0][0][0])
+try: print(json.load(sys.stdin)["data"][0][0]["id"]["data"])
 except Exception: print("")')"
     fi
     if [ -z "$admin" ]; then
-        pcall CreateProfile sssss "" "" "Check Admin" admin 1234 >/dev/null
+        pcall CreateProfile 'ssa{sv}s' "" "" 2 name s "Check Admin" role s admin 1234 >/dev/null
         admin="$(pcall ListProfiles | py 'import json, sys
-try: print(json.load(sys.stdin)["data"][0][0][0])
+try: print(json.load(sys.stdin)["data"][0][0]["id"]["data"])
 except Exception: print("")')"
     fi
     out="$(pcall SwitchTo ss "$admin" "${ADMIN_PIN:-1234}")"

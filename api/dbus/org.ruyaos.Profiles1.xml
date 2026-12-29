@@ -12,12 +12,13 @@
     "pin-required"     profile has a PIN and none was given
     "unknown-profile"  no such id
     "not-allowed"      caller lacks the rights (e.g. admin check failed)
-    "invalid"          malformed argument (e.g. PIN not 4-6 digits, empty name)
+    "invalid"          malformed argument (e.g. PIN not 4-6 digits, empty name, an unknown avatar or colour)
+    "name-taken"       another kept profile has this name, whatever the case (CreateProfile, UpdateProfile)
     "failed"           internal error (e.g. could not write the store or create the Unix user)
     "full"             CreateGuest only: every guest uid (50000-59999) has been handed out once
 
-  Methods that check a PIN (SwitchTo, VerifyPin, CreateProfile, SetPin, RenameProfile, DeleteProfile, VerifyAdmin) also return attempts_left and
-  retry_after_secs. They matter only for "wrong-pin" (attempts_left = tries before lockout) and
+  Methods that check a PIN (SwitchTo, VerifyPin, CreateProfile, SetPin, DeleteProfile, VerifyAdmin)
+  also return attempts_left and retry_after_secs. They matter only for "wrong-pin" (attempts_left = tries before lockout) and
   "locked-out" (retry_after_secs = seconds until the next try is accepted, rounded up); they are 0
   otherwise. SwitchTo, VerifyPin and VerifyAdmin additionally report attempts_left with "pin-required".
 
@@ -25,19 +26,64 @@
   joins the signed-in session. A temporary guest is a profile user ("ruya-p<N>", the passwd comment
   "RuyaOS profile (guest)", a uid from 50000-59999 that is never handed out twice) with no name and
   no PIN. It is not in ListProfiles; ListGuests lists it. It only joins: SwitchTo, VerifyPin,
-  SetPin, RenameProfile and DeleteProfile answer "not-allowed" for it. The service wipes every
+  SetPin, UpdateProfile and DeleteProfile answer "not-allowed" for it. The service wipes every
   temporary guest (Unix user and home) on Lock, on a SwitchTo that changes ActiveProfile, and when
   it starts; RemoveGuest wipes one. ProfilesChanged follows every create and wipe.
+
+  What a person chose (RUY-74, 02 section 1.13, 04 section 5.19): a name for the console, an
+  optional player name that games may see, an avatar and a colour. The rules, for CreateProfile and
+  UpdateProfile alike:
+    name         1-32 characters, unique among the kept profiles whatever the case ("name-taken";
+                 the dotted and the dotless i count as one letter)
+    player_name  0-16 characters; two profiles may have the same. "" is none, and it is never filled
+                 in from the name
+    avatar       an avatar id of the image's catalogue (/usr/share/ruyaos/looks/looks.toml), or ""
+                 for the first letter of the name
+    color        a colour id of the same catalogue ("red", "orange", ...)
+  Both names are trimmed and take no control character, no bidirectional format character, no
+  line or paragraph separator, none that shows nothing (a zero-width space, a blank filler, U+FFFC,
+  U+13430) and no private use character. The joiners (U+200C, which Persian spells with, and U+200D),
+  the emoji selectors (U+FE0E, U+FE0F) and combining marks are allowed, but a name of only them and
+  blanks is none; joiners and selectors do not make a name another one. A stored avatar the catalogue does not have is answered as "", a
+  stored colour it does not have as the catalogue's first one.
+
+  Profile record (a{sv}), keys (ListProfiles; all of them always):
+    id           s  the profile id, "p<N>"
+    name         s  the name on this console: never for a game
+    player_name  s  the name games may see, "" for none
+    avatar       s  the avatar's id, "" for the letter
+    color        s  the colour's id
+    role         s  "admin", "standard" or "guest"
+    has_pin      b  whether a PIN is set
+
+  Look record (a{sv}), keys (ListLooks; all of them always):
+    id           s  the profile id, "p<N>"
+    role         s  "admin", "standard" or "guest"
+    guest        b  true for a temporary guest
+    player_name  s  the name games may see, "" for none
+    avatar       s  the avatar's id, "" for the letter
+    color        s  the colour's id; "" for a temporary guest, who is always the guest grey
+
+  A reader ignores a key it does not know, and leaves out a record without a valid id or role.
 -->
 <node>
   <interface name="org.ruyaos.Profiles1">
 
     <!--
-      (id, display name, avatar colour "#rrggbb", role "admin"|"standard"|"guest", has PIN). Temporary
-      guests are never listed here (ListGuests); a "guest" role profile is a kept one.
+      The kept profiles, a Profile record each (header). Temporary guests are never listed here
+      (ListGuests, ListLooks); a "guest" role profile is a kept one.
     -->
     <method name="ListProfiles">
-      <arg name="profiles" type="a(ssssb)" direction="out"/>
+      <arg name="profiles" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!--
+      Who exists and how they look, a Look record each (header): the kept profiles, then the live
+      temporary guests by number. It is what the door for sandboxed apps reads (ruya-platform), so it
+      never says a profile's name on the console or whether it has a PIN.
+    -->
+    <method name="ListLooks">
+      <arg name="looks" type="aa{sv}" direction="out"/>
     </method>
 
     <!-- Make a profile the active one. pin may be "" for profiles without a PIN. -->
@@ -96,11 +142,14 @@
     </method>
 
     <!--
-      Create a profile. When no profiles exist (first boot) the admin arguments are ignored and
+      Create a profile. profile holds "name" and "role" (both needed) and may hold "player_name",
+      "avatar" and "color" (all s, the header's rules); another key or type is "invalid". Without an
+      avatar or a colour it gets a random one that no kept profile has, else any. "name-taken" is
+      answered after the PIN was right. When no profiles exist (first boot) the admin arguments are ignored and
       role must be "admin". Otherwise admin_id/admin_pin must identify an admin.
       v1 passes admin credentials explicitly; polkit-based authorisation replaces this in Phase 2.
       role "guest" is refused with "not-allowed" (RUY-716: no new kept guests; temporary guests
-      come from CreateGuest). Guest-role profiles stored earlier still load, rename and delete.
+      come from CreateGuest). Guest-role profiles stored earlier still load, change and delete.
       The new id (like CreateGuest's) skips every id whose Unix user ruya-<id> exists already, and
       a name taken in between is tried once more with the next id (RUY-1347); "failed" when the
       Unix user cannot be made.
@@ -108,8 +157,7 @@
     <method name="CreateProfile">
       <arg name="admin_id" type="s" direction="in"/>
       <arg name="admin_pin" type="s" direction="in"/>
-      <arg name="name" type="s" direction="in"/>
-      <arg name="role" type="s" direction="in"/>
+      <arg name="profile" type="a{sv}" direction="in"/>
       <arg name="pin" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="id" type="s" direction="out"/>
@@ -128,18 +176,17 @@
     </method>
 
     <!--
-      Rename a profile. The actor (actor_id, authenticated with actor_pin) must be an admin or the
-      profile itself. The name follows the CreateProfile rules (trimmed, 1-32 characters, no
-      control characters), else "invalid". A non-admin renaming another profile: "not-allowed".
+      Change what a person chose. changes holds one or more of "name", "player_name", "avatar" and
+      "color" (all s, the header's rules); no key, any other key ("role" too) and another type are
+      "invalid". All of it or nothing. No PIN: who changes it is the active profile, which the service
+      knows itself, never an id of the caller's. A profile that is not a guest role may change itself,
+      an admin every kept profile. "not-allowed" for anybody else, when nobody is signed in and for a
+      temporary guest; "unknown-profile" (an admin only) for no such id. Emits ProfilesChanged on "ok".
     -->
-    <method name="RenameProfile">
-      <arg name="actor_id" type="s" direction="in"/>
-      <arg name="actor_pin" type="s" direction="in"/>
+    <method name="UpdateProfile">
       <arg name="id" type="s" direction="in"/>
-      <arg name="name" type="s" direction="in"/>
+      <arg name="changes" type="a{sv}" direction="in"/>
       <arg name="status" type="s" direction="out"/>
-      <arg name="attempts_left" type="u" direction="out"/>
-      <arg name="retry_after_secs" type="u" direction="out"/>
     </method>
 
     <!--

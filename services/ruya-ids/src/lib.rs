@@ -3,6 +3,8 @@
 //! app ids stay in `ruya-flatpak`. Also the one plain-text rule of the strings the services keep
 //! and show (`plain_text`, RUY-1153).
 
+pub mod chars;
+
 /// The longest profile id, in bytes.
 pub const MAX_PROFILE_ID: usize = 32;
 

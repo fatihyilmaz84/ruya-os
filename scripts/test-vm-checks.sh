@@ -2383,7 +2383,12 @@ try:
         st = json.load(f)
 except FileNotFoundError:
     st = {"active": "", "next_id": 2, "next_uid": 50000, "guests": [], "users": {},
-          "profiles": [["p1", "Check Admin", "#3a5bd9", "admin", True]], "profile_users": {}}
+          "profiles": [["p1", "Check Admin", "blue", "admin", True]], "profile_users": {}}
+    if os.environ.get("FAKE_KEPT"):  # as `create` leaves it
+        st["profiles"].append(["p2", "Check Kid", "red", "standard", False])
+
+def record(**keys):  # a{sv} as busctl --json writes it
+    return {k: {"type": "b" if isinstance(v, bool) else "s", "data": v} for k, v in keys.items()}
 
 def save():
     with open(state_path, "w") as f:
@@ -2449,10 +2454,10 @@ if method == "Lock":
         wipe()
     st["active"] = ""
 elif method == "SwitchTo":
-    if rest == ["p1", "1234"]:
-        if st["active"] != "p1":
+    if rest == ["p1", "1234"] or (os.environ.get("FAKE_KEPT") and rest == ["p2", ""]):
+        if st["active"] != rest[0]:
             wipe()
-        st["active"] = "p1"
+        st["active"] = rest[0]
         reply("suu", "ok", 0, 0)
     else:
         reply("suu", "wrong-pin", 4, 0)
@@ -2487,9 +2492,9 @@ elif method == "RemoveGuest":
     else:
         reply("s", "unknown-profile")
 elif method == "CreateProfile":
-    # rest = admin_id, admin_pin, name, role, pin. A guest role is refused; the bugs make it
+    # rest = admin_id, admin_pin, 2, name, s, <name>, role, s, <role>, pin. A guest role is refused; the bugs make it
     # answer ok (guest_ok) or make the Unix user while still answering not-allowed (guest_user).
-    role = rest[3]
+    role = rest[8]
     if role == "guest" and bug not in ("guest_ok", "guest_user"):
         reply("ssuu", "not-allowed", "", 0, 0)
     else:
@@ -2512,7 +2517,7 @@ elif method == "CreateProfile":
             reply("ssuu", "not-allowed", "", 0, 0)
         else:
             st["profile_users"][pid] = 1000 + st["next_id"]
-            st["profiles"].append([pid, rest[2], "#3a5bd9", role, False])
+            st["profiles"].append([pid, rest[5], "blue", role, False])
             reply("ssuu", "ok", pid, 0, 0)
 elif method == "DeleteProfile":
     # rest = admin_id, admin_pin, id
@@ -2522,8 +2527,35 @@ elif method == "DeleteProfile":
 elif method == "ListProfiles":
     rows = list(st["profiles"])
     if bug == "listed":
-        rows += [[g["id"], "Guest", "#d9483a", "guest", False] for g in st["guests"]]
-    reply("a(ssssb)", rows)
+        rows += [[g["id"], "Guest", "red", "guest", False] for g in st["guests"]]
+    out = [record(id=p[0], name=p[1], player_name=p[5] if len(p) > 5 else "", avatar="", color=p[2], role=p[3], has_pin=p[4]) for p in rows]
+    if bug == "no_key":
+        del out[0]["player_name"]
+    reply("aa{sv}", out)
+elif method == "ListLooks":
+    looks = [record(id=p[0], role=p[3], guest=False, player_name=p[5] if len(p) > 5 else "", avatar="", color=p[2]) for p in st["profiles"]]
+    if bug == "looks_name":
+        for look, p in zip(looks, st["profiles"]):
+            look.update(record(name=p[1]))
+    if bug == "looks_empty":
+        looks = []
+    reply("aa{sv}", looks)
+elif method == "UpdateProfile":
+    # rest = id, count, then key, s, value for each
+    changes = dict(zip(rest[2::3], rest[4::3]))
+    row = {p[0]: p for p in st["profiles"]}[rest[0]]
+    actor = {p[0]: p for p in st["profiles"]}.get(st["active"])
+    if not (actor and (actor[3] == "admin" or actor[0] == rest[0])) and bug != "anyone":
+        reply("s", "not-allowed")
+    elif "role" in changes and bug != "role_ok":
+        reply("s", "invalid")
+    elif bug != "same_name" and any(p[0] != rest[0] and p[1].lower() == changes.get("name", "").lower() for p in st["profiles"]):
+        reply("s", "name-taken")
+    else:
+        if bug != "forgets":
+            row += [""] * (6 - len(row))
+            row[1], row[2], row[5] = changes.get("name", row[1]), changes.get("color", row[2]), changes.get("player_name", row[5])
+        reply("s", "ok")
 elif method == "ListGuests":
     reply("a(ssu)", [[g["id"], "#d9483a", g["number"]] for g in st["guests"]])
 save()
@@ -2575,6 +2607,28 @@ for case in \
     expect_contains "create, bug $bug: caught" "$out" "$needle"
     [ "$rc" = 1 ] && pass "create, bug $bug: exit 1" || fail "create, bug $bug: exit $rc"
 done
+# lifecycle (RUY-74): the record, who may update, and what ListLooks never tells
+echo "vm-profiles-check.sh lifecycle: UpdateProfile and the two lists"
+printf '#!/bin/sh\necho "600 ruya-profiles:ruya-profiles"\n' > "$tmp/prof-bin/stat"; chmod +x "$tmp/prof-bin/stat"
+out="$(FAKE_KEPT=1 runprof lifecycle)"; rc=$?
+expect_contains "lifecycle, a good service passes" "$out" "ALL CHECKS PASSED"
+expect_contains "lifecycle, a good service: nobody signed in is refused" "$out" "PASS: UpdateProfile, nobody signed in: not-allowed"
+[ "$rc" = 0 ] && pass "lifecycle, a good service: exit 0" || fail "lifecycle, a good service: exit $rc: $out"
+for case in \
+    "no_key|FAIL: a record is not id, name" \
+    "anyone|FAIL: UpdateProfile, nobody signed in" \
+    "anyone|FAIL: UpdateProfile, a standard profile for the admin" \
+    "role_ok|FAIL: UpdateProfile, a role is no change" \
+    "same_name|FAIL: UpdateProfile, the admin's name in capitals" \
+    "forgets|FAIL: p2 after the changes" \
+    "looks_empty|FAIL: ListLooks without the player name" \
+    "looks_name|FAIL: ListLooks tells a console name"; do
+    bug="${case%%|*}"; needle="${case#*|}"
+    out="$(FAKE_KEPT=1 FAKE_BUG="$bug" runprof lifecycle)"; rc=$?
+    expect_contains "lifecycle, bug $bug: caught" "$out" "$needle"
+    [ "$rc" = 1 ] && pass "lifecycle, bug $bug: exit 1" || fail "lifecycle, bug $bug: exit $rc"
+done
+rm -f "$tmp/prof-bin/stat"
 #@@ section profiles-follow
 # follow (RUY-1275, ADR-045 amendment 2026-11-28): a fake Profiles1 whose broadcasts reach a fake
 # Notifications1 and a fake Platform1 (each re-reads both values on any signal it gets, as
@@ -2592,7 +2646,7 @@ try:
         st = json.load(f)
 except FileNotFoundError:
     st = {"active": "", "next": 10, "guests": [], "journal": [], "kept": [],
-          "profiles": [["p1", "Check Admin", "#3a5bd9", "admin", True], ["p2", "Check Kid", "#3a5bd9", "standard", False]],
+          "profiles": [["p1", "Check Admin", "blue", "admin", True], ["p2", "Check Kid", "red", "standard", False]],
           "n": {"active": "", "known": ["p1", "p2"], "items": {}, "quiet": {}},
           "p": {"active": "", "known": ["p1", "p2"], "perms": {}}}
 
@@ -2654,7 +2708,7 @@ elif a[0] == "set-property" and a[1] == "org.ruyaos.Notifications1":
 elif a[0] == "call" and a[1] == "org.ruyaos.Profiles1":
     method, rest = a[4], a[6:]
     if method == "ListProfiles":
-        reply("a(ssssb)", st["profiles"])
+        reply("aa{sv}", [{"id": {"type": "s", "data": p[0]}, "has_pin": {"type": "b", "data": p[4]}} for p in st["profiles"]])
     elif method == "Lock":
         was, had = st["active"], list(st["guests"])
         st["active"], st["guests"] = "", []
@@ -2688,7 +2742,7 @@ elif a[0] == "call" and a[1] == "org.ruyaos.Profiles1":
     elif method == "CreateProfile":
         st["next"] += 1
         kid = "p%d" % st["next"]
-        st["profiles"].append([kid, rest[2], "#3a5bd9", rest[3], False])
+        st["profiles"].append([kid, rest[5], "blue", rest[8], False])
         emit("profiles")
         reply("ssuu", "ok", kid, 0, 0)
     elif method == "DeleteProfile":
@@ -3129,7 +3183,7 @@ expect_lacks "a refused CreateProfile: the probe does not run" "$(cat "$tmp/play
 out="$(runplayers "$pl/with")"; rc=$?
 log="$(cat "$tmp/players.log")"
 expect_contains "players: the probe gets the second profile" "$log" "probe players --user ruya-p1 --other p7 --profile p1"
-expect_contains "players: the profile is made as the admin" "$log" 'CreateProfile sssss p1 1234 Check Player standard'
+expect_contains "players: the profile is made as the admin" "$log" 'CreateProfile ssa{sv}s p1 1234 2 name s Check Player role s standard'
 expect_contains "players: the second profile is removed" "$log" "DeleteProfile sss p1 1234 p7"
 expect_contains "players: owners.json is checked 0600 ruya-input" "$out" "PASS: owners.json is 0600 ruya-input"
 expect_contains "players: all good passes" "$out" "ALL CHECKS PASSED"
@@ -3187,7 +3241,7 @@ expect_contains "forget: says what it checks" "$out" "--- a console profile's co
 expect_contains "forget: the saved profile's directory is there first" "$out" "PASS: StoredConsoleProfiles lists p7"
 expect_contains "forget: the directory is gone" "$out" "/profiles/p7 is gone"
 expect_contains "forget: ../x is invalid" "$out" "PASS: ForgetConsoleProfile ../x: invalid"
-expect_contains "forget: the profile is made as the admin" "$(cat "$tmp/forget.log")" 'CreateProfile sssss p1 1234 Check Forget standard'
+expect_contains "forget: the profile is made as the admin" "$(cat "$tmp/forget.log")" 'CreateProfile ssa{sv}s p1 1234 2 name s Check Forget role s standard'
 expect_contains "forget: all good passes" "$out" "ALL CHECKS PASSED"
 [ "$rc" = 0 ] && pass "forget: exit 0" || fail "forget: exit $rc"
 [ -e "$fg/state/x" ] && fail "forget: the sentinel is left behind" || pass "forget: the sentinel is removed"
@@ -3396,7 +3450,7 @@ expect_contains "join without the probe: FAIL" "$out" "vm-input-probe.py is miss
 [ "$rc" = 1 ] && pass "join without the probe: exit 1" || fail "join without the probe: exit $rc"
 out="$(runjoin "$jn/with")"; rc=$?
 log="$(cat "$tmp/join.log")"
-expect_contains "join: the joiner is made with a PIN" "$log" "CreateProfile sssss p1 1234 Check Joiner standard 1234"
+expect_contains "join: the joiner is made with a PIN" "$log" "CreateProfile ssa{sv}s p1 1234 2 name s Check Joiner role s standard 1234"
 expect_contains "join: the pad joins as the joiner" "$log" "JoinPlayer ss usb-1234-5678-0a0b0c0d0e0f p7"
 expect_contains "join: the seat is given back" "$log" "LeavePlayer u 2"
 expect_contains "join: the joiner is removed" "$log" "DeleteProfile sss p1 1234 p7"
@@ -4003,7 +4057,7 @@ busctl() {
     # call <service> <path> <interface> <method> <signature> <values...>
     if [ "${a[1]}" = org.ruyaos.Profiles1 ]; then
         case "${a[4]}" in
-            ListProfiles) fk_out 'a(ssssb)' '[[["p1","Check Admin","#3a5bd9","admin",true]]]' ;;
+            ListProfiles) fk_out 'aa{sv}' '[[{"has_pin":{"type":"b","data":true},"id":{"type":"s","data":"p1"}}]]' ;;
             SwitchTo) fk_wr active "${a[6]}"; fk_out suu '["ok",0,0]' ;;
             Lock) fk_wr active "" ;;
         esac
@@ -4428,9 +4482,9 @@ mp="$tmp/madeprofile"; mkdir -p "$mp/bin"
 cat > "$mp/bin/busctl" <<'FAKEEOF'
 #!/usr/bin/env bash
 case "$*" in
-*ListProfiles) [ "$FAKE_BUG" = nobody ] && echo 'a(ssssb) 0' || echo 'a(ssssb) 1 "p1" "Check Admin" "#3a5bd9" "admin" true';;
+*ListProfiles) [ "$FAKE_BUG" = nobody ] && echo 'aa{sv} 0' || echo 'aa{sv} 1 3 "id" s "p1" "name" s "Check Admin" "role" s "admin"';;
 *ActiveProfile) [ "$FAKE_BUG" = active ] && echo 's "p7"' || echo 's "p1"';;
-*CreateProfile*) echo "create ${*: -5}" >> "$MP_LOG"; [ "$FAKE_BUG" = refused ] && echo 'ssuu "not-allowed" "" 0 0' || echo 'ssuu "ok" "p7" 0 0';;
+*CreateProfile*) echo "create ${*: -10}" >> "$MP_LOG"; [ "$FAKE_BUG" = refused ] && echo 'ssuu "not-allowed" "" 0 0' || echo 'ssuu "ok" "p7" 0 0';;
 *SwitchTo*) echo "switch ${*: -2}" >> "$MP_LOG"; echo 'suu "ok" 0 0';;
 *DeleteProfile*) echo "delete ${*: -3}" >> "$MP_LOG"; [ "$FAKE_BUG" = stays ] && echo 'suu "failed" 0 0' || echo 'suu "ok" 0 0';;
 *GetHome*) echo '{"type":"sa{sv}","data":["ok",{"hidden":{"type":"as","data":[]},"rows":{"type":"a(sb)","data":[["continue",false],["pinned",false],["added",false]]},"pinned":{"type":"as","data":[]}}]}';;
@@ -4446,7 +4500,7 @@ mprun() { # [bug [mode]]
 }
 out="$(mprun)"; rc=$?
 [ "$rc" = 0 ] && pass "vm-library-check.sh madeprofile: exit 0" || fail "vm-library-check.sh madeprofile: exit $rc: $out"
-[ "$(cat "$mp/log")" = "create p1 1234 Check Profile standard 
+[ "$(cat "$mp/log")" = "create p1 1234 2 name s Check Profile role s standard 
 delete p1 1234 p7" ] && pass "vm-library-check.sh madeprofile: made, then removed, nobody signed in" || fail "vm-library-check.sh madeprofile: calls: $(cat "$mp/log")"
 mprun active >/dev/null
 grep -q '^switch p1' "$mp/log" && pass "vm-library-check.sh madeprofile: the admin signs in when the made profile is active" || fail "vm-library-check.sh madeprofile, active: $(cat "$mp/log")"
@@ -4458,7 +4512,7 @@ done
 # home stops half way (gpg fails, so there is no test repository): the exit trap removes the profile it made.
 out="$(mprun "" home)"; rc=$?
 [ "$rc" = 1 ] && expect_contains "vm-library-check.sh home, stopped half way: it says why" "$out" "FAIL: cannot build the test repository" || fail "vm-library-check.sh home, stopped half way: exit $rc: $out"
-[ "$(cat "$mp/log")" = "create p1 1234 Check Home standard 
+[ "$(cat "$mp/log")" = "create p1 1234 2 name s Check Home role s standard 
 delete p1 1234 p7" ] && pass "vm-library-check.sh home, stopped half way: the made profile is removed" || fail "vm-library-check.sh home, stopped half way: calls: $(cat "$mp/log")"
 for c in home runners; do
     body="$(sed -n "/^${c}_check() {/,/^}/p" "$here/vm-library-check.sh")"
@@ -5278,7 +5332,7 @@ grep -q 'appid="\$(pkg_id "\$appid" "\$part")"' "$here/vm-play-check.sh" && pass
 [ "$(grep -c '^    launch_cleanup$' "$here/vm-play-check.sh")" = 1 ] && [ "$(sed -n '/^cleanup() {/{n;p}' "$here/vm-play-check.sh")" = "    launch_cleanup" ] && pass "vm-play-check.sh: the cleanup stops the launch and gives the routes back before it uninstalls" || fail "vm-play-check.sh: cleanup does not start with launch_cleanup"
 grep -A4 'name="Launch"' "$here/../api/dbus/org.ruyaos.Session1.xml" | grep -c 'type="s" direction="in"' | grep -qx 2 && grep -q 'Launch ss "\$1" "\$lprof"' "$here/vm-play-check.sh" && grep -q 'Stop s "\$linst"' "$here/vm-play-check.sh" && pass "vm-play-check.sh calls Session1.Launch as (ss) and Stop as (s), the signatures of Session1.xml" || fail "vm-play-check.sh: its Launch/Stop calls do not match Session1.xml"
 grep -A5 'signal name="AppExited"' "$here/../api/dbus/org.ruyaos.Session1.xml" | tr -d '\n' | grep -q 'instance.*app_id.*exit_code.*reason' && pass "vm-play-check.sh signals: AppExited carries instance, app id, exit code, reason in that order (Session1.xml)" || fail "Session1.xml: AppExited arguments changed; signals reads data[2:] as code and reason"
-grep -q 'CreateProfile sssss "" "" "Check Admin" admin 1234' "$here/vm-play-check.sh" && grep -q 'DeleteProfile sss "\$ladmin" 1234 "\$lcreated"' "$here/vm-play-check.sh" && grep -q 'SwitchTo ss' "$here/vm-play-check.sh" && pass "vm-play-check.sh makes, signs in and deletes a profile with the calls vm-sample-check.sh and vm-x11-check.sh use" || fail "vm-play-check.sh: the profile calls differ from the other checks'"
+grep -q 'CreateProfile .ssa{sv}s. "" "" 2 name s "Check Admin" role s admin 1234' "$here/vm-play-check.sh" && grep -q 'DeleteProfile sss "\$ladmin" 1234 "\$lcreated"' "$here/vm-play-check.sh" && grep -q 'SwitchTo ss' "$here/vm-play-check.sh" && pass "vm-play-check.sh makes, signs in and deletes a profile with the calls vm-sample-check.sh and vm-x11-check.sh use" || fail "vm-play-check.sh: the profile calls differ from the other checks'"
 # sign_in (RUY-1017): no PIN, then RUYA_PIN, then 1234. A busctl shim accepts one PIN (SI_OK) and logs its calls.
 si="$tmp/signin"; mkdir -p "$si"
 cat > "$si/busctl" <<'EOF'
@@ -6725,8 +6779,10 @@ if tool == "busctl":
     # As root: the signed-in profile. As the door's user (setpriv): its allow-list answers, the rest is denied.
     if not os.environ.get("FAKE_AS_DOOR"):
         print('s "p1"')
-    elif "ListProfiles" in args:
-        print("Call failed: Access denied" if "door_noread" in bugs else 'a(ssssb) 1 "p1" "Player One" "#aabbcc" "admin" true')
+    elif "ListLooks" in args:
+        print("Call failed: Access denied" if "door_noread" in bugs else 'aa{sv} 1 2 "id" s "p1" "role" s "admin"')
+    elif "door_names" in bugs and "ListProfiles" in args:
+        print('aa{sv} 1 3 "id" s "p1" "name" s "Player One" "role" s "admin"')
     elif "get-property" in args:
         print('s "p1"')
     elif "door_admin" in bugs and "Uninstall" in args:
@@ -6836,7 +6892,8 @@ for want in "the door's CapBnd is 0" "the door's CapEff is 0" "the door's open-f
     "ruya-gamedata's open-file limit is 4096, soft and hard" "ruya-platform-identify.socket is active" "is 0600 ruya-platform" \
     "bounds it to CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE" "a live helper's CapBnd is exactly the two" "a request of ruya-platform is answered" \
     "ruya-p1 cannot connect to the helper" "a request for uid 0 is refused" "root is refused by the helper (not-the-door)" \
-    "the door runs as ruya-platform (every uid 985)" "$pt/state is 0700 ruya-platform" "as ruya-platform, Profiles1.ListProfiles answers" \
+    "the door runs as ruya-platform (every uid 985)" "$pt/state is 0700 ruya-platform" "as ruya-platform, Profiles1.ListLooks answers" \
+    "as ruya-platform, ListProfiles of org.ruyaos.Profiles1 is AccessDenied" "as ruya-platform, ListGuests of org.ruyaos.Profiles1 is AccessDenied" \
     "as ruya-platform, Profiles1.ActiveProfile answers" "as ruya-platform, DeleteProfile of org.ruyaos.Profiles1 is AccessDenied" \
     "as ruya-platform, SwitchTo of org.ruyaos.Profiles1 is AccessDenied" "as ruya-platform, Uninstall of org.ruyaos.Store1 is AccessDenied" \
     "as ruya-platform, SetChannel of org.ruyaos.Update1 is AccessDenied" "as ruya-platform, $pt/pstore cannot be read" "ALL CHECKS PASSED"; do
@@ -6862,7 +6919,8 @@ for case in "socket_down:FAIL: ruya-platform-identify.socket is not active" "soc
     "config_caps:FAIL: the helper's configured bounding set is" "no_live:FAIL: no live ruya-platform-identify@ instance" \
     "door_info:FAIL: the helper's answer to ruya-platform" "root_uid:FAIL: a request for uid 0" "user_connects:FAIL: ruya-p1 and the helper's socket" \
     "root_answered:FAIL: the helper's answer to root: 'helper files pid 1 info missing'" \
-    "door_noread:FAIL: as ruya-platform, ListProfiles: 'Call failed: Access denied'" \
+    "door_noread:FAIL: as ruya-platform, ListLooks: 'Call failed: Access denied'" \
+    "door_names:FAIL: as ruya-platform, org.ruyaos.Profiles1 ListProfiles: 'aa{sv} 1" \
     "door_admin:FAIL: as ruya-platform, org.ruyaos.Store1 Uninstall: 'Call failed: Invalid arguments', want AccessDenied" \
     "store_readable:FAIL: as ruya-platform, ls $pt/pstore: exit 0" "no_door_user:FAIL: there is no user ruya-platform"; do
     out="$(FAKE_BUG="${case%%:*}" plat identity)"
@@ -10774,7 +10832,7 @@ st = load()
 if method == "ListCapabilities":
     print(FAMILIES.replace(" 5 ", " 1 ", 1).split(' "rom.')[0] if "caps_old" in bugs else FAMILIES)
 elif method == "ListProfiles":
-    print('a(ssssb) 1 "p1" "Player One" "#ff7a00" "%s" true' % os.environ.get("FAKE_ROLE", "standard"))
+    print('aa{sv} 1 4 "id" s "p1" "name" s "Player One" "player_name" s "" "role" s "%s"' % os.environ.get("FAKE_ROLE", "standard"))
 elif method == "SetPermission":
     key = rest[3]
     if key == "bios.psx":
@@ -13355,7 +13413,7 @@ if tool == "busctl":
     if "get-property" in args:
         print('s "p1"')
     elif "ListProfiles" in args:
-        print('a(ssssb) 1 "p1" "Player One" "#aabbcc" "admin" true')
+        print('aa{sv} 1 4 "id" s "p1" "name" s "Player One" "player_name" s "" "role" s "admin"')
     elif "SwitchTo" in args:
         print('suu "ok" 0 0')
     elif "Launch" in args:
@@ -14247,7 +14305,7 @@ if args[1] == "get-property":
     sys.exit(0)
 method, rest = args[5], args[6:]
 if method == "ListProfiles":
-    print('a(ssssb) %d "p1" "Player One" "#ff7a00" "admin" true%s' % (2 if st["std"] else 1, ' "p2" "Check Manager" "#000000" "standard" false' if st["std"] else ""))
+    print('aa{sv} %d 4 "id" s "p1" "name" s "Player One" "player_name" s "" "role" s "admin"%s' % (2 if st["std"] else 1, ' 4 "id" s "p2" "name" s "Check Manager" "player_name" s "" "role" s "standard"' if st["std"] else ""))
 elif method == "Launch":
     app, profile = rest[1], rest[2]
     i = new_instance(app, profile, "no_record" not in bugs or app != MANAGER, True, launched=True)
@@ -15481,7 +15539,7 @@ elif method == "DeleteProfile":
         save()
         print('suu "ok" 0 0')
 elif method == "ListProfiles":
-    print('a(ssssb) 2 "p1" "Admin" "#ffffff" "admin" true' + (' "p2" "Check Kit" "#ffffff" "standard" false' if st["b"] else ""))
+    print('aa{sv} 2 3 "id" s "p1" "name" s "Admin" "role" s "admin"' + (' 3 "id" s "p2" "name" s "Check Kit" "role" s "standard"' if st["b"] else ""))
 else:
     print('s "ok"')
 PYEOF

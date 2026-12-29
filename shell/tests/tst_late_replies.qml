@@ -36,7 +36,7 @@ Item {
             verify(profileNamed("Ada"))
             Profiles.mockRefreshDelayed(300)
             compare(Profiles.mockPendingReplies(), 1)
-            Profiles.renameProfile("p1", "1234", "p2", "Ada Lovelace")
+            Profiles.mockSetName("p2", "Ada Lovelace")
             tryVerify(() => profileNamed("Ada Lovelace"))
             tryVerify(() => Profiles.mockPendingReplies() === 0, 2000)
             verify(profileNamed("Ada Lovelace"), "the late snapshot was dropped")

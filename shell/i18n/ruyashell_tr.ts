@@ -1629,7 +1629,7 @@ Bu geri alınamaz.</translation>
         <translation>Xbox</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+5"/>
         <source>Its games see a PlayStation controller as PlayStation when they can. For now, other controllers are seen as Xbox.</source>
         <translation>Oyunları, mümkün olduğunda PlayStation kontrolcüsünü PlayStation olarak görür. Şimdilik diğer kontrolcüler Xbox olarak görünür.</translation>
     </message>
@@ -1684,7 +1684,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu tür oyunlar için seçildi.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>The choice could not be saved. Try again.</source>
         <translation>Seçim kaydedilemedi. Yeniden deneyin.</translation>
     </message>
@@ -8470,7 +8470,7 @@ Bu geri alınamaz.</translation>
         <translation>%1, PIN korumalı</translation>
     </message>
     <message>
-        <location line="+52"/>
+        <location line="+49"/>
         <source>Player %1</source>
         <translation>Oyuncu %1</translation>
     </message>
@@ -8483,7 +8483,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ProfileManageFlow</name>
     <message>
-        <location filename="../qml/ProfileManageFlow.qml" line="+40"/>
+        <location filename="../qml/ProfileManageFlow.qml" line="+38"/>
         <source>Profile name</source>
         <translation>Profil adı</translation>
     </message>
@@ -8547,7 +8547,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ProfileStatus</name>
     <message numerus="yes">
-        <location filename="../qml/ProfileStatus.qml" line="+11"/>
+        <location filename="../qml/ProfileStatus.qml" line="+12"/>
         <source>Wrong PIN. %n attempt(s) left.</source>
         <translation>
             <numerusform>Yanlış PIN. %n deneme hakkı kaldı.</numerusform>
@@ -8585,6 +8585,11 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>Someone here is already called %1.</source>
+        <translation>%1 adında biri zaten var.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Only an admin can do that.</source>
         <translation>Bunu yalnızca bir yönetici yapabilir.</translation>
     </message>
@@ -8607,7 +8612,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Profiles</name>
     <message>
-        <location filename="../src/profiles/Profiles.cpp" line="+211"/>
+        <location filename="../src/profiles/Profiles.cpp" line="+215"/>
         <source>Guest</source>
         <translation>Misafir</translation>
     </message>
@@ -11501,7 +11506,7 @@ Bu geri alınamaz.</translation>
         <translation>Oynamak için bir kontrolcü aç</translation>
     </message>
     <message>
-        <location line="+165"/>
+        <location line="+163"/>
         <source>Join in or switch to %1?</source>
         <translation>Katıl mı, %1 profiline geç mi?</translation>
     </message>

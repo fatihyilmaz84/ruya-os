@@ -168,7 +168,7 @@ Item {
                            "Mehmet Ali Yilmaz-Kucukoglu Doga"]
             compare(names[4].length, 32, "the long name has 32 characters")
             for (const name of names) {
-                Profiles.renameProfile("p1", "1234", "p2", name)
+                Profiles.mockSetName("p2", name)
                 tryVerify(() => Profiles.active.name === name)
                 for (const size of [[1280, 720], [1920, 1080], [3840, 2160]]) {
                     openShell(size[0], size[1])
@@ -189,7 +189,7 @@ Item {
                     wait(50)
                 }
             }
-            Profiles.renameProfile("p1", "1234", "p2", "Ada")
+            Profiles.mockSetName("p2", "Ada")
             tryVerify(() => Profiles.active.name === "Ada")
         }
 
@@ -741,7 +741,7 @@ Item {
                 wait(50)
             }
             // The review's worst case: a 32-character name and four full batteries.
-            Profiles.renameProfile("p1", "1234", "p2", "Mehmet Ali Yilmaz-Kucukoglu Doga")
+            Profiles.mockSetName("p2", "Mehmet Ali Yilmaz-Kucukoglu Doga")
             tryVerify(() => Profiles.active.name === "Mehmet Ali Yilmaz-Kucukoglu Doga")
             Batteries.mockClear()
             for (let i = 0; i < 4; ++i)
@@ -753,7 +753,7 @@ Item {
                 tc.shell.destroy()
                 wait(50)
             }
-            Profiles.renameProfile("p1", "1234", "p2", "Ada")
+            Profiles.mockSetName("p2", "Ada")
             tryVerify(() => Profiles.active.name === "Ada")
             // The light theme: the warning colour and the glyphs must still read on it.
             const before = DeviceSettings.theme

@@ -1640,7 +1640,7 @@ This can&apos;t be undone.</translation>
         <translation>Xbox</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+5"/>
         <source>Its games see a PlayStation controller as PlayStation when they can. For now, other controllers are seen as Xbox.</source>
         <translation>Its games see a PlayStation controller as PlayStation when they can. For now, other controllers are seen as Xbox.</translation>
     </message>
@@ -1695,7 +1695,7 @@ This can&apos;t be undone.</translation>
         <translation>Chosen for this kind of game.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>The choice could not be saved. Try again.</source>
         <translation>The choice could not be saved. Try again.</translation>
     </message>
@@ -8543,7 +8543,7 @@ This can&apos;t be undone.</translation>
         <translation>%1, PIN protected</translation>
     </message>
     <message>
-        <location line="+52"/>
+        <location line="+49"/>
         <source>Player %1</source>
         <translation>Player %1</translation>
     </message>
@@ -8556,7 +8556,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ProfileManageFlow</name>
     <message>
-        <location filename="../qml/ProfileManageFlow.qml" line="+40"/>
+        <location filename="../qml/ProfileManageFlow.qml" line="+38"/>
         <source>Profile name</source>
         <translation>Profile name</translation>
     </message>
@@ -8620,7 +8620,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ProfileStatus</name>
     <message numerus="yes">
-        <location filename="../qml/ProfileStatus.qml" line="+11"/>
+        <location filename="../qml/ProfileStatus.qml" line="+12"/>
         <source>Wrong PIN. %n attempt(s) left.</source>
         <translation>
             <numerusform>Wrong PIN. %n attempt left.</numerusform>
@@ -8659,6 +8659,11 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>Someone here is already called %1.</source>
+        <translation>Someone here is already called %1.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Only an admin can do that.</source>
         <translation>Only an admin can do that.</translation>
     </message>
@@ -8681,7 +8686,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Profiles</name>
     <message>
-        <location filename="../src/profiles/Profiles.cpp" line="+211"/>
+        <location filename="../src/profiles/Profiles.cpp" line="+215"/>
         <source>Guest</source>
         <translation>Guest</translation>
     </message>
@@ -11586,7 +11591,7 @@ This can&apos;t be undone.</translation>
         <translation>Turn on a controller to play</translation>
     </message>
     <message>
-        <location line="+165"/>
+        <location line="+163"/>
         <source>Join in or switch to %1?</source>
         <translation>Join in or switch to %1?</translation>
     </message>

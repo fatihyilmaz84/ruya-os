@@ -107,15 +107,20 @@ fn while_there_is_no_answer_it_asks_again() {
     assert_eq!(answers.recv_timeout(DEADLINE).unwrap(), ["p1"]);
 }
 
-/// What `ruya-notifications` and `ruya-platform` follow: the active profile as well.
+/// What `ruya-notifications` and `ruya-platform` follow: the active profile as well. Who exists comes
+/// from ListLooks alone: `ruya-platform` may call neither of the other lists (RUY-74).
 #[test]
 fn follow_reads_the_active_profile_and_follows_its_change() {
-    let (profiles1, service) = Profiles1::new(&["p1", "p2"], &["p7"]);
+    let (mut profiles1, service) = Profiles1::new(&["p1", "p2"], &["p7"]);
     profiles1.activate("p1");
     let answers = followed(service);
     let next = || answers.recv_timeout(DEADLINE).unwrap();
     let all = ["p1", "p2", "p7"].map(str::to_owned).to_vec();
     assert_eq!(next(), ("p1".to_owned(), all.clone()));
+    let asked = profiles1.calls("ListLooks");
+    for list in ["ListProfiles", "ListGuests"] {
+        assert!(!asked.iter().any(|call| call == list), "{asked:?}");
+    }
     profiles1.activate("p2");
     profiles1.active_changed();
     assert_eq!(next(), ("p2".to_owned(), all));

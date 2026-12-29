@@ -17,11 +17,10 @@ public:
     void refresh() override;
     void switchTo(const QString &id, const QString &pin) override;
     void lock() override;
-    void createProfile(const QString &adminId, const QString &adminPin, const QString &name,
-                       const QString &role, const QString &pin) override;
+    void createProfile(const QString &adminId, const QString &adminPin, const QVariantMap &profile,
+                       const QString &pin) override;
     void setPin(const QString &id, const QString &oldPin, const QString &newPin) override;
-    void renameProfile(const QString &actorId, const QString &actorPin, const QString &id,
-                       const QString &name) override;
+    void updateProfile(const QString &id, const QVariantMap &changes) override;
     void deleteProfile(const QString &adminId, const QString &adminPin, const QString &id) override;
     void verifyAdmin(int tryId, const QString &adminId, const QString &adminPin) override;
     void askAdminLockout(const QString &adminId) override;

@@ -146,13 +146,13 @@ check)
     echo "--- profiles"
     before="$(ids)"
     if [ -z "$before" ]; then
-        prof CreateProfile sssss "" "" "Check Admin" admin 1234 >/dev/null
+        prof CreateProfile 'ssa{sv}s' "" "" 2 name s "Check Admin" role s admin 1234 >/dev/null
         admin="$(ids | head -1)"
     else
         echo "FAIL: this check needs an empty profile store (it creates and deletes its own profiles)"; exit 1
     fi
-    prof CreateProfile sssss "$admin" 1234 "Check Kid" standard "" >/dev/null
-    prof CreateProfile sssss "$admin" 1234 "Check Other" standard "" >/dev/null
+    prof CreateProfile 'ssa{sv}s' "$admin" 1234 2 name s "Check Kid" role s standard "" >/dev/null
+    prof CreateProfile 'ssa{sv}s' "$admin" 1234 2 name s "Check Other" role s standard "" >/dev/null
     kid="$(ids | sed -n 2p)"; other="$(ids | sed -n 3p)"
     [ -n "$kid" ] && [ -n "$other" ] && ok "profiles $admin (admin), $kid, $other" || { bad "profiles not created"; exit 1; }
     user="ruya-$kid"

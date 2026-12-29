@@ -4,7 +4,7 @@ import RuyaShell
 
 // Settings -> My profile (T-315): the signed-in profile's own options. Who I am (read-only),
 // rename myself, set / change / remove my PIN, and the Activity page. Everything goes through
-// org.ruyaos.Profiles1 (Profiles.renameProfile / setPin). The shared parts (PIN pad, rename
+// org.ruyaos.Profiles1 (Profiles.updateProfile / setPin). The shared parts (PIN pad, rename
 // flow, focus return) are in ProfilePaneBase.qml. The profile list and everything that
 // touches other people's profiles is in ManageProfilesPane.qml.
 //
@@ -61,7 +61,7 @@ ProfilePaneBase {
                 Qt.callLater(pane.runPendingFocus)
             } else {
                 Sfx.back()
-                pane.report(pane.describe(status, attemptsLeft, retryAfterSecs), true)
+                pane.report(pane.describe(status, attemptsLeft, retryAfterSecs, pane.manageFlow.newName), true)
                 pane.restoreFocus()
             }
         }
@@ -89,7 +89,7 @@ ProfilePaneBase {
         objectName: "rowWho"
         kind: "info"
         u: pane.u
-        swatch: pane.me.avatar ?? "transparent"
+        swatch: pane.me.tint ?? "transparent"
         label: pane.me.name ?? ""
         value: pane.roleText(pane.myRole) + (pane.me.hasPin ? " · " + qsTr("PIN") : "")
     }

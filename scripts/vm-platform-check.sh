@@ -14,9 +14,9 @@
 #     helper held by a request of the door's user); a request of the door's user is answered, root is
 #     refused (not-the-door), a profile user cannot connect;
 #   - the door's own user (ADR-047, RUY-1137; also mode `identity`): every uid of the running door is
-#     ruya-platform's and its StateDirectory is 0700 ruya-platform; as that user Profiles1's ListProfiles and
-#     ActiveProfile answer (its per-method allow-list), an admin method of Profiles1, Store1 and Update1 is
-#     AccessDenied by the bus policy, and /var/lib/ruyaos/profiles (the PIN store) cannot be read;
+#     ruya-platform's and its StateDirectory is 0700 ruya-platform; as that user Profiles1's ListLooks and
+#     ActiveProfile answer (its per-method allow-list), its ListProfiles and ListGuests (the names on this console,
+#     RUY-74) and an admin method of Profiles1, Store1 and Update1 are AccessDenied by the bus policy, and /var/lib/ruyaos/profiles (the PIN store) cannot be read;
 #   - each app's Register through xdg-dbus-proxy answers "ok" (identity from the connection, the recipe of
 #     RUY-157 step 1, the files read by the helper under its two capabilities and SELinux), and the
 #     helper's journal shows the reads;
@@ -476,13 +476,13 @@ check_door_user() {
     v="$(stat -c '%a %U %F' "$state" 2>&1)"
     [ "$v" = "700 $door_user directory" ] && ok "$state is 0700 $door_user" || bad "$state: '$v', want '700 $door_user directory'"
     # Its allow-list (image/security-baseline.json method_callers): the reads of ruya_profiles_client.
-    out="$(as_door busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>&1)"
-    case "$out" in "a(ssssb) "*) ok "as $door_user, Profiles1.ListProfiles answers (its allow-list)" ;; *) bad "as $door_user, ListProfiles: '$out'" ;; esac
+    out="$(as_door busctl --system call "$psvc" "$ppath" "$psvc" ListLooks 2>&1)"
+    case "$out" in "aa{sv} "*) ok "as $door_user, Profiles1.ListLooks answers (its allow-list)" ;; *) bad "as $door_user, ListLooks: '$out'" ;; esac
     out="$(as_door busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile 2>&1)"
     case "$out" in "s "*) ok "as $door_user, Profiles1.ActiveProfile answers (Properties.Get)" ;; *) bad "as $door_user, ActiveProfile: '$out'" ;; esac
-    # Admin methods, called without their arguments: if the policy let one through, the service would
+    # What it lost with RUY-74 and admin methods, called without their arguments: if the policy let one through, the service would
     # answer InvalidArgs and do nothing; the bus must refuse it first.
-    for m in "$psvc $ppath $psvc DeleteProfile" "$psvc $ppath $psvc SwitchTo" "org.ruyaos.Store1 /org/ruyaos/Store1 org.ruyaos.Store1 Uninstall" \
+    for m in "$psvc $ppath $psvc ListProfiles" "$psvc $ppath $psvc ListGuests" "$psvc $ppath $psvc DeleteProfile" "$psvc $ppath $psvc SwitchTo" "org.ruyaos.Store1 /org/ruyaos/Store1 org.ruyaos.Store1 Uninstall" \
         "org.ruyaos.Update1 /org/ruyaos/Update1 org.ruyaos.Update1 SetChannel"; do
         # shellcheck disable=SC2086 # the four words are the call's destination, path, interface and member
         out="$(as_door busctl --system call $m 2>&1)"
@@ -577,8 +577,8 @@ setup_apps() {
     rm -f "$(log_of "$appa")" "$(log_of "$appb")" "$(dirname "$(log_of "$appb")")/match"
 }
 
-# The role of profile $1, from ListProfiles' (id, name, colour, role, has PIN).
-role_of() { busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>/dev/null | grep -oE "\"$1\" \"[^\"]*\" \"[^\"]*\" \"[a-z]+\"" | sed 's/.*"\([a-z]*\)"$/\1/'; }
+# The role of profile $1, from its ListProfiles record (the keys come in alphabetical order).
+role_of() { busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>/dev/null | grep -oE "\"id\" s \"$1\" \"name\" s \"[^\"]*\" \"player_name\" s \"[^\"]*\" \"role\" s \"[a-z]+\"" | sed 's/.*"\([a-z]*\)"$/\1/'; }
 
 # The families as ListCapabilities lists them (busctl's text of a(ssb)).
 families='sa(ssb) "ok" 6 "lifecycle" "allow" false "rom.<sha1>" "ask" false "roms.<system>" "ask" false "roms.all" "ask" false "roms.manage" "allow" true "saves.manage" "allow" false'
@@ -2696,7 +2696,7 @@ check_manage_shadow() {
 check_manage_standard() {
     local out su suid t0 inst dir sc req before
     echo "--- a standard profile's manager: its reads admitted, its Delete not-allowed, its Play the shell's (RUY-1416)"
-    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$pid" "$admin_pin" "Check Manager" standard "" 2>&1)"
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$pid" "$admin_pin" 2 name s "Check Manager" role s standard "" 2>&1)"
     case "$out" in 'ssuu "ok" '*) mg_std="$(echo "$out" | cut -d'"' -f4)" ;; esac
     [ -n "$mg_std" ] && ok "CreateProfile made the standard profile $mg_std" || { bad "CreateProfile Check Manager: $out"; return; }
     out="$(busctl --system call "$psvc" "$ppath" "$psvc" SwitchTo ss "$mg_std" "" 2>&1)"

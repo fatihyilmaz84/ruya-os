@@ -101,7 +101,7 @@ FocusScope {
     // pad, may make another. Wake mode has no Guest card (lead ruling, RUY-707: a temporary guest can never
     // be the active profile, so it cannot answer who takes over; guests join afterwards as usual).
     readonly property var entries: wakeMode ? cards
-        : cards.concat([{ kind: "guest", id: "", name: "", avatar: "", hasPin: false }])
+        : cards.concat([{ kind: "guest", id: "", name: "", tint: "", hasPin: false }])
     readonly property int guestIndex: wakeMode ? -1 : cards.length
 
     readonly property var padRecord: Input.devices.find(d => d.id === prompt.pad)
@@ -1136,14 +1136,12 @@ FocusScope {
             width: 120 * prompt.u
             height: width
             radius: width / 2
-            color: prompt.chosen ? prompt.chosen.avatar : Theme.glass
-            Text {
-                anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: prompt.chosen ? CapsText.initial(prompt.chosen.name) : ""
-                color: Theme.text
-                font.pixelSize: Theme.typeDisplay * prompt.u
-                font.weight: Theme.weightLight
+            color: prompt.chosen ? prompt.chosen.tint : Theme.glass
+            AvatarInitial {
+                objectName: "whosPlayingConfirmInitial"
+                name: prompt.chosen?.name ?? ""
+                onColor: !!prompt.chosen
+                font.pixelSize: Theme.typeDisplay * prompt.u // token-ok: the weight is AvatarInitial's
             }
         }
         Text {

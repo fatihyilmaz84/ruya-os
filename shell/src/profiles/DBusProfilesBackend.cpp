@@ -1,5 +1,8 @@
 #include "DBusProfilesBackend.h"
 
+#include "DBusValues.h"
+#include "ProfileRecords.h"
+
 #include <QDBusArgument>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -16,21 +19,6 @@ QDBusConnection chooseBus()
 {
     return qEnvironmentVariable("RUYA_DBUS") == QLatin1String("session") ? QDBusConnection::sessionBus()
                                                                           : QDBusConnection::systemBus();
-}
-
-QList<ProfileInfo> parseProfiles(const QDBusArgument &arg)
-{
-    QList<ProfileInfo> out;
-    arg.beginArray();
-    while (!arg.atEnd()) {
-        ProfileInfo p;
-        arg.beginStructure();
-        arg >> p.id >> p.name >> p.avatar >> p.role >> p.hasPin;
-        arg.endStructure();
-        out.append(p);
-    }
-    arg.endArray();
-    return out;
 }
 
 QList<GuestInfo> parseGuests(const QDBusArgument &arg)
@@ -78,7 +66,7 @@ void DBusProfilesBackend::refresh()
         if (!acceptList(request))
             return;
         emit availabilityChanged(true);
-        emit listed(parseProfiles(reply.arguments().constFirst().value<QDBusArgument>()));
+        emit listed(profilesOfRecords(ruya::dbus::parseDicts(reply.arguments().constFirst().value<QDBusArgument>())));
         fetchActive();
     });
     fetchGuests();
@@ -137,11 +125,11 @@ void DBusProfilesBackend::lock()
     m_bus.asyncCall(QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("Lock")));
 }
 
-void DBusProfilesBackend::createProfile(const QString &adminId, const QString &adminPin, const QString &name,
-                                        const QString &role, const QString &pin)
+void DBusProfilesBackend::createProfile(const QString &adminId, const QString &adminPin,
+                                        const QVariantMap &profile, const QString &pin)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("CreateProfile"));
-    msg << adminId << adminPin << name << role << pin;
+    msg << adminId << adminPin << profile << pin;
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
         w->deleteLater();
@@ -175,21 +163,15 @@ void DBusProfilesBackend::setPin(const QString &id, const QString &oldPin, const
     });
 }
 
-void DBusProfilesBackend::renameProfile(const QString &actorId, const QString &actorPin, const QString &id,
-                                        const QString &name)
+void DBusProfilesBackend::updateProfile(const QString &id, const QVariantMap &changes)
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("RenameProfile"));
-    msg << actorId << actorPin << id << name;
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("UpdateProfile"));
+    msg << id << changes;
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *w) {
         w->deleteLater();
-        QDBusPendingReply<QString, uint, uint> reply = *w;   // status, attempts_left, retry_after_secs
-        if (!reply.isValid()) {
-            emit renameFinished(id, QStringLiteral("failed"), 0, 0);
-            return;
-        }
         // The list refreshes via ProfilesChanged.
-        emit renameFinished(id, reply.argumentAt<0>(), int(reply.argumentAt<1>()), int(reply.argumentAt<2>()));
+        emit updateFinished(id, ruya::dbus::statusOf(w->reply(), 1));
     });
 }
 

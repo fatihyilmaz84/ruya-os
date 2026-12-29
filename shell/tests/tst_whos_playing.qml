@@ -1193,6 +1193,23 @@ Item {
 
         // ---- step "Join or Switch" ----------------------------------------------------------------------------
 
+        // 04 5.19: the letter on Ada's colour is the light ink, on Daylight too.
+        function test_the_letter_of_the_confirm_step_in_daylight() {
+            DeviceSettings.theme = "daylight"
+            try {
+                tryCompare(Theme, "mix", 1, 3000)
+                signIn()
+                askWith(host.dualSense)
+                keyClick(Qt.Key_Return)
+                tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
+                const letter = find("whosPlayingConfirmInitial")
+                compare(letter.text, "A")
+                verify(ThemeMath.contrast(letter.color, find("whosPlayingConfirmAvatar").color) >= 4.5, letter.color)
+            } finally {
+                DeviceSettings.theme = "dreamglass"
+            }
+        }
+
         function test_join_or_switch_back_returns_to_the_card() {
             signIn()
             askWith(host.dualSense)
@@ -1467,7 +1484,7 @@ Item {
             tryVerify(() => Input.devices.find(d => d.id === host.xbox).owner === "p1", 2000, "the sign-in taught the Xbox pad")
             // A third profile, so the owner is not also "the first profile without a pad" (Ada).
             const before = Profiles.profiles.length
-            Profiles.createProfile("p1", "1234", "Cem", "standard", "")
+            Profiles.createProfile("p1", "1234", { name: "Cem", role: "standard" }, "")
             tryVerify(() => Profiles.profiles.length === before + 1, 2000, "Cem was created")
             const cem = Profiles.profiles.find(p => p.name === "Cem").id
             rememberOnDualSense(cem)

@@ -9,7 +9,7 @@
 
 // In-memory stand-in for ruya-profiles. Mirrors the rules of services/ruya-profiles
 // (service.rs, lockout.rs): PIN format, name and role validation, the admin check for
-// CreateProfile, PIN rules for SetPin, and one lockout counter shared by every PIN check
+// CreateProfile, who may UpdateProfile and with what (its avatars: "robot" and "rocket"), PIN rules for SetPin, and one lockout counter shared by every PIN check
 // (5 free attempts, then 30 s doubling up to an hour). It is not the security
 // implementation. Seeded profiles: p1 "Player One" (admin, PIN 1234), p2 "Ada" (no PIN),
 // p3 "Sam" (role guest, no PIN). Temporary guests (RUY-125) follow the service too: only while a profile is signed
@@ -29,11 +29,10 @@ public:
     int pendingReplies() const { return m_pending; }
     void switchTo(const QString &id, const QString &pin) override;
     void lock() override;
-    void createProfile(const QString &adminId, const QString &adminPin, const QString &name,
-                       const QString &role, const QString &pin) override;
+    void createProfile(const QString &adminId, const QString &adminPin, const QVariantMap &profile,
+                       const QString &pin) override;
     void setPin(const QString &id, const QString &oldPin, const QString &newPin) override;
-    void renameProfile(const QString &actorId, const QString &actorPin, const QString &id,
-                       const QString &name) override;
+    void updateProfile(const QString &id, const QVariantMap &changes) override;
     void deleteProfile(const QString &adminId, const QString &adminPin, const QString &id) override;
     void verifyAdmin(int tryId, const QString &adminId, const QString &adminPin) override;
     void askAdminLockout(const QString &adminId) override;
@@ -46,6 +45,8 @@ public:
     void resetForTests(bool empty);
     // Tests: the profile has another role, and the list is told again.
     void setRole(const QString &id, const QString &role);
+    // Tests: the profile has another name (no rule is asked), and the list is told again.
+    void setName(const QString &id, const QString &name);
     // Tests: while held, the answers to PIN tries wait; answerHeldTry gives one of them, in any order.
     void setHoldTries(bool hold) { m_holdTries = hold; }
     void answerHeldTry(int tryId);
@@ -75,6 +76,10 @@ private:
     void answerTry(int tryId, std::function<void()> answer);
     void refreshAfter(int ms);
     Entry *find(const QString &id);
+    // What CreateProfile and UpdateProfile set (service.rs::Choices): `fields` over `info`, or false.
+    static bool applyChoices(const QVariantMap &fields, ProfileInfo &info);
+    // Another kept profile than `id` has this name, whatever the case.
+    bool nameTaken(const QString &name, const QString &id) const;
     // The single place PINs are checked; every failure counts towards lockout.
     Outcome authenticate(const QString &id, const QString &pin);
     void publishList();

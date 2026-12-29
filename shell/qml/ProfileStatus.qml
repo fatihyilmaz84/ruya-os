@@ -5,7 +5,8 @@ import QtQuick
 // Settings -> Profiles and the first-boot setup.
 QtObject {
     // The sentence of a status the player can act on; "" for `failed` and any status not listed.
-    function known(status, attemptsLeft, retryAfterSecs) {
+    // `name` is the name that was asked for: only "name-taken" says it.
+    function known(status, attemptsLeft, retryAfterSecs, name) {
         switch (status) {
         case "wrong-pin":
             return attemptsLeft > 0 ? qsTr("Wrong PIN. %n attempt(s) left.", "", attemptsLeft) : qsTr("Wrong PIN.")
@@ -18,6 +19,8 @@ QtObject {
             return qsTr("That profile no longer exists.")
         case "invalid":
             return qsTr("That isn't allowed. Check the name and the PIN (4 to 6 digits).")
+        case "name-taken":
+            return name ? qsTr("Someone here is already called %1.").arg(name) : ""
         case "not-allowed":
             return qsTr("Only an admin can do that.")
         default:
@@ -25,8 +28,8 @@ QtObject {
         }
     }
 
-    function describe(status, attemptsLeft, retryAfterSecs) {
-        return known(status, attemptsLeft, retryAfterSecs) || qsTr("Something went wrong. Please try again.")
+    function describe(status, attemptsLeft, retryAfterSecs, name) {
+        return known(status, attemptsLeft, retryAfterSecs, name) || qsTr("Something went wrong. Please try again.")
     }
 
     // A CreateProfile that did not make the profile (RUY-1347): `failed` and any other status

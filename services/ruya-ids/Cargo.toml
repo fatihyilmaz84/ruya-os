@@ -7,3 +7,6 @@ license.workspace = true
 rust-version.workspace = true
 
 # No dependencies: pure rules, so every service (and a static program) can link it.
+
+[dev-dependencies]
+regex = "1"  # Unicode's character data, to check the tables of `chars`

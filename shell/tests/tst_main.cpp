@@ -10,6 +10,7 @@
 #include "KitUiWriter.h"
 #include "LibraryItemRecord.h"
 #include "PlayInfoRecord.h"
+#include "ProfileRecords.h"
 #include "PlatformBackend.h"
 #include "RuyaKit.h"
 #include "ServicesChoice.h"
@@ -337,6 +338,28 @@ static QString checkServicesChoice()
 #endif
     qputenv("RUYA_SERVICES", before);
     return problem.trimmed();
+}
+
+// What DBusProfilesBackend makes of ListProfiles (RUY-74): QtDBus runs only on Linux, so the records are read by a pure
+// function checked here. Returns "" or what went wrong; tst_profile_admin.qml asserts it (`profileRecordsCheck`).
+static QString checkProfileRecords()
+{
+    const auto record = [](const QVariant &id, const QVariant &role) {
+        return QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("role"), role}};
+    };
+    const QList<ProfileInfo> read = profilesOfRecords(
+            {record(QStringLiteral("p1"), QStringLiteral("admin")), record(QString(), QStringLiteral("standard")),
+             record(QStringLiteral("p 2"), QStringLiteral("standard")),
+             record(QStringLiteral("../root"), QStringLiteral("standard")),
+             record(QStringLiteral("p3"), QStringLiteral("owner")), record(QStringLiteral("p4"), QString()),
+             record(6u, QStringLiteral("admin")), QVariantMap{{QStringLiteral("role"), QStringLiteral("admin")}},
+             record(QStringLiteral("p5"), QStringLiteral("guest"))});
+    QStringList ids;
+    for (const ProfileInfo &p : read)
+        ids.append(p.id);
+    if (ids != QStringList{QStringLiteral("p1"), QStringLiteral("p5")})
+        return QStringLiteral("read ") + ids.join(QLatin1Char(','));
+    return read.first().hasPin ? QString() : QStringLiteral("without has_pin no PIN is asked for");
 }
 
 // The filter GameData1 CountEntries gets (RUY-1724): `ids` and `sha1s` leave as string lists (`as`:
@@ -1125,6 +1148,7 @@ public slots:
         static const QString servicesChoice = checkServicesChoice();
         engine->rootContext()->setContextProperty(QStringLiteral("servicesChoice"), servicesChoice);
         static const QString gameDataFilter = checkGameDataFilter();
+        engine->rootContext()->setContextProperty(QStringLiteral("profileRecordsCheck"), checkProfileRecords());
         engine->rootContext()->setContextProperty(QStringLiteral("gameDataFilterCheck"), gameDataFilter);
         static const QString importCheck = checkGameDataImport();
         engine->rootContext()->setContextProperty(QStringLiteral("gameDataImportCheck"), importCheck);

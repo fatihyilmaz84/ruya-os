@@ -20,7 +20,6 @@ Item {
 
     SignalSpy { id: joinSpy; target: Input; signalName: "joinFinished" }
     SignalSpy { id: guestSpy; target: Profiles; signalName: "guestCreated" }
-    SignalSpy { id: renameSpy; target: Profiles; signalName: "renameFinished" }
     TextMetrics {
         id: homeWord
         text: "Ana ekran"
@@ -88,9 +87,7 @@ Item {
         }
 
         function rename(name) {
-            const before = renameSpy.count
-            Profiles.renameProfile("p1", "1234", "p2", name)
-            tryCompare(renameSpy, "count", before + 1)
+            Profiles.mockSetName("p2", name)
             tryVerify(() => Profiles.active.name === name)
         }
 

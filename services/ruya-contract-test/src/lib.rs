@@ -994,6 +994,8 @@ mod tests {
                 "Platform1.xml VersionSlot",
                 "Play1.xml Inspect",
                 "Play1.xml Job",
+                "Profiles1.xml Look",
+                "Profiles1.xml Profile",
                 "Saves1.xml App",
                 "Saves1.xml Game",
                 "Saves1.xml Job",

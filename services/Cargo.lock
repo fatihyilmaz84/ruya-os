@@ -1502,6 +1502,9 @@ dependencies = [
 [[package]]
 name = "ruya-ids"
 version = "0.1.0"
+dependencies = [
+ "regex",
+]
 
 [[package]]
 name = "ruya-inputd"
@@ -1568,6 +1571,17 @@ dependencies = [
 [[package]]
 name = "ruya-lock-walk"
 version = "0.1.0"
+
+[[package]]
+name = "ruya-looks"
+version = "0.1.0"
+dependencies = [
+ "ruya-contract-test",
+ "ruya-fs",
+ "serde",
+ "tempfile",
+ "toml 0.8.23",
+]
 
 [[package]]
 name = "ruya-notifications"
@@ -1748,10 +1762,12 @@ dependencies = [
  "ruya-bus",
  "ruya-contract-test",
  "ruya-ids",
+ "ruya-looks",
  "ruya-users",
  "serde",
  "tempfile",
  "toml 0.8.23",
+ "unicode-normalization",
  "zbus",
 ]
 

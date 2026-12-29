@@ -44,7 +44,8 @@ qt_add_qml_module(ruyashell
     OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/RuyaShell   # lets qmllint resolve the module
     IMPORTS RuyaKit   # every `import RuyaShell` sees RuyaKit's types too
     SOURCES
-        src/profiles/ProfilesAnswers.h src/profiles/ProfilesBackend.h
+        src/profiles/ProfilesAnswers.h src/profiles/ProfilesBackend.h src/profiles/ProfileColors.h
+        src/profiles/ProfileRecords.h
         src/profiles/MockProfilesBackend.h src/profiles/MockProfilesBackend.cpp
         src/profiles/DBusProfilesBackend.h src/profiles/DBusProfilesBackend.cpp
         src/profiles/Profiles.h src/profiles/Profiles.cpp
@@ -203,6 +204,7 @@ qt_add_qml_module(ruyashell
         qml/SignerSheet.qml
         qml/PermissionList.qml
         qml/TrailerPlayer.qml
+        qml/AvatarInitial.qml
         qml/PlayerChip.qml
         qml/Backdrop.qml
         qml/WallpaperLayer.qml
@@ -478,7 +480,7 @@ if(RUYA_BUILD_TESTS)
     qt_add_executable(tst_ruyashell tests/tst_main.cpp tests/TestKitUiFs.h)
     # Network: the local HTTP server behind the shell's art fetcher test (RUY-1480, tst_art_fetch.qml). Multimedia: PlayerSound.h.
     target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::Multimedia Qt6::QuickTest ruyashellplugin ruyakitplugin RuyaKitTestSupport RuyaKitCues)
-    target_include_directories(tst_ruyashell PRIVATE src/sound src/settings src/kithost src/gamedata src/platform src/common src/audio src/library src/play src/store kit/src kit/tests)   # CueWav.h, FakeSoundServer.h (kit/tests); the theme-persistence check; ShellKit, KitUiWriter, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h, LibraryItemRecord.h, PlayInfoRecord.h); UserAcl.h; Audio.h (the ui sound gain's clamp, RUY-1794)
+    target_include_directories(tst_ruyashell PRIVATE src/sound src/settings src/kithost src/gamedata src/platform src/common src/audio src/library src/play src/store src/profiles kit/src kit/tests)   # CueWav.h, FakeSoundServer.h (kit/tests); the theme-persistence check; ShellKit, KitUiWriter, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h, LibraryItemRecord.h, PlayInfoRecord.h); UserAcl.h; ProfileRecords.h; Audio.h (the ui sound gain's clamp, RUY-1794)
     target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests"
         RUYA_DBUS_API_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../api/dbus")
     add_test(NAME qml COMMAND tst_ruyashell)

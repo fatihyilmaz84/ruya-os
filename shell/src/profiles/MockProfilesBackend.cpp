@@ -1,5 +1,9 @@
 #include "MockProfilesBackend.h"
 
+#include "ProfileRecords.h"
+
+#include "ProfileColors.h"
+
 #include <QChar>
 #include <QTimer>
 
@@ -10,12 +14,11 @@ constexpr int FreeAttempts = 5;
 constexpr int FirstLockoutSecs = 30;
 constexpr int MaxLockoutSecs = 3600;
 constexpr int MaxNameChars = 32;
+constexpr int MaxPlayerNameChars = 16;
 constexpr int MaxGuests = 3; // service.rs MAX_GUESTS
 
-const QStringList AvatarColours = {
-    QStringLiteral("#3a5bd9"), QStringLiteral("#d9483a"), QStringLiteral("#2fa37a"),
-    QStringLiteral("#7a5bd9"), QStringLiteral("#d99a3a"), QStringLiteral("#3aa7d9"),
-};
+// Stand-ins: the image's set comes with its pictures (RUY-2359).
+const QStringList MockAvatars = {QStringLiteral("robot"), QStringLiteral("rocket")};
 
 // 4-6 ASCII digits (pin.rs::is_valid).
 bool isValidPin(const QString &pin)
@@ -25,19 +28,65 @@ bool isValidPin(const QString &pin)
     return std::all_of(pin.cbegin(), pin.cend(), [](QChar c) { return c >= QLatin1Char('0') && c <= QLatin1Char('9'); });
 }
 
-bool isValidRole(const QString &role)
+// The joiners and the variation selectors, which shape what stands next to them (service.rs::is_joiner).
+bool isJoiner(uint c)
 {
-    return role == QLatin1String("admin") || role == QLatin1String("standard") || role == QLatin1String("guest");
+    return c == 0x200c || c == 0x200d || c == 0xfe0e || c == 0xfe0f;
 }
 
-// Trimmed name, 1-32 characters, no control characters (service.rs::create_profile).
-bool isValidName(const QString &trimmed)
+// A character without a picture (ruya-ids chars.rs: INVISIBLE, the blanks that are no space, and the variation
+// selectors but the two of an emoji).
+bool showsNothing(uint c)
+{
+    static constexpr uint ranges[][2] = {
+        {0x00ad, 0x00ad}, {0x034f, 0x034f}, {0x115f, 0x1160}, {0x17b4, 0x17b5}, {0x180b, 0x180f}, {0x200b, 0x200b},
+        {0x2060, 0x2065}, {0x206a, 0x206f}, {0x2800, 0x2800}, {0x3164, 0x3164}, {0xfe00, 0xfe0d}, {0xfeff, 0xfeff},
+        {0xffa0, 0xffa0}, {0xfff0, 0xfffc}, {0x13430, 0x1343f}, {0x13441, 0x13442}, {0x1bca0, 0x1bca3},
+        {0x1d159, 0x1d159}, {0x1d173, 0x1d17a}, {0xe0000, 0xe0fff}};
+    return std::any_of(std::begin(ranges), std::end(ranges), [c](const uint (&r)[2]) { return c >= r[0] && c <= r[1]; });
+}
+
+// A trimmed name of min to max characters: no control character, none that sets a direction or shows nothing, no
+// line or paragraph separator, no private use one, and not only blanks, marks and joiners (service.rs::person_name).
+bool isValidName(const QString &trimmed, int min, int max)
 {
     const QList<uint> chars = trimmed.toUcs4();
-    if (chars.isEmpty() || chars.size() > MaxNameChars)
+    if (chars.size() < min || chars.size() > max)
         return false;
-    return std::none_of(chars.cbegin(), chars.cend(),
-                        [](uint c) { return QChar::category(c) == QChar::Other_Control; });
+    if (!chars.isEmpty()
+        && std::all_of(chars.cbegin(), chars.cend(),
+                       [](uint c) { return QChar::isSpace(c) || QChar::isMark(c) || isJoiner(c); }))
+        return false;
+    return std::none_of(chars.cbegin(), chars.cend(), [](uint c) {
+        return QChar::category(c) == QChar::Other_Control || QChar::category(c) == QChar::Other_PrivateUse
+                || QChar::isNonCharacter(c) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)
+                || c == 0x2028 || c == 0x2029 || c == 0x200e || c == 0x200f || c == 0x061c || showsNothing(c);
+    });
+}
+
+// What two names that differ in case only have in common; the dotted and the dotless i are one letter
+// (service.rs::caseless).
+QString caseless(const QString &name)
+{
+    QString seen = name;
+    seen.removeIf([](QChar c) { return isJoiner(c.unicode()); });
+    return seen.trimmed().toUpper().replace(QChar(0x0130), QLatin1Char('I')).toLower();
+}
+
+// The first of `all` nobody has, else the first: the service takes one at random, and a mock that did would
+// change every picture of a test.
+QString firstFree(const QStringList &all, const QStringList &used)
+{
+    const auto free = std::find_if(all.cbegin(), all.cend(), [&](const QString &id) { return !used.contains(id); });
+    return free == all.cend() ? all.constFirst() : *free;
+}
+
+QStringList colorIds()
+{
+    QStringList ids;
+    for (const ruya::ProfileColor &c : ruya::ProfileColors)
+        ids.append(QLatin1String(c.id));
+    return ids;
 }
 
 // 5th failure -> 30 s, 6th -> 60 s, 7th -> 120 s ... capped at an hour (lockout.rs).
@@ -60,11 +109,20 @@ MockProfilesBackend::MockProfilesBackend(QObject *parent)
 
 void MockProfilesBackend::seed()
 {
+    const auto person = [](const char *id, const char *name, const char *color, const char *role, const char *pin) {
+        Entry e;
+        e.info.id = QLatin1String(id);
+        e.info.name = QLatin1String(name);
+        e.info.color = QLatin1String(color);
+        e.info.role = QLatin1String(role);
+        e.pin = QLatin1String(pin);
+        e.info.hasPin = !e.pin.isEmpty();
+        return e;
+    };
     m_entries = {
-        {{QStringLiteral("p1"), QStringLiteral("Player One"), QStringLiteral("#3a5bd9"), QStringLiteral("admin"), true},
-         QStringLiteral("1234")},
-        {{QStringLiteral("p2"), QStringLiteral("Ada"), QStringLiteral("#d9483a"), QStringLiteral("standard"), false}, {}},
-        {{QStringLiteral("p3"), QStringLiteral("Sam"), QStringLiteral("#5a6478"), QStringLiteral("guest"), false}, {}},
+        person("p1", "Player One", "blue", "admin", "1234"),
+        person("p2", "Ada", "red", "standard", ""),
+        person("p3", "Sam", "teal", "guest", ""),
     };
     m_nextId = 4;
 }
@@ -73,6 +131,34 @@ MockProfilesBackend::Entry *MockProfilesBackend::find(const QString &id)
 {
     auto it = std::find_if(m_entries.begin(), m_entries.end(), [&](const Entry &e) { return e.info.id == id; });
     return it == m_entries.end() ? nullptr : &*it;
+}
+
+bool MockProfilesBackend::applyChoices(const QVariantMap &fields, ProfileInfo &info)
+{
+    for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
+        const QString &key = it.key();
+        const QString value = it.value().toString();
+        if (it.value().typeId() != QMetaType::QString)
+            return false;
+        if (key == QLatin1String("name") && isValidName(value.trimmed(), 1, MaxNameChars))
+            info.name = value.trimmed();
+        else if (key == QLatin1String("player_name") && isValidName(value.trimmed(), 0, MaxPlayerNameChars))
+            info.playerName = value.trimmed();
+        else if (key == QLatin1String("avatar") && (value.isEmpty() || MockAvatars.contains(value)))
+            info.avatar = value;
+        else if (key == QLatin1String("color") && ruya::isProfileColor(value))
+            info.color = value;
+        else
+            return false;
+    }
+    return true;
+}
+
+bool MockProfilesBackend::nameTaken(const QString &name, const QString &id) const
+{
+    const QString wanted = caseless(name);
+    return std::any_of(m_entries.cbegin(), m_entries.cend(),
+                       [&](const Entry &e) { return e.info.id != id && caseless(e.info.name) == wanted; });
 }
 
 void MockProfilesBackend::refresh()
@@ -214,8 +300,8 @@ void MockProfilesBackend::lock()
     });
 }
 
-void MockProfilesBackend::createProfile(const QString &adminId, const QString &adminPin, const QString &name,
-                                        const QString &role, const QString &pin)
+void MockProfilesBackend::createProfile(const QString &adminId, const QString &adminPin,
+                                        const QVariantMap &profile, const QString &pin)
 {
     auto reply = [this](const QString &status, const QString &id = {}, int attemptsLeft = 0, int retryAfterSecs = 0) {
         QTimer::singleShot(0, this, [this, status, id, attemptsLeft, retryAfterSecs] {
@@ -227,14 +313,17 @@ void MockProfilesBackend::createProfile(const QString &adminId, const QString &a
     if (guestCallFails(QStringLiteral("createProfile")))
         return reply(m_guestFailStatus);
     const bool firstBoot = m_entries.isEmpty();
+    QVariantMap fields = profile;
+    const QString role = fields.take(QStringLiteral("role")).toString();
     if (!isValidRole(role))
         return reply(QStringLiteral("invalid"));
     // RUY-716: no new kept guests (temporary guests come from "Who's playing?"). Before the name
     // check, in the service's order (RUY-728): a blank name with role guest is not-allowed.
     if (role == QLatin1String("guest"))
         return reply(QStringLiteral("not-allowed"));
-    const QString trimmed = name.trimmed();
-    if (!isValidName(trimmed))
+    Entry created;
+    created.info.role = role;
+    if (!applyChoices(fields, created.info) || created.info.name.isEmpty())
         return reply(QStringLiteral("invalid"));
     // Admins must have a PIN; others may.
     bool pinOk = false;
@@ -257,9 +346,21 @@ void MockProfilesBackend::createProfile(const QString &adminId, const QString &a
             return reply(auth.status, {}, auth.attemptsLeft, auth.retryAfterSecs);
     }
 
-    Entry created;
-    created.info = {QStringLiteral("p%1").arg(m_nextId++), trimmed, AvatarColours.at(int(m_entries.size()) % AvatarColours.size()),
-                    role, !pin.isEmpty()};
+    if (nameTaken(created.info.name, QString()))
+        return reply(QStringLiteral("name-taken"));
+
+    QStringList avatars;
+    QStringList colors;
+    for (const Entry &e : std::as_const(m_entries)) {
+        avatars.append(e.info.avatar);
+        colors.append(e.info.color);
+    }
+    if (!fields.contains(QStringLiteral("avatar")))
+        created.info.avatar = firstFree(MockAvatars, avatars);
+    if (!fields.contains(QStringLiteral("color")))
+        created.info.color = firstFree(colorIds(), colors);
+    created.info.id = QStringLiteral("p%1").arg(m_nextId++);
+    created.info.hasPin = !pin.isEmpty();
     created.pin = pin;
     const QString id = created.info.id;
     m_entries.append(created);
@@ -309,32 +410,39 @@ void MockProfilesBackend::setRole(const QString &id, const QString &role)
     }
 }
 
-void MockProfilesBackend::renameProfile(const QString &actorId, const QString &actorPin, const QString &id,
-                                        const QString &name)
+void MockProfilesBackend::setName(const QString &id, const QString &name)
 {
-    auto reply = [this, id](const QString &status, int attemptsLeft = 0, int retryAfterSecs = 0) {
-        QTimer::singleShot(0, this, [this, id, status, attemptsLeft, retryAfterSecs] {
+    if (Entry *entry = find(id)) {
+        entry->info.name = name;
+        publishList();
+    }
+}
+
+void MockProfilesBackend::updateProfile(const QString &id, const QVariantMap &changes)
+{
+    auto reply = [this, id](const QString &status) {
+        QTimer::singleShot(0, this, [this, id, status] {
             if (status == QLatin1String("ok"))
                 publishList();
-            emit renameFinished(id, status, attemptsLeft, retryAfterSecs);
+            emit updateFinished(id, status);
         });
     };
 
-    if (isGuest(id) || isGuest(actorId))
+    // The active profile asks, whoever calls (service.rs::update_profile).
+    const Entry *actor = find(m_active);
+    const bool admin = actor && actor->info.role == QLatin1String("admin");
+    const bool itself = actor && actor->info.role == QLatin1String("standard") && m_active == id;
+    if (isGuest(id) || !(admin || itself))
         return reply(QStringLiteral("not-allowed"));
     Entry *target = find(id);
     if (!target)
         return reply(QStringLiteral("unknown-profile"));
-    const QString trimmed = name.trimmed();
-    if (!isValidName(trimmed))
+    ProfileInfo changed = target->info;
+    if (changes.isEmpty() || !applyChoices(changes, changed))
         return reply(QStringLiteral("invalid"));
-    const Entry *actor = find(actorId);
-    if (!actor || (actor->info.role != QLatin1String("admin") && actorId != id))
-        return reply(QStringLiteral("not-allowed"));
-    const Outcome auth = authenticate(actorId, actorPin);
-    if (auth.status != QLatin1String("ok"))
-        return reply(auth.status, auth.attemptsLeft, auth.retryAfterSecs);
-    target->info.name = trimmed;
+    if (changes.contains(QStringLiteral("name")) && nameTaken(changed.name, id))
+        return reply(QStringLiteral("name-taken"));
+    target->info = changed;
     reply(QStringLiteral("ok"));
 }
 
@@ -452,7 +560,8 @@ void MockProfilesBackend::createGuest()
         ++number;
     GuestInfo guest;
     guest.id = QStringLiteral("p%1").arg(m_nextId++);
-    guest.avatar = AvatarColours.at(int(m_entries.size() + number - 1) % AvatarColours.size());
+    const QStringList colors = colorIds();
+    guest.avatar = ruya::profileColorValue(colors.at(int(m_entries.size() + number - 1) % colors.size()));
     guest.number = number;
     m_guests.append(guest);
     reply(QStringLiteral("ok"), guest.id, number);

@@ -254,6 +254,19 @@ fn refuse(path: &Path, what: &str) -> io::Error {
 /// The longest file name, in bytes (Linux's `NAME_MAX`).
 pub const MAX_FILE_NAME: usize = 255;
 
+/// The text of the file at `path` (a regular file, never through a link, at most `limit` bytes): a
+/// catalogue the image ships. The error names the file.
+pub fn read_text(path: &Path, limit: u64) -> Result<String, String> {
+    let shown = path.display();
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(format!("{shown}: not a file path"));
+    };
+    let bytes = Dir::open(dir)
+        .and_then(|d| d.read(Path::new(name), limit))
+        .map_err(|e| format!("{shown}: {e}"))?;
+    String::from_utf8(bytes).map_err(|_| format!("{shown}: not UTF-8"))
+}
+
 /// A plain file name that someone else gave (a volume file, a ROM member): not empty, at most
 /// [`MAX_FILE_NAME`] bytes, no `/` or `\`, no NUL or other control character, and not starting
 /// with `.` (so never `.` or `..`, and nothing hidden). The one rule (RUY-1153).

@@ -11,14 +11,19 @@ now() { r 'date +%s'; }
 # The signed-in profile id ("" when nobody is).
 active() { r "$BUS get-property org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ActiveProfile" | sed -n 's/^s "\(.*\)"/\1/p'; }
 
+# The Profile records of ListProfiles as JSON, one per line; id_of < records: their ids.
+profile_records() { r "$BUS --json=short call org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ListProfiles" | sed 's/}},{/}}\n{/g'; }
+id_of() { sed -n 's/.*"id":{"type":"s","data":"\([^"]*\)".*/\1/p'; }
+no_pin='"has_pin":{"type":"b","data":false}'
+
 # Signs a profile in over D-Bus: the first one with RUYA_PIN, else the first one with no PIN.
 signin() {
     local id pin
     if [ -n "${RUYA_PIN:-}" ]; then
-        id=$(r "$BUS --json=short call org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ListProfiles" | grep -o '\["[^"]*"' | head -1 | tr -d '[""')
+        id=$(profile_records | id_of | head -1)
         pin="$RUYA_PIN"
     else
-        id=$(r "$BUS --json=short call org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ListProfiles" | grep -o '\["[^"]*","[^"]*","[^"]*","[^"]*",false' | head -1 | cut -d'"' -f2)
+        id=$(profile_records | grep -F "$no_pin" | id_of | head -1)
         pin=""
     fi
     [ -n "$id" ] || return 1
@@ -30,7 +35,7 @@ signin() {
 can_sign_in_again() {
     local id
     id="$(active)"
-    r "$BUS --json=short call org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ListProfiles" | grep -q "\[\"$id\",\"[^\"]*\",\"[^\"]*\",\"[^\"]*\",false" && return 0
+    profile_records | grep -F "$no_pin" | id_of | grep -qx "$id" && return 0
     [ -n "${RUYA_PIN:-}" ] && r "$BUS call org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 VerifyPin ss $id $(printf %q "$RUYA_PIN")" | grep -q '"ok"'
 }
 

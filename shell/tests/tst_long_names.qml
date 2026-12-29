@@ -49,8 +49,8 @@ Item {
         }
 
         function cleanup() {
-            Profiles.renameProfile("p1", "1234", "p1", "Player One")
-            Profiles.renameProfile("p1", "1234", "p2", "Ada")
+            Profiles.mockSetName("p1", "Player One")
+            Profiles.mockSetName("p2", "Ada")
             tryVerify(() => Profiles.profiles.some(p => p.id === "p2" && p.name === "Ada")
                       && Profiles.profiles.some(p => p.id === "p1" && p.name === "Player One"))
             DeviceSettings.wallpaper = ""
@@ -61,8 +61,8 @@ Item {
         }
 
         function renameBoth() {
-            Profiles.renameProfile("p1", "1234", "p1", tc.longA)
-            Profiles.renameProfile("p1", "1234", "p2", tc.longB)
+            Profiles.mockSetName("p1", tc.longA)
+            Profiles.mockSetName("p2", tc.longB)
             tryVerify(() => Profiles.profiles.some(p => p.id === "p1" && p.name === tc.longA)
                       && Profiles.profiles.some(p => p.id === "p2" && p.name === tc.longB))
         }
@@ -125,7 +125,7 @@ Item {
             verify(name.width <= cap + 0.5, "the status name is " + name.width + ", the cap " + cap)
             verify(name.truncated, "the status name ends in an ellipsis")
             // A short name still gets its full width.
-            Profiles.renameProfile("p1", "1234", "p2", "Ada")
+            Profiles.mockSetName("p2", "Ada")
             tryCompare(name, "text", "Ada")
             compare(name.width, name.implicitWidth)
             verify(!name.truncated)
@@ -148,7 +148,7 @@ Item {
             keyClick(Qt.Key_Escape)
             tryVerify(() => find("profileList").activeFocus, 2000)
             const widest = "W".repeat(32)
-            Profiles.renameProfile("p1", "1234", "p1", widest)
+            Profiles.mockSetName("p1", widest)
             tryVerify(() => Profiles.profiles.some(p => p.name === widest))
             find("profileList").currentIndex = 0
             keyClick(Qt.Key_Return)

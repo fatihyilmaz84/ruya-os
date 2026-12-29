@@ -174,7 +174,7 @@ check_ui_app() {
 
     echo "--- profile B: the profile list is refreshed, A's folder stays A's and the same"
     ino1="$(stat -c %i "$folder" 2>&1)"
-    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$pid" "$admin_pin" "Check Kit" standard "" 2>&1)"
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$pid" "$admin_pin" 2 name s "Check Kit" role s standard "" 2>&1)"
     case "$out" in 'ssuu "ok" '*) k_b="$(echo "$out" | cut -d'"' -f4)" ;; esac
     [ -n "$k_b" ] && ok "CreateProfile made profile B, $k_b" || { bad "CreateProfile Check Kit: $out"; return; }
     bu="ruya-$k_b"
@@ -394,7 +394,7 @@ case "$mode" in
 clean)
     if signed_in >/dev/null 2>&1; then
         stop_all "$image_app"
-        for b in $(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>/dev/null | grep -oE '"p[0-9a-z]*" "Check Kit"' | cut -d'"' -f2); do
+        for b in $(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>/dev/null | grep -oE '"id" s "p[0-9a-z]*" "name" s "Check Kit"' | cut -d'"' -f4); do
             busctl --system call "$psvc" "$ppath" "$psvc" DeleteProfile sss "$pid" "$admin_pin" "$b" >/dev/null 2>&1
         done
         [ -f "$kwork/ui.json.orig" ] && k_orig=yes && ui_restore

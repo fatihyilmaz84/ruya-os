@@ -4,7 +4,7 @@ import RuyaShell
 
 // Settings -> Manage profiles (T-315, admins only): who exists, a page for each other profile with
 // Rename / Delete (RUY-715), Add profile. Everything goes through org.ruyaos.Profiles1
-// (Profiles.createProfile / renameProfile / deleteProfile). Your own name and PIN are in
+// (Profiles.createProfile / updateProfile / deleteProfile). Your own name and PIN are in
 // MyProfilePane.qml; the shared parts (PIN pad, rename/delete flow, focus return) in ProfilePaneBase.qml.
 //
 // Accept on another profile's row (a page row) opens its page, ManagedProfilePage (profileRequested);
@@ -139,7 +139,7 @@ ProfilePaneBase {
                 pane.ensureFocusedVisible()
             } else {
                 Sfx.back()
-                pane.report(pane.describe(status, attemptsLeft, retryAfterSecs), true)
+                pane.report(pane.describe(status, attemptsLeft, retryAfterSecs, addFlow.name), true)
             }
         }
     }
@@ -155,7 +155,7 @@ ProfilePaneBase {
             // Another profile opens its page; your own is under My profile (so this row opens nothing).
             kind: modelData.id === Profiles.activeProfile ? "item" : "page"
             u: pane.u
-            swatch: modelData.avatar
+            swatch: modelData.tint
             label: modelData.name
             onActivated: {
                 if (modelData.id === Profiles.activeProfile)

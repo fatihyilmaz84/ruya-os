@@ -8,8 +8,10 @@ rust-version.workspace = true
 
 [dependencies]
 ruya-ids = { path = "../ruya-ids" }  # the one profile-id rule and profile user name (RUY-1008)
+ruya-looks = { path = "../ruya-looks" }  # the avatars and colours a profile can have (RUY-74)
 ruya-accounts = { path = "../ruya-accounts" }  # the accounts helper's request grammar and user rules (ADR-049)
 ruya-users = { path = "../ruya-users" }  # id_in_use and the store's owner in-process (getpwuid_r, getgrgid_r), no getent (ADR-049)
+unicode-normalization = "0.1"  # which characters are marks, for the name rule (already in the tree)
 argon2 = "0.5"
 password-hash = { version = "0.5", features = ["getrandom"] }  # OsRng for salts
 serde = { version = "1", features = ["derive"] }

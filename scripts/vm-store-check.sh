@@ -54,9 +54,10 @@ as_shell() { runuser -u ruya-shell -- "$@"; }
 # service asks the same to decide whether the shell's call comes from an admin.
 active_role() {
     active="$(busctl --system get-property org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ActiveProfile 2>/dev/null | sed -n 's/^s "\(.*\)"$/\1/p')"
-    plist="$(busctl --system call org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ListProfiles 2>/dev/null)"
-    role=""
-    [ -n "$active" ] && role="$(echo "$plist" | grep -o "\"$active\" \"[^\"]*\" \"[^\"]*\" \"[a-z]*\"" | grep -o '"[a-z]*"$' | tr -d '"')"
+    role="$(busctl --system --json=short call org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ListProfiles 2>/dev/null |
+        python3 -c 'import json, sys
+for r in json.load(sys.stdin)["data"][0]:
+    if r["id"]["data"] == sys.argv[1]: print(r["role"]["data"])' "$active" 2>/dev/null | tr -d '\r')"
 }
 
 build_repo() {

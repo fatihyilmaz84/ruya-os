@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use futures_lite::future::block_on;
 use ruya_bus::args::session_or_end;
 use ruya_bus::Instance;
+use ruya_looks::{Looks, LOOKS_FILE};
 use ruya_profiles::accounts::NoAccounts;
 use ruya_profiles::dbus::{DynAccounts, ProfilesIface, BUS_NAME, OBJECT_PATH};
 use ruya_profiles::service::ProfileService;
@@ -37,6 +38,16 @@ fn system_accounts(session: bool) -> DynAccounts {
     Box::new(NoAccounts)
 }
 
+/// The image's catalogue of avatars and colours; RUYA_LOOKS_FILE (development) names another. Without
+/// one everybody still signs in: nothing can be chosen, and what is stored stays as it is.
+fn looks() -> Looks {
+    let path = std::env::var_os("RUYA_LOOKS_FILE").unwrap_or_else(|| LOOKS_FILE.into());
+    Looks::read(Path::new(&path)).unwrap_or_else(|err| {
+        eprintln!("ruya-profiles: no avatars or colours to choose from: {err}");
+        Looks::default()
+    })
+}
+
 fn run(session: bool) -> Result<(), Box<dyn Error>> {
     // Before the store is read: no peer reaches it through /proc/<pid>/root (RUY-1130).
     ruya_profiles::process::refuse_peer_access()?;
@@ -54,7 +65,11 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
         store.profiles().len(),
         store.path().display()
     );
-    let iface = ProfilesIface::new(ProfileService::new(store, system_accounts(session)));
+    let iface = ProfilesIface::new(ProfileService::new(
+        store,
+        system_accounts(session),
+        looks(),
+    ));
 
     block_on(async {
         instance.serve_at(OBJECT_PATH, iface).await?;

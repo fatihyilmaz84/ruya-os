@@ -31,18 +31,15 @@ Item {
         width: Theme.avatarSize * card.u
         height: width
         radius: width / 2
-        color: card.isGuest ? Theme.glass : card.modelData.avatar
+        color: card.isGuest ? Theme.glass : card.modelData.tint
         border.width: card.focused ? 6 * card.u : card.isGuest ? 1 : 0 // token-ok: 1 px hairline, 04 §5
         border.color: card.focused ? Theme.focusRing : Theme.glassBorder
 
-        Text {
+        AvatarInitial {
             objectName: "profileCardInitial"
-            anchors.centerIn: parent
-            textFormat: Text.PlainText
-            text: CapsText.initial(card.shownName)
-            color: Theme.text
-            font.pixelSize: Theme.typeHero * card.u
-            font.weight: Theme.weightLight
+            name: card.shownName
+            onColor: !card.isGuest
+            font.pixelSize: Theme.typeHero * card.u // token-ok: the weight is AvatarInitial's
         }
     }
 
