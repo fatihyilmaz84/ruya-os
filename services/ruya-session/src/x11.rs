@@ -270,7 +270,10 @@ pub trait X11Os {
     /// From now on a SIGTERM to app-run is noted (`stop_age`) and does not end it. A child started
     /// later has the default action again (a handler does not survive an exec).
     fn hold_stop(&mut self);
-    /// How long ago the first SIGTERM came since `hold_stop`; `None`: none did.
+    /// A stop was seen in another way than by our own SIGTERM: it counts from now, unless one was
+    /// noted before.
+    fn note_stop(&mut self);
+    /// How long ago the first stop was noted; `None`: none was.
     fn stop_age(&self) -> Option<Duration>;
     /// Has a scope of the app `app_id` in our user manager a process
     /// (`ruya_flatpak::scope::is_app_scope`: its children's scopes too, they use our server)?
@@ -621,7 +624,7 @@ pub use linux::LinuxOs;
 #[cfg(target_os = "linux")]
 mod linux {
     use super::{End, FileId, X11Os};
-    use crate::steam_probe::own_app_slice;
+    use crate::steam_probe::{has_process, own_app_slice};
     use ruya_flatpak::scope::is_app_scope;
     use std::collections::HashMap;
     use std::fs::{DirBuilder, File, OpenOptions, Permissions, TryLockError};
@@ -648,13 +651,17 @@ mod linux {
         now.tv_sec * 1000 + now.tv_nsec / 1_000_000
     }
 
-    extern "C" fn note_stop(_signal: libc::c_int) {
+    extern "C" fn on_sigterm(_signal: libc::c_int) {
+        note_stop();
+    }
+
+    /// The first stop counts. Async-signal-safe.
+    fn note_stop() {
         let _ =
             STOPPED_AT.compare_exchange(0, monotonic_ms(), Ordering::Relaxed, Ordering::Relaxed);
     }
 
-    /// `X11Os::app_lives` in the user manager's `slice` folder. A scope that cannot be read counts
-    /// as gone when it is not there, and as alive otherwise (the caller's wait is bounded).
+    /// `X11Os::app_lives` in the user manager's `slice` folder.
     fn app_lives_in(slice: &Path, app_id: &str) -> bool {
         let Ok(entries) = std::fs::read_dir(slice) else {
             return false;
@@ -666,16 +673,7 @@ mod linux {
                     .to_str()
                     .is_some_and(|name| is_app_scope(app_id, name))
             })
-            .any(|e| {
-                match std::fs::read_to_string(e.path().join("cgroup.events")) {
-                    Ok(events) => events.lines().any(|line| line == "populated 1"),
-                    // ENODEV: the cgroup went between the open and the read.
-                    Err(err) => {
-                        err.kind() != io::ErrorKind::NotFound
-                            && err.raw_os_error() != Some(libc::ENODEV)
-                    }
-                }
-            })
+            .any(|e| has_process(&e.path()))
     }
 
     #[derive(Default)]
@@ -925,10 +923,14 @@ mod linux {
             // reads a clock and stores to an atomic, both async-signal-safe.
             unsafe {
                 let mut action: libc::sigaction = std::mem::zeroed();
-                action.sa_sigaction = note_stop as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                action.sa_sigaction =
+                    on_sigterm as extern "C" fn(libc::c_int) as libc::sighandler_t;
                 action.sa_flags = libc::SA_RESTART;
                 libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut());
             }
+        }
+        fn note_stop(&mut self) {
+            note_stop();
         }
         fn stop_age(&self) -> Option<Duration> {
             let at = STOPPED_AT.load(Ordering::Relaxed);

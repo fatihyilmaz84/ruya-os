@@ -111,9 +111,9 @@ pub(crate) struct Fake {
     pub(crate) stop_in_run: bool,
     /// app-run notes a SIGTERM (`hold_stop`) instead of ending on it.
     pub(crate) holds_stop: bool,
-    /// The time since that SIGTERM; `sleep` moves it.
+    /// The time since the first stop noted; `sleep` moves it.
     pub(crate) stop_age: Option<Duration>,
-    /// The app in its scope ends this long after the SIGTERM; `None`: with the run.
+    /// The app in its scope ends this long after that stop; `None`: with the run.
     pub(crate) app_lives_for: Option<Duration>,
     /// `stop_age` when the satellite was stopped.
     pub(crate) age_at_server_stop: Option<Duration>,
@@ -336,7 +336,7 @@ impl X11Os for Fake {
         self.app_ended = true;
         if self.stop_in_run {
             assert!(self.holds_stop, "the SIGTERM ends app-run");
-            self.stop_age = Some(Duration::ZERO);
+            self.note_stop();
         }
         self.app_end
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
@@ -344,6 +344,9 @@ impl X11Os for Fake {
     fn hold_stop(&mut self) {
         self.log.push("hold stop".to_owned());
         self.holds_stop = true;
+    }
+    fn note_stop(&mut self) {
+        self.stop_age.get_or_insert(Duration::ZERO);
     }
     fn stop_age(&self) -> Option<Duration> {
         self.stop_age

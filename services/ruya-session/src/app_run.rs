@@ -33,7 +33,8 @@
 //! notes it (`X11Os::hold_stop`). Before that it still ends app-run: nothing of the app has run, and
 //! systemd kills the rest of the unit. The app gets its own SIGTERM with its scope; the
 //! `flatpak run` front end (`bwrap`) dies of that at once, so its end does not say that the app has
-//! ended: the scopes do.
+//! ended: the scopes do. That SIGTERM may come before app-run's own, so a front end that died of one
+//! is a stop as well. How app-run ends is not changed by the wait: as the front end did.
 //!
 //! No id, or one that is not an instance id: the run is stopped and app-run exits
 //! `EXIT_LAUNCH_FAILED` before READY, so the start fails and the launch ends `launch-failed`. A
@@ -382,16 +383,23 @@ pub fn run(
                 &server.app_env(),
                 env.home,
             );
-            wait_for_app(os, app_id);
+            wait_for_app(os, app_id, end);
             x11::end_server(os, server, end)
         }
     }
 }
 
 /// Step 7 of the module comment: after a stop, waits until no scope of the app has a process. At
-/// most until `session::STOP_GRACE` after the SIGTERM, when `ruya-session` kills what is left; the
-/// bound is for a stop without it (systemd's own). An app that has ended is not waited for.
-fn wait_for_app(os: &mut dyn X11Os, app_id: &str) {
+/// most until `session::STOP_GRACE` after the stop was noted, when `ruya-session` kills what is left;
+/// the bound is for a stop without it (systemd's own). An app that has ended is not waited for.
+///
+/// The scope's SIGTERM may come before ours, and nothing orders them: a run that ended (`end`) by
+/// SIGTERM is a stop too. So is a front end that something else ended that way: its app is on our
+/// server as well, and the wait is over when its scopes are empty.
+fn wait_for_app(os: &mut dyn X11Os, app_id: &str, end: End) {
+    if end == End::Signal(libc::SIGTERM) {
+        os.note_stop();
+    }
     while let Some(age) = os.stop_age() {
         if !os.app_lives(app_id) {
             return;
@@ -716,6 +724,35 @@ mod tests {
                 }
                 assert!(os.procs.is_empty(), "{mode:?}: {:?}", os.procs);
             }
+        }
+    }
+
+    /// RUY-2491: the scope's SIGTERM came first, or nobody stopped the run and something else ended
+    /// its front end: the app is waited for as after our own SIGTERM, and app-run ends as the run did.
+    #[test]
+    fn a_run_that_died_of_sigterm_before_ours_is_a_stop() {
+        let secs = Duration::from_secs;
+        for (lives, waits) in [
+            (None, secs(0)),
+            (Some(secs(2)), secs(2)),
+            (Some(secs(3600)), session::STOP_GRACE),
+        ] {
+            let mut os = Fake::new();
+            os.app_end = Some(End::Signal(libc::SIGTERM));
+            os.app_lives_for = lives;
+            assert_eq!(
+                app_run(&mut os, DisplayMode::X11),
+                End::Signal(libc::SIGTERM)
+            );
+            assert_eq!(os.age_at_server_stop, Some(waits), "{lives:?}");
+        }
+        // Another signal or an exit code is not one.
+        for end in [End::Signal(9), End::Code(143)] {
+            let mut os = Fake::new();
+            os.app_end = Some(end);
+            os.app_lives_for = Some(secs(3600));
+            assert_eq!(app_run(&mut os, DisplayMode::X11), end);
+            assert_eq!(os.age_at_server_stop, None, "{end:?}");
         }
     }
 

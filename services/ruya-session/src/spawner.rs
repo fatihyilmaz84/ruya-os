@@ -2199,7 +2199,6 @@ struct FakeState {
     hang_kills: bool,
     fail_forward: bool,
     calls: Vec<String>,
-    /// Who asked for each `stop`, in order.
     /// `app_audio` requests, as "user frozen=a,b running=a,b,c" (T-466).
     audio: Vec<String>,
     /// `swap_active` answers this.

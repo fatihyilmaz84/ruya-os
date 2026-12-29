@@ -88,7 +88,7 @@ use crate::spawner::{
     AdoptLister, AudioJob, AudioQueue, DisplayMode, KillOutcome, Listing, ReclaimLedger,
     ScopeLister, Spawner, UnitEvent, PARK_RETRY,
 };
-use crate::steam_probe::{parse_answer, Verdict, MAX_ANSWER};
+use crate::steam_probe::{has_process, parse_answer, Verdict, MAX_ANSWER};
 use crate::stop_setup::KILLED_EXIT;
 use crate::x11::display_mode_x11;
 use ruya_flatpak::installation_for;
@@ -454,11 +454,7 @@ impl KillOs for Host {
         }
     }
     fn lives(&self, uid: u32, name: &str) -> bool {
-        let path = app_slice_dir(uid).join(name);
-        match std::fs::read_to_string(path.join("cgroup.events")) {
-            Ok(events) => !events.lines().any(|line| line == "populated 0"),
-            Err(_) => path.exists(),
-        }
+        has_process(&app_slice_dir(uid).join(name))
     }
     fn pause(&self) {
         std::thread::sleep(Duration::from_millis(20));

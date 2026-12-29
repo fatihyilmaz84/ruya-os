@@ -99,6 +99,14 @@
 # an overlay with /usr/bin/ruya-session, /usr/libexec/ruyaos/dbus-proxy (0755, restorecon) and
 # user.conf.d/50-ruyaos-flatpak.conf, after a restart of the VM. Without the change it fails. Needs a profile, like `kill`;
 # about 3 minutes.
+# Steam is not in it, and is to be measured by hand on the Dell: it runs in X11 mode and keeps its X server during a stop
+# now, where the loss of it used to end Steam at once. Measure the time from the Stop to the end of its record:
+# AppStopping to AppExited of its instance in `busctl --system monitor org.ruyaos.Session1`, five times each with Steam
+# idle in its library, during a download and with a game running, and the reason ("quit", or "killed" at the 30 s backstop).
+# When it regularly takes more than about 10 s: read which processes are left in its scopes (cgroup.procs) at 10 s. If it is
+# Steam's own way out, ask it to quit by its own command (`steam -shutdown` in its sandbox) before the SIGTERM; if helpers
+# stay after the client has gone, end those then. Not a shorter grace, and not an earlier end of the X server: both cost
+# a game its save.
 set -u
 # The ids of this check's fixture apps share one prefix that is not org.ruyaos.* (RUY-1642): that namespace is the image's
 # (ruya_flatpak::installation_for), so a fixture under it would be launched from the image installation. lint-vm-checks.ps1 enforces it.
@@ -2118,6 +2126,7 @@ stop-save)
     [ -z "$denied" ] && ok "no SELinux denial names the proxy" || bad "SELinux: $(echo "$denied" | head -2)"
     rm -rf "$save_helpers"
     drop_test_apps "$bus_saver" "$x11_saver" "$bus_stubborn" "$save_rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
+    rm -rf "$work"
     ;;
 clean)
     drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$image_app" "$bus_saver" "$x11_saver" "$bus_stubborn" "$save_rt" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
