@@ -142,7 +142,7 @@ static const struct {
 } words[] = {
     {"not-an-app", -EPERM},      {"not-allowed", -EACCES},   {"cancelled", -ECANCELED}, {"not-found", -ENOENT},
     {"unavailable", -ENODEV},    {"invalid-argument", -EINVAL}, {"too-many-fds", -EIO}, {"failed", -EIO},
-    {"a-new-word", -EIO},        {"!AccessDenied", -EPERM},  {"!UnknownMethod", -EIO},
+    {"a-new-word", -EIO},        {"!AccessDenied", -EPERM},  {"!UnknownMethod", -ENOSYS},
 };
 #define WORDS (sizeof words / sizeof words[0])
 

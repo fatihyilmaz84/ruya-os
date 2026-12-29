@@ -60,7 +60,7 @@ It is an emulator: the ROM the player started it with, or else the console's pic
 
 | Error | What it means for the player | The door's word |
 |---|---|---|
-| `-ENOSYS` | not on RuyaOS, or the manifest lacks the permission: offer your own way to open a file | no service |
+| `-ENOSYS` | not on RuyaOS, or on one without the ROM door, or the manifest lacks the permission: offer your own way to open a file, and do not ask again by yourself | no service, or it does not know the call |
 | `-ECANCELED` | no ROM was given; not always the player's no, so never store it and never ask again by yourself | `cancelled` |
 | `-ENOENT` | the app was started without a ROM, or this ROM is gone | `not-found` |
 | `-ENODEV` | its drive is not connected, or no longer has it: offer a button "Try again". Keep the ask until then: when the player presses it, call `ruya_roms_open(ruya_roms_ask_info(ask), &again)`, then `ruya_roms_ask_free(ask)`; never retry by yourself. The info's `title` is for your sentence and can be NULL ("this game") ([Games on a drive](#games-on-a-drive)) | `unavailable` |

@@ -37,7 +37,7 @@ extern "C" {
 /* Where the players come from. For a debug line: a game draws the players it got, whatever this says. */
 #define RUYA_PLAYERS_NOT_YET 0    /* the console has not answered yet */
 #define RUYA_PLAYERS_CONSOLE 1    /* the console said so. It stays, also while the console does not answer */
-#define RUYA_PLAYERS_NO_CONSOLE 2 /* not on RuyaOS, or your manifest lacks the permission */
+#define RUYA_PLAYERS_NO_CONSOLE 2 /* not on RuyaOS, or on one that cannot say it, or your manifest lacks the permission */
 
 /* Texts are UTF-8 and end with a NUL. */
 typedef struct {

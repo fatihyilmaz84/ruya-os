@@ -228,7 +228,7 @@ static void on_players(void *unused, int err, sd_bus_message *m)
         else
             ruya_bus_never(&timer);
     } else if ((err == -ENOSYS || err == -EPERM) && shown.source != RUYA_PLAYERS_CONSOLE) {
-        ruya_bus_never(&timer); /* no console for this program, until the service restarts: on_left */
+        ruya_bus_never(&timer); /* no console for this program, until another service comes: on_left, on_came */
         alone(&next, 0, RUYA_PLAYERS_NO_CONSOLE);
         show();
     } else {
@@ -266,9 +266,16 @@ static void on_lost(void)
         ask(NULL);
 }
 
+/* It may be the first one, or another than the one that had no players. */
+static void on_came(void)
+{
+    if (!ruya_bus_busy(&call))
+        ask(NULL);
+}
+
 static ruya_bus_part part = {
     .interface = "org.ruyaos.Platform1.Players", .signal = on_signal, .left = on_left, .lost = on_lost,
-    .listens = 1};
+    .came = on_came, .listens = 1};
 
 static void begin(void *unused)
 {

@@ -371,7 +371,9 @@ static int on_reply(sd_bus_message *m, void *arg, void *unused)
         if (strcmp(name, DBUS ".Error.ServiceUnknown") == 0 || strcmp(name, DBUS ".Error.NameHasNoOwner") == 0) {
             again(call, -EIO); /* it left just before the call; the word of that comes too */
         } else {
-            answer(call, strcmp(name, DBUS ".Error.AccessDenied") == 0 ? -EPERM : -EIO, NULL);
+            const int absent = strcmp(name, DBUS ".Error.UnknownInterface") == 0 || strcmp(name, DBUS ".Error.UnknownMethod") == 0 ||
+                               strcmp(name, DBUS ".Error.UnknownObject") == 0; /* a console without this part */
+            answer(call, absent ? -ENOSYS : strcmp(name, DBUS ".Error.AccessDenied") == 0 ? -EPERM : -EIO, NULL);
         }
         return 0;
     }
@@ -432,6 +434,7 @@ static void set_owner(const char *name)
         return;
     const int left = ready ? owner[0] != 0 : lost && owner_before[0] && strcmp(name, owner_before) != 0;
     const int back = !ready && lost && owner_before[0] && !left;
+    const int came = name[0] && (ready ? !owner[0] : lost && !owner_before[0]);
     lost = 0;
     ready = connected_once = 1;
     attempts = 0;
@@ -444,6 +447,9 @@ static void set_owner(const char *name)
         service_left();
     for (ruya_bus_part *part = parts; back && part; part = part->next)
         part->lost();
+    for (ruya_bus_part *part = parts; came && part; part = part->next)
+        if (part->came)
+            part->came();
 }
 
 static int on_owner_changed(sd_bus_message *m, void *arg, void *unused)

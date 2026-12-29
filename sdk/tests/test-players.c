@@ -447,11 +447,9 @@ static void away_for_long(void)
     fast = 0;
     CHECK(frame() == 0 && players.source == RUYA_PLAYERS_CONSOLE, "the table is gone");
     door->do_come = 1;
-    UNTIL(!door->do_come);
-    fast = 1;
+    const int64_t begin = ms_now();
     FRAMES_UNTIL(person(2) != second);
-    fast = 0;
-    CHECK(CALLS == 2, "asked %d times", CALLS);
+    CHECK(CALLS == 2 && ms_now() - begin < 500, "asked %d times, after %d ms", CALLS, (int)(ms_now() - begin));
 }
 
 /* The connection ends while nothing is asked. */
@@ -509,6 +507,20 @@ static void no_permission(void)
     it_is_over("no permission", 1);
 }
 
+/* A console from before this interface. */
+static void no_interface(void)
+{
+    says(GET_PLAYERS, "!UnknownInterface", 1);
+    two_seats();
+    it_is_over("no interface", 1);
+    says(GET_PLAYERS, "!UnknownObject", 1);
+    restart(0);
+    UNTIL(CALLS == 2);
+    it_is_over("a service that has no object yet", 2);
+    restart(0); /* the next one has it */
+    FRAMES_UNTIL(players.source == RUYA_PLAYERS_CONSOLE);
+}
+
 static void without_libsystemd(void)
 {
     no_library = 1;
@@ -517,7 +529,11 @@ static void without_libsystemd(void)
 
 static void without_the_service(void)
 {
+    two_seats();
     it_is_over("no service", 0);
+    door->do_come = 1;
+    FRAMES_UNTIL(players.source == RUYA_PLAYERS_CONSOLE);
+    CHECK(CALLS == 1, "asked %d times", CALLS);
 }
 
 static void a_bus_that_hangs_up(void)
@@ -617,7 +633,7 @@ static void in_a_child(void)
 
 static const struct test tests[] = {
     TEST(without_libsystemd), {"without_the_service", without_the_service, 0}, TEST(a_bus_that_hangs_up), TEST(not_an_app),
-    TEST(no_permission), TEST(a_storm), TEST(broken_answers), TEST(not_allowed_then_allowed), TEST(frozen_as_it_asks),
+    TEST(no_permission), TEST(no_interface), TEST(a_storm), TEST(broken_answers), TEST(not_allowed_then_allowed), TEST(frozen_as_it_asks),
     TEST(the_first_answer), TEST(leave_and_join), TEST(a_swap_between_two_frames), TEST(other_things_keep_the_person),
     TEST(it_sleeps), TEST(a_shared_name), TEST(long_texts), TEST(a_change_while_it_answers), TEST(it_never_polls), TEST(failed_for_ever),
     TEST(rate_limited_for_long), TEST(no_answer), TEST(a_restart), TEST(a_restart_while_it_answers), TEST(away_for_long),
