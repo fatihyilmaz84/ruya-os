@@ -689,6 +689,9 @@ pub struct Index {
     places: Vec<Place>,
     /// The locations left out, as the file wrote them; written back like `kept`.
     kept_places: Vec<String>,
+    /// There was no index file to read and none has been written since: what it does not hold may
+    /// only be lost. A write builds a new index, which has this `false`.
+    absent: bool,
 }
 
 /// The sentence of the left-out list for a fault of the shared entry rules.
@@ -1043,20 +1046,34 @@ impl Index {
         serde_json::to_string(&doc).expect("the index serialises")
     }
 
+    /// Whether a page of `filter` could wrongly say that an entry it names by id is gone
+    /// (RUY-2455): `ids` asks and there was no index file, or one of them was left out of it.
+    pub fn may_miss(&self, filter: &ManageFilter) -> bool {
+        filter
+            .keys
+            .ids
+            .as_ref()
+            .is_some_and(|ids| !ids.is_empty() && (self.absent || !ids.is_disjoint(&self.kept_ids)))
+    }
+
     /// Every entry, those that need a system included, in the index's order.
     pub fn all(&self) -> &[Entry] {
         &self.entries
     }
 
-    /// The index file in `state` (no file: an empty index; a link or anything but a regular file
-    /// is refused).
+    /// The index file in `state` (no file: an empty index, which cannot say that an id is gone,
+    /// [`Self::may_miss`]; a link or anything but a regular file is refused).
     pub fn read(state: &Path, systems: &Systems) -> Result<(Index, Vec<String>), String> {
         let shown = state.join(INDEX_FILE).display().to_string();
         let dir = ruya_fs::Dir::open(state).map_err(|e| format!("{}: {e}", state.display()))?;
         let bytes = match dir.read(Path::new(INDEX_FILE), MAX_INDEX) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok((Index::default(), Vec::new()))
+                let absent = Index {
+                    absent: true,
+                    ..Index::default()
+                };
+                return Ok((absent, Vec::new()));
             }
             Err(e) => return Err(format!("{shown}: {e}")),
         };
@@ -1281,14 +1298,6 @@ impl ManageFilter {
             location,
             state,
         })
-    }
-
-    /// Whether `ids` names one of these.
-    pub fn names_one_of(&self, these: &std::collections::HashSet<String>) -> bool {
-        self.keys
-            .ids
-            .as_ref()
-            .is_some_and(|ids| !ids.is_disjoint(these))
     }
 
     pub(crate) fn takes(&self, e: &Entry, available: &impl Fn(&Entry) -> bool) -> bool {
