@@ -921,19 +921,22 @@ FocusScope {
         appInFront: root.appOpen && root.focusedApp !== null
         instance: root.quickMenuApp ? root.quickMenuApp.instance : ""
         appId: root.quickMenuApp ? root.quickMenuApp.appId : ""
+        recordItem: root.quickMenuApp ? root.quickMenuApp.recordItem : ""
         frozen: root.quickMenuApp ? root.quickMenuApp.frozen : false
         // A card over the app (frontCard()) holds its pads too: the app is not frozen, but the card has the input.
         // The heat notice has the input too: when the Stop is refused the game stays in front and only a pad can answer it.
         overlay: root.overlayUp() || root.trialAsks() || thermalPolicy.noticeShown || IdleClock.covered || root.frontCard() !== null
         heldInstance: root.heldGame ? root.heldGame.instance : ""
         heldAppId: root.heldGame ? root.heldGame.appId : ""
+        heldRecordItem: root.heldGame ? root.heldGame.item : ""
         heldInFront: root.stopHeldInFront
         lookupPending: root.frontLookupPending
         runningInstances: Session.running.map(r => r.instance)
         padsOf: (instance, appId) => launchPads.padsOf(instance, appId, Profiles.activeProfile)
+        itemOf: (instance, appId) => launchPads.itemOf(instance, appId, Profiles.activeProfile)
     }
 
-    // Which pads each launch and each run gets (prepareLaunch, InputRoute).
+    // Which pads each launch and each run gets, and the item it runs (prepareLaunch, InputRoute).
     LaunchPads {
         id: launchPads
         objectName: "launchPads"
@@ -1620,6 +1623,7 @@ FocusScope {
         const found = Library.items.length >= 0 ? itemOfRun(played) : ({})      // reads items: follows the list
         return { appId: appId,
                  itemId: found.id ?? "",
+                 recordItem: run ? run.item : "",       // Session1's word, for the Input route (not the card's `itemId`)
                  title: appId !== "" ? titleOfRun(played) : qsTr("Running app"),
                  started: run ? run.started : Date.now() / 1000,
                  instance: run ? run.instance : "",

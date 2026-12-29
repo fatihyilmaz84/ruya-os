@@ -44,6 +44,16 @@ Item {
         }
     }
 
+    // An InputRoute fed by hand: what Shell.qml binds, without a shell (RUY-2453).
+    Component {
+        id: routeComponent
+        InputRoute {
+            signedIn: true
+            profile: "p2"
+            appInFront: true
+        }
+    }
+
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
     SignalSpy { id: preparedSpy; target: Input; signalName: "padsPrepared" }
 
@@ -726,6 +736,102 @@ Item {
             Input.setRoute("app", run.instance, "org.example.Racer", "", "p2", "match")
             tryVerify(() => Input.mockCalls().length === n + 3)
             tryCompare(Input, "status", "invalid")
+        }
+
+        // Which item a route names (RUY-2453): the record's, else the one already sent for the instance, else what the
+        // shell started it with, else the app's own. One the service would answer "invalid" is passed over, as a failed
+        // route means no pads in the game.
+        function test_the_item_is_the_records_else_the_launchs_else_the_apps() {
+            const rom = "rom:0123456789abcdef0123456789abcdef"
+            const other = "rom:fedcba9876543210fedcba9876543210"
+            const own = "flatpak:org.example.Racer"
+            Input.mockClearCalls()
+            const route = createTemporaryObject(routeComponent, host, { itemOf: (instance, appId) => instance === "i1" ? rom : "" })
+            const sent = () => Input.mockCalls().filter(c => c.instance !== "").map(c => c.instance + " " + c.item)
+            const front = (instance, record) => {
+                route.instance = instance
+                route.appId = "org.example.Racer"
+                route.recordItem = record
+                tryCompare(route, "sentInstance", instance)
+                wait(20)                            // coalesced calls have gone
+            }
+            front("i1", "")
+            compare(sent(), ["i1 " + rom], "before the record says it: the launch's item")
+            route.recordItem = rom
+            wait(20)
+            compare(sent(), ["i1 " + rom], "the record says the same: nothing is sent")
+            route.itemOf = () => ""                 // a run this shell did not start
+            route.recordItem = ""
+            wait(20)
+            compare(sent(), ["i1 " + rom], "the record is gone: the item stays")
+            route.recordItem = other
+            tryVerify(() => sent().length === 2)
+            compare(sent()[1], "i1 " + other, "the record's word counts")
+
+            Input.mockClearCalls()
+            front("i2", "")
+            compare(sent(), ["i2 " + own], "another instance takes no item of the one before")
+            const bad = ["flatpak:org.example.Other", "rom:123", "steam:x", "nonsense"]
+            for (let i = 0; i < bad.length; ++i) {
+                Input.mockClearCalls()
+                route.itemOf = () => bad[i]
+                front("bad" + i, bad[i])
+                compare(sent(), ["bad" + i + " " + own], bad[i])
+                tryCompare(Input, "status", "ok")
+            }
+            Input.mockClearCalls()
+            front("i3", "steam:70")
+            compare(sent(), ["i3 steam:70"])
+            tryCompare(Input, "status", "ok")
+
+            // The held game's item is its own record's, else what was sent for it.
+            route.appInFront = false
+            route.heldInstance = "i3"
+            route.heldAppId = "org.example.Racer"
+            tryCompare(route, "sentRoute", "overlay")
+            compare(route.routeItem, "steam:70")
+            route.heldInstance = "i4"
+            compare(route.routeItem, own)
+            route.heldRecordItem = other
+            compare(route.routeItem, other)
+        }
+
+        // A Steam game's window is its child instance's: Steam's app id with the game's item, which Input takes. Steam
+        // itself has its own.
+        function test_a_steam_games_route_names_the_game() {
+            const steam = "com.valvesoftware.Steam"
+            start()
+            signIn(1, "p2")
+            tryVerify(() => find("homePlay").activeFocus, 2000, "Home")
+            Session.launch(steam, "p2")
+            tryCompare(launchedSpy, "count", 1)
+            const parent = launchedSpy.signalArguments[0][3]
+            tryVerify(() => recordOf(parent) !== undefined && recordOf(parent).state === "running")
+            const client = createTemporaryObject(pidWindowComponent, host, { pid: Session.mockPidOf(parent) })
+            tc.shell.addApp(client, "p2")
+            expectRoute("app", parent, steam, "p2", "Steam")
+            compare(Input.mockCalls().slice(-1)[0].item, "flatpak:" + steam)
+            const child = Session.mockStartChild(parent, "steam:70")
+            tryVerify(() => recordOf(child) !== undefined)
+            const game = createTemporaryObject(pidWindowComponent, host, { pid: Session.mockPidOf(child) })
+            tc.shell.addApp(game, "p2")
+            expectRoute("app", child, steam, "p2", "the Steam game")
+            compare(Input.mockCalls().slice(-1)[0].item, "steam:70")
+        }
+
+        // What a launch costs Input1: one PreparePads, then one SetRoute that names the run, both with the app's item.
+        function test_a_launch_names_the_app_once() {
+            start()
+            signIn(1, "p2")
+            tryVerify(() => find("homePlay").activeFocus, 2000, "Home")
+            expectRoute("shell", "", "", "p2", "Home")
+            const prepares = Input.mockPrepareCalls().length
+            const calls = Input.mockCalls().length
+            const run = playRacer()
+            expectRoute("app", run.instance, "org.example.Racer", "p2", "the game in front")
+            wait(50)                                     // a negative check: nothing else is sent
+            compare(Input.mockPrepareCalls().slice(prepares).map(c => c.item), ["flatpak:org.example.Racer"])
+            compare(Input.mockCalls().slice(calls).map(c => c.route + " " + c.item), ["app flatpak:org.example.Racer"])
         }
 
         // Asking for the route the service already holds sends nothing; asking again after a failure does.
