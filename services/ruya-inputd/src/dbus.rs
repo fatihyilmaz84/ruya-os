@@ -1347,43 +1347,13 @@ mod removed_games_tests {
     //! `StoredItems` and `ForgetItemControls` for every player (RUY-2455): nobody is signed in.
     use super::*;
     use crate::accounts::FixedAccounts;
-    use crate::book::{Book, Files, MemStore, ASSIGNMENTS};
+    use crate::book::{Book, MemStore, ASSIGNMENTS};
     use crate::routing::NullBackend;
     use futures_lite::future::block_on;
 
     const EMU: &str = "flatpak:org.example.Emu";
     const ROM: &str = "rom:0123456789abcdef0123456789abcdef";
     const OTHER: &str = "rom:00000000000000000000000000000001";
-
-    /// Files in memory of which one console's cannot be read.
-    struct Broken {
-        files: MemStore,
-        unreadable: Mutex<String>,
-    }
-
-    impl ProfileStore for Broken {
-        fn read_all(&self, console: &str) -> io::Result<Files> {
-            if *locked(&self.unreadable) == console {
-                return Err(io::Error::other("no"));
-            }
-            self.files.read_all(console)
-        }
-        fn write(&self, console: &str, name: &str, text: &str) -> io::Result<()> {
-            self.files.write(console, name, text)
-        }
-        fn remove(&self, console: &str, name: &str) -> io::Result<()> {
-            self.files.remove(console, name)
-        }
-        fn remove_all(&self, console: &str) -> io::Result<()> {
-            self.files.remove_all(console)
-        }
-        fn set_aside(&self, console: &str, name: &str) -> io::Result<String> {
-            self.files.set_aside(console, name)
-        }
-        fn list_consoles(&self) -> io::Result<Vec<String>> {
-            self.files.list_consoles()
-        }
-    }
 
     fn profile_of(id: &str, item: &str) -> String {
         format!(
@@ -1397,7 +1367,7 @@ mod removed_games_tests {
 
     /// p1 has a profile of the ROM (in force) and one of another ROM (not), p2 one of the
     /// emulator, and "gone" (no account any more) a profile of its own.
-    fn served() -> (InputIface, Arc<Broken>) {
+    fn served() -> (InputIface, Arc<MemStore>) {
         let files = MemStore::default()
             .with("p1", "a.json", &profile_of("a", ROM))
             .with("p1", "b.json", &profile_of("b", OTHER))
@@ -1408,10 +1378,7 @@ mod removed_games_tests {
                 "c.json",
                 &profile_of("c", "flatpak:org.example.Gone"),
             );
-        let store = Arc::new(Broken {
-            files,
-            unreadable: Mutex::default(),
-        });
+        let store = Arc::new(files);
         let accounts = vec![("p1".into(), 1001), ("p2".into(), 1002)];
         let mut router = Router::new(
             Box::new(NullBackend) as DynBackend,
@@ -1450,29 +1417,29 @@ mod removed_games_tests {
         assert_eq!(forget(&iface, ROM), "ok");
         assert_eq!(forget(&iface, EMU), "ok");
         assert_eq!(stored(&iface), ok(&[OTHER]));
-        let p1 = store.files.read_all("p1").expect("p1");
+        let p1 = store.read_all("p1").expect("p1");
         let names: Vec<_> = p1.profiles.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["b.json"]);
-        let gone = store.files.read_all("gone").expect("gone");
+        let gone = store.read_all("gone").expect("gone");
         assert_eq!(gone.profiles.len(), 1, "no account: not this call's");
     }
 
     #[test]
     fn a_directory_that_is_not_read_lists_nothing_and_the_others_are_still_forgotten() {
         let (iface, store) = served();
-        *locked(&store.unreadable) = "p2".to_owned();
+        store.refuse_reads_of("p2");
         assert_eq!(stored(&iface), ("failed".to_owned(), Vec::new()));
         assert_eq!(forget(&iface, ROM), "failed");
-        let p1 = store.files.read_all("p1").expect("p1");
+        let p1 = store.read_all("p1").expect("p1");
         assert_eq!(p1.profiles.len(), 1, "what could be read went");
-        *locked(&store.unreadable) = String::new();
+        store.refuse_reads_of("");
         assert_eq!(stored(&iface), ok(&[EMU, OTHER]));
     }
 
     #[test]
     fn a_write_that_fails_is_told() {
         let (iface, store) = served();
-        store.files.refuse_writes();
+        store.refuse_writes();
         assert_eq!(forget(&iface, ROM), "failed");
     }
 }

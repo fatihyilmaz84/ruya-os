@@ -8054,18 +8054,24 @@ mod tests {
         assert_eq!(south_tap_events(&mut r, a), R1_TAP);
     }
 
+    /// The emulator's first game is held under the overlay, its second prepared.
+    fn held_and_prepared(start: Instant) -> (Router<Fake>, PadKey) {
+        let (mut r, a) = two_games(start);
+        emulator(&mut r, "app", ROMS[0], "xbox");
+        settle(&mut r);
+        emulator(&mut r, "overlay", ROMS[0], "xbox");
+        let status = r.prepare_pads(OTHER, ROMS[1], "p1", "xbox", start);
+        assert_eq!(status, Status::Ok);
+        (r, a)
+    }
+
     /// A held game and a prepared one, both of the emulator: what the shell says of the held one
     /// stays with it, and an edit meanwhile counts for both.
     #[test]
     fn a_held_game_and_a_prepared_one_keep_their_own_controls() {
         for taken in [true, false] {
             let start = t0();
-            let (mut r, a) = two_games(start);
-            emulator(&mut r, "app", ROMS[0], "xbox");
-            settle(&mut r);
-            emulator(&mut r, "overlay", ROMS[0], "xbox");
-            let status = r.prepare_pads(OTHER, ROMS[1], "p1", "xbox", start);
-            assert_eq!(status, Status::Ok);
+            let (mut r, a) = held_and_prepared(start);
             emulator(&mut r, "overlay", ROMS[0], "xbox");
             let prepared_for = r.owner.as_ref().map(|o| o.runs.clone());
             assert_eq!(
@@ -8145,12 +8151,7 @@ mod tests {
     #[test]
     fn a_held_game_keeps_its_controls_when_it_is_removed() {
         let start = t0();
-        let (mut r, a) = two_games(start);
-        emulator(&mut r, "app", ROMS[0], "xbox");
-        settle(&mut r);
-        emulator(&mut r, "overlay", ROMS[0], "xbox");
-        let status = r.prepare_pads(OTHER, ROMS[1], "p1", "xbox", start);
-        assert_eq!(status, Status::Ok);
+        let (mut r, a) = held_and_prepared(start);
         removed(&mut r, ROMS[0]);
         r.tick(start + PREPARE_TTL);
         emulator(&mut r, "app", ROMS[0], "xbox");
