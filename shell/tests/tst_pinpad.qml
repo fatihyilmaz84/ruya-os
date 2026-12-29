@@ -107,6 +107,25 @@ Item {
             tryCompare(Profiles, "activeProfile", "")
         }
 
+        // RUY-2495: a sign-in and a joining player's PIN are about the profile the pad names, whoever is signed in. Every
+        // other mode asks for somebody's action and closes (RUY-2128).
+        function test_a_person_change_closes_only_a_pad_for_an_action_data() {
+            return [{ tag: "verify", stays: true, open: () => tc.pad.open({ id: "p1", name: "Player One" }) },
+                    { tag: "player", stays: true, open: () => tc.pad.verifyPlayer({ id: "p1", name: "Player One" }, "") },
+                    { tag: "collect", stays: false, open: () => tc.pad.collect("New PIN", false) }]
+        }
+        function test_a_person_change_closes_only_a_pad_for_an_action(data) {
+            Profiles.switchTo("p2", "")
+            tryCompare(Profiles, "activeProfile", "p2")
+            data.open()
+            const person = Profiles.person
+            Profiles.switchTo("p3", "")
+            tryVerify(() => Profiles.person !== person)
+            compare(tc.pad.shown, data.stays)
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+        }
+
         function test_the_player_mode_shows_the_pad_line_above_the_title() {
             tc.pad.verifyPlayer({ id: "p1", name: "Player One" }, host.dualSense)
             compare(tc.pad.mode, "player")
