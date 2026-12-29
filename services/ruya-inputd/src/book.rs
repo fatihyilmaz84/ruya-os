@@ -1173,19 +1173,17 @@ impl Book {
         (status, changed)
     }
 
-    /// The items the console profile has controls for: its profiles of a game and its assignments.
+    /// The items the console profile has controls for: those of its profiles of a game. An
+    /// assignment names one of them (`shelve` keeps no other), so it adds none.
     pub fn items(&self, console: &str) -> Result<BTreeSet<String>, Status> {
         self.loaded(console)?;
-        let shelf = self.shelf(console);
-        let profiles = shelf.profiles.values().filter_map(|p| match &p.scope {
-            Scope::Game(item) => Some(item.clone()),
-            Scope::Builtin | Scope::Global => None,
-        });
-        let assigned = shelf.assigned.keys().filter_map(|(level, _)| match level {
-            Level::Item(item) => Some(item.clone()),
-            Level::AllGames => None,
-        });
-        Ok(profiles.chain(assigned).collect())
+        let items = self.shelf(console).profiles.values();
+        Ok(items
+            .filter_map(|p| match &p.scope {
+                Scope::Game(item) => Some(item.clone()),
+                Scope::Builtin | Scope::Global => None,
+            })
+            .collect())
     }
 
     /// `ForgetConsoleProfile` (RUY-468): the console profile's directory goes, and what was read

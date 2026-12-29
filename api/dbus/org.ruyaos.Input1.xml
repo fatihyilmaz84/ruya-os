@@ -645,7 +645,7 @@
       <arg name="status" type="s" direction="out"/>
     </method>
     <!-- Read-only: the item ids that any console profile with a directory of controller profiles has
-         controls for (a stored profile of that game, or an assignment), sorted, each once. A console
+         controls for (a stored profile of that game), sorted, each once. A console
          profile that is no profile account is not looked at (ForgetConsoleProfile takes its
          directory). The shell asks it to find the games that are gone (06 §7.1). Status: "ok",
          "failed" (a directory was not read; items empty). -->
