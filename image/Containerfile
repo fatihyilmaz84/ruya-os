@@ -247,6 +247,7 @@ RUN --mount=type=bind,source=image/build,target=/ctx/build \
     --mount=type=bind,source=image/rootfs,target=/ctx/rootfs \
     cp -r --no-preserve=mode,ownership /ctx/rootfs/. / \
     && mkdir -p /usr/lib/ruyaos /usr/share/ruyaos/flatpak/no-user \
+    && install -Dm644 /usr/share/ruyaos/looks/avatars/LICENSE-Avatars.txt /usr/share/licenses/ruyaos/LICENSE-Avatars.txt \
     && echo "${RUYA_VERSION}" > /usr/lib/ruyaos/version \
     && chmod 0755 /usr/libexec/ruyaos/wait-shell-ready /usr/libexec/ruyaos/grub-menu-sync /usr/lib/greenboot/check/required.d/*.sh \
     && for f in /usr/bin/pkexec /usr/bin/pam_timestamp_check; do if [ -e "$f" ]; then chmod u-s,g-s "$f"; fi; done \
@@ -267,7 +268,7 @@ RUN --mount=type=bind,source=image/build,target=/ctx/build \
 LABEL containers.bootc=1 \
       org.opencontainers.image.title="RuyaOS" \
       org.opencontainers.image.version="${RUYA_VERSION}" \
-      org.opencontainers.image.licenses="GPL-3.0-or-later AND (MIT OR Apache-2.0)"
+      org.opencontainers.image.licenses="GPL-3.0-or-later AND (MIT OR Apache-2.0) AND Apache-2.0 AND OFL-1.1 AND CC0-1.0 AND CC-BY-SA-4.0"
 
 # Warnings are fatal: the image was warning-free as of 0.0.2, keep it that way.
 RUN bootc container lint --fatal-warnings

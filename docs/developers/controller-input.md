@@ -72,7 +72,7 @@ What SDL cannot tell you is **which player holds it**. The console numbers its p
 int seat = ruya_input_seat(SDL_GetGamepadPath(pad));   /* 1 to 4; 0: not known */
 ```
 
-Check for 0 before you use it as an index: `players[seat - 1]` breaks on a PC. With SDL 2 (2.24 or later) pass `SDL_GameControllerPath(controller)`.
+Check for 0 before you use it as an index: `players[seat - 1]` breaks on a PC. With SDL 2 (2.24 or later) pass `SDL_GameControllerPath(controller)`. A C# game (Unity, Godot) calls `Pads.Seat(path)` of `Ruya.cs` ([Engines](engines.md)).
 
 Copy [`ruya-input.h` and `ruya-input.c`](../../sdk/README.md) into your game, or link `libruya`. It is experimental: your game carries its own copy, so a later version of the console or the SDK cannot change it.
 
@@ -182,7 +182,7 @@ The player can change their controls for all games at once: a Nintendo button la
 - **The sticks arrive with a dead zone already applied** (by default 8 % in the middle and 2 % at the edge, round, rescaled so that the full range still reaches ±32767). Keep your own dead zone small (rule 5's 20 % is for pads that reach you raw); on RuyaOS a resting stick reads exactly 0.
 - **A button may not be where its label is.** With the Nintendo layout the bottom button (A on your Xbox-style pad) is what the player presses on the right. Show button hints by function and position ("A"), as rule 1 says; never print a physical label you guessed from the controller's name.
 - **Guide is never remapped onto your pad**, and the console's own screens keep their buttons whatever the player set for games.
-- **Changes apply at once**, also while your game is running: a pad's state can change between two frames without the player touching it (a button the player holds is released and the new one pressed). Treat it like any other input change.
+- **Changes apply at once**, also while your game is running: a pad's state can change between two frames without the player touching it (a button the player holds is released and the new one pressed). It can also happen by itself in the first moments after the player signed in or joined: the pad has the default controls until the player's own have been read *(RUY-2480)*. Treat it like any other input change.
 
 **Controls for one game** *(planned, RUY-43; today every change counts for all games)*. The player will be able to change the controls of your game alone, on its options page. For each button and each stick setting the console then takes the first of these that sets it: the player's controls for your game, those for the app that runs it (an emulator or a launcher; a ROM is a game of its own), those for all games, the default. Every player with a profile has their own. A guest gets the first player's controls for your game and the app that runs it, except those made for one particular controller. Your game cannot read any of this and is not told when it changes, and a package cannot bring controls of its own.
 

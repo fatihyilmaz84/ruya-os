@@ -1039,7 +1039,7 @@ pub fn run() -> io::Result<()> {
         router.found_at_start(&devpath, &node, udev_origin);
     }
     // Controller profiles (06 section 7): <state>/profiles/<console profile>/<id>.json.
-    router.set_book(Book::new(Box::new(DirStore::new(
+    router.set_book(Book::new(Arc::new(DirStore::new(
         state_dir().join("profiles"),
     ))));
     // The pads' owners (RUY-124): <state>/owners.json.

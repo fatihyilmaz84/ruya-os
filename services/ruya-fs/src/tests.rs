@@ -1087,3 +1087,17 @@ fn a_text_is_read_whole_or_the_error_names_the_file() {
     std::fs::write(&path, b"\xff").unwrap();
     assert!(read_text(&path, 8).unwrap_err().ends_with("not UTF-8"));
 }
+
+#[test]
+fn a_file_moved_aside_is_kept_whole_under_a_name_that_says_what_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p1.json");
+    assert!(crate::move_aside(&path).is_err(), "not there");
+    std::fs::write(&path, "garbled").unwrap();
+    let aside = crate::move_aside(&path).unwrap();
+    assert!(!path.exists());
+    assert_eq!(std::fs::read(&aside).unwrap(), b"garbled");
+    let name = aside.file_name().unwrap().to_str().unwrap();
+    let time = name.strip_prefix("p1.json.corrupt-").expect(name);
+    assert!(time.parse::<u64>().is_ok(), "{name}");
+}

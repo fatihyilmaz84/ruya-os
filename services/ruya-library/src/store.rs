@@ -95,7 +95,7 @@ impl Store {
         let mut state = match Self::read(path).map_err(fail)? {
             Read::State(state) => state,
             Read::Garbled(why) => {
-                let aside = move_aside(path).map_err(fail)?;
+                let aside = ruya_fs::move_aside(path).map_err(fail)?;
                 eprintln!(
                     "ruya-library: {} is garbled ({why}); moved aside to {}, it starts empty",
                     path.display(),
@@ -167,13 +167,10 @@ impl Store {
     }
 }
 
-/// Between a file's name and the time it was moved aside.
-const ASIDE: &str = ".corrupt-";
-
-/// The name of the file that `name` is, is a copy moved aside of (`move_aside`) or is the
+/// The name of the file that `name` is, is a copy moved aside of (`ruya_fs::move_aside`) or is the
 /// temporary file of a write (`ruya_fs::write_atomic`) of.
 pub fn original_name(name: &str) -> &str {
-    match name.split_once(ASIDE) {
+    match name.split_once(ruya_fs::ASIDE) {
         Some((original, _)) => original,
         None => name.strip_suffix(ruya_fs::TMP_SUFFIX).unwrap_or(name),
     }
@@ -211,17 +208,4 @@ fn remove_synced(path: &Path) -> io::Result<()> {
             .parent()
             .map_or(Ok(()), |dir| ruya_fs::Dir::open(dir)?.sync()),
     }
-}
-
-/// Renames `path` to `<path>.corrupt-<unix seconds>`, so a later garbled file never replaces an
-/// earlier copy.
-fn move_aside(path: &Path) -> io::Result<PathBuf> {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let mut name = path.as_os_str().to_os_string();
-    name.push(format!("{ASIDE}{secs}"));
-    let aside = PathBuf::from(name);
-    fs::rename(path, &aside)?;
-    Ok(aside)
 }

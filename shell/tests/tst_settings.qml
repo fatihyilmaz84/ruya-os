@@ -1346,6 +1346,7 @@ Item {
             compare(find("aboutLicence").value, "GPL-3.0-or-later")
             compare(findChild(find("aboutLicence"), "value").truncated, false, "the licence is not elided (RUY-589)")
             compare(find("aboutLicenceNote").text, "Icon font: Apache-2.0. Inter typeface: OFL-1.1.")
+            compare(find("aboutAvatarCredit").text, "Avatars by the RuyaOS project, ruyaos.org, CC BY-SA 4.0")
             // RUY-34, RUY-37: the image's Windows runners (the mock's sample of the pinned GE-Proton and
             // Wine stable), one notice each.
             verify(find("aboutWindowsRunner").visible)
@@ -1377,6 +1378,33 @@ Item {
             verify(find("aboutSystemInfo").activeFocus, "clamps at the last row")
             keyClick(Qt.Key_Left)
             tryVerify(() => find("categoryList").activeFocus)
+        }
+
+        // RUY-2359: the avatars' credit is a note of its own under the licence, whole on screen at 720p with a
+        // UI size of 200 %, in both languages. Notes take no focus: it is read on the stop after Licence.
+        function test_about_credits_the_avatars_at_200_percent_data() {
+            return [{ tag: "en", language: "en", credit: "Avatars by the RuyaOS project, ruyaos.org, CC BY-SA 4.0" },
+                    { tag: "tr", language: "tr", credit: "Avatarlar: RuyaOS projesi, ruyaos.org, CC BY-SA 4.0" }]
+        }
+        function test_about_credits_the_avatars_at_200_percent(data) {
+            DeviceSettings.language = data.language
+            Display.setUiScale(200)
+            tryCompare(Theme, "uiScale", 2)
+            openSettings()
+            selectCategory("about")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => find("aboutVersion").activeFocus)
+            for (let i = 0; i < 4; ++i)
+                keyClick(Qt.Key_Down)
+            verify(find("aboutWindowsRunner").activeFocus)
+            const note = find("aboutAvatarCredit")
+            compare(note.text, data.credit)
+            verify(note.visible)
+            verify(note.y > find("aboutLicenceNote").y && note.y < find("aboutWindowsRunner").y, "under the licence")
+            const view = find("paneAbout").viewport
+            tryVerify(() => note.mapToItem(view, 0, 0).y >= -0.5 && note.mapToItem(view, 0, note.height).y <= view.height + 0.5,
+                      2000, "the whole note is in the pane: " + note.mapToItem(view, 0, 0).y + " + " + note.height + " in " + view.height)
+            verify(note.contentWidth <= note.width + 0.5 && note.contentHeight <= note.height + 0.5, "nothing of it sticks out")
         }
 
         // RUY-34: About in Turkish names the Windows runner and its notice in Turkish; Back leaves to the list.
@@ -1536,6 +1564,32 @@ Item {
                 grabImage(tc.shell).save(shotsDir + "/512-settings-display-" + theme + "-" + lang + ".png")
                 tc.shell.destroy()
                 tc.init()
+            }
+        }
+
+        // RUY-2359: About with the avatars' credit, EN and TR, at 100 % and 200 % (there on the stop where it shows).
+        function test_zz_screenshots_about() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            openSettings()
+            selectCategory("about")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => find("aboutVersion").activeFocus)
+            for (let i = 0; i < 3; ++i)
+                keyClick(Qt.Key_Down)
+            verify(find("aboutLicence").activeFocus)
+            for (const size of [100, 200]) {
+                Display.setUiScale(size)
+                tryCompare(Theme, "uiScale", size / 100)
+                if (size === 200) {
+                    keyClick(Qt.Key_Down)
+                    verify(find("aboutWindowsRunner").activeFocus)
+                }
+                for (const language of ["en", "tr"]) {
+                    DeviceSettings.language = language
+                    wait(900)
+                    grabImage(tc.shell).save(shotsDir + "/29-settings-about-" + language + "-" + size + ".png")
+                }
             }
         }
 

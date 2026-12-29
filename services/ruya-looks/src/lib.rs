@@ -9,6 +9,10 @@
 //!
 //! [[avatar]]
 //! id = "robot"
+//! name = "Robot"
+//! name_tr = "Robot"
+//! licence = "CC-BY-SA-4.0"
+//! source = "image/avatars/svg/robot.svg"
 //! ```
 
 use std::path::Path;
@@ -38,11 +42,22 @@ pub struct Color {
     pub value: String,
 }
 
-/// One avatar.
+/// One avatar: what a profile stores. Its picture is `avatars/<id>.png` beside the catalogue.
+/// `scripts/lint-looks.ps1` asks the image's entries for every field; a reader needs the id only.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Avatar {
     pub id: String,
+    /// The spoken name, in English and in Turkish.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub name_tr: String,
+    /// The picture's SPDX licence and the file it was drawn in.
+    #[serde(default)]
+    pub licence: String,
+    #[serde(default)]
+    pub source: String,
 }
 
 /// The catalogue. The default is an empty one: it has no avatar and no colour to choose.

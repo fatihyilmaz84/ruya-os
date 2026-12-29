@@ -1,0 +1,6 @@
+.godot/
+export/
+package/art/
+package/payload/
+*.key
+*.play.zip

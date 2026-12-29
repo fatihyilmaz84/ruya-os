@@ -34,7 +34,7 @@ Anything not on this list needs a new line in ADR-022 first (the owner's approva
 | Achievements | unlock, set progress, list its own | T-246 | mock for off-device tests, conformance; re-seat on `Platform1` (T-246 designs its own portal) |
 | Play statistics, presence, now-playing | report what is played (game, system, state), read its own history | T-247 (the ledger, built, private), T-306 | the app-facing call is only in T-306; a presence/report sample and chapter are missing |
 | Notifications | post, update, withdraw; actions; kept in the notification centre | T-245 | chapter, sample, mock, conformance |
-| Controller input extras | player slot of a pad, rumble, battery | T-217, T-264, T-266 | no D-Bus half is planned (slots reach apps only as numbered virtual pads; games ship `sdk/ruya-input.c`, experimental, RUY-2299, so the `phys` and `uniq` words it reads are part of the pad's identity that ADR-072 keeps stable: changing them breaks shipped games; a game calls the function and does not parse them); rumble/battery API, chapter update (`controller-input.md`), sample |
+| Controller input extras | player slot of a pad, rumble, battery | T-217, T-264, T-266 | no D-Bus half is planned (slots reach apps only as numbered virtual pads; games ship `sdk/ruya-input.c`, experimental, RUY-2299, or call it from C# with `Pads.Seat` of [`Ruya.cs`](engines.md), so the `phys` and `uniq` words it reads are part of the pad's identity that ADR-072 keeps stable: changing them breaks shipped games; a game calls the function and does not parse them); rumble/battery API, chapter update (`controller-input.md`), sample |
 | Text input | ask for the on-screen keyboard and get the text | none | whole capability (an `org.freedesktop.portal`-style call or a text-input protocol): unplanned |
 | Display information | read the resolution, refresh rate, safe area, HDR state | none | whole capability, read-only: unplanned |
 | Theme accent | read the accent and the light/dark/glass state to match the shell | none | whole capability, read-only: unplanned |
@@ -58,7 +58,7 @@ No code, so no bus permission, and the safest way to extend the console. The for
 | Format | Where described | State |
 |---|---|---|
 | Save, state, config and cache layout under `~/.var/app/<id>/` | [Saves and data](saves-and-data.md), `03` §4.5a | public, written |
-| Save slots: `slot.json` and its files, format 1 (ADR-066) | [Saves and data](saves-and-data.md#save-slots-with-ruya-saves-experimental), `api/saves/slot.schema.json`, the case files `api/saves/cases/`, the library `sdk/ruya-saves.c` | experimental, written and built (RUY-2205); the console does not read slots yet |
+| Save slots: `slot.json` and its files, format 1 (ADR-066) | [Saves and data](saves-and-data.md#save-slots-with-ruya-saves-experimental), `api/saves/slot.schema.json`, the case files `api/saves/cases/`, the library `sdk/ruya-saves.c`; the C# file [`Ruya.cs`](engines.md) covers saves and ROMs | experimental, written and built (RUY-2205); the console does not read slots yet |
 | AppStream keys (`x-ruya-*`, content rating, controller support) | [AppStream metadata](appstream-metadata.md) | public, written |
 | Game settings schema (`/app/share/ruya/settings.json`, ADR-035) | [Game settings](game-settings.md), `api/settings/game-settings.schema.json` | experimental, written (format only; delivering values to the console is Platform1, planned) |
 | Sound themes (cues, ambient bed) | [Sound themes](sound-themes.md) | public, written, checker built |

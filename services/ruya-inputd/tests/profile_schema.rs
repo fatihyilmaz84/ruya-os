@@ -10,7 +10,7 @@
 //! developer chapter (docs/developers/controller-input.md) and the built-in profiles pass both.
 
 use ruya_contract_test::unit_files::repo_file;
-use ruya_inputd::book::Book;
+use ruya_inputd::book::{read, Book, Ended};
 use ruya_inputd::profile;
 use serde_json::Value;
 
@@ -664,6 +664,9 @@ fn the_sample_the_chapter_and_the_builtins_are_valid() {
     assert_eq!(example, sample, "the chapter's example is the sample");
 
     let mut book = Book::default();
+    assert!(book.begin_read("p1"));
+    let files = read(&*book.store(), "p1");
+    assert_eq!(book.end_read("p1", files), Ended::Read);
     for id in ["default", "nintendo"] {
         let text = book.get("p1", id).expect("a built-in");
         let value: Value = serde_json::from_str(&text).unwrap();
