@@ -984,17 +984,107 @@ static void files_that_cannot_be(void)
     end_with(open_id(ID1), ID1, "a file");
 }
 
-static void too_many_files_open(void)
+/* Long waits in a few seconds: with `fast` each wait of the library's thread is a hundredth of
+ * what it asked for, and its clock goes on by the rest. */
+static atomic_int fast;
+static atomic_llong ahead_ms;
+
+int __real_poll(struct pollfd *fds, nfds_t n, int ms);
+int __real_clock_gettime(clockid_t clock, struct timespec *t);
+
+int __wrap_poll(struct pollfd *fds, nfds_t n, int ms)
+{
+    int r;
+    if (!fast || ms <= 0)
+        return __real_poll(fds, n, ms);
+    r = __real_poll(fds, n, ms / 100);
+    if (r == 0)
+        ahead_ms += ms;
+    return r;
+}
+
+int __wrap_clock_gettime(clockid_t clock, struct timespec *t)
+{
+    int r = __real_clock_gettime(clock, t);
+    t->tv_sec += ahead_ms / 1000;
+    t->tv_nsec += ahead_ms % 1000 * 1000000;
+    if (t->tv_nsec >= 1000000000) {
+        t->tv_nsec -= 1000000000;
+        t->tv_sec++;
+    }
+    return r;
+}
+
+/* Room for so many open files; what it was before. */
+static struct rlimit room_for(rlim_t files)
 {
     struct rlimit before, low;
+    getrlimit(RLIMIT_NOFILE, &before);
+    low = before;
+    low.rlim_cur = files;
+    setrlimit(RLIMIT_NOFILE, &low);
+    return before;
+}
+
+/* An answer with too many files ends the connection. */
+static void lose_the_connection(void)
+{
+    rom(7, ID3, "psx", SHA_C, 128);
+    const struct rlimit before = room_for(40);
+    end(open_id(ID3), -EMFILE, "the answer that ends the connection");
+    setrlimit(RLIMIT_NOFILE, &before);
+}
+
+/* The service restarts before the connection is back: it is another one, and it knows of no question. */
+static void restart_while_the_connection_is_lost(void)
+{
+    ruya_roms_ask *ask;
+    rom(0, ID1, "snes", SHA_A, 1);
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    UNTIL(door->on[REQUEST].calls == 1);
+    usleep(100000);
+    door->do_restart = 1;
+    lose_the_connection();
+    UNTIL(door->on[REQUEST].calls == 2);
+    CHECK(!door->do_restart, "it did not restart");
+    CHECK(door->on[CANCEL].calls == 0, "a question that the service forgot was withdrawn");
+    usleep(100000);
+    door->held = 1;
+    give("ok", ID1, NULL);
+    end_with(ask, ID1, "a restart while the connection was lost");
+}
+
+/* The service took the request, but the name of its question was lost: the question cannot be withdrawn, and the
+ * console is busy with it until the player answers. */
+static void the_answer_to_a_request_is_lost(void)
+{
+    ruya_roms_ask *ask;
+    door->on[REQUEST].hang = 1;
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    UNTIL(door->on[REQUEST].calls == 1);
+    lose_the_connection();
+    UNTIL(door->on[REQUEST].calls == 2);
+    fast = 1;
+    door->on[REQUEST].hang = 0; /* the first gets its answer, which reaches nobody */
+    end(ask, -EBUSY, "the console has the lost question");
+    fast = 0;
+    CHECK(ahead_ms > 10000 && ahead_ms < 16000, "it waited %lld ms", (long long)ahead_ms);
+    CHECK(door->on[CANCEL].calls == 0, "a question without a name was withdrawn");
+    give("cancelled", NULL, NULL);
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "the next question");
+    CHECK(ruya_roms_wait(ask, 1500) == 0, "the next question ended with %d", ruya_roms_poll(ask));
+    give("cancelled", NULL, NULL);
+    end(ask, -ECANCELED, "the next question");
+}
+
+static void too_many_files_open(void)
+{
+    struct rlimit before;
     ruya_roms_ask *question, *ask, *list;
     rom(0, ID1, "psx", SHA_A, 128);
     rom(1, ID2, "psx", SHA_B, 1);
     end_with(open_id(ID2), ID2, "before");
-    getrlimit(RLIMIT_NOFILE, &before);
-    low = before;
-    low.rlim_cur = 40;
-    setrlimit(RLIMIT_NOFILE, &low);
+    before = room_for(40);
     CHECK(ruya_roms_pick("psx", &question) == 0, "pick");
     UNTIL(door->on[REQUEST].calls == 1);
     usleep(100000);
@@ -1008,17 +1098,21 @@ static void too_many_files_open(void)
     give("ok", ID2, NULL);
     end_with(question, ID2, "the question");
     CHECK(door->on[REQUEST].calls == 2, "asked %d times", door->on[REQUEST].calls);
-    /* Two at once: only the one that is too big ends so. A list beside them is asked for again. */
-    usleep(4500000); /* so that the pace lets them go together, also the second time */
+    /* Two at once: each is asked again alone, and only the one that is too big ends so. A list beside them is asked
+     * for again. The door waits longer than the pace holds a call back, so two that may go together do. */
     const int opened = door->on[OPEN_ROM].calls;
-    door->on[OPEN_ROM].hang = door->on[LIST_ROMS].hang = 1;
+    const int *beside = door->on[OPEN_ROM].beside + opened;
+    door->on[OPEN_ROM].slow_ms = 1500;
+    door->on[LIST_ROMS].hang = 1;
     ask = open_id(ID1);
     question = open_id(ID2);
     CHECK(ruya_roms_list(NULL, 0, &list) == 0, "list");
-    UNTIL(door->on[OPEN_ROM].calls == opened + 2);
-    door->on[OPEN_ROM].hang = 0;
     end(ask, -EMFILE, "128 files, beside another");
     end_with(question, ID2, "the other");
+    CHECK(door->on[OPEN_ROM].calls == opened + 4, "asked %d times", door->on[OPEN_ROM].calls - opened);
+    CHECK(beside[0] == 0 && beside[1] == 1, "the two did not go together");
+    CHECK(beside[2] == 0 && beside[3] == 0, "after the loss they went together again");
+    door->on[OPEN_ROM].slow_ms = 0;
     door->on[LIST_ROMS].hang = 0;
     CHECK(ruya_roms_wait(list, 20000) == -EACCES, "the list beside them ended with %d", ruya_roms_poll(list));
     ruya_roms_ask_free(list);
@@ -1076,37 +1170,6 @@ static void frozen_time_does_not_count(void)
     held_changed(1);
     end_with(ask, ID1, "the console's word after the freeze");
     CHECK(ms_now() - begin > 9000, "it was not frozen");
-}
-
-/* The longest limit, 11 minutes, in a few seconds: with `fast` each wait of the library's thread is a hundredth of
- * what it asked for, and its clock goes on by the rest. */
-static atomic_int fast;
-static atomic_llong ahead_ms;
-
-int __real_poll(struct pollfd *fds, nfds_t n, int ms);
-int __real_clock_gettime(clockid_t clock, struct timespec *t);
-
-int __wrap_poll(struct pollfd *fds, nfds_t n, int ms)
-{
-    int r;
-    if (!fast || ms <= 0)
-        return __real_poll(fds, n, ms);
-    r = __real_poll(fds, n, ms / 100);
-    if (r == 0)
-        ahead_ms += ms;
-    return r;
-}
-
-int __wrap_clock_gettime(clockid_t clock, struct timespec *t)
-{
-    int r = __real_clock_gettime(clock, t);
-    t->tv_sec += ahead_ms / 1000;
-    t->tv_nsec += ahead_ms % 1000 * 1000000;
-    if (t->tv_nsec >= 1000000000) {
-        t->tv_nsec -= 1000000000;
-        t->tv_sec++;
-    }
-    return r;
 }
 
 static void the_player_never_answers(void)
@@ -1235,7 +1298,8 @@ static const struct test {
     TEST(restart_in_the_opening), TEST(restart_for_ever), TEST(started_before), TEST(started_meanwhile),
     TEST(started_in_the_gap), TEST(started_beside_the_question), TEST(picked_is_not_started), TEST(started_as_the_answer), TEST(a_pick_that_is_away), TEST(one_question),
     TEST(a_stranger_answers), TEST(hash_held), TEST(hash_asked), TEST(bad_arguments), TEST(lists), TEST(list_asks),
-    TEST(records_that_cannot_be), TEST(a_set), TEST(files_that_cannot_be), TEST(too_many_files_open), TEST(no_fd_free),
+    TEST(records_that_cannot_be), TEST(a_set), TEST(files_that_cannot_be), TEST(too_many_files_open),
+    TEST(restart_while_the_connection_is_lost), TEST(the_answer_to_a_request_is_lost), TEST(no_fd_free),
     TEST(the_player_never_answers), TEST(a_list_without_an_end), TEST(signals_stay_with_the_game), TEST(poll_is_quick), TEST(in_a_child),
 };
 #define TESTS (sizeof tests / sizeof tests[0])

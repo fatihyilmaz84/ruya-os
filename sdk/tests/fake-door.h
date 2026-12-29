@@ -32,6 +32,7 @@ int sd_bus_open_system(sd_bus **bus);
 int sd_bus_process(sd_bus *bus, sd_bus_message **m);
 int sd_bus_wait(sd_bus *bus, uint64_t usec);
 int sd_bus_flush(sd_bus *bus);
+sd_bus *sd_bus_flush_close_unref(sd_bus *bus);
 int sd_bus_request_name(sd_bus *bus, const char *name, uint64_t flags);
 int sd_bus_release_name(sd_bus *bus, const char *name);
 int sd_bus_add_object(sd_bus *bus, sd_bus_slot **slot, const char *path,
@@ -69,8 +70,10 @@ struct door {
         char word[48];     /* the status; "!Name": the D-Bus error org.freedesktop.DBus.Error.Name */
         atomic_int times;  /* how often `word` is said before "ok"; -1: always */
         atomic_int hang;   /* no answer until this is 0 again; the answer comes then */
+        atomic_int slow_ms; /* the answers come so long after the last call, so calls that go together meet here */
         atomic_int calls;
         int64_t at[256];
+        int beside[256];   /* per call: how many before it had no answer yet when it came */
     } on[METHODS];
     struct fake_rom roms[8];
     atomic_int held;        /* so many of `roms` are held */
@@ -90,6 +93,7 @@ struct door {
     atomic_int stop_ms;     /* the answer that hangs: stop the test for so long, and answer meanwhile */
     atomic_int withdrawn;   /* questions that a CancelRomAccess ended */
     atomic_int do_answer, do_held, do_leave, do_come;
+    atomic_int do_restart;  /* right after the next answer of OpenRom, before anything else: a new process has the name */
 };
 
 static int64_t ms_now(void)
@@ -270,11 +274,17 @@ static void read_request(sd_bus_message *m)
     CHECKED(sd_bus_message_exit_container(m));
 }
 
-static void hold_call(sd_bus_message *call, enum method method)
+static int waiting(enum method method)
 {
     int n = 0;
     while (n < 3 && fake.waiting[method][n])
         n++;
+    return n;
+}
+
+static void hold_call(sd_bus_message *call, enum method method)
+{
+    const int n = waiting(method);
     fake.waiting[method][n] = sd_bus_message_ref(call);
 }
 
@@ -292,8 +302,9 @@ static int on_call(sd_bus_message *call, void *arg, void *error)
             CHECKED(sd_bus_message_rewind(call, 1));
         }
         door->on[i].at[door->on[i].calls & 255] = ms_now();
+        door->on[i].beside[door->on[i].calls & 255] = waiting(i);
         door->on[i].calls++;
-        if (door->on[i].hang)
+        if (door->on[i].hang || door->on[i].slow_ms || (i == OPEN_ROM && door->do_restart))
             hold_call(call, i);
         else
             answer_call(call, i);
@@ -328,12 +339,31 @@ static void send_signal(const char *member)
     sd_bus_message_unref(m);
 }
 
+static void open_bus(void)
+{
+    CHECKED(sd_bus_open_system(&fake.bus));
+    CHECKED(sd_bus_add_object(fake.bus, NULL, "/org/ruyaos/Platform1", on_call, NULL));
+}
+
+/* What waits is never answered, and no question is known any more. */
+static void forget(void)
+{
+    memset(fake.waiting, 0, sizeof fake.waiting);
+    fake.open[0] = '\0';
+}
+
+static int may_answer(enum method method)
+{
+    struct door *door = fake.door;
+    return fake.waiting[method][0] && !door->on[method].hang &&
+           ms_now() >= door->on[method].at[(door->on[method].calls - 1) & 255] + door->on[method].slow_ms;
+}
+
 static void run_door(struct door *door, int come)
 {
     prctl(PR_SET_PDEATHSIG, SIGKILL);
     fake.door = door;
-    CHECKED(sd_bus_open_system(&fake.bus));
-    CHECKED(sd_bus_add_object(fake.bus, NULL, "/org/ruyaos/Platform1", on_call, NULL));
+    open_bus();
     door->do_come = come;
     for (;;) {
         int r = sd_bus_process(fake.bus, NULL);
@@ -344,14 +374,13 @@ static void run_door(struct door *door, int come)
             CHECKED(sd_bus_request_name(fake.bus, "org.ruyaos.Platform1", 0));
             door->do_come = 0;
         }
-        if (door->do_leave) { /* what waits is never answered */
-            memset(fake.waiting, 0, sizeof fake.waiting);
-            fake.open[0] = '\0';
+        if (door->do_leave) {
+            forget();
             CHECKED(sd_bus_release_name(fake.bus, "org.ruyaos.Platform1"));
             door->do_leave = 0;
         }
         for (int i = 0; i < METHODS; i++)
-            while (fake.waiting[i][0] && !door->on[i].hang) {
+            while (may_answer(i)) {
                 sd_bus_message *call = fake.waiting[i][0];
                 const int stop = atomic_exchange(&door->stop_ms, 0);
                 memmove(fake.waiting[i], fake.waiting[i] + 1, 3 * sizeof(sd_bus_message *));
@@ -364,6 +393,13 @@ static void run_door(struct door *door, int come)
                 if (stop) {
                     usleep((useconds_t)stop * 1000);
                     kill(getppid(), SIGCONT);
+                }
+                if (i == OPEN_ROM && door->do_restart) {
+                    forget();
+                    sd_bus_flush_close_unref(fake.bus);
+                    open_bus();
+                    CHECKED(sd_bus_request_name(fake.bus, "org.ruyaos.Platform1", 0));
+                    door->do_restart = 0;
                 }
             }
         if (door->do_held) {
