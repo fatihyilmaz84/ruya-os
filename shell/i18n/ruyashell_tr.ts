@@ -1629,7 +1629,7 @@ Bu geri alınamaz.</translation>
         <translation>Xbox</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+5"/>
         <source>Its games see a PlayStation controller as PlayStation when they can. For now, other controllers are seen as Xbox.</source>
         <translation>Oyunları, mümkün olduğunda PlayStation kontrolcüsünü PlayStation olarak görür. Şimdilik diğer kontrolcüler Xbox olarak görünür.</translation>
     </message>
@@ -1684,7 +1684,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu tür oyunlar için seçildi.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>The choice could not be saved. Try again.</source>
         <translation>Seçim kaydedilemedi. Yeniden deneyin.</translation>
     </message>
@@ -8470,7 +8470,7 @@ Bu geri alınamaz.</translation>
         <translation>%1, PIN korumalı</translation>
     </message>
     <message>
-        <location line="+52"/>
+        <location line="+49"/>
         <source>Player %1</source>
         <translation>Oyuncu %1</translation>
     </message>
@@ -11506,7 +11506,7 @@ Bu geri alınamaz.</translation>
         <translation>Oynamak için bir kontrolcü aç</translation>
     </message>
     <message>
-        <location line="+165"/>
+        <location line="+163"/>
         <source>Join in or switch to %1?</source>
         <translation>Katıl mı, %1 profiline geç mi?</translation>
     </message>
