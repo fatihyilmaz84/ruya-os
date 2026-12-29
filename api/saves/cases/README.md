@@ -1,6 +1,6 @@
 # Case files of the slot format
 
-Every reader of a save slot ([`08-saves.md`](../../../docs/specs/08-saves.md) section 2.2) must pass these cases. There are two readers: the library a game copies, `samples/ruya-saves/ruya-saves.c` (its `make test` runs them with `tests/run-cases.py`), and the console's own.
+Every reader of a save slot ([`08-saves.md`](../../../docs/specs/08-saves.md) section 2.2) must pass these cases. There are two readers: the library a game copies, `sdk/ruya-saves.c` (its `make test` runs them with `tests/run-cases.py`), and the console's own.
 
 | File | What is in it |
 |---|---|

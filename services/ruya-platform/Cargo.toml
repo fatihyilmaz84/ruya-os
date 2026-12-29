@@ -29,7 +29,8 @@ async-channel = "2"  # the answer to a Stopping's wait (one per waiter)
 async-executor = "1"  # the ROM door's work after a reply was sent (RUY-1357)
 
 # The developer harness (RUY-158): the mock module and its two binaries. Off by default, so the
-# service the image builds (`cargo build --release`) contains none of it; dev.ps1 and CI build
+# service the image builds (`cargo build --release`) contains none of it, and a release build of the
+# service with it does not compile (`main.rs`); dev.ps1 and CI build
 # and test with `--features dev-mock`.
 ruya-contract-test = { path = "../ruya-contract-test", optional = true }  # the conformance runner reads the contract's comments with the one XML reader
 libc = { version = "0.2", optional = true }  # the conformance runner asks for its uid and an fd's mode; already in the tree through ruya-users
@@ -42,7 +43,8 @@ rustix = { version = "1", default-features = false, features = ["std", "net"] }
 ruya-seqpacket = { path = "../ruya-seqpacket" }  # the request's whole send with the pidfd (send_with_fds); the one copy of the SCM_RIGHTS send
 
 [features]
-dev-mock = ["dep:ruya-contract-test", "dep:libc", "dep:sha1", "ruya-systems/image-copy"]
+# rustix/process: the mock opens a pidfd of its caller where the bus passes none (RUY-2460).
+dev-mock = ["dep:ruya-contract-test", "dep:libc", "dep:sha1", "ruya-systems/image-copy", "rustix/process"]
 
 [[bin]]
 name = "ruya-platform"

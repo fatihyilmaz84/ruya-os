@@ -44,7 +44,7 @@ Earlier and still binding: saves stay on the console and drives hold copies (ADR
 
 An app with at least one slot is listed by its slots. Its other files are a block beside them only when `saves.json` names them, so put progress in slots.
 
-The smallest level 2 game (C; `samples/ruya-saves/example.c`, which the chapter opens with):
+The smallest level 2 game (C; `sdk/examples/saves.c`, which the chapter opens with):
 
 ```c
 #include "ruya-saves.h"
@@ -56,13 +56,19 @@ size_t len = 0;
 int err = ruya_saves_open(NULL, NULL, &s);       /* one game, no options */
 if (err < 0)
     return err;
-ruya_save_info i = { .kind = RUYA_SAVE, .slot = "slot1", .title = "Harbour gate",
-                     .progress = "Chapter 3", .play_seconds = 4210 };
-/* a state: .kind = RUYA_STATE, .compat = "examplecore-4.1", and open with that id in .accepts */
-err = ruya_saves_write(s, &i, bytes, size);      /* whole or not at all; < 0: tell the player */
-
-if (ruya_saves_read(s, RUYA_SAVE, "slot1", &data, &len) >= 0)
+int loaded = ruya_saves_read(s, RUYA_SAVE, "slot1", &data, &len); /* read before you write */
+if (loaded >= 0)
     free(data);                                  /* after loading it */
+
+/* later, when the player saves; after another error, ask the player before writing */
+if (loaded >= 0 || loaded == -ENOENT) {
+    ruya_save_info i = { .kind = RUYA_SAVE, .slot = "slot1", .title = "Harbour gate",
+                         .progress = "Chapter 3", .play_seconds = 4210 };
+    /* a state: .kind = RUYA_STATE, .compat = "examplecore-4.1", and open with that id in .accepts */
+    err = ruya_saves_write(s, &i, bytes, size);  /* whole or not at all; < 0: tell the player */
+} else {
+    err = loaded;                                /* the save is there but could not be read */
+}
 ruya_saves_close(s);
 ```
 
@@ -147,7 +153,7 @@ A slot holds **one file**. A game whose save is many files packs them, or stays 
 - **Texts.** The library checks the characters of a title or progress text (controls, direction marks, invisible and private ones, markup, `://`, nothing visible). The placement rules of `text::check_plain` for combining marks, joiners and selectors need Unicode tables that a small file does not carry. So a text that only they refuse is written and given back by the library, and is absent for the console's reader; the case files name such a title `console_title`.
 - **A game does not save over what it could not load.** It starts a new game by itself only after `-ENOENT`. After any other error of an open or a read, or when it cannot parse the bytes, it tells the player and writes that slot only when they choose to: a write does replace a slot whose `compat` does not fit or that is damaged, and two writes replace `previous` as well. The question has its focus on keeping the save, and does not offer to replace a slot of a newer `format`, which a write refuses. Both samples do this.
 - **Path-based, no fds** (ADR-066). It has no bus call and no dependency, and works the same off the console.
-- **Delivery:** CC0 C files (`samples/ruya-saves/ruya-saves.c`, `.h`) that a game copies, as `ruya-rom-set.c` is today; the schema is `api/saves/slot.schema.json`. The console's Rust reader is a second implementation, so both run the same case files, `api/saves/cases/` (whole, cut at every step, damaged, hostile).
+- **Delivery:** CC0 C files (`sdk/ruya-saves.c`, `.h`) that a game copies, or links as `libruya` (ADR-072); the schema is `api/saves/slot.schema.json`. The console's Rust reader is a second implementation, so both run the same case files, `api/saves/cases/` (whole, cut at every step, damaged, hostile).
 - **Limits:** a save 256 MiB, a state 1 GiB; picture PNG, at most 1 MiB and 1280 x 720 (640 x 360 is enough; a bigger one is left out and the save is made); 100 slots per game and kind.
 - **Never a quota:** the console never refuses a game its own save. Only the console's copies have a limit (§3.3).
 - `fsync` can take tens of milliseconds: save from a worker thread. On `Stopping` or `SIGTERM` finish the write, then `SaveDone`. A game frozen in the middle of a write is safe: nothing is visible before the rename.

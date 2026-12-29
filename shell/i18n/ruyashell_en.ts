@@ -1608,6 +1608,99 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>ControllerChoice</name>
+    <message>
+        <location filename="../qml/ControllerChoice.qml" line="+20"/>
+        <source>Controller in its games</source>
+        <translation>Controller in its games</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Controller in this game</source>
+        <translation>Controller in this game</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>Not available</source>
+        <translation>Not available</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Automatic</source>
+        <translation>Automatic</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Match my controller</source>
+        <translation>Match my controller</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Xbox</source>
+        <translation>Xbox</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Its games see a PlayStation controller as PlayStation when they can. For now, other controllers are seen as Xbox.</source>
+        <translation>Its games see a PlayStation controller as PlayStation when they can. For now, other controllers are seen as Xbox.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The game sees a PlayStation controller as PlayStation when it can. For now, other controllers are seen as Xbox.</source>
+        <translation>The game sees a PlayStation controller as PlayStation when it can. For now, other controllers are seen as Xbox.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Chosen for this kind of app.</source>
+        <translation>Chosen for this kind of app.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The change counts the next time it starts.</source>
+        <translation>The change counts the next time it starts.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The change counts the next time the game starts.</source>
+        <translation>The change counts the next time the game starts.</translation>
+    </message>
+    <message>
+        <location line="-9"/>
+        <source>The game sees an Xbox controller.</source>
+        <translation>The game sees an Xbox controller.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Its games see an Xbox controller.</source>
+        <translation>Its games see an Xbox controller.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Windows games may still show Xbox buttons.</source>
+        <translation>Windows games may still show Xbox buttons.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Chosen by the game&apos;s maker.</source>
+        <translation>Chosen by the game&apos;s maker.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Chosen by its maker.</source>
+        <translation>Chosen by its maker.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Chosen for this kind of game.</source>
+        <translation>Chosen for this kind of game.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>The choice could not be saved. Try again.</source>
+        <translation>The choice could not be saved. Try again.</translation>
+    </message>
+</context>
+<context>
     <name>ControllerOnboarding</name>
     <message>
         <location filename="../qml/ControllerOnboarding.qml" line="+50"/>
@@ -3942,7 +4035,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameOptionsPage</name>
     <message>
-        <location filename="../qml/GameOptionsPage.qml" line="+132"/>
+        <location filename="../qml/GameOptionsPage.qml" line="+141"/>
         <source>Play with</source>
         <translation>Play with</translation>
     </message>
@@ -3995,6 +4088,11 @@ This can&apos;t be undone.</translation>
         <location line="+10"/>
         <source>Compatibility</source>
         <translation>Compatibility</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>Controller: the library isn&apos;t responding</source>
+        <translation>Controller: the library isn&apos;t responding</translation>
     </message>
 </context>
 <context>
@@ -9393,7 +9491,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1120"/>
+        <location filename="../qml/Shell.qml" line="+1129"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -9409,7 +9507,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+632"/>
+        <location line="+631"/>
         <source>Could not close the running app</source>
         <translation>Could not close the running app</translation>
     </message>
@@ -9440,20 +9538,20 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+255"/>
+        <location line="+261"/>
         <source>Play</source>
         <translation>Play</translation>
     </message>
     <message>
-        <location line="-1225"/>
+        <location line="-1231"/>
         <location line="+969"/>
-        <location line="+261"/>
+        <location line="+267"/>
         <location line="+1385"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-3192"/>
+        <location line="-3197"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -9473,7 +9571,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart to finish.</translation>
     </message>
     <message>
-        <location line="+375"/>
+        <location line="+374"/>
         <source>The game could not be closed</source>
         <translation>The game could not be closed</translation>
     </message>
@@ -9484,12 +9582,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+1235"/>
+        <location line="+1241"/>
         <source>App options</source>
         <translation>App options</translation>
     </message>
     <message>
-        <location line="-272"/>
+        <location line="-278"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Nothing to show</translation>
@@ -9511,26 +9609,26 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+255"/>
+        <location line="+261"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="-1223"/>
+        <location line="-1229"/>
         <location line="+976"/>
-        <location line="+250"/>
+        <location line="+256"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="-1788"/>
+        <location line="-1793"/>
         <source>Could not switch the audio output</source>
         <translation>Could not switch the audio output</translation>
     </message>
     <message>
-        <location line="+561"/>
-        <location line="+1231"/>
+        <location line="+560"/>
+        <location line="+1237"/>
         <source>Close app</source>
         <translation>Close app</translation>
     </message>
@@ -9649,7 +9747,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-3067"/>
+        <location line="-3072"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -9664,14 +9762,14 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+444"/>
+        <location line="+443"/>
         <location line="+27"/>
         <location line="+160"/>
         <source>Running app</source>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1164"/>
+        <location line="+1170"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>

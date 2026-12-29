@@ -18,6 +18,7 @@ An immutable, Fedora-bootc-based console OS for living-room PCs. It boots straig
 | `shell/` | `ruya-shell`: Qt 6 / QML console UI, with Qt Quick tests in `shell/tests/` and the app kit in `shell/kit/` |
 | `services/` | Rust services and libraries (Cargo workspace): profiles, session, input, library, store, update, game data, the `Platform1` door for apps and more |
 | `image/` | bootc Containerfile, build steps, rootfs overlay, Flatpak and system data |
+| `sdk/` | The developer SDK: the small C library a game carries itself (saves, the ROM folder helper) |
 | `samples/` | Sample apps and games used by the developer guide and the tests |
 | `scripts/` | `dev.ps1` (the Windows dev loop), lints, and the image, disk, VM and smoke-test scripts (Linux) |
 

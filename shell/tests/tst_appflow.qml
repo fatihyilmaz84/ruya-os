@@ -986,11 +986,10 @@ Item {
 
         function test_a_crash_after_the_window_comes_back_to_home() {
             start()
-            tc.shell.launchApp("crashy", "Crashy", "")
-            // Session1 starts it once Input has answered PreparePads (RUY-837); its window comes after that.
-            tryVerify(() => tc.shell.launchState && tc.shell.launchState.started, 2000, "the launch has started")
+            // Session1 starts it once its pads are ready (RUY-837), and it dies a moment later: its window comes in between.
             const app = createTemporaryObject(appComponent, host, { appId: "crashy" })
-            tc.shell.addApp(app, "p2")
+            find("launchPads").ready.connect(() => tc.shell.addApp(app, "p2"))
+            tc.shell.launchApp("crashy", "Crashy", "")
             tryVerify(() => app.activeFocus, 2000)
             tryCompare(exitedSpy, "count", 1, 3000)
             tryCompare(Notifications.model, "count", 1)

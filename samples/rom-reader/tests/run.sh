@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: CC0-1.0
 #
-# `make test` (after test-rom-set): rom-reader with no Platform service at all, then against the
+# `make test`: rom-reader with no Platform service at all, then against the
 # developer mock (ruya-platform-mock), on a private bus that dbus-run-session starts and ends, with
 # the fd limit of the console's bus (bus.conf; a plain dbus-daemon passes 16 fds in one message). The
 # mock is $RUYA_PLATFORM_MOCK, else the one cargo built in this repository:

@@ -3,8 +3,7 @@
 #
 # The Platform API conformance run (RUY-158, ADR-022, ADR-031): ruya-platform-conformance against
 # the developer mock (ruya-platform-mock, the service's own code with a scenario identity) on a
-# private session bus. Linux only (the mock reads /proc and needs a bus that passes ProcessFD,
-# as Fedora 44's do); builds both binaries with cargo first.
+# private session bus. Linux only (the mock reads /proc); builds both binaries with cargo first.
 #
 #     bash scripts/conformance.sh [--apis <apis.json>]    prints PASS/FAIL per case, CONFORMANCE: n/m
 #     bash scripts/conformance.sh --self-test             also: a mock made to answer a wrong

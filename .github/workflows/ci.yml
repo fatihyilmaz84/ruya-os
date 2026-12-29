@@ -109,10 +109,25 @@ jobs:
         run: pwsh -NoProfile -File scripts/lint-boot.ps1
       - name: Test lint
         run: pwsh -NoProfile -File scripts/lint-tests.ps1
+      - name: Developer tools for any Linux PC (ruya-pack and the Platform mock, static; started in clean containers, RUY-2460)
+        run: |
+          rustup toolchain install
+          rustup target add x86_64-unknown-linux-musl
+          bash scripts/dev-tools.sh build output/dev-tools
+          bash scripts/dev-tools.sh check output/dev-tools
+          sudo bash scripts/ci-sdl3-ubuntu.sh
+      - name: Keep the developer tools as this run's artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev-tools
+          path: output/dev-tools
+          if-no-files-found: error
       - name: Developer guide lint
-        # platform-demo's, rom-reader's and chip8's tests need a bus that passes ProcessFD (the developer
-        # mock, RUY-158, RUY-1308, RUY-1315); this runner's dbus has none, so the Fedora `samples` job runs them.
-        run: pwsh -NoProfile -File scripts/lint-dev-docs.ps1 -Samples -SkipSample platform-demo,rom-reader,chip8
+        # -Samples runs `make test` of every sample. platform-demo, rom-reader and chip8 play against the mock
+        # built above, on this runner's own dbus-daemon, which passes no ProcessFD (RUY-2460).
+        run: RUYA_PLATFORM_MOCK="$PWD/output/dev-tools/ruya-platform-mock" pwsh -NoProfile -File scripts/lint-dev-docs.ps1 -Samples
+      - name: SDK (symbols and version of libruya, the parts' own tests, RUY-2457)
+        run: make -C sdk test
       - name: VM check lint
         run: pwsh -NoProfile -File scripts/lint-vm-checks.ps1
       - name: Shared-homes lint (user names only from ruya-ids, RUY-1021; flatpak run only from ruya-flatpak, RUY-1453)
@@ -149,6 +164,8 @@ jobs:
       # dev-mock: the Platform developer harness (RUY-158), never in the image build.
       - run: cargo clippy --all-targets --features ruya-platform/dev-mock --locked -- -D warnings
       - run: cargo test --features ruya-platform/dev-mock --locked
+      # The service as the image has it, without the mock's way to find a caller by its pid (RUY-2460).
+      - run: cargo test -p ruya-platform --locked --lib pidfd
       - name: Platform conformance coverage (a case for every public Platform1 element, RUY-158)
         run: |
           pwsh -NoProfile -File ../scripts/lint-dev-docs.ps1 -ApisJson ../output/apis.json
@@ -199,7 +216,7 @@ jobs:
 
   # RUY-822: compile both .play samples, build each zip with the real ruya-pack and inspect it.
   # RUY-158: the Platform conformance run against the developer mock, and platform-demo's test;
-  # RUY-1308: rom-reader's test (its folder helper's test, then the reader against the mock).
+  # RUY-1308: rom-reader's test (the reader against the mock); RUY-2457: the SDK's.
   # RUY-1315: chip8's test (the CHIP-8 core's test, then the player headless against the mock).
   samples:
     runs-on: ubuntu-24.04

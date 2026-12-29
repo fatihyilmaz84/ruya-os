@@ -370,6 +370,8 @@ qt_add_qml_module(ruyashell
         qml/ArtRoles.qml
         qml/UsagePresence.qml
         qml/InputRoute.qml
+        qml/LaunchPads.qml
+        qml/ControllerChoice.qml
     RESOURCES
         src/gamesettings/mock-game-settings.json
         assets/wallpapers/catalog.json

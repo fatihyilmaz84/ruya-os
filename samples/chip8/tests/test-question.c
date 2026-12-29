@@ -5,7 +5,7 @@
 #include "../src/main.c"
 #undef main
 
-#include "tests/drive-question.h"
+#include "drive-question.h"
 #include "tests/temp-folder.h"
 
 static void test(const char *folder)

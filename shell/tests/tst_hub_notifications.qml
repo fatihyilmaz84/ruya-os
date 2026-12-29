@@ -359,7 +359,7 @@ Item {
             keyClick(Qt.Key_PageDown)
             const look = find("hubNotificationsLook")
             compare(look.interval, 1500)
-            verify(noteOf("One").fresh && noteOf("Two").fresh)
+            tryVerify(() => noteOf("One")?.fresh === true && noteOf("Two")?.fresh === true, 1000, "both rows are drawn, and new")
             if (data.key !== 0) {
                 look.interval = 60000                   // the key alone is the subject
                 compare(NotificationCentre.unreadCount, 2)
@@ -1213,7 +1213,7 @@ Item {
                         longTitle: "Harbour of the Long Winter Nights could not be installed",
                         longDetail: "The download was damaged on its way here and has been removed. Check the connection of the console, "
                                     + "then start the download again from the Store. What you had saved in the game before is still there and was not touched." })
-        readonly property var wordsTr: ({ language: "tr", wallpaper: "Duvar kağıdı eklendi", battery: "Kumanda pili zayıf", restart: "2 dakikada yeniden başlıyor",
+        readonly property var wordsTr: ({ language: "tr", wallpaper: "Duvar kağıdı eklendi", battery: "Kontrolcü pili zayıf", restart: "2 dakikada yeniden başlıyor",
                         restartDetail: "Güncellemeyi bitirmek için", restartNow: "Şimdi yeniden başlat", drive: "Sürücü takıldı",
                         match: "Maç bulundu", matchDetail: "30 sn içinde hazır", join: "Katıl", later: "Sonra",
                         longTitle: "Uzun Kış Gecelerinin Limanı yüklenemedi",

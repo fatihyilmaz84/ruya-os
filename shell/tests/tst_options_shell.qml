@@ -168,7 +168,7 @@ Item {
             verify(menu().shown, "Menu opens it at once")
             verify(menu().activeFocus)
             compare(menu().title, "Turbo Racer")
-            compare(rowIds(), ["play", "details", "activity", "pin", "hide", "uninstall"])
+            compare(rowIds(), ["play", "details", "gameOptions", "activity", "pin", "hide", "uninstall"])
             compare(menu().current, 0, "on the first row")
             compare(menu().placedSide, "right")
             compare(findChild(menu(), "optionsSheet").color, Theme.panel, "opaque over the captions")
@@ -209,7 +209,7 @@ Item {
             if (data.details)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Menu)
-            compare(menu().rows.length, 6)
+            compare(menu().rows.length, 7)
             compare(menu().placedSide, "right")
             const right = (item, width) => item.mapToItem(menu(), width, 0).x
             const title = right(find("heroTitle"), find("heroTitle").contentWidth)
@@ -230,7 +230,7 @@ Item {
             start()
             keyClick(Qt.Key_Menu)
             const ids = rowIds()
-            compare(ids.length, 6)
+            compare(ids.length, 7)
             for (const id of ids) {
                 compare(menu().rows[menu().current].id, id)
                 const row = findChild(menu(), "optionsRow_" + id)
@@ -512,7 +512,7 @@ Item {
             goHome(app)
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
-            compare(rowIds(), ["resume", "close", "details", "activity", "pin", "hide"])
+            compare(rowIds(), ["resume", "close", "details", "gameOptions", "activity", "pin", "hide"])
             compare(menu().rows[1].label, "Close app")
             keyClick(Qt.Key_Return)                  // Resume: the window comes back
             tryVerify(() => app.activeFocus, 2000)
@@ -525,7 +525,7 @@ Item {
             toRecent()
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
-            compare(rowIds(), ["details", "close", "activity", "pin", "hide"], "Close is never first")
+            compare(rowIds(), ["details", "close", "gameOptions", "activity", "pin", "hide"], "Close is never first")
             compare(menu().rows[menu().current].id, "details", "a second Accept does not close the game")
         }
 
@@ -589,7 +589,7 @@ Item {
             verify(tc.shell.signedIn)
             toRecent()
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["play", "details", "uninstall"], "no Your activity for Guest, and no change of the Home")
+            compare(rowIds(), ["play", "details", "gameOptions", "uninstall"], "no Your activity for Guest, and no change of the Home")
             keyClick(Qt.Key_Escape)
             keyClick(Qt.Key_Right)                   // Counter Strike
             compare(find("homeRow_continue").currentItem.itemId, "steam:730")
@@ -658,15 +658,15 @@ Item {
             Store.mockServiceLost()
             tryVerify(() => !Store.available)
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["play", "details", "activity", "pin", "hide"], "RUY-524: Details is no Store row any more")
+            compare(rowIds(), ["play", "details", "gameOptions", "activity", "pin", "hide"], "RUY-524: Details is no Store row any more")
             const note = findChild(menu(), "optionsNote")
             verify(note.visible)
             compare(note.text, "Store options are unavailable right now.")
             // it answers again while the menu is open: Details comes back in place
             Store.mockServiceRegained()
             tryVerify(() => Store.available)
-            tryVerify(() => menu().rows.length === 6)
-            compare(rowIds(), ["play", "details", "activity", "pin", "hide", "uninstall"])
+            tryVerify(() => menu().rows.length === 7)
+            compare(rowIds(), ["play", "details", "gameOptions", "activity", "pin", "hide", "uninstall"])
             verify(!note.visible)
         }
 
@@ -704,7 +704,7 @@ Item {
             compare(menu().rows[menu().current].id, "details")
             launchBare("org.example.Racer")              // no window yet: one would come to the front and close the menu
             tryVerify(() => rowIds().indexOf("close") >= 0, 2000, "the rows are rebuilt in place")
-            compare(rowIds(), ["details", "close", "activity", "pin", "hide"])
+            compare(rowIds(), ["details", "close", "gameOptions", "activity", "pin", "hide"])
             compare(menu().rows[menu().current].id, "details", "the focus stays on the same action")
         }
 
@@ -755,8 +755,8 @@ Item {
             start()
             toRecent()
             keyClick(Qt.Key_Menu)
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Down)
+            for (let i = 0; i < 3; ++i)                  // Details, App options, Your activity
+                keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "activityGame")
             compare(tc.shell.currentParams.appId, "org.example.Racer")

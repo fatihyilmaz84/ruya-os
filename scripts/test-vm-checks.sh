@@ -5959,13 +5959,13 @@ expect_contains "samples_clean_outputs: another sample is untouched" "$left" "sa
 grep -q 'trap .samples_clean_outputs' "$here/play-vm-files.sh" && grep -q 'output/play-vm' "$here/play-vm-files.sh" && pass "play-vm-files.sh cleans up on exit and writes output/play-vm" || fail "play-vm-files.sh: no clean-up trap or wrong folder"
 
 # The whole script in a fake repo, with a fake cargo and fake sample builds: each file's list names what it was built from.
-pv="$tmp/pv-root"; mkdir -p "$pv/bin" "$pv/scripts" "$pv/services/ruya-pack/src" "$pv/samples/hello-game/src" "$pv/samples/ruya-saves/tests"
+pv="$tmp/pv-root"; mkdir -p "$pv/bin" "$pv/scripts" "$pv/services/ruya-pack/src" "$pv/samples/hello-game/src" "$pv/samples/common" "$pv/sdk/tests"
 cp "$here/play-vm-files.sh" "$here/lib-samples.sh" "$pv/scripts/"
 for s in hello-play-native hello-play-wine; do
     mkdir -p "$pv/samples/$s/package"; echo "$s" > "$pv/samples/$s/package/play.json"
     printf 'cd "$(dirname "$0")" && mkdir -p package/payload && echo built > package/payload/game && echo zip > %s.play.zip\n' "$s" > "$pv/samples/$s/build.sh"
 done
-(cd "$pv" && for f in rust-toolchain.toml services/Cargo.toml services/Cargo.lock services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs samples/hello-game/src/main.c samples/ruya-saves/ask-replace.c samples/ruya-saves/ask-replace.h samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h samples/ruya-saves/tests/test-saves.c; do echo "$f" > "$f"; done)
+(cd "$pv" && for f in rust-toolchain.toml services/Cargo.toml services/Cargo.lock services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs samples/hello-game/src/main.c samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h sdk/tests/test-saves.c; do echo "$f" > "$f"; done)
 cat > "$pv/bin/cargo" <<'EOF'
 #!/bin/bash
 mkdir -p "$CARGO_TARGET_DIR/release"; printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/ruya-pack"; chmod +x "$CARGO_TARGET_DIR/release/ruya-pack"
@@ -5977,7 +5977,7 @@ pvlist() { (cd "$pv" && sha256sum -c --quiet "output/play-vm/$1.sources" 2>&1 &&
 pvwant() { printf '%s\n' rust-toolchain.toml scripts/lib-samples.sh scripts/play-vm-files.sh services/Cargo.lock services/Cargo.toml services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs "$@" | sort | tr '\n' ' '; }
 [ "$rc" = 0 ] && [ "$(pvlist ruya-pack)" = "$(pvwant)" ] && pass "play-vm-files: ruya-pack.sources lists its sources, the toolchain and the build scripts" || fail "play-vm-files: exit $rc, ruya-pack.sources: $(pvlist ruya-pack), out: $out"
 got="$(pvlist hello-play-native.play.zip)"
-[ "$got" = "$(pvwant samples/hello-game/src/main.c samples/hello-play-native/build.sh samples/hello-play-native/package/play.json samples/ruya-saves/ask-replace.c samples/ruya-saves/ask-replace.h samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h)" ] && pass "play-vm-files: the native package's list adds the sample, its game and the saves library, not what the build left" || fail "play-vm-files: hello-play-native.play.zip.sources: $got"
+[ "$got" = "$(pvwant samples/hello-game/src/main.c samples/hello-play-native/build.sh samples/hello-play-native/package/play.json samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h)" ] && pass "play-vm-files: the native package's list adds the sample, its game and the saves library, not what the build left" || fail "play-vm-files: hello-play-native.play.zip.sources: $got"
 got="$(pvlist hello-play-wine.play.zip)"
 [ "$got" = "$(pvwant samples/hello-play-wine/build.sh samples/hello-play-wine/package/play.json)" ] && pass "play-vm-files: the Windows package's list adds its sample" || fail "play-vm-files: hello-play-wine.play.zip.sources: $got"
 
@@ -5986,10 +5986,10 @@ echo "== C sample VM files (RUY-1531) =="
 # scripts/sample-vm-files.sh in a fake repo (a copy of the script, two sample folders) with a fake make that writes the
 # target and a fake cc and pkg-config: the files it writes, what it leaves behind, and the one-line reasons.
 sv="$tmp/sv-root"; svb="$tmp/sv-bin"
-mkdir -p "$sv/scripts" "$sv/samples/rom-reader" "$sv/samples/chip8" "$sv/samples/ruya-saves" "$svb"
+mkdir -p "$sv/scripts" "$sv/samples/rom-reader" "$sv/samples/chip8" "$sv/samples/common" "$sv/sdk" "$svb"
 cp "$here/sample-vm-files.sh" "$here/lib-samples.sh" "$sv/scripts/"
 echo source > "$sv/samples/rom-reader/Makefile"; echo source > "$sv/samples/chip8/Makefile"
-for f in Makefile ask-replace.c ask-replace.h ruya-saves.c ruya-saves.h; do echo source > "$sv/samples/ruya-saves/$f"; done
+for f in samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-rom-set.c sdk/ruya-rom-set.h; do echo source > "$sv/$f"; done
 cat > "$svb/make" <<'EOF'
 #!/bin/bash
 [ "$1" = -C ] || exit 2
@@ -6007,12 +6007,14 @@ EOF
 printf '#!/bin/bash\nexit 0\n' > "$svb/cc"
 chmod +x "$svb/make" "$svb/pkg-config" "$svb/cc"
 svrun() { (cd "$sv" && PATH="$svb:$PATH" "$@" bash "$sv/scripts/sample-vm-files.sh" 2>&1); }
-svleft() { (cd "$sv" && find samples -type f ! -name Makefile ! -name 'ruya-saves.[ch]' ! -name 'ask-replace.[ch]' | tr '\n' ' '); }
+svleft() { (cd "$sv" && find samples -type f ! -name Makefile ! -name 'ask-replace.[ch]' | tr '\n' ' '); }
 out="$(svrun env)"; rc=$?
 [ "$rc" = 0 ] && [ -s "$sv/output/sample-vm/rom-reader" ] && [ -s "$sv/output/sample-vm/chip8" ] && pass "sample-vm-files: writes output/sample-vm/rom-reader and chip8" || fail "sample-vm-files: exit $rc, files: $(ls "$sv/output/sample-vm" 2>&1), out: $out"
 for s in rom-reader chip8; do
-    lib=; [ "$s" != chip8 ] || lib="samples/ruya-saves/ask-replace.c samples/ruya-saves/ask-replace.h samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h "
-    [ "$(cut -c67- "$sv/output/sample-vm/$s.sources" | tr '\n' ' ')" = "samples/$s/Makefile ${lib}scripts/lib-samples.sh scripts/sample-vm-files.sh " ] && (cd "$sv" && sha256sum -c --quiet "output/sample-vm/$s.sources") \
+    lib="sdk/ruya-rom-set.c sdk/ruya-rom-set.h"; [ "$s" != chip8 ] || lib="samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h"
+    # shellcheck disable=SC2086
+    want="$(printf '%s\n' "samples/$s/Makefile" $lib scripts/lib-samples.sh scripts/sample-vm-files.sh | LC_ALL=C sort | tr '\n' ' ')"
+    [ "$(cut -c67- "$sv/output/sample-vm/$s.sources" | LC_ALL=C sort | tr '\n' ' ')" = "$want" ] && (cd "$sv" && sha256sum -c --quiet "output/sample-vm/$s.sources") \
         && pass "sample-vm-files: $s.sources lists its sources and the build scripts, not what the build left" || fail "sample-vm-files: $s.sources: $(cat "$sv/output/sample-vm/$s.sources" 2>&1)"
 done
 [ -x "$sv/output/sample-vm/rom-reader" ] && pass "sample-vm-files: the copies keep the exec bit" || fail "sample-vm-files: rom-reader is not executable"
@@ -6588,6 +6590,67 @@ out="$(FAKE_PLATFORM='ruya-play-launch\nProtonGE11\nWine99\n' PATH="$msh:$PATH" 
 [ "$rc" = 1 ] && expect_contains "manifest: a runner without a row FAILs" "$out" "not in docs/image-packages.md: Wine99" || fail "manifest: an undocumented runner: exit $rc, $out"
 out="$(FAKE_PLATFORM='ProtonGE11\n' PATH="$msh:$PATH" bash "$here/check-image-manifest.sh" 2>&1)"; rc=$?
 [ "$rc" = 1 ] && expect_contains "manifest: an image without the launcher FAILs" "$out" "has no /usr/lib/ruyaos/play/launcher/bin/ruya-play-launch" || fail "manifest: no launcher: exit $rc, $out"
+
+echo "== 98-guard.sh: a hit fails the build, and so does a list that could not be made (RUY-2460) =="
+gsh="$tmp/guard-shims"; mkdir -p "$gsh"
+# Each prints $FAKE_<list> and ends with $FAKE_<list>_RC. find is told apart by what it looks for.
+cat > "$gsh/rpm" <<'SHIMEOF'
+#!/bin/bash
+printf '%b' "${FAKE_PACKAGES-bash\n}"; exit "${FAKE_PACKAGES_RC:-0}"
+SHIMEOF
+cat > "$gsh/systemctl" <<'SHIMEOF'
+#!/bin/bash
+printf '%b' "${FAKE_UNITS-}"; exit "${FAKE_UNITS_RC:-0}"
+SHIMEOF
+cat > "$gsh/find" <<'SHIMEOF'
+#!/bin/bash
+case "$*" in
+*ruya-platform-mock*ruya-platform-conformance*ruya-pack*) printf '%b' "${FAKE_TOOLS-}"; exit "${FAKE_TOOLS_RC:-0}" ;;
+*-xtype*) printf '%b' "${FAKE_DANGLING-}"; exit "${FAKE_DANGLING_RC:-0}" ;;
+esac
+SHIMEOF
+printf '#!/bin/bash\necho "1 /usr"\n' > "$gsh/du"
+chmod +x "$gsh"/*
+guard() { env "$@" PATH="$gsh:$PATH" bash "$here/../image/build/98-guard.sh" 2>&1; }
+out="$(guard)"; rc=$?
+[ "$rc" = 0 ] && expect_contains "98-guard: a clean image" "$out" "98-guard: ok" || fail "98-guard: a clean image: exit $rc, $out"
+for c in "PACKAGES=sddm\n|banned package installed: sddm" "UNITS=foo.service enabled\n|enabled unit without a reason: foo.service" \
+    "TOOLS=/usr/libexec/ruya-platform-mock\n|developer tools in the image: /usr/libexec/ruya-platform-mock" \
+    "DANGLING=/etc/systemd/system/x.service\n|dangling links in /etc/systemd/system:"; do
+    set="${c%%|*}"; list="${set%%=*}"
+    out="$(guard "FAKE_$set")"; rc=$?
+    [ "$rc" = 1 ] && expect_contains "98-guard: $list with a hit FAILs" "$out" "${c#*|}" || fail "98-guard: $list with a hit: exit $rc, $out"
+    # The command prints the hit and ends with an error: never ok.
+    out="$(guard "FAKE_$set" "FAKE_${list}_RC=1")"; rc=$?
+    [ "$rc" != 0 ] && ! grep -q '98-guard: ok' <<<"$out" && pass "98-guard: $list whose command fails stops the build" || fail "98-guard: $list whose command fails: exit $rc, $out"
+    out="$(guard "FAKE_$list=" "FAKE_${list}_RC=1")"; rc=$?
+    [ "$rc" != 0 ] && pass "98-guard: $list whose command fails and prints nothing stops the build" || fail "98-guard: $list whose command fails with no output: exit $rc, $out"
+done
+
+echo "== dev-tools.sh build: a file of the caller's in the folder stays (RUY-2460) =="
+dt="$tmp/dev-tools"; mkdir -p "$dt/bin" "$dt/out/scenarios" "$dt/out/sub"
+# cargo check: the refusal it wants; cargo build: the two programs. readelf: a static program, or $FAKE_ELF.
+cat > "$dt/bin/cargo" <<'SHIMEOF'
+#!/bin/bash
+[ "$1" = build ] || { echo "error: ruya-platform is never released with the feature dev-mock (RUY-2460)" >&2; exit 101; }
+r="$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release"; mkdir -p "$r"
+echo new > "$r/ruya-pack"; echo new > "$r/ruya-platform-mock"
+SHIMEOF
+printf '#!/bin/bash\necho "${FAKE_ELF-}"\n' > "$dt/bin/readelf"
+chmod +x "$dt/bin"/*
+tools_build() { env "$@" CARGO_TARGET_DIR="$dt/target" PATH="$dt/bin:$PATH" bash "$here/dev-tools.sh" build "$dt/out" 2>&1; }
+echo mine | tee "$dt/out/my-notes.txt" "$dt/out/sub/a" "$dt/out/scenarios/my-game.json" > /dev/null
+echo old | tee "$dt/out/ruya-pack" "$dt/out/scenarios/roms.json" > /dev/null
+out="$(tools_build FAKE_ELF="[Requesting program interpreter: /lib64/ld.so]")"; rc=$?
+[ "$rc" = 1 ] && [ "$(cat "$dt/out/ruya-pack")" = old ] && expect_contains "dev-tools: a program that is not static changes nothing" "$out" "not statically linked" \
+    || fail "dev-tools: a program that is not static: exit $rc, $out"
+out="$(tools_build)"; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$dt/out/my-notes.txt" "$dt/out/sub/a" "$dt/out/scenarios/my-game.json" | sort -u)" = mine ] \
+    && pass "dev-tools: the caller's own files stay" || fail "dev-tools: the caller's own files: exit $rc, $out"
+[ "$(cat "$dt/out/ruya-pack" "$dt/out/ruya-platform-mock" | sort -u)" = new ] && [ -x "$dt/out/ruya-pack" ] \
+    && cmp -s "$dt/out/scenarios/roms.json" "$here/../services/ruya-platform/scenarios/roms.json" && [ -s "$dt/out/scenarios/saves.json" ] \
+    && pass "dev-tools: its own files are replaced" || fail "dev-tools: its own files: $out"
+[ -z "$(find "$dt" -maxdepth 1 -name '.dev-tools.*')" ] && pass "dev-tools: nothing is left beside the folder" || fail "dev-tools: a temporary folder is left"
 
 echo "== build stage names (RUY-771) =="
 source "$here/lib-stages.sh"
@@ -11954,7 +12017,7 @@ expect_contains "rom-tile: without the built sample it is SKIPPED" "$out" "SKIPP
 expect_contains "rom-tile: without the built sample it exits 2" "$out" "exit 2"
 # The real sample against the same judges: the fake chip8 above must not be kinder than it.
 if command -v cc >/dev/null 2>&1 && pkg-config --exists sdl3 libsystemd 2>/dev/null; then
-    cp -r "$here/../samples/chip8" "$here/../samples/ruya-saves" "$ti/" && make -C "$ti/chip8" chip8 > "$ti/make.log" 2>&1 || fail "rom-tile: samples/chip8 does not build: $(tail -n 3 "$ti/make.log" | tr '\n' ' ')"
+    cp -r "$here/../samples/chip8" "$ti/" && make -C "$ti/chip8" chip8 SDK="$here/../sdk" COMMON="$here/../samples/common" > "$ti/make.log" 2>&1 || fail "rom-tile: samples/chip8 does not build: $(tail -n 3 "$ti/make.log" | tr '\n' ' ')"
     out="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy romtile "$ti/chip8/chip8" "")"
     expect_contains "rom-tile: the real samples/chip8 passes the port's judge" "$out" "start 5: the port read the ROM through its fd"
     expect_contains "rom-tile: the real samples/chip8: no FAIL" "$out" "fail=0"

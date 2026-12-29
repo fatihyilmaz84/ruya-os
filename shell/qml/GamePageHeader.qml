@@ -43,7 +43,7 @@ GameHeader {
     readonly property string secondaryKeys: {
         const keys = []
         // The game's options (RUY-1415, RUY-1684, 04 §5.6): the gear right after Play, for an item whose options page
-        // has a row (GameOptions.has: a ROM, two or more installations, a .play game with a runner).
+        // has a row (GameOptions.has).
         if (about.hasItem && GameOptions.has(about.item))
             keys.push("options")
         if (!jobs.working && about.installed && !about.closing) {

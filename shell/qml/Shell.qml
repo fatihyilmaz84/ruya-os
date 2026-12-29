@@ -84,6 +84,7 @@ FocusScope {
         page.openRequested.connect(root.openPage)
         page.optionRows = root.optionRows
         page.itemRunState = root.itemRunState
+        page.appRunPads = root.appRunPads
         page.uninstallConfirm = uninstallConfirm
         page.runOption = (itemId, action) => root.runOption("page", itemId, action)
         page.playGame = (itemId, playWith, openPicker) => root.playGame(itemId, playWith, openPicker)
@@ -929,6 +930,14 @@ FocusScope {
         heldInFront: root.stopHeldInFront
         lookupPending: root.frontLookupPending
         runningInstances: Session.running.map(r => r.instance)
+        padsOf: (instance, appId) => launchPads.padsOf(instance, appId, Profiles.activeProfile)
+    }
+
+    // Which pads each launch and each run gets (prepareLaunch, InputRoute).
+    LaunchPads {
+        id: launchPads
+        objectName: "launchPads"
+        onReady: (appId, profile) => root.startPrepared(appId, profile)
     }
 
     // The game whose pads outlive the screen (RUY-611, RUY-1238, 06 §5.2): a game can still read its pads
@@ -1179,8 +1188,9 @@ FocusScope {
     // ---- Launching, running and leaving apps (the call: T-386; the flow: T-147) ----
     // Play on a game (Home's hero, a card of its rows, the Games grid): the Library says what to start and
     // `launchApp` runs the launch: the splash comes up and takes the input (Guide still works),
-    // Input1.PreparePads makes the player's pads (RUY-837), then Session1.Launch starts the app as
-    // the signed-in profile (at most 1 s later without Input's answer), and the splash goes when
+    // Library1 says which controller the game sees and Input1.PreparePads makes the player's pads
+    // (LaunchPads; RUY-2303, RUY-837), then Session1.Launch starts the app as the signed-in profile
+    // (at most 1 s later without those answers), and the splash goes when
     // the app's first window arrives (`addApp`). A failure answers with an error toast and the focus back
     // where Play was; after `launchStillMs` (20 s) without a window the splash says "Still starting"
     // and offers Close (that count pauses while a ROM door card is up over the splash and starts afresh
@@ -1238,13 +1248,13 @@ FocusScope {
 
     // This launch's app is known (`st` is launchState, with its appId): the player's pads for it first (RUY-837), unless it
     // runs already or is closing: the pads would be made for nothing (RUY-2352), so the launch ends as on Session1's
-    // already-running. A run that has ended and is still listed is no run: Session1 is asked.
+    // already-running and Library1 is not asked. A run that has ended and is still listed is no run: Session1 is asked.
     function prepareLaunch(st) {
         const run = runOfApp(st.appId)
         if (run && !endedInstances.includes(run.instance))
             launchAnswered(st, "already-running", "")
         else
-            Input.preparePads(st.appId, st.profile, inputRoute.pads)
+            launchPads.begin(st.appId, st.profile, st.item)
     }
 
     // The app runs, but not with what was asked for (one instance of an app per profile, Session1): it closes, it plays
@@ -1384,8 +1394,8 @@ FocusScope {
         launchesStarted += 1
         focusCurrent()
         // The player's pads first (RUY-837): a game that opens its pad once at start-up must find it,
-        // and its ACL, before it runs. Input answers when they are ready, or after at most 1 s; then
-        // the game starts (padsPrepared below), whatever the answer. A ROM's app is asked first.
+        // and its ACL, before it runs. LaunchPads is ready when they are, or after at most 1 s; then
+        // the game starts (startPrepared), whatever the answers. A ROM's app is asked first.
         if (appId === "")
             Library.playWith(rom)
         else
@@ -1393,18 +1403,15 @@ FocusScope {
         return true
     }
 
-    Connections {
-        target: Input
-        function onPadsPrepared(appId, profile, status) {
-            const st = root.launchState
-            if (!st || st.started || st.appId === "" || st.appId !== appId || st.profile !== profile)
-                return                      // the splash ended meanwhile, or another launch's answer
-            root.launchState = Object.assign({}, st, { started: true })
-            if (st.item !== "")
-                Session.launchItem(st.item, profile)
-            else
-                Session.launch(appId, profile)
-        }
+    // The pads of the launch are there (or their time is up): Session1 starts it. LaunchPads says it once, and only for
+    // the launch that is on (endLaunch cancels it).
+    function startPrepared(appId, profile) {
+        const st = launchState
+        launchState = Object.assign({}, st, { started: true })
+        if (st.item !== "")
+            Session.launchItem(st.item, profile)
+        else
+            Session.launch(appId, profile)
     }
 
     // Session1's answer to the launch the splash is for (Launch, LaunchItem, or the PlayWith step a ROM takes
@@ -1474,6 +1481,7 @@ FocusScope {
     // or a ROM door card over it (RUY-1940).
     function endLaunch(restoreFocus) {
         launchStillTimer.stop()
+        launchPads.cancel()
         const st = launchState
         launchState = null
         if (st?.answer && !restoreFocus && signedIn)
@@ -2738,6 +2746,12 @@ FocusScope {
         const mine = Session.running.filter(r => r.profile === Profiles.activeProfile && r.appId === appId && (r.parent ?? "") === "")
         return mine.find(r => r.state !== "stopping") ?? mine[0]
     }
+    // What the app's run started with (`Page.appRunPads`): "match" or "xbox", "unknown" when this shell did not start it,
+    // "" while it does not run.
+    function appRunPads(appId) {
+        const run = runOfApp(appId)
+        return !run ? "" : launchPads.startedWith(run.instance, appId, run.profile) || "unknown"
+    }
     // The running games and apps of the signed-in profile (T-147): item id -> the record of its instance. One pass per change
     // of Session's list, a lookup per card. With two installations of a game running, one that closes comes first, then
     // the one Play uses.
@@ -2930,7 +2944,7 @@ FocusScope {
         if (resumes)
             rows.push(details)
         // The game's options page (RUY-1415, RUY-1684, 04 §5.6): the same page as the game page's gear, for an item
-        // whose page has a row (a ROM, two or more installations, a .play game with a runner).
+        // whose page has a row (GameOptions.has).
         if (GameOptions.has(item))
             rows.push({ id: "gameOptions", label: qsTr("App options"), icon: "settings" })
         if (notGuest)

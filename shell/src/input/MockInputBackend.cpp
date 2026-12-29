@@ -398,7 +398,7 @@ void MockInputBackend::setRoute(const QString &route, const QString &instance, c
     QTimer::singleShot(0, this, [this, request, status] { deliverRoute(request, status); });
 }
 
-void MockInputBackend::preparePads(quint64 token, const QString &appId, const QString &profile, const QString &pads)
+void MockInputBackend::preparePads(int call, const QString &appId, const QString &profile, const QString &pads)
 {
     m_prepareCalls.append(QVariantMap{
         {QStringLiteral("appId"), appId},
@@ -424,7 +424,7 @@ void MockInputBackend::preparePads(quint64 token, const QString &appId, const QS
     if (m_prepareDelayMs < 0 && status == QLatin1String("ok"))
         return;                                 // a service that never answers
     QTimer::singleShot(status == QLatin1String("ok") ? m_prepareDelayMs : 0, this,
-                       [this, token, status] { emit preparePadsFinished(token, status); });
+                       [this, call, status] { emit preparePadsFinished(call, status); });
 }
 
 void MockInputBackend::readConfirmButton()

@@ -1047,11 +1047,10 @@ Item {
         function test_a_game_that_crashes_at_start_leaves_the_frozen_game_frozen_and_shows_home() {
             start()
             const racer = racerFrozenBehindHome()
-            tc.shell.launchApp("crashy", "Crashy", "")
-            // Session1 starts it once Input has answered PreparePads (RUY-837); its window comes after that.
-            tryVerify(() => tc.shell.launchState && tc.shell.launchState.started, 2000, "the launch has started")
+            // Session1 starts it once its pads are ready (RUY-837), and it dies a moment later: its window comes in between.
             const app = createTemporaryObject(appComponent, host, { appId: "crashy" })
-            tc.shell.addApp(app, "p2")                       // its window comes, and the game dies
+            find("launchPads").ready.connect(() => tc.shell.addApp(app, "p2"))
+            tc.shell.launchApp("crashy", "Crashy", "")
             tryVerify(() => toastTexts().includes("crashy crashed"), 3000)
             tc.shell.removeApp(app)
             app.destroy()

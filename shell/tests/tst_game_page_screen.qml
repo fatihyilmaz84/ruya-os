@@ -787,7 +787,7 @@ Item {
                 DeviceSettings.overscan = 0.1
                 steamWithGear()
             } },
-            { name: "needs-copy-guest", mock: "romports", profile: "p3", params: { id: "flatpak:play.com.example.pongremix" }, focus: "detailTrustRow" },
+            { name: "needs-copy-guest", mock: "romports", profile: "p3", params: { id: "flatpak:play.com.example.pongremix" }, focus: "detail_options" },
             { name: "app", mock: "unlisted", params: { id: "flatpak:org.example.Unlisted" } }
         ]
         // Another installation of the game, and Play set to the Steam one.

@@ -1512,7 +1512,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location filename="../qml/CompatibilityPage.qml" line="+84"/>
         <source>Takes effect the next time the game starts.</source>
-        <translation>Oyun bir sonraki açılışında geçerli olur.</translation>
+        <translation>Değişiklik, oyunun bir sonraki açılışında geçerli olur.</translation>
     </message>
     <message>
         <location line="+35"/>
@@ -1594,6 +1594,99 @@ Bu geri alınamaz.</translation>
         <location line="+9"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
+    </message>
+</context>
+<context>
+    <name>ControllerChoice</name>
+    <message>
+        <location filename="../qml/ControllerChoice.qml" line="+20"/>
+        <source>Controller in its games</source>
+        <translation>Oyunlarındaki kontrolcü</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Controller in this game</source>
+        <translation>Bu oyundaki kontrolcü</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>Not available</source>
+        <translation>Kullanılamıyor</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Automatic</source>
+        <translation>Otomatik</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Match my controller</source>
+        <translation>Kontrolcümle aynı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Xbox</source>
+        <translation>Xbox</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Its games see a PlayStation controller as PlayStation when they can. For now, other controllers are seen as Xbox.</source>
+        <translation>Oyunları, mümkün olduğunda PlayStation kontrolcüsünü PlayStation olarak görür. Şimdilik diğer kontrolcüler Xbox olarak görünür.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The game sees a PlayStation controller as PlayStation when it can. For now, other controllers are seen as Xbox.</source>
+        <translation>Oyun, mümkün olduğunda PlayStation kontrolcüsünü PlayStation olarak görür. Şimdilik diğer kontrolcüler Xbox olarak görünür.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Chosen for this kind of app.</source>
+        <translation>Bu tür uygulamalar için seçildi.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The change counts the next time it starts.</source>
+        <translation>Değişiklik, bir sonraki açılışında geçerli olur.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The change counts the next time the game starts.</source>
+        <translation>Değişiklik, oyunun bir sonraki açılışında geçerli olur.</translation>
+    </message>
+    <message>
+        <location line="-9"/>
+        <source>The game sees an Xbox controller.</source>
+        <translation>Oyun bir Xbox kontrolcüsü görür.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Its games see an Xbox controller.</source>
+        <translation>Oyunları bir Xbox kontrolcüsü görür.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Windows games may still show Xbox buttons.</source>
+        <translation>Windows oyunları yine de Xbox düğmelerini gösterebilir.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Chosen by the game&apos;s maker.</source>
+        <translation>Oyunun yapımcısı seçti.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Chosen by its maker.</source>
+        <translation>Geliştiricisi tarafından seçildi.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Chosen for this kind of game.</source>
+        <translation>Bu tür oyunlar için seçildi.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>The choice could not be saved. Try again.</source>
+        <translation>Seçim kaydedilemedi. Yeniden deneyin.</translation>
     </message>
 </context>
 <context>
@@ -3910,7 +4003,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameOptionsPage</name>
     <message>
-        <location filename="../qml/GameOptionsPage.qml" line="+132"/>
+        <location filename="../qml/GameOptionsPage.qml" line="+141"/>
         <source>Play with</source>
         <translation>Oynatan uygulama</translation>
     </message>
@@ -3962,6 +4055,11 @@ Bu geri alınamaz.</translation>
         <location line="+10"/>
         <source>Compatibility</source>
         <translation>Uyumluluk</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>Controller: the library isn&apos;t responding</source>
+        <translation>Kontrolcü: kitaplık yanıt vermiyor</translation>
     </message>
 </context>
 <context>
@@ -9314,7 +9412,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1120"/>
+        <location filename="../qml/Shell.qml" line="+1129"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -9330,7 +9428,7 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+632"/>
+        <location line="+631"/>
         <source>Could not close the running app</source>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
@@ -9361,20 +9459,20 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+255"/>
+        <location line="+261"/>
         <source>Play</source>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-1225"/>
+        <location line="-1231"/>
         <location line="+969"/>
-        <location line="+261"/>
+        <location line="+267"/>
         <location line="+1385"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-3192"/>
+        <location line="-3197"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -9394,7 +9492,7 @@ Bu geri alınamaz.</translation>
         <translation>Bitirmek için yeniden başlatın.</translation>
     </message>
     <message>
-        <location line="+375"/>
+        <location line="+374"/>
         <source>The game could not be closed</source>
         <translation>Oyun kapatılamadı</translation>
     </message>
@@ -9405,12 +9503,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+1235"/>
+        <location line="+1241"/>
         <source>App options</source>
         <translation>Uygulama seçenekleri</translation>
     </message>
     <message>
-        <location line="-272"/>
+        <location line="-278"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Gösterilecek şey yok</translation>
@@ -9432,26 +9530,26 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+255"/>
+        <location line="+261"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-1223"/>
+        <location line="-1229"/>
         <location line="+976"/>
-        <location line="+250"/>
+        <location line="+256"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="-1788"/>
+        <location line="-1793"/>
         <source>Could not switch the audio output</source>
         <translation>Ses çıkışı değiştirilemedi</translation>
     </message>
     <message>
-        <location line="+561"/>
-        <location line="+1231"/>
+        <location line="+560"/>
+        <location line="+1237"/>
         <source>Close app</source>
         <translation>Uygulamayı kapat</translation>
     </message>
@@ -9570,7 +9668,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-3067"/>
+        <location line="-3072"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -9585,14 +9683,14 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+444"/>
+        <location line="+443"/>
         <location line="+27"/>
         <location line="+160"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1164"/>
+        <location line="+1170"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>

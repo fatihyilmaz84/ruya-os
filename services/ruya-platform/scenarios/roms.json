@@ -1,0 +1,47 @@
+{
+  "comment": [
+    "ROMS: a player's collection of three games, on your PC.",
+    "Start it and leave it running:        ./ruya-platform-mock --scenario scenarios/roms.json",
+    "Start your app in a second terminal:  DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS ./my-emulator",
+    "",
+    "The mock prints each game's id and primary SHA-1 when it starts. You play the player, from a third terminal in the same folder:",
+    "  ./ruya-platform-mock launch \"\" \"\"         the console started your app without a game: a request is shown at once",
+    "  ./ruya-platform-mock answer once 11111111111111111111111111111111    the player picks the first game",
+    "  ./ruya-platform-mock answer deny           the player says no",
+    "",
+    "The games are a few words of text each. For a real one replace \"text\" with \"file\": a path from this file's folder.",
+    "Change app_id to your own. All keys: docs/developers/testing-and-debugging.md."
+  ],
+  "profile": "p1",
+  "profiles": ["p1"],
+  "default_app": "emulator",
+  "apps": {
+    "emulator": { "app_id": "org.example.Emulator", "instance": "1" }
+  },
+  "entries": [
+    {
+      "comment": ["A game of one file, with a cover."],
+      "id": "11111111111111111111111111111111", "system": "nes", "title": "One File", "region": "World",
+      "members": [ { "name": "One File.nes", "text": "the bytes of One File" } ],
+      "art": { "text": "the cover of One File (a real one is a WebP image)" }
+    },
+    {
+      "comment": ["A disc of two tracks: your app gets the cue and both tracks. primary counts from 0: track 1 identifies it."],
+      "id": "22222222222222222222222222222222", "system": "psx", "title": "Two Tracks", "primary": 1,
+      "members": [
+        { "name": "Two Tracks.cue", "text": "FILE \"Two Tracks (Track 1).bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\nFILE \"Two Tracks (Track 2).bin\" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n" },
+        { "name": "Two Tracks (Track 1).bin", "text": "the data track" },
+        { "name": "Two Tracks (Track 2).bin", "text": "the music track" }
+      ]
+    },
+    {
+      "comment": ["A game of two discs: one entry, whose playlist names them."],
+      "id": "33333333333333333333333333333333", "system": "psx", "title": "Two Discs", "primary": 1, "discs": 2,
+      "members": [
+        { "name": "Two Discs.m3u", "text": "Two Discs (Disc 1).chd\nTwo Discs (Disc 2).chd\n" },
+        { "name": "Two Discs (Disc 1).chd", "text": "disc one" },
+        { "name": "Two Discs (Disc 2).chd", "text": "disc two" }
+      ]
+    }
+  ]
+}

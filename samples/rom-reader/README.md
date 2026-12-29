@@ -17,13 +17,13 @@ For each entry it prints the record, then each member's name, size and SHA-1 rea
 | Duplicate each fd (close-on-exec) before the reply goes | `open_rom` |
 | Read members from their fds, compare with the record | `read_entry`, `sha1_fd` |
 | Ask for the box art in one call for up to 32 entries, only those whose `art` is not `""`; match the reply by entry id, cache by the token that came with it | `read_covers`, `read_some_covers` |
-| Open a set by path: the first member, never canonicalised | `ruya_rom_materialise_set` in `src/ruya-rom-set.c`, used in `read_entry` |
+| Open a set by path: the first member, never canonicalised | `ruya_rom_materialise_set` in the SDK's `ruya-rom-set.c`, used in `read_entry` |
 | Done with the set: close the fds, remove the folder | `ruya_rom_release_set`, used in `read_entry` |
 | Run on with no service, no bus or no permission | `call_failed`, `main` |
 
-## The folder helper: copy it
+## The folder helper: from the SDK
 
-`src/ruya-rom-set.c` and `src/ruya-rom-set.h` are meant to be copied into your app as they are: `ruya_rom_materialise_set()` turns `OpenRom`'s (name, fd) list into `$XDG_RUNTIME_DIR/ruya-roms/<entry-id>/`, one link per member to `/proc/self/fd/<fd>`, and gives you the first member's path (a set's descriptor, or the single file). `ruya_rom_release_set()` is the end: it closes those fds, then removes its links and the folder. The header says the rules; [ROMs](../../docs/developers/roms.md#opening-a-set-by-path) explains them. `tests/test-rom-set.c` is its test: members in different folders, and deleted after they were opened, for a cue, an m3u and a gdi set; and the release: no fd and no folder left, what the helper did not make is left alone, and no link is followed.
+The folder helper is the SDK's [`ruya-rom-set`](../../sdk/README.md), built from there: `ruya_rom_materialise_set()` turns `OpenRom`'s (name, fd) list into `$XDG_RUNTIME_DIR/ruya-roms/<entry-id>/`, one link per member to `/proc/self/fd/<fd>`, and gives you the first member's path (a set's descriptor, or the single file). `ruya_rom_release_set()` is the end: it closes those fds, then removes its links and the folder. Copy `ruya-rom-set.c` and `.h` into your app as they are, or link `libruya`. Their header says the rules; [ROMs](../../docs/developers/roms.md#opening-a-set-by-path) explains them; their test is the SDK's (`make -C ../../sdk test`).
 
 ## Licence
 
@@ -38,10 +38,10 @@ On Linux, with a C compiler, `pkg-config`, sd-bus (`systemd-devel` on Fedora, `l
 make test
 ```
 
-`make test` runs the folder helper's test (no bus), then the reader with no Platform service (it must say so and exit 0), then starts the mock on a private bus with `tests/scenario.json` and checks a pick answered "only this time" (`ruya-platform-mock answer once`), read whole and as its record says, with its cover; the same instance reading what it holds with `--held`, and with no argument; a wrong command line; a new cover (`ruya-platform-mock deliver-cover`) read under a new token; and another app that the player says no to (`answer deny`), which reads nothing and exits 0. It also reads a cue with 20 tracks, 21 files in one reply. The private bus (`tests/bus.conf`) passes as many fds in one message as the console's.
+`make test` runs the reader with no Platform service (it must say so and exit 0), then starts the mock on a private bus with `tests/scenario.json` and checks a pick answered "only this time" (`ruya-platform-mock answer once`), read whole and as its record says, with its cover; the same instance reading what it holds with `--held`, and with no argument; a wrong command line; a new cover (`ruya-platform-mock deliver-cover`) read under a new token; and another app that the player says no to (`answer deny`), which reads nothing and exits 0. It also reads a cue with 20 tracks, 21 files in one reply. The private bus (`tests/bus.conf`) passes as many fds in one message as the console's.
 
 `make test-libraries` is `make test` and, for that cue, a small client on libdbus (`tests/bus-libdbus.c`) and one on QtDBus (`tests/bus-qtdbus.cpp`): with `max_fds` 16 both get `too-many-fds` and stay on the bus, with their limit raised they get the whole set. It needs a C++ compiler and both libraries' development files (`dbus-devel qt6-qtbase-devel gcc-c++` on Fedora, `libdbus-1-dev qt6-base-dev g++` on Debian and Ubuntu). [ROMs](../../docs/developers/roms.md#how-many-fds-your-connection-takes) says what your app must do with those libraries.
 
 Another mock: `RUYA_PLATFORM_MOCK=<path> make test`.
 
-As a Flatpak: `flatpak-builder` with `org.ruyaos.samples.RomReader.json` (its one permission is `--system-talk-name=org.ruyaos.Platform1`; the build runs the helper's test).
+As a Flatpak: `flatpak-builder` with `org.example.RomReader.json` (its one permission is `--system-talk-name=org.ruyaos.Platform1`).

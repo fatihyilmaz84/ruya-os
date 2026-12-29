@@ -59,7 +59,8 @@ FocusScope {
     readonly property real peek: 48 * u          // token-ok: component-local, 04 §5.6 (the ROM Manager's list peek)
     readonly property real rowHeight: Theme.rowHeight * u
     readonly property real rowStep: rowHeight + Theme.spaceS * u
-    readonly property real labelSpan: labelMetrics.height + Theme.spaceS * u
+    // Whole pixels: the view scrolls to whole ones only, and a font's height need not be one (57.125 on Linux).
+    readonly property real labelSpan: Math.ceil(labelMetrics.height) + Theme.spaceS * u
     readonly property real wanted: labelSpan + 4 * rowStep + peek
     readonly property int wholeRows: Math.max(1, Math.min(4, Math.floor((room - labelSpan - peek) / rowStep)))
     readonly property real fullHeight: labelSpan + wholeRows * rowStep + peek
