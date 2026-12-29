@@ -3,24 +3,26 @@
 //! `flatpak run` moves into its scope, then `bwrap` builds the sandbox and starts the app in it. A
 //! SIGTERM that comes in between is lost: `bwrap` goes on and starts an app that never hears of the
 //! stop (Dell, Flatpak 1.18.6, about 20 ms: 59 of 88 such starts lived on, and none of 92 with an
-//! app process). So the Stop asks first, once: `ruya-session kill-setup <scope>...`, run as the
-//! profile user in its manager like `steam-probe` (`spawner::kill_setup_command`), reads the
-//! processes of the app's scopes, and when every one is **known setup** it ends the scopes with
-//! SIGKILL (`cgroup.kill`): nothing of the app has run, so there is nothing it could save. In every
-//! other case it does nothing, and the SIGTERM of `systemctl stop` follows as ever.
+//! app process). So every stop of an app (Close app, a power off, the service's own) asks first,
+//! once: `ruya-session kill-setup <scope>...`, run as the profile user in its manager like
+//! `steam-probe` (`spawner::kill_setup_command`), reads the processes of the app's scopes, and when
+//! every one is **known setup** it ends the scopes with SIGKILL (`cgroup.kill`): nothing of the app
+//! has run, so there is nothing it could save. In every other case it does nothing, and the SIGTERM
+//! of `systemctl stop` follows as ever. A child instance's stop (a Steam game) does not ask: its
+//! scope runs the runtime's own `bwrap`.
 //!
 //! **Known setup** (`only_setup`) is a closed list of files of the image (`SETUP_PROGRAMS`):
-//! `flatpak`, `bwrap` and the sandbox's `xdg-dbus-proxy`, which are all that runs in a scope before
-//! the app. A process is one of them when `/proc/<pid>/exe` **is** that file (device and inode), not
-//! by its name or arguments, which it can set itself; the sandbox's own `/usr/bin/bwrap` is another
-//! file. A process that cannot be read, or has just ended, counts as the app's, and so does a scope
+//! `flatpak`, `bwrap` and the sandbox's `xdg-dbus-proxy` with the shell that starts it
+//! (`/usr/libexec/ruyaos/dbus-proxy`, RUY-2491), which are all that runs in a scope before the app.
+//! A process is one of them when `/proc/<pid>/exe` **is** that file (device and inode), not by its
+//! name or arguments, which it can set itself; the sandbox's own `/usr/bin/bwrap` is another file. A process that cannot be read, or has just ended, counts as the app's, and so does a scope
 //! that cannot be read, and one with a cgroup below it: `cgroup.kill` ends what runs there too, and
 //! `cgroup.procs` does not list it (RUY-2173). Any doubt is the SIGTERM.
 //!
 //! Reading and killing are two steps, some microseconds to a few milliseconds apart: an app process
-//! that starts in between is killed in the first moments of its own code, without a SIGTERM. That is
-//! why only a Stop the player or the shell asked for (`spawner::StopBy::Player`) goes this way,
-//! never the end of a session, a power off, or the stop of a run the service itself gives up.
+//! that starts in between is killed in the first moments of its own code, without a SIGTERM: it has
+//! nothing to save yet. Without the helper a power off right after a start would wait `STOP_GRACE`
+//! for an app that never heard of it (RUY-2491).
 
 use std::path::{Path, PathBuf};
 
@@ -35,6 +37,8 @@ pub const SETUP_PROGRAMS: &[&str] = &[
     "/usr/bin/flatpak",
     "/usr/bin/bwrap",
     "/usr/bin/xdg-dbus-proxy",
+    // The shell of `/usr/libexec/ruyaos/dbus-proxy`, until its exec.
+    "/usr/bin/sh",
 ];
 /// The helper's exit status when it ended the scopes; any other end: they are as they were.
 pub const KILLED_EXIT: i32 = 0;
@@ -130,7 +134,8 @@ mod tests {
     const FLATPAK: Program = (1, 10);
     const BWRAP: Program = (1, 11);
     const PROXY: Program = (1, 12);
-    const SETUP: &[Program] = &[FLATPAK, BWRAP, PROXY];
+    const SHELL: Program = (1, 13);
+    const SETUP: &[Program] = &[FLATPAK, BWRAP, PROXY, SHELL];
 
     /// What the Dell's scope of a starting app held, moment by moment (RUY-2097).
     #[test]
@@ -138,6 +143,7 @@ mod tests {
         for running in [
             vec![FLATPAK],
             vec![FLATPAK, BWRAP, BWRAP],
+            vec![FLATPAK, BWRAP, SHELL],
             vec![FLATPAK, BWRAP, PROXY],
             vec![BWRAP, BWRAP, PROXY],
             vec![BWRAP, BWRAP, BWRAP, PROXY],

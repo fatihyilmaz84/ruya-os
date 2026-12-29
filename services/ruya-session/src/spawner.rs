@@ -105,16 +105,6 @@ pub type AdoptLister = Box<dyn FnOnce() -> Listing + Send>;
 /// thread without the session lock (RUY-1099).
 pub type ScopeLister = Box<dyn FnOnce() -> Vec<String> + Send>;
 
-/// Who asked for a stop. Only `Player`'s may end an app of which nothing runs yet without a SIGTERM
-/// (`stop_setup`, RUY-2097).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StopBy {
-    /// Session1's `Stop`: the player, or the shell for the player.
-    Player,
-    /// Anything else: a power off, an app of a deleted profile.
-    System,
-}
-
 /// How a kill went (`Spawner::kill`), once it has run: an error when something of the run may still
 /// live. Closed without a word, it failed too.
 pub type KillOutcome = async_channel::Receiver<Result<(), String>>;
@@ -143,8 +133,8 @@ pub trait Spawner {
         env: &[(String, String)],
         launch_args: &[String],
     ) -> Result<String, String>;
-    /// Asks the unit to end (SIGTERM; `StopBy::Player` ends one of which nothing runs yet at once).
-    fn stop(&self, unit: &str, by: StopBy) -> Result<(), String>;
+    /// Asks the unit to end (SIGTERM; one of which nothing runs yet is ended at once, `stop_setup`).
+    fn stop(&self, unit: &str) -> Result<(), String>;
     /// Ends the unit by force (SIGKILL), frozen or not: it thaws what is frozen first, itself
     /// (`thaw_and_kill`), so no caller has to. Returns at once; how the kill went follows.
     fn kill(&self, unit: &str) -> Result<KillOutcome, String>;
@@ -270,8 +260,8 @@ impl<T: Spawner + ?Sized> Spawner for Box<T> {
     ) -> Result<String, String> {
         (**self).start(user, app_id, item, env, launch_args)
     }
-    fn stop(&self, unit: &str, by: StopBy) -> Result<(), String> {
-        (**self).stop(unit, by)
+    fn stop(&self, unit: &str) -> Result<(), String> {
+        (**self).stop(unit)
     }
     fn kill(&self, unit: &str) -> Result<KillOutcome, String> {
         (**self).kill(unit)
@@ -2208,7 +2198,6 @@ struct FakeState {
     fail_forward: bool,
     calls: Vec<String>,
     /// Who asked for each `stop`, in order.
-    stops_by: Vec<StopBy>,
     /// `app_audio` requests, as "user frozen=a,b running=a,b,c" (T-466).
     audio: Vec<String>,
     /// `swap_active` answers this.
@@ -2452,11 +2441,6 @@ impl FakeSpawner {
         self.lock().calls.clone()
     }
 
-    /// Who asked for each `stop` of `calls`, in order.
-    pub fn stops_by(&self) -> Vec<StopBy> {
-        self.lock().stops_by.clone()
-    }
-
     /// The `app_audio` requests, in order: "user frozen=a,b running=a,b,c" (T-466).
     pub fn audio_calls(&self) -> Vec<String> {
         self.lock().audio.clone()
@@ -2541,10 +2525,9 @@ impl Spawner for FakeSpawner {
         Ok(unit)
     }
 
-    fn stop(&self, unit: &str, by: StopBy) -> Result<(), String> {
+    fn stop(&self, unit: &str) -> Result<(), String> {
         let mut state = self.lock();
         state.calls.push(format!("stop {unit}"));
-        state.stops_by.push(by);
         drop(state);
         self.emit(UnitEvent::Exited {
             unit: unit.to_owned(),
@@ -4225,7 +4208,7 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
                 &[],
             )
             .expect("start");
-        fake.stop(&unit, StopBy::Player).expect("stop");
+        fake.stop(&unit).expect("stop");
         assert_eq!(
             rx.try_recv().ok(),
             Some(UnitEvent::Started { unit: unit.clone() })
