@@ -2,7 +2,7 @@
 
 Saves, ROMs, who is playing and the seat of a controller from a game made in an engine. [`sdk/csharp/Ruya.cs`](../../sdk/csharp/Ruya.cs) (CC0, *experimental*) is one C# file that calls the C library [`libruya`](../../sdk/README.md): you copy the file into your project, you ship `libruya.so` with your game, and there is nothing else to install. It needs C# 9 and .NET Standard 2.1: Unity 2021.2 or newer.
 
-*Not verified: Unity as a whole, the Godot export on a console, and the places for `libruya.so` below. [What is unverified](#what-is-unverified) has the list.*
+*Godot 4.8 with C# was run in a `.play` on RuyaOS 0.0.137, in a virtual machine ([what was proven](#what-was-proven)). Unity as a whole is not verified ([the list](#what-is-unverified)).*
 
 ## Where the two files go
 
@@ -18,7 +18,7 @@ Build it on a distribution that is not newer than your game's Flatpak runtime (`
 | Engine | `Ruya.cs` | `libruya.so` |
 |---|---|---|
 | Unity | `Assets/Scripts/Ruya.cs` | `Assets/Plugins/x86_64/libruya.so`, set to Linux x86_64 only |
-| Godot with C# | anywhere in the project: it is compiled into your assembly | after the export, into the `data_<project>_linuxbsd_x86_64/` folder beside your assemblies |
+| Godot with C# | anywhere in the project: it is compiled into your assembly | after **every** export, into the `data_<project>_linuxbsd_x86_64/` folder beside your assemblies. Beside the program it is **not** found |
 
 The library must have exactly this name. `LD_LIBRARY_PATH` cannot point to it from a `.play`: the console refuses it in `run.env`.
 
@@ -135,6 +135,7 @@ public class Example
 - **Save with `saves.WriteAsync`** and look at its result: `Write` makes your thread wait for the disk. The writes and removes of one `Saves` go one after another in the order you make them, and `Read`, `List` and `Dispose` wait for them. So keep one `Saves`, and **dispose it before your program ends**: a write still under way is lost otherwise.
 - **The queue has a cost:** each `WriteAsync` keeps a copy of the data until it is written, without a limit, and `Dispose` waits for all of them. Start no new save of a slot while its last one runs: keep the newest data and write that afterwards.
 - **Close app is a `SIGTERM`** ([Stopping](fullscreen-and-lifecycle.md#stopping-quit-crashed-killed)), and a .NET program that does not take it ends at once, without `Dispose`. Take it, save, `Dispose` and exit within 5 seconds, when the player is offered Force quit. In Godot: `PosixSignalRegistration` (.NET 6 or later; keep it in a field and set `Cancel`), then `GetTree().Quit()` on the main thread, as [`Main.cs` of the sample](../../samples/godot-saves/Main.cs) does. Unity is not verified, and that class is not in .NET Standard 2.1.
+- **In Godot, do not leave a save for the way out.** Close app also ends the sandbox's D-Bus proxy (console image 0.0.137), and Godot's D-Bus library then ends your game at once, before `_ExitTree` has finished. A game that saved only there lost its last presses in 3 of 3 tries; the sample, which saves on each press, kept them in every try. So write when something changes.
 - **Some ROM calls may wait for a disk** (a USB drive that sleeps takes seconds): `Roms.FromPath`, `rom.Path`, `rom.Read` and `rom.Dispose`. Call them where a wait is fine, such as behind a loading picture. The others return at once, but `ask.Wait`.
 - **Who is playing** ([the chapter](players.md)): keep one `RuyaPlayers`, call `Update` once per frame and draw `All`. There is always somebody, one "Player 1" in your editor and on a PC, so you need no other branch. Compare `Person`, never `Slot` alone: another number means that another person may sit there now. `Update` never waits, and makes no garbage while nothing changes.
 - **Poll once per frame,** and never ask for a ROM again by yourself. `Unavailable` (the drive is away): keep the ask, and when the player presses "Try again" call `Roms.Open(ask.Info, out again)`.
@@ -168,10 +169,15 @@ What the example does not show (each returns a `RuyaResult` unless said otherwis
 
 Every call answering `NotOnRuyaOS` is quiet by design. Look at `Library.Problem`: it holds why `libruya.so` did not load or lacks a call (a wrong name, another architecture, an older build), and `Ruya.cs` never logs it by itself. A `libruya.so` of another SDK version with another struct layout is **not** detected: ship the one built from the same SDK as your `Ruya.cs`. Null means the library is there: then there is no console, or your manifest lacks the permission for that call.
 
+**`GD.Print` shows nothing in the journal:** an exported Godot game keeps its lines back. Set `application/run/flush_stdout_on_print` to true in the project settings; Godot's own log is in `user://logs/`.
+
 ## From a Linux export to a `.play`
 
-1. Export for **Linux x86_64** (Unity: Build Settings, Linux; Godot: a "Linux" export preset, with a .NET build of the editor).
-2. `ruya-pack init mygame --id com.example.mygame --name "My Game"`, then copy the whole export into `mygame/payload/`, with `libruya.so` where the table says.
+1. Export for **Linux x86_64** (Unity: Build Settings, Linux; Godot: a "Linux" export preset, with a .NET build of the editor and its export templates). For Godot 4.8:
+   - Install the .NET 10 SDK. The editor changes the `TargetFramework` of your `.csproj` to `net10.0` when it is lower (it keeps the old file as `.csproj.old`).
+   - The project needs a **`.sln` file with the name of the assembly**. The editor makes it with your first C# script, or run `dotnet new sln -n MyGame --format sln` and `dotnet sln MyGame.sln add MyGame.csproj`. Without it `godot --headless --export-release` prints an error, still ends with exit code 0, and the game it wrote crashes at the start. So check that the `data_...` folder is there.
+   - The first export needs the network: `dotnet` fetches the .NET runtime that goes into your game from nuget.org.
+2. `ruya-pack init mygame --id com.example.mygame --name "My Game"`, then delete `mygame/payload/run.sh` and copy the whole export into `mygame/payload/`, with `libruya.so` where the table says. If `mygame` is inside your Godot project, put an empty file `.gdignore` in it first, or Godot imports its pictures and packs its files into your game.
 3. In `play.json`: `run.runner` is `native`, `run.command` starts your program, such as `["${payload}/MyGame.x86_64"]`.
 4. Set what your game uses:
 
@@ -184,9 +190,12 @@ Every call answering `NotOnRuyaOS` is quiet by design. Look at `Library.Problem`
 
 An emulator that shows the console's picker or a list is a Flatpak with `--system-talk-name=org.ruyaos.Platform1` ([ROMs](roms.md#what-your-app-needs)), not a `.play`.
 
-5. `ruya-pack build`, `keygen` and `sign` ([From an empty folder to a signed package](play-packages.md#from-an-empty-folder-to-a-signed-package)), then install it from a USB drive.
+5. Replace `art/icon.png` (512x512 or larger): `build` refuses the placeholder. An export has other people's code in it, and their licence texts must go with it: put them in `licences/`, at the top of the package. `ruya-pack` does not check this for a `native` game. For Godot with C#:
+   - `licences/dotnet/`: `LICENSE.TXT` and `THIRD-PARTY-NOTICES.TXT` from `~/.nuget/packages/microsoft.netcore.app.runtime.linux-x64/<version>/`, where the export got the .NET runtime.
+   - `licences/godot/`: `LICENSE.txt` and `COPYRIGHT.txt` (Godot's third-party parts) from the top folder of Godot's source, at the tag of your version, such as `4.8-stable`. The editor and the export templates do not have these files. The engine holds the texts too, for a credits screen: `Engine.GetLicenseText()`, `Engine.GetCopyrightInfo()` and `Engine.GetLicenseInfo()`.
+6. `ruya-pack build`, `keygen` and `sign` ([From an empty folder to a signed package](play-packages.md#from-an-empty-folder-to-a-signed-package)), then install it from a USB drive.
 
-[`samples/godot-saves`](../../samples/godot-saves/README.md) is a Godot project that counts presses in a save slot, with its export preset and `play.json`. It has not been built or run yet.
+[`samples/godot-saves`](../../samples/godot-saves/README.md) is a Godot project that counts presses in a save slot, with its export preset, `play.json` and every command. Its package is 165 MB: most of it is Godot and .NET.
 
 ## Other languages
 
@@ -206,14 +215,26 @@ Rust (`rustc -L <folder of libruya.so>`):
 fn main() { println!("{}", unsafe { ruya_saves_open(std::ptr::null(), std::ptr::null(), &mut std::ptr::null_mut()) }); }
 ```
 
+## Which seat has a pad, in Godot
+
+Godot 4.8 does not tell a game which device file a pad is: `Input.GetJoyInfo` has the name and the ids, not a path. The sample asks `Pads.Seat` for every `/dev/input/event*` when a pad comes or goes, and leaves out the zeros. That says **which seats have a controller**. With one seat it is that of your one pad. With more, nothing tells you which Godot device has which seat: do not guess it from the order.
+
+## What was proven
+
+On 2026-12-29, with `samples/godot-saves`, Godot 4.8 (.NET) and .NET SDK 10.0.405:
+
+- **The export** compiles in a container without network, after `dotnet restore`.
+- **Without `libruya.so`** the exported game reports `NotOnRuyaOS` and runs on. .NET looked only in the `data_...` folder and then where the system looks; a copy beside the program was not found.
+- **On the console** (image 0.0.137 in a virtual machine, a signed `.play`), installed and started with `Play1.Install` and `Session1.Launch`, the calls the shell makes, not from its screens: the game starts and draws (Vulkan, in software), a virtual controller presses its button, it saves, lists its slot and reads the count back at the next start, and `Pads.Seat` says player 1.
+- **`Session1.Stop` right after a press** (the call Close app makes; the test called it itself, not the shell's button) kept that press in every try (four presses in a row, then the stop, 8 times). In the run that was traced, the write had ended half a second before the signal came. The way out through `SIGTERM` works when only the game gets the signal; with `Session1.Stop` it was cut short, see the bullet on Godot [above](#the-calls).
+
 ## What is unverified
 
 - **Unity, as a whole:** nobody with a licence has tried it. `Ruya.cs` compiles as C# 9 for .NET Standard 2.1; that it works under Unity's Mono and IL2CPP is not tested.
-- **The Godot export:** no export of a Godot game with `Ruya.cs` has been started on a console or in a virtual machine, and `samples/godot-saves` has not been compiled.
-- **Where each engine looks for `libruya.so`** (the table above).
-- **What each engine does on `SIGTERM`:** the sample's way was not run in Godot; a plain .NET program keeps its save with it (the SDK's test). Whether Unity calls `OnDestroy` then is not known.
-- **The pad's device path:** whether Unity or Godot tells a game which device file a pad is. `Pads.Seat` needs it, and returns 0 without it.
+- **Unity's details:** where it looks for `libruya.so`, whether it calls `OnDestroy` on `SIGTERM`, and whether it tells a game which device file a pad is.
+- **The console's own screens with a Godot game:** installing it from a USB drive, starting it from Home, and Close app in the Hub.
+- **Godot on real hardware,** with a real controller, with two or more, and `Roms` in a Godot game. Other versions of Godot than 4.8.
 
 ## Sources
 
-Checked on 2026-12-29 against: `sdk/csharp/Ruya.cs` and its test `sdk/csharp/tests/test-csharp.sh`, `sdk/ruya-saves.h`, `sdk/ruya-roms.h`, `sdk/ruya-players.h`, [Play packages](play-packages.md). Nothing here was checked against Unity or a Godot export.
+Checked on 2026-12-29 against: `sdk/csharp/Ruya.cs` and its test `sdk/csharp/tests/test-csharp.sh`, `sdk/ruya-saves.h`, `sdk/ruya-roms.h`, `sdk/ruya-players.h`, [Play packages](play-packages.md). The Godot parts were run as [What was proven](#what-was-proven) says. Nothing here was checked against Unity.
