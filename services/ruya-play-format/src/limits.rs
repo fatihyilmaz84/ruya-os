@@ -200,7 +200,7 @@ pub const REMOVABLE_MEDIA: [&str; 3] = ["none", "read", "write"];
 pub const BOOL_PERMISSIONS: [&str; 5] = ["network", "multiarch", "gamemode", "realtime", "devel"];
 /// `permissions.platform`, closed (ADR-039 amendment 4): what a game asks of the console's door,
 /// `org.ruyaos.Platform1`. The order here is the order the console lists them in.
-pub const PLATFORM_WORDS: [&str; 1] = ["lifecycle"];
+pub const PLATFORM_WORDS: [&str; 2] = ["lifecycle", "players"];
 /// Longest list `permissions.platform` is read at (room for a repeated word to be named as such).
 pub const MAX_PLATFORM_ENTRIES: usize = 16;
 /// Every key `permissions` accepts. `microphone`, `camera` and `bluetooth` are not in it (05 §18

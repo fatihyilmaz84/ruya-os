@@ -672,10 +672,14 @@ mod tests {
             asks(r#"["lifecycle"]"#),
             Some(vec!["lifecycle".to_string()])
         );
+        assert_eq!(
+            asks(r#"["players","lifecycle"]"#),
+            Some(vec!["lifecycle".to_string(), "players".to_string()])
+        );
         assert_eq!(asks("[]"), Some(Vec::new()));
         for bad in [
-            r#"["players"]"#,
-            r#"["lifecycle","players"]"#,
+            r#"["newer"]"#,
+            r#"["lifecycle","newer"]"#,
             r#"["lifecycle","lifecycle"]"#,
             r#""lifecycle""#,
             "null",

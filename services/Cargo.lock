@@ -1639,6 +1639,7 @@ dependencies = [
  "ruya-ids",
  "ruya-jobs",
  "ruya-keyfile",
+ "ruya-looks",
  "ruya-platform-identify",
  "ruya-profiles-client",
  "ruya-profiles-follow",

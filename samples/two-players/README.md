@@ -17,7 +17,7 @@ two-players --windowed   # a window; Esc quits (a test window)
 | Rumble on the controller of the player who pressed | `button_down` |
 | A number and not only a colour for each player; text of 24 px at 1080p | `draw` |
 
-On RuyaOS "controller away" shows only for a player who left: a controller that ran flat stays in the game and is silent, and SDL cannot tell. The button's name can be wrong when the player remapped the controller (both in the guide).
+On RuyaOS "controller away" shows only for a player who left: a controller that ran flat stays in the game and is silent, and SDL cannot tell (the console can: [Who is playing](../../docs/developers/players.md)). The button's name can be wrong when the player remapped the controller (both in the guide).
 
 The sample is the controllers and nothing else: no saves, no sound, no `Register`.
 

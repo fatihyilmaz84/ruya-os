@@ -103,6 +103,10 @@ Besides the sandbox, the console keeps a second kind of permission: what your ap
 
 Until then your calls get `not-allowed`, as before the first answer. So ask when your app needs the ROMs, not only at its first start, and never store "the player allowed this" yourself. When your app is removed, its answers go; installed again, it asks again. Sign your `.play` if you want the answers to stay.
 
+## Who is playing
+
+Which seats are taken, whether a seat lost its controller and each player's colour (`org.ruyaos.Platform1.Players`, *experimental*) need no permission of the table above: the answer says nothing about a person, so any app that has the door may ask, and the player is not asked. A player's name, picture and an ID made for your game are planned and will need that person's own yes. See [Who is playing](players.md).
+
 ## ROMs: the ROM door
 
 An emulator or a recomp asks for the player's ROMs through the console's ROM door, `org.ruyaos.Platform1.Roms` (*experimental*), with the same one bus permission, `--system-talk-name=org.ruyaos.Platform1`; the player's answers are the `rom.*` and `roms.*` permissions above. The door, its calls and statuses, multi-disc sets and how to open one by path are in [ROMs](roms.md).

@@ -54,7 +54,7 @@ use ruya_systems::Systems;
 
 use crate::builds::within_limit;
 use crate::capabilities::ROMS_MANAGE;
-use crate::door::{arg, with, Gate, Manager, Platform};
+use crate::door::{arg, with, Directory, Gate, Manager, Platform};
 use crate::gamedata::{
     Actor, Fix, GameData, GameDataManage, GameDataStatus, ManageFilter, Setting, SystemCount,
 };
@@ -726,9 +726,9 @@ impl Handler for RomsManage {
         }
     }
     /// A profile that is no admin any more may not have an admin's request carried out.
-    fn admins_read(&mut self, is_admin: &dyn Fn(&str) -> bool) {
+    fn profiles_read(&mut self, _active: &str, known: &Directory) {
         self.end_where(
-            |r| r.action.op().admin_only() && !is_admin(&r.who.profile),
+            |r| r.action.op().admin_only() && !known.admins.contains(&r.who.profile),
             Status::NotAllowed,
             EndedBy::Denied,
         );

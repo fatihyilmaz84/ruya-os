@@ -17,6 +17,13 @@ use serde::Deserialize;
 
 /// The image's catalogue.
 pub const LOOKS_FILE: &str = "/usr/share/ruyaos/looks/looks.toml";
+/// The image's catalogue as built into a developer tool (feature `image-copy`), as
+/// `ruya_systems::IMAGE_SYSTEMS`: ruya-platform's mock (RUY-2362). A service reads [`LOOKS_FILE`].
+#[cfg(feature = "image-copy")]
+pub const IMAGE_LOOKS: &str =
+    include_str!("../../../image/rootfs/usr/share/ruyaos/looks/looks.toml");
+/// The disc of a temporary guest, who chooses no colour (04 section 5.19), as 0xRRGGBB.
+pub const GUEST_GREY: u32 = 0x5a_64_78;
 /// The largest catalogue read, in bytes.
 pub const MAX_LOOKS_FILE: usize = 64 * 1024;
 /// The longest id, in bytes (`[a-z0-9_]{1,MAX_ID}`).
@@ -146,6 +153,20 @@ impl Looks {
         }
     }
 
+    /// The colour that is drawn for the `color` of Profiles1's ListLooks, as 0xRRGGBB: a temporary
+    /// guest ("") is [`GUEST_GREY`], a colour the catalogue does not have the first one, and from
+    /// an empty catalogue everybody is grey.
+    pub fn rgb_of(&self, id: &str) -> u32 {
+        if id.is_empty() {
+            return GUEST_GREY;
+        }
+        let shown = self.color_or_first(id);
+        let color = self.colors.iter().find(|c| c.id == shown);
+        color
+            .and_then(|c| u32::from_str_radix(c.value.strip_prefix('#')?, 16).ok())
+            .unwrap_or(GUEST_GREY)
+    }
+
     /// A stored avatar as it is shown: itself, or "" (the letter) when the catalogue does not have it.
     pub fn avatar_or_letter<'a>(&self, id: &'a str) -> &'a str {
         if self.has_avatar(id) {
@@ -182,6 +203,16 @@ mod tests {
         assert_eq!(looks.avatar_or_letter("robot"), "robot");
         assert_eq!(looks.avatar_or_letter("#3a5bd9"), "");
         assert_eq!(Looks::default().color_or_first("red"), "");
+    }
+
+    #[test]
+    fn a_colour_as_a_number_is_grey_for_a_guest_and_without_a_catalogue() {
+        let looks = Looks::parse(TWO).unwrap();
+        assert_eq!(looks.rgb_of("red"), 0xc8_37_2b);
+        assert_eq!(looks.rgb_of("sky_2"), 0x19_74_ad);
+        assert_eq!(looks.rgb_of("gone"), 0xc8_37_2b, "the first one");
+        assert_eq!(looks.rgb_of(""), GUEST_GREY, "a temporary guest");
+        assert_eq!(Looks::default().rgb_of("red"), GUEST_GREY);
     }
 
     #[test]

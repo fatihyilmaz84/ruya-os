@@ -255,7 +255,8 @@ Item {
                     "network": "Uses the network", "removable_media:read": "Reads files on USB drives",
                     "multiarch": "Runs 32-bit programs", "gamemode": "Asks the system to prioritise it" } },
                 { fixture: "pixelforest.play.zip", badge: "Official", kind: "success", words: {
-                    "input:controllers": "Uses controllers", "platform:lifecycle": "Is told when it is paused or closed" } },
+                    "input:controllers": "Uses controllers", "platform:lifecycle": "Is told when it is paused or closed",
+                    "platform:players": "Sees how many people play, and their colours" } },
                 { fixture: "homebrew", badge: "Unverified", kind: "error", words: {} },
                 { fixture: "tampered", badge: "Changed since signed", kind: "error", words: {} },
                 { fixture: "oldbad", badge: "Removed for safety", kind: "error", words: { "network": "Uses the network" } },
@@ -1478,7 +1479,7 @@ Item {
 
         function settle() { wait(300) }
 
-        // RUY-2365: the package page's "This game can" with the word of permissions.platform, in both languages.
+        // RUY-2365, RUY-2362: the package page's "This game can" with the words of permissions.platform, in both languages.
         function test_zz_shot_platform_word_data() { return [ { tag: "en" }, { tag: "tr" } ] }
         function test_zz_shot_platform_word(data) {
             if (!shotsDir)
@@ -1490,7 +1491,8 @@ Item {
             openPackage("pixelforest.play.zip")
             keyClick(Qt.Key_Down)                              // the permissions block (no screenshots row on the mock)
             tryVerify(() => find("installPermissions").activeFocus, 3000, "the permissions block has the focus")
-            verify(findChild(find("installPermissionList"), "permission_platform:lifecycle") !== null)
+            for (const word of ["lifecycle", "players"])
+                verify(findChild(find("installPermissionList"), "permission_platform:" + word) !== null, word)
             while (Notifications.model.count > 0)
                 Notifications.dismiss(Notifications.model.get(0).toastId)
             wait(800)

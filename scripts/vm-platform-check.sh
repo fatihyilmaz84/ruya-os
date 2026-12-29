@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# modes: check clean grantsjudge identity deputy perms romlaunch roms rom-reader chip8 sandbox sandbox-grants imageinst manage
-# needs: profile check identity deputy perms romlaunch roms rom-reader chip8 sandbox sandbox-grants imageinst manage
+# modes: check clean grantsjudge identity deputy perms players romlaunch roms rom-reader chip8 sandbox sandbox-grants imageinst manage
+# needs: profile check identity deputy perms players romlaunch roms rom-reader chip8 sandbox sandbox-grants imageinst manage
 # (these call the door as the signed-in profile's app, RUY-1129; vm-queue.ps1 reads this line)
 # Checks ruya-platform (org.ruyaos.Platform1, the one door for sandboxed apps; ADR-022, RUY-157) inside a
 # running VM, as root, with a profile signed in (vm-queue.ps1 signs one in). It builds a local Flatpak
@@ -41,6 +41,19 @@
 # A's instance, RUY-1455); a second GrantLaunch for A's scope is invalid-argument, one for another instance's
 # scope of A is ok and never binds to A; A's run end ends its launch ("the launch ended", EndLaunch, RUY-1630) and
 # drops it ("ended, 0 grant(s) dropped").
+# Mode `players` (RUY-2362, ADR-022 "who is playing"): Platform1.Players from a sandbox. Two profiles are made for the
+# seats 2 to 4 and ruya-inputd runs with a 5 s seat hold (RUYA_SEAT_HOLD_SECS, a runtime drop-in as in vm-input-check.sh
+# seathold). A asks once and follows (vm-platform-probe.py with "players" in its data folder), B only registers; both are
+# started by flatpak itself, not through Session1: a test pad opens the shell's "Who's playing?", which freezes the app
+# Session1 has in front, and an app that Session1 does not know is never frozen. vm-input-probe.py table holds the pads.
+# A must see, in this order: seat 1 with player 1's colour and then its controller; a second player in the colour that
+# profile has; another person on the same pad as an empty seat 2 first; that pad gone as "away" and, after the hold, an
+# empty seat; a LeavePlayer; ruya-inputd stopped as seat 1 alone and, started again, the players the shell seats again;
+# another profile signed in, of which A hears nothing, and A's own back, when it is told that seat 2 is empty;
+# ruya-platform restarted, after which A asks again because the name has a new owner. Every record is exactly the
+# contract's seven keys with "Player <n>" (else the probe writes "players BAD"). Neither the app's log nor the door's
+# journal names a profile that was made, its names or a pad's id; B hears nothing; Input1 is closed to the app, and the
+# door's own user may call ListPlayers and not JoinPlayer. The profiles, the drop-in, the pads and the apps are removed at the end.
 # Mode `romlaunch` (RUY-1414, ADR-048 A13.3-4): vm-roms-check.sh seed plants its nes entries (it must be next to
 # this script); with no emulator of nes LaunchItem("rom:<id>") as the shell is "no-app"; A built as an emulator of
 # nes (x-ruya-systems in its metainfo) is Library1's only candidate, and LaunchItem is still "no-app" with no record
@@ -204,7 +217,7 @@
 # The first assertion of `manage` (RUY-1828): no Hub is open over Home (the shell's journal since its start has no 'the Hub opens over' line); an earlier
 # check that left one (the shell opens it over a game when player 1's pad goes) is named, `vm-goto.ps1 home` resets the console, nothing else runs.
 # `clean` removes the test apps and the remote. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
-#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh image/security-baseline.json root@127.0.0.1:/root/
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-input-probe.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh image/security-baseline.json root@127.0.0.1:/root/
 #   (rom-reader also: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/rom-reader/rom-reader root@127.0.0.1:/root/)
 #   (chip8 also: the queue copies chip8 and test.ch8.hex; by hand: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/)
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh scripts/lib/vm-wait.sh scripts/lib/vm-artwork.sh root@127.0.0.1:/root/lib/
@@ -625,6 +638,158 @@ check_perm_calls() {
     out="$(manage_as_shell EndLaunch ss "$pid" "app-flatpak-$appa-1.scope")"
     echo "$out" | grep -qi "access denied\|AccessDenied" && ok "EndLaunch is root only (the shell: AccessDenied)" || bad "EndLaunch as the shell: $out"
 }
+
+# RUY-2362: who is playing, from a sandbox (mode players, above).
+isvc=org.ruyaos.Input1
+ipath=/org/ruyaos/Input1
+pl_wait="${PLAT_PL_WAIT:-20}"
+pl_dropin="${SEATHOLD_DROPIN_DIR:-/run/systemd/system/ruya-inputd.service.d}/50-ruya-check-seat-hold.conf"
+pl_two=""; pl_three=""; pl_pads=""; pl_from=1
+pl_name=CanaryName
+# pl_profile <player name> <colour id>: makes a standard profile and prints its id.
+pl_profile() {
+    busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$pid" 1234 4 name s "$pl_name $1" player_name s "$pl_name $1" \
+        role s standard color s "$2" "" 2>&1 | sed -n 's/^ssuu "ok" "\([^"]*\)".*/\1/p'
+}
+# What A was told, without the colours, an answer that repeats the one before it left out, from line $1 of its answers on:
+# "1 1,2-away " (pl_told), and the last one (pl_last).
+pl_count() { grep -c '^players ' "$(log_of "$appa")" 2>/dev/null; }
+pl_told() { grep '^players ' "$(log_of "$appa")" 2>/dev/null | tail -n "+$1" | sed 's/^players ok //; s/#[0-9a-f]\{6\}//g' | uniq | tr '\n' ' '; }
+pl_last() { pl_told 1 | awk '{print $NF}'; }
+# A tells nothing more (the probe's last line): no wait goes on for it.
+pl_over() { grep -qx over "$(log_of "$appa")" 2>/dev/null; }
+pl_is() { [ "$(pl_last)" = "$1" ] || pl_over; }
+# pl_sees <seats> <what>: A's last answer becomes those seats.
+pl_sees() {
+    wait_for "$pl_wait" pl_is "$1"
+    [ "$(pl_last)" = "$1" ] && ok "$2: A sees $1" || bad "$2: A sees '$(pl_last)', want $1"
+}
+# pl_did <seats, seats...> <what>: A's answers since the last pl_do begin with those, in that order.
+pl_did() {
+    wait_for "$pl_wait" pl_began "$1 "
+    case "$(pl_told "$pl_from")" in "$1 "*) ok "$2: A sees $1" ;; *) bad "$2: A saw '$(pl_told "$pl_from")', want '$1'" ;; esac
+}
+pl_began() { case "$(pl_told "$pl_from")" in "$1"*) return 0 ;; esac; pl_over; }
+# pl_do <answer (ERE)> <command...>: one line for the pads, and their answer.
+pl_do() {
+    local want="$1" before; shift
+    before="$(wc -l < "$work/pads.out")"; pl_from="$(($(pl_count) + 1))"
+    echo "$*" >> "$work/pads.do"
+    wait_for "$pl_wait" pl_answered "$before" && pl_new "$before" | grep -qE "^$want" && return 0
+    bad "the pads, '$*': '$(pl_new "$before" | tr '\n' ' ')', want $want"
+    return 1
+}
+pl_new() { tail -n "+$(($1 + 1))" "$work/pads.out"; }
+pl_answered() { [ "$(wc -l < "$work/pads.out")" -gt "$1" ]; }
+pl_seat1() { busctl --system call "$isvc" "$ipath" "$isvc" ListPlayers 2>/dev/null | grep -q '"slot" u 1 '; }
+# pl_switch <profile> <PIN>: it signs in, and Input1's seat 1 and the door's active profile are its own.
+pl_switch() {
+    local out since; since="$(date +%s)"
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" SwitchTo ss "$1" "$2" 2>&1)"
+    case "$out" in 'suu "ok"'*) ;; *) bad "SwitchTo $1: $out"; return 1 ;; esac
+    wait_for "$pl_wait" pl_switched "$1" "$since" && ok "$1 is signed in" || { bad "$1 signed in, but not for Input1 and the door after $pl_wait s"; return 1; }
+}
+pl_switched() {
+    busctl --system call "$isvc" "$ipath" "$isvc" ListPlayers 2>/dev/null | grep -qF "\"profile\" s \"$1\"" \
+        && door_since "$2" | grep -qF "ruya-platform: the active profile is now \"$1\""
+}
+# A's last answer is seat 1 alone; it is away until a pad is player 1's again.
+pl_alone() { case "$(pl_last)" in 1 | 1-away) return 0 ;; esac; pl_over; }
+pl_restart_input() { systemctl daemon-reload; systemctl restart ruya-inputd; wait_for "$pl_wait" pl_seat1; }
+pl_start() {
+    systemd-run --machine="$user@.host" --user --collect --quiet --no-ask-password flatpak run "$1" </dev/null >/dev/null 2>&1
+}
+pl_clean() {
+    local id
+    [ -n "$pl_pads" ] && { echo quit >> "$work/pads.do"; wait "$pl_pads" 2>/dev/null; pl_pads=""; }
+    stop_all; drop_apps
+    if [ -e "$pl_dropin" ]; then
+        rm -f "$pl_dropin"
+        pl_restart_input || true
+    fi
+    [ -n "$pl_three" ] && ! busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile 2>/dev/null | grep -qF "\"$pid\"" \
+        && busctl --system call "$psvc" "$ppath" "$psvc" SwitchTo ss "$pid" 1234 >/dev/null 2>&1
+    for id in $pl_two $pl_three; do
+        busctl --system call "$psvc" "$ppath" "$psvc" DeleteProfile sss "$pid" 1234 "$id" >/dev/null 2>&1
+    done
+    pl_two=""; pl_three=""
+}
+check_players() {
+    local t0 out sig owners lines
+    [ -f "$here/vm-input-probe.py" ] || { bad "vm-input-probe.py must be next to this script"; return; }
+    [ "$(role_of "$pid")" = admin ] || { bad "$pid is not an admin: the mode makes two profiles"; return; }
+    pl_two="$(pl_profile Two green)"; pl_three="$(pl_profile Three orange)"
+    [ -n "$pl_two" ] && [ -n "$pl_three" ] && ok "two profiles for the other seats: $pl_two and $pl_three" || { bad "CreateProfile made '$pl_two' and '$pl_three'"; return; }
+    mkdir -p "$(dirname "$pl_dropin")"
+    printf '[Service]\nEnvironment=RUYA_SEAT_HOLD_SECS=5\n' > "$pl_dropin"
+    pl_restart_input && ok "ruya-inputd runs with a 5 s seat hold, and the shell gave it the signed-in profile" || { bad "seat 1 did not come back after the restart of ruya-inputd"; return; }
+    setup_apps || return
+    runuser -u "$user" -- sh -c 'mkdir -p "$1" && : > "$1/players"' _ "$(dirname "$(log_of "$appa")")"
+    t0="$(date +%s)"
+    : > "$work/pads.do"; : > "$work/pads.out"
+    python3 "$here/vm-input-probe.py" table 600 --commands "$work/pads.do" >> "$work/pads.out" 2>&1 &
+    pl_pads=$!
+
+    echo "--- the door from a sandbox"
+    pl_start "$appa"; pl_start "$appb"
+    wait_line "$appb" '^listening' 30 || bad "B did not get to listening"
+    wait_line "$appa" '^players ' 30 || { bad "A did not ask who is playing: $(tr '\n' ' ' < "$(log_of "$appa")" 2>&1)"; return; }
+    for sig in ListPlayers JoinPlayer; do
+        out="$(grep " Input1.$sig" "$(log_of "$appa")")"
+        case "$out" in
+        "refused Input1.$sig org.freedesktop.DBus.Error."*) ok "Input1.$sig is not reachable for an app (${out##* })" ;;
+        *) bad "Input1.$sig from the sandbox: '$out'" ;;
+        esac
+    done
+    out="$(as_door busctl --system call "$isvc" "$ipath" "$isvc" ListPlayers 2>&1)"
+    case "$out" in "aa{sv} "*) ok "ListPlayers as $door_user: answered" ;; *) bad "ListPlayers as $door_user: $out" ;; esac
+    out="$(as_door busctl --system call "$isvc" "$ipath" "$isvc" JoinPlayer ss none "$pid" 2>&1)"
+    echo "$out" | grep -qi "access denied\|AccessDenied" && ok "JoinPlayer as $door_user: AccessDenied" || bad "JoinPlayer as $door_user: $out"
+
+    echo "--- players come, go and lose their controllers"
+    pl_do 'plugged 1 ' plug 1 && pl_do 'joined ok 1' join 1 "$pid" && pl_sees 1 "player 1's controller"
+    pl_do 'plugged 2 ' plug 2 && pl_do 'joined ok 2' join 2 "$pl_two" && pl_sees 1,2 "a second player"
+    grep '^players ' "$(log_of "$appa")" | tail -n 1 | grep -q '2#2e7d3a$' && ok "player 2 has the profile's green" \
+        || bad "player 2's colour: '$(grep '^players ' "$(log_of "$appa")" | tail -n 1)', want 2#2e7d3a"
+    pl_do 'joined ok 2' join 2 "$pl_three" && pl_did "1 1,2" "another person on the same pad, an empty seat 2 first"
+    pl_do 'unplugged 2' unplug 2 && pl_did "1,2-away 1" "player 2's controller is gone, and the 5 s hold runs out"
+    pl_do 'plugged 2 ' plug 2 && pl_do 'joined ok 2' join 2 "$pl_two" && pl_sees 1,2 "player 2 joins again"
+    out="$(busctl --system call "$isvc" "$ipath" "$isvc" LeavePlayer u 2 2>&1)"
+    [ "$out" = 's "ok"' ] && pl_sees 1 "player 2 leaves" || bad "LeavePlayer 2: $out"
+
+    echo "--- another profile signs in, and this one comes back"
+    pl_do 'joined ok 2' join 2 "$pl_two" && pl_sees 1,2 "player 2 is there"
+    lines="$(wc -l < "$(log_of "$appa")")"
+    if pl_switch "$pl_three" ""; then
+        [ "$(wc -l < "$(log_of "$appa")")" = "$lines" ] && ok "A hears nothing while $pl_three is signed in" \
+            || bad "A heard of $pl_three's players: $(tail -n "+$((lines + 1))" "$(log_of "$appa")" | tr '\n' ' ')"
+        pl_switch "$pid" 1234 && wait_for "$pl_wait" pl_alone
+        case "$(pl_last)" in 1 | 1-away) ok "$pid is back: A is told that seat 2 is empty" ;; *) bad "$pid is back: A sees '$(pl_last)', want seat 1 alone" ;; esac
+        pl_do 'joined ok 1' join 1 "$pid" && pl_sees 1 "player 1 has the controller again"
+    fi
+
+    echo "--- the services it needs go and come back"
+    pl_do 'joined ok 2' join 2 "$pl_two" && pl_sees 1,2 "player 2 is there"
+    systemctl stop ruya-inputd; pl_sees 1 "ruya-inputd is stopped"
+    systemctl start ruya-inputd; pl_sees 1,2 "ruya-inputd runs again and the shell seats the players"
+    owners="$(pl_owners)"
+    systemctl restart ruya-platform
+    wait_for "$pl_wait" pl_owner_more "$owners"
+    [ "$(pl_owners)" -gt "$owners" ] && ok "A hears that the door's name has a new owner" || bad "A heard no NameOwnerChanged of $dest"
+    pl_sees 1,2 "ruya-platform was restarted"
+    pl_do 'unplugged 2' unplug 2 && pl_did 1,2-away "A follows the new door"
+
+    echo "--- nothing more than a seat and a colour"
+    grep -q '^players BAD\|^players error' "$(log_of "$appa")" && bad "A got $(grep '^players BAD\|^players error' "$(log_of "$appa")" | head -1)" \
+        || ok "every record is the contract's seven keys and says Player <n>"
+    grep '^signal ' "$(log_of "$appa")" | grep -qv '^signal PlayersChanged \[\]$' && bad "a signal carries more: $(grep '^signal ' "$(log_of "$appa")" | grep -v '\[\]$' | head -1)" \
+        || ok "PlayersChanged has no arguments"
+    out="$( { cat "$(log_of "$appa")"; door_since "$t0" | grep -v '^ruya-platform: the active profile is now "'; } | grep -wF -e "$pl_name" -e "$pl_two" -e "$pl_three" $(awk '$1 == "plugged" {print "-e", $3}' "$work/pads.out"))"
+    [ -z "$out" ] && ok "no name, no profile that was made and no pad's id in A's log or the door's journal" || bad "it names somebody: $(echo "$out" | head -2 | tr '\n' ' ')"
+    grep -q 'Players' "$(log_of "$appb")" && bad "B heard A's signals" || ok "B heard nothing of the players"
+}
+pl_owners() { grep -c '^owner$' "$(log_of "$appa")"; }
+pl_owner_more() { [ "$(pl_owners)" -gt "$1" ] || pl_over; }
 
 # The door's journal since $1.
 door_since() { journalctl -b -u ruya-platform.service --since "@$1" -o cat --no-pager 2>/dev/null; }
@@ -2816,6 +2981,13 @@ perms)
     setup_apps && { check_perm_calls; check_grant; }
     stop_all; drop_apps
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
+players)
+    signed_in || exit 1
+    stop_all; drop_apps
+    trap pl_clean EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
+    check_players
+    pl_clean; trap - EXIT TERM INT
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 romlaunch)
     signed_in || exit 1
     stop_all; drop_apps
@@ -2880,7 +3052,7 @@ manage)
         || bad "left on the VM after the mode: $left"
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 check) ;;
-*) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch|roms|rom-reader|chip8|sandbox|imageinst|manage]"; exit 2 ;;
+*) echo "usage: $0 [check|clean|identity|deputy|perms|players|romlaunch|roms|rom-reader|chip8|sandbox|imageinst|manage]"; exit 2 ;;
 esac
 
 echo "--- the service"

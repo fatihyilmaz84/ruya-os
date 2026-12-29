@@ -213,7 +213,7 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 | `permissions.gamemode` | `true` to ask the system to prioritise the game. |
 | `permissions.realtime` | `true`, same effect as `gamemode`. |
 | `permissions.devel` | `true` to allow ptrace (rare anti-tamper). High risk. |
-| `permissions.platform` | *Experimental.* What your game asks of the console: a list, today with the one word `lifecycle` ([below](#asking-to-be-told-when-you-are-paused-or-closed)). |
+| `permissions.platform` | *Experimental.* What your game asks of the console: a list of the words `lifecycle` ([below](#asking-to-be-told-when-you-are-paused-or-closed)) and `players` ([below](#asking-who-is-playing)). |
 | `permissions.reasons` | A map of permission key to a short localized reason (at most 120 characters), shown next to it. |
 | `requires` | *Experimental.* What your package needs from the player's console; see [Ports that need the player's ROM](#ports-that-need-the-players-rom). Strict: a key the console does not know is refused (`requires.unknown_key`). |
 | `requires.rom` | A list of exactly one entry (`requires.rom_empty`, `requires.rom_too_many`): the game whose ROM you need. A disc set is one entry. |
@@ -486,7 +486,7 @@ The vocabulary is closed and static: you **request**, the shell shows each entry
 | `multiarch` | bool | "Runs 32-bit programs" | medium | only for 32-bit Windows code |
 | `gamemode`, `realtime` | bool | "Asks the system to prioritise it" | low | none |
 | `devel` | bool | "Can inspect other programs" | **high** | only for rare anti-tamper code; expect the admin gate |
-| `platform` (*experimental*) | a list: `lifecycle` | `lifecycle`: "Is told when it is paused or closed" | low | none: it lets your game talk to the console's door, which still decides each call |
+| `platform` (*experimental*) | a list: `lifecycle`, `players` | `lifecycle`: "Is told when it is paused or closed"; `players`: "Sees how many people play, and their colours" | low | none: it lets your game talk to the console's door, which still decides each call |
 | `requires.rom` (*experimental*) | one entry, not a `permissions` key | "Asks for your own copy of a game" | low | none: it lets your game talk to the console's ROM door, which still asks the player for the game |
 
 `microphone`, `camera` and `bluetooth` are **not in the vocabulary yet**: a package that asks is refused with `permissions.unknown_key`. There is no host filesystem access, no bus name and no `--talk-name` to ask for; the one bus line a package can have is the console's door, `org.ruyaos.Platform1`, and it comes from `permissions.platform` ([below](#asking-to-be-told-when-you-are-paused-or-closed)) or `requires.rom` ([below](#ports-that-need-the-players-rom)), not from a name you write.
@@ -508,9 +508,21 @@ The key alone tells your game nothing: call `org.ruyaos.Platform1.Lifecycle.Regi
 The player reads it as "Is told when it is paused or closed", low risk: an unsigned package with it installs in developer mode, and an update that adds it is shown as "The update adds: ...".
 
 - **The key opens the door; the door decides each call.** A list that is not empty (and, the same way, `requires.rom`) gives your generated app one sandbox line, `[System Bus Policy] org.ruyaos.Platform1=talk`. That line lets your game reach the whole door, as a Flatpak app's does; the word is what you tell the player, not a filter. Each call is still answered by the door's own rules and the player's choices (`Register` can answer `not-allowed`, a ROM still needs the card).
-- **The words are a closed set**, `lifecycle` today. Another word is refused (`value.unknown`), the same word twice too (`list.duplicate`). Nothing else is read: no bus name or policy of yours reaches the sandbox.
+- **The words are a closed set**, `lifecycle` and `players`. Another word is refused (`value.unknown`), the same word twice too (`list.duplicate`). Nothing else is read: no bus name or policy of yours reaches the sandbox.
 - **It is for native games.** A Windows game gains nothing from it (nothing under Wine talks to the door), yet the player still reads the line: leave it out. `ruya-pack validate` and `build` warn (`run.platform_unused`).
 - **A console from before the key refuses it** (`permissions.unknown_key`); one that has the key but not your word says `value.unknown`. Neither installs it with less. After a system rollback to such a console, an installed game that asks does not start.
+
+## Asking who is playing
+
+*Experimental (RUY-2362); built on the host, not yet checked on a booted console.* A native game that shows its players asks for the word `players`, beside `lifecycle` or alone:
+
+```json
+{ "permissions": { "platform": ["lifecycle", "players"] } }
+```
+
+Then call `org.ruyaos.Platform1.Players.GetPlayers` ([Who is playing](players.md)): the seats, whether one has lost its controller, and each player's colour. The player reads it as "Sees how many people play, and their colours", low risk.
+
+**The word opens the door and tells the player why; it is not what allows the call.** The console answers `GetPlayers` for every game that has the door, whichever word, or `requires.rom`, opened it, because the answer says nothing about a person. Write the word anyway when you use it: it is what the player reads. What says who somebody is (a player name, a picture, an ID) is planned, and needs that person's own yes, asked by the console, whatever your package says.
 
 ## Signing and keys
 

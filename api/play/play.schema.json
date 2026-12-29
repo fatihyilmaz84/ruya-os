@@ -304,7 +304,7 @@
         "platform": {
           "description": "What the game asks of the console's door, org.ruyaos.Platform1 (ADR-039 amendment 4). A list that is not empty lets the game talk to the door; the door decides each call.",
           "type": "array", "maxItems": 16, "uniqueItems": true,
-          "items": { "enum": ["lifecycle"] }
+          "items": { "enum": ["lifecycle", "players"] }
         },
         "reasons": {
           "type": "object",

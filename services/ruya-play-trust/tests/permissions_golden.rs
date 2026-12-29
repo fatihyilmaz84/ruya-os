@@ -193,7 +193,11 @@ fn the_door_is_the_one_system_bus_line_and_a_recommit_never_adds_it() {
         .collect();
     assert_eq!(
         system,
-        [("platform", &PLATFORM_TALK), (ROM_REQUEST, &PLATFORM_TALK)]
+        [
+            ("platform", &PLATFORM_TALK),
+            ("platform", &PLATFORM_TALK),
+            (ROM_REQUEST, &PLATFORM_TALK)
+        ]
     );
     assert_eq!(
         PLATFORM_TALK.text(),
@@ -203,10 +207,9 @@ fn the_door_is_the_one_system_bus_line_and_a_recommit_never_adds_it() {
         assert!(!ALWAYS.contains(&PLATFORM_TALK) && display_socket(runner) != PLATFORM_TALK);
     }
     assert_eq!(listed("requires.rom="), [Granted::from(&PLATFORM_TALK)]);
-    assert_eq!(
-        listed("platform=lifecycle"),
-        [Granted::from(&PLATFORM_TALK)]
-    );
+    for word in ["platform=lifecycle", "platform=players"] {
+        assert_eq!(listed(word), [Granted::from(&PLATFORM_TALK)]);
+    }
     // An app deployed without it: the re-commit would widen it (the app stays as deployed).
     let without = metadata_sections(&ALWAYS);
     assert_eq!(
