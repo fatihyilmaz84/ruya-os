@@ -163,9 +163,6 @@
         or match takes an assigned profile out of its old slot. At most 256 stored profiles: "full"
         for a new id beyond them (today: 64, "not-allowed").
     DeleteProfile: no profile has a stored parent, so none is given another.
-    Every member that reads or changes profiles waits until the profiles of `profile` are read;
-    SetRoute and PreparePads never do (until then the pads run "default"). The end of the read sends
-    ProfilesChanged, and PropertiesChanged of ConfirmButton when it is not the family's.
 -->
 <node>
   <interface name="org.ruyaos.Input1">
@@ -517,7 +514,8 @@
     <!-- ConfirmButton: the mode of the active controller (the pad of the last press, as
          ActiveInputChanged reports it) for the signed-in profile (the route's); "family" with no
          profile, no active pad or no choice for that pad. PropertiesChanged is sent when the value
-         may have changed: on SetConfirmButton for the active pad, on a profile switch, and when
+         may have changed: on SetConfirmButton for the active pad, on a profile switch, when that
+         profile's choices have been read and the active pad has one (RUY-2480), and when
          another pad becomes the active one (or the active pad goes) with another mode. The
          shell's accept and back glyphs follow it (RUY-41). -->
     <property name="ConfirmButton" type="s" access="read"/>
@@ -527,7 +525,13 @@
          (save, delete, assign) is one ProfilesChanged and reaches the virtual pads of that console
          profile at once: what each pad emits is the global profile that applies to it (RUY-545,
          06 §7): the one assigned to its device's slot, else its family's, else all controllers',
-         else "default". A held button is released and its new target pressed. -->
+         else "default". A held button is released and its new target pressed.
+         The profiles of a console profile are read once, when it signs in (SetRoute) or joins
+         (JoinPlayer), or at the first call that needs them (RUY-2480). Every member that reads or
+         changes them, SetConfirmButton and GetConfirmButtons too, waits for that read and answers
+         "failed" when it fails (the next such call tries again); ForgetConsoleProfile, SetRoute,
+         PreparePads and JoinPlayer never wait: until then that player's pads run "default" and
+         ConfirmButton is "family". The end of the read is one ProfilesChanged, a failed one none. -->
     <method name="ListProfiles">
       <arg name="profile" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>

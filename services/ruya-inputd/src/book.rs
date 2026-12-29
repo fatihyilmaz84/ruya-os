@@ -2275,19 +2275,22 @@ mod tests {
 
     #[test]
     fn the_control_files_are_read_however_many_profile_files_there_are() {
-        let dir = tempfile::tempdir().unwrap();
-        let p1 = dir.path().join("p1");
-        fs::create_dir_all(&p1).unwrap();
-        for n in 0..MAX_PROFILE_ENTRIES + 40 {
-            fs::write(p1.join(format!("A{n}.json")), "").unwrap();
+        for profiles in [1, MAX_PROFILE_ENTRIES + 40] {
+            let dir = tempfile::tempdir().unwrap();
+            let p1 = dir.path().join("p1");
+            fs::create_dir_all(&p1).unwrap();
+            for n in 0..profiles {
+                fs::write(p1.join(format!("A{n}.json")), "").unwrap();
+            }
+            fs::write(p1.join(ASSIGNMENTS), "a").unwrap();
+            fs::write(p1.join(SETTINGS), "s").unwrap();
+            let files = DirStore::new(dir.path().to_owned()).read_all("p1").unwrap();
+            assert_eq!(files.assignments.as_deref(), Some("a"));
+            assert_eq!(files.settings.as_deref(), Some("s"));
+            // They are no profiles, but each may take the place of one in what is looked at.
+            assert!(files.profiles.iter().all(|(name, _)| name.starts_with('A')));
+            assert!(files.profiles.len() >= profiles.min(MAX_PROFILE_ENTRIES - 2));
         }
-        fs::write(p1.join(ASSIGNMENTS), "a").unwrap();
-        fs::write(p1.join(SETTINGS), "s").unwrap();
-        let files = DirStore::new(dir.path().to_owned()).read_all("p1").unwrap();
-        assert_eq!(files.assignments.as_deref(), Some("a"));
-        assert_eq!(files.settings.as_deref(), Some("s"));
-        assert!(files.profiles.iter().all(|(name, _)| name.starts_with('A')));
-        assert!(files.profiles.len() >= MAX_PROFILE_ENTRIES - 2);
     }
 
     #[test]
