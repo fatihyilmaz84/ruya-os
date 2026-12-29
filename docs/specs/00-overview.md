@@ -2135,13 +2135,13 @@ Amends ADR-028's Rejected list by the owner's answer of 2026-12-23: a player's i
 - One LVM or btrfs pool: one broken drive loses everything, and the owner wants to choose.
 - Asking at every install: a question that is nearly always answered the same way.
 
-### ADR-072 — The developer SDK is one small C library that a game carries itself — *Accepted (architect, 2026-12-28); to be built by RUY-2457, 2458, 2366 and 2299; `sdk/` with `ruya-saves` (RUY-2457), `ruya-roms` (RUY-2458) and `ruya-players` (RUY-2366) is built*
+### ADR-072 — The developer SDK is one small C library that a game carries itself — *Accepted (architect, 2026-12-28); to be built by RUY-2457, 2458, 2366 and 2299; `sdk/` with `ruya-saves` (RUY-2457), `ruya-roms` (RUY-2458), `ruya-players` (RUY-2366) and `ruya-input` (RUY-2299) is built*
 **Context.** The owner wants an MVP of each SDK in the first build. The saves library lives under `samples/`, the ROM calls are written by hand in two samples, and the players library would have been a third client of the same door. ADR-048 A11 point 7 planned a C library in the runtime extension, which apps cannot use yet.
 **Decision.**
 1. The SDK lives in `sdk/` of this repository. Samples use it and hold no copy. A release is one archive made from the repository; there is no second source.
 2. Parts: `ruya-saves`, `ruya-roms`, `ruya-players`, `ruya-input`. Each is a header and a source file, and all together are `libruya.so.0`. The parts that use the door share one internal file with one connection and one thread.
 3. **The game ships the library; the console never provides it.** What the console keeps stable are the D-Bus contracts, the file formats and the identity of the virtual pads, not the library's binary interface.
-4. One style: C11; prefix `ruya_<part>_`; 0 or more on success (the header says what 1 means), a negative errno on failure: test `< 0`; output pointers are NULL after an error; plain C types; no callbacks. A game reads a snapshot with a revision, or asks for a result. A call that waits says so in the header.
+4. One style: C11; prefix `ruya_<part>_`; 0 or more on success (the header says what 1 means), a negative errno on failure: test `< 0`; output pointers are NULL after an error; plain C types; no callbacks. A game reads a snapshot with a revision, or asks for a result. A call that waits says so in the header. One exception (lead, RUY-2299): `ruya_input_seat` gives 0 for every error, since a game can only go on without a seat.
 5. Off the console a part answers harmlessly: saves work, a ROM can come from a path, there is one "Player 1", the seat is 0. libsystemd is loaded at run time; without it the answer is "not on RuyaOS".
 6. The door parts and `ruya-input` also compile on Windows and answer "not on RuyaOS". `ruya-saves` is Linux only for now.
 7. One version for the whole SDK (0.x until the first promise), apart from `RUYA_API_LEVEL`.

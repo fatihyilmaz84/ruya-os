@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """What an SDL program sees of the controllers (RUY-449). No window, no device of its own.
 
-  python3 pad-sdl-probe.py sdl3|sdl2 [--seconds 6] [--rumble] [--led] [--trigger]
+  python3 pad-sdl-probe.py sdl3|sdl2 [--seconds 6] [--rumble] [--led] [--trigger] [--seat libruya.so]
 
 Run it in the sandbox a game has, as the profile's user (the script goes in through stdin):
   flatpak run --command=python3 --device=input org.freedesktop.Platform//26.08 - sdl3 < pad-sdl-probe.py
 Prints each controller once with its type, name, path and parts, then what moved. With --rumble,
---led and --trigger it sends those to the controller it opened. Nothing is changed on the machine.
+--led and --trigger it sends those to the controller it opened. With --seat it also prints the seat that the
+SDK's ruya_input_seat gives for that path, and for every node that opens (RUY-2299). Nothing is changed on the machine.
 """
 import argparse
 import ctypes as C
+import glob
 import os
 import time
 
@@ -163,12 +165,14 @@ def main():
     ap.add_argument("--seconds", type=float, default=6)
     for o in ("rumble", "led", "trigger"):
         ap.add_argument("--" + o, action="store_true")
+    ap.add_argument("--seat", metavar="LIBRUYA")
     a = ap.parse_args()
     os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
     os.environ.setdefault("SDL_VIDEO_DRIVER", "dummy")
     os.environ.setdefault("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1")
     s = Sdl3() if a.api == "sdl3" else Sdl2()
     print(s.version, flush=True)
+    seat_of = fn(C.CDLL(a.seat), "ruya_input_seat", C.c_int, C.c_char_p) if a.seat else None
     t0, opened, last = time.monotonic(), {}, {}
     count = None
     while time.monotonic() - t0 < a.seconds:
@@ -180,6 +184,8 @@ def main():
             opened = {}
             for i in s.pads():
                 g, q = s.open(i)
+                if seat_of:
+                    q["seat"] = seat_of(q["path"].encode())
                 opened[i] = g
                 print("  pad", i, " ".join(f"{k}={v!r}" for k, v in q.items()), flush=True)
                 if a.rumble:
@@ -188,6 +194,9 @@ def main():
                     print("  led", s.led(g))
                 if a.trigger:
                     print("  trigger effect", s.effect(g))
+            for node in sorted(glob.glob("/dev/input/event*")) if seat_of else []:
+                if os.access(node, os.R_OK):
+                    print(f"  node {node} seat={seat_of(node.encode())}", flush=True)
         for i, g in opened.items():
             st = s.state(g)
             if st != last.get(i):

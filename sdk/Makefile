@@ -6,7 +6,7 @@
 # and source into its own build instead.
 .RECIPEPREFIX = >
 # The parts: each is ruya-<part>.c and ruya-<part>.h.
-PARTS = saves roms players
+PARTS = saves roms players input
 # The door that the parts above share. A game that copies ruya-roms or ruya-players copies it too; it is not exported.
 INTERNAL = bus
 
@@ -49,6 +49,14 @@ CALLS = open openat mkdirat unlinkat renameat read write fsync close flock fstat
 
 $(B)/saves-under-test.o: ruya-saves.c ruya-saves.h | $(B)
 >$(CC) $(CFLAGS) -U_FORTIFY_SOURCE -c -o $@ ruya-saves.c
+
+# The system calls of ruya-input.c, each with a wrapper in tests/test-input.c.
+INPUT_CALLS = open fstat ioctl close
+$(B)/input-under-test.o: ruya-input.c ruya-input.h | $(B)
+>$(CC) $(CFLAGS) -U_FORTIFY_SOURCE -c -o $@ ruya-input.c
+
+$(B)/test-input: tests/test-input.c $(B)/input-under-test.o ruya-input.h
+>$(CC) $(TEST_CFLAGS) $(INPUT_CALLS:%=-Wl$(comma)--wrap=%) -o $@ $(filter %.c %.o,$^)
 
 # The guides' examples, linked with the static library.
 $(B)/example $(B)/example-roms $(B)/example-players: $(B)/libruya.a $(HEADERS)
@@ -93,9 +101,10 @@ $(B)/roms-plugin.so: ruya-roms.c ruya-roms.h ruya-bus.c ruya-bus.h | $(B)
 >$(CC) $(CFLAGS) $(SANITIZE:%=-fsanitize=%) -fPIC -shared -o $@ $(filter %.c,$^)
 
 # The built library against the headers and VERSION, then each part's own test.
-test: all $(B)/example $(B)/example-roms $(B)/test-saves $(B)/case-tool $(B)/test-rom-set $(B)/test-roms-path $(B)/test-roms $(B)/example-players $(B)/test-players-alone $(B)/test-players
+test: all $(B)/example $(B)/example-roms $(B)/test-saves $(B)/case-tool $(B)/test-rom-set $(B)/test-roms-path $(B)/test-roms $(B)/example-players $(B)/test-players-alone $(B)/test-players $(B)/test-input
 >CC="$(CC)" CXX="$(CXX)" sh tests/check-library.sh
->sh tests/check-calls.sh $(B)/saves-under-test.o $(CALLS)
+>sh tests/check-calls.sh $(B)/saves-under-test.o tests/test-saves.c $(CALLS)
+>sh tests/check-calls.sh $(B)/input-under-test.o tests/test-input.c $(INPUT_CALLS)
 >$(B)/test-saves
 >cd $(B) && python3 ../tests/run-cases.py ../../api/saves
 >$(B)/test-rom-set
@@ -105,13 +114,16 @@ test: all $(B)/example $(B)/example-roms $(B)/test-saves $(B)/case-tool $(B)/tes
 >$(B)/example-players 1
 >$(B)/test-players-alone
 >$(B)/test-players
+>$(B)/test-input tests/seats.txt
+>cd $(B) && python3 ../tests/check-test-pads.py
 
-# The parts that compile on Windows, and their tests, to be run there: build/test-roms-path.exe and
-# build/test-players-alone.exe.
+# The parts that compile on Windows, and their tests, to be run there: build/test-roms-path.exe, build/test-players-alone.exe
+# and build/test-input.exe.
 MINGW_CC ?= x86_64-w64-mingw32-gcc
 windows: | $(B)
 >$(MINGW_CC) $(CFLAGS) -I. -static -o $(B)/test-roms-path.exe tests/test-roms-path.c ruya-roms.c ruya-bus.c
 >$(MINGW_CC) $(CFLAGS) -I. -static -o $(B)/test-players-alone.exe tests/test-players-alone.c ruya-players.c ruya-bus.c
+>$(MINGW_CC) $(CFLAGS) -I. -static -o $(B)/test-input.exe tests/test-input.c ruya-input.c
 
 clean:
 >rm -rf $(B)
