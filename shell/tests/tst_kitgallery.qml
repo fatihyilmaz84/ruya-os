@@ -159,6 +159,8 @@ Item {
     SignalSpy { id: acceptedSpy; signalName: "actionAccepted" }
     SignalSpy { id: focusedSpy; signalName: "actionFocused" }
     SignalSpy { id: blockedSpy; signalName: "actionBlocked" }
+    Component { id: primaryComponent; PrimaryButton { text: "Create profile" } }
+    SignalSpy { id: pressedSpy; signalName: "accepted" }
 
     Component {
         id: titleComponent
@@ -1446,6 +1448,23 @@ Item {
 
             glide.topOffset = 0
             shows(["fadeHeader", "fadeHeading", "fadeRowA", "fadeRowB", "fadeRowC", "fadeLast"])
+        }
+
+        // RUY-2495: a busy button's action runs; nobody starts it again, also not the owner of an `acceptOnRelease` one.
+        function test_a_busy_button_does_not_activate_data() {
+            return [{ tag: "on the press", onRelease: false }, { tag: "on release, by its owner", onRelease: true }]
+        }
+        function test_a_busy_button_does_not_activate(data) {
+            const button = createTemporaryObject(primaryComponent, stage, { busy: true, acceptOnRelease: data.onRelease })
+            pressedSpy.target = button
+            pressedSpy.clear()
+            button.forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            ControlState.activate(button)
+            compare(pressedSpy.count, 0)
+            button.busy = false
+            ControlState.activate(button)
+            compare(pressedSpy.count, 1, "and does when the action is over")
         }
 
         // ---- screenshots ------------------------------------------------------------------------

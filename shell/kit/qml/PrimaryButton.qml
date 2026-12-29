@@ -79,12 +79,10 @@ FocusScope {
         progress: button.holdProgress
     }
 
-    // The one accept path of both button kinds (ControlState.press, then activate): a dimmed button emits `blocked()`.
+    // The one accept path of both button kinds (ControlState.press, then activate): a dimmed button emits `blocked()`,
+    // a busy one nothing.
     function press(event) {
-        if (busy)
-            event.accepted = true
-        else
-            ControlState.press(button, event)
+        ControlState.press(button, event)
     }
     Keys.onReturnPressed: event => press(event)
     Keys.onEnterPressed: event => press(event)
