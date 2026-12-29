@@ -50,6 +50,10 @@ LD_LIBRARY_PATH="$work/old-rom" dotnet "$tests" old-rom
 export LD_LIBRARY_PATH="$sdk/build"
 mkdir "$work/saves"
 XDG_DATA_HOME="$work/saves" dotnet "$tests" saves
+# Close app is a SIGTERM: a game that takes it and disposes keeps the last save.
+mkdir "$work/term"
+XDG_DATA_HOME="$work/term" dotnet "$tests" term
+XDG_DATA_HOME="$work/term" dotnet "$tests" term-check
 XDG_DATA_HOME="$work/no-such-folder" dotnet "$tests" nodata
 
 # The private bus with the console's fd limit, as the sample rom-reader uses it.

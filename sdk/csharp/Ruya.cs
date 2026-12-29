@@ -144,9 +144,10 @@ namespace Ruya
 
     /// <summary>
     /// The saves of one game. Any thread may use it. A write waits for the disk (tens of milliseconds): WriteAsync
-    /// does not make your thread wait. The writes of one Saves go one after another, in the order you make them,
-    /// and Read, List, Remove and Dispose first wait for them. Dispose it before your program ends, or a write
-    /// still under way is lost. Keep one Saves for a game: another one does not wait for this one's writes.
+    /// does not make your thread wait. The writes and removes of one Saves go one after another, in the order you
+    /// make them, and Read, List and Dispose first wait for them. Dispose it before your program ends, also on a
+    /// SIGTERM, or a write still under way is lost. Keep one Saves for a game: another one does not wait for this
+    /// one's writes.
     /// </summary>
     public sealed class Saves : IDisposable
     {
@@ -249,6 +250,9 @@ namespace Ruya
         /// The same Write, in a worker thread: it returns at once, and the task has the result. It copies
         /// <paramref name="info"/> and <paramref name="data"/>, so you may use your buffer again. Look at the
         /// result. Use Write where you need to know that the picture was left out.
+        /// Each call keeps its copy until it is written, without a limit, and Dispose waits for all of them, while
+        /// after Close app the player is offered Force quit after 5 seconds. So start no new save of a slot while
+        /// its last one runs: keep the newest data and write that afterwards.
         /// </summary>
         public Task<RuyaResult> WriteAsync(SaveInfo info, byte[] data)
         {
@@ -411,12 +415,17 @@ namespace Ruya
             };
         }
 
-        /// <summary>Deletes a slot. Ask the player first, with Cancel focused.</summary>
+        /// <summary>Deletes a slot, after the writes asked before it. Ask the player first, with Cancel focused.</summary>
         public RuyaResult Remove(SaveKind kind, string slot)
         {
             if (slot == null)
                 throw new ArgumentNullException(nameof(slot));
-            Settle();
+            // In the queue: a write that runs beside it gets Busy.
+            return Queue(() => RemoveNow(kind, slot)).GetAwaiter().GetResult();
+        }
+
+        RuyaResult RemoveNow(SaveKind kind, string slot)
+        {
             try
             {
                 using (var pool = new Native.Pool())
@@ -428,7 +437,7 @@ namespace Ruya
             }
         }
 
-        /// <summary>Waits for a write still under way, then closes.</summary>
+        /// <summary>Waits for every write asked so far, then closes.</summary>
         public void Dispose()
         {
             lock (gate)

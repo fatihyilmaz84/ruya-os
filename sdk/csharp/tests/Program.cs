@@ -5,6 +5,7 @@
 //   old, old-rom    a libruya.so that lacks the calls after the first (tests/stub.c): every other call
 //   saves           against the real library; XDG_DATA_HOME is an empty folder
 //   nodata          XDG_DATA_HOME is a folder that is not there
+//   term, term-check  a SIGTERM during queued writes, taken as a game takes Close app; then the save is there
 //   roms <mock>     against the developer mock on a private bus
 using System;
 using System.Collections.Generic;
@@ -31,6 +32,8 @@ static class Program
             case "old": Old(); break;
             case "old-rom": OldRom(); break;
             case "saves": SavesTest(); break;
+            case "term": Term(); break;
+            case "term-check": TermCheck(); break;
             case "nodata": NoData(); break;
             case "roms": RomsTest(args[1]); break;
             default: throw new ArgumentException(args[0]);
@@ -372,6 +375,23 @@ static class Program
             queue.WriteAsync(new SaveInfo { Slot = "big" }, big);
             queue.WriteAsync(new SaveInfo { Slot = "gone" }, buffer);
             Is(queue.Remove(SaveKind.Save, "gone"), RuyaResult.Ok);
+            // A remove of another thread is queued too: beside a write it would make that one Busy.
+            var removing = true;
+            var remover = new Thread(() =>
+            {
+                while (Volatile.Read(ref removing))
+                {
+                    var removed = queue.Remove(SaveKind.Save, "raced");
+                    Check(removed == RuyaResult.Ok || removed == RuyaResult.NotFound);
+                }
+            });
+            remover.Start();
+            var raced = Enumerable.Range(0, 300).Select(_ => queue.WriteAsync(new SaveInfo { Slot = "raced" }, buffer))
+                                  .ToArray();
+            foreach (var one in raced)
+                Is(one.Result, RuyaResult.Ok);
+            Volatile.Write(ref removing, false);
+            remover.Join();
             var older = queue.WriteAsync(new SaveInfo { Slot = "big" }, big);
             Is(queue.Write(new SaveInfo { Slot = "big" }, buffer), RuyaResult.Ok);
             Is(older.Result, RuyaResult.Ok);
@@ -437,6 +457,34 @@ static class Program
         Is(example.Save(Bytes("over it")).Result, RuyaResult.Damaged);
         Is(File.ReadAllText(Path.Combine(folder, "slot.json")), "{");
         example.Close();
+    }
+
+    [DllImport("libc.so.6")]
+    static extern int kill(int pid, int signal);
+
+    // Without the registration the signal ends the process here, and the last write with it.
+    static void Term()
+    {
+        var saves = OpenSaves(null);
+        using var stopped = new ManualResetEventSlim();
+        using var registration = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal =>
+        {
+            signal.Cancel = true;
+            stopped.Set();
+        });
+        for (int i = 0; i < 4; i++)
+            saves.WriteAsync(new SaveInfo { Slot = "closing" }, new byte[16 << 20]);
+        saves.WriteAsync(new SaveInfo { Slot = "closing" }, Bytes("last"));
+        Is(kill(Environment.ProcessId, 15), 0);
+        Check(stopped.Wait(10000));
+        saves.Dispose();
+    }
+
+    static void TermCheck()
+    {
+        using var saves = OpenSaves(null);
+        Is(saves.Read(SaveKind.Save, "closing", out var data), RuyaResult.Ok);
+        Check(data.SequenceEqual(Bytes("last")));
     }
 
     static void NoData()

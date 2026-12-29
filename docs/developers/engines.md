@@ -51,6 +51,7 @@ public class Example
     }
 
     // Returns at once; Close waits for it. Look at the result: the player must know of a save that failed.
+    // Do not call it again while the last task runs: each call keeps its copy until it is written.
     public Task<RuyaResult> Save(byte[] data)
     {
         // After another result there may be a save you did not load: ask the player first.
@@ -112,7 +113,9 @@ public class Example
 
 - **An expected outcome is a `RuyaResult`,** with the names of the C errors ([ROMs](roms.md#quick-start), [Saves and data](saves-and-data.md#save-slots-with-ruya-saves-experimental)); an exception is a mistake in your program. An error without a name keeps its number.
 - **Start a new game by itself only after `NotFound`.** After another error there may be a save you did not load.
-- **Save with `saves.WriteAsync`** and look at its result: `Write` makes your thread wait for the disk. The writes of one `Saves` go one after another in the order you make them, and `Read`, `List`, `Remove` and `Dispose` wait for them. So keep one `Saves`, and **dispose it before your program ends**: a write still under way is lost otherwise.
+- **Save with `saves.WriteAsync`** and look at its result: `Write` makes your thread wait for the disk. The writes and removes of one `Saves` go one after another in the order you make them, and `Read`, `List` and `Dispose` wait for them. So keep one `Saves`, and **dispose it before your program ends**: a write still under way is lost otherwise.
+- **The queue has a cost:** each `WriteAsync` keeps a copy of the data until it is written, without a limit, and `Dispose` waits for all of them. Start no new save of a slot while its last one runs: keep the newest data and write that afterwards.
+- **Close app is a `SIGTERM`** ([Stopping](fullscreen-and-lifecycle.md#stopping-quit-crashed-killed)), and a .NET program that does not take it ends at once, without `Dispose`. Take it, save, `Dispose` and exit within 5 seconds, when the player is offered Force quit. In Godot: `PosixSignalRegistration` (.NET 6 or later; keep it in a field and set `Cancel`), then `GetTree().Quit()` on the main thread, as [`Main.cs` of the sample](../../samples/godot-saves/Main.cs) does. Unity is not verified, and that class is not in .NET Standard 2.1.
 - **Some ROM calls may wait for a disk** (a USB drive that sleeps takes seconds): `Roms.FromPath`, `rom.Path`, `rom.Read` and `rom.Dispose`. Call them where a wait is fine, such as behind a loading picture. The others return at once, but `ask.Wait`.
 - **Poll once per frame,** and never ask for a ROM again by yourself. `Unavailable` (the drive is away): keep the ask, and when the player presses "Try again" call `Roms.Open(ask.Info, out again)`.
 - **Threads:** any thread may call `Roms.*` and `Pads.Seat` and use a `Saves`; use one `RomAsk` or one `Rom` in one thread at a time.
@@ -186,6 +189,7 @@ fn main() { println!("{}", unsafe { ruya_saves_open(std::ptr::null(), std::ptr::
 - **Unity, as a whole:** nobody with a licence has tried it. `Ruya.cs` compiles as C# 9 for .NET Standard 2.1; that it works under Unity's Mono and IL2CPP is not tested.
 - **The Godot export:** no export of a Godot game with `Ruya.cs` has been started on a console or in a virtual machine, and `samples/godot-saves` has not been compiled.
 - **Where each engine looks for `libruya.so`** (the table above).
+- **What each engine does on `SIGTERM`:** the sample's way was not run in Godot; a plain .NET program keeps its save with it (the SDK's test). Whether Unity calls `OnDestroy` then is not known.
 - **The pad's device path:** whether Unity or Godot tells a game which device file a pad is. `Pads.Seat` needs it, and returns 0 without it.
 
 ## Sources

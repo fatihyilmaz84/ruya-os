@@ -22,6 +22,7 @@ public class Example
     }
 
     // Returns at once; Close waits for it. Look at the result: the player must know of a save that failed.
+    // Do not call it again while the last task runs: each call keeps its copy until it is written.
     public Task<RuyaResult> Save(byte[] data)
     {
         // After another result there may be a save you did not load: ask the player first.
