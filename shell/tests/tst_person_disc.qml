@@ -14,6 +14,7 @@ Item {
     Component { id: discComponent; PersonDisc { width: 200; name: "Ada"; fill: "#c8372b" } }
     Component { id: rowComponent; SettingRow { kind: "item"; width: 900; label: "Ada"; personName: "Ada"; personColor: "#c8372b" } }
     Component { id: shellComponent; Shell { anchors.fill: parent; version: "test"; focus: true } }
+    Component { id: boundName; QtObject { readonly property string name: Profiles.avatars[0].name } }
     Component { id: pickerComponent; ProfilePicker { anchors.fill: parent; u: host.height / 1080; focus: true } }
 
     // Every size of 04 §5.19 with each thing a disc can hold, for the screenshots.
@@ -143,8 +144,9 @@ Item {
             compare([Profiles.colors[0].id, Profiles.colors[0].value].join(), "red,#c8372b")
             compare(Profiles.avatars.length, 33)
             compare([Profiles.avatars[0].id, Profiles.avatars[0].name].join(), "fox,Fox")
+            const bound = createTemporaryObject(boundName, host)
             DeviceSettings.language = "tr"
-            tryVerify(() => Profiles.avatars[0].name === "Tilki", 2000, "the names follow the language")
+            tryCompare(bound, "name", "Tilki", 2000, "a binding follows the language")
             for (const avatar of Profiles.avatars) {
                 const disc = createTemporaryObject(discComponent, host, { picture: avatar.picture, width: 48 })
                 tryCompare(part(disc, "personPicture"), "status", Image.Ready, 5000, avatar.id + ": " + avatar.picture)
