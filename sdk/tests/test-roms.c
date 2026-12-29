@@ -776,6 +776,38 @@ static void hash_asked(void)
     end_with(ask, ID2, "the caller's order, not the answer's");
 }
 
+/* Where the console decides, a copy that can be opened goes first; what the player picked stays picked. */
+static void copies_away(void)
+{
+    ruya_roms_ask *ask;
+    const char *sha1s[] = {SHA_A, SHA_B};
+    rom(0, ID1, "snes", SHA_A, 1);
+    rom(1, ID3, "snes", SHA_B, 1);
+    rom(2, ID2, "snes", SHA_B, 1);
+    door->roms[0].away = 1;
+    door->held = 3;
+    CHECK(ruya_roms_started("snes", &ask) == 0, "started");
+    end_with(ask, ID2, "started, with the lowest id away");
+    CHECK(ruya_roms_hash("snes", sha1s, 2, &ask) == 0, "hash");
+    end_with(ask, ID2, "a held copy, with the best dump away");
+    door->roms[1].away = door->roms[2].away = 1;
+    CHECK(ruya_roms_hash("snes", sha1s, 2, &ask) == 0, "hash");
+    end_with(ask, ID1, "all away: the best dump");
+    door->roms[1].away = 0;
+    door->held = 0;
+    CHECK(ruya_roms_hash("snes", sha1s, 2, &ask) == 0, "hash");
+    UNTIL(door->on[REQUEST].calls == 1);
+    usleep(100000);
+    door->held = 3;
+    give("ok", ID1, ID3);
+    end_with(ask, ID3, "an answered hash, with the best dump away");
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    UNTIL(door->on[REQUEST].calls == 2);
+    usleep(100000);
+    give("ok", ID1, ID3);
+    end_with(ask, ID1, "the player picked the one that is away");
+}
+
 static void bad_arguments(void)
 {
     ruya_roms_ask *ask = (void *)1;
@@ -988,6 +1020,7 @@ static void files_that_cannot_be(void)
  * what it asked for, and its clock goes on by the rest. */
 static atomic_int fast;
 static atomic_llong ahead_ms;
+static atomic_int bus_fd; /* the library's connection, from its last wait */
 
 int __real_poll(struct pollfd *fds, nfds_t n, int ms);
 int __real_clock_gettime(clockid_t clock, struct timespec *t);
@@ -995,6 +1028,8 @@ int __real_clock_gettime(clockid_t clock, struct timespec *t);
 int __wrap_poll(struct pollfd *fds, nfds_t n, int ms)
 {
     int r;
+    if (n == 2)
+        bus_fd = fds[1].fd;
     if (!fast || ms <= 0)
         return __real_poll(fds, n, ms);
     r = __real_poll(fds, n, ms / 100);
@@ -1013,6 +1048,33 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *t)
         t->tv_sec++;
     }
     return r;
+}
+
+/* With `cut` the connection dies at the first thing the library's thread does after a wait: it reads its eventfd. */
+static atomic_int cut;
+
+ssize_t __real_read(int fd, void *to, size_t n);
+ssize_t __wrap_read(int fd, void *to, size_t n);
+ssize_t __wrap_read(int fd, void *to, size_t n)
+{
+    ssize_t r = __real_read(fd, to, n);
+    if (r == sizeof(uint64_t) && atomic_exchange(&cut, 0))
+        shutdown(bus_fd, SHUT_RDWR);
+    return r;
+}
+
+/* With `arriving` 1 the library's thread stops at the next file of an answer (then it is 2) until this is 0. */
+static atomic_int arriving;
+
+int __real_fstat(int fd, struct stat *st);
+int __wrap_fstat(int fd, struct stat *st);
+int __wrap_fstat(int fd, struct stat *st)
+{
+    if (arriving == 1)
+        arriving = 2;
+    while (arriving)
+        usleep(1000);
+    return __real_fstat(fd, st);
 }
 
 /* Room for so many open files; what it was before. */
@@ -1118,6 +1180,89 @@ static void too_many_files_open(void)
     ruya_roms_ask_free(list);
     setrlimit(RLIMIT_NOFILE, &before);
     end_with(open_id(ID1), ID1, "with room again");
+}
+
+/* The one that is too big is freed on its way: its answer still ends the connection, and the other is not to blame. */
+static void a_freed_one_was_too_big(void)
+{
+    ruya_roms_ask *big, *ask;
+    rom(0, ID1, "psx", SHA_A, 128);
+    rom(1, ID2, "psx", SHA_B, 1);
+    end_with(open_id(ID2), ID2, "before");
+    const struct rlimit before = room_for(40);
+    door->on[OPEN_ROM].slow_ms = 1500;
+    big = open_id(ID1);
+    ask = open_id(ID2);
+    UNTIL(door->on[OPEN_ROM].calls == 3);
+    ruya_roms_ask_free(big);
+    end_with(ask, ID2, "beside a freed one that was too big");
+    CHECK(door->on[OPEN_ROM].calls == 4, "asked %d times: the connection was not lost", door->on[OPEN_ROM].calls);
+    setrlimit(RLIMIT_NOFILE, &before);
+}
+
+/* One that must go alone comes back from "busy" while a new one is on its way: it waits for that one. */
+static void alone_beside_a_new_one(void)
+{
+    ruya_roms_ask *big, *ask, *third;
+    const int *beside = door->on[OPEN_ROM].beside;
+    rom(0, ID1, "psx", SHA_A, 128);
+    rom(1, ID2, "psx", SHA_B, 1);
+    rom(2, ID3, "psx", SHA_C, 1);
+    const struct rlimit before = room_for(40);
+    door->on[OPEN_ROM].slow_ms = 1500;
+    big = open_id(ID1);
+    ask = open_id(ID2);
+    UNTIL(door->on[OPEN_ROM].calls == 3);
+    door->on[OPEN_ROM].slow_ms = 400; /* less than the pause after "busy", and two of them are more */
+    says(OPEN_ROM, "busy", 1);
+    third = open_id(ID3);
+    end_with(ask, ID2, "the small one");
+    end_with(third, ID3, "the new one");
+    end(big, -EMFILE, "the big one");
+    CHECK(door->on[OPEN_ROM].calls == 6, "asked %d times", door->on[OPEN_ROM].calls);
+    CHECK(beside[1] == 1, "the two did not go together");
+    for (int i = 2; i < 6; i++)
+        CHECK(beside[i] == 0, "call %d went beside another", i + 1);
+    setrlimit(RLIMIT_NOFILE, &before);
+}
+
+/* A call whose answer is lost with the connection is sent again twice, and no more. */
+static void lost_for_ever(void)
+{
+    ruya_roms_ask *ask;
+    door->on[LIST_ROMS].hang = 1;
+    CHECK(ruya_roms_list("snes", 0, &ask) == 0, "list");
+    for (int i = 0; i < 3; i++) {
+        UNTIL(door->on[LIST_ROMS].calls == i + 1);
+        CHECK(ruya_roms_poll(ask) == 0, "it ended after %d losses", i);
+        lose_the_connection();
+    }
+    CHECK(ruya_roms_wait(ask, 5000) == -EIO, "after three losses: %d", ruya_roms_poll(ask));
+    CHECK(door->on[LIST_ROMS].calls == 3, "asked %d times", door->on[LIST_ROMS].calls);
+    ruya_roms_ask_free(ask);
+}
+
+/* The connection dies after the thread looked at it and before it sends. */
+static void a_send_into_a_dead_connection(void)
+{
+    rom(0, ID1, "snes", SHA_A, 1);
+    end_with(open_id(ID1), ID1, "before");
+    cut = 1;
+    end_with(open_id(ID1), ID1, "sent as the connection died");
+    CHECK(!cut, "the connection was not cut");
+}
+
+/* Freed while its ROM is being read out of the answer: nobody takes it, and no fd is left (run_test looks). */
+static void freed_as_it_arrives(void)
+{
+    ruya_roms_ask *ask;
+    rom(0, ID1, "snes", SHA_A, 1);
+    arriving = 1;
+    ask = open_id(ID1);
+    UNTIL(arriving == 2);
+    ruya_roms_ask_free(ask);
+    arriving = 0;
+    end_with(open_id(ID1), ID1, "the next one");
 }
 
 static void no_fd_free(void)
@@ -1299,7 +1444,9 @@ static const struct test {
     TEST(started_in_the_gap), TEST(started_beside_the_question), TEST(picked_is_not_started), TEST(started_as_the_answer), TEST(a_pick_that_is_away), TEST(one_question),
     TEST(a_stranger_answers), TEST(hash_held), TEST(hash_asked), TEST(bad_arguments), TEST(lists), TEST(list_asks),
     TEST(records_that_cannot_be), TEST(a_set), TEST(files_that_cannot_be), TEST(too_many_files_open),
-    TEST(restart_while_the_connection_is_lost), TEST(the_answer_to_a_request_is_lost), TEST(no_fd_free),
+    TEST(restart_while_the_connection_is_lost), TEST(the_answer_to_a_request_is_lost),
+    TEST(a_freed_one_was_too_big), TEST(alone_beside_a_new_one), TEST(lost_for_ever), TEST(a_send_into_a_dead_connection),
+    TEST(freed_as_it_arrives), TEST(copies_away), TEST(no_fd_free),
     TEST(the_player_never_answers), TEST(a_list_without_an_end), TEST(signals_stay_with_the_game), TEST(poll_is_quick), TEST(in_a_child),
 };
 #define TESTS (sizeof tests / sizeof tests[0])

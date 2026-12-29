@@ -86,11 +86,12 @@ static atomic_int debug;
 
 /* ---- The thread's own. */
 
-enum { IDLE, QUEUED, SENT, PAUSED };
+enum { IDLE, QUEUED, SENT, ANSWERED, PAUSED };
 static sd_bus *bus;
 static int connected_once, attempts;
 static int64_t connect_at; /* not before */
-static int unusable;       /* the bus does not say who owns the service's name */
+static int unusable;       /* the bus does not say who owns the service's name, or a call found the connection dead */
+static int strays;         /* an answer with fds may still come on this connection for a call that was dropped */
 static int lost;           /* a connection that was ready ended, and no new one is */
 static int ready;       /* who owns the service's name is known */
 static char owner[256]; /* its unique name; "" when the service is not there */
@@ -290,6 +291,7 @@ void ruya_bus_drop(ruya_bus_call *call)
     if (call->slot)
         sd.slot_unref(call->slot);
     call->slot = NULL;
+    strays |= call->state == SENT && call->fds;
     call->state = IDLE;
 }
 
@@ -340,17 +342,20 @@ static void again(ruya_bus_call *call, int err)
 static int on_reply(sd_bus_message *m, void *arg, void *unused)
 {
     ruya_bus_call *call = arg;
-    const char *status = NULL;
+    const char *status = NULL, *name = sd.message_get_error(m) ? sd.message_get_error(m)->name : NULL;
     int err;
     (void)unused;
-    if (sd.message_get_error(m)) {
-        const char *name = sd.message_get_error(m)->name;
+    if (name)
         ruya_bus_say("%s: %s", call->member, name);
-        if (strcmp(name, DBUS ".Error.NoReply") == 0 || strcmp(name, DBUS ".Error.Disconnected") == 0) {
-            sd.slot_unref(call->slot);
-            call->slot = NULL;
-            call->at = now() + LEAVING_MS;
-        } else if (strcmp(name, DBUS ".Error.ServiceUnknown") == 0 || strcmp(name, DBUS ".Error.NameHasNoOwner") == 0) {
+    if (name && (strcmp(name, DBUS ".Error.NoReply") == 0 || strcmp(name, DBUS ".Error.Disconnected") == 0)) {
+        sd.slot_unref(call->slot);
+        call->slot = NULL;
+        call->at = now() + LEAVING_MS;
+        return 0;
+    }
+    call->state = ANSWERED;
+    if (name) {
+        if (strcmp(name, DBUS ".Error.ServiceUnknown") == 0 || strcmp(name, DBUS ".Error.NameHasNoOwner") == 0) {
             again(call, -EIO); /* it left just before the call; the word of that comes too */
         } else {
             answer(call, strcmp(name, DBUS ".Error.AccessDenied") == 0 ? -EPERM : -EIO, NULL);
@@ -379,7 +384,9 @@ static void send(ruya_bus_call *call)
     if (r >= 0)
         r = sd.call_async(bus, &call->slot, m, on_reply, call, NO_TIMEOUT);
     sd.message_unref(m);
-    if (r < 0) {
+    if (r == -ENOTCONN || r == -ECONNRESET) { /* the connection died just now: this call's answer is lost with it */
+        unusable = 1;
+    } else if (r < 0) {
         ruya_bus_say("%s could not be sent: %s", call->member, strerror(-r));
         answer(call, r == -ENOMEM ? r : -EIO, NULL);
         return;
@@ -534,7 +541,7 @@ static int connect_bus(void)
     if (r < 0)
         return r;
     owner[0] = '\0';
-    unusable = 0;
+    unusable = strays = 0;
     r = sd.open_system(&bus);
     if (r < 0) {
         bus = NULL;
@@ -603,12 +610,12 @@ static void connection_lost(int err)
     }
     ready = 0;
     while ((call = first_call(SENT))) {
-        if (no_room && call->fds && with_fds == 1) {
+        if (no_room && call->fds && with_fds == 1 && !strays) {
             answer(call, -EMFILE, NULL);
         } else if (++call->losses > MAX_LOSSES) {
             answer(call, -EIO, NULL);
         } else {
-            call->alone |= no_room && call->fds; /* one of several had too many: which one? */
+            call->alone |= no_room && call->fds; /* one of several had too many, or a stray: which one? */
             call->state = QUEUED;
         }
     }
@@ -704,7 +711,7 @@ static void send_waiting(void)
             give_up(r);
         return;
     }
-    if (!ready || !first_call(QUEUED))
+    if (!ready || unusable || !first_call(QUEUED))
         return;
     if (!owner[0]) {
         if (now() >= gone_at + (seen ? RETURN_MS : LOOK_MS))
@@ -716,7 +723,7 @@ static void send_waiting(void)
     if (credit > CREDIT_MS)
         credit = CREDIT_MS;
 again:
-    for (call = calls; call && credit >= CALL_COSTS_MS; call = call->next)
+    for (call = calls; call && credit >= CALL_COSTS_MS && !unusable; call = call->next)
         if (may_be_sent(call)) {
             credit -= CALL_COSTS_MS;
             send(call); /* which may change the list */

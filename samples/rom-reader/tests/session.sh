@@ -170,6 +170,37 @@ if [ -n "${RUYA_TEST_LIBRARIES:-}" ]; then
     has cut.log "on the bus: no"
 fi
 
+# 3f. ruya-roms' other questions to the door: a port asks for its game by hash, not the first of its dumps (the door
+# checks the answer against them), and then holds it.
+cart=fedcba9876543210fedcba9876543210
+launch port
+RUYA_MOCK_APP=port "$here/library-calls" hash nes "$(sha1_of "another dump")" "$(sha1_of cart | tr a-f A-F)" > "$work/hash.log" 2>&1 &
+reader_pid=$!
+answer=$("$mock" answer once "$cart" --app org.example.Port 2>> "$work/mock.log") || fail "the mock could not answer"
+[ "$answer" = ok ] || fail "AnswerAccess of the hash answered '$answer', not 'ok'"
+finish hash.log
+has hash.log "rom $cart nes sha1 $(sha1_of cart) reads 4 bytes"
+RUYA_MOCK_APP=port "$here/library-calls" hash nes "$(sha1_of cart)" > "$work/hash2.log" 2>&1 || fail "the held ROM was not found by its hash"
+has hash2.log "rom $cart nes"
+
+# 3g. An app with a list of its own: nothing without the player's yes, then a system, then everything.
+launch shelf
+if RUYA_MOCK_APP=shelf "$here/library-calls" list psx > "$work/list0.log" 2>&1; then fail "a list came without a yes"; fi
+has list0.log "no answer: Permission denied"
+for scope in psx all; do
+    RUYA_MOCK_APP=shelf "$here/library-calls" ask-list $scope > "$work/list-$scope.log" 2>&1 &
+    reader_pid=$!
+    answer=$("$mock" answer once --app org.example.Shelf 2>> "$work/mock.log") || fail "the mock could not answer"
+    [ "$answer" = ok ] || fail "AnswerAccess of the list of $scope answered '$answer', not 'ok'"
+    finish list-$scope.log
+done
+has list-psx.log "2 ROMs"
+has list-psx.log "rom $cue psx sha1 $(sha1_of "data track") Mock Disc, 3 members"
+has list-psx.log "rom $tracks psx"
+has list-all.log "4 ROMs"
+has list-all.log "rom $cart nes sha1 $(sha1_of cart)"
+has list-all.log "rom $smc snes"
+
 # 4. Without permission: another app asks, the player says no. It exits 0 with no ROM.
 launch other
 RUYA_MOCK_APP=other "$reader" --pick nes > "$work/deny.log" 2>&1 &
