@@ -396,8 +396,9 @@ Item {
             shoot("whos-confirm-" + tag)
             keyClick(Qt.Key_Escape)
             tryVerify(() => cards.activeFocus, 2000)
-            while (cards.currentIndex < cards.count - 1)
+            for (let i = 0; i < 10 && cards.currentIndex < cards.count - 1; i++)
                 keyClick(Qt.Key_Right)
+            compare(cards.currentIndex, cards.count - 1, "on the Guest card")
             // At 200 % the row is wider than the screen: it glides to the card before the picture is taken.
             const card = cards.currentItem
             tryVerify(() => card.x + card.width - cards.contentX <= cards.width + 1, 6000)
