@@ -105,8 +105,9 @@
 # started through Session1. The shell's answer (ListAccessRequests, AnswerAccess once with the entry) grants it,
 # and it prints `ROM <id>: 418 bytes`, `save: none, a new game`, `display hash: c22c935b after 60 frames` (the test
 # ROM's display, the hash tests/test-core.c holds) and writes its save; the app is started again (another pick, 0
-# frames): it restores the save (`save: restored`) and the display is the same hash after 0 frames. The app and the
-# planted entry are removed at the end.
+# frames): it restores the save (`save: restored`) and the display is the same hash after 0 frames. Then it is started and
+# closed ten times (RUY-2494; Session1.Stop, the call Close app makes): it saves only when it is closed, and each time its save
+# is one newer, SaveDone is ok, and the next start goes on from it. The app and the planted entry are removed at the end.
 # Mode `sandbox` (RUY-1456, ADR-048 A15.2 and its amendment (a), (c), (f); the per-app half RUY-1482's, amendment
 # (b), (g); the image installation RUY-1368's): /var/lib/flatpak/overrides/global links to the image's
 # /usr/share/ruyaos/flatpak/global-override; /usr/share/ruyaos/flatpak/no-user is an empty folder, root 755, and the
@@ -2035,6 +2036,7 @@ c8_build() {
 #!/bin/sh
 frames=60
 [ -f "$XDG_DATA_HOME/frames" ] && read -r frames < "$XDG_DATA_HOME/frames"
+export RUYA_DEBUG=1 # the SDK's own lines: "ruya: Register: ok"
 exec /usr/bin/chip8 --pick --headless "$frames" > "$XDG_DATA_HOME/platform.log" 2>&1
 EOF
 }
@@ -2063,14 +2065,14 @@ answer_once() {
     [ "$out" = 's "ok"' ] && ok "AnswerAccess $decision $1 ($2): ok" || { bad "AnswerAccess $decision $1 ($2): $out"; return 1; }
 }
 # c8_run <what>: starts the app, waits for its request, has the shell answer it once with entry $2, and waits for it to
-# finish; sets c8_inst and leaves the log in place. $1 names the run in the messages.
+# finish, or for the line $3; sets c8_inst and leaves the log in place. $1 names the run in the messages.
 c8_run() {
     local out log="$(log_of "$c8_app")"
     rm -f "$log"
     out="$(launch "$c8_app")"; c8_inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$c8_inst" ] && ok "Launch chip8 ($1): ok ($c8_inst)" || { bad "Launch chip8 ($1): $out"; return 1; }
     answer_once "$2" "$1" "$log" || return 1
-    wait_line "$c8_app" '^(saved |chip8: )' "$c8_wait" \
+    wait_line "$c8_app" "${3:-^(saved |chip8: )}" "$c8_wait" \
         || { bad "chip8 ($1) did not finish: $(tail -n 5 "$log" 2>&1 | tr '\n' ' ')"; return 1; }
 }
 # c8_rom <file>: the test ROM, made from its text ($c8_hex) in <file>; fails unless it is $c8_bytes bytes. The text is bytes of
@@ -2080,7 +2082,7 @@ c8_rom() {
         && [ "$(stat -c %s "$1")" = "$c8_bytes" ]
 }
 check_chip8() {
-    local id out log line rom sha1 state
+    local id out log line rom sha1 state n before kept=0
     [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
     # A save or a frame count an earlier run left would make the first start a restore (the end clean-up may not have run).
     rm -rf "$home/.var/app/$c8_app"
@@ -2100,7 +2102,7 @@ check_chip8() {
 
     echo "--- the player picks the test ROM, only this time: 60 frames, a hash, a save"
     c8_run first "$id" || return
-    for line in "Register: ok" "ROM $id: $c8_bytes bytes" "display hash: $c8_hash after 60 frames"; do
+    for line in "ruya: Register: ok" "ROM $id: $c8_bytes bytes" "display hash: $c8_hash after 60 frames"; do
         grep -qxF "$line" "$log" && ok "$line" || bad "the first run of chip8 has no '$line': $(tr '\n' ' ' < "$log" | cut -c1-300)"
     done
     grep -qE "^save: none, a new game \(" "$log" && ok "save: none, a new game" \
@@ -2117,7 +2119,26 @@ check_chip8() {
     done
     grep -qxF "save: restored resume" "$log" && ok "the save is restored" \
         || bad "chip8 did not restore its save: $(grep '^save:' "$log" | tr '\n' ' ')"
+    stop_app "$c8_inst"
+
+    echo "--- closed ten times while it plays: it saves only then, and every time (RUY-2494)"
+    printf -- '-1\n' > "$(dirname "$log")/frames"
+    for n in 1 2 3 4 5 6 7 8 9 10; do
+        before="$(c8_save_number "$state")"
+        c8_run "close $n" "$id" '^(save: |chip8: )' || return
+        [ "$(c8_save_number "$state")" = "$before" ] || bad "close $n: it saved before it was closed"
+        stop_app "$c8_inst" || bad "close $n: still listed 15 s after the Stop"
+        if grep -qxF "save: restored resume" "$log" && grep -qxF "saved resume (stopping)" "$log" && grep -qxF "ruya: SaveDone: ok" "$log" \
+            && [ "$(c8_save_number "$state")" = $((before + 1)) ]; then
+            kept=$((kept + 1))
+        else
+            bad "close $n: save $before, then $(c8_save_number "$state"): $(grep -E '^(save|Stopping|chip8: |ruya: (signal|SaveDone))' "$log" | tr '\n' ' ')"
+        fi
+    done
+    [ "$kept" = 10 ] && ok "closed ten times, saved ten times, and each start went on from the last save" || bad "only $kept of 10 closes kept the save"
 }
+# c8_save_number <slot folder>: the number of the last write, which slot.json has.
+c8_save_number() { sed -n 's/^ *"current": { "n": \([0-9]*\),.*/\1/p' "$1/slot.json" 2>/dev/null; }
 
 # RUY-1644 (ADR-048 A15.6, A15 amendments a and h): the image's own Flatpak installation `ruyaos`, as the image build
 # (image/flatpak/build-installation.sh) leaves it: read-only, no remote, the KDE runtime, its GL extension, the

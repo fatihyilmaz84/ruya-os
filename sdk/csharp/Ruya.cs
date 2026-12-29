@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: CC0-1.0
 /*
- * Saves, ROMs, who is playing and controller seats on RuyaOS from C#: Unity, Godot with C#, or any .NET program. Copy this one file into your
- * project and ship libruya.so (make -C sdk) with your game; there is nothing else to install. It needs C# 9 and
- * .NET Standard 2.1. The guide is docs/developers/engines.md.
+ * Saves, ROMs, who is playing, "save now" and controller seats on RuyaOS from C#: Unity, Godot with C#, or any .NET
+ * program. Copy this one file into your project and ship libruya.so (make -C sdk) with your game; there is nothing else
+ * to install. It needs C# 9 and .NET Standard 2.1. The guide is docs/developers/engines.md.
  *
  * No public type here is called Input or Player, which clash in Unity and in Godot (Pads, RuyaPlayer).
  *
- * It calls ruya-saves, ruya-roms, ruya-players and ruya-input (the headers in sdk/) and keeps their rules:
+ * It calls ruya-saves, ruya-roms, ruya-players, ruya-lifecycle and ruya-input (the headers in sdk/) and keeps their rules:
  *   - An expected outcome is a RuyaResult, never an exception. Test `== RuyaResult.Ok`. Exceptions are for a
  *     mistake in your program only: a null argument, a text with a NUL in it, use after Dispose.
  *   - Without libruya.so (your editor on Windows, a PC) every call answers NotOnRuyaOS and nothing throws.
- *     Nothing here logs. RuyaPlayers and Pads have no result: they give one "Player 1" and seat 0.
+ *     Nothing here logs. RuyaPlayers, Pads and Lifecycle.Update have no result: they give one "Player 1", seat 0 and
+ *     no news.
  *   - A method that fails gives null for what it was to give.
  *
  * Experimental: names may change; your app carries it, RuyaOS does not provide it.
@@ -292,13 +293,20 @@ namespace Ruya
             }
         }
 
+        /// <summary>Ends with the last write or remove asked so far; one waits for the other.</summary>
+        internal Task Pending
+        {
+            get
+            {
+                lock (gate)
+                    return lastWrite;
+            }
+        }
+
         // Waits for the writes asked so far, also for one that threw.
         void Settle()
         {
-            Task pending;
-            lock (gate)
-                pending = lastWrite;
-            Task.WaitAny(pending);
+            Task.WaitAny(Pending);
         }
 
         RuyaResult WriteNow(SaveInfo info, byte[] data, out bool pictureLeftOut)
@@ -973,6 +981,130 @@ namespace Ruya
         }
     }
 
+    // ---- Save now, you were paused, you are back (sdk/ruya-lifecycle.h).
+
+    /// <summary>
+    /// What the console does with your game. Keep one for as long as your game runs, and call Update once per frame,
+    /// also while you load. Without a console everything stays false and 0. A crash, Force quit and a power cut give no
+    /// notice: also save when something important happens. Any thread may use one of its own.
+    /// </summary>
+    public sealed class Lifecycle
+    {
+        Native.ruya_lifecycle now;
+        bool absent;
+
+        /// <summary>
+        /// The console closes your game: write your last save, call Saved, and quit when its task has ended. It never
+        /// goes back to false.
+        /// </summary>
+        public bool Stopping => now.stopping != 0;
+        /// <summary>
+        /// While Stopping: the time you can count on, counting down to 0. The console keeps its own clock, and may end
+        /// your game when it is over.
+        /// </summary>
+        public int MsLeft => now.ms_left;
+        /// <summary>You run on behind Home: draw less; sound may go on.</summary>
+        public bool Background => now.background != 0;
+        /// <summary>
+        /// How often you came back, from a pause or from behind Home. Compare it with the last value: another one is
+        /// the moment for your pause menu. There is no notice before a pause.
+        /// </summary>
+        public uint Resumes => now.resumes;
+        /// <summary>How long that was, the last time. Your clocks ran on: check your connections.</summary>
+        public long PausedMs => now.paused_ms;
+
+        /// <summary>True when something other than MsLeft is new. It never waits, and makes no garbage.</summary>
+        public bool Update()
+        {
+            if (absent)
+                return false;
+            try
+            {
+                return Native.ruya_lifecycle_update(ref now) > 0;
+            }
+            catch (Exception e) when (Native.IsAbsent(e))
+            {
+                absent = true; // an exception in every frame would be slow
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Call it after you asked for your last write. It waits, without your thread, until every write and remove
+        /// asked before it has ended, also one that failed, and then tells the console that it may end your game. So
+        /// name every Saves you use, and write nothing after it. Quit when the task has ended. Pass null when you have
+        /// none: Open failed, or you write only files of your own; those must be on the disk before the call. Stopped
+        /// before your save was loaded? Write nothing, call it all the same, and quit. While Stopping is false it does
+        /// nothing and does not count for a later stop.
+        /// </summary>
+        public Task Saved(Saves first, params Saves[] more)
+        {
+            if (!Stopping)
+                return Task.CompletedTask;
+            var pending = new List<Task>();
+            if (first != null)
+                pending.Add(first.Pending);
+            foreach (var one in more ?? Array.Empty<Saves>())
+            {
+                if (one != null)
+                    pending.Add(one.Pending);
+            }
+            return Task.WhenAll(pending).ContinueWith(_ => TellSaved(), CancellationToken.None,
+                                                      TaskContinuationOptions.DenyChildAttach, TaskScheduler.Default);
+        }
+
+        static void TellSaved()
+        {
+            try
+            {
+                Native.ruya_lifecycle_saved(); // up to a second, on a thread of the pool
+            }
+            catch (Exception e) when (Native.IsAbsent(e))
+            {
+            }
+        }
+
+#if NET6_0_OR_GREATER
+        static readonly object sigtermGate = new object();
+        static PosixSignalRegistration sigterm; // dropped, it would end with the next garbage collection
+#endif
+
+        /// <summary>
+        /// From now on a SIGTERM counts as Stopping and no longer ends your program: you must quit. It is the second
+        /// way in, for a console without these events, Steam and a PC. Call it once at the start; a second call is
+        /// fine. After NotOnRuyaOS nothing is changed: a SIGTERM ends your program, as it does without this call. Busy,
+        /// in a runtime before .NET 6 only: your engine takes the signal itself.
+        /// </summary>
+        public static RuyaResult CatchSigterm()
+        {
+            try
+            {
+#if NET6_0_OR_GREATER
+                // .NET has a handler of its own from the start, so the library's would be refused.
+                var unused = new Native.ruya_lifecycle();
+                int r = Native.ruya_lifecycle_update(ref unused); // is the library there?
+                if (r < 0)
+                    return Native.Of(r);
+                lock (sigtermGate)
+                {
+                    sigterm ??= PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal =>
+                    {
+                        signal.Cancel = true;
+                        Native.ruya_lifecycle_sigterm();
+                    });
+                }
+                return RuyaResult.Ok;
+#else
+                return Native.Of(Native.ruya_lifecycle_catch_sigterm());
+#endif
+            }
+            catch (Exception e) when (Native.IsAbsent(e))
+            {
+                return RuyaResult.NotOnRuyaOS;
+            }
+        }
+    }
+
     // ---- Controllers (sdk/ruya-input.h).
 
     /// <summary>What your engine cannot know about a controller.</summary>
@@ -1080,6 +1212,22 @@ namespace Ruya
             public int source, count;
             public FourPlayers player;
             [MarshalAs(UnmanagedType.ByValArray, SizeConst = 20)] public byte[] reserved;
+        }
+
+        /// <summary>The C array of 40 bytes. As numbers it needs no conversion: the struct is lent as it is.</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct FortyBytes
+        {
+            public long first, second, third, fourth, fifth;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct ruya_lifecycle
+        {
+            public int stopping, ms_left, background;
+            public uint resumes;
+            public long paused_ms;
+            public FortyBytes reserved;
         }
 #pragma warning restore 0649
 
@@ -1345,6 +1493,15 @@ namespace Ruya
         // A byte array is lent as it is: a call in every frame copies and allocates nothing.
         [DllImport(LibraryName)]
         internal static extern int ruya_players_update([In, Out] byte[] players);
+
+        [DllImport(LibraryName)]
+        internal static extern int ruya_lifecycle_update(ref ruya_lifecycle lifecycle);
+        [DllImport(LibraryName)]
+        internal static extern int ruya_lifecycle_saved();
+        [DllImport(LibraryName)]
+        internal static extern int ruya_lifecycle_catch_sigterm();
+        [DllImport(LibraryName)]
+        internal static extern void ruya_lifecycle_sigterm();
 
         [DllImport(LibraryName)]
         internal static extern int ruya_input_seat(IntPtr path);

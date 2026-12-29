@@ -169,7 +169,15 @@ void MockLibraryBackend::listRunners()
 void MockLibraryBackend::listImageApps()
 {
     const quint64 request = beginImageAppsRequest();
-    QTimer::singleShot(0, this, [this, request] { deliverImageApps(request, m_imageApps); });
+    QTimer::singleShot(0, this, [this, request] {
+        static const QString flatpak = QStringLiteral("flatpak:");
+        QStringList all = m_imageApps;
+        for (const LibraryItem &i : std::as_const(m_items)) {
+            if (i.id.startsWith(flatpak))
+                all.append(i.id.mid(flatpak.size()));
+        }
+        deliverInstalledApps(request, all, m_imageApps);
+    });
 }
 
 void MockLibraryBackend::setImageApps(const QStringList &appIds)
@@ -780,6 +788,7 @@ void MockLibraryBackend::removeItem(const QString &id)
     if (id.startsWith(flatpak))
         forgetApp(id, id.mid(flatpak.size()));
     emit itemsChanged();
+    listImageApps(); // InstalledAppsChanged
 }
 
 void MockLibraryBackend::forgetApp(const QString &id, const QString &app)

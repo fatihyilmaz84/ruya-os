@@ -223,7 +223,8 @@
       <annotation name="org.ruyaos.Since" value="0"/>
     </signal>
 
-    <!-- The instance is in front again. `frozen_ms` is how long it was frozen, 0 if it was not. -->
+    <!-- The instance runs as usual again, after a freeze or a Background. `frozen_ms` is how long
+         that lasted, also for a Background, in which it ran. -->
     <signal name="Resume">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
@@ -648,7 +649,10 @@
            location  s   "internal" or a location id
            state     s   one of the words unidentified, needs-system and unavailable (an entry
                          that cannot be opened now)
-         `offset` skips that many; at most `limit` are returned (capped at 500).
+         `offset` skips that many; at most `limit` are returned (capped at 500). With `ids`,
+         "failed" does not say that an entry is gone: the console could not tell, for one because
+         an entry named is in its collection file and left out as unusable, or because there is no
+         such file (a console that never had a game, too; without `ids` it answers "ok" and empty).
 
          ManageEntry record (a{sv}), keys:
            id          s          the entry id (32 lowercase hex); the Library1 item is "rom:<id>"

@@ -43,6 +43,7 @@ Page {
         Input.refreshConfirmButtons()
         GameControls.show(padId)
     }
+    onCoveredChanged: if (!covered) GameControls.showAgain(padId)
 
     title: pad.name
 

@@ -46,7 +46,7 @@ signals:
     void saveDoneFinished(int call, const QString &status);
     // The console keeps the app running behind Home: it left the front and is not frozen.
     void background();
-    // In front again; frozenMs: how long it was frozen, 0 if it was not.
+    // Runs as usual again; frozenMs: how long the freeze or the time in the background lasted.
     void resume(double frozenMs);
     // Save now and call saveDone() within deadlineMs.
     void stopping(uint deadlineMs);

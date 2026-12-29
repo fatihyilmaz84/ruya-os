@@ -4,8 +4,8 @@
 # Builds the local-port sample: builds the CHIP-8 player with ../chip8's Makefile (no copy of it) into
 # package/payload/chip8, then, when ruya-pack is on the PATH (or RUYA_PACK names it), writes
 # play.files and the zip. The package holds no ROM: the player's own copy comes from the console
-# (`requires.rom`, `${rom}`). Needs a C compiler, SDL3 and systemd development files (Fedora:
-# gcc SDL3-devel systemd-devel pkgconf).
+# (`requires.rom`, `${rom}`). Needs a C compiler, the SDL3 development files (Fedora:
+# gcc SDL3-devel pkgconf).
 #
 #     ./build.sh                     # compile, then build hello-recomp.play.zip
 #     ./build.sh --payload-only      # compile only

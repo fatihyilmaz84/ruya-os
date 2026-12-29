@@ -176,7 +176,10 @@ public:
     // stands on; both "": all games.
     Q_INVOKABLE void getEffectiveProfile(const QString &profile, const QString &deviceId, const QString &appId, const QString &item);
     // Every profile of one item goes, for every controller; the answer is itemControlsForgotten.
+    // profile "": for every player, for a removed game (RUY-2455).
     Q_INVOKABLE void forgetItemControls(const QString &profile, const QString &item);
+    // The items any player has controls for; the answer is storedItemsListed.
+    Q_INVOKABLE void storedItems();
     // RUY-468: a console profile (deleted, or a temporary guest that went) loses its controller
     // profiles; the answer is consoleProfileForgotten, a status other than "ok" is also logged
     // (never retried: the next start's sweep does). Profiles calls both (06 §7 "Storage").
@@ -339,6 +342,7 @@ signals:
     void profileAssigned(const QString &profile, const QString &scope, const QString &scopeId,
                          const QString &profileId, const QString &status);
     void itemControlsForgotten(const QString &profile, const QString &item, const QString &status);
+    void storedItemsListed(const QString &status, const QStringList &items);
     void effectiveProfileFetched(const QString &profile, const QString &deviceId, const QString &appId, const QString &item,
                                  const QString &status, const QString &json, const QStringList &chain);
     void consoleProfileForgotten(const QString &profile, const QString &status);

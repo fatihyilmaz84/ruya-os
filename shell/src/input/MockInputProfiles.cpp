@@ -549,6 +549,18 @@ QString MockInputProfiles::scopeOf(const QJsonObject &p)
     return game ? scope.value(QStringLiteral("game_id")).toString() : AllGames;
 }
 
+bool MockInputProfiles::isItem(const QString &item) const
+{
+    return hasControls(item) || matches(QStringLiteral("flatpak:.+|steam:[0-9]{1,10}"), item);
+}
+
+bool MockInputProfiles::forgetItem(Shelf &shelf, const QString &item)
+{
+    const auto assigned = shelf.assigned.removeIf([&](const auto &it) { return it.key().first == item; });
+    const auto profiles = shelf.profiles.removeIf([&](const auto &it) { return scopeOf(it.value()) == item; });
+    return assigned + profiles > 0;
+}
+
 bool MockInputProfiles::hasControls(const QString &item) const
 {
     if (item.startsWith(FlatpakPrefix)) {
@@ -663,7 +675,7 @@ const QJsonObject *MockInputProfiles::applying(const QString &console, const QSt
     return nullptr;
 }
 
-QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &args, QString *changed)
+QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &args, QStringList *changed)
 {
     changed->clear();
     const QString console = args.value(QStringLiteral("profile")).toString();
@@ -678,13 +690,36 @@ QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &ar
     if (method == QLatin1String("StoredConsoleProfiles")) {
         return answer(QStringLiteral("ok"), {{QStringLiteral("profiles"), stored().mid(0, MaxStoredConsoles)}});
     }
+    // For every player (RUY-2455): every console profile with controller profiles is a player's here.
+    if (method == QLatin1String("StoredItems")) {
+        QStringList items;
+        for (const Shelf &any : std::as_const(m_shelves)) {
+            for (const QJsonObject &profile : any.profiles) {
+                const QString item = scopeOf(profile);
+                if (item != AllGames && !items.contains(item))
+                    items.append(item);
+            }
+        }
+        items.sort();
+        return answer(QStringLiteral("ok"), {{QStringLiteral("items"), items}});
+    }
+    if (method == QLatin1String("ForgetItemControls") && args.value(QStringLiteral("profile")).toString().isEmpty()) {
+        const QString item = args.value(QStringLiteral("item")).toString();
+        if (!isItem(item))
+            return answer(QStringLiteral("invalid"));
+        for (auto any = m_shelves.begin(); any != m_shelves.end(); ++any) {
+            if (forgetItem(*any, item))
+                changed->append(any.key());
+        }
+        return answer(QStringLiteral("ok"));
+    }
     if (method == QLatin1String("ForgetConsoleProfile")) {
         // Only the id rule (accounts.rs valid_profile_id): the account is gone by now (RUY-468).
         if (!validProfileId(console))
             return answer(QStringLiteral("invalid"));
         m_shelves.remove(console);
         m_stored.remove(console);
-        *changed = console;
+        *changed = {console};
         return answer(QStringLiteral("ok"));
     }
     // The console profile: the form of ruya-profiles' ids (the service also wants the account).
@@ -747,7 +782,7 @@ QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &ar
         shelf.profiles.insert(id, p);
         // A scope or match that names another place takes the profile out of its old one.
         shelf.assigned.removeIf([&](const auto &it) { return it.value() == id && it.key() != own; });
-        *changed = console;
+        *changed = {console};
         m_stored.insert(console);
         return answer(QStringLiteral("ok"), {{QStringLiteral("profile_id"), id}, {QStringLiteral("errors"), QStringList()}});
     }
@@ -759,7 +794,7 @@ QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &ar
             return answer(QStringLiteral("unknown-profile"));
         shelf.assigned.removeIf([&](const auto &it) { return it.value() == id; });
         shelf.profiles.remove(id);
-        *changed = console;
+        *changed = {console};
         return answer(QStringLiteral("ok"));
     }
     if (method == QLatin1String("AssignProfile")) {
@@ -777,18 +812,16 @@ QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &ar
         } else {
             shelf.assigned.remove(place);
         }
-        *changed = console;
+        *changed = {console};
         m_stored.insert(console); // the assignments file
         return answer(QStringLiteral("ok"));
     }
     if (method == QLatin1String("ForgetItemControls")) {
         const QString item = args.value(QStringLiteral("item")).toString();
-        if (!hasControls(item) && !matches(QStringLiteral("flatpak:.+|steam:[0-9]{1,10}"), item))
+        if (!isItem(item))
             return answer(QStringLiteral("invalid"));
-        const auto gone = shelf.assigned.removeIf([&](const auto &it) { return it.key().first == item; })
-                          + shelf.profiles.removeIf([&](const auto &it) { return scopeOf(it.value()) == item; });
-        if (gone > 0)
-            *changed = console;
+        if (forgetItem(shelf, item))
+            *changed = {console};
         return answer(QStringLiteral("ok"));
     }
     if (method == QLatin1String("GetEffectiveProfile")) {

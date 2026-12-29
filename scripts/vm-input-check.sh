@@ -376,6 +376,7 @@ profiles_check() {
     systemctl restart ruya-inputd
     sleep 1
     game_controls_check
+    game_removed_check
     out="$(busctl --system call "$svc" "$path" "$ifc" ListProfiles s "$me" 2>&1)"
     case "$out" in *'"vm-check-keep"'*) ok "the profile survives a restart of the service" ;; *) bad "after the restart: $out" ;; esac
     out="$(busctl --system call "$svc" "$path" "$ifc" GetEffectiveProfile ssss "$me" "" "" "" 2>&1)"
@@ -388,8 +389,9 @@ profiles_check() {
 
 # --- game controls begin (test-vm-checks.sh runs this block)
 # Controls for one game (RUY-2452, 06 section 7.1), over busctl: a ROM's profile over its emulator's, assigned to the
-# item (game_controls_save), kept over a restart and gone with ForgetItemControls (game_controls_check). On a live pad:
-# `check` (vm-input-probe.py).
+# item (game_controls_save), kept over a restart and gone with ForgetItemControls (game_controls_check). A removed
+# game's (RUY-2455): StoredItems lists it and ForgetItemControls with profile "" takes it for every player
+# (game_removed_check). On a live pad: `check` (vm-input-probe.py).
 game_app=${fixture_ns}.Emu
 game_rom=rom:0123456789abcdef0123456789abcdef
 input1() { busctl --system call "$svc" "$path" "$ifc" "$@" 2>&1; }
@@ -423,6 +425,24 @@ game_controls_check() {
     input1 ForgetItemControls ss "$me" "flatpak:$game_app" >/dev/null
     out="$(ls "$dir" | grep -E '^vm-check-(emu|rom)' | tr '\n' ' ')"
     [ -z "$out" ] && ok "no file of the two is left" || bad "files are left in $dir: $out"
+}
+game_removed_check() {
+    local out dir="${INPUT_STATE_DIR:-/var/lib/ruya-input}/profiles/$me"
+    game_controls_save >/dev/null
+    out="$(input1 StoredItems)"
+    case "$out" in *"\"$game_rom\""*) ok "StoredItems lists the ROM that has controls" ;; *) bad "StoredItems without the ROM: $out" ;; esac
+    out="$(input1 ForgetItemControls ss "" "$game_rom")"
+    [ "$out" = 's "ok"' ] && ok "ForgetItemControls for every player: ok" || bad "ForgetItemControls for every player: $out"
+    out="$(input1 StoredItems)"
+    case "$out" in
+    *"\"$game_rom\""*) bad "StoredItems still lists the removed ROM: $out" ;;
+    *"\"flatpak:$game_app\""*) ok "StoredItems lists the emulator alone" ;;
+    *) bad "StoredItems lost the emulator: $out" ;;
+    esac
+    [ -e "$dir/vm-check-rom.json" ] && bad "the removed ROM's file is left in $dir" || ok "the removed ROM's file is gone"
+    out="$(input1 ForgetItemControls ss "" quake)"
+    [ "$out" = 's "invalid"' ] && ok "ForgetItemControls of no item: invalid" || bad "ForgetItemControls of no item: $out"
+    input1 ForgetItemControls ss "" "flatpak:$game_app" >/dev/null
 }
 # --- game controls end
 

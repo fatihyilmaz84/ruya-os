@@ -8,7 +8,7 @@
 #
 #     bash scripts/sample-vm-files.sh
 #
-# Needs make, a C compiler (CC, default cc), pkg-config and the development files of libsystemd (rom-reader and chip8)
+# Needs make, a C compiler (CC, default cc), pkg-config and the development files of libsystemd (rom-reader)
 # and SDL3 (chip8, two-players): dnf install gcc make pkgconf-pkg-config systemd-devel SDL3-devel.
 # Writes each to output/sample-vm/, with a <file>.sources list of what it was built from (the queue refuses a file whose
 # sources have changed since, RUY-2168), and runs `make clean` in their folders, so `git status` stays clean. A missing
@@ -51,7 +51,7 @@ roms="sdk/ruya-roms.c sdk/ruya-roms.h sdk/ruya-bus.c sdk/ruya-bus.h"
 # shellcheck disable=SC2086
 build rom-reader samples/rom-reader rom-reader rom-reader samples/rom-reader $roms
 # shellcheck disable=SC2086
-build chip8 samples/chip8 chip8 chip8 samples/chip8 $roms samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h
+build chip8 samples/chip8 chip8 chip8 samples/chip8 $roms sdk/ruya-lifecycle.c sdk/ruya-lifecycle.h samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h
 # shellcheck disable=SC2046
 build libruya.so sdk all build/libruya.so sdk/Makefile sdk/VERSION sdk/ruya.map $(cd "$root" && ls sdk/ruya-*.c sdk/ruya-*.h)
 build two-players samples/two-players two-players two-players samples/two-players sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h sdk/ruya-bus.c sdk/ruya-bus.h

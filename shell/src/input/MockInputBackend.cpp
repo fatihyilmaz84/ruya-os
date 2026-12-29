@@ -563,7 +563,7 @@ void MockInputBackend::callProfile(quint64 token, const QString &method, const Q
         return;
     }
     QVariantMap reply;
-    QString changed;
+    QStringList changed;
     if (m_fail || m_forcedStatus.contains(method)) {
         if (const InputProfileMethod *m = InputProfileCalls::find(method)) {
             for (const QString &name : m->out)
@@ -609,8 +609,8 @@ void MockInputBackend::callProfile(quint64 token, const QString &method, const Q
     }
     QTimer::singleShot(0, this, [this, token, method, args, reply, changed] {
         emit profileReply(token, method, args, reply);
-        if (!changed.isEmpty())
-            emit profilesChanged(changed);
+        for (const QString &console : changed)
+            emit profilesChanged(console);
     });
 }
 

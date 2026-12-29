@@ -372,6 +372,7 @@ qt_add_qml_module(ruyashell
         qml/UsagePresence.qml
         qml/InputRoute.qml
         qml/LaunchPads.qml
+        qml/RemovedGameControls.qml
         qml/ControllerChoice.qml
     RESOURCES
         src/gamesettings/mock-game-settings.json

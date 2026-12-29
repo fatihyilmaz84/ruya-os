@@ -2073,7 +2073,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ControllerPage</name>
     <message>
-        <location filename="../qml/ControllerPage.qml" line="+61"/>
+        <location filename="../qml/ControllerPage.qml" line="+62"/>
         <source>Works</source>
         <translation>Çalışıyor</translation>
     </message>
@@ -2442,9 +2442,19 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ControlsIntro</name>
     <message>
-        <location filename="../qml/ControlsIntro.qml" line="+26"/>
+        <location filename="../qml/ControlsIntro.qml" line="+30"/>
         <source>Changes here reach games only. Menus keep their buttons.</source>
         <translation>Buradaki değişiklikler yalnızca oyunlara uygulanır. Menüler kendi düğmelerini korur.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Changes here count for %1 and the games it runs. Menus keep their buttons.</source>
+        <translation>Buradaki değişiklikler %1 ve çalıştırdığı oyunlar için geçerlidir. Menüler kendi düğmelerini korur.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Changes here count for %1 only. Menus keep their buttons.</source>
+        <translation>Buradaki değişiklikler yalnızca %1 için geçerlidir. Menüler kendi düğmelerini korur.</translation>
     </message>
     <message>
         <location line="+9"/>
@@ -2455,12 +2465,17 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ControlsPage</name>
     <message>
-        <location filename="../qml/ControlsPage.qml" line="+21"/>
+        <location filename="../qml/ControlsPage.qml" line="+27"/>
         <source>Controls in games</source>
         <translation>Oyunlardaki kontroller</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+0"/>
+        <source>Buttons and sticks</source>
+        <translation>Düğmeler ve çubuklar</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>All controllers</source>
         <translation>Tüm kontrolcüler</translation>
     </message>
@@ -2475,12 +2490,12 @@ Bu geri alınamaz.</translation>
         <translation>Başka bir kontrolcü</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>By position</source>
         <translation>Konuma göre</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+0"/>
         <source>Nintendo labels</source>
         <translation>Nintendo etiketleri</translation>
     </message>
@@ -2490,18 +2505,22 @@ Bu geri alınamaz.</translation>
         <translation>Değiştirildi</translation>
     </message>
     <message>
-        <location line="+0"/>
-        <location line="+57"/>
-        <source>Default</source>
-        <translation>Varsayılan</translation>
-    </message>
-    <message>
-        <location line="-35"/>
+        <location line="+43"/>
         <source>Applies to</source>
         <translation>Uygulandığı kontrolcüler</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+9"/>
+        <source>Another connected controller is set separately here.</source>
+        <translation>Bağlı başka bir kontrolcünün buradaki ayarı ayrıdır.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Another connected controller is set separately for this game.</source>
+        <translation>Bağlı başka bir kontrolcünün bu oyundaki ayarı ayrıdır.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>Button layout</source>
         <translation>Düğme düzeni</translation>
     </message>
@@ -2543,12 +2562,17 @@ Bu geri alınamaz.</translation>
         <translation>Önce bir USB bellek takın.</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>Reset to default</source>
         <translation>Varsayılana sıfırla</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+0"/>
+        <source>Reset these controls</source>
+        <translation>Bu kontrolleri sıfırla</translation>
+    </message>
+    <message>
+        <location line="-136"/>
         <source>Reset controls in games?</source>
         <translation>Oyunlardaki kontroller sıfırlansın mı?</translation>
     </message>
@@ -2558,7 +2582,32 @@ Bu geri alınamaz.</translation>
         <translation>Tüm düğmeler, çubuklar ve eğriler varsayılana döner.</translation>
     </message>
     <message>
+        <location line="+2"/>
+        <source>Reset controls for %1?</source>
+        <translation>%1 kontrolleri sıfırlansın mı?</translation>
+    </message>
+    <message>
         <location line="+1"/>
+        <source>%1 and the games it runs then use your controls for all games. Games with their own controls keep them.</source>
+        <translation>%1 ve çalıştırdığı oyunlar artık tüm oyunlar için ayarladığınız kontrolleri kullanır. Kendi kontrolleri olan oyunlar onları korur.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Reset controls for this game?</source>
+        <translation>Bu oyunun kontrolleri sıfırlansın mı?</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This game then uses the controls of %1, on every controller.</source>
+        <translation>Bu oyun artık tüm kontrolcülerde %1 kontrollerini kullanır.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This game then uses your controls for all games, on every controller.</source>
+        <translation>Bu oyun artık tüm kontrolcülerde, tüm oyunlar için ayarladığınız kontrolleri kullanır.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Reset controls</source>
         <translation>Kontrolleri sıfırla</translation>
     </message>
@@ -2979,26 +3028,25 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameControls</name>
     <message>
-        <location filename="../qml/GameControls.qml" line="+548"/>
-        <location line="+187"/>
+        <location filename="../qml/GameControls.qml" line="+800"/>
+        <location line="+276"/>
         <source>Could not save to the USB drive</source>
         <translation>USB belleğe kaydedilemedi</translation>
     </message>
     <message>
-        <location line="-215"/>
-        <location line="+28"/>
-        <location line="+187"/>
+        <location line="-276"/>
+        <location line="+276"/>
         <location line="+38"/>
         <source>Try again.</source>
         <translation>Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="-253"/>
+        <location line="-363"/>
         <source>Could not save the change</source>
         <translation>Değişiklik kaydedilemedi</translation>
     </message>
     <message>
-        <location line="-262"/>
+        <location line="-309"/>
         <source>Left stick</source>
         <translation>Sol çubuk</translation>
     </message>
@@ -3018,7 +3066,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyunlar %1 düğmesini A, %2 düğmesini B olarak görür.</translation>
     </message>
     <message>
-        <location line="+467"/>
+        <location line="+624"/>
         <source>Saved to the USB drive</source>
         <translation>USB belleğe kaydedildi</translation>
     </message>
@@ -3028,12 +3076,34 @@ Bu geri alınamaz.</translation>
         <translation>Kontroller alındı</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="-351"/>
+        <location line="+356"/>
         <source>No room for more controls</source>
-        <translation>Daha fazla kontrol ayarı için yer yok</translation>
+        <translation>Kontroller için yer kalmadı</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="-764"/>
+        <source>Same as %1</source>
+        <comment>A game&apos;s controls: as set for the app that runs it</comment>
+        <translation>%1 ile aynı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Same as all games</source>
+        <translation>Tüm oyunlarla aynı</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Changed</source>
+        <translation>Değiştirildi</translation>
+    </message>
+    <message>
+        <location line="+406"/>
+        <source>These controls have become too big to save.</source>
+        <translation>Bu kontroller kaydedilemeyecek kadar büyüdü.</translation>
+    </message>
+    <message>
+        <location line="+353"/>
         <source>That file can&apos;t be used</source>
         <translation>Bu dosya kullanılamıyor</translation>
     </message>
@@ -3179,8 +3249,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>The files stay on the drive, and your saves on this console. Use the drive for games again to add them back. Pins, names, matches and apps you chose for these games are lost.</source>
-        <translation>Dosyalar sürücüde, kayıtlarınız bu konsolda kalır. Yeniden eklemek için sürücüyü tekrar oyunlar için kullanın. Bu oyunlar için seçtiğiniz sabitlemeler, adlar, eşleşmeler ve uygulamalar kaybolur.</translation>
+        <source>The files stay on the drive, and your saves on this console. Use the drive for games again to add them back. Pins, names, matches, apps and controls you chose for these games are lost.</source>
+        <translation>Dosyalar sürücüde, kayıtlarınız bu konsolda kalır. Yeniden eklemek için sürücüyü tekrar oyunlar için kullanın. Bu oyunlar için seçtiğiniz sabitlemeler, adlar, eşleşmeler, uygulamalar ve kontroller kaybolur.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4186,7 +4256,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameOptionsPage</name>
     <message>
-        <location filename="../qml/GameOptionsPage.qml" line="+141"/>
+        <location filename="../qml/GameOptionsPage.qml" line="+161"/>
         <source>Play with</source>
         <translation>Oynatan uygulama</translation>
     </message>
@@ -4243,6 +4313,26 @@ Bu geri alınamaz.</translation>
         <location line="+20"/>
         <source>Controller: the library isn&apos;t responding</source>
         <translation>Kontrolcü: kitaplık yanıt vermiyor</translation>
+    </message>
+    <message>
+        <location line="+27"/>
+        <source>What kind of controller this game sees is set on %1&apos;s page.</source>
+        <translation>Oyunun hangi kontrolcüyü gördüğü %1 sayfasında ayarlanır.</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Buttons and sticks</source>
+        <translation>Düğmeler ve çubuklar</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not available</source>
+        <translation>Kullanılamıyor</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Controllers can&apos;t be read right now</source>
+        <translation>Kontrolcüler şu an okunamıyor</translation>
     </message>
 </context>
 <context>
@@ -7246,6 +7336,24 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>PadControlsPage</name>
+    <message>
+        <location filename="../qml/PadControlsPage.qml" line="+55"/>
+        <source>Controllers can&apos;t be read right now.</source>
+        <translation>Kontrolcüler şu an okunamıyor.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Try again</source>
+        <translation>Yeniden dene</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Default</source>
+        <translation>Varsayılan</translation>
+    </message>
+</context>
+<context>
     <name>PadDiagram</name>
     <message>
         <location filename="../qml/PadDiagram.qml" line="+42"/>
@@ -8723,7 +8831,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ProfilePicker</name>
     <message>
-        <location filename="../qml/ProfilePicker.qml" line="+51"/>
+        <location filename="../qml/ProfilePicker.qml" line="+55"/>
         <source>Who&apos;s playing?</source>
         <translation>Kim oynuyor?</translation>
     </message>
@@ -8870,7 +8978,7 @@ Bu geri alınamaz.</translation>
         <translation>Düğmeleri yeniden ata</translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+54"/>
         <source>Change</source>
         <translation>Değiştir</translation>
     </message>
@@ -9606,7 +9714,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1145"/>
+        <location filename="../qml/Shell.qml" line="+1150"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -10023,7 +10131,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>StickPage</name>
     <message>
-        <location filename="../qml/StickPage.qml" line="+22"/>
+        <location filename="../qml/StickPage.qml" line="+23"/>
         <source>Right stick</source>
         <translation>Sağ çubuk</translation>
     </message>
@@ -10033,7 +10141,7 @@ Bu geri alınamaz.</translation>
         <translation>Sol çubuk</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+36"/>
         <source>Right stick reset</source>
         <translation>Sağ çubuk sıfırlandı</translation>
     </message>
@@ -10043,7 +10151,7 @@ Bu geri alınamaz.</translation>
         <translation>Sol çubuk sıfırlandı</translation>
     </message>
     <message>
-        <location line="+37"/>
+        <location line="+38"/>
         <source>Position</source>
         <translation>Konum</translation>
     </message>
@@ -10088,7 +10196,7 @@ Bu geri alınamaz.</translation>
         <translation>Çubuğun hareketini görmek için bir kontrolcü bağlayın.</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+22"/>
         <source>Inner dead zone</source>
         <translation>İç ölü bölge</translation>
     </message>

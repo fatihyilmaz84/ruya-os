@@ -6,7 +6,7 @@ A tiny CHIP-8 emulator (about 350 lines of core, C, SDL3, CC0) that plays a ROM 
 chip8                # the ROM it was started with, else the player picks one (a card on the console)
 chip8 --pick         # ask the player to pick one ROM of the system chip8
 chip8 --held         # only the ROM it was started with
-chip8 --rom PATH     # the ROM in that file (or /proc/self/fd/<n>), no bus at all: a .play port's ${rom}
+chip8 --rom PATH     # the ROM in that file (or /proc/self/fd/<n>): a .play port's ${rom}
 chip8 --windowed     # a window instead of full screen; Esc quits (a test window)
 chip8 --headless N   # no window: N frames of 60 Hz, a save, the display's hash; N = -1: until stopped
 ```
@@ -16,13 +16,13 @@ CHIP-8 is the system `chip8` of the console's `systems.toml` (the extension `.ch
 | What the guide asks | Where it is here |
 |---|---|
 | Take the ROM the app was started with, else ask the player; the window lives on meanwhile, and a stop of the app ends the ask (and the console's card) | `get_rom` in `src/main.c`: `ruya_roms_started_or_pick`, `ruya_roms_poll` once per frame, `ruya_roms_ask_free` |
-| `--rom PATH`: a port packaged as a `.play` gets its ROM as `${rom}`, an fd the console opened, so it reads a path and talks to nobody; its state is named by the file's CRC-32, the sample's own id ([hello-recomp](../hello-recomp/README.md)) | `get_file` (`ruya_roms_from_path`), `main` |
+| `--rom PATH`: a port packaged as a `.play` gets its ROM as `${rom}`, an fd the console opened, so it reads a path and asks nobody; its state is named by the file's CRC-32, the sample's own id ([hello-recomp](../hello-recomp/README.md)) | `get_file` (`ruya_roms_from_path`), `main` |
 | `hash` requests (ask for a ROM you know by its SHA-1) | not demonstrated: `ruya_roms_hash`; see [ROMs](../../docs/developers/roms.md) |
 | Read the file whole, refuse what does not fit, and close it at once: an open ROM would block the player's Eject | `load_rom` (`ruya_roms_read`), `ruya_roms_close` |
 | Say a plain sentence when there is no ROM, then leave with exit 0 | `no_rom`, `show_message` in `src/main.c` |
 | A controller through SDL's gamepad API, hot-plug, dead zone; the keyboard only without a pad | `pad_keys`, `keyboard_keys`, `handle_pad_event` |
 | Never handle the Guide button: the console pauses the game itself | nothing: it is not in the code |
-| `Register`, save and `SaveDone` on `Stopping`, `Resume`, SIGTERM saves too | `lifecycle_register`, `on_lifecycle`, `lifecycle_save_done`, `on_term` |
+| Save when the console closes it, or on a SIGTERM, and say when that is done, so nobody waits longer than needed | `goes_on` and the end of `main`: [`ruya-lifecycle`](../../sdk/README.md) (`ruya_lifecycle_update`, `ruya_lifecycle_saved`, `ruya_lifecycle_catch_sigterm`) |
 | One save state per ROM, named by the SHA-1 of the ROM's record, with a `compat` id, through [`ruya-saves`](../../sdk/README.md) | `open_states`, `load_state`, `save_state` in `src/main.c`, `chip8_serialise` / `chip8_restore` |
 | A freeze or a slow frame must not replay the game | `MAX_CATCH_UP` in `run_window` |
 
@@ -30,7 +30,7 @@ CHIP-8 is the system `chip8` of the console's `systems.toml` (the extension `.ch
 
 - `src/chip8.c`, `src/chip8.h`: the machine, a pure module (no SDL, no bus, no file, no clock): every instruction of the standard set, the timers, the 64 x 32 display, the font, and the save's serialise and restore. This is what the headless tests run.
 - `src/main.c`: the ROM, the save, the window, the controller, the sound, the lifecycle and the loops.
-- `../../sdk/ruya-roms.c`, `ruya-bus.c` and `ruya-saves.c` with their headers: the ROM and saves libraries, built from the SDK; copy the files into your own emulator, or link `libruya`. The sample's own sd-bus code is the lifecycle alone.
+- `../../sdk/ruya-roms.c`, `ruya-lifecycle.c`, `ruya-bus.c` and `ruya-saves.c` with their headers: the ROM, lifecycle and saves libraries, built from the SDK; copy the files into your own emulator, or link `libruya`. The sample has no bus code of its own; [platform-demo](../platform-demo/README.md) shows the raw calls.
 - `rom/test.ch8.hex`: the **test ROM**, CC0, written for this sample: the source is that file, a commented hex listing (one instruction per line, with its address). `tools/hex2bin.c` turns it into `tests/test.ch8` at build time; the binary is git-ignored, so no ROM is ever committed. It checks itself and draws the answers as digits (rows of the display: `8121 0E3F 9561`, `2145 6715 6970`, `A100 956`), then waits for a key and lets the player move a box with 2, 4, 6 and 8; key 5 beeps. It is not shipped in the image: `scripts/lint-dev-docs.ps1` fails when a `.ch8` file is anywhere under `image/`.
 - `tests/test-core.c`: the machine's test. `tests/session.sh`, `tests/scenario.json`: the player against the developer mock.
 
@@ -70,7 +70,7 @@ The machine takes the common modern behaviour and each choice is tested in `test
 
 `$XDG_DATA_HOME/states/rom-<sha1>/resume/`, one slot per ROM. The SHA-1 is the one in the ROM's record (`hashes.sha1` of `ListRoms`), so a ROM that is deleted and imported again finds its state; the entry id would not do. With `--rom` there is no record, and the folder is `crc-<crc32>`, the sample's own id.
 
-It is a **save state**, not a save: the whole machine (memory, registers, stack, timers, the random state and the screen) as this version lays it out. So it carries a `compat` id, `chip8-1`, and a build that lays the machine out in another way raises the number and does not load the old ones. [`ruya-saves`](../../sdk/README.md) writes it whole or not at all and keeps the one before it, which is used when the last one is damaged. It is written when the app is stopped (`Stopping`, SIGTERM or quitting), so closing and starting again goes on where the game was. A state that is there but cannot be loaded (another version saved it, it is damaged) is not written over: chip8 asks whether to start again and replace it, or to keep it and play without saving. With `--headless` nobody can answer, so it is kept.
+It is a **save state**, not a save: the whole machine (memory, registers, stack, timers, the random state and the screen) as this version lays it out. So it carries a `compat` id, `chip8-1`, and a build that lays the machine out in another way raises the number and does not load the old ones. [`ruya-saves`](../../sdk/README.md) writes it whole or not at all and keeps the one before it, which is used when the last one is damaged. It is written only when the app is stopped (Close app, SIGTERM or quitting), so closing and starting again goes on where the game was. A crash, Force quit or a power cut leaves the state of the last time: a game with progress to lose also saves when something important happens. A state that is there but cannot be loaded (another version saved it, it is damaged) is not written over: chip8 asks whether to start again and replace it, or to keep it and play without saving. With `--headless` nobody can answer, so it is kept.
 
 ## Licence
 
@@ -78,13 +78,13 @@ CC0 1.0 (public domain, SPDX `CC0-1.0`): copy any file, change it, ship it, no a
 
 ## Build and test
 
-On Linux, with a C compiler, `pkg-config`, SDL3 (`SDL3-devel` on Fedora), sd-bus (`systemd-devel`) and `dbus-run-session` (`dbus-daemon`). The player's test needs the mock from this repository, built once:
+On Linux, with a C compiler, `pkg-config`, SDL3 (`SDL3-devel` on Fedora) and `dbus-run-session` (`dbus-daemon`). The player's test needs the mock from this repository, built once:
 
 ```sh
 (cd ../../services && cargo build -p ruya-platform --features dev-mock --bin ruya-platform-mock)
 make test
 ```
 
-`make test` builds the test ROM from its text, runs the machine's test (each instruction and quirk, the timers, the save and restore, the test ROM's digits and the display's hash after 60 frames, the box held at each edge with one whole box on screen after every frame), then the player headless with no Platform service (it says so and leaves with exit 0), and against the mock on a private bus: a pick answered "only this time" and the display's hash after 60 frames; the ROM it holds read again without asking, with its save restored; 30 frames, a stop and 30 more equal to 60 in one go; a damaged state falling back to the one before it, and a state of another version not loaded; `Stopping` answered with a save and `SaveDone`; SIGTERM saving; the player saying no; the app stopped before the player answered; nothing held; a launch with no ROM, which asks the player; a launch whose ROM the mock grants late (`Launch`), which plays without anybody answering; and a ROM that is too big, empty, a two-file set, or exactly the largest size. Another mock: `RUYA_PLATFORM_MOCK=<path> make test`.
+`make test` builds the test ROM from its text, runs the machine's test (each instruction and quirk, the timers, the save and restore, the test ROM's digits and the display's hash after 60 frames, the box held at each edge with one whole box on screen after every frame), then the player headless with no Platform service (it says so and leaves with exit 0), and against the mock on a private bus: a pick answered "only this time" and the display's hash after 60 frames; the ROM it holds read again without asking, with its save restored; 30 frames, a stop and 30 more equal to 60 in one go; a damaged state falling back to the one before it, and a state of another version not loaded; `Stopping` answered with a save and `SaveDone`; a SIGTERM alone saving; the player saying no; the app stopped before the player answered; nothing held; a launch with no ROM, which asks the player; a launch whose ROM the mock grants late (`Launch`), which plays without anybody answering; and a ROM that is too big, empty, a two-file set, or exactly the largest size. Another mock: `RUYA_PLATFORM_MOCK=<path> make test`.
 
 As a Flatpak: `flatpak-builder` with `org.example.Chip8.json` (it runs the machine's test; its permissions are the window, the controller, the sound and `--system-talk-name=org.ruyaos.Platform1`, nothing else; no file access).

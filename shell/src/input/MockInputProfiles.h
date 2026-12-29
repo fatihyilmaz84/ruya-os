@@ -35,8 +35,8 @@ public:
     MockInputProfiles(FamilyOf familyOf, AppIdOk appIdOk, LeadOf leadOf);
 
     // One call of the table (InputProfileCalls.h): `args` by in-argument name, the reply by
-    // out-argument name. `changed` is set to the console profile whose profiles changed, else "".
-    QVariantMap call(const QString &method, const QVariantMap &args, QString *changed);
+    // out-argument name. `changed` is set to the console profiles whose profiles changed.
+    QVariantMap call(const QString &method, const QVariantMap &args, QStringList *changed);
     // Whether the app `appId` can run `item`: an item id, and for a "flatpak:" one that app's. Both may be "".
     bool runs(const QString &appId, const QString &item) const { return running(appId, item, nullptr); }
     void reset();
@@ -59,6 +59,10 @@ private:
     static QString scopeOf(const QJsonObject &p);
     // Whether an item can have controls of its own (not the Steam client's games, nor the image's apps).
     bool hasControls(const QString &item) const;
+    // Whether ForgetItemControls takes it (ruya_ids parse_item).
+    bool isItem(const QString &item) const;
+    // Every profile and assignment of `item` leaves the shelf; true when there was something.
+    static bool forgetItem(Shelf &shelf, const QString &item);
     // The item and the app above all games, most specific first; false for an item that is none of this app.
     bool running(const QString &appId, const QString &item, QStringList *scopes) const;
     // A scope_id: "", "family:<one of the families>", "device:<a device id>".

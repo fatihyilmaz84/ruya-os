@@ -62,6 +62,7 @@ GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
     connect(m_backend.get(), &GameDataBackend::removeLocationFinished, this, &GameData::removeLocationFinished);
     connect(m_backend.get(), &GameDataBackend::locationsChanged, this, &GameData::locationsChanged);
     connect(m_backend.get(), &GameDataBackend::entriesChanged, this, &GameData::entriesChanged);
+    connect(m_backend.get(), &GameDataBackend::entriesMayBeGone, this, &GameData::entriesMayBeGone);
     connect(m_backend.get(), &GameDataBackend::jobsListed, this, &GameData::onJobsListed);
     connect(m_backend.get(), &GameDataBackend::jobChanged, this, [this](const GameDataJob &job) {
         m_book.changed(job);
@@ -88,6 +89,7 @@ GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
         refreshJobs();
         readImportAvailable();
         emit locationsChanged();
+        emit entriesMayBeGone();
     });
     connect(m_backend.get(), &GameDataBackend::importAvailableChanged, this, [this](bool available) {
         m_availableCall = 0;
@@ -428,6 +430,13 @@ void GameData::mockRestart()
 {
     if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
         mock->restart();
+}
+
+void GameData::mockEntriesChanged(const QStringList &added, const QStringList &removed, const QStringList &changed,
+                                  const QStringList &behind)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->heardEntriesChanged(added, removed, changed, behind);
 }
 
 void GameData::mockServiceLost()

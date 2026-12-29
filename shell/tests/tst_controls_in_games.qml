@@ -1180,7 +1180,7 @@ Item {
             tryCompare(GameControls, "ready", true)
             Input.mockRemoveDevice(ds)
             tryCompare(tc.shell, "currentPage", "settings")
-            tryCompare(GameControls, "loadedKey", "")       // the lists are read again for no pad
+            tryVerify(() => GameControls.loadedKey === GameControls.key)       // the lists are read again for no pad
             verify(GameControls.padGone, "the shown pad is gone")
             verify(!GameControls.ready, "not ready to edit")
             const before = Input.mockProfileCalls().length
@@ -1248,6 +1248,18 @@ Item {
             tryVerify(() => hasToast("Could not save the change / Try again."), 2000, toastTexts().join("; "))
             tryCompare(find("rowInner"), "value", 8)
             compare(calls("SaveProfile").length, 0, "an invalid profile is never saved")
+            // Nothing can be edited without the list: the page says so in place of its rows (RUY-2454).
+            tryVerify(() => findChild(find("page_controlsStick"), "rowControlsRetry").activeFocus, 2000)
+            Input.mockSetProfileStatus("ListProfiles", "")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("rowInner").activeFocus, 2000, "back on the same row")
+            tryVerify(() => GameControls.ready, 2000)
+            // A refusal alone: the focus stays.
+            clearToasts()
+            keyClick(Qt.Key_Right)
+            compare(find("rowInner").value, 9)
+            tryVerify(() => hasToast("Could not save the change / Try again."), 2000, toastTexts().join("; "))
+            tryCompare(find("rowInner"), "value", 8)
             verify(find("rowInner").activeFocus, "the focus stays")
         }
 

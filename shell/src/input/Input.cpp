@@ -503,6 +503,11 @@ void Input::forgetItemControls(const QString &profile, const QString &item)
                 Purpose::Plain);
 }
 
+void Input::storedItems()
+{
+    callProfile(QStringLiteral("StoredItems"), {}, Purpose::Plain);
+}
+
 void Input::forgetConsoleProfile(const QString &profile)
 {
     callProfile(QStringLiteral("ForgetConsoleProfile"), {{QStringLiteral("profile"), profile}}, Purpose::Plain);
@@ -681,9 +686,17 @@ void Input::onProfileReply(quint64 token, const QString &method, const QVariantM
         emit effectiveProfileFetched(profile, args.value(QStringLiteral("device_id")).toString(),
                                      args.value(QStringLiteral("app_id")).toString(), args.value(QStringLiteral("item")).toString(), status,
                                      reply.value(QStringLiteral("json")).toString(), reply.value(QStringLiteral("chain")).toStringList());
-    else if (method == QLatin1String("ForgetItemControls"))
-        emit itemControlsForgotten(profile, args.value(QStringLiteral("item")).toString(), status);
-    else if (method == QLatin1String("ForgetConsoleProfile")) {
+    else if (method == QLatin1String("ForgetItemControls")) {
+        const QString item = args.value(QStringLiteral("item")).toString();
+        // A removed game's (profile ""): logged; the next look finds what is left (RUY-2455).
+        if (profile.isEmpty())
+            qInfo("ruya-shell: Input1 ForgetItemControls of the removed %s answered %s", qPrintable(item), qPrintable(status));
+        emit itemControlsForgotten(profile, item, status);
+    } else if (method == QLatin1String("StoredItems")) {
+        if (status != QLatin1String("ok"))
+            qWarning("ruya-shell: Input1 StoredItems answered %s", qPrintable(status));
+        emit storedItemsListed(status, reply.value(QStringLiteral("items")).toStringList());
+    } else if (method == QLatin1String("ForgetConsoleProfile")) {
         // Not retried and not shown: the next start's sweep forgets what is left (RUY-468).
         if (status != QLatin1String("ok"))
             qWarning("ruya-shell: Input1 ForgetConsoleProfile for %s answered %s", qPrintable(profile), qPrintable(status));

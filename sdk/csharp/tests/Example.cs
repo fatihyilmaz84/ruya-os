@@ -2,8 +2,8 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Ruya;
 
-// Not a MonoBehaviour or a Node: call Load, Save, AskForRom, Update, TryAgain and
-// UpdatePlayers from yours.
+// Not a MonoBehaviour or a Node: call Start, Load, Save, AskForRom, Update, TryAgain,
+// UpdatePlayers and MustQuit from yours.
 public class Example
 {
     Saves saves;
@@ -16,6 +16,13 @@ public class Example
     readonly uint[] people = new uint[RuyaPlayers.Max]; // whose score it is; 0: nobody's yet
     public readonly int[] Scores = new int[RuyaPlayers.Max];
     public readonly List<(int Slot, int Score)> Results = new List<(int, int)>(); // of who plays no more
+
+    readonly Lifecycle life = new Lifecycle();
+    Task saved; // the last save is under way, or done
+
+    // Once, first of all: without it a SIGTERM ends a .NET program at once. Look at the answer when you test on
+    // the console: only after Ok does a SIGTERM count as Stopping.
+    public RuyaResult Start() => Lifecycle.CatchSigterm();
 
     public byte[] Load()
     {
@@ -94,6 +101,19 @@ public class Example
             people[seat] = player.Person;
             Scores[seat] = 0;
         }
+    }
+
+    // Once per frame, also while you load. True: the console closes your game and all is written, so
+    // call Close and quit. `data` is what you would save now.
+    public bool MustQuit(byte[] data)
+    {
+        life.Update();
+        if (life.Stopping && saved == null)
+        {
+            Save(data); // it writes nothing when your save was not loaded: that would replace it
+            saved = life.Saved(saves); // it waits for the write, not your thread
+        }
+        return saved != null && saved.IsCompleted;
     }
 
     // Before the program ends, when the core has unloaded. It waits for a save still under way.

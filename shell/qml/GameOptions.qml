@@ -28,6 +28,14 @@ QtObject {
         return item?.controllerChoice === true
     }
 
+    // Buttons and sticks (RUY-2454): the item whose controls the player sets there, "rom:<entry id>" or "flatpak:<app
+    // id>" of the installation Play starts (what the input service is told of the run), "" for one that has none of its
+    // own: Steam and its games, a plain app, the console's own apps. Both kinds have a row above, so `has` is the same.
+    function controlsItem(item) {
+        const rom = InstallationText.romOf(item)
+        return rom !== "" ? rom : controller(item) ? "flatpak:" + Library.sessionAppId(item.id) : ""
+    }
+
     // The page has at least one row.
     function has(item) {
         return playWith(item) || compatibility(item) || controller(item)

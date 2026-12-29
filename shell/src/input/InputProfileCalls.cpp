@@ -24,6 +24,8 @@ const QList<InputProfileMethod> &methods()
          {QStringLiteral("profile"), QStringLiteral("device_id"), QStringLiteral("app_id"), QStringLiteral("item")},
          {QStringLiteral("status"), QStringLiteral("json"), QStringLiteral("chain")}},
         {QStringLiteral("ForgetItemControls"), {QStringLiteral("profile"), QStringLiteral("item")}, {QStringLiteral("status")}},
+        // What anybody has controls for, asked to find the games that are gone (RUY-2455).
+        {QStringLiteral("StoredItems"), {}, {QStringLiteral("status"), QStringLiteral("items")}},
         // A console profile that goes takes its controller profiles with it, and the start sweep's
         // list of the console profiles that have any (RUY-468).
         {QStringLiteral("ForgetConsoleProfile"), {QStringLiteral("profile")}, {QStringLiteral("status")}},

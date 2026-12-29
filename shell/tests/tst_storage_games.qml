@@ -926,6 +926,7 @@ Item {
             compare(text("gameDriveTitle"), "Stop using Ruya Stick for games?")
             compare(text("gameDriveFacts"), "Its 214 games leave the library, for every profile.")
             verify(text("gameDriveBody").includes("Use the drive for games again to add them back."))
+            verify(text("gameDriveBody").endsWith("Pins, names, matches, apps and controls you chose for these games are lost."))
             press("gameDriveGo")
             enterPin("1234")
             tryVerify(() => !card().shown, 3000)
