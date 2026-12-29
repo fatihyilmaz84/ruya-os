@@ -7,6 +7,7 @@
 //   nodata          XDG_DATA_HOME is a folder that is not there
 //   term, term-check  a SIGTERM during queued writes, taken as a game takes Close app; then the save is there
 //   roms <mock>     against the developer mock on a private bus
+//   players <mock>  the same: people who come, go and swap
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -36,6 +37,7 @@ static class Program
             case "term-check": TermCheck(); break;
             case "nodata": NoData(); break;
             case "roms": RomsTest(args[1]); break;
+            case "players": PlayersTest(args[1]); break;
             default: throw new ArgumentException(args[0]);
         }
         Console.WriteLine($"ruya-csharp {args[0]}: ok");
@@ -74,7 +76,7 @@ static class Program
         var structs = new[]
         {
             typeof(Native.ruya_saves_options), typeof(Native.ruya_save_info), typeof(Native.ruya_save_item),
-            typeof(Native.ruya_rom_info),
+            typeof(Native.ruya_rom_info), typeof(Native.ruya_player), typeof(Native.ruya_players),
         }.ToDictionary(t => t.Name);
         var fields = structs.Keys.ToDictionary(n => n, n => 0);
         var errors = new Dictionary<string, RuyaResult>
@@ -92,6 +94,9 @@ static class Program
             ["RUYA_PICTURE_MAX_BYTES"] = Saves.MaxPictureBytes, ["RUYA_SAVES_MAX_SLOTS"] = Saves.MaxSlots,
             ["RUYA_ROMS_MAX_SHA1S"] = Roms.MaxSha1s, ["RUYA_ROMS_MAX_MEMBERS"] = Roms.MaxMembers,
             ["RUYA_SAVE"] = (long)SaveKind.Save, ["RUYA_STATE"] = (long)SaveKind.State,
+            ["RUYA_PLAYERS_MAX"] = RuyaPlayers.Max, ["RUYA_PLAYERS_NOT_YET"] = (long)PlayersSource.NotYet,
+            ["RUYA_PLAYERS_CONSOLE"] = (long)PlayersSource.Console,
+            ["RUYA_PLAYERS_NO_CONSOLE"] = (long)PlayersSource.NoConsole,
         };
         var seenStructs = new HashSet<string>();
         int seenErrors = 0, seenConstants = 0;
@@ -109,7 +114,7 @@ static class Program
                     Check(structs[word[1]].GetField(word[2]) != null, what: line);
                     Is($"{word[1]}.{word[2]} {Marshal.OffsetOf(structs[word[1]], word[2])}",
                        $"{word[1]}.{word[2]} {word[3]}");
-                    Is($"{word[2]} {Marshal.SizeOf(Field(structs[word[1]], word[2]))}", $"{word[2]} {word[4]}");
+                    Is($"{word[2]} {Size(structs[word[1]].GetField(word[2]))}", $"{word[2]} {word[4]}");
                     fields[word[1]]++;
                     break;
                 case "errno":
@@ -136,9 +141,10 @@ static class Program
         Is(errors.Values.Distinct().Count(), Enum.GetValues(typeof(RuyaResult)).Cast<int>().Count(v => v < 0));
     }
 
-    static Type Field(Type type, string name)
+    static int Size(FieldInfo field)
     {
-        return type.GetField(name).FieldType;
+        var array = field.GetCustomAttribute<MarshalAsAttribute>(); // of bytes
+        return array == null ? Marshal.SizeOf(field.FieldType) : array.SizeConst;
     }
 
     // ---- Without the library.
@@ -165,6 +171,7 @@ static class Program
             Check(result == RuyaResult.NotOnRuyaOS && asked == null, what: name);
         }
         Is(Pads.Seat("/dev/input/event7"), 0);
+        Alone();
         Check(Library.Problem != null);
         // The guide's example (tests/Example.cs), as in the editor on Windows: nothing throws.
         var example = new Example();
@@ -173,6 +180,7 @@ static class Program
         example.AskForRom();
         example.Update();
         example.TryAgain();
+        example.UpdatePlayers();
         example.Close();
         // A mistake of the program is one everywhere.
         Throws<ArgumentNullException>(() => Roms.FromPath(null, out _));
@@ -201,6 +209,7 @@ static class Program
         ask.Dispose();
 
         Is(Pads.Seat("/dev/input/event7"), 0);
+        Alone();
 
         // An error without a name keeps its number.
         var unnamed = Roms.Pick("nes", out ask);
@@ -411,6 +420,7 @@ static class Program
 
         FromPath(data);
         ExampleSaves(data);
+        AloneWithTheLibrary();
         Is(Pads.Seat("/dev/null"), 0);
         Is(Pads.Seat(null), 0);
         Is(Library.Problem, null);
@@ -557,6 +567,114 @@ static class Program
         Throws<ArgumentNullException>(() => Roms.Hash("nes", null, out _));
         Throws<ArgumentNullException>(() => Roms.Pick(null, out _));
         Throws<ArgumentNullException>(() => Roms.StartedOrPick(null, out _));
+    }
+
+    // ---- Players.
+
+    // The one who is there when no console says who plays.
+    static void IsPlayerOne(RuyaPlayers players, PlayersSource source, [CallerLineNumber] int line = 0)
+    {
+        Is(players.Source, source, line);
+        Is(Say(players), "1 #3a5bd9", line);
+        var one = players.All[0];
+        Check(one.Person == 1 && one.Name == "Player 1" && !one.Shared && one.Id == "" && one.Avatar == "", line);
+    }
+
+    // Without a library that can say it: one exception, not one in every frame.
+    static void Alone()
+    {
+        var players = new RuyaPlayers();
+        IsPlayerOne(players, PlayersSource.NotYet);
+        int thrown = 0;
+        EventHandler<System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs> count = (_, _) => thrown++;
+        AppDomain.CurrentDomain.FirstChanceException += count;
+        Check(players.Update());
+        for (int i = 0; i < 100; i++)
+            Check(!players.Update());
+        AppDomain.CurrentDomain.FirstChanceException -= count;
+        Is(thrown, 1);
+        IsPlayerOne(players, PlayersSource.NoConsole);
+    }
+
+    // The library says the same as Ruya.cs does without it.
+    static void AloneWithTheLibrary()
+    {
+        var players = new RuyaPlayers();
+        IsPlayerOne(players, PlayersSource.NotYet);
+        Check(players.Update());
+        IsPlayerOne(players, players.Source);
+        Until(players, () => players.Source == PlayersSource.NoConsole);
+        IsPlayerOne(players, PlayersSource.NoConsole);
+    }
+
+    static string Say(RuyaPlayers players)
+    {
+        return string.Join(" ", players.All.Select(p => $"{p.Slot} #{p.Color:x6}{(p.Away ? " (away)" : "")}"));
+    }
+
+    static void Until(RuyaPlayers players, Func<bool> done, [CallerLineNumber] int line = 0)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!done())
+        {
+            Check(clock.Elapsed.TotalSeconds < 60, line, $"{Say(players)}, {players.Source}");
+            players.Update();
+            Thread.Sleep(16);
+        }
+    }
+
+    static void PlayersTest(string mock)
+    {
+        mockProgram = mock;
+        var players = new RuyaPlayers();
+        Until(players, () => Say(players) == "1 #3a5bd9 2 #2e7d3a");
+        Is(players.Source, PlayersSource.Console);
+        var start = players.All;
+        Is(start[1].Name, "Player 2");
+        Check(start[0].Person != start[1].Person && start[1].Person != 0);
+        Check(!start[1].Shared && start[1].Id == "" && start[1].Avatar == "");
+
+        // The guide's example gives a seat's next person a fresh start.
+        var example = new Example();
+        example.UpdatePlayers();
+        example.Scores[0] = example.Scores[1] = 7;
+
+        Run(mock, "away", "2", "on");
+        Until(players, () => Say(players) == "1 #3a5bd9 2 #2e7d3a (away)");
+        Is(players.All[1].Person, start[1].Person);
+        Check(!start[1].Away); // what a game kept stays as it was
+        Run(mock, "away", "2", "off");
+        Until(players, () => Say(players) == "1 #3a5bd9 2 #2e7d3a");
+        example.UpdatePlayers();
+        Check(example.Scores[0] == 7 && example.Scores[1] == 7);
+
+        // Another person in seat 2, with the same colour.
+        Run(mock, "join", "2", "p3");
+        Until(players, () => players.All.Length == 2 && players.All[1].Person != start[1].Person);
+        Is(Say(players), "1 #3a5bd9 2 #2e7d3a");
+        Is(players.All[0].Person, start[0].Person);
+        example.UpdatePlayers();
+        Check(example.Scores[0] == 7 && example.Scores[1] == 0);
+
+        // A gap in the seats, then nobody but seat 1.
+        Run(mock, "join", "4", "p2");
+        Run(mock, "leave", "2");
+        Until(players, () => Say(players) == "1 #3a5bd9 4 #2e7d3a");
+        Run(mock, "leave", "4");
+        Until(players, () => Say(players) == "1 #3a5bd9");
+
+        // A frame in which nothing changes makes no garbage.
+        while (players.Update())
+        {
+        }
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        bool changed = false;
+        for (int i = 0; i < 1000; i++)
+            changed |= players.Update();
+        long made = GC.GetAllocatedBytesForCurrentThread() - before;
+        Check(!changed);
+        Is(made, 0L);
+        Is(Library.Problem, null);
     }
 
     // ---- ROMs against the mock (tests/scenario.json).

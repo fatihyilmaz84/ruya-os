@@ -1,7 +1,8 @@
 using System.Threading.Tasks;
 using Ruya;
 
-// Not a MonoBehaviour or a Node: call Load, Save, AskForRom, Update and TryAgain from yours.
+// Not a MonoBehaviour or a Node: call Load, Save, AskForRom, Update, TryAgain and
+// UpdatePlayers from yours.
 public class Example
 {
     Saves saves;
@@ -10,6 +11,9 @@ public class Example
     Rom rom; // kept in a field while the core uses its path
     public bool DriveAway; // show a button "Try again"
     public string Playing;
+    readonly RuyaPlayers players = new RuyaPlayers();
+    readonly uint[] people = new uint[RuyaPlayers.Max]; // whose score it is; 0: nobody's yet
+    public readonly int[] Scores = new int[RuyaPlayers.Max];
 
     public byte[] Load()
     {
@@ -70,6 +74,21 @@ public class Example
     void Play(string path)
     {
         Playing = path; // your core loads the file here
+    }
+
+    // Once per frame. Then draw players.All, each in their Color with their number: there is always somebody.
+    public void UpdatePlayers()
+    {
+        if (!players.Update())
+            return;
+        foreach (var player in players.All)
+        {
+            int seat = player.Slot - 1;
+            if (people[seat] == player.Person)
+                continue;
+            people[seat] = player.Person; // another person may sit here now: they start at zero
+            Scores[seat] = 0;
+        }
     }
 
     // Before the program ends, when the core has unloaded. It waits for a save still under way.

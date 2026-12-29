@@ -1,6 +1,6 @@
 # Engines: Unity and Godot with C#
 
-Saves, ROMs and the seat of a controller from a game made in an engine. [`sdk/csharp/Ruya.cs`](../../sdk/csharp/Ruya.cs) (CC0, *experimental*) is one C# file that calls the C library [`libruya`](../../sdk/README.md): you copy the file into your project, you ship `libruya.so` with your game, and there is nothing else to install. It needs C# 9 and .NET Standard 2.1: Unity 2021.2 or newer.
+Saves, ROMs, who is playing and the seat of a controller from a game made in an engine. [`sdk/csharp/Ruya.cs`](../../sdk/csharp/Ruya.cs) (CC0, *experimental*) is one C# file that calls the C library [`libruya`](../../sdk/README.md): you copy the file into your project, you ship `libruya.so` with your game, and there is nothing else to install. It needs C# 9 and .NET Standard 2.1: Unity 2021.2 or newer.
 
 *Not verified: Unity as a whole, the Godot export on a console, and the places for `libruya.so` below. [What is unverified](#what-is-unverified) has the list.*
 
@@ -30,7 +30,8 @@ GDScript cannot call the library yet (a GDExtension is planned). A GDScript game
 using System.Threading.Tasks;
 using Ruya;
 
-// Not a MonoBehaviour or a Node: call Load, Save, AskForRom, Update and TryAgain from yours.
+// Not a MonoBehaviour or a Node: call Load, Save, AskForRom, Update, TryAgain and
+// UpdatePlayers from yours.
 public class Example
 {
     Saves saves;
@@ -39,6 +40,9 @@ public class Example
     Rom rom; // kept in a field while the core uses its path
     public bool DriveAway; // show a button "Try again"
     public string Playing;
+    readonly RuyaPlayers players = new RuyaPlayers();
+    readonly uint[] people = new uint[RuyaPlayers.Max]; // whose score it is; 0: nobody's yet
+    public readonly int[] Scores = new int[RuyaPlayers.Max];
 
     public byte[] Load()
     {
@@ -101,6 +105,21 @@ public class Example
         Playing = path; // your core loads the file here
     }
 
+    // Once per frame. Then draw players.All, each in their Color with their number: there is always somebody.
+    public void UpdatePlayers()
+    {
+        if (!players.Update())
+            return;
+        foreach (var player in players.All)
+        {
+            int seat = player.Slot - 1;
+            if (people[seat] == player.Person)
+                continue;
+            people[seat] = player.Person; // another person may sit here now: they start at zero
+            Scores[seat] = 0;
+        }
+    }
+
     // Before the program ends, when the core has unloaded. It waits for a save still under way.
     public void Close()
     {
@@ -117,11 +136,12 @@ public class Example
 - **The queue has a cost:** each `WriteAsync` keeps a copy of the data until it is written, without a limit, and `Dispose` waits for all of them. Start no new save of a slot while its last one runs: keep the newest data and write that afterwards.
 - **Close app is a `SIGTERM`** ([Stopping](fullscreen-and-lifecycle.md#stopping-quit-crashed-killed)), and a .NET program that does not take it ends at once, without `Dispose`. Take it, save, `Dispose` and exit within 5 seconds, when the player is offered Force quit. In Godot: `PosixSignalRegistration` (.NET 6 or later; keep it in a field and set `Cancel`), then `GetTree().Quit()` on the main thread, as [`Main.cs` of the sample](../../samples/godot-saves/Main.cs) does. Unity is not verified, and that class is not in .NET Standard 2.1.
 - **Some ROM calls may wait for a disk** (a USB drive that sleeps takes seconds): `Roms.FromPath`, `rom.Path`, `rom.Read` and `rom.Dispose`. Call them where a wait is fine, such as behind a loading picture. The others return at once, but `ask.Wait`.
+- **Who is playing** ([the chapter](players.md)): keep one `RuyaPlayers`, call `Update` once per frame and draw `All`. There is always somebody, one "Player 1" in your editor and on a PC, so you need no other branch. Compare `Person`, never `Slot` alone: another number means that another person may sit there now. `Update` never waits, and makes no garbage while nothing changes.
 - **Poll once per frame,** and never ask for a ROM again by yourself. `Unavailable` (the drive is away): keep the ask, and when the player presses "Try again" call `Roms.Open(ask.Info, out again)`.
-- **Threads:** any thread may call `Roms.*` and `Pads.Seat` and use a `Saves`; use one `RomAsk` or one `Rom` in one thread at a time.
+- **Threads:** any thread may call `Roms.*` and `Pads.Seat` and use a `Saves`; use one `RomAsk`, one `Rom` or one `RuyaPlayers` in one thread at a time.
 - **Keep the `Rom` in a field while your core runs** (in Unity or Godot, on an object that survives a scene change); dispose it when the core has unloaded. A `Rom` you drop is closed by the garbage collector at any time, and its path dies with it. Dispose it as soon as you can: an open one blocks Eject.
 - **Scene changes:** keep `Saves`, `RomAsk` and `Rom` on a persistent object (Unity: `DontDestroyOnLoad`; Godot: an autoload). Call `Roms.Started` or `Roms.StartedOrPick` once per process, and dispose a pending ask in `OnDestroy` or `_ExitTree`.
-- **In your editor on Windows** there is no `libruya.so`: every call answers `NotOnRuyaOS` and nothing throws. So keep a way for your game to run without a save, or with your own file.
+- **In your editor on Windows** there is no `libruya.so`: every call answers `NotOnRuyaOS` (`Pads.Seat` 0, `RuyaPlayers` one "Player 1") and nothing throws. So keep a way for your game to run without a save, or with your own file.
 - **On a Linux PC** saves work as on the console, in `$XDG_DATA_HOME/saves`. Set `XDG_DATA_HOME` before your game starts: in .NET, `Environment.SetEnvironmentVariable` does not reach the library. For the ROM door's answers there is the [developer mock](testing-and-debugging.md#testing-the-platform-api-off-the-console).
 
 What the example does not show (each returns a `RuyaResult` unless said otherwise):
@@ -141,6 +161,7 @@ What the example does not show (each returns a `RuyaResult` unless said otherwis
 | `ruya_roms_info` | `rom.Info` | a copy |
 | `ruya_roms_member_name`, `_read` | `rom.MemberName(member)` (a string or null), `rom.Read(member, max, out data)` | at most 128 members; `TooBig` above `max` |
 | `ruya_roms_fd` | none | use `Path` or `Read` |
+| `ruya_players_update` | `players.Update()` (a `bool`), then `players.All` and `players.Source` | 1 to 4 players, by slot, with gaps; true when something changed; `Id` and `Avatar` are planned and empty |
 | `ruya_input_seat` | `Pads.Seat(path)` (an `int`) | 1 to 4, or 0: not known; once for each controller, when it connects, not every frame ([Controller input](controller-input.md)) |
 
 ## Nothing happens
@@ -157,6 +178,7 @@ Every call answering `NotOnRuyaOS` is quiet by design. Look at `Library.Problem`
 | Your game | `play.json` |
 |---|---|
 | Uses a controller | `permissions.input`: `controllers` |
+| Shows who is playing (`RuyaPlayers`) | `permissions.platform`: `["players"]` ([Asking who is playing](play-packages.md#asking-who-is-playing)) |
 | Saves with `Ruya.cs` | no permission; `data.saves`: `["data:saves", "data:states"]`, so that the console knows what to back up |
 | Is a port that needs the player's ROM | [`requires.rom`](play-packages.md#ports-that-need-the-players-rom); then `${rom}` in `run.command` and `Roms.FromPath`, or `Roms.Hash` |
 
@@ -194,4 +216,4 @@ fn main() { println!("{}", unsafe { ruya_saves_open(std::ptr::null(), std::ptr::
 
 ## Sources
 
-Checked on 2026-12-29 against: `sdk/csharp/Ruya.cs` and its test `sdk/csharp/tests/test-csharp.sh`, `sdk/ruya-saves.h`, `sdk/ruya-roms.h`, [Play packages](play-packages.md). Nothing here was checked against Unity or a Godot export.
+Checked on 2026-12-29 against: `sdk/csharp/Ruya.cs` and its test `sdk/csharp/tests/test-csharp.sh`, `sdk/ruya-saves.h`, `sdk/ruya-roms.h`, `sdk/ruya-players.h`, [Play packages](play-packages.md). Nothing here was checked against Unity or a Godot export.

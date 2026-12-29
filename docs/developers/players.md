@@ -67,7 +67,7 @@ int main(int argc, char **argv)
 
 [`samples/two-players`](../../samples/two-players/README.md) is a game for one to four that does this, with [the seat of each controller](controller-input.md#more-than-one-player-which-player-is-it-experimental-ruy-2299) from `ruya-input`: pad *n* belongs to slot *n*.
 
-The [header](../../sdk/ruya-players.h) describes every field. For C# there is no binding yet. The rest of this page is the door itself: what the library does for you, the rules behind it, and what you need for another language or D-Bus library.
+The [header](../../sdk/ruya-players.h) describes every field. A C# game (Unity, Godot) has the same as `RuyaPlayers` in `Ruya.cs` ([Engines](engines.md)). The rest of this page is the door itself: what the library does for you, the rules behind it, and what you need for another language or D-Bus library.
 
 ## What your game may know
 
