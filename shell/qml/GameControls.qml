@@ -1000,12 +1000,13 @@ QtObject {
                 games.clearNext()
                 return
             }
-            // A game's new profile that got no slot goes again; what applied before is read again.
+            // What was saved does not apply to the pad: nothing is edited until what does is read again.
+            if (games.isShown(games.inFlight)) {
+                games.stored = null
+                games.loadedKey = null
+            }
+            // A game's new profile that got no slot goes again.
             if (games.phase === "assign" && games.inFlight.item !== "") {
-                if (games.isShown(games.inFlight)) {
-                    games.stored = null
-                    games.loadedKey = null
-                }
                 games.inFlight = Object.assign({}, games.inFlight, { refused: status })
                 games.phase = "drop"
                 Input.deleteProfile(games.owner, games.inFlight.doc.id)

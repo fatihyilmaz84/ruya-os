@@ -355,6 +355,36 @@ Item {
             compare(target(xbox, racer, "r1"), "north", "and the next edit changes it")
         }
 
+        // The wide profile is saved, the pad's own keeps its slot: an edit made at once may not go to the wide one.
+        property bool editOnRefusal: false
+        Connections {
+            target: GameControls
+            enabled: tc.editOnRefusal
+            function onFailed() { GameControls.setTarget("r1", "north") }
+        }
+        function test_after_a_refused_clear_no_edit_reaches_the_other_controllers_data() {
+            return [{ tag: "a game", item: racer, wide: "wide" }, { tag: "all games", item: "", wide: "controls-all" }]
+        }
+        function test_after_a_refused_clear_no_edit_reaches_the_other_controllers(row) {
+            given(row.item, row.wide, "", { mappings: [to("l1", "south")] })
+            given(row.item, "own", "device:" + ds, { mappings: [to("l1", "west")] })
+            enter(ds, row.item)
+            tryVerify(() => GameControls.stored?.id === "own", 2000)
+            Input.mockSetProfileStatusOnce("AssignProfile", "failed")
+            editOnRefusal = true
+            GameControls.setAppliesTo("all")
+            settled()
+            editOnRefusal = false
+            compare(calls("AssignProfile").length, 1, "only the slot to empty was asked for")
+            compare(toastTexts(), ["Could not save the change / Try again."])
+            compare(GameControls.appliesValue, "device:" + ds, "its own still applies")
+            compare(target(xbox, row.item, "r1"), "r1")
+            GameControls.setTarget("r1", "north")
+            settled()
+            compare(target(ds, row.item, "r1"), "north")
+            compare(target(xbox, row.item, "r1"), "r1", "the next edit stays with the pad")
+        }
+
         function test_without_what_lies_below_nothing_is_edited() {
             Input.mockSetProfileStatusOnce("GetEffectiveProfile", "failed")
             GameControls.show(ds, racer)
