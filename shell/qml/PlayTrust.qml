@@ -112,6 +112,7 @@ QtObject {
         case "devel": return qsTr("Can inspect other programs")
         case "network+removable_media": return qsTr("Uses the network and reaches USB drives")
         case "platform:lifecycle": return qsTr("Is told when it is paused or closed")
+        case "platform:players": return qsTr("Sees how many people play, and their colours")
         case "requires.rom": return qsTr("Asks for your own copy of a game")
         }
         return words ?? key

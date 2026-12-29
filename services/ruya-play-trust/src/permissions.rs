@@ -112,7 +112,7 @@ const fn p(
 
 /// The table of 05 §8, one row per value that asks for something. Values not listed
 /// (`network: false`, `removable_media: none`, a `false` bool, no `requires.rom`) ask for nothing.
-pub const PERMISSIONS: [Permission; 12] = [
+pub const PERMISSIONS: [Permission; 13] = [
     p("input", "controllers", Risk::Low, "Uses controllers", &[]),
     p(
         "input",
@@ -185,6 +185,13 @@ pub const PERMISSIONS: [Permission; 12] = [
         "lifecycle",
         Risk::Low,
         "Is told when it is paused or closed",
+        &[PLATFORM_TALK],
+    ),
+    p(
+        "platform",
+        "players",
+        Risk::Low,
+        "Sees how many people play, and their colours",
         &[PLATFORM_TALK],
     ),
     p(
