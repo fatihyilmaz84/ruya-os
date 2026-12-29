@@ -4838,7 +4838,7 @@ ids="$(grep -o 'appid="\$(pkg_id "\$appid" [a-z]*)"' "$here/vm-play-check.sh" | 
 grep -qF '    rom_door_ready "c$(date +%s)x$$" ' "$here/vm-play-check.sh" && grep -qF 'run_id() { pkg_id "$1" "c$(date +%s)x$$"; }' "$here/vm-play-check.sh" \
     && pass "vm-play-check.sh: rom-build installs under an id of its run, as check does" || fail "vm-play-check.sh: rom-build's part is not run_id's"
 parts="$(grep -o '^    rom_door_ready [a-z][a-z]*' "$here/vm-play-check.sh" | tr -s ' \n' ' ')"
-[ "$parts" = " rom_door_ready romdoor rom_door_ready romtile " ] && sed -n '/^rom_door_ready() {$/,/^}$/p' "$here/vm-play-check.sh" | grep -qF 'part="$1"' \
+[ "$parts" = " rom_door_ready romdoor rom_door_ready life rom_door_ready romtile " ] && sed -n '/^rom_door_ready() {$/,/^}$/p' "$here/vm-play-check.sh" | grep -qF 'part="$1"' \
     && sed -n '/^rom_door_ready() {$/,/^}$/p' "$here/vm-play-check.sh" | grep -qF 'appid="$(pkg_id "$appid" "$part")"' \
     && pass "vm-play-check.sh: rom-door and rom-tile install under their own ids, through pkg_id" || fail "vm-play-check.sh: the ROM modes' parts are '$parts'"
 ! grep -Eq 'appid="\$appid\.|run_id\(\) \{ echo' "$here/vm-play-check.sh" && pass "vm-play-check.sh: no id is made by appending a dotted part (RUY-887)" || fail "vm-play-check.sh: an id with an appended dotted part"
@@ -11742,6 +11742,31 @@ printf '#!/bin/sh\nexec env -i PATH="$PATH" "$@"\n' > "$tmp/setsid"; chmod +x "$
 out="$(env -u VMT_SECTION PATH="$tmp:$PATH" VMT_ONLY=no-such-section bash "$here/test-vm-checks.sh" 2>&1)"; rc=$?
 [ "$rc" = 1 ] && expect_contains "runner: a setsid without the environment is refused" "$out" "no setsid here that keeps the environment ($tmp/setsid)" \
     || fail "runner with a setsid without the environment: exit $rc, $out"
+
+#@@ section play-lifecycle uses rom-door-fake
+# RUY-2365: vm-play-check.sh lifecycle (ADR-039 amendment 4). Its judge of the game's log with a bug variant each, the
+# lines it reads are the ones samples/chip8 prints, and without the built sample it is SKIPPED.
+echo "== vm-play-check.sh lifecycle: permissions.platform opens the door to Register and Stopping (RUY-2365) =="
+lj() { bash "$here/vm-play-check.sh" lifelogjudge "$rd/life.log" "$1" 2>&1; }
+printf 'Register: ok\nchip8: waiting\nStopping: saving, 5000 ms left\nSaveDone: ok\n' > "$rd/life.log"
+expect_contains "lifelogjudge: Register, Stopping, SaveDone in order passes" "$(lj open)" "PASS: life_log_judge"
+expect_contains "lifelogjudge: a game that registered is not closed" "$(lj closed)" "FAIL: the game reached Platform1"
+printf 'Register: ok\nSaveDone: ok\nStopping: saving, 5000 ms left\n' > "$rd/life.log"
+expect_contains "lifelogjudge: SaveDone before Stopping FAILs" "$(lj open)" "FAIL: want Register: ok, then Stopping"
+printf 'Register: ok\n' > "$rd/life.log"
+expect_contains "lifelogjudge: no Stopping FAILs" "$(lj open)" "FAIL: want Register: ok, then Stopping"
+printf 'Register: not-allowed\nStopping: saving, 5000 ms left\nSaveDone: ok\n' > "$rd/life.log"
+expect_contains "lifelogjudge: a refused Register FAILs" "$(lj open)" "FAIL: want Register: ok"
+printf 'no system bus: running without lifecycle events\n' > "$rd/life.log"
+expect_contains "lifelogjudge: no system bus is closed" "$(lj closed)" "PASS: life_log_judge"
+printf 'chip8: nothing\n' > "$rd/life.log"
+expect_contains "lifelogjudge: a log that says nothing of the bus is not closed" "$(lj closed)" "FAIL: the game reached Platform1"
+grep -q 'printf("Register: %s\\n"' "$here/../samples/chip8/src/main.c" && grep -q 'printf("Stopping: saving, %u ms left\\n"' "$here/../samples/chip8/src/main.c" \
+    && grep -q 'printf("SaveDone: %s\\n"' "$here/../samples/chip8/src/main.c" \
+    && pass "lifecycle reads the lines samples/chip8 prints" || fail "lifecycle and samples/chip8 disagree on a line"
+out="$(PLAY_CHIP8="$rd/none" bash "$here/vm-play-check.sh" lifecycle 2>&1; echo "exit $?")"
+expect_contains "lifecycle: without the built sample it is SKIPPED" "$out" "SKIPPED: no chip8 at $rd/none"
+expect_contains "lifecycle: without the built sample it exits 2" "$out" "exit 2"
 
 #@@ section play-rom-tile slow uses rom-door-fake
 # RUY-1994 (ADR-048 A24): vm-play-check.sh rom-tile. Its own code (rom_tile_checks, rom_door_ready, rom_door_install,

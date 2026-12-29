@@ -198,9 +198,14 @@ pub const INPUT_MODES: [&str; 3] = ["controllers+keyboard-mouse", "controllers",
 pub const REMOVABLE_MEDIA: [&str; 3] = ["none", "read", "write"];
 /// The boolean permission keys.
 pub const BOOL_PERMISSIONS: [&str; 5] = ["network", "multiarch", "gamemode", "realtime", "devel"];
+/// `permissions.platform`, closed (ADR-039 amendment 4): what a game asks of the console's door,
+/// `org.ruyaos.Platform1`. The order here is the order the console lists them in.
+pub const PLATFORM_WORDS: [&str; 1] = ["lifecycle"];
+/// Longest list `permissions.platform` is read at (room for a repeated word to be named as such).
+pub const MAX_PLATFORM_ENTRIES: usize = 16;
 /// Every key `permissions` accepts. `microphone`, `camera` and `bluetooth` are not in it (05 §18
 /// item 12): until the platform maps them, a package that asks is refused, not silently reduced.
-pub const PERMISSION_KEYS: [&str; 8] = [
+pub const PERMISSION_KEYS: [&str; 9] = [
     "network",
     "input",
     "removable_media",
@@ -208,6 +213,7 @@ pub const PERMISSION_KEYS: [&str; 8] = [
     "gamemode",
     "realtime",
     "devel",
+    "platform",
     "reasons",
 ];
 /// Every key `requires` accepts (ADR-039 amendment). `requires` is strict: it carries a grant (the

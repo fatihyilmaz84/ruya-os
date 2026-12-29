@@ -223,6 +223,9 @@ fn asked(asks: Asks<'_>) -> Vec<(&'static str, String)> {
     if p.removable_media != "none" {
         out.push(("removable_media", p.removable_media.clone()));
     }
+    for word in &p.platform {
+        out.push(("platform", word.clone()));
+    }
     if asks.rom {
         out.push((ROM_REQUEST, String::new()));
     }

@@ -122,6 +122,37 @@ fn no_update_keys_when_nothing_is_installed_or_it_cannot_be_read() {
     assert!(r.contains_key("gate"));
 }
 
+/// ADR-039 amendment 4 (RUY-2365): Inspect names a `platform` word as a low-risk request, and an
+/// update that starts asking one shows exactly that addition against the installed app's own
+/// `play.json`; one that stops shows it removed.
+#[test]
+fn inspect_names_a_platform_word_and_an_update_that_adds_or_drops_it() {
+    let lifecycle = || json!({"platform": ["lifecycle"]});
+    let word = (
+        "platform:lifecycle".to_string(),
+        "Is told when it is paused or closed".to_string(),
+        "low".to_string(),
+    );
+    let h = Setup::with(Pkg::signed(&asking(lifecycle(), 2))).build();
+    let r = record_of(&h);
+    assert!(triples(&r["permissions"]).contains(&word), "{:?}", r);
+    assert_eq!(&*r["gate"], &Variant::from("allowed"));
+
+    let h = installed_with(json!({}), asking(lifecycle(), 2));
+    let r = record_of(&h);
+    assert_eq!(triples(&r["permissions_added"]), vec![word.clone()]);
+    assert!(triples(&r["permissions_removed"]).is_empty());
+
+    // The installed app's own word is read back: the same request is no change, and dropping it is.
+    let h = installed_with(lifecycle(), asking(lifecycle(), 2));
+    let r = record_of(&h);
+    assert!(triples(&r["permissions_added"]).is_empty());
+    assert!(triples(&r["permissions_removed"]).is_empty());
+    let h = installed_with(lifecycle(), asking(json!({}), 2));
+    let r = record_of(&h);
+    assert_eq!(triples(&r["permissions_removed"]), vec![word]);
+}
+
 /// ADR-039 amendment (RUY-1937): Inspect names the ROM door's request in the table's words, low
 /// risk, so an unsigned package that needs a ROM is not gated; an update that starts needing one
 /// shows it as an addition ("The update adds: ..."), not a high-risk one, and one that stops

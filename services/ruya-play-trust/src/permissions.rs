@@ -15,7 +15,8 @@ pub enum Section {
     /// `[Session Bus Policy]`: one bus name per key.
     SessionBusPolicy,
     /// `[System Bus Policy]`: one bus name per key. The table holds exactly one such line,
-    /// [`PLATFORM_TALK`] (ADR-039 amendment); no other system bus name is in the vocabulary.
+    /// [`PLATFORM_TALK`] (ADR-039 amendments), on the rows of `requires.rom` and `platform`; no
+    /// other system bus name is in the vocabulary.
     SystemBusPolicy,
 }
 
@@ -64,9 +65,9 @@ const fn bus(name: &'static str, policy: &'static str) -> Grant {
     }
 }
 
-/// The one system-bus line of the table (ADR-039 amendment, RUY-1937): talk to the ROM door,
-/// `org.ruyaos.Platform1`, the grant a sandboxed ROM app has. It is a constant of this crate, never
-/// text of a package: [`Section::SystemBusPolicy`] has no other grant.
+/// The one system-bus line of the table (ADR-039 amendments, RUY-1937, RUY-2365): talk to the
+/// console's door, `org.ruyaos.Platform1`, the grant a sandboxed app has. It opens the whole door,
+/// which decides each call. It is a constant of this crate, never text of a package: [`Section::SystemBusPolicy`] has no other grant.
 pub const PLATFORM_TALK: Grant = Grant {
     section: Section::SystemBusPolicy,
     key: "org.ruyaos.Platform1",
@@ -111,7 +112,7 @@ const fn p(
 
 /// The table of 05 §8, one row per value that asks for something. Values not listed
 /// (`network: false`, `removable_media: none`, a `false` bool, no `requires.rom`) ask for nothing.
-pub const PERMISSIONS: [Permission; 11] = [
+pub const PERMISSIONS: [Permission; 12] = [
     p("input", "controllers", Risk::Low, "Uses controllers", &[]),
     p(
         "input",
@@ -176,8 +177,16 @@ pub const PERMISSIONS: [Permission; 11] = [
         "Can inspect other programs",
         &[ctx("features", "devel")],
     ),
-    // Not in ALWAYS: only a package that names a ROM talks to the door, and an installed app gains
-    // it only through an update that adds `requires.rom` (ADR-038: no widening at a re-commit).
+    // Not in ALWAYS: only a package that asks for a word of `platform` or names a ROM talks to the
+    // door, and an installed app gains it only through an update that adds one (ADR-038: no
+    // widening at a re-commit).
+    p(
+        "platform",
+        "lifecycle",
+        Risk::Low,
+        "Is told when it is paused or closed",
+        &[PLATFORM_TALK],
+    ),
     p(
         ROM_REQUEST,
         "",

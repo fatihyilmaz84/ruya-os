@@ -7919,6 +7919,11 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <source>Is told when it is paused or closed</source>
+        <translation>Duraklatıldığında veya kapatıldığında haberdar edilir</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Asks for your own copy of a game</source>
         <translation>Bir oyunun kendi kopyanızı ister</translation>
     </message>

@@ -181,6 +181,26 @@ fn unknown_permission_key() {
     );
 }
 
+#[test]
+fn permissions_platform_is_the_validators_in_the_schema_too() {
+    let with_platform = |v: Value| with("permissions", json!({ "platform": v }));
+    assert_schema_ok(&with_platform(json!(["lifecycle"])));
+    assert_schema_ok(&with_platform(json!([])));
+    assert_schema_ok(&with(
+        "permissions",
+        json!({"platform": ["lifecycle"], "reasons": {"platform": {"en": "To pause."}}}),
+    ));
+    for bad in [
+        json!(["players"]),
+        json!(["org.ruyaos.Platform1"]),
+        json!(["lifecycle", "lifecycle"]),
+        json!("lifecycle"),
+        json!(null),
+    ] {
+        assert_schema_rejects(&with_platform(bad), "/permissions/platform");
+    }
+}
+
 /// The schema takes exactly the codes the validator takes: 1 to `MAX_EXIT_CODE` in plain digits.
 #[test]
 fn exit_codes_are_the_validators_in_the_schema_too() {
@@ -560,6 +580,14 @@ fn the_schema_states_the_same_limits_as_the_crate() {
     assert_eq!(
         list("/$defs/permissions/properties/removable_media/enum"),
         strs(&REMOVABLE_MEDIA)
+    );
+    assert_eq!(
+        list("/$defs/permissions/properties/platform/items/enum"),
+        strs(&PLATFORM_WORDS)
+    );
+    assert_eq!(
+        at("/$defs/permissions/properties/platform/maxItems"),
+        json!(MAX_PLATFORM_ENTRIES)
     );
 
     // The strict objects' keys.

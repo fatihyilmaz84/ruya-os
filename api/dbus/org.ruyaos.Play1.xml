@@ -152,7 +152,8 @@
                          "different" (installed or kept under another key). Absent for an
                          unsigned package
     permissions     a(sss) (key, words, risk) in the order of 05 §8; key = the vocabulary key with its
-                         value ("network", "input:controllers+keyboard-mouse", "devel"); words = the
+                         value ("network", "input:controllers+keyboard-mouse", "devel",
+                         "platform:lifecycle", one entry per word of permissions.platform); words = the
                          plain-language line in English (the shell may translate by key); risk =
                          "low" | "medium" | "high"
     gate            s    what the tier's ceiling (05 §8) makes of the requests: "allowed" |

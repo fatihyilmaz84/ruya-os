@@ -707,6 +707,54 @@ fn microphone_and_bluetooth_are_not_in_the_vocabulary_either() {
     }
 }
 
+/// ADR-039 amendment 4 (RUY-2365): `permissions.platform` is a list from a closed set.
+#[test]
+fn permissions_platform_is_a_closed_list() {
+    let with = |v: serde_json::Value| {
+        let mut fx = Fx::minimal();
+        fx.manifest["permissions"] = json!({ "platform": v });
+        fx
+    };
+    let words = |fx: &Fx| assert_valid(check(fx)).manifest.permissions.platform;
+    assert_eq!(words(&with(json!(["lifecycle"]))), ["lifecycle"]);
+    // Empty asks for nothing, as leaving it out does.
+    assert!(words(&with(json!([]))).is_empty());
+    assert!(words(&Fx::minimal()).is_empty());
+    for word in ["players", "Lifecycle", "org.ruyaos.Platform1", "talk", ""] {
+        assert_rejected_at(
+            check(&with(json!([word]))),
+            "value.unknown",
+            "/permissions/platform/0",
+        );
+    }
+    assert_rejected_at(
+        check(&with(json!(["lifecycle", "lifecycle"]))),
+        "list.duplicate",
+        "/permissions/platform",
+    );
+    assert_rejected_at(
+        check(&with(json!(vec!["lifecycle"; 17]))),
+        "list.too_long",
+        "/permissions/platform",
+    );
+    for not_a_list in [json!("lifecycle"), json!(null), json!(true), json!({})] {
+        assert_rejected_at(
+            check(&with(not_a_list)),
+            "manifest.type",
+            "/permissions/platform",
+        );
+    }
+    assert_rejected_at(
+        check(&with(json!([1]))),
+        "manifest.type",
+        "/permissions/platform/0",
+    );
+    // It may carry the developer's reason, as any permission does.
+    let mut fx = with(json!(["lifecycle"]));
+    fx.manifest["permissions"]["reasons"] = json!({"platform": {"en": "To pause in time."}});
+    assert_eq!(words(&fx), ["lifecycle"]);
+}
+
 #[test]
 fn unknown_run_key() {
     let mut fx = Fx::minimal();

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 exit-codes exit-codes-windows exitpkg exitwinpkg generation helper lastjob launch launch-windows launchfailjudge libprobe lstate modpath offline parse perms pkgid registry-after registry-cut remove removeapp rollback rom-build rom-door rom-tile romlogjudge rompkg romport romstatejudge romwaitjudge runid running signals sysrunner verify winpkg withid
+# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 exit-codes exit-codes-windows exitpkg exitwinpkg generation helper lastjob launch launch-windows launchfailjudge libprobe lifecycle lifelogjudge lstate modpath offline parse perms pkgid registry-after registry-cut remove removeapp rollback rom-build rom-door rom-tile romlogjudge rompkg romport romstatejudge romwaitjudge runid running signals sysrunner verify winpkg withid
 # Checks ruya-play (org.ruyaos.Play1, RUY-829, the lead's run under RUY-100) inside a running VM,
 # as root. [RUYA_PIN=<digits>] is the PIN of the profile the launch modes sign in (tried after no PIN,
 # before 1234), as for dell-hub-check.sh; it is never printed. The last line, `vm-play-check <mode>: PASS|FAIL`, is
@@ -100,6 +100,12 @@
 #          removed again at the end. Needs chip8, test.ch8.hex and hello-recomp-package.zip (env PLAY_CHIP8,
 #          PLAY_CHIP8_HEX, PLAY_ROMPKG), vm-platform-check.sh and vm-roms-check.sh next to this script; without the
 #          first three it exits 2, SKIPPED
+#   lifecycle RUY-2365 (ADR-039 amendment 4): rom-door's package without requires.rom under its own id (<id>_life).
+#          Build 1 asks for nothing: no [System Bus Policy] line, and the game says "no system bus" or "no Platform
+#          service", never Register. Build 2, the update with permissions.platform ["lifecycle"], installs without an
+#          admin gate and has exactly the door's line; started as a profile it says "Register: ok", and after
+#          Session1.Stop (chip8 --pick waits on the door's card, which nobody answers) "Stopping: saving, N ms left" then
+#          "SaveDone: ok", and it ends as quit. Needs what rom-door needs, and is SKIPPED (exit 2) without it
 #   rom-tile RUY-1994 (ADR-048 A24): rom-door's build 2 under its own id (<id>_romtile), started five times as rom:<id> after
 #          SetPlayWith: no Manage.AccessRequested for it on the bus (busctl monitor of Platform1), every RequestRomAccess
 #          of the launcher ended, five launch records with the ROM, and the port's log has the ROM's sha1 each time. An INFO
@@ -129,6 +135,8 @@
 #          or ruya-pack (env PLAY_CHIP8, PLAY_ROMPKG, PLAY_PACK). remove is removeapp of that id
 #   rompkg host fixtures only: `rompkg <package.zip> <out dir> <id> <chip8> [none|<requires json>]` writes rom-door's
 #          source folder (ldd names the libraries); vm-library-check.sh romlink uses it too
+#   lifelogjudge host fixtures only: `lifelogjudge <log> closed|open` prints PASS or FAIL: <why> for what lifecycle
+#          asserts of the game's log
 #   romlogjudge, romstatejudge, launchfailjudge host fixtures only: `romlogjudge <log> <rom file>`,
 #          `romstatejudge <state.json> <code>` and `launchfailjudge <monitor.log> <app id> <instance> <code>` print PASS
 #          or FAIL: <why> for what rom-door asserts of a port's log, the launcher's status file and Session1's signals;
@@ -690,7 +698,7 @@ asks_network() {
 }
 
 # --- rom-door (RUY-1937, ADR-039 amendment) ----------------------------------------------------------------
-# The one system-bus line a .play can have, from requires.rom alone (ruya_play_trust::PLATFORM_TALK; the host fixtures
+# The one system-bus line a .play can have, from requires.rom or permissions.platform (ruya_play_trust::PLATFORM_TALK; the host fixtures
 # check it against services/ruya-play-trust/tests/golden/permission-grants.txt).
 ROM_DOOR_LINE='[System Bus Policy] org.ruyaos.Platform1=talk'
 # samples/chip8 and the text of its test ROM next to this script, as for vm-platform-check.sh chip8 (RUY-1534).
@@ -784,6 +792,22 @@ rom_log_judge() {
     [ "${line%% *}" = "$sha" ] || { echo "the port's ROM has sha1 ${line%% *}, want $sha"; return 1; }
     want="$(python3 -I -c 'import sys, zlib; rom = open(sys.argv[1], "rb").read(); print("ROM %08x%s: %d bytes" % (zlib.crc32(rom), "0" * 24, len(rom)))' "$2")"
     grep -qxF "$want" "$1" || { echo "the port's log has no '$want': $(tr '\n' ' ' < "$1" | cut -c1-300)"; return 1; }
+}
+
+# life_log_judge <log> closed|open: what the game's log must say in the lifecycle mode. closed: chip8 could not reach
+# Platform1 and never registered. open: it registered, was told Stopping and answered SaveDone, in that order. Prints
+# nothing and returns 0, else the reason.
+life_log_judge() {
+    local said
+    [ -f "$1" ] || { echo "no log at $1"; return 1; }
+    said="$(tr '\n' ' ' < "$1" | cut -c1-300)"
+    if [ "$2" = closed ]; then
+        grep -qE '^(no system bus|no Platform service): ' "$1" && ! grep -q '^Register' "$1" && return 0
+        echo "the game reached Platform1, or did not say it could not: $said"
+        return 1
+    fi
+    awk '/^Register: ok$/ && n == 0 {n = 1} /^Stopping: saving, [0-9]+ ms left$/ && n == 1 {n = 2} /^SaveDone: ok$/ && n == 2 {n = 3} END {exit n != 3}' "$1" \
+        || { echo "want Register: ok, then Stopping, then SaveDone: ok: $said"; return 1; }
 }
 
 # launch_failed_judge <monitor.log> <app id> <instance> <code>: Session1 told why before it told the end (RUY-1972, ADR-060):
@@ -1200,6 +1224,10 @@ if [ "$mode" = romlogjudge ]; then
     out="$(rom_log_judge "${2:?log}" "${3:?rom file}")" && echo "PASS: rom_log_judge" || echo "FAIL: $out"
     exit 0
 fi
+if [ "$mode" = lifelogjudge ]; then
+    out="$(life_log_judge "${2:?log}" "${3:?closed|open}")" && echo "PASS: life_log_judge" || echo "FAIL: $out"
+    exit 0
+fi
 if [ "$mode" = launchfailjudge ]; then
     out="$(launch_failed_judge "${2:?monitor.log}" "${3:?app id}" "${4:?instance}" "${5:?code}" 2>&1)" && echo "PASS: launch_failed_judge" || echo "FAIL: $out"
     exit 0
@@ -1286,9 +1314,9 @@ if [ "$mode" = offline ]; then
     exit $?
 fi
 
-# rom-door, rom-tile and rom-build need the built sample, which the guest cannot build: without it the mode cannot run (exit 2, as
+# rom-door, rom-tile, rom-build and lifecycle need the built sample, which the guest cannot build: without it the mode cannot run (exit 2, as
 # vm-platform-check.sh chip8 says it).
-if [ "$mode" = rom-door ] || [ "$mode" = rom-tile ] || [ "$mode" = rom-build ]; then
+if [ "$mode" = rom-door ] || [ "$mode" = rom-tile ] || [ "$mode" = rom-build ] || [ "$mode" = lifecycle ]; then
     rom_sample_there || exit 2
 fi
 [ "$(id -u)" = 0 ] || { echo "FAIL: run as root"; exit 1; }
@@ -2663,12 +2691,15 @@ fi
 # its own: rom-door makes the test ROM (c8_rom) and answers the request as the shell (answer_once) as chip8 does there.
 platform() { ( . "$(dirname "$0")/vm-platform-check.sh" && "$@" ); }
 
-# rom_door_install <build> <requires> [<key>]: the sample's package (rom_pkg) as build <build> under appid, through incoming/;
-# <requires> is rom_pkg's last argument ("none": the build without requires.rom, "": the sample's own), signed with <key> (ruya-pack keygen in $work). Prints the job's status.
+# rom_door_install <build> <requires> [<key>] [<platform>]: the sample's package (rom_pkg) as build <build> under appid, through incoming/;
+# <requires> is rom_pkg's last argument ("none": the build without requires.rom, "": the sample's own), signed with <key> (ruya-pack keygen in $work),
+# <platform> the JSON list of permissions.platform (none when empty). Prints the job's status.
 rom_door_install() {
     local dir="$work/romdoor-$1" pkg="$work/romdoor-$1.play.zip"
     rom_pkg "$rd_pkg" "$dir" "$appid" "$rd_bin" "$2" || { echo "no-folder"; return; }
-    python3 -I -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p, encoding="utf-8")); m["build"] = int(sys.argv[2]); json.dump(m, open(p, "w", encoding="utf-8"), indent=2)' "$dir/play.json" "$1" \
+    python3 -I -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p, encoding="utf-8")); m["build"] = int(sys.argv[2])
+if sys.argv[3]: m.setdefault("permissions", {})["platform"] = json.loads(sys.argv[3])
+json.dump(m, open(p, "w", encoding="utf-8"), indent=2)' "$dir/play.json" "$1" "${4:-}" \
         || { echo "no-build"; return; }
     "$pack" build "$dir" -o "$pkg" >"$work/romdoor-build.log" 2>&1 || { echo "ruya-pack build: $(tail -n 3 "$work/romdoor-build.log" | tr '\n' ' ')"; return; }
     [ -z "${3:-}" ] || "$pack" sign "$pkg" --key "$work/$3.key" >/dev/null || { echo "ruya-pack sign with key $3"; return; }
@@ -2849,6 +2880,36 @@ rom_door_checks() {
     out="$(launch_failed_judge "$work/signals.log" "play.$appid" "$inst" launch.rom_cancelled 2>&1)" \
         && ok "Session1 said LaunchFailed launch.rom_cancelled directly before AppExited launch-failed" || bad "after the no: $out"
     out="$(rom_state_judge "$failed_json" launch.rom_cancelled 2>&1)" && ok "state.json has launch_failed launch.rom_cancelled" || bad "after the no: $out"
+}
+
+# lifecycle (RUY-2365, ADR-039 amendment 4): see the header. The door's line comes from permissions.platform alone.
+lifecycle_checks() {
+    local rom id sha out bus log failed_json why have
+    rom_door_ready life || return
+
+    echo "--- build 1, asking for nothing: no system bus, the door out of reach"
+    out="$(rom_door_install 1 none)"
+    [ "$out" = ok ] && ok "the game without permissions.platform installs (developer mode)" || { bad "the game without permissions.platform: $out"; return; }
+    bus="$(flatpak info --system --show-permissions "play.$appid" 2>&1 | perm_lines | grep '^\[System Bus Policy\]')"
+    [ -z "$bus" ] && ok "play.$appid has no system-bus line" || bad "play.$appid without permissions.platform has: $bus"
+    start_app "play.$appid" 1 || return
+    rom_end 1 "chip8 without the door ends by itself" || return
+    why="$(life_log_judge "$log" closed)" && ok "no Register without permissions.platform: the door is out of reach" || bad "build 1: $why"
+
+    echo "--- build 2, the update with permissions.platform [lifecycle]: the door's one line, Register, Stopping"
+    out="$(rom_door_install 2 none "" '["lifecycle"]')"
+    [ "$out" = ok ] && ok "the update with permissions.platform installs (developer mode, low risk: no admin gate)" || { bad "the update with permissions.platform: $out"; return; }
+    bus="$(flatpak info --system --show-permissions "play.$appid" 2>&1 | perm_lines | grep '^\[System Bus Policy\]')"
+    [ "$bus" = "$ROM_DOOR_LINE" ] && ok "play.$appid has exactly $ROM_DOOR_LINE" || bad "play.$appid's system-bus lines: '$bus', want '$ROM_DOOR_LINE'"
+    rm -f "$log"
+    start_app "play.$appid" 2 || return
+    have=$((SECONDS + 60))
+    until grep -q '^Register: ' "$log" 2>/dev/null; do
+        [ "$SECONDS" -gt "$have" ] && { bad "the game did not register within 60 s: $(tr '\n' ' ' < "$log" 2>&1 | cut -c1-300)"; return; }
+        sleep 1
+    done
+    stop_wait "play.$appid" 2 "Stop of the registered game" || return
+    why="$(life_log_judge "$log" open)" && ok "Register ok, Stopping reached the game and SaveDone ok" || bad "build 2: $why"
 }
 
 # rom_tile_starts <id> <rom file> <rule>: five starts as rom:<id>, the first to the fifth of play.$appid in the monitor's log:
@@ -3095,6 +3156,12 @@ if [ "$mode" = rom-door ]; then
     rom_door_checks
     bash "$(dirname "$0")/vm-roms-check.sh" clean >/dev/null 2>&1
     finish "vm-play-check rom-door"
+fi
+
+if [ "$mode" = lifecycle ]; then
+    lifecycle_checks
+    bash "$(dirname "$0")/vm-roms-check.sh" clean >/dev/null 2>&1
+    finish "vm-play-check lifecycle"
 fi
 
 if [ "$mode" = rom-tile ]; then

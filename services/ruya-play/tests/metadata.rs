@@ -325,6 +325,28 @@ fn requires_rom_adds_exactly_the_door_talk_line() {
     ));
 }
 
+/// ADR-039 amendment 4 (RUY-2365): a `platform` word writes the same one line as `requires.rom`,
+/// once when a package has both, and nothing without either.
+#[test]
+fn a_platform_word_gives_the_doors_one_line() {
+    let line = "[System Bus Policy]\norg.ruyaos.Platform1=talk\n\n";
+    let mut fx = Fx::minimal();
+    fx.manifest["permissions"] = json!({"platform": []});
+    let (m, a) = assessed(&fx, Tier::Unverified);
+    let without = metadata(&m, &a);
+    assert!(!without.contains("System Bus"), "{without}");
+
+    fx.manifest["permissions"] = json!({"platform": ["lifecycle"]});
+    let (m, a) = assessed(&fx, Tier::Unverified);
+    let with = metadata(&m, &a);
+    assert_eq!(with.replace(line, ""), without);
+    assert_eq!(with.matches(line).count(), 1, "{with}");
+
+    fx.manifest["requires"] = common::fx::rom_requires();
+    let (m, a) = assessed(&fx, Tier::Unverified);
+    assert_eq!(metadata(&m, &a), with);
+}
+
 /// The ROM's own text (its name, system and hashes) and anything a package writes elsewhere never
 /// becomes a bus line: the parser refuses a key of its own inside `requires`, and the line is the
 /// table's constant.

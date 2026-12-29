@@ -154,6 +154,7 @@ fn the_risk_table_is_the_table_of_the_spec() {
             ("realtime", "true", Risk::Low),
             ("devel", "true", Risk::High),
             // ADR-039 amendment (RUY-1937): the ROM door, low (the door still asks the player).
+            ("platform", "lifecycle", Risk::Low),
             ("requires.rom", "", Risk::Low),
         ]
     );

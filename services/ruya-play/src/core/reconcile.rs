@@ -28,7 +28,7 @@ use crate::core::staging::Dir;
 use crate::core::unpack::staging_problem;
 use crate::core::verify;
 use crate::service::commit::TRUST_RECORD_IN_APP;
-use ruya_play_format::limits::{INPUT_MODES, REMOVABLE_MEDIA};
+use ruya_play_format::limits::{INPUT_MODES, PLATFORM_WORDS, REMOVABLE_MEDIA};
 use ruya_play_format::manifest::{parse_manifest, Manifest, Permissions};
 use ruya_play_format::problem::Problems;
 use ruya_play_format::table::TableIndex;
@@ -391,11 +391,30 @@ fn permissions_of(p: Option<&serde_json::Value>) -> Option<Permissions> {
             "gamemode" => out.gamemode = value.as_bool()?,
             "realtime" => out.realtime = value.as_bool()?,
             "devel" => out.devel = value.as_bool()?,
+            "platform" => out.platform = platform_of(value)?,
             "reasons" => {}
             _ => return None,
         }
     }
     Some(out)
+}
+
+/// `permissions.platform` of a committed `play.json`: words of the format's closed list, each once,
+/// in the list's order; `None` for what the format refuses (see [`asks_in`]).
+fn platform_of(value: &serde_json::Value) -> Option<Vec<String>> {
+    let mut words: Vec<&str> = Vec::new();
+    for item in value.as_array()? {
+        let word = item.as_str()?;
+        (PLATFORM_WORDS.contains(&word) && !words.contains(&word)).then_some(())?;
+        words.push(word);
+    }
+    Some(
+        PLATFORM_WORDS
+            .iter()
+            .filter(|w| words.contains(w))
+            .map(|w| w.to_string())
+            .collect(),
+    )
 }
 
 /// Where a committed app's `/app` folder is: `app/play.<id>/current/active/files` below the
