@@ -1,0 +1,9 @@
+#!/usr/bin/sh
+# The bus proxy of every app's sandbox (RUY-2491): Flatpak starts this file in its place
+# (FLATPAK_DBUSPROXY, /usr/lib/systemd/user.conf.d/50-ruyaos-flatpak.conf). A stop sends SIGTERM to
+# the whole scope; the proxy ignores it, so a game keeps its buses while it saves and quits. The
+# proxy ends by itself once its sandbox has (Flatpak's --fd), and SIGKILL still ends it. An ignored
+# signal stays ignored across the exec. ruya-session knows the shell of the first line as sandbox
+# set-up (stop_setup.rs). Held together by scripts/lint-flatpak-global.ps1.
+trap '' TERM
+exec /usr/bin/xdg-dbus-proxy "$@"

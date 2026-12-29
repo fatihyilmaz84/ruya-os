@@ -147,6 +147,9 @@ Item {
             const instance = itemSpy.signalArguments[0][3]
             compare(find("launchPads").startedWith(instance, tc.duck, "p2"), "match", "the run keeps it")
             compare(find("launchPads").padsOf(instance, tc.racer, "p2"), "xbox", "not for another app")
+            compare(prepares()[0].item, rom, "the pads are prepared for the ROM, not its app")
+            compare(find("launchPads").itemOf(instance, tc.duck, "p2"), rom, "and the run keeps it")
+            compare(find("launchPads").itemOf(instance, tc.racer, "p2"), "", "not for another app")
         }
 
         // The app itself is asked about, not the installation its game prefers now.
@@ -307,11 +310,17 @@ Item {
         function test_a_run_is_known_from_its_start() {
             const pads = find("launchPads")
             let between = ""
-            const look = () => between = pads.padsOf("not-named-yet", tc.racer, "p2")
+            let item = ""
+            const look = () => {
+                between = pads.padsOf("not-named-yet", tc.racer, "p2")
+                item = pads.itemOf("not-named-yet", tc.racer, "p2")
+            }
             pads.ready.connect(look)
             const game = run(tc.racer)
             pads.ready.disconnect(look)
             compare(between, "match")
+            compare(item, "flatpak:" + tc.racer)
+            compare(pads.itemOf(game.instance, tc.racer, "p2"), "flatpak:" + tc.racer)
             compare(pads.padsOf("not-named-yet", tc.racer, "p2"), "xbox", "answered: only the instance it named")
             compare(pads.padsOf(game.instance, tc.racer, "p2"), "match")
         }

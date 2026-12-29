@@ -94,7 +94,7 @@ use std::time::{Duration, Instant};
 
 use crate::app_run::{parse_launch_failed, parse_status};
 use crate::follow::{ManagerEvent, Read, Serial, Signal};
-use crate::spawner::{child_name, scope_pattern, ShowUnit, StopBy, UnitEvent};
+use crate::spawner::{child_name, scope_pattern, ShowUnit, UnitEvent};
 use crate::steam_probe::Verdict;
 use ruya_flatpak::scope::{instance_scope, is_app_scope};
 
@@ -170,7 +170,7 @@ enum Stopping {
 /// What the core asks of a run's unit and scopes (`Spawner::stop`, `Spawner::kill`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ask {
-    Stop(StopBy),
+    Stop,
     Kill,
 }
 
@@ -210,8 +210,6 @@ struct Run {
     /// A Stop or Kill whose listing found no scope (RUY-2097): the scope that shows up is asked the
     /// same (`ask_late`).
     late: Option<Ask>,
-    /// The last Stop was the player's or the shell's (`StopBy::Player`).
-    by_player: bool,
     /// See `RunScopes::has_x_server`.
     x_server: bool,
     next_at: Instant,
@@ -381,9 +379,6 @@ impl Run {
 pub struct Sweep {
     pub user: String,
     pub app_id: String,
-    /// The run ended after a Stop of the player: a scope of which nothing runs yet is ended
-    /// without a SIGTERM (`stop_setup`).
-    pub by_player: bool,
     /// The run may have left the files of its private X server (`RunScopes::has_x_server`):
     /// `x11-cleanup` removes them.
     pub x_server: bool,
@@ -539,7 +534,6 @@ impl RunScopes {
                 held: None,
                 commands: 0,
                 late: None,
-                by_player: false,
                 x_server: false,
                 next_at: now,
                 misses: 0,
@@ -706,14 +700,11 @@ impl RunScopes {
 
     /// A Stop or Kill of the run `unit` begins: called before it lists the app's scopes, then
     /// `command_listed`, and `command_done` once it has run.
-    pub fn command(&mut self, unit: &str, ask: Ask) {
+    pub fn command(&mut self, unit: &str) {
         let Some(run) = self.runs.get_mut(unit) else {
             return;
         };
         run.commands += 1;
-        if let Ask::Stop(by) = ask {
-            run.by_player = by == StopBy::Player;
-        }
     }
 
     /// The command of `command` has listed the app's scopes, and `found` one to name. When it found
@@ -781,7 +772,6 @@ impl RunScopes {
             self.sweeps.push(Sweep {
                 user: run.user,
                 app_id: run.app_id,
-                by_player: run.by_player,
                 x_server: run.x_server,
             });
         }
@@ -2019,19 +2009,17 @@ pub(crate) mod tests {
         }
     }
 
-    const PLAYER: Ask = Ask::Stop(StopBy::Player);
-
     /// RUY-2097: the Stop listed the app's scopes a moment before `flatpak run` made its scope, so
     /// it reached the unit alone: the scope is asked the same as soon as a look sees it.
     #[test]
     fn a_scope_that_starts_after_the_stops_listing_is_stopped_when_it_is_seen() {
-        for ask in [PLAYER, Ask::Stop(StopBy::System), Ask::Kill] {
+        for ask in [Ask::Stop, Ask::Kill] {
             let now = t0();
             let mut scopes = RunScopes::new();
             scopes.begin(UNIT, USER, APP, now);
             let mut mgr = FakeManager::new(vec![unit_show(1000, None)]);
             round(&mut scopes, &mut mgr, now);
-            scopes.command(UNIT, ask);
+            scopes.command(UNIT);
             scopes.command_listed(UNIT, ask, false);
             assert_eq!(scopes.command_done(UNIT), None);
             assert!(scopes.take_late().is_empty(), "no scope yet");
@@ -2055,10 +2043,10 @@ pub(crate) mod tests {
     fn a_scope_seen_while_the_stop_lists_is_stopped_at_once() {
         let now = t0();
         let (mut scopes, _) = attached(now);
-        scopes.command(UNIT, PLAYER);
+        scopes.command(UNIT);
         assert!(scopes.take_late().is_empty(), "the listing may name it");
-        scopes.command_listed(UNIT, PLAYER, false);
-        assert_eq!(scopes.take_late(), [late(PLAYER)]);
+        scopes.command_listed(UNIT, Ask::Stop, false);
+        assert_eq!(scopes.take_late(), [late(Ask::Stop)]);
     }
 
     #[test]
@@ -2074,8 +2062,8 @@ pub(crate) mod tests {
                 scopes.begin(UNIT, USER, APP, now);
                 (scopes, FakeManager::new(vec![unit_show(1000, None)]))
             };
-            scopes.command(UNIT, PLAYER);
-            scopes.command_listed(UNIT, PLAYER, true);
+            scopes.command(UNIT);
+            scopes.command_listed(UNIT, Ask::Stop, true);
             if !known {
                 mgr.set(scope_show(SCOPE, 1001, None));
             }
@@ -2094,17 +2082,13 @@ pub(crate) mod tests {
         scopes.begin(UNIT, USER, APP, now);
         let mut mgr = FakeManager::new(vec![unit_show(1000, None)]);
         round(&mut scopes, &mut mgr, now);
-        scopes.command(UNIT, PLAYER);
-        scopes.command_listed(UNIT, PLAYER, false);
-        scopes.command(UNIT, Ask::Kill);
+        scopes.command(UNIT);
+        scopes.command_listed(UNIT, Ask::Stop, false);
+        scopes.command(UNIT);
         assert_eq!(scopes.on_unit_event(exited(143), now), None, "held");
         assert_eq!(scopes.command_done(UNIT), None, "the kill still runs");
         assert_eq!(scopes.command_done(UNIT), Some(exited(143)));
-        let by_player = Sweep {
-            by_player: true,
-            ..sweep()
-        };
-        assert_eq!(scopes.take_sweeps(), [by_player]);
+        assert_eq!(scopes.take_sweeps(), [sweep()]);
         // The relaunch, under the same unit name.
         scopes.begin(UNIT, USER, APP, now);
         mgr.set(unit_show(2000, None));
@@ -2113,8 +2097,8 @@ pub(crate) mod tests {
         assert_eq!(scopes.scope_of(UNIT).as_deref(), Some(SCOPE));
         assert!(scopes.take_late().is_empty(), "nobody stopped this run");
         // Its own stop, at a power off.
-        scopes.command(UNIT, Ask::Stop(StopBy::System));
-        scopes.command_listed(UNIT, Ask::Stop(StopBy::System), true);
+        scopes.command(UNIT);
+        scopes.command_listed(UNIT, Ask::Stop, true);
         assert_eq!(scopes.on_unit_event(exited(0), now), None);
         mgr.gone(SCOPE);
         let at = now + WATCH_EVERY;
@@ -2353,7 +2337,6 @@ pub(crate) mod tests {
 
     fn sweep() -> Sweep {
         Sweep {
-            by_player: false,
             x_server: false,
             user: USER.to_owned(),
             app_id: APP.to_owned(),

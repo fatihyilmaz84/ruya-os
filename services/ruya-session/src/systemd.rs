@@ -86,9 +86,9 @@ use crate::spawner::{
 };
 use crate::spawner::{
     AdoptLister, AudioJob, AudioQueue, DisplayMode, KillOutcome, Listing, ReclaimLedger,
-    ScopeLister, Spawner, StopBy, UnitEvent, PARK_RETRY,
+    ScopeLister, Spawner, UnitEvent, PARK_RETRY,
 };
-use crate::steam_probe::{parse_answer, Verdict, MAX_ANSWER};
+use crate::steam_probe::{has_process, parse_answer, Verdict, MAX_ANSWER};
 use crate::stop_setup::KILLED_EXIT;
 use crate::x11::display_mode_x11;
 use ruya_flatpak::installation_for;
@@ -145,6 +145,7 @@ impl Sink for Gate {
     /// changes nothing.
     fn stop(&self, stop: &Stop) {
         let scopes = app_scopes_of(&stop.user, &stop.app_id).unwrap_or_default();
+        kill_setup(&stop.user, &scopes);
         control_app(
             &stop.user,
             &stop.unit,
@@ -169,10 +170,8 @@ impl Sink for Gate {
             scopes.join(" ")
         );
         match ask {
-            Ask::Stop(by) => {
-                if *by == StopBy::Player {
-                    kill_setup(user, scopes);
-                }
+            Ask::Stop => {
+                kill_setup(user, scopes);
                 match child_command(user, STOP_VERB, app_id, scopes) {
                     Ok(args) => {
                         run_bounded(&args, SYSTEMCTL_LIMIT);
@@ -388,7 +387,7 @@ fn ask(args: &[String], limit: Duration) -> Answer {
 
 /// Ends `scopes` at once when nothing but the sandbox's own set-up runs in them (`stop_setup`,
 /// RUY-2097): the SIGTERM that follows would be lost. Everything else (an app process, a helper that
-/// fails or gives no answer) leaves them for that SIGTERM. Only for a Stop of the player.
+/// fails or gives no answer) leaves them for that SIGTERM.
 fn kill_setup(user: &str, scopes: &[String]) {
     if scopes.is_empty() {
         return;
@@ -455,11 +454,7 @@ impl KillOs for Host {
         }
     }
     fn lives(&self, uid: u32, name: &str) -> bool {
-        let path = app_slice_dir(uid).join(name);
-        match std::fs::read_to_string(path.join("cgroup.events")) {
-            Ok(events) => !events.lines().any(|line| line == "populated 0"),
-            Err(_) => path.exists(),
-        }
+        has_process(&app_slice_dir(uid).join(name))
     }
     fn pause(&self) {
         std::thread::sleep(Duration::from_millis(20));
@@ -475,12 +470,11 @@ fn sweep(sweeps: Vec<Sweep>) {
     for Sweep {
         user,
         app_id,
-        by_player,
         x_server,
     } in sweeps
     {
         if let Some(scopes) = app_scopes_of(&user, &app_id) {
-            sweep_scopes(&user, &app_id, &scopes, by_player);
+            sweep_scopes(&user, &app_id, &scopes);
         }
         if x_server {
             sweep_x_server(&user, &app_id);
@@ -489,10 +483,8 @@ fn sweep(sweeps: Vec<Sweep>) {
 }
 
 /// Stops the scopes that a run of `app_id` left and clears their `failed` state.
-fn sweep_scopes(user: &str, app_id: &str, scopes: &[String], by_player: bool) {
-    if by_player {
-        kill_setup(user, scopes);
-    }
+fn sweep_scopes(user: &str, app_id: &str, scopes: &[String]) {
+    kill_setup(user, scopes);
     match sweep_commands(user, app_id, scopes) {
         Ok(commands) => {
             for args in commands {
@@ -756,7 +748,7 @@ impl SystemdSpawner {
         std::thread::Builder::new()
             .name("systemctl".to_owned())
             .spawn(move || match ask {
-                Ask::Stop(_) => {
+                Ask::Stop => {
                     run_bounded(&stop, SYSTEMCTL_LIMIT);
                 }
                 Ask::Kill => {
@@ -790,7 +782,7 @@ impl SystemdSpawner {
         let failed = format!("cannot start a thread for {unit}");
         let unit = unit.to_owned();
         let gate = self.gate.clone();
-        gate.runs().command(&unit, ask);
+        gate.runs().command(&unit);
         let done = {
             let (gate, unit, user) = (gate.clone(), unit.clone(), user.clone());
             move || {
@@ -810,12 +802,10 @@ impl SystemdSpawner {
                     });
                 };
                 match ask {
-                    Ask::Stop(by) => {
+                    Ask::Stop => {
                         let scopes = app_scopes_of(&user, &app_id).unwrap_or_default();
                         listed(!scopes.is_empty());
-                        if by == StopBy::Player {
-                            kill_setup(&user, &scopes);
-                        }
+                        kill_setup(&user, &scopes);
                         control_app(&user, &unit, &app_id, &scopes, &[STOP_VERB]);
                     }
                     Ask::Kill => {
@@ -989,8 +979,8 @@ impl Spawner for SystemdSpawner {
         Ok(unit)
     }
 
-    fn stop(&self, unit: &str, by: StopBy) -> Result<(), String> {
-        self.systemctl(unit, Ask::Stop(by)).map(|_| ())
+    fn stop(&self, unit: &str) -> Result<(), String> {
+        self.systemctl(unit, Ask::Stop).map(|_| ())
     }
 
     fn kill(&self, unit: &str) -> Result<KillOutcome, String> {

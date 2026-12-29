@@ -776,3 +776,53 @@ fn what_an_earlier_process_left_is_told_from_what_is_out() {
     let (one, two) = (list().unwrap(), list().unwrap());
     assert_ne!(one.unit, two.unit);
 }
+
+/// Woken by the gate's word itself, in the thread that says it: could a launch look at the gate at that moment?
+struct AtTheWord {
+    gate: Arc<Gate>,
+    open: Mutex<Vec<bool>>,
+}
+
+impl std::task::Wake for AtTheWord {
+    fn wake(self: Arc<Self>) {
+        let open = self.gate.state.try_lock().is_ok();
+        self.open.lock().unwrap().push(open);
+    }
+}
+
+/// RUY-2491: a launch that waits for a run sees it gone only once the feed was told so. Seen before, the launch could
+/// tell its own `Started` and `Released` first. The channel wakes its reader inside `try_send`, so no thread's luck is
+/// in this: at the word the gate is still locked, and at its next opening the run is out of it.
+#[test]
+fn a_run_leaves_the_gate_and_is_told_in_one_step() {
+    let (gate, heard) = Gate::new();
+    gate.signed_in("p1");
+    assert_eq!(heard.try_recv(), Ok(Trigger::Active("p1".to_owned())));
+    let place = Place {
+        run: "1".to_owned(),
+        from: ":1.1".to_owned(),
+        profile: "p1".to_owned(),
+        kind: RunKind::Version,
+        app: A.to_owned(),
+    };
+    let run = gate.begin(place, || false).expect("begins");
+    let at_the_word = Arc::new(AtTheWord {
+        gate: gate.clone(),
+        open: Mutex::default(),
+    });
+    let waker = std::task::Waker::from(at_the_word.clone());
+    let mut reader = Box::pin(heard.recv());
+    let mut poll = || {
+        reader
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(&waker))
+    };
+    assert!(poll().is_pending());
+    run.finish(Ended::Cancelled, Vec::new());
+    assert_eq!(*at_the_word.open.lock().unwrap(), [false]);
+    assert!(matches!(
+        poll(),
+        std::task::Poll::Ready(Ok(Trigger::Finished { .. }))
+    ));
+    assert!(gate.state().runs.is_empty());
+}
