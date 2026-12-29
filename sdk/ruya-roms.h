@@ -21,8 +21,8 @@
  * After fork() without exec the child gets -ECHILD. A plugin that carries this library stays in memory after
  * its dlclose, because of that thread.
  * Returns: 0 or more, or a negative errno; then every output pointer is NULL. Free functions take NULL.
- *   -ENOSYS     not on RuyaOS (a PC, Windows), or your manifest lacks
- *               --system-talk-name=org.ruyaos.Platform1: offer your own way to open a file
+ *   -ENOSYS     not on RuyaOS (a PC, Windows), a RuyaOS without the ROM door, or your manifest lacks
+ *               --system-talk-name=org.ruyaos.Platform1: offer your own way to open a file, and do not ask again
  *   -EPERM      the console does not see a sandboxed app of a signed-in player
  *   -ECANCELED  no ROM was given. NOT always a no of the player (a profile switch and a time-out look the
  *               same): never store it, never ask again in a loop

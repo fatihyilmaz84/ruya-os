@@ -54,4 +54,4 @@ build rom-reader samples/rom-reader rom-reader rom-reader samples/rom-reader $ro
 build chip8 samples/chip8 chip8 chip8 samples/chip8 $roms samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h
 # shellcheck disable=SC2046
 build libruya.so sdk all build/libruya.so sdk/Makefile sdk/VERSION sdk/ruya.map $(cd "$root" && ls sdk/ruya-*.c sdk/ruya-*.h)
-build two-players samples/two-players two-players two-players samples/two-players sdk/ruya-input.c sdk/ruya-input.h
+build two-players samples/two-players two-players two-players samples/two-players sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h sdk/ruya-bus.c sdk/ruya-bus.h

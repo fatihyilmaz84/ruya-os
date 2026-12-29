@@ -1,45 +1,15 @@
 /* SPDX-License-Identifier: CC0-1.0 */
 /*
  * ruya-roms against a door that says what the test tells it to (fake-door.h). Each case runs in a process of its
- * own, on a bus of its own, because the library has one connection and one thread for the life of a process; and at
- * its end no fd and no folder may be left. Many cases wait for real time-outs, so they run beside each other.
+ * own, on a bus of its own (door-cases.h), and at its end no fd and no folder may be left.
  *
  *     test-roms [<case>...]     all of them, or those named
  */
 #define _GNU_SOURCE
 #include <dirent.h>
-#include <dlfcn.h>
-#include <limits.h>
-#include <poll.h>
-#include <pthread.h>
-#include <sys/resource.h>
-#include <sys/stat.h>
 
-#include "fake-door.h"
+#include "door-cases.h"
 #include "ruya-roms.h"
-#include "temp-folder.h"
-
-static char folder[PATH_MAX - 256]; /* this case's own; its run/ is XDG_RUNTIME_DIR */
-static struct door *door;
-static int failed;
-static int no_library; /* dlopen finds nothing */
-
-void *__real_dlopen(const char *name, int flags);
-void *__wrap_dlopen(const char *name, int flags);
-void *__wrap_dlopen(const char *name, int flags)
-{
-    return no_library ? NULL : __real_dlopen(name, flags);
-}
-
-#define CHECK(condition, ...)                                                                                          \
-    do {                                                                                                               \
-        if (!(condition)) {                                                                                            \
-            failed++;                                                                                                  \
-            fprintf(stderr, "test-roms: line %d: %s: ", __LINE__, #condition);                                         \
-            fprintf(stderr, __VA_ARGS__);                                                                              \
-            fputc('\n', stderr);                                                                                       \
-        }                                                                                                              \
-    } while (0)
 
 /* ---- Helpers. */
 
@@ -59,20 +29,6 @@ static void rom(int n, const char *id, const char *system, const char *sha1, uin
     snprintf(r->title, sizeof r->title, "Title %.1s", id);
     r->members = members;
 }
-
-static void says(enum method method, const char *word, int times)
-{
-    snprintf(door->on[method].word, sizeof door->on[method].word, "%s", word);
-    door->on[method].times = times;
-}
-
-#define UNTIL(condition)                                                                                               \
-    do {                                                                                                               \
-        int64_t begin_ = ms_now();                                                                                     \
-        while (!(condition) && ms_now() - begin_ < 20000)                                                              \
-            usleep(2000);                                                                                              \
-        CHECK(condition, "not within 20 s");                                                                           \
-    } while (0)
 
 /* The console's answer to the open question. */
 static void give(const char *status, const char *id1, const char *id2)
@@ -186,7 +142,7 @@ static const struct {
 } words[] = {
     {"not-an-app", -EPERM},      {"not-allowed", -EACCES},   {"cancelled", -ECANCELED}, {"not-found", -ENOENT},
     {"unavailable", -ENODEV},    {"invalid-argument", -EINVAL}, {"too-many-fds", -EIO}, {"failed", -EIO},
-    {"a-new-word", -EIO},        {"!AccessDenied", -EPERM},  {"!UnknownMethod", -EIO},
+    {"a-new-word", -EIO},        {"!AccessDenied", -EPERM},  {"!UnknownMethod", -ENOSYS},
 };
 #define WORDS (sizeof words / sizeof words[0])
 
@@ -299,37 +255,10 @@ static void without_libsystemd(void)
     nothing_there("no libsystemd");
 }
 
-/* A bus that takes the connection and ends it: no answer about the service, and no reason to go on for ever. */
-static int slamming; /* the socket that listens */
-static atomic_int slammed;
-
-static void *slam(void *unused)
-{
-    (void)unused;
-    for (;;) {
-        char words[500];
-        int fd = accept(slamming, NULL, NULL);
-        if (fd < 0)
-            return NULL;
-        slammed++;
-        if (read(fd, words, sizeof words) >= 0) /* the client's first words: it takes itself for connected */
-            usleep(20000);
-        close(fd);
-    }
-}
-
 static void a_bus_that_hangs_up(void)
 {
-    struct sockaddr_un at = {.sun_family = AF_UNIX};
-    char address[200];
-    pthread_t thread;
-    int64_t begin = ms_now();
-    snprintf(at.sun_path, sizeof at.sun_path, "%.90s/slam", folder);
-    snprintf(address, sizeof address, "unix:path=%s", at.sun_path);
-    slamming = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    CHECK(bind(slamming, (struct sockaddr *)&at, sizeof at) == 0 && listen(slamming, 8) == 0, "%s", at.sun_path);
-    pthread_create(&thread, NULL, slam, NULL);
-    setenv("DBUS_SYSTEM_BUS_ADDRESS", address, 1);
+    const pthread_t thread = slam_here();
+    const int64_t begin = ms_now();
     end(open_id(ID1), -ENOSYS, "a bus that hangs up");
     CHECK(ms_now() - begin > 400 && ms_now() - begin < 3000, "after %d ms", (int)(ms_now() - begin));
     CHECK(slammed == 3, "%d connections", slammed);
@@ -396,17 +325,6 @@ static void the_service_comes(void)
     CHECK(ruya_roms_wait(ask, 1000) == 0, "it ended before the service came");
     door->do_come = 1;
     end_with(ask, ID1, "the service came after 1 s");
-}
-
-static void restart(int hidden_ms)
-{
-    door->do_leave = 1;
-    UNTIL(!door->do_leave);
-    usleep((useconds_t)hidden_ms * 1000);
-    for (int i = 0; i < METHODS; i++)
-        door->on[i].hang = 0;
-    door->do_come = 1;
-    UNTIL(!door->do_come);
 }
 
 static void restart_in_the_list(void)
@@ -1020,81 +938,6 @@ static void files_that_cannot_be(void)
     end_with(open_id(ID1), ID1, "a file");
 }
 
-/* Long waits in a few seconds: with `fast` each wait of the library's thread is a hundredth of
- * what it asked for, and its clock goes on by the rest. */
-static atomic_int fast;
-static atomic_llong ahead_ms;
-static atomic_int bus_fd; /* the library's connection, from its last wait */
-
-/* The thread's clock alone goes ahead: the test's own waits stay real. `freeze_at` n: at the n-th thing the thread does
- * from now on (into and out of its wait, reading its eventfd, before and after each look at the clock) the process is
- * as if frozen, for longer than any deadline. `busy_ms`: each round of the thread's loop has so much work. */
-#define FREEZE_MS 700000
-static _Thread_local int library;
-static atomic_int freeze_at, busy_ms;
-static _Atomic(const char *) froze_at;
-
-static void point(const char *what)
-{
-    if (library && freeze_at > 0 && atomic_fetch_sub(&freeze_at, 1) == 1) {
-        ahead_ms += FREEZE_MS;
-        froze_at = what;
-    }
-}
-
-int __real_poll(struct pollfd *fds, nfds_t n, int ms);
-int __real_clock_gettime(clockid_t clock, struct timespec *t);
-
-int __wrap_poll(struct pollfd *fds, nfds_t n, int ms)
-{
-    const int shorter = fast && ms > 0;
-    int r;
-    if (n == 2) {
-        bus_fd = fds[1].fd;
-        library = 1;
-    }
-    point("into the wait");
-    r = __real_poll(fds, n, shorter ? ms / 100 : ms);
-    if (shorter && r == 0)
-        ahead_ms += ms;
-    point("out of the wait");
-    return r;
-}
-
-int __wrap_clock_gettime(clockid_t clock, struct timespec *t)
-{
-    int r;
-    point("before a look at the clock");
-    r = __real_clock_gettime(clock, t);
-    if (library) {
-        t->tv_sec += ahead_ms / 1000;
-        t->tv_nsec += ahead_ms % 1000 * 1000000;
-        if (t->tv_nsec >= 1000000000) {
-            t->tv_nsec -= 1000000000;
-            t->tv_sec++;
-        }
-    }
-    point("after a look at the clock");
-    return r;
-}
-
-/* With `cut` the connection dies at the first thing the library's thread does after a wait: it reads its eventfd. */
-static atomic_int cut;
-
-ssize_t __real_read(int fd, void *to, size_t n);
-ssize_t __wrap_read(int fd, void *to, size_t n);
-ssize_t __wrap_read(int fd, void *to, size_t n)
-{
-    ssize_t r = __real_read(fd, to, n);
-    if (r == sizeof(uint64_t) && atomic_exchange(&cut, 0))
-        shutdown(bus_fd, SHUT_RDWR);
-    if (library) {
-        ahead_ms += busy_ms;
-        point("at its eventfd");
-    }
-    return r;
-}
-
 /* With `arriving` 1 the library's thread stops at the next file of an answer (then it is 2) until this is 0. */
 static atomic_int arriving;
 
@@ -1107,17 +950,6 @@ int __wrap_fstat(int fd, struct stat *st)
     while (arriving)
         usleep(1000);
     return __real_fstat(fd, st);
-}
-
-/* Room for so many open files; what it was before. */
-static struct rlimit room_for(rlim_t files)
-{
-    struct rlimit before, low;
-    getrlimit(RLIMIT_NOFILE, &before);
-    low = before;
-    low.rlim_cur = files;
-    setrlimit(RLIMIT_NOFILE, &low);
-    return before;
 }
 
 /* An answer with too many files ends the connection. */
@@ -1373,6 +1205,39 @@ static void frozen_anywhere(void)
     end_with(ask, ID1, "after thirty freezes");
 }
 
+/* Nothing is asked, the service is away, and the process is frozen before it is back: the next ask still waits for it. */
+static void frozen_while_the_service_is_away(void)
+{
+    ruya_roms_ask *ask;
+    rom(0, ID1, "snes", SHA_A, 1);
+    end_with(open_id(ID1), ID1, "before");
+    door->do_leave = 1;
+    UNTIL(!door->do_leave);
+    usleep(300000);
+    freeze_at = 1;
+    ask = open_id(ID1);
+    UNTIL(freeze_at <= 0);
+    CHECK(ruya_roms_wait(ask, 1000) == 0, "frozen %s: it ended with %d", froze_at, ruya_roms_poll(ask));
+    door->do_come = 1;
+    end_with(ask, ID1, "the service came back after the freeze");
+}
+
+/* Time in which nothing is asked counts for the pace: after a rest six calls go at once again. */
+static void a_rest(void)
+{
+    ruya_roms_ask *asks[6];
+    const int64_t *at = door->on[OPEN_ROM].at;
+    rom(0, ID1, "snes", SHA_A, 1);
+    for (int turn = 0; turn < 2; turn++) {
+        for (int i = 0; i < 6; i++)
+            asks[i] = open_id(ID1);
+        for (int i = 0; i < 6; i++)
+            end_with(asks[i], ID1, "one of six");
+        CHECK(at[turn * 6 + 5] - at[turn * 6] < 500, "six calls took %d ms", (int)(at[turn * 6 + 5] - at[turn * 6]));
+        usleep(turn ? 0 : 4500000);
+    }
+}
+
 /* A thread that is always late is not frozen: its deadlines end. */
 static void late_is_not_frozen(void)
 {
@@ -1497,14 +1362,10 @@ static void in_a_child(void)
 
 /* ---- The runner. */
 
-static const struct test {
-    const char *name;
-    void (*run)(void);
-    int come; /* the service is there from the start */
-} tests[] = {
-#define TEST(name) {#name, name, 1}
+static const struct test tests[] = {
     {"frozen", frozen, 1}, /* the longest first */
     TEST(no_answer), TEST(busy_for_ever), TEST(frozen_time_does_not_count), TEST(frozen_anywhere), TEST(late_is_not_frozen),
+    TEST(frozen_while_the_service_is_away), TEST(a_rest),
     TEST(the_service_stays_away), TEST(started_never),
     TEST(freed), TEST(words_of_list), TEST(words_of_request), TEST(words_of_open), TEST(words_of_the_answer),
     TEST(busy_then_ok), TEST(pace), TEST(without_libsystemd), TEST(without_a_bus), TEST(a_bus_that_hangs_up), TEST(in_a_plugin), {"without_the_service", without_the_service, 0},
@@ -1518,79 +1379,15 @@ static const struct test {
     TEST(freed_as_it_arrives), TEST(copies_away), TEST(no_fd_free),
     TEST(the_player_never_answers), TEST(a_list_without_an_end), TEST(signals_stay_with_the_game), TEST(poll_is_quick), TEST(in_a_child),
 };
-#define TESTS (sizeof tests / sizeof tests[0])
-#define BESIDE 8
-#define LONGEST_S 100
 
-static void run_test(const struct test *test, const char *in)
+static void nothing_left(void)
 {
-    char run[PATH_MAX];
-    snprintf(folder, sizeof folder, "%s/%.60s", in, test->name);
-    snprintf(run, sizeof run, "%s/run", folder);
-    if (mkdir(folder, 0700) < 0 || mkdir(run, 0700) < 0) {
-        perror(folder);
-        exit(1);
-    }
-    setenv("XDG_RUNTIME_DIR", run, 1);
-    alarm(LONGEST_S);
-    door = start_door(folder, test->come);
-    test->run();
     ROM_FDS(0);
     CHECK(folders() == 0, "%d folders are left", folders());
-    exit(failed != 0);
-}
-
-static int asked_for(const char *name, char **names)
-{
-    if (!*names)
-        return 1;
-    for (; *names; names++)
-        if (strcmp(*names, name) == 0)
-            return 1;
-    return 0;
-}
-
-static char **only;
-
-static void run_all(const char *in)
-{
-    pid_t pids[TESTS] = {0};
-    size_t next = 0;
-    int now = 0, ran = 0, bad = 0;
-    while (next < TESTS || now > 0) {
-        int status;
-        pid_t pid;
-        if (next < TESTS && now < BESIDE) {
-            if (asked_for(tests[next].name, only)) {
-                if ((pids[next] = fork()) == 0)
-                    run_test(&tests[next], in);
-                now++;
-                ran++;
-            }
-            next++;
-            continue;
-        }
-        pid = wait(&status);
-        for (size_t i = 0; i < TESTS; i++)
-            if (pids[i] == pid && pid > 0) {
-                now--;
-                if (status != 0) {
-                    bad++;
-                    fprintf(stderr, "test-roms: FAILED: %s (%s %d)\n", tests[i].name, WIFSIGNALED(status) ? "signal" : "exit",
-                            WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
-                }
-            }
-    }
-    if (bad || !ran) {
-        fprintf(stderr, "test-roms: %d of %d cases FAILED\n", bad, ran);
-        exit(1);
-    }
-    printf("test-roms: ok (%d cases)\n", ran);
 }
 
 int main(int argc, char **argv)
 {
     (void)argc;
-    only = argv + 1;
-    return in_temp_folder("roms", run_all);
+    return run_cases("roms", tests, sizeof tests / sizeof tests[0], nothing_left, argv + 1);
 }

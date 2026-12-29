@@ -81,7 +81,7 @@ Copy [`ruya-input.h` and `ruya-input.c`](../../sdk/README.md) into your game, or
 - **Keep a player's place** when their controller is removed, and give it back to the controller with the same seat. With 0 you cannot know whose controller came back: it takes the first place without a controller, also a kept one.
 - **A seat is a label, not a person and not proof.** Any program of the player can make a controller that says "player 1", so two controllers can say the same seat: let the player who has the place keep it. Do not use the seat for saves, names or rights.
 - **No "press A to join".** On RuyaOS a controller that appears is a player who joined, and one that is removed is a player who left ([when that happens](#what-your-game-sees-a-virtual-pad-of-its-own)).
-- **"Controller away" is only visible for a removed controller.** On RuyaOS one that ran flat stays in your game and is silent, and SDL cannot tell you so. The console can: `away` in [Who is playing](players.md) *(experimental, RUY-2362)*, which also has each player's colour. The sample below does not ask it.
+- **"Controller away" is only visible for a removed controller.** On RuyaOS one that ran flat stays in your game and is silent, and SDL cannot tell you so. The console can: `away` in [Who is playing](players.md#quick-start) *(experimental, RUY-2362)*, which also has each player's colour and tells you when another person has a seat. The sample below asks it.
 
 [`samples/two-players`](../../samples/two-players/README.md) does all of it, for one to four players:
 

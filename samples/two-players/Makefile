@@ -5,22 +5,29 @@ PREFIX ?= /app
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -Wall -Wextra
 
-# The input library, built from the SDK. A game of your own has its two files beside its own, or links libruya.
+# The parts of the SDK it uses. A game of your own has these files beside its own, or links libruya.
 SDK ?= ../../sdk
+PARTS = $(SDK)/ruya-input.c $(SDK)/ruya-players.c $(SDK)/ruya-bus.c
+HEADERS = $(SDK)/ruya-input.h $(SDK)/ruya-players.h
 CFLAGS += -I$(SDK) $(shell pkg-config --cflags sdl3)
 LIBS = $(shell pkg-config --libs sdl3)
 
 all: two-players
 
-two-players: src/main.c $(SDK)/ruya-input.c $(SDK)/ruya-input.h
+two-players: src/main.c $(PARTS) $(HEADERS) $(SDK)/ruya-bus.h
 >$(CC) $(CFLAGS) -o $@ $(filter %.c,$^) $(LIBS)
 
 # The whole program without a screen, with controllers that SDL makes itself (tests/test-players.c). It is built from
-# the source without the library: the test says which seat each controller has.
-test: tests/test-players.c src/main.c $(SDK)/ruya-input.h two-players
+# the source without the library: the test says which seat each controller has and who sits where.
+test-window: tests/test-players.c src/main.c $(HEADERS)
 >$(CC) $(CFLAGS) -D_GNU_SOURCE -Wl,--wrap=SDL_Delay -Wl,--wrap=SDL_OpenGamepad -Wl,--wrap=SDL_RenderDebugText -Wl,--wrap=SDL_RenderDebugTextFormat -o test-players $< $(LIBS)
 >./test-players
 >rm -f test-players
+
+# That, and then the real library: the game with no service at all, and against the developer mock on a private bus
+# (tests/run.sh).
+test: test-window two-players
+>sh tests/run.sh
 
 install: two-players
 >install -Dm755 two-players $(DESTDIR)$(PREFIX)/bin/two-players
@@ -31,4 +38,4 @@ install: two-players
 clean:
 >rm -f two-players test-players
 
-.PHONY: all test install clean
+.PHONY: all test test-window install clean
