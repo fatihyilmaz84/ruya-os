@@ -33,9 +33,10 @@
 /* A connection that ends before the bus answered anything, or that was lost: so many in a row, with a pause. */
 #define MAX_CONNECTS 3
 #define CONNECT_PAUSE_MS 250
+#define BEGIN_PAUSE_MS 1000 /* before the thread is started again, when it could not start */
 #define MAX_LOSSES 2 /* a call whose answer was lost with the connection is sent again so often */
 /* The console takes 10 calls at once from a game, then 2 a second, and SaveDone is one of them. So this
- * library takes less: 6 at once, then one every 700 ms. */
+ * library takes less: 6 at once, then one every 700 ms. What is left is for an urgent call, which SaveDone is. */
 #define CALL_COSTS_MS 700
 #define CREDIT_MS (6 * CALL_COSTS_MS)
 /* While a deadline is set the thread looks at the clock at least this often, and of a look that came later only this
@@ -125,7 +126,7 @@ int64_t ruya_bus_clock(void)
 
 /* The time of every deadline. It stands still but for `time_passed`, so wherever in its loop the thread is frozen, no
  * deadline is over before the messages that came meanwhile are read. */
-static int64_t now(void)
+int64_t ruya_bus_ran(void)
 {
     return ran;
 }
@@ -244,6 +245,26 @@ int ruya_bus_post(ruya_bus_step *step, void (*fn)(void *arg), void *arg)
     return r;
 }
 
+int ruya_bus_begin(ruya_bus_beginning *beginning, void (*fn)(void *arg))
+{
+    int start, r;
+    ruya_bus_lock();
+    start = !beginning->begun && ruya_bus_clock() >= beginning->at;
+    beginning->begun |= start;
+    r = beginning->begun ? 0 : -EAGAIN;
+    ruya_bus_unlock();
+    if (!start)
+        return r;
+    r = ruya_bus_post(&beginning->step, fn, NULL);
+    if (r < 0) { /* no memory or no fd, which may pass */
+        ruya_bus_lock();
+        beginning->begun = 0;
+        beginning->at = ruya_bus_clock() + BEGIN_PAUSE_MS;
+        ruya_bus_unlock();
+    }
+    return r;
+}
+
 /* ---- Status words. The one table (ruya-roms.h, docs/developers/roms.md). */
 
 int ruya_bus_status(const char *status)
@@ -342,8 +363,8 @@ static void again(ruya_bus_call *call, int err)
 {
     const int64_t pause = call->tries == 0 ? 500 : call->tries == 1 ? 1000 : 2000;
     if (call->tries == 0)
-        call->busy_since = now();
-    if (call->once || now() + pause > call->busy_since + BUSY_MS) {
+        call->busy_since = ruya_bus_ran();
+    if (call->once || ruya_bus_ran() + pause > call->busy_since + BUSY_MS) {
         answer(call, err, NULL);
         return;
     }
@@ -351,7 +372,7 @@ static void again(ruya_bus_call *call, int err)
         sd.slot_unref(call->slot);
     call->slot = NULL;
     call->tries++;
-    call->at = now() + pause;
+    call->at = ruya_bus_ran() + pause;
     call->state = PAUSED;
 }
 
@@ -366,7 +387,7 @@ static int on_reply(sd_bus_message *m, void *arg, void *unused)
     if (name && (strcmp(name, DBUS ".Error.NoReply") == 0 || strcmp(name, DBUS ".Error.Disconnected") == 0)) {
         sd.slot_unref(call->slot);
         call->slot = NULL;
-        call->at = now() + LEAVING_MS;
+        call->at = ruya_bus_ran() + LEAVING_MS;
         return 0;
     }
     call->state = ANSWERED;
@@ -410,7 +431,7 @@ static void send(ruya_bus_call *call)
         return;
     }
     call->state = SENT;
-    call->at = now() + REPLY_MS;
+    call->at = ruya_bus_ran() + REPLY_MS;
 }
 
 /* ---- The service: there or not. */
@@ -442,7 +463,7 @@ static void set_owner(const char *name)
     ready = connected_once = 1;
     attempts = 0;
     snprintf(owner, sizeof owner, "%s", name);
-    gone_at = now();
+    gone_at = ruya_bus_ran();
     if (owner[0])
         seen = 1;
     ruya_bus_say(owner[0] ? "the console's service is there (%s)" : "the console's service is not there%s", owner);
@@ -650,7 +671,7 @@ static void connection_lost(int err)
             call->state = QUEUED;
         }
     }
-    connect_at = now() + CONNECT_PAUSE_MS;
+    connect_at = ruya_bus_ran() + CONNECT_PAUSE_MS;
     if (++attempts >= MAX_CONNECTS)
         give_up(connected_once ? -EIO : -ENOSYS);
 }
@@ -683,7 +704,7 @@ void ruya_bus_later(ruya_bus_timer *timer, int64_t ms, void (*fn)(void *arg), vo
     ruya_bus_never(timer);
     timer->fn = fn;
     timer->arg = arg;
-    timer->at = now() + ms;
+    timer->at = ruya_bus_ran() + ms;
     timer->on = 1;
     timer->next = timers;
     timers = timer;
@@ -713,7 +734,7 @@ static void run_due(void)
     ruya_bus_call *call;
 again:
     for (call = calls; call; call = call->next)
-        if (call->at <= now()) {
+        if (call->at <= ruya_bus_ran()) {
             if (call->state == PAUSED) {
                 call->state = QUEUED;
             } else if (call->state == SENT) {
@@ -723,7 +744,7 @@ again:
             }
         }
     for (timer = timers; timer; timer = timer->next)
-        if (timer->at <= now()) {
+        if (timer->at <= ruya_bus_ran()) {
             ruya_bus_never(timer);
             timer->fn(timer->arg);
             goto again;
@@ -736,11 +757,11 @@ static void send_waiting(void)
     ruya_bus_call *call;
     int r;
     if (!bus) {
-        if (!needs_bus() || now() < connect_at)
+        if (!needs_bus() || ruya_bus_ran() < connect_at)
             return;
         r = connect_bus();
         if (r < 0 && lost && r != -EMFILE && ++attempts < MAX_CONNECTS)
-            connect_at = now() + CONNECT_PAUSE_MS;
+            connect_at = ruya_bus_ran() + CONNECT_PAUSE_MS;
         else if (r < 0)
             give_up(r);
         return;
@@ -748,17 +769,17 @@ static void send_waiting(void)
     if (!ready || unusable || !first_call(QUEUED))
         return;
     if (!owner[0]) {
-        if (now() >= back_until())
+        if (ruya_bus_ran() >= back_until())
             end_waiting(seen ? -EIO : -ENOSYS);
         return;
     }
-    credit += now() - credit_at;
-    credit_at = now();
+    credit += ruya_bus_ran() - credit_at;
+    credit_at = ruya_bus_ran();
     if (credit > CREDIT_MS)
         credit = CREDIT_MS;
 again:
-    for (call = calls; call && credit >= CALL_COSTS_MS && !unusable; call = call->next)
-        if (may_be_sent(call)) {
+    for (call = calls; call && !unusable; call = call->next)
+        if (may_be_sent(call) && (credit >= CALL_COSTS_MS || call->urgent)) {
             credit -= CALL_COSTS_MS;
             send(call); /* which may change the list */
             goto again;
@@ -770,7 +791,7 @@ static int64_t next_due(void)
 {
     int64_t due = !bus && needs_bus() ? connect_at : INT64_MAX;
     /* A deadline also while no call waits: the next one may come when the process was frozen meanwhile. */
-    if (ready && !owner[0] && now() < back_until())
+    if (ready && !owner[0] && ruya_bus_ran() < back_until())
         due = back_until();
     for (ruya_bus_timer *timer = timers; timer; timer = timer->next)
         if (timer->at < due)
@@ -789,7 +810,7 @@ static int64_t next_due(void)
     }
     if (due == INT64_MAX)
         return -1;
-    due -= now();
+    due -= ruya_bus_ran();
     return due < 0 ? 0 : due > LOOK_EVERY_MS ? LOOK_EVERY_MS : due;
 }
 

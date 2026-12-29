@@ -46,6 +46,15 @@ typedef struct ruya_bus_step {
 } ruya_bus_step;
 int ruya_bus_post(ruya_bus_step *step, void (*fn)(void *arg), void *arg);
 
+/* A part's beginning, all zero at first: fn(NULL) on the thread, once, from the first call that can start the thread.
+ * After one that cannot, the next try is a second later. 0 when it is posted, now or before; else a negative errno. */
+typedef struct ruya_bus_beginning {
+    int begun;
+    int64_t at;
+    ruya_bus_step step;
+} ruya_bus_beginning;
+int ruya_bus_begin(ruya_bus_beginning *beginning, void (*fn)(void *arg));
+
 /* The one lock of what a part shows the game. The thread holds it for a few assignments, never across a call
  * to the console or a file. */
 void ruya_bus_lock(void);
@@ -77,6 +86,7 @@ typedef struct ruya_bus_call {
     void (*answered)(void *arg, int err, sd_bus_message *m);
     void *arg;
     int fds;  /* the answer brings fds: with too many of them the answer is -EMFILE */
+    int urgent; /* it does not wait for this library's pace: for SaveDone, once per stop */
     int once; /* "busy" is the answer from now on: nobody waits for this call any more */
     /* The bus's own. */
     int state, tries;
@@ -92,6 +102,9 @@ void ruya_bus_drop(ruya_bus_call *call);
 /* 1 from ruya_bus_ask until `answered` or a drop; ruya_bus_sent: 1 while its answer is awaited. */
 int ruya_bus_busy(const ruya_bus_call *call);
 int ruya_bus_sent(const ruya_bus_call *call);
+
+/* Milliseconds that this process ran: what every deadline counts, also those of ruya_bus_later. */
+int64_t ruya_bus_ran(void);
 
 /* fn(arg) once, after `ms`. Setting it again replaces it. */
 typedef struct ruya_bus_timer {

@@ -223,7 +223,8 @@
       <annotation name="org.ruyaos.Since" value="0"/>
     </signal>
 
-    <!-- The instance is in front again. `frozen_ms` is how long it was frozen, 0 if it was not. -->
+    <!-- The instance runs as usual again, after a freeze or a Background. `frozen_ms` is how long
+         that lasted, also for a Background, in which it ran. -->
     <signal name="Resume">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>

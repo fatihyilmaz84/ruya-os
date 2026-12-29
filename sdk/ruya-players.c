@@ -36,8 +36,6 @@ static void alone(ruya_players *players, uint32_t revision, int source)
 
 /* Under the bus's lock. */
 static ruya_players shown; /* what the games' threads read; only the library's thread changes it */
-static int begun;          /* the thread was told to ask */
-static int64_t begin_at;   /* it could not start: not again before this time */
 
 /* The thread's own. */
 static ruya_players next;
@@ -287,8 +285,8 @@ static void begin(void *unused)
 
 int ruya_players_update(ruya_players *players)
 {
-    static ruya_bus_step step;
-    int start, news;
+    static ruya_bus_beginning beginning;
+    int news;
     if (!players)
         return -EINVAL;
     if (ruya_bus_forked()) { /* the lock may be held for ever */
@@ -302,15 +300,8 @@ int ruya_players_update(ruya_players *players)
     news = players->revision != shown.revision;
     if (news)
         *players = shown;
-    start = !begun && ruya_bus_clock() >= begin_at;
-    begun |= start;
     ruya_bus_unlock();
-    if (start && ruya_bus_post(&step, begin, NULL) < 0) { /* no memory or no fd, which may pass */
-        ruya_bus_lock();
-        begun = 0;
-        begin_at = ruya_bus_clock() + FIRST_RETRY_MS;
-        ruya_bus_unlock();
-    }
+    ruya_bus_begin(&beginning, begin);
     return news;
 }
 #else
