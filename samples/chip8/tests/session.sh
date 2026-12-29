@@ -74,8 +74,8 @@ finish() {
 }
 
 # settle: the console answers one app instance a burst of 10 calls, then 2 a second (rate-limited
-# after that, as a flood would be). A run of the player makes 3 to 5 calls (Register,
-# RequestRomAccess, ListRoms, OpenRom, SaveDone), so each waits for the calls it spent.
+# after that, as a flood would be; ruya-roms asks again, chip8's own Register does not). A run of the player
+# makes 3 to 6 calls (Register, ListRoms, RequestRomAccess, OpenRom, SaveDone), so each waits for what it spent.
 settle() {
     sleep 2.5
 }
@@ -119,7 +119,7 @@ cp "$here/tests/scenario.json" "$work/scenario.json"
 # 1. No service on the bus: it says so and leaves, exit 0, with nothing saved.
 "$player" --headless 5 > "$work/alone.log" 2>&1 || fail "the player failed with no service"
 has alone.log "no Platform service: running without lifecycle events"
-has alone.log "chip8: The console's game service is not running, so there is no game to play."
+has alone.log "chip8: There is no console to ask for a game, so there is nothing to play."
 [ ! -e "$XDG_DATA_HOME/states" ] || fail "it saved with no ROM"
 
 # 2. The mock on the bus. A pick the player answers "only this time": the ROM runs 60 frames and the
@@ -254,29 +254,27 @@ settle
 RUYA_MOCK_APP=other "$player" --held --headless 5 > "$work/none.log" 2>&1 || fail "the player failed holding nothing"
 has none.log "chip8: No CHIP-8 game was given to this app."
 
-# 10b. Started by the console without a ROM (no mode; the mock's Launch with no ROM): the console
-# never sends HeldChanged, so the player waits its bound (5 s), then asks the player, who says no.
+# 10b. Started by the console without a ROM (no mode; the mock's Launch with no ROM, after the player's first
+# calls): the player is asked, and says no.
 settle
 RUYA_MOCK_APP=other "$player" --headless 5 > "$work/default.log" 2>&1 &
 player_pid=$!
-wait_for default.log "waiting up to 5 s for the console to give one"
+wait_for default.log "Register: ok"
 launch other ""
 answer deny --app org.example.Other
 finish default.log
-has default.log "chip8: No CHIP-8 game was given to this app."
 has default.log "chip8: No game was chosen, so there is nothing to play."
 lacks default.log "ROM c8"
 "$mock" fire ended 0 --app other > /dev/null 2>> "$work/mock.log" || fail "Fire ended (other) failed"
 
-# 10c. Started by the console with a ROM that it grants late: the first ListRoms holds nothing, the
-# mock's Launch binds the ROM afterwards and the console sends HeldChanged; the player reads the
-# list again on the signal and plays, without asking the player (no request is waiting). The
-# player's earlier picks end first (Fire ended), so it holds nothing when it starts.
+# 10c. Started by the console with a ROM that it grants late: the mock's Launch binds the ROM after the
+# player's first calls, and it plays without anybody answering a request. The player's earlier picks end
+# first (Fire ended), so it holds nothing when it starts.
 "$mock" fire ended 0 > /dev/null 2>> "$work/mock.log" || fail "Fire ended (player) failed"
 settle
 "$player" --headless 60 > "$work/late.log" 2>&1 &
 player_pid=$!
-wait_for late.log "waiting up to 5 s for the console to give one"
+wait_for late.log "Register: ok"
 launch player "$test_id"
 wait_for late.log "ROM $test_id: 418 bytes"
 finish late.log

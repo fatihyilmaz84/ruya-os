@@ -4,31 +4,32 @@ One small C library that a game carries itself (ADR-072): the console never prov
 
 ## The parts
 
-Each part is one header and one source file, named `ruya-<part>`. Copy those two into your game, or build the whole library and link it. Every call is described in its header.
+Each part is one header and one source file, named `ruya-<part>`. Copy those two into your game (a part that talks to the console also needs `ruya-bus.c` and `ruya-bus.h`, which are internal), or build the whole library and link it. Every call is described in its header.
 
 | Part | What it does | Guide |
 |---|---|---|
 | [`ruya-saves`](ruya-saves.h) | Save games and save states, whole or not at all, also when the power goes; no bus call, works the same off the console. Linux, C11, no dependency | [Saves and data](../docs/developers/saves-and-data.md) |
-| [`ruya-rom-set`](ruya-rom-set.h) | The fds of `OpenRom` as a folder an emulator core opens by path (cue, m3u, gdi). Linux, libc only | [ROMs](../docs/developers/roms.md#opening-a-set-by-path) |
+| [`ruya-roms`](ruya-roms.h), with `ruya-bus` | The player's ROMs: the one your app was started with, a pick, one game by its SHA-1s, a list, or a file by its path; each as fds and as a path an emulator core opens (cue, m3u, gdi). Linux with threads, libsystemd loaded at run time; on Windows only a file by its path | [ROMs](../docs/developers/roms.md#quick-start) |
 
 Samples that use them: [hello-game](../samples/hello-game/README.md) (one save slot), [chip8](../samples/chip8/README.md) (a save state per ROM), [rom-reader](../samples/rom-reader/README.md) (ROMs).
 
 ## The rules of every part
 
-- Names start with `ruya_<part>_` (`ruya-rom-set`'s calls are `ruya_rom_`). The library exports `ruya_*` and nothing else.
+- Names start with `ruya_<part>_`; the exception is what `ruya-roms` calls a ROM: the types `ruya_rom` and `ruya_rom_info`. The library exports `ruya_*` and nothing else.
 - C11 and plain C types.
 - A call that can fail returns 0 or more on success (the header says what 1 means), a negative errno on failure: test `< 0`. After an error every output pointer is NULL (a path buffer is the empty string).
-- No callbacks: a game reads a snapshot with a revision, or asks for a result.
+- No callbacks: a game reads a snapshot with a revision, or asks for a result (start, poll once per frame, take).
 - A call that waits says so in its header.
 - The library holds no right and no secret: every rule stays in the console's service.
-- Off the console a part answers harmlessly, and never keeps a game from starting: saves work, a ROM can come from a path, there is one "Player 1", the seat is 0. libsystemd is loaded at run time by the parts that need it (none yet); without it they answer "not on RuyaOS". Outside Flatpak set `XDG_DATA_HOME` to your game's own folder, or two games share `saves/main`.
-- The door parts and `ruya-input` also compile on Windows and answer "not on RuyaOS"; `ruya-saves` is Linux only for now. Both parts build on Linux only today.
+- Off the console a part answers harmlessly, and never keeps a game from starting: saves work, a ROM can come from a path, there is one "Player 1", the seat is 0. libsystemd is loaded at run time by the parts that need it (`ruya-roms`); without it they answer "not on RuyaOS" (`-ENOSYS`). Outside Flatpak set `XDG_DATA_HOME` to your game's own folder, or two games share `saves/main`.
+- The door parts and `ruya-input` also compile on Windows and answer "not on RuyaOS"; `ruya-saves` is Linux only for now.
 
 ## Build and test
 
 ```sh
 make          # build/libruya.so.<version> (soname libruya.so.0) and build/libruya.a
-make test     # Linux, a C and a C++ compiler, binutils and Python 3
+make test     # Linux, a C and a C++ compiler, binutils, Python 3, dbus-daemon and libsystemd.so.0
+make windows  # build/test-roms-path.exe with mingw-w64: the parts that compile on Windows, and their test
 ```
 
 Simplest: link `build/libruya.a` with `-Isdk`. If you link the `.so`, install it into `/app/lib` yourself, or your Flatpak will not start.
@@ -39,7 +40,9 @@ Simplest: link `build/libruya.a` with `-Isdk`. If you link the `.so`, install it
 |---|---|
 | `tests/test-saves.c` | Stands between `ruya-saves` and every system call, and ends the process, or lets the call fail, at each of them in turn; `tests/check-calls.sh` fails on a call it does not see |
 | `tests/run-cases.py`, `tests/case-tool.c` | The case files of the save format, [`api/saves/cases/`](../api/saves/cases/README.md), and the example of the guide, [`examples/saves.c`](examples/saves.c) |
-| `tests/test-rom-set.c` | A cue, an m3u and a gdi set whose members sit in different folders or were deleted after they were opened; the release leaves no fd and no folder, and follows no link |
+| `tests/test-roms.c`, `tests/fake-door.h` | Every call of `ruya-roms` against a door of the test's own on a private bus, which answers late, wrongly, too much or not at all, keeps a question open as the console does, restarts and leaves; and against a bus that hangs up. `make test SANITIZE=thread` and `SANITIZE=address` run it with that sanitizer (after `make clean`) |
+| `tests/test-roms-path.c` | A ROM from a path, on Linux and Windows; the guide's example, [`examples/roms.c`](examples/roms.c), is built and run with it |
+| `tests/test-rom-set.c` | The folder of links: a cue, an m3u and a gdi set whose members sit in different folders or were deleted after they were opened; the release leaves no fd and no folder, and follows no link |
 
 `tests/temp-folder.h` gives a test a temporary folder and removes it, also when the test fails; the samples' tests use it too.
 

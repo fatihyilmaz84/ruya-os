@@ -107,6 +107,12 @@ if make -C "$root/sdk" test; then
 else
     summary="${summary}sdk: FAILED (make test)\n"; fail=1
 fi
+# The door parts compile on Windows too (ADR-072 point 6); no runner here can start the program.
+if make -C "$root/sdk" windows; then
+    summary="${summary}sdk: make windows ok\n"
+else
+    summary="${summary}sdk: FAILED (make windows)\n"; fail=1
+fi
 make -C "$root/sdk" clean > /dev/null
 # test-window needs SDL 3.
 if make -C "$root/samples/hello-game" test test-window; then
