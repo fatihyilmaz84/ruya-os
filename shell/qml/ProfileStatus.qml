@@ -34,8 +34,9 @@ QtObject {
 
     // A CreateProfile that did not make the profile (RUY-1347): `failed` and any other status
     // without a sentence say what happened and what to do, no code (04 section 6); `detail` has it.
-    function describeCreate(status, attemptsLeft, retryAfterSecs) {
-        return known(status, attemptsLeft, retryAfterSecs) || qsTr("The profile could not be created. Try again.")
+    // `name` is the name that was asked for.
+    function describeCreate(status, attemptsLeft, retryAfterSecs, name) {
+        return known(status, attemptsLeft, retryAfterSecs, name) || qsTr("The profile could not be created. Try again.")
     }
 
     // The details line under such a message: the status itself, for a support question; "" for a

@@ -24,6 +24,7 @@ QtObject {
     property string targetId
     property string targetName
     property string newName
+    property int request: 0             // the rename that is awaited (Profiles.updateProfile's id)
 
     signal finished(string kind, string id, string status, int attemptsLeft, int retryAfterSecs)
     signal aborted()
@@ -80,7 +81,7 @@ QtObject {
                 return
             flow.newName = text.trim()
             flow.step = "working"
-            Profiles.updateProfile(flow.targetId, { name: flow.newName })
+            flow.request = Profiles.updateProfile(flow.targetId, { name: flow.newName })
         }
         function onCancelled() {
             if (flow.step === "name")
@@ -121,8 +122,9 @@ QtObject {
     property Connections serviceEvents: Connections {
         target: Profiles
 
-        function onUpdateFinished(id, status) {
-            flow.done("rename", id, status, 0, 0)
+        function onUpdateFinished(id, status, requestId) {
+            if (requestId === flow.request)
+                flow.done("rename", id, status, 0, 0)
         }
         function onDeleteFinished(id, status, attemptsLeft, retryAfterSecs) {
             flow.done("delete", id, status, attemptsLeft, retryAfterSecs)

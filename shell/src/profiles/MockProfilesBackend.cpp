@@ -223,6 +223,11 @@ void MockProfilesBackend::publishList()
     deliverList(beginListRequest(), list);
 }
 
+void MockProfilesBackend::publishListLater()
+{
+    QTimer::singleShot(0, this, &MockProfilesBackend::publishList);
+}
+
 void MockProfilesBackend::resetForTests(bool empty)
 {
     m_guestFailTimes = 0;
@@ -300,12 +305,15 @@ void MockProfilesBackend::lock()
     });
 }
 
-void MockProfilesBackend::createProfile(const QString &adminId, const QString &adminPin,
+void MockProfilesBackend::createProfile(int requestId, const QString &adminId, const QString &adminPin,
                                         const QVariantMap &profile, const QString &pin)
 {
-    auto reply = [this](const QString &status, const QString &id = {}, int attemptsLeft = 0, int retryAfterSecs = 0) {
-        QTimer::singleShot(0, this, [this, status, id, attemptsLeft, retryAfterSecs] {
-            emit createFinished(status, id, attemptsLeft, retryAfterSecs);
+    auto reply = [this, requestId](const QString &status, const QString &id = {}, int attemptsLeft = 0,
+                                   int retryAfterSecs = 0) {
+        answerTry(requestId, [this, requestId, status, id, attemptsLeft, retryAfterSecs] {
+            emit createFinished(status, id, attemptsLeft, retryAfterSecs, requestId);
+            if (status == QLatin1String("ok"))
+                publishListLater();
         });
     };
 
@@ -362,12 +370,8 @@ void MockProfilesBackend::createProfile(const QString &adminId, const QString &a
     created.info.id = QStringLiteral("p%1").arg(m_nextId++);
     created.info.hasPin = !pin.isEmpty();
     created.pin = pin;
-    const QString id = created.info.id;
     m_entries.append(created);
-    QTimer::singleShot(0, this, [this, id] {
-        publishList();                 // the list first, so the caller sees the new profile on "ok"
-        emit createFinished(QStringLiteral("ok"), id, 0, 0);
-    });
+    reply(QStringLiteral("ok"), created.info.id);
 }
 
 void MockProfilesBackend::setPin(const QString &id, const QString &oldPin, const QString &newPin)
@@ -418,13 +422,13 @@ void MockProfilesBackend::setName(const QString &id, const QString &name)
     }
 }
 
-void MockProfilesBackend::updateProfile(const QString &id, const QVariantMap &changes)
+void MockProfilesBackend::updateProfile(int requestId, const QString &id, const QVariantMap &changes)
 {
-    auto reply = [this, id](const QString &status) {
-        QTimer::singleShot(0, this, [this, id, status] {
+    auto reply = [this, requestId, id](const QString &status) {
+        answerTry(requestId, [this, requestId, id, status] {
+            emit updateFinished(id, status, requestId);
             if (status == QLatin1String("ok"))
-                publishList();
-            emit updateFinished(id, status);
+                publishListLater();
         });
     };
 
