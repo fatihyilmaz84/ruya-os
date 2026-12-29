@@ -2823,7 +2823,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameControls</name>
     <message>
-        <location filename="../qml/GameControls.qml" line="+544"/>
+        <location filename="../qml/GameControls.qml" line="+548"/>
         <location line="+187"/>
         <source>Could not save to the USB drive</source>
         <translation>Could not save to the USB drive</translation>
@@ -2832,12 +2832,12 @@ This can&apos;t be undone.</translation>
         <location line="-215"/>
         <location line="+28"/>
         <location line="+187"/>
-        <location line="+36"/>
+        <location line="+38"/>
         <source>Try again.</source>
         <translation>Try again.</translation>
     </message>
     <message>
-        <location line="-251"/>
+        <location line="-253"/>
         <source>Could not save the change</source>
         <translation>Could not save the change</translation>
     </message>
@@ -2873,13 +2873,23 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>No room for more controls</source>
+        <translation>No room for more controls</translation>
+    </message>
+    <message>
+        <location line="+0"/>
         <source>That file can&apos;t be used</source>
         <translation>That file can&apos;t be used</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>It is larger than 64 KB.</source>
-        <translation>It is larger than 64 KB.</translation>
+        <location line="+9"/>
+        <source>Reset the controls of a game you no longer play, then try again.</source>
+        <translation>Reset the controls of a game you no longer play, then try again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>It is too big for a controls file.</source>
+        <translation>It is too big for a controls file.</translation>
     </message>
     <message>
         <location line="+4"/>

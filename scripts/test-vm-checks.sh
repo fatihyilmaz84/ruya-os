@@ -3233,6 +3233,17 @@ out="$(FAKE_PROBE_FAIL=1 runplayers "$pl/with")"; rc=$?
 expect_contains "players: a FAIL of the probe fails the check" "$out" "SOME CHECKS FAILED"
 [ "$rc" = 1 ] && pass "players: a FAIL of the probe: exit 1" || fail "players: a FAIL of the probe: exit $rc"
 expect_contains "players: the profile is removed after a FAIL too" "$(cat "$tmp/players.log")" "DeleteProfile sss p1 1234 p7"
+# --- vm-input-check.sh, the block `bus_refuses` (RUY-2452): only access denied is a refusal --------------------------
+echo "vm-input-check.sh bus_refuses: another error than access denied FAILs"
+sed -n '/^# --- bus_refuses begin/,/^# --- bus_refuses end/p' "$here/vm-input-check.sh" > "$tmp/bus_refuses.sh"
+br_run() {
+    BR_OUT="$1" BR_RC="$2" bash -c 'ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; runuser() { echo "$BR_OUT"; return "$BR_RC"; }
+        . "$1"; bus_refuses nobody SetRoute s x' _ "$tmp/bus_refuses.sh" 2>&1
+}
+expect_contains "bus_refuses: access denied passes" "$(br_run "Call failed: Access denied" 1)" "PASS: SetRoute from nobody: access denied"
+expect_contains "bus_refuses: a wrong signature FAILs" "$(br_run "Call failed: Invalid arguments" 1)" "FAIL: SetRoute from nobody failed otherwise"
+expect_contains "bus_refuses: a call that works FAILs" "$(br_run 's "ok"' 0)" "FAIL: nobody could call SetRoute"
+
 # --- vm-input-check.sh profiles, the block `game controls` (RUY-2452): each assertion can fail ----------------------
 echo "vm-input-check.sh game controls: a game's profile over its emulator's, gone with ForgetItemControls"
 gc="$tmp/gamecontrols"; mkdir -p "$gc"

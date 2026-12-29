@@ -692,7 +692,7 @@ QtObject {
             if (games.inFlight.padKey === games.padKey)
                 games.stored = d
             const slot = games.slotOf(d.match)
-            if (games.profiles.some(p => p.id === profileId && p.slot === slot)) {
+            if (games.profiles.some(p => p.id === profileId && games.forAllGames(p) && p.slot === slot)) {
                 games.clearNext()
                 return
             }
@@ -754,7 +754,8 @@ QtObject {
                 games.imported(fileName)
                 return
             }
-            Notifications.show(qsTr("That file can't be used"), "error", "", "", games.importReason(status))
+            Notifications.show(status === "full" ? qsTr("No room for more controls") : qsTr("That file can't be used"), "error", "", "",
+                               games.importReason(status))
             games.importRefused(fileName, status)
         }
     }
@@ -762,7 +763,8 @@ QtObject {
     // Why an import was refused, in words (never a path or a field: those are in the journal).
     function importReason(status) {
         switch (status) {
-        case "too-large": return qsTr("It is larger than 64 KB.")
+        case "full": return qsTr("Reset the controls of a game you no longer play, then try again.")
+        case "too-large": return qsTr("It is too big for a controls file.")
         case "invalid":
         case "not-text":
         case "not-allowed":

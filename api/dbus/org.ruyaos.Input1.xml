@@ -48,6 +48,8 @@
     "full"             JoinPlayer: every seat (4) is taken (RUY-121). SaveProfile: a new profile beyond the
                        256 one console profile may have. AssignProfile: its assignments would be more
                        than 256 KiB. Nothing changes
+    "too-large"        SaveProfile: the profile is more than 64 KiB as the service writes it, wider than it
+                       may have come. Nothing changes
     "failed"           internal error (also: the profiles could not be read or written)
 
   Records are a{sv} so fields can be added later (unknown keys are ignored).
@@ -524,10 +526,10 @@
     <!-- GetProfile: the profile as stored (only what it sets; a built-in as the console has it);
          "unknown-profile" for an id that is neither.
          SaveProfile creates or replaces (same id). Import is ValidateProfile, then SaveProfile.
-         Status "ok" (profile_id is the id), "invalid" (errors say why: the file, a layout that is
-         no built-in, or more than 64 KiB as the service writes it), "not-allowed" (a built-in id or
-         scope), "full" (a 257th profile), "failed" (not written; nothing changed). The stored text is the service's own writing of the profile (keys sorted, whole
-         numbers without a fraction), not the caller's text.
+         Status "ok" (profile_id is the id), "invalid" (errors say why: the file, or a layout that is
+         no built-in), "not-allowed" (a built-in id or scope), "full" (a 257th profile), "too-large",
+         "failed" (not written; nothing changed). The stored text is the service's own writing of the
+         profile (keys sorted, whole numbers without a fraction), not the caller's text.
          The "controls-" id prefix is reserved for global profiles (the shell's slot ids
          controls-all, controls-family-<f>, controls-device-<id>): a profile with that prefix and
          another scope is "invalid" (error "/id: ..."), in ValidateProfile and in SaveProfile.
@@ -587,6 +589,7 @@
          specific profile's id, name, scope and match.family; inherits is the layout; mappings has
          every input the engine maps (all buttons but Guide, the axes of both sticks, both
          triggers), also one that maps to itself; both sticks and trigger_threshold are complete.
+         layers and macros are merged by id, chords by their inputs, the more specific profile's first.
          It always validates: dead zones that add up to more than 0.99 after the merge have the outer
          one cut, and where the merge is more than one file may hold, what the service stores and
          does not apply (raw inputs, layers, chords, macros) is left out. -->

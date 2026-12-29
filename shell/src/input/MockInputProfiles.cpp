@@ -741,6 +741,9 @@ QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &ar
         if (own.first != AllGames && !hasControls(own.first))
             return refuse(QStringLiteral("invalid"), id,
                           QStringLiteral("/scope/game_id: \"%1\" is no game with controls of its own").arg(own.first));
+        if (const qsizetype size = QJsonDocument(p).toJson(QJsonDocument::Indented).size(); size > MaxBytes)
+            return refuse(QStringLiteral("too-large"), id,
+                          QStringLiteral("/: %1 bytes as the console stores it, larger than %2 bytes").arg(size).arg(MaxBytes));
         shelf.profiles.insert(id, p);
         // A scope or match that names another place takes the profile out of its old one.
         shelf.assigned.removeIf([&](const auto &it) { return it.value() == id && it.key() != own; });
@@ -842,6 +845,25 @@ QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &ar
         if (!match.isEmpty())
             document.insert(QStringLiteral("match"), match);
         document.insert(QStringLiteral("inherits"), layout);
+        // Not applied, and merged as the mappings are: by id, a chord by its inputs.
+        for (const QString &list : {QStringLiteral("layers"), QStringLiteral("chords"), QStringLiteral("macros")}) {
+            QMap<QString, QJsonValue> merged;
+            for (auto p = links.crbegin(); p != links.crend(); ++p) {
+                for (const QJsonValue &v : p->value(list).toArray()) {
+                    QStringList key{idOf(v.toObject())};
+                    for (const QJsonValue &input : v[QStringLiteral("inputs")].toArray())
+                        key.append(QString::fromUtf8(QJsonDocument(QJsonArray{input}).toJson(QJsonDocument::Compact)));
+                    key.sort();
+                    merged.insert(key.join(QLatin1Char(' ')), v);
+                }
+            }
+            QJsonArray all;
+            for (const QJsonValue &v : std::as_const(merged))
+                all.append(v);
+            document.remove(list);
+            if (!all.isEmpty())
+                document.insert(list, all);
+        }
         document.insert(QStringLiteral("mappings"), mappings);
         document.insert(QStringLiteral("settings"), settings);
         return answer(QStringLiteral("ok"), {{QStringLiteral("json"), QString::fromUtf8(QJsonDocument(document).toJson(QJsonDocument::Indented))},

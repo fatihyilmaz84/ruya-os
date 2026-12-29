@@ -2811,7 +2811,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameControls</name>
     <message>
-        <location filename="../qml/GameControls.qml" line="+544"/>
+        <location filename="../qml/GameControls.qml" line="+548"/>
         <location line="+187"/>
         <source>Could not save to the USB drive</source>
         <translation>USB belleğe kaydedilemedi</translation>
@@ -2820,12 +2820,12 @@ Bu geri alınamaz.</translation>
         <location line="-215"/>
         <location line="+28"/>
         <location line="+187"/>
-        <location line="+36"/>
+        <location line="+38"/>
         <source>Try again.</source>
         <translation>Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="-251"/>
+        <location line="-253"/>
         <source>Could not save the change</source>
         <translation>Değişiklik kaydedilemedi</translation>
     </message>
@@ -2861,13 +2861,23 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>No room for more controls</source>
+        <translation>Daha fazla kontrol ayarı için yer yok</translation>
+    </message>
+    <message>
+        <location line="+0"/>
         <source>That file can&apos;t be used</source>
         <translation>Bu dosya kullanılamıyor</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>It is larger than 64 KB.</source>
-        <translation>64 KB&apos;tan büyük.</translation>
+        <location line="+9"/>
+        <source>Reset the controls of a game you no longer play, then try again.</source>
+        <translation>Artık oynamadığınız bir oyunun kontrollerini sıfırlayıp yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>It is too big for a controls file.</source>
+        <translation>Bir kontrol dosyası için çok büyük.</translation>
     </message>
     <message>
         <location line="+4"/>
