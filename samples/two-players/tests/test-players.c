@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: CC0-1.0
  * The whole program without a screen: `make test`. SDL makes the controllers itself, and this file says which seat
- * each has, in the place of the SDK's ruya_input_seat. The controllers of the PC it runs on are left alone. SDL_Delay, which the program calls once a frame, is where the
+ * each has and who sits where, in the place of the SDK's ruya_input_seat and ruya_players_update. The controllers of the PC it runs on are left alone. SDL_Delay, which the program calls once a frame, is where the
  * test goes on. With PLAYERS_SHOTS=<folder> it saves a picture of each step. */
 #define main players_main
 #include "../src/main.c"
@@ -34,6 +34,29 @@ int ruya_input_seat(const char *path)
     if (vanishes >= 0) CHECK(SDL_DetachVirtualJoystick(pads[vanishes].id));
     vanishes = -1;
     return next_seat;
+}
+
+static ruya_players said; /* what the library says of the players, from its first call on */
+
+int ruya_players_update(ruya_players *p)
+{
+    if (p->revision == said.revision) return 0;
+    *p = said;
+    return 1;
+}
+
+static void say(int source)
+{
+    said.revision++;
+    said.source = source;
+    said.count = 0;
+}
+
+static ruya_player *sits(int slot, uint32_t color, uint32_t person)
+{
+    ruya_player *p = &said.player[said.count++];
+    *p = (ruya_player){.slot = slot, .color = color, .person = person};
+    return p;
 }
 
 /* The program opens every controller here: one that the test did not make is as good as gone. */
@@ -112,6 +135,21 @@ static int sees(const char *text)
     return strstr(screen, text) != NULL;
 }
 
+/* A player's square has this colour, away from its number and its edge. */
+static int shows(int i, uint32_t colour)
+{
+    static SDL_Surface *picture;
+    SDL_Window **windows = SDL_GetWindows(NULL);
+    Uint8 red, green, blue;
+    SDL_DestroySurface(picture);
+    picture = SDL_RenderReadPixels(SDL_GetRenderer(windows[0]), NULL);
+    SDL_free(windows);
+    CHECK(picture);
+    float scale = (float)picture->w / WORLD_W;
+    CHECK(SDL_ReadSurfacePixel(picture, (int)((players[i].x + 4) * scale), (int)((players[i].y + 4) * scale), &red, &green, &blue, NULL));
+    return red == colour >> 16 && green == (colour >> 8 & 255) && blue == (colour & 255);
+}
+
 /* The place of a controller, from 1; 0: it has none. */
 static int place(int n)
 {
@@ -129,6 +167,8 @@ static float x_before;
 
 static void nobody(void)
 {
+    say(RUYA_PLAYERS_NO_CONSOLE); /* one "Player 1", who still needs a controller here */
+    sits(1, 0x3a5bd9, 1);
     CHECK(strcmp(screen, "Connect a controller\n") == 0);
     plug(A, 0, XBOX);
 }
@@ -147,6 +187,7 @@ static void two_on_a_pc(void)
 static void two_presses(void)
 {
     CHECK(pads[B].rumbles == 1 && pads[A].rumbles == 0);
+    CHECK(sees("Player 1   A: rumble   points: 0") && sees("Player 2   Cross: rumble   points: 1"));
     press(B, false);
     x_before = players[0].x;
     push(B, -32768);
@@ -221,6 +262,55 @@ static void the_fifth_plays(void)
 {
     CHECK(place(E) == 2 && sees("Player 2   A: rumble")); /* without being plugged in again */
     CHECK(place(A) == 3 && place(B) == 1 && place(D) == 4);
+    CHECK(shows(0, 0x5abeff) && shows(1, 0xff826e)); /* the game's own colours */
+    press(B, true);
+    press(E, true);
+}
+static void the_console_answers(void)
+{
+    CHECK(sees("Player 1   A: rumble   points: 1") && sees("Player 2   A: rumble   points: 1"));
+    say(RUYA_PLAYERS_CONSOLE);
+    sits(1, 0xc8372b, 1);
+    sits(2, 0x8a6a00, 2);
+    sits(3, 0x5a6478, 3)->away = 1; /* its controller ran flat: the pad is still there */
+}
+static void who_plays(void)
+{
+    CHECK(shows(0, 0xc8372b) && shows(1, 0x8a6a00) && players[2].colour == 0x5a6478);
+    CHECK(sees("Player 1   A: rumble") && sees("Player 2   A: rumble") && sees("Player 3   controller away"));
+    press(B, false);
+    press(E, false);
+}
+static void points(void)
+{
+    press(B, true);
+    press(E, true);
+    push(E, 32767);
+}
+static void a_swap(void)
+{
+    CHECK(sees("Player 1   A: rumble   points: 1") && sees("Player 2   A: rumble   points: 1"));
+    CHECK(players[1].x > WORLD_W / 2);
+    push(E, 0);
+    say(RUYA_PLAYERS_CONSOLE); /* another person in seat 2, and nothing else is different */
+    sits(1, 0xc8372b, 1);
+    sits(2, 0x8a6a00, 4);
+    sits(3, 0x5a6478, 3);
+}
+static void the_next_starts_at_zero(void)
+{
+    CHECK(sees("Player 1   A: rumble   points: 1") && sees("Player 2   A: rumble   points: 0"));
+    CHECK(players[1].x < WORLD_W / 2);
+    CHECK(sees("Player 3   Cross: rumble   points: 0")); /* the controller is back */
+    unplug(E);
+    unplug(A);
+    say(RUYA_PLAYERS_CONSOLE); /* player 3 left; player 2's controller is only gone */
+    sits(1, 0xc8372b, 1)->away = 1; /* signed in with the keyboard, for example */
+    sits(2, 0x8a6a00, 4)->away = 1;
+}
+static void one_left(void)
+{
+    CHECK(sees("Player 1   controller away") && sees("Player 2   controller away") && !sees("Player 3"));
     raise(SIGTERM); /* the console stops the game */
 }
 
@@ -228,7 +318,8 @@ static void the_fifth_plays(void)
 static const struct { void (*run)(void); const char *name; } steps[] = {
     STEP(nobody), STEP(one_on_a_pc), STEP(two_on_a_pc), STEP(two_presses), STEP(two_moves), STEP(one_away), STEP(one_back),
     STEP(console), STEP(one_gone_at_once), STEP(three_first), STEP(then_one), STEP(same_seat), STEP(four_is_four), STEP(three_back), STEP(a_fifth),
-    STEP(the_fifth_plays),
+    STEP(the_fifth_plays), STEP(the_console_answers), STEP(who_plays), STEP(points), STEP(a_swap),
+    STEP(the_next_starts_at_zero), STEP(one_left),
 };
 static size_t at;
 
@@ -259,7 +350,7 @@ void __wrap_SDL_Delay(Uint32 ms)
     what = steps[at].name;
     shoot();
     steps[at++].run();
-    next = SDL_GetTicks() + (steps[at - 1].run == two_presses ? 3000 : 200);
+    next = SDL_GetTicks() + (steps[at - 1].run == two_presses || steps[at - 1].run == points ? 3000 : 200);
 }
 
 int main(void)

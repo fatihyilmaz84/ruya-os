@@ -6027,7 +6027,7 @@ sv="$tmp/sv-root"; svb="$tmp/sv-bin"
 mkdir -p "$sv/scripts" "$sv/samples/rom-reader" "$sv/samples/chip8" "$sv/samples/common" "$sv/samples/two-players" "$sv/sdk" "$svb"
 cp "$here/sample-vm-files.sh" "$here/lib-samples.sh" "$sv/scripts/"
 echo source > "$sv/samples/rom-reader/Makefile"; echo source > "$sv/samples/chip8/Makefile"; echo source > "$sv/samples/two-players/Makefile"
-for f in samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-roms.c sdk/ruya-roms.h sdk/ruya-bus.c sdk/ruya-bus.h sdk/ruya-input.c sdk/ruya-input.h sdk/Makefile sdk/VERSION sdk/ruya.map; do echo source > "$sv/$f"; done
+for f in samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-roms.c sdk/ruya-roms.h sdk/ruya-bus.c sdk/ruya-bus.h sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h sdk/Makefile sdk/VERSION sdk/ruya.map; do echo source > "$sv/$f"; done
 cat > "$svb/make" <<'EOF'
 #!/bin/bash
 [ "$1" = -C ] || exit 2
@@ -6054,8 +6054,8 @@ for s in rom-reader chip8 libruya.so two-players; do
     case "$s" in
     rom-reader) lib="$lib samples/$s/Makefile" ;;
     chip8) lib="$lib samples/$s/Makefile samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h" ;;
-    libruya.so) lib="$lib sdk/Makefile sdk/VERSION sdk/ruya.map sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-input.c sdk/ruya-input.h" ;;
-    two-players) lib="samples/$s/Makefile sdk/ruya-input.c sdk/ruya-input.h" ;;
+    libruya.so) lib="$lib sdk/Makefile sdk/VERSION sdk/ruya.map sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h" ;;
+    two-players) lib="samples/$s/Makefile sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h sdk/ruya-bus.c sdk/ruya-bus.h" ;;
     esac
     # shellcheck disable=SC2086
     want="$(printf '%s\n' $lib scripts/lib-samples.sh scripts/sample-vm-files.sh | LC_ALL=C sort | tr '\n' ' ')"

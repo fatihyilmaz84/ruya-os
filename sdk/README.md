@@ -13,7 +13,7 @@ Each part is one header and one source file, named `ruya-<part>`. Copy those two
 | [`ruya-players`](ruya-players.h), with `ruya-bus` | Who is playing: up to four people with a seat, a colour and whether their controller is away, as a snapshot you update once per frame. Linux with threads, libsystemd loaded at run time; one "Player 1" on a PC and on Windows | [Who is playing](../docs/developers/players.md#quick-start) |
 | [`ruya-input`](ruya-input.h) | Which player holds a controller: one call, 1 to 4, or 0 for not known. SDL or your engine reads the controllers. Linux, no dependency; 0 on a PC and on Windows | [Controller input](../docs/developers/controller-input.md) |
 
-Samples that use them: [hello-game](../samples/hello-game/README.md) (one save slot), [chip8](../samples/chip8/README.md) (a save state per ROM), [rom-reader](../samples/rom-reader/README.md) (ROMs), [two-players](../samples/two-players/README.md) (who holds which controller).
+Samples that use them: [hello-game](../samples/hello-game/README.md) (one save slot), [chip8](../samples/chip8/README.md) (a save state per ROM), [rom-reader](../samples/rom-reader/README.md) (ROMs), [two-players](../samples/two-players/README.md) (who plays, and who holds which controller).
 
 [`tools/test-pads.py`](tools/test-pads.py) connects two controllers to a Linux PC that has none: `sudo python3 tools/test-pads.py`.
 
