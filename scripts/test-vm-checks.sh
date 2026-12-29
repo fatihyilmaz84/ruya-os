@@ -97,7 +97,7 @@
 #                          profiles with the module next to it, a probe FAIL fails; the same for `match` (RUY-2301),
 #                          whose judgments test-vm-input-probe.py provokes one by one, as it does those of `uinput`'s power keys (RUY-2313),
 #                          and its step `motion` with dell-motion-latency.py (RUY-2332, test-vm-input-motion.py); `seat`
-#                          (RUY-2299): SKIPPED without libruya.so, its judgments in test-vm-input-seat.py
+#                          (RUY-2299): SKIPPED without libruya.so or two-players, its judgments in test-vm-input-seat.py
 #   - (RUY-1342) vm-platform-probe.py's `helper` reads the queued refusal after a send that got EPIPE or
 #                          ECONNRESET (test-vm-platform-probe.py); vm-session-check.sh restart waits for the unit to be
 #                          inactive (wait_unit_gone), not for ListRunning; vm-play-check.sh launch-windows asks
@@ -3143,10 +3143,12 @@ runseat() { # <dir>
     : > "$tmp/seat.log"
     FAKE_LOG="$tmp/seat.log" CHECK_TMP="$ui/tmp" PATH="$ui/bin:$PATH" bash "$1/vm-input-check.sh" seat 2>&1
 }
-out="$(runseat "$ui/with")"; rc=$?
-[ "$rc" = 2 ] && [ ! -s "$tmp/seat.log" ] && pass "seat without libruya.so: exit 2, nothing ran" || fail "seat without libruya.so: exit $rc ($out)"
-expect_contains "seat without libruya.so: SKIPPED names the script that builds it" "$out" "SKIPPED: no libruya.so next to this script: build it in FedoraLinux-44 with 'bash scripts/sample-vm-files.sh'"
-echo library > "$ui/with/libruya.so"
+for f in libruya.so two-players; do
+    out="$(runseat "$ui/with")"; rc=$?
+    [ "$rc" = 2 ] && [ ! -s "$tmp/seat.log" ] && pass "seat without $f: exit 2, nothing ran" || fail "seat without $f: exit $rc ($out)"
+    expect_contains "seat without $f: SKIPPED names the script that builds it" "$out" "SKIPPED: no $f next to this script: build it in FedoraLinux-44 with 'bash scripts/sample-vm-files.sh'"
+    echo built > "$ui/with/$f"
+done
 for f in vm_input_seat.py pad-sdl-probe.py; do
     out="$(runseat "$ui/with")"; rc=$?
     [ "$rc" = 1 ] && pass "seat without $f: exit 1" || fail "seat without $f: exit $rc"
@@ -6017,16 +6019,16 @@ echo "== C sample VM files (RUY-1531) =="
 # scripts/sample-vm-files.sh in a fake repo (a copy of the script, two sample folders) with a fake make that writes the
 # target and a fake cc and pkg-config: the files it writes, what it leaves behind, and the one-line reasons.
 sv="$tmp/sv-root"; svb="$tmp/sv-bin"
-mkdir -p "$sv/scripts" "$sv/samples/rom-reader" "$sv/samples/chip8" "$sv/samples/common" "$sv/sdk" "$svb"
+mkdir -p "$sv/scripts" "$sv/samples/rom-reader" "$sv/samples/chip8" "$sv/samples/common" "$sv/samples/two-players" "$sv/sdk" "$svb"
 cp "$here/sample-vm-files.sh" "$here/lib-samples.sh" "$sv/scripts/"
-echo source > "$sv/samples/rom-reader/Makefile"; echo source > "$sv/samples/chip8/Makefile"
+echo source > "$sv/samples/rom-reader/Makefile"; echo source > "$sv/samples/chip8/Makefile"; echo source > "$sv/samples/two-players/Makefile"
 for f in samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-roms.c sdk/ruya-roms.h sdk/ruya-bus.c sdk/ruya-bus.h sdk/ruya-input.c sdk/ruya-input.h sdk/Makefile sdk/VERSION sdk/ruya.map; do echo source > "$sv/$f"; done
 cat > "$svb/make" <<'EOF'
 #!/bin/bash
 [ "$1" = -C ] || exit 2
 dir=$2; target=$3
 case "$target" in
-    clean) rm -rf "$dir/rom-reader" "$dir/chip8" "$dir/build" ;;
+    clean) rm -rf "$dir/rom-reader" "$dir/chip8" "$dir/two-players" "$dir/build" ;;
     "${FAKE_MAKE_FAIL:-none}") echo "make: *** $target failed"; exit 2 ;;
     all) mkdir -p "$dir/build"; printf '#!/bin/sh\n' > "$dir/build/libruya.so"; chmod +x "$dir/build/libruya.so" ;;
     *) printf '#!/bin/sh\n' > "$dir/$target"; chmod +x "$dir/$target" ;;   # a shebang: a Windows host sees no other file as executable
@@ -6041,13 +6043,14 @@ chmod +x "$svb/make" "$svb/pkg-config" "$svb/cc"
 svrun() { (cd "$sv" && PATH="$svb:$PATH" "$@" bash "$sv/scripts/sample-vm-files.sh" 2>&1); }
 svleft() { (cd "$sv" && find samples sdk -type f ! -name Makefile ! -name 'ask-replace.[ch]' ! -name 'ruya*' ! -name VERSION | tr '\n' ' '; ls -d sdk/build 2>/dev/null); }
 out="$(svrun env)"; rc=$?
-[ "$rc" = 0 ] && [ -s "$sv/output/sample-vm/rom-reader" ] && [ -s "$sv/output/sample-vm/chip8" ] && [ -s "$sv/output/sample-vm/libruya.so" ] && pass "sample-vm-files: writes output/sample-vm/rom-reader, chip8 and libruya.so" || fail "sample-vm-files: exit $rc, files: $(ls "$sv/output/sample-vm" 2>&1), out: $out"
-for s in rom-reader chip8 libruya.so; do
+[ "$rc" = 0 ] && [ -s "$sv/output/sample-vm/rom-reader" ] && [ -s "$sv/output/sample-vm/chip8" ] && [ -s "$sv/output/sample-vm/libruya.so" ] && [ -s "$sv/output/sample-vm/two-players" ] && pass "sample-vm-files: writes output/sample-vm/rom-reader, chip8, libruya.so and two-players" || fail "sample-vm-files: exit $rc, files: $(ls "$sv/output/sample-vm" 2>&1), out: $out"
+for s in rom-reader chip8 libruya.so two-players; do
     lib="sdk/ruya-roms.c sdk/ruya-roms.h sdk/ruya-bus.c sdk/ruya-bus.h"
     case "$s" in
     rom-reader) lib="$lib samples/$s/Makefile" ;;
     chip8) lib="$lib samples/$s/Makefile samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h" ;;
     libruya.so) lib="$lib sdk/Makefile sdk/VERSION sdk/ruya.map sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-input.c sdk/ruya-input.h" ;;
+    two-players) lib="samples/$s/Makefile sdk/ruya-input.c sdk/ruya-input.h" ;;
     esac
     # shellcheck disable=SC2086
     want="$(printf '%s\n' $lib scripts/lib-samples.sh scripts/sample-vm-files.sh | LC_ALL=C sort | tr '\n' ' ')"

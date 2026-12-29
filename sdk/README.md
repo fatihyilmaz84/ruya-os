@@ -12,7 +12,9 @@ Each part is one header and one source file, named `ruya-<part>`. Copy those two
 | [`ruya-roms`](ruya-roms.h), with `ruya-bus` | The player's ROMs: the one your app was started with, a pick, one game by its SHA-1s, a list, or a file by its path; each as fds and as a path an emulator core opens (cue, m3u, gdi). Linux with threads, libsystemd loaded at run time; on Windows only a file by its path | [ROMs](../docs/developers/roms.md#quick-start) |
 | [`ruya-input`](ruya-input.h) | Which player holds a controller: one call, 1 to 4, or 0 for not known. SDL or your engine reads the controllers. Linux, no dependency; 0 on a PC and on Windows | [Controller input](../docs/developers/controller-input.md) |
 
-Samples that use them: [hello-game](../samples/hello-game/README.md) (one save slot), [chip8](../samples/chip8/README.md) (a save state per ROM), [rom-reader](../samples/rom-reader/README.md) (ROMs).
+Samples that use them: [hello-game](../samples/hello-game/README.md) (one save slot), [chip8](../samples/chip8/README.md) (a save state per ROM), [rom-reader](../samples/rom-reader/README.md) (ROMs), [two-players](../samples/two-players/README.md) (who holds which controller).
+
+[`tools/test-pads.py`](tools/test-pads.py) connects two controllers to a Linux PC that has none: `sudo python3 tools/test-pads.py`.
 
 ## The rules of every part
 
@@ -44,6 +46,7 @@ Simplest: link `build/libruya.a` with `-Isdk`. If you link the `.so`, install it
 | `tests/test-roms.c`, `tests/fake-door.h` | Every call of `ruya-roms` against a door of the test's own on a private bus, which answers late, wrongly, too much or not at all, keeps a question open as the console does, restarts and leaves; and against a bus that hangs up. `make test SANITIZE=thread` and `SANITIZE=address` run it with that sanitizer (after `make clean`) |
 | `tests/test-roms-path.c` | A ROM from a path, on Linux and Windows; the guide's example, [`examples/roms.c`](examples/roms.c), is built and run with it |
 | `tests/test-rom-set.c` | The folder of links: a cue, an m3u and a gdi set whose members sit in different folders or were deleted after they were opened; the release leaves no fd and no folder, and follows no link |
+| `tests/check-test-pads.py` | `tools/test-pads.py` on a `/dev/uinput` of the test's own: what its controllers declare and send, each command, a rumble's answer, and what it says when it cannot start |
 | `tests/test-input.c`, `tests/seats.txt` | `ruya_input_seat` on devices of the test's own, behind each of its system calls: the words that the console writes (`seats.txt`, which a test of the console's input service writes too), and every other phys, address, path and error gives 0. On Windows: 0 |
 
 `tests/temp-folder.h` gives a test a temporary folder and removes it, also when the test fails; the samples' tests use it too.

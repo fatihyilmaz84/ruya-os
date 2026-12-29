@@ -11,7 +11,7 @@
 # vm-play-check.sh launch-windows, bundled, exit-codes-windows and registry-cut also need output\play-vm\hello-play-wine.play.zip (same command).
 # vm-platform-check.sh rom-reader (and chip8, RUY-1534) need the C samples' binaries output\sample-vm\rom-reader and chip8,
 # copied to /root/ when they exist (build them with `Get-SampleCommand $Repo` of vm-queue-lib.ps1, which the queue prints as a NOTE
-# when one is missing); without one the check says SKIPPED itself. So does vm-input-check.sh seat without output\sample-vm\libruya.so
+# when one is missing); without one the check says SKIPPED itself. So does vm-input-check.sh seat without output\sample-vm\libruya.so or two-players
 # (RUY-2299, the same command).
 # Any of those files that was built from other sources than this checkout has now (its .sources list) stops the queue before
 # the boot, whatever is queued, with the command that builds it again (RUY-2168).

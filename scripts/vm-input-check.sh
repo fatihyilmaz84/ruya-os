@@ -118,8 +118,10 @@
 # SDK's ruya_input_seat. Two stand-in pads are player 1 and 2, first in a game that gets Xbox pads, then two DualSense in
 # one that gets matched pads; pad-sdl-probe.py runs in a Flatpak sandbox as the profile's user, on SDL 3 and SDL 2, and the
 # pad on which player 1's button is heard has to say seat 1, player 2's seat 2; so does every node the game can open
-# (vm_input_seat.py). It needs, next to this script, vm_input_seat.py, pad-sdl-probe.py and libruya.so, which
-# scripts/sample-vm-files.sh builds; without libruya.so the mode exits 2, SKIPPED.
+# (vm_input_seat.py). Then samples/two-players runs in the sandbox: each player has the place of the seat, the bottom button
+# is player 1's and rumbles player 1's pad only, and player 2 leaves (LeavePlayer) and is back on the same place. It needs,
+# next to this script, vm_input_seat.py, pad-sdl-probe.py, and libruya.so and two-players, which scripts/sample-vm-files.sh
+# builds; without one of those two the mode exits 2, SKIPPED.
 # `nodes` (RUY-446) checks the virtual pad node (phys ruya-input/pad<n>) the way 06 section 3 rule 3 says: ruya-input's,
 # user rw and nothing for group and other (getfacl; stat's group bits show the ACL mask), no uaccess tag, no ACL entry for
 # ruya-shell, the profile user's entry; the navigation keyboard keeps uaccess, a ruya-input/kbm* node that ruya-inputd did
@@ -193,6 +195,7 @@ install_probe() {
     for m in vm_dbus.py vm_uinput_trust.py vm_uhid_pad.py vm_input_motion.py vm_input_seat.py pad-sdl-probe.py libruya.so; do
         [ -f "$here/$m" ] && install -m 0644 "$here/$m" "$1/$m"
     done
+    [ -f "$here/two-players" ] && install -m 0755 "$here/two-players" "$1/two-players"
     return 0
 }
 
@@ -1299,7 +1302,9 @@ match)
     wait_shell_log '^ruya-shell: ready$' 60 && ok "the shell is back and has sent its route" || bad "the shell did not say 'ruya-shell: ready' within 60 s"
     ;;
 seat)
-    [ -f "$here/libruya.so" ] || { echo "SKIPPED: no libruya.so next to this script: build it in FedoraLinux-44 with 'bash scripts/sample-vm-files.sh' and copy output/sample-vm/libruya.so"; exit 2; }
+    for f in libruya.so two-players; do
+        [ -f "$here/$f" ] || { echo "SKIPPED: no $f next to this script: build it in FedoraLinux-44 with 'bash scripts/sample-vm-files.sh' and copy output/sample-vm/$f"; exit 2; }
+    done
     two_profiles
     [ -n "$me" ] && [ -n "$other" ] && ok "profiles: $me and $other" || { bad "need two profiles"; exit 1; }
     for f in vm-input-probe.py vm_uhid_pad.py vm_input_seat.py pad-sdl-probe.py; do

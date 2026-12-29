@@ -96,6 +96,38 @@ for name, text, kind, want in (
     check(f"{name}: FAIL", got and want in got[0], got)
 
 
+# --- judge_sample: what samples/two-players prints (its own test runs it) --------------------------------------
+SAMPLE = """two-players: player 2 joined: Player's pad, seat 2, /dev/input/event9
+two-players: player 1 joined: Player's pad, seat 1, /dev/input/event8
+two-players: player 1 pressed A
+two-players: player 2 has no controller
+two-players: player 2 is back: Player's pad, seat 2, /dev/input/event10
+two-players: player 1 pressed A
+two-players: bye
+"""
+
+
+def judged_sample(text):
+    wrong = []
+    seat.judge_sample(text, lambda cond, _good, bad: cond or wrong.append(bad))
+    return wrong
+
+
+check("the sample's right answer passes", judged_sample(SAMPLE) == [], judged_sample(SAMPLE))
+for name, text, want in (
+    ("the sample did not start", "two-players: SDL cannot start\n", "want [('1', 'joined', '1')"),
+    ("a player on another place", SAMPLE.replace("player 2 joined", "player 3 joined"), "the sample's players"),
+    ("no seat", SAMPLE.replace("seat 2", "seat 0"), "the sample's players"),
+    ("player 2 never came back", SAMPLE.replace("is back", "is lost"), "the sample's players"),
+    ("player 2 never left", SAMPLE.replace("has no controller", "stays"), "the sample's players"),
+    ("both pads hear the button", SAMPLE.replace("player 1 pressed A\ntwo-players: bye", "player 2 pressed A\ntwo-players: bye"), "['1', '2']"),
+    ("nobody is heard by the sample", SAMPLE.replace("pressed", "held"), "of the players []"),
+    ("the sample was killed", SAMPLE.replace("two-players: bye\n", ""), "the sample's end"),
+):
+    got = judged_sample(text)
+    check(f"{name}: FAIL", len(got) >= 1 and want in got[0], got)
+
+
 # --- played: seated, routed, pressed, and all put back ---------------------------------------------------------
 class Probe:
     SVC = PATH = IFC = "Input1"
@@ -137,7 +169,8 @@ args = types.SimpleNamespace(profile="p1", other="p2")
 for kind, buttons in (("xbox", (0x130, 0x131)), ("match", ("south", "east"))):
     probe, wrong, ran = Probe(), [], []
 
-    def step(probe=probe, ran=ran):
+    def step(_bus, pads, names, probe=probe, ran=ran):
+        check(f"{kind}: the step gets both pads and their names", len(pads) == 2 and names == [n for n in probe.open if n != "bus"], (names, probe.open))
         want = {(n, b, d) for n, b in zip("12", buttons) for d in (0, 1)}
         for _ in range(100):
             if probe.pressed == want:
@@ -150,12 +183,12 @@ for kind, buttons in (("xbox", (0x130, 0x131)), ("match", ("south", "east"))):
     check(f"{kind}: the route and the pads are put back", probe.routes[-1][0] == "shell" and len(probe.routes) == 3 and not probe.open, (probe.routes, probe.open))
 for broken, want in (("join", "not seated"), ("app", "not ready"), ("ready", "not ready")):
     probe, wrong = Probe(broken), []
-    seat.played(probe, args, "xbox", lambda cond, _g, bad: cond or wrong.append(bad), lambda: wrong.append("the step ran"))
+    seat.played(probe, args, "xbox", lambda cond, _g, bad: cond or wrong.append(bad), lambda *_a: wrong.append("the step ran"))
     check(f"{want} ({broken}): one FAIL, no step, all put back", len(wrong) == 1 and want in wrong[0] and not probe.open and probe.routes[-1][0] == "shell", (wrong, probe.open))
 for broken in ("2", "step"):
     probe = Probe(broken)
     try:
-        seat.played(probe, args, "xbox", lambda cond, _g, _b: cond, lambda: 1 / 0)
+        seat.played(probe, args, "xbox", lambda cond, _g, _b: cond, lambda *_a: 1 / 0)
         ended = "went on"
     except (OSError, ZeroDivisionError):
         ended = "raised"
