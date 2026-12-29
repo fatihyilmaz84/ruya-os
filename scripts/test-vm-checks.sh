@@ -11447,11 +11447,9 @@ APPEOF
 # The pads: each line of the commands file, its answer and the change A is told.
 cat > "$pp/pads.sh" <<'SHIMEOF'
 #!/bin/bash
-n=0
-while :; do
-    [ -e "$1" ] || exit 0
-    while [ "$(wc -l < "$1")" -gt "$n" ]; do
-        n=$((n + 1)); read -r word pad who <<< "$(sed -n "${n}p" "$1")"
+exec 3< "$1"
+while [ -e "$1" ]; do
+    while read -r word pad who <&3; do
         case "$word" in
         plug) echo "plugged $pad usb-1234-567$pad" ;;
         join) bash "$FAKE_DIR/table.sh" joined "$pad" "$who"; echo "joined ok $pad" ;;
