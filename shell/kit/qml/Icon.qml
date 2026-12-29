@@ -45,6 +45,8 @@ Item {
         "switch_account": 0xe9ed,
         "info": 0xe88e,
         "check_circle": 0xf0be,
+        "check": 0xe668,
+        "person": 0xf0d3,
         "warning": 0xf083,
         "error": 0xf8b6,
         "usb": 0xe1e0,

@@ -60,6 +60,8 @@ FocusScope {
     // Not now (pad id -> { instance } over a game, { profile } over Home).
     property var quiet: ({})
     property var chosen: null            // the profile record of steps "confirm", "move" and "pin"
+    // The same record as it is now: `chosen` is the card as it was picked, and a save changes the name and look.
+    readonly property var chosenNow: Profiles.profiles.find(p => p.id === chosen?.id) ?? chosen
     // What the PIN step leads to and where its Back returns: "join" | "switch" (step "confirm"), "move",
     // "pick" (a profile that plays with no pad).
     property string pinFor: ""
@@ -103,6 +105,8 @@ FocusScope {
     readonly property var entries: wakeMode ? cards
         : cards.concat([{ kind: "guest", id: "", name: "", tint: "", hasPin: false }])
     readonly property int guestIndex: wakeMode ? -1 : cards.length
+    onEntriesChanged: syncCards()
+    function syncCards() { entryIds.sync(entries.map(e => e.id)) }
 
     readonly property var padRecord: Input.devices.find(d => d.id === prompt.pad)
     readonly property string padName: padRecord
@@ -364,6 +368,7 @@ FocusScope {
     // Accept then being Move), else the first profile without a pad, else the Guest card (Not now when
     // the profiles are not there).
     function focusFirst() {
+        syncCards()
         // Wake mode: the signed-in profile's card, always (ahead of the owner rule; it is the first card).
         if (wakeMode) {
             if (Profiles.available && cards.length > 0) {
@@ -619,7 +624,7 @@ FocusScope {
     function askPin(forWhat) {
         pinFor = forWhat
         step = "pin"
-        pinPad.verifyPlayer(chosen, pad)
+        pinPad.verifyPlayer(chosenNow, pad)
     }
 
     // Join, Move or Switch on the chosen profile, through its PIN when it has one.
@@ -627,7 +632,7 @@ FocusScope {
         if (!chosen || joining !== null)
             return
         Sfx.select()
-        if (chosen.hasPin)
+        if (chosenNow.hasPin)
             askPin(forWhat)
         else if (forWhat === "switch")
             switchTo("")
@@ -689,7 +694,7 @@ FocusScope {
     function switchTo(pin) {
         if (!chosen || joining !== null)
             return
-        switching = { pad: pad, id: chosen.id, name: chosen.name, signedIn: false }
+        switching = { pad: pad, id: chosen.id, name: chosenNow.name, signedIn: false }
         switchGuard.restart()
         close(false)
         Profiles.lock()
@@ -780,6 +785,7 @@ FocusScope {
     }
     onBlockedChanged: if (!blocked) Qt.callLater(prompt.tryOpen)
     Component.onCompleted: {
+        syncCards()
         knownPads = Input.devices.map(d => d.id)
         padsPrimed = Input.devicesState === "ok"
     }
@@ -1035,12 +1041,15 @@ FocusScope {
                 keyNavigationEnabled: true
                 Accessible.role: Accessible.List
                 Accessible.name: currentItem ? currentItem.Accessible.name : qsTr("Profiles")
-                model: prompt.entries
+                // By id (RUY-1881): a list told again after a save keeps each card, and the focus on the same person.
+                model: IdModel { id: entryIds }
 
                 delegate: ProfileCard {
+                    required property string itemId
                     u: prompt.u
+                    person: prompt.entries.find(e => e.id === itemId) ?? ({ name: "", tint: "transparent", picture: "", hasPin: false })
                     playerSlot: {
-                        const s = modelData.id === "" ? undefined : prompt.seatOf(modelData.id)
+                        const s = itemId === "" ? undefined : prompt.seatOf(itemId)
                         return s ? s.slot : 0
                     }
                 }
@@ -1130,19 +1139,13 @@ FocusScope {
             icon: prompt.padIcon
             label: prompt.padLineText
         }
-        Rectangle {
+        PersonDisc {
             objectName: "whosPlayingConfirmAvatar"
             anchors.horizontalCenter: parent.horizontalCenter
-            width: 120 * prompt.u
-            height: width
-            radius: width / 2
-            color: prompt.chosen ? prompt.chosen.tint : Theme.glass
-            AvatarInitial {
-                objectName: "whosPlayingConfirmInitial"
-                name: prompt.chosen?.name ?? ""
-                onColor: !!prompt.chosen
-                font.pixelSize: Theme.typeDisplay * prompt.u // token-ok: the weight is AvatarInitial's
-            }
+            width: 120 * prompt.u // token-ok: 04 §5.19, the confirm step
+            name: prompt.chosenNow?.name ?? ""
+            fill: prompt.chosenNow?.tint ?? "transparent"
+            picture: prompt.chosenNow?.picture ?? ""
         }
         Text {
             objectName: "whosPlayingConfirmTitle"
@@ -1151,7 +1154,7 @@ FocusScope {
             elide: Text.ElideRight
             textFormat: Text.PlainText
             text: (prompt.step === "move" ? qsTr("Move %1 to this controller?") : qsTr("Join in or switch to %1?"))
-                .arg(prompt.chosen ? Notifications.named(prompt.chosen.name) : "")
+                .arg(prompt.chosenNow ? Notifications.named(prompt.chosenNow.name) : "")
             color: Theme.text
             font.pixelSize: Theme.typeTitle * prompt.u
             font.weight: Theme.weightDemiBold
@@ -1165,10 +1168,10 @@ FocusScope {
             textFormat: Text.PlainText
             text: prompt.step === "move"
                   ? TextTemplate.fill(qsTr("%2 stops playing as %1."),
-                                prompt.chosen ? Notifications.named(prompt.chosen.name) : "",
+                                prompt.chosenNow ? Notifications.named(prompt.chosenNow.name) : "",
                                 prompt.chosen ? prompt.seatPadName(prompt.chosen.id) : "")
                   : TextTemplate.fill(qsTr("Join: %1 plays alongside %2. Switch: %1 becomes player 1, and %2's games are paused and kept."),
-                                prompt.chosen ? Notifications.named(prompt.chosen.name) : "",
+                                prompt.chosenNow ? Notifications.named(prompt.chosenNow.name) : "",
                                 Notifications.named(prompt.player1Name))
             color: Theme.textDim
             font.pixelSize: Theme.typeBody * prompt.u
@@ -1242,7 +1245,8 @@ FocusScope {
     // Accept on what has the focus (on the key's release, below).
     function activate() {
         if (cardList.activeFocus) {
-            acceptCard(cardList.currentIndex)
+            // By the focused card's own id: `currentIndex` is stale for a frame after the list changed.
+            acceptCard(entries.findIndex(e => e.id === (cardList.currentItem as ProfileCard)?.person.id))
         } else if (notNowButton.activeFocus) {
             Sfx.select()
             close(true)

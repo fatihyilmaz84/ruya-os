@@ -5,7 +5,7 @@ import RuyaShell
 // (player 1 and the others), over the open Hub too. Never focusable. `profileId` is a profile or a
 // temporary guest; the name and colour follow Profiles. The number dot (28 u, `primaryFill`) overhangs
 // the circle by 6 u at the bottom right; it shows only while `showNumber` (two or more players). A held
-// seat draws the avatar at half opacity and a `schedule` glyph in the dot instead of the digit. `ring` outlines the
+// seat draws the avatar dimmed (`PersonDisc.dimmed`) and a `schedule` glyph in the dot instead of the digit. `ring` outlines the
 // circle (a hairline): the status tray draws it in its adaptive ink (RUY-1136, 04 §5.5), so the avatar stays apart
 // from the art behind it; none elsewhere.
 Item {
@@ -20,14 +20,6 @@ Item {
     property real u: 1
     property color ring: "transparent"
 
-    readonly property var guest: {
-        const guests = Profiles.guests
-        for (let i = 0; i < guests.length; ++i) {
-            if (guests[i].id === chip.profileId)
-                return guests[i]
-        }
-        return null
-    }
     // The profile's own record; read through `Profiles.profiles` so the chip follows a rename.
     readonly property var record: {
         const list = Profiles.profiles
@@ -38,8 +30,6 @@ Item {
         return null
     }
     readonly property string displayName: ControllerPads.playerName(chip.profileId)
-    readonly property color tint: record ? record.tint : guest ? guest.tint : Theme.glass
-
     width: Theme.statusAvatarSize * u
     height: width
 
@@ -47,24 +37,20 @@ Item {
     Accessible.name: held ? qsTr("%1, player %2, held").arg(displayName).arg(slot)
                           : qsTr("%1, player %2").arg(displayName).arg(slot)
 
-    Rectangle {
+    // No kept profile is a temporary guest, the grey person (04 §5.19).
+    PersonDisc {
         id: circle
         objectName: "playerAvatar"
-        anchors.fill: parent
-        radius: width / 2
-        color: chip.tint
-        border.width: chip.ring.a > 0 ? Theme.hairlineAt(chip.u) : 0
-        border.color: chip.ring
-        opacity: chip.held ? 0.5 : 1.0 // token-ok: component-local, 04 §5
-        AvatarInitial {
-            objectName: "playerInitial"
-            // Clear of the number dot: up and left by its overhang while the dot shows.
-            anchors.horizontalCenterOffset: chip.showNumber ? -6 * chip.u : 0 // token-ok: component-local, 04 §5
-            anchors.verticalCenterOffset: chip.showNumber ? -6 * chip.u : 0 // token-ok: component-local, 04 §5
-            name: chip.displayName || "?"
-            onColor: chip.record !== null || chip.guest !== null
-            font.pixelSize: Theme.typeCaption * chip.u
-        }
+        width: parent.width
+        name: chip.displayName || "?"
+        fill: chip.record?.tint ?? "transparent"
+        picture: chip.record?.picture ?? ""
+        guest: chip.record === null
+        ringWidth: chip.ring.a > 0 ? Theme.hairlineAt(chip.u) : 0
+        ringColor: chip.ring
+        // While the dot shows, the letter and the glyph move up and left by half its overhang (04 §5.19).
+        contentShift: chip.showNumber ? 3 * chip.u : 0 // token-ok: component-local, 04 §5
+        dimmed: chip.held
     }
 
     Rectangle {

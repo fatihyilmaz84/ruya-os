@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "Discs.js" as Discs
 import "HubKeys.js" as HubKeys
 import "SettingsNav.js" as SettingsNav
 
@@ -1193,6 +1194,62 @@ Item {
 
         // ---- step "Join or Switch" ----------------------------------------------------------------------------
 
+        // 04 5.19 (RUY-2481): a save makes the service tell the list again. The focus stays on the same card,
+        // and the step "Join or Switch" shows the new look.
+        function test_a_save_keeps_the_card_and_changes_the_look_in_place() {
+            signIn()
+            askWith(host.dualSense)
+            const list = find("whosPlayingCards")
+            tryCompare(list, "currentIndex", 1)
+            const card = list.currentItem
+            Profiles.mockSetName("p2", "Adele")
+            tryVerify(() => card.shownName === "Adele")
+            compare(list.currentIndex, 1)
+            compare(list.currentItem, card, "the same card")
+            verify(list.activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
+            const picture = findChild(find("whosPlayingConfirmAvatar"), "personPicture")
+            compare(String(picture.source), "")
+            Profiles.mockSetAvatar("p2", "rocket")
+            tryVerify(() => String(picture.source).endsWith("/avatars/rocket.png"), 2000)
+            verify(find("whosPlayingJoin").activeFocus)
+        }
+
+        // Accept in the frame the list changed: the card with the focus is picked, not what its old index names
+        // now (the Guest card, here).
+        function test_accept_right_after_the_list_changed_picks_the_focused_card() {
+            signIn()
+            askWith(host.dualSense)
+            keyClick(Qt.Key_Right)                                  // p3
+            const cards = find("whosPlayingCards")
+            compare(cards.currentItem.person.id, "p3")
+            let accepted = 0
+            const accept = () => { ++accepted; prompt().activate() }
+            failOnWarning(/TypeError/)
+            Profiles.profilesChanged.connect(accept)
+            try {
+                Profiles.deleteProfile("p1", "1234", "p2")
+                tryVerify(() => accepted > 0)
+            } finally {
+                Profiles.profilesChanged.disconnect(accept)
+            }
+            compare(prompt().step, "confirm")
+            compare(prompt().chosen.id, "p3")
+        }
+
+        function test_a_rename_during_the_confirm_step_changes_the_disc_and_the_words() {
+            signIn()
+            askWith(host.dualSense)
+            keyClick(Qt.Key_Return)                                 // Ada
+            tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
+            Profiles.mockSetName("p2", "Zed")
+            tryCompare(find("whosPlayingConfirmAvatar"), "name", "Zed")
+            compare(find("whosPlayingConfirmTitle").text, "Join in or switch to Zed?")
+            verify(find("whosPlayingConfirmDetail").text.indexOf("Zed") >= 0, find("whosPlayingConfirmDetail").text)
+            verify(find("whosPlayingJoin").activeFocus)
+        }
+
         // 04 5.19: the letter on Ada's colour is the light ink, on Daylight too.
         function test_the_letter_of_the_confirm_step_in_daylight() {
             DeviceSettings.theme = "daylight"
@@ -1202,7 +1259,7 @@ Item {
                 askWith(host.dualSense)
                 keyClick(Qt.Key_Return)
                 tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
-                const letter = find("whosPlayingConfirmInitial")
+                const letter = findChild(find("whosPlayingConfirmAvatar"), "personInitial")
                 compare(letter.text, "A")
                 verify(ThemeMath.contrast(letter.color, find("whosPlayingConfirmAvatar").color) >= 4.5, letter.color)
             } finally {
@@ -1307,6 +1364,22 @@ Item {
             tryVerify(() => find("homePlay").activeFocus, 2000)
             tryVerify(() => Input.players.length === 1 && Input.players[0].profile === "p2", 2000)
             askWith(host.pro)                                       // nothing keeps it shut
+        }
+
+        function test_the_toast_of_a_switch_names_the_person_as_renamed() {
+            signIn()
+            prompt().switchTimeoutMs = 300
+            askWith(host.dualSense)
+            keyClick(Qt.Key_Return)                                 // Ada
+            tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
+            Profiles.mockSetName("p2", "Zed")
+            tryCompare(find("whosPlayingConfirmAvatar"), "name", "Zed")
+            keyClick(Qt.Key_Right)
+            Input.mockFail(true)                                    // the seat never comes
+            keyClick(Qt.Key_Return)                                 // Switch
+            tryVerify(() => Notifications.model.count === 1, 3000)
+            compare(Notifications.model.get(0).text, "Zed could not join")
+            Input.mockFail(false)
         }
 
         // Another profile signs in before the Switch's seat came: the Switch gives up at once.
@@ -1608,9 +1681,39 @@ Item {
 
         // ---- screenshots --------------------------------------------------------------------------------------
 
+        // The confirm step in Daylight (04 §5.19): the light ink stays on the person's colour, the picture too.
+        function daylightConfirmShots() {
+            for (const lang of ["en", "tr"]) {
+                for (const size of [[1920, 1080, "1080"], [1280, 720, "720"]]) {
+                    for (const avatar of ["", "rocket"]) {
+                        init()
+                        DeviceSettings.language = lang
+                        DeviceSettings.theme = "daylight"
+                        tryCompare(Theme, "mix", 1, 3000)
+                        Profiles.mockSetAvatar("p2", avatar)
+                        signIn(size[0], size[1])
+                        askWith(host.dualSense)
+                        keyClick(Qt.Key_Return)
+                        tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
+                        const disc = find("whosPlayingConfirmAvatar")
+                        if (avatar !== "")
+                            tryCompare(findChild(disc, "personPicture"), "status", Image.Ready)
+                        wait(600)
+                        Discs.settle(tc, tc.shell, "the Daylight confirm step")
+                        grabImage(tc.shell).save(shotsDir + "/whos-playing-daylight-" + lang + "-" + size[2] + "-"
+                                                 + (avatar || "letter") + "-join.png")
+                        tc.shell.destroy()
+                        wait(50)
+                    }
+                }
+            }
+            DeviceSettings.theme = "dreamglass"
+        }
+
         function test_zz_screenshots() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
+            daylightConfirmShots()
             for (const lang of ["en", "tr"]) {
                 for (const size of [[1920, 1080, "1080"], [1280, 720, "720"]]) {
                     init()
@@ -1619,15 +1722,18 @@ Item {
                     const tag = "whos-playing-" + lang + "-" + size[2]
                     askWith(host.dualSense)
                     wait(500)
+                    Discs.settle(tc, tc.shell, tag + "-home.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-home.png")
                     keyClick(Qt.Key_Return)
                     tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
                     wait(400)
+                    Discs.settle(tc, tc.shell, tag + "-join.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-join.png")
                     Input.mockFailJoin("full")
                     keyClick(Qt.Key_Return)
                     tryVerify(() => Notifications.model.count === 1, 2000)
                     wait(600)
+                    Discs.settle(tc, tc.shell, tag + "-toast.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-toast.png")
                     Input.mockFailJoin("")
                     keyClick(Qt.Key_Escape)
@@ -1642,16 +1748,19 @@ Item {
                     keyClick(Qt.Key_Return)
                     tryVerify(() => find("whosPlayingMoveCancel").activeFocus, 2000)
                     wait(600)
+                    Discs.settle(tc, tc.shell, tag + "-move.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-move.png")
                     keyClick(Qt.Key_Right)
                     keyClick(Qt.Key_Return)
                     const pinPad = find("whosPlayingPin")
                     tryVerify(() => pinPad.shown && findChild(pinPad, "pinKeys").activeFocus, 2000)
                     wait(500)
+                    Discs.settle(tc, tc.shell, tag + "-pin.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-pin.png")
                     keyClick(Qt.Key_1)                          // digits typed: Back deletes (RUY-662)
                     keyClick(Qt.Key_2)
                     wait(300)
+                    Discs.settle(tc, tc.shell, tag + "-pindigits.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-pindigits.png")
                     keyClick(Qt.Key_Backspace)
                     keyClick(Qt.Key_Backspace)
@@ -1660,6 +1769,7 @@ Item {
                     keyClick(Qt.Key_Enter)
                     tryVerify(() => findChild(pinPad, "pinMessage").text !== "", 2000)
                     wait(500)
+                    Discs.settle(tc, tc.shell, tag + "-wrongpin.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-wrongpin.png")
                     keyClick(Qt.Key_Escape)                     // the empty pad: back to Move
                     tryVerify(() => find("whosPlayingMoveCancel").activeFocus, 2000)
@@ -1670,6 +1780,7 @@ Item {
                     playRacer()
                     askWith(host.pro)
                     wait(500)
+                    Discs.settle(tc, tc.shell, tag + "-game.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-game.png")
                     keyClick(Qt.Key_Escape)
                     tryVerify(() => !find("whosPlaying").shown, 2000)
@@ -1679,6 +1790,7 @@ Item {
                     Input.mockPadButton(host.dualSense, "guide")
                     tryVerify(() => find("whosPlaying").shown, 2000)
                     wait(500)
+                    Discs.settle(tc, tc.shell, tag + "-waiting.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-waiting.png")
                     Profiles.mockSetAvailable(true)
                     tc.shell.destroy()

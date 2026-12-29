@@ -613,7 +613,9 @@ FocusScope {
                 width: adminList.width
                 height: adminList.rowHeight
                 u: pad.u
-                swatch: admin?.tint ?? "transparent"
+                personName: admin?.name ?? ""
+                personColor: admin?.tint ?? "transparent"
+                personPicture: admin?.picture ?? ""
                 label: admin?.name ?? ""
                 opacity: index === adminList.peekIndex && !activeFocus ? Theme.peekOpacity : 1
                 onActivated: pad.chooseAdmin(itemId)

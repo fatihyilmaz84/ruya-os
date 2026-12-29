@@ -41,7 +41,7 @@
 <context>
     <name>ControlState</name>
     <message>
-        <location filename="../qml/ControlState.qml" line="+67"/>
+        <location filename="../qml/ControlState.qml" line="+70"/>
         <source>%1, unavailable</source>
         <comment>A dimmed button&apos;s accessible name: its label, then the state</comment>
         <translation>%1, kullanılamıyor</translation>
@@ -186,7 +186,7 @@
 <context>
     <name>FormSheet</name>
     <message>
-        <location filename="../qml/FormSheet.qml" line="+32"/>
+        <location filename="../qml/FormSheet.qml" line="+33"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
@@ -518,7 +518,7 @@
 <context>
     <name>SettingControl</name>
     <message>
-        <location filename="../qml/controls/SettingControl.qml" line="+128"/>
+        <location filename="../qml/controls/SettingControl.qml" line="+131"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>

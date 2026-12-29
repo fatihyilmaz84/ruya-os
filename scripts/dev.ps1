@@ -580,14 +580,19 @@ function Get-ShotsPlan([string]$Dir, [string[]]$Only = @()) {
     $selected = @(); $unselected = @()
     foreach ($file in Get-ChildItem $Dir -Filter *.qml) {
         if ($Only.Count -gt 0 -and $Only -notcontains $file.BaseName) { continue }
-        $case = $null; $id = $null; $lastId = $null; $fn = $null; $end = $null; $n = 0
+        $case = $null; $id = $null; $lastId = $null; $caseIndent = $null; $fn = $null; $end = $null; $n = 0
         $bodies = [ordered]@{}; $saves = @{}; $quoted = @{}
         foreach ($line in Get-Content -LiteralPath $file.FullName -Encoding UTF8) {
             $n++
             # Without its comment; a // inside a string stays.
             $code = if ($line.Contains("//")) { $line -replace '^((?:[^"''`/]|"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|`(?:\\.|[^`\\])*`|/(?!/))*)//.*$', '$1' } else { $line }
-            if (-not $case -and $code -match '^\s*id:\s*(\w+)') { $lastId = $Matches[1] }
-            if (-not $case -and $code -match '^\s+name:\s*"(\w+)"') { $case = $Matches[1]; $id = $lastId }
+            # The TestCase's own id and name: the lines directly inside its block (`TestCase {`, or a `...Case {` of
+            # support\), never the `name:` of a component written before it or inside it.
+            if ($null -eq $caseIndent -and $code -match '^(\s*)\w*Case\s*\{') { $caseIndent = $Matches[1] }
+            if (-not $case -and $null -ne $caseIndent) {
+                if ($code -match "^$caseIndent {4}id:\s*(\w+)") { $lastId = $Matches[1] }
+                if ($code -match "^$caseIndent {4}name:\s*`"(\w+)`"") { $case = $Matches[1]; $id = $lastId }
+            }
             if (-not $fn -and $code -match '^(\s*)function\s+(\w+)\s*\(') {
                 $fn = $Matches[2]; $end = "^$($Matches[1])\}"
                 if (-not $bodies.Contains($fn)) { $bodies[$fn] = New-Object System.Text.StringBuilder }
@@ -619,6 +624,7 @@ function Get-ShotsPlan([string]$Dir, [string[]]$Only = @()) {
             elseif (@($reach.Keys | Where-Object { $saves[$_] })) { $unselected += "$($file.Name): $test" }
         }
         foreach ($k in @($saves.Keys | Where-Object { -not $called[$_] })) { $unselected += "$($file.Name): $k (no test calls it)" }
+        if (-not $case -and $quoted.Count -gt 0) { $unselected += "$($file.Name): saves to shotsDir, but no TestCase name was found (a ``name:`` line directly inside ``TestCase {``)" }
     }
     return [pscustomobject]@{ Selected = $selected; Unselected = $unselected }
 }
@@ -705,10 +711,13 @@ TestCase {
     }
 }
 '@))
+    # RUY-2481: a component's `name:`, before the TestCase or inside it, is not its name; a file with none says so.
+    [IO.File]::WriteAllText((Join-Path $dir "tst_d.qml"), "Item {`n    Component {`n        PersonDisc {`n            name: `"Sam`"`n        }`n    }`n    TestCase {`n        Component {`n            PersonDisc {`n                name: `"Inner`"`n            }`n        }`n        name: `"Td`"`n        function test_d() { grabImage(tc).save(shotsDir + `"/d.png`") }`n    }`n}`n")
+    [IO.File]::WriteAllText((Join-Path $dir "tst_e.qml"), "TestCase {`n    function test_e() { grabImage(tc).save(shotsDir + `"/e.png`") }`n}`n")
     $plan = Get-ShotsPlan $dir
-    Record "shots selection self-check (a test is run through the helper it calls; a picture no run test writes is named)" (
-        ($plan.Selected -join ",") -ceq "Tc::test_through_a_helper" -and
-        (($plan.Unselected | Sort-Object) -join ",") -ceq "tst_c.qml: test_unselected,tst_c.qml: uncalled (no test calls it)")
+    Record "shots selection self-check (a test is run through the helper it calls, under its TestCase's own name; a picture no run test writes is named, and why)" (
+        ($plan.Selected -join ",") -ceq "Tc::test_through_a_helper,Td::test_d" -and
+        (($plan.Unselected | Sort-Object) -join ",") -ceq "tst_c.qml: test_unselected,tst_c.qml: uncalled (no test calls it),tst_e.qml: saves to shotsDir, but no TestCase name was found (a ``name:`` line directly inside ``TestCase {``),tst_e.qml: test_e")
 
     $png = New-Object System.Drawing.Bitmap 4, 4
     $script:shotTime = [datetime]::UtcNow.AddHours(-1)
@@ -5117,7 +5126,7 @@ if ($Command -eq "shots") {
     if (-not $AppRow -and $ShotFiles.Count -eq 0) { $shotDirs += @($Apps | ForEach-Object { Get-AppTestDir $_ }) }
     $unselected = @($shotDirs | ForEach-Object { (Get-ShotsPlan $_ $ShotFiles).Unselected })
     if ($unselected) {
-        Write-Host "These save a picture, but 'shots' does not run them (no shotsDir + `"/`" in the test or in what it calls):" -ForegroundColor Red
+        Write-Host "These save a picture, but 'shots' does not run them (no shotsDir + `"/`" in the test or in what it calls, or no TestCase name):" -ForegroundColor Red
         Write-Host "    $($unselected -join "`n    ")" -ForegroundColor Red
         exit 1
     }
