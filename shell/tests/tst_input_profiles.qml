@@ -66,6 +66,19 @@ Item {
             return answer(savedSpy, before + 1)
         }
 
+        // StoredItems' answer: [status, items].
+        function storedItems() {
+            let items = null
+            function take(status, list) {
+                items = [status, list]
+            }
+            Input.storedItemsListed.connect(take)
+            Input.storedItems()
+            tryVerify(() => items !== null)
+            Input.storedItemsListed.disconnect(take)
+            return items
+        }
+
         function list() {
             const before = listedSpy.count
             Input.listProfiles(tc.me)
@@ -382,25 +395,16 @@ Item {
             Input.forgetItemControls(tc.me, "quake")
             compare(answer(forgottenSpy, 3)[2], "invalid")
             // Every player's (RUY-2455): what anybody has controls for, gone for all of them with profile "".
-            const stored = () => {
-                let items = null
-                const take = (status, list) => items = [status, list]
-                Input.storedItemsListed.connect(take)
-                Input.storedItems()
-                tryVerify(() => items !== null)
-                Input.storedItemsListed.disconnect(take)
-                return items
-            }
             compare(save(of("rom", rom))[1], "ok")
             Input.saveProfile("p3", of("theirs", rom))
             tryVerify(() => Input.mockStoredConsoleProfiles().indexOf("p3") >= 0)
-            compare(stored(), ["ok", [appItem, rom]])
+            compare(storedItems(), ["ok", [appItem, rom]])
             changedSpy.clear()
             Input.forgetItemControls("", rom)
             compare(answer(forgottenSpy, 4)[2], "ok")
             tryCompare(changedSpy, "count", 2)
             compare(changedSpy.signalArguments.map(a => a[0]).sort(), [tc.me, "p3"].sort())
-            compare(stored(), ["ok", [appItem]])
+            compare(storedItems(), ["ok", [appItem]])
             Input.forgetItemControls("", "quake")
             compare(answer(forgottenSpy, 5)[2], "invalid")
         }
