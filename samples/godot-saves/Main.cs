@@ -12,7 +12,7 @@ public partial class Main : Control
 {
     Saves saves;
     Label label;
-    string slots = "", seats = "";
+    string slots = "", seats = "", note = "";
     int count;
     bool maySave; // only after the save was read, or when there is none
     bool saving;
@@ -38,7 +38,8 @@ public partial class Main : Control
         FindSeats();
         Input.JoyConnectionChanged += PadsChanged;
         // Library.Problem says why libruya.so is not there; a game for players would not show it.
-        Report(maySave ? "" : $"Not saving: {result} {Library.Problem}");
+        note = maySave ? "" : $"Not saving: {result} {Library.Problem}";
+        Draw();
         // Close app sends SIGTERM, which would end the game at once, with no _ExitTree: quit by ourselves.
         stop = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal =>
         {
@@ -53,7 +54,7 @@ public partial class Main : Control
         if (!input.IsActionPressed("ui_accept") && !(input is InputEventJoypadButton { ButtonIndex: JoyButton.A, Pressed: true }))
             return;
         count++;
-        Report("");
+        Draw();
         if (!maySave || saving)
             return; // the loop below writes this press too
         saving = true;
@@ -68,7 +69,8 @@ public partial class Main : Control
         saving = false;
         if (result == RuyaResult.Ok)
             ListSlots();
-        Report(result == RuyaResult.Ok ? "" : $"Not saved: {result}");
+        note = result == RuyaResult.Ok ? "" : $"Not saved: {result}"; // stays until a write succeeds
+        Draw();
     }
 
     void ListSlots()
@@ -78,7 +80,8 @@ public partial class Main : Control
     }
 
     // Godot does not say which device file a pad is, so this asks for every one. It finds which seats have a
-    // controller, not which Godot device has which seat. Only when a pad comes or goes: each file is opened.
+    // controller, not which Godot device has which seat. It opens each file, so call it at the start and when a pad
+    // comes or goes, not every frame.
     void FindSeats()
     {
         var found = Directory.Exists("/dev/input")
@@ -90,7 +93,7 @@ public partial class Main : Control
     void PadsChanged(long device, bool connected)
     {
         FindSeats();
-        Report("");
+        Draw();
     }
 
     SaveInfo Slot() => new SaveInfo { Slot = "slot1", Title = "Presses", Progress = $"{count} presses" };
@@ -107,7 +110,7 @@ public partial class Main : Control
         GD.Print($"Closed at {count} presses");
     }
 
-    void Report(string note)
+    void Draw()
     {
         label.Text = $"Presses: {count}\n{slots}\nControllers: {seats}\n{note}";
         GD.Print(label.Text.Replace('\n', '|')); // the console's journal has it

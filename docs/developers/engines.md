@@ -168,7 +168,9 @@ Every call answering `NotOnRuyaOS` is quiet by design. Look at `Library.Problem`
 
 An emulator that shows the console's picker or a list is a Flatpak with `--system-talk-name=org.ruyaos.Platform1` ([ROMs](roms.md#what-your-app-needs)), not a `.play`.
 
-5. Replace `art/icon.png` (512x512 or larger): `build` refuses the placeholder. An export has Godot's or Unity's and .NET's code in it, so [their licence texts](play-packages.md#legal-duties-for-what-you-bundle) go into `licences/`; `ruya-pack` does not check this for a `native` game.
+5. Replace `art/icon.png` (512x512 or larger): `build` refuses the placeholder. An export has other people's code in it, and their licence texts must go with it: put them in `licences/`, at the top of the package. `ruya-pack` does not check this for a `native` game. For Godot with C#:
+   - `licences/dotnet/`: `LICENSE.TXT` and `THIRD-PARTY-NOTICES.TXT` from `~/.nuget/packages/microsoft.netcore.app.runtime.linux-x64/<version>/`, where the export got the .NET runtime.
+   - `licences/godot/`: `LICENSE.txt` and `COPYRIGHT.txt` (Godot's third-party parts) from the top folder of Godot's source, at the tag of your version, such as `4.8-stable`. The editor and the export templates do not have these files. The engine holds the texts too, for a credits screen: `Engine.GetLicenseText()`, `Engine.GetCopyrightInfo()` and `Engine.GetLicenseInfo()`.
 6. `ruya-pack build`, `keygen` and `sign` ([From an empty folder to a signed package](play-packages.md#from-an-empty-folder-to-a-signed-package)), then install it from a USB drive.
 
 [`samples/godot-saves`](../../samples/godot-saves/README.md) is a Godot project that counts presses in a save slot, with its export preset, `play.json` and every command. Its package is 165 MB: most of it is Godot and .NET.
@@ -201,13 +203,14 @@ On 2026-12-29, with `samples/godot-saves`, Godot 4.8 (.NET) and .NET SDK 10.0.40
 
 - **The export** compiles in a container without network, after `dotnet restore`.
 - **Without `libruya.so`** the exported game reports `NotOnRuyaOS` and runs on. .NET looked only in the `data_...` folder and then where the system looks; a copy beside the program was not found.
-- **On the console** (image 0.0.137 in a virtual machine, a signed `.play`): the game starts and draws (Vulkan, in software), a virtual controller presses its button, it saves, lists its slot and reads the count back at the next start, and `Pads.Seat` says player 1.
-- **Close app right after a press** kept that press in every try (four presses in a row, then Close app, 8 times). In the run that was traced, the write had ended half a second before the signal came. The way out through `SIGTERM` works when only the game gets the signal; with Close app it was cut short, see the bullet on Godot [above](#the-calls).
+- **On the console** (image 0.0.137 in a virtual machine, a signed `.play`), installed and started with `Play1.Install` and `Session1.Launch`, the calls the shell makes, not from its screens: the game starts and draws (Vulkan, in software), a virtual controller presses its button, it saves, lists its slot and reads the count back at the next start, and `Pads.Seat` says player 1.
+- **`Session1.Stop` right after a press** (the call Close app makes; the test called it itself, not the shell's button) kept that press in every try (four presses in a row, then the stop, 8 times). In the run that was traced, the write had ended half a second before the signal came. The way out through `SIGTERM` works when only the game gets the signal; with `Session1.Stop` it was cut short, see the bullet on Godot [above](#the-calls).
 
 ## What is unverified
 
 - **Unity, as a whole:** nobody with a licence has tried it. `Ruya.cs` compiles as C# 9 for .NET Standard 2.1; that it works under Unity's Mono and IL2CPP is not tested.
 - **Unity's details:** where it looks for `libruya.so`, whether it calls `OnDestroy` on `SIGTERM`, and whether it tells a game which device file a pad is.
+- **The console's own screens with a Godot game:** installing it from a USB drive, starting it from Home, and Close app in the Hub.
 - **Godot on real hardware,** with a real controller, with two or more, and `Roms` in a Godot game. Other versions of Godot than 4.8.
 
 ## Sources

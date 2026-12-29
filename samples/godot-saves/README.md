@@ -21,11 +21,19 @@ ruya-pack sign godot-saves.play.zip --key mine.key
 
 If the `cp` of `libruya.so` finds no folder, the export failed: Godot ends with exit code 0 all the same, so read what it printed. `package/.gdignore` keeps Godot out of the package's own folder.
 
-A package you give to others also needs the licence texts of Godot and .NET in `package/licences/`.
+A package you give to others also needs the licence texts of what is in it. .NET's come with the export:
+
+```sh
+mkdir -p package/licences/dotnet package/licences/godot
+# 10.0.16: the .NET version your export used
+cp ~/.nuget/packages/microsoft.netcore.app.runtime.linux-x64/10.0.16/*.TXT package/licences/dotnet/
+```
+
+Godot's are `LICENSE.txt` and `COPYRIGHT.txt` from its source, for `package/licences/godot/` ([step 5](../../docs/developers/engines.md#from-a-linux-export-to-a-play)). Then `build` and `sign` again.
 
 ## The check on a console
 
-There is no script for it: it would need the Godot editor. By hand (the first install needs the network when the console lacks the Flatpak runtime). In the virtual machine the package was installed and started over D-Bus, and the controller was a virtual one:
+There is no script for it: it would need the Godot editor. By hand (the first install needs the network when the console lacks the Flatpak runtime). In the virtual machine the package was installed, started and closed over D-Bus (`Play1.Install`, `Session1.Launch` and `Session1.Stop`, the call Close app makes), not from the console's screens, and the controller was a virtual one:
 
 1. On a PC, `./package/payload/GodotSaves.x86_64 --headless` with `libruya.so` taken away says `Not saving: NotOnRuyaOS` and runs on. Put the file back.
 2. Install `godot-saves.play.zip` from a USB drive and start it with a controller: it says `Controllers: player 1`.
