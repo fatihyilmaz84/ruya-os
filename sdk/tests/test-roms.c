@@ -257,16 +257,8 @@ static void without_libsystemd(void)
 
 static void a_bus_that_hangs_up(void)
 {
-    struct sockaddr_un at = {.sun_family = AF_UNIX};
-    char address[200];
-    pthread_t thread;
-    int64_t begin = ms_now();
-    snprintf(at.sun_path, sizeof at.sun_path, "%.90s/slam", folder);
-    snprintf(address, sizeof address, "unix:path=%s", at.sun_path);
-    slamming = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    CHECK(bind(slamming, (struct sockaddr *)&at, sizeof at) == 0 && listen(slamming, 8) == 0, "%s", at.sun_path);
-    pthread_create(&thread, NULL, slam, NULL);
-    setenv("DBUS_SYSTEM_BUS_ADDRESS", address, 1);
+    const pthread_t thread = slam_here();
+    const int64_t begin = ms_now();
     end(open_id(ID1), -ENOSYS, "a bus that hangs up");
     CHECK(ms_now() - begin > 400 && ms_now() - begin < 3000, "after %d ms", (int)(ms_now() - begin));
     CHECK(slammed == 3, "%d connections", slammed);

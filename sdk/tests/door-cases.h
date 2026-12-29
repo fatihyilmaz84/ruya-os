@@ -102,6 +102,21 @@ static void *slam(void *unused)
     }
 }
 
+/* It is the system bus from now on. */
+static pthread_t slam_here(void)
+{
+    struct sockaddr_un at = {.sun_family = AF_UNIX};
+    char address[200];
+    pthread_t thread;
+    snprintf(at.sun_path, sizeof at.sun_path, "%.90s/slam", folder);
+    snprintf(address, sizeof address, "unix:path=%s", at.sun_path);
+    slamming = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    CHECK(bind(slamming, (struct sockaddr *)&at, sizeof at) == 0 && listen(slamming, 8) == 0, "%s", at.sun_path);
+    pthread_create(&thread, NULL, slam, NULL);
+    setenv("DBUS_SYSTEM_BUS_ADDRESS", address, 1);
+    return thread;
+}
+
 /* ---- Time, and the connection. */
 
 /* Long waits in a few seconds: with `fast` each wait of the library's thread is a hundredth of

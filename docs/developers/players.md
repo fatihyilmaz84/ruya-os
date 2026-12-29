@@ -6,6 +6,67 @@ Up to four people play on one console, each on their own controller. Your game c
 
 **You do not need it to read controllers.** Pad *n* is player *n* ([Controller input](controller-input.md)): a game that only wants input never calls this.
 
+## Quick start
+
+`ruya-players` (C, CC0, *experimental*) does what a game needs of this page with one call per frame. Copy `ruya-players.c`, `ruya-players.h`, `ruya-bus.c` and `ruya-bus.h` from [`sdk/`](../../sdk/README.md) into your game and compile them with it (`-pthread`; there is nothing to link, it loads libsystemd by itself), or link `libruya` (a plugin that carries it stays in memory after it is unloaded, because of the library's thread). Your game carries the library; the console does not provide it (ADR-072). A Flatpak needs `--system-talk-name=org.ruyaos.Platform1` in its manifest; a `.play` package needs what [the next section](#what-your-game-may-know) says.
+
+This is a whole program ([`sdk/examples/players.c`](../../sdk/examples/players.c)):
+
+```c
+/* sample: sdk/examples/players.c (whole) */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+#include "ruya-players.h"
+
+static ruya_players players; /* all zero at the start */
+
+static struct {
+    uint32_t person; /* whose score it is; 0: nobody's yet */
+    int score;
+} seats[RUYA_PLAYERS_MAX];
+
+static void look_who_changed(void)
+{
+    printf("example:");
+    for (int i = 0; i < players.count; i++) {
+        const ruya_player *p = &players.player[i];
+        if (seats[p->slot - 1].person != p->person) { /* another person may sit here now: they start at zero */
+            seats[p->slot - 1].person = p->person;
+            seats[p->slot - 1].score = 0;
+        }
+        printf(" Player %d #%06x%s", p->slot, (unsigned)p->color, p->away ? " (no controller)" : "");
+    }
+    putchar('\n');
+}
+
+int main(int argc, char **argv)
+{
+    const struct timespec frame = {.tv_nsec = 16000000};
+    const int seconds = argc > 1 ? atoi(argv[1]) : 60;
+
+    for (int i = 0; i < seconds * 60; i++) { /* your game's frames */
+        if (ruya_players_update(&players) > 0)
+            look_who_changed();
+        for (int j = 0; j < players.count; j++)
+            seats[players.player[j].slot - 1].score++; /* play, and draw each player in their colour */
+        nanosleep(&frame, NULL);
+    }
+    return 0;
+}
+```
+
+- **There is always somebody to play.** Until the console has answered, whenever it does not, and off the console (a PC, Windows), the table is one "Player 1" with a colour. Start your game with that, and draw what the table says in every frame: no other branch is needed. The call never waits for the console.
+- **Compare `person`, never `slot` alone.** When player 2 hands over to somebody else between two of your frames, the seat, the name and perhaps the colour are the same as before, and only `person` is another number. A new number means that another person *may* sit there now, so give them a fresh start. Slots 2 to 4 also get new numbers when nobody can know: after the console restarted its service, for example. Slot 1 keeps its number for the whole run.
+- **`person` is no identity.** It counts within one run of your game. Never store it.
+- **A player who is gone** is no longer in the table. Pause or drop them, keep their score until the game ends, and delete nothing because of it.
+- **What comes later:** a person's own player name, picture and ID, after their yes (RUY-2363). The fields `shared`, `id` and `avatar` are there and empty, so your code will not have to change for them. The ID will say "the same person as last time in this game", and no more: it is no proof of who somebody is, and it must never be the only key to a save, because a person can take the yes back and a guest never has one. The signed-in player's saves are in the game's own data folder already ([Saves and data](saves-and-data.md)).
+- `RUYA_DEBUG=1` prints each call to the console and its answer to stderr.
+
+The [header](../../sdk/ruya-players.h) describes every field. For C# there is no binding yet. The rest of this page is the door itself: what the library does for you, the rules behind it, and what you need for another language or D-Bus library.
+
 ## What your game may know
 
 This part is open to every sandboxed app that has the console's door, whatever opened it: a Flatpak with `--system-talk-name=org.ruyaos.Platform1`, a `.play` package with any word of `permissions.platform` or with `requires.rom`. The player is not asked, because nothing here says who somebody is: a seat, a colour and the words "Player 2".
@@ -48,6 +109,8 @@ Skip a key you do not know: more may come.
 `players` is empty unless the status is `ok`. A console without this interface answers a D-Bus error: go on with one player.
 
 ## Rules
+
+With `ruya-players` you need rules 1 to 4, 8 and 9; it keeps rules 5 to 7 for you, as `person`.
 
 1. **Seat 1 is always there.** It is the person who signed in. Seats 2 to 4 are there while somebody sits in them, and there may be gaps: 1 and 3.
 2. **`away` never blocks seat 1.** A seat is away when its controller is off or has flat batteries. Seat 1 is also away when the person signed in with the keyboard, and then no controller will come. Show it, pause if your game likes to, and always let the player go on.
@@ -135,8 +198,8 @@ DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS ./my-game &   # it finds the m
 ./ruya-platform-mock input off      # the console does not know the seats
 ```
 
-Try each of them while your game runs, and check that it never stops at seat 1.
+Try each of them while your game runs, and check that it never stops at seat 1. To see the library alone: `make -C sdk build/example-players`, then start `sdk/build/example-players` in place of `./my-game`.
 
 ## Sources
 
-Written on 2026-12-29 for RUY-2362 against: `api/dbus/org.ruyaos.Platform1.xml` (the Players interface) and `org.ruyaos.Input1.xml`; `docs/specs/00-overview.md` ADR-022 (its amendment "who is playing") and ADR-017; `docs/specs/03-services-and-apps.md` section 4.4 and `docs/specs/06-input.md` section 11.3; `services/ruya-platform/src/players.rs`, `players_dbus.rs`, `input1.rs`, `limits.rs`, `mock.rs` and `src/bin/ruya-platform-conformance/cases/players.rs`; `services/ruya-looks/src/lib.rs`; `man xdg-dbus-proxy` (`NameOwnerChanged`, also tried with the proxy).
+Written on 2026-12-29 for RUY-2362, the quick start for RUY-2366, against: `sdk/ruya-players.h` and `.c`; `api/dbus/org.ruyaos.Platform1.xml` (the Players interface) and `org.ruyaos.Input1.xml`; `docs/specs/00-overview.md` ADR-022 (its amendment "who is playing") and ADR-017; `docs/specs/03-services-and-apps.md` section 4.4 and `docs/specs/06-input.md` section 11.3; `services/ruya-platform/src/players.rs`, `players_dbus.rs`, `input1.rs`, `limits.rs`, `mock.rs` and `src/bin/ruya-platform-conformance/cases/players.rs`; `services/ruya-looks/src/lib.rs`; `man xdg-dbus-proxy` (`NameOwnerChanged`, also tried with the proxy).
