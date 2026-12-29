@@ -304,6 +304,8 @@ pub struct MemStore {
     files: Mutex<BTreeMap<(String, String), String>>,
     /// Every write and remove fails while true.
     fail: AtomicBool,
+    /// The console profile whose files cannot be read; "" for none.
+    unreadable: Mutex<String>,
 }
 
 impl MemStore {
@@ -317,6 +319,17 @@ impl MemStore {
     /// From now on every write and remove fails.
     pub fn refuse_writes(&self) {
         self.fail.store(true, Ordering::Relaxed);
+    }
+
+    /// From now on the files of `console` cannot be read; "" for every console's again.
+    pub fn refuse_reads_of(&self, console: &str) {
+        *self.unreadable() = console.to_owned();
+    }
+
+    fn unreadable(&self) -> MutexGuard<'_, String> {
+        self.unreadable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn files(&self) -> MutexGuard<'_, BTreeMap<(String, String), String>> {
@@ -333,6 +346,9 @@ impl MemStore {
 
 impl ProfileStore for MemStore {
     fn read_all(&self, console: &str) -> io::Result<Files> {
+        if *self.unreadable() == console {
+            return Err(io::Error::other("unreadable"));
+        }
         let mut out = Files::default();
         for ((_, name), text) in self.files().iter().filter(|((c, _), _)| c == console) {
             match name.as_str() {
@@ -1171,6 +1187,19 @@ impl Book {
             }
         }
         (status, changed)
+    }
+
+    /// The items the console profile has controls for: those of its profiles of a game. An
+    /// assignment names one of them (`shelve` keeps no other), so it adds none.
+    pub fn items(&self, console: &str) -> Result<BTreeSet<String>, Status> {
+        self.loaded(console)?;
+        let items = self.shelf(console).profiles.values();
+        Ok(items
+            .filter_map(|p| match &p.scope {
+                Scope::Game(item) => Some(item.clone()),
+                Scope::Builtin | Scope::Global => None,
+            })
+            .collect())
     }
 
     /// `ForgetConsoleProfile` (RUY-468): the console profile's directory goes, and what was read

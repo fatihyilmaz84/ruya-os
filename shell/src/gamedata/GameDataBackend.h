@@ -76,6 +76,20 @@ public:
     // Move(filter, location, owner, {}): the entries of ManageList's `filter` go to the location, as a job.
     virtual void move(quint64 call, const QVariantMap &filter, const QString &location, const QString &owner) = 0;
 
+public:
+    // EntriesChanged as it came: the one rule of which signals follow it, for the bus and the mock.
+    void heardEntriesChanged(const QStringList &added, const QStringList &removed, const QStringList &changed,
+                             const QStringList &behind)
+    {
+        const bool all = added.isEmpty() && removed.isEmpty() && changed.isEmpty() && behind.isEmpty();
+        // Only the pictures behind some games changed: no list and no count is another.
+        if (added.isEmpty() && removed.isEmpty() && changed.isEmpty() && !behind.isEmpty())
+            return;
+        emit entriesChanged();
+        if (all || !removed.isEmpty())
+            emit entriesMayBeGone();
+    }
+
 signals:
     void deleteFinished(quint64 call, const QString &status, const QStringList &removed);
     void countFinished(quint64 call, const QString &status, quint64 entries, quint64 bytes);
@@ -108,11 +122,14 @@ signals:
 
     // The service's signals: ScanFinished, JobChanged (owner and record), ImportAvailableChanged,
     // LocationsChanged, and EntriesChanged without its ids (nothing in the shell reads them: the lists are read again).
+    // entriesMayBeGone follows it when entries left the index, or all four arrays were empty ("list again"): what
+    // looks for removed games then asks (RUY-2455).
     void scanFinished(const QString &scan);
     void jobChanged(const GameDataJob &job);
     void importAvailableChanged(bool available);
     void locationsChanged();
     void entriesChanged();
+    void entriesMayBeGone();
     // The service's bus name lost its owner (it stopped or restarted): its scan is gone without a
     // ScanFinished, and a job that was running becomes "failed", reason "interrupted", at its next
     // start without a JobChanged.

@@ -170,6 +170,9 @@ public:
     // Something else fills the target while the next moves run: the games past `bytes` stay ("no-space" problems); 0 ends it.
     Q_INVOKABLE void mockFillDuringMove(double bytes);
     Q_INVOKABLE void mockSetImportAvailable(bool available);
+    // Tests only, mock only: the service's EntriesChanged with these arrays.
+    Q_INVOKABLE void mockEntriesChanged(const QStringList &added, const QStringList &removed, const QStringList &changed,
+                                        const QStringList &behind);
     // The next jobs end "failed" with `reason` ("" : "ok"); a held job waits for mockStepJob(); an
     // overtaking job's first JobChanged comes before the Import reply.
     Q_INVOKABLE void mockJobFailure(const QString &reason);
@@ -216,6 +219,9 @@ signals:
     void locationsChanged();
     // The collection changed (EntriesChanged): what counts entries reads them again (listLocations' numbers).
     void entriesChanged();
+    // Entries left the collection, or it is to be listed again (also when the service starts): a removed
+    // game may be among what the console still has choices for (RUY-2455).
+    void entriesMayBeGone();
     void jobsChanged();
     void knownChanged();
     void importAvailableChanged();

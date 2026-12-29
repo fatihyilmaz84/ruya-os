@@ -287,6 +287,8 @@ signals:
     void launchRequested(const QString &id, const QString &launchSpec);
     void runnersChanged();
     void consoleAppsChanged();
+    // Every installed app id, each time InstalledApps answered "ok": what is not in it is not installed.
+    void installedAppsListed(const QStringList &appIds);
     void profileChanged();
     // The choice signals are the signed-in profile's only.
     void runnerChoiceAnswered(const QString &id, const QString &status, const QString &choice);

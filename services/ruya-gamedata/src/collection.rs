@@ -788,7 +788,9 @@ impl Collection {
     }
 
     /// One page of the manager's entries (`ManageList`), those that need a system included:
-    /// `InvalidArgument` for a limit above `MAX_PAGE` (checked before the index is read).
+    /// `InvalidArgument` for a limit above `MAX_PAGE` (checked before the index is read). `Failed`
+    /// when a page could wrongly say that an entry `ids` names is gone (`Index::may_miss`,
+    /// RUY-2455).
     pub fn manage_entries(
         &self,
         filter: &ManageFilter,
@@ -798,8 +800,12 @@ impl Collection {
         if limit as usize > MAX_PAGE {
             return Err(Status::InvalidArgument);
         }
+        let index = self.index()?;
+        if index.may_miss(filter) {
+            return Err(Status::Failed);
+        }
         let available = |e: &Entry| self.reach(e).is_here();
-        Ok(self.index()?.manage_page(filter, available, offset, limit))
+        Ok(index.manage_page(filter, available, offset, limit))
     }
 
     /// Every system of systems.toml in its order with its entries and their bytes
@@ -939,6 +945,7 @@ mod tests {
     use super::*;
     use crate::index::tests::{doc, doc_with, entry_json, id, place_json, placed, systems};
     use crate::index::Member;
+    use crate::index::INDEX_FILE;
     use crate::locations::{Attached, Seen};
     use crate::volume::Volume;
     use std::cell::RefCell;
@@ -1580,6 +1587,48 @@ mod tests {
                 Err(Status::InvalidArgument)
             );
         }
+    }
+
+    /// An entry the service left out is still the file's: asking for it by id never answers a
+    /// page without it (RUY-2455). A list that does not name it is as ever.
+    #[test]
+    fn the_manager_cannot_be_told_that_a_left_out_entry_is_gone() {
+        let c = collection(&[entry_json(1, "nes", "A", 1), entry_json(2, "gone", "B", 1)]);
+        let listed = |ids: Option<Vec<String>>| {
+            let filter = ManageFilter::new(None, ids, None, None).unwrap();
+            c.manage_entries(&filter, 0, 500).map(|p| p.len())
+        };
+        assert_eq!(listed(None), Ok(1));
+        assert_eq!(listed(Some(vec![id(1), id(3)])), Ok(1));
+        assert_eq!(listed(Some(vec![id(1), id(2)])), Err(Status::Failed));
+    }
+
+    /// A lost index file must not say that every entry is gone (RUY-2455): until an index is
+    /// written, no question by id is answered. The written one is kept when it is empty.
+    #[test]
+    fn with_no_index_file_nothing_is_said_to_be_gone_until_one_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let read = || Index::read(dir.path(), &systems()).unwrap().0;
+        let listed = |c: &Collection, ids: Option<Vec<String>>| {
+            let filter = ManageFilter::new(None, ids, None, None).unwrap();
+            c.manage_entries(&filter, 0, 500).map(|p| p.len())
+        };
+        let shared = Shared::new(Collection::new(systems(), Ok(read())));
+        let both = |shared: &Shared| {
+            let c = shared.read().unwrap();
+            (listed(&c, None), listed(&c, Some(vec![id(1)])))
+        };
+        assert_eq!(both(&shared), (Ok(0), Err(Status::Failed)));
+        let mut store = MemStore::default();
+        assert_eq!(
+            shared.write(Change::default(), &mut store),
+            IndexWrite::Written
+        );
+        assert_eq!(both(&shared), (Ok(0), Ok(0)));
+        // The next start reads the empty index that was written.
+        std::fs::write(dir.path().join(INDEX_FILE), store.index.unwrap()).unwrap();
+        let c = Collection::new(systems(), Ok(read()));
+        assert_eq!(listed(&c, Some(vec![id(1)])), Ok(0));
     }
 
     /// ManageSystems: every system of the file in its order, a set once with all its bytes, an

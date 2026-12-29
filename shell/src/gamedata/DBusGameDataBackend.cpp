@@ -79,10 +79,7 @@ void DBusGameDataBackend::onJobChanged(const QString &owner, const QVariantMap &
 void DBusGameDataBackend::onEntriesChanged(const QStringList &added, const QStringList &removed,
                                            const QStringList &changed, const QStringList &behind)
 {
-    // Only the pictures behind some games changed: no list and no count is another.
-    if (added.isEmpty() && removed.isEmpty() && changed.isEmpty() && !behind.isEmpty())
-        return;
-    emit entriesChanged();
+    heardEntriesChanged(added, removed, changed, behind);
 }
 
 void DBusGameDataBackend::deleteEntries(quint64 call, const QStringList &ids)

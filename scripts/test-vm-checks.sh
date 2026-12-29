@@ -3373,7 +3373,20 @@ busctl() {
         local chain="" n=1 id
         for id in vm-check-rom vm-check-emu; do [ -e "$dir/$id.json" ] && { chain="$chain\"$id\" "; n=$((n + 1)); }; done
         echo "ssas \"ok\" \"{\\\"id\\\":\\\"vm-check-rom\\\"}\" $n $chain\"default\"" ;;
+    StoredItems)
+        local items="" n=0 f item
+        for f in "$dir"/*.json; do
+            [ -e "$f" ] || continue
+            item="$(grep -o '"game_id":"[^"]*"' "$f" | cut -d'"' -f4)"
+            [ "$GC_BUG" = unlisted ] && case "$item" in rom:*) continue ;; esac
+            items="$items \"$item\""; n=$((n + 1))
+        done
+        echo "sas \"ok\" $n$items" ;;
     ForgetItemControls)
+        if [ -z "$3" ]; then
+            case "$4" in *:*) ;; *) [ "$GC_BUG" = anyitem ] && echo 's "ok"' || echo 's "invalid"'; return ;; esac
+            [ "$GC_BUG" = keptall ] && { echo 's "ok"'; return; }
+        fi
         case "$GC_BUG:$4" in
         kept:*) ;;
         wide:rom:*) rm -f "$dir"/vm-check-*.json ;;
@@ -3387,6 +3400,7 @@ busctl() {
 game_controls_save
 [ "$GC_BUG" = lost ] && rm -f "$dir"/*
 game_controls_check
+game_removed_check
 SHIMEOF
 gc_run() { rm -rf "$gc/state"; GC_BUG="$1" fixture_ns=test.fixture bash "$gc/run.sh" "$gc/state" "$gc/block.sh" 2>&1; }
 out="$(gc_run "")"
@@ -3398,6 +3412,10 @@ expect_contains "game controls: lost at the restart FAILs" "$(gc_run lost)" "FAI
 expect_contains "game controls: a Forget that does nothing FAILs" "$(gc_run kept)" "FAIL: the game's controls are still in force"
 expect_contains "game controls: a Forget that takes too much FAILs" "$(gc_run wide)" "FAIL: the emulator's controls went with the game's"
 expect_contains "game controls: a file left FAILs" "$(gc_run file)" "FAIL: files are left"
+expect_contains "game controls: a removed game's go for everyone" "$out" "PASS: StoredItems lists the emulator alone"
+expect_contains "game controls: an item StoredItems leaves out FAILs" "$(gc_run unlisted)" "FAIL: StoredItems without the ROM"
+expect_contains "game controls: a removed game still stored FAILs" "$(gc_run keptall)" "FAIL: StoredItems still lists the removed ROM"
+expect_contains "game controls: a Forget of no item taken FAILs" "$(gc_run anyitem)" "FAIL: ForgetItemControls of no item"
 
 # --- vm-input-check.sh forget (RUY-468, the last step of `profiles`): each assertion can fail -----------------------
 echo "vm-input-check.sh forget: the directory goes, ../x is invalid and changes nothing, StoredConsoleProfiles ids only"

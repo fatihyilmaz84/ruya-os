@@ -956,6 +956,11 @@ FocusScope {
         onReady: (appId, profile) => root.startPrepared(appId, profile)
     }
 
+    // A removed game's controls go, for every player (RUY-2455).
+    RemovedGameControls {
+        objectName: "removedGameControls"
+    }
+
     // The game whose pads outlive the screen (RUY-611, RUY-1238, 06 §5.2): a game can still read its pads
     // while it is frozen behind Home or the Hub, and while it is being stopped (a stop thaws it so it can
     // quit), and games save their controller choice on quit (LibreQuake wrote joy_device -1 after

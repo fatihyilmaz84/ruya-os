@@ -15,7 +15,7 @@
   profile) since RUY-121 (ADR-017 seats; the seat gate is on since RUY-122, see Players), the
   device record's owner since RUY-124, and who
   drives the UI (ForeignInput, SetNavigator; 06 §11.3) since RUY-38; every other member below is
-  still DRAFT and not served (OwnershipMode T-371, StoredItems RUY-2455).
+  still DRAFT and not served (OwnershipMode T-371).
   The design is docs/specs/06-input.md. Each task may change what it builds here (contracts are
   drafts until the first release, root CLAUDE.md); RUY-403's served-vs-XML test must check only
   the built members.
@@ -631,19 +631,24 @@
       <arg name="profiles" type="as" direction="out"/>
     </method>
     <!-- Removes every profile and assignment of the item `item`, of every slot, in one step: the Reset
-         of a game's controls. profile: a console profile; "" (every player's, for a removed game) is
-         "unknown-profile" until RUY-2455. The profiles
-         for all games, and those of other items, stay. The pads take what applies then at once.
-         Status: "ok" (also when nothing was there), "unknown-profile", "invalid" (no item id),
-         "failed" (part of it may be left). One ProfilesChanged when there was something. -->
+         of a game's controls. profile: a console profile, or "" for every console profile that has a
+         directory of controller profiles, signed in or not: the controls of a removed game
+         (RUY-2455). The profiles for all games, and those of other items, stay. The pads take what
+         applies then at once; with "", a game that is running or held and runs `item` (itself, or
+         as the app that runs it) keeps the controls it has until it ends. Status: "ok" (also when
+         nothing was there), "unknown-profile" (not for ""), "invalid" (no item id), "failed" (a
+         directory was not read or written; part of it may be left). One ProfilesChanged for each
+         console profile that had something. -->
     <method name="ForgetItemControls">
       <arg name="profile" type="s" direction="in"/>
       <arg name="item" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
-    <!-- Not served yet (RUY-2455). Read-only: the item ids that any console profile with a directory has
-         controls for, sorted, each once. Status: "ok", "failed" (a directory was not read; items
-         empty). -->
+    <!-- Read-only: the item ids that any console profile with a directory of controller profiles has
+         controls for (a stored profile of that game), sorted, each once. A console
+         profile that is no profile account is not looked at (ForgetConsoleProfile takes its
+         directory). The shell asks it to find the games that are gone (06 §7.1). Status: "ok",
+         "failed" (a directory was not read; items empty). -->
     <method name="StoredItems">
       <arg name="status" type="s" direction="out"/>
       <arg name="items" type="as" direction="out"/>
