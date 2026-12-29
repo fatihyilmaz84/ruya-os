@@ -359,7 +359,7 @@ Item {
             keyClick(Qt.Key_PageDown)
             const look = find("hubNotificationsLook")
             compare(look.interval, 1500)
-            verify(noteOf("One").fresh && noteOf("Two").fresh)
+            tryVerify(() => noteOf("One")?.fresh === true && noteOf("Two")?.fresh === true, 1000, "both rows are drawn, and new")
             if (data.key !== 0) {
                 look.interval = 60000                   // the key alone is the subject
                 compare(NotificationCentre.unreadCount, 2)

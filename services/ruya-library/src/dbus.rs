@@ -1932,7 +1932,8 @@ mod tests {
     /// RUY-2303: the shell shows the controller row by `controller_choice` alone, and words it by `windows` and
     /// `runs_games`.
     #[test]
-    fn a_record_says_whether_its_controller_is_asked_about_for_windows_and_for_every_game_it_runs() {
+    fn a_record_says_whether_its_controller_is_asked_about_for_windows_and_for_every_game_it_runs()
+    {
         let named = |id: &str, source, kind, play| Item {
             id: id.into(),
             source,
