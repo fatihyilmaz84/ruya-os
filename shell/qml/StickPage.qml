@@ -21,7 +21,7 @@ PadControlsPage {
 
     // No room for ControlsIntro beside the preview: the title names the game. A long name is cut at its end.
     title: (side === "right" ? qsTr("Right stick") : qsTr("Left stick")) + (itemTitle !== "" ? " · " + itemTitle : "")
-    hints: body.hints
+    pane: body
 
     // The stick's position from the stream, -1..1 (y down, as the pad sends it).
     property real stickX: 0

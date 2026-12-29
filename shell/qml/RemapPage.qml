@@ -14,7 +14,7 @@ PadControlsPage {
     id: page
 
     title: qsTr("Remap buttons")
-    hints: body.hints
+    pane: body
 
     PadGone { page: page; padId: page.padId }
 

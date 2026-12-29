@@ -313,6 +313,7 @@ Item {
             DeviceSettings.language = data.lang
             start()
             Display.setUiScale(200)
+            tryCompare(Theme, "uiScale", 2)
             tc.shell.openPage("controlsStick", { id: ds, side: "left", item: racer, title: "Turbo Racer" })
             tryCompare(tc.shell, "currentPage", "controlsStick")
             const page = find("page_controlsStick")
@@ -330,6 +331,37 @@ Item {
             given(duck, "other", "device:" + (GameControls.pad.id === pro ? ds : pro), { mappings: [to("l1", "west")] })
             tryVerify(() => find("otherPadNote").visible, 2000)
             compare(find("otherPadNote").text, "Another connected controller is set separately here.")
+        }
+
+        // Rows that could do nothing are not shown: each page says why, and asks again.
+        function test_a_page_that_cannot_read_the_controls_says_so_data() {
+            return [{ tag: "controls", page: "controls", pane: "controlsBody", first: "rowAppliesTo", method: "GetEffectiveProfile" },
+                    { tag: "remap", page: "controlsRemap", pane: "remapBody", first: "remap_south", method: "GetEffectiveProfile" },
+                    { tag: "stick", page: "controlsStick", pane: "stickBody", first: "rowInner", method: "GetEffectiveProfile" },
+                    { tag: "no list", page: "controlsStick", pane: "stickBody", first: "rowInner", method: "ListProfiles" }]
+        }
+        function test_a_page_that_cannot_read_the_controls_says_so(data) {
+            start()
+            given(racer, "own", "", { mappings: [to("l1", "west")] })
+            GameControls.show(ds, puzzle)           // nothing of the game's page is known or on its way
+            tryVerify(() => GameControls.ready && GameControls.profiles.some(r => r.id === "own" && r.assigned))
+            Input.mockSetProfileStatus(data.method, "failed")
+            tc.shell.openPage(data.page, { id: ds, item: racer, side: "left", title: "Turbo Racer" })
+            tryCompare(tc.shell, "currentPage", data.page)
+            tryVerify(() => find("rowControlsRetry") && find("rowControlsRetry").activeFocus, 3000, "the focus is on Try again")
+            verify(!find(data.pane).visible)
+            compare(find("rowControlsUnread").label, "Controllers can't be read right now.")
+            compare(find("page_" + data.page).hints.map(h => h.text), ["Select", "Back"])
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("rowControlsRetry").activeFocus)
+            Input.mockSetProfileStatus(data.method, "")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find(data.first).activeFocus, 3000, "the rows are back, with the focus")
+            verify(!find("controlsUnread").visible)
+            settled()
+            compare(tc.shell.focusRepairs, 0)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("page_" + data.page) === null, 3000)
         }
 
         // Something over the page took the editor to all games: the page takes it back.
@@ -538,6 +570,19 @@ Item {
             GameControls.setTarget("l1", "north")
             settled()
             shot("rom")
+            focusRow("rowLeftStick")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "controlsStick")
+            shot("stick")
+            Input.mockSetProfileStatus("ListProfiles", "failed")
+            GameControls.refresh()
+            tryVerify(() => find("page_controlsStick").unread)
+            shot("stick-unread")
+            Input.mockSetProfileStatus("ListProfiles", "")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("rowInner").activeFocus, 2000)
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "controls")
             askReset("reset-emulator")
             leave()
             openOptions(duck)

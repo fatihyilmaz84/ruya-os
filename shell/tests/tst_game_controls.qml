@@ -385,6 +385,24 @@ Item {
             compare(target(xbox, row.item, "r1"), "r1", "the next edit stays with the pad")
         }
 
+        // The game's own profile is read after the answer about what lies below: it is no word about that.
+        function test_a_later_answer_does_not_hide_that_what_lies_below_is_missing() {
+            given(racer, "own", "device:" + ds, { mappings: [to("l1", "west")] })
+            enter("", golf)
+            Input.mockHoldGets(true)
+            Input.mockSetProfileStatus("GetEffectiveProfile", "failed")
+            GameControls.show(ds, racer)
+            tryCompare(GameControls, "loadState", "failed")
+            Input.mockHoldGets(false)
+            tryVerify(() => GameControls.stored?.id === "own")
+            compare(GameControls.loadState, "failed")
+            verify(!GameControls.ready)
+            Input.mockSetProfileStatus("GetEffectiveProfile", "")
+            GameControls.refresh()
+            tryVerify(() => GameControls.ready)
+            compare(GameControls.loadState, "ok")
+        }
+
         function test_without_what_lies_below_nothing_is_edited() {
             Input.mockSetProfileStatusOnce("GetEffectiveProfile", "failed")
             GameControls.show(ds, racer)
@@ -392,6 +410,7 @@ Item {
             verify(!GameControls.setTarget("l1", "west"))
             GameControls.refresh()
             tryVerify(() => GameControls.ready, 3000, "the next list asks again")
+            compare(GameControls.loadState, "ok")
         }
 
         // ---- Reset -------------------------------------------------------------------------------------

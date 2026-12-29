@@ -2860,7 +2860,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameControls</name>
     <message>
-        <location filename="../qml/GameControls.qml" line="+793"/>
+        <location filename="../qml/GameControls.qml" line="+798"/>
         <location line="+275"/>
         <source>Could not save to the USB drive</source>
         <translation>USB belleğe kaydedilemedi</translation>
@@ -7165,7 +7165,17 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PadControlsPage</name>
     <message>
-        <location filename="../qml/PadControlsPage.qml" line="+38"/>
+        <location filename="../qml/PadControlsPage.qml" line="+55"/>
+        <source>Controllers can&apos;t be read right now.</source>
+        <translation>Kontrolcüler şu an okunamıyor.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Try again</source>
+        <translation>Yeniden dene</translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <source>Default</source>
         <translation>Varsayılan</translation>
     </message>

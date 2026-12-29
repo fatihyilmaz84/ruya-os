@@ -1248,6 +1248,18 @@ Item {
             tryVerify(() => hasToast("Could not save the change / Try again."), 2000, toastTexts().join("; "))
             tryCompare(find("rowInner"), "value", 8)
             compare(calls("SaveProfile").length, 0, "an invalid profile is never saved")
+            // Nothing can be edited without the list: the page says so in place of its rows (RUY-2454).
+            tryVerify(() => findChild(find("page_controlsStick"), "rowControlsRetry").activeFocus, 2000)
+            Input.mockSetProfileStatus("ListProfiles", "")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("rowInner").activeFocus, 2000, "back on the same row")
+            tryVerify(() => GameControls.ready, 2000)
+            // A refusal alone: the focus stays.
+            clearToasts()
+            keyClick(Qt.Key_Right)
+            compare(find("rowInner").value, 9)
+            tryVerify(() => hasToast("Could not save the change / Try again."), 2000, toastTexts().join("; "))
+            tryCompare(find("rowInner"), "value", 8)
             verify(find("rowInner").activeFocus, "the focus stays")
         }
 

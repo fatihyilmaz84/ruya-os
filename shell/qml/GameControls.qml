@@ -81,9 +81,10 @@ QtObject {
         doc = onItsWay()
         below = null
         belowAsked = ""
+        belowFailed = false
         loadedKey = null
         summary = null
-        if (owner === "" || loadState === "loading" || listOnly)
+        if (owner === "" || readState === "loading" || listOnly)
             return
         if (!listing) {
             resolve()
@@ -103,8 +104,11 @@ QtObject {
         return waiting ? waiting.doc : inFlight && isShown(inFlight) ? inFlight.doc : null
     }
 
-    // "loading" before the first answer, "ok", or "failed" (ListProfiles or GetProfile failed).
-    property string loadState: "loading"
+    // "loading" before the first answer, "ok", or "failed": the profiles, or for a game what lies below it, can't be
+    // read. Nothing is edited then; the pages say so (PadControlsPage) and `refresh` asks again for what is missing.
+    readonly property string loadState: item !== "" && belowFailed ? "failed" : readState
+    property string readState: "loading"        // the same of ListProfiles and GetProfile
+    property bool belowFailed: false            // GetEffectiveProfile's last answer; stays until the next one
     // The `key` whose GetProfile has answered (or needed none), null before any (RUY-714). While it
     // differs from `key` the shown pad's own profile is not known, and `stored` is null only because
     // it is on its way: an edit then would start from an empty document and drop what the profile has.
@@ -179,9 +183,10 @@ QtObject {
         pendingForgets = []
         below = null
         belowAsked = ""
+        belowFailed = false
         exportVolume = ""
         importing = false       // the old owner's ImportFinished is ignored; its hold on the queue ends
-        loadState = "loading"
+        readState = "loading"
         loadedKey = null
         if (owner !== "")
             refresh()
@@ -360,7 +365,7 @@ QtObject {
         if (phase === "" && queue.length === 0)
             doc = null
         loadedKey = key
-        loadState = "ok"
+        readState = "ok"
     }
 
     // ---- the inputs ------------------------------------------------------------------------------
@@ -916,12 +921,12 @@ QtObject {
             if (profile !== games.owner)
                 return
             if (status !== "ok") {
-                games.loadState = "failed"
+                games.readState = "failed"
                 return
             }
             games.profiles = profiles
             if (games.listOnly)
-                games.loadState = "ok"
+                games.readState = "ok"
             else
                 games.resolve()
         }
@@ -935,23 +940,22 @@ QtObject {
             } catch (e) {
                 games.below = null
             }
-            if (games.below === null) {
-                games.belowAsked = ""       // the next list asks again
-                games.loadState = "failed"
-            }
+            games.belowFailed = games.below === null
+            if (games.belowFailed)
+                games.belowAsked = ""       // `refresh` asks again
         }
         function onProfileFetched(profile, profileId, status, json) {
             if (profile !== games.owner || !games.summary || profileId !== games.summary.id)
                 return
             if (status !== "ok") {
-                games.loadState = "failed"
+                games.readState = "failed"
                 return
             }
             let parsed = null
             try {
                 parsed = JSON.parse(json)
             } catch (e) {
-                games.loadState = "failed"
+                games.readState = "failed"
                 return
             }
             games.stored = parsed
@@ -960,7 +964,7 @@ QtObject {
             if ((games.phase === "" && games.queue.length === 0) || games.doc === null)
                 games.doc = parsed
             games.loadedKey = games.key
-            games.loadState = "ok"
+            games.readState = "ok"
         }
         function onProfileValidated(status, errors) {
             if (games.phase !== "validate")

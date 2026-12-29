@@ -2872,7 +2872,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameControls</name>
     <message>
-        <location filename="../qml/GameControls.qml" line="+793"/>
+        <location filename="../qml/GameControls.qml" line="+798"/>
         <location line="+275"/>
         <source>Could not save to the USB drive</source>
         <translation>Could not save to the USB drive</translation>
@@ -7231,7 +7231,17 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PadControlsPage</name>
     <message>
-        <location filename="../qml/PadControlsPage.qml" line="+38"/>
+        <location filename="../qml/PadControlsPage.qml" line="+55"/>
+        <source>Controllers can&apos;t be read right now.</source>
+        <translation>Controllers can&apos;t be read right now.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Try again</source>
+        <translation>Try again</translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <source>Default</source>
         <translation>Default</translation>
     </message>

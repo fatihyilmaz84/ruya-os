@@ -25,7 +25,7 @@ PadControlsPage {
                                  ?? Storage.volumes.find(v => v.removable && v.mounted) ?? null
 
     title: ofGame ? qsTr("Buttons and sticks") : qsTr("Controls in games")
-    hints: body.hints
+    pane: body
 
     PadGone { page: page; padId: page.padId }
 
@@ -217,7 +217,7 @@ PadControlsPage {
         target: page.importPicker
         function onClosed() {
             if (!body.activeFocus)
-                body.forceActiveFocus()
+                page.focusContent()
         }
     }
 

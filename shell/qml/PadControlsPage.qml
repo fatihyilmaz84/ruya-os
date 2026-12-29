@@ -28,6 +28,41 @@ Page {
     Component.onCompleted: GameControls.show(padId, itemKey, runBy)
     onCoveredChanged: if (!covered) GameControls.showAgain(padId, itemKey, runBy)
 
+    // The page's pane of rows. While the controls can't be read its rows would do nothing: another pane says so in its place
+    // and asks again, as the Controllers pane does.
+    property SettingsPane pane: null
+    readonly property bool unread: GameControls.loadState === "failed"
+    hints: unread || pane === null ? unreadPane.hints : pane.hints
+    onUnreadChanged: Qt.callLater(settleFocus)
+    function focusContent() {
+        const shown = unread || pane === null ? unreadPane : pane
+        shown.forceActiveFocus()
+    }
+    Binding { target: padPage.pane; property: "visible"; value: !padPage.unread; when: padPage.pane !== null }
+    SettingsPane {
+        id: unreadPane
+        objectName: "controlsUnread"
+        anchors.fill: padPage.pane
+        u: padPage.u
+        visible: padPage.unread
+        onExitRequested: padPage.backRequested()
+
+        SettingRow {
+            objectName: "rowControlsUnread"
+            kind: "info"
+            enabled: false
+            u: padPage.u
+            label: qsTr("Controllers can't be read right now.")
+        }
+        SettingRow {
+            objectName: "rowControlsRetry"
+            kind: "action"
+            u: padPage.u
+            label: qsTr("Try again")
+            onActivated: GameControls.refresh()
+        }
+    }
+
     // The params of a page of the same pad and game, with `more`.
     function samePlace(more) {
         return Object.assign({}, params, { id: padId }, more)
