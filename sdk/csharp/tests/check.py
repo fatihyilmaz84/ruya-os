@@ -18,7 +18,8 @@ LEFT_OUT = {
     "ruya_roms_fd",  # a C# game has the path and Read
 }
 CONSTANTS = ["RUYA_SAVE_MAX_BYTES", "RUYA_STATE_MAX_BYTES", "RUYA_PICTURE_MAX_BYTES", "RUYA_SAVES_MAX_SLOTS",
-             "RUYA_ROMS_MAX_SHA1S", "RUYA_ROMS_MAX_MEMBERS", "RUYA_SAVE", "RUYA_STATE"]
+             "RUYA_ROMS_MAX_SHA1S", "RUYA_ROMS_MAX_MEMBERS", "RUYA_SAVE", "RUYA_STATE", "RUYA_PLAYERS_MAX",
+             "RUYA_PLAYERS_NOT_YET", "RUYA_PLAYERS_CONSOLE", "RUYA_PLAYERS_NO_CONSOLE"]
 ERRORS = ["EPERM", "ENOENT", "EIO", "ENOMEM", "EACCES", "EBUSY", "ENODEV", "EISDIR", "EINVAL", "EMFILE", "EFBIG",
           "ENOSPC", "ENOSYS", "EBADMSG", "ENOTSUP", "ECANCELED"]
 
@@ -53,7 +54,7 @@ def layout(folder):
             lines.append(f'    printf("struct {name} %zu\\n", sizeof({name}));')
             for declaration in filter(str.strip, body.split(";")):
                 for declarator in declaration.split(","):
-                    field = re.findall(r"\w+", declarator)[-1]
+                    field = re.findall(r"\w+", declarator.split("[")[0])[-1]  # "char name[68]" is name
                     lines.append(f'    printf("field {name} {field} %zu %zu\\n", offsetof({name}, {field}), '
                                  f"sizeof((({name} *)0)->{field}));")
     if not structs:

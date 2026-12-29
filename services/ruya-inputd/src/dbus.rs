@@ -17,7 +17,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::{interface, Connection, MatchRule, MessageStream};
 use zbus::{OwnedVariant, Variant};
 
-use crate::book::{self, ProfileStore, Summary};
+use crate::book::{self, Loaded, ProfileStore, Summary};
 use crate::pad::PadChoice;
 use crate::routing::{pads_for, Backend, DeviceRecord, Notice, Router, Status};
 use crate::seats::Player;
@@ -159,7 +159,7 @@ impl Shared {
     /// `PreparePads`: the status, once the router announced the end of the preparation (at once
     /// for a refusal). The router answers every preparation it accepted: its pads are ready, their
     /// udev fallback (2 s) ran, or the preparation ended; the shell waits at most 1 s anyway.
-    pub async fn prepare(&self, app_id: &str, profile: &str, pads: &str) -> Status {
+    pub async fn prepare(&self, app_id: &str, item: &str, profile: &str, pads: &str) -> Status {
         let (tx, rx) = async_channel::bounded(1);
         // Registered first: the answer may come within the call itself (no pad to wait for).
         self.waiters().push(Waiter {
@@ -168,7 +168,7 @@ impl Shared {
             pads: pads_for(app_id, pads),
             answer: tx.clone(),
         });
-        let status = self.with(|r| r.prepare_pads(app_id, profile, pads, Instant::now()));
+        let status = self.with(|r| r.prepare_pads(app_id, item, profile, pads, Instant::now()));
         if status != Status::Ok {
             self.waiters().retain(|w| !w.answer.same_channel(&tx));
             return status;
@@ -210,13 +210,13 @@ impl Shared {
             .spawn(move || {
                 // Whatever happens, the read ends: calls wait for it.
                 let read = catch_unwind(AssertUnwindSafe(|| book::read(&*store, &who)))
-                    .unwrap_or_else(|_| Err(io::Error::other("the read panicked")));
+                    .unwrap_or_else(|_| Loaded::failed(io::Error::other("the read panicked")));
                 if let Some(shared) = me.upgrade() {
                     shared.with(|r| r.profiles_loaded(&who, read));
                 }
             });
         if let Err(err) = spawned {
-            self.with(|r| r.profiles_loaded(&profile, Err(err)));
+            self.with(|r| r.profiles_loaded(&profile, Loaded::failed(err)));
         }
     }
 
@@ -322,7 +322,7 @@ fn summary(s: &Summary) -> Dict {
         ("inherits", Variant::from(s.inherits.clone())),
         ("builtin", Variant::from(s.builtin)),
         ("assigned", Variant::from(s.assigned)),
-        ("global_slot", Variant::from(s.global_slot.clone())),
+        ("slot", Variant::from(s.slot.clone())),
         ("match_family", Variant::from(s.match_family.clone())),
         ("match_device", Variant::from(s.match_device.clone())),
         ("layout", Variant::from(s.layout.clone())),
@@ -432,6 +432,7 @@ impl InputIface {
         route: &str,
         instance: &str,
         app_id: &str,
+        item: &str,
         profile: &str,
         pads: &str,
         #[zbus(header)] header: Header<'_>,
@@ -441,7 +442,7 @@ impl InputIface {
         let now = Instant::now();
         let status = self
             .shared
-            .with(|r| r.set_route(route, instance, app_id, profile, pads, &caller, now));
+            .with(|r| r.set_route(route, instance, app_id, item, profile, pads, &caller, now));
         // The caller may have left the bus before we followed it (its NameOwnerChanged came
         // first): ask the bus, and lock the route if it is gone.
         if status == Status::Ok && !caller_present(connection, &caller).await {
@@ -451,9 +452,9 @@ impl InputIface {
     }
 
     /// `PreparePads` (RUY-837): answered once the pads are ready (the XML).
-    async fn prepare_pads(&self, app_id: &str, profile: &str, pads: &str) -> String {
+    async fn prepare_pads(&self, app_id: &str, item: &str, profile: &str, pads: &str) -> String {
         self.shared
-            .prepare(app_id, profile, pads)
+            .prepare(app_id, item, profile, pads)
             .await
             .as_str()
             .to_owned()
@@ -533,16 +534,34 @@ impl InputIface {
             .to_owned()
     }
 
+    async fn forget_item_controls(&self, profile: &str, item: &str) -> String {
+        self.shared
+            .with_profiles(profile, |r| r.forget_item_controls(profile, item))
+            .await
+            .as_str()
+            .to_owned()
+    }
+
     #[zbus(out_args("status", "json", "chain"))]
     async fn get_effective_profile(
         &self,
         profile: &str,
         device_id: &str,
         app_id: &str,
+        item: &str,
     ) -> (String, String, Vec<String>) {
+        // A guest's answer needs the signed-in profile's controls of the game too.
+        let lead = self
+            .shared
+            .with(|r| r.whose(profile).guest_of.map(str::to_owned));
+        if let Some(lead) = lead {
+            self.shared.with_profiles(&lead, |_| ()).await;
+        }
         let (status, json, chain) = self
             .shared
-            .with_profiles(profile, |r| r.effective_profile(profile, device_id, app_id))
+            .with_profiles(profile, |r| {
+                r.effective_profile(profile, device_id, app_id, item)
+            })
             .await;
         (status.as_str().to_owned(), json, chain)
     }
@@ -927,6 +946,7 @@ mod prepare_tests {
     }
 
     const STK: &str = "net.supertuxkart.SuperTuxKart";
+    const STK_ITEM: &str = "flatpak:net.supertuxkart.SuperTuxKart";
 
     fn shared(backend: DynBackend) -> Arc<Shared> {
         let router = Router::new(backend, Box::new(FixedAccounts(vec![("p1".into(), 1001)])));
@@ -946,7 +966,7 @@ mod prepare_tests {
             let key = r.add_pad(info, now);
             r.input(key, &[PadInput::Button(PadButton::South, true)]);
             r.input(key, &[PadInput::Button(PadButton::South, false)]);
-            r.set_route("shell", "", "", "p1", "", ":1.5", now)
+            r.route_app("shell", "", "", "p1", "", ":1.5", now)
         });
         shared
     }
@@ -967,7 +987,7 @@ mod prepare_tests {
     #[test]
     fn prepare_pads_answers_once_the_pad_is_ready() {
         let shared = seated();
-        let mut call = Box::pin(shared.prepare(STK, "p1", "xbox"));
+        let mut call = Box::pin(shared.prepare(STK, STK_ITEM, "p1", "xbox"));
         // The pad is made, its ACL is not set: no answer yet.
         assert_eq!(
             futures_lite::future::block_on(futures_lite::future::poll_once(&mut call)),
@@ -982,10 +1002,16 @@ mod prepare_tests {
     fn prepare_pads_answers_a_refusal_and_a_preparation_with_no_pad_at_once() {
         let shared = shared(Box::new(NullBackend));
         let block = |f| futures_lite::future::block_on(f);
-        assert_eq!(block(shared.prepare(STK, "p1", "xbox")), Status::NotAllowed);
+        assert_eq!(
+            block(shared.prepare(STK, STK_ITEM, "p1", "xbox")),
+            Status::NotAllowed
+        );
         assert!(shared.waiters().is_empty(), "a refusal leaves no waiter");
-        shared.with(|r| r.set_route("shell", "", "", "p1", "", ":1.5", Instant::now()));
-        assert_eq!(block(shared.prepare(STK, "p1", "xbox")), Status::Ok);
+        shared.with(|r| r.route_app("shell", "", "", "p1", "", ":1.5", Instant::now()));
+        assert_eq!(
+            block(shared.prepare(STK, STK_ITEM, "p1", "xbox")),
+            Status::Ok
+        );
         assert!(shared.waiters().is_empty());
     }
 
@@ -996,19 +1022,24 @@ mod prepare_tests {
         fn answer(call: &mut (impl Future<Output = Status> + Unpin)) -> Option<Status> {
             futures_lite::future::block_on(futures_lite::future::poll_once(call))
         }
-        let mut first = Box::pin(shared.prepare(STK, "p1", "xbox"));
+        let mut first = Box::pin(shared.prepare(STK, STK_ITEM, "p1", "xbox"));
         assert_eq!(answer(&mut first), None);
-        let mut second = Box::pin(shared.prepare(STK, "p1", "match"));
+        let mut second = Box::pin(shared.prepare(STK, STK_ITEM, "p1", "match"));
         assert_eq!(answer(&mut second), None);
         assert_eq!(answer(&mut first), Some(Status::NotAllowed));
         node_appears(&shared);
         assert_eq!(answer(&mut second), Some(Status::Ok));
         // An app that gets Xbox pads whatever it says has its answer too.
-        let mut kit = Box::pin(shared.prepare("org.ruyaos.RomManager", "p1", "match"));
+        let mut kit = Box::pin(shared.prepare(
+            "org.ruyaos.RomManager",
+            "flatpak:org.ruyaos.RomManager",
+            "p1",
+            "match",
+        ));
         assert_eq!(answer(&mut kit), None);
         node_appears(&shared);
         assert_eq!(answer(&mut kit), Some(Status::Ok));
-        let mut other = Box::pin(shared.prepare(STK, "p1", "auto"));
+        let mut other = Box::pin(shared.prepare(STK, STK_ITEM, "p1", "auto"));
         assert_eq!(answer(&mut other), Some(Status::Invalid));
         assert!(shared.waiters().is_empty());
     }
@@ -1028,6 +1059,7 @@ mod reading_tests {
     use std::thread;
 
     const STK: &str = "net.supertuxkart.SuperTuxKart";
+    const STK_ITEM: &str = "flatpak:net.supertuxkart.SuperTuxKart";
     const MINE: &str =
         r#"{"schema_version":1,"id":"mine","name":"Mine","scope":{"type":"global"}}"#;
 
@@ -1134,7 +1166,7 @@ mod reading_tests {
         fn sign_in(&self) -> Status {
             let shared = self.shared.clone();
             in_time(move || {
-                shared.with(|r| r.set_route("shell", "", "", "p1", "", ":1.5", Instant::now()))
+                shared.with(|r| r.route_app("shell", "", "", "p1", "", ":1.5", Instant::now()))
             })
         }
 
@@ -1183,13 +1215,14 @@ mod reading_tests {
         rig.wait_for(|rig| rig.shared.readers().len() == 2);
         assert_eq!(rig.announced(), (0, 1), "the sign-in's");
         let shared = rig.shared.clone();
-        let prepare = move || futures_lite::future::block_on(shared.prepare(STK, "p1", "xbox"));
+        let prepare =
+            move || futures_lite::future::block_on(shared.prepare(STK, STK_ITEM, "p1", "xbox"));
         // The null backend makes no pad, so there is none to wait for.
         assert_eq!(in_time(prepare), Status::Ok);
         rig.tap();
         let shared = rig.shared.clone();
         let game = move || {
-            shared.with(|r| r.set_route("app", "i1", STK, "p1", "xbox", ":1.5", Instant::now()))
+            shared.with(|r| r.route_app("app", "i1", STK, "p1", "xbox", ":1.5", Instant::now()))
         };
         assert_eq!(in_time(game), Status::Ok);
         rig.tap();
@@ -1326,7 +1359,7 @@ mod button_test_tests {
             let press = PadInput::Button(PadButton::South, true);
             r.test_input(pad, &test_events(1, 304, 1, &[press]), now);
             assert_eq!(r.stop_test("a"), Status::Ok);
-            r.set_route("overlay", "", "", "p1", "", &name, now);
+            r.route_app("overlay", "", "", "p1", "", &name, now);
         });
 
         let mine = heard(&mut to_caller);

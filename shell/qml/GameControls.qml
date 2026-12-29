@@ -143,6 +143,11 @@ QtObject {
         const family = m?.family ?? ""
         return device !== "" ? "device:" + device : family !== "" ? "family:" + family : ""
     }
+    // Whether a summary is of a profile in force for all games: a game's own (its scope is "game") has
+    // the same slots, and is none of these pages'.
+    function forAllGames(r) {
+        return r.assigned === true && r.scope !== "game"
+    }
     function slotRank(slot) {
         return slot.startsWith("device:") ? 2 : slot.startsWith("family:") ? 1 : 0
     }
@@ -161,8 +166,7 @@ QtObject {
         if (limit > 0)
             slots.push("")
         for (const slot of slots) {
-            const s = profiles.find(r => r.assigned === true && r.global_slot === slot
-                                         && (r.scope === "global" || r.builtin === true) && fits(r))
+            const s = profiles.find(r => forAllGames(r) && r.slot === slot && fits(r))
             if (s)
                 return s
         }
@@ -382,7 +386,7 @@ QtObject {
         }
         const clears = []
         if (pad) {
-            const mine = profiles.filter(r => r.assigned === true).map(r => r.global_slot)
+            const mine = profiles.filter(forAllGames).map(r => r.slot)
             if (doc)
                 mine.push(slotOf(doc.match))
             for (const s of ["device:" + pad.id, "family:" + pad.family]) {
@@ -688,7 +692,7 @@ QtObject {
             if (games.inFlight.padKey === games.padKey)
                 games.stored = d
             const slot = games.slotOf(d.match)
-            if (games.profiles.some(p => p.id === profileId && p.assigned === true && p.global_slot === slot)) {
+            if (games.profiles.some(p => p.id === profileId && games.forAllGames(p) && p.slot === slot)) {
                 games.clearNext()
                 return
             }
@@ -750,7 +754,8 @@ QtObject {
                 games.imported(fileName)
                 return
             }
-            Notifications.show(qsTr("That file can't be used"), "error", "", "", games.importReason(status))
+            Notifications.show(status === "full" ? qsTr("No room for more controls") : qsTr("That file can't be used"), "error", "", "",
+                               games.importReason(status))
             games.importRefused(fileName, status)
         }
     }
@@ -758,7 +763,8 @@ QtObject {
     // Why an import was refused, in words (never a path or a field: those are in the journal).
     function importReason(status) {
         switch (status) {
-        case "too-large": return qsTr("It is larger than 64 KB.")
+        case "full": return qsTr("Reset the controls of a game you no longer play, then try again.")
+        case "too-large": return qsTr("It is too big for a controls file.")
         case "invalid":
         case "not-text":
         case "not-allowed":

@@ -7,7 +7,8 @@
   "finish-args": [
     "--socket=wayland",
     "--device=dri",
-    "--device=input"
+    "--device=input",
+    "--system-talk-name=org.ruyaos.Platform1"
   ],
   "modules": [
     {

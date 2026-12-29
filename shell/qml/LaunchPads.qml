@@ -12,6 +12,8 @@ import RuyaShell
 //
 // It also keeps what each run started with, by its instance: Input fixes the pads for the run, and every route that
 // names the run says the same word again (`padsOf`, InputRoute), also when the player has changed the choice since.
+// And the item it started (the ROM, else the app's own), which PreparePads names and a route names until Session1's
+// record of the run does (`itemOf`, 06 §7.1).
 QtObject {
     id: flow
 
@@ -27,9 +29,9 @@ QtObject {
     property int asked: 0
     property int prepared: 0
 
-    // Launches Session1 has not answered yet, by launchKey: { appId, profile, pads }.
+    // Launches Session1 has not answered yet, by launchKey: { appId, profile, pads, item (the Library item that runs) }.
     property var starting: ({})
-    // instance -> { appId, pads }. A run that has exited keeps its word until the next start: its window can still be in
+    // instance -> { appId, pads, item }. A run that has exited keeps its word until the next start: its window can still be in
     // front, and a route that names it must not say another one.
     property var runs: ({})
 
@@ -57,14 +59,20 @@ QtObject {
         askLimit.stop()
         asked = 0
         current = Object.assign({}, current, { pads: pads })
-        prepared = Input.preparePads(current.appId, current.profile, pads)
+        prepared = Input.preparePads(current.appId, libraryItem(current), current.profile, pads)
+    }
+
+    // The Library item a launch runs: its ROM, also in an app chosen for this once, else the app's own.
+    function libraryItem(launch) {
+        return launch.item !== "" ? launch.item : "flatpak:" + launch.appId
     }
 
     function finish() {
         const launch = current
         cancel()
         const next = Object.assign({}, starting)
-        next[launchKey(launch.item, launch.appId, launch.profile)] = { appId: launch.appId, profile: launch.profile, pads: launch.pads }
+        next[launchKey(launch.item, launch.appId, launch.profile)] = { appId: launch.appId, profile: launch.profile,
+                                                                       pads: launch.pads, item: libraryItem(launch) }
         starting = next
         ready(launch.appId, launch.profile)
     }
@@ -85,7 +93,7 @@ QtObject {
                 if (runs[run.instance] !== undefined)
                     known[run.instance] = runs[run.instance]
             }
-            known[instance] = { appId: launch.appId, pads: launch.pads }
+            known[instance] = { appId: launch.appId, pads: launch.pads, item: launch.item }
             runs = known
         }
         const next = Object.assign({}, starting)
@@ -93,13 +101,21 @@ QtObject {
         starting = next
     }
 
-    // What the run started with, "" when this shell did not start it (or its app is another than the one asked for).
-    function startedWith(instance, appId, profile) {
+    // What this shell started the run with, undefined when it did not (or its app is another than the one asked for).
+    function launchOf(instance, appId, profile) {
         const run = runs[instance]
         if (run !== undefined)
-            return run.appId === appId ? run.pads : ""
+            return run.appId === appId ? run : undefined
         // Its window can be there before Session1's answer names the instance.
-        return Object.values(starting).find(s => s.appId === appId && s.profile === profile)?.pads ?? ""
+        return Object.values(starting).find(s => s.appId === appId && s.profile === profile)
+    }
+    // Its word for the pads, "" for a run it does not know.
+    function startedWith(instance, appId, profile) {
+        return launchOf(instance, appId, profile)?.pads ?? ""
+    }
+    // Its item, "" for a run it does not know.
+    function itemOf(instance, appId, profile) {
+        return launchOf(instance, appId, profile)?.item ?? ""
     }
     // The word for a route that names the run.
     function padsOf(instance, appId, profile) {

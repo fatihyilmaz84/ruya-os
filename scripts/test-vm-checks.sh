@@ -1858,6 +1858,117 @@ for want in 'ensure_signed_in && flatpak install' '        kill_frozen_x11' '   
 done
 grep -q -F '[ "$id" = "$x11_sleeper" ] && sockets=(--socket=x11)' "$here/vm-session-check.sh" \
     && pass "the X11 sleeper has the x11 socket alone" || fail "vm-session-check.sh: the X11 sleeper is not built with the x11 socket"
+# stop_save (RUY-2491): the games of `stop-save` against a console in files: a scope's process list, /proc and the save.
+# SS_BUG: `old` a proxy that SIGTERM ends, `lost` the third run's save is lost, `scope` a scope stays, `xdir` the X
+# server's folder stays, `dies` the game that ignores SIGTERM loses its bus, `portal` the second sandbox's proxy is not ours.
+sssrc="$tmp/stop-save.sh"
+sed -n '/^# --- stop_save begin/,/^# --- stop_save end/p' "$here/vm-session-check.sh" > "$sssrc"
+[ -s "$sssrc" ] && pass "vm-session-check.sh has the stop_save block" || fail "no stop_save block in vm-session-check.sh"
+runss() { # <SS_BUG> <commands>
+    rm -rf "$tmp/ss"; mkdir -p "$tmp/ss/home/.var/app/x.Bus/data" "$tmp/ss/home/.var/app/x.Stub/data"
+    SS_BUG="$1" bash -c '
+ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; sleep() { :; }
+work="$1/ss" user=ruya-p1 pid=p1 bus_saver=x.Bus bus_stubborn=x.Stub held_shell=no
+cgroups="$work/cg" proc="$work/proc" run_user="$work/run" save_helpers=/h
+slice="$cgroups/user.slice/user-1001.slice/user@1001.service/app.slice"
+mkdir -p "$slice" "$run_user/1001"
+id() { echo 1001; }; getent() { echo "ruya-p1:x:1001:1001::$work/home:/bin/sh"; }; unit_of() { cat; }; unit_state() { echo inactive; }
+wait_for() { shift; "$@" || { ends; "$@"; }; }
+judge_secs() { [ -n "$2" ] && [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] && ok "$1" || bad "$1: ${2:-never}"; }
+proxy() { mkdir -p "$proc/$1" "$slice/$2"; echo xdg-dbus-proxy > "$proc/$1/comm"; printf "SigIgn:\t%s\n" "$3" > "$proc/$1/status"; echo "$1" >> "$slice/$2/cgroup.procs"; }
+launch() {
+    echo "$1" > "$work/app"; echo launch >> "$work/calls"
+    ign=0000000000005000; [ "$SS_BUG" != old ] || ign=0000000000001000
+    proxy 500 "app-flatpak-$1-7.scope" "$ign"
+    [ "$SS_BUG" != xdir ] || mkdir -p "$run_user/1001/ruya-x11/$1"
+    echo up > "$work/home/.var/app/$1/data/started"; echo u.service
+}
+app() { cat "$work/app"; }
+gone() { [ "$SS_BUG" = scope ] || rm -rf "$slice"/*; echo "{\"member\":\"AppExited\",\"data\":[\"u.service\",\"$(app)\",9,\"$1\"]}" >> "$work/signals.log"; }
+ends() { [ "$(app)" != x.Stub ] || gone killed; }
+stop_app() {
+    echo "stop $(fstate) $held_shell" >> "$work/calls"; rm -f "$work/frozen"; echo "s \"ok\""
+    if [ "$(app)" = x.Stub ]; then [ "$SS_BUG" != dies ] || rm -rf "$slice"/*; return; fi
+    [ "$SS_BUG:$(grep -c launch "$work/calls")" = lost:3 ] || echo saved > "$work/home/.var/app/$(app)/data/saved"
+    gone quit
+}
+kill_app() { echo kill >> "$work/calls"; echo "s \"ok\""; gone killed; }
+freeze_app() { touch "$work/frozen"; echo "s \"ok\""; }; fstate() { [ -e "$work/frozen" ] && echo frozen || echo running; }
+release_shell() { held_shell=no; }
+pgrep() { ls "$slice"/*/cgroup.procs; }
+systemctl() { case "$*" in *list-units*) for s in "$slice"/*.scope; do [ -e "$s" ] && echo "$(basename "$s") loaded active running"; done ;; esac; }
+fp_instance_dir() { echo d; }; fp_app_pid() { mkdir -p "$proc/600"; printf "A=b\0DBUS_SESSION_BUS_ADDRESS=unix:path=/run/flatpak/bus\0" > "$proc/600/environ"; echo 600; }
+runuser() { echo "$*" >> "$work/calls"; ign=0000000000005000; [ "$SS_BUG" != portal ] || ign=0; proxy 501 app-flatpak-x.Bus-8.scope "$ign"; echo "spawn 44"; }
+. "$2"; eval "$3"; echo "held=$held_shell"; cat "$work/calls"' _ "$tmp" "$sssrc" "$2" 2>&1
+}
+out="$(runss "" 'stop_saves game x.Bus 3; stop_saves cold x.Bus 1 frozen')"
+expect_contains "stop_saves: a good run" "$out" "PASS: game: its bus proxy ignores SIGTERM
+PASS: game: the save was kept 3 of 3 times
+PASS: game: nothing of its runs was left"
+expect_contains "stop_saves: the frozen one is stopped frozen, with the shell held" "$out" "stop frozen yes"
+expect_contains "stop_saves: and the shell runs again" "$out" "held=no"
+expect_lacks "stop_saves: a good run has no FAIL" "$out" "FAIL"
+expect_contains "stop_saves: a proxy that SIGTERM ends fails" "$(runss old 'stop_saves game x.Bus 1')" "FAIL: game: SIGTERM ends its bus proxy (500 ends )"
+expect_contains "stop_saves: one lost save of three fails" "$(runss lost 'stop_saves game x.Bus 3')" "FAIL: game: the save was kept only 2 of 3 times"
+expect_contains "stop_saves: a scope with its proxy left fails" "$(runss scope 'stop_saves game x.Bus 1')" "FAIL: game: left after the end: run 1: app-flatpak-x.Bus-7.scope active;bus proxy 500 ignores;"
+expect_contains "stop_saves: the X server's folder left fails" "$(runss xdir 'stop_saves game x.Bus 1')" "FAIL: game: left after the end: run 1: $tmp/ss/run/1001/ruya-x11/x.Bus;"
+out="$(runss "" 'stop_stubborn wait 0 2; stop_stubborn quit 0 2 kill')"
+expect_contains "stop_stubborn: the backstop" "$out" "PASS: wait: 3 s after the Stop it runs on, with its bus
+PASS: wait: AppExited killed
+PASS: wait: nothing of it was left"
+expect_contains "stop_stubborn: Force quit" "$out" "PASS: quit: AppExited killed"
+[ "$(printf '%s\n' "$out" | grep -c '^kill$')" = 1 ] && pass "stop_stubborn: only Force quit calls Kill" || fail "stop_stubborn: Kill was not called once: $out"
+expect_contains "stop_stubborn: a game that lost its bus fails" "$(runss dies 'stop_stubborn wait 0 2')" "FAIL: wait: it ended on the Stop, or lost its bus"
+out="$(runss "" 'start_game x.Bus; portal_proxy 1 cleared')"
+expect_contains "portal_proxy: the variable arrives" "$out" "RESULT: portal, cleared: the second sandbox's proxy ignores SIGTERM"
+expect_contains "portal_proxy: the Spawn goes over the game's own bus" "$out" "vm-platform-probe.py spawn $tmp/ss/proc/600/root/run/flatpak/bus 1 sleep 60"
+expect_contains "portal_proxy: it does not arrive" "$(runss portal 'start_game x.Bus; portal_proxy 0 same')" "RESULT: portal, same: SIGTERM ends the second sandbox's proxy: the variable does not arrive there"
+ss_mode="$(sed -n '/^stop-save)$/,/^[a-z-]*)$/p' "$here/vm-session-check.sh")"
+for want in '"$bus_saver" 10' '"$bus_saver" 3 frozen' '"$x11_saver" 3' '"the backstop" 29 33' '"Force quit" 0 2 kill' 'portal_proxy 0' 'portal_proxy 1' 'ensure_signed_in || exit 1'; do
+    printf '%s\n' "$ss_mode" | grep -q -F -- "$want" && pass "stop-save runs: $want" || fail "stop-save does not run: $want"
+done
+grep -q '^# modes:.* stop-save$' "$here/vm-session-check.sh" && grep -q '"vm-session-check.sh stop-save"' "$here/vm-queue.ps1" \
+    && pass "vm-session-check.sh stop-save is a mode, and in the queue's default list" || fail "vm-session-check.sh stop-save is not a mode of the script and of the queue"
+# The test games themselves: they save after a SIGTERM, die with their connection, and ignore SIGTERM when told to.
+out="$(python3 -B - "$here/vm-stop-save-client.py" "$tmp" <<'EOF' 2>&1
+import importlib.util, os, signal, socket, sys
+spec = importlib.util.spec_from_file_location("game", sys.argv[1])
+game = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(game)
+game.SAVE_SECS = 0.2
+os.environ["XDG_DATA_HOME"] = sys.argv[2]
+
+
+def run(stubborn, close):
+    """A game in a child: SIGTERM once it is up, then its connection closed or kept. Its end, and whether it saved."""
+    for name in ("saved", "started"):
+        if os.path.exists(os.path.join(sys.argv[2], name)):
+            os.remove(os.path.join(sys.argv[2], name))
+    ours, theirs = socket.socketpair()
+    pid = os.fork()
+    if pid == 0:
+        ours.close()
+        try:
+            game.play(game.socket_pump(theirs), stubborn)
+        except SystemExit as e:
+            os._exit(e.code)
+        os._exit(0)
+    theirs.close()
+    while not os.path.exists(os.path.join(sys.argv[2], "started")):
+        pass
+    os.kill(pid, signal.SIGTERM)
+    if close:
+        ours.close()
+    code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    return code, os.path.exists(os.path.join(sys.argv[2], "saved"))
+
+
+print("kept", *run(False, False))
+print("closed", *run(False, True))
+print("stubborn", *run(True, True))
+EOF
+)"
+[ "$out" = $'kept 0 True\nclosed 1 False\nstubborn 1 False' ] && pass "vm-stop-save-client.py: saves while connected, dies with its connection" || fail "vm-stop-save-client.py: $out"
 # judge_adopted_frozen: what the restarted ruya-session lists of an adopted frozen run, and its unit's FreezerState.
 runadopt() { printf '%s' "$1" | bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; . '$killsrc'; judge_adopted_frozen ruya-app-ruya-p1-a.service $2; echo \"rc=\$?\"" 2>&1; }
 a_json() { printf '{"type":"aa{sv}","data":[[{"instance":{"type":"s","data":"ruya-app-ruya-p1-a.service"},"frozen":{"type":"b","data":%s}}]]}' "$1"; }
@@ -3233,6 +3344,61 @@ out="$(FAKE_PROBE_FAIL=1 runplayers "$pl/with")"; rc=$?
 expect_contains "players: a FAIL of the probe fails the check" "$out" "SOME CHECKS FAILED"
 [ "$rc" = 1 ] && pass "players: a FAIL of the probe: exit 1" || fail "players: a FAIL of the probe: exit $rc"
 expect_contains "players: the profile is removed after a FAIL too" "$(cat "$tmp/players.log")" "DeleteProfile sss p1 1234 p7"
+# --- vm-input-check.sh, the block `bus_refuses` (RUY-2452): only access denied is a refusal --------------------------
+echo "vm-input-check.sh bus_refuses: another error than access denied FAILs"
+sed -n '/^# --- bus_refuses begin/,/^# --- bus_refuses end/p' "$here/vm-input-check.sh" > "$tmp/bus_refuses.sh"
+br_run() {
+    BR_OUT="$1" BR_RC="$2" bash -c 'ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; runuser() { echo "$BR_OUT"; return "$BR_RC"; }
+        . "$1"; bus_refuses nobody SetRoute s x' _ "$tmp/bus_refuses.sh" 2>&1
+}
+expect_contains "bus_refuses: access denied passes" "$(br_run "Call failed: Access denied" 1)" "PASS: SetRoute from nobody: access denied"
+expect_contains "bus_refuses: a wrong signature FAILs" "$(br_run "Call failed: Invalid arguments" 1)" "FAIL: SetRoute from nobody failed otherwise"
+expect_contains "bus_refuses: a call that works FAILs" "$(br_run 's "ok"' 0)" "FAIL: nobody could call SetRoute"
+
+# --- vm-input-check.sh profiles, the block `game controls` (RUY-2452): each assertion can fail ----------------------
+echo "vm-input-check.sh game controls: a game's profile over its emulator's, gone with ForgetItemControls"
+gc="$tmp/gamecontrols"; mkdir -p "$gc"
+sed -n '/^# --- game controls begin/,/^# --- game controls end/p' "$here/vm-input-check.sh" > "$gc/block.sh"
+# busctl as Input1 over a directory. GC_BUG breaks one: lost (nothing survives), kept (Forget removes nothing), wide
+# (Forget of the game removes the emulator's too), steam (a Steam game is taken), file (a file stays).
+cat > "$gc/run.sh" <<'SHIMEOF'
+svc=s; path=p; ifc=i; me=p1; INPUT_STATE_DIR="$1"; dir="$1/profiles/p1"; mkdir -p "$dir"
+ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }
+busctl() {
+    shift 5
+    case "$1" in
+    SaveProfile) local id; id="$(echo "$4" | grep -o '"id":"[^"]*"' | cut -d'"' -f4)"; echo "$4" > "$dir/$id.json"; echo "ssas \"ok\" \"$id\" 0" ;;
+    AssignProfile) case "$4" in steam:*) [ "$GC_BUG" = steam ] || { echo 's "invalid"'; return; } ;; esac; echo 's "ok"' ;;
+    GetEffectiveProfile)
+        local chain="" n=1 id
+        for id in vm-check-rom vm-check-emu; do [ -e "$dir/$id.json" ] && { chain="$chain\"$id\" "; n=$((n + 1)); }; done
+        echo "ssas \"ok\" \"{\\\"id\\\":\\\"vm-check-rom\\\"}\" $n $chain\"default\"" ;;
+    ForgetItemControls)
+        case "$GC_BUG:$4" in
+        kept:*) ;;
+        wide:rom:*) rm -f "$dir"/vm-check-*.json ;;
+        *:rom:*) rm -f "$dir/vm-check-rom.json" ;;
+        *) rm -f "$dir/vm-check-emu.json"; [ "$GC_BUG" = file ] && touch "$dir/vm-check-emu.json" ;;
+        esac
+        echo 's "ok"' ;;
+    esac
+}
+. "$2"
+game_controls_save
+[ "$GC_BUG" = lost ] && rm -f "$dir"/*
+game_controls_check
+SHIMEOF
+gc_run() { rm -rf "$gc/state"; GC_BUG="$1" fixture_ns=test.fixture bash "$gc/run.sh" "$gc/state" "$gc/block.sh" 2>&1; }
+out="$(gc_run "")"
+expect_contains "game controls: the game's stand on the emulator's" "$out" "PASS: after the restart the game's controls stand on its emulator's"
+expect_contains "game controls: only the game's go" "$out" "PASS: the game has its emulator's controls again"
+expect_lacks "game controls: a good service passes" "$out" "FAIL"
+expect_contains "game controls: a taken Steam game FAILs" "$(gc_run steam)" "FAIL: AssignProfile to a Steam game"
+expect_contains "game controls: lost at the restart FAILs" "$(gc_run lost)" "FAIL: the game's chain after the restart"
+expect_contains "game controls: a Forget that does nothing FAILs" "$(gc_run kept)" "FAIL: the game's controls are still in force"
+expect_contains "game controls: a Forget that takes too much FAILs" "$(gc_run wide)" "FAIL: the emulator's controls went with the game's"
+expect_contains "game controls: a file left FAILs" "$(gc_run file)" "FAIL: files are left"
+
 # --- vm-input-check.sh forget (RUY-468, the last step of `profiles`): each assertion can fail -----------------------
 echo "vm-input-check.sh forget: the directory goes, ../x is invalid and changes nothing, StoredConsoleProfiles ids only"
 fg="$tmp/forget"; mkdir -p "$fg/bin"
@@ -5634,7 +5800,7 @@ got="$(lwe_run nohelper)"
 echo "$got" | grep -q '^NOTE: no winedevice.exe' && [ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && pass "launch-windows end step: a start without the pad helper is a NOTE, not a proof" || fail "launch-windows end step: no helper: '$got'"
 grep -q 'ruya-play-launch: {line}' "$here/../services/ruya-play-launch/src/linux.rs" && grep -qF 'os.log(&format!("| {line}"))' "$here/../services/ruya-play-launch/src/supervise.rs" && pass "launch-windows looks for the lines as the launcher writes them (ruya-play-launch: | ...)" || fail "the launcher's lines and told_lines disagree"
 # RUY-1342: check.exe has no window, so SetRoute "app" never makes the profile's virtual pad: launch-windows
-# asks for it with Input1.PreparePads(app, profile, xbox) as the shell does, once the held pad is seated, and
+# asks for it with Input1.PreparePads(app, item, profile, xbox) as the shell does, once the held pad is seated, and
 # asserts the answer. The fake as_shell prints the call and answers PP_REPLY.
 pp_run() { # <pad.log text, or - for no pad probe>: the function's output, then its exit code
     local w="$tmp/pp"; rm -rf "$w"; mkdir -p "$w"
@@ -5649,7 +5815,7 @@ pp_run() { # <pad.log text, or - for no pad probe>: the function's output, then 
     ) 2>&1
 }
 got="$(PP_REPLY='s "ok"' pp_run "$(printf 'pad ready /dev/input/event9\njoined ok 1')")"
-expect_contains "launch-windows: PreparePads goes to Input1 as sss with the app, the profile and the pads" "$got" "call busctl --system call org.ruyaos.Input1 /org/ruyaos/Input1 org.ruyaos.Input1 PreparePads sss play.x p7 xbox"
+expect_contains "launch-windows: PreparePads goes to Input1 as ssss with the app, its item, the profile and the pads" "$got" "call busctl --system call org.ruyaos.Input1 /org/ruyaos/Input1 org.ruyaos.Input1 PreparePads ssss play.x flatpak:play.x p7 xbox"
 expect_contains "launch-windows: an ok answer passes" "$got" "PASS: Input1.PreparePads of play.x answered ok"
 expect_contains "launch-windows: an ok answer returns 0" "$got" "rc=0"
 got="$(PP_REPLY='s "not-allowed"' pp_run "$(printf 'pad ready /dev/input/event9\njoined ok 1')")"
@@ -5657,7 +5823,7 @@ expect_contains "launch-windows: a refused PreparePads FAILs with the reply" "$g
 expect_contains "launch-windows: a refused PreparePads returns 1" "$got" "rc=1"
 got="$(PP_REPLY='s "ok"' pp_run "pad ready /dev/input/event9")"
 expect_contains "launch-windows: a pad that was never seated FAILs, quoting the probe's log" "$got" "FAIL: the held pad was not seated within 15 s (pad ready /dev/input/event9 )"
-expect_lacks "launch-windows: nothing asks Input before the pad is seated" "$got" "PreparePads sss"
+expect_lacks "launch-windows: nothing asks Input before the pad is seated" "$got" "PreparePads ssss"
 got="$(PP_REPLY='s "ok"' pp_run "$(printf 'pad id usb-1\njoined not-allowed 0')")"
 expect_contains "launch-windows: a refused join FAILs, quoting the answer" "$got" "FAIL: the held pad was not seated within 15 s (pad id usb-1 joined not-allowed 0 )"
 got="$(PP_REPLY='s "ok"' pp_run -)"
@@ -5708,8 +5874,8 @@ lwc="$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh")"
     && pass "vm-play-check.sh launch-windows: the pad comes before the sign-in and is seated after it" || fail "vm-play-check.sh launch-windows: hold_pad, sign_in, seat_pad, prepare_pads, prompt_absent, start_app are not in this order"
 [ "$(echo "$lwc" | grep -A1 '^    prompt_absent$' | tail -1 | sed 's/^ *//')" = 'start_app "$app" 1 || return' ] \
     && pass "vm-play-check.sh launch-windows prepares the pads right before its first launch (the 60 s of the prepared pads)" || fail "vm-play-check.sh launch-windows: PreparePads is not the call right before the first start_app"
-[ "$(sed -n '/<method name="PreparePads">/,/<\/method>/p' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep 'direction="in"' | grep -oE 'name="[a-z_]+" type="s"' | tr '\n' ' ')" = 'name="app_id" type="s" name="profile" type="s" name="pads" type="s" ' ] \
-    && pass "vm-play-check.sh calls Input1.PreparePads as (s, s, s), the signature of Input1.xml" || fail "vm-play-check.sh: PreparePads does not match Input1.xml"
+[ "$(sed -n '/<method name="PreparePads">/,/<\/method>/p' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep 'direction="in"' | grep -oE 'name="[a-z_]+" type="s"' | tr '\n' ' ')" = 'name="app_id" type="s" name="item" type="s" name="profile" type="s" name="pads" type="s" ' ] \
+    && pass "vm-play-check.sh calls Input1.PreparePads as (s, s, s, s), the signature of Input1.xml" || fail "vm-play-check.sh: PreparePads does not match Input1.xml"
 
 #@@ section play-exit-codes
 echo "== vm-play-check.sh registry-cut and registry-after: the power goes after a Windows game (RUY-2375) =="
@@ -6027,7 +6193,7 @@ sv="$tmp/sv-root"; svb="$tmp/sv-bin"
 mkdir -p "$sv/scripts" "$sv/samples/rom-reader" "$sv/samples/chip8" "$sv/samples/common" "$sv/samples/two-players" "$sv/sdk" "$svb"
 cp "$here/sample-vm-files.sh" "$here/lib-samples.sh" "$sv/scripts/"
 echo source > "$sv/samples/rom-reader/Makefile"; echo source > "$sv/samples/chip8/Makefile"; echo source > "$sv/samples/two-players/Makefile"
-for f in samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-roms.c sdk/ruya-roms.h sdk/ruya-bus.c sdk/ruya-bus.h sdk/ruya-input.c sdk/ruya-input.h sdk/Makefile sdk/VERSION sdk/ruya.map; do echo source > "$sv/$f"; done
+for f in samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-roms.c sdk/ruya-roms.h sdk/ruya-bus.c sdk/ruya-bus.h sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h sdk/Makefile sdk/VERSION sdk/ruya.map; do echo source > "$sv/$f"; done
 cat > "$svb/make" <<'EOF'
 #!/bin/bash
 [ "$1" = -C ] || exit 2
@@ -6054,8 +6220,8 @@ for s in rom-reader chip8 libruya.so two-players; do
     case "$s" in
     rom-reader) lib="$lib samples/$s/Makefile" ;;
     chip8) lib="$lib samples/$s/Makefile samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h" ;;
-    libruya.so) lib="$lib sdk/Makefile sdk/VERSION sdk/ruya.map sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-input.c sdk/ruya-input.h" ;;
-    two-players) lib="samples/$s/Makefile sdk/ruya-input.c sdk/ruya-input.h" ;;
+    libruya.so) lib="$lib sdk/Makefile sdk/VERSION sdk/ruya.map sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h" ;;
+    two-players) lib="samples/$s/Makefile sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h sdk/ruya-bus.c sdk/ruya-bus.h" ;;
     esac
     # shellcheck disable=SC2086
     want="$(printf '%s\n' $lib scripts/lib-samples.sh scripts/sample-vm-files.sh | LC_ALL=C sort | tr '\n' ' ')"

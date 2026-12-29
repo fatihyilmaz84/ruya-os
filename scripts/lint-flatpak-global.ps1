@@ -33,7 +33,11 @@
 #      `L+ /etc/flatpak/installations.d/ruyaos.conf` to it at every boot (a deleted folder or link is back);
 #   5. a rootfs/usr/lib/systemd/user.conf.d file sets DefaultEnvironment=FLATPAK_USER_DIR=<no-user> in
 #      [Manager] (no user override can undo a deny, amendment (c)), the Containerfile makes that
-#      folder with mkdir, and rootfs ships nothing in it (it stays empty).
+#      folder with mkdir, and rootfs ships nothing in it (it stays empty);
+#   8. the bus proxy that ignores SIGTERM (RUY-2491): user.conf.d sets FLATPAK_DBUSPROXY to
+#      /usr/libexec/ruyaos/dbus-proxy, rootfs ships that file, the Containerfile makes it executable
+#      (else no app with a bus starts), and it is `#!/usr/bin/sh` (the shell ruya-session's
+#      stop_setup.rs knows as sandbox set-up), `trap '' TERM`, then the exec of the real proxy.
 # -SelfTest proves each rule on a temporary tree, then lints the repository.
 #
 #   .\scripts\lint-flatpak-global.ps1 [-SelfTest]
@@ -48,6 +52,8 @@ $GlobalFile = "/usr/share/ruyaos/flatpak/global-override"
 $GlobalLink = "/var/lib/flatpak/overrides/global"
 $OverridesDir = "/var/lib/flatpak/overrides"
 $NoUserDir = "/usr/share/ruyaos/flatpak/no-user"
+$BusProxy = "/usr/libexec/ruyaos/dbus-proxy"
+$BusProxyLines = @("#!/usr/bin/sh", "trap '' TERM", 'exec /usr/bin/xdg-dbus-proxy "$@"')
 $InstallationsDir = "/etc/flatpak/installations.d"
 $InstallationLink = "/etc/flatpak/installations.d/ruyaos.conf"
 $InstallationFile = "/usr/share/ruyaos/flatpak/ruyaos.conf"
@@ -235,12 +241,13 @@ function Find-FlatpakGlobalProblems([string]$root) {
     }
 
     # Rule 5: no user override is read: the user managers' environment, the empty folder.
-    $hasEnv = $false
+    $hasEnv = $false; $hasProxyEnv = $false
     $userConf = Join-Path $image "rootfs/usr/lib/systemd/user.conf.d"
     foreach ($f in @(Get-ChildItem -LiteralPath $userConf -Filter *.conf -File -ErrorAction SilentlyContinue)) {
         foreach ($e in Read-KeyFile $f.FullName) {
             if ($e.Group -eq "Manager" -and $e.Key -eq "DefaultEnvironment" -and $null -ne $e.Value) {
                 if (@($e.Value -split '\s+') -contains "FLATPAK_USER_DIR=$NoUserDir") { $hasEnv = $true }
+                if (@($e.Value -split '\s+') -contains "FLATPAK_DBUSPROXY=$BusProxy") { $hasProxyEnv = $true }
             }
         }
     }
@@ -252,6 +259,19 @@ function Find-FlatpakGlobalProblems([string]$root) {
     if ((Test-Path -LiteralPath $shipped) -and @(Get-ChildItem -LiteralPath $shipped -Recurse -Force).Count -gt 0) {
         $problems.Add("image/rootfs${NoUserDir}: holds files; the profiles' Flatpak user folder stays empty")
     }
+
+    # Rule 8: the bus proxy that ignores SIGTERM: the variable, the file, its mode.
+    if (-not $hasProxyEnv) { $problems.Add("user.conf.d: no [Manager] DefaultEnvironment=... FLATPAK_DBUSPROXY=$BusProxy") }
+    $proxyFile = Join-Path $image ("rootfs" + $BusProxy)
+    if (-not (Test-Path -LiteralPath $proxyFile)) {
+        $problems.Add("image/rootfs${BusProxy}: missing (no app with a bus starts)")
+    } else {
+        $all = @([IO.File]::ReadAllLines($proxyFile))
+        $code = @($all | Select-Object -First 1) + @($all | Select-Object -Skip 1 | Where-Object { $_.Trim() -ne "" -and -not $_.StartsWith("#") })
+        if (($code -join "`n") -cne ($BusProxyLines -join "`n")) { $problems.Add("image/rootfs${BusProxy}: is not these lines and comments: " + ($BusProxyLines -join " / ")) }
+    }
+    $modeSet = (Test-Path -LiteralPath $containerfile) -and (@([IO.File]::ReadAllLines($containerfile) | Where-Object { $_ -match ('\bchmod\s+0755\s[^&|;]*(?<=\s)' + [regex]::Escape($BusProxy) + '(\s|$)') }).Count -gt 0)
+    if (-not $modeSet) { $problems.Add("image/Containerfile: no 'chmod 0755 ... $BusProxy' (rootfs files are installed 0644)") }
     return $problems
 }
 
@@ -276,8 +296,9 @@ if ($SelfTest) {
     $goodGlobal = @("# a comment", "[Context]", "sockets=!session-bus;", "filesystems=!host;!xdg-run/bus;", "", "[Session Bus Policy]", "org.freedesktop.Flatpak=none")
     $goodTmp = @("d /var/lib/flatpak/overrides 0755 root root -", "L+ /var/lib/flatpak/overrides/global - - - - /usr/share/ruyaos/flatpak/global-override", "d /etc/flatpak/installations.d 0755 root root -", "L+ /etc/flatpak/installations.d/ruyaos.conf - - - - /usr/share/ruyaos/flatpak/ruyaos.conf")
     $goodInst = @('[Installation "ruyaos"]', "Path=/usr/lib/ruyaos/flatpak", "Priority=10")
-    $goodUser = @("[Manager]", "DefaultEnvironment=A=b FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user")
-    $goodCf = @("RUN cp -r /ctx/rootfs/. / \", "    && mkdir -p /usr/lib/ruyaos /usr/share/ruyaos/flatpak/no-user \", "    && true")
+    $goodUser = @("[Manager]", "DefaultEnvironment=A=b FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user FLATPAK_DBUSPROXY=/usr/libexec/ruyaos/dbus-proxy")
+    $goodProxy = @("#!/usr/bin/sh", "# a comment", "trap '' TERM", 'exec /usr/bin/xdg-dbus-proxy "$@"')
+    $goodCf = @("RUN cp -r /ctx/rootfs/. / \", "    && mkdir -p /usr/lib/ruyaos /usr/share/ruyaos/flatpak/no-user \", "    && chmod 0755 /usr/libexec/ruyaos/other /usr/libexec/ruyaos/dbus-proxy \", "    && true")
     # Each case: a name, a change to the good tree, and how many findings it must give (each rule, both ways).
     $cases = @(
         @{ Name = "the good tree"; Want = 0; Do = {} },
@@ -308,23 +329,29 @@ if ($SelfTest) {
         @{ Name = "no installation file under /usr"; Want = 1; Do = { $script:noInst = $true } },
         @{ Name = "an installation file without its group"; Want = 1; Do = { $i = @("[Installation `"other`"]", "Path=/x") } },
         @{ Name = "a copy of the installation file under /etc"; Want = 1; Do = { $script:etcCopy = $true } },
-        @{ Name = "no user.conf.d value"; Want = 1; Do = { $u[1] = "DefaultEnvironment=FLATPAK_USER_DIR=/var/empty" } },
-        @{ Name = "the value outside [Manager]"; Want = 1; Do = { $u[0] = "[Unit]" } },
+        @{ Name = "no user.conf.d value"; Want = 1; Do = { $u[1] = "DefaultEnvironment=FLATPAK_USER_DIR=/var/empty FLATPAK_DBUSPROXY=/usr/libexec/ruyaos/dbus-proxy" } },
+        @{ Name = "the value outside [Manager]"; Want = 2; Do = { $u[0] = "[Unit]" } },
         @{ Name = "no mkdir of the folder"; Want = 1; Do = { $c[1] = "    && mkdir -p /usr/lib/ruyaos \" } },
-        @{ Name = "a file in the empty folder"; Want = 1; Do = { $script:extra = $true } }
+        @{ Name = "a file in the empty folder"; Want = 1; Do = { $script:extra = $true } },
+        @{ Name = "no bus proxy in user.conf.d"; Want = 1; Do = { $u[1] = "DefaultEnvironment=FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user" } },
+        @{ Name = "no bus proxy file"; Want = 1; Do = { $p = @() } },
+        @{ Name = "a bus proxy that SIGTERM ends"; Want = 1; Do = { $p = @($p[0], $p[3]) } },
+        @{ Name = "a bus proxy under another shell"; Want = 1; Do = { $p[0] = "#!/bin/dash" } },
+        @{ Name = "a bus proxy that is not made executable"; Want = 1; Do = { $c[2] = "    && chmod 0755 /usr/libexec/ruyaos/other \" } }
     )
     foreach ($case in $cases) {
         $b = $goodBaseline | ConvertTo-Json -Depth 5 | ConvertFrom-Json
         $b.flatpak_global_denies = @($b.flatpak_global_denies); $b.flatpak_run_keep = @($b.flatpak_run_keep); $b.flatpak_run_data_ro = @($b.flatpak_run_data_ro); $b.flatpak_tokens = @($b.flatpak_tokens); $b.flatpak_shared_extension_points = @($b.flatpak_shared_extension_points)
-        $g = @($goodGlobal); $t = @($goodTmp); $u = @($goodUser); $c = @($goodCf); $i = @($goodInst); $script:extra = $false; $script:noInst = $false; $script:etcCopy = $false
+        $g = @($goodGlobal); $t = @($goodTmp); $u = @($goodUser); $c = @($goodCf); $i = @($goodInst); $p = @($goodProxy); $script:extra = $false; $script:noInst = $false; $script:etcCopy = $false
         . $case.Do
         try {
-            foreach ($d in "image/rootfs/usr/share/ruyaos/flatpak", "image/rootfs/usr/lib/tmpfiles.d", "image/rootfs/usr/lib/systemd/user.conf.d") { New-Item -ItemType Directory -Force (Join-Path $tmp $d) | Out-Null }
+            foreach ($d in "image/rootfs/usr/share/ruyaos/flatpak", "image/rootfs/usr/lib/tmpfiles.d", "image/rootfs/usr/lib/systemd/user.conf.d", "image/rootfs/usr/libexec/ruyaos") { New-Item -ItemType Directory -Force (Join-Path $tmp $d) | Out-Null }
             [IO.File]::WriteAllText((Join-Path $tmp "image/security-baseline.json"), ($b | ConvertTo-Json -Depth 5))
             [IO.File]::WriteAllLines((Join-Path $tmp "image/rootfs/usr/share/ruyaos/flatpak/global-override"), [string[]]$g)
             [IO.File]::WriteAllLines((Join-Path $tmp "image/rootfs/usr/lib/tmpfiles.d/x.conf"), [string[]]$t)
             [IO.File]::WriteAllLines((Join-Path $tmp "image/rootfs/usr/lib/systemd/user.conf.d/50-x.conf"), [string[]]$u)
             [IO.File]::WriteAllLines((Join-Path $tmp "image/Containerfile"), [string[]]$c)
+            if ($p.Count -gt 0) { [IO.File]::WriteAllLines((Join-Path $tmp "image/rootfs$BusProxy"), [string[]]$p) }
             if (-not $script:noInst) { [IO.File]::WriteAllLines((Join-Path $tmp "image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf"), [string[]]$i) }
             if ($script:etcCopy) {
                 New-Item -ItemType Directory -Force (Join-Path $tmp "image/rootfs/etc/flatpak/installations.d") | Out-Null

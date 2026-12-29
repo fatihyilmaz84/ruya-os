@@ -163,7 +163,8 @@ def played(probe, args, kind, expect, step):
         bus = probe.Bus()
 
         def route(name, instance="", app="", want=""):
-            return bus.call(probe.SVC, probe.PATH, probe.IFC, "SetRoute", [name, instance, app, args.profile, want])
+            item = probe.VM_CHECK_ITEM if app else ""
+            return bus.call(probe.SVC, probe.PATH, probe.IFC, "SetRoute", [name, instance, app, item, args.profile, want])
 
         said = [route("shell"), probe.join_by_name(bus, names[0], args.profile, 10), probe.join_by_name(bus, names[1], args.other, 10)]
         if not expect(said == ["ok", ("ok", 1), ("ok", 2)], f"{kind}: two pads are seated as player 1 and 2", f"{kind}: the pads are not seated: {said}"):

@@ -176,7 +176,7 @@ check("DualSense stand-ins count no rumble", not sampled([], [], seat.Uhid)[0])
 # --- played: seated, routed, pressed, and all put back ---------------------------------------------------------
 class Probe:
     SVC = PATH = IFC = "Input1"
-    VM_CHECK_APP, EV_KEY, BTN_SOUTH, BTN_EAST = "test.App", 1, 0x130, 0x131
+    VM_CHECK_APP, VM_CHECK_ITEM, EV_KEY, BTN_SOUTH, BTN_EAST = "test.App", "flatpak:test.App", 1, 0x130, 0x131
 
     def __init__(self, broken=""):
         self.broken, self.routes, self.open, self.pressed = broken, [], [], set()
@@ -224,7 +224,7 @@ for kind, buttons in (("xbox", (0x130, 0x131)), ("match", ("south", "east"))):
         ran.append(probe.pressed == want)
     seat.played(probe, args, kind, lambda cond, _g, bad: cond or wrong.append(bad), step)
     check(f"{kind}: each player presses the own button, down and up, while the step runs", ran == [True] and not wrong, (ran, wrong, probe.pressed))
-    check(f"{kind}: the game asks for these pads", probe.routes[1] == ["app", f"vm-check-seat-{kind}", "test.App", "p1", kind], probe.routes)
+    check(f"{kind}: the game asks for these pads", probe.routes[1] == ["app", f"vm-check-seat-{kind}", "test.App", "flatpak:test.App", "p1", kind], probe.routes)
     check(f"{kind}: the route and the pads are put back", probe.routes[-1][0] == "shell" and len(probe.routes) == 3 and not probe.open, (probe.routes, probe.open))
 for broken, want in (("join", "not seated"), ("app", "not ready"), ("ready", "not ready")):
     probe, wrong = Probe(broken), []

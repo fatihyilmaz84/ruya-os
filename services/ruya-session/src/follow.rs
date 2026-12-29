@@ -1487,7 +1487,6 @@ mod tests {
         SCOPE, STEAM, STEAM_UNIT, UNIT,
     };
     use crate::scope::{Ask, CHILD_GRACE, CPU_EVERY, IDENTIFY_WINDOW};
-    use crate::spawner::StopBy;
 
     /// The manager makes `show` (it loads it and it becomes active): its `UnitNew`, then its
     /// `PropertiesChanged`.
@@ -1926,8 +1925,8 @@ READY=1"
         sink.runs().begin(UNIT, USER, APP, link.now());
         link.mgr.set(unit_show(1000, None));
         step(&mut w, &mut link, &sink);
-        let ask = Ask::Stop(StopBy::Player);
-        sink.runs().command(UNIT, ask);
+        let ask = Ask::Stop;
+        sink.runs().command(UNIT);
         sink.runs().command_listed(UNIT, ask, false);
         settle(&sink, |runs| runs.command_done(UNIT).into_iter().collect());
         let asked = link.now();

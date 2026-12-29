@@ -22,15 +22,27 @@
 //!      as `STATUS=launch_failed=<code>` (`parse_launch_failed` is its strict reader) and then `BARRIER=1`, so the manager has taken the status before the unit
 //!      ends; or the exit codes its package declares a normal end (`run.exit_codes`): a run that
 //!      ended with one counts as ended with 0, its real code said in the journal;
-//!   7. ends as the run did (`x11::exit_like`; in X11 mode after `x11::end_server`), so
-//!      `systemd-run`'s end line and the exit reasons are unchanged.
+//!   7. in X11 mode, when it was asked to stop, waits until the app itself has ended
+//!      (`wait_for_app`), and ends the X server (`x11::end_server`);
+//!   8. ends as the run did (`x11::exit_like`), so `systemd-run`'s end line and the exit reasons are
+//!      unchanged.
+//!
+//! **A stop in X11 mode (RUY-2491).** The app draws on app-run's X server and Xlib ends a program
+//! that loses it, so the server must outlive an app that saves on its way out. The unit has
+//! `KillMode=mixed`: its SIGTERM comes to app-run alone, not to the server. From READY on app-run only
+//! notes it (`X11Os::hold_stop`). Before that it still ends app-run: nothing of the app has run, and
+//! systemd kills the rest of the unit. The app gets its own SIGTERM with its scope; the
+//! `flatpak run` front end (`bwrap`) dies of that at once, so its end does not say that the app has
+//! ended: the scopes do. That SIGTERM may come before app-run's own, so a front end that died of one
+//! is a stop as well. How app-run ends is not changed by the wait: as the front end did.
 //!
 //! No id, or one that is not an instance id: the run is stopped and app-run exits
 //! `EXIT_LAUNCH_FAILED` before READY, so the start fails and the launch ends `launch-failed`. A
 //! run that neither writes nor ends is ended by the unit's `TimeoutStartSec`.
 
+use crate::session;
 use crate::spawner::{flatpak_run, valid_app_arg, DisplayMode, SESSION_PROGRAM};
-use crate::x11::{self, End, X11Os, EXIT_LAUNCH_FAILED, STOP_GRACE};
+use crate::x11::{self, End, X11Os, EXIT_LAUNCH_FAILED, READY_POLL, STOP_GRACE};
 use ruya_flatpak::scope::{valid_instance_id, MAX_INSTANCE_ID};
 use ruya_flatpak::{valid_session_app_id, EnvChange, RunCommand, RUN_CONTEXT_ARGS};
 use ruya_fs::FileId;
@@ -356,21 +368,57 @@ pub fn run(
         return fail;
     }
     match mode {
-        DisplayMode::Wayland => launch(os, socket, app_id, app_args, &[], env.home),
+        DisplayMode::Wayland => launch(os, mode, socket, app_id, app_args, &[], env.home),
         DisplayMode::X11 => {
             let Some(server) = x11::start_server(os, app_id, env.runtime_dir, env.wayland_display)
             else {
                 return fail;
             };
-            let end = launch(os, socket, app_id, app_args, &server.app_env(), env.home);
+            let end = launch(
+                os,
+                mode,
+                socket,
+                app_id,
+                app_args,
+                &server.app_env(),
+                env.home,
+            );
+            wait_for_app(os, app_id, end);
             x11::end_server(os, server, end)
         }
+    }
+}
+
+/// Step 7 of the module comment: after a stop, waits until no scope of the app has a process. At
+/// most until `session::STOP_GRACE` after the stop was noted, when `ruya-session` kills what is left;
+/// the bound is for a stop without it (systemd's own). An app that has ended is not waited for.
+///
+/// The scope's SIGTERM may come before ours, and nothing orders them: a run that ended (`end`) by
+/// SIGTERM is a stop too. So is a front end that something else ended that way: its app is on our
+/// server as well, and the wait is over when its scopes are empty.
+fn wait_for_app(os: &mut dyn X11Os, app_id: &str, end: End) {
+    if end == End::Signal(libc::SIGTERM) {
+        os.note_stop();
+    }
+    while let Some(age) = os.stop_age() {
+        if !os.app_lives(app_id) {
+            return;
+        }
+        if age >= session::STOP_GRACE {
+            os.log(&format!(
+                "{app_id} still runs {} s after the stop: its X server ends",
+                age.as_secs()
+            ));
+            return;
+        }
+        os.sleep(READY_POLL);
     }
 }
 
 /// Steps 3 to 6 of the module comment.
 fn launch(
     os: &mut dyn X11Os,
+    mode: DisplayMode,
     socket: &str,
     app_id: &str,
     app_args: &[String],
@@ -407,7 +455,12 @@ fn launch(
             .map_err(|err| format!("cannot tell the service manager it is ready: {err}"))
     });
     match ready {
-        Ok(id) => os.log(&format!("{app_id} is instance {id}")),
+        Ok(id) => {
+            if mode == DisplayMode::X11 {
+                os.hold_stop();
+            }
+            os.log(&format!("{app_id} is instance {id}"));
+        }
         Err(why) => {
             os.log(&format!("{app_id}: {why}; the start fails"));
             os.stop_child(pid, STOP_GRACE);
@@ -672,6 +725,77 @@ mod tests {
                 assert!(os.procs.is_empty(), "{mode:?}: {:?}", os.procs);
             }
         }
+    }
+
+    /// RUY-2491: the scope's SIGTERM came first, or nobody stopped the run and something else ended
+    /// its front end: the app is waited for as after our own SIGTERM, and app-run ends as the run did.
+    #[test]
+    fn a_run_that_died_of_sigterm_before_ours_is_a_stop() {
+        let secs = Duration::from_secs;
+        for (lives, waits) in [
+            (None, secs(0)),
+            (Some(secs(2)), secs(2)),
+            (Some(secs(3600)), session::STOP_GRACE),
+        ] {
+            let mut os = Fake::new();
+            os.app_end = Some(End::Signal(libc::SIGTERM));
+            os.app_lives_for = lives;
+            assert_eq!(
+                app_run(&mut os, DisplayMode::X11),
+                End::Signal(libc::SIGTERM)
+            );
+            assert_eq!(os.age_at_server_stop, Some(waits), "{lives:?}");
+        }
+        // Another signal or an exit code is not one.
+        for end in [End::Signal(9), End::Code(143)] {
+            let mut os = Fake::new();
+            os.app_end = Some(end);
+            os.app_lives_for = Some(secs(3600));
+            assert_eq!(app_run(&mut os, DisplayMode::X11), end);
+            assert_eq!(os.age_at_server_stop, None, "{end:?}");
+        }
+    }
+
+    /// RUY-2491: after a stop the X server ends once the app itself has, not with its front end, and
+    /// at the latest `session::STOP_GRACE` after the SIGTERM.
+    #[test]
+    fn the_x_server_outlives_a_stopped_app_that_saves() {
+        let secs = Duration::from_secs;
+        // How long the app lives on after the SIGTERM, and how long app-run waits for it.
+        for (lives, waits) in [
+            (None, secs(0)),
+            (Some(secs(2)), secs(2)),
+            (Some(secs(3600)), session::STOP_GRACE),
+        ] {
+            let mut os = Fake::new();
+            os.app_end = Some(End::Signal(15));
+            os.stop_in_run = true;
+            os.app_lives_for = lives;
+            assert_eq!(app_run(&mut os, DisplayMode::X11), End::Signal(15));
+            assert_eq!(os.age_at_server_stop, Some(waits), "{lives:?}");
+            assert!(!os.exists(&dir()), "the X server is gone after");
+            let gave_up = os.log.iter().any(|l| l.contains("still runs 30 s after"));
+            assert_eq!(gave_up, waits == session::STOP_GRACE, "{lives:?}");
+        }
+        // No stop: nothing is waited for, whatever still runs.
+        let mut os = Fake::new();
+        os.app_lives_for = Some(secs(3600));
+        assert_eq!(app_run(&mut os, DisplayMode::X11), End::Code(0));
+        assert_eq!(os.age_at_server_stop, None);
+    }
+
+    /// A SIGTERM ends app-run as long as nothing of the app has run (it is held after READY), and in
+    /// Wayland mode always: there is no server to keep.
+    #[test]
+    fn a_stop_is_held_from_ready_on_and_in_x11_mode_only() {
+        let mut os = Fake::new();
+        app_run(&mut os, DisplayMode::X11);
+        let at = |what: &str| os.log.iter().position(|l| l.starts_with(what));
+        assert!(at("notify ") < at("hold stop") && at("hold stop") < at("wait "));
+        assert!(at("notify ").is_some());
+        let mut os = Fake::new();
+        app_run(&mut os, DisplayMode::Wayland);
+        assert!(!os.holds_stop);
     }
 
     #[test]
