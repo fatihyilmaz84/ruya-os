@@ -354,7 +354,7 @@ def players_line(rp, conn):
 
 def players(rp, conn, log):
     """RUY-2362: GetPlayers, then again after each PlayersChanged ("signal ..." first) and when the door's name has a
-    new owner ("owner"), as docs/developers/players.md tells a game to. What an app must not reach first. Runs until it
+    new owner ("owner"), as the "Who is playing" chapter tells a game to. What an app must not reach first. Runs until it
     is stopped, or 900 s ("over": nothing more comes)."""
     for member in ("ListPlayers", "JoinPlayer"):
         sig, args = ("", ()) if member == "ListPlayers" else ("ss", ("usb-0000-0000", "p1"))
