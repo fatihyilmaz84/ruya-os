@@ -21,6 +21,7 @@ pub mod nodes;
 pub mod origin;
 pub mod owners;
 pub mod pad;
+pub mod place;
 pub mod profile;
 pub mod routing;
 pub mod seats;
