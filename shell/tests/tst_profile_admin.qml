@@ -869,6 +869,28 @@ Item {
             compare(findChild(find("profileRow_p2"), "label").text, "Adam")
         }
 
+        // The answer to another change of the same profile (here one that is refused) is not the rename's.
+        function test_a_rename_takes_only_its_own_answer() {
+            startShell()
+            signIn("p1", "1234")
+            openProfilesPane()
+            openProfilePage("p2")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("managedProfileRenameEntry").shown)
+            Profiles.mockHoldTries(true)
+            typeName("m", "managedProfileRenameEntry")
+            const other = Profiles.updateProfile("p2", { name: "Sam" })
+            const count = updateSpy.count
+            Profiles.mockAnswerTry(other)
+            tryCompare(updateSpy, "count", count + 1)
+            compare(updateSpy.signalArguments[count][1], "name-taken")
+            compare(updateSpy.signalArguments[count][2], other)
+            compare(find("managedProfileMessage").text, "", "nothing is said yet")
+            Profiles.mockHoldTries(false)
+            Profiles.mockAnswerTry(other - 1)
+            tryVerify(() => find("managedProfileMessage").text === "Profile renamed.")
+        }
+
         // Someone else has the name: the old one stays, the row has the focus and a sentence says why.
         function test_rename_to_a_taken_name() {
             startShell()
