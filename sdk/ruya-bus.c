@@ -38,8 +38,8 @@
  * library takes less: 6 at once, then one every 700 ms. */
 #define CALL_COSTS_MS 700
 #define CREDIT_MS (6 * CALL_COSTS_MS)
-/* While a deadline is set the thread looks at the clock at least this often, and a look that came this much
- * too late means that the process did not run. */
+/* While a deadline is set the thread looks at the clock at least this often, and of a look that came later only this
+ * much more counts: the process did not run (time_passed). */
 #define LOOK_EVERY_MS 1000
 #define FROZEN_MS 500
 
@@ -101,7 +101,8 @@ static int64_t gone_at; /* since when it is not */
 static ruya_bus_call *calls;
 static ruya_bus_timer *timers;
 static ruya_bus_part *parts;
-static int64_t frozen, credit = CREDIT_MS, credit_at;
+static int64_t ran, looked; /* the time this process ran, and the clock when that was last known */
+static int64_t credit = CREDIT_MS, credit_at;
 
 static void once_init(void)
 {
@@ -119,9 +120,21 @@ int64_t ruya_bus_clock(void)
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
+/* The time of every deadline. It stands still but for `time_passed`, so wherever in its loop the thread is frozen, no
+ * deadline is over before the messages that came meanwhile are read. */
 static int64_t now(void)
 {
-    return ruya_bus_clock() - frozen;
+    return ran;
+}
+
+/* Once in each round of the loop, after a wait of up to `wait` ms (-1: no limit, and then nothing has a deadline). More
+ * than that and FROZEN_MS is time in which the process did not run. Not all of it is taken away: a thread that is late
+ * in every round still comes to its deadlines. */
+static void time_passed(int64_t wait)
+{
+    const int64_t clock = ruya_bus_clock(), most = wait < 0 ? INT64_MAX : wait + FROZEN_MS;
+    ran += clock - looked < most ? clock - looked : most;
+    looked = clock;
 }
 
 void ruya_bus_lock(void)
@@ -758,10 +771,9 @@ static int64_t next_due(void)
 
 static void *run(void *unused)
 {
-    int64_t before, after = ruya_bus_clock();
     (void)unused;
     pthread_setname_np(pthread_self(), "ruya");
-    credit_at = now();
+    ran = looked = credit_at = ruya_bus_clock();
     for (;;) {
         struct pollfd fds[2] = {{.fd = wake, .events = POLLIN}, {.fd = -1, .events = 0}};
         int64_t wait;
@@ -783,14 +795,9 @@ static void *run(void *unused)
                     wait = own > LOOK_EVERY_MS ? LOOK_EVERY_MS : own;
             }
         }
-        before = ruya_bus_clock();
-        if (before - after > FROZEN_MS)
-            frozen += before - after;
         poll(fds, 2, (int)wait);
-        after = ruya_bus_clock();
-        if (wait >= 0 && after - before > wait + FROZEN_MS)
-            frozen += after - before - wait;
-        /* Every message that is there, before any time is looked at. */
+        time_passed(wait);
+        /* Every message that is there, before any deadline is looked at. */
         r = 1;
         while (bus && r > 0 && !unusable)
             r = sd.process(bus, NULL);
