@@ -168,6 +168,19 @@ mod tests {
         assert!(!only_setup(&started, &[FLATPAK, BWRAP]), "one of them");
     }
 
+    /// The bus proxy's start script (RUY-2491) runs in the scope before the app does: its shell and the
+    /// program it becomes are both on the list, or a stop in that moment would be taken for the app's.
+    #[test]
+    fn what_starts_the_bus_proxy_is_known_setup() {
+        let script = include_str!("../../../image/rootfs/usr/libexec/ruyaos/dbus-proxy");
+        let shell = script.lines().next().and_then(|l| l.strip_prefix("#!"));
+        let proxy = script.lines().find_map(|l| l.strip_prefix("exec "));
+        for program in [shell, proxy.and_then(|l| l.split(' ').next())] {
+            let program = program.expect("the script names it");
+            assert!(SETUP_PROGRAMS.contains(&program), "{program}");
+        }
+    }
+
     /// Two scopes in set-up, as the kernel shows them, then each doubt about the second one.
     #[test]
     fn a_scope_with_a_cgroup_below_it_is_left() {
