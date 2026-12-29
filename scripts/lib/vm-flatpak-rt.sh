@@ -10,6 +10,7 @@
 #   rt_add_program <path>...   each program into /usr/bin, and its ldd closure
 #   rt_add_tree <dir>...  each directory (under /usr) at the same path in the runtime, and the ldd closure of
 #                         every *.so* in it (Qt plugins, Python's lib-dynload)
+#   rt_add_library <path>...  each shared library (under /usr) that a program loads by name, at its own path, and its ldd closure
 #   rt_add_python         /usr/bin/python3, its standard library and what its extension modules load
 #   rt_export             writes the runtime's metadata and exports it into $RT_WORK/repo
 # RT_SRC_ROOT (empty on a guest) prefixes every path read from the host's /usr: the host fixtures point it at a fake tree.
@@ -40,6 +41,15 @@ rt_add_program() {
         cp "$p" "$RT_WORK/rt/usr/bin/" || return 1
     done
     _rt_libs "$@"
+}
+
+rt_add_library() {
+    local l
+    for l in "$@"; do
+        case "$l" in /usr/*) ;; *) echo "rt: $l is not under /usr" >&2; return 1 ;; esac
+        mkdir -p "$RT_WORK/rt$(dirname "$l")" && cp "${RT_SRC_ROOT:-}$l" "$RT_WORK/rt$l" || return 1
+        _rt_libs "${RT_SRC_ROOT:-}$l" || return 1
+    done
 }
 
 rt_add_tree() {

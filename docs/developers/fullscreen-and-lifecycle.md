@@ -10,7 +10,7 @@ The shell asks the session service (`org.ruyaos.Session1`, `Launch(app_id, profi
 
 ```sh
 systemd-run --user --wait --collect --property=Type=notify --property=NotifyAccess=main \
-    --property=TimeoutStartSec=90 --property=KillMode=control-group \
+    --property=TimeoutStartSec=90 --property=KillMode=mixed \
     --machine=ruya-p3@.host --unit=ruya-app-ruya-p3-org.example.Game.service \
     -- /usr/bin/ruya-session app-run org.example.Game
 ```
@@ -112,7 +112,7 @@ When the player chooses "Close app" in Ruya Hub, or the console must stop it, th
 
 1. if your game is frozen (the Hub froze it, or it sat frozen behind Home), **thaws it first**, so that it can handle the signal;
 2. if your game registered for [Lifecycle events](#lifecycle-events-experimental) (experimental), sends it `Resume` (when it was frozen or held) and then `Stopping(5000)`, and waits until you call `SaveDone` or the 5 seconds have passed, never longer. **An app that did not register gets no `Stopping` and no wait: only the `SIGTERM`.** Neither does an app whose profile has been deleted. If the thaw in step 1 failed, the `Stopping` reaches a game that is still frozen and cannot read it: the 5 seconds run out, and the `SIGTERM` stays the safety net, as always;
-3. stops the unit and the scope with `systemctl --user stop`: **SIGTERM** to every process of your app (a Stop that comes while the sandbox is still being set up, before any of your code has run, ends it at once instead, without a `SIGTERM`);
+3. stops the unit and the scope with `systemctl --user stop`: **SIGTERM** to every process of your app. What your game is connected to stays until your game has ended: its D-Bus connections and, for an X11-only game, its X server *(RUY-2491; fixed in the code, the check on a booted console is pending)*. A stop that comes while the sandbox is still being set up, before any of your code has run, ends it at once instead, without a `SIGTERM`;
 4. waits up to **30 seconds** (`STOP_GRACE`, RUY-736; it was 5 s before; counted from the moment the `SIGTERM` is sent, after the thaw (T-466), so a slow thaw of a large game does not shorten the time you get; at power off they count from the `Stopping` instead, so the save window is part of them, see [Power off](#suspend-profile-switch-and-sleep));
 5. if anything is still running, sends **SIGKILL** to the whole group.
 
@@ -146,7 +146,7 @@ Some toolkits turn `SIGTERM` into their own quit event (SDL does, as `SDL_EVENT_
 
 What we know about SIGTERM and the Flatpak sandbox: sending `SIGTERM` to **all** processes of a running sandbox at once (what stopping the scope does) was tried three times in a Fedora 44 WSL distribution with Flatpak 1.18.4, and the sample saved each time. The same stop through `ruya-session` and systemd is checked by `scripts/vm-sample-check.sh` (a lead run on the VM; not yet run when this was written). Sending `SIGTERM` only to the `flatpak run` command is **not** a stop: the sandbox kept running in our test.
 
-**A known fault (RUY-2491): today Close app also ends your game's D-Bus connection with that first `SIGTERM`,** and libdbus by default ends a program that loses its session bus, which may be before your game has saved (seen with Godot, [Engines](engines.md#what-was-proven)). Until it is fixed, save when something changes, or save on `Stopping`, which comes before the `SIGTERM`.
+**A known fault up to console image 0.0.137 (RUY-2491; fixed in the code, the check on a booted console is pending):** Close app also ended your game's D-Bus connection with that first `SIGTERM`, and libdbus by default ends a program that loses its session bus, which may be before your game has saved (seen with Godot, [Engines](engines.md#what-was-proven)); an X11-only game lost its X server the same way. Saving when something changes, or on `Stopping`, which comes before the `SIGTERM`, works on every image.
 
 **If the console's shell restarts.** The shell is your game's Wayland compositor. When it crashes, or hangs and the console restarts it about 30 to 40 seconds later (its watchdog, RUY-483; built, not yet checked on a booted console), your game's Wayland connection is closed without a `SIGTERM` first: a broken connection, not a stop. The restarted shell does not bring your game back to the front: assume it is gone. On a Wayland disconnect (a `wl_display` error, `EPIPE`) exit cleanly; do not try to reconnect, and do not leave a lock or a half-written save behind. What your toolkit does then is its own (most exit with an error; not checked on the console). Save at safe points (step 6 of [What to do](#what-to-do)). Whether your process outlives the shell's restart, and how the console then reports it, is not yet checked on a booted console.
 
