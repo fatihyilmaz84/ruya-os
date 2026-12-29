@@ -22,6 +22,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Ruya
 {
@@ -110,6 +111,13 @@ namespace Ruya
         public string FormatId;
         /// <summary>A PNG of the moment, at most 1280 x 720 and 1 MiB.</summary>
         public byte[] Picture;
+
+        internal SaveInfo Copy()
+        {
+            var copy = (SaveInfo)MemberwiseClone();
+            copy.Picture = (byte[])Picture?.Clone();
+            return copy;
+        }
     }
 
     /// <summary>One slot of Saves.List.</summary>
@@ -125,15 +133,20 @@ namespace Ruya
         public ulong Size;
         /// <summary>The PNG's path until the slot is written again, or null.</summary>
         public string PicturePath;
-        /// <summary>This build can load it. False: "Made by another version".</summary>
+        /// <summary>This build can load it. False with a Compat, and not Damaged: "Made by another version".</summary>
         public bool Fits;
-        /// <summary>Its description cannot be read: only Slot is set.</summary>
+        /// <summary>
+        /// Its description cannot be read: only Slot is set. Fits and Damaged both false and Compat null: a newer
+        /// version of the format made it, only Slot is set, and Write refuses that slot.
+        /// </summary>
         public bool Damaged;
     }
 
     /// <summary>
-    /// The saves of one game. Any thread may use it. A write waits for the disk (tens of milliseconds), so write
-    /// from a worker thread. Dispose it when you are done; calls that still run end first.
+    /// The saves of one game. Any thread may use it. A write waits for the disk (tens of milliseconds): WriteAsync
+    /// does not make your thread wait. The writes of one Saves go one after another, in the order you make them,
+    /// and Read, List, Remove and Dispose first wait for them. Dispose it before your program ends, or a write
+    /// still under way is lost. Keep one Saves for a game: another one does not wait for this one's writes.
     /// </summary>
     public sealed class Saves : IDisposable
     {
@@ -143,6 +156,9 @@ namespace Ruya
         public const int MaxSlots = 100;
 
         readonly Native.SavesHandle handle;
+        readonly object gate = new object();
+        Task lastWrite = Task.CompletedTask;
+        bool disposed;
 
         Saves(Native.SavesHandle handle)
         {
@@ -220,22 +236,70 @@ namespace Ruya
         }
 
         /// <summary>
-        /// Writes a slot, whole or not at all. Ok: it is on the disk. Anything else: tell the player. It does write
-        /// over a slot you cannot load, and over a damaged one: see Read.
+        /// Writes a slot, whole or not at all, and returns when it is done. Ok: it is on the disk. Anything else:
+        /// tell the player. It does write over a slot you cannot load, and over a damaged one: see Read. It does not
+        /// write over a slot that a newer version of the format made (Unsupported).
         /// </summary>
         public RuyaResult Write(SaveInfo info, byte[] data)
         {
             return Write(info, data, out _);
         }
 
-        /// <summary><paramref name="pictureLeftOut"/>: it is saved, but the picture is no PNG or too big.</summary>
-        public RuyaResult Write(SaveInfo info, byte[] data, out bool pictureLeftOut)
+        /// <summary>
+        /// The same Write, in a worker thread: it returns at once, and the task has the result. It copies
+        /// <paramref name="info"/> and <paramref name="data"/>, so you may use your buffer again. Look at the
+        /// result. Use Write where you need to know that the picture was left out.
+        /// </summary>
+        public Task<RuyaResult> WriteAsync(SaveInfo info, byte[] data)
         {
-            pictureLeftOut = false;
             if (info == null)
                 throw new ArgumentNullException(nameof(info));
             if (data == null)
                 throw new ArgumentNullException(nameof(data));
+            var copy = info.Copy();
+            var bytes = (byte[])data.Clone();
+            return Queue(() => WriteNow(copy, bytes, out _));
+        }
+
+        /// <summary><paramref name="pictureLeftOut"/>: it is saved, but the picture is no PNG or too big.</summary>
+        public RuyaResult Write(SaveInfo info, byte[] data, out bool pictureLeftOut)
+        {
+            if (info == null)
+                throw new ArgumentNullException(nameof(info));
+            if (data == null)
+                throw new ArgumentNullException(nameof(data));
+            var leftOut = false;
+            var result = Queue(() => WriteNow(info, data, out leftOut)).GetAwaiter().GetResult();
+            pictureLeftOut = leftOut;
+            return result;
+        }
+
+        // One write after another: two at once give Busy, and the older one could be the one that stays.
+        Task<RuyaResult> Queue(Func<RuyaResult> write)
+        {
+            lock (gate)
+            {
+                if (disposed)
+                    throw new ObjectDisposedException(nameof(Saves));
+                var next = lastWrite.ContinueWith(_ => write(), CancellationToken.None,
+                                                  TaskContinuationOptions.DenyChildAttach, TaskScheduler.Default);
+                lastWrite = next;
+                return next;
+            }
+        }
+
+        // Waits for the writes asked so far, also for one that threw.
+        void Settle()
+        {
+            Task pending;
+            lock (gate)
+                pending = lastWrite;
+            Task.WaitAny(pending);
+        }
+
+        RuyaResult WriteNow(SaveInfo info, byte[] data, out bool pictureLeftOut)
+        {
+            pictureLeftOut = false;
             try
             {
                 using (var pool = new Native.Pool())
@@ -280,6 +344,7 @@ namespace Ruya
             previous = false;
             if (slot == null)
                 throw new ArgumentNullException(nameof(slot));
+            Settle();
             try
             {
                 using (var pool = new Native.Pool())
@@ -301,6 +366,7 @@ namespace Ruya
         public RuyaResult List(SaveKind kind, out SaveSlot[] slots)
         {
             slots = null;
+            Settle();
             try
             {
                 int r = Native.ruya_saves_list(handle, (int)kind, out var list, out var count);
@@ -350,6 +416,7 @@ namespace Ruya
         {
             if (slot == null)
                 throw new ArgumentNullException(nameof(slot));
+            Settle();
             try
             {
                 using (var pool = new Native.Pool())
@@ -361,8 +428,12 @@ namespace Ruya
             }
         }
 
+        /// <summary>Waits for a write still under way, then closes.</summary>
         public void Dispose()
         {
+            lock (gate)
+                disposed = true;
+            Settle();
             handle.Dispose();
         }
     }
@@ -395,8 +466,9 @@ namespace Ruya
     }
 
     /// <summary>
-    /// Asking for ROMs. Each call starts a question and returns at once: Ok and a RomAsk, which you poll once per
-    /// frame and always dispose. Never ask again by yourself after an error: wait for a button.
+    /// Asking for ROMs. Each call starts a question: Ok and a RomAsk, which you poll once per frame and always
+    /// dispose. Never ask again by yourself after an error: wait for a button. Each returns at once, but FromPath
+    /// may wait for a disk. Any thread may call.
     /// </summary>
     public static class Roms
     {
@@ -533,7 +605,10 @@ namespace Ruya
             }
         }
 
-        /// <summary>A file by its path: ${rom} of a .play, or a file on a PC. The ask is over at once.</summary>
+        /// <summary>
+        /// A file by its path: ${rom} of a .play, or a file on a PC. The ask is over when this returns. It may wait
+        /// for a disk: not in the thread that draws.
+        /// </summary>
         public static RuyaResult FromPath(string path, out RomAsk ask)
         {
             ask = null;
@@ -715,7 +790,7 @@ namespace Ruya
         /// <summary>
         /// The ROM's path under its real name, for a core that opens files; a set's other files are beside it. The
         /// path dies with the ROM: it works while you hold this Rom and have not disposed it, and only in this
-        /// process. Never resolve its links, never store it, write no save beside it.
+        /// process. Never resolve its links, never store it, write no save beside it. May wait for a disk.
         /// </summary>
         public RuyaResult Path(out string path)
         {
@@ -751,7 +826,8 @@ namespace Ruya
 
         /// <summary>
         /// A member whole, from its first byte (see RomInfo.Header). TooBig when it is larger than
-        /// <paramref name="max"/>: give the most your machine can use.
+        /// <paramref name="max"/>: give the most your machine can use. May wait for a disk (a whole disc takes a
+        /// while): not in the thread that draws.
         /// </summary>
         public RuyaResult Read(uint member, int max, out byte[] data)
         {
@@ -769,7 +845,7 @@ namespace Ruya
             }
         }
 
-        /// <summary>Closes its files; its path stops working.</summary>
+        /// <summary>Closes its files; its path stops working. May wait for a disk.</summary>
         public void Dispose()
         {
             handle.Dispose();
@@ -785,7 +861,7 @@ namespace Ruya
         /// The seat of the controller at <paramref name="path"/> (/dev/input/event7): 1 for player 1, up to 4. 0
         /// when it is not known, which is a normal answer: no libruya.so, a PC, a controller that has gone, null.
         /// Call it once for each controller, when it connects, and keep the answer: it opens the device and can
-        /// take some milliseconds. The seat is a label, not proof.
+        /// take some milliseconds. The seat is a label, not proof. Any thread may call.
         /// </summary>
         public static int Seat(string path)
         {
@@ -796,7 +872,6 @@ namespace Ruya
             }
             catch (Exception e) when (Native.IsAbsent(e))
             {
-                Library.Note(e.Message);
                 return 0;
             }
         }

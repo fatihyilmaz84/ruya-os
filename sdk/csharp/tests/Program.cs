@@ -180,6 +180,7 @@ static class Program
     {
         Is(Saves.Open(null, out var saves), RuyaResult.Ok);
         Is(saves.Write(new SaveInfo { Slot = "a" }, new byte[1]), RuyaResult.NotOnRuyaOS);
+        Is(saves.WriteAsync(new SaveInfo { Slot = "a" }, new byte[1]).Result, RuyaResult.NotOnRuyaOS);
         Is(saves.Read(SaveKind.Save, "a", out var data), RuyaResult.NotOnRuyaOS);
         Is(saves.List(SaveKind.Save, out var slots), RuyaResult.NotOnRuyaOS);
         Is(saves.Remove(SaveKind.Save, "a"), RuyaResult.NotOnRuyaOS);
@@ -352,8 +353,41 @@ static class Program
         saves.Dispose();
         Throws<ObjectDisposedException>(() => saves.Read(SaveKind.Save, "big", out _));
 
-        Forget();
-        Collect();
+        // Read, List, Remove and Write come after the writes under way; WriteAsync keeps a copy.
+        var buffer = Bytes("kept");
+        var asked = new SaveInfo { Slot = "copy" };
+        using (var queue = OpenSaves(null))
+        {
+            var slow = queue.WriteAsync(new SaveInfo { Slot = "big" }, big);
+            var written = queue.WriteAsync(asked, buffer);
+            buffer[0] = (byte)'x';
+            asked.Slot = "other";
+            Is(queue.Read(SaveKind.Save, "copy", out got), RuyaResult.Ok);
+            Check(got.SequenceEqual(Bytes("kept")));
+            Check(slow.IsCompleted && written.IsCompleted);
+            queue.WriteAsync(new SaveInfo { Slot = "big" }, big);
+            queue.WriteAsync(new SaveInfo { Slot = "listed" }, buffer);
+            Is(queue.List(SaveKind.Save, out var listed), RuyaResult.Ok);
+            Check(listed.Any(s => s.Slot == "listed"));
+            queue.WriteAsync(new SaveInfo { Slot = "big" }, big);
+            queue.WriteAsync(new SaveInfo { Slot = "gone" }, buffer);
+            Is(queue.Remove(SaveKind.Save, "gone"), RuyaResult.Ok);
+            var older = queue.WriteAsync(new SaveInfo { Slot = "big" }, big);
+            Is(queue.Write(new SaveInfo { Slot = "big" }, buffer), RuyaResult.Ok);
+            Is(older.Result, RuyaResult.Ok);
+            Is(queue.Read(SaveKind.Save, "big", out got), RuyaResult.Ok);
+            Check(got.SequenceEqual(buffer));
+        }
+
+        // A Saves is freed, disposed or dropped. Each keeps a copy of its compat ids, about 128 KiB here.
+        var ids = Enumerable.Range(0, 2000).Select(i => "core-" + i + new string('x', 40)).ToArray();
+        foreach (var dispose in new[] { true, false })
+        {
+            before = InUse();
+            OpenMany(ids, dispose);
+            Collect();
+            Check(InUse() < before + (8UL << 20), what: dispose ? "disposed Saves stay" : "dropped Saves stay");
+        }
 
         FromPath(data);
         ExampleSaves(data);
@@ -362,9 +396,33 @@ static class Program
         Is(Library.Problem, null);
     }
 
-    // The guide's example writes over nothing it could not load.
+    static Saves OpenSaves(string[] accepts)
+    {
+        Is(Saves.Open(null, out var opened, accepts), RuyaResult.Ok);
+        return opened;
+    }
+
+    // The guide's example keeps the last save when the game closes, and writes over nothing it could not load.
     static void ExampleSaves(string data)
     {
+        var slow = new byte[16 << 20];
+        for (int i = 0; i < 5; i++)
+        {
+            var saving = new Example();
+            saving.Load();
+            var first = saving.Save(slow);
+            var second = saving.Save(Bytes("last " + i));
+            if (i == 4) // a second Load of a running game reads what it just saved
+                Check(saving.Load().SequenceEqual(Bytes("last " + i)));
+            saving.Close();
+            Check(first.IsCompleted && second.IsCompleted);
+            Is(first.Result, RuyaResult.Ok);
+            Is(second.Result, RuyaResult.Ok);
+            var again = new Example();
+            Check(again.Load().SequenceEqual(Bytes("last " + i)));
+            again.Close();
+        }
+        Directory.Delete(Path.Combine(data, "saves", "main", "slot1"), true);
         var folder = Path.Combine(data, "saves", "main", "slot1");
         var example = new Example();
         Is(example.Save(new byte[1]).Result, RuyaResult.Invalid); // before Load
@@ -391,9 +449,14 @@ static class Program
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static void Forget()
+    static void OpenMany(string[] accepts, bool dispose)
     {
-        Is(Saves.Open(null, out _), RuyaResult.Ok);
+        for (int i = 0; i < 128; i++)
+        {
+            var saves = OpenSaves(accepts);
+            if (dispose)
+                saves.Dispose();
+        }
     }
 
     static void Collect()

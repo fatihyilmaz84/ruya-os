@@ -13,20 +13,21 @@ public class Example
 
     public byte[] Load()
     {
-        loaded = Saves.Open(null, out saves);
+        if (saves == null)
+            loaded = Saves.Open(null, out saves); // one Saves for the game
         if (saves == null)
             return null; // NotFound here: there is no data folder, so do not write either
         loaded = saves.Read(SaveKind.Save, "slot1", out var data);
         return data;
     }
 
-    // From a worker thread: a write waits for the disk.
+    // Returns at once; Close waits for it. Look at the result: the player must know of a save that failed.
     public Task<RuyaResult> Save(byte[] data)
     {
         // After another result there may be a save you did not load: ask the player first.
         if (saves == null || (loaded != RuyaResult.Ok && loaded != RuyaResult.NotFound))
             return Task.FromResult(loaded);
-        return Task.Run(() => saves.Write(new SaveInfo { Slot = "slot1", Title = "Harbour gate" }, data));
+        return saves.WriteAsync(new SaveInfo { Slot = "slot1", Title = "Harbour gate" }, data);
     }
 
     // Once, at the start: the ROM the player started the game with, or the console's picker.
@@ -47,6 +48,7 @@ public class Example
             DriveAway = true; // keep the ask for "Try again"
             return;
         }
+        // Path may wait for a disk, once: you load here anyway.
         if (result == RuyaResult.Ok && rom.Path(out var path) == RuyaResult.Ok)
             Play(path);
         ask.Dispose(); // no new ask by itself: wait for a button
@@ -69,7 +71,7 @@ public class Example
         Playing = path; // your core loads the file here
     }
 
-    // When the core has unloaded.
+    // Before the program ends, when the core has unloaded. It waits for a save still under way.
     public void Close()
     {
         rom?.Dispose();

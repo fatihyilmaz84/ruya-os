@@ -72,7 +72,7 @@ What SDL cannot tell you is **which player holds it**. The console numbers its p
 int seat = ruya_input_seat(SDL_GetGamepadPath(pad));   /* 1 to 4; 0: not known */
 ```
 
-Check for 0 before you use it as an index: `players[seat - 1]` breaks on a PC. With SDL 2 (2.24 or later) pass `SDL_GameControllerPath(controller)`.
+Check for 0 before you use it as an index: `players[seat - 1]` breaks on a PC. With SDL 2 (2.24 or later) pass `SDL_GameControllerPath(controller)`. A C# game (Unity, Godot) calls `Pads.Seat(path)` of `Ruya.cs` ([Engines](engines.md)).
 
 Copy [`ruya-input.h` and `ruya-input.c`](../../sdk/README.md) into your game, or link `libruya`. It is experimental: your game carries its own copy, so a later version of the console or the SDK cannot change it.
 

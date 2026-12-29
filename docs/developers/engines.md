@@ -42,20 +42,21 @@ public class Example
 
     public byte[] Load()
     {
-        loaded = Saves.Open(null, out saves);
+        if (saves == null)
+            loaded = Saves.Open(null, out saves); // one Saves for the game
         if (saves == null)
             return null; // NotFound here: there is no data folder, so do not write either
         loaded = saves.Read(SaveKind.Save, "slot1", out var data);
         return data;
     }
 
-    // From a worker thread: a write waits for the disk.
+    // Returns at once; Close waits for it. Look at the result: the player must know of a save that failed.
     public Task<RuyaResult> Save(byte[] data)
     {
         // After another result there may be a save you did not load: ask the player first.
         if (saves == null || (loaded != RuyaResult.Ok && loaded != RuyaResult.NotFound))
             return Task.FromResult(loaded);
-        return Task.Run(() => saves.Write(new SaveInfo { Slot = "slot1", Title = "Harbour gate" }, data));
+        return saves.WriteAsync(new SaveInfo { Slot = "slot1", Title = "Harbour gate" }, data);
     }
 
     // Once, at the start: the ROM the player started the game with, or the console's picker.
@@ -76,6 +77,7 @@ public class Example
             DriveAway = true; // keep the ask for "Try again"
             return;
         }
+        // Path may wait for a disk, once: you load here anyway.
         if (result == RuyaResult.Ok && rom.Path(out var path) == RuyaResult.Ok)
             Play(path);
         ask.Dispose(); // no new ask by itself: wait for a button
@@ -98,7 +100,7 @@ public class Example
         Playing = path; // your core loads the file here
     }
 
-    // When the core has unloaded.
+    // Before the program ends, when the core has unloaded. It waits for a save still under way.
     public void Close()
     {
         rom?.Dispose();
@@ -110,8 +112,10 @@ public class Example
 
 - **An expected outcome is a `RuyaResult`,** with the names of the C errors ([ROMs](roms.md#quick-start), [Saves and data](saves-and-data.md#save-slots-with-ruya-saves-experimental)); an exception is a mistake in your program. An error without a name keeps its number.
 - **Start a new game by itself only after `NotFound`.** After another error there may be a save you did not load.
-- **Write from a worker thread, poll once per frame,** and never ask for a ROM again by yourself. `Unavailable` (the drive is away): keep the ask, and when the player presses "Try again" call `Roms.Open(ask.Info, out again)`.
-- **One thread at a time** for a `RomAsk` or a `Rom`; a `Saves` may be used from any thread.
+- **Save with `saves.WriteAsync`** and look at its result: `Write` makes your thread wait for the disk. The writes of one `Saves` go one after another in the order you make them, and `Read`, `List`, `Remove` and `Dispose` wait for them. So keep one `Saves`, and **dispose it before your program ends**: a write still under way is lost otherwise.
+- **Some ROM calls may wait for a disk** (a USB drive that sleeps takes seconds): `Roms.FromPath`, `rom.Path`, `rom.Read` and `rom.Dispose`. Call them where a wait is fine, such as behind a loading picture. The others return at once, but `ask.Wait`.
+- **Poll once per frame,** and never ask for a ROM again by yourself. `Unavailable` (the drive is away): keep the ask, and when the player presses "Try again" call `Roms.Open(ask.Info, out again)`.
+- **Threads:** any thread may call `Roms.*` and `Pads.Seat` and use a `Saves`; use one `RomAsk` or one `Rom` in one thread at a time.
 - **Keep the `Rom` in a field while your core runs** (in Unity or Godot, on an object that survives a scene change); dispose it when the core has unloaded. A `Rom` you drop is closed by the garbage collector at any time, and its path dies with it. Dispose it as soon as you can: an open one blocks Eject.
 - **Scene changes:** keep `Saves`, `RomAsk` and `Rom` on a persistent object (Unity: `DontDestroyOnLoad`; Godot: an autoload). Call `Roms.Started` or `Roms.StartedOrPick` once per process, and dispose a pending ask in `OnDestroy` or `_ExitTree`.
 - **In your editor on Windows** there is no `libruya.so`: every call answers `NotOnRuyaOS` and nothing throws. So keep a way for your game to run without a save, or with your own file.
@@ -123,7 +127,7 @@ What the example does not show (each returns a `RuyaResult` unless said otherwis
 |---|---|---|
 | `ruya_saves_open` with options | `Saves.Open(game, out saves, accepts, gameTitle)` | `game` is `[a-z0-9][a-z0-9._-]{0,63}`; `accepts` are the `Compat` ids you can load |
 | `ruya_saves_open_rom` | `Saves.OpenRom(rom.Info, out saves)` or `Saves.OpenRom(sha1, system, out saves)` | `Invalid` for a ROM from a path: use `Saves.Open` |
-| `ruya_saves_write` | `saves.Write(info, data, out pictureLeftOut)` | a save 256 MiB, a state 1024 MiB (with `Compat`), a picture PNG of 1280 x 720 and 1 MiB; 100 slots of each kind; a slot is `[a-z0-9][a-z0-9._-]{0,31}`, a title 80 characters, progress 120 |
+| `ruya_saves_write` | `saves.WriteAsync(info, data)`, or `saves.Write(info, data, out pictureLeftOut)` | a save 256 MiB, a state 1024 MiB (with `Compat`), a picture PNG of 1280 x 720 and 1 MiB; 100 slots of each kind; a slot is `[a-z0-9][a-z0-9._-]{0,31}`, a title 80 characters, progress 120 |
 | `ruya_saves_list` | `saves.List(kind, out slots)` | newest first |
 | `ruya_saves_remove` | `saves.Remove(kind, slot)` | ask the player first |
 | `ruya_roms_started`, `_pick` | `Roms.Started(system, out ask)`, `Roms.Pick(system, out ask)` | one question that can show a card at a time (`Busy`) |
@@ -138,7 +142,7 @@ What the example does not show (each returns a `RuyaResult` unless said otherwis
 
 ## Nothing happens
 
-Every call answering `NotOnRuyaOS` is quiet by design. Look at `Library.Problem`: it holds why `libruya.so` did not load or lacks a call (a wrong name, another architecture, an older build), and `Ruya.cs` never logs it by itself. Null means the library is there: then there is no console, or your manifest lacks the permission for that call.
+Every call answering `NotOnRuyaOS` is quiet by design. Look at `Library.Problem`: it holds why `libruya.so` did not load or lacks a call (a wrong name, another architecture, an older build), and `Ruya.cs` never logs it by itself. A `libruya.so` of another SDK version with another struct layout is **not** detected: ship the one built from the same SDK as your `Ruya.cs`. Null means the library is there: then there is no console, or your manifest lacks the permission for that call.
 
 ## From a Linux export to a `.play`
 

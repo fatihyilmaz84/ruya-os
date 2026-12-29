@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: CC0-1.0
 // Counts the presses of the Confirm button and keeps the count in a save slot (sdk/csharp/Ruya.cs).
 using System;
-using System.Threading.Tasks;
 using Godot;
 using Ruya;
 
@@ -11,7 +10,6 @@ public partial class Main : Control
     Label label;
     int count;
     bool maySave; // only after the save was read, or when there is none
-    bool saving;
 
     public override void _Ready()
     {
@@ -37,21 +35,16 @@ public partial class Main : Control
             return;
         count++;
         Report("");
-        if (!maySave || saving)
-            return; // the loop below writes this press too
-        saving = true;
-        int written;
-        RuyaResult result;
-        do
-        {
-            written = count;
-            var data = BitConverter.GetBytes(written);
-            var info = new SaveInfo { Slot = "slot1", Title = "Presses", Progress = $"{written} presses" };
-            result = await Task.Run(() => saves.Write(info, data)); // a write waits for the disk
-        } while (result == RuyaResult.Ok && written != count);
-        saving = false;
-        Report(result == RuyaResult.Ok ? "" : $"Not saved: {result}");
+        if (!maySave)
+            return;
+        var info = new SaveInfo { Slot = "slot1", Title = "Presses", Progress = $"{count} presses" };
+        var result = await saves.WriteAsync(info, BitConverter.GetBytes(count)); // no frame waits for the disk
+        if (result != RuyaResult.Ok && IsInsideTree())
+            Report($"Not saved: {result}");
     }
+
+    // Also when the game quits: it waits for a write still under way.
+    public override void _ExitTree() => saves?.Dispose();
 
     void Report(string note)
     {

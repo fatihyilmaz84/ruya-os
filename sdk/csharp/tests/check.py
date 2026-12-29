@@ -4,13 +4,15 @@
 check.py bindings <libruya.so>   fails unless Ruya.cs binds every call the library exports, but those left out here
 check.py layout <folder>         prints what the C compiler says of the headers' structs, constants and errors
 """
+import glob
 import os
 import re
 import subprocess
 import sys
 
 SDK = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-HEADERS = ["ruya-saves.h", "ruya-roms.h"]
+# Every header of a part, as check-library.sh takes them: ruya-bus.h is what the parts share.
+HEADERS = sorted({os.path.basename(path) for path in glob.glob(os.path.join(SDK, "ruya-*.h"))} - {"ruya-bus.h"})
 # The calls Ruya.cs does not bind, on purpose.
 LEFT_OUT = {
     "ruya_roms_fd",  # a C# game has the path and Read
