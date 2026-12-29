@@ -92,7 +92,7 @@ Item {
             const methods = Input.profileMethods()
             compare(methods.map(m => m.name),
                     ["ListProfiles", "GetProfile", "SaveProfile", "ValidateProfile", "DeleteProfile", "AssignProfile",
-                     "GetEffectiveProfile", "ForgetItemControls", "ForgetConsoleProfile", "StoredConsoleProfiles",
+                     "GetEffectiveProfile", "ForgetItemControls", "StoredItems", "ForgetConsoleProfile", "StoredConsoleProfiles",
                      "SetConfirmButton"])
             for (const m of methods) {
                 const body = new RegExp('<method name="' + m.name + '">([\\s\\S]*?)</method>').exec(xml)
@@ -128,12 +128,13 @@ Item {
             Input.assignProfile("p2", "global", "", "nintendo")
             Input.getEffectiveProfile("p2", "dev-dualsense", "org.example.Racer", "flatpak:org.example.Racer")
             Input.forgetItemControls("p2", "flatpak:org.example.Racer")
+            Input.storedItems()
             Input.forgetConsoleProfile("p9")
             Input.storedConsoleProfiles()
             const calls = Input.mockProfileCalls()
             compare(calls.map(c => c.method),
                     ["ListProfiles", "GetProfile", "SaveProfile", "ValidateProfile", "DeleteProfile", "AssignProfile",
-                     "GetEffectiveProfile", "ForgetItemControls", "ForgetConsoleProfile", "StoredConsoleProfiles"])
+                     "GetEffectiveProfile", "ForgetItemControls", "StoredItems", "ForgetConsoleProfile", "StoredConsoleProfiles"])
             compare(calls[0].args, { profile: "p2" })
             compare(calls[1].args, { profile: "p2", profile_id: "nintendo" })
             compare(calls[2].args, { profile: "p2", json: "{}" })
@@ -143,8 +144,9 @@ Item {
             compare(calls[6].args, { profile: "p2", device_id: "dev-dualsense", app_id: "org.example.Racer",
                                      item: "flatpak:org.example.Racer" })
             compare(calls[7].args, { profile: "p2", item: "flatpak:org.example.Racer" })
-            compare(calls[8].args, { profile: "p9" })
-            compare(calls[9].args, {})
+            compare(calls[8].args, {})
+            compare(calls[9].args, { profile: "p9" })
+            compare(calls[10].args, {})
             const table = Input.profileMethods()
             for (let i = 0; i < calls.length; ++i)
                 compare(Object.keys(calls[i].args).sort(), table[i].in.slice().sort(), calls[i].method + ": the table's names")
@@ -379,9 +381,28 @@ Item {
             compare(answer(forgottenSpy, 2)[2], "ok", "nothing left")
             Input.forgetItemControls(tc.me, "quake")
             compare(answer(forgottenSpy, 3)[2], "invalid")
+            // Every player's (RUY-2455): what anybody has controls for, gone for all of them with profile "".
+            const stored = () => {
+                let items = null
+                const take = (status, list) => items = [status, list]
+                Input.storedItemsListed.connect(take)
+                Input.storedItems()
+                tryVerify(() => items !== null)
+                Input.storedItemsListed.disconnect(take)
+                return items
+            }
+            compare(save(of("rom", rom))[1], "ok")
+            Input.saveProfile("p3", of("theirs", rom))
+            tryVerify(() => Input.mockStoredConsoleProfiles().indexOf("p3") >= 0)
+            compare(stored(), ["ok", [appItem, rom]])
+            changedSpy.clear()
             Input.forgetItemControls("", rom)
-            compare(answer(forgottenSpy, 4)[2], "unknown-profile", "every player's: RUY-2455")
-            compare(changedSpy.count, 1)
+            compare(answer(forgottenSpy, 4)[2], "ok")
+            tryCompare(changedSpy, "count", 2)
+            compare(changedSpy.signalArguments.map(a => a[0]).sort(), [tc.me, "p3"].sort())
+            compare(stored(), ["ok", [appItem]])
+            Input.forgetItemControls("", "quake")
+            compare(answer(forgottenSpy, 5)[2], "invalid")
         }
 
         // ---- moving a profile to and from a USB drive -----------------------------------------
