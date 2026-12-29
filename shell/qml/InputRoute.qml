@@ -41,9 +41,14 @@ QtObject {
     // Session1's instance and Flatpak id of the app in front ("" when the shell does not know them).
     property string instance: ""
     property string appId: ""
-    // The Library item id of what that app runs: the app itself, until it is told the game. Another one for the same
-    // instance is sent at once: Input gives the same pads that game's controls (06 §7.1).
-    property string item: appId !== "" ? "flatpak:" + appId : ""
+    // The `item` of that instance's Session1 record, "" while there is none.
+    property string recordItem: ""
+    // The Library item id the shell started a run with, function (instance, appId) (LaunchPads.itemOf; "" for a run it
+    // does not know).
+    property var itemOf: (instance, appId) => ""
+    // The item of what the app in front runs (itemFor). Another one for the same instance is sent at once: Input gives
+    // the same pads that game's controls (06 §7.1).
+    property string item: itemFor(instance, appId, recordItem)
     // The app in front is frozen (the Hub paused it; a Thaw may be on its way).
     property bool frozen: false
     // Which pads the run a route names started with, function (instance, appId) -> "match" or "xbox" (LaunchPads.padsOf;
@@ -57,7 +62,9 @@ QtObject {
     // hold, RUY-1238: Close, Force quit, the system going down; Shell.qml).
     property string heldInstance: ""
     property string heldAppId: ""
-    property string heldItem: heldAppId !== "" ? "flatpak:" + heldAppId : ""
+    // The `item` of its record, as `recordItem` is for the app in front.
+    property string heldRecordItem: ""
+    readonly property string heldItem: itemFor(heldInstance, heldAppId, heldRecordItem)
     // The window in front is the held game's own, which is being stopped (RUY-1238): the hold applies
     // with it in front too, as the shell no longer names the instance of a stopping app's window.
     property bool heldInFront: false
@@ -106,13 +113,33 @@ QtObject {
     readonly property string request: route + "|" + routeInstance + "|" + routeAppId + "|" + routeItem + "|" + routeProfile
                                       + "|" + routePads
 
+    // The one order for the item of a run (06 §7.1): its record's; else what was last sent for this instance, so that a
+    // record that is gone for a moment does not turn a ROM into its emulator and back (Input lets go of what is held at
+    // every change); else what the shell started it with; else the app's own. One Input1 would answer "invalid" for this
+    // app is passed over: a failed route means no pads in the game.
+    function itemFor(instance, appId, recordItem) {
+        if (instance === "" || appId === "")
+            return ""
+        const own = "flatpak:" + appId
+        const takes = item => item === own || /^(rom:[0-9a-f]{32}|steam:[0-9]{1,10})$/.test(item)
+        if (takes(recordItem))
+            return recordItem
+        if (instance === sentInstance && takes(sentItem))
+            return sentItem
+        const started = itemOf(instance, appId)
+        return takes(started) ? started : own
+    }
+
     function send() {
-        sentRoute = route
-        sentInstance = routeInstance
-        sentAppId = routeAppId
-        sentItem = routeItem
-        sentProfile = routeProfile
-        Input.setRoute(route, routeInstance, routeAppId, routeItem, routeProfile, routePads)
+        // Read before any "sent" value changes: `item` follows them.
+        const now = { route: route, instance: routeInstance, appId: routeAppId, item: routeItem, profile: routeProfile,
+                      pads: routePads }
+        sentRoute = now.route
+        sentAppId = now.appId
+        sentProfile = now.profile
+        sentItem = now.item
+        sentInstance = now.instance
+        Input.setRoute(now.route, now.instance, now.appId, now.item, now.profile, now.pads)
     }
 
     onRequestChanged: Qt.callLater(router.send)
