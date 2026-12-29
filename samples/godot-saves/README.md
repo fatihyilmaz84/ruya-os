@@ -2,7 +2,7 @@
 
 A Godot project that counts presses of Confirm and keeps the count in a save slot with [`Ruya.cs`](../../sdk/csharp/Ruya.cs), and what makes a [`.play`](../../docs/developers/engines.md#from-a-linux-export-to-a-play) of its Linux export. CC0.
 
-**Not run:** this project has not been compiled, exported or started. It was written against Godot 4.4 with .NET; if your editor is another version, change `Godot.NET.Sdk/4.4.1` in `GodotSaves.csproj` to its version.
+**Not run:** this project has not been compiled, exported or started. It was written for Godot 4.8 with .NET; if your editor is another version, change `Godot.NET.Sdk/4.8.0` in `GodotSaves.csproj` to its version.
 
 ## The steps (on Linux, in this folder)
 

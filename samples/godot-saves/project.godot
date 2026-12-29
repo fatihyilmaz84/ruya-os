@@ -5,7 +5,7 @@ config_version=5
 
 config/name="GodotSaves"
 run/main_scene="res://main.tscn"
-config/features=PackedStringArray("4.4", "C#")
+config/features=PackedStringArray("4.8", "C#")
 
 [display]
 
