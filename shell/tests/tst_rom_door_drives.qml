@@ -428,7 +428,7 @@ Item {
         function test_a_confirmation_waits_for_the_numbers_data() {
             const out = []
             for (const action of ["move", "remove-location"])
-                for (const then of ["same", "other", "cancel"])
+                for (const then of ["same", "other", "cancel", "role lost"])
                     out.push({ tag: action + ", " + then, action: action, then: then })
             return out
         }
@@ -451,6 +451,13 @@ Item {
             press("gameDriveGo")
             verify(card().waiting && button("gameDriveGo").dimmed)
             compare(calls(op).length, before, "nothing is confirmed by old numbers")
+            // RUY-2495: the host's card is not closed by the person change: the host answers when the send comes.
+            if (data.then === "role lost") {
+                Profiles.mockSetRole("p1", "standard")
+                ended(id, "not-allowed", "")
+                compare(calls(op).length, before, "nothing was called")
+                return
+            }
             if (data.then === "cancel") {
                 keyClick(Qt.Key_Escape)
                 ended(id, "cancelled", "")
