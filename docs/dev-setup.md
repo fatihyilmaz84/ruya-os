@@ -92,6 +92,10 @@ To test an ISO in QEMU: `.\scripts\vm-iso-check.ps1` (about 10 minutes; a lead-r
 
 The choice itself (which drives are listed, what is written) is tested on the host with made-up drives: `scripts/test-installer-disks.py` and `scripts/lint-installer-disks.ps1 -SelfTest`, both in `dev.ps1 test`/`docs` (step `Test-InstallerDisks`) and CI.
 
+### Avatars
+
+`node image/avatars/make.js` (Node and Chrome) writes the SVG sources and the image's PNGs from `image/avatars/drawings.js` and prints the main shape's least contrast per picture; commit what it writes. `scripts/lint-looks.ps1 -SelfTest` (RUY-2359, in `dev.ps1 test`/`docs`, step `Test-Looks`, and CI) checks the catalogue against the files without a browser.
+
 ### Disk space: one working VM disk, no stale images
 
 Image builds and VM disks are big (an image is ~4.7 GB, a qcow2 ~2.6 GB), and the WSL disk file lives on **C:** (`C:\wsl\ext4.vhdx`; it was on the USB drive F: from 2026-11-07 to 2026-12-13, moved with `wsl --manage FedoraLinux-44 --move C:\wsl`: `wsl --shutdown` first, and the move is refused while the disk is compacting, state `Compacting` in `wsl -l -v`; `F:` keeps the Dell's `ruyaos-<version>.oci` archive in `F:\RuyaOS-tmp`). Compact it with `scripts\free-space.ps1` after a build: the file only shrinks that way, and a trim of 100 GB takes over an hour. Before 2026-10-24 every build left the previous image behind (70 GB of untagged images after two days) and every task made its own `tNNN.qcow2` copy. Now:

@@ -247,6 +247,7 @@ RUN --mount=type=bind,source=image/build,target=/ctx/build \
     --mount=type=bind,source=image/rootfs,target=/ctx/rootfs \
     cp -r --no-preserve=mode,ownership /ctx/rootfs/. / \
     && mkdir -p /usr/lib/ruyaos /usr/share/ruyaos/flatpak/no-user \
+    && install -Dm644 /usr/share/ruyaos/looks/avatars/LICENSE-Avatars.txt /usr/share/licenses/ruyaos/LICENSE-Avatars.txt \
     && echo "${RUYA_VERSION}" > /usr/lib/ruyaos/version \
     && chmod 0755 /usr/libexec/ruyaos/wait-shell-ready /usr/libexec/ruyaos/grub-menu-sync /usr/lib/greenboot/check/required.d/*.sh \
     && for f in /usr/bin/pkexec /usr/bin/pam_timestamp_check; do if [ -e "$f" ]; then chmod u-s,g-s "$f"; fi; done \

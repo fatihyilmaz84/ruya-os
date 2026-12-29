@@ -12,6 +12,8 @@ This part is open to every sandboxed app that has the console's door, whatever o
 
 A person's player name, picture and an ID made for your game are **planned** (RUY-2363). They come only after that person's own yes, which the console asks for in the door itself. Until then `shared` is always false, and `id` and `avatar` are empty.
 
+**The pictures' licence** (planned with the above): the console's avatars are RuyaOS's own work under CC BY-SA 4.0. A game that shows a player's avatar on the console needs no credit line of its own, because the console gives the credit with its licences; a picture used anywhere else is credited as "Avatars by the RuyaOS project, ruyaos.org, CC BY-SA 4.0" and keeps that licence.
+
 You never learn the name on the console, whether there is a PIN, who else has a profile, or which controller somebody holds.
 
 ## Asking

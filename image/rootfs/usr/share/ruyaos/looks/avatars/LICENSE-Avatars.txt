@@ -1,0 +1,15 @@
+RuyaOS avatars (RUY-2359)
+
+Files: the .png pictures beside this file; on the console /usr/share/ruyaos/looks/avatars/.
+
+Source: drawn for this project by hand, in image/avatars/drawings.js of the RuyaOS repository, which also
+holds them as SVG. No photograph, stock image, model output or other third-party material is used.
+
+Licence: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0),
+https://creativecommons.org/licenses/by-sa/4.0/legalcode (in the repository: LICENSES/CC-BY-SA-4.0.txt).
+You can copy, change and share the pictures, also commercially, if you credit the RuyaOS project, say what
+you changed, and share a changed picture under the same licence.
+
+The credit line to copy:
+
+    Avatars by the RuyaOS project, ruyaos.org, CC BY-SA 4.0

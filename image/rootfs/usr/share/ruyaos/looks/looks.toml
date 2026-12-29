@@ -7,8 +7,10 @@
 # here is the first one. The shell draws them from shell/src/profiles/ProfileColors.h; a test of
 # ruya-looks holds the two together.
 #
-# `[[avatar]]`: `id`. None yet: the pictures and their names and licence lines come with RUY-2359.
-# A profile without an avatar, or with one that is not here, shows the first letter of its name.
+# `[[avatar]]`: `id`, the spoken names `name` (English) and `name_tr`, `licence` (CC-BY-SA-4.0) and
+# `source` (its SVG in the repository), in the order the sheet shows them. The picture is
+# avatars/<id>.png beside this file. scripts/lint-looks.ps1 holds entries and files together. A profile
+# without an avatar, or with one that is not here, shows the first letter of its name.
 
 [[color]]
 id = "red"
@@ -49,3 +51,234 @@ value = "#c2337f"
 [[color]]
 id = "brown"
 value = "#86583f"
+
+[[avatar]]
+id = "fox"
+name = "Fox"
+name_tr = "Tilki"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/fox.svg"
+
+[[avatar]]
+id = "cat"
+name = "Cat"
+name_tr = "Kedi"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/cat.svg"
+
+[[avatar]]
+id = "dog"
+name = "Dog"
+name_tr = "Köpek"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/dog.svg"
+
+[[avatar]]
+id = "rabbit"
+name = "Rabbit"
+name_tr = "Tavşan"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/rabbit.svg"
+
+[[avatar]]
+id = "elephant"
+name = "Elephant"
+name_tr = "Fil"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/elephant.svg"
+
+[[avatar]]
+id = "giraffe"
+name = "Giraffe"
+name_tr = "Zürafa"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/giraffe.svg"
+
+[[avatar]]
+id = "whale"
+name = "Whale"
+name_tr = "Balina"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/whale.svg"
+
+[[avatar]]
+id = "octopus"
+name = "Octopus"
+name_tr = "Ahtapot"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/octopus.svg"
+
+[[avatar]]
+id = "turtle"
+name = "Turtle"
+name_tr = "Kaplumbağa"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/turtle.svg"
+
+[[avatar]]
+id = "bee"
+name = "Bee"
+name_tr = "Arı"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/bee.svg"
+
+[[avatar]]
+id = "butterfly"
+name = "Butterfly"
+name_tr = "Kelebek"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/butterfly.svg"
+
+[[avatar]]
+id = "squirrel"
+name = "Squirrel"
+name_tr = "Sincap"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/squirrel.svg"
+
+[[avatar]]
+id = "mountain"
+name = "Mountain"
+name_tr = "Dağ"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/mountain.svg"
+
+[[avatar]]
+id = "cactus"
+name = "Cactus"
+name_tr = "Kaktüs"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/cactus.svg"
+
+[[avatar]]
+id = "tulip"
+name = "Tulip"
+name_tr = "Lale"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/tulip.svg"
+
+[[avatar]]
+id = "sunflower"
+name = "Sunflower"
+name_tr = "Ayçiçeği"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/sunflower.svg"
+
+[[avatar]]
+id = "tree"
+name = "Tree"
+name_tr = "Ağaç"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/tree.svg"
+
+[[avatar]]
+id = "cloud"
+name = "Cloud"
+name_tr = "Bulut"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/cloud.svg"
+
+[[avatar]]
+id = "planet"
+name = "Planet"
+name_tr = "Gezegen"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/planet.svg"
+
+[[avatar]]
+id = "wave"
+name = "Wave"
+name_tr = "Dalga"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/wave.svg"
+
+[[avatar]]
+id = "snowflake"
+name = "Snowflake"
+name_tr = "Kar tanesi"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/snowflake.svg"
+
+[[avatar]]
+id = "robot"
+name = "Robot"
+name_tr = "Robot"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/robot.svg"
+
+[[avatar]]
+id = "rocket"
+name = "Rocket"
+name_tr = "Roket"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/rocket.svg"
+
+[[avatar]]
+id = "sailing_boat"
+name = "Sailing boat"
+name_tr = "Yelkenli"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/sailing_boat.svg"
+
+[[avatar]]
+id = "balloon"
+name = "Hot-air balloon"
+name_tr = "Sıcak hava balonu"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/balloon.svg"
+
+[[avatar]]
+id = "bicycle"
+name = "Bicycle"
+name_tr = "Bisiklet"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/bicycle.svg"
+
+[[avatar]]
+id = "train"
+name = "Train"
+name_tr = "Tren"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/train.svg"
+
+[[avatar]]
+id = "kite"
+name = "Kite"
+name_tr = "Uçurtma"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/kite.svg"
+
+[[avatar]]
+id = "guitar"
+name = "Guitar"
+name_tr = "Gitar"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/guitar.svg"
+
+[[avatar]]
+id = "headphones"
+name = "Headphones"
+name_tr = "Kulaklık"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/headphones.svg"
+
+[[avatar]]
+id = "lighthouse"
+name = "Lighthouse"
+name_tr = "Deniz feneri"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/lighthouse.svg"
+
+[[avatar]]
+id = "ice_cream"
+name = "Ice cream"
+name_tr = "Dondurma"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/ice_cream.svg"
+
+[[avatar]]
+id = "tea_glass"
+name = "Tea glass"
+name_tr = "Çay bardağı"
+licence = "CC-BY-SA-4.0"
+source = "image/avatars/svg/tea_glass.svg"
