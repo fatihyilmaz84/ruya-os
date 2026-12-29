@@ -60,16 +60,9 @@ EOS
 command -v podman >/dev/null 2>&1 || { echo "CI-SHELL-LINUX: podman is not available"; exit 5; }
 if bash "$repo/scripts/linux-bash.sh" builds >/dev/null; then echo "CI-SHELL-LINUX: an image or disk build runs in this WSL; try again when it ends"; exit 3; fi
 started=$SECONDS
-imgtag="ruya-ci-shell:$(printf '%s' "$cfile" | sha256sum | cut -c1-12)"
-if [ "${1:-}" = "--cold" ]; then podman rmi -f "$imgtag" >/dev/null 2>&1; fi
-image=cached
-if ! podman image exists "$imgtag"; then
-  image=built
-  # Older tags of this image are dropped so the cache does not grow with every dnf change.
-  podman images --format '{{.Repository}}:{{.Tag}}' | grep '^localhost/ruya-ci-shell:' | xargs -r podman rmi -f >/dev/null 2>&1
-  printf '%s\n' "$cfile" | podman build -t "$imgtag" -f - "$ctx" >"$logs/image.log" 2>&1 \
-    || { tail -9 "$logs/image.log"; echo "CI-SHELL-LINUX: the image build failed (step logs: $logs)"; exit 4; }
-fi
+. "$repo/scripts/lib-podman-image.sh"
+podman_image ruya-ci-shell "$cfile" "$ctx" "$logs/image.log" "${1:-}" \
+  || { tail -9 "$logs/image.log"; echo "CI-SHELL-LINUX: the image build failed (step logs: $logs)"; exit 4; }
 
 tar -C "$repo" --exclude=./.git --exclude=./services/target --exclude=./output --exclude=./.claude/worktrees --exclude='./shell/build*' --exclude='./apps/*/build*' -cf "$src" .
 size=$(du -h "$src" | cut -f1)
