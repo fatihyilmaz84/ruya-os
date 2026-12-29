@@ -339,13 +339,16 @@ impl Run {
     /// Its unit is gone, or never was. The gate knows it no longer when the feed hears of it.
     pub fn finish(self, ended: Ended, data: Vec<u8>) {
         let (gate, place) = (self.gate.clone(), self.place.clone());
-        drop(self);
+        // Under one lock: a launch that waits for this run goes on, and tells what it did, only after this.
+        let mut state = gate.state();
+        state.runs.retain(|out| out.n != self.n);
         gate.tell(Trigger::Finished {
             run: place.run,
             from: place.from,
             ended,
             data,
         });
+        drop(state);
     }
 }
 

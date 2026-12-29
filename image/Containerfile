@@ -249,7 +249,7 @@ RUN --mount=type=bind,source=image/build,target=/ctx/build \
     && mkdir -p /usr/lib/ruyaos /usr/share/ruyaos/flatpak/no-user \
     && install -Dm644 /usr/share/ruyaos/looks/avatars/LICENSE-Avatars.txt /usr/share/licenses/ruyaos/LICENSE-Avatars.txt \
     && echo "${RUYA_VERSION}" > /usr/lib/ruyaos/version \
-    && chmod 0755 /usr/libexec/ruyaos/wait-shell-ready /usr/libexec/ruyaos/grub-menu-sync /usr/lib/greenboot/check/required.d/*.sh \
+    && chmod 0755 /usr/libexec/ruyaos/wait-shell-ready /usr/libexec/ruyaos/grub-menu-sync /usr/libexec/ruyaos/dbus-proxy /usr/lib/greenboot/check/required.d/*.sh \
     && for f in /usr/bin/pkexec /usr/bin/pam_timestamp_check; do if [ -e "$f" ]; then chmod u-s,g-s "$f"; fi; done \
     && (cd /ctx/rootfs && find . -mindepth 1 ! -type l -print0 | xargs -0 -I{} find "/{}" -maxdepth 0 -perm /022 > /tmp/writable \
         && test ! -s /tmp/writable || { echo "group/world-writable files shipped from image/rootfs:"; cat /tmp/writable; exit 1; }) \

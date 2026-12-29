@@ -169,6 +169,15 @@ pub(crate) fn scope_dir(slice: &str, scope: &str) -> PathBuf {
     PathBuf::from(format!("/sys/fs/cgroup{slice}/{scope}"))
 }
 
+/// Has the cgroup with this folder a process, in it or in a cgroup below it? One that went has none;
+/// one that is there and cannot be read counts as having one.
+pub fn has_process(dir: &Path) -> bool {
+    match std::fs::read_to_string(dir.join("cgroup.events")) {
+        Ok(events) => !events.lines().any(|line| line == "populated 0"),
+        Err(_) => dir.exists(),
+    }
+}
+
 /// The processes of the scope with this folder (at most `MAX_PROCS`), without those of cgroups
 /// below it; `None` when they cannot be read.
 pub(crate) fn scope_pids(dir: &Path) -> Option<Vec<u32>> {
@@ -229,6 +238,19 @@ pub fn main_step(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cgroup_has_a_process_until_it_is_empty_or_gone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let has = |events: &str| {
+            std::fs::write(dir.path().join("cgroup.events"), events).expect("events");
+            has_process(dir.path())
+        };
+        assert!(has_process(dir.path()), "it cannot be read");
+        assert!(has("populated 1\nfrozen 0\n"));
+        assert!(!has("populated 0\nfrozen 0\n"));
+        assert!(!has_process(&dir.path().join("gone.scope")));
+    }
 
     fn env(pairs: &[(&str, &str)]) -> Vec<u8> {
         let mut out = Vec::new();
