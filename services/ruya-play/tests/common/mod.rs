@@ -635,6 +635,8 @@ pub struct FakeRunner {
     /// RUY-1245: the `/app` of the kept build, which `ostree checkout` copies out and `ostree cat`
     /// reads from.
     pub kept: std::sync::Mutex<Option<PathBuf>>,
+    /// RUY-2502: the date `ostree show` prints for any commit (none: it prints nothing).
+    pub head_date: std::sync::Mutex<Option<String>>,
 }
 
 /// The commit `flatpak info --show-commit` answers with.
@@ -673,6 +675,10 @@ impl Runner for FakeRunner {
         }
         if argv[0] == "flatpak" && has("--show-commit") {
             return Ok(format!("{DEPLOYED_COMMIT}\n"));
+        }
+        if argv[0] == "ostree" && argv[1] == "show" {
+            let date = self.head_date.lock().unwrap().clone();
+            return Ok(date.map_or_else(String::new, |d| format!("commit 0\nDate:  {d}\n")));
         }
         if argv[0] == "ostree" && matches!(argv[1].as_str(), "checkout" | "cat") {
             let kept = self.kept.lock().unwrap().clone();

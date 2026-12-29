@@ -33,12 +33,13 @@
 //! The command lines are pure functions with host tests; [`FlatpakCommit`] runs them through a
 //! [`Runner`] (the real one on Linux; a recording one in the tests).
 
-use crate::core::deps::{Commit, CommitError, CommitRequest, RecommitRequest};
+use crate::core::deps::{Clock, Commit, CommitError, CommitRequest, RecommitRequest, SystemClock};
 use crate::core::reconcile::plain_id;
 use crate::core::status::Phase;
 use ruya_play_format::limits::{windows_runner, I386_LIB_DIR, ROOT_FILES};
 use ruya_play_format::manifest::{english, Manifest};
 use ruya_play_format::table::RESERVED_TOP_LEVEL;
+use ruya_play_trust::time::{parse_utc, UnixSeconds};
 use ruya_play_trust::{grants, metadata_sections, Assessment, Gate, TrustRecord};
 use std::path::{Path, PathBuf};
 
@@ -406,18 +407,35 @@ pub fn build_finish(dir: &Path) -> Vec<String> {
     v(&["flatpak", "build-finish", &s(dir)])
 }
 
-/// Commit the build directory into the repo, signed with the device key.
-pub fn build_export(paths: &Paths, dir: &Path, fingerprint: &str) -> Vec<String> {
-    v(&[
+/// Commit the build directory into the repo, signed with the device key. `timestamp` is the
+/// commit's date in place of the clock's ([`later_date`]).
+pub fn build_export(
+    paths: &Paths,
+    dir: &Path,
+    fingerprint: &str,
+    timestamp: Option<&str>,
+) -> Vec<String> {
+    let mut argv = v(&[
         "flatpak",
         "build-export",
         &format!("--gpg-sign={fingerprint}"),
         &format!("--gpg-homedir={}", s(&paths.gnupg)),
         &format!("--arch={ARCH}"),
-        &s(&paths.repo),
-        &s(dir),
-        BRANCH,
-    ])
+    ]);
+    argv.extend(timestamp.map(|t| format!("--timestamp={t}")));
+    argv.extend([s(&paths.repo), s(dir), BRANCH.to_string()]);
+    argv
+}
+
+/// The date of the commit `ostree show` printed (`Date:  2027-12-29 22:10:12 +0000`, always UTC),
+/// as `--timestamp` takes it, when it is after `now`; else `None`. ostree refuses an update dated
+/// before the deployed commit ("Update is older than current version"), so after a commit made
+/// while the clock was ahead the next ones keep its date until the clock passes it (RUY-2502).
+pub fn later_date(shown: &str, now: UnixSeconds) -> Option<String> {
+    let date = shown.lines().find_map(|l| l.strip_prefix("Date:"))?;
+    let date = date.trim().strip_suffix(" +0000")?;
+    let date = format!("{}Z", date.replacen(' ', "T", 1));
+    (parse_utc(&date)? > now).then_some(date)
 }
 
 /// Install or update the app from the local remote, signature checked.
@@ -510,14 +528,9 @@ pub fn parse_checksum(out: &str) -> Option<String> {
     ruya_flatpak::valid_checksum(c).then(|| c.to_string())
 }
 
-/// Is the commit `checksum` in the repo? (`ostree show` fails when it is not.)
-pub fn show_commit(paths: &Paths, checksum: &str) -> Vec<String> {
-    v(&[
-        "ostree",
-        "show",
-        &format!("--repo={}", s(&paths.repo)),
-        checksum,
-    ])
+/// The commit `rev` (a checksum or a ref) of the repo; `ostree show` fails when it is not there.
+pub fn show_commit(paths: &Paths, rev: &str) -> Vec<String> {
+    v(&["ostree", "show", &format!("--repo={}", s(&paths.repo)), rev])
 }
 
 /// Point the [`previous_ref`] of `play.<id>` at `checksum`, replacing what it named
@@ -958,7 +971,12 @@ impl FlatpakCommit {
         canonicalise(app, self.owner_root).map_err(|e| io_fail("making root the owner", &e))?;
         self.run(build_finish(app))?;
         progress(Phase::Committing, 0.3);
-        self.run(build_export(&self.paths, app, key))?;
+        // No head yet (a first install) is no date to keep.
+        let head = self.runner.run(&show_commit(&self.paths, &app_ref(id)));
+        let kept = head
+            .ok()
+            .and_then(|shown| later_date(&shown, SystemClock.now()));
+        self.run(build_export(&self.paths, app, key, kept.as_deref()))?;
         progress(Phase::Committing, 1.0);
         progress(Phase::Installing, 0.0);
         // Only what is missing, decided by the installation and not by the remote: a start-up
