@@ -13,7 +13,8 @@
 # One run at a time per checkout: while the process of the record is alive, a second run is refused (exit 2).
 # Exit code 0 = the mutation was caught (at least one test failed, or the child exited non-zero or died on a terminating
 # error: "child aborted"), 1 = the child finished and nothing failed (the test cannot fail),
-# 2 = the mutation could not be applied (an empty -Old or -New, or a -Test name that is not a test file). Run it from the checkout (worktree) that holds the change.
+# 2 = no verdict: the mutation could not be applied (an empty -Old or -New, or a -Test name that is not a test file), or
+# the mutated source did not compile, so no test judged it. Run it from the checkout (worktree) that holds the change.
 #
 #   .\scripts\revert-check.ps1 -File shell\src\usage\Usage.cpp -Old 'if (profile != activeProfile())' -New 'if (false)'
 # -Test tst_usage[,tst_x]: step 2 runs only those test files (`dev.ps1 qml`) instead of `dev.ps1 shell`,
@@ -195,6 +196,7 @@ if ($text.IndexOf($Old, $at + 1, [StringComparison]::Ordinal) -ge 0) { Write-Hos
 
 $caught = $false
 $badName = $false
+$buildBroke = $false
 # A file under services\<crate>\ is Rust (lead-18: three builders reported NOT CAUGHT for a Rust test that
 # does fail, RUY-540, RUY-546, RUY-573): step 2 then runs `cargo test -p <crate>` (with -Test as name filters)
 # and reads cargo's "test <name> ... FAILED" lines; nothing needs rebuilding afterwards.
@@ -432,5 +434,5 @@ try {
         & (Join-Path $PSScriptRoot "dev.ps1") build 2>&1 | Out-Null
     }
 }
-if ($badName -or -not $back.Done) { exit 2 }
+if ($badName -or $buildBroke -or -not $back.Done) { exit 2 }
 if ($caught) { exit 0 } else { exit 1 }

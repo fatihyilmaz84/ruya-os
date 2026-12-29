@@ -1357,12 +1357,16 @@ exit 0
         @{ Name = "red runner"; New = "value=bad"; Test = @("tst_a", "tst_b"); Code = 0; Want = @('(?m)^CAUGHT', '(?m)^    kit\[tst_a,tst_b\]::test_value\(\)\s*$', '(?m)^== mutated .*target\.txt; building the kit and running tst_a, tst_b \(dev\.ps1 kit\) =='); Lack = @('NOT CAUGHT', 'did not build') },
         @{ Name = "all runners"; New = "value=bad"; Test = @(); Code = 0; Want = @('(?m)^CAUGHT', '(?m)^    kit\[\]::test_value\(\)\s*$', 'running all kit runners'); Lack = @('NOT CAUGHT') },
         @{ Name = "green runner"; New = "value=good"; Test = @("tst_a"); Code = 1; Want = @('(?m)^NOT CAUGHT'); Lack = @('(?m)^CAUGHT', 'did not build') },
-        @{ Name = "build break"; New = "value=nobuild"; Test = @("tst_a"); Code = 1; Want = @('did not build'); Lack = @('(?m)^CAUGHT', '(?m)^NOT CAUGHT') },
+        @{ Name = "build break"; New = "value=nobuild"; Test = @("tst_a"); Code = 2; Want = @('did not build'); Lack = @('(?m)^CAUGHT', '(?m)^NOT CAUGHT') },
+        # The default mode's shell run, as a stand-in: its build break has no verdict either.
+        @{ Name = "build break, default mode"; Mode = "default"; Runner = { "FAILED: cmake build (shell)" }; New = "value=nobuild"; Test = @(); Code = 2; Want = @('did not build'); Lack = @('(?m)^CAUGHT', '(?m)^NOT CAUGHT') },
         @{ Name = "unknown runner"; New = "value=good"; Test = @("tst_zz"); Code = 2; Want = @('is not a kit runner', 'Kit runners: tst_a, tst_b'); Lack = @('(?m)^CAUGHT', '(?m)^NOT CAUGHT') }
     )
     foreach ($case in $cases) {
         [IO.File]::WriteAllText($target, "value=good`n")
-        $text = (& $script -File $target -Old "value=good" -New $case.New -Mode kit -Test $case.Test *>&1 | Out-String -Width 4096)
+        $splat = @{ File = $target; Old = "value=good"; New = $case.New; Mode = "kit"; Test = $case.Test }
+        if ($case.Mode) { $splat.Mode = $case.Mode; $splat.Runner = $case.Runner }
+        $text = (& $script @splat *>&1 | Out-String -Width 4096)
         $code = $LASTEXITCODE
         $problems = @()
         if ($code -ne $case.Code) { $problems += "exit $code, want $($case.Code)" }
@@ -1372,7 +1376,7 @@ exit 0
         if ($problems) { $ok = $false; Write-Host "    kit mode ($($case.Name)): $($problems -join '; '), output:`n$text" -ForegroundColor Yellow }
     }
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
-    Record "revert-check kit mode self-check (dev.ps1 kit gets the -Test names; a red runner is CAUGHT, a green one NOT CAUGHT, a build break and an unknown runner are neither, RUY-1849)" $ok
+    Record "revert-check kit mode self-check (dev.ps1 kit gets the -Test names; a red runner is CAUGHT, a green one NOT CAUGHT, a build break, also in the default mode, and an unknown runner are neither: exit 2, RUY-1849, RUY-2476)" $ok
     $known = @($KitRunners.Keys)
     $names = @(Resolve-KitRunners @("tst_ruyaplatform", "tst_platform_contract.exe"))
     $okNames = ((Resolve-KitRunners @()) -join ",") -eq ($known -join ",") -and $known.Count -ge 6 -and ($names -join ",") -eq "tst_ruyaplatform,tst_platform_contract" -and
@@ -1396,6 +1400,7 @@ function Test-RevertCheckImageDataMode {
     [IO.File]::WriteAllText((Join-Path $shim "cargo.cmd"), ("@echo off`r`n" +
         "echo %* | findstr /c:nomatch >nul`r`nif not errorlevel 1 (`r`n  echo test result: ok. 0 passed; 0 failed`r`n  exit /b 0`r`n)`r`n" +
         "echo %* | findstr /c:`"-p ruya-fixture --all-features -- the_table`" >nul`r`nif errorlevel 1 exit /b 0`r`n" +
+        "findstr /c:value=nobuild `"%~dp0..\image\rootfs\usr\share\ruyaos\table.toml`" >nul`r`nif not errorlevel 1 (`r`n  echo error: could not compile ruya-fixture`r`n  exit /b 101`r`n)`r`n" +
         "findstr /c:value=bad `"%~dp0..\image\rootfs\usr\share\ruyaos\table.toml`" >nul`r`nif not errorlevel 1 (`r`n  echo test the_table_is_good ... FAILED`r`n  echo test result: FAILED. 0 passed; 1 failed`r`n  exit /b 101`r`n)`r`n" +
         "echo test result: ok. 1 passed; 0 failed`r`nexit /b 0`r`n"))
     $script = Join-Path $fx "scripts\revert-check.ps1"
@@ -1405,6 +1410,7 @@ function Test-RevertCheckImageDataMode {
     $cases = @(
         @{ Name = "red test"; Mode = "image-data"; Crate = "ruya-fixture"; File = $target; New = "value=bad"; Test = @("the_table"); Code = 0; Want = @('(?m)^CAUGHT', '(?m)^    the_table_is_good\s*$'); Lack = @('NOT CAUGHT') },
         @{ Name = "green test"; Mode = "image-data"; Crate = "ruya-fixture"; File = $target; New = "value=good"; Test = @("the_table"); Code = 1; Want = @('(?m)^NOT CAUGHT'); Lack = @('(?m)^CAUGHT') },
+        @{ Name = "does not compile"; Mode = "image-data"; Crate = "ruya-fixture"; File = $target; New = "value=nobuild"; Test = @("the_table"); Code = 2; Want = @('did not build'); Lack = @('(?m)^CAUGHT', '(?m)^NOT CAUGHT') },
         @{ Name = "no test matched"; Mode = "image-data"; Crate = "ruya-fixture"; File = $target; New = "value=good"; Test = @("nomatch"); Code = 2; Want = @('no test matched -Test nomatch in ruya-fixture'); Lack = @('(?m)^CAUGHT', '(?m)^NOT CAUGHT') },
         @{ Name = "no -Crate"; Mode = "image-data"; Crate = ""; File = $target; New = "value=bad"; Test = @("the_table"); Code = 2; Want = @('needs -Crate'); Lack = @('(?m)^== mutated') },
         @{ Name = "file outside image"; Mode = "image-data"; Crate = "ruya-fixture"; File = $outside; New = "value=bad"; Test = @("the_table"); Code = 2; Want = @('takes a file under image'); Lack = @('(?m)^== mutated') },
@@ -1432,7 +1438,7 @@ function Test-RevertCheckImageDataMode {
         if ($problems) { $ok = $false; Write-Host "    image-data mode ($($case.Name)): $($problems -join '; '), output:`n$text" -ForegroundColor Yellow }
     }
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
-    Record "revert-check image-data mode self-check (cargo test -p <-Crate> with the -Test filters; a red test is CAUGHT, a green one NOT CAUGHT, no test matched is exit 2; no -Crate, a file outside image\, an image file in the default or kit mode are refused; docs and vmchecks take one, RUY-1891)" $ok
+    Record "revert-check image-data mode self-check (cargo test -p <-Crate> with the -Test filters; a red test is CAUGHT, a green one NOT CAUGHT, a source that does not compile and no test matched are exit 2; no -Crate, a file outside image\, an image file in the default or kit mode are refused; docs and vmchecks take one, RUY-1891)" $ok
 }
 
 # RUY-2476: -Mode sdk, without WSL or a container. (1) revert-check.ps1 on a fixture checkout with the real sdk\Makefile and
