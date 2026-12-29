@@ -1453,7 +1453,7 @@ function Test-RevertCheckSdkMode {
     $sdk = Join-Path $fx "sdk"
     New-Item -ItemType Directory -Path (Join-Path $sdk "tests") | Out-Null
     Copy-Item -LiteralPath (Join-Path $Repo "sdk\Makefile") -Destination $sdk
-    Copy-Item -LiteralPath (Join-Path $Repo "sdk\tests\run-cases.py") -Destination (Join-Path $sdk "tests")
+    foreach ($name in "run-cases.py", "check-test-pads.py", "seats.txt") { Copy-Item -LiteralPath (Join-Path $Repo "sdk\tests\$name") -Destination (Join-Path $sdk "tests") }
     $target = Join-Path $sdk "value.c"
     $api = Join-Path $fx "api\saves"
     New-Item -ItemType Directory -Path (Join-Path $api "cases") | Out-Null
@@ -1494,6 +1494,7 @@ function Invoke-LinuxBash([string]$Script, [hashtable]$Environment, [string]$Use
         @{ Name = "a case file run-cases reads"; Change = "code=0"; File = $caseFile; Test = @("run-cases"); Code = 1; Want = @('(?m)plan\| reads\s*$', 'plan\| file api/saves/cases/x\.json'); Lack = @() },
         @{ Name = "the schema run-cases reads"; Change = "code=0"; File = $schema; Test = @(); Code = 1; Want = @('(?m)plan\| reads\s*$'); Lack = @() },
         @{ Name = "run-cases.py itself"; Change = "code=0"; File = $runner; Old = "def main():"; Test = @("run-cases"); Code = 2; Want = @('(?m)plan\| reads\s*$'); Lack = @() },
+        @{ Name = "the words test-input reads"; Change = "code=0"; File = (Join-Path $sdk "tests\seats.txt"); Old = "1 phys ruya-input/pad1"; Test = @("test-input", "check-test-pads"); Code = 2; Want = @('(?m)plan\| reads\s*$', 'plan\| run test-input build/test-input tests/seats\.txt', 'plan\| run check-test-pads cd build && python3 \.\./tests/check-test-pads\.py'); Lack = @() },
         @{ Name = "a case file test-saves does not read"; Change = "code=15"; File = $caseFile; Test = @("test-saves"); Code = 2; Want = @('reaches none of'); Lack = @('plan\| reads') },
         @{ Name = "a file of the cases no test reads"; Change = "code=15"; File = $readme; Test = @("run-cases"); Code = 2; Want = @('reaches none of'); Lack = @('plan\| reads') },
         @{ Name = "a case file in the default mode"; Change = "code=10"; File = $caseFile; Mode = "default"; Test = @(); Code = 2; Want = @('use -Mode sdk'); Lack = $none + '== mutated' },

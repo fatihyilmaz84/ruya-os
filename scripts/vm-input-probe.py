@@ -2326,6 +2326,12 @@ def cmd_motion(args):
     return vm_input_motion.run(sys.modules[__name__], args)
 
 
+def cmd_seat(args):
+    """RUY-2299: a game's program reads which player holds each pad (vm_input_seat.py, next to this script)."""
+    import vm_input_seat
+    return vm_input_seat.run(sys.modules[__name__], args)
+
+
 def cmd_twoprofiles(args):
     """RUY-545: two pads, two global slots assigned over Input1: pad A's own device profile (South as
     East) and the Nintendo family's (South as LB) for pad B, a pad with Nintendo's vendor id. In `app`
@@ -3099,6 +3105,9 @@ def main():
     ui.add_argument("--other", required=True, help="the other profile's user (ruya-p2)")
     mo = sub.add_parser("motion")
     mo.add_argument("--profile", required=True)
+    se = sub.add_parser("seat")
+    se.add_argument("--profile", required=True)
+    se.add_argument("--other", required=True, help="the profile that is player 2")
     ma = sub.add_parser("match")
     ma.add_argument("--user", required=True)
     ma.add_argument("--other", required=True, help="the other profile's user (ruya-p2)")
@@ -3195,6 +3204,8 @@ def main():
         sys.exit(1 if cmd_uinput(args) else 0)
     if args.cmd == "motion":
         sys.exit(1 if cmd_motion(args) else 0)
+    if args.cmd == "seat":
+        sys.exit(1 if cmd_seat(args) else 0)
     if args.cmd == "match":
         sys.exit(1 if cmd_match(args) else 0)
     if args.cmd == "hold":

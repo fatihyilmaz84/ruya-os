@@ -1,0 +1,26 @@
+{
+  "app-id": "org.example.TwoPlayers",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "26.08",
+  "sdk": "org.freedesktop.Sdk",
+  "command": "two-players",
+  "finish-args": [
+    "--socket=wayland",
+    "--device=dri",
+    "--device=input"
+  ],
+  "modules": [
+    {
+      "name": "two-players",
+      "buildsystem": "simple",
+      "build-commands": [
+        "make SDK=sdk",
+        "make install SDK=sdk PREFIX=/app"
+      ],
+      "sources": [
+        { "type": "dir", "path": ".", "skip": ["output", ".flatpak-builder", "build-dir", "repo", "two-players"] },
+        { "type": "dir", "path": "../../sdk", "dest": "sdk", "skip": ["build"] }
+      ]
+    }
+  ]
+}

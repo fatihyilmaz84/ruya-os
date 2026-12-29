@@ -1,0 +1,7 @@
+two-players
+two-players.exe
+test-players
+build-dir/
+repo/
+.flatpak-builder/
+*.flatpak
