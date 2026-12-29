@@ -1058,6 +1058,9 @@ mod reading_tests {
         fn remove_all(&self, console: &str) -> io::Result<()> {
             self.files.remove_all(console)
         }
+        fn set_aside(&self, console: &str, name: &str) -> io::Result<String> {
+            self.files.set_aside(console, name)
+        }
         fn list_consoles(&self) -> io::Result<Vec<String>> {
             self.files.list_consoles()
         }

@@ -7,8 +7,10 @@
 //!   asks `begin_read`, reads without holding the book, and hands the result to `end_read`. Until
 //!   then its pads have the defaults and the calls about its profiles answer `failed`. One read at a
 //!   time per console profile; `forget` drops what a read under way brings.
-//! - A read is whole or none: a control file (`ASSIGNMENTS`, `SETTINGS`) that is there and cannot be
-//!   read fails it, so no later write replaces a file nobody has seen.
+//! - A read is whole or none: a file that is there and cannot be read fails it. A book that knew only
+//!   a part would write that part back (an assignment whose profile it does not know goes).
+//! - A control file (`ASSIGNMENTS`, `SETTINGS`) that is no such document is set aside, never written
+//!   over; the console profile starts without it.
 //! - Built-in: `default` (every input to itself, the default stick settings of 06 §7) and
 //!   `nintendo` (the Nintendo button layout for games: south <-> east, west <-> north). They cannot
 //!   be saved over, deleted or stored.
@@ -72,9 +74,10 @@ pub struct Files {
 /// The files of the console profiles' directories. Shared: a read runs on its own thread while the
 /// book writes another console profile's files.
 pub trait ProfileStore: Send + Sync {
-    /// Every regular file. A missing directory has none; a control file that cannot be read is an
-    /// error.
+    /// Every regular file. A missing directory has none; a file that cannot be read is an error.
     fn read_all(&self, console: &str) -> io::Result<Files>;
+    /// Keeps a garbled file under another name, which it answers.
+    fn set_aside(&self, console: &str, name: &str) -> io::Result<String>;
     /// Writes a file whole (a crash leaves the old one or the new one).
     fn write(&self, console: &str, name: &str, text: &str) -> io::Result<()>;
     /// Removes a file; a file that is not there is no error.
@@ -115,21 +118,22 @@ impl DirStore {
 /// as other bad content is.
 fn read_control(dir: &Path, name: &str) -> io::Result<Option<String>> {
     let path = dir.join(name);
-    let read = || {
+    there(name, || {
         if !fs::symlink_metadata(&path)?.is_file() {
             return Ok(None);
         }
-        let mut bytes = Vec::new();
-        fs::File::open(&path)?
-            .take(MAX_CONTROL_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)?;
+        let bytes = read_capped(&path, MAX_CONTROL_BYTES)?;
         if bytes.len() > MAX_CONTROL_BYTES {
             return Err(io::Error::other(format!(
                 "larger than {MAX_CONTROL_BYTES} bytes"
             )));
         }
         Ok(Some(String::from_utf8(bytes).unwrap_or_default()))
-    };
+    })
+}
+
+/// What `read` finds of the file `name`; `None` when it is not there (any more).
+fn there<T>(name: &str, read: impl FnOnce() -> io::Result<Option<T>>) -> io::Result<Option<T>> {
     match read() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(io::Error::new(e.kind(), format!("{name}: {e}"))),
@@ -137,18 +141,25 @@ fn read_control(dir: &Path, name: &str) -> io::Result<Option<String>> {
     }
 }
 
+/// The file's bytes, one more than `cap` when it is larger.
+fn read_capped(path: &Path, cap: usize) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(cap as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// The profile files among directory entries, the regular `.json` files but the control files:
-/// (name, text). An entry that cannot be read
-/// (iteration or `file_type()` fails) is skipped like a name that is not a profile file, so one
-/// bad entry never fails the whole directory; it is not journaled per entry (one that stays
-/// unreadable would flood the journal on every load). A file that cannot be read keeps its name
-/// with an empty text, which the loader reports.
-fn read_files(entries: impl Iterator<Item = io::Result<fs::DirEntry>>) -> Vec<(String, String)> {
+/// (name, text). One that is gone meanwhile is none; one that cannot be read, or an entry that
+/// cannot, fails them all: which profile is missing would not be known. Text that is no UTF-8 is an
+/// empty one, which the loader reports.
+fn read_files(
+    entries: impl Iterator<Item = io::Result<fs::DirEntry>>,
+) -> io::Result<Vec<(String, String)>> {
     let mut out = Vec::new();
     for entry in entries {
-        let Ok(entry) = entry else {
-            continue;
-        };
+        let entry = entry?;
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
@@ -156,22 +167,18 @@ fn read_files(entries: impl Iterator<Item = io::Result<fs::DirEntry>>) -> Vec<(S
         if control || name.starts_with('.') || !name.ends_with(".json") {
             continue;
         }
-        // Never follow a link: only regular files count.
-        if !entry.file_type().is_ok_and(|t| t.is_file()) {
-            continue;
-        }
-        let mut text = String::new();
-        let read = fs::File::open(entry.path()).and_then(|f| {
-            f.take(profile::MAX_BYTES as u64 + 1)
-                .read_to_string(&mut text)
-        });
-        match read {
-            Ok(_) => out.push((name, text)),
-            // Not UTF-8, or unreadable: reported by the loader as an empty file.
-            Err(_) => out.push((name, String::new())),
+        let bytes = there(&name, || {
+            // Never follow a link: only regular files count.
+            if !entry.file_type()?.is_file() {
+                return Ok(None);
+            }
+            read_capped(&entry.path(), profile::MAX_BYTES).map(Some)
+        })?;
+        if let Some(bytes) = bytes {
+            out.push((name, String::from_utf8(bytes).unwrap_or_default()));
         }
     }
-    out
+    Ok(out)
 }
 
 impl ProfileStore for DirStore {
@@ -180,7 +187,7 @@ impl ProfileStore for DirStore {
         let assignments = read_control(&dir, ASSIGNMENTS)?;
         let settings = read_control(&dir, SETTINGS)?;
         let profiles = match fs::read_dir(&dir) {
-            Ok(entries) => read_files(entries.take(MAX_PROFILE_ENTRIES)),
+            Ok(entries) => read_files(entries.take(MAX_PROFILE_ENTRIES))?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e),
         };
@@ -189,6 +196,12 @@ impl ProfileStore for DirStore {
             settings,
             profiles,
         })
+    }
+
+    fn set_aside(&self, console: &str, name: &str) -> io::Result<String> {
+        let aside = ruya_fs::move_aside(&self.root.join(console).join(name))?;
+        let name = aside.file_name().unwrap_or_default();
+        Ok(name.to_string_lossy().into_owned())
     }
 
     fn write(&self, console: &str, name: &str, text: &str) -> io::Result<()> {
@@ -320,10 +333,21 @@ impl ProfileStore for MemStore {
             match name.as_str() {
                 ASSIGNMENTS => out.assignments = Some(text.clone()),
                 SETTINGS => out.settings = Some(text.clone()),
-                _ => out.profiles.push((name.clone(), text.clone())),
+                _ if name.ends_with(".json") => out.profiles.push((name.clone(), text.clone())),
+                _ => {}
             }
         }
         Ok(out)
+    }
+
+    fn set_aside(&self, console: &str, name: &str) -> io::Result<String> {
+        self.writable()?;
+        let aside = format!("{name}{}0", ruya_fs::ASIDE);
+        let mut files = self.files();
+        if let Some(text) = files.remove(&(console.to_owned(), name.to_owned())) {
+            files.insert((console.to_owned(), aside.clone()), text);
+        }
+        Ok(aside)
     }
 
     fn write(&self, console: &str, name: &str, text: &str) -> io::Result<()> {
@@ -513,10 +537,23 @@ pub struct Loaded {
 }
 
 /// Reads a console profile's files. It needs no `Book`, so nobody waits for the storage but who
-/// asked.
+/// asked. A garbled control file is set aside before anybody can write a new one; when that fails,
+/// so does the read.
 pub fn read(store: &dyn ProfileStore, console: &str) -> io::Result<Loaded> {
-    Ok(shelve(console, store.read_all(console)?))
+    let (mut loaded, garbled) = shelve(console, store.read_all(console)?);
+    for (name, why) in garbled {
+        let aside = store.set_aside(console, name).map_err(|e| {
+            io::Error::new(e.kind(), format!("{name} {why}, setting it aside: {e}"))
+        })?;
+        loaded.journal.push(format!(
+            "{console}/{name} {why}: kept as {aside}, starting without it"
+        ));
+    }
+    Ok(loaded)
 }
+
+/// A control file that is no such document: its name and what is wrong.
+type Garbled = (&'static str, &'static str);
 
 /// A read under way (`Book::begin_read`).
 enum Reading {
@@ -592,8 +629,9 @@ fn walk<'a>(
 }
 
 /// The shelf the files of a console profile make: every file is checked, one that fails is journaled
-/// and not used (it stays on disk).
-fn shelve(console: &str, files: Files) -> Loaded {
+/// and not used (it stays on disk). Apart from it, the control files that are garbled as a whole.
+fn shelve(console: &str, files: Files) -> (Loaded, Vec<Garbled>) {
+    let mut garbled = Vec::new();
     let builtins = builtins();
     let mut journal = Vec::new();
     let mut shelf = Shelf::default();
@@ -602,12 +640,12 @@ fn shelve(console: &str, files: Files) -> Loaded {
     let mut global: Vec<(Option<Slot>, String)> = Vec::new();
     if let Some(text) = &files.settings {
         match serde_json::from_str::<serde_json::Value>(text) {
-            Ok(v) if v.is_object() => {
-                shelf.confirm = confirm_buttons_of(console, SETTINGS, &v, &mut journal);
-            }
-            _ => journal.push(format!(
-                "{console}/{SETTINGS} is not a settings file: not used"
-            )),
+            Ok(v) if v.is_object() => match confirm_buttons_of(console, SETTINGS, &v, &mut journal)
+            {
+                Ok(confirm) => shelf.confirm = confirm,
+                Err(why) => garbled.push((SETTINGS, why)),
+            },
+            _ => garbled.push((SETTINGS, "is not a settings file")),
         }
     }
     if let Some(text) = &files.assignments {
@@ -631,9 +669,7 @@ fn shelve(console: &str, files: Files) -> Loaded {
                 }
             }
             Some((true, None)) => {}
-            _ => journal.push(format!(
-                "{console}/{ASSIGNMENTS} is not an assignment file: not used"
-            )),
+            _ => garbled.push((ASSIGNMENTS, "is not an assignment file")),
         }
     }
     for (name, text) in files.profiles {
@@ -693,19 +729,19 @@ fn shelve(console: &str, files: Files) -> Loaded {
         }
         shelf.global.insert(slot, g);
     }
-    Loaded { shelf, journal }
+    (Loaded { shelf, journal }, garbled)
 }
 
 /// The settings file's `{"confirm_buttons": {"<device>": "south" | "east"}}` (RUY-603). A bad
 /// entry is journaled and not used; "family" is the same as no entry. The profile-wide
 /// `confirm_button` of RUY-40 is dropped (a pre-release draft): every pad is "family" until
-/// it is set again, and the next write leaves it out.
+/// it is set again, and the next write leaves it out. An error is what is wrong with the whole.
 fn confirm_buttons_of(
     console: &str,
     name: &str,
     v: &serde_json::Value,
     journal: &mut Vec<String>,
-) -> BTreeMap<String, Confirm> {
+) -> Result<BTreeMap<String, Confirm>, &'static str> {
     let mut out = BTreeMap::new();
     if let Some(old) = v.get("confirm_button") {
         journal.push(format!(
@@ -730,11 +766,9 @@ fn confirm_buttons_of(
                 }
             }
         }
-        Some(_) => journal.push(format!(
-            "{console}/{name}: confirm_buttons is not a map: not used"
-        )),
+        Some(_) => return Err("has confirm_buttons that are not a map"),
     }
-    out
+    Ok(out)
 }
 
 impl Book {
@@ -2032,16 +2066,18 @@ mod tests {
     }
 
     #[test]
-    fn one_unreadable_directory_entry_is_skipped_not_fatal() {
+    fn a_directory_entry_that_cannot_be_read_fails_the_profile_files() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("a.json"), "one").unwrap();
         fs::write(dir.path().join("b.json"), "two").unwrap();
         // A real entry that cannot be typed is not fakeable, so the iteration error is: an `Err`
-        // between two good entries, as `read_dir` yields when one entry cannot be read.
+        // between two good entries, as `read_dir` yields when one entry cannot be read. Which profile
+        // it was is not known, so its assignment would go with the next write.
         let mut entries: Vec<io::Result<fs::DirEntry>> =
             fs::read_dir(dir.path()).unwrap().collect();
         entries.insert(1, Err(io::Error::from(io::ErrorKind::PermissionDenied)));
-        let mut files = read_files(entries.into_iter());
+        assert!(read_files(entries.into_iter()).is_err());
+        let mut files = read_files(fs::read_dir(dir.path()).unwrap()).unwrap();
         files.sort();
         assert_eq!(
             files,
@@ -2128,6 +2164,9 @@ mod tests {
         fn remove_all(&self, _: &str) -> io::Result<()> {
             Err(io::Error::other("unreadable"))
         }
+        fn set_aside(&self, _: &str, _: &str) -> io::Result<String> {
+            Err(io::Error::other("unreadable"))
+        }
         fn list_consoles(&self) -> io::Result<Vec<String>> {
             Err(io::Error::other("unreadable"))
         }
@@ -2199,7 +2238,7 @@ mod tests {
         assert!(b.begin_read("p1"));
         assert!(!b.begin_read("p1"), "under way");
         assert!(b.begin_read("p2"), "another's is its own");
-        let empty = || Ok(shelve("p1", Files::default()));
+        let empty = || Ok(shelve("p1", Files::default()).0);
         assert_eq!(b.end_read("p1", empty()), Ended::Read);
         assert!(!b.begin_read("p1"), "read once");
         // One that failed is asked for again.
@@ -2257,20 +2296,127 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn a_control_file_that_may_not_be_opened_fails_the_read() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let p1 = dir.path().join("p1");
-        fs::create_dir_all(&p1).unwrap();
-        let file = p1.join(ASSIGNMENTS);
-        fs::write(&file, r#"{"global":{"all":"nintendo"}}"#).unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
-        if fs::File::open(&file).is_ok() {
-            return; // root opens everything
+    /// Makes a file one that is there and cannot be read, until the answer is dropped.
+    struct Shut {
+        #[cfg(windows)]
+        _held: fs::File,
+        #[cfg(unix)]
+        path: PathBuf,
+    }
+
+    impl Shut {
+        #[cfg(windows)]
+        fn new(path: &Path) -> Shut {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut alone = fs::OpenOptions::new();
+            let _held = alone.read(true).share_mode(0).open(path).unwrap();
+            Shut { _held }
         }
-        assert!(read(&DirStore::new(dir.path().to_owned()), "p1").is_err());
+
+        #[cfg(unix)]
+        fn new(path: &Path) -> Shut {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+            let path = path.to_owned();
+            Shut { path }
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Shut {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
+        }
+    }
+
+    /// A read error of any file, a profile's too, keeps every choice: nothing is known in part, so
+    /// nothing is written over, and all is there once the file can be read again.
+    #[test]
+    fn a_file_that_cannot_be_read_for_now_loses_no_choice() {
+        for name in [ASSIGNMENTS, SETTINGS, "mine.json"] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = || DirStore::new(dir.path().to_owned());
+            let mut b = opened(store());
+            let mine = swap_to("mine", "west", "");
+            assert_eq!(b.save("p1", &mine).0, Status::Ok);
+            assert_eq!(b.assign("p1", "global", "", "mine"), Status::Ok);
+            assert_eq!(b.set_confirm_button("p1", "pad", Confirm::East), Status::Ok);
+            let before = files(&b);
+            let engine = engine_of(&b, "mine");
+
+            let path = dir.path().join("p1").join(name);
+            let shut = Shut::new(&path);
+            if fs::File::open(&path).is_ok() {
+                return; // root opens everything
+            }
+            let mut b = opened(store());
+            let journal = b.take_journal();
+            assert_eq!(journal.len(), 1, "{journal:?}");
+            assert!(
+                journal[0].contains(&format!("profiles of p1 failed: {name}: ")),
+                "{journal:?}"
+            );
+            assert_eq!(b.engine_for("p1", "xbox", "pad"), Engine::default());
+            assert_eq!(b.assign("p1", "global", "", "nintendo"), Status::Failed);
+            assert_eq!(b.save("p1", &mine).0, Status::Failed);
+            drop(shut);
+
+            assert_eq!(files(&b), before, "{name}");
+            b.read_now("p1");
+            assert_eq!(b.engine_for("p1", "xbox", "pad"), engine);
+            assert_eq!(b.confirm_button("p1", "pad"), Confirm::East);
+        }
+    }
+
+    #[test]
+    fn a_garbled_control_file_is_kept_aside_and_the_profile_starts_without_it() {
+        for (name, text) in [
+            (ASSIGNMENTS, &br#"{"global":{"all":"nin"#[..]),
+            (ASSIGNMENTS, br#"{"global":7}"#),
+            (ASSIGNMENTS, b"\xff\xfe"),
+            (SETTINGS, b""),
+            (SETTINGS, br#"{"confirm_buttons":"east"}"#),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let p1 = dir.path().join("p1");
+            fs::create_dir_all(&p1).unwrap();
+            fs::write(p1.join(name), text).unwrap();
+            let mut b = opened(DirStore::new(dir.path().to_owned()));
+            let aside = || {
+                let mut found = fs::read_dir(&p1).unwrap().filter_map(|e| {
+                    let e = e.unwrap();
+                    let of = format!("{name}{}", ruya_fs::ASIDE);
+                    let found = e.file_name().to_string_lossy().starts_with(&of);
+                    found.then(|| e.path())
+                });
+                (found.next().expect("kept"), found.next())
+            };
+            let (kept, none) = aside();
+            assert_eq!((fs::read(&kept).unwrap().as_slice(), none), (text, None));
+            assert!(!p1.join(name).exists());
+            let journal = b.take_journal();
+            assert_eq!(journal.len(), 1, "{journal:?}");
+            let where_to = kept.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(journal[0].contains(&where_to), "{journal:?}");
+            // A clean start: the choices are made anew, and the copy stays.
+            assert_eq!(b.assign("p1", "global", "", "nintendo"), Status::Ok);
+            assert_eq!(b.set_confirm_button("p1", "pad", Confirm::East), Status::Ok);
+            assert_eq!(fs::read(&kept).unwrap(), text);
+            let mut again = opened(DirStore::new(dir.path().to_owned()));
+            assert!(again.take_journal().is_empty(), "said once");
+            assert_eq!(again.confirm_button("p1", "pad"), Confirm::East);
+        }
+    }
+
+    #[test]
+    fn a_garbled_control_file_that_cannot_be_set_aside_fails_the_read() {
+        let store = MemStore::default().with("p1", ASSIGNMENTS, "garbled");
+        store.refuse_writes();
+        let mut b = opened(store);
+        assert!(!b.is_read("p1"));
+        assert_eq!(files(&b)[ASSIGNMENTS], "garbled");
+        assert!(b.take_journal()[0].contains("is not an assignment file, setting it aside"));
     }
 
     #[test]
