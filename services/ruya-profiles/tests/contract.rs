@@ -1,18 +1,23 @@
 //! RUY-403: the interface ruya-profiles serves is the one in api/dbus/org.ruyaos.Profiles1.xml, and
 //! so are the records of its two lists (RUY-885).
 
+use std::collections::HashMap;
 use std::time::Instant;
 
+use futures_lite::StreamExt;
+use ruya_contract_test::pair::{served, within_a_minute};
 use ruya_contract_test::{
     assert_interfaces_are, assert_record_served, assert_serves, read_contract, record_lines,
     record_signatures, status_drift,
 };
 use ruya_looks::Looks;
 use ruya_profiles::accounts::NoAccounts;
-use ruya_profiles::dbus::{DynAccounts, ProfilesIface, Record};
+use ruya_profiles::dbus::{DynAccounts, ProfilesIface, Record, BUS_NAME, OBJECT_PATH};
 use ruya_profiles::service::Fields;
 use ruya_profiles::store::Store;
 use ruya_profiles::{ProfileService, Status};
+use zbus::message::Type;
+use zbus::{MessageStream, Variant};
 
 const FILE: &str = "org.ruyaos.Profiles1.xml";
 /// What no reader of ListLooks may see.
@@ -103,4 +108,64 @@ fn list_looks_never_has_the_console_name_or_the_pin() {
     for secret in [PIN, "argon2"] {
         assert!(!profiles.contains(secret), "{secret}");
     }
+}
+
+/// A store from before RUY-74: a colour where the avatar's id is now, and no colour. Neither list
+/// answers what the file says.
+#[test]
+fn an_old_store_is_answered_with_the_catalogues_ids_only() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let file = dir.path().join("profiles.toml");
+    let old = "next_id = 1\n\n[[profile]]\nid = \"p1\"\nname = \"Old\"\navatar = \"#3a5bd9\"\nrole = \"admin\"\n";
+    std::fs::write(&file, old).expect("the old store");
+    let looks = "[[color]]\nid = \"red\"\nvalue = \"#c8372b\"\n[[color]]\nid = \"blue\"\nvalue = \"#3a5bd9\"\n";
+    let accounts: DynAccounts = Box::new(NoAccounts);
+    let store = Store::open(file).expect("it opens");
+    let svc = ProfileService::new(store, accounts, Looks::parse(looks).unwrap());
+    let iface = ProfilesIface::new(svc);
+    for records in [iface.profile_records(), iface.look_records()] {
+        let records = lines(&records);
+        assert!(
+            records[0].starts_with("avatar s \"\"; color s \"red\"; "),
+            "{records:?}"
+        );
+    }
+}
+
+/// Readers keep the lists until ProfilesChanged: an update that was made sends it before its reply,
+/// a refused one does not.
+#[test]
+fn update_profile_says_that_the_profiles_changed() {
+    within_a_minute(async {
+        let (_service, client) = served(OBJECT_PATH, iface()).await;
+        let mut messages = MessageStream::from(&client);
+        let calls = [
+            (Variant::from("Bo"), "ok", 1),
+            (Variant::from(7u32), "invalid", 0),
+        ];
+        for (value, status, signals) in calls {
+            let changes = HashMap::from([("player_name", value)]);
+            let reply = client
+                .call_method(
+                    None::<&str>,
+                    OBJECT_PATH,
+                    Some(BUS_NAME),
+                    "UpdateProfile",
+                    &("p1", changes),
+                )
+                .await
+                .expect("answered");
+            assert_eq!(reply.body().deserialize::<String>().unwrap(), status);
+            let mut heard = 0;
+            loop {
+                let message = messages.next().await.expect("open").expect("a message");
+                if message.message_type() != Type::Signal {
+                    break;
+                }
+                let header = message.header();
+                heard += u32::from(header.member().is_some_and(|m| m == "ProfilesChanged"));
+            }
+            assert_eq!(heard, signals, "{status}");
+        }
+    });
 }

@@ -1502,6 +1502,9 @@ dependencies = [
 [[package]]
 name = "ruya-ids"
 version = "0.1.0"
+dependencies = [
+ "regex",
+]
 
 [[package]]
 name = "ruya-inputd"
@@ -1764,6 +1767,7 @@ dependencies = [
  "serde",
  "tempfile",
  "toml 0.8.23",
+ "unicode-normalization",
  "zbus",
 ]
 

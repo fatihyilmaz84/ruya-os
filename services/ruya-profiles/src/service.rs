@@ -6,8 +6,13 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use argon2::password_hash::rand_core::{OsRng, RngCore};
+use ruya_ids::chars::{
+    is_bidi, is_blank, is_invisible, is_joiner, is_line_separator, is_private,
+    is_variation_selector,
+};
 use ruya_ids::{plain_char, user_of};
 use ruya_looks::Looks;
+use unicode_normalization::char::is_combining_mark;
 
 use crate::accounts::{AccountKind, Accounts, GUEST_UIDS};
 use crate::lockout::{Gate, Lockout};
@@ -141,47 +146,38 @@ impl Choices {
     }
 }
 
-/// A name as it is stored: trimmed, `min` to `max` characters, every one of them
-/// `ruya_ids::plain_char` and none that ends a line, only sets a direction or shows nothing. What an
-/// emoji is joined with is kept, but is no name alone.
+/// A name as it is stored: trimmed, `min` to `max` characters, each one `shown_in_a_name`. What
+/// shapes its neighbours (a joiner, a mark) is kept, but is no name without a character of its own.
 fn person_name(given: &str, min: usize, max: usize) -> Option<String> {
     let name = given.trim();
     let fits = (min..=max).contains(&name.chars().count());
-    let plain = name.chars().all(|c| {
-        plain_char(c)
-            && !matches!(
-                c,
-                '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{061c}'
-            )
-            && !shows_nothing(c)
-    });
-    let seen = name.is_empty() || !name.chars().all(|c| is_joiner(c) || c.is_whitespace());
-    (fits && plain && seen).then(|| name.to_owned())
+    let seen = name.is_empty()
+        || name
+            .chars()
+            .any(|c| !(c.is_whitespace() || is_joiner(c) || is_combining_mark(c)));
+    (fits && seen && name.chars().all(shown_in_a_name)).then(|| name.to_owned())
 }
 
-/// The zero-width non-joiner (Persian spells with it), the zero-width joiner and the two variation
-/// selectors that choose a text or an emoji picture: they shape what stands next to them.
-fn is_joiner(c: char) -> bool {
-    matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe0e}' | '\u{fe0f}')
-}
-
-/// A character without a picture that is no space to Unicode either: two names that differ in it look
-/// the same, and one made of it looks empty. (Unicode's Default_Ignorable_Code_Point without
-/// `is_joiner`, and the blank Braille pattern.)
-fn shows_nothing(c: char) -> bool {
-    matches!(c,
-        '\u{00ad}' | '\u{034f}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
-        | '\u{180b}'..='\u{180f}' | '\u{200b}' | '\u{2060}'..='\u{206f}'
-        | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0d}' | '\u{feff}' | '\u{ffa0}'
-        | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}'
-        | '\u{e0000}'..='\u{e0fff}')
+/// No control character, none that sets a direction, ends a line or shows nothing, and no private
+/// use one (the shell's icon font would draw its icons). Of the variation selectors only the two
+/// that choose a text or an emoji picture.
+fn shown_in_a_name(c: char) -> bool {
+    let unseen = is_bidi(c)
+        || is_line_separator(c)
+        || is_invisible(c)
+        || (is_blank(c) && !c.is_whitespace())
+        || (is_variation_selector(c) && !matches!(c, '\u{fe0e}' | '\u{fe0f}'));
+    plain_char(c) && !is_private(c) && !unseen
 }
 
 /// What two names that differ in case only (or in joiners, which do not make a name another) have in
 /// common. The console speaks Turkish too, where i has a dotted and a dotless capital: all four are
 /// one letter here.
 fn caseless(name: &str) -> String {
-    let seen: String = name.chars().filter(|c| !is_joiner(*c)).collect();
+    let seen: String = name
+        .chars()
+        .filter(|&c| !(is_joiner(c) || is_variation_selector(c)))
+        .collect();
     seen.trim()
         .chars()
         .flat_map(char::to_uppercase)
@@ -1223,6 +1219,18 @@ mod tests {
             "\u{200d}\u{fe0f}",
             "\u{200c}",
             "\u{200c} \u{200d}",
+            "a\u{e000}b",
+            "\u{e88a}",
+            "a\u{10fffd}b",
+            "a\u{ffff}b",
+            "a\u{fffc}b",
+            "a\u{13430}b",
+            "a\u{13441}b",
+            "a\u{fe00}b",
+            "a\u{e0100}b",
+            "\u{301}",
+            "\u{fe0f}",
+            "\u{200c}\u{301} \u{301}",
         ];
         for (key, max) in [("name", 32), ("player_name", 16)] {
             for bad in bad {

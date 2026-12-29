@@ -369,6 +369,10 @@ Item {
             refused("p9", { name: "New" }, "unknown-profile")
         }
 
+        function test_a_record_without_a_valid_id_or_role_is_left_out() {
+            compare(profileRecordsCheck, "")
+        }
+
         // Mirrors an_unknown_key_or_a_bad_value_changes_nothing, the_names_have_limits and
         // a_name_is_taken_whatever_its_case in service.rs.
         function test_mock_update_rules_match_service() {
@@ -380,7 +384,9 @@ Item {
             for (const key of ["name", "player_name"]) {
                 const max = key === "name" ? 32 : 16
                 for (const bad of ["a\tb", "a\u202eb", "a\u2066b", "a\u200fb", "a\u061cb", "a\u2028b", "a\u2029b",
-                                   "a\u200bb", "a\u2060b", "a\ufeffb", "\u3164", "\u2800", "\u200d", "\u200c", "\u200c \u200d", "x".repeat(max + 1)])
+                                   "a\u200bb", "a\u2060b", "a\ufeffb", "\u3164", "\u2800", "\u200d", "\u200c", "\u200c \u200d",
+                                   "a\ue000b", "\ue88a", "a\udbff\udffdb", "a\uffffb", "a\ufffcb", "a\ud80d\udc30b", "a\ud80d\udc41b",
+                                   "a\ufe00b", "a\udb40\udd00b", "\u0301", "\ufe0f", "\u200c\u0301 \u0301", "x".repeat(max + 1)])
                     refused("p2", { [key]: bad }, "invalid")
                 compare(update("p2", { [key]: " " + "x".repeat(max) + " " }), "ok")
             }

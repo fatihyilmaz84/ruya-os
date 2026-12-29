@@ -1,6 +1,7 @@
 #include "DBusProfilesBackend.h"
 
 #include "DBusValues.h"
+#include "ProfileRecords.h"
 
 #include <QDBusArgument>
 #include <QDBusMessage>
@@ -18,26 +19,6 @@ QDBusConnection chooseBus()
 {
     return qEnvironmentVariable("RUYA_DBUS") == QLatin1String("session") ? QDBusConnection::sessionBus()
                                                                           : QDBusConnection::systemBus();
-}
-
-// The Profile records of ListProfiles. One without an id or a role is left out (the contract's rule for
-// every reader); without has_pin a PIN is asked for.
-QList<ProfileInfo> parseProfiles(const QDBusArgument &arg)
-{
-    QList<ProfileInfo> out;
-    const QList<QVariantMap> records = ruya::dbus::parseDicts(arg);
-    for (const QVariantMap &r : records) {
-        const auto text = [&r](const char *key) { return r.value(QLatin1String(key)).toString(); };
-        const ProfileInfo p{text("id"),    text("name"), text("player_name"),
-                            text("avatar"), text("color"), text("role"),
-                            r.value(QStringLiteral("has_pin"), true).toBool()};
-        if (p.id.isEmpty() || p.role.isEmpty()) {
-            qWarning("ruya-shell: Profiles1.ListProfiles: a record without an id or a role is left out");
-            continue;
-        }
-        out.append(p);
-    }
-    return out;
 }
 
 QList<GuestInfo> parseGuests(const QDBusArgument &arg)
@@ -85,7 +66,7 @@ void DBusProfilesBackend::refresh()
         if (!acceptList(request))
             return;
         emit availabilityChanged(true);
-        emit listed(parseProfiles(reply.arguments().constFirst().value<QDBusArgument>()));
+        emit listed(profilesOfRecords(ruya::dbus::parseDicts(reply.arguments().constFirst().value<QDBusArgument>())));
         fetchActive();
     });
     fetchGuests();

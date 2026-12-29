@@ -1,5 +1,7 @@
 #include "MockProfilesBackend.h"
 
+#include "ProfileRecords.h"
+
 #include "ProfileColors.h"
 
 #include <QChar>
@@ -26,38 +28,38 @@ bool isValidPin(const QString &pin)
     return std::all_of(pin.cbegin(), pin.cend(), [](QChar c) { return c >= QLatin1Char('0') && c <= QLatin1Char('9'); });
 }
 
-bool isValidRole(const QString &role)
-{
-    return role == QLatin1String("admin") || role == QLatin1String("standard") || role == QLatin1String("guest");
-}
-
 // The joiners and the variation selectors, which shape what stands next to them (service.rs::is_joiner).
 bool isJoiner(uint c)
 {
     return c == 0x200c || c == 0x200d || c == 0xfe0e || c == 0xfe0f;
 }
 
-// A character without a picture (service.rs::shows_nothing).
+// A character without a picture (ruya-ids chars.rs: INVISIBLE, the blanks that are no space, and the variation
+// selectors but the two of an emoji).
 bool showsNothing(uint c)
 {
     static constexpr uint ranges[][2] = {
         {0x00ad, 0x00ad}, {0x034f, 0x034f}, {0x115f, 0x1160}, {0x17b4, 0x17b5}, {0x180b, 0x180f}, {0x200b, 0x200b},
-        {0x2060, 0x206f}, {0x2800, 0x2800}, {0x3164, 0x3164}, {0xfe00, 0xfe0d}, {0xfeff, 0xfeff}, {0xffa0, 0xffa0},
-        {0xfff0, 0xfffb}, {0x1bca0, 0x1bca3}, {0x1d173, 0x1d17a}, {0xe0000, 0xe0fff}};
+        {0x2060, 0x2065}, {0x206a, 0x206f}, {0x2800, 0x2800}, {0x3164, 0x3164}, {0xfe00, 0xfe0d}, {0xfeff, 0xfeff},
+        {0xffa0, 0xffa0}, {0xfff0, 0xfffc}, {0x13430, 0x1343f}, {0x13441, 0x13442}, {0x1bca0, 0x1bca3},
+        {0x1d159, 0x1d159}, {0x1d173, 0x1d17a}, {0xe0000, 0xe0fff}};
     return std::any_of(std::begin(ranges), std::end(ranges), [c](const uint (&r)[2]) { return c >= r[0] && c <= r[1]; });
 }
 
-// A trimmed name of min to max characters: no control character, none that sets a direction or shows
-// nothing, no line or paragraph separator (service.rs::person_name).
+// A trimmed name of min to max characters: no control character, none that sets a direction or shows nothing, no
+// line or paragraph separator, no private use one, and not only blanks, marks and joiners (service.rs::person_name).
 bool isValidName(const QString &trimmed, int min, int max)
 {
     const QList<uint> chars = trimmed.toUcs4();
     if (chars.size() < min || chars.size() > max)
         return false;
-    if (!chars.isEmpty() && std::all_of(chars.cbegin(), chars.cend(), [](uint c) { return isJoiner(c) || QChar::isSpace(c); }))
+    if (!chars.isEmpty()
+        && std::all_of(chars.cbegin(), chars.cend(),
+                       [](uint c) { return QChar::isSpace(c) || QChar::isMark(c) || isJoiner(c); }))
         return false;
     return std::none_of(chars.cbegin(), chars.cend(), [](uint c) {
-        return QChar::category(c) == QChar::Other_Control || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)
+        return QChar::category(c) == QChar::Other_Control || QChar::category(c) == QChar::Other_PrivateUse
+                || QChar::isNonCharacter(c) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)
                 || c == 0x2028 || c == 0x2029 || c == 0x200e || c == 0x200f || c == 0x061c || showsNothing(c);
     });
 }
