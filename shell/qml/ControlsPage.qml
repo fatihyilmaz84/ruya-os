@@ -100,7 +100,8 @@ PadControlsPage {
             objectName: "otherPadNote"
             u: page.u
             visible: page.ofGame && GameControls.otherPadDiffers
-            text: qsTr("Another connected controller is set separately for this game.")
+            text: page.runsGames ? qsTr("Another connected controller is set separately here.")
+                                 : qsTr("Another connected controller is set separately for this game.")
         }
 
         ChoiceRow {

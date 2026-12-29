@@ -210,6 +210,13 @@ QtObject {
         refresh()
     }
 
+    // A page is uncovered: the editor is one for the shell, and what lay over the page (pairing a controller) may
+    // have taken it to another pad or level.
+    function showAgain(id, forItem, runBy) {
+        if (listOnly || padId !== String(id ?? "") || item !== String(forItem ?? "") || app !== String(runBy ?? ""))
+            show(id, forItem, runBy)
+    }
+
     // The entry of a page that shows values only (`profiles`): one ListProfiles, no pad's profile.
     function list() {
         listOnly = true

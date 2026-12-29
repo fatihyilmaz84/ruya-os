@@ -245,6 +245,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "controlsStick")
             tryVerify(() => find("rowInner") && find("rowInner").activeFocus, 2000)
+            compare(find("page_controlsStick").title, "Left stick · Turbo Racer")
             settled()
             compare(methods().filter(m => m === "GetEffectiveProfile").length, 1, "what lies below is asked once")
             keyClick(Qt.Key_Right)
@@ -302,12 +303,33 @@ Item {
             compare(find("rowRightStick").value, "Same as all games")
         }
 
+        // The title is the only place a stick's page has for the name: the whole of it at every size.
+        function test_a_sticks_title_has_room_for_the_games_name_data() {
+            return [{ tag: "en", lang: "en", stick: "Left stick" }, { tag: "tr", lang: "tr", stick: "Sol çubuk" }]
+        }
+        function test_a_sticks_title_has_room_for_the_games_name(data) {
+            host.width = 1920
+            host.height = 1080
+            DeviceSettings.language = data.lang
+            start()
+            Display.setUiScale(200)
+            tc.shell.openPage("controlsStick", { id: ds, side: "left", item: racer, title: "Turbo Racer" })
+            tryCompare(tc.shell, "currentPage", "controlsStick")
+            const page = find("page_controlsStick")
+            const heading = findChild(page, "pageTitle")
+            tryCompare(heading, "text", data.stick + " · Turbo Racer")
+            verify(heading.width <= page.width - 2 * page.marginX, "in the safe area")
+        }
+
         function test_an_emulators_page_speaks_of_its_games() {
             start()
             openOptions(duck)
             openControls()
             compare(find("controlsGamesOnly").text,
                     "Changes here count for DuckStation and the games it runs. Menus keep their buttons.")
+            given(duck, "other", "device:" + (GameControls.pad.id === pro ? ds : pro), { mappings: [to("l1", "west")] })
+            tryVerify(() => find("otherPadNote").visible, 2000)
+            compare(find("otherPadNote").text, "Another connected controller is set separately here.")
         }
 
         // Something over the page took the editor to all games: the page takes it back.
@@ -326,6 +348,26 @@ Item {
             settled()
             verify(GameControls.profiles.some(r => r.scope_id === racer && r.assigned))
             verify(!GameControls.profiles.some(r => r.scope === "global"))
+        }
+
+        // Another pad's controls, or a game's, lay over a controller's own page: its layout row works again after them.
+        function test_a_controllers_page_is_on_its_pad_again_when_it_is_uncovered() {
+            start()
+            tc.shell.openPage("controller", { id: pro })
+            tryCompare(tc.shell, "currentPage", "controller")
+            tryVerify(() => find("page_controller").layoutAvailable, 2000)
+            for (const over of [{ id: ds }, { id: pro, item: racer }]) {
+                tc.shell.openPage("controls", over)
+                tryCompare(tc.shell, "currentPage", "controls")
+                tryVerify(() => GameControls.padId === over.id && GameControls.item === (over.item ?? "") && GameControls.ready)
+                tc.shell.closePage()
+                tryCompare(tc.shell, "currentPage", "controller")
+                tryVerify(() => GameControls.padId === pro && GameControls.item === "" && GameControls.ready, 2000)
+                tryVerify(() => find("page_controller").layoutAvailable, 2000)
+            }
+            GameControls.setLayout("nintendo")
+            settled()
+            compare(GameControls.profiles.filter(r => r.assigned).map(r => r.scope + " " + r.slot), ["global device:" + pro])
         }
 
         // ---- another controller ------------------------------------------------------------------------

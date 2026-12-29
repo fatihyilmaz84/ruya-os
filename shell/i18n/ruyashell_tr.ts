@@ -1905,7 +1905,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ControllerPage</name>
     <message>
-        <location filename="../qml/ControllerPage.qml" line="+61"/>
+        <location filename="../qml/ControllerPage.qml" line="+62"/>
         <source>Works</source>
         <translation>Çalışıyor</translation>
     </message>
@@ -2343,6 +2343,11 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+9"/>
+        <source>Another connected controller is set separately here.</source>
+        <translation>Bağlı başka bir kontrolcünün buradaki ayarı ayrıdır.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Another connected controller is set separately for this game.</source>
         <translation>Bağlı başka bir kontrolcünün bu oyundaki ayarı ayrıdır.</translation>
     </message>
@@ -2399,7 +2404,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu kontrolleri sıfırla</translation>
     </message>
     <message>
-        <location line="-135"/>
+        <location line="-136"/>
         <source>Reset controls in games?</source>
         <translation>Oyunlardaki kontroller sıfırlansın mı?</translation>
     </message>
@@ -2855,7 +2860,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameControls</name>
     <message>
-        <location filename="../qml/GameControls.qml" line="+786"/>
+        <location filename="../qml/GameControls.qml" line="+793"/>
         <location line="+275"/>
         <source>Could not save to the USB drive</source>
         <translation>USB belleğe kaydedilemedi</translation>
@@ -7160,7 +7165,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PadControlsPage</name>
     <message>
-        <location filename="../qml/PadControlsPage.qml" line="+44"/>
+        <location filename="../qml/PadControlsPage.qml" line="+38"/>
         <source>Default</source>
         <translation>Varsayılan</translation>
     </message>
@@ -9524,7 +9529,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1142"/>
+        <location filename="../qml/Shell.qml" line="+1145"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -9540,7 +9545,7 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+631"/>
+        <location line="+632"/>
         <source>Could not close the running app</source>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
@@ -9584,7 +9589,7 @@ Bu geri alınamaz.</translation>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-3197"/>
+        <location line="-3198"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -9609,7 +9614,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+163"/>
+        <location line="+164"/>
         <source>Switch to</source>
         <translation>Geçiş yap</translation>
     </message>
@@ -9655,12 +9660,12 @@ Bu geri alınamaz.</translation>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="-1793"/>
+        <location line="-1794"/>
         <source>Could not switch the audio output</source>
         <translation>Ses çıkışı değiştirilemedi</translation>
     </message>
     <message>
-        <location line="+560"/>
+        <location line="+561"/>
         <location line="+1237"/>
         <source>Close app</source>
         <translation>Uygulamayı kapat</translation>
@@ -9780,7 +9785,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-3072"/>
+        <location line="-3073"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -9795,7 +9800,7 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+443"/>
+        <location line="+444"/>
         <location line="+27"/>
         <location line="+160"/>
         <source>Running app</source>
@@ -9941,7 +9946,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>StickPage</name>
     <message>
-        <location filename="../qml/StickPage.qml" line="+22"/>
+        <location filename="../qml/StickPage.qml" line="+23"/>
         <source>Right stick</source>
         <translation>Sağ çubuk</translation>
     </message>

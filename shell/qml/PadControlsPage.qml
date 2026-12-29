@@ -26,13 +26,7 @@ Page {
     glyphConfirmMode: String(Input.confirmButtons[padId] ?? "family")
 
     Component.onCompleted: GameControls.show(padId, itemKey, runBy)
-    // The editor is one for the shell: what lay over this page (pairing a controller) may have taken it to another pad, and
-    // to all games.
-    onCoveredChanged: {
-        if (!covered && (GameControls.padId !== padId || GameControls.item !== itemKey || GameControls.app !== runBy
-                         || GameControls.listOnly))
-            GameControls.show(padId, itemKey, runBy)
-    }
+    onCoveredChanged: if (!covered) GameControls.showAgain(padId, itemKey, runBy)
 
     // The params of a page of the same pad and game, with `more`.
     function samePlace(more) {
