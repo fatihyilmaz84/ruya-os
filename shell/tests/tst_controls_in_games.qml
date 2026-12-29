@@ -338,11 +338,11 @@ Item {
         // What the service would apply to a pad: its chain, most specific first.
         function chainOf(device) {
             const before = effectiveSpy.count
-            Input.getEffectiveProfile("p2", device, "")
+            Input.getEffectiveProfile("p2", device, "", "")
             tryCompare(effectiveSpy, "count", before + 1)
             const a = effectiveSpy.signalArguments[before]
-            compare(a[3], "ok")
-            return a[5]
+            compare(a[4], "ok")
+            return a[6]
         }
 
         // A controller page's Controls in games row, with the focus on it.
@@ -442,6 +442,26 @@ Item {
             Input.saveProfile("p2", profileText(id, extra))
             Input.assignProfile("p2", "global", slot, id)
             tryVerify(() => chainOf(device)[0] === id, 2000, id + " applies to " + device)
+        }
+
+        // A game's own profile (06 section 7.1) has the same slots: these pages show and clear only what
+        // is for all games.
+        function test_a_games_own_profile_is_not_the_one_for_all_games() {
+            const item = "flatpak:org.example.Racer"
+            Input.saveProfile("p2", profileText("racer", { scope: { type: "game", game_id: item }, match: { device: ds },
+                                                           inherits: "nintendo" }))
+            Input.assignProfile("p2", item, "device:" + ds, "racer")
+            openControls()
+            compare(chainOf(ds), ["default"])
+            compare(find("rowAppliesTo").currentLabel, "All controllers")
+            compare(find("rowLayout").currentLabel, "By position")
+            focusRow("controlsBody", "rowAppliesTo")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => chainOf(ds)[0] === "controls-family-playstation", 2000, "a wider slot than the game's")
+            focusRow("controlsBody", "rowLayout")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => chainOf(ds)[1] === "nintendo", 2000)
+            verify(calls("AssignProfile").every(c => c.args.profile_id !== ""), "no slot is emptied")
         }
 
         // The saves that reached the service for one profile id, parsed.

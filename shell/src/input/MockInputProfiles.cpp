@@ -12,11 +12,14 @@
 
 namespace {
 constexpr int MaxBytes = 64 * 1024;
-constexpr int MaxLevels = 8;
-constexpr int MaxProfiles = 64;
+constexpr int MaxProfiles = 256;
 constexpr int MaxStoredConsoles = 256; // StoredConsoleProfiles' cap (book.rs MAX_ENTRIES)
 const QString DefaultId = QStringLiteral("default");
 const QString NintendoId = QStringLiteral("nintendo");
+const QString AllGames = QStringLiteral("global");
+const QString FlatpakPrefix = QStringLiteral("flatpak:");
+const QString ImagePrefix = QStringLiteral("org.ruyaos."); // the apps the image ships
+const QString RomItem = QStringLiteral("rom:[0-9a-f]{32}");
 
 const QStringList &buttons()
 {
@@ -290,7 +293,6 @@ QString routeOf(const QString &input, const QMap<QString, QJsonObject> &mappings
 struct Resolved
 {
     QMap<QString, QJsonObject> mappings; // by input (a raw input by its JSON)
-    QList<QJsonObject> order;            // the merged mappings, in order
     QJsonObject left = stickDefaults();
     QJsonObject right = stickDefaults();
     double triggerThreshold = 0;
@@ -322,13 +324,13 @@ QString inputKey(const QJsonValue &from)
     return from.isString() ? from.toString() : QString::fromUtf8(QJsonDocument(from.toObject()).toJson(QJsonDocument::Compact));
 }
 
-Resolved merge(const QList<QJsonObject> &rootFirst)
+Resolved merge(const QList<QJsonObject> &mostSpecificFirst)
 {
     Resolved r;
-    for (const QJsonObject &p : rootFirst) {
-        for (const QJsonValue &m : p.value(QStringLiteral("mappings")).toArray())
+    for (auto p = mostSpecificFirst.crbegin(); p != mostSpecificFirst.crend(); ++p) {
+        for (const QJsonValue &m : p->value(QStringLiteral("mappings")).toArray())
             r.mappings.insert(inputKey(m.toObject().value(QStringLiteral("from"))), m.toObject());
-        const QJsonObject s = p.value(QStringLiteral("settings")).toObject();
+        const QJsonObject s = p->value(QStringLiteral("settings")).toObject();
         for (const QString &k : s.value(QStringLiteral("left_stick")).toObject().keys())
             r.left.insert(k, s.value(QStringLiteral("left_stick")).toObject().value(k));
         for (const QString &k : s.value(QStringLiteral("right_stick")).toObject().keys())
@@ -340,9 +342,30 @@ Resolved merge(const QList<QJsonObject> &rootFirst)
                 r.other.insert(k, s.value(k));
         }
     }
-    for (const QJsonObject &m : r.mappings)
-        r.order.append(m);
+    // Dead zones of two profiles can add up to 1 or more: the outer one gives way.
+    for (QJsonObject *stick : {&r.left, &r.right}) {
+        const double room = 0.99 - stick->value(QStringLiteral("inner_deadzone")).toDouble();
+        if (stick->value(QStringLiteral("outer_deadzone")).toDouble() > room)
+            stick->insert(QStringLiteral("outer_deadzone"), room);
+    }
     return r;
+}
+
+QJsonObject mapping(const QString &from, const QString &type, const QString &code)
+{
+    return QJsonObject{{QStringLiteral("from"), from},
+                       {QStringLiteral("to"), QJsonObject{{QStringLiteral("type"), type}, {QStringLiteral("code"), code}}}};
+}
+
+QString idOf(const QJsonObject &p)
+{
+    return p.value(QStringLiteral("id")).toString();
+}
+
+// The summary's name of a layout.
+QString layoutName(const QString &id)
+{
+    return id == NintendoId ? QStringLiteral("nintendo") : QStringLiteral("standard");
 }
 
 QVariantMap failedReply(const QStringList &out)
@@ -355,14 +378,13 @@ QVariantMap failedReply(const QStringList &out)
 }
 } // namespace
 
-MockInputProfiles::MockInputProfiles(FamilyOf familyOf, AppIdOk appIdOk)
+MockInputProfiles::MockInputProfiles(FamilyOf familyOf, AppIdOk appIdOk, LeadOf leadOf)
     : m_familyOf(std::move(familyOf))
     , m_appIdOk(std::move(appIdOk))
+    , m_leadOf(std::move(leadOf))
 {
-    const auto swap = [](const char *from, const char *to) {
-        return QJsonObject{{QStringLiteral("from"), QLatin1String(from)},
-                           {QStringLiteral("to"), QJsonObject{{QStringLiteral("type"), QStringLiteral("button")},
-                                                              {QStringLiteral("code"), QLatin1String(to)}}}};
+    const auto button = [](const char *from, const char *to) {
+        return mapping(QLatin1String(from), QStringLiteral("button"), QLatin1String(to));
     };
     const QJsonObject builtinScope{{QStringLiteral("type"), QStringLiteral("builtin")}};
     m_builtins.insert(DefaultId, QJsonObject{
@@ -371,17 +393,16 @@ MockInputProfiles::MockInputProfiles(FamilyOf familyOf, AppIdOk appIdOk)
                                      {QStringLiteral("name"), QStringLiteral("Default")},
                                      {QStringLiteral("description"), QStringLiteral("Every button as it is on the controller.")},
                                      {QStringLiteral("scope"), builtinScope},
-                                     {QStringLiteral("output"), QJsonObject{{QStringLiteral("type"), QStringLiteral("xbox")}}},
-                                     {QStringLiteral("mappings"), QJsonArray()},
+                                     {QStringLiteral("mappings"), QJsonArray{button("south", "south"), button("east", "east"),
+                                                                             button("west", "west"), button("north", "north")}},
                                  });
     QJsonObject nintendo = m_builtins.value(DefaultId);
     nintendo.insert(QStringLiteral("id"), NintendoId);
     nintendo.insert(QStringLiteral("name"), QStringLiteral("Nintendo layout"));
     nintendo.insert(QStringLiteral("description"),
                     QStringLiteral("South and east, west and north swapped, as the labels sit on a Nintendo controller."));
-    nintendo.insert(QStringLiteral("inherits"), DefaultId);
-    nintendo.insert(QStringLiteral("mappings"), QJsonArray{swap("south", "east"), swap("east", "south"),
-                                                            swap("west", "north"), swap("north", "west")});
+    nintendo.insert(QStringLiteral("mappings"), QJsonArray{button("south", "east"), button("east", "south"),
+                                                            button("west", "north"), button("north", "west")});
     m_builtins.insert(NintendoId, nintendo);
 }
 
@@ -413,7 +434,7 @@ QStringList MockInputProfiles::validate(const QString &text, QJsonObject *out)
     Check c;
     c.object(o, QString(),
              {QStringLiteral("schema_version"), QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("description"),
-              QStringLiteral("scope"), QStringLiteral("inherits"), QStringLiteral("match"), QStringLiteral("output"),
+              QStringLiteral("scope"), QStringLiteral("inherits"), QStringLiteral("match"),
               QStringLiteral("mappings"), QStringLiteral("layers"), QStringLiteral("chords"), QStringLiteral("macros"),
               QStringLiteral("settings")},
              {QStringLiteral("schema_version"), QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("scope")});
@@ -428,27 +449,22 @@ QStringList MockInputProfiles::validate(const QString &text, QJsonObject *out)
     if (o.contains(QStringLiteral("scope"))) {
         const QJsonObject s = o.value(QStringLiteral("scope")).toObject();
         const QString type = s.value(QStringLiteral("type")).toString();
-        const QString key = type == QLatin1String("platform") ? QStringLiteral("platform_id")
-                            : type == QLatin1String("game")   ? QStringLiteral("game_id")
-                                                              : QString();
+        const QString key = type == QLatin1String("game") ? QStringLiteral("game_id") : QString();
         if (type != QLatin1String("builtin") && type != QLatin1String("global") && key.isEmpty()) {
-            c.err(QStringLiteral("/scope"), QStringLiteral("type is not one of builtin, global, platform, game"));
+            c.err(QStringLiteral("/scope"), QStringLiteral("type is not one of builtin, global, game"));
         } else {
             const QStringList known = key.isEmpty() ? QStringList{QStringLiteral("type")} : QStringList{QStringLiteral("type"), key};
             c.object(s, QStringLiteral("/scope"), known, known);
             if (!key.isEmpty() && s.contains(key))
-                c.pattern(s.value(key), QStringLiteral("/scope/") + key, QStringLiteral("[A-Za-z0-9][A-Za-z0-9._-]{0,254}"));
+                c.pattern(s.value(key), QStringLiteral("/scope/") + key, QStringLiteral("[A-Za-z0-9][A-Za-z0-9._:-]{0,254}"));
         }
     }
     // The service's rule (RUY-596): the "controls-" prefix names the global slots, no other scope takes it.
     if (o.value(QStringLiteral("id")).toString().startsWith(QLatin1String("controls-"))
         && o.value(QStringLiteral("scope")).toObject().value(QStringLiteral("type")).toString() != QLatin1String("global"))
         c.err(QStringLiteral("/id"), QStringLiteral("the \"controls-\" prefix is reserved for global profiles"));
-    if (o.contains(QStringLiteral("inherits"))) {
+    if (o.contains(QStringLiteral("inherits")))
         c.pattern(o.value(QStringLiteral("inherits")), QStringLiteral("/inherits"), QStringLiteral("[a-z0-9][a-z0-9._-]{0,63}"));
-        if (o.value(QStringLiteral("inherits")) == o.value(QStringLiteral("id")))
-            c.err(QStringLiteral("/inherits"), QStringLiteral("a profile cannot inherit from itself"));
-    }
     if (o.contains(QStringLiteral("match")) && c.object(o.value(QStringLiteral("match")), QStringLiteral("/match"),
                                                         {QStringLiteral("family"), QStringLiteral("device")}, {})) {
         const QJsonObject m = o.value(QStringLiteral("match")).toObject();
@@ -458,11 +474,6 @@ QStringList MockInputProfiles::validate(const QString &text, QJsonObject *out)
         if (m.contains(QStringLiteral("device")))
             c.pattern(m.value(QStringLiteral("device")), QStringLiteral("/match/device"), QStringLiteral("[a-z0-9:-]{1,64}"));
     }
-    if (o.contains(QStringLiteral("output"))
-        && c.object(o.value(QStringLiteral("output")), QStringLiteral("/output"), {QStringLiteral("type")}, {QStringLiteral("type")}))
-        c.oneOf(o.value(QStringLiteral("output")).toObject().value(QStringLiteral("type")), QStringLiteral("/output/type"),
-                {QStringLiteral("xbox"), QStringLiteral("playstation"), QStringLiteral("generic"),
-                 QStringLiteral("keyboard_mouse"), QStringLiteral("none")});
     if (o.contains(QStringLiteral("mappings")))
         c.mappings(o.value(QStringLiteral("mappings")), QStringLiteral("/mappings"));
     if (o.contains(QStringLiteral("layers")))
@@ -531,85 +542,107 @@ const QJsonObject *MockInputProfiles::profile(const QString &console, const QStr
     return it != m_builtins.constEnd() ? &it.value() : nullptr;
 }
 
-QList<QJsonObject> MockInputProfiles::chain(const QMap<QString, QJsonObject> &stored, const QString &id, QString *status,
-                                            QString *why) const
+QString MockInputProfiles::scopeOf(const QJsonObject &p)
+{
+    const QJsonObject scope = p.value(QStringLiteral("scope")).toObject();
+    const bool game = scope.value(QStringLiteral("type")).toString() == QLatin1String("game");
+    return game ? scope.value(QStringLiteral("game_id")).toString() : AllGames;
+}
+
+bool MockInputProfiles::hasControls(const QString &item) const
+{
+    if (item.startsWith(FlatpakPrefix)) {
+        const QString app = item.mid(FlatpakPrefix.size());
+        return m_appIdOk(app) && app != QLatin1String("com.valvesoftware.Steam") && !app.startsWith(ImagePrefix);
+    }
+    return matches(RomItem, item);
+}
+
+bool MockInputProfiles::running(const QString &appId, const QString &item, QStringList *scopes) const
+{
+    if (!appId.isEmpty() && !m_appIdOk(appId))
+        return false;
+    const QString app = appId.isEmpty() ? QString() : FlatpakPrefix + appId;
+    if (!item.isEmpty() && item != app
+        && (appId.isEmpty() || !(matches(RomItem, item) || matches(QStringLiteral("steam:[0-9]{1,10}"), item))))
+        return false;
+    for (const QString &scope : {item, app}) {
+        if (scopes && hasControls(scope) && !scopes->contains(scope))
+            scopes->append(scope);
+    }
+    return true;
+}
+
+QList<QJsonObject> MockInputProfiles::chain(const QList<QJsonObject> &applying) const
 {
     QList<QJsonObject> out;
-    QSet<QString> seen;
-    QString cur = id;
-    for (;;) {
-        const QJsonObject p = stored.contains(cur) ? stored.value(cur) : m_builtins.value(cur);
-        if (p.isEmpty()) {
-            *status = QStringLiteral("invalid");
-            *why = QStringLiteral("no profile \"%1\"").arg(cur);
-            return {};
-        }
-        seen.insert(cur);
+    for (const QJsonObject &p : applying) {
         out.append(p);
-        if (cur == DefaultId)
-            return out;
-        const QString next = p.value(QStringLiteral("inherits")).toString(DefaultId);
-        if (seen.contains(next)) {
-            *status = QStringLiteral("not-allowed");
-            *why = QStringLiteral("\"%1\" would inherit from itself through \"%2\"").arg(id, next);
-            return {};
-        }
-        if (out.size() > MaxLevels) {
-            *status = QStringLiteral("not-allowed");
-            *why = QStringLiteral("\"%1\" would inherit through more than %2 levels").arg(id).arg(MaxLevels);
-            return {};
-        }
-        cur = next;
+        const QString layout = p.value(QStringLiteral("inherits")).toString();
+        if (!layout.isEmpty())
+            out.append(m_builtins.value(layout));
     }
+    if (out.isEmpty() || idOf(out.constLast()) != DefaultId)
+        out.append(m_builtins.value(DefaultId));
+    return out;
 }
 
 QVariantMap MockInputProfiles::summary(const QString &console, const QJsonObject &p) const
 {
-    const Shelf shelf = m_shelves.value(console);
-    QString status;
-    QString why;
-    const QString id = p.value(QStringLiteral("id")).toString();
-    QList<QJsonObject> own = chain(shelf.profiles, id, &status, &why);
-    QStringList ids;
-    for (const QJsonObject &c : own)
-        ids.append(c.value(QStringLiteral("id")).toString());
-    std::reverse(own.begin(), own.end());
-    const Resolved resolved = merge(own);
-    QList<QJsonObject> parentChain = own;
-    if (!parentChain.isEmpty())
-        parentChain.removeLast();
-    const Resolved parent = merge(parentChain);
-    const Resolved base;
-    const bool builtin = p.value(QStringLiteral("scope")).toObject().value(QStringLiteral("type")).toString() == QLatin1String("builtin");
-    const QJsonObject m = p.value(QStringLiteral("match")).toObject();
+    const QString id = idOf(p);
     const QJsonObject scope = p.value(QStringLiteral("scope")).toObject();
     const QString scopeType = scope.value(QStringLiteral("type")).toString();
-    const QString scopeId = scope.value(scopeType == QLatin1String("platform") ? QStringLiteral("platform_id") : QStringLiteral("game_id")).toString();
-    return {
+    const bool builtin = scopeType == QLatin1String("builtin");
+    const QString inherits = p.value(QStringLiteral("inherits")).toString();
+    const QString layout = builtin ? id : inherits;
+    const QJsonObject m = p.value(QStringLiteral("match")).toObject();
+    QVariantMap row{
         {QStringLiteral("id"), id},
         {QStringLiteral("name"), p.value(QStringLiteral("name")).toString()},
         {QStringLiteral("scope"), scopeType},
-        {QStringLiteral("scope_id"), scopeId},
-        {QStringLiteral("inherits"), p.value(QStringLiteral("inherits")).toString()},
+        {QStringLiteral("scope_id"), scope.value(QStringLiteral("game_id")).toString()},
+        {QStringLiteral("inherits"), inherits},
         {QStringLiteral("builtin"), builtin},
-        {QStringLiteral("assigned"), shelf.global.value(slotOf(p)) == id},
-        {QStringLiteral("global_slot"), slotOf(p)},
+        {QStringLiteral("assigned"), m_shelves.value(console).assigned.value({scopeOf(p), slotOf(p)}) == id},
+        {QStringLiteral("slot"), slotOf(p)},
         {QStringLiteral("match_family"), m.value(QStringLiteral("family")).toString()},
         {QStringLiteral("match_device"), m.value(QStringLiteral("device")).toString()},
-        {QStringLiteral("layout"), ids.contains(NintendoId) ? QStringLiteral("nintendo") : QStringLiteral("standard")},
-        {QStringLiteral("remapped"), uint(resolved.buttonsDiffering(parent))},
-        {QStringLiteral("left_stick_changed"), resolved.left != stickDefaults()},
-        {QStringLiteral("right_stick_changed"), resolved.right != stickDefaults()},
-        {QStringLiteral("changed"), resolved.routes() != base.routes() || resolved.left != stickDefaults()
-                                        || resolved.right != stickDefaults() || resolved.triggerThreshold != 0},
     };
+    if (scopeType == QLatin1String("game")) {
+        // What lies below differs per pad and player: what the profile itself holds counts.
+        const QJsonObject settings = p.value(QStringLiteral("settings")).toObject();
+        const bool left = !settings.value(QStringLiteral("left_stick")).toObject().isEmpty();
+        const bool right = !settings.value(QStringLiteral("right_stick")).toObject().isEmpty();
+        QSet<QString> inputs;
+        for (const QJsonValue &one : p.value(QStringLiteral("mappings")).toArray())
+            inputs.insert(inputKey(one.toObject().value(QStringLiteral("from"))));
+        bool changed = !layout.isEmpty() || !inputs.isEmpty() || left || right;
+        for (const QString &k : settings.keys())
+            changed = changed || !settings.value(k).isObject();
+        row.insert(QStringLiteral("layout"), layout.isEmpty() ? QString() : layoutName(layout));
+        row.insert(QStringLiteral("remapped"), uint(inputs.size()));
+        row.insert(QStringLiteral("left_stick_changed"), left);
+        row.insert(QStringLiteral("right_stick_changed"), right);
+        row.insert(QStringLiteral("changed"), changed);
+        return row;
+    }
+    const Resolved resolved = merge(chain({p}));
+    const Resolved under = !builtin && !layout.isEmpty() ? merge(chain({m_builtins.value(layout)})) : Resolved();
+    row.insert(QStringLiteral("layout"), layoutName(layout));
+    row.insert(QStringLiteral("remapped"), uint(resolved.buttonsDiffering(under)));
+    row.insert(QStringLiteral("left_stick_changed"), resolved.left != stickDefaults());
+    row.insert(QStringLiteral("right_stick_changed"), resolved.right != stickDefaults());
+    row.insert(QStringLiteral("changed"), resolved.routes() != Resolved().routes() || resolved.left != stickDefaults()
+                                              || resolved.right != stickDefaults() || resolved.triggerThreshold != 0);
+    return row;
 }
 
-QString MockInputProfiles::applying(const QString &console, const QString &family, const QString &device) const
+const QJsonObject *MockInputProfiles::applying(const QString &console, const QString &scope, const QString &family,
+                                               const QString &device) const
 {
     // Its device's slot, else its family's, else all controllers' (a slot's profile counts while
-    // its match names that slot and fits the pad), else the default.
-    const QMap<QString, QString> global = m_shelves.value(console).global;
+    // it is for that scope and slot and fits the pad).
+    const QMap<Place, QString> assigned = m_shelves.value(console).assigned;
     QStringList order;
     if (!device.isEmpty())
         order.append(QStringLiteral("device:") + device);
@@ -617,17 +650,17 @@ QString MockInputProfiles::applying(const QString &console, const QString &famil
         order.append(QStringLiteral("family:") + family);
     order.append(QString());
     for (const QString &slot : order) {
-        const QString id = global.value(slot);
+        const QString id = assigned.value({scope, slot});
         const QJsonObject *p = id.isEmpty() ? nullptr : profile(console, id);
-        if (!p || slotOf(*p) != slot)
+        if (!p || slotOf(*p) != slot || scopeOf(*p) != scope)
             continue;
         const QJsonObject m = p->value(QStringLiteral("match")).toObject();
         const bool fits = (!m.contains(QStringLiteral("family")) || m.value(QStringLiteral("family")).toString() == family)
                           && (!m.contains(QStringLiteral("device")) || m.value(QStringLiteral("device")).toString() == device);
         if (fits)
-            return id;
+            return p;
     }
-    return DefaultId;
+    return nullptr;
 }
 
 QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &args, QString *changed)
@@ -700,26 +733,17 @@ QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &ar
         if (p.value(QStringLiteral("scope")).toObject().value(QStringLiteral("type")).toString() == QLatin1String("builtin"))
             return refuse(QStringLiteral("not-allowed"), id, QStringLiteral("/scope: only the console has built-in profiles"));
         if (!shelf.profiles.contains(id) && shelf.profiles.size() >= MaxProfiles)
-            return refuse(QStringLiteral("not-allowed"), id, QStringLiteral("/: at most %1 profiles per console profile").arg(MaxProfiles));
+            return refuse(QStringLiteral("full"), id, QStringLiteral("/: at most %1 profiles per console profile").arg(MaxProfiles));
         const QString parent = p.value(QStringLiteral("inherits")).toString();
-        if (!parent.isEmpty() && !profile(console, parent))
-            return refuse(QStringLiteral("invalid"), id, QStringLiteral("/inherits: no profile \"%1\"").arg(parent));
-        QMap<QString, QJsonObject> trial = shelf.profiles;
-        trial.insert(id, p);
-        for (const QString &other : trial.keys()) {
-            QString status;
-            QString why;
-            if (chain(trial, other, &status, &why).isEmpty())
-                return refuse(status, id, QStringLiteral("/inherits: ") + why);
-        }
+        if (!parent.isEmpty() && !m_builtins.contains(parent))
+            return refuse(QStringLiteral("invalid"), id, QStringLiteral("/inherits: no built-in profile \"%1\"").arg(parent));
+        const Place own{scopeOf(p), slotOf(p)};
+        if (own.first != AllGames && !hasControls(own.first))
+            return refuse(QStringLiteral("invalid"), id,
+                          QStringLiteral("/scope/game_id: \"%1\" is no game with controls of its own").arg(own.first));
         shelf.profiles.insert(id, p);
-        // A match that names another slot takes the profile out of its old one.
-        for (auto it = shelf.global.begin(); it != shelf.global.end();) {
-            if (it.value() == id && it.key() != slotOf(p))
-                it = shelf.global.erase(it);
-            else
-                ++it;
-        }
+        // A scope or match that names another place takes the profile out of its old one.
+        shelf.assigned.removeIf([&](const auto &it) { return it.value() == id && it.key() != own; });
         *changed = console;
         m_stored.insert(console);
         return answer(QStringLiteral("ok"), {{QStringLiteral("profile_id"), id}, {QStringLiteral("errors"), QStringList()}});
@@ -730,51 +754,45 @@ QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &ar
             return answer(QStringLiteral("not-allowed"));
         if (!shelf.profiles.contains(id))
             return answer(QStringLiteral("unknown-profile"));
-        const QJsonValue grand = shelf.profiles.value(id).value(QStringLiteral("inherits"));
-        for (auto it = shelf.profiles.begin(); it != shelf.profiles.end(); ++it) {
-            if (it->value(QStringLiteral("inherits")).toString() != id)
-                continue;
-            if (grand.isUndefined())
-                it->remove(QStringLiteral("inherits"));
-            else
-                it->insert(QStringLiteral("inherits"), grand);
-        }
-        for (auto it = shelf.global.begin(); it != shelf.global.end();) {
-            if (it.value() == id)
-                it = shelf.global.erase(it);
-            else
-                ++it;
-        }
+        shelf.assigned.removeIf([&](const auto &it) { return it.value() == id; });
         shelf.profiles.remove(id);
         *changed = console;
         return answer(QStringLiteral("ok"));
     }
     if (method == QLatin1String("AssignProfile")) {
         const QString id = args.value(QStringLiteral("profile_id")).toString();
-        const QString slot = args.value(QStringLiteral("scope_id")).toString();
-        if (args.value(QStringLiteral("scope")).toString() != QLatin1String("global") || !validSlot(slot))
+        const Place place{args.value(QStringLiteral("scope")).toString(), args.value(QStringLiteral("scope_id")).toString()};
+        if ((place.first != AllGames && !hasControls(place.first)) || !validSlot(place.second))
             return answer(QStringLiteral("invalid"));
         if (!id.isEmpty()) {
             const QJsonObject *p = profile(console, id);
             if (!p)
                 return answer(QStringLiteral("unknown-profile"));
-            const QString type = p->value(QStringLiteral("scope")).toObject().value(QStringLiteral("type")).toString();
-            if (type != QLatin1String("builtin") && type != QLatin1String("global"))
+            if (Place{scopeOf(*p), slotOf(*p)} != place)
                 return answer(QStringLiteral("invalid"));
-            if (slotOf(*p) != slot)
-                return answer(QStringLiteral("invalid"));
-            shelf.global.insert(slot, id);
+            shelf.assigned.insert(place, id);
         } else {
-            shelf.global.remove(slot);
+            shelf.assigned.remove(place);
         }
         *changed = console;
         m_stored.insert(console); // the assignments file
         return answer(QStringLiteral("ok"));
     }
+    if (method == QLatin1String("ForgetItemControls")) {
+        const QString item = args.value(QStringLiteral("item")).toString();
+        if (!hasControls(item) && !matches(QStringLiteral("flatpak:.+|steam:[0-9]{1,10}"), item))
+            return answer(QStringLiteral("invalid"));
+        const auto gone = shelf.assigned.removeIf([&](const auto &it) { return it.key().first == item; })
+                          + shelf.profiles.removeIf([&](const auto &it) { return scopeOf(it.value()) == item; });
+        if (gone > 0)
+            *changed = console;
+        return answer(QStringLiteral("ok"));
+    }
     if (method == QLatin1String("GetEffectiveProfile")) {
         const QVariantMap empty{{QStringLiteral("json"), QString()}, {QStringLiteral("chain"), QStringList()}};
         const QString appId = args.value(QStringLiteral("app_id")).toString();
-        if (!appId.isEmpty() && !m_appIdOk(appId))
+        QStringList scopes;
+        if (!running(appId, args.value(QStringLiteral("item")).toString(), &scopes))
             return answer(QStringLiteral("invalid"), empty);
         const QString device = args.value(QStringLiteral("device_id")).toString();
         QString family;
@@ -783,27 +801,50 @@ QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &ar
             if (family.isNull())
                 return answer(QStringLiteral("unknown-device"), empty);
         }
-        const QString id = applying(console, family, device);
-        QString status;
-        QString why;
-        QList<QJsonObject> links = chain(shelf.profiles, id, &status, &why);
+        QList<QJsonObject> applies;
+        // An app of the image runs the default mapping, whatever is assigned.
+        if (!appId.startsWith(ImagePrefix)) {
+            const QString lead = m_leadOf(console);
+            for (const QString &scope : std::as_const(scopes)) {
+                if (const QJsonObject *p = lead.isNull() ? applying(console, scope, family, device) : applying(lead, scope, family, {}))
+                    applies.append(*p);
+            }
+            if (const QJsonObject *p = applying(console, AllGames, family, device))
+                applies.append(*p);
+        }
+        const QList<QJsonObject> links = chain(applies);
         QStringList ids;
-        for (const QJsonObject &c : links)
-            ids.append(c.value(QStringLiteral("id")).toString());
-        QJsonObject flat = links.isEmpty() ? QJsonObject() : links.constFirst();
-        std::reverse(links.begin(), links.end());
+        QString layout;
+        for (const QJsonObject &c : links) {
+            ids.append(idOf(c));
+            if (layout.isEmpty() && m_builtins.contains(idOf(c)))
+                layout = idOf(c);
+        }
+        // Complete, as the service writes it: the same controls on any console.
         const Resolved r = merge(links);
-        flat.remove(QStringLiteral("inherits"));
+        QMap<QString, QJsonObject> all;
+        for (const QString &b : padButtons())
+            all.insert(b, mapping(b, QStringLiteral("button"), b));
+        for (const QString &a : axes())
+            all.insert(a, mapping(a, QStringLiteral("axis"), a));
+        all.insert(r.mappings);
         QJsonArray mappings;
-        for (const QJsonObject &m : r.order)
+        for (const QJsonObject &m : std::as_const(all))
             mappings.append(m);
-        flat.insert(QStringLiteral("mappings"), mappings);
         QJsonObject settings = r.other;
         settings.insert(QStringLiteral("left_stick"), r.left);
         settings.insert(QStringLiteral("right_stick"), r.right);
         settings.insert(QStringLiteral("trigger_threshold"), r.triggerThreshold);
-        flat.insert(QStringLiteral("settings"), settings);
-        return answer(QStringLiteral("ok"), {{QStringLiteral("json"), QString::fromUtf8(QJsonDocument(flat).toJson(QJsonDocument::Indented))},
+        QJsonObject document = links.constFirst();
+        QJsonObject match = document.value(QStringLiteral("match")).toObject();
+        match.remove(QStringLiteral("device"));
+        document.remove(QStringLiteral("match"));
+        if (!match.isEmpty())
+            document.insert(QStringLiteral("match"), match);
+        document.insert(QStringLiteral("inherits"), layout);
+        document.insert(QStringLiteral("mappings"), mappings);
+        document.insert(QStringLiteral("settings"), settings);
+        return answer(QStringLiteral("ok"), {{QStringLiteral("json"), QString::fromUtf8(QJsonDocument(document).toJson(QJsonDocument::Indented))},
                                              {QStringLiteral("chain"), ids}});
     }
     return failedReply({});

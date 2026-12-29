@@ -134,7 +134,7 @@
 # `check` runs the first four, then `caps` and `profiles`. `profiles` (RUY-42) checks the controller
 # profiles over busctl: the built-ins, validation (a bad file, 64 KiB + 1), storage in
 # /var/lib/ruya-input/profiles/<profile>/ (0700 / 0600, ruya-input's, unreadable to the profile
-# user), a restart keeps them, the bus policy; `check`'s probe also remaps South to East on a live
+# user), a restart keeps them, a game's controls over its emulator's (RUY-2452), the bus policy; `check`'s probe also remaps South to East on a live
 # virtual pad and reads East (the remap changes the virtual pad's output). `caps` (RUY-39 / T-368) lists the probe's uinput pad through ListDevices and
 # checks its GetCapabilities descriptor (an unknown model: what the kernel shows, nothing inferred) and
 # that StartTest answers; a test that busctl starts ends at once with reason "caller" (busctl leaves
@@ -241,7 +241,7 @@ unit_check() {
     else
         ok "a call from nobody is refused"
     fi
-    if out="$(runuser -u "ruya-$me" -- busctl --system call "$svc" "$path" "$ifc" SetRoute sssss app x org.x.Y "$me" xbox 2>&1)"; then
+    if out="$(runuser -u "ruya-$me" -- busctl --system call "$svc" "$path" "$ifc" SetRoute ssssss app x org.x.Y flatpak:org.x.Y "$me" xbox 2>&1)"; then
         bad "a profile user could call SetRoute: $out"
     else
         ok "a call from the profile user ruya-$me is refused"
@@ -370,18 +370,60 @@ profiles_check() {
     out="$(busctl --system call "$svc" "$path" "$ifc" DeleteProfile ss "$me" nintendo 2>&1)"
     case "$out" in *'"not-allowed"'*) ok "DeleteProfile of a built-in: not-allowed" ;; *) bad "DeleteProfile nintendo: $out" ;; esac
     out="$(busctl --system call "$svc" "$path" "$ifc" SaveProfile ss "$me" '{"schema_version":1,"id":"vm-check-orphan","name":"O","scope":{"type":"global"},"inherits":"ghost"}' 2>&1)"
-    case "$out" in *'"invalid"'*'no profile'*) ok "SaveProfile with a parent that does not exist: invalid" ;; *) bad "SaveProfile orphan: $out" ;; esac
+    case "$out" in *'"invalid"'*'no built-in profile'*) ok "SaveProfile with a layout that is no built-in: invalid" ;; *) bad "SaveProfile orphan: $out" ;; esac
+    game_controls_save
     systemctl restart ruya-inputd
     sleep 1
+    game_controls_check
     out="$(busctl --system call "$svc" "$path" "$ifc" ListProfiles s "$me" 2>&1)"
     case "$out" in *'"vm-check-keep"'*) ok "the profile survives a restart of the service" ;; *) bad "after the restart: $out" ;; esac
-    out="$(busctl --system call "$svc" "$path" "$ifc" GetEffectiveProfile sss "$me" "" "" 2>&1)"
+    out="$(busctl --system call "$svc" "$path" "$ifc" GetEffectiveProfile ssss "$me" "" "" "" 2>&1)"
     case "$out" in *'"ok"'*'inner_deadzone'*) ok "GetEffectiveProfile answers the merged profile" ;; *) bad "GetEffectiveProfile: ${out:0:200}" ;; esac
     out="$(runuser -u nobody -- busctl --system call "$svc" "$path" "$ifc" ListProfiles s "$me" 2>&1)" && bad "nobody could call ListProfiles: $out" || ok "nobody cannot call ListProfiles"
     out="$(busctl --system call "$svc" "$path" "$ifc" DeleteProfile ss "$me" vm-check-keep 2>&1)"
     case "$out" in *'"ok"'*) ok "DeleteProfile: ok" ;; *) bad "DeleteProfile: $out" ;; esac
     [ ! -e "$file" ] && ok "the file is gone" || bad "$file is still there"
 }
+
+# --- game controls begin (test-vm-checks.sh runs this block)
+# Controls for one game (RUY-2452, 06 section 7.1), over busctl: a ROM's profile over its emulator's, assigned to the
+# item (game_controls_save), kept over a restart and gone with ForgetItemControls (game_controls_check). On a live pad:
+# `check` (vm-input-probe.py).
+game_app=${fixture_ns}.Emu
+game_rom=rom:0123456789abcdef0123456789abcdef
+input1() { busctl --system call "$svc" "$path" "$ifc" "$@" 2>&1; }
+game_controls_save() {
+    echo "--- controls for one game (RUY-2452)"
+    local out id item
+    for id in vm-check-emu vm-check-rom; do
+        item="$game_rom"; [ "$id" = vm-check-emu ] && item="flatpak:$game_app"
+        out="$(input1 SaveProfile ss "$me" '{"schema_version":1,"id":"'"$id"'","name":"VM check","scope":{"type":"game","game_id":"'"$item"'"}}')"
+        case "$out" in *'"ok" "'"$id"'"'*) ok "SaveProfile for $item: ok" ;; *) bad "SaveProfile for $item: $out" ;; esac
+        out="$(input1 AssignProfile ssss "$me" "$item" "" "$id")"
+        [ "$out" = 's "ok"' ] && ok "AssignProfile to $item: ok" || bad "AssignProfile to $item: $out"
+    done
+    out="$(input1 AssignProfile ssss "$me" steam:70 "" "")"
+    [ "$out" = 's "invalid"' ] && ok "AssignProfile to a Steam game: invalid" || bad "AssignProfile to a Steam game: $out"
+}
+# The profiles a pad gets in the game, the game's first: what GetEffectiveProfile answers after the document.
+game_chain() { local out; out="$(input1 GetEffectiveProfile ssss "$me" "" "$game_app" "$game_rom")"; echo "${out##*\}\"}"; }
+game_controls_check() {
+    local out dir="${INPUT_STATE_DIR:-/var/lib/ruya-input}/profiles/$me"
+    out="$(game_chain)"
+    case "$out" in *'"vm-check-rom" "vm-check-emu" '*) ok "after the restart the game's controls stand on its emulator's" ;; *) bad "the game's chain after the restart: $out" ;; esac
+    out="$(input1 ForgetItemControls ss "$me" "$game_rom")"
+    [ "$out" = 's "ok"' ] && ok "ForgetItemControls: ok" || bad "ForgetItemControls: $out"
+    out="$(game_chain)"
+    case "$out" in
+    *vm-check-rom*) bad "the game's controls are still in force: $out" ;;
+    *'"vm-check-emu" '*) ok "the game has its emulator's controls again" ;;
+    *) bad "the emulator's controls went with the game's: $out" ;;
+    esac
+    input1 ForgetItemControls ss "$me" "flatpak:$game_app" >/dev/null
+    out="$(ls "$dir" | grep -E '^vm-check-(emu|rom)' | tr '\n' ' ')"
+    [ -z "$out" ] && ok "no file of the two is left" || bad "files are left in $dir: $out"
+}
+# --- game controls end
 
 # StoredConsoleProfiles' reply ('sas "ok" <n> "<id>" ...'): "ok", only profile ids, and <id> present or absent.
 stored_check() { # <reply> <id> <present|absent>

@@ -21,8 +21,9 @@ const QList<InputProfileMethod> &methods()
          {QStringLiteral("profile"), QStringLiteral("scope"), QStringLiteral("scope_id"), QStringLiteral("profile_id")},
          {QStringLiteral("status")}},
         {QStringLiteral("GetEffectiveProfile"),
-         {QStringLiteral("profile"), QStringLiteral("device_id"), QStringLiteral("app_id")},
+         {QStringLiteral("profile"), QStringLiteral("device_id"), QStringLiteral("app_id"), QStringLiteral("item")},
          {QStringLiteral("status"), QStringLiteral("json"), QStringLiteral("chain")}},
+        {QStringLiteral("ForgetItemControls"), {QStringLiteral("profile"), QStringLiteral("item")}, {QStringLiteral("status")}},
         // A console profile that goes takes its controller profiles with it, and the start sweep's
         // list of the console profiles that have any (RUY-468).
         {QStringLiteral("ForgetConsoleProfile"), {QStringLiteral("profile")}, {QStringLiteral("status")}},

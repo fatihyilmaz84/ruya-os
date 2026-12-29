@@ -117,12 +117,13 @@ class Console:
 
     def set_route(self, route, instance, app, pads):
         p = self.probe
-        return self.bus.call(p.SVC, p.PATH, p.IFC, "SetRoute", [route, instance, app, self.profile, pads])
+        item = p.VM_CHECK_ITEM if app else ""
+        return self.bus.call(p.SVC, p.PATH, p.IFC, "SetRoute", [route, instance, app, item, self.profile, pads])
 
     def prepare(self, pads):
         """The answer to PreparePads for the check's app, and after how many seconds."""
         p, start = self.probe, time.monotonic()
-        said = self.bus.call(p.SVC, p.PATH, p.IFC, "PreparePads", [p.VM_CHECK_APP, self.profile, pads])
+        said = self.bus.call(p.SVC, p.PATH, p.IFC, "PreparePads", [p.VM_CHECK_APP, p.VM_CHECK_ITEM, self.profile, pads])
         return said, time.monotonic() - start
 
     def route(self, route, run=MATCHED):
