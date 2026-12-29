@@ -155,33 +155,35 @@ fn person_name(given: &str, min: usize, max: usize) -> Option<String> {
             )
             && !shows_nothing(c)
     });
-    let seen = name.is_empty() || !name.chars().all(joins_emoji);
+    let seen = name.is_empty() || !name.chars().all(|c| is_joiner(c) || c.is_whitespace());
     (fits && plain && seen).then(|| name.to_owned())
 }
 
-/// The zero-width joiner and the two variation selectors that choose a text or an emoji picture.
-fn joins_emoji(c: char) -> bool {
-    matches!(c, '\u{200d}' | '\u{fe0e}' | '\u{fe0f}')
+/// The zero-width non-joiner (Persian spells with it), the zero-width joiner and the two variation
+/// selectors that choose a text or an emoji picture: they shape what stands next to them.
+fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe0e}' | '\u{fe0f}')
 }
 
 /// A character without a picture that is no space to Unicode either: two names that differ in it look
 /// the same, and one made of it looks empty. (Unicode's Default_Ignorable_Code_Point without
-/// `joins_emoji`, and the blank Braille pattern.)
+/// `is_joiner`, and the blank Braille pattern.)
 fn shows_nothing(c: char) -> bool {
     matches!(c,
         '\u{00ad}' | '\u{034f}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
-        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200c}' | '\u{2060}'..='\u{206f}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}' | '\u{2060}'..='\u{206f}'
         | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0d}' | '\u{feff}' | '\u{ffa0}'
         | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}'
         | '\u{e0000}'..='\u{e0fff}')
 }
 
-/// What two names that differ in case only (or in what joins an emoji, which nobody sees between
-/// letters) have in common. The console speaks Turkish too, where i
-/// has a dotted and a dotless capital: all four are one letter here.
+/// What two names that differ in case only (or in joiners, which do not make a name another) have in
+/// common. The console speaks Turkish too, where i has a dotted and a dotless capital: all four are
+/// one letter here.
 fn caseless(name: &str) -> String {
-    name.chars()
-        .filter(|c| !joins_emoji(*c))
+    let seen: String = name.chars().filter(|c| !is_joiner(*c)).collect();
+    seen.trim()
+        .chars()
         .flat_map(char::to_uppercase)
         .map(|c| if c == 'İ' { 'I' } else { c })
         .flat_map(char::to_lowercase)
@@ -1211,7 +1213,6 @@ mod tests {
             "a\u{2029}b",
             "a\u{ad}b",
             "a\u{200b}b",
-            "a\u{200c}b",
             "a\u{2060}b",
             "a\u{feff}b",
             "a\u{ffa0}b",
@@ -1220,6 +1221,8 @@ mod tests {
             "\u{2800}",
             "\u{200d}",
             "\u{200d}\u{fe0f}",
+            "\u{200c}",
+            "\u{200c} \u{200d}",
         ];
         for (key, max) in [("name", 32), ("player_name", 16)] {
             for bad in bad {
@@ -1241,10 +1244,14 @@ mod tests {
             assert_eq!(svc.update("p2", &[("player_name", empty)]), Status::Ok);
         }
         assert_eq!(svc.profile("p2").player_name, "", "never the name instead");
-        // An emoji keeps what joins it: a farmer, a red heart.
-        for emoji in ["\u{1f469}\u{200d}\u{1f33e}", "Ada \u{2764}\u{fe0f}"] {
-            assert_eq!(svc.update("p2", &[("name", emoji)]), Status::Ok);
-            assert_eq!(svc.profile("p2").name, emoji);
+        // A name keeps what shapes it: a farmer, a red heart, a Persian word with its non-joiner.
+        for joined in [
+            "\u{1f469}\u{200d}\u{1f33e}",
+            "Ada \u{2764}\u{fe0f}",
+            "\u{645}\u{6cc}\u{200c}\u{646}\u{627}",
+        ] {
+            assert_eq!(svc.update("p2", &[("name", joined)]), Status::Ok);
+            assert_eq!(svc.profile("p2").name, joined);
         }
     }
 
@@ -1259,6 +1266,8 @@ mod tests {
             "ışık ünal",
             " İşik ünal ",
             "Işık\u{200d} Ünal",
+            "Işık\u{200c} Ünal",
+            "Işık Ünal \u{200c}",
         ] {
             assert_eq!(
                 svc.update("p2", &[("name", same)]),

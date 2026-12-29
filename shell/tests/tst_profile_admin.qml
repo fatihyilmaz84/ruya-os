@@ -380,7 +380,7 @@ Item {
             for (const key of ["name", "player_name"]) {
                 const max = key === "name" ? 32 : 16
                 for (const bad of ["a\tb", "a\u202eb", "a\u2066b", "a\u200fb", "a\u061cb", "a\u2028b", "a\u2029b",
-                                   "a\u200bb", "a\u2060b", "a\ufeffb", "\u3164", "\u2800", "\u200d", "x".repeat(max + 1)])
+                                   "a\u200bb", "a\u2060b", "a\ufeffb", "\u3164", "\u2800", "\u200d", "\u200c", "\u200c \u200d", "x".repeat(max + 1)])
                     refused("p2", { [key]: bad }, "invalid")
                 compare(update("p2", { [key]: " " + "x".repeat(max) + " " }), "ok")
             }
@@ -389,8 +389,10 @@ Item {
             tryVerify(() => person("p2").playerName === "", 1000, "none, and never the name instead")
 
             compare(update("p2", { name: "\u{1f469}\u200d\u{1f33e}" }), "ok", "an emoji keeps its joiner")
+            compare(update("p2", { name: "\u0645\u06cc\u200c\u0646\u0627" }), "ok", "a Persian name keeps its non-joiner")
+            tryVerify(() => person("p2").name === "\u0645\u06cc\u200c\u0646\u0627")
             compare(update("p1", { name: "Işık" }), "ok")
-            for (const same of ["Işık", "IŞIK", "ışık", " İşik ", "Işık\u200d"]) {
+            for (const same of ["Işık", "IŞIK", "ışık", " İşik ", "Işık\u200d", "Işık\u200c", "Işık \u200c"]) {
                 refused("p2", { name: same }, "name-taken")
                 compare(create("p1", "1234", same, "standard", "")[0], "name-taken")
             }
