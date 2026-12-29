@@ -74,7 +74,7 @@ use crate::accounts::Accounts;
 use crate::acl;
 use crate::activity::ActivityGate;
 use crate::battery::Reading;
-use crate::book::{Book, Ended, Loaded, ProfileStore, SaveAnswer, Summary};
+use crate::book::{Book, Ended, Loaded, ProfileStore, SaveAnswer, Summary, Whose};
 use crate::caps::{self, Capability};
 use crate::dualsense::{self, Address, Clock, Motors, NodePart};
 use crate::engine::Engine;
@@ -85,6 +85,7 @@ use crate::pad::{
     diff, OutEvent, PadAxis, PadButton, PadChoice, PadInput, PadKind, PadState, Rumble, TestEvent,
     ALL_AXES, PAD_PHYS_PREFIX, STICK_MAX, STICK_MIN, TRIGGER_MAX,
 };
+use crate::place::Running;
 use crate::seats::{Joined, Player, Seats, SEATS};
 use crate::sensors::{Beat, Sensors};
 use crate::udev::UdevEvent;
@@ -2967,7 +2968,8 @@ impl<B: Backend> Router<B> {
         if self.owner.as_ref().is_some_and(|o| o.kit_ui) {
             return Engine::default();
         }
-        self.book.engine_for(player, family, pad_id)
+        self.book
+            .engine_for(Whose::own(player), &Running::default(), family, pad_id)
     }
 
     /// The pad's recorded owner, "" when none or when it is no longer a (non-guest) profile account.
@@ -3158,7 +3160,7 @@ impl<B: Backend> Router<B> {
         }
     }
 
-    /// `Input1.AssignProfile` (the global scope; platform and game are RUY-43).
+    /// `Input1.AssignProfile`: for all games, or for one item (`Level::parse`).
     pub fn assign_profile(
         &mut self,
         profile: &str,
@@ -3186,21 +3188,48 @@ impl<B: Backend> Router<B> {
         status
     }
 
-    /// `Input1.GetEffectiveProfile`: what applies to a connected pad (`device_id`, or "" for a
-    /// pad that no `match` names) in `app_id` ("" or an app id; game and platform profiles are
-    /// RUY-43, so today it changes the answer only for a first-party app: `default`, RUY-1789).
+    /// `Input1.ForgetItemControls`: the controls of one item go, for every slot. One `ProfilesChanged`
+    /// when there was something.
+    pub fn forget_item_controls(&mut self, profile: &str, item: &str) -> Status {
+        if !self.console_ok(profile) {
+            return Status::UnknownProfile;
+        }
+        if ruya_ids::parse_item(item).is_none() {
+            return Status::Invalid;
+        }
+        let (status, changed) = self.book.forget_item(profile, item);
+        self.drain_book();
+        if changed {
+            self.journal(format!("ruya-{profile}'s controls for {item} removed"));
+            self.profiles_changed(profile);
+        }
+        status
+    }
+
+    /// Whose controls of a game `player` has when it is a guest: the signed-in profile's (06 §7.1).
+    /// `None` for everybody else, who have their own.
+    pub fn guest_of(&self, player: &str) -> Option<&str> {
+        let guest = self.accounts.account(player).is_some_and(|a| a.guest);
+        (guest && self.profile != player).then_some(self.profile.as_str())
+    }
+
+    /// `Input1.GetEffectiveProfile`: what applies to a connected pad (`device_id`, or "" for a pad that
+    /// no `match` names) in the game `item` of `app_id`; `item` "" is what a game of that app stands
+    /// on, both "" all games.
     pub fn effective_profile(
         &self,
         profile: &str,
         device_id: &str,
         app_id: &str,
+        item: &str,
     ) -> (Status, String, Vec<String>) {
         if !self.console_ok(profile) {
             return (Status::UnknownProfile, String::new(), Vec::new());
         }
-        if !app_id.is_empty() && !valid_session_app_id(app_id) {
+        let app_ok = app_id.is_empty() || valid_session_app_id(app_id);
+        let Some(running) = Running::of(app_id, item).filter(|_| app_ok) else {
             return (Status::Invalid, String::new(), Vec::new());
-        }
+        };
         let family = if device_id.is_empty() {
             String::new()
         } else {
@@ -3214,7 +3243,11 @@ impl<B: Backend> Router<B> {
         let out = if is_kit_app(app_id) {
             self.book.effective_default(profile)
         } else {
-            self.book.effective(profile, &family, device_id)
+            let whose = Whose {
+                player: profile,
+                guest_of: self.guest_of(profile),
+            };
+            self.book.effective(whose, &running, &family, device_id)
         };
         match out {
             Ok((json, chain)) => (Status::Ok, json, chain),
@@ -7473,24 +7506,31 @@ mod tests {
     fn the_effective_profile_of_a_kit_app_is_the_default_one() {
         let mut r = router();
         r.add_pad(pad("a"), t0());
-        let default = r.effective_profile("p1", "a", "");
+        let default = r.effective_profile("p1", "a", "", "");
         assert_eq!(
             (default.0, default.2.as_slice()),
             (Status::Ok, ["default".to_owned()].as_slice())
         );
         assign_all(&mut r, "", "nintendo");
-        let nintendo = r.effective_profile("p1", "a", "");
+        let nintendo = r.effective_profile("p1", "a", "", "");
         assert_eq!(nintendo.2, ["nintendo", "default"]);
-        assert_eq!(r.effective_profile("p1", "a", STK), nintendo, "a game's");
         assert_eq!(
-            r.effective_profile("p1", "a", KIT),
+            r.effective_profile("p1", "a", STK, ""),
+            nintendo,
+            "a game's"
+        );
+        assert_eq!(
+            r.effective_profile("p1", "a", KIT, ""),
             default,
             "the kit app's"
         );
-        assert_eq!(r.effective_profile("p1", "", KIT), default, "any pad");
-        assert_eq!(r.effective_profile("p1", "b", KIT).0, Status::UnknownDevice);
+        assert_eq!(r.effective_profile("p1", "", KIT, ""), default, "any pad");
         assert_eq!(
-            r.effective_profile("p9", "a", KIT).0,
+            r.effective_profile("p1", "b", KIT, "").0,
+            Status::UnknownDevice
+        );
+        assert_eq!(
+            r.effective_profile("p9", "a", KIT, "").0,
             Status::UnknownProfile
         );
     }
@@ -7674,7 +7714,10 @@ mod tests {
             r.assign_profile("p9", "global", "", "default"),
             Status::UnknownProfile
         );
-        assert_eq!(r.effective_profile("p9", "", "").0, Status::UnknownProfile);
+        assert_eq!(
+            r.effective_profile("p9", "", "", "").0,
+            Status::UnknownProfile
+        );
         assert_eq!(r.list_profiles("p1").0, Status::Ok);
         assert_eq!(r.get_profile("p1", "nope").0, Status::UnknownProfile);
         assert!(profiles_changed(&mut r).is_empty(), "nothing changed");
@@ -7698,7 +7741,7 @@ mod tests {
             r.assign_profile("p1", "global", "family:playstation", "swap"),
             Status::Ok
         );
-        let (status, json, chain) = r.effective_profile("p1", "a", "");
+        let (status, json, chain) = r.effective_profile("p1", "a", "", "");
         assert_eq!(
             (status, chain.as_slice()),
             (
@@ -7708,16 +7751,80 @@ mod tests {
         );
         assert!(json.contains("\"east\""));
         assert_eq!(
-            r.effective_profile("p1", "", "").2,
+            r.effective_profile("p1", "", "", "").2,
             ["default"],
             "no family: the match does not fit"
         );
-        assert_eq!(r.effective_profile("p1", "b", "").0, Status::UnknownDevice);
         assert_eq!(
-            r.effective_profile("p1", "a", "no spaces").0,
+            r.effective_profile("p1", "b", "", "").0,
+            Status::UnknownDevice
+        );
+        assert_eq!(
+            r.effective_profile("p1", "a", "no spaces", "").0,
             Status::Invalid
         );
-        assert_eq!(r.effective_profile("p1", "a", RACER).0, Status::Ok);
+        assert_eq!(r.effective_profile("p1", "a", RACER, "").0, Status::Ok);
+    }
+
+    // ---- controls for one game (RUY-2452) ------------------------------------------------------
+
+    const STK_ITEM: &str = "flatpak:net.supertuxkart.SuperTuxKart";
+
+    /// A profile of `item` that makes South `to`.
+    fn item_profile(id: &str, item: &str, to: &str) -> String {
+        format!(
+            r#"{{"schema_version":1,"id":"{id}","name":"N","scope":{{"type":"game","game_id":"{item}"}},
+                "mappings":[{{"from":"south","to":{{"type":"button","code":"{to}"}}}}]}}"#
+        )
+    }
+
+    fn assign_item(r: &mut Router<Fake>, item: &str, id: &str, to: &str) {
+        let text = item_profile(id, item, to);
+        assert_eq!(r.save_profile("p1", &text).0, Status::Ok);
+        assert_eq!(r.assign_profile("p1", item, "", id), Status::Ok);
+    }
+
+    #[test]
+    fn the_effective_profile_of_a_game_and_what_is_no_game_of_the_app() {
+        let (mut r, _) = owner_router(vec!["g1"]);
+        for who in ["p1", "p2", "g1"] {
+            r.book.read_now(who);
+        }
+        let a = r.add_pad(pad("a"), t0());
+        sign_in(&mut r, a, "p1");
+        assign_item(&mut r, STK_ITEM, "stk", "l1");
+        let chain = |r: &Router<Fake>, who: &str, app: &str, item: &str| {
+            let (status, _, chain) = r.effective_profile(who, "a", app, item);
+            (status, chain.join(" "))
+        };
+        let game = (Status::Ok, "stk default".to_owned());
+        assert_eq!(chain(&r, "p1", STK, STK_ITEM), game);
+        assert_eq!(chain(&r, "p1", STK, ""), game);
+        assert_eq!(chain(&r, "g1", STK, STK_ITEM), game, "a guest: player 1's");
+        let none = (Status::Ok, "default".to_owned());
+        assert_eq!(chain(&r, "p2", STK, STK_ITEM), none, "a player: its own");
+        assert_eq!(chain(&r, "p1", "", ""), none);
+        for (app, item) in [("", STK_ITEM), (RACER, STK_ITEM), (STK, "quake")] {
+            assert_eq!(chain(&r, "p1", app, item).0, Status::Invalid, "{item}");
+        }
+    }
+
+    #[test]
+    fn forgetting_a_games_controls_is_one_change() {
+        let mut r = router();
+        assign_item(&mut r, STK_ITEM, "stk", "l1");
+        profiles_changed(&mut r);
+        assert_eq!(r.forget_item_controls("p1", "quake"), Status::Invalid);
+        for who in ["", "p9"] {
+            let status = r.forget_item_controls(who, STK_ITEM);
+            assert_eq!(status, Status::UnknownProfile, "{who:?}");
+        }
+        assert!(profiles_changed(&mut r).is_empty());
+        assert_eq!(r.forget_item_controls("p1", STK_ITEM), Status::Ok);
+        assert_eq!(profiles_changed(&mut r), ["p1"]);
+        assert_eq!(r.effective_profile("p1", "", STK, "").2, ["default"]);
+        assert_eq!(r.forget_item_controls("p1", STK_ITEM), Status::Ok);
+        assert!(profiles_changed(&mut r).is_empty(), "nothing was there");
     }
 
     // RUY-545: a DualSense with its own profile and a Nintendo pad with its family's, both in the
@@ -7763,11 +7870,11 @@ mod tests {
         assert_eq!(ea, vec![(code::EV_KEY, code::BTN_EAST, 1)], "A: its own");
         assert_eq!(eb, vec![(code::EV_KEY, code::BTN_TL, 1)], "B: its family's");
         assert_eq!(
-            r.effective_profile("p1", "a", "").2,
+            r.effective_profile("p1", "a", "", "").2,
             ["own".to_owned(), "default".to_owned()]
         );
         assert_eq!(
-            r.effective_profile("p2", "b", "").2,
+            r.effective_profile("p2", "b", "", "").2,
             ["fam".to_owned(), "default".to_owned()]
         );
         // Emptying the family's slot: B gets the default, A keeps its own.

@@ -185,6 +185,13 @@ pub struct Stick {
     pub smoothing: Option<f64>,
 }
 
+impl Stick {
+    /// Whether it sets anything.
+    pub fn holds_a_value(&self) -> bool {
+        *self != Stick::default()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
     pub gyro_enabled: Option<bool>,
@@ -193,6 +200,19 @@ pub struct Settings {
     pub left_stick: Option<Stick>,
     pub right_stick: Option<Stick>,
     pub trigger_threshold: Option<f64>,
+}
+
+impl Settings {
+    /// Whether it sets anything.
+    pub fn holds_a_value(&self) -> bool {
+        let sticks = [&self.left_stick, &self.right_stick];
+        let rest = Settings {
+            left_stick: None,
+            right_stick: None,
+            ..self.clone()
+        };
+        rest != Settings::default() || sticks.into_iter().flatten().any(Stick::holds_a_value)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -92,7 +92,11 @@ MockInputBackend::MockInputBackend(QObject *parent)
               }
               return QString();
           },
-          validAppId)
+          validAppId,
+          [this](const QString &console) {
+              const bool guest = m_guests.contains(console) && console != m_profile;
+              return guest ? QLatin1String("") + m_profile : QString();
+          })
 {
     setDefaultDevices();
     m_clock.start();

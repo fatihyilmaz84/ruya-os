@@ -322,7 +322,7 @@ fn summary(s: &Summary) -> Dict {
         ("inherits", Variant::from(s.inherits.clone())),
         ("builtin", Variant::from(s.builtin)),
         ("assigned", Variant::from(s.assigned)),
-        ("global_slot", Variant::from(s.global_slot.clone())),
+        ("slot", Variant::from(s.slot.clone())),
         ("match_family", Variant::from(s.match_family.clone())),
         ("match_device", Variant::from(s.match_device.clone())),
         ("layout", Variant::from(s.layout.clone())),
@@ -533,16 +533,32 @@ impl InputIface {
             .to_owned()
     }
 
+    async fn forget_item_controls(&self, profile: &str, item: &str) -> String {
+        self.shared
+            .with_profiles(profile, |r| r.forget_item_controls(profile, item))
+            .await
+            .as_str()
+            .to_owned()
+    }
+
     #[zbus(out_args("status", "json", "chain"))]
     async fn get_effective_profile(
         &self,
         profile: &str,
         device_id: &str,
         app_id: &str,
+        item: &str,
     ) -> (String, String, Vec<String>) {
+        // A guest's answer needs the signed-in profile's controls of the game too.
+        let lead = self.shared.with(|r| r.guest_of(profile).map(str::to_owned));
+        if let Some(lead) = lead {
+            self.shared.with_profiles(&lead, |_| ()).await;
+        }
         let (status, json, chain) = self
             .shared
-            .with_profiles(profile, |r| r.effective_profile(profile, device_id, app_id))
+            .with_profiles(profile, |r| {
+                r.effective_profile(profile, device_id, app_id, item)
+            })
             .await;
         (status.as_str().to_owned(), json, chain)
     }

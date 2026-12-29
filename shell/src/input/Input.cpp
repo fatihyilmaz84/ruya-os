@@ -489,10 +489,17 @@ void Input::assignProfile(const QString &profile, const QString &scope, const QS
                 Purpose::Plain);
 }
 
-void Input::getEffectiveProfile(const QString &profile, const QString &deviceId, const QString &appId)
+void Input::getEffectiveProfile(const QString &profile, const QString &deviceId, const QString &appId, const QString &item)
 {
     callProfile(QStringLiteral("GetEffectiveProfile"),
-                {{QStringLiteral("profile"), profile}, {QStringLiteral("device_id"), deviceId}, {QStringLiteral("app_id"), appId}},
+                {{QStringLiteral("profile"), profile}, {QStringLiteral("device_id"), deviceId}, {QStringLiteral("app_id"), appId},
+                 {QStringLiteral("item"), item}},
+                Purpose::Plain);
+}
+
+void Input::forgetItemControls(const QString &profile, const QString &item)
+{
+    callProfile(QStringLiteral("ForgetItemControls"), {{QStringLiteral("profile"), profile}, {QStringLiteral("item"), item}},
                 Purpose::Plain);
 }
 
@@ -672,8 +679,10 @@ void Input::onProfileReply(quint64 token, const QString &method, const QVariantM
                              args.value(QStringLiteral("profile_id")).toString(), status);
     else if (method == QLatin1String("GetEffectiveProfile"))
         emit effectiveProfileFetched(profile, args.value(QStringLiteral("device_id")).toString(),
-                                     args.value(QStringLiteral("app_id")).toString(), status,
+                                     args.value(QStringLiteral("app_id")).toString(), args.value(QStringLiteral("item")).toString(), status,
                                      reply.value(QStringLiteral("json")).toString(), reply.value(QStringLiteral("chain")).toStringList());
+    else if (method == QLatin1String("ForgetItemControls"))
+        emit itemControlsForgotten(profile, args.value(QStringLiteral("item")).toString(), status);
     else if (method == QLatin1String("ForgetConsoleProfile")) {
         // Not retried and not shown: the next start's sweep forgets what is left (RUY-468).
         if (status != QLatin1String("ok"))

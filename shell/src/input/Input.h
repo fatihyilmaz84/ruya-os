@@ -162,7 +162,7 @@ public:
 
     // Controller profiles (RUY-42, api/dbus/org.ruyaos.Input1.xml): one call each, the answer as the
     // signal named after it. `profile` is the console profile ("p1"); summaries are maps with the
-    // XML's keys (id, name, scope, scope_id, inherits, builtin, assigned, global_slot, match_family,
+    // XML's keys (id, name, scope, scope_id, inherits, builtin, assigned, slot, match_family,
     // match_device, layout, remapped, left_stick_changed, right_stick_changed, changed). A refused
     // save's "path: message" lines are written to the journal; never show them as they are.
     Q_INVOKABLE void listProfiles(const QString &profile);
@@ -172,7 +172,11 @@ public:
     Q_INVOKABLE void deleteProfile(const QString &profile, const QString &profileId);
     Q_INVOKABLE void assignProfile(const QString &profile, const QString &scope, const QString &scopeId,
                                    const QString &profileId);
-    Q_INVOKABLE void getEffectiveProfile(const QString &profile, const QString &deviceId, const QString &appId);
+    // What applies in the game `item` (a Library item id) of `appId`; item "": what a game of that app
+    // stands on; both "": all games.
+    Q_INVOKABLE void getEffectiveProfile(const QString &profile, const QString &deviceId, const QString &appId, const QString &item);
+    // Every profile of one item goes, for every controller; the answer is itemControlsForgotten.
+    Q_INVOKABLE void forgetItemControls(const QString &profile, const QString &item);
     // RUY-468: a console profile (deleted, or a temporary guest that went) loses its controller
     // profiles; the answer is consoleProfileForgotten, a status other than "ok" is also logged
     // (never retried: the next start's sweep does). Profiles calls both (06 §7 "Storage").
@@ -334,7 +338,8 @@ signals:
     void profileDeleted(const QString &profile, const QString &profileId, const QString &status);
     void profileAssigned(const QString &profile, const QString &scope, const QString &scopeId,
                          const QString &profileId, const QString &status);
-    void effectiveProfileFetched(const QString &profile, const QString &deviceId, const QString &appId,
+    void itemControlsForgotten(const QString &profile, const QString &item, const QString &status);
+    void effectiveProfileFetched(const QString &profile, const QString &deviceId, const QString &appId, const QString &item,
                                  const QString &status, const QString &json, const QStringList &chain);
     void consoleProfileForgotten(const QString &profile, const QString &status);
     void storedConsoleProfilesListed(const QString &status, const QStringList &profiles);

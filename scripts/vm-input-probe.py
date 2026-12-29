@@ -388,7 +388,7 @@ def assigned_slots(profile):
     if status != "ok":
         return None
     rows = [{k: v["data"] for k, v in row.items()} for row in rows]
-    return {r["global_slot"]: r["id"] for r in rows if r.get("assigned")}
+    return {r["slot"]: r["id"] for r in rows if r.get("assigned") and r.get("scope") != "game"}
 
 
 def route_prop():

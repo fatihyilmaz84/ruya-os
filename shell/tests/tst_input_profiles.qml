@@ -19,6 +19,7 @@ Item {
     SignalSpy { id: deletedSpy; target: Input; signalName: "profileDeleted" }
     SignalSpy { id: assignedSpy; target: Input; signalName: "profileAssigned" }
     SignalSpy { id: effectiveSpy; target: Input; signalName: "effectiveProfileFetched" }
+    SignalSpy { id: forgottenSpy; target: Input; signalName: "itemControlsForgotten" }
     SignalSpy { id: changedSpy; target: Input; signalName: "profilesChanged" }
     SignalSpy { id: exportSpy; target: Input; signalName: "exportFinished" }
     SignalSpy { id: importSpy; target: Input; signalName: "importFinished" }
@@ -38,7 +39,7 @@ Item {
             Input.mockClearProfileCalls()
             Storage.mockReset()
             for (const spy of [listedSpy, fetchedSpy, savedSpy, validatedSpy, deletedSpy, assignedSpy, effectiveSpy,
-                               changedSpy, exportSpy, importSpy, filesSpy, readSpy])
+                               changedSpy, forgottenSpy, exportSpy, importSpy, filesSpy, readSpy])
                 spy.clear()
         }
 
@@ -91,7 +92,8 @@ Item {
             const methods = Input.profileMethods()
             compare(methods.map(m => m.name),
                     ["ListProfiles", "GetProfile", "SaveProfile", "ValidateProfile", "DeleteProfile", "AssignProfile",
-                     "GetEffectiveProfile", "ForgetConsoleProfile", "StoredConsoleProfiles", "SetConfirmButton"])
+                     "GetEffectiveProfile", "ForgetItemControls", "ForgetConsoleProfile", "StoredConsoleProfiles",
+                     "SetConfirmButton"])
             for (const m of methods) {
                 const body = new RegExp('<method name="' + m.name + '">([\\s\\S]*?)</method>').exec(xml)
                 verify(body, m.name + " is in the XML")
@@ -124,22 +126,25 @@ Item {
             Input.validateProfile("{}")
             Input.deleteProfile("p2", "mine")
             Input.assignProfile("p2", "global", "", "nintendo")
-            Input.getEffectiveProfile("p2", "dev-dualsense", "org.example.Racer")
+            Input.getEffectiveProfile("p2", "dev-dualsense", "org.example.Racer", "flatpak:org.example.Racer")
+            Input.forgetItemControls("p2", "flatpak:org.example.Racer")
             Input.forgetConsoleProfile("p9")
             Input.storedConsoleProfiles()
             const calls = Input.mockProfileCalls()
             compare(calls.map(c => c.method),
                     ["ListProfiles", "GetProfile", "SaveProfile", "ValidateProfile", "DeleteProfile", "AssignProfile",
-                     "GetEffectiveProfile", "ForgetConsoleProfile", "StoredConsoleProfiles"])
+                     "GetEffectiveProfile", "ForgetItemControls", "ForgetConsoleProfile", "StoredConsoleProfiles"])
             compare(calls[0].args, { profile: "p2" })
             compare(calls[1].args, { profile: "p2", profile_id: "nintendo" })
             compare(calls[2].args, { profile: "p2", json: "{}" })
             compare(calls[3].args, { json: "{}" })
             compare(calls[4].args, { profile: "p2", profile_id: "mine" })
             compare(calls[5].args, { profile: "p2", scope: "global", scope_id: "", profile_id: "nintendo" })
-            compare(calls[6].args, { profile: "p2", device_id: "dev-dualsense", app_id: "org.example.Racer" })
-            compare(calls[7].args, { profile: "p9" })
-            compare(calls[8].args, {})
+            compare(calls[6].args, { profile: "p2", device_id: "dev-dualsense", app_id: "org.example.Racer",
+                                     item: "flatpak:org.example.Racer" })
+            compare(calls[7].args, { profile: "p2", item: "flatpak:org.example.Racer" })
+            compare(calls[8].args, { profile: "p9" })
+            compare(calls[9].args, {})
             const table = Input.profileMethods()
             for (let i = 0; i < calls.length; ++i)
                 compare(Object.keys(calls[i].args).sort(), table[i].in.slice().sort(), calls[i].method + ": the table's names")
@@ -148,10 +153,10 @@ Item {
         function test_the_builtins_and_the_summary_keys() {
             const rows = list()
             compare(rows.map(r => r.id), ["default", "nintendo"])
-            const keys = ["assigned", "builtin", "changed", "global_slot", "id", "inherits", "layout", "left_stick_changed",
-                          "match_device", "match_family", "name", "remapped", "right_stick_changed", "scope", "scope_id"]
+            const keys = ["assigned", "builtin", "changed", "id", "inherits", "layout", "left_stick_changed", "match_device",
+                          "match_family", "name", "remapped", "right_stick_changed", "scope", "scope_id", "slot"]
             compare(Object.keys(rows[0]).sort(), keys)
-            // The XML header lists the same keys (RUY-545 added global_slot).
+            // The XML header lists the same keys (slot since RUY-545).
             const xhr = new XMLHttpRequest()
             xhr.open("GET", Qt.resolvedUrl("../../api/dbus/org.ruyaos.Input1.xml"), false)
             xhr.send()
@@ -163,7 +168,7 @@ Item {
             while ((k = re.exec(header[1])) !== null)
                 listed.push(k[1])
             compare(listed.sort(), keys)
-            compare(rows[0].global_slot, "", "a built-in: all controllers' slot")
+            compare(rows[0].slot, "", "a built-in: all controllers' slot")
             compare(rows[0].builtin, true)
             compare(rows[0].changed, false)
             compare(rows[1].layout, "nintendo")
@@ -200,12 +205,13 @@ Item {
             compare(mine.right_stick_changed, false)
             compare(mine.changed, true)
             compare(mine.inherits, "nintendo")
-            Input.getEffectiveProfile(tc.me, "", "")
+            Input.getEffectiveProfile(tc.me, "", "", "")
             const eff = answer(effectiveSpy)
-            compare(eff[3], "ok")
-            compare(eff[5], ["mine", "nintendo", "default"])
-            const flat = JSON.parse(eff[4])
-            verify(flat.inherits === undefined, "flattened")
+            compare(eff[4], "ok")
+            compare(eff[6], ["mine", "nintendo", "default"])
+            const flat = JSON.parse(eff[5])
+            compare(flat.inherits, "nintendo", "the layout by its name")
+            compare(flat.mappings.length, 20, "every input the engine maps")
             compare(flat.settings.left_stick.inner_deadzone, 0.12)
             compare(flat.settings.left_stick.outer_deadzone, 0.02, "defaults filled in")
         }
@@ -229,8 +235,8 @@ Item {
             }
             let e = 0
             const chainOf = device => {
-                Input.getEffectiveProfile(tc.me, device, "")
-                return answer(effectiveSpy, ++e)[5]
+                Input.getEffectiveProfile(tc.me, device, "", "")
+                return answer(effectiveSpy, ++e)[6]
             }
             compare(assign("device:" + ds, "a"), "ok")
             compare(assign("family:nintendo", "n"), "ok")
@@ -240,7 +246,7 @@ Item {
             compare(assign("", "every"), "ok")
             compare(chainOf(xbox), ["every", "default"])
             compare(chainOf(ds), ["a", "default"], "the device's slot over all's")
-            const slots = list().filter(r => r.assigned).map(r => r.global_slot + "=" + r.id).sort()
+            const slots = list().filter(r => r.assigned).map(r => r.slot + "=" + r.id).sort()
             compare(slots, ["=every", "device:" + ds + "=a", "family:nintendo=n"])
             compare(assign("family:nintendo", ""), "ok")
             compare(chainOf(pro), ["every", "default"], "emptying the family's slot leaves the others")
@@ -254,7 +260,7 @@ Item {
             // A save that changes an assigned profile's match takes it out of its old slot.
             compare(save(profile("a", { match: { family: "playstation" }, mappings: south("east") }))[1], "ok")
             const a = list().find(r => r.id === "a")
-            compare([a.assigned, a.global_slot], [false, "family:playstation"])
+            compare([a.assigned, a.slot], [false, "family:playstation"])
             compare(chainOf(ds), ["every", "default"])
         }
 
@@ -288,11 +294,11 @@ Item {
             Input.deleteProfile(tc.me, "nope")
             compare(answer(deletedSpy, 2)[2], "unknown-profile")
             Input.assignProfile(tc.me, "game", "org.example.Racer", "default")
-            compare(answer(assignedSpy)[4], "invalid", "game assignments are RUY-43")
+            compare(answer(assignedSpy)[4], "invalid", "a scope is \"global\" or an item id")
             Input.assignProfile(tc.me, "global", "", "nope")
             compare(answer(assignedSpy, 2)[4], "unknown-profile")
-            Input.getEffectiveProfile(tc.me, "no-such-pad", "")
-            compare(answer(effectiveSpy)[3], "unknown-device")
+            Input.getEffectiveProfile(tc.me, "no-such-pad", "", "")
+            compare(answer(effectiveSpy)[4], "unknown-device")
             Input.getProfile(tc.me, "nope")
             compare(answer(fetchedSpy)[2], "unknown-profile")
             compare(changedSpy.count, 0, "nothing changed")
@@ -309,6 +315,63 @@ Item {
             const a = save(profile("kid", { inherits: "base" }))
             compare(a[1], "invalid")
             compare(a[3], ['/inherits: no built-in profile "base"'])
+        }
+
+        // Controls for one game (06 section 7.1, the cases of book.rs): the game's over its app's over
+        // the ones for all games; a layout counts at its level; a guest has player 1's of the game.
+        function test_a_game_has_controls_of_its_own() {
+            const app = "org.example.Emu"
+            const appItem = "flatpak:" + app
+            const rom = "rom:0123456789abcdef0123456789abcdef"
+            const of = (id, item, more) => profile(id, Object.assign({ scope: { type: "game", game_id: item } }, more ?? {}))
+            let n = 0
+            const assign = (scope, id) => {
+                Input.assignProfile(tc.me, scope, "", id)
+                return answer(assignedSpy, ++n)[4]
+            }
+            let e = 0
+            const effective = (who, item) => {
+                Input.getEffectiveProfile(who, "", app, item)
+                return answer(effectiveSpy, ++e)
+            }
+            compare(save(profile("all", { inherits: "nintendo", settings: { left_stick: { outer_deadzone: 0.4 } } }))[1], "ok")
+            compare(save(of("emu", appItem, { settings: { left_stick: { inner_deadzone: 0.6 } } }))[1], "ok")
+            compare(save(of("rom", rom, { mappings: [{ from: "l1", to: { type: "button", code: "l1" } }] }))[1], "ok")
+            compare([assign("global", "all"), assign(appItem, "emu"), assign(rom, "rom")], ["ok", "ok", "ok"])
+            let a = effective(tc.me, rom)
+            compare([a[3], a[4]], [rom, "ok"])
+            compare(a[6], ["rom", "emu", "all", "nintendo", "default"])
+            const doc = JSON.parse(a[5])
+            compare(doc.inherits, "nintendo", "no layout of its own: the one below stays")
+            fuzzyCompare(doc.settings.left_stick.outer_deadzone, 0.39, 1e-9, "the outer dead zone gives way")
+            compare(effective(tc.me, "")[6], ["emu", "all", "nintendo", "default"], "any game of the app")
+            compare(effective(tc.me, appItem)[6], ["emu", "all", "nintendo", "default"])
+            for (const item of ["flatpak:org.example.Racer", "quake"])
+                compare(effective(tc.me, item)[4], "invalid", item)
+            Input.mockGuest("g1", true)
+            Input.setRoute("shell", "", "", tc.me, "")
+            compare(effective("g1", rom)[6], ["rom", "emu", "default"], "a guest: player 1's of the game")
+            Input.mockGuest("g1", false)
+            const row = list().find(r => r.id === "rom")
+            compare([row.scope, row.scope_id, row.assigned, row.layout, row.remapped, row.changed], ["game", rom, true, "", 1, true])
+            // Only a profile of that item, and only an item that can have controls.
+            for (const [scope, id] of [[rom, "emu"], [rom, "nintendo"], ["global", "rom"], ["steam:70", ""],
+                                       ["flatpak:com.valvesoftware.Steam", ""], ["flatpak:org.ruyaos.RomManager", ""]])
+                compare(assign(scope, id), "invalid", id + " in " + scope)
+            compare(save(of("x", "steam:70"))[1], "invalid")
+            changedSpy.clear()
+            Input.forgetItemControls(tc.me, rom)
+            const gone = answer(forgottenSpy)
+            compare([gone[0], gone[1], gone[2]], [tc.me, rom, "ok"])
+            tryCompare(changedSpy, "count", 1)
+            compare(effective(tc.me, rom)[6], ["emu", "all", "nintendo", "default"])
+            Input.forgetItemControls(tc.me, rom)
+            compare(answer(forgottenSpy, 2)[2], "ok", "nothing left")
+            Input.forgetItemControls(tc.me, "quake")
+            compare(answer(forgottenSpy, 3)[2], "invalid")
+            Input.forgetItemControls("", rom)
+            compare(answer(forgottenSpy, 4)[2], "unknown-profile", "every player's: RUY-2455")
+            compare(changedSpy.count, 1)
         }
 
         // ---- moving a profile to and from a USB drive -----------------------------------------

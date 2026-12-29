@@ -42,11 +42,13 @@
                        refuse (errors says why), or a layout (`inherits`) that is no built-in
     "not-allowed"      the action does not fit the current state (a button test under the route "app"
                        or "locked", saving over or deleting a built-in profile, saving a profile of scope
-                       "builtin", more than 64 stored profiles of one console profile, JoinPlayer or LeavePlayer
+                       "builtin", JoinPlayer or LeavePlayer
                        with nobody signed in, LeavePlayer of seat 1, SetNavigator with nobody
                        signed in)
     "busy"             a button test already runs for that device
-    "full"             JoinPlayer: every seat (4) is taken (RUY-121)
+    "full"             JoinPlayer: every seat (4) is taken (RUY-121). SaveProfile: a new profile beyond the
+                       256 one console profile may have. AssignProfile: its assignments would be more
+                       than 256 KiB. Nothing changes
     "failed"           internal error (also: the profiles could not be read or written)
 
   Records are a{sv} so fields can be added later (unknown keys are ignored).
@@ -109,27 +111,31 @@
     id                  s   the profile id
     name                s
     scope               s   "builtin" | "global" | "game"
-    scope_id            s   the game_id of a game, else ""
+    scope_id            s   the item id of a game (its game_id), else ""
     inherits            s   the layout as the file names it, "" when it names none
     builtin             b
-    assigned            b   the console profile's global assignment of its global_slot names it
-    global_slot         s   the AssignProfile "global" scope_id its match names (RUY-545): "device:<id>"
+    assigned            b   the console profile's assignment of its scope (all games, or its item) and
+                            its slot names it
+    slot                s   the AssignProfile scope_id its match names (RUY-545): "device:<id>"
                             when it has match.device, else "family:<f>" with match.family, else ""
                             (all controllers; every built-in)
     match_family        s   its own match.family, "" when none
     match_device        s   its own match.device (a stable device id), "" when none
-    layout              s   "nintendo" when it is or names the built-in "nintendo", else "standard"
+    layout              s   "nintendo" when it is or names the built-in "nintendo", else "standard"; ""
+                            for a game's profile that names none (it keeps the layout below it)
     remapped            u   buttons it maps differently from its layout (the "changed" count of a
-                            remap list on top of a layout)
-    left_stick_changed  b   the resolved left stick settings differ from the built-in default's
+                            remap list on top of a layout); for a game's profile the inputs it maps
+    left_stick_changed  b   the resolved left stick settings differ from the built-in default's; for a
+                            game's profile: it sets one
     right_stick_changed b   the same for the right stick
-    changed             b   the resolved profile maps or sets anything differently from "default"
+    changed             b   the resolved profile maps or sets anything differently from "default"; for a
+                            game's profile: it holds a value (a layout, a mapping, a setting), also one
+                            equal to what lies below it, which differs per pad and player
   ListProfiles lists the built-ins first, then the stored profiles by id.
 
-  PLANNED: controls for one game (RUY-490, 06 section 7.1; built by RUY-43a). The members below are
-  served as they are written here until then; RUY-43a changes the elements, the service, the client
-  and the mock in one commit. Two members are new and not served yet: ForgetItemControls (RUY-43a) and
-  StoredItems (RUY-43d), below.
+  PLANNED: controls for one game (RUY-490, 06 section 7.1). They can be stored, assigned and read;
+  the two members below do not say yet which item runs, so a pad has the controls of its app and of
+  all games (RUY-2452). StoredItems (RUY-2455) is not served yet.
     SetRoute(route, instance, app_id, item, profile, pads)
     PreparePads(app_id, item, profile, pads)
         item: the Library1 item id of what runs, as the running record of Session1 has it:
@@ -138,29 +144,6 @@
         SetRoute's word counts at every call: another item for the same instance changes what the
         pads do and not the pads, and what is held then gives nothing until it is let go.
         PreparePads again with another item: the same pads.
-    AssignProfile(profile, scope, scope_id, profile_id)
-        scope: "global", or an item id: the profile is for that game, and an app's also for every
-        game it runs. scope_id: the slot, as today. "invalid" also for a "steam:" item, the Steam
-        client, an "org.ruyaos." app, a built-in for an item (a layout is a profile with inherits),
-        and a profile whose own scope or match says something else. "full": the assignments would
-        be more than 256 KiB; nothing changes.
-    GetEffectiveProfile(profile, device_id, app_id, item)
-        What applies to the pad: the item's profile, the app's, the one for all games, each by slot
-        (device, family, all controllers), merged from "default" up. app_id with item "": what a
-        game of that app stands on. Both "": all games. A guest (a temporary guest account) has
-        its own for all games; its item and app profiles are those of the route's profile, without
-        the device slots. json gives the same controls on any console: inherits is the layout,
-        mappings has every input the engine maps (all buttons but Guide, the axes of both sticks,
-        both triggers), also one that maps to itself, both sticks and trigger_threshold are
-        complete, and there is no match.device. It always validates: inner and outer dead zones that
-        add up to more than 0.99 after the merge have the outer one cut. It is what an export writes
-        (RUY-688).
-    ListProfiles: scope is "builtin", "global" or "game", scope_id the item id; global_slot is
-        called slot. For a profile of scope "game" assigned is that of its item and slot, layout is
-        "" when it names none, remapped counts its own mappings and changed says that it
-        holds a value (a layout, a mapping, a setting), also one equal to what lies below.
-    SaveProfile: a changed scope or match takes an assigned profile out of its old slot. At most 256 stored profiles: "full"
-        for a new id beyond them (today: 64, "not-allowed").
 -->
 <node>
   <interface name="org.ruyaos.Input1">
@@ -521,9 +504,9 @@
     <!-- Controller profiles (T-369 built; for one game: PLANNED in the header, RUY-43), stored per console
          profile (`profile`, which must be a profile account, else "unknown-profile"). Every change
          (save, delete, assign) is one ProfilesChanged and reaches the virtual pads of that console
-         profile at once: what each pad emits is the global profile that applies to it (RUY-545,
-         06 §7): the one assigned to its device's slot, else its family's, else all controllers',
-         else "default". A held button is released and its new target pressed.
+         profile at once: what each pad emits is every profile that applies to it (06 §7.1), one of the
+         item that runs, one of its app and one for all games, each the one assigned to the device's
+         slot, else the family's, else all controllers', over "default". A held button is released and its new target pressed.
          The profiles of a console profile are read once, when it signs in (SetRoute) or joins
          (JoinPlayer), or at the first call that needs them (RUY-2480). Every member that reads or
          changes them, SetConfirmButton and GetConfirmButtons too, waits for that read and answers
@@ -546,11 +529,14 @@
          SaveProfile creates or replaces (same id). Import is ValidateProfile, then SaveProfile.
          Status "ok" (profile_id is the id), "invalid" (errors say why: the file, a layout that is
          no built-in, or more than 64 KiB as the service writes it), "not-allowed" (a built-in id or
-         scope, a 65th profile), "failed" (not written; nothing changed). The stored text is the service's own writing of the profile (keys sorted, whole
+         scope), "full" (a 257th profile), "failed" (not written; nothing changed). The stored text is the service's own writing of the profile (keys sorted, whole
          numbers without a fraction), not the caller's text.
          The "controls-" id prefix is reserved for global profiles (the shell's slot ids
          controls-all, controls-family-<f>, controls-device-<id>): a profile with that prefix and
-         another scope is "invalid" (error "/id: ..."), in ValidateProfile and in SaveProfile. -->
+         another scope is "invalid" (error "/id: ..."), in ValidateProfile and in SaveProfile.
+         A profile of scope game is for an item that AssignProfile takes ("invalid" otherwise). A
+         save that changes the scope or match of an assigned profile takes it out of its old
+         place; it is assigned nowhere until AssignProfile. -->
     <method name="SaveProfile">
       <arg name="profile" type="s" direction="in"/>
       <arg name="json" type="s" direction="in"/>
@@ -565,24 +551,24 @@
       <arg name="status" type="s" direction="out"/>
       <arg name="errors" type="as" direction="out"/>
     </method>
-    <!-- "ok", "unknown-profile", "not-allowed" (a built-in). A global assignment that named it is
+    <!-- "ok", "unknown-profile", "not-allowed" (a built-in). An assignment that named it is
          removed. -->
     <method name="DeleteProfile">
       <arg name="profile" type="s" direction="in"/>
       <arg name="profile_id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
-    <!-- scope: "global", the only one today (an item id: PLANNED in the header, RUY-43). By slot
-         (RUY-545): a console profile has up to one global profile per slot, scope_id "" (all
-         controllers), "family:<f>" (f one of xbox, playstation, nintendo, generic) or "device:<id>"
-         (a stable device id); a pad takes its device's slot, else its family's, else "", else
-         "default". The profile is a built-in or a global profile whose global_slot (its match) is
-         this scope_id; "invalid" for another slot, a malformed scope_id, or a profile of scope
-         game; "unknown-profile" for an id that does not exist. profile_id "" empties
-         that slot only ("ok" on a slot that is already empty: nothing changes, ProfilesChanged is
-         still sent); assigning one slot never touches another. A SaveProfile that changes an
-         assigned profile's match takes it out of its old slot. Any other scope answers
-         "invalid". ListProfiles' assigned and global_slot read the slots. -->
+    <!-- scope: "global" (all games), or the Library1 item id of a game or an app, "flatpak:<app id>"
+         or "rom:<entry id>"; what is assigned to an app counts for every game it runs, under the
+         game's own. scope_id: the slot (RUY-545), "" (all controllers), "family:<f>" (f one of xbox,
+         playstation, nintendo, generic) or "device:<id>" (a stable device id). One profile per scope
+         and slot; assigning one never touches another. profile_id "" empties that place only ("ok"
+         also when it was empty: nothing changes, ProfilesChanged is still sent).
+         "invalid": a malformed scope or scope_id; a "steam:" item, the Steam client and an
+         "org.ruyaos." app, which have no controls of their own; a profile whose own scope or
+         match says something else; a built-in for an item (a layout for one game is a profile of
+         that game with inherits). "unknown-profile": an id that does not exist. "full": see above.
+         ListProfiles' assigned and slot read it back. -->
     <method name="AssignProfile">
       <arg name="profile" type="s" direction="in"/>
       <arg name="scope" type="s" direction="in"/>
@@ -590,18 +576,28 @@
       <arg name="profile_id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
-    <!-- What would apply to this device in this app: the resolved profile and its chain,
-         most specific first (global, builtin). json is one schema-v1 document: the
-         most specific profile's id, name, scope and match, no inherits, every mapping of the
-         chain, and both sticks' settings complete (the defaults filled in). device_id "" is a pad
-         that no match names; a device_id that is not connected is "unknown-device". app_id is ""
-         or an app id ("invalid" otherwise); until RUY-43 it changes the answer only for a
-         first-party app ("org.ruyaos.*", RUY-1789), whose pads run the default mapping: the
-         answer is then the built-in default and its chain, whatever is assigned. -->
+    <!-- What applies to this device in this game, merged from "default" up: the profile of the item, of
+         the app that runs it and of all games. chain names them, most specific first, each followed by
+         the layout it names. app_id "" is all games (item must be "" then); app_id with item "" is what
+         a game of that app stands on. "invalid": an app_id that is no app id, an item that is no item
+         id, a "flatpak:" item of another app. device_id "" is a pad that no match names; one that is
+         not connected is "unknown-device".
+         A guest (a temporary guest account) has its own for all games; the item's and the app's are
+         those of the signed-in profile, without the ones for one device.
+         A first-party app ("org.ruyaos.*", RUY-1789) runs the default mapping: the answer is the
+         built-in default, whatever is assigned.
+         json gives the same controls on any console (an export writes it, RUY-688): the most
+         specific profile's id, name, scope and match.family; inherits is the layout; mappings has
+         every input the engine maps (all buttons but Guide, the axes of both sticks, both
+         triggers), also one that maps to itself; both sticks and trigger_threshold are complete.
+         It always validates: dead zones that add up to more than 0.99 after the merge have the outer
+         one cut, and where the merge is more than one file may hold, what the service stores and
+         does not apply (raw inputs, layers, chords, macros) is left out. -->
     <method name="GetEffectiveProfile">
       <arg name="profile" type="s" direction="in"/>
       <arg name="device_id" type="s" direction="in"/>
       <arg name="app_id" type="s" direction="in"/>
+      <arg name="item" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="json" type="s" direction="out"/>
       <arg name="chain" type="as" direction="out"/>
@@ -634,19 +630,18 @@
       <arg name="status" type="s" direction="out"/>
       <arg name="profiles" type="as" direction="out"/>
     </method>
-    <!-- Not served yet (RUY-43a). Removes every profile and assignment of the item `item`, of every
-         slot, in one step: the Reset of a game's controls, and what a removed game leaves. profile:
-         a console profile, or "" for every one that has a directory, signed in or not. The profiles
+    <!-- Removes every profile and assignment of the item `item`, of every slot, in one step: the Reset
+         of a game's controls. profile: a console profile; "" (every player's, for a removed game) is
+         "unknown-profile" until RUY-2455. The profiles
          for all games, and those of other items, stay. The pads take what applies then at once.
          Status: "ok" (also when nothing was there), "unknown-profile", "invalid" (no item id),
-         "failed" (part of it may be left). One ProfilesChanged for each console profile that had
-         something. -->
+         "failed" (part of it may be left). One ProfilesChanged when there was something. -->
     <method name="ForgetItemControls">
       <arg name="profile" type="s" direction="in"/>
       <arg name="item" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
-    <!-- Not served yet (RUY-43d). Read-only: the item ids that any console profile with a directory has
+    <!-- Not served yet (RUY-2455). Read-only: the item ids that any console profile with a directory has
          controls for, sorted, each once. Status: "ok", "failed" (a directory was not read; items
          empty). -->
     <method name="StoredItems">
