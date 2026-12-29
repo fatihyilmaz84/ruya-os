@@ -4,6 +4,8 @@
 //! contract on the session bus with no devices and the profiles p1..p3; controller profiles are
 //! kept under `$STATE_DIRECTORY/profiles` (default: `ruya-inputd-session` in the temp directory).
 
+use std::sync::Arc;
+
 use futures_lite::future::block_on;
 use ruya_bus::args::session_or_end;
 use ruya_inputd::accounts::FixedAccounts;
@@ -47,7 +49,7 @@ fn main() {
     let state = std::env::var_os("STATE_DIRECTORY")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("ruya-inputd-session"));
-    router.set_book(Book::new(Box::new(DirStore::new(state.join("profiles")))));
+    router.set_book(Book::new(Arc::new(DirStore::new(state.join("profiles")))));
     router.set_owners(Owners::load(state.clone()));
     let (shared, notices) = Shared::new(router);
     fatal(block_on(serve(&instance, shared, notices)))

@@ -1084,6 +1084,23 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     write_atomic_mode(path, data, PRIVATE_FILE)
 }
 
+/// Between a file's name and the time it was moved aside ([`move_aside`]).
+pub const ASIDE: &str = ".corrupt-";
+
+/// Keeps a garbled state file of a service's own folder: renames `path` to
+/// `<path>.corrupt-<unix seconds>`, so a later garbled file never replaces an earlier copy, and says
+/// where it is (`services/PATTERNS.md`, "A damaged state file").
+pub fn move_aside(path: &Path) -> io::Result<PathBuf> {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut name = path.as_os_str().to_os_string();
+    name.push(format!("{ASIDE}{secs}"));
+    let aside = PathBuf::from(name);
+    std::fs::rename(path, &aside)?;
+    Ok(aside)
+}
+
 /// [`write_atomic`] of a file other users must read ([`READABLE_FILE`]); everything else the
 /// same. Only for a file whose reader is another user by design (a Flatpak override).
 pub fn write_atomic_readable(path: &Path, data: &[u8]) -> io::Result<()> {

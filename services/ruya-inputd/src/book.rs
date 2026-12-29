@@ -3,6 +3,14 @@
 //! `ProfileStore` (`DirStore` on the console, `MemStore` in tests and development).
 //!
 //! Rules:
+//! - A console profile's files are read once, by `read`, away from the `Book` (06 §7.1): the caller
+//!   asks `begin_read`, reads without holding the book, and hands the result to `end_read`. Until
+//!   then its pads have the defaults and the calls about its profiles answer `failed`. One read at a
+//!   time per console profile; `forget` drops what a read under way brings.
+//! - A read is whole or none: a file that is there and cannot be read fails it. A book that knew only
+//!   a part would write that part back (an assignment whose profile it does not know goes).
+//! - A control file (`ASSIGNMENTS`, `SETTINGS`) that is no such document is set aside, never written
+//!   over; the console profile starts without it.
 //! - Built-in: `default` (every input to itself, the default stick settings of 06 §7) and
 //!   `nintendo` (the Nintendo button layout for games: south <-> east, west <-> north). They cannot
 //!   be saved over, deleted or stored.
@@ -24,7 +32,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::engine::{Engine, Resolved, StickSettings};
 use crate::mapping::Confirm;
@@ -43,23 +53,41 @@ pub const ASSIGNMENTS: &str = "_assignments.json";
 /// The file of the console profile's own input settings (the Confirm button, 06 section 11.2);
 /// not a profile id either.
 pub const SETTINGS: &str = "_settings.json";
-/// How many directory entries a load looks at.
-const MAX_ENTRIES: usize = 256;
+/// How many directory entries a read looks at for profiles; the control files do not count, they
+/// are read by name.
+const MAX_PROFILE_ENTRIES: usize = 256;
+/// The largest control file that is read: a larger one fails the read, never a part of it.
+const MAX_CONTROL_BYTES: usize = 256 * 1024;
+/// How many console profiles `list_consoles` names.
+const MAX_CONSOLES: usize = 256;
 
-/// The files of one console profile's directory.
-pub trait ProfileStore: Send {
-    /// Every regular file: (name, text). A missing directory has none.
-    fn read_all(&mut self, console: &str) -> io::Result<Vec<(String, String)>>;
+/// What a console profile's directory holds.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Files {
+    /// The text of `ASSIGNMENTS` and of `SETTINGS`; `None` when there is no such file.
+    pub assignments: Option<String>,
+    pub settings: Option<String>,
+    /// The other files: (name, text).
+    pub profiles: Vec<(String, String)>,
+}
+
+/// The files of the console profiles' directories. Shared: a read runs on its own thread while the
+/// book writes another console profile's files.
+pub trait ProfileStore: Send + Sync {
+    /// Every regular file. A missing directory has none; a file that cannot be read is an error.
+    fn read_all(&self, console: &str) -> io::Result<Files>;
+    /// Keeps a garbled file under another name, which it answers.
+    fn set_aside(&self, console: &str, name: &str) -> io::Result<String>;
     /// Writes a file whole (a crash leaves the old one or the new one).
-    fn write(&mut self, console: &str, name: &str, text: &str) -> io::Result<()>;
+    fn write(&self, console: &str, name: &str, text: &str) -> io::Result<()>;
     /// Removes a file; a file that is not there is no error.
-    fn remove(&mut self, console: &str, name: &str) -> io::Result<()>;
+    fn remove(&self, console: &str, name: &str) -> io::Result<()>;
     /// Removes the console profile's directory and everything in it (RUY-468); a directory that
     /// is not there is no error. On an error, part of it may be left (the next sweep tries again).
-    fn remove_all(&mut self, console: &str) -> io::Result<()>;
+    fn remove_all(&self, console: &str) -> io::Result<()>;
     /// The console profiles that have a directory: names that are valid profile ids, sorted, at
-    /// most `MAX_ENTRIES`.
-    fn list_consoles(&mut self) -> io::Result<Vec<String>>;
+    /// most `MAX_CONSOLES`.
+    fn list_consoles(&self) -> io::Result<Vec<String>>;
 }
 
 /// `<root>/<console profile>/<file>`: the service's StateDirectory (`/var/lib/ruya-input/profiles`),
@@ -73,7 +101,7 @@ impl DirStore {
         DirStore { root }
     }
 
-    fn make_dir(path: &std::path::Path) -> io::Result<()> {
+    fn make_dir(path: &Path) -> io::Result<()> {
         let mut b = fs::DirBuilder::new();
         b.recursive(true);
         #[cfg(unix)]
@@ -85,53 +113,98 @@ impl DirStore {
     }
 }
 
-/// The regular `.json` files among directory entries: (name, text). An entry that cannot be read
-/// (iteration or `file_type()` fails) is skipped like a name that is not a profile file, so one
-/// bad entry never fails the whole directory; it is not journaled per entry (one that stays
-/// unreadable would flood the journal on every load). A file that cannot be read keeps its name
-/// with an empty text, which the loader reports.
-fn read_files(entries: impl Iterator<Item = io::Result<fs::DirEntry>>) -> Vec<(String, String)> {
+/// The control file `name` of a console profile's directory, whole. `None` when it is not there, or
+/// is no regular file (a link is never followed). Text that is no UTF-8 is a file the parser refuses,
+/// as other bad content is.
+fn read_control(dir: &Path, name: &str) -> io::Result<Option<String>> {
+    let path = dir.join(name);
+    there(name, || {
+        if !fs::symlink_metadata(&path)?.is_file() {
+            return Ok(None);
+        }
+        let bytes = read_capped(&path, MAX_CONTROL_BYTES)?;
+        if bytes.len() > MAX_CONTROL_BYTES {
+            return Err(io::Error::other(format!(
+                "larger than {MAX_CONTROL_BYTES} bytes"
+            )));
+        }
+        Ok(Some(String::from_utf8(bytes).unwrap_or_default()))
+    })
+}
+
+/// What `read` finds of the file `name`; `None` when it is not there (any more).
+fn there<T>(name: &str, read: impl FnOnce() -> io::Result<Option<T>>) -> io::Result<Option<T>> {
+    match read() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io::Error::new(e.kind(), format!("{name}: {e}"))),
+        ok => ok,
+    }
+}
+
+/// The file's bytes, one more than `cap` when it is larger.
+fn read_capped(path: &Path, cap: usize) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(cap as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// The profile files among directory entries, the regular `.json` files but the control files:
+/// (name, text). One that is gone meanwhile is none; one that cannot be read, or an entry that
+/// cannot, fails them all: which profile is missing would not be known. Text that is no UTF-8 is an
+/// empty one, which the loader reports.
+fn read_files(
+    entries: impl Iterator<Item = io::Result<fs::DirEntry>>,
+) -> io::Result<Vec<(String, String)>> {
     let mut out = Vec::new();
     for entry in entries {
-        let Ok(entry) = entry else {
-            continue;
-        };
+        let entry = entry?;
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        if name.starts_with('.') || !name.ends_with(".json") {
+        let control = name == ASSIGNMENTS || name == SETTINGS;
+        if control || name.starts_with('.') || !name.ends_with(".json") {
             continue;
         }
-        // Never follow a link: only regular files count.
-        if !entry.file_type().is_ok_and(|t| t.is_file()) {
-            continue;
-        }
-        let mut text = String::new();
-        let read = fs::File::open(entry.path()).and_then(|f| {
-            f.take(profile::MAX_BYTES as u64 + 1)
-                .read_to_string(&mut text)
-        });
-        match read {
-            Ok(_) => out.push((name, text)),
-            // Not UTF-8, or unreadable: reported by the loader as an empty file.
-            Err(_) => out.push((name, String::new())),
+        let bytes = there(&name, || {
+            // Never follow a link: only regular files count.
+            if !entry.file_type()?.is_file() {
+                return Ok(None);
+            }
+            read_capped(&entry.path(), profile::MAX_BYTES).map(Some)
+        })?;
+        if let Some(bytes) = bytes {
+            out.push((name, String::from_utf8(bytes).unwrap_or_default()));
         }
     }
-    out
+    Ok(out)
 }
 
 impl ProfileStore for DirStore {
-    fn read_all(&mut self, console: &str) -> io::Result<Vec<(String, String)>> {
+    fn read_all(&self, console: &str) -> io::Result<Files> {
         let dir = self.root.join(console);
-        let entries = match fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        let assignments = read_control(&dir, ASSIGNMENTS)?;
+        let settings = read_control(&dir, SETTINGS)?;
+        let profiles = match fs::read_dir(&dir) {
+            Ok(entries) => read_files(entries.take(MAX_PROFILE_ENTRIES))?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e),
         };
-        Ok(read_files(entries.take(MAX_ENTRIES)))
+        Ok(Files {
+            assignments,
+            settings,
+            profiles,
+        })
     }
 
-    fn write(&mut self, console: &str, name: &str, text: &str) -> io::Result<()> {
+    fn set_aside(&self, console: &str, name: &str) -> io::Result<String> {
+        let aside = ruya_fs::move_aside(&self.root.join(console).join(name))?;
+        let name = aside.file_name().unwrap_or_default();
+        Ok(name.to_string_lossy().into_owned())
+    }
+
+    fn write(&self, console: &str, name: &str, text: &str) -> io::Result<()> {
         Self::make_dir(&self.root)?;
         let dir = self.root.join(console);
         Self::make_dir(&dir)?;
@@ -156,14 +229,14 @@ impl ProfileStore for DirStore {
         result
     }
 
-    fn remove(&mut self, console: &str, name: &str) -> io::Result<()> {
+    fn remove(&self, console: &str, name: &str) -> io::Result<()> {
         match fs::remove_file(self.root.join(console).join(name)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             other => other,
         }
     }
 
-    fn remove_all(&mut self, console: &str) -> io::Result<()> {
+    fn remove_all(&self, console: &str) -> io::Result<()> {
         let dir = self.root.join(console);
         // Never follow a link: the console directory is looked at, not through.
         let meta = match fs::symlink_metadata(&dir) {
@@ -182,7 +255,7 @@ impl ProfileStore for DirStore {
         not_found_ok(fs::remove_dir_all(&dir))
     }
 
-    fn list_consoles(&mut self) -> io::Result<Vec<String>> {
+    fn list_consoles(&self) -> io::Result<Vec<String>> {
         let entries = match fs::read_dir(&self.root) {
             Ok(e) => e,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -205,9 +278,9 @@ impl ProfileStore for DirStore {
                 out.push(name);
             }
         }
-        // The first MAX_ENTRIES by name, not by readdir order.
+        // The first MAX_CONSOLES by name, not by readdir order.
         out.sort();
-        out.truncate(MAX_ENTRIES);
+        out.truncate(MAX_CONSOLES);
         Ok(out)
     }
 }
@@ -223,52 +296,86 @@ fn not_found_ok(result: io::Result<()>) -> io::Result<()> {
 /// Files in memory: the default store of a `Router`, and the tests'.
 #[derive(Default)]
 pub struct MemStore {
-    pub files: BTreeMap<(String, String), String>,
+    files: Mutex<BTreeMap<(String, String), String>>,
     /// Every write and remove fails while true.
-    pub fail: bool,
+    fail: AtomicBool,
+}
+
+impl MemStore {
+    /// A store that has `text` as the file `name` of `console` too.
+    pub fn with(self, console: &str, name: &str, text: &str) -> Self {
+        self.files()
+            .insert((console.to_owned(), name.to_owned()), text.to_owned());
+        self
+    }
+
+    /// From now on every write and remove fails.
+    pub fn refuse_writes(&self) {
+        self.fail.store(true, Ordering::Relaxed);
+    }
+
+    fn files(&self) -> MutexGuard<'_, BTreeMap<(String, String), String>> {
+        self.files.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn writable(&self) -> io::Result<()> {
+        if self.fail.load(Ordering::Relaxed) {
+            return Err(io::Error::other("store refuses writes"));
+        }
+        Ok(())
+    }
 }
 
 impl ProfileStore for MemStore {
-    fn read_all(&mut self, console: &str) -> io::Result<Vec<(String, String)>> {
-        Ok(self
-            .files
-            .iter()
-            .filter(|((c, _), _)| c == console)
-            .map(|((_, n), t)| (n.clone(), t.clone()))
-            .collect())
+    fn read_all(&self, console: &str) -> io::Result<Files> {
+        let mut out = Files::default();
+        for ((_, name), text) in self.files().iter().filter(|((c, _), _)| c == console) {
+            match name.as_str() {
+                ASSIGNMENTS => out.assignments = Some(text.clone()),
+                SETTINGS => out.settings = Some(text.clone()),
+                _ if name.ends_with(".json") => out.profiles.push((name.clone(), text.clone())),
+                _ => {}
+            }
+        }
+        Ok(out)
     }
 
-    fn write(&mut self, console: &str, name: &str, text: &str) -> io::Result<()> {
-        if self.fail {
-            return Err(io::Error::other("store refuses writes"));
+    fn set_aside(&self, console: &str, name: &str) -> io::Result<String> {
+        self.writable()?;
+        let aside = format!("{name}{}0", ruya_fs::ASIDE);
+        let mut files = self.files();
+        if let Some(text) = files.remove(&(console.to_owned(), name.to_owned())) {
+            files.insert((console.to_owned(), aside.clone()), text);
         }
-        self.files
+        Ok(aside)
+    }
+
+    fn write(&self, console: &str, name: &str, text: &str) -> io::Result<()> {
+        self.writable()?;
+        self.files()
             .insert((console.to_owned(), name.to_owned()), text.to_owned());
         Ok(())
     }
 
-    fn remove(&mut self, console: &str, name: &str) -> io::Result<()> {
-        if self.fail {
-            return Err(io::Error::other("store refuses writes"));
-        }
-        self.files.remove(&(console.to_owned(), name.to_owned()));
+    fn remove(&self, console: &str, name: &str) -> io::Result<()> {
+        self.writable()?;
+        self.files().remove(&(console.to_owned(), name.to_owned()));
         Ok(())
     }
 
-    fn remove_all(&mut self, console: &str) -> io::Result<()> {
-        if self.fail {
-            return Err(io::Error::other("store refuses writes"));
-        }
-        self.files.retain(|(c, _), _| c != console);
+    fn remove_all(&self, console: &str) -> io::Result<()> {
+        self.writable()?;
+        self.files().retain(|(c, _), _| c != console);
         Ok(())
     }
 
-    fn list_consoles(&mut self) -> io::Result<Vec<String>> {
-        let consoles: BTreeSet<&String> = self.files.keys().map(|(c, _)| c).collect();
+    fn list_consoles(&self) -> io::Result<Vec<String>> {
+        let files = self.files();
+        let consoles: BTreeSet<&String> = files.keys().map(|(c, _)| c).collect();
         Ok(consoles
             .into_iter()
             .filter(|c| valid_profile_id(c))
-            .take(MAX_ENTRIES)
+            .take(MAX_CONSOLES)
             .cloned()
             .collect())
     }
@@ -362,6 +469,7 @@ impl Slot {
     }
 }
 
+/// What a book knows of one console profile.
 #[derive(Default)]
 struct Shelf {
     profiles: BTreeMap<String, Profile>,
@@ -422,9 +530,57 @@ fn builtins() -> BTreeMap<String, Profile> {
         .collect()
 }
 
+/// What a read brought: the console profile's shelf, and the journal's lines about its files.
+pub struct Loaded {
+    shelf: Shelf,
+    journal: Vec<String>,
+}
+
+/// Reads a console profile's files. It needs no `Book`, so nobody waits for the storage but who
+/// asked. A garbled control file is set aside before anybody can write a new one; when that fails,
+/// so does the read.
+pub fn read(store: &dyn ProfileStore, console: &str) -> io::Result<Loaded> {
+    let (mut loaded, garbled) = shelve(console, store.read_all(console)?);
+    for (name, why) in garbled {
+        let aside = store.set_aside(console, name).map_err(|e| {
+            io::Error::new(e.kind(), format!("{name} {why}, setting it aside: {e}"))
+        })?;
+        loaded.journal.push(format!(
+            "{console}/{name} {why}: kept as {aside}, starting without it"
+        ));
+    }
+    Ok(loaded)
+}
+
+/// A control file that is no such document: its name and what is wrong.
+type Garbled = (&'static str, &'static str);
+
+/// A read under way (`Book::begin_read`).
+enum Reading {
+    /// Its result is taken.
+    Wanted,
+    /// The console profile was forgotten meanwhile: its result is dropped.
+    Dropped,
+    /// Dropped too, and the files were asked for again since: another read follows.
+    Again,
+}
+
+/// How a read ended (`Book::end_read`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// The profiles are there.
+    Read,
+    /// The files could not be read.
+    Failed,
+    /// The console profile was forgotten during the read: nothing was taken. `again`: its files
+    /// were asked for since.
+    Dropped { again: bool },
+}
+
 pub struct Book {
-    store: Box<dyn ProfileStore>,
+    store: Arc<dyn ProfileStore>,
     shelves: BTreeMap<String, Shelf>,
+    reading: BTreeMap<String, Reading>,
     builtins: BTreeMap<String, Profile>,
     journal: Vec<String>,
     /// Consoles whose last read failed and was journaled (the streak ends with a read that works).
@@ -433,7 +589,7 @@ pub struct Book {
 
 impl Default for Book {
     fn default() -> Self {
-        Book::new(Box::new(MemStore::default()))
+        Book::new(Arc::new(MemStore::default()))
     }
 }
 
@@ -472,11 +628,155 @@ fn walk<'a>(
     }
 }
 
+/// The shelf the files of a console profile make: every file is checked, one that fails is journaled
+/// and not used (it stays on disk). Apart from it, the control files that are garbled as a whole.
+fn shelve(console: &str, files: Files) -> (Loaded, Vec<Garbled>) {
+    let mut garbled = Vec::new();
+    let builtins = builtins();
+    let mut journal = Vec::new();
+    let mut shelf = Shelf::default();
+    // (slot, id); no slot for the one assignment of a file older than RUY-545, placed by its
+    // profile's match once the profiles are read.
+    let mut global: Vec<(Option<Slot>, String)> = Vec::new();
+    if let Some(text) = &files.settings {
+        match serde_json::from_str::<serde_json::Value>(text) {
+            Ok(v) if v.is_object() => match confirm_buttons_of(console, SETTINGS, &v, &mut journal)
+            {
+                Ok(confirm) => shelf.confirm = confirm,
+                Err(why) => garbled.push((SETTINGS, why)),
+            },
+            _ => garbled.push((SETTINGS, "is not a settings file")),
+        }
+    }
+    if let Some(text) = &files.assignments {
+        let value = serde_json::from_str::<serde_json::Value>(text).ok();
+        match value.as_ref().map(|v| (v.is_object(), v.get("global"))) {
+            // {"global": "<id>"}: the one assignment of a file older than RUY-545.
+            Some((true, Some(serde_json::Value::String(g)))) if profile::valid_id(g) => {
+                global.push((None, g.clone()))
+            }
+            // {"global": {"all": "<id>", "family:<f>": "<id>", "device:<id>": "<id>"}}
+            Some((true, Some(serde_json::Value::Object(slots)))) => {
+                for (key, id) in slots {
+                    match (Slot::from_key(key), id.as_str()) {
+                        (Some(slot), Some(id)) if profile::valid_id(id) => {
+                            global.push((Some(slot), id.to_owned()))
+                        }
+                        _ => journal.push(format!(
+                            "{console}/{ASSIGNMENTS}: the slot \"{key}\" is no assignment: not used"
+                        )),
+                    }
+                }
+            }
+            Some((true, None)) => {}
+            _ => garbled.push((ASSIGNMENTS, "is not an assignment file")),
+        }
+    }
+    for (name, text) in files.profiles {
+        match profile::parse(&text) {
+            Ok(p) if format!("{}.json", p.id) != name => journal.push(format!(
+                "profile file {console}/{name} holds the id \"{}\": not used",
+                p.id
+            )),
+            Ok(p) if p.scope == Scope::Builtin || builtins.contains_key(&p.id) => journal.push(
+                format!("profile file {console}/{name} claims a built-in profile: not used"),
+            ),
+            Ok(p) => {
+                shelf.profiles.insert(p.id.clone(), p);
+            }
+            Err(errors) => journal.push(format!(
+                "profile file {console}/{name} refused: {}",
+                errors.join("; ")
+            )),
+        }
+    }
+    // A chain that a hand-edited file broke is not used either (the files stay).
+    let broken: Vec<(String, String)> = shelf
+        .profiles
+        .keys()
+        .filter_map(|id| {
+            walk(id, &shelf.profiles, &builtins)
+                .err()
+                .map(|(_, why)| (id.clone(), why))
+        })
+        .collect();
+    for (id, why) in broken {
+        journal.push(format!("profile {console}/{id} not used: {why}"));
+        shelf.profiles.remove(&id);
+    }
+    for (slot, g) in global {
+        let Some(p) = shelf.profiles.get(&g).or_else(|| builtins.get(&g)) else {
+            journal.push(format!(
+                "{console}: the global profile \"{g}\" does not exist"
+            ));
+            continue;
+        };
+        if !matches!(p.scope, Scope::Builtin | Scope::Global) {
+            journal.push(format!(
+                "{console}: \"{g}\" is not a global profile: not assigned"
+            ));
+            continue;
+        }
+        // The one assignment of an older file takes the slot its profile's match names.
+        let own = Slot::of(p);
+        let slot = slot.unwrap_or_else(|| own.clone());
+        if slot != own {
+            journal.push(format!(
+                "{console}: \"{g}\" does not match the slot \"{}\": not assigned",
+                slot.key()
+            ));
+            continue;
+        }
+        shelf.global.insert(slot, g);
+    }
+    (Loaded { shelf, journal }, garbled)
+}
+
+/// The settings file's `{"confirm_buttons": {"<device>": "south" | "east"}}` (RUY-603). A bad
+/// entry is journaled and not used; "family" is the same as no entry. The profile-wide
+/// `confirm_button` of RUY-40 is dropped (a pre-release draft): every pad is "family" until
+/// it is set again, and the next write leaves it out. An error is what is wrong with the whole.
+fn confirm_buttons_of(
+    console: &str,
+    name: &str,
+    v: &serde_json::Value,
+    journal: &mut Vec<String>,
+) -> Result<BTreeMap<String, Confirm>, &'static str> {
+    let mut out = BTreeMap::new();
+    if let Some(old) = v.get("confirm_button") {
+        journal.push(format!(
+            "{console}/{name}: the profile-wide confirm_button {old} is dropped (per controller since RUY-603)"
+        ));
+    }
+    match v.get("confirm_buttons") {
+        None => {}
+        Some(serde_json::Value::Object(pads)) => {
+            for (device, mode) in pads {
+                match (
+                    profile::valid_device(device),
+                    mode.as_str().and_then(Confirm::parse),
+                ) {
+                    (true, Some(Confirm::Family)) => {}
+                    (true, Some(c)) => {
+                        out.insert(device.clone(), c);
+                    }
+                    _ => journal.push(format!(
+                        "{console}/{name}: the confirm button {mode} of \"{device}\" is not used"
+                    )),
+                }
+            }
+        }
+        Some(_) => return Err("has confirm_buttons that are not a map"),
+    }
+    Ok(out)
+}
+
 impl Book {
-    pub fn new(store: Box<dyn ProfileStore>) -> Self {
+    pub fn new(store: Arc<dyn ProfileStore>) -> Self {
         Book {
             store,
             shelves: BTreeMap::new(),
+            reading: BTreeMap::new(),
             builtins: builtins(),
             journal: Vec::new(),
             unreadable: BTreeSet::new(),
@@ -488,181 +788,80 @@ impl Book {
         std::mem::take(&mut self.journal)
     }
 
-    /// Loads a console profile's files once. A console whose directory cannot be read is tried
-    /// again by the next call (it may become readable), but journaled once per failure streak: a
-    /// pad press asks for its Confirm mode, so a line per attempt would flood the journal.
-    fn load(&mut self, console: &str) -> Result<(), Status> {
-        if self.shelves.contains_key(console) {
-            return Ok(());
+    /// Where the files are, for the `read` that `begin_read` asks for.
+    pub fn store(&self) -> Arc<dyn ProfileStore> {
+        self.store.clone()
+    }
+
+    pub fn is_read(&self, console: &str) -> bool {
+        self.shelves.contains_key(console)
+    }
+
+    /// Asks for a console profile's files: true when the caller must `read` them now and hand the
+    /// result to `end_read`; false when they are read, or a read is under way.
+    pub fn begin_read(&mut self, console: &str) -> bool {
+        if self.is_read(console) {
+            return false;
         }
-        let files = match self.store.read_all(console) {
-            Ok(f) => {
+        match self.reading.get_mut(console) {
+            None => {
+                self.reading.insert(console.to_owned(), Reading::Wanted);
+                true
+            }
+            Some(Reading::Wanted) => false,
+            Some(dropped) => {
+                *dropped = Reading::Again;
+                false
+            }
+        }
+    }
+
+    /// The end of the read that `begin_read` asked for. A console profile that cannot be read is
+    /// journaled once per failure streak: the shell may ask for it again and again.
+    pub fn end_read(&mut self, console: &str, read: io::Result<Loaded>) -> Ended {
+        match self.reading.remove(console) {
+            Some(Reading::Wanted) => {}
+            Some(Reading::Again) => return Ended::Dropped { again: true },
+            Some(Reading::Dropped) | None => return Ended::Dropped { again: false },
+        }
+        match read {
+            Ok(Loaded { shelf, journal }) => {
                 self.unreadable.remove(console);
-                f
+                self.journal.extend(journal);
+                self.shelves.insert(console.to_owned(), shelf);
+                Ended::Read
             }
             Err(e) => {
                 if self.unreadable.insert(console.to_owned()) {
                     self.journal
                         .push(format!("reading the profiles of {console} failed: {e}"));
                 }
-                return Err(Status::Failed);
-            }
-        };
-        let mut shelf = Shelf::default();
-        // (slot, id); no slot for the one assignment of a file older than RUY-545, placed by its
-        // profile's match once the profiles are read.
-        let mut global: Vec<(Option<Slot>, String)> = Vec::new();
-        let mut confirm = BTreeMap::new();
-        for (name, text) in files {
-            if name == SETTINGS {
-                match serde_json::from_str::<serde_json::Value>(&text) {
-                    Ok(v) if v.is_object() => {
-                        confirm = self.confirm_buttons_of(console, &name, &v);
-                    }
-                    _ => self
-                        .journal
-                        .push(format!("{console}/{name} is not a settings file: not used")),
-                }
-                continue;
-            }
-            if name == ASSIGNMENTS {
-                let value = serde_json::from_str::<serde_json::Value>(&text).ok();
-                match value.as_ref().map(|v| (v.is_object(), v.get("global"))) {
-                    // {"global": "<id>"}: the one assignment of a file older than RUY-545.
-                    Some((true, Some(serde_json::Value::String(g)))) if profile::valid_id(g) => {
-                        global.push((None, g.clone()))
-                    }
-                    // {"global": {"all": "<id>", "family:<f>": "<id>", "device:<id>": "<id>"}}
-                    Some((true, Some(serde_json::Value::Object(slots)))) => {
-                        for (key, id) in slots {
-                            match (Slot::from_key(key), id.as_str()) {
-                                (Some(slot), Some(id)) if profile::valid_id(id) => {
-                                    global.push((Some(slot), id.to_owned()))
-                                }
-                                _ => self.journal.push(format!(
-                                    "{console}/{name}: the slot \"{key}\" is no assignment: not used"
-                                )),
-                            }
-                        }
-                    }
-                    Some((true, None)) => {}
-                    _ => self.journal.push(format!(
-                        "{console}/{name} is not an assignment file: not used"
-                    )),
-                }
-                continue;
-            }
-            match profile::parse(&text) {
-                Ok(p) if format!("{}.json", p.id) != name => self.journal.push(format!(
-                    "profile file {console}/{name} holds the id \"{}\": not used",
-                    p.id
-                )),
-                Ok(p) if p.scope == Scope::Builtin || self.builtins.contains_key(&p.id) => {
-                    self.journal.push(format!(
-                        "profile file {console}/{name} claims a built-in profile: not used"
-                    ))
-                }
-                Ok(p) => {
-                    shelf.profiles.insert(p.id.clone(), p);
-                }
-                Err(errors) => self.journal.push(format!(
-                    "profile file {console}/{name} refused: {}",
-                    errors.join("; ")
-                )),
+                Ended::Failed
             }
         }
-        // A chain that a hand-edited file broke is not used either (the files stay).
-        let broken: Vec<(String, String)> = shelf
-            .profiles
-            .keys()
-            .filter_map(|id| {
-                walk(id, &shelf.profiles, &self.builtins)
-                    .err()
-                    .map(|(_, why)| (id.clone(), why))
-            })
-            .collect();
-        for (id, why) in broken {
-            self.journal
-                .push(format!("profile {console}/{id} not used: {why}"));
-            shelf.profiles.remove(&id);
-        }
-        for (slot, g) in global {
-            let Some(p) = shelf.profiles.get(&g).or_else(|| self.builtins.get(&g)) else {
-                self.journal.push(format!(
-                    "{console}: the global profile \"{g}\" does not exist"
-                ));
-                continue;
-            };
-            if !matches!(p.scope, Scope::Builtin | Scope::Global) {
-                self.journal.push(format!(
-                    "{console}: \"{g}\" is not a global profile: not assigned"
-                ));
-                continue;
-            }
-            // The one assignment of an older file takes the slot its profile's match names.
-            let own = Slot::of(p);
-            let slot = slot.unwrap_or_else(|| own.clone());
-            if slot != own {
-                self.journal.push(format!(
-                    "{console}: \"{g}\" does not match the slot \"{}\": not assigned",
-                    slot.key()
-                ));
-                continue;
-            }
-            shelf.global.insert(slot, g);
-        }
-        shelf.confirm = confirm;
-        self.shelves.insert(console.to_owned(), shelf);
-        Ok(())
     }
 
-    /// The settings file's `{"confirm_buttons": {"<device>": "south" | "east"}}` (RUY-603). A bad
-    /// entry is journaled and not used; "family" is the same as no entry. The profile-wide
-    /// `confirm_button` of RUY-40 is dropped (a pre-release draft): every pad is "family" until
-    /// it is set again, and the next write leaves it out.
-    fn confirm_buttons_of(
-        &mut self,
-        console: &str,
-        name: &str,
-        v: &serde_json::Value,
-    ) -> BTreeMap<String, Confirm> {
-        let mut out = BTreeMap::new();
-        if let Some(old) = v.get("confirm_button") {
-            self.journal.push(format!(
-                "{console}/{name}: the profile-wide confirm_button {old} is dropped (per controller since RUY-603)"
-            ));
+    /// The whole of a read at once.
+    #[cfg(test)]
+    pub fn read_now(&mut self, console: &str) {
+        if self.begin_read(console) {
+            let read = read(&*self.store, console);
+            self.end_read(console, read);
         }
-        match v.get("confirm_buttons") {
-            None => {}
-            Some(serde_json::Value::Object(pads)) => {
-                for (device, mode) in pads {
-                    match (
-                        profile::valid_device(device),
-                        mode.as_str().and_then(Confirm::parse),
-                    ) {
-                        (true, Some(Confirm::Family)) => {}
-                        (true, Some(c)) => {
-                            out.insert(device.clone(), c);
-                        }
-                        _ => self.journal.push(format!(
-                            "{console}/{name}: the confirm button {mode} of \"{device}\" is not used"
-                        )),
-                    }
-                }
-            }
-            Some(_) => self.journal.push(format!(
-                "{console}/{name}: confirm_buttons is not a map: not used"
-            )),
+    }
+
+    /// What reads or changes a console profile's profiles needs them read (`failed`).
+    fn loaded(&self, console: &str) -> Result<(), Status> {
+        if self.is_read(console) {
+            Ok(())
+        } else {
+            Err(Status::Failed)
         }
-        out
     }
 
     /// A controller's Confirm button for the console profile (06 section 11.2, RUY-603): `Family`
-    /// for an empty or unknown profile, a pad with no choice, or when the settings cannot be read.
-    pub fn confirm_button(&mut self, console: &str, device: &str) -> Confirm {
-        if !profile::valid_id(console) || self.load(console).is_err() {
-            return Confirm::Family;
-        }
+    /// for a pad with no choice and for a console profile that is not read.
+    pub fn confirm_button(&self, console: &str, device: &str) -> Confirm {
         self.shelf(console)
             .confirm
             .get(device)
@@ -671,15 +870,15 @@ impl Book {
     }
 
     /// `GetConfirmButtons`: every pad with a choice (device id -> `South` | `East`).
-    pub fn confirm_buttons(&mut self, console: &str) -> Result<BTreeMap<String, Confirm>, Status> {
-        self.load(console)?;
+    pub fn confirm_buttons(&self, console: &str) -> Result<BTreeMap<String, Confirm>, Status> {
+        self.loaded(console)?;
         Ok(self.shelf(console).confirm.clone())
     }
 
     /// `SetConfirmButton` for one pad: the whole settings document is written before it applies (a
     /// refused write changes nothing); `Family` removes the pad's entry.
     pub fn set_confirm_button(&mut self, console: &str, device: &str, mode: Confirm) -> Status {
-        if let Err(status) = self.load(console) {
+        if let Err(status) = self.loaded(console) {
             return status;
         }
         let mut next = self.shelf(console).confirm.clone();
@@ -704,6 +903,7 @@ impl Book {
         Status::Ok
     }
 
+    /// The console profile's shelf; an empty one while it is not read.
     fn shelf(&self, console: &str) -> &Shelf {
         static EMPTY: std::sync::OnceLock<Shelf> = std::sync::OnceLock::new();
         self.shelves
@@ -768,8 +968,8 @@ impl Book {
     }
 
     /// `ListProfiles`: the built-ins, then the stored profiles by id.
-    pub fn list(&mut self, console: &str) -> Result<Vec<Summary>, Status> {
-        self.load(console)?;
+    pub fn list(&self, console: &str) -> Result<Vec<Summary>, Status> {
+        self.loaded(console)?;
         let shelf = self.shelf(console);
         Ok(self
             .builtins
@@ -780,8 +980,8 @@ impl Book {
     }
 
     /// `GetProfile`: the profile as stored (only what it sets).
-    pub fn get(&mut self, console: &str, id: &str) -> Result<String, Status> {
-        self.load(console)?;
+    pub fn get(&self, console: &str, id: &str) -> Result<String, Status> {
+        self.loaded(console)?;
         self.profile(console, id)
             .map(Profile::to_json)
             .ok_or(Status::UnknownProfile)
@@ -802,7 +1002,7 @@ impl Book {
             Ok(p) => p,
             Err(errors) => return (Status::Invalid, String::new(), errors),
         };
-        if let Err(status) = self.load(console) {
+        if let Err(status) = self.loaded(console) {
             return (status, String::new(), Vec::new());
         }
         let id = p.id.clone();
@@ -879,7 +1079,7 @@ impl Book {
 
     /// `DeleteProfile`.
     pub fn delete(&mut self, console: &str, id: &str) -> Status {
-        if let Err(status) = self.load(console) {
+        if let Err(status) = self.loaded(console) {
             return status;
         }
         if self.builtins.contains_key(id) {
@@ -940,6 +1140,10 @@ impl Book {
         }
         let removed = self.store.remove_all(console);
         self.shelves.remove(console);
+        // A read under way may have seen the files that are gone now.
+        if let Some(reading @ Reading::Wanted) = self.reading.get_mut(console) {
+            *reading = Reading::Dropped;
+        }
         match removed {
             Ok(()) => Status::Ok,
             Err(e) => {
@@ -989,7 +1193,7 @@ impl Book {
         let Some(slot) = Slot::parse(scope_id) else {
             return Status::Invalid;
         };
-        if let Err(status) = self.load(console) {
+        if let Err(status) = self.loaded(console) {
             return status;
         }
         let mut global = self.shelf(console).global.clone();
@@ -1044,20 +1248,20 @@ impl Book {
     /// `GetEffectiveProfile`: the merged profile as one document and its chain, most specific
     /// first.
     pub fn effective(
-        &mut self,
+        &self,
         console: &str,
         family: &str,
         device: &str,
     ) -> Result<(String, Vec<String>), Status> {
-        self.load(console)?;
+        self.loaded(console)?;
         let id = self.applying(console, family, device);
         self.effective_of(console, &id)
     }
 
     /// `GetEffectiveProfile` for a first-party app, whose pads ignore the assignments (RUY-1789):
     /// the built-in `default`, as the router runs it for that app.
-    pub fn effective_default(&mut self, console: &str) -> Result<(String, Vec<String>), Status> {
-        self.load(console)?;
+    pub fn effective_default(&self, console: &str) -> Result<(String, Vec<String>), Status> {
+        self.loaded(console)?;
         self.effective_of(console, DEFAULT_ID)
     }
 
@@ -1071,11 +1275,8 @@ impl Book {
         Ok((flat.to_json(), ids))
     }
 
-    /// The engine for a pad of `console` (the default one when the profiles cannot be read).
-    pub fn engine_for(&mut self, console: &str, family: &str, device: &str) -> Engine {
-        if self.load(console).is_err() {
-            return Engine::default();
-        }
+    /// The engine for a pad of `console` (the default one while its profiles are not read).
+    pub fn engine_for(&self, console: &str, family: &str, device: &str) -> Engine {
         let id = self.applying(console, family, device);
         Engine::compile(&self.resolved(console, &id))
     }
@@ -1096,11 +1297,21 @@ mod tests {
         )
     }
 
-    fn book() -> Book {
-        Book::default()
+    /// A book on `store` with the profiles of p1 and p2 read.
+    fn opened(store: impl ProfileStore + 'static) -> Book {
+        let mut b = Book::new(Arc::new(store));
+        b.read_now("p1");
+        b.read_now("p2");
+        b
     }
 
+    fn book() -> Book {
+        opened(MemStore::default())
+    }
+
+    /// p1's profiles, read first if they are not.
     fn ids(b: &mut Book) -> Vec<String> {
+        b.read_now("p1");
         b.list("p1").unwrap().into_iter().map(|s| s.id).collect()
     }
 
@@ -1357,13 +1568,18 @@ mod tests {
     }
 
     /// The files of p1 as the store has them, by name.
-    fn files(b: &mut Book) -> BTreeMap<String, String> {
-        b.store.read_all("p1").unwrap().into_iter().collect()
+    fn files(b: &Book) -> BTreeMap<String, String> {
+        let all = b.store.read_all("p1").unwrap();
+        let control = [(ASSIGNMENTS, all.assignments), (SETTINGS, all.settings)];
+        control
+            .into_iter()
+            .filter_map(|(name, text)| Some((name.to_owned(), text?)))
+            .chain(all.profiles)
+            .collect()
     }
 
     /// The engine a profile compiles to on its own (what a pad that it applies to gets).
-    fn engine_of(b: &mut Book, id: &str) -> Engine {
-        b.load("p1").unwrap();
+    fn engine_of(b: &Book, id: &str) -> Engine {
         Engine::compile(&b.resolved("p1", id))
     }
 
@@ -1407,7 +1623,7 @@ mod tests {
             Status::Ok
         );
         assert_eq!(b.assign("p1", "global", "family:nintendo", "n"), Status::Ok);
-        let (ea, en) = (engine_of(&mut b, "a"), engine_of(&mut b, "n"));
+        let (ea, en) = (engine_of(&b, "a"), engine_of(&b, "n"));
         assert_ne!(ea, en);
         assert_eq!(b.engine_for("p1", "playstation", A), ea, "A: its device's");
         assert_eq!(b.engine_for("p1", "nintendo", B), en, "B: its family's");
@@ -1431,7 +1647,7 @@ mod tests {
         );
         // All controllers' slot is under both.
         assert_eq!(b.assign("p1", "global", "", "every"), Status::Ok);
-        let every = engine_of(&mut b, "every");
+        let every = engine_of(&b, "every");
         assert_eq!(
             b.engine_for("p1", "xbox", "usb-045e-0b12-8e01c2d4a9f3"),
             every
@@ -1476,7 +1692,7 @@ mod tests {
             b.assign("p1", "global", "family:nintendo", "n2"),
             Status::Ok
         );
-        assert_eq!(b.engine_for("p1", "nintendo", B), engine_of(&mut b, "n2"));
+        assert_eq!(b.engine_for("p1", "nintendo", B), engine_of(&b, "n2"));
         assert_eq!(b.engine_for("p1", "playstation", A), ea);
     }
 
@@ -1553,7 +1769,7 @@ mod tests {
         b.save("p1", &swap_to("every", "north", ""));
         assert_eq!(b.assign("p1", "global", "family:nintendo", "n"), Status::Ok);
         assert_eq!(b.assign("p1", "global", "", "every"), Status::Ok);
-        let every = engine_of(&mut b, "every");
+        let every = engine_of(&b, "every");
         // The same profile for PlayStation pads now: it leaves Nintendo's slot, takes no other.
         assert_eq!(
             b.save("p1", &swap_to("n", "west", r#"{"family":"playstation"}"#))
@@ -1577,13 +1793,12 @@ mod tests {
             (false, "family:playstation")
         );
         // The file says so too.
-        let mut again = Book::new(Box::new(MemStore {
-            files: files(&mut b)
-                .into_iter()
-                .map(|(name, text)| (("p1".to_owned(), name), text))
-                .collect(),
-            ..MemStore::default()
-        }));
+        let copy = files(&b)
+            .iter()
+            .fold(MemStore::default(), |store, (name, text)| {
+                store.with("p1", name, text)
+            });
+        let mut again = opened(copy);
         assert_eq!(again.engine_for("p1", "nintendo", "x"), every);
         assert!(again.take_journal().is_empty());
         // A save that keeps the match keeps the slot.
@@ -1598,17 +1813,15 @@ mod tests {
     // The Dell's p1 before RUY-545: one assignment, `controls`, whose match names Nintendo pads.
     #[test]
     fn an_assignment_file_from_before_the_slots_still_loads() {
-        let mut store = MemStore::default();
-        let mut put = |name: &str, text: &str| {
-            store.files.insert(("p1".into(), name.into()), text.into());
-        };
-        put(
-            "controls.json",
-            r#"{"id":"controls","match":{"family":"nintendo"},"name":"Controls in games","schema_version":1,"scope":{"type":"global"},"settings":{"left_stick":{"inner_deadzone":0.2}}}"#,
-        );
-        put(ASSIGNMENTS, r#"{"global":"controls"}"#);
-        let mut b = Book::new(Box::new(store));
-        let controls = engine_of(&mut b, "controls");
+        let store = MemStore::default()
+            .with(
+                "p1",
+                "controls.json",
+                r#"{"id":"controls","match":{"family":"nintendo"},"name":"Controls in games","schema_version":1,"scope":{"type":"global"},"settings":{"left_stick":{"inner_deadzone":0.2}}}"#,
+            )
+            .with("p1", ASSIGNMENTS, r#"{"global":"controls"}"#);
+        let mut b = opened(store);
+        let controls = engine_of(&b, "controls");
         assert_ne!(controls, Engine::default());
         assert_eq!(
             b.engine_for("p1", "nintendo", "bluetooth-057e-2009-b7c0e1f2a3d4"),
@@ -1634,14 +1847,10 @@ mod tests {
             (r#"{"global":"plain"}"#, "plain"),
             (r#"{"global":"nintendo"}"#, "nintendo"),
         ] {
-            let mut store = MemStore::default();
-            store
-                .files
-                .insert(("p1".into(), "plain.json".into()), profile("plain", ""));
-            store
-                .files
-                .insert(("p1".into(), ASSIGNMENTS.into()), file.into());
-            let mut b = Book::new(Box::new(store));
+            let store = MemStore::default()
+                .with("p1", "plain.json", &profile("plain", ""))
+                .with("p1", ASSIGNMENTS, file);
+            let b = opened(store);
             let s = b
                 .list("p1")
                 .unwrap()
@@ -1653,28 +1862,27 @@ mod tests {
         // The next assignment writes the slots.
         assert_eq!(b.assign("p1", "global", "", "nintendo"), Status::Ok);
         assert_eq!(
-            files(&mut b)[ASSIGNMENTS],
+            files(&b)[ASSIGNMENTS],
             r#"{"global":{"all":"nintendo","family:nintendo":"controls"}}"#
         );
     }
 
     #[test]
     fn a_slot_file_with_bad_entries_keeps_the_good_ones() {
-        let mut store = MemStore::default();
-        store.files.insert(
-            ("p1".into(), "n.json".into()),
-            swap_to("n", "west", r#"{"family":"nintendo"}"#),
-        );
-        store
-            .files
-            .insert(("p1".into(), "plain.json".into()), profile("plain", ""));
-        store.files.insert(
-            ("p1".into(), ASSIGNMENTS.into()),
-            r#"{"global":{"family:nintendo":"n","all":"n","family:sega":"plain","device:x":"ghost","":"plain","family:xbox":7}}"#
-                .into(),
-        );
-        let mut b = Book::new(Box::new(store));
-        assert_eq!(b.engine_for("p1", "nintendo", "x"), engine_of(&mut b, "n"));
+        let store = MemStore::default()
+            .with(
+                "p1",
+                "n.json",
+                &swap_to("n", "west", r#"{"family":"nintendo"}"#),
+            )
+            .with("p1", "plain.json", &profile("plain", ""))
+            .with(
+                "p1",
+                ASSIGNMENTS,
+                r#"{"global":{"family:nintendo":"n","all":"n","family:sega":"plain","device:x":"ghost","":"plain","family:xbox":7}}"#,
+            );
+        let mut b = opened(store);
+        assert_eq!(b.engine_for("p1", "nintendo", "x"), engine_of(&b, "n"));
         assert_eq!(b.engine_for("p1", "xbox", "y"), Engine::default());
         let journal = b.take_journal().join("\n");
         for needle in [
@@ -1733,19 +1941,23 @@ mod tests {
 
     #[test]
     fn files_are_validated_on_load_and_bad_ones_are_not_used() {
-        let mut store = MemStore::default();
-        let mut put = |name: &str, text: &str| {
-            store.files.insert(("p1".into(), name.into()), text.into());
-        };
-        put("good.json", &profile("good", r#""inherits":"nintendo""#));
-        put("bad.json", r#"{"schema_version":1,"id":"bad"}"#);
-        put("other.json", &profile("renamed", ""));
-        put("nintendo.json", &profile("nintendo", ""));
-        put("loop1.json", &profile("loop1", r#""inherits":"loop2""#));
-        put("loop2.json", &profile("loop2", r#""inherits":"loop1""#));
-        put("huge.json", &" ".repeat(profile::MAX_BYTES + 1));
-        put(ASSIGNMENTS, r#"{"global":"good"}"#);
-        let mut b = Book::new(Box::new(store));
+        let loop1 = profile("loop1", r#""inherits":"loop2""#);
+        let loop2 = profile("loop2", r#""inherits":"loop1""#);
+        let store = [
+            ("good.json", profile("good", r#""inherits":"nintendo""#)),
+            ("bad.json", r#"{"schema_version":1,"id":"bad"}"#.to_owned()),
+            ("other.json", profile("renamed", "")),
+            ("nintendo.json", profile("nintendo", "")),
+            ("loop1.json", loop1),
+            ("loop2.json", loop2),
+            ("huge.json", " ".repeat(profile::MAX_BYTES + 1)),
+            (ASSIGNMENTS, r#"{"global":"good"}"#.to_owned()),
+        ]
+        .iter()
+        .fold(MemStore::default(), |store, (name, text)| {
+            store.with("p1", name, text)
+        });
+        let mut b = opened(store);
         assert_eq!(ids(&mut b), ["default", "nintendo", "good"]);
         assert!(b
             .list("p1")
@@ -1768,12 +1980,8 @@ mod tests {
     /// profile-wide value of RUY-40 is not written again.
     #[test]
     fn the_confirm_buttons_are_written_per_pad() {
-        let mut store = MemStore::default();
-        store.files.insert(
-            ("p1".into(), SETTINGS.into()),
-            r#"{"confirm_button":"east"}"#.into(),
-        );
-        let mut b = Book::new(Box::new(store));
+        let store = MemStore::default().with("p1", SETTINGS, r#"{"confirm_button":"east"}"#);
+        let mut b = opened(store);
         assert_eq!(b.confirm_button("p1", "pad-a"), Confirm::Family);
         assert_eq!(
             b.set_confirm_button("p1", "pad-a", Confirm::East),
@@ -1784,7 +1992,7 @@ mod tests {
             Status::Ok
         );
         assert_eq!(
-            files(&mut b)[SETTINGS],
+            files(&b)[SETTINGS],
             r#"{"confirm_buttons":{"pad-a":"east","pad-b":"south"}}"#
         );
         assert_eq!(
@@ -1792,7 +2000,7 @@ mod tests {
             Status::Ok
         );
         assert_eq!(
-            files(&mut b)[SETTINGS],
+            files(&b)[SETTINGS],
             r#"{"confirm_buttons":{"pad-b":"south"}}"#,
             "family removes the entry"
         );
@@ -1806,11 +2014,9 @@ mod tests {
 
     #[test]
     fn a_failed_write_changes_nothing() {
-        let store = MemStore {
-            fail: true,
-            ..MemStore::default()
-        };
-        let mut b = Book::new(Box::new(store));
+        let store = MemStore::default();
+        store.refuse_writes();
+        let mut b = opened(store);
         assert_eq!(b.save("p1", &profile("x", "")).0, Status::Failed);
         assert_eq!(ids(&mut b), ["default", "nintendo"]);
         assert_eq!(b.assign("p1", "global", "", "nintendo"), Status::Failed);
@@ -1822,7 +2028,7 @@ mod tests {
     fn the_directory_store_survives_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("profiles");
-        let mut b = Book::new(Box::new(DirStore::new(root.clone())));
+        let mut b = opened(DirStore::new(root.clone()));
         assert_eq!(
             b.save("p1", &profile("mine", r#""inherits":"nintendo""#)).0,
             Status::Ok
@@ -1830,7 +2036,7 @@ mod tests {
         assert_eq!(b.assign("p1", "global", "", "mine"), Status::Ok);
         assert!(root.join("p1").join("mine.json").is_file());
         assert!(!root.join("p1").join(".mine.json.tmp").exists());
-        let mut again = Book::new(Box::new(DirStore::new(root.clone())));
+        let mut again = opened(DirStore::new(root.clone()));
         let s = again.list("p1").unwrap();
         assert!(s
             .iter()
@@ -1855,21 +2061,23 @@ mod tests {
         let outside = dir.path().join("outside.json");
         fs::write(&outside, profile("linked", "")).unwrap();
         std::os::unix::fs::symlink(&outside, root.join("p1").join("linked.json")).unwrap();
-        let mut b = Book::new(Box::new(DirStore::new(root)));
+        let mut b = opened(DirStore::new(root));
         assert_eq!(ids(&mut b), ["default", "nintendo"]);
     }
 
     #[test]
-    fn one_unreadable_directory_entry_is_skipped_not_fatal() {
+    fn a_directory_entry_that_cannot_be_read_fails_the_profile_files() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("a.json"), "one").unwrap();
         fs::write(dir.path().join("b.json"), "two").unwrap();
         // A real entry that cannot be typed is not fakeable, so the iteration error is: an `Err`
-        // between two good entries, as `read_dir` yields when one entry cannot be read.
+        // between two good entries, as `read_dir` yields when one entry cannot be read. Which profile
+        // it was is not known, so its assignment would go with the next write.
         let mut entries: Vec<io::Result<fs::DirEntry>> =
             fs::read_dir(dir.path()).unwrap().collect();
         entries.insert(1, Err(io::Error::from(io::ErrorKind::PermissionDenied)));
-        let mut files = read_files(entries.into_iter());
+        assert!(read_files(entries.into_iter()).is_err());
+        let mut files = read_files(fs::read_dir(dir.path()).unwrap()).unwrap();
         files.sort();
         assert_eq!(
             files,
@@ -1888,7 +2096,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("profiles");
         fs::write(dir.path().join("outside.txt"), "keep").unwrap();
-        let mut b = Book::new(Box::new(DirStore::new(root.clone())));
+        let mut b = opened(DirStore::new(root.clone()));
         assert_eq!(b.save("p1", &profile("mine", "")).0, Status::Ok);
         assert_eq!(b.assign("p1", "global", "", "nintendo"), Status::Ok);
         assert_eq!(b.save("p2", &profile("theirs", "")).0, Status::Ok);
@@ -1916,7 +2124,7 @@ mod tests {
         assert!(fs::symlink_metadata(root.join("p1")).is_err());
         assert_eq!(b.forget("p1"), Status::Ok, "a second forget is ok");
         assert_eq!(b.forget("p9"), Status::Ok, "a missing directory is ok");
-        let mut empty = Book::new(Box::new(DirStore::new(dir.path().join("no-root"))));
+        let mut empty = opened(DirStore::new(dir.path().join("no-root")));
         assert_eq!(empty.forget("p1"), Status::Ok, "no root at all is ok");
         assert_eq!(empty.stored_consoles(), Ok(vec![]));
     }
@@ -1929,13 +2137,12 @@ mod tests {
         assert_eq!(b.forget("p1"), Status::Ok);
         assert_eq!(ids(&mut b), ["default", "nintendo"]);
         // A store that fails still loses the shelf (part of the directory may be gone) and says so.
-        let mut failing = Book::new(Box::new(MemStore::default()));
+        let mut failing = opened(MemStore::default());
         assert_eq!(failing.save("p1", &profile("mine", "")).0, Status::Ok);
         assert_eq!(ids(&mut failing), ["default", "nintendo", "mine"]);
-        failing.store = Box::new(MemStore {
-            fail: true,
-            ..MemStore::default()
-        });
+        let refusing = MemStore::default();
+        refusing.refuse_writes();
+        failing.store = Arc::new(refusing);
         assert_eq!(failing.forget("p1"), Status::Failed);
         assert_eq!(ids(&mut failing), ["default", "nintendo"]);
         assert!(failing.take_journal()[0].contains("removing the controller profiles of p1"));
@@ -1945,52 +2152,51 @@ mod tests {
     struct Unreadable;
 
     impl ProfileStore for Unreadable {
-        fn read_all(&mut self, _console: &str) -> io::Result<Vec<(String, String)>> {
+        fn read_all(&self, _console: &str) -> io::Result<Files> {
             Err(io::Error::other("the directory is unreadable"))
         }
-        fn write(&mut self, _: &str, _: &str, _: &str) -> io::Result<()> {
+        fn write(&self, _: &str, _: &str, _: &str) -> io::Result<()> {
             Err(io::Error::other("unreadable"))
         }
-        fn remove(&mut self, _: &str, _: &str) -> io::Result<()> {
+        fn remove(&self, _: &str, _: &str) -> io::Result<()> {
             Err(io::Error::other("unreadable"))
         }
-        fn remove_all(&mut self, _: &str) -> io::Result<()> {
+        fn remove_all(&self, _: &str) -> io::Result<()> {
             Err(io::Error::other("unreadable"))
         }
-        fn list_consoles(&mut self) -> io::Result<Vec<String>> {
+        fn set_aside(&self, _: &str, _: &str) -> io::Result<String> {
             Err(io::Error::other("unreadable"))
         }
-    }
-
-    fn readable_store(console: &str) -> Box<dyn ProfileStore> {
-        let mut store = MemStore::default();
-        store.files.insert(
-            (console.to_owned(), SETTINGS.to_owned()),
-            r#"{"confirm_buttons":{"pad":"east"}}"#.to_owned(),
-        );
-        Box::new(store)
+        fn list_consoles(&self) -> io::Result<Vec<String>> {
+            Err(io::Error::other("unreadable"))
+        }
     }
 
     #[test]
     fn an_unreadable_directory_is_journaled_once_per_failure_streak() {
-        let mut b = Book::new(Box::new(Unreadable));
+        let mut b = Book::new(Arc::new(Unreadable));
         for _ in 0..1000 {
-            assert_eq!(b.confirm_button("p1", "pad"), Confirm::Family);
+            b.read_now("p1");
         }
         let journal = b.take_journal();
         assert_eq!(journal.len(), 1, "{journal:?}");
         assert!(journal[0].contains("reading the profiles of p1 failed"));
-        // Every other caller of load follows the same rule (no second journaling path).
+        // No call reads by itself or journals: they answer `failed`, a pad has the defaults.
+        assert_eq!(b.confirm_button("p1", "pad"), Confirm::Family);
+        assert_eq!(b.engine_for("p1", "xbox", "pad"), Engine::default());
         assert_eq!(b.confirm_buttons("p1"), Err(Status::Failed));
         assert_eq!(
             b.set_confirm_button("p1", "pad", Confirm::East),
             Status::Failed
         );
-        assert!(b.list("p1").is_err());
+        assert_eq!(b.list("p1"), Err(Status::Failed));
+        assert_eq!(b.save("p1", &profile("x", "")).0, Status::Failed);
+        assert_eq!(b.assign("p1", "global", "", "nintendo"), Status::Failed);
+        assert_eq!(b.delete("p1", "x"), Status::Failed);
         assert!(b.take_journal().is_empty(), "the streak is journaled");
         // The streak is per console: a second console journals its own line, once.
         for _ in 0..10 {
-            b.confirm_button("p2", "pad");
+            b.read_now("p2");
         }
         let journal = b.take_journal();
         assert_eq!(journal.len(), 1, "{journal:?}");
@@ -1999,23 +2205,238 @@ mod tests {
 
     #[test]
     fn a_directory_that_becomes_readable_loads_and_a_new_failure_journals_again() {
-        let mut b = Book::new(Box::new(Unreadable));
-        assert_eq!(b.confirm_button("p1", "pad"), Confirm::Family);
+        let mut b = Book::new(Arc::new(Unreadable));
+        b.read_now("p1");
         assert_eq!(b.take_journal().len(), 1);
-        // The directory comes back: the next call loads it, with no stale failure.
-        b.store = readable_store("p1");
+        // The directory comes back: the next read brings it, with no stale failure.
+        b.store = Arc::new(MemStore::default().with(
+            "p1",
+            SETTINGS,
+            r#"{"confirm_buttons":{"pad":"east"}}"#,
+        ));
+        b.read_now("p1");
         assert_eq!(b.confirm_button("p1", "pad"), Confirm::East);
         assert!(b.take_journal().is_empty());
         // It fails again later (the shelf is dropped, as a hand-removed directory would be): a new
         // streak, journaled once.
         b.shelves.remove("p1");
-        b.store = Box::new(Unreadable);
+        b.store = Arc::new(Unreadable);
         for _ in 0..5 {
-            assert_eq!(b.confirm_button("p1", "pad"), Confirm::Family);
+            b.read_now("p1");
         }
+        assert_eq!(b.confirm_button("p1", "pad"), Confirm::Family);
         let journal = b.take_journal();
         assert_eq!(journal.len(), 1, "{journal:?}");
         assert!(journal[0].contains("reading the profiles of p1 failed"));
+    }
+
+    // ---- the read (RUY-2480) -------------------------------------------------------------------
+
+    #[test]
+    fn one_read_at_a_time_per_console_profile() {
+        let mut b = Book::default();
+        assert!(b.begin_read("p1"));
+        assert!(!b.begin_read("p1"), "under way");
+        assert!(b.begin_read("p2"), "another's is its own");
+        let empty = || Ok(shelve("p1", Files::default()).0);
+        assert_eq!(b.end_read("p1", empty()), Ended::Read);
+        assert!(!b.begin_read("p1"), "read once");
+        // One that failed is asked for again.
+        assert_eq!(b.end_read("p2", Err(io::Error::other("no"))), Ended::Failed);
+        assert!(b.begin_read("p2"));
+        // An end nobody waits for brings nothing.
+        assert_eq!(b.end_read("p3", empty()), Ended::Dropped { again: false });
+        assert!(!b.is_read("p3"));
+    }
+
+    #[test]
+    fn a_forget_during_a_read_drops_what_it_brings() {
+        let mut b = Book::new(Arc::new(MemStore::default().with(
+            "p1",
+            "mine.json",
+            &profile("mine", ""),
+        )));
+        for asked_again in [false, true] {
+            assert!(b.begin_read("p1"));
+            let late = read(&*b.store, "p1");
+            assert_eq!(b.forget("p1"), Status::Ok);
+            if asked_again {
+                assert!(!b.begin_read("p1"), "the late one is still under way");
+                assert_eq!(b.forget("p1"), Status::Ok);
+            }
+            let ended = Ended::Dropped { again: asked_again };
+            assert_eq!(b.end_read("p1", late), ended);
+            assert!(!b.is_read("p1"));
+        }
+        assert_eq!(ids(&mut b), ["default", "nintendo"]);
+    }
+
+    /// A control file that is there and cannot be read whole fails the read: an assignment after it
+    /// would replace a file nobody has seen.
+    #[test]
+    fn a_control_file_that_cannot_be_read_fails_the_read_and_stays() {
+        for name in [ASSIGNMENTS, SETTINGS] {
+            let dir = tempfile::tempdir().unwrap();
+            let p1 = dir.path().join("p1");
+            fs::create_dir_all(&p1).unwrap();
+            let large = " ".repeat(MAX_CONTROL_BYTES + 1);
+            fs::write(p1.join(name), &large).unwrap();
+            let mut b = opened(DirStore::new(dir.path().to_owned()));
+            assert!(!b.is_read("p1") && b.is_read("p2"));
+            assert_eq!(b.assign("p1", "global", "", "nintendo"), Status::Failed);
+            assert_eq!(
+                b.set_confirm_button("p1", "pad", Confirm::East),
+                Status::Failed
+            );
+            assert_eq!(fs::read_to_string(p1.join(name)).unwrap(), large);
+            let journal = b.take_journal();
+            assert_eq!(journal.len(), 1, "{journal:?}");
+            let why = format!("reading the profiles of p1 failed: {name}: larger than");
+            assert!(journal[0].contains(&why), "{journal:?}");
+        }
+    }
+
+    /// Makes a file one that is there and cannot be read, until the answer is dropped.
+    struct Shut {
+        #[cfg(windows)]
+        _held: fs::File,
+        #[cfg(unix)]
+        path: PathBuf,
+    }
+
+    impl Shut {
+        #[cfg(windows)]
+        fn new(path: &Path) -> Shut {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut alone = fs::OpenOptions::new();
+            let _held = alone.read(true).share_mode(0).open(path).unwrap();
+            Shut { _held }
+        }
+
+        #[cfg(unix)]
+        fn new(path: &Path) -> Shut {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+            let path = path.to_owned();
+            Shut { path }
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Shut {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
+        }
+    }
+
+    /// A read error of any file, a profile's too, keeps every choice: nothing is known in part, so
+    /// nothing is written over, and all is there once the file can be read again.
+    #[test]
+    fn a_file_that_cannot_be_read_for_now_loses_no_choice() {
+        for name in [ASSIGNMENTS, SETTINGS, "mine.json"] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = || DirStore::new(dir.path().to_owned());
+            let mut b = opened(store());
+            let mine = swap_to("mine", "west", "");
+            assert_eq!(b.save("p1", &mine).0, Status::Ok);
+            assert_eq!(b.assign("p1", "global", "", "mine"), Status::Ok);
+            assert_eq!(b.set_confirm_button("p1", "pad", Confirm::East), Status::Ok);
+            let before = files(&b);
+            let engine = engine_of(&b, "mine");
+
+            let path = dir.path().join("p1").join(name);
+            let shut = Shut::new(&path);
+            if fs::File::open(&path).is_ok() {
+                return; // root opens everything
+            }
+            let mut b = opened(store());
+            let journal = b.take_journal();
+            assert_eq!(journal.len(), 1, "{journal:?}");
+            assert!(
+                journal[0].contains(&format!("profiles of p1 failed: {name}: ")),
+                "{journal:?}"
+            );
+            assert_eq!(b.engine_for("p1", "xbox", "pad"), Engine::default());
+            assert_eq!(b.assign("p1", "global", "", "nintendo"), Status::Failed);
+            assert_eq!(b.save("p1", &mine).0, Status::Failed);
+            drop(shut);
+
+            assert_eq!(files(&b), before, "{name}");
+            b.read_now("p1");
+            assert_eq!(b.engine_for("p1", "xbox", "pad"), engine);
+            assert_eq!(b.confirm_button("p1", "pad"), Confirm::East);
+        }
+    }
+
+    #[test]
+    fn a_garbled_control_file_is_kept_aside_and_the_profile_starts_without_it() {
+        for (name, text) in [
+            (ASSIGNMENTS, &br#"{"global":{"all":"nin"#[..]),
+            (ASSIGNMENTS, br#"{"global":7}"#),
+            (ASSIGNMENTS, b"\xff\xfe"),
+            (SETTINGS, b""),
+            (SETTINGS, br#"{"confirm_buttons":"east"}"#),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let p1 = dir.path().join("p1");
+            fs::create_dir_all(&p1).unwrap();
+            fs::write(p1.join(name), text).unwrap();
+            let mut b = opened(DirStore::new(dir.path().to_owned()));
+            let aside = || {
+                let mut found = fs::read_dir(&p1).unwrap().filter_map(|e| {
+                    let e = e.unwrap();
+                    let of = format!("{name}{}", ruya_fs::ASIDE);
+                    let found = e.file_name().to_string_lossy().starts_with(&of);
+                    found.then(|| e.path())
+                });
+                (found.next().expect("kept"), found.next())
+            };
+            let (kept, none) = aside();
+            assert_eq!((fs::read(&kept).unwrap().as_slice(), none), (text, None));
+            assert!(!p1.join(name).exists());
+            let journal = b.take_journal();
+            assert_eq!(journal.len(), 1, "{journal:?}");
+            let where_to = kept.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(journal[0].contains(&where_to), "{journal:?}");
+            // A clean start: the choices are made anew, and the copy stays.
+            assert_eq!(b.assign("p1", "global", "", "nintendo"), Status::Ok);
+            assert_eq!(b.set_confirm_button("p1", "pad", Confirm::East), Status::Ok);
+            assert_eq!(fs::read(&kept).unwrap(), text);
+            let mut again = opened(DirStore::new(dir.path().to_owned()));
+            assert!(again.take_journal().is_empty(), "said once");
+            assert_eq!(again.confirm_button("p1", "pad"), Confirm::East);
+        }
+    }
+
+    #[test]
+    fn a_garbled_control_file_that_cannot_be_set_aside_fails_the_read() {
+        let store = MemStore::default().with("p1", ASSIGNMENTS, "garbled");
+        store.refuse_writes();
+        let mut b = opened(store);
+        assert!(!b.is_read("p1"));
+        assert_eq!(files(&b)[ASSIGNMENTS], "garbled");
+        assert!(b.take_journal()[0].contains("is not an assignment file, setting it aside"));
+    }
+
+    #[test]
+    fn the_control_files_are_read_however_many_profile_files_there_are() {
+        for profiles in [1, MAX_PROFILE_ENTRIES + 40] {
+            let dir = tempfile::tempdir().unwrap();
+            let p1 = dir.path().join("p1");
+            fs::create_dir_all(&p1).unwrap();
+            for n in 0..profiles {
+                fs::write(p1.join(format!("A{n}.json")), "").unwrap();
+            }
+            fs::write(p1.join(ASSIGNMENTS), "a").unwrap();
+            fs::write(p1.join(SETTINGS), "s").unwrap();
+            let files = DirStore::new(dir.path().to_owned()).read_all("p1").unwrap();
+            assert_eq!(files.assignments.as_deref(), Some("a"));
+            assert_eq!(files.settings.as_deref(), Some("s"));
+            // They are no profiles, but each may take the place of one in what is looked at.
+            assert!(files.profiles.iter().all(|(name, _)| name.starts_with('A')));
+            assert!(files.profiles.len() >= profiles.min(MAX_PROFILE_ENTRIES - 2));
+        }
     }
 
     #[test]
@@ -2064,7 +2485,7 @@ mod tests {
             fs::create_dir_all(root.join(format!("g{n:03}"))).unwrap();
         }
         let capped = b.stored_consoles().unwrap();
-        assert_eq!(capped.len(), MAX_ENTRIES);
+        assert_eq!(capped.len(), MAX_CONSOLES);
         // The first 256 by name, whatever the directory's order.
         assert_eq!((capped[0].as_str(), capped[255].as_str()), ("g000", "g255"));
         let mut mem = book();
@@ -2084,7 +2505,7 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("mine.json"), profile("mine", "")).unwrap();
         std::os::unix::fs::symlink(&target, root.join("p1")).unwrap();
-        let mut b = Book::new(Box::new(DirStore::new(root.clone())));
+        let mut b = opened(DirStore::new(root.clone()));
         assert_eq!(b.stored_consoles(), Ok(vec!["p1".to_owned()]));
         assert_eq!(b.forget("p1"), Status::Ok);
         assert!(
@@ -2111,7 +2532,7 @@ mod tests {
         fs::write(outside_dir.join("keep.json"), "keep").unwrap();
         std::os::unix::fs::symlink(&outside, root.join("p1").join("linked.json")).unwrap();
         std::os::unix::fs::symlink(&outside_dir, root.join("p1").join("dir-link")).unwrap();
-        let mut b = Book::new(Box::new(DirStore::new(root.clone())));
+        let mut b = opened(DirStore::new(root.clone()));
         assert_eq!(b.forget("p1"), Status::Ok);
         assert!(fs::symlink_metadata(root.join("p1")).is_err());
         assert_eq!(fs::read_to_string(&outside).unwrap(), profile("linked", ""));
