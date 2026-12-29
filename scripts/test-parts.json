@@ -22,6 +22,7 @@
         "api/**",
         "image/**",
         "samples/**",
+        "sdk/tests/seats.txt",
         "apps/**",
         "shell/art/pads/**",
         "shell/src/library/MockLibraryBackend.cpp",
@@ -166,6 +167,7 @@
     { "file": "scripts/lint-boot.ps1", "part": "core", "anchor": "Join-Path $Root $rel", "reads": ["image/**"], "why": "Text gets the image/ paths the script names" },
     { "file": "scripts/lint-boot.ps1", "part": "core", "anchor": "Join-Path $Root \"$themeDir/$img\"", "reads": ["image/rootfs/usr/share/plymouth/themes/ruyaos/**"], "why": "the images the boot theme's script loads" },
     { "file": "image/flatpak/build-installation.sh", "part": "vmlint", "anchor": "$root/$", "times": 8, "reads": [], "why": "$root is the Flatpak installation it builds, not the repository" },
+    { "file": "scripts/sample-vm-files.sh", "part": "vmlint", "anchor": "$root/$", "times": 5, "reads": ["samples/**", "sdk/**"], "why": "the folder of each program it builds" },
     { "file": "scripts/test-vm-checks.sh", "part": "vmlint", "anchor": "$root/$8", "times": 2, "reads": [], "why": "$root is the fake profile store of a fixture" },
     { "file": "scripts/vm-input-check.sh", "part": "vmlint", "anchor": "dir=\"$root/$gone\"", "reads": [], "why": "$root is the profile store inside the VM" }
   ]

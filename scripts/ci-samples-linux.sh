@@ -7,7 +7,7 @@
 # (it must fail and say why); (RUY-1308) rom-reader's `make test-libraries` (the
 # reader and a client on libdbus and one on QtDBus against the mock) and the same with no mock; (RUY-1315) chip8's `make test` (the CHIP-8
 # core's test, then the player headless against the mock) and the same with no mock; (RUY-2205, RUY-2457) `make test` of the SDK
-# and hello-game. Run it in
+# and hello-game; (RUY-2299) `make test` of two-players. Run it in
 # Fedora 44 (the CI container, or WSL: FedoraLinux-44):
 #
 #     bash scripts/ci-samples-linux.sh
@@ -121,6 +121,14 @@ else
     summary="${summary}hello-game: FAILED (make test test-window)\n"; fail=1
 fi
 make -C "$root/samples/hello-game" clean > /dev/null
+
+# RUY-2299: a game for one to four, on SDL's dummy screen with controllers that SDL makes itself: no RuyaOS, no mock.
+if make -C "$root/samples/two-players" test; then
+    summary="${summary}two-players: make test ok\n"
+else
+    summary="${summary}two-players: FAILED (make test)\n"; fail=1
+fi
+make -C "$root/samples/two-players" clean > /dev/null
 
 # RUY-1315: the CHIP-8 emulator, which plays a ROM it gets through the same door.
 if make -C "$root/samples/chip8" test; then
