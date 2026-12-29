@@ -1213,6 +1213,39 @@ static void frozen_anywhere(void)
     end_with(ask, ID1, "after thirty freezes");
 }
 
+/* Nothing is asked, the service is away, and the process is frozen before it is back: the next ask still waits for it. */
+static void frozen_while_the_service_is_away(void)
+{
+    ruya_roms_ask *ask;
+    rom(0, ID1, "snes", SHA_A, 1);
+    end_with(open_id(ID1), ID1, "before");
+    door->do_leave = 1;
+    UNTIL(!door->do_leave);
+    usleep(300000);
+    freeze_at = 1;
+    ask = open_id(ID1);
+    UNTIL(freeze_at <= 0);
+    CHECK(ruya_roms_wait(ask, 1000) == 0, "frozen %s: it ended with %d", froze_at, ruya_roms_poll(ask));
+    door->do_come = 1;
+    end_with(ask, ID1, "the service came back after the freeze");
+}
+
+/* Time in which nothing is asked counts for the pace: after a rest six calls go at once again. */
+static void a_rest(void)
+{
+    ruya_roms_ask *asks[6];
+    const int64_t *at = door->on[OPEN_ROM].at;
+    rom(0, ID1, "snes", SHA_A, 1);
+    for (int turn = 0; turn < 2; turn++) {
+        for (int i = 0; i < 6; i++)
+            asks[i] = open_id(ID1);
+        for (int i = 0; i < 6; i++)
+            end_with(asks[i], ID1, "one of six");
+        CHECK(at[turn * 6 + 5] - at[turn * 6] < 500, "six calls took %d ms", (int)(at[turn * 6 + 5] - at[turn * 6]));
+        usleep(turn ? 0 : 4500000);
+    }
+}
+
 /* A thread that is always late is not frozen: its deadlines end. */
 static void late_is_not_frozen(void)
 {
@@ -1340,6 +1373,7 @@ static void in_a_child(void)
 static const struct test tests[] = {
     {"frozen", frozen, 1}, /* the longest first */
     TEST(no_answer), TEST(busy_for_ever), TEST(frozen_time_does_not_count), TEST(frozen_anywhere), TEST(late_is_not_frozen),
+    TEST(frozen_while_the_service_is_away), TEST(a_rest),
     TEST(the_service_stays_away), TEST(started_never),
     TEST(freed), TEST(words_of_list), TEST(words_of_request), TEST(words_of_open), TEST(words_of_the_answer),
     TEST(busy_then_ok), TEST(pace), TEST(without_libsystemd), TEST(without_a_bus), TEST(a_bus_that_hangs_up), TEST(in_a_plugin), {"without_the_service", without_the_service, 0},

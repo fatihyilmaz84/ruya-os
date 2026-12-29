@@ -127,8 +127,8 @@ static int64_t now(void)
     return ran;
 }
 
-/* Once in each round of the loop, after a wait of up to `wait` ms (-1: no limit, and then nothing has a deadline). More
- * than that and FROZEN_MS is time in which the process did not run. Not all of it is taken away: a thread that is late
+/* Once in each round of the loop, after a wait of up to `wait` ms (-1: no limit, and then nothing has a deadline: all of
+ * it counts, for the pace). More than that and FROZEN_MS is time in which the process did not run. Not all of it is taken away: a thread that is late
  * in every round still comes to its deadlines. */
 static void time_passed(int64_t wait)
 {
@@ -409,6 +409,12 @@ static void send(ruya_bus_call *call)
 }
 
 /* ---- The service: there or not. */
+
+/* How long a call waits for a service that is not there. */
+static int64_t back_until(void)
+{
+    return gone_at + (seen ? RETURN_MS : LOOK_MS);
+}
 
 /* The service forgot us, or its answers cannot reach us any more. */
 static void service_left(void)
@@ -727,7 +733,7 @@ static void send_waiting(void)
     if (!ready || unusable || !first_call(QUEUED))
         return;
     if (!owner[0]) {
-        if (now() >= gone_at + (seen ? RETURN_MS : LOOK_MS))
+        if (now() >= back_until())
             end_waiting(seen ? -EIO : -ENOSYS);
         return;
     }
@@ -748,6 +754,9 @@ again:
 static int64_t next_due(void)
 {
     int64_t due = !bus && needs_bus() ? connect_at : INT64_MAX;
+    /* A deadline also while no call waits: the next one may come when the process was frozen meanwhile. */
+    if (ready && !owner[0] && now() < back_until())
+        due = back_until();
     for (ruya_bus_timer *timer = timers; timer; timer = timer->next)
         if (timer->at < due)
             due = timer->at;
@@ -758,7 +767,7 @@ static int64_t next_due(void)
                 continue; /* the bus answers, or the connection ends */
             if (owner[0] && !may_be_sent(call))
                 continue; /* the answer it waits for comes first */
-            at = owner[0] ? credit_at + CALL_COSTS_MS - credit : gone_at + (seen ? RETURN_MS : LOOK_MS);
+            at = owner[0] ? credit_at + CALL_COSTS_MS - credit : back_until();
         }
         if (at < due)
             due = at;
