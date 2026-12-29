@@ -46,6 +46,9 @@ cc -shared -fPIC -Wall -Wextra -Werror -o "$work/old/libruya.so" stub.c
 LD_LIBRARY_PATH="$work/old" dotnet "$tests" old
 cc -shared -fPIC -Wall -Wextra -Werror -DSTUB_ROM -o "$work/old-rom/libruya.so" stub.c
 LD_LIBRARY_PATH="$work/old-rom" dotnet "$tests" old-rom
+status=0
+dotnet "$tests" sigterm-alone || status=$?
+[ "$status" = 143 ] || fail "without the library a SIGTERM ended the program with $status, not 143"
 
 export LD_LIBRARY_PATH="$sdk/build"
 mkdir "$work/saves"
@@ -54,6 +57,10 @@ XDG_DATA_HOME="$work/saves" dotnet "$tests" saves
 mkdir "$work/term"
 XDG_DATA_HOME="$work/term" dotnet "$tests" term
 XDG_DATA_HOME="$work/term" dotnet "$tests" term-check
+# The same with Lifecycle, whose Saved waits for the writes.
+mkdir "$work/stop"
+XDG_DATA_HOME="$work/stop" dotnet "$tests" stop
+XDG_DATA_HOME="$work/stop" dotnet "$tests" term-check
 XDG_DATA_HOME="$work/no-such-folder" dotnet "$tests" nodata
 
 # The private bus with the console's fd limit, as the sample rom-reader uses it.

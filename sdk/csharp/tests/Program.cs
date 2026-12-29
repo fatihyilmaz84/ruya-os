@@ -6,8 +6,11 @@
 //   saves           against the real library; XDG_DATA_HOME is an empty folder
 //   nodata          XDG_DATA_HOME is a folder that is not there
 //   term, term-check  a SIGTERM during queued writes, taken as a game takes Close app; then the save is there
+//   sigterm-alone   without the library CatchSigterm changes nothing: a SIGTERM ends the program
+//   stop            a SIGTERM during queued writes, taken with Lifecycle, without a Dispose; then term-check
 //   roms <mock>     against the developer mock on a private bus
 //   players <mock>  the same: people who come, go and swap
+//   life <mock>     the same: behind Home, back, and Stopping while a write is under way
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -19,6 +22,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using Ruya;
 using Path = System.IO.Path;
 
@@ -35,9 +39,12 @@ static class Program
             case "saves": SavesTest(); break;
             case "term": Term(); break;
             case "term-check": TermCheck(); break;
+            case "sigterm-alone": SigtermAlone(); break;
+            case "stop": Stop(); break;
             case "nodata": NoData(); break;
             case "roms": RomsTest(args[1]); break;
             case "players": PlayersTest(args[1]); break;
+            case "life": LifeTest(args[1]); break;
             default: throw new ArgumentException(args[0]);
         }
         Console.WriteLine($"ruya-csharp {args[0]}: ok");
@@ -77,6 +84,7 @@ static class Program
         {
             typeof(Native.ruya_saves_options), typeof(Native.ruya_save_info), typeof(Native.ruya_save_item),
             typeof(Native.ruya_rom_info), typeof(Native.ruya_player), typeof(Native.ruya_players),
+            typeof(Native.ruya_lifecycle),
         }.ToDictionary(t => t.Name);
         var fields = structs.Keys.ToDictionary(n => n, n => 0);
         var errors = new Dictionary<string, RuyaResult>
@@ -172,15 +180,18 @@ static class Program
         }
         Is(Pads.Seat("/dev/input/event7"), 0);
         Alone();
+        NothingHappens();
         Check(Library.Problem != null);
         // The guide's example (tests/Example.cs), as in the editor on Windows: nothing throws.
         var example = new Example();
+        example.Start();
         Check(example.Load() == null);
         Is(example.Save(new byte[1]).Result, RuyaResult.NotOnRuyaOS);
         example.AskForRom();
         example.Update();
         example.TryAgain();
         example.UpdatePlayers();
+        Check(!example.MustQuit(new byte[1]));
         example.Close();
         // A mistake of the program is one everywhere.
         Throws<ArgumentNullException>(() => Roms.FromPath(null, out _));
@@ -210,6 +221,7 @@ static class Program
 
         Is(Pads.Seat("/dev/input/event7"), 0);
         Alone();
+        NothingHappens();
 
         // An error without a name keeps its number.
         var unnamed = Roms.Pick("nes", out ask);
@@ -497,6 +509,34 @@ static class Program
         Check(data.SequenceEqual(Bytes("last")));
     }
 
+    // The same way out with Lifecycle: Saved waits for the writes, so nothing is disposed here.
+    static void Stop()
+    {
+        Is(Lifecycle.CatchSigterm(), RuyaResult.Ok);
+        Is(Lifecycle.CatchSigterm(), RuyaResult.Ok);
+        Collect(); // the registration stays
+        var life = new Lifecycle();
+        Check(!life.Update() && !life.Stopping);
+        var saves = OpenSaves(null);
+        for (int i = 0; i < 4; i++)
+            saves.WriteAsync(new SaveInfo { Slot = "closing" }, new byte[16 << 20]);
+        Is(kill(Environment.ProcessId, 15), 0);
+        Until(life, () => life.Stopping);
+        Check(life.MsLeft > 0 && life.MsLeft <= 5000);
+        var last = saves.WriteAsync(new SaveInfo { Slot = "closing" }, Bytes("last"));
+        life.Saved(saves).Wait();
+        Check(last.IsCompleted);
+        Is(last.Result, RuyaResult.Ok);
+        Check(!life.Update() && life.Stopping); // one stop
+    }
+
+    static void SigtermAlone()
+    {
+        Is(Lifecycle.CatchSigterm(), RuyaResult.NotOnRuyaOS);
+        Is(kill(Environment.ProcessId, 15), 0);
+        Thread.Sleep(10000);
+    }
+
     static void NoData()
     {
         var example = new Example();
@@ -675,6 +715,116 @@ static class Program
         long made = GC.GetAllocatedBytesForCurrentThread() - before;
         Check(!changed);
         Is(made, 0L);
+        Is(Library.Problem, null);
+    }
+
+    // ---- The lifecycle.
+
+    // Without a library that can say it: one exception, not one in every frame.
+    static void NothingHappens()
+    {
+        var life = new Lifecycle();
+        int thrown = 0;
+        EventHandler<System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs> count = (_, _) => thrown++;
+        AppDomain.CurrentDomain.FirstChanceException += count;
+        for (int i = 0; i < 100; i++)
+            Check(!life.Update());
+        AppDomain.CurrentDomain.FirstChanceException -= count;
+        Is(thrown, 1);
+        Check(!life.Stopping && !life.Background && life.Resumed == 0 && life.MsLeft == 0 && life.PausedMs == 0);
+        Check(life.Saved().IsCompleted);
+        Is(Lifecycle.CatchSigterm(), RuyaResult.NotOnRuyaOS);
+    }
+
+    static void Until(Lifecycle life, Func<bool> done, [CallerLineNumber] int line = 0)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!done())
+        {
+            Check(clock.Elapsed.TotalSeconds < 60, line, "the wait ended");
+            life.Update();
+            Thread.Sleep(16);
+        }
+    }
+
+    // What the mock's `fire` answers; for Stopping that is how its wait for SaveDone ended.
+    static string Fire(params string[] args)
+    {
+        var start = new ProcessStartInfo(mockProgram) { RedirectStandardOutput = true };
+        foreach (var a in args.Prepend("fire"))
+            start.ArgumentList.Add(a);
+        using (var p = Process.Start(start))
+            return p.StandardOutput.ReadToEnd().Trim();
+    }
+
+    // A write that ends when the test says so, in the queue where WriteAsync puts its own.
+    static void HeldWrite(Saves saves, Func<RuyaResult> write)
+    {
+        typeof(Saves).GetMethod("Queue", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(saves, new object[] { write });
+    }
+
+    static void LifeTest(string mock)
+    {
+        mockProgram = mock;
+        var life = new Lifecycle();
+        Until(life, () => Fire("background", "0") == "ok"); // once the library has registered
+        Until(life, () => life.Background);
+        Is(life.Resumed, 0u);
+        Is(Fire("resume", "7000"), "ok");
+        Until(life, () => life.Resumed == 1);
+        Check(!life.Background && !life.Stopping);
+        Is(life.PausedMs, 7000L);
+
+        // A frame in which nothing changes makes no garbage.
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        bool changed = false;
+        for (int i = 0; i < 1000; i++)
+            changed |= life.Update();
+        long made = GC.GetAllocatedBytesForCurrentThread() - before;
+        Check(!changed);
+        Is(made, 0L);
+
+        Is(Saves.Open("one", out var one), RuyaResult.Ok);
+        Is(Saves.Open("two", out var two), RuyaResult.Ok);
+        Throws<ArgumentNullException>(() => life.Saved(null));
+        Check(life.Saved(one, two).IsCompleted); // without a stop it does nothing, also not for the next one
+
+        // The console hears "saved" when the writes of both have ended, though one of them failed.
+        using var firstMayEnd = new ManualResetEventSlim();
+        using var secondMayEnd = new ManualResetEventSlim();
+        HeldWrite(one, () => { firstMayEnd.Wait(); throw new InvalidOperationException("a write that failed"); });
+        HeldWrite(two, () => { secondMayEnd.Wait(); return RuyaResult.Ok; });
+        var console = Task.Run(() => Fire("stopping", "30000"));
+        Until(life, () => life.Stopping);
+        Check(life.MsLeft > 5000 && life.MsLeft <= 30000);
+        var last = two.WriteAsync(new SaveInfo { Slot = "closing" }, Bytes("last"));
+        var clock = Stopwatch.StartNew();
+        var saved = life.Saved(one, null, two);
+        Check(clock.ElapsedMilliseconds < 1000 && !saved.IsCompleted); // it does not hold the game's thread
+        Check(!console.Wait(500));
+        firstMayEnd.Set();
+        Check(!console.Wait(500));
+        Check(!last.IsCompleted);
+        secondMayEnd.Set();
+        Is(console.Result, "saved");
+        Check(last.IsCompleted);
+        Is(last.Result, RuyaResult.Ok);
+        Check(saved.Wait(10000));
+        Check(!life.Update() && life.Stopping);
+
+        // The guide's example, on the same stop.
+        var example = new Example();
+        example.Load();
+        clock.Restart();
+        while (!example.MustQuit(Bytes("the end")))
+        {
+            Check(clock.Elapsed.TotalSeconds < 60);
+            Thread.Sleep(16);
+        }
+        example.Close();
+        example = new Example();
+        Check(example.Load().SequenceEqual(Bytes("the end")));
+        example.Close();
         Is(Library.Problem, null);
     }
 
