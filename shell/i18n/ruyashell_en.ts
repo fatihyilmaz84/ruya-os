@@ -865,6 +865,174 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>Avatars</name>
+    <message>
+        <location filename="../src/profiles/ProfileAvatars.h" line="+22"/>
+        <source>Fox</source>
+        <translation>Fox</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Cat</source>
+        <translation>Cat</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Dog</source>
+        <translation>Dog</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Rabbit</source>
+        <translation>Rabbit</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Elephant</source>
+        <translation>Elephant</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Giraffe</source>
+        <translation>Giraffe</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Whale</source>
+        <translation>Whale</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Octopus</source>
+        <translation>Octopus</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Turtle</source>
+        <translation>Turtle</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Bee</source>
+        <translation>Bee</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Butterfly</source>
+        <translation>Butterfly</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Squirrel</source>
+        <translation>Squirrel</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Mountain</source>
+        <translation>Mountain</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Cactus</source>
+        <translation>Cactus</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Tulip</source>
+        <translation>Tulip</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sunflower</source>
+        <translation>Sunflower</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Tree</source>
+        <translation>Tree</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Cloud</source>
+        <translation>Cloud</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Planet</source>
+        <translation>Planet</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Wave</source>
+        <translation>Wave</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Snowflake</source>
+        <translation>Snowflake</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Robot</source>
+        <translation>Robot</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Rocket</source>
+        <translation>Rocket</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sailing boat</source>
+        <translation>Sailing boat</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Hot-air balloon</source>
+        <translation>Hot-air balloon</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Bicycle</source>
+        <translation>Bicycle</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Train</source>
+        <translation>Train</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Kite</source>
+        <translation>Kite</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Guitar</source>
+        <translation>Guitar</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Headphones</source>
+        <translation>Headphones</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Lighthouse</source>
+        <translation>Lighthouse</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Ice cream</source>
+        <translation>Ice cream</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Tea glass</source>
+        <translation>Tea glass</translation>
+    </message>
+</context>
+<context>
     <name>BatteryChip</name>
     <message>
         <location filename="../qml/BatteryChip.qml" line="+56"/>
@@ -1499,12 +1667,12 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ChangePinFlow</name>
     <message>
-        <location filename="../qml/ChangePinFlow.qml" line="+35"/>
+        <location filename="../qml/ChangePinFlow.qml" line="+36"/>
         <source>Enter your current PIN</source>
         <translation>Enter your current PIN</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+24"/>
         <source>Choose a new PIN</source>
         <translation>Choose a new PIN</translation>
     </message>
@@ -3001,7 +3169,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameDriveCard</name>
     <message>
-        <location filename="../qml/GameDriveCard.qml" line="+90"/>
+        <location filename="../qml/GameDriveCard.qml" line="+91"/>
         <source>%1 is still in use for games</source>
         <translation>%1 is still in use for games</translation>
     </message>
@@ -3082,13 +3250,13 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+253"/>
+        <location line="+264"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-253"/>
-        <location line="+253"/>
+        <location line="-264"/>
+        <location line="+264"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -6270,17 +6438,17 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ManageProfilesPane</name>
     <message>
-        <location filename="../qml/ManageProfilesPane.qml" line="+127"/>
+        <location filename="../qml/ManageProfilesPane.qml" line="+129"/>
         <source>Your own profile is under My profile.</source>
         <translation>Your own profile is under My profile.</translation>
     </message>
     <message>
-        <location line="-60"/>
+        <location line="-62"/>
         <source>Profile “%1” deleted.</source>
         <translation>Profile “%1” deleted.</translation>
     </message>
     <message>
-        <location line="+64"/>
+        <location line="+66"/>
         <source>PIN</source>
         <translation>PIN</translation>
     </message>
@@ -6308,7 +6476,7 @@ This can&apos;t be undone.</translation>
         <translation>Profile renamed</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+22"/>
         <source>PIN set</source>
         <translation>PIN set</translation>
     </message>
@@ -6383,7 +6551,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>MyProfilePane</name>
     <message>
-        <location filename="../qml/MyProfilePane.qml" line="+60"/>
+        <location filename="../qml/MyProfilePane.qml" line="+64"/>
         <source>Profile renamed.</source>
         <translation>Profile renamed.</translation>
     </message>
@@ -6403,7 +6571,7 @@ This can&apos;t be undone.</translation>
         <translation>PIN changed.</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+21"/>
         <source>PIN</source>
         <translation>PIN</translation>
     </message>
@@ -7448,7 +7616,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PinPad</name>
     <message>
-        <location filename="../qml/PinPad.qml" line="+76"/>
+        <location filename="../qml/PinPad.qml" line="+77"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -7473,7 +7641,7 @@ This can&apos;t be undone.</translation>
         <translation>Repeat the PIN</translation>
     </message>
     <message>
-        <location line="+92"/>
+        <location line="+129"/>
         <source>Enter an admin&apos;s PIN</source>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
@@ -7483,7 +7651,8 @@ This can&apos;t be undone.</translation>
         <translation>Enter %1&apos;s PIN</translation>
     </message>
     <message>
-        <location line="+113"/>
+        <location line="-152"/>
+        <location line="+265"/>
         <source>PINs don&apos;t match</source>
         <translation>PINs don&apos;t match</translation>
     </message>
@@ -7496,22 +7665,23 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="-295"/>
+        <location line="+299"/>
         <source>Could not sign in (%1).</source>
         <translation>Could not sign in (%1).</translation>
     </message>
     <message>
-        <location line="-283"/>
+        <location line="-320"/>
         <source>Enter PIN for %1</source>
         <translation>Enter PIN for %1</translation>
     </message>
     <message>
-        <location line="+528"/>
+        <location line="+27"/>
         <source>Too many attempts. Try again in %1 s.</source>
         <translation>Too many attempts. Try again in %1 s.</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+585"/>
         <source>Keypad</source>
         <translation>Keypad</translation>
     </message>
@@ -8126,7 +8296,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PlayerChip</name>
     <message>
-        <location filename="../qml/PlayerChip.qml" line="+48"/>
+        <location filename="../qml/PlayerChip.qml" line="+38"/>
         <source>%1, player %2</source>
         <translation>%1, player %2</translation>
     </message>
@@ -8505,7 +8675,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ProfileAddFlow</name>
     <message>
-        <location filename="../qml/ProfileAddFlow.qml" line="+43"/>
+        <location filename="../qml/ProfileAddFlow.qml" line="+47"/>
         <source>Choose a PIN for %1</source>
         <translation>Choose a PIN for %1</translation>
     </message>
@@ -8538,7 +8708,7 @@ This can&apos;t be undone.</translation>
         <translation>Enter a name first.</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+58"/>
         <location line="+2"/>
         <source>Name</source>
         <translation>Name</translation>
@@ -8567,7 +8737,7 @@ This can&apos;t be undone.</translation>
         <translation>%1, PIN protected</translation>
     </message>
     <message>
-        <location line="+49"/>
+        <location line="+44"/>
         <source>Player %1</source>
         <translation>Player %1</translation>
     </message>
@@ -8626,7 +8796,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ProfilePicker</name>
     <message>
-        <location filename="../qml/ProfilePicker.qml" line="+44"/>
+        <location filename="../qml/ProfilePicker.qml" line="+51"/>
         <source>Who&apos;s playing?</source>
         <translation>Who&apos;s playing?</translation>
     </message>
@@ -8636,7 +8806,7 @@ This can&apos;t be undone.</translation>
         <translation>Profiles</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+21"/>
         <source>Waiting for the profiles service…</source>
         <translation>Waiting for the profiles service…</translation>
     </message>
@@ -8710,7 +8880,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Profiles</name>
     <message>
-        <location filename="../src/profiles/Profiles.cpp" line="+215"/>
+        <location filename="../src/profiles/Profiles.cpp" line="+228"/>
         <source>Guest</source>
         <translation>Guest</translation>
     </message>
@@ -9515,7 +9685,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1129"/>
+        <location filename="../qml/Shell.qml" line="+1145"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -9531,7 +9701,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+631"/>
+        <location line="+632"/>
         <source>Could not close the running app</source>
         <translation>Could not close the running app</translation>
     </message>
@@ -9575,7 +9745,7 @@ This can&apos;t be undone.</translation>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-3197"/>
+        <location line="-3198"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -9600,7 +9770,7 @@ This can&apos;t be undone.</translation>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+163"/>
+        <location line="+164"/>
         <source>Switch to</source>
         <translation>Switch to</translation>
     </message>
@@ -9646,12 +9816,12 @@ This can&apos;t be undone.</translation>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="-1793"/>
+        <location line="-1794"/>
         <source>Could not switch the audio output</source>
         <translation>Could not switch the audio output</translation>
     </message>
     <message>
-        <location line="+560"/>
+        <location line="+561"/>
         <location line="+1237"/>
         <source>Close app</source>
         <translation>Close app</translation>
@@ -9771,7 +9941,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-3072"/>
+        <location line="-3073"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -9786,7 +9956,7 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+443"/>
+        <location line="+444"/>
         <location line="+27"/>
         <location line="+160"/>
         <source>Running app</source>
@@ -10933,18 +11103,18 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+19"/>
-        <location line="+356"/>
+        <location line="+369"/>
         <source>Beta</source>
         <translation>Beta</translation>
     </message>
     <message>
-        <location line="-356"/>
-        <location line="+355"/>
+        <location line="-369"/>
+        <location line="+368"/>
         <source>Stable</source>
         <translation>Stable</translation>
     </message>
     <message>
-        <location line="-350"/>
+        <location line="-363"/>
         <source>Last checked %1</source>
         <translation>Last checked %1</translation>
     </message>
@@ -11024,7 +11194,7 @@ This can&apos;t be undone.</translation>
         <translation>Roll back now</translation>
     </message>
     <message>
-        <location line="+109"/>
+        <location line="+122"/>
         <source>The previous version starts after the next restart.</source>
         <translation>The previous version starts after the next restart.</translation>
     </message>
@@ -11095,7 +11265,7 @@ This can&apos;t be undone.</translation>
         <translation>Only an admin can do this.</translation>
     </message>
     <message>
-        <location line="-224"/>
+        <location line="-237"/>
         <source>The console is warm. Nothing needs to be done.</source>
         <translation>The console is warm. Nothing needs to be done.</translation>
     </message>
@@ -11105,7 +11275,7 @@ This can&apos;t be undone.</translation>
         <translation>The console is running hot. Visual effects are reduced until it cools down.</translation>
     </message>
     <message>
-        <location line="+237"/>
+        <location line="+250"/>
         <source>Language</source>
         <translation>Language</translation>
     </message>
@@ -11502,25 +11672,25 @@ This can&apos;t be undone.</translation>
 <context>
     <name>WhosPlaying</name>
     <message>
-        <location filename="../qml/WhosPlaying.qml" line="+171"/>
-        <location line="+348"/>
+        <location filename="../qml/WhosPlaying.qml" line="+173"/>
+        <location line="+349"/>
         <source>Guest</source>
         <translation>Guest</translation>
     </message>
     <message>
-        <location line="-379"/>
+        <location line="-380"/>
         <location line="+1"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
         <location line="-1"/>
-        <location line="+964"/>
+        <location line="+969"/>
         <source>Not now</source>
         <translation>Not now</translation>
     </message>
     <message>
-        <location line="-963"/>
+        <location line="-968"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
@@ -11580,12 +11750,12 @@ This can&apos;t be undone.</translation>
         <translation>Switches to %1.</translation>
     </message>
     <message>
-        <location line="+512"/>
+        <location line="+513"/>
         <source>Try again.</source>
         <translation>Try again.</translation>
     </message>
     <message>
-        <location line="+244"/>
+        <location line="+245"/>
         <source>Paused · %1</source>
         <translation>Paused · %1</translation>
     </message>
@@ -11605,17 +11775,17 @@ This can&apos;t be undone.</translation>
         <translation>Profiles</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+41"/>
         <source>Waiting for the profiles service…</source>
         <translation>Waiting for the profiles service…</translation>
     </message>
     <message>
-        <location line="-85"/>
+        <location line="-88"/>
         <source>Turn on a controller to play</source>
         <translation>Turn on a controller to play</translation>
     </message>
     <message>
-        <location line="+163"/>
+        <location line="+162"/>
         <source>Join in or switch to %1?</source>
         <translation>Join in or switch to %1?</translation>
     </message>

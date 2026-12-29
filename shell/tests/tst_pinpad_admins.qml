@@ -158,7 +158,7 @@ Item {
             tryVerify(() => find("pinAdmins").visible, 1000)
             compare(title(), "Whose PIN?")
             compare(rows(), "Player One,Grace", "in the profiles' order, without Sam, who has no PIN")
-            verify(Qt.colorEqual(row("p4").swatch, Profiles.profiles[3].tint))
+            verify(Qt.colorEqual(row("p4").personColor, Profiles.profiles[3].tint))
             compare(tc.pad.modalHints.map(h => h.text).join(), "Select,Back")
             keyClick(Qt.Key_Up)
             onList("p1")                                // no wrap

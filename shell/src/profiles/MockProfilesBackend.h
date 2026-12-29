@@ -47,6 +47,7 @@ public:
     void setRole(const QString &id, const QString &role);
     // Tests: the profile has another name (no rule is asked), and the list is told again.
     void setName(const QString &id, const QString &name);
+    void setAvatar(const QString &id, const QString &avatar); // unchecked: an id the catalogue lacks too
     // Tests: while held, the answers to PIN tries, CreateProfile and UpdateProfile wait; answerHeldTry gives one of them,
     // in any order.
     void setHoldTries(bool hold) { m_holdTries = hold; }

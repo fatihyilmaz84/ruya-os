@@ -120,6 +120,24 @@ Item {
             compare(find("activeProfileName").text, "Ada")
         }
 
+        // 04 5.19 (RUY-2481): a temporary guest's chip is the grey person, its glyph clear of the number dot, over
+        // the Hub too; a profile's chip takes a new picture in place.
+        function test_a_guest_chip_is_the_grey_person() {
+            openShell()
+            join(host.extra, newGuest())
+            tryVerify(() => find("playerChip_2") !== null, 2000, "the guest's chip")
+            openHub()
+            const disc = findChild(find("playerChip_2"), "playerAvatar")
+            const glyph = findChild(disc, "personGlyph")
+            verify(glyph.visible && !findChild(disc, "personInitial").visible)
+            verify(Qt.colorEqual(disc.color, "#5a6478"), disc.color)
+            compare(disc.contentShift, 6 * u(), "clear of the dot")
+            const own = findChild(find("playerChip_1"), "playerAvatar")
+            verify(!own.guest)
+            Profiles.mockSetAvatar("p2", "rocket")
+            tryVerify(() => String(findChild(own, "personPicture").source).endsWith("/avatars/rocket.png"), 2000)
+        }
+
         function test_two_players_show_two_chips_over_the_hub_too() {
             openShell()
             join(host.xbox, "p1")
@@ -256,9 +274,37 @@ Item {
             compare(Profiles.activeProfile, "p2", "the signed-in profile is unchanged")
         }
 
+        // Two chips in Daylight, with pictures and with the letter (04 §5.19).
+        function daylightChipShots() {
+            for (const lang of ["en", "tr"]) {
+                for (const size of [[1920, 1080, "1080"], [1280, 720, "720"]]) {
+                    init()
+                    DeviceSettings.language = lang
+                    DeviceSettings.theme = "daylight"
+                    tryCompare(Theme, "mix", 1, 3000)
+                    Profiles.mockSetAvatar("p2", "rocket")
+                    openShell(size[0], size[1])
+                    join(host.xbox, "p1")
+                    tryVerify(() => find("playerChip_2") !== null, 2000)
+                    wait(500)
+                    grabImage(tc.shell).save(shotsDir + "/players-daylight-" + lang + "-" + size[2] + "-home2.png")
+                    Profiles.mockSetAvatar("p1", "fox")
+                    openHub()
+                    join(host.pro, newGuest())
+                    tryVerify(() => find("playerChip_3") !== null, 2000)
+                    wait(500)
+                    grabImage(tc.shell).save(shotsDir + "/players-daylight-" + lang + "-" + size[2] + "-hub3.png")
+                    tc.shell.destroy()
+                    wait(50)
+                }
+            }
+            DeviceSettings.theme = "dreamglass"
+        }
+
         function test_zz_screenshots() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
+            daylightChipShots()
             for (const lang of ["en", "tr"]) {
                 for (const size of [[1920, 1080, "1080"], [1280, 720, "720"]]) {
                     init()

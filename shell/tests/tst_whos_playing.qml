@@ -1193,6 +1193,28 @@ Item {
 
         // ---- step "Join or Switch" ----------------------------------------------------------------------------
 
+        // 04 5.19 (RUY-2481): a save makes the service tell the list again. The focus stays on the same card,
+        // and the step "Join or Switch" shows the new look.
+        function test_a_save_keeps_the_card_and_changes_the_look_in_place() {
+            signIn()
+            askWith(host.dualSense)
+            const list = find("whosPlayingCards")
+            tryCompare(list, "currentIndex", 1)
+            const card = list.currentItem
+            Profiles.mockSetName("p2", "Adele")
+            tryVerify(() => card.shownName === "Adele")
+            compare(list.currentIndex, 1)
+            compare(list.currentItem, card, "the same card")
+            verify(list.activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
+            const picture = findChild(find("whosPlayingConfirmAvatar"), "personPicture")
+            compare(String(picture.source), "")
+            Profiles.mockSetAvatar("p2", "rocket")
+            tryVerify(() => String(picture.source).endsWith("/avatars/rocket.png"), 2000)
+            verify(find("whosPlayingJoin").activeFocus)
+        }
+
         // 04 5.19: the letter on Ada's colour is the light ink, on Daylight too.
         function test_the_letter_of_the_confirm_step_in_daylight() {
             DeviceSettings.theme = "daylight"
@@ -1202,7 +1224,7 @@ Item {
                 askWith(host.dualSense)
                 keyClick(Qt.Key_Return)
                 tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
-                const letter = find("whosPlayingConfirmInitial")
+                const letter = findChild(find("whosPlayingConfirmAvatar"), "personInitial")
                 compare(letter.text, "A")
                 verify(ThemeMath.contrast(letter.color, find("whosPlayingConfirmAvatar").color) >= 4.5, letter.color)
             } finally {
@@ -1608,9 +1630,38 @@ Item {
 
         // ---- screenshots --------------------------------------------------------------------------------------
 
+        // The confirm step in Daylight (04 §5.19): the light ink stays on the person's colour, the picture too.
+        function daylightConfirmShots() {
+            for (const lang of ["en", "tr"]) {
+                for (const size of [[1920, 1080, "1080"], [1280, 720, "720"]]) {
+                    for (const avatar of ["", "rocket"]) {
+                        init()
+                        DeviceSettings.language = lang
+                        DeviceSettings.theme = "daylight"
+                        tryCompare(Theme, "mix", 1, 3000)
+                        Profiles.mockSetAvatar("p2", avatar)
+                        signIn(size[0], size[1])
+                        askWith(host.dualSense)
+                        keyClick(Qt.Key_Return)
+                        tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
+                        const disc = find("whosPlayingConfirmAvatar")
+                        if (avatar !== "")
+                            tryCompare(findChild(disc, "personPicture"), "status", Image.Ready)
+                        wait(600)
+                        grabImage(tc.shell).save(shotsDir + "/whos-playing-daylight-" + lang + "-" + size[2] + "-"
+                                                 + (avatar || "letter") + "-join.png")
+                        tc.shell.destroy()
+                        wait(50)
+                    }
+                }
+            }
+            DeviceSettings.theme = "dreamglass"
+        }
+
         function test_zz_screenshots() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
+            daylightConfirmShots()
             for (const lang of ["en", "tr"]) {
                 for (const size of [[1920, 1080, "1080"], [1280, 720, "720"]]) {
                     init()

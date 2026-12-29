@@ -103,6 +103,8 @@ FocusScope {
     readonly property var entries: wakeMode ? cards
         : cards.concat([{ kind: "guest", id: "", name: "", tint: "", hasPin: false }])
     readonly property int guestIndex: wakeMode ? -1 : cards.length
+    onEntriesChanged: syncCards()
+    function syncCards() { entryIds.sync(entries.map(e => e.id)) }
 
     readonly property var padRecord: Input.devices.find(d => d.id === prompt.pad)
     readonly property string padName: padRecord
@@ -364,6 +366,7 @@ FocusScope {
     // Accept then being Move), else the first profile without a pad, else the Guest card (Not now when
     // the profiles are not there).
     function focusFirst() {
+        syncCards()
         // Wake mode: the signed-in profile's card, always (ahead of the owner rule; it is the first card).
         if (wakeMode) {
             if (Profiles.available && cards.length > 0) {
@@ -780,6 +783,7 @@ FocusScope {
     }
     onBlockedChanged: if (!blocked) Qt.callLater(prompt.tryOpen)
     Component.onCompleted: {
+        syncCards()
         knownPads = Input.devices.map(d => d.id)
         padsPrimed = Input.devicesState === "ok"
     }
@@ -1035,12 +1039,15 @@ FocusScope {
                 keyNavigationEnabled: true
                 Accessible.role: Accessible.List
                 Accessible.name: currentItem ? currentItem.Accessible.name : qsTr("Profiles")
-                model: prompt.entries
+                // By id (RUY-1881): a list told again after a save keeps each card, and the focus on the same person.
+                model: IdModel { id: entryIds }
 
                 delegate: ProfileCard {
+                    required property string itemId
                     u: prompt.u
+                    person: prompt.entries.find(e => e.id === itemId) ?? ({ name: "", tint: "transparent", picture: "", hasPin: false })
                     playerSlot: {
-                        const s = modelData.id === "" ? undefined : prompt.seatOf(modelData.id)
+                        const s = itemId === "" ? undefined : prompt.seatOf(itemId)
                         return s ? s.slot : 0
                     }
                 }
@@ -1130,19 +1137,15 @@ FocusScope {
             icon: prompt.padIcon
             label: prompt.padLineText
         }
-        Rectangle {
+        PersonDisc {
+            // The record as it is now: `chosen` is the card as it was picked, and a save changes the look.
+            readonly property var now: Profiles.profiles.find(p => p.id === prompt.chosen?.id) ?? prompt.chosen
             objectName: "whosPlayingConfirmAvatar"
             anchors.horizontalCenter: parent.horizontalCenter
-            width: 120 * prompt.u
-            height: width
-            radius: width / 2
-            color: prompt.chosen ? prompt.chosen.tint : Theme.glass
-            AvatarInitial {
-                objectName: "whosPlayingConfirmInitial"
-                name: prompt.chosen?.name ?? ""
-                onColor: !!prompt.chosen
-                font.pixelSize: Theme.typeDisplay * prompt.u // token-ok: the weight is AvatarInitial's
-            }
+            width: 120 * prompt.u // token-ok: 04 §5.19, the confirm step
+            name: now?.name ?? ""
+            fill: now?.tint ?? "transparent"
+            picture: now?.picture ?? ""
         }
         Text {
             objectName: "whosPlayingConfirmTitle"

@@ -114,13 +114,15 @@ ProfilePaneBase {
         SettingRow {
             id: profileRow
             required property string itemId
-            readonly property var person: Profiles.profiles.find(p => p.id === itemId) ?? ({ name: "", role: "", hasPin: false, tint: "transparent" })
+            readonly property var person: Profiles.profiles.find(p => p.id === itemId) ?? ({ name: "", role: "", hasPin: false, tint: "transparent", picture: "" })
             readonly property bool own: itemId === Profiles.activeProfile
             objectName: "profileRow_" + itemId
             // Another profile opens its page; your own is under My profile (so this row opens nothing).
             kind: own ? "item" : "page"
             u: pane.u
-            swatch: person.tint
+            personName: person.name
+            personColor: person.tint
+            personPicture: person.picture
             label: person.name
             onActivated: {
                 if (own)

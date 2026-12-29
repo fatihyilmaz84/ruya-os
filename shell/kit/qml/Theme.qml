@@ -122,6 +122,8 @@ QtObject {
     readonly property color inkLight: Themes.byKey("dreamglass").text
     readonly property color inkLightWarning: Themes.byKey("dreamglass").warningText
     readonly property color inkDark: Themes.byKey("daylight").text
+    // A temporary guest's disc (04 §5.19): one grey on every theme, `inkLight` on it.
+    readonly property color guestGrey: "#5a6478"
     // Hints over a game are drawn dark on every theme (04 §5.14): the hint shade's three stops, the words and the glyphs' discs in
     // `inkLight`, what is drawn on a disc in the shade's own ground.
     readonly property color hintShadeDark: Themes.byKey("dreamglass").background

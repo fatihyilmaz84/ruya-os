@@ -27,9 +27,10 @@ QList<GuestInfo> parseGuests(const QDBusArgument &arg)
     arg.beginArray();
     while (!arg.atEnd()) {
         GuestInfo g;
+        QString colour; // on the wire, not drawn: a guest is the grey person (04 section 5.19)
         uint number = 0;
         arg.beginStructure();
-        arg >> g.id >> g.avatar >> number;
+        arg >> g.id >> colour >> number;
         arg.endStructure();
         g.number = int(number);
         out.append(g);

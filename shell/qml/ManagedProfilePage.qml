@@ -19,7 +19,7 @@ Page {
     readonly property string profileId: String((params ?? {}).id ?? "")
     readonly property var profile: Profiles.profiles.find(p => p.id === profileId)
     // The last profile seen stays while the page closes.
-    property var last: ({ name: "", role: "standard", hasPin: false, tint: "transparent" })
+    property var last: ({ name: "", role: "standard", hasPin: false, tint: "transparent", picture: "" })
     onProfileChanged: {
         if (profile)
             last = profile
@@ -103,7 +103,9 @@ Page {
             objectName: "rowManagedWho"
             kind: "info"
             u: page.u
-            swatch: page.last.tint ?? "transparent"
+            personName: page.last.name ?? ""
+            personColor: page.last.tint ?? "transparent"
+            personPicture: page.last.picture ?? ""
             label: body.roleText(page.last.role)
             value: page.last.hasPin ? qsTr("PIN set") : qsTr("No PIN")
         }

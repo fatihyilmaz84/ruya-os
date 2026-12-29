@@ -95,7 +95,8 @@ Item {
             compare(guestNumbers(), [1, 2, 3])
             compare(Profiles.profiles.length, 3, "guests are never profiles")
             verify(Profiles.profiles.every(p => ids.indexOf(p.id) < 0))
-            verify(Profiles.guests.every(g => /^#[0-9a-f]{6}$/.test(g.tint)), "a palette colour")
+            // RUY-2481: a guest has no colour of its own, it is the grey person (04 §5.19).
+            verify(Profiles.guests.every(g => g.tint === undefined), "no colour")
 
             compare(removeGuest("p4"), ["p4", "ok"])
             compare(guestNumbers(), [2, 3])

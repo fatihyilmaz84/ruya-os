@@ -44,7 +44,7 @@ qt_add_qml_module(ruyashell
     OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/RuyaShell   # lets qmllint resolve the module
     IMPORTS RuyaKit   # every `import RuyaShell` sees RuyaKit's types too
     SOURCES
-        src/profiles/ProfilesAnswers.h src/profiles/ProfilesBackend.h src/profiles/ProfileColors.h
+        src/profiles/ProfilesAnswers.h src/profiles/ProfilesBackend.h src/profiles/ProfileColors.h src/profiles/ProfileAvatars.h
         src/profiles/ProfileRecords.h
         src/profiles/MockProfilesBackend.h src/profiles/MockProfilesBackend.cpp
         src/profiles/DBusProfilesBackend.h src/profiles/DBusProfilesBackend.cpp
@@ -204,7 +204,6 @@ qt_add_qml_module(ruyashell
         qml/SignerSheet.qml
         qml/PermissionList.qml
         qml/TrailerPlayer.qml
-        qml/AvatarInitial.qml
         qml/PlayerChip.qml
         qml/Backdrop.qml
         qml/WallpaperLayer.qml
@@ -384,6 +383,12 @@ qt_add_qml_module(ruyashell
         assets/wallpapers/orchid.jpg
         assets/wallpapers/daybreak.jpg
 )
+
+# A development host has no image: the avatar pictures are the repository's (ProfileAvatars.h).
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(ruyashell PRIVATE
+        RUYA_LOOKS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../image/rootfs/usr/share/ruyaos/looks")
+endif()
 
 if(RUYA_SOUNDS_RESOURCE)
     qt_target_qml_sources(ruyashell

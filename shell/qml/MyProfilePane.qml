@@ -94,7 +94,9 @@ ProfilePaneBase {
         objectName: "rowWho"
         kind: "info"
         u: pane.u
-        swatch: pane.me.tint ?? "transparent"
+        personName: pane.me.name ?? ""
+        personColor: pane.me.tint ?? "transparent"
+        personPicture: pane.me.picture ?? ""
         label: pane.me.name ?? ""
         value: pane.roleText(pane.myRole) + (pane.me.hasPin ? " · " + qsTr("PIN") : "")
     }

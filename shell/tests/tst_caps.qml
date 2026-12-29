@@ -18,7 +18,7 @@ Item {
             width: 300
             height: 300
             model: [{ name: "ilker", kind: "profile", hasPin: false, tint: "#336699" }]
-            delegate: ProfileCard { width: 200; height: 200 }
+            delegate: ProfileCard { required property var modelData; person: modelData; width: 200; height: 200 }
         }
     }
 
@@ -44,7 +44,7 @@ Item {
 
         function test_a_profile_initial_follows_the_language() {
             const list = createTemporaryObject(cardList, this)
-            const letter = findChild(list, "profileCardInitial")
+            const letter = findChild(findChild(list, "profileCardDisc"), "personInitial")
             compare(letter.text, "I")
             DeviceSettings.language = "tr"
             tryCompare(letter, "text", "İ")

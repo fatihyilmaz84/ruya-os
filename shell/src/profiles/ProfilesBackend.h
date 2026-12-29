@@ -23,7 +23,6 @@ struct ProfileInfo
 struct GuestInfo
 {
     QString id;
-    QString avatar; // its colour, "#rrggbb"
     int number = 0; // 1, 2 or 3
 };
 

@@ -33,6 +33,8 @@ bedtime f159
 switch_account e9ed
 info e88e
 check_circle f0be
+check e668
+person f0d3
 warning f083
 error f8b6
 usb e1e0

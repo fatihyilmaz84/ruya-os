@@ -20,11 +20,17 @@ class Profiles : public ProfilesAnswers
     QML_ELEMENT
     QML_SINGLETON
 
-    // The kept profiles: {id, name, playerName, avatar, color, tint, role, hasPin}. avatar and color are the
-    // ids of the image's catalogue (avatar "" is the letter), tint is the colour to draw, "#rrggbb".
+    // The kept profiles: {id, name, playerName, avatar, color, tint, picture, role, hasPin}. avatar and color
+    // are the ids of the image's catalogue (avatar "" is the letter), tint is the colour to draw, "#rrggbb",
+    // picture the avatar's picture as a URL, "" where the letter is drawn.
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY profilesChanged)
-    // The live temporary guests (RUY-125), by number: {id, tint, number}. Never in `profiles`.
+    // The live temporary guests (RUY-125), by number: {id, number}. Never in `profiles`; every one is drawn as
+    // the grey person (04 section 5.19).
     Q_PROPERTY(QVariantList guests READ guests NOTIFY guestsChanged)
+    // What a person can choose (04 section 5.19), in the order of the image's catalogue: the colours
+    // {id, value} and the avatars {id, name (spoken, in the UI language), picture}.
+    Q_PROPERTY(QVariantList colors READ colors CONSTANT)
+    Q_PROPERTY(QVariantList avatars READ avatars NOTIFY avatarsChanged)
     Q_PROPERTY(QString activeProfile READ activeProfile NOTIFY activeProfileChanged)
     Q_PROPERTY(QVariantMap active READ active NOTIFY activeProfileChanged)
     // Who is signed in, as what: another text when the person changes or gets another role, never when only the list is told
@@ -44,6 +50,8 @@ public:
 
     QVariantList profiles() const { return m_profiles; }
     QVariantList guests() const { return m_guests; }
+    static QVariantList colors();
+    static QVariantList avatars();
     QString activeProfile() const { return m_active; }
     QVariantMap active() const;
     QString person() const { return m_person; }
@@ -96,6 +104,8 @@ public:
     Q_INVOKABLE void mockSetRole(const QString &id, const QString &role);
     // Tests only (mock): the profile has another name now, whoever is signed in.
     Q_INVOKABLE void mockSetName(const QString &id, const QString &name);
+    // Tests only (mock): the profile's record holds this avatar id, one the shell does not know too.
+    Q_INVOKABLE void mockSetAvatar(const QString &id, const QString &avatar);
     // Tests only (mock): while held, the answers to verifyAdmin, verifyPin, createProfile, setPin, updateProfile and
     // deleteProfile wait;
     // mockAnswerTry(id) gives one.
@@ -109,6 +119,7 @@ public:
 signals:
     void profilesChanged();
     void guestsChanged();
+    void avatarsChanged();           // the UI language changed their names
     void activeProfileChanged();
     void personChanged();            // after activeProfileChanged
     void availableChanged();
