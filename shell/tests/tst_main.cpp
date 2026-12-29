@@ -1148,7 +1148,8 @@ public slots:
         static const QString servicesChoice = checkServicesChoice();
         engine->rootContext()->setContextProperty(QStringLiteral("servicesChoice"), servicesChoice);
         static const QString gameDataFilter = checkGameDataFilter();
-        engine->rootContext()->setContextProperty(QStringLiteral("profileRecordsCheck"), checkProfileRecords());
+        static const QString profileRecords = checkProfileRecords();
+        engine->rootContext()->setContextProperty(QStringLiteral("profileRecordsCheck"), profileRecords);
         engine->rootContext()->setContextProperty(QStringLiteral("gameDataFilterCheck"), gameDataFilter);
         static const QString importCheck = checkGameDataImport();
         engine->rootContext()->setContextProperty(QStringLiteral("gameDataImportCheck"), importCheck);
