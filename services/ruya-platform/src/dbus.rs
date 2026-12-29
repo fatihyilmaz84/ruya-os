@@ -786,10 +786,13 @@ pub async fn watch_profiles<G: BusGameData>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::players;
+    use crate::players::tests::{answer, followed};
     use crate::roms::tests::{setup, sys};
     use crate::roms_manage;
     use crate::roms_manage::tests::{import, setup as manage_setup, MANAGER};
     use futures_lite::{future, StreamExt};
+    use ruya_contract_test::profiles1::Profiles1;
     use std::sync::atomic::{AtomicBool, Ordering};
     use zbus::connection::socket::Channel;
     use zbus::connection::Builder;
@@ -890,6 +893,54 @@ mod tests {
                 assert!(!got.iter().any(|g| g == "reply"), "{got:?}");
             }
         }
+    }
+
+    /// The service's own follower of Profiles1 sends the PlayersChanged of what it read: a colour that
+    /// changed, and a profile that is back.
+    #[test]
+    fn what_profiles1_changes_is_told_to_who_follows_the_players() {
+        let (door, app) = followed();
+        let core: Shared = Arc::new(Mutex::new(door));
+        let ask = || {
+            let answer = |door: &mut Platform| {
+                let words = answer(door, &app, Instant::now());
+                players::replied(door, &app.name);
+                words
+            };
+            with(&core, answer).expect("the core").expect("answered")
+        };
+        let (mut profiles1, service) = Profiles1::new(&["p1", "p2"], &[]);
+        for id in ["p1", "p2"] {
+            profiles1.paint(id, "red");
+        }
+        profiles1.activate("p1");
+        let follower = core.clone();
+        std::thread::spawn(move || {
+            let (read, _first) = async_channel::bounded(1);
+            type Bus = crate::roms_dbus::GameDataClient;
+            zbus::block_on(watch_profiles::<Bus>(service, follower, read))
+        });
+        profiles1.calls("ListLooks");
+
+        profiles1.paint("p1", "green");
+        profiles1.profiles_changed();
+        profiles1.signal("PlayersChanged");
+        assert_eq!(ask(), "1 00aa00");
+
+        // p2 signs in. The follower takes one answer after the other, so its next read says that this one
+        // is with the core.
+        profiles1.activate("p2");
+        profiles1.active_changed();
+        profiles1.calls("ListLooks");
+        profiles1.profiles_changed();
+        profiles1.calls("ListLooks");
+        let active = with(&core, |door| door.active().to_owned());
+        assert_eq!(active.as_deref(), Some("p2"));
+        profiles1.paint("p1", "blue");
+        profiles1.activate("p1");
+        profiles1.active_changed();
+        profiles1.signal("PlayersChanged");
+        assert_eq!(ask(), "1 0000aa");
     }
 
     #[test]

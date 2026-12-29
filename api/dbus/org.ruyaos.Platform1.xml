@@ -193,8 +193,10 @@
   <interface name="org.ruyaos.Platform1.Lifecycle">
     <!-- The calling instance asks for its lifecycle events: from now on its connection receives
          Background, Resume and Stopping, sent to it alone (unicast, never broadcast), until the
-         connection closes. "ok" (also again), "not-an-app", "not-allowed" (the lifecycle
-         capability is off, or the app's profile is not the active one), "rate-limited". -->
+         connection closes. A restart of the service forgets the registration: when
+         org.ruyaos.Platform1 has a new owner, call Register again. "ok" (also again), "not-an-app",
+         "not-allowed" (the lifecycle capability is off, or the app's profile is not the active one),
+         "rate-limited". -->
     <method name="Register">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
@@ -249,9 +251,15 @@
 
          Slot 1 is the person who signed in: always there. Slots 2-4 are there while somebody sits in
          them. A seat is a place, not a person, and pad n of the console is slot n. When another
-         person takes a taken seat, the app always sees that seat empty once: the first GetPlayers
-         after it leaves the slot out, and a PlayersChanged follows that reply. So a record that stays
-         in its slot from one answer to the next is the same person, and a game may keep the score.
+         person takes a taken seat, a connection that follows always sees that seat empty once: its
+         next GetPlayers leaves the slot out, and a PlayersChanged follows that reply. So on one
+         connection, while the door's name keeps its owner, a record that stays in its slot from one
+         answer to the next is the same person. Nothing is known across a new connection, a new owner
+         of the name or a new run: treat every seat 2 to 4 as a new person then, and save nothing on
+         disk by slot or colour.
+
+         One call at a time on a connection: the replies to calls that overlap may come in another
+         order than the calls, and the last one to come may then not be the newest.
 
          Player record (a{sv}), keys:
            slot    u  1 to 4

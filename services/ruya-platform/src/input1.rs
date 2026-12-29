@@ -110,9 +110,10 @@ pub async fn follow_input(connection: Connection, core: Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ruya_contract_test::input1::Input1;
+    use ruya_contract_test::pair::served;
     use std::sync::{Arc, Mutex};
-    use zbus::connection::{socket::Channel, Builder};
-    use zbus::{fdo, interface, OwnedVariant, Variant};
+    use zbus::{OwnedVariant, Variant};
 
     fn record(slot: u32, profile: &str, device: &str, held: bool) -> Dict {
         let entries: [(&str, Variant<'_>); 5] = [
@@ -181,41 +182,14 @@ mod tests {
         }
     }
 
-    /// Input1's end: what ListPlayers answers now.
-    struct Input(Arc<Mutex<Answer>>);
-
-    enum Answer {
-        Seats(Vec<Dict>),
-        Error,
-    }
-
-    #[interface(name = "org.ruyaos.Input1")]
-    impl Input {
-        fn list_players(&self) -> fdo::Result<Vec<Dict>> {
-            match &*self.0.lock().expect("the answer") {
-                Answer::Seats(seats) => {
-                    let copy = |r: &Dict| -> Dict {
-                        let copy = |(k, v): (&String, &OwnedVariant)| {
-                            (k.clone(), v.try_clone().expect("no fd"))
-                        };
-                        r.iter().map(copy).collect()
-                    };
-                    Ok(seats.iter().map(copy).collect())
-                }
-                Answer::Error => Err(fdo::Error::Failed("no seats".into())),
-            }
-        }
-    }
-
     /// Input1 answers, answers something else, an error, and again: the door has its seats, none, and its
     /// seats again, and what the journal is given never says who sits where or on what.
     #[test]
     fn the_doors_seats_are_the_last_good_answer_and_an_error_names_nobody() {
         const DEVICE: &str = "usb:canary";
-        let answer = Arc::new(Mutex::new(Answer::Error));
-        let set = |to| *answer.lock().expect("the answer") = to;
+        let input1 = Input1::default();
         let two = || {
-            Answer::Seats(vec![
+            Some(vec![
                 record(1, "p1", DEVICE, false),
                 record(2, "p2", "", false),
             ])
@@ -223,25 +197,19 @@ mod tests {
         let core: Shared = Arc::new(Mutex::new(players::tests::door()));
         let shown = || with(&core, players::tests::shown).expect("the core");
         zbus::block_on(async {
-            let (served, asking) = Channel::pair();
-            let guid = zbus::Guid::generate();
-            let end = |socket| Builder::authenticated_socket(socket, guid.clone()).p2p();
-            let input = end(served).serve_at(INPUT_PATH, Input(answer.clone()));
-            let input = input.build();
-            let both = futures_lite::future::try_zip(input, end(asking).build());
-            let (_input, connection) = both.await.expect("connected");
+            let (_input, connection) = served(INPUT_PATH, input1.clone()).await;
             let read = || read(&connection, &core);
 
-            set(two());
+            input1.answer(two());
             read().await.expect("seats");
             assert_eq!(shown(), "1, 2 away");
-            set(Answer::Error);
+            input1.answer(None);
             assert!(read().await.is_err());
             assert_eq!(shown(), "1", "seat 1 alone");
-            set(two());
+            input1.answer(two());
             read().await.expect("seats again");
             assert_eq!(shown(), "1, 2 away");
-            set(Answer::Seats(vec![
+            input1.answer(Some(vec![
                 record(1, "p1", DEVICE, false),
                 record(9, "p2", DEVICE, false),
             ]));

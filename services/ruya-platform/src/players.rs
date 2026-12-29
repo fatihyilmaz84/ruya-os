@@ -189,11 +189,12 @@ impl Players {
     fn tell(&mut self) {
         let now = self.view();
         for (name, follower) in &mut self.followers {
-            if follower.instance.0 == self.active
-                && !follower.unread
-                && follower.answering == 0
-                && follower.seen != now
-            {
+            if follower.instance.0 != self.active {
+                // Its profile left before the signal was sent: it is told when that is back.
+                if self.outbox.remove(name) {
+                    follower.unread = false;
+                }
+            } else if !follower.unread && follower.answering == 0 && follower.seen != now {
                 follower.unread = true;
                 self.outbox.insert(name.clone());
             }
@@ -341,12 +342,7 @@ pub(crate) mod tests {
         /// GetPlayers up to where its reply is sent, one second after the call before it.
         fn call(&mut self, app: &App) -> Result<String, Status> {
             self.now += Duration::from_secs(1);
-            let players = get(&mut self.f.door, &app.caller(), self.now)?;
-            let word = |p: &Player| {
-                let away = if p.away { " away" } else { "" };
-                format!("{} {:06x}{away}", p.slot, p.color)
-            };
-            Ok(players.iter().map(word).collect::<Vec<_>>().join(", "))
+            answer(&mut self.f.door, app, self.now)
         }
 
         /// The whole GetPlayers: its answer, and its reply is sent.
@@ -371,6 +367,22 @@ pub(crate) mod tests {
     /// A door with p1 signed in and [`EVERYBODY`], and nobody's seats.
     pub fn door() -> Platform {
         Table::new(&[]).0.f.door
+    }
+
+    /// [`door`] with an app of p1 that asked once and saw p1's red.
+    pub fn followed() -> (Platform, App) {
+        let (t, app) = asked();
+        (t.f.door, app)
+    }
+
+    /// GetPlayers up to where its reply is sent, as words.
+    pub fn answer(door: &mut Platform, app: &App, now: Instant) -> Result<String, Status> {
+        let word = |p: &Player| {
+            let away = if p.away { " away" } else { "" };
+            format!("{} {:06x}{away}", p.slot, p.color)
+        };
+        let players = get(door, &app.caller(), now)?;
+        Ok(players.iter().map(word).collect::<Vec<_>>().join(", "))
     }
 
     /// The seats as an app would see them.
@@ -582,6 +594,12 @@ pub(crate) mod tests {
         t.sit(&[(1, "p1", false)]);
         t.profiles("p1", EVERYBODY);
         assert_eq!(t.told_and_asks(&app), ONE);
+        // It leaves before its signal was sent: the signal waits for its return.
+        t.sit(&[(1, "p1", true)]);
+        t.profiles("p2", EVERYBODY);
+        assert!(t.told().is_empty());
+        t.profiles("p1", EVERYBODY);
+        assert_eq!(t.told_and_asks(&app), "1 aa0000 away");
         // Back with nothing changed: nothing to hear.
         t.profiles("", EVERYBODY);
         t.profiles("p1", EVERYBODY);

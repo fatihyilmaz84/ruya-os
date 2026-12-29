@@ -413,7 +413,7 @@ Consequences: lint-kit-boundary rules (g) and (i) change; the 6.12.2 NOTE in `vm
 7. **Sources.** ruya-platform reads `Profiles1.ListLooks` (id, role, guest, player name, avatar, colour) and `Input1.ListPlayers`, and follows `Input1.PlayersChanged`. It lost `ListProfiles` and `ListGuests` with RUY-74. The picture goes out as PNG bytes, never a path.
 8. **An own photo later** is not covered by a yes given for a built-in avatar: it needs its own yes.
 
-*Why this holds with a malicious app.* It cannot name a profile, only a seat. It cannot answer the card: the card is the shell's, and the app's virtual pads are neutral under an overlay. Refused, unset and guest look the same in the record. It can ask once per person per run. It cannot compute another app's ID. What remains: two games a person said yes to can match name and picture, and what a game has learned cannot be taken back.
+*Why this holds with a malicious app.* It cannot name a profile, only a seat. It cannot answer the card: the card is the shell's, and the app's virtual pads are neutral under an overlay. Refused, unset and guest look the same in the record, apart from the guest's grey. It can ask once per person per run. It cannot compute another app's ID. What remains: two games a person said yes to can match name and picture, and what a game has learned cannot be taken back.
 
 *Rejected.* The shell pushing the players into the door; a file per profile; launch variables; the signed-in player answering for all; a random ID stored per app (a reinstall would lose the person).
 

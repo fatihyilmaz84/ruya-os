@@ -5,12 +5,14 @@ The smallest app that uses the console's lifecycle events, `org.ruyaos.Platform1
 | What the guide asks | Where it is here |
 |---|---|
 | Detect a freeze from the clock first, clamp the time step | `main` (the `gap` and `dt` lines) |
-| `Register` once, after start, with the signal match set up first | `lifecycle_register` |
-| Run on when there is no service, no bus or no permission | `lifecycle_register` (every path that returns `NULL`) |
+| `Register` after start, with the signal match set up first | `lifecycle_register` |
+| Run on when there is no service or no bus, and follow the players also when `Register` is refused | `lifecycle_register`, `main` |
 | `Resume(frozen_ms)`, `Background` | `on_lifecycle` |
 | `Stopping`: save, `fsync`, then `SaveDone` | `on_lifecycle`, `save_game`, `lifecycle_save_done` |
 | Who is playing: the matches first, then `GetPlayers`, and again after each `PlayersChanged` | `follow_players`, `on_players_changed`, `on_players` |
-| Ask again when the console restarted its service | `on_owner` |
+| Register and ask again when the console restarted its service | `on_owner` |
+| Ask again after a pause: the console refuses `GetPlayers` while another profile is signed in | `on_lifecycle` (`Resume`), `main` (the `gap` lines) |
+| One `GetPlayers` at a time | `g_asking` |
 | `SIGTERM` saves and exits 0 | `on_term`, end of `main` |
 
 ## Licence
@@ -26,4 +28,4 @@ On Linux, with a C compiler, `pkg-config`, sd-bus (`systemd-devel` on Fedora, `l
 make test
 ```
 
-`make test` runs the demo with no Platform service (it must say so and run on), then starts the mock on a private bus with `tests/scenario.json`, and checks a clock gap, `Resume(1500)`, a second player who joins, loses the controller and leaves, and a `Stopping` answered with a save and `SaveDone` (the mock answers `saved`). Another mock: `RUYA_PLATFORM_MOCK=<path> make test`.
+`make test` runs the demo with no Platform service (it must say so and run on), then starts the mock on a private bus with `tests/scenario.json`, and checks a clock gap, `Resume(1500)`, a second player who joins, loses the controller and leaves, a refusal while another profile is signed in, a restart of the service, players without lifecycle events, and a `Stopping` answered with a save and `SaveDone` (the mock answers `saved`). Another mock: `RUYA_PLATFORM_MOCK=<path> make test`.

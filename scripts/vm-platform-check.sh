@@ -49,6 +49,7 @@
 # A must see, in this order: seat 1 with player 1's colour and then its controller; a second player in the colour that
 # profile has; another person on the same pad as an empty seat 2 first; that pad gone as "away" and, after the hold, an
 # empty seat; a LeavePlayer; ruya-inputd stopped as seat 1 alone and, started again, the players the shell seats again;
+# another profile signed in, of which A hears nothing, and A's own back, when it is told that seat 2 is empty;
 # ruya-platform restarted, after which A asks again because the name has a new owner. Every record is exactly the
 # contract's seven keys with "Player <n>" (else the probe writes "players BAD"). Neither the app's log nor the door's
 # journal names a profile that was made, its names or a pad's id; B hears nothing; Input1 is closed to the app, and the
@@ -681,6 +682,19 @@ pl_do() {
 pl_new() { tail -n "+$(($1 + 1))" "$work/pads.out"; }
 pl_answered() { [ "$(wc -l < "$work/pads.out")" -gt "$1" ]; }
 pl_seat1() { busctl --system call "$isvc" "$ipath" "$isvc" ListPlayers 2>/dev/null | grep -q '"slot" u 1 '; }
+# pl_switch <profile> <PIN>: it signs in, and Input1's seat 1 and the door's active profile are its own.
+pl_switch() {
+    local out since; since="$(date +%s)"
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" SwitchTo ss "$1" "$2" 2>&1)"
+    case "$out" in 'suu "ok"'*) ;; *) bad "SwitchTo $1: $out"; return 1 ;; esac
+    wait_for "$pl_wait" pl_switched "$1" "$since" && ok "$1 is signed in" || { bad "$1 signed in, but not for Input1 and the door after $pl_wait s"; return 1; }
+}
+pl_switched() {
+    busctl --system call "$isvc" "$ipath" "$isvc" ListPlayers 2>/dev/null | grep -qF "\"profile\" s \"$1\"" \
+        && door_since "$2" | grep -qF "ruya-platform: the active profile is now \"$1\""
+}
+# A's last answer is seat 1 alone; it is away until a pad is player 1's again.
+pl_alone() { case "$(pl_last)" in 1 | 1-away) return 0 ;; esac; pl_over; }
 pl_restart_input() { systemctl daemon-reload; systemctl restart ruya-inputd; wait_for "$pl_wait" pl_seat1; }
 pl_start() {
     systemd-run --machine="$user@.host" --user --collect --quiet --no-ask-password flatpak run "$1" </dev/null >/dev/null 2>&1
@@ -693,13 +707,15 @@ pl_clean() {
         rm -f "$pl_dropin"
         pl_restart_input || true
     fi
+    [ -n "$pl_three" ] && ! busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile 2>/dev/null | grep -qF "\"$pid\"" \
+        && busctl --system call "$psvc" "$ppath" "$psvc" SwitchTo ss "$pid" 1234 >/dev/null 2>&1
     for id in $pl_two $pl_three; do
         busctl --system call "$psvc" "$ppath" "$psvc" DeleteProfile sss "$pid" 1234 "$id" >/dev/null 2>&1
     done
     pl_two=""; pl_three=""
 }
 check_players() {
-    local t0 out sig owners
+    local t0 out sig owners lines
     [ -f "$here/vm-input-probe.py" ] || { bad "vm-input-probe.py must be next to this script"; return; }
     [ "$(role_of "$pid")" = admin ] || { bad "$pid is not an admin: the mode makes two profiles"; return; }
     pl_two="$(pl_profile Two green)"; pl_three="$(pl_profile Three orange)"
@@ -741,6 +757,17 @@ check_players() {
     out="$(busctl --system call "$isvc" "$ipath" "$isvc" LeavePlayer u 2 2>&1)"
     [ "$out" = 's "ok"' ] && pl_sees 1 "player 2 leaves" || bad "LeavePlayer 2: $out"
 
+    echo "--- another profile signs in, and this one comes back"
+    pl_do 'joined ok 2' join 2 "$pl_two" && pl_sees 1,2 "player 2 is there"
+    lines="$(wc -l < "$(log_of "$appa")")"
+    if pl_switch "$pl_three" ""; then
+        [ "$(wc -l < "$(log_of "$appa")")" = "$lines" ] && ok "A hears nothing while $pl_three is signed in" \
+            || bad "A heard of $pl_three's players: $(tail -n "+$((lines + 1))" "$(log_of "$appa")" | tr '\n' ' ')"
+        pl_switch "$pid" 1234 && wait_for "$pl_wait" pl_alone
+        case "$(pl_last)" in 1 | 1-away) ok "$pid is back: A is told that seat 2 is empty" ;; *) bad "$pid is back: A sees '$(pl_last)', want seat 1 alone" ;; esac
+        pl_do 'joined ok 1' join 1 "$pid" && pl_sees 1 "player 1 has the controller again"
+    fi
+
     echo "--- the services it needs go and come back"
     pl_do 'joined ok 2' join 2 "$pl_two" && pl_sees 1,2 "player 2 is there"
     systemctl stop ruya-inputd; pl_sees 1 "ruya-inputd is stopped"
@@ -757,7 +784,7 @@ check_players() {
         || ok "every record is the contract's seven keys and says Player <n>"
     grep '^signal ' "$(log_of "$appa")" | grep -qv '^signal PlayersChanged \[\]$' && bad "a signal carries more: $(grep '^signal ' "$(log_of "$appa")" | grep -v '\[\]$' | head -1)" \
         || ok "PlayersChanged has no arguments"
-    out="$( { cat "$(log_of "$appa")"; door_since "$t0"; } | grep -wF -e "$pl_name" -e "$pl_two" -e "$pl_three" $(awk '$1 == "plugged" {print "-e", $3}' "$work/pads.out"))"
+    out="$( { cat "$(log_of "$appa")"; door_since "$t0" | grep -v '^ruya-platform: the active profile is now "'; } | grep -wF -e "$pl_name" -e "$pl_two" -e "$pl_three" $(awk '$1 == "plugged" {print "-e", $3}' "$work/pads.out"))"
     [ -z "$out" ] && ok "no name, no profile that was made and no pad's id in A's log or the door's journal" || bad "it names somebody: $(echo "$out" | head -2 | tr '\n' ' ')"
     grep -q 'Players' "$(log_of "$appb")" && bad "B heard A's signals" || ok "B heard nothing of the players"
 }

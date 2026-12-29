@@ -11440,6 +11440,10 @@ unplugged)
     has hold_forever && { over; exit 0; }
     : > "$FAKE_DIR/two"; tell "$one" ;;
 left) : > "$FAKE_DIR/two"; tell "$one" ;;
+switched)   # <profile>
+    echo "$2" > "$FAKE_DIR/active"; : > "$FAKE_DIR/two"
+    if [ "$2" != p1 ]; then has hears_others && tell "$one"; exit 0; fi
+    if has not_told_back; then over; else tell "$one-away"; fi ;;
 input-stopped) if has stays; then over; else tell "$one"; fi ;;
 input-started) tell "$one,$two" ;;
 door-restarted) if has no_owner; then over; else printf 'owner\nplayers ok %s\n' "$one,$two" >> "$log"; fi; : > "$FAKE_DIR/last" ;;
@@ -11472,14 +11476,15 @@ SHIMEOF
 cat > "$pp/bin/busctl" <<'SHIMEOF'
 #!/bin/bash
 has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
-[ "$2" = get-property ] && { echo 's "p1"'; exit 0; }
+[ "$2" = get-property ] && { echo "s \"$(cat "$FAKE_DIR/active")\""; exit 0; }
 case "$6" in
 ListProfiles) echo 'aa{sv} 1 4 "id" s "p1" "name" s "Player One" "player_name" s "One" "role" s "admin"' ;;
 CreateProfile)
     echo "CreateProfile $*" >> "$FAKE_DIR/log"
     case "$*" in *Two*) echo 'ssuu "ok" "p7" 0 0' ;; *) echo 'ssuu "ok" "p8" 0 0' ;; esac ;;
 DeleteProfile) echo "DeleteProfile $8 $9 ${10}" >> "$FAKE_DIR/log"; echo 'suu "ok" 0 0' ;;
-ListPlayers) echo 'aa{sv} 1 5 "slot" u 1 "profile" s "p1" "device_id" s "" "held" b false "held_secs" u 0' ;;
+ListPlayers) echo "aa{sv} 1 5 \"slot\" u 1 \"profile\" s \"$(cat "$FAKE_DIR/active")\" \"device_id\" s \"\" \"held\" b false \"held_secs\" u 0" ;;
+SwitchTo) echo "SwitchTo $8 $9" >> "$FAKE_DIR/log"; bash "$FAKE_DIR/table.sh" switched "$8"; echo 'suu "ok" 0 0' ;;
 JoinPlayer) if [ -n "${FAKE_DOOR:-}" ] && ! has door_joins; then echo 'Call failed: Access denied' >&2; exit 1; fi; echo 'su "ok" 2' ;;
 LeavePlayer) bash "$FAKE_DIR/table.sh" left; echo 's "ok"' ;;
 *) echo 's "ok"' ;;
@@ -11496,13 +11501,13 @@ case "$*" in
 "restart ruya-platform") bash "$FAKE_DIR/table.sh" door-restarted ;;
 esac
 SHIMEOF
-printf '#!/bin/bash\ncase ",${FAKE_BUG:-}," in *,journal_names,*) echo "ruya-platform: p7 sat down" ;; esac\nexit 0\n' > "$pp/bin/journalctl"
+printf '#!/bin/bash\ncase ",${FAKE_BUG:-}," in *,journal_names,*) echo "ruya-platform: p7 sat down" ;; esac\nprintf "ruya-platform: the active profile is now \\"%%s\\"\\n" "$(cat "$FAKE_DIR/active")"\n' > "$pp/bin/journalctl"
 printf '#!/bin/sh\n[ "$1" = info ] && exit 1\nexit 0\n' > "$pp/bin/flatpak"
 printf '#!/bin/sh\nexit 0\n' > "$pp/bin/ldd"
 printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$pp/bin/getent"
 chmod +x "$pp/bin"/*
 platpl() { # FAKE_BUG in the environment
-    rm -rf "$pp/work" "$pp/home/.var" "$pp/log" "$pp/two" "$pp/last"
+    rm -rf "$pp/work" "$pp/home/.var" "$pp/log" "$pp/two" "$pp/last"; echo p1 > "$pp/active"
     FAKE_DIR="$pp" FAKE_HOME="$pp/home" REAL_SLEEP="$real_sleep" RT_PYTHON3="$rtroot/bin/python3" PLAT_WORK="$pp/work" \
         SEATHOLD_DROPIN_DIR="$pp/dropin" VMT_DEADLINES="$vmt_deadlines" RT_SRC_ROOT="$rtroot/src" \
         PATH="$pp/bin:$rtroot/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" players 2>&1
@@ -11513,6 +11518,7 @@ for want in "two profiles for the other seats: p7 and p8" "ruya-inputd runs with
     "ListPlayers as ruya-platform: answered" "JoinPlayer as ruya-platform: AccessDenied" \
     "player 1's controller: A sees 1" "a second player: A sees 1,2" "player 2 has the profile's green" \
     "an empty seat 2 first: A sees 1 1,2" "the 5 s hold runs out: A sees 1,2-away 1" "player 2 leaves: A sees 1" \
+    "p8 is signed in" "A hears nothing while p8 is signed in" "p1 is back: A is told that seat 2 is empty" "has the controller again: A sees 1" \
     "ruya-inputd is stopped: A sees 1" "the shell seats the players: A sees 1,2" "A hears that the door's name has a new owner" \
     "ruya-platform was restarted: A sees 1,2" "A follows the new door: A sees 1,2-away" "every record is the contract's seven keys" \
     "PlayersChanged has no arguments" "no name, no profile that was made and no pad's id" "B heard nothing of the players" \
@@ -11532,6 +11538,8 @@ for case in "input_open:FAIL: Input1.ListPlayers from the sandbox: 'REACHED Inpu
     "same_seat:FAIL: another person on the same pad, an empty seat 2 first: A saw '1,2 '" \
     "never_away:FAIL: player 2's controller is gone, and the 5 s hold runs out: A saw ''" \
     "hold_forever:FAIL: player 2's controller is gone, and the 5 s hold runs out: A saw '1,2-away '" \
+    "hears_others:FAIL: A heard of p8's players: signal PlayersChanged [] players ok 1#3a5bd9" \
+    "not_told_back:FAIL: p1 is back: A sees '1,2', want seat 1 alone" \
     "stays:FAIL: ruya-inputd is stopped: A sees '1,2', want 1" \
     "no_owner:FAIL: A heard no NameOwnerChanged" \
     "bad_record:FAIL: A got players BAD" \

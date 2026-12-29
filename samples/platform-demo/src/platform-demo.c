@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: CC0-1.0 */
 /*
  * platform-demo: the smallest app that uses the console's lifecycle events and its players
- * (org.ruyaos.Platform1.Lifecycle and .Players, experimental). It registers once, saves and answers
+ * (org.ruyaos.Platform1.Lifecycle and .Players, experimental). It registers after start and again
+ * when the console restarted its service, saves and answers
  * SaveDone on Stopping, reports Resume(frozen_ms), and detects a freeze from its own clock first,
  * because an app that did not register, a console without the service and a failed call give no
- * event. It prints who is playing, and again when that changes.
+ * event. It prints who is playing, and again when that changes, also without lifecycle events.
  * It runs the same without the service at all.
  *
  * It talks to the system bus, as an app does on a console (through its one permission,
@@ -38,6 +39,7 @@
 static volatile sig_atomic_t g_terminate;
 static int g_stopping; /* a Stopping came: save, then SaveDone */
 static double g_ask_players; /* when to call GetPlayers, on now_s's clock; 0: no need */
+static int g_asking; /* a GetPlayers has no answer yet: one at a time, so the answers stay in order */
 
 static void on_term(int sig)
 {
@@ -66,6 +68,7 @@ static int on_lifecycle(sd_bus_message *m, void *userdata, sd_bus_error *ret_err
         uint64_t frozen_ms = 0;
         if (sd_bus_message_read(m, "t", &frozen_ms) >= 0)
             printf("Resume: in front again, frozen for %llu ms\n", (unsigned long long)frozen_ms);
+        g_ask_players = now_s(); /* a GetPlayers while another profile was signed in was refused */
     } else if (strcmp(member, "Stopping") == 0) {
         uint32_t deadline_ms = 0;
         if (sd_bus_message_read(m, "u", &deadline_ms) >= 0)
@@ -75,8 +78,8 @@ static int on_lifecycle(sd_bus_message *m, void *userdata, sd_bus_error *ret_err
     return 0;
 }
 
-/* Registers once, after start. NULL when there are no lifecycle events for us (no bus, no
- * service, or not "ok"): the game runs on without them. */
+/* Opens the bus and registers, after start. NULL when there is no bus or no service: the game runs on
+ * without it. A Register that failed or was refused leaves the bus open: the players do not need it. */
 static sd_bus *lifecycle_register(void)
 {
     sd_bus *bus = NULL;
@@ -95,24 +98,31 @@ static sd_bus *lifecycle_register(void)
     if (r >= 0)
         r = sd_bus_message_read(reply, "s", &status);
     if (r < 0) {
-        if (sd_bus_error_has_name(&error, SD_BUS_ERROR_SERVICE_UNKNOWN))
+        int no_service = sd_bus_error_has_name(&error, SD_BUS_ERROR_SERVICE_UNKNOWN);
+        if (no_service)
             printf("no Platform service: running without lifecycle events\n");
         else
             printf("Register failed (%s): running without lifecycle events\n",
                    error.message ? error.message : strerror(-r));
         sd_bus_error_free(&error);
         sd_bus_message_unref(reply);
-        sd_bus_flush_close_unref(bus);
-        return NULL;
+        return no_service ? sd_bus_flush_close_unref(bus) : bus;
     }
-    printf("Register: %s\n", status);
-    if (strcmp(status, "ok") != 0) { /* not-allowed: the player turned it off, or not signed in */
-        sd_bus_message_unref(reply);
-        sd_bus_flush_close_unref(bus);
-        return NULL;
-    }
+    printf("Register: %s\n", status); /* not-allowed: the player turned it off, or not signed in */
     sd_bus_message_unref(reply);
     return bus;
+}
+
+/* The answer of a Register that on_owner sent. */
+static int on_registered(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
+{
+    const char *status = NULL;
+    (void)userdata;
+    (void)ret_error;
+    if (sd_bus_message_is_method_error(m, NULL) || sd_bus_message_read(m, "s", &status) < 0)
+        status = "failed";
+    printf("Register again: %s\n", status);
+    return 0;
 }
 
 /* One Player record as "2 #2e7d3a", " (away)" behind it without a controller. */
@@ -144,6 +154,7 @@ static int on_players(sd_bus_message *m, void *userdata, sd_bus_error *ret_error
     const char *status = NULL;
     (void)userdata;
     (void)ret_error;
+    g_asking = 0;
     if (sd_bus_message_is_method_error(m, NULL) || sd_bus_message_read(m, "s", &status) < 0) {
         printf("GetPlayers failed: one player\n");
         return 0;
@@ -173,14 +184,18 @@ static int on_players_changed(sd_bus_message *m, void *userdata, sd_bus_error *r
     return 0;
 }
 
-/* The console restarted its service: nobody follows the players any more, so ask again. */
+/* The console restarted its service: it forgot our registration, and nobody follows the players any
+ * more. So register and ask again. */
 static int on_owner(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
 {
     const char *name = NULL, *before = NULL, *after = NULL;
     (void)userdata;
     (void)ret_error;
-    if (sd_bus_message_read(m, "sss", &name, &before, &after) >= 0 && strcmp(name, PLATFORM) == 0 && *after)
+    if (sd_bus_message_read(m, "sss", &name, &before, &after) >= 0 && strcmp(name, PLATFORM) == 0 && *after) {
+        sd_bus_call_method_async(sd_bus_message_get_bus(m), NULL, PLATFORM, PLATFORM_PATH, LIFECYCLE,
+                                 "Register", on_registered, NULL, "");
         g_ask_players = now_s();
+    }
     return 0;
 }
 
@@ -267,21 +282,23 @@ int main(int argc, char **argv)
         double gap = now - last;
         double dt = gap < MAX_STEP ? gap : MAX_STEP; /* the simulation's step: nothing teleports */
         last = now;
-        if (gap > PAUSED_GAP)
+        if (gap > PAUSED_GAP) {
             printf("a gap of %.0f ms: we were frozen, pausing the game\n", gap * 1000.0);
+            g_ask_players = now; /* as after Resume, which an app that is not registered never gets */
+        }
         (void)dt;
         frame++;
-        if (bus && g_ask_players > 0 && now >= g_ask_players) {
+        if (bus && !g_asking && g_ask_players > 0 && now >= g_ask_players) {
             g_ask_players = 0; /* the answer comes later: a call never holds up a frame */
-            sd_bus_call_method_async(bus, NULL, PLATFORM, PLATFORM_PATH, PLAYERS, "GetPlayers",
-                                     on_players, NULL, "");
+            g_asking = sd_bus_call_method_async(bus, NULL, PLATFORM, PLATFORM_PATH, PLAYERS, "GetPlayers",
+                                                on_players, NULL, "") >= 0;
         }
         if (bus) {
             int r;
             while ((r = sd_bus_process(bus, NULL)) > 0)
                 ;
             if (r < 0) {
-                printf("lost the bus (%s): running without lifecycle events\n", strerror(-r));
+                printf("lost the bus (%s): running without the console's service\n", strerror(-r));
                 bus = sd_bus_flush_close_unref(bus);
             }
         }

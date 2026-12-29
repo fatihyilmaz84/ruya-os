@@ -156,14 +156,14 @@ What we know about SIGTERM and the Flatpak sandbox: sending `SIGTERM` to **all**
 
 Through its one bus permission, `--system-talk-name=org.ruyaos.Platform1`, an app can ask to be told about its own lifecycle. The console knows which app, which instance and which profile is calling from the connection itself; you pass no id, and you cannot ask about another app. This holds for apps in a Flatpak sandbox only: a caller that is not one gets `not-an-app`. A `.play` game is such an app and writes no Flatpak permission itself: it asks with [`permissions.platform`](play-packages.md#asking-to-be-told-when-you-are-paused-or-closed) (*experimental*).
 
-- `org.ruyaos.Platform1.Lifecycle.Register` (no arguments, answers a status): from now on this connection receives the three signals below, sent to it alone. Call it once, in one place, after start, from the active profile's app. The answer is `ok`; `not-allowed` when the player turned lifecycle events off for your app (Settings > Privacy, planned; on by default) or your profile is not the signed-in one; `not-an-app` when the call does not come from a Flatpak sandbox; `rate-limited` when you called too often (a burst of 10, then 2 a second, counted per connection and per instance and shared with `SaveDone`) or the instance already has 8 registered connections. The registration ends when the connection closes. If the player turns lifecycle events off later, the registration is dropped silently: no signal says so, and only a new `Register` answers `not-allowed`.
+- `org.ruyaos.Platform1.Lifecycle.Register` (no arguments, answers a status): from now on this connection receives the three signals below, sent to it alone. Call it once, in one place, after start, from the active profile's app. The answer is `ok`; `not-allowed` when the player turned lifecycle events off for your app (Settings > Privacy, planned; on by default) or your profile is not the signed-in one; `not-an-app` when the call does not come from a Flatpak sandbox; `rate-limited` when you called too often (a burst of 10, then 2 a second, counted per connection and per instance and shared with `SaveDone`) or the instance already has 8 registered connections. The registration ends when the connection closes. **A restart of the service forgets the registration: when `org.ruyaos.Platform1` has a new owner, call `Register` again** (the bus signal `NameOwnerChanged` reaches you inside the sandbox). If the player turns lifecycle events off later, the registration is dropped silently: no signal says so, and only a new `Register` answers `not-allowed`.
 - `org.ruyaos.Platform1.Lifecycle.Background`: the console keeps you running behind Home (the Hub's pause reached an app the console does not freeze). You are **not** frozen. Lower your work, keep your sound if you play some. It comes once per such pause, and only if you registered before the pause began.
 - `org.ruyaos.Platform1.Lifecycle.Resume` (`frozen_ms`, unsigned 64-bit): you run again after a freeze or a `Background`; `frozen_ms` is how long that lasted, in milliseconds (counted by the console from the pause to the thaw; if the console's session service restarted meanwhile, from its restart). It comes after the Hub's resume, after your profile signs in again, when your last window closes while the Hub is open ([you run on](#the-guide-button-and-ruya-hub-your-game-is-paused)), and right before a `Stopping` when Close app thaws you. It does not say you are in front: a game left behind Home is thawed only when the player brings it back. Use it as you would use the gap of [What to do](#what-to-do) (pause menu, check connections). A console without this service sends nothing.
 - `org.ruyaos.Platform1.Lifecycle.Stopping` (`deadline_ms`, unsigned 32-bit; the console sends 5000, and never more than 60000): the console is about to stop you (Close app). Save now, and once your data is on disk (after `fsync`) call `org.ruyaos.Platform1.Lifecycle.SaveDone`: it ends the console's wait, and you may be stopped at once. If the deadline passes first, the console stops you anyway; a late `SaveDone` answers `ok` and is ignored. The stop's `SIGTERM` follows as described in [Stopping](#stopping-quit-crashed-killed), so the `SIGTERM` path stays your safety net. `SaveDone` is valid once per `Stopping`; with no `Stopping` before it, it answers `not-allowed`. Power off and restart send `Stopping` too, but there the 5 seconds are part of the 30 seconds before `SIGKILL` ([below](#suspend-profile-switch-and-sleep)); a profile switch never sends it (a switch freezes you).
 
 What this does not change: you still cannot refuse or delay a pause or a stop, and the console will not wait for your answer longer than the deadline.
 
-**The sample** (`samples/platform-demo`, C with sd-bus, CC0; RUY-158) does all of this, and its `make test` runs it against the developer mock ([Testing the Platform API off the console](testing-and-debugging.md#testing-the-platform-api-off-the-console)). It registers once, after start, with the signal match set up first, and runs on when there is nothing to register with:
+**The sample** (`samples/platform-demo`, C with sd-bus, CC0; RUY-158) does all of this, and its `make test` runs it against the developer mock ([Testing the Platform API off the console](testing-and-debugging.md#testing-the-platform-api-off-the-console)). It registers after start, with the signal matches set up first, and again when the service was restarted (`on_owner`), and runs on when there is nothing to register with:
 
 ```c
 /* sample: samples/platform-demo/src/platform-demo.c */
@@ -174,7 +174,8 @@ What this does not change: you still cannot refuse or delay a pause or a stop, a
     if (r >= 0)
         r = sd_bus_message_read(reply, "s", &status);
     if (r < 0) {
-        if (sd_bus_error_has_name(&error, SD_BUS_ERROR_SERVICE_UNKNOWN))
+        int no_service = sd_bus_error_has_name(&error, SD_BUS_ERROR_SERVICE_UNKNOWN);
+        if (no_service)
             printf("no Platform service: running without lifecycle events\n");
 ...
 }
@@ -191,7 +192,7 @@ The signal handler only notes a `Stopping`; the main loop keeps the clock check 
         g_stopping = 1; /* the main loop saves and answers */
     }
 ...
-        if (gap > PAUSED_GAP)
+        if (gap > PAUSED_GAP) {
             printf("a gap of %.0f ms: we were frozen, pausing the game\n", gap * 1000.0);
 ...
     err = save_game(frame);
@@ -213,7 +214,7 @@ Connections {
 }
 ```
 
-Call `Lifecycle.registerInstance()` once, after start (in `Component.onCompleted`).
+Call `Lifecycle.registerInstance()` once, after start (in `Component.onCompleted`). The module does not register again by itself after a restart of the service, and does not tell you of one yet.
 
 ## Suspend, profile switch and sleep
 
