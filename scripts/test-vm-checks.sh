@@ -1930,7 +1930,7 @@ done
 grep -q '^# modes:.* stop-save$' "$here/vm-session-check.sh" && grep -q '"vm-session-check.sh stop-save"' "$here/vm-queue.ps1" \
     && pass "vm-session-check.sh stop-save is a mode, and in the queue's default list" || fail "vm-session-check.sh stop-save is not a mode of the script and of the queue"
 # The test games themselves: they save after a SIGTERM, die with their connection, and ignore SIGTERM when told to.
-out="$(python3 - "$here/vm-stop-save-client.py" "$tmp" <<'EOF' 2>&1
+out="$(python3 -B - "$here/vm-stop-save-client.py" "$tmp" <<'EOF' 2>&1
 import importlib.util, os, signal, socket, sys
 spec = importlib.util.spec_from_file_location("game", sys.argv[1])
 game = importlib.util.module_from_spec(spec)
