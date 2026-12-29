@@ -1,0 +1,197 @@
+# Engines: Unity and Godot with C#
+
+Saves, ROMs and the seat of a controller from a game made in an engine. [`sdk/csharp/Ruya.cs`](../../sdk/csharp/Ruya.cs) (CC0, *experimental*) is one C# file that calls the C library [`libruya`](../../sdk/README.md): you copy the file into your project, you ship `libruya.so` with your game, and there is nothing else to install. It needs C# 9 and .NET Standard 2.1: Unity 2021.2 or newer.
+
+*Not verified: Unity as a whole, the Godot export on a console, and the places for `libruya.so` below. [What is unverified](#what-is-unverified) has the list.*
+
+## Where the two files go
+
+Build the library on a Linux PC (or in a container), with a C compiler and `make`:
+
+```sh
+make -C sdk
+cp -L sdk/build/libruya.so libruya.so
+```
+
+Build it on a distribution that is not newer than your game's Flatpak runtime (`org.freedesktop.Platform`), or the library may need a C library that the runtime does not have.
+
+| Engine | `Ruya.cs` | `libruya.so` |
+|---|---|---|
+| Unity | `Assets/Scripts/Ruya.cs` | `Assets/Plugins/x86_64/libruya.so`, set to Linux x86_64 only |
+| Godot with C# | anywhere in the project: it is compiled into your assembly | after the export, into the `data_<project>_linuxbsd_x86_64/` folder beside your assemblies |
+
+The library must have exactly this name. `LD_LIBRARY_PATH` cannot point to it from a `.play`: the console refuses it in `run.env`.
+
+GDScript cannot call the library yet (a GDExtension is planned). A GDScript game's own `user://` files work as on any Linux, and are not save slots.
+
+## The calls
+
+```csharp
+using System.Threading.Tasks;
+using Ruya;
+
+// Not a MonoBehaviour or a Node: call Load, Save, AskForRom, Update and TryAgain from yours.
+public class Example
+{
+    Saves saves;
+    RuyaResult loaded = RuyaResult.Invalid; // Load was not called
+    RomAsk ask;
+    Rom rom; // kept in a field while the core uses its path
+    public bool DriveAway; // show a button "Try again"
+    public string Playing;
+
+    public byte[] Load()
+    {
+        if (saves == null)
+            loaded = Saves.Open(null, out saves); // one Saves for the game
+        if (saves == null)
+            return null; // NotFound here: there is no data folder, so do not write either
+        loaded = saves.Read(SaveKind.Save, "slot1", out var data);
+        return data;
+    }
+
+    // Returns at once; Close waits for it. Look at the result: the player must know of a save that failed.
+    // Do not call it again while the last task runs: each call keeps its copy until it is written.
+    public Task<RuyaResult> Save(byte[] data)
+    {
+        // After another result there may be a save you did not load: ask the player first.
+        if (saves == null || (loaded != RuyaResult.Ok && loaded != RuyaResult.NotFound))
+            return Task.FromResult(loaded);
+        return saves.WriteAsync(new SaveInfo { Slot = "slot1", Title = "Harbour gate" }, data);
+    }
+
+    // Once, at the start: the ROM the player started the game with, or the console's picker.
+    public void AskForRom() => Roms.StartedOrPick("nes", out ask);
+
+    // Once per frame.
+    public void Update()
+    {
+        if (ask == null)
+            return;
+        var result = ask.Poll();
+        if (result == RuyaResult.Pending)
+            return;
+        if (result == RuyaResult.Ok)
+            result = ask.Take(out rom);
+        if (result == RuyaResult.Unavailable)
+        {
+            DriveAway = true; // keep the ask for "Try again"
+            return;
+        }
+        // Path may wait for a disk, once: you load here anyway.
+        if (result == RuyaResult.Ok && rom.Path(out var path) == RuyaResult.Ok)
+            Play(path);
+        ask.Dispose(); // no new ask by itself: wait for a button
+        ask = null;
+    }
+
+    // Only from the button.
+    public void TryAgain()
+    {
+        var info = DriveAway ? ask.Info : null;
+        if (info == null || Roms.Open(info, out var again) != RuyaResult.Ok)
+            return;
+        ask.Dispose();
+        ask = again;
+        DriveAway = false;
+    }
+
+    void Play(string path)
+    {
+        Playing = path; // your core loads the file here
+    }
+
+    // Before the program ends, when the core has unloaded. It waits for a save still under way.
+    public void Close()
+    {
+        rom?.Dispose();
+        ask?.Dispose();
+        saves?.Dispose();
+    }
+}
+```
+
+- **An expected outcome is a `RuyaResult`,** with the names of the C errors ([ROMs](roms.md#quick-start), [Saves and data](saves-and-data.md#save-slots-with-ruya-saves-experimental)); an exception is a mistake in your program. An error without a name keeps its number.
+- **Start a new game by itself only after `NotFound`.** After another error there may be a save you did not load.
+- **Save with `saves.WriteAsync`** and look at its result: `Write` makes your thread wait for the disk. The writes and removes of one `Saves` go one after another in the order you make them, and `Read`, `List` and `Dispose` wait for them. So keep one `Saves`, and **dispose it before your program ends**: a write still under way is lost otherwise.
+- **The queue has a cost:** each `WriteAsync` keeps a copy of the data until it is written, without a limit, and `Dispose` waits for all of them. Start no new save of a slot while its last one runs: keep the newest data and write that afterwards.
+- **Close app is a `SIGTERM`** ([Stopping](fullscreen-and-lifecycle.md#stopping-quit-crashed-killed)), and a .NET program that does not take it ends at once, without `Dispose`. Take it, save, `Dispose` and exit within 5 seconds, when the player is offered Force quit. In Godot: `PosixSignalRegistration` (.NET 6 or later; keep it in a field and set `Cancel`), then `GetTree().Quit()` on the main thread, as [`Main.cs` of the sample](../../samples/godot-saves/Main.cs) does. Unity is not verified, and that class is not in .NET Standard 2.1.
+- **Some ROM calls may wait for a disk** (a USB drive that sleeps takes seconds): `Roms.FromPath`, `rom.Path`, `rom.Read` and `rom.Dispose`. Call them where a wait is fine, such as behind a loading picture. The others return at once, but `ask.Wait`.
+- **Poll once per frame,** and never ask for a ROM again by yourself. `Unavailable` (the drive is away): keep the ask, and when the player presses "Try again" call `Roms.Open(ask.Info, out again)`.
+- **Threads:** any thread may call `Roms.*` and `Pads.Seat` and use a `Saves`; use one `RomAsk` or one `Rom` in one thread at a time.
+- **Keep the `Rom` in a field while your core runs** (in Unity or Godot, on an object that survives a scene change); dispose it when the core has unloaded. A `Rom` you drop is closed by the garbage collector at any time, and its path dies with it. Dispose it as soon as you can: an open one blocks Eject.
+- **Scene changes:** keep `Saves`, `RomAsk` and `Rom` on a persistent object (Unity: `DontDestroyOnLoad`; Godot: an autoload). Call `Roms.Started` or `Roms.StartedOrPick` once per process, and dispose a pending ask in `OnDestroy` or `_ExitTree`.
+- **In your editor on Windows** there is no `libruya.so`: every call answers `NotOnRuyaOS` and nothing throws. So keep a way for your game to run without a save, or with your own file.
+- **On a Linux PC** saves work as on the console, in `$XDG_DATA_HOME/saves`. Set `XDG_DATA_HOME` before your game starts: in .NET, `Environment.SetEnvironmentVariable` does not reach the library. For the ROM door's answers there is the [developer mock](testing-and-debugging.md#testing-the-platform-api-off-the-console).
+
+What the example does not show (each returns a `RuyaResult` unless said otherwise):
+
+| C call | C# | Limits and notes |
+|---|---|---|
+| `ruya_saves_open` with options | `Saves.Open(game, out saves, accepts, gameTitle)` | `game` is `[a-z0-9][a-z0-9._-]{0,63}`; `accepts` are the `Compat` ids you can load |
+| `ruya_saves_open_rom` | `Saves.OpenRom(rom.Info, out saves)` or `Saves.OpenRom(sha1, system, out saves)` | `Invalid` for a ROM from a path: use `Saves.Open` |
+| `ruya_saves_write` | `saves.WriteAsync(info, data)`, or `saves.Write(info, data, out pictureLeftOut)` | a save 256 MiB, a state 1024 MiB (with `Compat`), a picture PNG of 1280 x 720 and 1 MiB; 100 slots of each kind; a slot is `[a-z0-9][a-z0-9._-]{0,31}`, a title 80 characters, progress 120 |
+| `ruya_saves_list` | `saves.List(kind, out slots)` | newest first |
+| `ruya_saves_remove` | `saves.Remove(kind, slot)` | ask the player first |
+| `ruya_roms_started`, `_pick` | `Roms.Started(system, out ask)`, `Roms.Pick(system, out ask)` | one question that can show a card at a time (`Busy`) |
+| `ruya_roms_hash` | `Roms.Hash(system, sha1s, out ask)` | 1 to 16 SHA-1s |
+| `ruya_roms_list`, `_take_list` | `Roms.List(system, mayAsk, out ask)`, `ask.TakeList(out roms)` | `mayAsk` true only after a press |
+| `ruya_roms_from_path` | `Roms.FromPath(path, out ask)` | needs no console |
+| `ruya_roms_wait` | `ask.Wait(milliseconds)` | never in the thread that draws |
+| `ruya_roms_info` | `rom.Info` | a copy |
+| `ruya_roms_member_name`, `_read` | `rom.MemberName(member)` (a string or null), `rom.Read(member, max, out data)` | at most 128 members; `TooBig` above `max` |
+| `ruya_roms_fd` | none | use `Path` or `Read` |
+| `ruya_input_seat` | `Pads.Seat(path)` (an `int`) | 1 to 4, or 0: not known; once for each controller, when it connects, not every frame ([Controller input](controller-input.md)) |
+
+## Nothing happens
+
+Every call answering `NotOnRuyaOS` is quiet by design. Look at `Library.Problem`: it holds why `libruya.so` did not load or lacks a call (a wrong name, another architecture, an older build), and `Ruya.cs` never logs it by itself. A `libruya.so` of another SDK version with another struct layout is **not** detected: ship the one built from the same SDK as your `Ruya.cs`. Null means the library is there: then there is no console, or your manifest lacks the permission for that call.
+
+## From a Linux export to a `.play`
+
+1. Export for **Linux x86_64** (Unity: Build Settings, Linux; Godot: a "Linux" export preset, with a .NET build of the editor).
+2. `ruya-pack init mygame --id com.example.mygame --name "My Game"`, then copy the whole export into `mygame/payload/`, with `libruya.so` where the table says.
+3. In `play.json`: `run.runner` is `native`, `run.command` starts your program, such as `["${payload}/MyGame.x86_64"]`.
+4. Set what your game uses:
+
+| Your game | `play.json` |
+|---|---|
+| Uses a controller | `permissions.input`: `controllers` |
+| Saves with `Ruya.cs` | no permission; `data.saves`: `["data:saves", "data:states"]`, so that the console knows what to back up |
+| Is a port that needs the player's ROM | [`requires.rom`](play-packages.md#ports-that-need-the-players-rom); then `${rom}` in `run.command` and `Roms.FromPath`, or `Roms.Hash` |
+
+An emulator that shows the console's picker or a list is a Flatpak with `--system-talk-name=org.ruyaos.Platform1` ([ROMs](roms.md#what-your-app-needs)), not a `.play`.
+
+5. `ruya-pack build`, `keygen` and `sign` ([From an empty folder to a signed package](play-packages.md#from-an-empty-folder-to-a-signed-package)), then install it from a USB drive.
+
+[`samples/godot-saves`](../../samples/godot-saves/README.md) is a Godot project that counts presses in a save slot, with its export preset and `play.json`. It has not been built or run yet.
+
+## Other languages
+
+Any language that can call C can use `libruya`. One line each, run by the SDK's test; each prints `0`.
+
+Python:
+
+```python
+import ctypes
+print(ctypes.CDLL("libruya.so").ruya_saves_open(None, None, ctypes.byref(ctypes.c_void_p())))
+```
+
+Rust (`rustc -L <folder of libruya.so>`):
+
+```rust
+#[link(name = "ruya")] extern "C" { fn ruya_saves_open(game: *const u8, options: *const u8, saves: *mut *mut u8) -> i32; }
+fn main() { println!("{}", unsafe { ruya_saves_open(std::ptr::null(), std::ptr::null(), &mut std::ptr::null_mut()) }); }
+```
+
+## What is unverified
+
+- **Unity, as a whole:** nobody with a licence has tried it. `Ruya.cs` compiles as C# 9 for .NET Standard 2.1; that it works under Unity's Mono and IL2CPP is not tested.
+- **The Godot export:** no export of a Godot game with `Ruya.cs` has been started on a console or in a virtual machine, and `samples/godot-saves` has not been compiled.
+- **Where each engine looks for `libruya.so`** (the table above).
+- **What each engine does on `SIGTERM`:** the sample's way was not run in Godot; a plain .NET program keeps its save with it (the SDK's test). Whether Unity calls `OnDestroy` then is not known.
+- **The pad's device path:** whether Unity or Godot tells a game which device file a pad is. `Pads.Seat` needs it, and returns 0 without it.
+
+## Sources
+
+Checked on 2026-12-29 against: `sdk/csharp/Ruya.cs` and its test `sdk/csharp/tests/test-csharp.sh`, `sdk/ruya-saves.h`, `sdk/ruya-roms.h`, [Play packages](play-packages.md). Nothing here was checked against Unity or a Godot export.

@@ -128,6 +128,8 @@ jobs:
         run: RUYA_PLATFORM_MOCK="$PWD/output/dev-tools/ruya-platform-mock" pwsh -NoProfile -File scripts/lint-dev-docs.ps1 -Samples
       - name: SDK (symbols and version of libruya, the parts' own tests, RUY-2457)
         run: make -C sdk test
+      - name: SDK in C# (Ruya.cs and the code of the guide's engines chapter, against the mock, RUY-2459)
+        run: RUYA_PLATFORM_MOCK="$PWD/output/dev-tools/ruya-platform-mock" sh sdk/csharp/tests/test-csharp.sh
       - name: VM check lint
         run: pwsh -NoProfile -File scripts/lint-vm-checks.ps1
       - name: Shared-homes lint (user names only from ruya-ids, RUY-1021; flatpak run only from ruya-flatpak, RUY-1453)
