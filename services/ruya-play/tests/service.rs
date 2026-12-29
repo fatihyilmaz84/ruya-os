@@ -149,6 +149,17 @@ fn the_flatpak_commit_lays_out_signs_and_installs() {
         ]
     );
     assert_eq!(calls[9], commit::list_runtimes());
+    // The key's date is fixed in the past, never the clock's (RUY-2502): gpg refuses a key dated
+    // after the clock. No other command is given a time.
+    let dated = |c: &Vec<String>| c.iter().any(|a| a == "--faked-system-time");
+    assert!(
+        calls[1]
+            .windows(2)
+            .any(|w| w[0] == "--faked-system-time" && w[1] == "20200101T000000!"),
+        "{:?}",
+        calls[1]
+    );
+    assert_eq!(calls.iter().filter(|c| dated(c)).count(), 1, "{calls:?}");
     let export = &calls[8];
     assert!(export.contains(&format!("--gpg-sign={FPR}")), "{export:?}");
     // A native app: the runtime only, no 32-bit extension (RUY-999).

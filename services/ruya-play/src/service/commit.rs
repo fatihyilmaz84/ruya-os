@@ -309,7 +309,14 @@ pub fn ostree_init(paths: &Paths) -> Vec<String> {
     ])
 }
 
-/// Generate the device key (no passphrase: it only says "this console's importer accepted it").
+/// The creation date every device key gets, frozen (`!`), whatever the PC's clock says at the first
+/// use (RUY-2502). gpg refuses a key dated after the clock, so a key made while the clock was ahead
+/// stopped every install until real time passed it. The date is before any time an installed system
+/// can boot with (systemd never starts below its own build date).
+pub const DEVICE_KEY_DATE: &str = "20200101T000000!";
+
+/// Generate the device key (no passphrase: it only says "this console's importer accepted it"),
+/// dated [`DEVICE_KEY_DATE`]; only the generation is given a time, every signature takes the clock's.
 pub fn gpg_generate(paths: &Paths) -> Vec<String> {
     v(&[
         "gpg",
@@ -320,6 +327,8 @@ pub fn gpg_generate(paths: &Paths) -> Vec<String> {
         "loopback",
         "--passphrase",
         "",
+        "--faked-system-time",
+        DEVICE_KEY_DATE,
         "--quick-gen-key",
         "RuyaOS Play device key",
         "ed25519",
