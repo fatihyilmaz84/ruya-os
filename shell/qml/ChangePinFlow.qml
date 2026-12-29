@@ -66,6 +66,7 @@ QtObject {
         function onCancelled() {
             if (flow.step === "oldPin" || flow.step === "newPin") {
                 flow.step = "idle"
+                flow.oldPin = ""
                 flow.aborted()
             }
         }

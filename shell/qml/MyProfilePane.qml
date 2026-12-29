@@ -17,6 +17,7 @@ ProfilePaneBase {
     fallbackRow: changePinRow
 
     readonly property bool canRename: myRole === "admin" || myRole === "standard"
+    readonly property alias pinFlow: changeFlow
     readonly property bool canChangePin: myRole === "admin" || myRole === "standard"
     readonly property bool canRemovePin: myRole === "standard" && (me.hasPin ?? false)
 

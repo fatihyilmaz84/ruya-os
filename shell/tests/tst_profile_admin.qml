@@ -656,6 +656,23 @@ Item {
             tryCompare(Profiles, "activeProfile", "p2")
         }
 
+        // Giving up on the pad for the new PIN forgets the current one, which was typed before it.
+        function test_change_pin_given_up_forgets_the_current_pin() {
+            startShell()
+            signIn("p1", "1234")
+            openMyProfilePane()
+            goToRow("rowChangePin")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("myProfilePinPad").shown)
+            enterPin("1234")
+            compare(find("paneMyProfile").pinFlow.oldPin, "1234")
+            compare(find("myProfilePinPad").mode, "collect-confirm")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("rowChangePin").activeFocus, 2000)
+            compare(find("paneMyProfile").pinFlow.oldPin, "")
+            compare(pinSpy.count, 0)
+        }
+
         function test_change_pin_wrong_current_pin() {
             startShell()
             changePin("p2", "", "2468")
