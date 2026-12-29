@@ -248,12 +248,12 @@ QtObject {
     function shadeTop(height, u) { return bandBottom(height, u) - shadeRise(u) }
     // Internal (the kit and the shell's PIN pad): a part centred on the screen that may not fit the band draws in
     // `u * bandFit(..)` (`part`: its height at `u`; never up, exactly 1 when it fits, never under 0; 1 while `height`
-    // or `part` is 0) and moves by `bandShift(..)` (`part`: its drawn height; 0 when the centred part already lies
+    // or `part` is 0; `fixed`: the height of what it holds that does not shrink, not in `part`) and moves by `bandShift(..)` (`part`: its drawn height; 0 when the centred part already lies
     // inside, or while `height` is 0).
-    function bandFit(height, u, part) {
+    function bandFit(height, u, part, fixed) {
         if (!(height > 0) || !(part > 0))
             return 1
-        return Math.max(0, Math.min(1, (bandBottom(height, u) - bandTop(height)) / part))
+        return Math.max(0, Math.min(1, (bandBottom(height, u) - bandTop(height) - (fixed ?? 0)) / part))
     }
     function bandShift(height, u, part) {
         if (!(height > 0))

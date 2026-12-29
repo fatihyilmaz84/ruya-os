@@ -107,8 +107,8 @@ Item {
             const keys = findChild(pad, "pinKeys")
             const column = keys.parent
             tryVerify(() => column.height > 0 && findChild(pad, "pinPadLine").visible)
-            tryVerify(() => Math.abs(column.height - pad.naturalHeight * pad.fit) < 1, 1000,
-                      "the pad is as high as it says: " + column.height + " vs " + pad.naturalHeight * pad.fit)
+            tryVerify(() => Math.abs(column.height - pad.keysHeight) < 1, 1000,
+                      "the pad is as high as it says: " + column.height + " vs " + pad.keysHeight)
             for (const name of ["pinPadLine", "pinTitle", "pinDots", "pinMessage", "pinKeys"])
                 checkInside(screen, findChild(pad, name), name)
             // Three keys to a row at every size.
