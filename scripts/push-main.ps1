@@ -137,8 +137,8 @@ function Invoke-LinuxJob([string]$Name, [string]$Script, [string]$MarkerName, [s
 }
 $script:notRun = @()
 
-Invoke-LinuxJob "CI shell" "ci-shell-linux.sh" "last-green-linux.txt" @("shell/**", ".github/workflows/ci.yml", "scripts/ci-shell-linux.sh") `
-    "shell/**, ci.yml, ci-shell-linux.sh" "clean build, about 7-10 min, 20-40 with a rebuilt image"
+Invoke-LinuxJob "CI shell" "ci-shell-linux.sh" "last-green-linux.txt" @("shell/**", ".github/workflows/ci.yml", "scripts/ci-shell-linux.sh", "scripts/lib-podman-image.sh") `
+    "shell/**, ci.yml, ci-shell-linux.sh, lib-podman-image.sh" "clean build, about 7-10 min, 20-40 with a rebuilt image"
 
 # What the services' tests read is the `rust` part's inputs in test-parts.json, which lint-test-parts.ps1 keeps
 # complete; without a readable map every change counts.
