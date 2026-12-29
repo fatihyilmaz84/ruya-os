@@ -422,6 +422,7 @@ Item {
             start()
             for (let i = 0; i < 40; ++i)
                 given("flatpak:org.example.Game" + i, "g" + i, "", { mappings: [to("l1", "west")] })
+            given("", "controls-all", "", { mappings: [to("r1", "west")] })     // nothing is read of it for the row
             given(racer, "own", "", { mappings: [to("l1", "west")] })
             Input.mockClearProfileCalls()
             openOptions(racer)
