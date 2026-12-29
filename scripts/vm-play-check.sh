@@ -81,7 +81,7 @@
 #          payload/run, a wrapper that passes the command's arguments on and logs the sha1 of --rom), installed unsigned
 #          (developer mode, from incoming/) under its own id (<id>_romdoor) and started as a profile. Build 1 has no
 #          requires.rom (it asks for a pick): `flatpak info --show-permissions` has no [System Bus Policy] line, and the
-#          game cannot reach Platform1 (its log says "no system bus" or "no Platform service", never Register or a ROM).
+#          game cannot reach Platform1 (its log, with the SDK's RUYA_DEBUG=1, says "ruya: no system bus" or "ruya: the console's service is not there", never "Register: ok" or a ROM).
 #          Build 2, the update with the sample's own requires.rom (system chip8, the test ROM's SHA-1 and size, asserted
 #          equal to what c8_rom makes), installs without an admin gate and has exactly `[System Bus Policy]
 #          org.ruyaos.Platform1=talk`. Before the starts what the package page asks before an install (RUY-2009): Play1
@@ -89,7 +89,7 @@
 #          the seeded entry, of another SHA-1 no entry. Three starts of it: (1) Session1.Launch, the launcher asks the door by hash, the
 #          shell answers once with the seeded entry (AnswerAccess as ruya-shell, never root: vm-platform-check.sh
 #          answer_once) and the port gets `--rom /proc/self/fd/N`: its log has the sha1 of that fd and "ROM <crc32 and
-#          24 zeros>: 418 bytes" (chip8 --rom opens no bus and names the ROM by its CRC-32); (2) Session1.LaunchItem of
+#          24 zeros>: 418 bytes" (chip8 --rom asks for no ROM and names it by its CRC-32); (2) Session1.LaunchItem of
 #          rom:<id> after SetPlayWith item:rom:<id> for the port (answer_once is NOT armed: it could pass by answering the card, the
 #          wrong path): the launcher gets the ROM through HeldChanged, and the door's journal shows one launch record
 #          with it, bound to the instance;
@@ -101,11 +101,11 @@
 #          PLAY_CHIP8_HEX, PLAY_ROMPKG), vm-platform-check.sh and vm-roms-check.sh next to this script; without the
 #          first three it exits 2, SKIPPED
 #   lifecycle RUY-2365 (ADR-039 amendment 4): rom-door's package without requires.rom under its own id (<id>_life).
-#          Build 1 asks for nothing: no [System Bus Policy] line, and the game says "no system bus" or "no Platform
-#          service", never Register. Build 2, the update with permissions.platform ["lifecycle"], installs without an
-#          admin gate and has exactly the door's line; started as a profile it says "Register: ok", and after
+#          Build 1 asks for nothing: no [System Bus Policy] line, and the game's SDK (RUYA_DEBUG=1) says "no system bus" or
+#          "the console's service is not there", never "Register: ok". Build 2, the update with permissions.platform ["lifecycle"], installs without an
+#          admin gate and has exactly the door's line; started as a profile it says "ruya: Register: ok", and after
 #          Session1.Stop (chip8 --pick waits on the door's card, which nobody answers) "Stopping: saving, N ms left" then
-#          "SaveDone: ok", and it ends as quit. Needs what rom-door needs, and is SKIPPED (exit 2) without it
+#          "ruya: SaveDone: ok", and it ends as quit. Needs what rom-door needs, and is SKIPPED (exit 2) without it
 #   rom-tile RUY-1994 (ADR-048 A24): rom-door's build 2 under its own id (<id>_romtile), started five times as rom:<id> after
 #          SetPlayWith: no Manage.AccessRequested for it on the bus (busctl monitor of Platform1), every RequestRomAccess
 #          of the launcher ended, five launch records with the ROM, and the port's log has the ROM's sha1 each time. An INFO
@@ -773,6 +773,7 @@ for a in "$@"; do
     [ "$prev" = --rom ] && sha1sum "$a" >> "$log" 2>&1
     prev="$a"
 done
+export RUYA_DEBUG=1 # the SDK's own lines, which the checks read
 exec "$d/lib/ld-linux-x86-64.so.2" --library-path "$d/lib" "$d/chip8" "$@" --headless 60 >> "$log" 2>&1
 RUN
     chmod 0755 "$out/payload/run" "$out/payload/lib/ld-linux-x86-64.so.2"
@@ -794,19 +795,22 @@ rom_log_judge() {
     grep -qxF "$want" "$1" || { echo "the port's log has no '$want': $(tr '\n' ' ' < "$1" | cut -c1-300)"; return 1; }
 }
 
+# What a game's SDK prints with RUYA_DEBUG=1 when its sandbox cannot reach Platform1.
+NO_DOOR_LINE="^ruya: (no system bus: |the console's service is not there)"
+
 # life_log_judge <log> closed|open: what the game's log must say in the lifecycle mode. closed: chip8 could not reach
-# Platform1 and never registered. open: it registered, was told Stopping and answered SaveDone, in that order. Prints
+# Platform1 and never registered (the lines "ruya: " are ruya-bus's, with RUYA_DEBUG=1). open: it registered, was told Stopping and answered SaveDone, in that order. Prints
 # nothing and returns 0, else the reason.
 life_log_judge() {
     local said
     [ -f "$1" ] || { echo "no log at $1"; return 1; }
     said="$(tr '\n' ' ' < "$1" | cut -c1-300)"
     if [ "$2" = closed ]; then
-        grep -qE '^(no system bus|no Platform service): ' "$1" && ! grep -q '^Register' "$1" && return 0
+        grep -qE "$NO_DOOR_LINE" "$1" && ! grep -q '^ruya: Register: ok$' "$1" && return 0
         echo "the game reached Platform1, or did not say it could not: $said"
         return 1
     fi
-    awk '/^Register: ok$/ && n == 0 {n = 1} /^Stopping: saving, [0-9]+ ms left$/ && n == 1 {n = 2} /^SaveDone: ok$/ && n == 2 {n = 3} END {exit n != 3}' "$1" \
+    awk '/^ruya: Register: ok$/ && n == 0 {n = 1} /^Stopping: saving, [0-9]+ ms left$/ && n == 1 {n = 2} /^ruya: SaveDone: ok$/ && n == 2 {n = 3} END {exit n != 3}' "$1" \
         || { echo "want Register: ok, then Stopping, then SaveDone: ok: $said"; return 1; }
 }
 
@@ -2827,12 +2831,12 @@ rom_door_checks() {
     [ -z "$bus" ] && ok "play.$appid has no system-bus line" || bad "play.$appid without requires.rom has: $bus"
     start_app "play.$appid" 1 || return
     rom_end 1 "chip8 without the door ends by itself" || return
-    if grep -qE '^(no system bus|no Platform service): ' "$log"; then
-        ok "chip8 cannot reach Platform1: $(grep -m1 -E '^(no system bus|no Platform service): ' "$log")"
+    if grep -qE "$NO_DOOR_LINE" "$log"; then
+        ok "chip8 cannot reach Platform1: $(grep -m1 -E "$NO_DOOR_LINE" "$log")"
     else
         bad "chip8 without requires.rom: $(tr '\n' ' ' < "$log" 2>&1 | cut -c1-300)"
     fi
-    grep -qE '^(Register: |ROM )' "$log" && bad "chip8 without requires.rom reached the door: $(grep -E '^(Register: |ROM )' "$log" | tr '\n' ' ')" \
+    grep -qE '^(ruya: Register: ok|ROM )' "$log" && bad "chip8 without requires.rom reached the door: $(grep -E '^(ruya: Register: ok|ROM )' "$log" | tr '\n' ' ')" \
         || ok "no Register and no ROM without requires.rom"
 
     echo "--- build 2, the update with the sample's requires.rom: the door's one line"
@@ -2904,7 +2908,7 @@ lifecycle_checks() {
     rm -f "$log"
     start_app "play.$appid" 2 || return
     have=$((SECONDS + 60))
-    until grep -q '^Register: ' "$log" 2>/dev/null; do
+    until grep -q '^ruya: Register: ok$' "$log" 2>/dev/null; do
         [ "$SECONDS" -gt "$have" ] && { bad "the game did not register within 60 s: $(tr '\n' ' ' < "$log" 2>&1 | cut -c1-300)"; return; }
         sleep 1
     done

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: CC0-1.0 */
 /*
- * A door of org.ruyaos.Platform1 (Roms, Players) that says what a test tells it to, also what the console never
+ * A door of org.ruyaos.Platform1 (Roms, Players, Lifecycle) that says what a test tells it to, also what the console never
  * says: a word nobody knows, a member named "../x", no answer at all. It is a process of its own on a bus of its own;
  * the test and it share one block of memory. What the real door does is tested with the developer mock, by the
  * samples.
@@ -55,8 +55,9 @@ int sd_bus_reply_method_errorf(sd_bus_message *call, const char *name, const cha
 sd_bus_message *sd_bus_message_ref(sd_bus_message *m);
 sd_bus_message *sd_bus_message_unref(sd_bus_message *m);
 
-enum method { LIST_ROMS, REQUEST, CANCEL, OPEN_ROM, GET_PLAYERS, METHODS };
-static const char *const method_names[METHODS] = {"ListRoms", "RequestRomAccess", "CancelRomAccess", "OpenRom", "GetPlayers"};
+enum method { LIST_ROMS, REQUEST, CANCEL, OPEN_ROM, GET_PLAYERS, REGISTER, SAVE_DONE, METHODS };
+static const char *const method_names[METHODS] = {"ListRoms", "RequestRomAccess", "CancelRomAccess", "OpenRom", "GetPlayers",
+                                                   "Register", "SaveDone"};
 
 #define REQUEST_ID "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" /* and one digit, the number of the question */
 
@@ -104,6 +105,9 @@ struct door {
     atomic_int text_slot;   /* `slot` is a text */
     atomic_int swapped;     /* another person took this seat: the next answer leaves it out, and PlayersChanged follows */
     atomic_int changes;     /* after so many answers more, something changed again: PlayersChanged */
+    atomic_int stopping_ms; /* the time in the next Stopping */
+    atomic_llong frozen_ms; /* and in the next Resume */
+    atomic_int do_stopping, do_resume, do_background;
     atomic_int do_answer, do_held, do_players, do_leave, do_come;
     atomic_int do_restart;  /* right after the next answer of OpenRom, before anything else: a new process has the name */
 };
@@ -258,7 +262,7 @@ static void answer_call(sd_bus_message *call, enum method method)
         CHECKED(sd_bus_reply_method_errorf(call, name, "as told"));
         return;
     }
-    if (method != GET_PLAYERS)
+    if (method < GET_PLAYERS)
         CHECKED(sd_bus_message_read(call, "s", &text));
     if (method == LIST_ROMS) {
         CHECKED(sd_bus_message_read(call, "uu", &offset, &limit));
@@ -389,6 +393,10 @@ static void send_signal(const char *interface, const char *member)
         if (!door->stranger)
             fake.open[0] = '\0';
     }
+    if (strcmp(member, "Stopping") == 0)
+        CHECKED(sd_bus_message_append(m, "u", (uint32_t)door->stopping_ms));
+    if (strcmp(member, "Resume") == 0)
+        CHECKED(sd_bus_message_append(m, "t", (uint64_t)door->frozen_ms));
     CHECKED(sd_bus_send(from, m, NULL));
     CHECKED(sd_bus_flush(from));
     door->stranger = 0;
@@ -465,6 +473,18 @@ static void run_door(struct door *door, int come)
         if (door->do_players) {
             send_signal("org.ruyaos.Platform1.Players", "PlayersChanged");
             door->do_players = 0;
+        }
+        if (door->do_background) {
+            send_signal("org.ruyaos.Platform1.Lifecycle", "Background");
+            door->do_background = 0;
+        }
+        if (door->do_resume) {
+            send_signal("org.ruyaos.Platform1.Lifecycle", "Resume");
+            door->do_resume = 0;
+        }
+        if (door->do_stopping) {
+            send_signal("org.ruyaos.Platform1.Lifecycle", "Stopping");
+            door->do_stopping = 0;
         }
         if (door->do_answer) {
             send_signal("org.ruyaos.Platform1.Roms", "RomAccessResponse");

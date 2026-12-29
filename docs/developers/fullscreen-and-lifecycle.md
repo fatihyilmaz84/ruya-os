@@ -108,6 +108,103 @@ def frame_step():
 
 ## Stopping: quit, crashed, killed
 
+### Quick start: save when you are closed
+
+`ruya-lifecycle` (C, CC0, *experimental*) tells your game with one call per frame that the console closes it, so that it can save, and that it was paused. Copy `ruya-lifecycle.c`, `ruya-lifecycle.h`, `ruya-bus.c` and `ruya-bus.h` from [`sdk/`](../../sdk/README.md) into your game and compile them with it (`-pthread`; there is nothing to link, it loads libsystemd by itself), or link `libruya`. The program below also needs `ruya-saves.c` and `ruya-saves.h`. Your game carries the library; the console does not provide it (ADR-072). A Windows build gets nothing from it, also when it runs in Wine on the console: there, save while the game is played. In C# it is the class `Lifecycle` of [`Ruya.cs`](engines.md#the-calls).
+
+**Your game must ask to be told.** A `.play` package: [`"permissions": { "platform": ["lifecycle"] }`](play-packages.md#asking-to-be-told-when-you-are-paused-or-closed). A Flatpak: `--system-talk-name=org.ruyaos.Platform1` in its manifest. Without it only the `SIGTERM` tells your game.
+
+This is a whole program ([`sdk/examples/lifecycle.c`](../../sdk/examples/lifecycle.c)); it saves with [`ruya-saves`](saves-and-data.md#save-slots-with-ruya-saves-experimental):
+
+```c
+/* sample: sdk/examples/lifecycle.c (whole) */
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+#include "ruya-lifecycle.h"
+#include "ruya-saves.h"
+
+static ruya_saves *saves;
+static int may_save;
+static int played; /* the game: frames */
+
+static void load_game(void)
+{
+    void *data = NULL;
+    size_t len = 0;
+    int r = ruya_saves_open(NULL, NULL, &saves);
+    if (r >= 0)
+        r = ruya_saves_read(saves, RUYA_SAVE, "slot1", &data, &len);
+    if (r >= 0 && len == sizeof played)
+        played = *(int *)data;
+    free(data);
+    may_save = r >= 0 || r == -ENOENT; /* after another error there may be a save that you did not load: ask the player */
+    printf("example: %d frames played before\n", played);
+}
+
+static void save_game(void) /* it returns when the save is on the disk */
+{
+    const ruya_save_info info = {.slot = "slot1", .title = "A quiet place", .autosave = 1};
+    if (saves && may_save && ruya_saves_write(saves, &info, &played, sizeof played) >= 0)
+        printf("example: saved %d frames\n", played);
+    else
+        printf("example: not saved\n");
+}
+
+int main(void)
+{
+    const struct timespec frame = {.tv_nsec = 16000000};
+    ruya_lifecycle life = {0};
+    uint32_t seen = 0;
+    int quit = 0;
+
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    /* Two ways to hear of a stop, and both end at `life.stopping`. The console says it first, to a game that has the
+     * permission. The SIGTERM comes after it, and alone on a PC, or without the permission. A game that did not look
+     * for 5 seconds must live through it to save at all. Call it before SDL_Init, which takes the signal too. */
+    if (ruya_lifecycle_catch_sigterm() < 0)
+        printf("example: a SIGTERM will not be told\n");
+    load_game();
+    while (!quit) { /* your game's frames */
+        if (ruya_lifecycle_update(&life) > 0) {
+            if (life.stopping) {
+                printf("example: %d ms to save\n", life.ms_left);
+                save_game(); /* it writes nothing if the save could not be loaded */
+                ruya_lifecycle_saved(); /* after the last write: the console stops waiting */
+                quit = 1;
+            } else if (life.resumes != seen) {
+                seen = life.resumes;
+                printf("example: back after %d ms: open the pause menu\n", (int)life.paused_ms);
+            }
+        }
+        played++; /* play, and draw */
+        nanosleep(&frame, NULL);
+    }
+    ruya_saves_close(saves);
+    return 0;
+}
+```
+
+- **Stopped before your save was loaded? Write nothing:** call `ruya_lifecycle_saved` and quit. Else the empty state of your start screen replaces the player's save.
+- **Also save when something important happens.** A crash, Force quit and a power cut give no notice at all.
+- **`ruya_lifecycle_saved` means: everything is on the disk, end me.** Call it after your last write, also when that write failed, then quit. If a thread of yours writes, wait for that thread first. The console stops waiting, so the player does not look at a closing screen for 5 seconds. Without the call it waits until the time is over.
+- **Call `ruya_lifecycle_update` also while you load.** The console waits 5 seconds for a game that does not look, then it sends the `SIGTERM`. Without `ruya_lifecycle_catch_sigterm` your game ends there, unsaved. With it your game runs on, and the next update still shows `stopping`, with 0 in `ms_left`: save at once, because about 30 seconds after the `SIGTERM` the console kills the game, and the player can do it earlier with Force quit.
+- **`ms_left` is 5000 at the start,** whichever way the stop came. It counts the time your game runs, on your game's own clock. The console counts on its own, and its clock decides: be done well before 0.
+- **There is one stop.** The console says `Stopping` first and sends the `SIGTERM` after it; both are the same `stopping`, which never goes back to 0.
+- **`ruya_lifecycle_catch_sigterm` is the second way in:** for Steam, a PC, a console without these events and a player who turned them off. After it a `SIGTERM` no longer ends your program, so your game must quit by itself. Look at its answer: `-EBUSY` means that your program has a handler already, and nothing was changed.
+  - **With SDL** call it before `SDL_Init`, which installs a handler only when nobody else has one. If `SDL_Init` came first, SDL turns the signal into an `SDL_EVENT_QUIT`, and that event does not say whether it was the signal, a closed window or Ctrl+C. Call `ruya_lifecycle_sigterm()` on it only if your game saves and quits on every one of them, without a question.
+  - **From a handler of your own** call `ruya_lifecycle_sigterm()`.
+  - A child process that your game forks without `exec` still ends on a `SIGTERM`.
+- **`resumes` counts how often you came back,** from a pause or from behind Home, and `paused_ms` is how long that was. It comes from the console only: on a PC, and without the permission, it stays 0. Keep the clock check of [What to do](#what-to-do) as well.
+- **On a PC nothing happens** and there is nothing to check. `RUYA_DEBUG=1` in the environment prints what your game and the console say to each other.
+
+`samples/chip8` is a game that saves only when it is stopped, this way. *Tested off the console against the [developer mock](testing-and-debugging.md#testing-the-platform-api-off-the-console); the check on a booted console (`scripts/vm-platform-check.sh chip8`, which closes it ten times) is pending.*
+
+### What the console does
+
 When the player chooses "Close app" in Ruya Hub, or the console must stop it, the shell calls `Session1.Stop(instance)`. `ruya-session` then:
 
 1. if your game is frozen (the Hub froze it, or it sat frozen behind Home), **thaws it first**, so that it can handle the signal;
@@ -151,6 +248,8 @@ What we know about SIGTERM and the Flatpak sandbox: sending `SIGTERM` to **all**
 **If the console's shell restarts.** The shell is your game's Wayland compositor. When it crashes, or hangs and the console restarts it about 30 to 40 seconds later (its watchdog, RUY-483; built, not yet checked on a booted console), your game's Wayland connection is closed without a `SIGTERM` first: a broken connection, not a stop. The restarted shell does not bring your game back to the front: assume it is gone. On a Wayland disconnect (a `wl_display` error, `EPIPE`) exit cleanly; do not try to reconnect, and do not leave a lock or a half-written save behind. What your toolkit does then is its own (most exit with an error; not checked on the console). Save at safe points (step 6 of [What to do](#what-to-do)). Whether your process outlives the shell's restart, and how the console then reports it, is not yet checked on a booted console.
 
 ## Lifecycle events (experimental)
+
+**The short way is `ruya-lifecycle`,** one call per frame: [its quick start](#quick-start-save-when-you-are-closed). This section says what it hears from the console, and shows the bus calls themselves for a program that wants to make them.
 
 *Experimental (level 0, [The public surface](api-surface.md)): the service `ruya-platform`, its contract `api/dbus/org.ruyaos.Platform1.xml` (RUY-1098) and the console's side that sends the events (`ruya-session`, RUY-1099) are built and in the console image. On a booted console (0.0.137, `vm-platform-check.sh`, in a VM) a sandboxed app registered, got `Resume` after a thaw and `Stopping` on `Session1.Stop` (the call Close app makes; the check calls it itself, not the shell's button), and its `SaveDone` ended the wait; `Background` has no check on a booted console yet. Off the console, the [developer mock](testing-and-debugging.md) works. Names, arguments and behaviour may change.*
 
@@ -247,6 +346,7 @@ The player sits about 3 m from a TV. These rules are the console's own design ru
 - [ ] After a long gap every network connection is checked and, if needed, re-established before play continues; offline play needs nothing.
 - [ ] Progress is saved at checkpoints, not only on `SIGTERM`: a frozen game can also be ended by a power cut or the out-of-memory killer.
 - [ ] Tested with a freeze of 10 seconds and one of 10 minutes ([Testing and debugging](testing-and-debugging.md)).
+- [ ] Close app right after progress was made: the next start has it. The game looks for `stopping` (or `Stopping`) in every loop, also while it loads, and says "saved" only after its last write.
 - [ ] `SIGTERM` saves within a second or two and exits with status 0, also as the first thing it sees after a long freeze; nothing waits for a dialog on shutdown.
 - [ ] No exit button, no "home" button, no use of Esc or B to quit.
 - [ ] A game that cannot open a window exits with an error message, it does not hang.

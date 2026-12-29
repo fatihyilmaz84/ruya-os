@@ -333,6 +333,18 @@ static void it_never_polls(void)
 
 /* ---- Errors. */
 
+/* Another service may say something else, so it is asked at the first pace again. */
+static void not_allowed_at_a_restart(void)
+{
+    const int64_t *at = door->on[GET_PLAYERS].at;
+    says(GET_PLAYERS, "not-allowed", -1);
+    frame();
+    UNTIL(CALLS == 3); /* the next one is 4 s away */
+    restart(0);
+    UNTIL(CALLS == 5);
+    CHECK(at[4] - at[3] > 900 && at[4] - at[3] < 1900, "asked again after %d ms", (int)(at[4] - at[3]));
+}
+
 static void not_allowed_then_allowed(void)
 {
     const int64_t *at = door->on[GET_PLAYERS].at;
@@ -645,7 +657,7 @@ static void in_a_child(void)
 
 static const struct test tests[] = {
     TEST(without_libsystemd), {"without_the_service", without_the_service, 0}, TEST(a_bus_that_hangs_up), TEST(not_an_app),
-    TEST(no_permission), TEST(no_interface), TEST(a_storm), TEST(broken_answers), TEST(not_allowed_then_allowed), TEST(frozen_as_it_asks),
+    TEST(no_permission), TEST(no_interface), TEST(a_storm), TEST(broken_answers), TEST(not_allowed_then_allowed), TEST(not_allowed_at_a_restart), TEST(frozen_as_it_asks),
     TEST(the_first_answer), TEST(leave_and_join), TEST(a_swap_between_two_frames), TEST(other_things_keep_the_person),
     TEST(it_sleeps), TEST(a_shared_name), TEST(long_texts), TEST(a_change_while_it_answers), TEST(it_never_polls), TEST(failed_for_ever),
     TEST(rate_limited_for_long), TEST(no_answer), TEST(a_restart), TEST(a_restart_while_it_answers), TEST(away_for_long),

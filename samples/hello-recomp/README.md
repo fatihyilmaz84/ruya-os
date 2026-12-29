@@ -15,7 +15,7 @@ The conformance test is `services/ruya-pack/tests/samples.rs` (`the_recomp_sampl
 
 This is the whole way for any port you build yourself (RuyaOS ships no third-party ports and names or links none; bring your own port and your own copy of the game). Here the port is chip8 and the game is its test program.
 
-1. **Build the port.** On Linux with a C compiler and SDL3 and systemd development files (Fedora: `sudo dnf install gcc SDL3-devel systemd-devel pkgconf make`), and `ruya-pack` on the PATH (`cargo build -p ruya-pack` in `services/`):
+1. **Build the port.** On Linux with a C compiler and the SDL3 development files (Fedora: `sudo dnf install gcc SDL3-devel pkgconf make`), and `ruya-pack` on the PATH (`cargo build -p ruya-pack` in `services/`):
 
    ```sh
    ./build.sh                  # compiles package/payload/chip8, then builds hello-recomp.play.zip
