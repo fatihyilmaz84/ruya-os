@@ -1,8 +1,8 @@
 # Godot saves (C#)
 
-A Godot project that counts presses of Confirm and keeps the count in a save slot with [`Ruya.cs`](../../sdk/csharp/Ruya.cs), shows its slots and the seats of the controllers, and what makes a [`.play`](../../docs/developers/engines.md#from-a-linux-export-to-a-play) of its Linux export. CC0.
+A Godot project that counts presses of Confirm and keeps the count in a save slot with [`Ruya.cs`](../../sdk/csharp/Ruya.cs), shows its slots and the seats of the controllers, saves the last presses when the console closes it (`Lifecycle`), and what makes a [`.play`](../../docs/developers/engines.md#from-a-linux-export-to-a-play) of its Linux export. CC0.
 
-Run on 2026-12-29 with Godot 4.8 (.NET) and .NET SDK 10.0.405, on RuyaOS 0.0.137 in a virtual machine ([what was proven](../../docs/developers/engines.md#what-was-proven)). If your editor is another version, change `Godot.NET.Sdk/4.8.0` in `GodotSaves.csproj` to its version.
+Run on 2026-12-29 with Godot 4.8 (.NET) and .NET SDK 10.0.405, on RuyaOS 0.0.137 in a virtual machine ([what was proven](../../docs/developers/engines.md#what-was-proven)). That version took the SIGTERM itself; with `Lifecycle` in its place the sample has not been built or run yet. If your editor is another version, change `Godot.NET.Sdk/4.8.0` in `GodotSaves.csproj` to its version.
 
 ## The steps (on Linux, in this folder)
 
@@ -38,6 +38,6 @@ There is no script for it: it would need the Godot editor. By hand (the first in
 1. On a PC, `./package/payload/GodotSaves.x86_64 --headless` with `libruya.so` taken away says `Not saving: NotOnRuyaOS` and runs on. Put the file back.
 2. Install `godot-saves.play.zip` from a USB drive and start it with a controller: it says `Controllers: player 1`.
 3. Press Confirm three times: `Presses: 3`, and the slot's line says `3 presses`.
-4. Press once more and choose Close app right away. Start it again: `Presses: 4`.
+4. Press several times quickly and choose Close app right away. Start it again: it has the count you closed it with. The package asks for `permissions.platform: ["lifecycle"]`, so it is told before it is ended; with the lifecycle events turned off in Settings the SIGTERM does the same.
 
 `journalctl -b | grep Presses` shows the same lines as the screen.

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: CC0-1.0
 // Counts the presses of the Confirm button and keeps the count in a save slot; shows the slots and the seats of the
-// controllers (sdk/csharp/Ruya.cs).
+// controllers, and leaves when the console closes it (sdk/csharp/Ruya.cs).
 using System;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using Godot;
 using Ruya;
 
@@ -17,10 +17,14 @@ public partial class Main : Control
     bool maySave; // only after the save was read, or when there is none
     bool saving;
     int asked; // the count in the last write asked for
-    PosixSignalRegistration stop; // kept in a field: a dropped one stops listening
+    readonly Lifecycle life = new Lifecycle();
+    Task leaving; // the console closes us, and the last writes are under way or done
 
     public override void _Ready()
     {
+        // Close app also sends a SIGTERM, which would end the game at once, with no _ExitTree.
+        Lifecycle.CatchSigterm();
+        ProcessMode = ProcessModeEnum.Always; // _Process also while a game has paused its tree
         label = GetNode<Label>("Label");
         var result = Saves.Open(null, out saves);
         if (result == RuyaResult.Ok)
@@ -39,22 +43,34 @@ public partial class Main : Control
         Input.JoyConnectionChanged += PadsChanged;
         // Library.Problem says why libruya.so is not there; a game for players would not show it.
         note = maySave ? "" : $"Not saving: {result} {Library.Problem}";
-        Draw();
-        // Close app sends SIGTERM, which would end the game at once, with no _ExitTree: quit by ourselves.
-        stop = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal =>
+        ShowState();
+    }
+
+    public override void _Process(double delta)
+    {
+        life.Update();
+        if (life.Stopping && leaving == null)
         {
-            signal.Cancel = true;
-            Callable.From(() => GetTree().Quit()).CallDeferred(); // on the main thread
-        });
+            if (maySave && asked != count)
+            {
+                asked = count;
+                _ = saves.WriteAsync(Slot(), BitConverter.GetBytes(asked)); // the presses made during the last write
+            }
+            leaving = life.Saved(saves); // it waits for the writes, no frame does
+        }
+        if (leaving != null && leaving.IsCompleted)
+            GetTree().Quit();
     }
 
     public override async void _UnhandledInput(InputEvent input)
     {
+        if (leaving != null)
+            return; // nothing is written after Saved
         // Godot's ui_accept may have no pad button of its own.
         if (!input.IsActionPressed("ui_accept") && !(input is InputEventJoypadButton { ButtonIndex: JoyButton.A, Pressed: true }))
             return;
         count++;
-        Draw();
+        ShowState();
         if (!maySave || saving)
             return; // the loop below writes this press too
         saving = true;
@@ -70,7 +86,7 @@ public partial class Main : Control
         if (result == RuyaResult.Ok)
             ListSlots();
         note = result == RuyaResult.Ok ? "" : $"Not saved: {result}"; // stays until a write succeeds
-        Draw();
+        ShowState();
     }
 
     void ListSlots()
@@ -93,24 +109,23 @@ public partial class Main : Control
     void PadsChanged(long device, bool connected)
     {
         FindSeats();
-        Draw();
+        ShowState();
     }
 
     SaveInfo Slot() => new SaveInfo { Slot = "slot1", Title = "Presses", Progress = $"{count} presses" };
 
-    // On the way out: the presses made during the last write, then wait for both. After Close app the game may end before
-    // this has run (docs/developers/engines.md), so each press is saved when it is made.
+    // When the window closes: the presses made during the last write, then wait for both. After Close app _Process has done
+    // it already, and the game may end before this has run (docs/developers/engines.md).
     public override void _ExitTree()
     {
         Input.JoyConnectionChanged -= PadsChanged;
         if (maySave && asked != count)
             saves.Write(Slot(), BitConverter.GetBytes(count));
         saves?.Dispose();
-        stop?.Dispose();
         GD.Print($"Closed at {count} presses");
     }
 
-    void Draw()
+    void ShowState()
     {
         label.Text = $"Presses: {count}\n{slots}\nControllers: {seats}\n{note}";
         GD.Print(label.Text.Replace('\n', '|')); // the console's journal has it

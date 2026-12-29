@@ -6027,7 +6027,7 @@ sv="$tmp/sv-root"; svb="$tmp/sv-bin"
 mkdir -p "$sv/scripts" "$sv/samples/rom-reader" "$sv/samples/chip8" "$sv/samples/common" "$sv/samples/two-players" "$sv/sdk" "$svb"
 cp "$here/sample-vm-files.sh" "$here/lib-samples.sh" "$sv/scripts/"
 echo source > "$sv/samples/rom-reader/Makefile"; echo source > "$sv/samples/chip8/Makefile"; echo source > "$sv/samples/two-players/Makefile"
-for f in samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-roms.c sdk/ruya-roms.h sdk/ruya-bus.c sdk/ruya-bus.h sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h sdk/Makefile sdk/VERSION sdk/ruya.map; do echo source > "$sv/$f"; done
+for f in samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-roms.c sdk/ruya-roms.h sdk/ruya-bus.c sdk/ruya-bus.h sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h sdk/ruya-lifecycle.c sdk/ruya-lifecycle.h sdk/Makefile sdk/VERSION sdk/ruya.map; do echo source > "$sv/$f"; done
 cat > "$svb/make" <<'EOF'
 #!/bin/bash
 [ "$1" = -C ] || exit 2
@@ -6053,8 +6053,8 @@ for s in rom-reader chip8 libruya.so two-players; do
     lib="sdk/ruya-roms.c sdk/ruya-roms.h sdk/ruya-bus.c sdk/ruya-bus.h"
     case "$s" in
     rom-reader) lib="$lib samples/$s/Makefile" ;;
-    chip8) lib="$lib samples/$s/Makefile samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h" ;;
-    libruya.so) lib="$lib sdk/Makefile sdk/VERSION sdk/ruya.map sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h" ;;
+    chip8) lib="$lib samples/$s/Makefile samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-lifecycle.c sdk/ruya-lifecycle.h" ;;
+    libruya.so) lib="$lib sdk/Makefile sdk/VERSION sdk/ruya.map sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h sdk/ruya-lifecycle.c sdk/ruya-lifecycle.h" ;;
     two-players) lib="samples/$s/Makefile sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h sdk/ruya-bus.c sdk/ruya-bus.h" ;;
     esac
     # shellcheck disable=SC2086
@@ -11431,7 +11431,7 @@ AnswerAccess)
     echo "$7 $8 $9 ${10} ${11}" >> "$FAKE_DIR/answers"
     if has answer_refused || [ "$8" != "$req" ]; then echo 's "invalid-argument"'; else bash "$FAKE_DIR/app.sh" answer; echo 's "ok"'; fi ;;
 ListRunning) if [ -e "$FAKE_DIR/running" ]; then echo "aa{sv} 1 1 \"instance\" s \"$inst\""; else echo 'aa{sv} 0'; fi ;;
-Stop) rm -f "$FAKE_DIR/running"; echo 's "ok"' ;;
+Stop) [ -e "$FAKE_DIR/running" ] && bash "$FAKE_DIR/app.sh" stop; rm -f "$FAKE_DIR/running"; echo 's "ok"' ;;
 *) echo 's "ok"' ;;
 esac
 SHIMEOF
@@ -11693,26 +11693,38 @@ printf '#!/bin/sh\necho the sample\n' > "$c8/chip8"
 printf '12 0A ; too short to be the test ROM\n' > "$c8/short.hex"
 sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$c8/app.sh" <<'APPEOF'
 #!/bin/bash
-# The sample's output, one phase per call: launch (nothing yet), answer (what it played).
+# The sample's output, one phase per call: launch (nothing yet), answer (what it played), stop (frames is -1: it plays until then).
 d="$FAKE_HOME/.var/app/@FIXTURE_NS@.TestChip8/data"; log="$d/platform.log"; mkdir -p "$d"
 has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
 id="$FAKE_ID"; frames=60
 slot="$d/states/rom-$(sha1sum "$FAKE_DIR/coll/chip8/$id/test.ch8" 2>/dev/null | cut -d' ' -f1)/resume"; has by_id && slot="$d/states/$id/resume"
 [ -f "$d/frames" ] && read -r frames < "$d/frames"
+number() { sed -n 's/^ *"current": { "n": \([0-9]*\),.*/\1/p' "$slot/slot.json" 2>/dev/null; }
+starts() { wc -l < "$FAKE_DIR/answers" | tr -d ' '; }
+save() { # <why>
+    local n; n=$(($(number) + 1)); has old_save && [ "$(starts)" = 7 ] && n=$((n - 1))
+    mkdir -p "$slot"; printf '{\n  "current": { "n": %s, "size": 1 }\n}\n' "$n" > "$slot/slot.json"; echo "saved resume ($1)" >> "$log"
+}
 case "$1" in
 launch) : ;;
+stop)
+    [ "$frames" = -1 ] || exit 0
+    echo "Stopping: saving, 5000 ms left" >> "$log"
+    has stop_lost && [ "$(starts)" = 7 ] && exit 0
+    has no_save_at_stop || save stopping
+    has no_savedone || echo "ruya: SaveDone: ok" >> "$log" ;;
 answer)
     has cancelled && { printf 'chip8: The player gave no game.\n' >> "$log"; exit 0; }
-    echo "Register: ok" >> "$log"
+    echo "ruya: Register: ok" >> "$log"
     echo "ROM $id: $(wc -c < "$FAKE_DIR/coll/chip8/$id/test.ch8" | tr -d ' ') bytes" >> "$log"
     if [ -f "$slot/slot.json" ] && ! has no_restore; then echo "save: restored resume" >> "$log"
     else echo "save: none, a new game (No such file or directory)" >> "$log"; fi
+    if [ "$frames" = -1 ]; then has saves_early && save coin; exit 0; fi
     hash=c22c935b; has wrong_hash && hash=deadbeef
     n=$frames; has wrong_frames && n=$((frames - 1))
     echo "display hash: $hash after $n frames" >> "$log"
-    echo "done, saving" >> "$log"
     if has no_save; then echo "chip8: cannot save: Input/output error" >> "$log"
-    else mkdir -p "$slot"; echo '{}' > "$slot/slot.json"; echo "saved resume (quit)" >> "$log"; fi ;;
+    else save quit; fi ;;
 esac
 APPEOF
 sample_fake_tools "$c8"
@@ -11742,15 +11754,15 @@ platc8() { # FAKE_BUG in the environment; $1: the sample's binary (default the f
 out="$(platc8)"
 for want in "the test ROM is 418 bytes, made from its text" "GameData1 holds the chip8 entry" "the chip8 fixture is built" "chip8 installed" \
     "Launch chip8 (first): ok" "ListAccessRequests as the shell names the request (first)" "AnswerAccess once $c8_id (first): ok" \
-    "PASS: Register: ok" "PASS: ROM $c8_id: 418 bytes" "PASS: save: none, a new game" "PASS: display hash: c22c935b after 60 frames" \
+    "PASS: ruya: Register: ok" "PASS: ROM $c8_id: 418 bytes" "PASS: save: none, a new game" "PASS: display hash: c22c935b after 60 frames" \
     "the save is written under its own data folder" "Launch chip8 (restart): ok" "AnswerAccess once $c8_id (restart): ok" \
-    "PASS: display hash: c22c935b after 0 frames" "the save is restored" "ALL CHECKS PASSED"; do
+    "PASS: display hash: c22c935b after 0 frames" "the save is restored" "PASS: closed ten times, saved ten times" "ALL CHECKS PASSED"; do
     expect_contains "platform chip8: $want" "$out" "$want"
 done
 expect_lacks "platform chip8: no FAIL when all is well" "$out" "FAIL"
 expect_contains "platform chip8: the answer is once, with the entry alone" "$(cat "$c8/answers")" \
     "ssas 0123456789abcdef0123456789abcdef once 1 $c8_id"
-[ "$(wc -l < "$c8/answers" | tr -d ' ')" = 2 ] && pass "platform chip8: the shell answered twice, one pick each start" || fail "platform chip8: answers: $(cat "$c8/answers")"
+[ "$(wc -l < "$c8/answers" | tr -d ' ')" = 12 ] && pass "platform chip8: the shell answered twelve times, one pick each start" || fail "platform chip8: answers: $(cat "$c8/answers")"
 [ ! -e "$c8/running" ] && pass "platform chip8: the app is stopped at the end" || fail "platform chip8: the app is left running"
 [ ! -e "$c8/home/.var/app/${fixture_ns}.TestChip8" ] && pass "platform chip8: the app's data folder is removed at the end" || fail "platform chip8: its data folder is left: $(ls -R "$c8/home/.var" 2>&1 | tr '\n' ' ')"
 # A save and a frame count of 0 left by an earlier run must not turn the first start into a restore of 0 frames.
@@ -11760,11 +11772,16 @@ expect_contains "platform chip8: a stale save does not make the first start a re
 expect_contains "platform chip8: with stale data it ends passed" "$out" "ALL CHECKS PASSED"
 for case in "no_listed:FAIL: the app (first) asked for nothing" \
     "answer_refused:FAIL: AnswerAccess once $c8_id (first): s \"invalid-argument\"" \
-    "cancelled:FAIL: the first run of chip8 has no 'Register: ok'" \
+    "cancelled:FAIL: the first run of chip8 has no 'ruya: Register: ok'" \
     "wrong_hash:FAIL: the first run of chip8 has no 'display hash: c22c935b after 60 frames'" \
     "wrong_frames:FAIL: the first run of chip8 has no 'display hash: c22c935b after 60 frames'" \
     "no_save:FAIL: chip8 did not save in $c8/home/.var/app/${fixture_ns}.TestChip8/data/states/rom-8934c031e251c4b3089ded14842e59a816a1a843/resume: chip8: cannot save" \
     "by_id:FAIL: chip8 did not save in" \
+    "stop_lost:FAIL: only 9 of 10 closes kept the save" \
+    "old_save:FAIL: only 9 of 10 closes kept the save" \
+    "no_save_at_stop:FAIL: only 0 of 10 closes kept the save" \
+    "no_savedone:FAIL: only 0 of 10 closes kept the save" \
+    "saves_early:FAIL: close 1: it saved before it was closed" \
     "no_restore:FAIL: chip8 did not restore its save: save: none, a new game"; do
     out="$(FAKE_BUG="${case%%:*}" platc8)"
     expect_contains "platform chip8: ${case%%:*} FAILs" "$out" "${case#*:}"
@@ -11794,8 +11811,8 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("play.json", json.dumps(m))
     z.writestr("art/icon.png", b"PNG")
 PY
-# A fake chip8 that does what samples/chip8/src/main.c does with this command line: `--rom PATH` opens no bus (no
-# Register line), reads the file (else one line, exit 1) and names the ROM by its CRC-32; --pick with --rom is usage,
+# A fake chip8 that does what samples/chip8/src/main.c does with this command line: `--rom PATH` asks the console for no ROM,
+# reads the file (else one line, exit 1) and names the ROM by its CRC-32; --pick with --rom is usage,
 # exit 2; without --rom it registers. It adds its arguments for the case below.
 cat > "$rd/chip8" <<'CHIPEOF'
 #!/bin/sh
@@ -11803,7 +11820,7 @@ rom=""; pick=""; args="$*"
 while [ $# -gt 0 ]; do [ "$1" = --rom ] && rom="$2"; [ "$1" = --pick ] && pick=1; shift; done
 echo "ARGS: $args"
 [ -n "$rom" ] && [ -n "$pick" ] && { echo "usage: --rom PATH goes with neither --pick nor --held" >&2; exit 2; }
-if [ -z "$rom" ]; then echo "Register: ok"; exit 0; fi
+if [ -z "$rom" ]; then echo "ruya: Register: ok"; exit 0; fi
 python3 -I -c 'import sys, zlib; b = open(sys.argv[1], "rb").read(); print("ROM %08x%s: %d bytes" % (zlib.crc32(b), "0" * 24, len(b)))' "$rom" 2>/dev/null \
     || { echo "chip8: cannot read $rom" >&2; exit 1; }
 CHIPEOF
@@ -11856,7 +11873,6 @@ rdrun --rom /proc/self/fd/9 9< "$rd/rom.bin"
 grep -qxF 'ARGS: --rom /proc/self/fd/9 --headless 60' "$rdlog" \
     && pass "payload/run passes --rom <fd path> on to chip8 unchanged, adding only --headless 60" || fail "payload/run's chip8 got: $(grep ARGS "$rdlog")"
 expect_contains "payload/run: sha1 of the fd and chip8 --rom's ROM line are what the judge wants" "$(rdjudge)" "PASS: rom_log_judge"
-grep -q '^Register' "$rdlog" && fail "the fake chip8 registers with --rom: the real one opens no bus" || pass "with --rom there is no Register line (chip8 opens no bus)"
 printf 'a test roM\n' > "$rd/other.bin"
 expect_contains "romlogjudge: another sha1 FAILs" "$(rdjudge "$rd/other.bin")" "FAIL: the port's ROM has sha1 $rdsha, want"
 cp "$rdlog" "$rd/good.log"
@@ -11903,10 +11919,10 @@ sys.exit(0 if need["system"] == "chip8" and got == [(hashlib.sha1(rom).hexdigest
     "$here/../samples/chip8/rom/test.ch8.hex" "$here/../samples/hello-recomp/package/play.json" \
     && pass "samples/hello-recomp's requires.rom is the ROM samples/chip8/rom/test.ch8.hex makes (sha1 and size)" || fail "samples/hello-recomp/package/play.json's requires.rom is not the test ROM"
 grep -q '"--rom"' "$here/../samples/hello-recomp/package/play.json" && grep -q 'printf("ROM %s: %zu bytes\\n"' "$here/../samples/chip8/src/main.c" \
-    && grep -q '"no system bus: running without lifecycle events\\n"' "$here/../samples/chip8/src/main.c" \
-    && grep -q '"no Platform service: running without lifecycle events\\n"' "$here/../samples/chip8/src/main.c" && grep -q '"--pick"' "$here/../samples/chip8/src/main.c" \
+    && grep -qF 'ruya_bus_say("no system bus: ' "$here/../sdk/ruya-bus.c" && grep -qF "the console's service is not there" "$here/../sdk/ruya-bus.c" \
+    && grep -qF 'fprintf(stderr, "ruya: %s\n"' "$here/../sdk/ruya-bus.c" && grep -q '"--pick"' "$here/../samples/chip8/src/main.c" \
     && grep -qF '"%08x%024x", (unsigned)chip8_crc32(rom->bytes, len), 0u)' "$here/../samples/chip8/src/main.c" \
-    && pass "rom-door reads the lines samples/chip8 prints (ROM, no system bus, no Platform service) and starts it with options it has" || fail "rom-door and samples/chip8 disagree on an option or a line"
+    && pass "rom-door reads the lines samples/chip8 and its SDK print (ROM, no system bus, no service) and starts it with options it has" || fail "rom-door and samples/chip8 disagree on an option or a line"
 # The line the check wants is the one the trust crate grants for requires.rom (its golden file), and the parse keeps it.
 line="$(sed -n "s/^ROM_DOOR_LINE='\(.*\)'$/\1/p" "$here/vm-play-check.sh")"
 grep -qxF "requires.rom= => $line" "$here/../services/ruya-play-trust/tests/golden/permission-grants.txt" \
@@ -11998,25 +12014,27 @@ out="$(env -u VMT_SECTION PATH="$tmp:$PATH" VMT_ONLY=no-such-section bash "$here
 
 #@@ section play-lifecycle uses rom-door-fake
 # RUY-2365: vm-play-check.sh lifecycle (ADR-039 amendment 4). Its judge of the game's log with a bug variant each, the
-# lines it reads are the ones samples/chip8 prints, and without the built sample it is SKIPPED.
+# lines it reads are the ones samples/chip8 and its SDK print, and without the built sample it is SKIPPED.
 echo "== vm-play-check.sh lifecycle: permissions.platform opens the door to Register and Stopping (RUY-2365) =="
 lj() { bash "$here/vm-play-check.sh" lifelogjudge "$rd/life.log" "$1" 2>&1; }
-printf 'Register: ok\nchip8: waiting\nStopping: saving, 5000 ms left\nSaveDone: ok\n' > "$rd/life.log"
+printf 'ruya: Register: ok\nchip8: waiting\nStopping: saving, 5000 ms left\nruya: SaveDone: ok\n' > "$rd/life.log"
 expect_contains "lifelogjudge: Register, Stopping, SaveDone in order passes" "$(lj open)" "PASS: life_log_judge"
 expect_contains "lifelogjudge: a game that registered is not closed" "$(lj closed)" "FAIL: the game reached Platform1"
-printf 'Register: ok\nSaveDone: ok\nStopping: saving, 5000 ms left\n' > "$rd/life.log"
+printf 'ruya: Register: ok\nruya: SaveDone: ok\nStopping: saving, 5000 ms left\n' > "$rd/life.log"
 expect_contains "lifelogjudge: SaveDone before Stopping FAILs" "$(lj open)" "FAIL: want Register: ok, then Stopping"
-printf 'Register: ok\n' > "$rd/life.log"
+printf 'ruya: Register: ok\n' > "$rd/life.log"
 expect_contains "lifelogjudge: no Stopping FAILs" "$(lj open)" "FAIL: want Register: ok, then Stopping"
-printf 'Register: not-allowed\nStopping: saving, 5000 ms left\nSaveDone: ok\n' > "$rd/life.log"
+printf 'ruya: Register: not-allowed\nStopping: saving, 5000 ms left\nruya: SaveDone: ok\n' > "$rd/life.log"
 expect_contains "lifelogjudge: a refused Register FAILs" "$(lj open)" "FAIL: want Register: ok"
-printf 'no system bus: running without lifecycle events\n' > "$rd/life.log"
+printf 'ruya: no system bus: No such file or directory\nruya: Register: Function not implemented\n' > "$rd/life.log"
 expect_contains "lifelogjudge: no system bus is closed" "$(lj closed)" "PASS: life_log_judge"
+printf "ruya: the console's service is not there\n" > "$rd/life.log"
+expect_contains "lifelogjudge: a bus without the service is closed" "$(lj closed)" "PASS: life_log_judge"
 printf 'chip8: nothing\n' > "$rd/life.log"
 expect_contains "lifelogjudge: a log that says nothing of the bus is not closed" "$(lj closed)" "FAIL: the game reached Platform1"
-grep -q 'printf("Register: %s\\n"' "$here/../samples/chip8/src/main.c" && grep -q 'printf("Stopping: saving, %u ms left\\n"' "$here/../samples/chip8/src/main.c" \
-    && grep -q 'printf("SaveDone: %s\\n"' "$here/../samples/chip8/src/main.c" \
-    && pass "lifecycle reads the lines samples/chip8 prints" || fail "lifecycle and samples/chip8 disagree on a line"
+grep -q 'printf("Stopping: saving, %d ms left\\n"' "$here/../samples/chip8/src/main.c" && grep -qF 'ruya_bus_say("%s: %s", call->member, status)' "$here/../sdk/ruya-bus.c" \
+    && grep -qF '.member = "Register"' "$here/../sdk/ruya-lifecycle.c" && grep -qF '.member = "SaveDone"' "$here/../sdk/ruya-lifecycle.c" \
+    && pass "lifecycle reads the lines samples/chip8 and its SDK print" || fail "lifecycle and samples/chip8 or its SDK disagree on a line"
 out="$(PLAY_CHIP8="$rd/none" bash "$here/vm-play-check.sh" lifecycle 2>&1; echo "exit $?")"
 expect_contains "lifecycle: without the built sample it is SKIPPED" "$out" "SKIPPED: no chip8 at $rd/none"
 expect_contains "lifecycle: without the built sample it exits 2" "$out" "exit 2"
@@ -12236,7 +12254,7 @@ out="$(PLAY_CHIP8="$ti/none" bash "$here/vm-play-check.sh" rom-tile 2>&1; echo "
 expect_contains "rom-tile: without the built sample it is SKIPPED" "$out" "SKIPPED: no chip8 at $ti/none"
 expect_contains "rom-tile: without the built sample it exits 2" "$out" "exit 2"
 # The real sample against the same judges: the fake chip8 above must not be kinder than it.
-if command -v cc >/dev/null 2>&1 && pkg-config --exists sdl3 libsystemd 2>/dev/null; then
+if command -v cc >/dev/null 2>&1 && pkg-config --exists sdl3 2>/dev/null; then
     cp -r "$here/../samples/chip8" "$ti/" && make -C "$ti/chip8" chip8 SDK="$here/../sdk" COMMON="$here/../samples/common" > "$ti/make.log" 2>&1 || fail "rom-tile: samples/chip8 does not build: $(tail -n 3 "$ti/make.log" | tr '\n' ' ')"
     out="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy romtile "$ti/chip8/chip8" "")"
     expect_contains "rom-tile: the real samples/chip8 passes the port's judge" "$out" "start 5: the port read the ROM through its fd"
@@ -12244,7 +12262,7 @@ if command -v cc >/dev/null 2>&1 && pkg-config --exists sdl3 libsystemd 2>/dev/n
     out="$(FAKE_BUG=other_rom SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy romtile "$ti/chip8/chip8" "")"
     expect_contains "rom-tile: the real samples/chip8 with another ROM FAILs" "$out" "FAIL: start 1 of rom:$ti_id: the port's ROM has sha1"
 else
-    echo "    --   rom-tile: samples/chip8 is not built here (no cc, sdl3 or libsystemd): only the fake one was judged"
+    echo "    --   rom-tile: samples/chip8 is not built here (no cc or sdl3): only the fake one was judged"
 fi
 
 #@@ section play-rom-build uses rom-door-fake

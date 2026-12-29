@@ -23,6 +23,7 @@ trap cleanup EXIT
 
 export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
 export XDG_DATA_HOME="$work/data"
+export RUYA_DEBUG=1 # the SDK prints its calls and signals: "ruya: Register: ok"
 mkdir -p "$XDG_DATA_HOME"
 test_id=c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c1
 big_id=c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c2
@@ -74,7 +75,7 @@ finish() {
 }
 
 # settle: the console answers one app instance a burst of 10 calls, then 2 a second (rate-limited
-# after that, as a flood would be; ruya-roms asks again, chip8's own Register does not). A run of the player
+# after that, as a flood would be; the SDK asks again, but later than a step here waits). A run of the player
 # makes 3 to 6 calls (Register, ListRoms, RequestRomAccess, OpenRom, SaveDone), so each waits for what it spent.
 settle() {
     sleep 2.5
@@ -118,7 +119,7 @@ cp "$here/tests/scenario.json" "$work/scenario.json"
 
 # 1. No service on the bus: it says so and leaves, exit 0, with nothing saved.
 "$player" --headless 5 > "$work/alone.log" 2>&1 || fail "the player failed with no service"
-has alone.log "no Platform service: running without lifecycle events"
+has alone.log "ruya: the console's service is not there"
 has alone.log "chip8: There is no console to ask for a game, so there is nothing to play."
 [ ! -e "$XDG_DATA_HOME/states" ] || fail "it saved with no ROM"
 
@@ -133,7 +134,7 @@ launch player ""
 player_pid=$!
 answer once "$test_id"
 finish pick.log
-has pick.log "Register: ok"
+has pick.log "ruya: Register: ok"
 has pick.log "ROM $test_id: 418 bytes"
 has pick.log "save: none, a new game"
 has pick.log "display hash: $hash60 after 60 frames"
@@ -201,7 +202,7 @@ settle
 "$player" --held --headless 0 > "$work/fresh.log" 2>&1 || fail "the player failed with no save"
 has fresh.log "save: none, a new game"
 
-# 6. SIGTERM (what the console sends to stop a game) saves too.
+# 6. SIGTERM alone (Steam, a PC, a player who turned the events off) saves too.
 settle
 "$player" --held --headless -1 > "$work/term.log" 2>&1 &
 player_pid=$!
@@ -209,7 +210,9 @@ wait_for term.log "save: restored"
 forget "$state"
 kill -TERM "$player_pid"
 finish term.log
-has term.log "saved resume (sigterm)"
+lacks term.log "ruya: signal Stopping"
+has term.log "saved resume (stopping)"
+lacks term.log "ruya: SaveDone"
 [ -s "$(data "$state")" ] || fail "SIGTERM saved nothing"
 
 # 7. Stopping: the console asks it to save, it saves, answers SaveDone and leaves with exit 0. The
@@ -223,9 +226,10 @@ wait_for stop.log "save: none, a new game"
 got=$("$mock" fire stopping 5000 2>> "$work/mock.log") || fail "Fire stopping failed"
 [ "$got" = saved ] || fail "Fire stopping answered '$got', not 'saved'"
 finish stop.log
+has stop.log "ruya: signal Stopping"
 has stop.log "Stopping: saving"
 has stop.log "saved resume (stopping)"
-has stop.log "SaveDone: ok"
+has stop.log "ruya: SaveDone: ok"
 [ -s "$(data "$state")" ] || fail "Stopping saved nothing"
 
 # 8. The player says no: it shows a plain message and leaves with exit 0, having opened nothing.
@@ -243,7 +247,7 @@ lacks deny.log "saved "
 settle
 "$player" --pick --headless 5 > "$work/early.log" 2>&1 &
 player_pid=$!
-wait_for early.log "Register: ok"
+wait_for early.log "ruya: Register: ok"
 kill -TERM "$player_pid"
 finish early.log
 has early.log "chip8: Stopped before a game was chosen."
@@ -259,7 +263,7 @@ has none.log "chip8: No CHIP-8 game was given to this app."
 settle
 RUYA_MOCK_APP=other "$player" --headless 5 > "$work/default.log" 2>&1 &
 player_pid=$!
-wait_for default.log "Register: ok"
+wait_for default.log "ruya: Register: ok"
 launch other ""
 answer deny --app org.example.Other
 finish default.log
@@ -274,7 +278,7 @@ lacks default.log "ROM c8"
 settle
 "$player" --headless 60 > "$work/late.log" 2>&1 &
 player_pid=$!
-wait_for late.log "Register: ok"
+wait_for late.log "ruya: Register: ok"
 launch player "$test_id"
 wait_for late.log "ROM $test_id: 418 bytes"
 finish late.log
@@ -308,16 +312,15 @@ has exact.log "ROM $exact_id: 3584 bytes"
 has exact.log "after 3 frames"
 
 # 13. --rom PATH (what a .play port gets as ${rom}): the ROM from a file, or from an fd as
-# /proc/self/fd/<n>, with no bus at all (the bus address points at nothing, and the player must not
-# look at it). There is no record, so its state is named by the ROM's CRC-32 (22dd2fcb for the test ROM).
+# /proc/self/fd/<n>, with no bus at all (the bus address points at nothing): it plays, and says nothing of
+# the missing bus. There is no record, so its state is named by the ROM's CRC-32 (22dd2fcb for the test ROM).
 rom_state="$XDG_DATA_HOME/states/crc-22dd2fcb/resume"
-DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent "$player" --rom "$work/test.ch8" --headless 60 > "$work/file.log" 2>&1 \
+env -u RUYA_DEBUG DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent "$player" --rom "$work/test.ch8" --headless 60 > "$work/file.log" 2>&1 \
     || fail "the player failed with --rom <file>"
 has file.log "ROM 22dd2fcb000000000000000000000000: 418 bytes"
 has file.log "display hash: $hash60 after 60 frames"
 has file.log "saved resume (quit)"
-lacks file.log "Register"
-lacks file.log "no system bus"
+lacks file.log "bus"
 [ -s "$(data "$rom_state")" ] || fail "--rom saved nothing"
 DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent "$player" --rom /proc/self/fd/3 --headless 0 3< "$work/test.ch8" \
     > "$work/fd.log" 2>&1 || fail "the player failed with --rom /proc/self/fd/3"

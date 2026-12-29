@@ -15,6 +15,6 @@
     "command": ["${payload}/GodotSaves.x86_64"],
     "cwd": "${payload}"
   },
-  "permissions": { "input": "controllers" },
+  "permissions": { "input": "controllers", "platform": ["lifecycle"] },
   "data": { "saves": ["data:saves"] }
 }

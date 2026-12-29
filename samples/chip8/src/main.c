@@ -8,21 +8,22 @@
  *    fallback; it never sees the Guide button (the console pauses the game itself);
  *  - the ROM through ruya-roms (sdk/): the one it was started with, else a pick of the player;
  *  - one save state per ROM, through ruya-saves (sdk/), named by the record's SHA-1;
- *  - Platform1.Lifecycle: it registers, saves and answers SaveDone on Stopping; SIGTERM saves too.
+ *  - it saves only when it is stopped, which it hears through ruya-lifecycle (sdk/): from the console when the
+ *    player closes it, or as a SIGTERM.
  *
  *     chip8                  the ROM it was started with, else ask the player
  *     chip8 --pick           ask the player to pick one ROM of chip8
  *     chip8 --held           only the ROM it was started with
  *     chip8 --rom PATH       play the ROM in that file, or in /proc/self/fd/<n>: what a .play port
- *                            gets as ${rom} (samples/hello-recomp). No bus at all
+ *                            gets as ${rom} (samples/hello-recomp)
  *     chip8 --windowed       a window, and Esc quits (a test window; the console has the Guide)
  *     chip8 --headless N     no window, no SDL: run N frames of 60 Hz, save, print the display's
- *                            hash and exit; N = -1 runs until Stopping or SIGTERM (what the tests
+ *                            hash and exit; N = -1 runs until it is stopped (what the tests
  *                            of tests/session.sh use)
  *
- * Its own bus code is Platform1.Lifecycle alone. It talks to the system bus, as an app does on a console
- * (through its one permission, --system-talk-name=org.ruyaos.Platform1). Off the console, `make test` points the system bus at
- * a private bus with the developer mock on it (DBUS_SYSTEM_BUS_ADDRESS).
+ * It has no bus code of its own: ruya-roms and ruya-lifecycle talk to the system bus, as an app does on a console (through
+ * its one permission, --system-talk-name=org.ruyaos.Platform1). Off the console, `make test` points the system bus at
+ * a private bus with the developer mock on it (DBUS_SYSTEM_BUS_ADDRESS). RUYA_DEBUG=1 prints what they say to each other.
  *
  * Exit status: 0, also when there is no ROM to play (no service, the player chose none, a ROM that
  * is not a single small file: it says so and leaves); 1 when it cannot start (no window, or the
@@ -38,16 +39,12 @@
 #include <unistd.h>
 
 #include <SDL3/SDL.h>
-#include <systemd/sd-bus.h>
 
 #include "chip8.h"
 #include "ask-replace.h"
+#include "ruya-lifecycle.h"
 #include "ruya-roms.h"
 #include "ruya-saves.h"
-
-#define PLATFORM "org.ruyaos.Platform1"
-#define PLATFORM_PATH "/org/ruyaos/Platform1"
-#define LIFECYCLE "org.ruyaos.Platform1.Lifecycle"
 
 #define SYSTEM_ID "chip8" /* the systems.toml id */
 #define MESSAGE 160
@@ -56,82 +53,28 @@
 #define FRAME_NS (1000000000ull / 60)
 #define MAX_CATCH_UP 5 /* frames run in one go after a slow one: a freeze never replays */
 
-static volatile sig_atomic_t g_terminate;
-static int g_stopping; /* a Stopping came: save, then SaveDone */
+static ruya_lifecycle g_life;
+static volatile sig_atomic_t g_quit; /* the player quits: Ctrl+C, or the window's close button */
 
-static void on_term(int sig)
+static void on_interrupt(int sig)
 {
     (void)sig;
-    g_terminate = 1; /* only set a flag here; the main loop does the work */
+    g_quit = 1; /* only set a flag here; the main loop does the work */
 }
 
-/* --- Platform1.Lifecycle: register once, save on Stopping (samples/platform-demo) ---------- */
-
-static int on_lifecycle(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
+/* Looks for news from the console, once per pass of every loop. 1: go on; 0: we are to stop. */
+static int goes_on(void)
 {
-    const char *member = sd_bus_message_get_member(m);
-    (void)userdata;
-    (void)ret_error;
-    if (!member)
-        return 0;
-    if (strcmp(member, "Background") == 0) {
-        printf("Background: kept running behind Home\n");
-    } else if (strcmp(member, "Resume") == 0) {
-        uint64_t frozen_ms = 0;
-        if (sd_bus_message_read(m, "t", &frozen_ms) >= 0)
-            printf("Resume: in front again, frozen for %llu ms\n", (unsigned long long)frozen_ms);
-    } else if (strcmp(member, "Stopping") == 0) {
-        uint32_t deadline_ms = 0;
-        if (sd_bus_message_read(m, "u", &deadline_ms) >= 0)
-            printf("Stopping: saving, %u ms left\n", (unsigned)deadline_ms);
-        g_stopping = 1; /* the main loop saves and answers */
+    const uint32_t resumed = g_life.resumed;
+    if (ruya_lifecycle_update(&g_life) > 0) {
+        if (g_life.stopping)
+            printf("Stopping: saving, %d ms left\n", g_life.ms_left);
+        else if (g_life.resumed != resumed)
+            printf("Resume: back after %lld ms\n", (long long)g_life.paused_ms);
+        else if (g_life.background)
+            printf("Background: kept running behind Home\n");
     }
-    return 0;
-}
-
-/* Registers once, after start. 1 when there are lifecycle events for us, 0 when not (no service,
- * or not "ok"): the game runs on without them. */
-static int lifecycle_register(sd_bus *bus)
-{
-    sd_bus_message *reply = NULL;
-    sd_bus_error error = SD_BUS_ERROR_NULL;
-    const char *status = NULL;
-    int r;
-
-    /* The match first, so no signal is missed between Register and it. */
-    r = sd_bus_match_signal(bus, NULL, PLATFORM, PLATFORM_PATH, LIFECYCLE, NULL, on_lifecycle, NULL);
-    if (r >= 0)
-        r = sd_bus_call_method(bus, PLATFORM, PLATFORM_PATH, LIFECYCLE, "Register", &error, &reply, "");
-    if (r >= 0)
-        r = sd_bus_message_read(reply, "s", &status);
-    if (r < 0) {
-        if (sd_bus_error_has_name(&error, SD_BUS_ERROR_SERVICE_UNKNOWN))
-            printf("no Platform service: running without lifecycle events\n");
-        else
-            printf("Register failed (%s): running without lifecycle events\n",
-                   error.message ? error.message : strerror(-r));
-    } else {
-        printf("Register: %s\n", status);
-    }
-    r = r >= 0 && strcmp(status, "ok") == 0;
-    sd_bus_error_free(&error);
-    sd_bus_message_unref(reply);
-    return r;
-}
-
-/* After the data is on disk: the console's wait ends. */
-static void lifecycle_save_done(sd_bus *bus)
-{
-    sd_bus_message *reply = NULL;
-    sd_bus_error error = SD_BUS_ERROR_NULL;
-    const char *status = NULL;
-    int r = sd_bus_call_method(bus, PLATFORM, PLATFORM_PATH, LIFECYCLE, "SaveDone", &error, &reply, "");
-    if (r >= 0 && sd_bus_message_read(reply, "s", &status) >= 0)
-        printf("SaveDone: %s\n", status);
-    else
-        printf("SaveDone failed: %s\n", error.message ? error.message : strerror(-r));
-    sd_bus_error_free(&error);
-    sd_bus_message_unref(reply);
+    return !g_life.stopping && !g_quit;
 }
 
 /* What is kept of the player's ROM: the file is closed once it is read. */
@@ -204,7 +147,6 @@ static void save_state(ruya_saves *saves, const struct rom *rom, const Chip8 *m,
 enum mode { MODE_DEFAULT, MODE_PICK, MODE_HELD };
 
 struct app {
-    sd_bus *bus;
     int windowed;
     int headless;
     SDL_Window *window;
@@ -258,23 +200,23 @@ static int wait_events(struct app *a, const char *line)
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_QUIT)
-                g_terminate = 1;
+                g_quit = 1;
             handle_pad_event(a, &e);
         }
         draw_message(a, line);
         SDL_Delay(10); /* also without vsync the wait takes no whole core */
     }
-    return !g_terminate && !g_stopping;
+    return goes_on();
 }
 
-/* Shows a plain sentence until a button, a key, SIGTERM or 15 s, then returns: the app leaves
+/* Shows a plain sentence until a button, a key, a stop or 15 s, then returns: the app leaves
  * cleanly after it. */
 static void show_message(struct app *a, const char *message)
 {
     Uint64 until = SDL_GetTicks() + 15000;
     printf("chip8: %s\n", message);
     fflush(stdout);
-    while (!a->headless && !g_terminate && !g_stopping && SDL_GetTicks() < until) {
+    while (!a->headless && goes_on() && SDL_GetTicks() < until) {
         SDL_Event e;
         int done = 0;
         while (SDL_PollEvent(&e)) {
@@ -286,10 +228,6 @@ static void show_message(struct app *a, const char *message)
         if (done)
             break;
         draw_message(a, message);
-        if (a->bus) {
-            while (sd_bus_process(a->bus, NULL) > 0)
-                ;
-        }
         SDL_Delay(50);
     }
 }
@@ -303,36 +241,19 @@ static int ask_replace(struct app *a, ruya_saves *saves, int err)
     ask_start(&question, "Where you stopped", err, saves, RUYA_STATE, STATE_SLOT);
     printf("chip8: %s could not be loaded. %s\n", question.what, question.why);
     fflush(stdout);
-    while (!a->headless && answer == ASK_NONE && !g_terminate && !g_stopping) {
+    while (!a->headless && answer == ASK_NONE && goes_on()) {
         SDL_Event e;
         while (answer == ASK_NONE && SDL_PollEvent(&e)) {
             handle_pad_event(a, &e);
             if (e.type == SDL_EVENT_QUIT)
-                g_terminate = 1;
+                g_quit = 1;
             answer = ask_event(&question, &e);
         }
         ask_draw(a->renderer, &question, a->pad != NULL);
         SDL_RenderPresent(a->renderer);
-        if (a->bus) {
-            while (sd_bus_process(a->bus, NULL) > 0)
-                ;
-        }
         SDL_Delay(10);
     }
     return answer == ASK_REPLACE;
-}
-
-static void pump_bus(sd_bus *bus, int *alive)
-{
-    int r;
-    if (!bus || !*alive)
-        return;
-    while ((r = sd_bus_process(bus, NULL)) > 0)
-        ;
-    if (r < 0) {
-        printf("lost the bus (%s): running without lifecycle events\n", strerror(-r));
-        *alive = 0;
-    }
 }
 
 /* The game's one file into `rom`, and what its save is named by. 0, or 1 with `message`. */
@@ -389,15 +310,13 @@ static int get_rom(struct app *a, enum mode mode, struct rom *rom, char *message
 {
     ruya_roms_ask *ask = NULL;
     ruya_rom *from = NULL;
-    int alive = a->bus != NULL;
     int r = mode == MODE_HELD   ? ruya_roms_started(SYSTEM_ID, &ask)
             : mode == MODE_PICK ? ruya_roms_pick(SYSTEM_ID, &ask)
                                 : ruya_roms_started_or_pick(SYSTEM_ID, &ask);
     while (r == 0) {
-        pump_bus(a->bus, &alive); /* the console may stop us while we wait */
         if (!wait_events(a, "Loading")) {
             ruya_roms_ask_free(ask); /* the console closes its card */
-            snprintf(message, cap, "Stopped before a game was chosen.");
+            snprintf(message, cap, "Stopped before a game was chosen."); /* the console may stop us while we wait */
             return 1;
         }
         r = a->headless ? ruya_roms_wait(ask, 100) : ruya_roms_poll(ask);
@@ -542,25 +461,19 @@ static void beep_frame(struct app *a)
 
 /* --- The two loops --------------------------------------------------------------------------- */
 
-/* No window, no SDL: `frames` frames of 60 Hz (-1: until Stopping or SIGTERM, paced in real
+/* No window, no SDL: `frames` frames of 60 Hz (-1: until it is stopped, paced in real
  * time), then the display's hash. What a test compares. */
-static void run_headless(struct app *a, Chip8 *m, long frames)
+static void run_headless(Chip8 *m, long frames)
 {
-    int alive = a->bus != NULL;
     long f;
-    for (f = 0; (frames < 0 || f < frames) && !g_terminate && !g_stopping; f++) {
+    for (f = 0; (frames < 0 || f < frames) && goes_on(); f++) {
         int err = chip8_frame(m);
         if (err != CHIP8_OK) {
             printf("chip8: %s\n", chip8_error_text(err));
             break;
         }
-        pump_bus(a->bus, &alive);
-        if (frames < 0) {
-            if (alive)
-                sd_bus_wait(a->bus, 16000);
-            else
-                usleep(16000);
-        }
+        if (frames < 0)
+            usleep(16000);
     }
     printf("display hash: %08x after %ld frames\n", (unsigned)chip8_display_hash(m), f);
 }
@@ -570,8 +483,8 @@ static void run_headless(struct app *a, Chip8 *m, long frames)
 static int run_window(struct app *a, Chip8 *m)
 {
     Uint64 last = SDL_GetTicksNS(), acc = 0;
-    int alive = a->bus != NULL, running = 1;
-    while (running && !g_terminate && !g_stopping) {
+    int running = 1;
+    while (running && goes_on()) {
         SDL_Event e;
         Uint64 now = SDL_GetTicksNS(), dt = now - last;
         unsigned keys;
@@ -609,7 +522,6 @@ static int run_window(struct app *a, Chip8 *m)
         if (frames == MAX_CATCH_UP)
             acc = 0;
         draw_machine(a, m);
-        pump_bus(a->bus, &alive);
         SDL_Delay(2); /* never spin, even where vsync does nothing (no display) */
     }
     return 0;
@@ -625,8 +537,7 @@ int main(int argc, char **argv)
     char message[MESSAGE];
     long frames = 0;
     const char *rom_path = NULL;
-    struct sigaction sa;
-    int i, from, may_save, answered = 0;
+    int i, from, may_save;
 
     memset(&app, 0, sizeof app);
     app.headless = 0;
@@ -659,14 +570,10 @@ int main(int argc, char **argv)
         return 1;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
-    memset(&sa, 0, sizeof sa);
-    sa.sa_handler = on_term;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGTERM, &sa, NULL);
-    sigaction(SIGINT, &sa, NULL);
+    ruya_lifecycle_catch_sigterm(); /* before SDL_Init, which else takes SIGTERM for itself */
+    signal(SIGINT, on_interrupt);
 
     if (!app.headless) {
-        SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1"); /* we handle SIGTERM ourselves */
         SDL_SetAppMetadata("CHIP-8", "1.0.0", "org.example.Chip8");
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
             fprintf(stderr, "chip8: SDL_Init failed: %s\n", SDL_GetError());
@@ -682,15 +589,6 @@ int main(int argc, char **argv)
         SDL_SetRenderVSync(app.renderer, 1);
         SDL_HideCursor();
         open_audio(&app);
-    }
-
-    if (rom_path) {
-        /* No bus: the console already opened the ROM and named it in ${rom}. SIGTERM still saves. */
-    } else if (sd_bus_open_system(&app.bus) < 0) {
-        app.bus = NULL;
-        printf("no system bus: running without lifecycle events\n");
-    } else if (!lifecycle_register(app.bus)) {
-        /* The bus stays: the door may work without lifecycle events. */
     }
 
     if (!rom_path && get_rom(&app, mode, rom, message, sizeof message) != 0) {
@@ -718,26 +616,18 @@ int main(int argc, char **argv)
     may_save = from >= 0 || from == -ENOENT || ask_replace(&app, saves, from);
 
     if (app.headless) {
-        run_headless(&app, m, frames);
+        run_headless(m, frames);
     } else if (run_window(&app, m) != 0) {
         goto out; /* the ROM stopped itself: nothing worth saving */
     }
     if (may_save) {
-        printf("%s, saving\n", g_stopping ? "Stopping" : g_terminate ? "SIGTERM" : "done");
-        save_state(saves, rom, m, g_stopping ? "stopping" : g_terminate ? "sigterm" : "quit");
+        save_state(saves, rom, m, g_life.stopping ? "stopping" : "quit");
     } else {
         printf("not saved: %s could not be loaded and is kept\n", STATE_SLOT);
     }
-    if (app.bus && g_stopping) {
-        lifecycle_save_done(app.bus);
-        answered = 1;
-    }
 out:
-    /* A Stopping that found nothing to save (no ROM yet) is answered all the same. */
-    if (app.bus && g_stopping && !answered)
-        lifecycle_save_done(app.bus);
+    ruya_lifecycle_saved(); /* also when there was nothing to save; without a stop it does nothing */
     ruya_saves_close(saves);
-    sd_bus_flush_close_unref(app.bus);
     if (!app.headless) {
         if (app.pad)
             SDL_CloseGamepad(app.pad);

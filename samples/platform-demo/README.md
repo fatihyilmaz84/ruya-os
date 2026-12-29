@@ -1,6 +1,6 @@
 # Platform Demo
 
-The smallest app that uses the console's lifecycle events, `org.ruyaos.Platform1.Lifecycle` (experimental, [Full screen and lifecycle](../../docs/developers/fullscreen-and-lifecycle.md#lifecycle-events-experimental)), and its players, `org.ruyaos.Platform1.Players` (experimental, [Who is playing](../../docs/developers/players.md)), and a test that runs it off the console against the developer mock ([Testing and debugging](../../docs/developers/testing-and-debugging.md#testing-the-platform-api-off-the-console)). It has no window: it prints what it does.
+The smallest app that uses the console's lifecycle events, `org.ruyaos.Platform1.Lifecycle` (experimental, [Full screen and lifecycle](../../docs/developers/fullscreen-and-lifecycle.md#lifecycle-events-experimental)), and its players, `org.ruyaos.Platform1.Players` (experimental, [Who is playing](../../docs/developers/players.md)), and a test that runs it off the console against the developer mock ([Testing and debugging](../../docs/developers/testing-and-debugging.md#testing-the-platform-api-off-the-console)). It has no window: it prints what it does. It makes the bus calls itself, to show them; a game takes the short way, [`ruya-lifecycle`](../../docs/developers/fullscreen-and-lifecycle.md#quick-start-save-when-you-are-closed) and [`ruya-players`](../../docs/developers/players.md#quick-start), one call per frame each.
 
 | What the guide asks | Where it is here |
 |---|---|
