@@ -9,7 +9,8 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
                 services), each "refused <what> <error name>" or "REACHED <what> <reply>"; when roms.json is
                 beside LOG, the ROM door's flow of vm-platform-check.sh roms (`roms` below, RUY-1307), and when
                 covers.json is, its box art flows (`covers` below, RUY-2140), and when drive.json is, a game on a
-                drive that goes and comes (`drive` below, RUY-2239); then
+                drive that goes and comes (`drive` below, RUY-2239), and when "players" is, who is playing (`players`
+                below, RUY-2362) in the place of what follows; then
                 "listening" and every message that arrives, "signal <interface>.<member> <value_ms>"; on
                 Stopping it calls SaveDone ("savedone <status>"); when the check makes "askheld" beside LOG
                 it removes it and lists what it holds again, "held ..." (its first call to a restarted
@@ -329,6 +330,63 @@ def drive(rp, conn, data, log):
         close_all(members)
 
 
+PLAYERS = DEST + ".Players"
+PLAYER_FORM = {"slot": "u", "away": "b", "color": "u", "name": "s", "shared": "b", "id": "s", "avatar": "s"}
+OWNER_RULE = ("type='signal',sender='%s',interface='%s',member='NameOwnerChanged',arg0='%s'" % (BUS, BUS, DEST))
+
+
+def players_line(rp, conn):
+    """One GetPlayers: "players <status> <slot>#<rrggbb>[-away],..." ("-" for none); a record that is not exactly the
+    contract's keys, or that says more than "Player <slot>", is "players BAD <record>"."""
+    try:
+        status, records = conn.call(DEST, PATH, PLAYERS, "GetPlayers")[0]
+    except rp.DBusError as e:
+        return "players error %s" % e.name
+    words = []
+    for record in records:
+        value = {key: v[1] for key, v in record}
+        if ({key: v[0] for key, v in record} != PLAYER_FORM or value["name"] != "Player %d" % value["slot"]
+                or value["shared"] or value["id"] or value["avatar"]):
+            return "players BAD %s" % json.dumps(record)
+        words.append("%d#%06x%s" % (value["slot"], value["color"], "-away" if value["away"] else ""))
+    return "players %s %s" % (status, ",".join(words) or "-")
+
+
+def players(rp, conn, log):
+    """RUY-2362: GetPlayers, then again after each PlayersChanged ("signal ..." first) and when the door's name has a
+    new owner ("owner"), as the "Who is playing" chapter tells a game to. What an app must not reach first. Runs until it
+    is stopped, or 900 s ("over": nothing more comes)."""
+    for member in ("ListPlayers", "JoinPlayer"):
+        sig, args = ("", ()) if member == "ListPlayers" else ("ss", ("usb-0000-0000", "p1"))
+        try:
+            conn.call("org.ruyaos.Input1", "/org/ruyaos/Input1", "org.ruyaos.Input1", member, sig, args)
+            log.write("REACHED Input1.%s\n" % member)
+        except rp.DBusError as e:
+            log.write("refused Input1.%s %s\n" % (member, e.name))
+    conn.call(BUS, BUS_PATH, BUS, "AddMatch", "s", (OWNER_RULE,))
+    log.write("%s\n" % players_line(rp, conn))
+    end = time.monotonic() + 900
+    while time.monotonic() < end:
+        conn.sock.settimeout(max(0.1, end - time.monotonic()))
+        try:
+            m = conn.next()
+        except TimeoutError:
+            break
+        member = m["f"].get(3)
+        if m["type"] != 4:
+            continue
+        if m["f"].get(2) == PLAYERS and member == "PlayersChanged":
+            log.write("signal %s %s\n" % (member, json.dumps(m["args"])))
+        elif member == "NameOwnerChanged" and m["args"][0] == DEST and m["args"][2]:
+            log.write("owner\n")
+        else:
+            continue
+        time.sleep(PACE)  # the door's rate: a burst of 10, then 2 a second
+        conn.sock.settimeout(None)
+        log.write("%s\n" % players_line(rp, conn))
+    log.write("over\n")
+
+
 def app(log_path):
     log = open(log_path, "a", buffering=1)
     data = os.path.dirname(log_path)
@@ -360,6 +418,10 @@ def app(log_path):
     if os.path.exists(os.path.join(data, "drive.json")):
         rp = roms_probe()
         drive(rp, rp.Conn(), data, log)
+    if os.path.exists(os.path.join(data, "players")):
+        rp = roms_probe()
+        players(rp, rp.Conn(), log)
+        return
     log.write("listening\n")
     ask = os.path.join(data, "askheld")
     end = time.monotonic() + 900

@@ -3,7 +3,7 @@
 //! service does with them stays its own. Nothing here listens to a signal: following is
 //! `ruya-profiles-follow`, so a service that only asks needs no signal right (RUY-1437).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ruya_ids::valid_profile_id;
 use zbus::export::serde::de::DeserializeOwned;
@@ -28,6 +28,9 @@ pub struct Directory {
     pub guests: BTreeSet<String>,
     /// Kept profiles whose role is "guest": they keep their choices, unlike a temporary guest.
     pub guest_role: BTreeSet<String>,
+    /// Everybody's colour id by profile id, "" for a temporary guest. Only [`fetch`] reads them
+    /// (ListLooks); else empty.
+    pub colors: BTreeMap<String, String>,
 }
 
 impl Directory {
@@ -215,19 +218,22 @@ pub async fn directory(connection: &Connection) -> zbus::Result<Directory> {
     ))
 }
 
+/// The directory of ListLooks' answer, with the colours.
+fn directory_of(looks: Vec<Look>) -> Directory {
+    let (guests, kept): (Vec<&Look>, Vec<&Look>) = looks.iter().partition(|look| look.guest);
+    let mut dir = Directory::of(
+        kept.iter().map(|p| (p.id.as_str(), p.role.as_str())),
+        guests.iter().map(|g| g.id.as_str()),
+    );
+    dir.colors = looks.into_iter().map(|l| (l.id, l.color)).collect();
+    dir
+}
+
 /// Profiles1's active profile (`""` for nobody) and its directory, from ListLooks: the door for
 /// sandboxed apps reads this and may not call ListProfiles (RUY-74).
 pub async fn fetch(connection: &Connection) -> zbus::Result<(String, Directory)> {
     let active = active_profile(connection).await?;
-    let (guests, kept): (Vec<Look>, Vec<Look>) = looks(connection)
-        .await?
-        .into_iter()
-        .partition(|look| look.guest);
-    let dir = Directory::of(
-        kept.iter().map(|p| (p.id.as_str(), p.role.as_str())),
-        guests.iter().map(|g| g.id.as_str()),
-    );
-    Ok((active, dir))
+    Ok((active, directory_of(looks(connection).await?)))
 }
 
 #[cfg(test)]
@@ -342,6 +348,15 @@ mod tests {
                 of("p1", "standard", false, ["Ace", "robot", "blue"]),
                 of("p2", "guest", true, ["", "", ""])
             ]
+        );
+        let dir = directory_of(read);
+        assert_eq!(
+            dir,
+            Directory {
+                colors: [("p1".into(), "blue".into()), ("p2".into(), String::new())].into(),
+                ..Directory::of([("p1", "standard")], ["p2"])
+            },
+            "who exists and their colours, never a player name"
         );
     }
 }

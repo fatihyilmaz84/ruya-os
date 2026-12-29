@@ -161,6 +161,7 @@ static class Program
             var (result, asked) = ask();
             Check(result == RuyaResult.NotOnRuyaOS && asked == null, what: name);
         }
+        Is(Pads.Seat("/dev/input/event7"), 0);
         Check(Library.Problem != null);
         // The guide's example (tests/Example.cs), as in the editor on Windows: nothing throws.
         var example = new Example();
@@ -195,6 +196,8 @@ static class Program
         ask.Dispose();
         ask.Dispose();
 
+        Is(Pads.Seat("/dev/input/event7"), 0);
+
         // An error without a name keeps its number.
         var unnamed = Roms.Pick("nes", out ask);
         Is((int)unnamed, -99);
@@ -203,6 +206,9 @@ static class Program
 
     static void OldRom()
     {
+        // The stub seats one path, so this shows that the path arrives and the seat comes back.
+        Is(Pads.Seat("/dev/input/event7"), 3);
+        Is(Pads.Seat(null), 0);
         Is(Roms.FromPath("game", out var ask), RuyaResult.Ok);
         Is(ask.Take(out var rom), RuyaResult.Ok);
         Is(rom.Path(out var path), RuyaResult.NotOnRuyaOS);
@@ -351,6 +357,8 @@ static class Program
 
         FromPath(data);
         ExampleSaves(data);
+        Is(Pads.Seat("/dev/null"), 0);
+        Is(Pads.Seat(null), 0);
         Is(Library.Problem, null);
     }
 

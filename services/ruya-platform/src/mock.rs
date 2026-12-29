@@ -31,6 +31,7 @@ use ruya_ids::{
     plain_text, user_of, valid_entry_id, valid_profile_id, valid_system_id, ArtRole,
     MemberOrderError, MAX_ENTRY_MEMBERS,
 };
+use ruya_looks::Looks;
 use ruya_systems::Systems;
 use serde::{Deserialize, Serialize};
 use zbus::{interface, Connection};
@@ -53,6 +54,8 @@ use crate::limits::{MAX_APP_ID, MAX_PROFILE_ID};
 use crate::manager::{
     image_launch_extensions, image_launch_info, ManagerApps, IMAGE_LAUNCH_COMMIT,
 };
+use crate::players::{self, Seat, SEATS};
+use crate::players_dbus::{send_players_changed, PlayersIface};
 use crate::registry::{Registry, RegistryError};
 use crate::roms;
 use crate::roms::ArgValue;
@@ -124,10 +127,27 @@ pub struct Scenario {
     /// The admins among `profiles` (an admin-only key needs one signed in); absent: none.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub admins: BTreeSet<String>,
+    /// The colours of `profiles`: ids of the image's looks.toml, "" for the grey of a temporary guest;
+    /// a profile without one has the first colour (RUY-2362).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub colors: BTreeMap<String, String>,
+    /// Who sits in the seats 2 to 4 at start; seat 1 is the signed-in profile (RUY-2362).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub players: Vec<ScenarioPlayer>,
     pub apps: BTreeMap<String, ScenarioApp>,
     /// The ROM collection, GameData1's entries (RUY-1307); absent: none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<ScenarioEntry>,
+}
+
+/// A player who sits down before the mock starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScenarioPlayer {
+    /// 2 to 4.
+    pub slot: u32,
+    /// One of the scenario's `profiles`.
+    pub profile: String,
 }
 
 /// One entry of the scenario's ROM collection, as GameData1's index holds one.
@@ -225,6 +245,11 @@ pub fn image_systems() -> Result<Systems, String> {
     Systems::parse(ruya_systems::IMAGE_SYSTEMS)
 }
 
+/// The image's catalogue of colours (`ruya_looks::IMAGE_LOOKS`, built in), through the one parser.
+pub fn image_looks() -> Result<Looks, String> {
+    Looks::parse(ruya_looks::IMAGE_LOOKS)
+}
+
 /// Why the entry `e` cannot be served, given the systems the image knows. Its member names are the
 /// rule GameData1 holds its own to (`ruya_fs::valid_file_name`, ruya-gamedata's layout), never a
 /// copy: a scenario cannot serve a name the console never would.
@@ -309,6 +334,28 @@ impl Scenario {
         if let Some(a) = s.admins.iter().find(|a| !s.profiles.contains(*a)) {
             return Err(format!("admin {a:?} is not in profiles"));
         }
+        let looks = image_looks().map_err(|e| format!("the image's looks.toml: {e}"))?;
+        for (profile, color) in &s.colors {
+            if !s.profiles.contains(profile) {
+                return Err(format!("colors: {profile:?} is not in profiles"));
+            }
+            if !color.is_empty() && !looks.has_color(color) {
+                return Err(format!(
+                    "colors: {color:?} is not a colour of looks.toml (nor \"\", a guest's grey)"
+                ));
+            }
+        }
+        let mut seats = MockSeats::signed_in(s.active());
+        for player in &s.players {
+            let taken = seats.taken.contains_key(&player.slot);
+            if taken || !s.profiles.contains(&player.profile) || !seats.join(player) {
+                return Err(format!(
+                    "player {} in slot {}: a slot is 2 to {SEATS}, taken once, by a profile that \
+                     sits nowhere else (the active one has slot 1)",
+                    player.profile, player.slot
+                ));
+            }
+        }
         for (name, app) in &s.apps {
             if !valid_app_id(&app.app_id) {
                 return Err(format!("app {name:?}: {:?} is not an app id", app.app_id));
@@ -351,7 +398,7 @@ impl Scenario {
 
     /// The scenario's profiles with `admins` the admins, the others standard.
     fn directory_with(&self, admins: &BTreeSet<String>) -> Directory {
-        Directory::of(
+        let mut dir = Directory::of(
             self.profiles.iter().map(|p| {
                 let role = if admins.contains(p) {
                     "admin"
@@ -361,7 +408,17 @@ impl Scenario {
                 (p.as_str(), role)
             }),
             [],
-        )
+        );
+        // As Profiles1 lists them: a colour of the catalogue, the first one when none was chosen.
+        let looks = image_looks().unwrap_or_default();
+        let first = || looks.color_or_first("").to_owned();
+        let color = |p: &String| self.colors.get(p).cloned().unwrap_or_else(first);
+        dir.colors = self
+            .profiles
+            .iter()
+            .map(|p| (p.clone(), color(p)))
+            .collect();
+        dir
     }
 
     /// The name in `apps` that `name` names ("" the default app); `None` when there is none.
@@ -397,6 +454,61 @@ impl ScenarioApp {
     }
 }
 
+/// Who sits where, as Input1 would say it (RUY-2362): seat 1 is the signed-in profile's.
+#[derive(Clone, Default)]
+struct MockSeats {
+    /// By slot: the profile, and whether its controller is away.
+    taken: BTreeMap<u32, (String, bool)>,
+    /// Input1 does not answer (`StopInput`).
+    stopped: bool,
+}
+
+impl MockSeats {
+    /// `active` in seat 1, the others empty.
+    fn signed_in(active: &str) -> MockSeats {
+        MockSeats {
+            taken: [(1, (active.to_owned(), false))].into(),
+            stopped: false,
+        }
+    }
+
+    /// `player` sits in its slot with a controller; whoever sat there is out, in one step, as on a
+    /// console. False for a slot that is not 2 to 4 and for somebody who sits elsewhere.
+    fn join(&mut self, player: &ScenarioPlayer) -> bool {
+        let elsewhere = |(slot, (profile, _)): (&u32, &(String, bool))| {
+            *slot != player.slot && *profile == player.profile
+        };
+        if !(2..=SEATS).contains(&player.slot) || self.taken.iter().any(elsewhere) {
+            return false;
+        }
+        let seat = (player.profile.clone(), false);
+        self.taken.insert(player.slot, seat);
+        true
+    }
+
+    /// The seat `slot` is empty now; false for one that is not 2 to 4.
+    fn leave(&mut self, slot: u32) -> bool {
+        self.taken.retain(|s, _| *s == 1 || *s != slot);
+        (2..=SEATS).contains(&slot)
+    }
+
+    /// The controller of the taken seat `slot` goes, or is back; false when nobody sits there.
+    fn set_away(&mut self, slot: u32, away: bool) -> bool {
+        let seat = self.taken.get_mut(&slot);
+        seat.map(|(_, was)| *was = away).is_some()
+    }
+
+    /// What the door reads of Input1.
+    fn read(&self) -> Option<Vec<Seat>> {
+        let seat = |(slot, (profile, away)): (&u32, &(String, bool))| Seat {
+            slot: *slot,
+            profile: profile.clone(),
+            away: *away,
+        };
+        (!self.stopped).then(|| self.taken.iter().map(seat).collect())
+    }
+}
+
 /// The scenario and which run each of its apps is in. The scenario's apps are one instance each;
 /// an app that ended (`Fire` "ended") starts its next run as a new instance, so a record kept for
 /// the ended instance (its tombstone, ADR-048 A15 amendment k) never meets the next run. Every
@@ -408,6 +520,8 @@ pub struct Instances {
     runs: Mutex<BTreeMap<String, u32>>,
     /// The admins now: the scenario's `admins` until `SetAdmin` changes a role (RUY-1390).
     admins: Mutex<BTreeSet<String>>,
+    /// The seats now: the scenario's `players` until the control interface changes them (RUY-2362).
+    seats: Mutex<MockSeats>,
 }
 
 impl std::ops::Deref for Instances {
@@ -421,11 +535,37 @@ impl std::ops::Deref for Instances {
 impl Instances {
     pub fn new(scenario: Scenario) -> Instances {
         let admins = Mutex::new(scenario.admins.clone());
+        let mut seats = MockSeats::signed_in(scenario.active());
+        for player in &scenario.players {
+            seats.join(player);
+        }
         Instances {
             scenario,
             runs: Mutex::new(BTreeMap::new()),
             admins,
+            seats: Mutex::new(seats),
         }
+    }
+
+    /// Changes the seats: `invalid-argument` when `change` says that it cannot be.
+    fn change_seats(&self, change: impl FnOnce(&mut MockSeats) -> bool) -> Status {
+        let mut seats = self
+            .seats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if change(&mut seats) {
+            Status::Ok
+        } else {
+            Status::InvalidArgument
+        }
+    }
+
+    /// What the door reads of Input1 now; `None` while it does not answer.
+    fn seats_now(&self) -> Option<Vec<Seat>> {
+        self.seats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .read()
     }
 
     /// The profiles as Profiles1 would list them now: the admins as `SetAdmin` left them. Every
@@ -642,6 +782,7 @@ pub const IMAGE_MANAGER_APPS: &str =
 
 /// The mock's core: the service's [`Platform`] with every served capability, the scenario's
 /// identities, permissions in `store`, the scenario's profiles (Profiles1 is not followed), the
+/// scenario's seats (Input1 is not followed) in the image's colours, the
 /// image's systems and the image's manager apps, and the image extensions its launch records name
 /// (`manager::image_launch_extensions`).
 pub fn core(
@@ -670,7 +811,12 @@ pub fn core(
         Ok(systems) => door = door.with_systems(systems),
         Err(err) => eprintln!("ruya-platform-mock: no systems known: {err}"),
     }
+    match image_looks() {
+        Ok(looks) => players::set_looks(&mut door, looks),
+        Err(err) => eprintln!("ruya-platform-mock: every player is grey: {err}"),
+    }
     door.follow_profiles(scenario.directory_now(), scenario.active(), Instant::now());
+    players::set_seats(&mut door, scenario.seats_now());
     Ok(Arc::new(Mutex::new(door)))
 }
 
@@ -2048,7 +2194,7 @@ impl PlayWith for MockLibrary {
 }
 
 /// Everything the mock serves: Lifecycle (the service's bodies, with the faults the control
-/// interface sets), the service's own Manage (unchecked, as its `--session`), Roms and RomsManage
+/// interface sets), the service's own Manage (unchecked, as its `--session`), Players over its seats, Roms and RomsManage
 /// over the mock's collection and SavesManage over its saves at `/org/ruyaos/Platform1`, and the control interface at
 /// [`MOCK_PATH`]. One constructor, so the contract test checks exactly what the binary serves.
 /// `opened` is for `roms_dbus::watch_requests`, which the binary runs, as it runs the door's one
@@ -2057,6 +2203,7 @@ impl PlayWith for MockLibrary {
 pub struct Objects {
     pub lifecycle: MockLifecycle,
     pub manage: ManageIface<MockGameData>,
+    pub players: PlayersIface,
     pub roms: RomsIface<MockGameData>,
     pub roms_manage: RomsManageIface<MockGameData, MockLibrary>,
     pub saves_manage: SavesManageIface<MockSaves, MockLibrary>,
@@ -2091,6 +2238,7 @@ impl Objects {
                 apps.clone(),
                 after.clone(),
             ),
+            players: PlayersIface::new(core.clone(), after.clone()),
             roms: RomsIface::new(core.clone(), gd.clone(), apps, after.clone(), wake.clone()),
             roms_manage: RomsManageIface::new(
                 core.clone(),
@@ -2146,9 +2294,40 @@ impl MockIface {
         let Ok(mut door) = self.core.lock() else {
             return Status::Failed;
         };
+        // As on a console the next one signs in on an empty table (Input1's seats); the same one again
+        // changes nothing.
+        if door.active() != profile {
+            self.scenario.change_seats(|seats| {
+                let stopped = seats.stopped;
+                *seats = MockSeats::signed_in(profile);
+                seats.stopped = stopped;
+                true
+            });
+        }
         door.follow_profiles(self.scenario.directory_now(), profile, Instant::now());
+        players::set_seats(&mut door, self.scenario.seats_now());
         eprintln!("ruya-platform-mock: {profile} is the active profile");
         Status::Ok
+    }
+
+    /// A change of the seats, and the door reads them as it reads Input1 after a PlayersChanged.
+    fn sit(&self, change: impl FnOnce(&mut MockSeats) -> bool) -> Status {
+        let status = self.scenario.change_seats(change);
+        with(&self.core, |door| {
+            players::set_seats(door, self.scenario.seats_now())
+        });
+        status
+    }
+
+    /// [`MockIface::sit`] for the control interface: who follows the players is told.
+    async fn seats(
+        &self,
+        conn: &Connection,
+        change: impl FnOnce(&mut MockSeats) -> bool,
+    ) -> String {
+        let status = self.sit(change);
+        send_players_changed(&self.core, conn).await;
+        status.as_str().to_owned()
     }
 
     /// `SetAdmin`: the profile's role changes and the service follows it at once, the active
@@ -2421,7 +2600,44 @@ impl MockIface {
         let status = self.switch(profile_id);
         send_pending::<MockGameData>(&self.core, conn).await;
         send_manage_pending(&self.core, conn).await;
+        send_players_changed(&self.core, conn).await;
         status.as_str().to_owned()
+    }
+
+    async fn join_player(
+        &self,
+        slot: u32,
+        profile_id: &str,
+        #[zbus(connection)] conn: &Connection,
+    ) -> String {
+        let player = ScenarioPlayer {
+            slot,
+            profile: profile_id.to_owned(),
+        };
+        let exists = self.scenario.profiles.contains(profile_id);
+        self.seats(conn, |seats| exists && seats.join(&player))
+            .await
+    }
+
+    async fn leave_player(&self, slot: u32, #[zbus(connection)] conn: &Connection) -> String {
+        self.seats(conn, |seats| seats.leave(slot)).await
+    }
+
+    async fn set_away(
+        &self,
+        slot: u32,
+        away: bool,
+        #[zbus(connection)] conn: &Connection,
+    ) -> String {
+        self.seats(conn, |seats| seats.set_away(slot, away)).await
+    }
+
+    async fn stop_input(&self, stopped: bool, #[zbus(connection)] conn: &Connection) -> String {
+        self.seats(conn, |seats| {
+            seats.stopped = stopped;
+            true
+        })
+        .await
     }
 
     async fn set_admin(&self, profile_id: &str, admin: bool) -> String {
@@ -2694,13 +2910,14 @@ mod tests {
         );
     }
 
-    /// The two files a developer starts with (`scenarios/`): each loads as it is, says how it is
+    /// The files a developer starts with (`scenarios/`): each loads as it is, says how it is
     /// started, and needs no file beside it.
     #[test]
     fn the_ready_scenarios_load_and_say_how_they_are_started() {
         let ready = [
             ("saves.json", include_str!("../scenarios/saves.json")),
             ("roms.json", include_str!("../scenarios/roms.json")),
+            ("players.json", include_str!("../scenarios/players.json")),
         ];
         for (name, text) in ready {
             let scenario = Scenario::parse(text).unwrap_or_else(|err| panic!("{name}: {err}"));
@@ -2789,6 +3006,22 @@ mod tests {
         )
         .contains("not an instance id"));
         assert!(with("extra", 1.into()).contains("not a scenario"));
+        for colors in [
+            serde_json::json!({"p9": "red"}),
+            serde_json::json!({"p1": "mauve"}),
+        ] {
+            assert!(with("colors", colors).starts_with("colors: "));
+        }
+        for players in [
+            serde_json::json!([{"slot": 1, "profile": "p2"}]),
+            serde_json::json!([{"slot": 5, "profile": "p2"}]),
+            serde_json::json!([{"slot": 2, "profile": "p1"}]),
+            serde_json::json!([{"slot": 2, "profile": "p9"}]),
+            serde_json::json!([{"slot": 2, "profile": "p2"}, {"slot": 3, "profile": "p2"}]),
+        ] {
+            let why = with("players", players);
+            assert!(why.contains("a slot is 2 to 4"), "{why}");
+        }
     }
 
     #[test]
@@ -2948,6 +3181,69 @@ mod tests {
         let library = Arc::new(MockLibrary::new(gd.clone()));
         let saves = Arc::new(MockSaves::new(&scenario.profile));
         MockIface::new(core, scenario, Faults::default(), gd, library, saves)
+    }
+
+    /// The mock's table keeps Input1's rules: seat 1 is the signed-in profile's, a person has one seat, a
+    /// taken seat changes hands in one step, and another sign-in empties the others.
+    #[test]
+    fn the_mocks_seats_change_as_a_consoles_do() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let m = mock(&dir);
+        let shown = || with(&m.core, players::tests::shown).expect("the core");
+        let join = |slot, profile: &str| {
+            let profile = profile.to_owned();
+            m.sit(|seats| seats.join(&ScenarioPlayer { slot, profile }))
+        };
+        assert_eq!(shown(), "1");
+        assert_eq!(join(3, "p2"), Status::Ok);
+        assert_eq!(shown(), "1, 3");
+        for (slot, profile) in [(1, "p2"), (5, "p2"), (2, "p2"), (2, "p1")] {
+            assert_eq!(
+                join(slot, profile),
+                Status::InvalidArgument,
+                "{slot} {profile}"
+            );
+        }
+        assert_eq!(m.sit(|s| s.set_away(3, true)), Status::Ok);
+        assert_eq!(m.sit(|s| s.set_away(1, true)), Status::Ok);
+        assert_eq!(m.sit(|s| s.set_away(2, true)), Status::InvalidArgument);
+        assert_eq!(shown(), "1 away, 3 away");
+        assert_eq!(join(3, "p2"), Status::Ok);
+        assert_eq!(shown(), "1 away, 3", "with a controller again");
+        assert_eq!(m.switch("p1"), Status::Ok);
+        assert_eq!(shown(), "1 away, 3", "the same one signed in");
+        assert_eq!(m.sit(|s| s.leave(1)), Status::InvalidArgument);
+        assert_eq!(m.sit(|s| s.leave(3)), Status::Ok);
+        assert_eq!(m.sit(|s| s.leave(3)), Status::Ok, "also when it is empty");
+        assert_eq!(shown(), "1 away");
+        assert_eq!(join(2, "p2"), Status::Ok);
+        let stop = |stopped| {
+            m.sit(|seats| {
+                seats.stopped = stopped;
+                true
+            })
+        };
+        assert_eq!(stop(true), Status::Ok);
+        assert_eq!(shown(), "1", "without Input1");
+        assert_eq!(stop(false), Status::Ok);
+        assert_eq!(shown(), "1 away, 2");
+        assert_eq!(m.switch("p2"), Status::Ok);
+        assert_eq!(shown(), "1", "another one signed in");
+        assert_eq!(join(2, "p1"), Status::Ok, "on an empty table");
+        assert_eq!(shown(), "1, 2");
+    }
+
+    /// A scenario's players sit there at start, each in the colour Profiles1 would list.
+    #[test]
+    fn a_scenarios_players_sit_there_at_start() {
+        let scenario = Scenario::parse(include_str!("../scenarios/players.json")).expect("valid");
+        let colors = scenario.directory().colors;
+        assert_eq!([&*colors["p1"], &*colors["p3"]], ["blue", ""]);
+        let plain = Scenario::parse(SCENARIO).expect("valid").directory().colors;
+        assert_eq!(plain["p1"], "red", "the first colour");
+        let seats = Instances::new(scenario).seats_now().expect("they answer");
+        let seats: Vec<(u32, &str)> = seats.iter().map(|s| (s.slot, &*s.profile)).collect();
+        assert_eq!(seats, [(1, "p1"), (2, "p2")]);
     }
 
     /// RUY-1817: the mock's Library1 keeps Library1's rule. A game has its system's apps and its own

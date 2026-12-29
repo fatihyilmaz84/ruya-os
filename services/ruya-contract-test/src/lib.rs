@@ -75,6 +75,7 @@ pub use served::served_interface_names;
 mod statuses;
 pub use statuses::{documented_statuses, status_drift};
 pub mod bus;
+pub mod input1;
 pub mod installation;
 pub mod one_instance;
 pub mod pair;
@@ -983,6 +984,7 @@ mod tests {
                 "Platform1.xml ManageEntry",
                 "Platform1.xml ManageJob",
                 "Platform1.xml ManageRequest",
+                "Platform1.xml Player",
                 "Platform1.xml Request",
                 "Platform1.xml SaveSlot",
                 "Platform1.xml SaveVersion",

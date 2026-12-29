@@ -7,16 +7,20 @@
   ADR-047) on the system bus at
   /org/ruyaos/Platform1. The crate, this contract and its tests are built (RUY-1098); the unit
   ruya-platform.service and the bus policy org.ruyaos.Platform1.conf are in the image (RUY-157:
-  profile users may call only Lifecycle, Roms and RomsManage (RUY-1390) and receive only their
-  signals, each allow naming its interface exactly; Manage is root
+  profile users may call only Lifecycle, Players (RUY-2362), Roms, RomsManage (RUY-1390) and
+  SavesManage (RUY-2208) and receive only their signals, each allow naming its interface exactly; Manage is root
   and ruya-shell, NotifyLifecycle, GrantLaunch and EndLaunch root only, and Manage's signals reach
   no profile user); scripts/vm-platform-check.sh checks it in the VM. The design is
   docs/specs/03-services-and-apps.md §4.4 and docs/developers/api-surface.md.
 
-  Four interfaces:
+  Six interfaces:
     org.ruyaos.Platform1.Lifecycle  public (every element tagged org.ruyaos.Stability
                                     experimental, Since 0): what a sandboxed app calls through its
                                     one bus permission, system-talk-name org.ruyaos.Platform1.
+    org.ruyaos.Platform1.Players    public (every element tagged experimental, Since 0; ADR-022
+                                    amendment "who is playing", RUY-2362): which seats are taken, in
+                                    which colour and whether a controller is away. Same permission,
+                                    same identity; nothing in it says who a person is.
     org.ruyaos.Platform1.Roms       public (every element tagged experimental, Since 0): the ROM
                                     door (ADR-048 A10, A11; RUY-1357): an app asks for ROMs, the
                                     player answers in the shell, and the app lists and opens what it
@@ -47,7 +51,7 @@
                                     ManageRequested and ManageClosed, are broadcasts the bus policy
                                     lets only root and ruya-shell receive.
 
-  Identity (Lifecycle, Roms, RomsManage, SavesManage): the caller is identified from its connection, never from an argument
+  Identity (Lifecycle, Players, Roms, RomsManage, SavesManage): the caller is identified from its connection, never from an argument
   (ADR-022, RUY-157 step 1). GetConnectionCredentials gives ProcessFD (a pidfd of the caller's
   xdg-dbus-proxy), ProcessID and UnixUserID; the pidfd must be alive and name ProcessID; the
   process's /proc/<pid>/root/.flatpak-info names the app ([Application] name) and the instance
@@ -106,7 +110,7 @@
     "ok"                success
     "not-an-app"        the caller is not a sandboxed app of a signed-up profile (above)
     "not-allowed"       the player turned the capability off for this app and profile; the app's
-                        profile is not the active one (Register, the Roms methods); the call does
+                        profile is not the active one (Register, GetPlayers, the Roms methods); the call does
                         not fit the state (SaveDone without a Stopping before it); Roms: the
                         instance holds no grant for that scope or id (whether or not it exists),
                         or the request is not its own; RomsManage: the caller is not admitted, its
@@ -115,7 +119,8 @@
                         in meanwhile; Manage: the caller may not manage, or may
                         not change that key of that profile (an admin-only key, a temporary guest)
     "rate-limited"      too many calls from this connection or this instance; Register: the
-                        instance already has 8 registered connections; OpenRom, OpenRomArt,
+                        instance already has 8 registered connections; GetPlayers: 8 others of it
+                        follow the players; OpenRom, OpenRomArt,
                         RomsManage.OpenArt: too many fds in flight, every app together
     "invalid-argument"  an argument is too long, has a control character or is not of its form
                         (a profile id, an app id, a capability, a scope, an event), or names a
@@ -188,8 +193,10 @@
   <interface name="org.ruyaos.Platform1.Lifecycle">
     <!-- The calling instance asks for its lifecycle events: from now on its connection receives
          Background, Resume and Stopping, sent to it alone (unicast, never broadcast), until the
-         connection closes. "ok" (also again), "not-an-app", "not-allowed" (the lifecycle
-         capability is off, or the app's profile is not the active one), "rate-limited". -->
+         connection closes. A restart of the service forgets the registration: when
+         org.ruyaos.Platform1 has a new owner, call Register again. "ok" (also again), "not-an-app",
+         "not-allowed" (the lifecycle capability is off, or the app's profile is not the active one),
+         "rate-limited". -->
     <method name="Register">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
@@ -229,6 +236,67 @@
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="deadline_ms" type="u"/>
+    </signal>
+  </interface>
+
+  <!-- Who is playing, as far as every app may know it (RUY-2362): the seats of the console and the
+       colour of the person in each. No capability key gates it and the player is not asked: an app
+       that reaches this door, a Flatpak or a .play, may call it, whatever word or permission opened
+       the door for it. It says nothing about a person: no name, no id, no role, no device. What
+       identifies a person is not built yet and will need that player's yes (RUY-2363): `shared`, `id`
+       and `avatar` are there for it, so a game written today keeps working. -->
+  <interface name="org.ruyaos.Platform1.Players">
+    <!-- The players now, by slot, and from an "ok" on this connection hears PlayersChanged, until it
+         closes. No Lifecycle.Register is needed. `players` is empty unless "ok".
+
+         Slot 1 is the person who signed in: always there. Slots 2-4 are there while somebody sits in
+         them. A seat is a place, not a person, and pad n of the console is slot n. When another
+         person takes a taken seat, a connection that follows always sees that seat empty once: its
+         next GetPlayers leaves the slot out, and a PlayersChanged follows that reply. So on one
+         connection, while the door's name keeps its owner, a record that stays in its slot from one
+         answer to the next is the same person. Nothing is known across a new connection, a new owner
+         of the name or a new run: treat every seat 2 to 4 as a new person then, and save nothing on
+         disk by slot or colour.
+
+         One call at a time on a connection: the replies to calls that overlap may come in another
+         order than the calls, and the last one to come may then not be the newest.
+
+         Player record (a{sv}), keys:
+           slot    u  1 to 4
+           away    b  no controller of this seat is connected now: its batteries ran out, or, slot 1
+                      only, the person signed in with the keyboard or the touch screen. Show it, and
+                      pause for it if the game likes to; never keep slot 1 from playing because of it
+           color   u  the colour the person chose, 0xRRGGBB. Two players may have the same colour, and
+                      a guest is always the same grey: tell players apart by their slot
+           name    s  "Player 1" to "Player 4", in English. While `shared` is false a game writes its
+                      own words instead, in the player's language, from `slot`
+           shared  b  false: nobody shares a name with an app yet (RUY-2363)
+           id      s  "" while `shared` is false
+           avatar  s  "" while `shared` is false
+
+         While the service that knows the controllers does not answer, or while it does not know yet
+         who signed in, the answer is slot 1 alone, `away` false, and a PlayersChanged follows when
+         that is over; one that hangs is given up on after 10 s, and until then the last answer
+         counts. "ok", "not-an-app", "not-allowed" (the app's profile is not the active one),
+         "rate-limited" (too many calls, or 8 other connections of this instance follow already),
+         "failed". -->
+    <method name="GetPlayers">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="players" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- GetPlayers would answer something else than it last answered this connection: call it again.
+         Sent to that connection alone (unicast, never broadcast), after the reply it is about, and
+         once: the next one comes only after another GetPlayers that was "ok", however much changes
+         in between (after a "rate-limited" wait a second and call again). An app whose profile is not
+         the active one hears nothing; when its profile is back it hears one, if anything is
+         different. Another controller in the same hands is no change. When the door's bus name gets a
+         new owner (the console restarted it) nobody follows any more: call GetPlayers again. -->
+    <signal name="PlayersChanged">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
     </signal>
   </interface>
 

@@ -717,10 +717,13 @@ fn permissions_platform_is_a_closed_list() {
     };
     let words = |fx: &Fx| assert_valid(check(fx)).manifest.permissions.platform;
     assert_eq!(words(&with(json!(["lifecycle"]))), ["lifecycle"]);
+    // Each word once, in the list's order whatever the package's.
+    let both = ["lifecycle", "players"];
+    assert_eq!(words(&with(json!(["players", "lifecycle"]))), both);
     // Empty asks for nothing, as leaving it out does.
     assert!(words(&with(json!([]))).is_empty());
     assert!(words(&Fx::minimal()).is_empty());
-    for word in ["players", "Lifecycle", "org.ruyaos.Platform1", "talk", ""] {
+    for word in ["player", "Lifecycle", "org.ruyaos.Platform1", "talk", ""] {
         assert_rejected_at(
             check(&with(json!([word]))),
             "value.unknown",

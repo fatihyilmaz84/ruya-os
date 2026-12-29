@@ -458,6 +458,7 @@ Item {
                 { key: "realtime", en: "Asks the system to prioritise it", tr: "Sistemden öncelik ister" },
                 { key: "devel", en: "Can inspect other programs", tr: "Diğer programları inceleyebilir" },
                 { key: "platform:lifecycle", en: "Is told when it is paused or closed", tr: "Duraklatıldığında veya kapatıldığında haberdar edilir" },
+                { key: "platform:players", en: "Sees how many people play, and their colours", tr: "Kaç kişinin oynadığını ve renklerini görür" },
                 { key: "requires.rom", en: "Asks for your own copy of a game", tr: "Bir oyunun kendi kopyanızı ister" }
             ]
         }

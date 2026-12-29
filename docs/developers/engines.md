@@ -1,6 +1,6 @@
 # Engines: Unity and Godot with C#
 
-Saves and ROMs from a game made in an engine. [`sdk/csharp/Ruya.cs`](../../sdk/csharp/Ruya.cs) (CC0, *experimental*) is one C# file that calls the C library [`libruya`](../../sdk/README.md): you copy the file into your project, you ship `libruya.so` with your game, and there is nothing else to install. It needs C# 9 and .NET Standard 2.1: Unity 2021.2 or newer.
+Saves, ROMs and the seat of a controller from a game made in an engine. [`sdk/csharp/Ruya.cs`](../../sdk/csharp/Ruya.cs) (CC0, *experimental*) is one C# file that calls the C library [`libruya`](../../sdk/README.md): you copy the file into your project, you ship `libruya.so` with your game, and there is nothing else to install. It needs C# 9 and .NET Standard 2.1: Unity 2021.2 or newer.
 
 *Not verified: Unity as a whole, the Godot export on a console, and the places for `libruya.so` below. [What is unverified](#what-is-unverified) has the list.*
 
@@ -134,6 +134,7 @@ What the example does not show (each returns a `RuyaResult` unless said otherwis
 | `ruya_roms_info` | `rom.Info` | a copy |
 | `ruya_roms_member_name`, `_read` | `rom.MemberName(member)` (a string or null), `rom.Read(member, max, out data)` | at most 128 members; `TooBig` above `max` |
 | `ruya_roms_fd` | none | use `Path` or `Read` |
+| `ruya_input_seat` | `Pads.Seat(path)` (an `int`) | 1 to 4, or 0: not known; once for each controller, when it connects, not every frame ([Controller input](controller-input.md)) |
 
 ## Nothing happens
 
@@ -181,7 +182,7 @@ fn main() { println!("{}", unsafe { ruya_saves_open(std::ptr::null(), std::ptr::
 - **Unity, as a whole:** nobody with a licence has tried it. `Ruya.cs` compiles as C# 9 for .NET Standard 2.1; that it works under Unity's Mono and IL2CPP is not tested.
 - **The Godot export:** no export of a Godot game with `Ruya.cs` has been started on a console or in a virtual machine, and `samples/godot-saves` has not been compiled.
 - **Where each engine looks for `libruya.so`** (the table above).
-- **The pad's device path:** whether Unity or Godot tells a game which device file a pad is. The console's players and input calls need it; `Ruya.cs` does not have them yet.
+- **The pad's device path:** whether Unity or Godot tells a game which device file a pad is. `Pads.Seat` needs it, and returns 0 without it.
 
 ## Sources
 

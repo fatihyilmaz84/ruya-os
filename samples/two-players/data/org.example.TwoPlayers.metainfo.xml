@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>org.example.TwoPlayers</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>CC0-1.0</project_license>
+  <name>Two Players</name>
+  <summary>Each controller moves a square: a sample for one to four players</summary>
+  <developer id="org.ruyaos">
+    <name>RuyaOS contributors</name>
+  </developer>
+  <description>
+    <p>Everyone who joins gets a square with their player number. It shows how a game for RuyaOS knows which player holds which controller. Its source is public domain: copy it and make your own game.</p>
+  </description>
+  <launchable type="desktop-id">org.example.TwoPlayers.desktop</launchable>
+  <url type="homepage">https://github.com/fatihyilmaz84/ruya-os/tree/main/samples/two-players</url>
+  <categories>
+    <category>Game</category>
+    <category>ArcadeGame</category>
+  </categories>
+  <supports>
+    <control>gamepad</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-12-29"/>
+  </releases>
+  <custom>
+    <value key="x-ruya-controller">full</value>
+    <value key="x-ruya-launch-mode">fullscreen</value>
+  </custom>
+</component>

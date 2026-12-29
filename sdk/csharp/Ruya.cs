@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: CC0-1.0
 /*
- * Saves and ROMs on RuyaOS from C#: Unity, Godot with C#, or any .NET program. Copy this one file into your
+ * Saves, ROMs and controller seats on RuyaOS from C#: Unity, Godot with C#, or any .NET program. Copy this one file into your
  * project and ship libruya.so (make -C sdk) with your game; there is nothing else to install. It needs C# 9 and
  * .NET Standard 2.1. The guide is docs/developers/engines.md.
  *
  * Names for later parts: no public type Input or Player, which clash in Unity and in Godot (Pads, RuyaPlayer).
  *
- * It calls ruya-saves and ruya-roms (sdk/ruya-saves.h, sdk/ruya-roms.h) and keeps their rules:
+ * It calls ruya-saves, ruya-roms and ruya-input (the headers in sdk/) and keeps their rules:
  *   - An expected outcome is a RuyaResult, never an exception. Test `== RuyaResult.Ok`. Exceptions are for a
  *     mistake in your program only: a null argument, a text with a NUL in it, use after Dispose.
  *   - Without libruya.so (your editor on Windows, a PC) every call answers NotOnRuyaOS and nothing throws.
@@ -776,6 +776,32 @@ namespace Ruya
         }
     }
 
+    // ---- Controllers (sdk/ruya-input.h).
+
+    /// <summary>What your engine cannot know about a controller.</summary>
+    public static class Pads
+    {
+        /// <summary>
+        /// The seat of the controller at <paramref name="path"/> (/dev/input/event7): 1 for player 1, up to 4. 0
+        /// when it is not known, which is a normal answer: no libruya.so, a PC, a controller that has gone, null.
+        /// Call it once for each controller, when it connects, and keep the answer: it opens the device and can
+        /// take some milliseconds. The seat is a label, not proof.
+        /// </summary>
+        public static int Seat(string path)
+        {
+            try
+            {
+                using (var pool = new Native.Pool())
+                    return Native.ruya_input_seat(pool.Text(path));
+            }
+            catch (Exception e) when (Native.IsAbsent(e))
+            {
+                Library.Note(e.Message);
+                return 0;
+            }
+        }
+    }
+
     // ---- The C library. The structs and functions have their C names.
 
     internal static class Native
@@ -1071,5 +1097,8 @@ namespace Ruya
                                                   out UIntPtr len);
         [DllImport(LibraryName)]
         static extern void ruya_roms_close(IntPtr rom);
+
+        [DllImport(LibraryName)]
+        internal static extern int ruya_input_seat(IntPtr path);
     }
 }

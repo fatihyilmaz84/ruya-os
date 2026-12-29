@@ -159,6 +159,10 @@ static int rom_fds(void)
     return n;
 }
 
+/* So many are left. The library's thread tells the answer before it lets the message go, whose own copies of the fds
+ * are closed a moment later: wait for that. */
+#define ROM_FDS(want) UNTIL(rom_fds() == (want))
+
 static int folders(void)
 {
     char at[PATH_MAX];
@@ -713,9 +717,9 @@ static void freed(void)
 
     ask = open_id(ID1); /* with the ROM in it */
     CHECK(ruya_roms_wait(ask, -1) == 1, "open");
-    CHECK(rom_fds() == 3, "%d fds", rom_fds());
+    ROM_FDS(3);
     ruya_roms_ask_free(ask);
-    CHECK(rom_fds() == 0, "%d fds are left", rom_fds());
+    ROM_FDS(0);
 
     for (int i = 0; i < 12; i++) { /* at the moment the files come */
         const int calls = door->on[OPEN_ROM].calls;
@@ -725,7 +729,7 @@ static void freed(void)
         ruya_roms_ask_free(ask);
     }
     got = end(open_id(ID1), 1, "after all that");
-    CHECK(rom_fds() == 3, "%d fds, not 3", rom_fds());
+    ROM_FDS(3);
     ruya_roms_close(got);
 }
 
@@ -957,7 +961,7 @@ static void a_set(void)
     snprintf(door->first, sizeof door->first, "Game (1).cue");
     one = end(open_id(ID1), 1, "128 files");
     two = end(open_id(ID1), 1, "and again");
-    CHECK(rom_fds() == 256, "%d fds", rom_fds());
+    ROM_FDS(256);
     CHECK(ruya_roms_path(one, &path) == 0 && ruya_roms_path(two, &other) == 0, "path");
     CHECK(ruya_roms_path(one, &again) == 0 && again == path, "the path changed");
     CHECK(strcmp(path, other) != 0 && folders() == 2, "both in one folder: %s", path);
@@ -1022,31 +1026,55 @@ static atomic_int fast;
 static atomic_llong ahead_ms;
 static atomic_int bus_fd; /* the library's connection, from its last wait */
 
+/* The thread's clock alone goes ahead: the test's own waits stay real. `freeze_at` n: at the n-th thing the thread does
+ * from now on (into and out of its wait, reading its eventfd, before and after each look at the clock) the process is
+ * as if frozen, for longer than any deadline. `busy_ms`: each round of the thread's loop has so much work. */
+#define FREEZE_MS 700000
+static _Thread_local int library;
+static atomic_int freeze_at, busy_ms;
+static _Atomic(const char *) froze_at;
+
+static void point(const char *what)
+{
+    if (library && freeze_at > 0 && atomic_fetch_sub(&freeze_at, 1) == 1) {
+        ahead_ms += FREEZE_MS;
+        froze_at = what;
+    }
+}
+
 int __real_poll(struct pollfd *fds, nfds_t n, int ms);
 int __real_clock_gettime(clockid_t clock, struct timespec *t);
 
 int __wrap_poll(struct pollfd *fds, nfds_t n, int ms)
 {
+    const int shorter = fast && ms > 0;
     int r;
-    if (n == 2)
+    if (n == 2) {
         bus_fd = fds[1].fd;
-    if (!fast || ms <= 0)
-        return __real_poll(fds, n, ms);
-    r = __real_poll(fds, n, ms / 100);
-    if (r == 0)
+        library = 1;
+    }
+    point("into the wait");
+    r = __real_poll(fds, n, shorter ? ms / 100 : ms);
+    if (shorter && r == 0)
         ahead_ms += ms;
+    point("out of the wait");
     return r;
 }
 
 int __wrap_clock_gettime(clockid_t clock, struct timespec *t)
 {
-    int r = __real_clock_gettime(clock, t);
-    t->tv_sec += ahead_ms / 1000;
-    t->tv_nsec += ahead_ms % 1000 * 1000000;
-    if (t->tv_nsec >= 1000000000) {
-        t->tv_nsec -= 1000000000;
-        t->tv_sec++;
+    int r;
+    point("before a look at the clock");
+    r = __real_clock_gettime(clock, t);
+    if (library) {
+        t->tv_sec += ahead_ms / 1000;
+        t->tv_nsec += ahead_ms % 1000 * 1000000;
+        if (t->tv_nsec >= 1000000000) {
+            t->tv_nsec -= 1000000000;
+            t->tv_sec++;
+        }
     }
+    point("after a look at the clock");
     return r;
 }
 
@@ -1060,6 +1088,10 @@ ssize_t __wrap_read(int fd, void *to, size_t n)
     ssize_t r = __real_read(fd, to, n);
     if (r == sizeof(uint64_t) && atomic_exchange(&cut, 0))
         shutdown(bus_fd, SHUT_RDWR);
+    if (library) {
+        ahead_ms += busy_ms;
+        point("at its eventfd");
+    }
     return r;
 }
 
@@ -1317,6 +1349,42 @@ static void frozen_time_does_not_count(void)
     CHECK(ms_now() - begin > 9000, "it was not frozen");
 }
 
+/* Frozen at any point of the thread's loop: a question of 11 minutes outlives thirty freezes of 11 minutes and more. */
+static void frozen_anywhere(void)
+{
+    ruya_roms_ask *ask;
+    rom(0, ID1, "snes", SHA_A, 1);
+    CHECK(ruya_roms_pick("snes", &ask) == 0, "pick");
+    UNTIL(door->on[REQUEST].calls == 1);
+    usleep(100000);
+    for (int n = 1; n <= 30; n++) {
+        freeze_at = n;
+        while (freeze_at > 0)
+            held_changed(0); /* a signal that means nothing to a pick: the loop goes round */
+        held_changed(0);
+        CHECK(ruya_roms_wait(ask, 20) == 0, "frozen %s (the %d. point): it ended with %d", froze_at, n, ruya_roms_poll(ask));
+        if (ruya_roms_poll(ask) != 0) {
+            ruya_roms_ask_free(ask);
+            return;
+        }
+    }
+    door->held = 1;
+    give("ok", ID1, NULL);
+    end_with(ask, ID1, "after thirty freezes");
+}
+
+/* A thread that is always late is not frozen: its deadlines end. */
+static void late_is_not_frozen(void)
+{
+    ruya_roms_ask *ask;
+    const int64_t begin = ms_now();
+    busy_ms = 5000;
+    CHECK(ruya_roms_started("snes", &ask) == 0, "started");
+    end(ask, -ENOENT, "5 s of work in each round");
+    busy_ms = 0;
+    CHECK(ms_now() - begin < 12000, "8 s took %d ms", (int)(ms_now() - begin));
+}
+
 static void the_player_never_answers(void)
 {
     ruya_roms_ask *ask;
@@ -1436,7 +1504,8 @@ static const struct test {
 } tests[] = {
 #define TEST(name) {#name, name, 1}
     {"frozen", frozen, 1}, /* the longest first */
-    TEST(no_answer), TEST(busy_for_ever), TEST(frozen_time_does_not_count), TEST(the_service_stays_away), TEST(started_never),
+    TEST(no_answer), TEST(busy_for_ever), TEST(frozen_time_does_not_count), TEST(frozen_anywhere), TEST(late_is_not_frozen),
+    TEST(the_service_stays_away), TEST(started_never),
     TEST(freed), TEST(words_of_list), TEST(words_of_request), TEST(words_of_open), TEST(words_of_the_answer),
     TEST(busy_then_ok), TEST(pace), TEST(without_libsystemd), TEST(without_a_bus), TEST(a_bus_that_hangs_up), TEST(in_a_plugin), {"without_the_service", without_the_service, 0},
     {"the_service_comes", the_service_comes, 0}, TEST(restart_in_the_list), TEST(restart_in_the_question),
@@ -1466,7 +1535,7 @@ static void run_test(const struct test *test, const char *in)
     alarm(LONGEST_S);
     door = start_door(folder, test->come);
     test->run();
-    CHECK(rom_fds() == 0, "%d fds of ROMs are left", rom_fds());
+    ROM_FDS(0);
     CHECK(folders() == 0, "%d folders are left", folders());
     exit(failed != 0);
 }

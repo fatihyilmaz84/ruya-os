@@ -80,6 +80,12 @@
 //!     keep <n> <game>           -> reply <n> <status> <job>        (Keep)
 //!     set-kept <n> <version> <true|false> -> reply <n> <status> <job>  (SetKept)
 //!
+//! Who is playing (Players, RUY-2362; a record that is not exactly the contract's keys, says that somebody
+//! shares who they are or names a profile of the scenario is an error):
+//!
+//!     players <n>               -> reply <n> <status> <slot>:<away>:<rrggbb>:<name>|...  (GetPlayers; a name's
+//!                                  spaces as `_`)
+//!
 //! A list of ids or names is joined with `|`, `-` when empty. [`Peer`] is the runner's side.
 
 use ruya_bus::call::error_name;
@@ -97,6 +103,7 @@ use ruya_jobs::record::ROM_MOVE;
 use ruya_platform::dbus::{BUS_NAME, OBJECT_PATH};
 use ruya_platform::lifecycle::INTERFACE;
 use ruya_platform::mock::APP_ENV;
+use ruya_platform::players::{INTERFACE as PLAYERS, PLAYER_KEYS};
 use ruya_platform::roms::INTERFACE as ROMS;
 use ruya_platform::roms_manage::INTERFACE as ROMS_MANAGE;
 use ruya_platform::saves_manage::INTERFACE as SAVES_MANAGE;
@@ -205,7 +212,7 @@ fn signal_line(n: usize, msg: &zbus::Message, me: &str) -> Option<String> {
     let header = msg.header();
     let interface = header.interface().map(|i| i.as_str().to_owned());
     if header.message_type() != zbus::message::Type::Signal
-        || !matches!(interface.as_deref(), Some(i) if [INTERFACE, ROMS, ROMS_MANAGE, SAVES_MANAGE].contains(&i))
+        || !matches!(interface.as_deref(), Some(i) if [INTERFACE, PLAYERS, ROMS, ROMS_MANAGE, SAVES_MANAGE].contains(&i))
     {
         return None;
     }
@@ -267,7 +274,7 @@ async fn open(n: usize, out: Out) -> zbus::Result<Connection> {
         .unique_name()
         .map(|u| u.as_str().to_owned())
         .unwrap_or_default();
-    // Every signal of the door's object: `signal_line` keeps Lifecycle's and Roms'.
+    // Every signal of the door's object: `signal_line` keeps those of its public interfaces.
     let rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(BUS_NAME)
@@ -880,6 +887,37 @@ fn saves_words(
     Ok(joined(&records.iter().map(word).collect::<Vec<_>>()))
 }
 
+/// A Player record as `<slot>:<away>:<rrggbb>:<name>`, once it is what the contract says and no more.
+fn player_words(player: &Map<String, OwnedVariant>) -> Result<String, String> {
+    let bad = |why: &str| Err(format!("{why}:{player:?}"));
+    let keys: Map<&str, String> = player
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.value_signature().to_string()))
+        .collect();
+    let want = PLAYER_KEYS.iter().map(|(k, s)| (*k, (*s).to_owned()));
+    if keys != want.collect() {
+        return bad("not-the-contracts-keys");
+    }
+    let shares = flag(player, "shared") != "false"
+        || !text_of(player, "id").is_empty()
+        || !text_of(player, "avatar").is_empty();
+    if shares
+        || ["p1", "p2", "p3"]
+            .iter()
+            .any(|p| format!("{player:?}").contains(p))
+    {
+        return bad("says-who-it-is");
+    }
+    let number = |key: &str| u32::try_from(&*player[key]).unwrap_or(u32::MAX);
+    Ok(format!(
+        "{}:{}:{:06x}:{}",
+        number("slot"),
+        flag(player, "away"),
+        number("color"),
+        text_of(player, "name").replace(' ', "_")
+    ))
+}
+
 /// The SavesManage commands (module doc): the reply line's words after `reply`/`error`.
 async fn saves_command(conn: &Connection, words: &[&str]) -> String {
     let page = |offset: &str, limit: &str| {
@@ -998,6 +1036,26 @@ pub fn serve() -> ExitCode {
                 };
                 let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));
                 say(&out, &format!("{kind} {} {rest}", n.unwrap_or(usize::MAX)));
+            }
+            ["players", n] => {
+                let conn = n.parse::<usize>().ok().and_then(|n| conns.get(n));
+                let reply = match conn.and_then(Option::as_ref) {
+                    Some(c) => futures_lite::future::block_on(door_call(
+                        c,
+                        PLAYERS,
+                        "GetPlayers",
+                        &(),
+                        |m| {
+                            let (status, players): (String, Records) = body(m)?;
+                            let words: Result<Vec<String>, String> =
+                                players.iter().map(player_words).collect();
+                            Ok(format!("{status} {}", joined(&words?)))
+                        },
+                    )),
+                    None => "error no-such-connection".into(),
+                };
+                let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));
+                say(&out, &format!("{kind} {n} {rest}"));
             }
             [command, n, ..] if SAVES_COMMANDS.contains(command) => {
                 let n = n.parse::<usize>().ok();
