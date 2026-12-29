@@ -72,6 +72,7 @@ Item {
         function cleanup() {
             Profiles.mockHoldTries(false)
             IdleClock.noteInput()
+            Thermal.mockSet("mock:cpu", "cpu", 50, "normal")
             Display.setUiScale(0)
             DeviceSettings.language = "en"
             DeviceSettings.theme = "dreamglass"
@@ -156,11 +157,11 @@ Item {
             compare(pad().entered, "", where + ": the digits on the pad")
             compare(pad().firstEntry, "", where + ": the first entry")
         }
-        function backOnSheet(where) {
+        function backOnSheet(where, focused) {
             verify(sheet().shown && sheet().cardShown, where + ": the popup is back")
             verify(!pad().shown, where + ": no pad")
             compare(sheet().flow.step, "idle")
-            tryVerify(() => accept().activeFocus, 1000, where + ": the focus is on Create profile")
+            tryVerify(() => find(focused ?? "formAccept").activeFocus, 1000, where + ": the focus is on " + (focused ?? "Create profile"))
             compare(find("rowNewName").value, "Mira")
             verify(find("rowNewPin").checked)
             noPinIsLeft(where)
@@ -191,9 +192,60 @@ Item {
                 Profiles.mockAnswerTry(request)
                 tryCompare(createSpy, "count", 1)
                 compare(createSpy.signalArguments[0][0], "ok")
-                backOnSheet("after the late answer")
                 compare(toasts(), [], "an abandoned create says nothing")
+                verify(sheet().shown && accept().activeFocus)
+                noPinIsLeft("after the late answer")
+                compare(find("rowNewName").value, "Not set", "Mira is there now: the draft was hers")
+                compare(find("rowNewPin").checked, false)
             }
+        }
+
+        // The answer to a create that was given up clears the draft only when it made the profile and the draft is still its own.
+        function test_a_late_answer_leaves_another_draft_alone_data() {
+            return [{ tag: "refused", status: "failed", name: "Mira" }, { tag: "another name", status: "", name: "Miral" }]
+        }
+        function test_a_late_answer_leaves_another_draft_alone(data) {
+            if (data.status)
+                Profiles.mockFailGuests("createProfile", data.status, 1)
+            goTo("creating")
+            const request = sheet().flow.request
+            IdleClock.saverStarted()
+            backOnSheet("the saver")
+            if (data.name !== "Mira") {
+                keyClick(Qt.Key_Up)
+                keyClick(Qt.Key_Up)
+                keyClick(Qt.Key_Return)
+                keyClick("l")
+                keyClick(Qt.Key_Return)
+            }
+            Profiles.mockAnswerTry(request)
+            tryCompare(createSpy, "count", 1)
+            compare(createSpy.signalArguments[0][0], data.status || "ok")
+            compare(find("rowNewName").value, data.name)
+            verify(find("rowNewPin").checked)
+            compare(line(), "")
+        }
+
+        // A notice lies over everything and keeps the keys, whatever closes under it; then they are the popup's.
+        function test_the_saver_under_a_notice_moves_no_focus_data() { return stepRows() }
+        function test_the_saver_under_a_notice_moves_no_focus(data) {
+            goTo(data.step)
+            const request = sheet().flow.request
+            Thermal.mockSet("mock:cpu", "cpu", 96, "critical")
+            const ok = find("thermalNoticeOk")
+            tryVerify(() => ok.activeFocus, 2000)
+            IdleClock.saverStarted()
+            verify(!pad().shown)
+            noPinIsLeft("under the notice")
+            wait(50)
+            verify(ok.activeFocus, "the notice keeps the focus")
+            if (request > 0) {
+                Profiles.mockAnswerTry(request)
+                tryCompare(createSpy, "count", 1)
+                verify(ok.activeFocus)
+            }
+            keyClick(Qt.Key_Return)
+            tryVerify(() => accept().activeFocus, 2000, "back on the popup, on Create profile: " + Window.activeFocusItem)
         }
 
         function test_a_late_wrong_pin_opens_no_pad_under_the_screen_saver() {
@@ -280,11 +332,12 @@ Item {
             Profiles.mockFailGuests("createProfile", data.status, 1)
             typePin("4")
             tryCompare(createSpy, "count", 1)
-            backOnSheet(data.tag)
+            backOnSheet(data.tag, data.status === "name-taken" ? "rowNewName" : "formAccept")
             compare(line(), data.line)
+            verify(find("formLineGlyph").visible)
             compare(toasts(), [])
             // The line stays until something is done about it.
-            keyClick(Qt.Key_Up)
+            keyClick(data.status === "name-taken" ? Qt.Key_Down : Qt.Key_Up)
             compare(line(), data.line)
             keyClick(Qt.Key_Return)             // the switch
             compare(line(), "")
@@ -299,7 +352,7 @@ Item {
             typePin("1234")
             tryCompare(createSpy, "count", 1)
             compare(line(), "Someone here is already called ada.")
-            verify(accept().activeFocus)
+            verify(find("rowNewName").activeFocus, "the name is what to change")
             compare(Profiles.profiles.length, 3)
         }
 
@@ -374,6 +427,22 @@ Item {
             compare(createSpy.count, 0)
         }
 
+        function test_that_countdown_comes_after_a_new_pin_too() {
+            for (let i = 0; i < 5; ++i)
+                Profiles.switchTo("p1", "0000")
+            openSheet()
+            typeName("Mira")
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            typePin("2580")
+            verify(!pad().locked)
+            typePin("2580")
+            compare(part("pinTitle").text, "Player One, enter your PIN")
+            tryVerify(() => pad().locked, 1000)
+            compare(createSpy.count, 0)
+        }
+
         // The power card opens over anything; what comes meanwhile takes no keys from it.
         function test_a_wrong_pin_under_the_power_card_takes_no_keys() {
             goTo("admin")
@@ -402,7 +471,8 @@ Item {
             goTo("creating")
             verify(sheet().busy)
             compare(accept().text, "Creating…")
-            verify(accept().dimmed && find("formCancel").dimmed)
+            verify(accept().busy && !accept().dimmed, "the label that says it stays at full contrast")
+            verify(find("formCancel").dimmed)
             compare(find("formRows").opacity, Theme.disabledOpacity)
             verify(accept().activeFocus)
             compare(tc.shell.hintList, [])
@@ -441,7 +511,7 @@ Item {
             compare(toasts(), [])
             Profiles.mockAnswerTry(mine)
             tryCompare(createSpy, "count", 2)
-            backOnSheet("its own answer")
+            backOnSheet("its own answer", "rowNewName")
             compare(line(), "Someone here is already called Mira.")
         }
 
@@ -542,8 +612,10 @@ Item {
             compare(verbs(), ["accept", "back"], "only A tells why")
             const place = () => ["formAccept", "formCard", "rowNewPin"].map(n => find(n).mapToItem(tc.shell, 0, 0).y + find(n).height)
             const before = place()
+            verify(!find("formLineGlyph").visible)
             keyClick(Qt.Key_Return)
             compare(line(), "Enter a name first.")
+            verify(find("formLineGlyph").visible, "the glyph comes with it")
             compare(place(), before)
             verify(accept().activeFocus && !pad().shown)
             compare(verbs(), ["back"], "the reason stands there now")
@@ -640,6 +712,8 @@ Item {
             }
             const rowsPane = find("formRows")
             checkSheet("Name", top, bottom)
+            for (const name of ["rowNewName", "rowNewPin"])
+                tryVerify(() => isWhole(find(name), rowsPane.viewport), 1000, name + " is in view from the start")
             for (const name of ["rowNewName", "rowNewPin"]) {
                 const row = find(name)
                 verify(row.activeFocus)
@@ -650,13 +724,33 @@ Item {
             checkSheet("the buttons", top, bottom)
         }
 
+        // A long name is cut, never the sentence.
+        function test_the_taken_name_leaves_the_sentence_whole_data() {
+            const rows = []
+            for (const lang of ["en", "tr"])
+                for (const r of sizes())
+                    rows.push(Object.assign({}, r, { tag: lang + ", " + r.tag, lang: lang }))
+            return rows
+        }
+        function test_the_taken_name_leaves_the_sentence_whole(data) {
+            resize(data.h, data.size)
+            DeviceSettings.overscan = data.edge
+            DeviceSettings.language = data.lang
+            openSheet()
+            sheet().line = ProfileStatus.describeCreate("name-taken", 0, 0, "Mehmet Ali Yilmaz-Kucukoglu De")
+            compare(find("formLine").truncated, false, line())
+            sheet().line = ProfileStatus.describeCreate("name-taken", 0, 0, "Mehmet Ali Yilmaz-Kucukoglu Demir")
+            verify(line().includes("Mehmet Ali Yilmaz-Kucukoglu D…"), line())
+            compare(find("formLine").truncated, false, line())
+        }
+
         // ---- screenshots ----
 
         function shoot(name) {
             wait(600)
             grabImage(tc.shell).save(shotsDir + "/40-add-profile-" + name + ".png")
         }
-        // Every step at one size; `few`: the sheet, the keyboard and a pad only.
+        // Every step at one size; `few`: the sheet without and with the reason, the keyboard, filled in and a pad only.
         function shootSteps(tag, few) {
             openSheet()
             clearToasts()
@@ -664,8 +758,7 @@ Item {
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
-            if (!few)
-                shoot("2-no-name-" + tag)
+            shoot("2-no-name-" + tag)
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Return)
@@ -695,6 +788,15 @@ Item {
             typePin("1234")
             tryVerify(() => line() !== "", 2000)
             shoot("10-error-" + tag)
+            Profiles.mockFailGuests("createProfile", "name-taken", 1)
+            keyClick(Qt.Key_Return)
+            typePin("2580")
+            typePin("2580")
+            typePin("1234")
+            tryVerify(() => find("rowNewName").activeFocus, 2000)
+            shoot("13-taken-" + tag)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             typePin("2580")
             typePin("2580")
@@ -704,6 +806,17 @@ Item {
             Profiles.mockAnswerTry(sheet().flow.request)
             tryVerify(() => !sheet().shown, 2000)
             shoot("12-done-" + tag)
+            for (let i = 0; i < 5; ++i)
+                Profiles.switchTo("p1", "0000")
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Return)
+            for (const ch of "Deniz")
+                keyClick(ch)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => pad().locked, 2000)
+            shoot("14-lockout-" + tag)
         }
         function shots(lang, h, size, theme, few) {
             if (!shotsDir)

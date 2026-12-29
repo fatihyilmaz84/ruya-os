@@ -27,9 +27,13 @@ QtObject {
     property string name
     property string newPin
     property int request: 0             // the CreateProfile whose answer is awaited; 0: none
+    // The one given up under the screen saver, while its answer may still come, and its name.
+    property int givenUp: 0
+    property string givenUpName
 
     signal finished(string status, int attemptsLeft, int retryAfterSecs)
     signal aborted()
+    signal madeLate(string name)        // the profile that was given up was made after all
 
     // `admin`: the signed-in admin's profile.
     function start(admin, name, usePin) {
@@ -89,13 +93,25 @@ QtObject {
     property Connections idleEvents: Connections {
         target: IdleClock
 
-        function onSaverStarted() { flow.abandon() }
+        function onSaverStarted() {
+            if (flow.request !== 0) {
+                flow.givenUp = flow.request
+                flow.givenUpName = flow.name
+            }
+            flow.abandon()
+        }
     }
 
     property Connections serviceEvents: Connections {
         target: Profiles
 
         function onCreateFinished(status, id, attemptsLeft, retryAfterSecs, requestId) {
+            if (flow.givenUp !== 0 && requestId === flow.givenUp) {
+                flow.givenUp = 0
+                if (status === "ok")
+                    flow.madeLate(flow.givenUpName)
+                return
+            }
             if (requestId !== flow.request)
                 return
             flow.request = 0

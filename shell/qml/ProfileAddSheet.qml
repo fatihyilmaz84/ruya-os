@@ -47,6 +47,7 @@ FormSheet {
         clearForm()
         close()
         addFlow.abandon()
+        addFlow.givenUp = 0
         if (pinPad.shown)
             pinPad.close()
         if (nameEntry.shown)
@@ -57,7 +58,12 @@ FormSheet {
         id: addFlow
         pad: pinPad
         canAsk: sheet.activeFocus
-        onAborted: if (sheet.shown) sheet.focusAccept()
+        onAborted: sheet.focusAccept()
+        // The draft was that profile's, unless another name stands there by now or its creation is under way again.
+        onMadeLate: name => {
+            if (!addFlow.active && sheet.newName === name)
+                sheet.clearForm()
+        }
         onFinished: (status, attemptsLeft, retryAfterSecs) => {
             if (status === "ok") {
                 const created = sheet.newName
@@ -66,6 +72,8 @@ FormSheet {
                 Notifications.showNamed(NamedToasts.profileCreated, created, "success")
             } else {
                 sheet.say(ProfileStatus.describeCreate(status, attemptsLeft, retryAfterSecs, sheet.newName))
+                if (status === "name-taken")
+                    sheet.focusRow(nameRow)
             }
         }
     }

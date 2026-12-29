@@ -9,16 +9,17 @@ import RuyaKit
 //   open(), close()  the focus goes to the first row, and back to the item that had it; closed() after either way out
 //   accepted()       the main button (`acceptText`). While `acceptDimmed` it says refused() instead: the owner writes the
 //                    reason in `line`
-//   line             one sentence in `errorText`; nothing moves when it comes or goes
-//   busy             the task runs: everything is dimmed, the main button says `busyText` and has the focus, no key does
-//                    anything. The owner ends it
+//   line             one sentence, an `error` glyph before it; nothing moves when they come or go
+//   busy             the task runs: everything but the title and the main button is dimmed, that says `busyText` and has the
+//                    focus, no key does anything. The owner ends it
 //   above            items over the sheet, filling the screen: the keyboard and the PIN pad of the task. They draw no scrim of
 //                    their own (`scrimShown: false`); the owner hides the sheet meanwhile with `cardShown`. A row in a hidden sheet
 //                    cannot take the focus, so the owner sends it back when they close: focusRow(row), focusAfter(row)
-//                    (the next row, or the main button) or focusAccept()
+//                    (the next row, or the main button) or focusAccept(). While something over the sheet has the focus (a
+//                    notice) they only say where it is when it comes back
 //
 // Back and Cancel close it at once and ask nothing: what was typed is the owner's to keep. Where the rows do not all fit
-// they scroll by whole rows; where not even one fits, the sheet is drawn in a smaller unit, `du`.
+// they scroll by whole rows, at least two in view; where two do not fit, the sheet is drawn in a smaller unit, `du`.
 FocusScope {
     id: sheet
 
@@ -55,14 +56,16 @@ FocusScope {
 
     // ---- geometry (design px times du) ----
     readonly property real lineHeight: 30               // token-ok: component-local, 04 §5.15
+    readonly property real lineGlyph: 28                // token-ok: component-local, 04 §5.15
+    readonly property int leastRows: 2
     readonly property real titleHeight: Theme.typeTitle * Theme.lineFactor
     readonly property real chrome: 2 * Theme.spaceXl + titleHeight + Theme.spaceM + Theme.spaceS + lineHeight + Theme.spaceM + Theme.rowHeight
     readonly property real bandHeight: Math.max(0, Theme.bandBottom(height, u) - Theme.bandTop(height))
-    readonly property real du: u * Theme.bandFit(height, u, (chrome + Theme.rowHeight) * u)
+    readonly property real du: u * Theme.bandFit(height, u, (chrome + leastRows * Theme.rowHeight + (leastRows - 1) * Theme.spaceS) * u)
     readonly property real rowStep: (Theme.rowHeight + Theme.spaceS) * du
     readonly property real rowsRoom: bandHeight - chrome * du
     readonly property real rowsHeight: pane.naturalHeight <= rowsRoom + 0.5 ? pane.naturalHeight
-        : Math.max(1, Math.floor((rowsRoom + Theme.spaceS * du + 0.5) / rowStep)) * rowStep - Theme.spaceS * du
+        : Math.max(leastRows, Math.floor((rowsRoom + Theme.spaceS * du + 0.5) / rowStep)) * rowStep - Theme.spaceS * du
 
     Accessible.role: Accessible.Dialog
     Accessible.name: title
@@ -74,6 +77,7 @@ FocusScope {
         shown = true
         Sfx.open()
         pane.reflow()
+        forceActiveFocus()
         focusRow(pane.focusableRows()[0])
     }
 
@@ -93,7 +97,12 @@ FocusScope {
             focusAccept()
             return
         }
-        row.forceActiveFocus()
+        if (activeFocus) {
+            row.forceActiveFocus()
+        } else {
+            pane.focus = true
+            row.focus = true
+        }
         pane.ensureFocusedVisible()
     }
     function focusAfter(row) {
@@ -101,11 +110,14 @@ FocusScope {
         focusRow(list[list.indexOf(row) + 1])
     }
     function focusAccept() {
-        acceptButton.forceActiveFocus()
+        if (activeFocus)
+            acceptButton.forceActiveFocus()
+        else
+            acceptButton.focus = true
     }
 
     // The main button has the focus while the task runs, so no row gets a key.
-    onBusyChanged: if (busy && activeFocus) focusAccept()
+    onBusyChanged: if (busy) focusAccept()
 
     visible: shown || opacity > 0
     opacity: shown ? 1 : 0
@@ -160,12 +172,22 @@ FocusScope {
             onExitRequested: sheet.close()
         }
 
+        Icon {
+            objectName: "formLineGlyph"
+            x: titleText.x
+            anchors.verticalCenter: lineText.verticalCenter
+            visible: sheet.line !== ""
+            name: "error"
+            u: sheet.du
+            size: sheet.lineGlyph
+            color: Theme.errorText
+        }
         Text {
             id: lineText
             objectName: "formLine"
-            x: titleText.x
+            x: titleText.x + (sheet.lineGlyph + Theme.spaceS) * sheet.du
             y: pane.y + pane.height + Theme.spaceS * sheet.du
-            width: titleText.width
+            width: titleText.x + titleText.width - x
             height: sheet.lineHeight * sheet.du
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
@@ -173,7 +195,7 @@ FocusScope {
             Accessible.role: Accessible.StaticText
             Accessible.name: text
             text: sheet.line
-            color: Theme.errorText
+            color: Theme.text
             font.pixelSize: Theme.typeCaption * sheet.du
         }
 
@@ -189,10 +211,11 @@ FocusScope {
                 width: Math.ceil(Math.max(idleLabel.advanceWidth, busyLabel.advanceWidth)) + 2 * Theme.spaceXl * sheet.du
                 u: sheet.du
                 text: sheet.busy ? sheet.busyText : sheet.acceptText
-                dimmed: sheet.busy || sheet.acceptDimmed
-                answers: !sheet.busy && sheet.line === ""     // the hint bar keeps its A until `line` has the reason
+                busy: sheet.busy
+                dimmed: !sheet.busy && sheet.acceptDimmed
+                answers: sheet.line === ""     // the hint bar keeps its A until `line` has the reason
                 onAccepted: sheet.accepted()
-                onBlocked: if (!sheet.busy) sheet.refused()
+                onBlocked: sheet.refused()
             }
             SecondaryButton {
                 id: cancelButton

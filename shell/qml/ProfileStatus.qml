@@ -5,7 +5,7 @@ import QtQuick
 // Settings -> Profiles and the first-boot setup.
 QtObject {
     // The sentence of a status the player can act on; "" for `failed` and any status not listed.
-    // `name` is the name that was asked for: only "name-taken" says it.
+    // `name` is the name that was asked for: only "name-taken" says it, cut as a toast does, so the sentence stays whole.
     function known(status, attemptsLeft, retryAfterSecs, name) {
         switch (status) {
         case "wrong-pin":
@@ -20,7 +20,7 @@ QtObject {
         case "invalid":
             return qsTr("That isn't allowed. Check the name and the PIN (4 to 6 digits).")
         case "name-taken":
-            return name ? qsTr("Someone here is already called %1.").arg(name) : ""
+            return name ? qsTr("Someone here is already called %1.").arg(Notifications.named(name)) : ""
         case "not-allowed":
             return qsTr("Only an admin can do that.")
         default:

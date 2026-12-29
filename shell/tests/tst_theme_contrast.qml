@@ -319,12 +319,13 @@ Item {
                 }
             }
 
-            // The error line of a form sheet (04 §5.15): a GlassSheet's fill, blurred over the backdrop or opaque, and the
-            // tint of its GlassLayers. The blob overlap is held to 3:1, as every text on glass (04 §7).
-            for (let i = 0; i < all.length; ++i)
-                row(rows, "errorText on a glass sheet over backdrop " + i, t.errorText,
-                    ThemeMath.over(t.glassTint, ThemeMath.over(t.glassStrong, all[i])), i === all.length - 1 ? 3 : 4.5)
-            row(rows, "errorText on an opaque glass sheet", t.errorText, ThemeMath.over(t.glassTint, t.glassOpaque), 4.5)
+            // The line of a form sheet (04 §5.15), the `error` glyph in `errorText` and the sentence in `text`: on a
+            // GlassSheet's fill, blurred over the backdrop or opaque, and the tint of its GlassLayers.
+            const sheets = all.map((s, i) => ["over backdrop " + i, ThemeMath.over(t.glassStrong, s)]).concat([["that is opaque", t.glassOpaque]])
+            for (const [where, fill] of sheets) {
+                row(rows, "text on a glass sheet " + where, t.text, ThemeMath.over(t.glassTint, fill), 4.5)
+                row(rows, "errorText glyph on a glass sheet " + where, t.errorText, ThemeMath.over(t.glassTint, fill), 3)
+            }
 
             // A light theme claims any wallpaper: its glass text holds over pure white and black.
             if (t.lightness >= 0.5) {
@@ -335,7 +336,8 @@ Item {
                     row(rows, "text on glassStrong over " + ends[i][0], t.text, gs, 4.5)
                     row(rows, "ring on glass over " + ends[i][0], t.focusRing, g, 3)
                     row(rows, "text on glassTint over " + ends[i][0], t.text, ThemeMath.over(t.glassTint, ends[i][1]), 4.5)
-                    row(rows, "errorText on a glass sheet over " + ends[i][0], t.errorText, ThemeMath.over(t.glassTint, gs), 4.5)
+                    row(rows, "text on a glass sheet over " + ends[i][0], t.text, ThemeMath.over(t.glassTint, gs), 4.5)
+                    row(rows, "errorText glyph on a glass sheet over " + ends[i][0], t.errorText, ThemeMath.over(t.glassTint, gs), 3)
                 }
             }
             return rows
