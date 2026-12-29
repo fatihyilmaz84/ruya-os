@@ -3306,15 +3306,18 @@ impl<B: Backend> Router<B> {
         status
     }
 
-    /// Whose controls the pads of `player` have, seated or not, with the signed-in profile's games.
-    pub fn whose<'a>(&'a self, player: &'a str) -> Whose<'a> {
-        let guest = self.accounts.account(player).is_some_and(|a| a.guest);
-        Whose::seat(player, guest, &self.profile)
+    /// Whose controls the pads of `player` have, seated or not, with the signed-in profile's games;
+    /// `None` when it is no profile account. One account lookup.
+    pub fn whose<'a>(&'a self, player: &'a str) -> Option<Whose<'a>> {
+        let account = Some(player)
+            .filter(|p| valid_profile_id(p))
+            .and_then(|p| self.accounts.account(p))?;
+        Some(Whose::seat(player, account.guest, &self.profile))
     }
 
     /// `Input1.GetEffectiveProfile`: what applies to a connected pad (`device_id`, or "" for a pad that
     /// no `match` names) in the game `item` of `app_id`; `item` "" is what a game of that app stands
-    /// on, both "" all games.
+    /// on, both "" all games. "failed" only while the profiles it needs are not read.
     pub fn effective_profile(
         &self,
         profile: &str,
@@ -3322,9 +3325,9 @@ impl<B: Backend> Router<B> {
         app_id: &str,
         item: &str,
     ) -> (Status, String, Vec<String>) {
-        if !self.console_ok(profile) {
+        let Some(whose) = self.whose(profile) else {
             return (Status::UnknownProfile, String::new(), Vec::new());
-        }
+        };
         let app_ok = app_id.is_empty() || valid_session_app_id(app_id);
         let Some(running) = Running::of(app_id, item).filter(|_| app_ok) else {
             return (Status::Invalid, String::new(), Vec::new());
@@ -3342,8 +3345,7 @@ impl<B: Backend> Router<B> {
         let out = if is_kit_app(app_id) {
             self.book.effective_default(profile)
         } else {
-            self.book
-                .effective(self.whose(profile), &running, &family, device_id)
+            self.book.effective(whose, &running, &family, device_id)
         };
         match out {
             Ok((json, chain)) => (Status::Ok, json, chain),

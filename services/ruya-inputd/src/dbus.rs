@@ -200,6 +200,28 @@ impl Shared {
         }
     }
 
+    /// `GetEffectiveProfile`: at once when the profiles it needs are read, with one account lookup;
+    /// else after their reads.
+    async fn effective_profile(
+        &self,
+        profile: &str,
+        device_id: &str,
+        app_id: &str,
+        item: &str,
+    ) -> (Status, String, Vec<String>) {
+        let ask = |r: &mut SharedRouter| r.effective_profile(profile, device_id, app_id, item);
+        let answer = self.with(ask);
+        if answer.0 != Status::Failed {
+            return answer;
+        }
+        // A guest's answer needs the signed-in profile's controls of the game too.
+        let lead = self.with(|r| r.whose(profile)?.guest_of.map(str::to_owned));
+        if let Some(lead) = lead {
+            self.with_profiles(&lead, |_| ()).await;
+        }
+        self.with_profiles(profile, ask).await
+    }
+
     /// The console profiles of the players that have a directory of controller profiles. The
     /// directory is looked at without the router's lock.
     async fn player_consoles(&self) -> Result<Vec<String>, Status> {
@@ -607,18 +629,9 @@ impl InputIface {
         app_id: &str,
         item: &str,
     ) -> (String, String, Vec<String>) {
-        // A guest's answer needs the signed-in profile's controls of the game too.
-        let lead = self
-            .shared
-            .with(|r| r.whose(profile).guest_of.map(str::to_owned));
-        if let Some(lead) = lead {
-            self.shared.with_profiles(&lead, |_| ()).await;
-        }
         let (status, json, chain) = self
             .shared
-            .with_profiles(profile, |r| {
-                r.effective_profile(profile, device_id, app_id, item)
-            })
+            .effective_profile(profile, device_id, app_id, item)
             .await;
         (status.as_str().to_owned(), json, chain)
     }
@@ -1107,7 +1120,7 @@ mod reading_tests {
     //! The controller profiles are read on a thread of their own (RUY-2480), over storage that
     //! answers when the test says so.
     use super::*;
-    use crate::accounts::FixedAccounts;
+    use crate::accounts::{Account, Accounts};
     use crate::book::{Book, Files, MemStore, ASSIGNMENTS, SETTINGS};
     use crate::pad::{PadButton, PadInput};
     use crate::routing::{NullBackend, PadInfo, PadKey};
@@ -1155,6 +1168,21 @@ mod reading_tests {
         }
     }
 
+    /// The player p1 and the guest g1, and how often anybody asked for one.
+    struct Counted(Arc<AtomicUsize>);
+
+    impl Accounts for Counted {
+        fn account(&self, profile: &str) -> Option<Account> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            let (uid, guest) = match profile {
+                "p1" => (1001, false),
+                "g1" => (1002, true),
+                _ => return None,
+            };
+            Some(Account { uid, guest })
+        }
+    }
+
     /// The service on slow storage where p1 has the profile "mine" for every pad and Confirm on East
     /// for the pad a, which is connected.
     struct Rig {
@@ -1162,6 +1190,7 @@ mod reading_tests {
         notices: async_channel::Receiver<Notice>,
         store: Arc<Slow>,
         go: mpsc::Sender<io::Result<()>>,
+        lookups: Arc<AtomicUsize>,
         pad: PadKey,
     }
 
@@ -1192,9 +1221,10 @@ mod reading_tests {
                 reads: AtomicUsize::new(0),
                 writes: AtomicUsize::new(0),
             });
+            let lookups = Arc::new(AtomicUsize::new(0));
             let mut router = Router::new(
                 Box::new(NullBackend) as DynBackend,
-                Box::new(FixedAccounts(vec![("p1".into(), 1001)])),
+                Box::new(Counted(lookups.clone())),
             );
             router.set_book(Book::new(store.clone()));
             let (shared, notices) = Shared::new(router);
@@ -1208,6 +1238,7 @@ mod reading_tests {
                 notices,
                 store,
                 go,
+                lookups,
                 pad,
             }
         }
@@ -1330,6 +1361,30 @@ mod reading_tests {
         rig.go.send(Ok(())).expect("the call's own");
         assert_eq!(answer(&list), ("ok".to_owned(), 2), "the built-ins alone");
         assert_eq!(rig.reads(), 2);
+    }
+
+    #[test]
+    fn what_applies_to_a_guest_waits_for_both_reads_and_then_takes_one_account_lookup() {
+        let rig = Rig::new();
+        assert_eq!(rig.sign_in(), Status::Ok);
+        let effective = || {
+            let iface = InputIface::new(rig.shared.clone());
+            started(move || {
+                futures_lite::future::block_on(iface.get_effective_profile("g1", "", STK, STK_ITEM))
+            })
+        };
+        let call = effective();
+        rig.wait_for(|rig| rig.shared.readers().iter().any(|(who, _)| who == "p1"));
+        rig.go.send(Ok(())).expect("p1's read");
+        rig.wait_for(|rig| rig.reads() == 2);
+        assert_eq!(call.try_recv(), Err(mpsc::TryRecvError::Empty), "g1's too");
+        rig.go.send(Ok(())).expect("g1's read");
+        let (status, _, chain) = answer(&call);
+        assert_eq!((status.as_str(), chain), ("ok", vec!["default".to_owned()]));
+
+        let before = rig.lookups.load(Ordering::SeqCst);
+        assert_eq!(answer(&effective()).0, "ok");
+        assert_eq!(rig.lookups.load(Ordering::SeqCst), before + 1);
     }
 
     #[test]
