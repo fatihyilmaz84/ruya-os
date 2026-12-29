@@ -711,6 +711,7 @@ Item {
             resize(h, size)
             DeviceSettings.language = lang
             DeviceSettings.theme = theme
+            tryCompare(Theme, "mix", 1, 3000)           // the sheet keeps the backdrop of its opening
             shootSteps(lang + "-" + h + "p-" + size + (theme === "daylight" ? "-daylight" : ""), few)
         }
         function test_zz_screenshots_en() { shots("en", 1080, 100, "dreamglass", false) }
