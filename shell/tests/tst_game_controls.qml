@@ -396,7 +396,7 @@ Item {
             GameControls.resetAll()
             compare(calls("ForgetItemControls").length, 0, "the save ends first")
             verify(!GameControls.setTarget("r1", "north"), "nothing is edited meanwhile")
-            GameControls.show(xbox)                     // it runs whatever is shown
+            GameControls.show(pro)                      // it runs whatever is shown
             Input.mockHoldSaves(false)
             settled()
             compare(calls("ForgetItemControls").length, 1)
