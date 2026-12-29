@@ -2911,7 +2911,7 @@ Bu geri alınamaz.</translation>
         <location line="-350"/>
         <location line="+355"/>
         <source>No room for more controls</source>
-        <translation>Daha fazla kontrol ayarı için yer yok</translation>
+        <translation>Kontroller için yer kalmadı</translation>
     </message>
     <message>
         <location line="-763"/>

@@ -50,6 +50,7 @@ Item {
         function cleanup() {
             Input.mockResetProfiles()
             DeviceSettings.language = "en"
+            DeviceSettings.theme = "dreamglass"
             Display.setUiScale(100)
             host.width = 1280
             host.height = 720
@@ -490,6 +491,22 @@ Item {
             compare(row().value, data.app ? "Same as DuckStation" : "Same as all games")
         }
 
+        // ---- a full store ------------------------------------------------------------------------------
+
+        function test_the_title_of_a_full_store_is_whole_data() {
+            return [{ tag: "en", title: "No room for more controls" }, { tag: "tr", title: "Kontroller için yer kalmadı" }]
+        }
+        function test_the_title_of_a_full_store_is_whole(data) {
+            DeviceSettings.language = data.tag
+            start()
+            GameControls.showRefusedToast(GameControls.padKey, "full")
+            tryVerify(() => find("toastText") !== null, 2000)
+            const title = find("toastText")
+            tryCompare(title, "text", data.title)
+            tryVerify(() => title.width > 0)
+            verify(title.implicitWidth <= title.width + 0.5 && !title.truncated, title.implicitWidth + " in " + title.width)
+        }
+
         // ---- the cost ----------------------------------------------------------------------------------
 
         function test_forty_games_with_controls_cost_no_call_more() {
@@ -513,7 +530,9 @@ Item {
         function test_zz_screenshots_data() {
             return [{ tag: "en-1080", lang: "en", w: 1920, h: 1080, scale: 100 }, { tag: "tr-1080", lang: "tr", w: 1920, h: 1080, scale: 100 },
                     { tag: "en-720", lang: "en", w: 1280, h: 720, scale: 100 }, { tag: "tr-720", lang: "tr", w: 1280, h: 720, scale: 100 },
-                    { tag: "en-200", lang: "en", w: 1920, h: 1080, scale: 200 }, { tag: "tr-200", lang: "tr", w: 1920, h: 1080, scale: 200 }]
+                    { tag: "en-200", lang: "en", w: 1920, h: 1080, scale: 200 }, { tag: "tr-200", lang: "tr", w: 1920, h: 1080, scale: 200 },
+                    { tag: "daylight-en-1080", lang: "en", w: 1920, h: 1080, scale: 100, theme: "daylight" },
+                    { tag: "daylight-tr-200", lang: "tr", w: 1920, h: 1080, scale: 200, theme: "daylight" }]
         }
         function test_zz_screenshots(data) {
             if (!shotsDir)
@@ -539,8 +558,10 @@ Item {
             host.width = data.w
             host.height = data.h
             DeviceSettings.language = data.lang
+            DeviceSettings.theme = data.theme ?? "dreamglass"
             start()
             Display.setUiScale(data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
             Input.mockActiveInput(ds, "playstation")
             playWithDuck()
             openOptions(racer)
@@ -588,6 +609,9 @@ Item {
             openOptions(duck)
             openControls()
             shot("emulator")
+            given(duck, "pad", "device:" + pro, { mappings: [to("l1", "south")] })
+            tryVerify(() => find("otherPadNote").visible)
+            shot("emulator-other-pad")
             askReset("reset-app")
         }
     }
