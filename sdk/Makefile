@@ -70,12 +70,14 @@ $(B)/test-rom-set: tests/test-rom-set.c ruya-roms.c ruya-roms.h $(B)/ruya-bus.o
 $(B)/test-roms-path: tests/test-roms-path.c $(B)/libruya.a ruya-roms.h
 >$(CC) $(CFLAGS) -I. -o $@ $< $(B)/libruya.a
 
-# The door's test, on a private bus (dbus-daemon). SANITIZE=thread or address builds it with that sanitizer.
+# The tests of the parts that use the door, on a private bus (dbus-daemon). SANITIZE=thread or address builds them with
+# that sanitizer. tests/door-cases.h stands in for DOOR_CALLS.
 SANITIZE =
-ROMS_CALLS = dlopen poll clock_gettime read fstat
-ROMS_FLAGS = $(CFLAGS) -I. -U_FORTIFY_SOURCE $(SANITIZE:%=-fsanitize=%) $(ROMS_CALLS:%=-Wl$(comma)--wrap=%)
-$(B)/test-roms: tests/test-roms.c tests/fake-door.h tests/temp-folder.h ruya-roms.c ruya-roms.h ruya-bus.c ruya-bus.h | $(B) $(B)/roms-plugin.so
->$(CC) $(ROMS_FLAGS) -o $@ $(filter %.c,$^) -l:libsystemd.so.0
+DOOR_CALLS = dlopen poll clock_gettime read
+DOOR_FLAGS = $(CFLAGS) -I. -U_FORTIFY_SOURCE $(SANITIZE:%=-fsanitize=%) $(DOOR_CALLS:%=-Wl$(comma)--wrap=%)
+DOOR_TEST = tests/door-cases.h tests/fake-door.h tests/temp-folder.h ruya-bus.c ruya-bus.h
+$(B)/test-roms: tests/test-roms.c ruya-roms.c ruya-roms.h $(DOOR_TEST) | $(B) $(B)/roms-plugin.so
+>$(CC) $(DOOR_FLAGS) -Wl,--wrap=fstat -o $@ $(filter %.c,$^) -l:libsystemd.so.0
 
 # A game's plugin with its own copy, linked as a game would: without nodelete.
 $(B)/roms-plugin.so: ruya-roms.c ruya-roms.h ruya-bus.c ruya-bus.h | $(B)
