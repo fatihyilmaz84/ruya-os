@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check clean display display-clean duplicate-id frozen-adopt frozen-kill kill restart security services-lost shutdown shutdown-verify sleep steam-pause
+# modes: check clean display display-clean duplicate-id frozen-adopt frozen-kill kill restart security services-lost shutdown shutdown-verify sleep steam-pause stop-save
 # signs-out: shutdown
 # needs: profile services-lost
 # Checks ruya-session (org.ruyaos.Session1, T-162) inside a running VM, as root. It builds a tiny
@@ -9,7 +9,7 @@
 # bus as ruya-shell. Copy and run (boot with plain smoke-test.ps1 -Keep):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-session-check.sh scripts/vm-session-probe.qml scripts/vm_pw_probe.py root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|frozen-kill|frozen-adopt|shutdown|shutdown-verify|sleep|security|services-lost|display|display-clean|duplicate-id|clean|steam-pause]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|frozen-kill|frozen-adopt|shutdown|shutdown-verify|sleep|security|services-lost|display|display-clean|duplicate-id|clean|steam-pause|stop-save]
 # `frozen-kill` (ADR-052, RUY-1551) launches the sleeper as a profile that is not signed in (it locks the console when
 # that profile is, and signs it in again at the end), waits until ruya-session froze it, SIGKILLs its scopes and
 # checks that the run ends: AppExited "killed" within 10 s, no FrozenChanged(false) before it, ListRunning without it,
@@ -87,6 +87,18 @@
 # STEAM_PAUSE_SECS (default 120). PASS: the game's scope has cgroup.events frozen 1, every other Steam
 # scope and the Steam unit frozen 0 and no disconnect line in Steam's connection_log; after Resume
 # (Return on the focused card) all frozen 0. Exit 2 when Steam or its game is not running.
+# `stop-save` (RUY-2491) proves that a stop leaves a game its connections until it has quit. Three test games
+# (vm-stop-save-client.py; vm-x11-client.py and vm-platform-probe.py are needed too, all next to this script) run a copy
+# of the guest's python3: one saves only on SIGTERM, 1.5 s after it, and holds a libdbus connection with the default
+# that ends it when the bus goes; one does the same with an X11 connection; one ignores SIGTERM. PASS: the save is kept
+# 10 of 10 times, 3 of 3 when frozen before the Stop and 3 of 3 in X11 mode; every proxy in the app's scopes ignores
+# SIGTERM; the game that ignores it keeps its bus and ends "killed" at the 30 s backstop, and at once on Session1.Kill;
+# nothing of the unit, a scope, a proxy or the X server is left each time; no SELinux denial names the proxy's file. For a
+# sandbox started through the Flatpak portal (a Steam game's way), with and without a cleared environment, it says
+# whether its proxy is ours too: a finding, not a failure. Runs on an image that has the change, or on an older one under
+# an overlay with /usr/bin/ruya-session, /usr/libexec/ruyaos/dbus-proxy (0755, restorecon) and
+# user.conf.d/50-ruyaos-flatpak.conf, after a restart of the VM. Without the change it fails. Needs a profile, like `kill`;
+# about 3 minutes.
 set -u
 # The ids of this check's fixture apps share one prefix that is not org.ruyaos.* (RUY-1642): that namespace is the image's
 # (ruya_flatpak::installation_for), so a fixture under it would be launched from the image installation. lint-vm-checks.ps1 enforces it.
@@ -111,6 +123,14 @@ stubborn=${fixture_ns}.TestStubborn
 saver=${fixture_ns}.TestSaver
 # RUY-2300: an app that runs in X11 mode (its only socket): its unit holds an X server, whose files are cleaned up after.
 x11_sleeper=${fixture_ns}.TestX11Sleeper
+# RUY-2491 (`stop-save`): games that save on their way out, on their own runtime with python3.
+save_rt=${fixture_ns}.TestSaveRuntime
+bus_saver=${fixture_ns}.TestBusSaver
+x11_saver=${fixture_ns}.TestX11Saver
+bus_stubborn=${fixture_ns}.TestBusStubborn
+bus_proxy="${SESSION_BUS_PROXY:-/usr/libexec/ruyaos/dbus-proxy}"
+cgroups="${SESSION_CGROUPS:-/sys/fs/cgroup}"   # (overridable for test-vm-checks.sh, as proc is)
+proc="${SESSION_PROC:-/proc}"
 # RUY-1644 (`duplicate-id`): the image's own app (image/flatpak/first-party) the /var fixture takes the id of, and the file
 # that names the installation's folder (ADR-048 A15.6; its Path= is ruya_flatpak's IMAGE_ROOT).
 image_app=org.ruyaos.RomManager
@@ -979,6 +999,136 @@ die_frozen_x11() {
     end_frozen_x11
 }
 # --- kill_frozen_x11 end
+# --- stop_save begin (test-vm-checks.sh sources these lines; `stop-save`, RUY-2491)
+# save_dir <app>: the app's data folder of $user, where its test game writes "started" and "saved".
+save_dir() { echo "$(getent passwd "$user" | cut -d: -f6)/.var/app/$1/data"; }
+# app_proxies <app>: "<pid> ignores" or "<pid> ends" (on SIGTERM: signal 15, so bit 14 of SigIgn) for each bus proxy in the scopes of
+# the app, once it is the real one (its shell has exec'd it).
+app_proxies() {
+    local muid pid ign
+    muid="$(id -u "$user")"
+    for pid in $(cat "$cgroups/user.slice/user-$muid.slice/user@$muid.service/app.slice/app-flatpak-$1-"*.scope/cgroup.procs 2>/dev/null); do
+        [ "$(cat "$proc/$pid/comm" 2>/dev/null)" = xdg-dbus-proxy ] || continue
+        ign="$(awk '$1 == "SigIgn:" { print $2 }' "$proc/$pid/status" 2>/dev/null)"
+        [ -n "$ign" ] || continue
+        [ "$(( (16#$ign >> 14) & 1 ))" = 1 ] && echo "$pid ignores" || echo "$pid ends"
+    done
+}
+# judge_proxies <app> <what>: the app has a bus proxy, and each one ignores SIGTERM.
+judge_proxies() {
+    local got
+    got="$(app_proxies "$1")"
+    [ -n "$got" ] || { bad "$2: no bus proxy in its scopes"; return 1; }
+    ! echo "$got" | grep -q "ends$" && ok "$2: its bus proxy ignores SIGTERM" \
+        || { bad "$2: SIGTERM ends its bus proxy ($(echo "$got" | tr '\n' ' '))"; return 1; }
+}
+# left_of <app> <instance>: what is left of a run that has ended, nothing when all is gone: its unit, a scope of the app
+# (a failed one too), a bus proxy in one, the folder of its X server.
+left_of() {
+    local state xdir
+    state="$(unit_state "$user" "$2")"
+    case "$state" in inactive|failed) ;; *) echo "its unit is $state" ;; esac
+    systemctl --user -M "$user@.host" list-units --all --plain --no-legend "app-flatpak-$1-*.scope" </dev/null 2>&1 | awk '/scope/ { print $1, $3 }'
+    app_proxies "$1" | sed 's/^/bus proxy /'
+    xdir="$run_user/$(id -u "$user")/ruya-x11/$1"
+    [ ! -e "$xdir" ] || echo "$xdir"
+}
+# start_game <app>: launches the test game and waits until it says that it is up and connected. Sets $inst.
+start_game() {
+    local out data
+    data="$(save_dir "$1")"
+    rm -f "$data/saved" "$data/started"
+    : > "$work/signals.log"
+    out="$(launch "$1" "$pid")"; inst="$(echo "$out" | unit_of)"
+    [ -n "$inst" ] || { bad "Launch of $1: $out"; return 1; }
+    wait_for 30 test -s "$data/started" || { bad "$1 did not start its game within 30 s"; kill_app "$inst" >/dev/null; return 1; }
+}
+# freeze_game: freezes $inst with the shell held (its sweep thaws a Freeze it did not ask for).
+freeze_game() {
+    held_shell=yes
+    systemctl kill -s STOP ruya-compositor@tty1
+    [ "$(freeze_app "$inst")" = 's "ok"' ] && [ "$(fstate "$user" "$inst")" = frozen ] || { bad "$inst could not be frozen"; return 1; }
+}
+# stop_saves <what> <app> <times> [frozen]: starts the game and stops it <times> times (frozen before the Stop); PASS when
+# it wrote its save each time and nothing was left of any run.
+stop_saves() {
+    local i kept=0 left="" one
+    for i in $(seq "$3"); do
+        start_game "$2" || return 1
+        [ "$i" != 1 ] || judge_proxies "$2" "$1"
+        [ "${4:-}" != frozen ] || freeze_game || { release_shell; kill_app "$inst" >/dev/null; return 1; }
+        one="$(stop_app "$inst")"
+        release_shell
+        [ "$one" = 's "ok"' ] || { bad "$1: Stop answered ${one:-nothing}"; kill_app "$inst" >/dev/null; return 1; }
+        wait_for 20 run_ended "$inst"
+        [ "$(cat "$(save_dir "$2")/saved" 2>/dev/null)" = saved ] && kept=$((kept + 1))
+        one="$(left_of "$2" "$inst" | tr '\n' ';')"
+        [ -z "$one" ] || left="$left run $i: $one"
+    done
+    [ "$kept" = "$3" ] && ok "$1: the save was kept $kept of $3 times" || bad "$1: the save was kept only $kept of $3 times"
+    [ -z "$left" ] && ok "$1: nothing of its runs was left" || bad "$1: left after the end:$left"
+}
+run_ended() { grep -F '"member":"AppExited"' "$work/signals.log" | grep -q -F "\"$1\""; }
+exited_killed() { grep -F '"member":"AppExited"' "$work/signals.log" | grep -F "\"$1\"" | grep -q '"killed"'; }
+# stop_stubborn <what> <least s> <most s> [kill]: Stops the game that ignores SIGTERM. 3 s later it must still run (its bus
+# is there: without it libdbus would have ended it); it ends "killed" between <least> and <most> s after the Stop, or
+# after the Kill sent then, and nothing is left.
+stop_stubborn() {
+    local t0 secs="" left out
+    start_game "$bus_stubborn" || return 1
+    out="$(stop_app "$inst")"
+    [ "$out" = 's "ok"' ] || { bad "$1: Stop answered ${out:-nothing}"; kill_app "$inst" >/dev/null; return 1; }
+    t0="$(date +%s)"
+    sleep 3
+    [ -n "$(app_proxies "$bus_stubborn")" ] && pgrep -u "$user" -f "vm-stop-save-client.py stubborn" >/dev/null \
+        && ok "$1: 3 s after the Stop it runs on, with its bus" || bad "$1: it ended on the Stop, or lost its bus"
+    if [ "${4:-}" = kill ]; then
+        t0="$(date +%s)"
+        out="$(kill_app "$inst")"
+        [ "$out" = 's "ok"' ] || bad "$1: Kill answered ${out:-nothing}"
+    fi
+    wait_for 45 exited_killed "$inst" && secs="$(( $(date +%s) - t0 ))"
+    judge_secs "$1: AppExited killed" "$secs" "$2" "$3"
+    left="$(left_of "$bus_stubborn" "$inst" | tr '\n' ';')"
+    [ -z "$left" ] && ok "$1: nothing of it was left" || bad "$1: left after the end: $left"
+}
+# portal_proxy <flags> <what>: the running $bus_saver starts a second sandbox through the Flatpak portal (Spawn with <flags>:
+# 1 is a cleared environment), over its own session bus. Says whether that sandbox's proxy ignores SIGTERM.
+portal_proxy() {
+    local before out new apid addr
+    before="$(app_proxies "$bus_saver")"
+    apid="$(FP_PROC="$proc" fp_app_pid "$(fp_instance_dir "$run_user/$(id -u "$user")" "$bus_saver")")"
+    addr="$(tr '\0' '\n' < "$proc/${apid:-0}/environ" 2>/dev/null | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=unix:path=\([^,;]*\).*/\1/p' | head -1)"
+    [ -n "$addr" ] || { bad "portal, $2: no session bus of the running game"; return 1; }
+    out="$(runuser -u "$user" -- python3 -I "$save_helpers/vm-platform-probe.py" spawn "$proc/$apid/root$addr" "$1" sleep 60 2>&1)"
+    case "$out" in "spawn "[0-9]*) ;; *) bad "portal, $2: Spawn answered '$out'"; return 1 ;; esac
+    wait_for 10 more_proxies "$(echo "$before" | grep -c .)"
+    new="$(app_proxies "$bus_saver" | grep -vxF "${before:--}")"
+    case "$new" in
+        "") echo "RESULT: portal, $2: the second sandbox has no bus proxy of its own" ;;
+        *ends*) echo "RESULT: portal, $2: SIGTERM ends the second sandbox's proxy: the variable does not arrive there" ;;
+        *) echo "RESULT: portal, $2: the second sandbox's proxy ignores SIGTERM" ;;
+    esac
+}
+more_proxies() { [ "$(app_proxies "$bus_saver" | grep -c .)" -gt "$1" ]; }
+# --- stop_save end
+# build_save_repo: the runtime with python3 and libdbus, and the three games on it.
+build_save_repo() {
+    local rt="$save_rt" spec id mode sockets
+    . "$here/lib/vm-flatpak-rt.sh" || return 1
+    rt_init "$work" && rt_add_program /usr/bin/sleep && rt_add_library /usr/lib64/libdbus-1.so.3 && rt_add_python && rt_export || return 1
+    for spec in "$bus_saver bus" "$x11_saver x11" "$bus_stubborn stubborn"; do
+        id="${spec% *}"; mode="${spec#* }"
+        mkdir -p "$work/$id/files/bin" "$work/$id/files/share" "$work/$id/var"
+        cp "$here/vm-stop-save-client.py" "$here/vm-x11-client.py" "$work/$id/files/share/" || return 1
+        printf '#!/bin/sh\nexec /usr/bin/python3 -I /app/share/vm-stop-save-client.py %s\n' "$mode" > "$work/$id/files/bin/run"
+        chmod 755 "$work/$id/files/bin/run"
+        printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=run\n' "$id" "$rt" "$rt" > "$work/$id/metadata"
+        sockets=(); [ "$mode" != x11 ] || sockets=(--socket=x11)
+        flatpak build-finish --command=run "${sockets[@]}" "$work/$id" >/dev/null 2>&1 || return 1
+        flatpak build-export "$work/repo" "$work/$id" stable >/dev/null 2>&1 || return 1
+    done
+}
 # restart_adopting <instance> (ADR-052, RUY-1838): restarts ruya-session while the frozen run is there, waits (60 s)
 # until the new one lists it, and judges that it adopted the run as it was: listed frozen, its unit frozen still.
 restart_adopting() {
@@ -1926,8 +2076,47 @@ duplicate-id)
     flatpak info --installation=ruyaos "$image_app" >/dev/null 2>&1 && ok "the image's copy of $image_app is still there" || bad "$image_app is gone from the image's installation"
     rm -rf "$work"
     ;;
+stop-save)
+    for f in vm-stop-save-client.py vm-x11-client.py vm-platform-probe.py vm-roms-probe.py vm_dbus.py; do
+        [ -f "$here/$f" ] || { bad "$here/$f is missing: copy it next to this script"; exit 1; }
+    done
+    echo "--- the bus proxy of the image (RUY-2491)"
+    last_profile
+    since="$(date +%s)"
+    [ -x "$bus_proxy" ] && ok "$bus_proxy is there and executable" || bad "no executable $bus_proxy: this image ends the bus with the game"
+    systemctl --user -M "$user@.host" show-environment </dev/null 2>&1 | grep -qxF "FLATPAK_DBUSPROXY=$bus_proxy" \
+        && ok "$user's user manager gives every start FLATPAK_DBUSPROXY=$bus_proxy" || bad "$user's user manager has no FLATPAK_DBUSPROXY=$bus_proxy"
+    build_save_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
+    flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" || { bad "remote-add"; exit 1; }
+    flatpak install --system -y --noninteractive --or-update "$remote" "$save_rt" "$bus_saver" "$x11_saver" "$bus_stubborn" >"$work/install.log" 2>&1 \
+        && ok "test games installed" || { tail -n 5 "$work/install.log"; bad "flatpak install of the test games failed"; exit 1; }
+    save_helpers="$(mktemp -d /var/tmp/ruya-stop-save.XXXXXX)" && chmod 755 "$save_helpers" \
+        && install -m 644 "$here/vm-platform-probe.py" "$here/vm-roms-probe.py" "$here/vm_dbus.py" "$save_helpers/" || { bad "cannot copy the probe"; exit 1; }
+    ensure_signed_in || exit 1
+    start_monitor
+    echo "--- a game with a libdbus connection saves on its way out"
+    stop_saves "the bus game" "$bus_saver" 10
+    echo "--- the same, frozen before the Stop"
+    stop_saves "the frozen bus game" "$bus_saver" 3 frozen
+    echo "--- a game on its private X server"
+    stop_saves "the X11 game" "$x11_saver" 3
+    echo "--- a game that ignores SIGTERM: the backstop, then Force quit"
+    stop_stubborn "the backstop" 29 33
+    stop_stubborn "Force quit" 0 2 kill
+    echo "--- a sandbox started through the Flatpak portal"
+    if start_game "$bus_saver"; then
+        portal_proxy 0 "the caller's environment"
+        portal_proxy 1 "a cleared environment"
+        stop_app "$inst" >/dev/null; wait_unit_gone "$user" "$inst" 40
+    fi
+    kill "$mon" 2>/dev/null
+    denied="$(journalctl -b --no-pager -o cat --since "@$since" 2>/dev/null | grep -a 'avc: *denied' | grep -a -F "$(basename "$bus_proxy")")"
+    [ -z "$denied" ] && ok "no SELinux denial names the proxy" || bad "SELinux: $(echo "$denied" | head -2)"
+    rm -rf "$save_helpers"
+    drop_test_apps "$bus_saver" "$x11_saver" "$bus_stubborn" "$save_rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
+    ;;
 clean)
-    drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$image_app" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
+    drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$image_app" "$bus_saver" "$x11_saver" "$bus_stubborn" "$save_rt" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     rm -rf "$work"
     ;;
 check)

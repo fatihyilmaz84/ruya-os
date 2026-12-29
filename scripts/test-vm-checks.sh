@@ -1858,6 +1858,117 @@ for want in 'ensure_signed_in && flatpak install' '        kill_frozen_x11' '   
 done
 grep -q -F '[ "$id" = "$x11_sleeper" ] && sockets=(--socket=x11)' "$here/vm-session-check.sh" \
     && pass "the X11 sleeper has the x11 socket alone" || fail "vm-session-check.sh: the X11 sleeper is not built with the x11 socket"
+# stop_save (RUY-2491): the games of `stop-save` against a console in files: a scope's process list, /proc and the save.
+# SS_BUG: `old` a proxy that SIGTERM ends, `lost` the third run's save is lost, `scope` a scope stays, `xdir` the X
+# server's folder stays, `dies` the game that ignores SIGTERM loses its bus, `portal` the second sandbox's proxy is not ours.
+sssrc="$tmp/stop-save.sh"
+sed -n '/^# --- stop_save begin/,/^# --- stop_save end/p' "$here/vm-session-check.sh" > "$sssrc"
+[ -s "$sssrc" ] && pass "vm-session-check.sh has the stop_save block" || fail "no stop_save block in vm-session-check.sh"
+runss() { # <SS_BUG> <commands>
+    rm -rf "$tmp/ss"; mkdir -p "$tmp/ss/home/.var/app/x.Bus/data" "$tmp/ss/home/.var/app/x.Stub/data"
+    SS_BUG="$1" bash -c '
+ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; sleep() { :; }
+work="$1/ss" user=ruya-p1 pid=p1 bus_saver=x.Bus bus_stubborn=x.Stub held_shell=no
+cgroups="$work/cg" proc="$work/proc" run_user="$work/run" save_helpers=/h
+slice="$cgroups/user.slice/user-1001.slice/user@1001.service/app.slice"
+mkdir -p "$slice" "$run_user/1001"
+id() { echo 1001; }; getent() { echo "ruya-p1:x:1001:1001::$work/home:/bin/sh"; }; unit_of() { cat; }; unit_state() { echo inactive; }
+wait_for() { shift; "$@" || { ends; "$@"; }; }
+judge_secs() { [ -n "$2" ] && [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] && ok "$1" || bad "$1: ${2:-never}"; }
+proxy() { mkdir -p "$proc/$1" "$slice/$2"; echo xdg-dbus-proxy > "$proc/$1/comm"; printf "SigIgn:\t%s\n" "$3" > "$proc/$1/status"; echo "$1" >> "$slice/$2/cgroup.procs"; }
+launch() {
+    echo "$1" > "$work/app"; echo launch >> "$work/calls"
+    ign=0000000000005000; [ "$SS_BUG" != old ] || ign=0000000000001000
+    proxy 500 "app-flatpak-$1-7.scope" "$ign"
+    [ "$SS_BUG" != xdir ] || mkdir -p "$run_user/1001/ruya-x11/$1"
+    echo up > "$work/home/.var/app/$1/data/started"; echo u.service
+}
+app() { cat "$work/app"; }
+gone() { [ "$SS_BUG" = scope ] || rm -rf "$slice"/*; echo "{\"member\":\"AppExited\",\"data\":[\"u.service\",\"$(app)\",9,\"$1\"]}" >> "$work/signals.log"; }
+ends() { [ "$(app)" != x.Stub ] || gone killed; }
+stop_app() {
+    echo "stop $(fstate) $held_shell" >> "$work/calls"; rm -f "$work/frozen"; echo "s \"ok\""
+    if [ "$(app)" = x.Stub ]; then [ "$SS_BUG" != dies ] || rm -rf "$slice"/*; return; fi
+    [ "$SS_BUG:$(grep -c launch "$work/calls")" = lost:3 ] || echo saved > "$work/home/.var/app/$(app)/data/saved"
+    gone quit
+}
+kill_app() { echo kill >> "$work/calls"; echo "s \"ok\""; gone killed; }
+freeze_app() { touch "$work/frozen"; echo "s \"ok\""; }; fstate() { [ -e "$work/frozen" ] && echo frozen || echo running; }
+release_shell() { held_shell=no; }
+pgrep() { ls "$slice"/*/cgroup.procs; }
+systemctl() { case "$*" in *list-units*) for s in "$slice"/*.scope; do [ -e "$s" ] && echo "$(basename "$s") loaded active running"; done ;; esac; }
+fp_instance_dir() { echo d; }; fp_app_pid() { mkdir -p "$proc/600"; printf "A=b\0DBUS_SESSION_BUS_ADDRESS=unix:path=/run/flatpak/bus\0" > "$proc/600/environ"; echo 600; }
+runuser() { echo "$*" >> "$work/calls"; ign=0000000000005000; [ "$SS_BUG" != portal ] || ign=0; proxy 501 app-flatpak-x.Bus-8.scope "$ign"; echo "spawn 44"; }
+. "$2"; eval "$3"; echo "held=$held_shell"; cat "$work/calls"' _ "$tmp" "$sssrc" "$2" 2>&1
+}
+out="$(runss "" 'stop_saves game x.Bus 3; stop_saves cold x.Bus 1 frozen')"
+expect_contains "stop_saves: a good run" "$out" "PASS: game: its bus proxy ignores SIGTERM
+PASS: game: the save was kept 3 of 3 times
+PASS: game: nothing of its runs was left"
+expect_contains "stop_saves: the frozen one is stopped frozen, with the shell held" "$out" "stop frozen yes"
+expect_contains "stop_saves: and the shell runs again" "$out" "held=no"
+expect_lacks "stop_saves: a good run has no FAIL" "$out" "FAIL"
+expect_contains "stop_saves: a proxy that SIGTERM ends fails" "$(runss old 'stop_saves game x.Bus 1')" "FAIL: game: SIGTERM ends its bus proxy (500 ends )"
+expect_contains "stop_saves: one lost save of three fails" "$(runss lost 'stop_saves game x.Bus 3')" "FAIL: game: the save was kept only 2 of 3 times"
+expect_contains "stop_saves: a scope with its proxy left fails" "$(runss scope 'stop_saves game x.Bus 1')" "FAIL: game: left after the end: run 1: app-flatpak-x.Bus-7.scope active;bus proxy 500 ignores;"
+expect_contains "stop_saves: the X server's folder left fails" "$(runss xdir 'stop_saves game x.Bus 1')" "FAIL: game: left after the end: run 1: $tmp/ss/run/1001/ruya-x11/x.Bus;"
+out="$(runss "" 'stop_stubborn wait 0 2; stop_stubborn quit 0 2 kill')"
+expect_contains "stop_stubborn: the backstop" "$out" "PASS: wait: 3 s after the Stop it runs on, with its bus
+PASS: wait: AppExited killed
+PASS: wait: nothing of it was left"
+expect_contains "stop_stubborn: Force quit" "$out" "PASS: quit: AppExited killed"
+[ "$(printf '%s\n' "$out" | grep -c '^kill$')" = 1 ] && pass "stop_stubborn: only Force quit calls Kill" || fail "stop_stubborn: Kill was not called once: $out"
+expect_contains "stop_stubborn: a game that lost its bus fails" "$(runss dies 'stop_stubborn wait 0 2')" "FAIL: wait: it ended on the Stop, or lost its bus"
+out="$(runss "" 'start_game x.Bus; portal_proxy 1 cleared')"
+expect_contains "portal_proxy: the variable arrives" "$out" "RESULT: portal, cleared: the second sandbox's proxy ignores SIGTERM"
+expect_contains "portal_proxy: the Spawn goes over the game's own bus" "$out" "vm-platform-probe.py spawn $tmp/ss/proc/600/root/run/flatpak/bus 1 sleep 60"
+expect_contains "portal_proxy: it does not arrive" "$(runss portal 'start_game x.Bus; portal_proxy 0 same')" "RESULT: portal, same: SIGTERM ends the second sandbox's proxy: the variable does not arrive there"
+ss_mode="$(sed -n '/^stop-save)$/,/^[a-z-]*)$/p' "$here/vm-session-check.sh")"
+for want in '"$bus_saver" 10' '"$bus_saver" 3 frozen' '"$x11_saver" 3' '"the backstop" 29 33' '"Force quit" 0 2 kill' 'portal_proxy 0' 'portal_proxy 1' 'ensure_signed_in || exit 1'; do
+    printf '%s\n' "$ss_mode" | grep -q -F -- "$want" && pass "stop-save runs: $want" || fail "stop-save does not run: $want"
+done
+grep -q '^# modes:.* stop-save$' "$here/vm-session-check.sh" && grep -q '"vm-session-check.sh stop-save"' "$here/vm-queue.ps1" \
+    && pass "vm-session-check.sh stop-save is a mode, and in the queue's default list" || fail "vm-session-check.sh stop-save is not a mode of the script and of the queue"
+# The test games themselves: they save after a SIGTERM, die with their connection, and ignore SIGTERM when told to.
+out="$(python3 - "$here/vm-stop-save-client.py" "$tmp" <<'EOF' 2>&1
+import importlib.util, os, signal, socket, sys
+spec = importlib.util.spec_from_file_location("game", sys.argv[1])
+game = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(game)
+game.SAVE_SECS = 0.2
+os.environ["XDG_DATA_HOME"] = sys.argv[2]
+
+
+def run(stubborn, close):
+    """A game in a child: SIGTERM once it is up, then its connection closed or kept. Its end, and whether it saved."""
+    for name in ("saved", "started"):
+        if os.path.exists(os.path.join(sys.argv[2], name)):
+            os.remove(os.path.join(sys.argv[2], name))
+    ours, theirs = socket.socketpair()
+    pid = os.fork()
+    if pid == 0:
+        ours.close()
+        try:
+            game.play(game.socket_pump(theirs), stubborn)
+        except SystemExit as e:
+            os._exit(e.code)
+        os._exit(0)
+    theirs.close()
+    while not os.path.exists(os.path.join(sys.argv[2], "started")):
+        pass
+    os.kill(pid, signal.SIGTERM)
+    if close:
+        ours.close()
+    code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    return code, os.path.exists(os.path.join(sys.argv[2], "saved"))
+
+
+print("kept", *run(False, False))
+print("closed", *run(False, True))
+print("stubborn", *run(True, True))
+EOF
+)"
+[ "$out" = $'kept 0 True\nclosed 1 False\nstubborn 1 False' ] && pass "vm-stop-save-client.py: saves while connected, dies with its connection" || fail "vm-stop-save-client.py: $out"
 # judge_adopted_frozen: what the restarted ruya-session lists of an adopted frozen run, and its unit's FreezerState.
 runadopt() { printf '%s' "$1" | bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; . '$killsrc'; judge_adopted_frozen ruya-app-ruya-p1-a.service $2; echo \"rc=\$?\"" 2>&1; }
 a_json() { printf '{"type":"aa{sv}","data":[[{"instance":{"type":"s","data":"ruya-app-ruya-p1-a.service"},"frozen":{"type":"b","data":%s}}]]}' "$1"; }
